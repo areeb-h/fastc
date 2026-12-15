@@ -14,8 +14,8 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, kind, kid, kids, name, user_of, array_of, tuple_of, map_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key}
+import check.types.{Types, TK, kind, kid, kids, name, user_of, array_of, tuple_of, map_of, opt_of, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
 # pieces of an interpolation, statements (`HStmtKind`) and blocks.
@@ -83,6 +83,11 @@ export type HK = XInt
     | PtSome
     | XBlock
     | XBind
+    | XPush
+    | XAppend
+    | XPop
+    | XTruncate
+    | XRemove
 
 # One node. `a`, `b` and `c` by kind: an int's value; a float's or a
 # string's entry in `strs`; a bool's 0 or 1; a local's number; the
@@ -757,6 +762,18 @@ fn for_kind(b: mut B, t: mut Types, id: int, ln: int) -> int {
         body = loop_body(b, t, child(b, id, 2))
         return mk(b, SForRange, 0, var, rn.value.to(int), 0, ln, [s, e, body])
     }
+    # `for (i, x) in xs.enumerate()` walks xs by index, building no pairs.
+    if rn.kind == Method and rn.value & 1 == 0 and text(b, rn.a, rn.b) == "enumerate" and positional_count(b, iter) == 0 and pat.kind == PTuple and pat.count == 2 {
+        arr = expr(b, t, child(b, iter, 0), -1)
+        at = ty_of(b, arr)
+        if kind(t, at) == KArray {
+            return for_enumerate(b, t, id, arr, ln)
+        }
+        if has_error(t, at) {
+            declare_as_error(b, child(b, id, 0))
+            return -1
+        }
+    }
     a0 = expr(b, t, iter, -1)
     ty0 = ty_of(b, a0)
     # Direct entry iteration is `pairs()`, with its snapshot semantics.
@@ -802,6 +819,50 @@ fn for_kind(b: mut B, t: mut Types, id: int, ln: int) -> int {
     }
     body = mk(b, XBlock, 0, bn.a, 0, 0, 0, stmts)
     mk(b, SForArray, 0, held, 0, 0, ln, [a, body])
+}
+
+# How many arguments a method call gives by position: its kids after
+# the receiver that are neither type arguments nor `Named`.
+fn positional_count(b: B, id: int) -> int {
+    n = node(b, id)
+    mut count = 0
+    for i in 1..n.count {
+        k = node(b, child(b, id, i)).kind
+        if k != Named and k != TName and k != TApplied and k != TArray and k != TOpt and k != TTuple and k != TMap and k != TFn and k != TUnion {
+            count += 1
+        }
+    }
+    count
+}
+
+# unpack.rs's `for_enumerate`, for an array (a block comes from
+# std.memory, a module): `items = xs; for i in 0..items.count() { …
+# lets of items[i] …; body }`.
+fn for_enumerate(b: mut B, t: mut Types, id: int, arr: int, ln: int) -> int {
+    arr_ty = ty_of(b, arr)
+    elem = kid(t, arr_ty, 0)
+    pat = child(b, id, 0)
+    items = hidden(b, "items", arr_ty)
+    mut i = loop_var(b, t, child(b, pat, 0), t_int())
+    if i < 0 {
+        i = hidden(b, "i", t_int())
+    }
+    mut binds: [(int, [int])] = []
+    unpack(b, t, child(b, pat, 1), elem, 2, false, [], binds)
+    prelude = lets_at(b, t, items, arr_ty, i, binds, ln)
+    body0 = loop_body(b, t, child(b, id, 2))
+    bn = b.nodes[body0]
+    mut stmts = prelude
+    for k in 0..bn.count {
+        stmts.push(kid_of(b, bn, k))
+    }
+    body = mk(b, XBlock, 0, bn.a, 0, 0, 0, stmts)
+    zero = leaf(b, XInt, t_int(), 0)
+    whole = leaf(b, XLocal, arr_ty, items)
+    count = mk(b, XBuiltin, t_int(), builtin("ArrCount"), 0, 0, 0, [whole])
+    held = stmt_node(b, SLet, items, 0, ln, [arr])
+    walk = mk(b, SForRange, 0, i, 0, 0, ln, [zero, count, body])
+    stmt_node(b, SSeq, 0, 0, ln, [held, walk])
 }
 
 # ---------------------------------------------------------- unpacking
@@ -876,11 +937,20 @@ fn unpack(b: mut B, t: Types, id: int, ty: int, k: int, mutable: bool, path: [in
 }
 
 # `name = base.i.j` for each bound name.
-fn lets(b: mut B, t: Types, base: int, base_ty: int, binds: [(int, [int])], ln: int) -> [int] {
+fn lets(b: mut B, t: Types, base: int, base_ty: int, binds: [(int, [int])], ln: int) -> [int] = lets_at(b, t, base, base_ty, -1, binds, ln)
+
+# `lets` of the element `base[at]` of the array in local `base` (`at` a
+# local too), or of `base` itself when `at` is -1.
+fn lets_at(b: mut B, t: Types, base: int, base_ty: int, at: int, binds: [(int, [int])], ln: int) -> [int] {
     mut out: [int] = []
     for (local, path) in binds {
         mut v = leaf(b, XLocal, base_ty, base)
         mut ty = base_ty
+        if at >= 0 {
+            ty = kid(t, base_ty, 0)
+            index = leaf(b, XLocal, t_int(), at)
+            v = mk(b, XIndex, ty, 0, 0, 0, 0, [v, index])
+        }
         for i in path {
             ty = kid(t, ty, i)
             v = mk(b, XField, ty, i, 0, 0, 0, [v])
@@ -1435,6 +1505,7 @@ fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
         Unary => unary(b, t, id, expected)
         Binary => binary(b, t, id, expected)
         Call => call(b, t, id, expected)
+        Method => method(b, t, id, expected)
         Array => array(b, t, id, expected)
         Tuple => tuple(b, t, id, expected)
         NoneLit => none_expr(b, t, id, expected)
@@ -2046,8 +2117,10 @@ fn methods_of(t: Types, ty: int) -> [str] {
 
 # The bits of a float literal, as the Rust lexer reads it (`_` left
 # out), in decimal.
+# The bits of a float literal's text; a parenthesized literal's span
+# takes in its parentheses, `(2.9)`, which aren't part of the number.
 fn float_bits(lit: str) -> str {
-    v = lit.replace("_", "").to_float() catch 0.0
+    v = lit.replace("_", "").replace("(", "").replace(")", "").trim().to_float() catch 0.0
     mut bytes: [byte] = []
     bytes.push_le(v)
     "{bytes.read_le(u64, 0)}"
@@ -2240,6 +2313,13 @@ fn binary(b: mut B, t: mut Types, id: int, expected: int) -> int {
 
 fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
     n = node(b, id)
+    l = child(b, id, 0)
+    r = child(b, id, 1)
+    if node(b, l).kind == NoneLit or node(b, r).kind == NoneLit {
+        expr(b, t, if node(b, l).kind == NoneLit then r else l, -1)
+        report(b, n.start, n.end, "an optional isn't compared with `none`", "use `if let x = opt {{ … }}`, `opt catch fallback`, or `match`")
+        return broken(b)
+    }
     (x, y) = operands(b, t, child(b, id, 0), child(b, id, 1), -1)
     xt = ty_of(b, x)
     yt = ty_of(b, y)
@@ -2320,7 +2400,7 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
         return broken(b)
     }
     if declared and not builtin {
-        return call_resolved(b, t, b.c.fn_index[nm], nm, args, named, n.start, n.end)
+        return call_resolved(b, t, b.c.fn_index[nm], nm, -1, args, named, n.start, n.end)
     }
     if nm == "panic" {
         if args.count() != 1 {
@@ -2359,11 +2439,12 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
 # An argument given by name: its label, where the label is, its value.
 type NamedArg(label: str, start: int, end: int, value: int)
 
-# args.rs's `count_message`, for a call without a receiver.
-fn count_message(nm: str, want: int, given: int) -> str {
+# args.rs's `count_message`; `method` when the call has a receiver.
+fn count_message(nm: str, want: int, given: int, method: bool) -> str {
     s = if want == 1 then "" else "s"
     were = if given == 1 then "was" else "were"
-    "`{nm}` takes {want} argument{s}, but {given} {were} given"
+    after = if method then " after the receiver" else ""
+    "`{nm}` takes {want} argument{s}{after}, but {given} {were} given"
 }
 
 # The hidden function giving parameter `j`'s default, or -1 (args.rs's
@@ -2378,21 +2459,24 @@ fn param_default(b: B, idx: int, j: int) -> int {
 }
 
 # args.rs's `call_resolved` for a function without type parameters,
-# `fails` or function types (slice.fc's `is_plain`), called by name.
-fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, args: [int], named: [NamedArg], start: int, end: int) -> int {
+# `fails` or function types (slice.fc's `is_plain`), called by name, or
+# by UFCS with the checked receiver `recv` (-1 for none).
+fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [int], named: [NamedArg], start: int, end: int) -> int {
     sig = b.col.sigs[idx]
     params = sig.params
+    skip = if recv >= 0 then 1 else 0
+    method = recv >= 0
     mut slots: [int] = []
     for _ in 0..params.count() {
         slots.push(-1)
     }
     mut ok = true
-    if args.count() > params.count() {
-        report(b, start, end, count_message(nm, params.count(), args.count()), "")
+    if skip + args.count() > params.count() {
+        report(b, start, end, count_message(nm, params.count() - skip, args.count(), method), "")
         ok = false
     } else {
         for k in 0..args.count() {
-            slots[k] = k
+            slots[skip + k] = k
         }
     }
     for i in 0..named.count() {
@@ -2403,13 +2487,16 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, args: [int], named: 
                 j = q
             }
         }
-        if j >= 0 and slots[j] >= 0 {
+        if j >= 0 and j < skip {
+            report(b, a.start, a.end, "`{a.label}` is the value before the dot", "")
+            ok = false
+        } else if j >= 0 and slots[j] >= 0 {
             report(b, a.start, a.end, "`{a.label}` is given twice", "give each argument once")
             ok = false
         } else if j >= 0 {
             slots[j] = args.count() + i
         } else {
-            names = params.map(q => q.name)
+            names = params[skip..].map(q => q.name)
             help = match near_match(a.label, names) {
                 none => "its parameters are {names.map(q => "`{q}`").join(", ")}"
                 m => "did you mean `{m}`?"
@@ -2423,13 +2510,13 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, args: [int], named: 
     for j in 0..params.count() {
         d = param_default(b, idx, j)
         has_defaults = has_defaults or d >= 0
-        if slots[j] < 0 and d < 0 {
+        if j >= skip and slots[j] < 0 and d < 0 {
             missing.push(j)
         }
     }
     if ok and missing.count() > 0 {
         if named.count() == 0 and not has_defaults {
-            report(b, start, end, count_message(nm, params.count(), args.count()), "")
+            report(b, start, end, count_message(nm, params.count() - skip, args.count(), method), "")
         } else {
             list = missing.map(j => "`{params[j].name}`").join(", ")
             add = missing.map(j => "{params[j].name}: …").join(", ")
@@ -2490,7 +2577,10 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, args: [int], named: 
         }
     }
     mut hargs: [int] = []
-    for j in 0..params.count() {
+    if recv >= 0 {
+        hargs.push(recv)
+    }
+    for j in skip..params.count() {
         if slots[j] >= 0 {
             hargs.push(checked[slots[j]])
         } else {
@@ -3712,6 +3802,8 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
     b.loops = 0
     b.index = index
     b.ret = sig.ret
+    # Its body names no type parameters (a generic function is skipped).
+    b.c.scope = []
     mut params: [int] = []
     if f.params >= 0 {
         for i in 0..node(b, f.params).count {
@@ -3797,4 +3889,638 @@ export fn checked(c: C, i: int, nm: str) -> bool {
         }
     }
     false
+}
+
+# ------------------------------------------------------------- methods
+
+# Every builtin's name as hir.rs's `Builtin` prints it (`{:?}`); an
+# `XBuiltin`'s `a` is its index here.
+export fn builtin_names() -> [str] = [
+    "Print(Stdout)",
+    "Print(Stderr)",
+    "Panic",
+    "Map(Pairs)",
+    "Text(Slice)",
+    "Text(SliceFrom)",
+    "ArraySlice",
+    "ArraySliceFrom",
+    "ArrCount",
+    "Enumerate",
+    "SumInt",
+    "SumFloat",
+    "IntToFloat",
+    "FloatToInt",
+    "IntAbs",
+    "FloatAbs",
+    "Sqrt",
+    "Trunc",
+    "Ceil",
+    "Floor",
+    "Round",
+    "Take",
+    "ArrayRepeat",
+    "ArrContains",
+    "Min",
+    "Max",
+    "IntTo",
+    "IntWrap",
+    "Map(Get)",
+    "Map(Contains)",
+    "Map(Count)",
+    "Map(Keys)",
+    "Map(Values)",
+    "Text(Count)",
+    "Text(ByteCount)",
+    "Text(ByteAt)",
+    "Text(FindFrom)",
+    "Text(FindLast)",
+    "Text(Contains)",
+    "Text(StartsWith)",
+    "Text(EndsWith)",
+    "Text(StripPrefix)",
+    "Text(StripSuffix)",
+    "Text(Split)",
+    "Text(SplitOnce)",
+    "Text(Lines)",
+    "Text(Words)",
+    "Text(Chars)",
+    "Text(Trim)",
+    "Text(TrimStart)",
+    "Text(TrimEnd)",
+    "Text(Lower)",
+    "Text(Upper)",
+    "Text(Replace)",
+    "Text(Repeat)",
+    "Text(Bytes)",
+    "Text(ToInt)",
+    "Text(ToFloat)",
+    "Text(Join)"
+]
+
+fn builtin(nm: str) -> int {
+    names = builtin_names()
+    for i in 0..names.count() {
+        if names[i] == nm {
+            return i
+        }
+    }
+    panic("no builtin {nm}")
+    -1
+}
+
+# call.rs's `method`, for every method but those slice.fc leaves to
+# later steps (lambdas, `copy`, `to_str`, `through`, std.bytes' reads
+# and writes) and fields holding functions.
+fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    nm = if n.value & 1 == 1 then "contains" else text(b, n.a, n.b)
+    recv = child(b, id, 0)
+    rn = node(b, recv)
+    mut args: [int] = []
+    mut named: [NamedArg] = []
+    for i in 1..n.count {
+        k = node(b, child(b, id, i))
+        if k.kind == Named {
+            named.push(NamedArg(label: text(b, k.a, k.b), start: k.a, end: k.b, value: child(b, child(b, id, i), 0)))
+        } else {
+            args.push(child(b, id, i))
+        }
+    }
+    place_like = rn.kind == Name or rn.kind == Field or rn.kind == Index
+    if place_like and (nm == "push" or nm == "pop" or nm == "append" or nm == "truncate") {
+        done = push_pop(b, t, recv, nm, args, n.start, n.end)
+        if done >= 0 {
+            return done
+        }
+    }
+    if place_like and nm == "remove" {
+        done = map_remove(b, t, recv, args, n.start, n.end)
+        if done >= 0 {
+            return done
+        }
+    }
+    # `[0].repeat(n)` has its receiver's type; so does a call of a
+    # function returning its first parameter's type.
+    gives = expected >= 0 and ((nm == "repeat" and kind(t, expected) == KArray) or returns_receiver(b, t, nm, expected))
+    r = expr(b, t, recv, if gives then expected else -1)
+    rty = ty_of(b, r)
+    if has_error(t, rty) {
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
+    rk = kind(t, rty)
+    mut ufcs = b.c.fn_index.get(nm) catch -1
+    if ufcs >= 0 and not takes_receiver(b, t, ufcs, rty, true) {
+        ufcs = -1
+    }
+    if named.count() > 0 and ufcs < 0 {
+        report(b, named[0].start, named[0].end, "`.{nm}()` takes its arguments by position", "names are for functions declared with `fn`")
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        for a in named {
+            expr(b, t, a.value, -1)
+        }
+        return broken(b)
+    }
+    if is_integer(t, rty) and (nm == "to" or nm == "wrap") {
+        return int_convert(b, t, r, nm, args, n.start, n.end)
+    }
+    changes = (rk == KArray and (nm == "push" or nm == "pop" or nm == "append" or nm == "truncate")) or (rty == t_str() and nm == "push") or (rk == KMap and nm == "remove")
+    if changes {
+        what = if rty == t_str() then "string" else if rk == KMap then "map" else "array"
+        report(b, rn.start, rn.end, "`.{nm}()` changes its {what}, so it needs a variable", "bind it first: `mut x = …` then `x.{nm}(…)`")
+        return broken(b)
+    }
+    if rk == KMap {
+        done = map_method(b, t, r, nm, args, n.start, n.end)
+        if done >= 0 {
+            return done
+        }
+    }
+    if rk == KArray and (nm == "take" or nm == "repeat") {
+        if args.count() != 1 {
+            if nm == "take" {
+                report(b, n.start, n.end, "`.take()` takes how many elements to keep", "")
+            } else {
+                report(b, n.start, n.end, "`.repeat()` takes how many times to repeat the array", "like `[0].repeat(n)` for n zeros")
+            }
+            return broken(b)
+        }
+        count = arg_for(b, t, args[0], t_int(), "argument 1 of `.{nm}()`")
+        op = builtin(if nm == "take" then "Take" else "ArrayRepeat")
+        return mk(b, XBuiltin, rty, op, 0, 0, 0, [r, count])
+    }
+    if rk == KArray and nm == "contains" {
+        if args.count() != 1 {
+            report(b, n.start, n.end, "`.contains()` takes the value to look for", "like `xs.contains(x)` or `x in xs`")
+            return broken(b)
+        }
+        elem = kid(t, rty, 0)
+        x = arg_for(b, t, args[0], elem, "argument 1 of `.contains()`")
+        (msg, help) = eq_refusal(b, t, elem, "==")
+        if msg != "" {
+            report(b, n.start, n.end, msg, help)
+            return broken(b)
+        }
+        return mk(b, XBuiltin, t_bool(), builtin("ArrContains"), 0, 0, 0, [r, x])
+    }
+    if (is_integer(t, rty) or rty == t_float()) and (nm == "min" or nm == "max") {
+        if args.count() != 1 {
+            report(b, n.start, n.end, "`.{nm}()` takes the other value", "like `a.{nm}(b)`")
+            return broken(b)
+        }
+        other = arg_for(b, t, args[0], rty, "argument 1 of `.{nm}()`")
+        op = builtin(if nm == "min" then "Min" else "Max")
+        return mk(b, XBuiltin, rty, op, 0, 0, 0, [r, other])
+    }
+    (op, params, ret) = text_signature(t, rty, nm)
+    if op != "" {
+        if args.count() != params.count() {
+            want = match params.count() {
+                0 => "no arguments"
+                1 => "one argument"
+                c => "{c} arguments"
+            }
+            report(b, n.start, n.end, "`.{nm}()` takes {want}", "")
+            for a in args {
+                expr(b, t, a, -1)
+            }
+            return broken(b)
+        }
+        mut hargs = [r]
+        for i in 0..args.count() {
+            hargs.push(arg_for(b, t, args[i], params[i], "argument {i + 1} of `.{nm}()`"))
+        }
+        if nm == "find" {
+            hargs.push(leaf(b, XInt, t_int(), 0))
+        }
+        return mk(b, XBuiltin, ret, builtin("Text({op})"), 0, 0, 0, hargs)
+    }
+    (simple, sty) = simple_method(t, rty, nm)
+    if simple != "" {
+        if args.count() > 0 {
+            report(b, n.start, n.end, "`.{nm}()` takes no arguments", "")
+            return broken(b)
+        }
+        return mk(b, XBuiltin, sty, builtin(simple), 0, 0, 0, [r])
+    }
+    if ufcs >= 0 {
+        return call_resolved(b, t, ufcs, nm, r, args, named, n.start, n.end)
+    }
+    for a in args {
+        expr(b, t, a, -1)
+    }
+    help = no_method_help(b, t, rty, nm)
+    report(b, n.a, n.b, "{name(t, rty)} has no method `{nm}`", help)
+    broken(b)
+}
+
+# lambda.rs's `arg_for` for a parameter that isn't a function type.
+fn arg_for(b: mut B, t: mut Types, a: int, want: int, what: str) -> int {
+    an = node(b, a)
+    v = expr(b, t, a, want)
+    fit(b, t, v, want, an.start, an.end, what)
+}
+
+# expr.rs's `eq_refusal` for a file whose types give up nothing (a type
+# with a clause skips its file) and that has no handles: ("", "") when
+# values of `ty` can be compared.
+fn eq_refusal(b: B, t: mut Types, ty: int, op: str) -> (str, str) {
+    if holds_any_fn(b, t, ty) {
+        return ("{name(t, ty)} values can't be compared", "two functions have no meaningful equality (ADR 0008)")
+    }
+    if lacks(t, ty, b_eq()) {
+        return ("{name(t, ty)} values can't be compared: a type parameter here has no `Eq`", "add the constraint: `[T: Eq]`")
+    }
+    ("", "")
+}
+
+# Whether function `idx`'s first parameter takes a receiver of type
+# `rty` (generic.rs's `unify`), and, when `same_opt`, both or neither
+# are optional.
+fn takes_receiver(b: B, t: Types, idx: int, rty: int, same_opt: bool) -> bool {
+    sig = b.col.sigs[idx]
+    if sig.params.count() == 0 {
+        return false
+    }
+    p = sig.params[0].ty
+    mut binding: [int] = []
+    for _ in 0..sig.generics.count() {
+        binding.push(-1)
+    }
+    if not unify(t, p, rty, binding) {
+        return false
+    }
+    not same_opt or ((kind(t, p) == KOpt) == (kind(t, rty) == KOpt))
+}
+
+# generic.rs's `unify`: whether `ty` fits `pattern`, binding the type
+# parameters `pattern` mentions in `binding` (-1 while unbound; an error
+# stands for an unknown binding).
+fn unify(t: Types, pattern: int, ty: int, binding: mut [int]) -> bool {
+    if has_error(t, ty) {
+        return true
+    }
+    pk = kind(t, pattern)
+    tk = kind(t, ty)
+    if pk == KParam {
+        i = param_of(t, pattern).index
+        if i >= binding.count() {
+            return pattern == ty
+        }
+        if binding[i] < 0 or has_error(t, binding[i]) {
+            binding[i] = ty
+            return true
+        }
+        return binding[i] == ty
+    }
+    if (pk == KArray and tk == KArray) or (pk == KBlock and tk == KBlock) or (pk == KOpt and tk == KOpt) {
+        return unify(t, kid(t, pattern, 0), kid(t, ty, 0), binding)
+    }
+    if pk == KOpt {
+        return unify(t, kid(t, pattern, 0), ty, binding)
+    }
+    same_user = (pk == KRecord or pk == KSum) and pk == tk and t.nodes[pattern].a == t.nodes[ty].a and t.nodes[pattern].count > 0
+    if (pk == tk and (pk == KMap or pk == KTuple or pk == KFn)) or same_user {
+        ps = kids(t, pattern)
+        ts = kids(t, ty)
+        if ps.count() != ts.count() {
+            return false
+        }
+        for i in 0..ps.count() {
+            if not unify(t, ps[i], ts[i], binding) {
+                return false
+            }
+        }
+        return true
+    }
+    if pk == KFail {
+        ps = kids(t, pattern)
+        found = if tk == KFail then kids(t, ty)[1..] else []
+        mut params: [int] = []
+        for e in ps[1..] {
+            if kind(t, e) == KParam {
+                params.push(e)
+            }
+        }
+        if tk != KFail and params.count() == 0 {
+            return pattern == ty
+        }
+        rest = found.filter(e => not ps[1..].any(q => q == e and kind(t, q) != KParam))
+        sets = if params.count() == 0 then rest.count() == 0 else true
+        return sets and unify(t, ps[0], if tk == KFail then kid(t, ty, 0) else ty, binding)
+    }
+    pattern == ty
+}
+
+# call.rs's `returns_receiver`: whether the function `.nm()` could call
+# on a receiver of type `ty` returns its first parameter's type.
+fn returns_receiver(b: B, t: Types, nm: str, ty: int) -> bool {
+    idx = b.c.fn_index.get(nm) catch -1
+    if idx < 0 or not takes_receiver(b, t, idx, ty, false) {
+        return false
+    }
+    sig = b.col.sigs[idx]
+    sig.params[0].ty == sig.ret
+}
+
+# call.rs's `push_pop`: `place.push(v)`, `.pop()`, `.append(xs)` and
+# `.truncate(n)`; -1 when the place isn't an array (or a string, for
+# `push`), to go on as another method.
+fn push_pop(b: mut B, t: mut Types, recv: int, nm: str, args: [int], start: int, end: int) -> int {
+    mut steps: [int] = []
+    (local, ty) = place(b, t, recv, steps)
+    if local < 0 {
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
+    is_str = ty == t_str()
+    if not ((kind(t, ty) == KArray) or (is_str and nm == "push")) {
+        return -1
+    }
+    rn = node(b, recv)
+    if not changeable(b, t, local, rn.start, rn.end, nm) {
+        return broken(b)
+    }
+    at = mk(b, XPlace, 0, local, 0, 0, 0, steps)
+    if nm == "append" {
+        if args.count() != 1 {
+            report(b, start, end, "`.append()` takes one array", "like `xs.append(more)`; `.push(x)` adds one element")
+            return broken(b)
+        }
+        an = node(b, args[0])
+        v = expr(b, t, args[0], ty)
+        fitted = fit(b, t, v, ty, an.start, an.end, "`.append()` takes an array of the same type")
+        return mk(b, XAppend, t_unit(), 0, 0, 0, 0, [at, fitted])
+    }
+    if nm == "truncate" {
+        if args.count() != 1 {
+            report(b, start, end, "`.truncate()` takes the count to keep", "like `xs.truncate(n)`, which keeps the first `n` elements")
+            return broken(b)
+        }
+        an = node(b, args[0])
+        v = expr(b, t, args[0], t_int())
+        fitted = fit(b, t, v, t_int(), an.start, an.end, "`.truncate()` takes the count to keep")
+        return mk(b, XTruncate, t_unit(), 0, 0, 0, 0, [at, fitted])
+    }
+    if nm == "push" {
+        if args.count() != 1 {
+            report(b, start, end, "`.push()` takes one value", "")
+            return broken(b)
+        }
+        elem = if is_str then t_str() else kid(t, ty, 0)
+        an = node(b, args[0])
+        v = expr(b, t, args[0], elem)
+        what = if is_str then "a string's `.push()` takes a str" else "the array's element type"
+        fitted = fit(b, t, v, elem, an.start, an.end, what)
+        return mk(b, XPush, t_unit(), 0, 0, 0, 0, [at, fitted])
+    }
+    if args.count() > 0 {
+        report(b, start, end, "`.pop()` takes no arguments", "")
+        return broken(b)
+    }
+    mk(b, XPop, kid(t, ty, 0), 0, 0, 0, 0, [at])
+}
+
+# map.rs's `map_remove`: `place.remove(k)`; -1 when the place isn't a map.
+fn map_remove(b: mut B, t: mut Types, recv: int, args: [int], start: int, end: int) -> int {
+    mut steps: [int] = []
+    (local, ty) = place(b, t, recv, steps)
+    if local < 0 {
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
+    if kind(t, ty) != KMap {
+        return -1
+    }
+    rn = node(b, recv)
+    if not changeable(b, t, local, rn.start, rn.end, "remove") {
+        return broken(b)
+    }
+    if args.count() != 1 {
+        report(b, start, end, "`.remove()` takes the key", "")
+        return broken(b)
+    }
+    key = arg_for(b, t, args[0], kid(t, ty, 0), "the key of `.remove()`")
+    at = mk(b, XPlace, 0, local, 0, 0, 0, steps)
+    mk(b, XRemove, opt_of(t, kid(t, ty, 1)), 0, 0, 0, 0, [at, key])
+}
+
+# map.rs's `changeable`, in a function without lambdas: whether a method
+# may change the variable at the root of a place; reports why not.
+fn changeable(b: mut B, t: Types, local: int, start: int, end: int, nm: str) -> bool {
+    l = b.locals[local]
+    if not l.mutable {
+        help = if l.kind == 0 then param_help(t, l.name, l.ty) else "declare it with `mut {l.name} = …`"
+        report(b, start, end, "`{l.name}` is immutable, so `.{nm}()` can't change it", help)
+        return false
+    }
+    b.locals[local].used = true
+    true
+}
+
+# map.rs's `map_method`: the reads; -1 for another name.
+fn map_method(b: mut B, t: mut Types, r: int, nm: str, args: [int], start: int, end: int) -> int {
+    rty = ty_of(b, r)
+    k = kid(t, rty, 0)
+    v = kid(t, rty, 1)
+    (op, takes_key, ty) = match nm {
+        "get" => ("Get", true, opt_of(t, v))
+        "contains" => ("Contains", true, t_bool())
+        "count" => ("Count", false, t_int())
+        "keys" => ("Keys", false, array_of(t, k))
+        "values" => ("Values", false, array_of(t, v))
+        "pairs" => ("Pairs", false, array_of(t, tuple_of(t, [k, v])))
+        _ => ("", false, 0)
+    }
+    if op == "" {
+        return -1
+    }
+    if args.count() != (if takes_key then 1 else 0) {
+        want = if takes_key then "the key" else "no arguments"
+        report(b, start, end, "`.{nm}()` takes {want}", "")
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
+    mut hargs = [r]
+    if takes_key {
+        hargs.push(arg_for(b, t, args[0], k, "the key of `.{nm}()`"))
+    }
+    mk(b, XBuiltin, ty, builtin("Map({op})"), 0, 0, 0, hargs)
+}
+
+# call.rs's `int_convert`: `x.to(T)` and `x.wrap(T)`.
+fn int_convert(b: mut B, t: mut Types, r: int, nm: str, args: [int], start: int, end: int) -> int {
+    if args.count() != 1 or node(b, args[0]).kind != Name {
+        report(b, start, end, "`.{nm}()` takes the integer type to convert to", "like `x.{nm}(i32)`")
+        return broken(b)
+    }
+    an = node(b, args[0])
+    tn = text(b, an.a, an.b)
+    mut c = b.c
+    target = type_named(c, t, tn, an.start, an.end)
+    b.c = c
+    if target == t_error() {
+        return broken(b)
+    }
+    if not is_integer(t, target) {
+        report(b, an.start, an.end, "`.{nm}()` converts to an integer type, not {name(t, target)}", "for a float, use `.to_float()`")
+        return broken(b)
+    }
+    mk(b, XBuiltin, target, builtin(if nm == "to" then "IntTo" else "IntWrap"), 0, 0, 0, [r])
+}
+
+# text.rs's `text_signature`: a text method's operation, parameters and
+# result; ("", [], 0) for none. (`to_str` is a later step's.)
+fn text_signature(t: mut Types, rty: int, nm: str) -> (str, [int], int) {
+    s = t_str()
+    i = t_int()
+    if kind(t, rty) == KArray and kid(t, rty, 0) == s and nm == "join" {
+        return ("Join", [s], s)
+    }
+    if rty != s {
+        return ("", [], 0)
+    }
+    match nm {
+        "count" => ("Count", [], i)
+        "byte_count" => ("ByteCount", [], i)
+        "byte_at" => ("ByteAt", [i], t_fixed(3))
+        "find" => ("FindFrom", [s], opt_of(t, i))
+        "find_from" => ("FindFrom", [s, i], opt_of(t, i))
+        "find_last" => ("FindLast", [s], opt_of(t, i))
+        "contains" => ("Contains", [s], t_bool())
+        "starts_with" => ("StartsWith", [s], t_bool())
+        "ends_with" => ("EndsWith", [s], t_bool())
+        "strip_prefix" => ("StripPrefix", [s], opt_of(t, s))
+        "strip_suffix" => ("StripSuffix", [s], opt_of(t, s))
+        "split" => ("Split", [s], array_of(t, s))
+        "split_once" => ("SplitOnce", [s], opt_of(t, tuple_of(t, [s, s])))
+        "lines" => ("Lines", [], array_of(t, s))
+        "words" => ("Words", [], array_of(t, s))
+        "chars" => ("Chars", [], array_of(t, s))
+        "trim" => ("Trim", [], s)
+        "trim_start" => ("TrimStart", [], s)
+        "trim_end" => ("TrimEnd", [], s)
+        "lower" => ("Lower", [], s)
+        "upper" => ("Upper", [], s)
+        "replace" => ("Replace", [s, s], s)
+        "repeat" => ("Repeat", [i], s)
+        "bytes" => ("Bytes", [], array_of(t, t_fixed(3)))
+        "to_int" => ("ToInt", [], opt_of(t, i))
+        "to_float" => ("ToFloat", [], opt_of(t, t_float()))
+        _ => ("", [], 0)
+    }
+}
+
+# call.rs's `simple_method`: a builtin taking no arguments, and its
+# result; ("", 0) for none.
+fn simple_method(t: mut Types, rty: int, nm: str) -> (str, int) {
+    rk = kind(t, rty)
+    if rk == KArray {
+        e = kid(t, rty, 0)
+        return match nm {
+            "count" => ("ArrCount", t_int())
+            "enumerate" => ("Enumerate", array_of(t, tuple_of(t, [t_int(), e])))
+            "sum" if e == t_int() => ("SumInt", t_int())
+            "sum" if e == t_float() => ("SumFloat", t_float())
+            _ => ("", 0)
+        }
+    }
+    if nm == "to_float" and is_integer(t, rty) {
+        return ("IntToFloat", t_float())
+    }
+    if rty == t_int() and nm == "abs" {
+        return ("IntAbs", t_int())
+    }
+    if rty != t_float() {
+        return ("", 0)
+    }
+    match nm {
+        "to_int" => ("FloatToInt", t_int())
+        "abs" => ("FloatAbs", t_float())
+        "sqrt" => ("Sqrt", t_float())
+        "trunc" => ("Trunc", t_float())
+        "ceil" => ("Ceil", t_float())
+        "floor" => ("Floor", t_float())
+        "round" => ("Round", t_float())
+        _ => ("", 0)
+    }
+}
+
+# map.rs's `map_help`: what a map has instead of a method named `nm`.
+fn map_help(nm: str) -> str = match nm {
+    "has" | "has_key" | "contains_key" | "includes" | "in" => "use `.contains(k)`"
+    "len" | "length" | "size" => "use `.count()`"
+    "insert" | "set" | "put" | "add" => "insert with `m[k] = v`"
+    "delete" | "del" | "erase" | "pop" | "discard" => "use `.remove(k)`, which gives the value if it was there"
+    "items" | "entries" | "iter" => "use `.pairs()`"
+    "get_or" | "get_or_default" | "getOrDefault" => "use `m.get(k) catch fallback`"
+    _ => ""
+}
+
+# The help of call.rs's "has no method" error.
+fn no_method_help(b: B, t: Types, rty: int, nm: str) -> str {
+    mut methods = methods_of(t, rty)
+    # Functions that work as methods: those visible here, not generic
+    # ones that take any type first.
+    mut extra: [str] = []
+    for (fname, i) in b.c.fn_index {
+        sig = b.col.sigs[i]
+        any_first = sig.params.count() > 0 and kind(t, sig.params[0].ty) == KParam
+        if not fname.starts_with("__default_") and takes_receiver(b, t, i, rty, true) and not any_first {
+            extra.push(fname)
+        }
+    }
+    methods.append(extra.sort_by(x => x))
+    rk = kind(t, rty)
+    mut on_flat = false
+    if rk == KArray and kind(t, kid(t, rty, 0)) == KArray {
+        inner = kid(t, rty, 0)
+        idx = b.c.fn_index.get(nm) catch -1
+        on_flat = methods_of(t, inner).contains(nm) or (idx >= 0 and takes_receiver(b, t, idx, inner, false))
+    }
+    s = rty == t_str()
+    if on_flat {
+        return "`.{nm}` takes one array: join these first, `.flatten().{nm}(…)`"
+    }
+    if rk == KMap and map_help(nm) != "" {
+        return map_help(nm)
+    }
+    match nm {
+        "len" | "length" | "size" => return "use `.count()`"
+        "concat" | "extend" | "push_all" if rk == KArray => return "use `.append(xs)`"
+        "append" | "push_back" | "add" | "concat" => return "use `.push(x)`"
+        "substring" | "substr" | "slice" if s => return "use a slice: `s[a..b]`"
+        "strip" | "trimmed" if s => return "use `.trim()`"
+        "index_of" | "indexOf" | "index" | "position" if s => return "use `.find(x)`, which gives an `int?`"
+        "last_index_of" | "lastIndexOf" | "rfind" if s => return "use `.find_last(x)`"
+        "replace_first" | "replaceFirst" | "replace_all" | "replaceAll" if s => return "`.replace(old, new)` replaces every occurrence"
+        "to_lower" | "toLowerCase" | "lowercase" if s => return "use `.lower()`"
+        "to_upper" | "toUpperCase" | "uppercase" if s => return "use `.upper()`"
+        "startsWith" | "starts" if s => return "use `.starts_with(x)`"
+        "endsWith" | "ends" if s => return "use `.ends_with(x)`"
+        "split_whitespace" | "splitWhitespace" if s => return "use `.words()`"
+        "join" if s => return "join is on the parts: `parts.join(sep)`"
+        "char_at" | "charAt" | "byte" if s => return "for a byte, use `.byte_at(i)`"
+        "byte_len" | "byteLength" | "byte_size" if s => return "use `.byte_count()`"
+        "to_string" | "toString" | "to_str" | "str" => return "use interpolation: \"{{x}}\""
+        "to_i" | "int" => return "use `.to_int()`"
+        "to_f" | "float" => return "use `.to_float()`"
+        "sqrt" if rty == t_int() => return "convert first: `x.to_float().sqrt()`"
+        "push" | "pop" => return "these work on `mut` arrays; `push` also on `mut` strings"
+        _ => {}
+    }
+    match near_match(nm, methods) {
+        none => if methods.count() == 0 then "" else "{name(t, rty)} has: {methods.map(m => ".{m}()").join(", ")}"
+        m => "did you mean `.{m}()`?"
+    }
 }

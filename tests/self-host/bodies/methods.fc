@@ -1,0 +1,281 @@
+# Method calls (call.rs's `method`): changing places, map reads,
+# arrays, numbers, text, integer conversions, functions of the program
+# called by their first argument (UFCS), `x in xs`, `for (i, x) in
+# xs.enumerate()`, and every refusal with its help.
+type Point(x: int, y: int)
+
+fn norm(p: Point) -> int = p.x * p.x + p.y * p.y
+
+fn shift(p: Point, dx: int = 1, dy: int = 0) -> Point = Point(x: p.x + dx, y: p.y + dy)
+
+fn widen(xs: [int]) -> [int] = xs
+
+fn same(xs: [byte]) -> [byte] = xs
+
+fn first_x(p: Point?) -> int {
+    if let q = p {
+        return q.x
+    }
+    0
+}
+
+fn low(b: byte) -> int = b.to(int)
+
+# Generic: one takes any type first, which no "has no method" list
+# names; the other takes any array, which the lists of arrays name.
+fn ident[T](x: T) -> T = x
+
+fn firsts[T](xs: [T]) -> [T] = xs
+
+fn bump(n: mut int, by: int) {
+    n += by
+}
+
+fn places() {
+    mut xs = [1, 2]
+    xs.push(3)
+    xs.append([4, 5])
+    xs.truncate(2)
+    last = xs.pop()
+    mut s = "a"
+    s.push("b")
+    mut m = {"a": 1}
+    gone = m.remove("a")
+    mut grid = [[1], [2]]
+    grid[0].push(9)
+    mut p = Point(x: 1, y: 2)
+    print("{last}{s}{grid[0][1]}{p.x}")
+    if let g = gone {
+        print(g)
+    }
+}
+
+fn place_refusals(fixed: [int]) {
+    xs = [1]
+    xs.push(2)
+    fixed.push(1)
+    mut ys = [1]
+    ys.push()
+    ys.push(1, 2)
+    ys.append()
+    ys.truncate()
+    ys.pop(1)
+    ys.push("one")
+    ys.append(["one"])
+    ys.truncate("one")
+    missing.push(1)
+    mut m = {"a": 1}
+    m.remove()
+    m.remove(1)
+    [1].push(2)
+    "a".push("b")
+    {1: 2}.remove(1)
+    n = 1
+    n.push(1)
+}
+
+fn maps() -> int {
+    m = {"a": 1, "b": 2}
+    a = m.get("a")
+    has = m.contains("b")
+    ks = m.keys()
+    vs = m.values()
+    ps = m.pairs()
+    print("{has}{ks[0]}{vs[0]}{ps[0].0}")
+    if let x = a {
+        print(x)
+    }
+    m.count()
+}
+
+fn map_refusals() {
+    m = {"a": 1}
+    a = m.get()
+    b = m.count(1)
+    c = m.get(1)
+    d = m.has("a")
+    e = m.size()
+    f = m.items()
+    g = m.frobnicate()
+}
+
+fn arrays() -> int {
+    xs = [3, 1, 2]
+    front = xs.take(2)
+    twice = xs.repeat(2)
+    buf: [byte] = [0].repeat(4)
+    has = xs.contains(2)
+    other = 2 in xs
+    absent = 5 not in xs
+    pairs = xs.enumerate()
+    total = xs.sum() + [1.5].sum().to_int()
+    words = ["a", "b"].join("-")
+    print("{front.count()}{twice.count()}{buf.count()}{has}{other}{absent}{pairs[0].1}{words}")
+    total
+}
+
+fn array_refusals() {
+    xs = [1]
+    a = xs.take()
+    b = xs.repeat(1, 2)
+    c = xs.contains()
+    d = xs.contains("one")
+    e = xs.count(1)
+    f = xs.len()
+    g = xs.concat([2])
+    h = xs.add(2)
+    i = [[1], [2]].sum()
+    j = xs.frobnicate()
+    k = "one" in xs
+}
+
+fn numbers() -> float {
+    a = 3.min(4) + (-3).abs() + 7.max(2)
+    b = 2.5.max(1.0) + (2.9).floor() + 1.2.ceil() + 1.5.round() + 4.0.sqrt() + 1.9.trunc() + (-1.0).abs()
+    c = 9.to_float() + 2.9.to_int().to_float()
+    d: i32 = 300.to(i32)
+    e: byte = 300.wrap(byte)
+    print("{a}{d}{e}")
+    b + c
+}
+
+fn number_refusals() {
+    a = 1.min()
+    b = 1.max("two")
+    c = 1.to(float)
+    d = 1.to(i32, i64)
+    e = 1.wrap(1)
+    f = 1.to(Point)
+    g = 1.to(nosuch)
+    h = 2.sqrt()
+    i = 1.abs(2)
+    j = true.flip()
+    k = 1.5.to_i()
+    l = 1.to_f()
+}
+
+fn text() -> str {
+    s = " Hello, World "
+    a = s.count() + s.byte_count()
+    b = s.byte_at(1)
+    c = s.find_from("o", 3)
+    d = s.find_last("o")
+    e = s.contains("lo") and s.starts_with(" ") and s.ends_with(" ")
+    f = s.strip_prefix(" ")
+    g = s.strip_suffix(" ")
+    h = s.split(",")
+    i = s.split_once(",")
+    j = s.lines().count() + s.words().count() + s.chars().count()
+    k = s.trim().trim_start().trim_end().lower().upper()
+    l = s.replace("l", "L").repeat(2)
+    m = s.bytes()
+    n = "12".to_int()
+    o = "1.5".to_float()
+    print("{a}{b}{e}{h[0]}{j}{k}{l}{m[0]}")
+    if let x = c {
+        print(x)
+    }
+    if let x = f {
+        print(x)
+    }
+    if let x = o {
+        print(x)
+    }
+    if let pair = i {
+        return pair.0 + pair.1
+    }
+    "{s.count()}"
+}
+
+fn text_refusals() {
+    s = "abc"
+    a = s.count(1)
+    b = s.replace("a")
+    c = s.split(1)
+    d = s.substring(1)
+    e = s.strip()
+    f = s.indexOf("a")
+    g = s.rfind("a")
+    h = s.replaceAll("a", "b")
+    i = s.toLowerCase()
+    j = s.uppercase()
+    k = s.startsWith("a")
+    l = s.endsWith("c")
+    m = s.split_whitespace()
+    n = s.join(",")
+    o = s.charAt(0)
+    p = s.byte_len()
+    q = s.to_string()
+    r = s.lenght()
+    t = s.trim(1)
+    u = s.pop()
+}
+
+fn ufcs() -> int {
+    p = Point(x: 3, y: 4)
+    a = p.norm()
+    b = p.shift().x
+    c = p.shift(2).x
+    d = p.shift(dy: 2).y
+    e = p.shift(dy: 1, dx: 1).x
+    ws: [int] = [1].widen()
+    bs: [byte] = [0].same()
+    words = ["a"].contains("a")
+    mut n = 1
+    n.bump(2)
+    a + b + c + d + e + ws[0] + n
+}
+
+fn ufcs_refusals() {
+    p = Point(x: 3, y: 4)
+    a = p.norm(1)
+    b = p.shift(p: p)
+    c = p.shift(dz: 1)
+    d = p.shift(1, 2, 3)
+    n = 1
+    n.bump(1)
+    e = p.nrom()
+    f = [1].count(by: 1)
+    g = 1.bump()
+    h = 1.norm()
+    i = p.first_x()
+    j = missing.count(missing_arg)
+    k = "s".replace(missing_text)
+    l = "s".frob(missing_frob)
+    m = 1.5.to(i32)
+    v: byte = 3.low()
+    w = [1].join(",")
+    x = [1].substring(1)
+}
+
+fn loops() -> int {
+    mut total = 0
+    for (i, x) in [10, 20].enumerate() {
+        total += i * x
+    }
+    for (_, (a, b)) in [(1, 2)].enumerate() {
+        total += a + b
+    }
+    for (i, _) in ["x"].enumerate() {
+        total += i
+    }
+    for pair in [5].enumerate() {
+        total += pair.0
+    }
+    total
+}
+
+fn loop_refusals() {
+    for (i, x) in 5.enumerate() {
+        print("{i}{x}")
+    }
+    for (i, x) in missing.enumerate() {
+        print("{i}{x}")
+    }
+}
+
+fn compared(s: str) -> bool {
+    a = s.to_int() == none
+    b = none != s.find_last("x")
+    a or b
+}

@@ -17,7 +17,7 @@ import syntax.loader.{Parsed, parse_module}
 import check.types.{Types, dump}
 import check.decls.{C, Collected, FnDef, collected}
 import check.slice.{Names, file_skip, names_of, fn_skip, is_plain}
-import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, checked}
+import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, checked, builtin_names}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
 
@@ -32,19 +32,7 @@ fn arith_name(op: int) -> str = [
 
 fn cmp_name(op: int) -> str = ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"][op]
 
-fn builtin_name(b: int) -> str {
-    names = [
-        "Print(Stdout)",
-        "Print(Stderr)",
-        "Panic",
-        "Map(Pairs)",
-        "Text(Slice)",
-        "Text(SliceFrom)",
-        "ArraySlice",
-        "ArraySliceFrom"
-    ]
-    names[b]
-}
+fn builtin_name(b: int) -> str = builtin_names()[b]
 
 fn list(h: Bodies, t: Types, n: HN) -> str {
     mut out: [str] = []
@@ -105,6 +93,11 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             "variant {n.a} {parts.join(" ")}"
         }
         XCall => "call {n.a} {list(h, t, n)}"
+        XPush => "push {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
+        XAppend => "append {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
+        XPop => "pop {place_text(h, t, kid(h, n, 0))}"
+        XTruncate => "truncate {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
+        XRemove => "remove {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
         XMap => {
             mut parts: [str] = []
             for i in 0..n.count // 2 {

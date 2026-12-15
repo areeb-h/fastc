@@ -30,6 +30,24 @@ struct Names {
     /// Functions whose calls SH4c's first step checks: declared once,
     /// without type parameters, `fails` or function types.
     plain: HashSet<String>,
+    /// Fields that may hold a function, which `r.name(…)` calls (SH4c's
+    /// later steps): a field of function type, or of a type parameter.
+    fn_fields: HashSet<String>,
+}
+
+/// Methods SH4c's second step leaves to later steps: those taking a
+/// lambda (lambda.rs's `EACH_METHODS`), `copy` (regions), `to_str`
+/// (which fails), `through` (guards) and std.bytes' reads and writes.
+const LATER_METHODS: [&str; 16] = ["all", "any", "filter", "find", "map", "reduce", "sort_by", "copy", "to_str", "through",
+    "read_be", "read_le", "push_be", "push_le", "write_be", "write_le"];
+
+impl Names {
+    /// Whether a call of method `name` is checked so far: any receiver's
+    /// method of that name, and a function of the program called by it
+    /// (UFCS), are ported.
+    fn method_ok(&self, name: &str) -> bool {
+        !LATER_METHODS.contains(&name) && !self.fn_fields.contains(name) && (!self.fns.contains(name) || self.plain.contains(name))
+    }
 }
 
 /// Why function `f` is outside SH4b so far, as sorted reasons; empty
@@ -315,6 +333,13 @@ impl Walk<'_> {
             ExprKind::Lambda { .. } => "lambda",
             // Refused without checking its bounds.
             ExprKind::Range { .. } => return,
+            ExprKind::Method { recv, name, targs, args, named, .. } if targs.is_empty() && self.names.method_ok(name) => {
+                self.expr(recv, why);
+                for a in args.iter().chain(named.iter().map(|(_, _, v)| v)) {
+                    self.expr(a, why);
+                }
+                return;
+            }
             ExprKind::Method { .. } => "method",
             ExprKind::Slice { base, start, end } => {
                 self.expr(base, why);
@@ -401,10 +426,24 @@ fn names(prog: &Program) -> Names {
         }
         add(&t.name);
     }
+    let mut fn_fields = HashSet::new();
+    for t in &prog.types {
+        let fields: Vec<&ast::Param> = match &t.body {
+            TypeBody::Record(fs) => fs.iter().collect(),
+            TypeBody::Sum(vs) => vs.iter().flat_map(|v| v.fields.iter()).collect(),
+            TypeBody::Interface(_) => Vec::new(),
+        };
+        for f in fields {
+            let param = matches!(&f.ty, TypeExpr::Name(n, _) if t.generics.iter().any(|g| &g.name == n));
+            if matches!(f.ty, TypeExpr::Fn(..)) || param {
+                fn_fields.insert(f.name.clone());
+            }
+        }
+    }
     let declared = |n: &str| prog.fns.iter().filter(|f| f.name == n).count();
     let plain = prog.fns.iter()
         .filter(|f| f.generics.is_empty() && f.fails.is_none() && declared(&f.name) == 1 && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_)))
         .filter(|f| !f.params.iter().map(|p| &p.ty).chain(f.ret.as_ref()).any(mentions_fn))
         .map(|f| f.name.clone()).collect();
-    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, generic, plain }
+    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, generic, plain, fn_fields }
 }

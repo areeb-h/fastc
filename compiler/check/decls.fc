@@ -576,8 +576,14 @@ fn type_param_named(c: C, nm: str) -> TyParam? {
 
 fn named_type(c: mut C, t: mut Types, n: Node) -> int {
     nm = type_name(c.src, n)
+    type_named(c, t, nm, n.start, n.end)
+}
+
+# The type a name means, written at `start`..`end` (also the checker's
+# `resolve_type` of a `TypeExpr::Name`, as `x.to(i32)` makes one).
+export fn type_named(c: mut C, t: mut Types, nm: str, start: int, end: int) -> int {
     if nm.contains(".") {
-        qualified_error(c, nm, n.start, n.end)
+        qualified_error(c, nm, start, end)
         return t_error()
     }
     if let p = type_param_named(c, nm) {
@@ -597,7 +603,7 @@ fn named_type(c: mut C, t: mut Types, n: Node) -> int {
     }
     k = c.type_ids.get(nm) catch -1
     if k >= 0 {
-        return bare_user_ty(c, t, k, n.start, n.end)
+        return bare_user_ty(c, t, k, start, end)
     }
     help = match nm {
         "string" | "String" => "the string type is `str`"
@@ -611,7 +617,7 @@ fn named_type(c: mut C, t: mut Types, n: Node) -> int {
         "Array" | "Vec" | "list" | "List" => "arrays are written `[T]`, like `[int]`"
         _ => other_help(c, nm)
     }
-    err(c, n.start, n.end, "unknown type `{nm}`", help)
+    err(c, start, end, "unknown type `{nm}`", help)
     t_error()
 }
 

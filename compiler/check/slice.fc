@@ -63,7 +63,61 @@ export fn file_skip(parsed: Parsed) -> str {
 # types with type parameters (SH4c's). `fns` are all of Rust's
 # `Program.fns`, the hidden defaults included; `plain` those whose calls
 # SH4c's first step checks (see `is_plain`).
-export type Names(fns: [str], ctors: [str], sums: [str], generic: [str], plain: [str])
+# `fn_fields` are fields that may hold a function, which `r.name(…)`
+# calls (SH4c's later steps): of function type, or of a type parameter.
+export type Names(fns: [str], ctors: [str], sums: [str], generic: [str], plain: [str], fn_fields: [str])
+
+# Methods SH4c's second step leaves to later steps: those taking a
+# lambda (lambda.rs's `EACH_METHODS`), `copy` (regions), `to_str` (which
+# fails), `through` (guards) and std.bytes' reads and writes.
+fn later_method(nm: str) -> bool = [
+    "all",
+    "any",
+    "filter",
+    "find",
+    "map",
+    "reduce",
+    "sort_by",
+    "copy",
+    "to_str",
+    "through",
+    "read_be",
+    "read_le",
+    "push_be",
+    "push_le",
+    "write_be",
+    "write_le"
+].contains(nm)
+
+# Whether a call of method `nm` is checked so far: any receiver's method
+# of that name, and a function of the program called by it (UFCS).
+fn method_ok(w: W, nm: str) -> bool {
+    if later_method(nm) or w.names.fn_fields.contains(nm) {
+        return false
+    }
+    not w.names.fns.contains(nm) or w.names.plain.contains(nm)
+}
+
+fn is_type(k: N) -> bool = k == TName or k == TApplied or k == TArray or k == TOpt or k == TTuple or k == TMap or k == TFn or k == TUnion
+
+# A field's type that may be a function: a function type, or one of the
+# declaring type's parameters.
+fn may_hold_fn(src: str, p: Parser, ty: Node, params: Node) -> bool {
+    if ty.kind == TFn {
+        return true
+    }
+    if ty.kind != TName or ty.value != 0 or params.kind != TParams {
+        return false
+    }
+    nm = src[ty.a..ty.b]
+    for i in 0..params.count {
+        q = kid(p, params, i)
+        if src[q.start..q.end] == nm {
+            return true
+        }
+    }
+    false
+}
 
 # Whether a function's calls are checked so far: it has no type
 # parameters, `fails` or function types, and a body written out (the
@@ -92,6 +146,7 @@ export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names 
     mut ctors = ["InvalidUtf8"]
     mut sums: [str] = []
     mut generic: [str] = []
+    mut fn_fields: [str] = []
     for i in 0..top.count {
         d = kid(p, top, i)
         if d.kind == TypeDecl {
@@ -110,9 +165,25 @@ export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names 
             if params.kind == TParams and params.count > 0 {
                 generic.append(own)
             }
+            mut holders: [Node] = []
+            if body.kind == Record {
+                holders.push(body)
+            } else if body.kind == Sum {
+                for k in 0..body.count {
+                    holders.push(kid(p, body, k))
+                }
+            }
+            for h in holders {
+                for k in 0..h.count {
+                    f = kid(p, h, k)
+                    if may_hold_fn(src, p, kid(p, f, 0), params) {
+                        fn_fields.push(src[f.start..f.end])
+                    }
+                }
+            }
         }
     }
-    Names(fns: fns, ctors: ctors, sums: sums, generic: generic, plain: plain)
+    Names(fns: fns, ctors: ctors, sums: sums, generic: generic, plain: plain, fn_fields: fn_fields)
 }
 
 # The walk's state: the reasons found, sorted and once each.
@@ -395,7 +466,23 @@ fn expr(w: mut W, id: int) {
         Lambda => add(w, "lambda")
         # Refused without checking its bounds.
         Range => {}
-        Method => add(w, "method")
+        Method => {
+            # The receiver, any type arguments, the arguments by position,
+            # then the `Named` ones; `x in xs` is `xs.contains(x)`.
+            nm = if n.value & 1 == 1 then "contains" else w.src[n.a..n.b]
+            mut targs = false
+            for i in 1..n.count {
+                targs = targs or is_type(kid(p, n, i).kind)
+            }
+            if targs or not method_ok(w, nm) {
+                add(w, "method")
+            } else {
+                for i in 0..n.count {
+                    k = kid(p, n, i)
+                    expr(w, if k.kind == Named then kid_id(p, k, 0) else kid_id(p, n, i))
+                }
+            }
+        }
         Slice => {
             expr(w, kid_id(p, n, 0))
             for i in 1..3 {

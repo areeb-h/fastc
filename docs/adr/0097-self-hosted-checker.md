@@ -556,6 +556,66 @@ failing ones and function types come with SH4c's later steps and SH4d.
 - Time, the 613 files in one process: Rust 154 ms, Fastc 75 ms,
   measuring different work as the third step explains.
 
+### 10. SH4c, second step: method calls
+
+`method` in bodies.fc ports call.rs's `method` for every method name
+but those slice.fc's `later_method` leaves to later steps (the lambda
+methods `all`, `any`, `filter`, `find`, `map`, `reduce` and `sort_by`;
+`copy`, which regions need; `to_str`, which fails; `through`, for
+guards; std.bytes' reads and writes) and the names of fields that may
+hold a function (of function type, in a record or a variant, or of a
+type parameter), which `r.name(…)` calls. A method's name says nothing
+about its receiver's type, so a name that is ported is ported for every
+receiver, in call.rs's order:
+
+- `push`, `pop`, `append`, `truncate` and `remove` on a place, with
+  `changeable`'s refusals; on a value that isn't a variable, "changes
+  its array, so it needs a variable";
+- a receiver of the type a call returns (`[0].repeat(n)`, a function
+  returning its first parameter's type);
+- `to` and `wrap` (the type named, as decls.fc's new `type_named`
+  resolves it); a map's reads; `take`, `repeat` and `contains` on
+  arrays (with expr.rs's `eq_refusal`); `min` and `max`; text.rs's
+  whole table, `join` included; call.rs's `simple_method`s;
+- a function of the program called by its first argument (UFCS):
+  `call_resolved` now takes the receiver, with its own count message,
+  "the value before the dot" and parameter list;
+- otherwise "has no method", with every help: map.rs's `map_help`, the
+  misspellings, `.flatten()` for an array of arrays, the nearest name,
+  or the list of the receiver's methods and the program's functions
+  that take it. That list needs generic.rs's `unify` with bindings,
+  now in bodies.fc, as a generic function of the program taking `[T]`
+  first works on any array.
+
+`for (i, x) in xs.enumerate()` walks the array by index, as
+unpack.rs's `for_enumerate` does (an `items` local, the index and the
+element's `let`s). Two gaps of the port surfaced and were fixed at
+their cause: a parenthesized float literal, `(2.9)`, whose span takes
+in its parentheses, was read as 0; and a comparison with `none` lacked
+expr.rs's refusal. The dumps print `Push`, `Append`, `Pop`,
+`Truncate` and `Remove` as selfhost.rs did already, and every builtin
+by its `Debug` name from one list, `builtin_names`.
+
+- The corpus gained `methods.fc` and `method_skips.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 620 files (287 skipped), 653 functions checked and 361
+  skipped, 767 diagnostics, identical; 628 functions checked on the
+  first run that compiled (from 472), before the corpus files.
+- Fifty-eight changes to the checker, each made alone: fifty-six failed
+  the comparison in the end, and two change nothing a program can show
+  (a hidden default function in the "has no method" list, which takes
+  no parameters and so never takes a receiver; and the early return for
+  `.enumerate()` on an error, after which the loop's own check of the
+  error gives the same result). Eleven survived until the corpus gained
+  a case (one had first been written so that it didn't compile, another
+  so that its pattern matched nothing). Nine changes to the skip rule
+  all failed it; five of them needed `method_skips.fc`. All were
+  reverted.
+- Time, the 620 files in one process: Rust 111 ms, Fastc 88 ms,
+  measuring different work as the third step explains.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

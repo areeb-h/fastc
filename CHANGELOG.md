@@ -39,6 +39,13 @@
   with arguments by name, parameter defaults, reordered names bound
   first and `mut` arguments, and every refusal, as the Rust checker
   gives them. The parity dumps print HIR `Inline`.
+- Self-hosting SH4c, second step: method calls, for every method but
+  those taking a lambda, `copy`, `to_str`, `through` and std.bytes'
+  reads and writes: changing places, map reads, arrays, numbers, text,
+  `to` and `wrap`, UFCS calls of the program's functions, "has no
+  method" with every help, and `for (i, x) in xs.enumerate()`. Two
+  gaps of the port found on the way are fixed: a parenthesized float
+  literal and comparing with `none`.
 
 ### Documentation
 
