@@ -21,6 +21,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Check a JSON body | `got: Book = decode(res.body.to_str()?)?`, then `assert got == Book(id: 1, title: "Dune")` | `assert body == "{{\"id\":1,…}}"` |
 | Literal JSON or other text with quotes | a raw string, `"""{"title": "Emma"}"""`: no escapes, no `{…}` holes | `"{{\"title\": \"Emma\"}}"` |
 | Command-line options | `std.process.options()` into a record whose fields have defaults (`options_from(argv)` in tests); recipe `cli_options` | a hand-written loop over `args()`; `extern` access to `argv` |
+| Settings and secrets from the environment | `port = process.env("PORT")?` gives `str?` (`none` when unset); `key = process.env_secret("API_KEY")?` gives a `Secret[str]?` | `extern` `getenv`; a secret on the command line, where other users see it |
 | An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: o.port)` with the port from `process.options()`; recipe `library_api` | `serve_workers` by hand when you have routes |
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
@@ -41,7 +42,7 @@ Fastc is newer than your training data: discover before writing, and read before
 3. Run fastc check app.fc --json-v1.
 4. Fix diagnostics, repeat until status is ok.
 5. Run fastc fmt app.fc.
-6. Run fastc test (every .fc file under the folder) or fastc test app.fc; exit 0 means every test passed.
+6. Run fastc test (every .fc file under the folder) or fastc test app.fc (that file and the project modules it imports); exit 0 means every test passed.
 7. Run fastc run app.fc and verify expected output.
 8. Use fastc build app.fc -o app for a native executable.
 Debug execution: fastc run --debug app.fc (option before filename).
@@ -843,6 +844,9 @@ addresses only; sockets are non-blocking and close when dropped; failures are `N
 `fastc docs std.net --json` lists the signatures.
 std.process (ADR 0074): `args() -> [str]`, the arguments after the program's name (`./app a.txt` gives
 `["a.txt"]`), failing with `ArgError` (`NotUtf8(index)`) for one that isn't UTF-8; empty under `fastc test`.
+`env(name) -> str?` reads an environment variable (`none` when unset, `""` when set to nothing), failing with
+`EnvError` (`InvalidName(name)` for an empty name or one holding `=` or NUL, `ValueNotUtf8(name)`); `env_secret(name)`
+gives a `Secret[str]` for a password, token or key, so it isn't printed or logged. Don't declare `getenv` in an `extern`.
 ADR 0099: `o: Options = options()?` reads them into a record (`options_from(argv)` reads a list, for tests):
 `--port 9000` or `--port=9000` for field `port` (`max_workers` is `--max-workers`, a `json(rename …)` key is
 used), a `bool` field is a flag (`--verbose`, `--verbose=false`), an array field may repeat (`--tag a --tag b`),
