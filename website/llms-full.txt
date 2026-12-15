@@ -1,6 +1,6 @@
 # Fastc release onboarding
 
-Release: v0.2.6. Source revision: 89e498a8ad6263d287fa2f9d7748656f690915a9.
+Release: v0.2.6. Source revision: 0b9f8c3e670b7b8e3466b3e7a7c255d279052737.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 

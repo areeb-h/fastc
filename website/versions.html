@@ -105,7 +105,7 @@
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.6">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> <code>Sql</code>, <code>Value</code>, <code>SqlError</code>, <code>trusted</code>, <code>contains</code> and <code>retryable</code> moved to the new module std.sql, shared by every database engine: write <code>import std.sql.{SqlError}</code> beside <code>import std.sqlite.{Db, open}</code> (the old import is refused with that help). <code>SqlError</code>’s <code>Other(code: int, …)</code> is now <code>Engine(code: str, …)</code>. Nothing else in your code needs to change.</p>
-      <!-- TODO(v0.2.6 footprint): add the download size from v0.2.6's footprint.json here, as 0.2.5's note did. -->
+      <p class="upgrade">The download is 3.69 MB (was 3.55 MB); a stripped web server is 127,200 bytes, and 163,424 built with <code>musl-gcc -static</code>.</p>
     </div>
     <div class="changes">
 

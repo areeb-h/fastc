@@ -37,7 +37,7 @@ mkdir -p "$work/bin"
 tar xzf "$work/fastc.tar.gz" -C "$work/bin"
 fastc="$work/bin/fastc"
 
-revision="$(git -C "$here" rev-parse "$version^{commit}" 2>/dev/null \
+revision="$(git -C "$here" rev-parse --verify -q "$version^{commit}" \
   || curl -fsSL "https://api.github.com/repos/$repo/commits/$version" | python3 -c 'import json,sys;print(json.load(sys.stdin)["sha"])')"
 std_readme="$(curl -fsSL "https://raw.githubusercontent.com/$repo/$version/std/README.md")"
 
