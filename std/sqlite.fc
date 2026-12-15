@@ -58,6 +58,7 @@ extern "sqlite3.h" link "sqlite3" {
     fn fastc_sqlite_column_int(stmt: Stmt, col: c_int) -> i64
     fn fastc_sqlite_last_id(db: Conn) -> i64
     fn fastc_sqlite_column_copy(stmt: Stmt, col: c_int, buf: mut [byte])
+    fn fastc_sql_uuid_text(text: [byte], out: mut [byte]) -> bool
     fn sqlite3_column_name(stmt: Stmt, col: c_int) -> cstr?
     fn fastc_sqlite_shape(stmt: Stmt, names: cstr) -> c_int
     fn fastc_sqlite_column_index(stmt: Stmt, name: cstr, guess: c_int) -> c_int
@@ -485,6 +486,30 @@ builtin fn row_bytes(s: Stmt, c: int, name: str) -> [byte] fails SqlError {
     mut buf: [byte] = [0].repeat(sqlite3_column_bytes(s, at).to(int))
     fastc_sqlite_column_copy(s, at, buf)
     buf
+}
+
+# A `Uuid` column (ADR 0100 section 6): a BLOB of its 16 bytes, or TEXT of
+# its canonical text, for databases that stored text; std.uuid's
+# `row_value` makes the `Uuid` of the 16 bytes this gives.
+builtin fn row_uuid(s: Stmt, c: int, name: str) -> [byte] fails SqlError {
+    at = c.to(i32)
+    kind = sqlite3_column_type(s, at)
+    n = sqlite3_column_bytes(s, at).to(int)
+    if (kind == SQLITE_BLOB and n == 16) or (kind == SQLITE_TEXT and n == 36) {
+        mut buf: [byte] = [0].repeat(n)
+        fastc_sqlite_column_copy(s, at, buf)
+        if kind == SQLITE_BLOB {
+            return buf
+        }
+        mut out: [byte] = [0].repeat(16)
+        if fastc_sql_uuid_text(buf, out) {
+            return out
+        }
+    }
+    if kind == SQLITE_BLOB {
+        fail Column(name: label(s, at, name), message: "is a BLOB of {n} bytes, not a Uuid (16 bytes, or its canonical text)")
+    }
+    fail wrong(s, at, name, "a Uuid (a BLOB of 16 bytes, or its canonical text)")
 }
 
 # Runs one statement and gives how many rows it changed: a `sql { … }`

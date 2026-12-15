@@ -1,5 +1,6 @@
 /* std.sql's shim (ADR 0083 Revision 4): what every engine's shim shares.
  * It is pasted before them (std_library.rs orders the shims). */
+#include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -34,6 +35,27 @@ static inline __attribute__((unused)) int fastc_database_index(const char *name)
 static inline __attribute__((unused)) const char *fastc_database_name(int i) {
     return i >= 0 && i < fastc_database_total ? fastc_databases[i].name : "";
 }
+/* A UUID's canonical text (ADR 0100): 36 bytes, hexadecimal digits in
+ * either case with hyphens after the 8th, 12th, 16th and 20th, as its 16
+ * bytes in `out`; 0 when the text isn't one. Each engine reads a column
+ * holding a UUID's text through this. */
+static inline __attribute__((unused)) bool fastc_sql_uuid_text(const uint8_t *t, size_t n, uint8_t *out, size_t len) {
+    if (n != 36 || len != 16) return false;
+    size_t k = 0;
+    for (size_t i = 0; i < 36; i++) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (t[i] != '-') return false;
+            continue;
+        }
+        uint8_t c = t[i];
+        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) return false;
+        out[k / 2] = (uint8_t)(k % 2 ? out[k / 2] | d : d << 4);
+        k++;
+    }
+    return true;
+}
+
 /* fastc.toml's `engine` of database `i`: "sqlite" or "postgres". */
 static inline __attribute__((unused)) const char *fastc_database_engine(int i) {
     return i >= 0 && i < fastc_database_total ? fastc_databases[i].engine : "";

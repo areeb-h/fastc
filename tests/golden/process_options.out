@@ -1,0 +1,26 @@
+[] -> Options(port: 8080, db: "library.db", verbose: false, max_workers: 4, tag: [], args: [])
+["--port", "9000", "--db=t.db"] -> Options(port: 9000, db: "t.db", verbose: false, max_workers: 4, tag: [], args: [])
+["--verbose", "in.txt", "--max-workers=8"] -> Options(port: 8080, db: "library.db", verbose: true, max_workers: 8, tag: [], args: ["in.txt"])
+["--verbose=false", "--tag", "a", "--tag=b", "-", "x"] -> Options(port: 8080, db: "library.db", verbose: false, max_workers: 4, tag: ["a", "b"], args: ["-", "x"])
+["--port", "-5", "-3", "--", "--port", "--verbose"] -> Options(port: -5, db: "library.db", verbose: false, max_workers: 4, tag: [], args: ["-3", "--port", "--verbose"])
+["--db="] -> Options(port: 8080, db: "", verbose: false, max_workers: 4, tag: [], args: [])
+["--prot", "9000"] -> refused --prot: unknown option `--prot`
+["--port=1", "--port", "2"] -> refused --port: `--port` is given more than once
+["--port"] -> refused --port: `--port` needs a value
+["--port", "x"] -> refused --port: expected an integer, found `x`
+["--verbose=maybe"] -> refused --verbose: expected `on`, `off`, `true` or `false`, found `maybe`
+["-v"] -> refused : short options aren't supported: write the long form, like `--name`
+["--max_workers", "2"] -> refused --max_workers: unknown option `--max_workers`
+["--args", "x"] -> refused --args: unknown option `--args`
+ann 3
+2 arguments -> refused --user: missing `--user`
+5 arguments -> refused --retries: expected an integer, found `many`
+5 arguments -> refused --tokne: unknown option `--tokne`
+5 arguments -> refused : unexpected argument `extra`
+Bare(dry_run: true, level: 2.25) Bare(dry_run: false, level: 1.5)
+Keyed(internal: 7, type_name: "b")
+--internal -> refused: unknown option `--internal`
+--type-name -> refused: unknown option `--type-name`
+7 a
+int -> refused: options are read into a record type
+0

@@ -2,9 +2,10 @@
 //!
 //! The checker's own types are richer; it lowers each bound value's and
 //! each decoding target's type to a [`DataType`] before asking an engine.
-//! Types the language doesn't have yet (`decimal`, ADR 0086; `uuid` and
-//! the time types, the standard-library roadmap's SL6) are here so the
-//! engines' tables are complete from DB0, as ADR 0083 section 1 requires.
+//! Types the language doesn't have yet (`decimal`, ADR 0086; the time
+//! types, the standard-library roadmap's SL6) are here so the engines'
+//! tables are complete from DB0, as ADR 0083 section 1 requires. `Uuid`
+//! is std.uuid's (ADR 0100).
 
 /// A Fastc type as an engine sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,7 +60,7 @@ impl DataType {
             DataType::Str => "str".into(),
             DataType::Bytes => "[byte]".into(),
             DataType::Decimal { precision, scale } => format!("decimal[{precision}, {scale}]"),
-            DataType::Uuid => "uuid".into(),
+            DataType::Uuid => "Uuid".into(),
             DataType::Date => "date".into(),
             DataType::Timestamp => "timestamp".into(),
             DataType::DateTime => "datetime".into(),

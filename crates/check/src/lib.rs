@@ -79,6 +79,7 @@ mod viewer;
 mod unpack;
 mod tuple_assign;
 mod unread;
+mod uuid_literal;
 mod unit_args;
 
 use std::collections::{HashMap, HashSet};

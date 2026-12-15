@@ -140,6 +140,9 @@ impl Checker<'_> {
     /// Help for a `str` where literal type `id` is expected.
     pub(crate) fn literal_help(&self, found: &Ty, expected: &Ty) -> Option<String> {
         let Ty::Record(r) = expected else { return None };
+        if *found == Ty::Str && self.is_known_type(expected, crate::builtins::KnownType::Uuid) {
+            return Some("only a string literal is read as a `Uuid` when compiling: read other text with std.uuid's `parse(text)?`, which can fail".into());
+        }
         (*found == Ty::Str && self.type_literal.contains(&r.id)).then(|| {
             let how = if self.is_sql(r.id) { "a `sql { … }` block or a string literal" } else { "a string literal" };
             format!("{} is text written in the source: write it here as {how}, or use {}", self.type_names[r.id], self.makers(r.id))
