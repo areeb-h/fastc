@@ -24,6 +24,31 @@
   `PORT`, else 8080, and refuses a `PORT` that isn't a number (it used
   to serve on 8080 instead).
 
+### Fixed
+
+- `fastc docs --openapi` and `openapi(…)` follow route tables through
+  `same_origin()` and `cors(…)`, which keep the routes as they are, and
+  into the program's own functions taking a table and returning one built
+  from it (`fn guarded(rs: [Route[Db, E]]) -> … = rs.same_origin()`), so
+  their routes and responses appear instead of "can't be followed when
+  compiling". The same following finds route clashes through them.
+
+- A file in a project's subfolder checked alone (`fastc check
+  shop/cart.fc`, `fastc check-buffer` as VS Code runs it from the file's
+  folder, and the language server) resolves its imports from the
+  project's root, the nearest folder at or above it with `fastc.toml`,
+  as the project's build does, instead of from its own folder with false
+  "no module" errors. The project's packages, databases and `[log]`
+  settings come from that folder too. The "no module" help says where
+  module paths start.
+
+- `SqlError`'s old `Other(code: …)`, in a `match` or a call, says
+  "`Other` was renamed: std.sql's SqlError has `Engine(code: str,
+  message: str)`" with the new form as help, instead of "`Other` is not
+  a variant" or "takes its arguments by position". Renamed std variants
+  are one table in the checker. A call of an unknown name with labelled
+  arguments says the name is unknown instead of calling it a built-in.
+
 ## 0.2.6 — 2026-12-15
 
 ### Added (ADR 0102)
@@ -215,6 +240,13 @@
 
 ### Fixed
 
+- `fastc docs --openapi` and `openapi(…)` follow route tables through
+  `same_origin()` and `cors(…)`, which keep the routes as they are, and
+  into the program's own functions taking a table and returning one built
+  from it (`fn guarded(rs: [Route[Db, E]]) -> … = rs.same_origin()`), so
+  their routes and responses appear instead of "can't be followed when
+  compiling". The same following finds route clashes through them.
+
 - Operands and arguments are evaluated left to right when the first can
   panic, as the language spec says. Before, in `a * a + b * b` with both
   products overflowing, a GCC build reported `b * b` and a Clang build
@@ -377,6 +409,13 @@
 
 ### Fixed
 
+- `fastc docs --openapi` and `openapi(…)` follow route tables through
+  `same_origin()` and `cors(…)`, which keep the routes as they are, and
+  into the program's own functions taking a table and returning one built
+  from it (`fn guarded(rs: [Route[Db, E]]) -> … = rs.same_origin()`), so
+  their routes and responses appear instead of "can't be followed when
+  compiling". The same following finds route clashes through them.
+
 - Views: the enhancement script (`fastc-ui-enhance-3`) no longer drops
   clicks silently. At most 32 server events wait for a slow server; it
   used to accept more clicks and discard them. Now, while 32 wait, the
@@ -481,6 +520,13 @@
 
 ### Fixed
 
+- `fastc docs --openapi` and `openapi(…)` follow route tables through
+  `same_origin()` and `cors(…)`, which keep the routes as they are, and
+  into the program's own functions taking a table and returning one built
+  from it (`fn guarded(rs: [Route[Db, E]]) -> … = rs.same_origin()`), so
+  their routes and responses appear instead of "can't be followed when
+  compiling". The same following finds route clashes through them.
+
 - A `Secret[str]` given where a `str` is wanted suggested `use interpolation:
   "{x}"`, which writes `Secret(…)`, not the value. The help now names
   `.reveal()` (golden `err_secret_reveal`).
@@ -530,6 +576,13 @@
 
 ### Fixed
 
+- `fastc docs --openapi` and `openapi(…)` follow route tables through
+  `same_origin()` and `cors(…)`, which keep the routes as they are, and
+  into the program's own functions taking a table and returning one built
+  from it (`fn guarded(rs: [Route[Db, E]]) -> … = rs.same_origin()`), so
+  their routes and responses appear instead of "can't be followed when
+  compiling". The same following finds route clashes through them.
+
 - An HTTP/1.0 client that asked to keep its connection, such as
   `ab -k`, waited forever: std.http kept the connection open but didn't
   say so, and such a client keeps a connection only when the answer
@@ -575,6 +628,13 @@
 ## 0.2.2 — 2026-12-14
 
 ### Fixed
+
+- `fastc docs --openapi` and `openapi(…)` follow route tables through
+  `same_origin()` and `cors(…)`, which keep the routes as they are, and
+  into the program's own functions taking a table and returning one built
+  from it (`fn guarded(rs: [Route[Db, E]]) -> … = rs.same_origin()`), so
+  their routes and responses appear instead of "can't be followed when
+  compiling". The same following finds route clashes through them.
 
 - A form with an empty value for a number, such as `qty=` from a blank
   input, crashed the program: `json.decode_form`, and so std.http's
@@ -665,6 +725,13 @@
 ## 0.2.1 — 2026-12-14
 
 ### Fixed
+
+- `fastc docs --openapi` and `openapi(…)` follow route tables through
+  `same_origin()` and `cors(…)`, which keep the routes as they are, and
+  into the program's own functions taking a table and returning one built
+  from it (`fn guarded(rs: [Route[Db, E]]) -> … = rs.same_origin()`), so
+  their routes and responses appear instead of "can't be followed when
+  compiling". The same following finds route clashes through them.
 
 - Release builds made with GCC could corrupt an error passed up with
   `?`, so a `std.http` server crashed (SIGSEGV) on the first request that

@@ -51,10 +51,10 @@ impl LoadError {
                 let d = match &**cause {
                     LoadError::Io { error, .. } if error.kind() == io::ErrorKind::NotFound =>
                         Diagnostic::new(*span, format!("no module `{module}`: there is no {file}"))
-                            .help("module paths start from the entry file's folder; check the spelling, or create the file"),
+                            .help("module paths start from the project's folder (the nearest with fastc.toml), else the entry file's; check the spelling, or create the file"),
                     LoadError::Io { error, .. } => Diagnostic::new(*span, format!("can't read {file}: {error}")),
                     LoadError::OutsideRoot(_) => Diagnostic::new(*span, format!("`{module}` leads outside the project folder"))
-                        .help("modules must be inside the entry file's folder"),
+                        .help("modules must be inside the project's folder (the nearest with fastc.toml), else the entry file's"),
                     LoadError::NotFile(_) => Diagnostic::new(*span, format!("{file} is not a file")),
                     LoadError::Budget | LoadError::Graph(_) => Diagnostic::new(*span, "too many modules or too much source to load")
                         .help("split the program into fewer, larger modules"),

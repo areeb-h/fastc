@@ -3,7 +3,49 @@
 
 use super::*;
 
+/// A std variant that was renamed: its module and type, the old name, the
+/// new one, the new form, an example and what changed besides the name.
+struct Renamed {
+    module: &'static str,
+    ty: &'static str,
+    old: &'static str,
+    new: &'static str,
+    form: &'static str,
+    example: &'static str,
+    note: &'static str,
+}
+
+/// Variants std renamed, so code written against the old name is told
+/// the new one instead of only that the name is unknown.
+const RENAMED_VARIANTS: [Renamed; 1] = [Renamed {
+    module: "std.sql",
+    ty: "SqlError",
+    old: "Other",
+    new: "Engine",
+    form: "Engine(code: str, message: str)",
+    example: "Engine(code: c, message: m)",
+    note: "`code` is now the engine's own code as text (SQLite's number, PostgreSQL's SQLSTATE)",
+}];
+
 impl Checker<'_> {
+    /// The error and help for `name` when it is a std variant's old name:
+    /// of type `id` when that is known, else of any std type loaded here
+    /// that has the new variant.
+    pub(crate) fn renamed_variant(&self, name: &str, id: Option<usize>) -> Option<(String, String)> {
+        let std_type = |id: usize, r: &Renamed| {
+            let t = &self.types[id];
+            t.name == r.ty
+                && t.variants.iter().any(|v| v.name == r.new)
+                && self.type_modules.get(id).is_some_and(|&m| self.std_modules.get(m).copied().unwrap_or(false))
+        };
+        let r = RENAMED_VARIANTS.iter().find(|r| r.old == name && match id {
+            Some(id) => std_type(id, r),
+            None => (0..self.types.len()).any(|id| std_type(id, r)),
+        })?;
+        let (module, ty, old, form, example, note) = (r.module, r.ty, r.old, r.form, r.example, r.note);
+        Some((format!("`{old}` was renamed: {module}'s {ty} has `{form}`"), format!("write `{example}`; {note}")))
+    }
+
     /// The type a name means here: a type in scope, or `module.Type`.
     pub(crate) fn type_id_of(&self, name: &str) -> Option<usize> {
         match name.split_once('.') {

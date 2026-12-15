@@ -8,7 +8,11 @@ pub struct SemanticWorkspace {
     root: PathBuf,
     limits: LoadLimits,
     environment: Vec<u8>,
-    packages: Box<Packages>,
+    packages_at: fn(&Path) -> Packages,
+}
+
+fn no_packages(_: &Path) -> Packages {
+    Packages::default()
 }
 
 /// A capture bound to the document generation that supplied its overlays.
@@ -43,13 +47,22 @@ impl SemanticWorkspace {
         if !root.is_dir() {
             return Err(CaptureError::Load(LoadError::NotFile(root)));
         }
-        Ok(Self { root, limits, environment: environment.to_vec(), packages: Box::default() })
+        Ok(Self { root, limits, environment: environment.to_vec(), packages_at: no_packages })
     }
 
-    /// The packages the project's modules import (ADR 0051).
-    pub fn with_packages(mut self, packages: Packages) -> Self {
-        self.packages = Box::new(packages);
+    /// How to find the packages a project's modules import (ADR 0051),
+    /// given the project's root.
+    pub fn with_packages(mut self, packages_at: fn(&Path) -> Packages) -> Self {
+        self.packages_at = packages_at;
         self
+    }
+
+    /// The folder `entry`'s imports resolve from: its project's root, the
+    /// nearest folder at or above it holding `fastc.toml`, as the project's
+    /// build resolves them; else the workspace root.
+    pub fn module_root(&self, entry: &Path) -> PathBuf {
+        let at = self.root.join(entry);
+        at.parent().and_then(|dir| fastc_syntax::packages::project_root(dir, None)).unwrap_or_else(|| self.root.clone())
     }
 
     /// Resolve a document using the same containment policy as graph capture.
@@ -65,7 +78,14 @@ impl SemanticWorkspace {
 
     pub fn capture(&self, entry: &Path, overlays: &BTreeMap<PathBuf, String>)
         -> Result<SemanticRevision, CaptureError> {
-        let mut graph = module_loader::load_overlays(&self.root, entry, self.limits, overlays, &self.packages)
+        let root = self.module_root(entry);
+        let entry = self.root.join(entry);
+        // Open files of other projects aren't this one's modules.
+        let overlays: BTreeMap<PathBuf, String> = overlays.iter()
+            .map(|(path, source)| (self.root.join(path), source))
+            .filter(|(path, _)| path.starts_with(&root))
+            .map(|(path, source)| (path, source.clone())).collect();
+        let mut graph = module_loader::load_overlays(&root, &entry, self.limits, &overlays, &(self.packages_at)(&root))
             .map_err(CaptureError::Load)?;
         // The open file's tests are checked too (ADR 0052).
         if let Some(first) = graph.modules.first_mut() {
@@ -73,7 +93,7 @@ impl SemanticWorkspace {
         }
         let entry = &graph.modules.first().ok_or(CaptureError::Identity)?.path;
         let identity = module_loader::encode_compilation_identity(
-            &graph, &self.root, entry, &self.environment).ok_or(CaptureError::Identity)?;
+            &graph, &root, entry, &self.environment).ok_or(CaptureError::Identity)?;
         Ok(SemanticRevision { graph, identity })
     }
 }
@@ -347,5 +367,39 @@ mod tests {
         assert_ne!(first.identity(), second.identity());
         assert!(second.validate().is_err());
         assert!(first.validate().is_ok());
+    }
+
+    /// An editor opened above a project resolves a document's imports from
+    /// the document's project root, the nearest folder holding fastc.toml.
+    #[test]
+    fn documents_resolve_from_their_project_root() {
+        let root = std::env::temp_dir().join(format!("fastc-semantic-project-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("shop");
+        std::fs::create_dir_all(project.join("cart")).unwrap();
+        std::fs::write(project.join("fastc.toml"), "[package]\nname = \"shop\"\n").unwrap();
+        std::fs::write(project.join("cart/price.fc"), "export fn double(x: int) -> int = x * 2\n").unwrap();
+        let entry = project.join("cart/total.fc");
+        let source = "import cart.price.{double}\n\nexport fn total(x: int) -> int = double(x)\n";
+        std::fs::write(&entry, source).unwrap();
+        let workspace = SemanticWorkspace::new(&root, LoadLimits {
+            graph: GraphLimits { nodes: 4, edges: 4, depth: 4 },
+            source_bytes: 4096,
+        }, b"project-v1").unwrap();
+        let canonical = std::fs::canonicalize(&project).unwrap();
+        assert_eq!(workspace.module_root(&entry), canonical);
+        let disk = workspace.capture(&entry, &BTreeMap::new()).unwrap();
+        assert!(disk.validate().is_ok());
+        let mut docs = Documents::new(4, 4096);
+        docs.open(workspace.document_path(&entry).unwrap(), 1, source.replace("double(x)", "triple(x)")).unwrap();
+        let edited = workspace.capture_documents(&entry, &docs).unwrap();
+        let errors = edited.revision().validate().unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].diagnostic.message.contains("`triple`"), "{}", errors[0].diagnostic.message);
+        // Without a project the workspace root is where imports start.
+        std::fs::remove_file(project.join("fastc.toml")).unwrap();
+        assert_eq!(workspace.module_root(&entry), std::fs::canonicalize(&root).unwrap());
+        assert!(matches!(workspace.capture(&entry, &BTreeMap::new()), Err(CaptureError::Load(LoadError::Import { .. }))));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

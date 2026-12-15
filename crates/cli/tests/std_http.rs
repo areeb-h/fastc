@@ -255,6 +255,63 @@ fn main() {
     assert!(answer.ends_with("user 4"), "{answer}");
 }
 
+/// `fastc docs --openapi` follows the routes through `same_origin()` and
+/// `cors(…)`, which keep them as they are, and through the program's own
+/// functions taking a table and returning one built from it.
+#[test]
+fn docs_openapi_follows_same_origin_cors_and_wrapping_functions() {
+    let app = r#"import std.http.{get, post, serve, same_origin, cors, openapi, problem, Route}
+
+type Db(name: str)
+
+type Missing(id: int)
+
+type Note(id: int, text: str)
+
+fn list(_db: Db) -> [Note] fails Missing = []
+
+fn create(_db: Db, input: Note) -> Note = input
+
+fn notes() -> [Route[Db, Missing]] = same_origin([
+    get("/notes", list),
+    post("/notes", create)
+])
+
+fn guarded(rs: [Route[Db, Missing]]) -> [Route[Db, Missing]] = rs.cors(["https://app.example"]).mount("/api")
+
+fn joined[S, E](rs: [Route[S, E]], extra: [Route[S, E]]) -> [Route[S, E]] {
+    both = [rs, extra].flatten()
+    both.same_origin()
+}
+
+fn open() -> Db fails Missing = Db(name: "app")
+
+fn main() {
+    print(openapi(notes().same_origin(), title: "Notes", version: "1"))
+    serve(joined(guarded(notes()), [get("/health", list)]), open, e => problem(500, "no {e.id}")) catch _ => print("net")
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("fastc-docs-openapi-guards-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("app.fc");
+    std::fs::write(&src, app).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").args(["docs", "--openapi"]).arg(&src).output().unwrap();
+    let doc = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    for needle in [
+        r#""paths":{"/api/notes":{"get":{"operationId":"list""#,
+        r#""post":{"operationId":"create""#,
+        r#""/health":{"get":{"operationId":"list""#,
+        r#""Note":{"type":"object""#,
+    ] {
+        assert!(doc.contains(needle), "{needle} in {doc}");
+    }
+    // `openapi(…)` in the program follows them too, when compiling.
+    let run = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").args(["check"]).arg(&src).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `fastc docs --openapi` checks the program and writes what it serves:
 /// nothing runs, so `open`, which would print, is never called (ADR 0062
 /// sections 4 and 5).

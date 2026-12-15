@@ -239,6 +239,11 @@ impl Checker<'_> {
             _ => None,
         };
         let Some(&(id, tag)) = self.ctors.get(name) else {
+            if let Some((message, help)) = self.renamed_variant(name, own) {
+                self.err(p.span, message, help);
+                self.declare_as_error(cx, p);
+                return HPat::Wild;
+            }
             let help = own
                 .and_then(|id| near_match(name, self.types[id].variants.iter().map(|v| v.name.as_str())))
                 .map(|m| format!("did you mean `{m}`?"))

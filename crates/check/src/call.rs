@@ -66,8 +66,20 @@ impl Checker<'_> {
             self.err(name_span, format!("`{name}` is not in scope here"), help);
             return err;
         }
+        let unknown = self.lookup(cx, name).is_none()
+            && !self.extern_index.contains_key(name)
+            && !self.fn_index.contains_key(name)
+            && !BUILTIN_FNS.contains(&name);
+        if let Some((message, help)) = self.renamed_variant(name, None).filter(|_| unknown) {
+            for a in args {
+                self.expr(cx, &a.value, None);
+            }
+            self.err(name_span, message, help);
+            return err;
+        }
         // Functions declared with `fn` take arguments by name too (ADR 0055).
-        let named_ok = self.lookup(cx, name).is_none() && !self.extern_index.contains_key(name) && self.fn_index.contains_key(name);
+        // An unknown name's labels are read here; the error says it's unknown.
+        let named_ok = unknown || (self.lookup(cx, name).is_none() && !self.extern_index.contains_key(name) && self.fn_index.contains_key(name));
         let mut by_position = true;
         let mut named = Vec::new();
         let mut positional = Vec::new();
@@ -156,6 +168,9 @@ impl Checker<'_> {
         }
         for a in args {
             self.expr(cx, a, None);
+        }
+        for a in named {
+            self.expr(cx, a.value, None);
         }
         let help = match name {
             "println" | "printf" | "puts" | "echo" | "log" | "console" | "printLn" => "use `print(…)`".to_string(),

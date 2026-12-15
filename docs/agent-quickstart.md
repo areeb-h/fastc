@@ -308,9 +308,9 @@ type decoded from JSON (415 for another content type, 400 when it doesn't decode
 nothing (204), e.g. `fn create(db: Db, input: NewTask) -> TaskView fails SqlError`.
 `openapi(routes, title: "Tasks")` is the OpenAPI 3.1 description of a table as served (paths with
 mounts, parameters, bodies, results and their schemas with `json(…)` options), written when compiled:
-the table must be built from route calls, `mount`, `through` and functions returning one, and the title
-written out. `fastc docs --openapi app.fc` prints it for the routes `app.fc` passes to `serve`, from
-checking alone: nothing runs.
+the table must be built from route calls, `mount`, `through`, `flatten`, `same_origin()`, `cors(…)` and
+functions returning one (a function taking a table and wrapping it is followed into), and the title written out.
+`fastc docs --openapi app.fc` prints it for the routes `app.fc` passes to `serve`, from checking alone: nothing runs.
 A table's type lists every error its routes can fail with. Serve with `serve(routes: …, state: () =>
 open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and `[a, b].flatten()`
 combine tables; a method and path routed twice, or two patterns matching the same paths, is an error
@@ -662,7 +662,8 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   TLS is `connect(url, insecure_local: true)`.
 - `import std.sqlite.{Db, SqlError}`: "std.sqlite has no `SqlError`"; `Sql`, `SqlError`, `Value`, `trusted`,
   `contains` and `retryable` are std.sql's: `import std.sqlite.{Db, open}` and `import std.sql.{SqlError}`.
-  An error the language has no kind for is `Engine(code, message)`, not `Other`.
+  An error the language has no kind for is `Engine(code, message)`, not `Other`: `Other(code: …)` in a match or a
+  call says "`Other` was renamed: std.sql's SqlError has `Engine(code: str, message: str)`"; `code` is now text.
 - `parse("{…}")`, `parse("urn:uuid:…")` or `parse` of 32 digits without hyphens: refused with a `Form` error
   saying how to read it; `parse` reads canonical text only, `parse_urn` and `parse_hex` the others by name.
 - `u.hi` or `Uuid(hi:, lo:)` outside std.uuid: refused; `Uuid` is sealed and opaque. Use `u.bytes()` and
@@ -682,7 +683,9 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
 
 ## Boundaries
 Local modules work with run, check and build (experimental, ADR 0065): `import geo.shapes` loads geo/shapes.fc
-from the entry file's folder. Definitions are private unless written `export fn` or `export type`.
+from the project's folder (the nearest at or above the file with fastc.toml), else from the entry file's folder, so
+a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
+settings as the project's build does. Definitions are private unless written `export fn` or `export type`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and

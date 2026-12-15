@@ -122,7 +122,7 @@ a v0.2.0 or v0.2.1 server that reads a form with a number field.
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 4.1 | Imports resolve from the entry file's folder, so a module in a subfolder that imports another fails when checked alone. Resolve from the project root (`fastc.toml`). | Golden project with `src/` subfolders, checked from any file |
+| 4.1 | Done: a file checked alone resolves imports from its project's root, the nearest folder with `fastc.toml` (CLI, `check-buffer` and the language server); databases and `[log]` come from the same project. | `crates/cli/tests/editor_buffer.rs` checks a project's subfolder files from the root and from the subfolder |
 | 4.2 | `fastc.toml` accepts only `name` and `version`; allow `entry = "src/main.fc"`. | `fastc run` with no file uses it |
 | 4.3 | `fastc test main.fc` silently skips other modules' tests. Run imported modules' tests, or say how many were skipped and point to `fastc test`. | Test output names the count |
 
