@@ -24,11 +24,43 @@ fn scratch() -> PathBuf {
 
 const FLAGS: &[&str] = &["-std=gnu11", "-ffp-contract=off", "-O1", "-w"];
 
+/// `fastc build --debug`'s instrumentation: sanitizers, and the runtime's
+/// leak tracker (`fc_rt_init(true)`), which exits 70 on any leak. Where
+/// the C compiler can't link the sanitizers (a Clang without its runtime
+/// libraries), the leak tracker alone.
+fn debug_flags() -> &'static [&'static str] {
+    static FLAGS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    FLAGS.get_or_init(|| {
+        let sanitizers = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"];
+        let probe = scratch().join("probe.c");
+        std::fs::write(&probe, "int main(void) { return 0; }\n").unwrap();
+        let linked = Command::new(cc()).args(sanitizers).arg(&probe).arg("-o").arg(scratch().join("probe"))
+            .output().is_ok_and(|o| o.status.success());
+        if !linked {
+            eprintln!("note: {} can't link the sanitizers; debug runs use the leak tracker alone", cc());
+        }
+        let mut f = vec!["-std=gnu11", "-ffp-contract=off", "-O0", "-w", "-DFC_DEBUG"];
+        if linked {
+            f.extend(sanitizers);
+        }
+        f
+    })
+}
+
 /// The runtime's objects, compiled once per test process.
 fn runtime() -> &'static [PathBuf] {
     static OBJS: OnceLock<Vec<PathBuf>> = OnceLock::new();
-    OBJS.get_or_init(|| {
-        let out = scratch().join("rt");
+    OBJS.get_or_init(|| runtime_with(FLAGS, "rt"))
+}
+
+fn debug_runtime() -> &'static [PathBuf] {
+    static OBJS: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    OBJS.get_or_init(|| runtime_with(debug_flags(), "rt-debug"))
+}
+
+fn runtime_with(flags: &[&str], dir: &str) -> Vec<PathBuf> {
+    {
+        let out = scratch().join(dir);
         std::fs::create_dir_all(&out).unwrap();
         let src = Path::new(ROOT).join("runtime/src");
         let mut objs = vec![];
@@ -36,14 +68,14 @@ fn runtime() -> &'static [PathBuf] {
             let p = entry.unwrap().path();
             if p.extension().is_some_and(|e| e == "c") {
                 let o = out.join(p.file_stem().unwrap()).with_extension("o");
-                let st = Command::new(cc()).args(FLAGS).arg("-I").arg(Path::new(ROOT).join("runtime/include"))
+                let st = Command::new(cc()).args(flags).arg("-I").arg(Path::new(ROOT).join("runtime/include"))
                     .arg("-c").arg(&p).arg("-o").arg(&o).status().unwrap();
                 assert!(st.success(), "runtime {} failed to compile", p.display());
                 objs.push(o);
             }
         }
         objs
-    })
+    }
 }
 
 fn front(source: &str, name: &str) -> HProgram {
@@ -106,12 +138,16 @@ struct Run {
 }
 
 fn build_and_run(c: &str, tag: &str) -> Run {
+    build_and_run_with(c, tag, FLAGS, runtime())
+}
+
+fn build_and_run_with(c: &str, tag: &str, flags: &[&str], rt: &[PathBuf]) -> Run {
     let dir = scratch();
     let src = dir.join(format!("{tag}.c"));
     let bin = dir.join(tag);
     std::fs::write(&src, c).unwrap();
-    let out = Command::new(cc()).args(FLAGS).arg("-I").arg(Path::new(ROOT).join("runtime/include"))
-        .arg(&src).args(runtime()).arg("-lm").arg("-o").arg(&bin).output().unwrap();
+    let out = Command::new(cc()).args(flags).arg("-I").arg(Path::new(ROOT).join("runtime/include"))
+        .arg(&src).args(rt).arg("-lm").arg("-o").arg(&bin).output().unwrap();
     assert!(out.status.success(), "{tag}: C compile failed:\n{}", String::from_utf8_lossy(&out.stderr));
     let out = Command::new(&bin).output().unwrap();
     Run {
@@ -439,4 +475,148 @@ fn the_verifier_refuses_unproven_bounds() {
     let (xs, ys) = (g.params[0], g.params[1]);
     g.blocks[0].insts.insert(0, inst(xs, Op::Copy(ys)));
     assert!(verify(&g, &prog).unwrap_err().0.contains("array register is assigned"));
+}
+
+/// Slice 3's releases are right: in a debug build (sanitizers and the
+/// runtime's leak tracker) every program not named for a panic runs the
+/// same with its NIR functions, without a sanitizer report or a leak
+/// (exit 70), so no array leaks, is released twice or is used after its
+/// release. (`bits` panics on purpose, before its program ends.)
+#[test]
+fn nir_functions_free_every_array_once() {
+    for (name, source) in programs().into_iter().filter(|(n, _)| !n.starts_with("panic_")) {
+        let file = format!("{name}.fc");
+        let prog = front(&source, &file);
+        let base = fastc_emit_c::emit(&prog, &file);
+        let lowered = mixed(&prog, &base, &mut |_| {});
+        let want = build_and_run_with(&base, &format!("{name}-c-debug"), debug_flags(), debug_runtime());
+        let got = build_and_run_with(&lowered.c, &format!("{name}-nir-debug"), debug_flags(), debug_runtime());
+        assert_eq!(got, want, "{name}: NIR functions changed the debug build's behaviour");
+        assert!(matches!(want.code, Some(0 | 101)) && !want.stderr.contains("Sanitizer"), "{name}: {want:?}");
+        if name == "owned" {
+            assert_eq!(got.code, Some(0), "{got:?}");
+        }
+    }
+}
+
+fn owned_fn(name: &str) -> (HProgram, NFn) {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "owned").unwrap();
+    let prog = front(&source, "owned.fc");
+    let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+    let f = lower(&prog, index).unwrap();
+    verify(&f, &prog).unwrap();
+    (prog, f)
+}
+
+/// Positions of the instructions matching `p`.
+fn find(f: &NFn, p: impl Fn(&Op) -> bool) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    for (b, blk) in f.blocks.iter().enumerate() {
+        for (i, x) in blk.insts.iter().enumerate() {
+            if p(&x.op) {
+                out.push((b, i));
+            }
+        }
+    }
+    out
+}
+
+/// The debug build's leak check can fail: the same function with one
+/// release left out, not verified, leaks and exits 70.
+#[test]
+fn a_leak_is_caught() {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "owned").unwrap();
+    let prog = front(&source, "owned.fc");
+    let base = fastc_emit_c::emit(&prog, "owned.fc");
+    let index = prog.fns.iter().position(|f| f.name == "early").unwrap();
+    let mut f = lower(&prog, index).unwrap();
+    let (b, i) = find(&f, |op| matches!(op, Op::Release(_)))[0];
+    f.blocks[b].insts.remove(i);
+    let c = splice(&base, &fastc_nir::lower::c_name(&prog.fns[index]), &to_c(&f, &prog)).unwrap();
+    let run = build_and_run_with(&c, "leak-nir-debug", debug_flags(), debug_runtime());
+    assert_eq!(run.code, Some(70), "a leak wasn't reported: {run:?}");
+}
+
+/// The ownership check is the verifier's, not the lowering's: each
+/// corruption below would leak, release twice or use a released array.
+#[test]
+fn the_verifier_refuses_ownership_errors() {
+    let refuse = |prog: &HProgram, g: NFn, what: &str, says: &str| {
+        let e = verify(&g, prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+    let (prog, f) = owned_fn("early");
+    let releases = find(&f, |op| matches!(op, Op::Release(_)));
+    assert!(releases.len() >= 4, "{f}");
+
+    // Each release left out: a leak at a return or a join that disagrees.
+    for &(b, i) in &releases {
+        let mut g = f.clone();
+        g.blocks[b].insts.remove(i);
+        let e = verify(&g, &prog).expect_err("a release left out");
+        assert!(e.0.contains("leak") || e.0.contains("entered holding"), "{}", e.0);
+    }
+
+    // A release done twice.
+    let mut g = f.clone();
+    let (b, i) = releases[0];
+    let again = g.blocks[b].insts[i].clone();
+    g.blocks[b].insts.insert(i, again);
+    refuse(&prog, g, "a second release", "holds no array");
+
+    // A read after the release.
+    let (prog, f) = owned_fn("cow");
+    let mut g = f.clone();
+    let (b, i) = find(&f, |op| matches!(op, Op::Release(_)))[0];
+    let Op::Release(a) = g.blocks[b].insts[i].op else { unreachable!() };
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[b].insts.insert(i + 1, inst(n, Op::ArrLen(a)));
+    refuse(&prog, g, "a use after release", "holds no array");
+
+    // An owned array overwritten while it still holds one.
+    let mut g = f.clone();
+    let (b, i) = find(&f, |op| matches!(op, Op::ArrNew))[0];
+    let dst = g.blocks[b].insts[i].dst.unwrap();
+    g.blocks[b].insts.insert(i + 1, inst(dst, Op::ArrNew));
+    refuse(&prog, g, "an overwrite", "would leak");
+
+    // A borrowed parameter pushed to, released or returned.
+    let (prog, f) = owned_fn("same");
+    let xs = f.params[0];
+    for (op, says) in [(Op::Release(xs), "borrowed parameter"), (Op::ArrPush(xs, xs), "")] {
+        let mut g = f.clone();
+        g.blocks[0].insts.insert(0, fastc_nir::Inst { dst: None, op, line: 0 });
+        let e = verify(&g, &prog).expect_err("a change to a parameter");
+        assert!(e.0.contains(says), "{}", e.0);
+    }
+    let mut g = f.clone();
+    let shares = find(&g, |op| matches!(op, Op::ArrShare(_)));
+    let (b, i) = shares[0];
+    g.blocks[b].insts.remove(i);
+    for blk in &mut g.blocks {
+        if let fastc_nir::Term::Ret(Some(r)) = &mut blk.term {
+            *r = xs;
+        }
+    }
+    refuse(&prog, g, "a parameter returned without sharing", "doesn't own");
+}
+
+/// A proven store rests on the same rule as a read: a new array put in
+/// the register inside the loop, after its count was taken, is refused.
+#[test]
+fn the_verifier_refuses_unproven_stores() {
+    let (prog, f) = owned_fn("doubled");
+    let stores = find(&f, |op| matches!(op, Op::ArrSet(_, _, _, _, Check::Proven(_))));
+    assert_eq!(stores.len(), 2, "{f}");
+    let (b, i) = stores[0];
+    let Op::ArrSet(arr, ..) = f.blocks[b].insts[i].op else { unreachable!() };
+    let mut g = f.clone();
+    let t = fresh(&mut g, fastc_nir::NTy::ArrI64);
+    g.blocks[b].insts.splice(i..i, [
+        inst(t, Op::ArrNew),
+        fastc_nir::Inst { dst: None, op: Op::Release(arr), line: 0 },
+        inst(arr, Op::Move(t)),
+    ]);
+    let e = verify(&g, &prog).expect_err("a new array before the store");
+    assert!(e.0.contains("fact not proven") && e.0.contains("without taking its count"), "{}", e.0);
 }
