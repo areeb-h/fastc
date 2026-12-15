@@ -1,9 +1,11 @@
 # ADR 0096: Native code generation without GCC, measured first (NB)
 
 - **Status:** Proposed 2026-12-15; revised the same day after an outside
-  review (section 4) and again after its second round (section 5).
-  Research direction only: nothing is implemented, no
-  command or flag exists, and the C backend stays the only backend.
+  review (section 4) and its second round (section 5); accepted
+  2026-12-15 as a research direction at the owner's direction. NB0's
+  first prototype implemented (section 6), as research: no command or
+  flag exists, nothing in the shipped compiler calls it, and the C
+  backend stays the only backend. NB-A to NB-D not started.
   Numbered 0096 because 0094 (std.fs paths) and 0095 (measured
   meta-optimization) were taken on another branch first.
 - **Builds on:** [ADR 0071](0071-self-hosting.md) (self-hosting, whose
@@ -194,6 +196,74 @@ against the C backend. It doesn't start native code (NB1), and it
 doesn't touch the self-hosting slices beyond the SH7 dependency noted
 below.
 
+### 6. NB0 prototype 1: an int-and-bool IR, checked against the C backend
+
+`crates/nir` (`fastc_nir`, research, not a dependency of anything)
+holds the first slice of NB0:
+
+- **The IR.** Numbered registers, one type each (`i64` or `bool`; not
+  SSA), basic blocks ending in one jump, branch, return or trap. Every
+  operation that can panic carries `Checked` or `Proven(rule)`.
+- **Lowering** from checked HIR, for functions whose values are all
+  `int` or `bool`: assignment, compound assignment, `if`, `while`,
+  `for` over `a..b` and `a..=b`, `break`, `continue`, `return`, integer
+  and bitwise operators, comparisons, `and`, `or`, `not`, calls to
+  functions of that kind, and `print` of one `int`. Anything else is
+  refused with a reason, and the function stays on the C backend.
+- **One proof rule**, `RangeStep`: a range loop's counter step can't
+  overflow, because the counter was below a bound that nothing in the
+  loop changes. The C backend relies on the same fact (its `i++`).
+- **A verifier** that checks the IR alone: types, block structure, call
+  signatures, that every register is assigned on every path before it
+  is read, and each fact re-proved from its rule (the guard's `v < e`
+  edge, dominance of the step, the definitions of `v`, `e` and the
+  constant). Facts aren't trusted.
+- **Lowering to C** with the C backend's runtime checks and lines, and a
+  proven check as wrapping unsigned arithmetic, never an assumption the
+  C compiler may exploit: a wrong fact gives a wrong value, which the
+  differential test sees, and no undefined behaviour.
+
+`crates/nir/tests/differential.rs` splices each lowered function into
+the C backend's own output in place of that backend's definition, so a
+program runs part on NIR and part on the C backend, the way a native
+backend would be introduced one function at a time, and compares
+stdout, stderr and exit status with the C backend alone. Results
+(GCC 13.3.0 and Clang 18.1.3, `RUSTFLAGS="-D warnings"`):
+
+- 17 programs, 35 functions, all lowered: arithmetic, Euclidean `//`
+  and `%` on every sign, recursion, short-circuit `and` and `or` with
+  printing operands, `break` and `continue`, range loops ending at
+  `i64::MAX` and starting at `i64::MIN`, and one program per panic
+  (overflow of `+`, `-`, `*` and unary `-`, division and remainder by
+  zero, `MIN // -1`, shifts out of range, an overflow inside a range
+  loop). 16 behave identically.
+- **The 17th found a C backend bug.** `a * a + b * b` with both products
+  overflowing: the language spec evaluates operands left to right and
+  stops at the first panic, so the left product must be reported. The
+  C backend emits `fc_add(fc_mul(a, a, …), fc_mul(b, b, …), …)`, and C
+  leaves the order of arguments unspecified: a GCC 13 build reports the
+  right product, a Clang 18 build the left (checked with `fastc run` and
+  `CC=gcc` and `CC=clang`). NIR follows the spec. `tests/golden/evaluation_order.fc`
+  covers operands that are calls and failures, which the C backend
+  hoists into temporaries, but not two panicking arithmetic operands.
+  The test records the case and requires NIR's spec answer; fixing the
+  C backend is separate work.
+- **A deliberate miscompile is caught** (one checked add turned into a
+  subtract), and the verifier refuses five corrupted facts (a checked
+  add marked proven, a `<=` guard, the counter or the bound assigned in
+  the body, a step of 2), a read before assignment and a mistyped
+  constant.
+- **Reach over the repository is small, as expected:** of the 73
+  single-file programs under `examples/`, `tests/programs/` and `bench/`
+  that check on their own (128 functions), 9 functions are in the
+  subset; their mixed C compiles. Refusals are led by arrays (57 of
+  them across values, parameters and results), then failing functions
+  (9), floats and strings. Arrays, with bounds checks, are where a
+  second slice and a second proof rule would reach most code.
+
+What it doesn't show: anything about build time or code quality, since
+its C goes through GCC like the C backend's; native code is NB1's.
+
 ## Consequences
 
 - No user-visible change from this ADR. NB-A and NB-B each need an
@@ -219,6 +289,9 @@ below.
 - Whether NB-A should be `-O0` (fastest build) or `-O1` (1.27× rather
   than 2.64× slower code, at 2.6× the build time of `-O0` on this
   program).
+- How a fact's rule should be written down for facts the checker proves
+  (ownership, ranges from ADR 0012) rather than the IR's own shape:
+  prototype 1's only rule is re-proved from the IR itself.
 - Whether NB-D's facts change run time measurably on real workloads, or
   GCC already finds most of them.
 - Whether NB0's IR should be written in Rust first, or in Fastc as part

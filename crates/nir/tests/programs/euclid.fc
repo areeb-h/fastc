@@ -1,0 +1,25 @@
+# Euclidean // and % on every sign combination, and gcd.
+fn gcd(a: int, b: int) -> int {
+    mut x = a
+    mut y = b
+    while y != 0 {
+        t = x % y
+        x = y
+        y = t
+    }
+    return x
+}
+
+fn main() {
+    for a in -7..=7 {
+        for b in -3..=3 {
+            if b == 0 {
+                continue
+            }
+            print(a // b)
+            print(a % b)
+        }
+    }
+    print(gcd(1071, 462))
+    print(gcd(-48, 18))
+}

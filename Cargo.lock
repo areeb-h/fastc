@@ -33,5 +33,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastc_nir"
+version = "0.2.4"
+dependencies = [
+ "fastc_check",
+ "fastc_emit_c",
+ "fastc_syntax",
+]
+
+[[package]]
 name = "fastc_syntax"
 version = "0.2.4"

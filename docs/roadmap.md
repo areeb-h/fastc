@@ -259,12 +259,18 @@ variants of it as Rust does (gate stage, faster, informal); it led to `a.min(b)`
 A proposal to replace GCC with a native backend (NB0–NB9) was measured
 first: on the self-hosted parser, 8.3 s of a 9.3 s cold build is GCC's
 optimizer at `-O3`, and reading the generated C is 0.18 s of it.
-[ADR 0096](adr/0096-native-code-generation.md) (proposed, nothing
+[ADR 0096](adr/0096-native-code-generation.md) (accepted as research; at first nothing
 implemented) orders a fast unsanitized development build and parallel C
 units ahead of a typed low-level IR (NB0) and native code; the C backend
 and GCC stay. A review asked whether Fastc's facts could replace GCC's
 work: alias and range analysis is about 15% of GCC's `-O3` time on that
-program, so NB-D first emits those facts into the C and measures them.
+program, so NB-D first emits those facts into the C and measures them. ADR 0096 was accepted as a research
+direction the same day. NB0's first prototype (`crates/nir`, research) lowers
+int-and-bool functions to a fact-carrying IR, verifies its one proof rule and
+runs them spliced into the C backend's output on 17 programs under GCC and
+Clang. It found that the C backend reports the wrong one of two overflowing
+operands under GCC (C's unspecified argument order, against the spec's
+left-to-right rule); that fix is pending.
 
 ## Where we were (2026-12-09)
 

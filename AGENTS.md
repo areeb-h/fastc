@@ -84,6 +84,9 @@ offsets.
 components, checked against the Rust ones by `scripts/self-host-lexer.sh`,
 `scripts/self-host-parser.sh`, `scripts/self-host-diag.sh` and
 `scripts/self-host-fmt.sh`.
+`crates/nir` holds native-backend research (ADR 0096 NB0): an int-and-bool
+IR with checked proof facts, lowered back to C and compared against the C
+backend by `cargo test -p fastc_nir`; nothing in the shipped compiler uses it.
 The Rust compiler in `crates/` is authoritative; a change to a ported Rust
 component's output must change its Fastc port in the same batch.
 Keep dependencies offline unless fetching is authorized. Inspect examples

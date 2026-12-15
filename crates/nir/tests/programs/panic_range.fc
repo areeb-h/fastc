@@ -1,0 +1,10 @@
+# An overflow inside a range loop's body, not in its step.
+fn main() {
+    max = 9223372036854775807
+    mut acc = max - 5
+    for i in 0..10 {
+        acc += 1
+        print(i)
+    }
+    print(acc)
+}
