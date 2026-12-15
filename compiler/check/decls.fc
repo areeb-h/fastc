@@ -366,7 +366,7 @@ fn key_problem(c: C, t: mut Types, id: int) -> str {
     }
 }
 
-fn map_key(c: mut C, t: mut Types, key: int, start: int, end: int) {
+export fn map_key(c: mut C, t: mut Types, key: int, start: int, end: int) {
     if c.types.count() < c.type_names.count() {
         c.map_keys.push((key, start, end))
         return

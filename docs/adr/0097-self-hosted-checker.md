@@ -198,7 +198,7 @@ construct at all. Each function is checked or skipped on its own:
 
 - **Per-function skips.** A function that uses a construct a later step
   or sub-slice ports prints `fn NAME skip REASONS`: the reasons of its
-  outermost such constructs (`method`, `map`, `match`, `call`,
+  outermost such constructs (`method`, `map`, `catch`, `call`,
   `fails`, `generic`, …), sorted. The rule reads only the tree and the
   file's names (its functions, types and variants), so each side
   decides it alone: `compiler/check/slice.fc` for the port, and
@@ -353,6 +353,154 @@ an optional is taken).
   harness's cost, not that the port checks faster than Rust; a fair
   comparison needs both sides to check the same functions, which they
   will once SH4 covers every construct.
+
+**Fourth step.** `match` and patterns (matching.rs): every pattern
+form (`_`, names, integers and integer ranges, bytes and byte ranges,
+bools, strings, `none`, a present value on a `T?`, variants and records
+by field name, by shorthand and by position, nested patterns, `|` and
+tuples) with each refusal: a name already declared, a pattern of the
+wrong type, an integer that doesn't fit a fixed width, an empty range,
+`none` on a type that can't be `none`, `|` naming values, a tuple of
+the wrong length, an unknown variant (with a near name or the variant
+list), a variant of another type, an unknown or repeated field, fields
+by name and by position mixed, the wrong count by position and a
+field's name in another field's place. Guards; one type for every arm,
+or the expected `T?`; a `match` as a value, as a statement, with block
+arms that give their last line (ADR 0075) or leave, and refused when
+bound with no value. Both checks built on usefulness (Maranget):
+an arm that can never match and the values a `match` misses, each
+with its help, skipped once a pattern has an error. The port's names
+declared after a pattern error (`declare_as_error`) now follow every
+pattern form, loops included. The skip rule walks a `match` (its
+value, then each arm's guard and body) instead of skipping it.
+
+Inside an arm, the skip rule counts the names its pattern binds, and
+those its block's statements bind, among the function's bound names,
+on both sides, so calling a function value taken out of a record
+(`Handler(run:) => run(1)`) is skipped as `call-local`, as other local
+calls are.
+
+Not ported: the help for a std variant's old name (qualified.rs's
+`renamed_variant`, `Other` for std.sql's `Engine`), which applies only
+to a type from a std module; SH4 skips every file that imports one, so
+no checked function can reach it. It comes with SH4e's modules.
+
+- The corpus gained `matching.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 601 files (280 skipped), 342 functions checked and 581
+  skipped, 448 diagnostics, identical (from 292 functions checked);
+  after merging main (a new golden file): 602 files (281 skipped), 342
+  checked and 582 skipped, 448 diagnostics, identical.
+  The repository was identical on its first run; the corpus found two
+  real differences, both fixed in the port: the help for an unused
+  name bound by a field (`leave `r` out of the pattern …`, which
+  needs the local to remember its field) and the refusal of a `match`
+  bound to a name when a block arm gives no value.
+- Twenty changes, each made alone, all failed the comparison in the
+  end: unreachable arms not reported; guarded arms counted as covering;
+  the two ordinals of a field in another's place swapped; empty
+  `a..a` ranges allowed; a variant's fields specialised into the wrong
+  column; absent and partly handled constructors swapped; `T?` given no
+  constructors; a pattern name shadowing a local allowed; `|` allowed to
+  name values; the field help of an unused field name lost; a statement
+  `match` taken as a value; names declared after a pattern error
+  reported unused; a tuple pattern's length unchecked (the port then
+  crashed); the `match` binding message lost; and, in the skip rule,
+  pattern names and shorthand field names not counted as bound. Three
+  survived until the corpus gained a case each: a block arm ending in
+  `continue` (a `match` in a loop), a `match` expected to give nothing
+  but not a statement (a function whose body is a `match`), and a
+  plain pattern name called as a function. Two were first written so
+  that they didn't compile (an unused variable), which proves nothing,
+  and were rewritten: patterns with errors still checked for
+  usefulness, and integers not checked against a fixed width. All were
+  reverted.
+- Time, the 601 files in one process: Rust 104 ms, Fastc 61 ms,
+  measuring different work as the third step explains.
+
+**Fifth step.** Unpacking (unpack.rs) and tuple assignment
+(tuple_assign.rs, ADR 0102): `(a, b) = value` and `mut (a, b) = value`
+with nesting and `_`, held in a hidden local and read part by part;
+`for` with a tuple pattern over an array and over a map's pairs (`for
+(k, v) in m`, as `pairs()`); and `(a, xs[i], p.f, m[k]) = …` assigning
+existing variables and places, the places' operands held first, then
+each written-out part, then the assignments, left to right. Each
+refusal: a name twice, a name already declared (with the `mut` help),
+a value that gives nothing, a tuple of the wrong length or a value that
+isn't a tuple, an immutable variable or place, a part that doesn't fit
+its target, a loop over a range with a tuple, a pattern that might not
+match, and a map loop with a pattern that isn't a pair. `set_target`
+and `place_target` are now functions of their own, as in stmt.rs; the
+skip rule counts names unpacked, assigned and bound by loop patterns
+among a function's bound names, and walks these statements instead of
+skipping them (`.enumerate()` and `rows` loops stay skipped, as a
+method call and a failing call).
+
+- The corpus gained `unpacking.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 606 files (281 skipped), 351 functions checked and 585
+  skipped, 487 diagnostics, identical on the first run (from 344
+  functions checked).
+- Twenty changes, each made alone, all failed the comparison in the
+  end: a name twice allowed; the two already-declared helps swapped;
+  `mut (…)` names declared immutable; a longer tuple accepted; a part's
+  path not followed; existing names declared instead of assigned; the
+  hidden local put in scope; a map's pairs not made; unpacked loop names
+  given the variable kind; a range loop's tuple allowed; index operands
+  not held; integer operands held; parts numbered from 0; a written-out
+  tuple not split; a `_` part held; names after an error left
+  undeclared; and, in the skip rule, unpacked and assigned names not
+  counted as bound. Four survived until the corpus gained a case each:
+  the fit message of a place in a tuple assignment and the value of an
+  assignment to an immutable variable's field, and the two skip-rule
+  changes, which first shared a function with a plain binding that
+  skipped it anyway. The value case was a real difference the port had
+  carried since the second step, never covered: the port didn't check
+  the value when the variable was immutable, and Rust does. Moving the
+  check into `place_target` fixed it. All were reverted.
+- Time, the 606 files in one process: Rust 101 ms, Fastc 53 ms,
+  measuring different work as the third step explains.
+
+**Sixth step.** Map literals (map.rs's `map_literal`: `{k: v, …}`, `{}`
+taking the expected type, keys and values typed by the first entry or
+the expected type, every key type checked by decls.fc's `map_key`, a
+repeated constant key refused, including tuple keys), slices of strings
+and arrays (`s[a..b]`, `s[a..]`, `xs[..b]`, as `Text(Slice)`,
+`Text(SliceFrom)`, `ArraySlice` and `ArraySliceFrom`; negative
+literal bounds, bounds that aren't ints and values that can't be sliced
+refused) and a range used as a value, refused without checking its
+bounds. The skip rule walks map literals and slices; a range used as a
+value walks nothing, as Rust checks nothing in it. That finishes SH4b's
+constructs: what functions still skip (method calls, calls of the
+program's functions, failure, generics, lambdas, regions, and `panic`
+messages with holes, `assert` reports included, whose holes take the
+`Log` checks of log calls) belongs to SH4c, SH4d and SH4f.
+
+- The corpus gained `maps.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 608 files (282 skipped), 363 functions checked and 581
+  skipped, 511 diagnostics, identical on the first run (from 351
+  functions checked).
+- Eighteen changes, each made alone, all failed the comparison in the
+  end: `{}` ignoring its expected type; key types unchecked; a value
+  giving nothing allowed; repeated keys allowed; string keys compared by
+  their table entry; tuple keys never equal; key and value types
+  swapped; `s[a..]` given the two-bound builtin; an array slice typed
+  `str`; negative bounds allowed; the two negative-bound helps swapped;
+  bounds not checked as ints (first written so that it didn't compile,
+  then rewritten); slicing an error reported; the range refusal's span;
+  and, in the skip rule, map entries and slice bounds not walked. Two
+  survived until the corpus gained a case each: a first key that
+  doesn't fit an expected key type, and a later value that needs the
+  value type (`[]`). All were reverted.
+- Time, the 608 files in one process: Rust 101 ms, Fastc 61 ms,
+  measuring different work as the third step explains.
 
 ## Consequences
 

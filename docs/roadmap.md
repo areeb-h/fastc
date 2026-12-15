@@ -242,7 +242,7 @@ Released in v0.2.6 (all experimental):
 - **Tests** ([ADR 0093](adr/0093-test-failures-cases-output.md)): T1–T3,
   failure messages, test cases and test output.
 - **Self-hosting** ([ADR 0097](adr/0097-self-hosted-checker.md)): SH4a and
-  SH4b's first three steps (see below).
+  SH4b (see below).
 - **Native code generation** ([ADR 0096](adr/0096-native-code-generation.md)):
   NB0's first two slices, and NB-A as `--fast`
   ([ADR 0103](adr/0103-fast-builds.md)).
@@ -255,7 +255,7 @@ Next:
 - DB7, prepared statement slots, which must beat the text cache;
 - T4, property tests ([ADR 0101](adr/0101-property-tests.md)), pending
   acceptance;
-- the rest of SH4b;
+- SH4c, calls, starting with calls of the program's own functions;
 - the remaining map slices.
 
 ## Self-hosting (SH0–SH10, research)
@@ -289,10 +289,12 @@ parses module paths, orders import graphs and resolves module-level names as
 Rust does, and its loader reads a project's module graph as Rust does (gate
 stages); SH4, the type checker, is designed in
 [ADR 0097](adr/0097-self-hosted-checker.md), SH4a collects declarations
-as Rust does, and SH4b's first three steps check the core of function bodies
+as Rust does, and SH4b checks the core of function bodies
 (statements, operators, literals, `print` and `panic`; then arrays,
 tuples, indexing, fields, places, `for` over arrays and `if let`; then
-building records and variants and `with`) as Rust does (gate
+building records and variants and `with`; then `match` and patterns,
+with exhaustiveness and unreachable arms; then unpacking and tuple
+assignment; then map literals and slices) as Rust does (gate
 stages); it led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), experimental) and to assigning
 tuples to existing variables and places, `(a, b) = (b, a + b)`

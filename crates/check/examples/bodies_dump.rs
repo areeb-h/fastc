@@ -15,7 +15,7 @@ mod file_skip;
 
 use std::collections::{BTreeSet, HashSet};
 
-use fastc_syntax::ast::{self, Else, Expr, ExprKind, FnBody, PatKind, Program, Stmt, StmtKind, StrPart, TypeBody, TypeExpr};
+use fastc_syntax::ast::{self, ArmBody, Else, Expr, ExprKind, FnBody, PatKind, Program, Stmt, StmtKind, StrPart, TypeBody, TypeExpr};
 use fastc_syntax::parser::parse_module;
 use fastc_syntax::SourceFile;
 
@@ -96,10 +96,42 @@ fn binders<'a>(s: &'a Stmt, out: &mut HashSet<&'a str>) {
             }
         }
         StmtKind::For { pat, body, .. } => {
-            if let PatKind::Bind(n) = &pat.kind {
-                out.insert(n);
-            }
+            pattern_binders(pat, out);
             block(body, out);
+        }
+        StmtKind::Destructure { pat, .. } => pattern_binders(pat, out),
+        StmtKind::TupleAssign { target, .. } => target_binders(target, out),
+        _ => {}
+    }
+}
+
+/// The names on the left of a tuple assignment (ADR 0102).
+fn target_binders<'a>(e: &'a Expr, out: &mut HashSet<&'a str>) {
+    match &e.kind {
+        ExprKind::Name(n) => {
+            out.insert(n);
+        }
+        ExprKind::Tuple(items) => items.iter().for_each(|i| target_binders(i, out)),
+        _ => {}
+    }
+}
+
+/// Every name a pattern binds.
+fn pattern_binders<'a>(p: &'a ast::Pat, out: &mut HashSet<&'a str>) {
+    match &p.kind {
+        PatKind::Bind(n) => {
+            out.insert(n);
+        }
+        PatKind::Or(alts) | PatKind::Tuple(alts) => alts.iter().for_each(|a| pattern_binders(a, out)),
+        PatKind::Variant { fields, .. } => {
+            for f in fields {
+                match &f.pat {
+                    None => {
+                        out.insert(&f.name);
+                    }
+                    Some(sub) => pattern_binders(sub, out),
+                }
+            }
         }
         _ => {}
     }
@@ -141,7 +173,7 @@ impl Walk<'_> {
                 self.expr(cond, why);
                 self.block(body, why);
             }
-            StmtKind::For { pat, iter, body } if matches!(pat.kind, PatKind::Bind(_) | PatKind::Wild) => {
+            StmtKind::For { iter, body, .. } => {
                 match &iter.kind {
                     ExprKind::Range { start, end, .. } => {
                         self.expr(start, why);
@@ -151,17 +183,16 @@ impl Walk<'_> {
                 }
                 self.block(body, why);
             }
-            StmtKind::For { .. } => {
-                why.insert("for");
-            }
             StmtKind::Return(v) => {
                 if let Some(v) = v {
                     self.expr(v, why);
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
-            StmtKind::Destructure { .. } | StmtKind::TupleAssign { .. } => {
-                why.insert("destructure");
+            StmtKind::Destructure { value, .. } => self.expr(value, why),
+            StmtKind::TupleAssign { target, value } => {
+                self.expr(target, why);
+                self.expr(value, why);
             }
             StmtKind::Fail(_) => {
                 why.insert("fail");
@@ -273,11 +304,24 @@ impl Walk<'_> {
                 _ => return self.expr(base, why),
             },
             ExprKind::None => return,
-            ExprKind::Map(_) => "map",
+            ExprKind::Map(entries) => {
+                for (k, v) in entries {
+                    self.expr(k, why);
+                    self.expr(v, why);
+                }
+                return;
+            }
             ExprKind::Lambda { .. } => "lambda",
-            ExprKind::Range { .. } => "range",
+            // Refused without checking its bounds.
+            ExprKind::Range { .. } => return,
             ExprKind::Method { .. } => "method",
-            ExprKind::Slice { .. } => "slice",
+            ExprKind::Slice { base, start, end } => {
+                self.expr(base, why);
+                for x in [start, end].into_iter().flatten() {
+                    self.expr(x, why);
+                }
+                return;
+            }
             ExprKind::With { base, fields } => {
                 self.expr(base, why);
                 for (_, _, v) in fields {
@@ -285,7 +329,26 @@ impl Walk<'_> {
                 }
                 return;
             }
-            ExprKind::Match { .. } => "match",
+            ExprKind::Match { scrut, arms } => {
+                self.expr(scrut, why);
+                for a in arms {
+                    // The arm's pattern names and its block's are bound in it.
+                    let mut bound: HashSet<&str> = self.bound.iter().copied().collect();
+                    pattern_binders(&a.pat, &mut bound);
+                    if let ArmBody::Block(b) = &a.body {
+                        b.stmts.iter().for_each(|s| binders(s, &mut bound));
+                    }
+                    let w = Walk { names: self.names, bound: &bound };
+                    if let Some(g) = &a.guard {
+                        w.expr(g, why);
+                    }
+                    match &a.body {
+                        ArmBody::Expr(e) => w.expr(e, why),
+                        ArmBody::Block(b) => w.block(b, why),
+                    }
+                }
+                return;
+            }
             ExprKind::Try(_) => "try",
             ExprKind::Catch { .. } => "catch",
             ExprKind::Sql { .. } => "sql",

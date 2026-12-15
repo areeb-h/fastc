@@ -143,13 +143,24 @@ fn binders(src: str, p: Parser, id: int, out: mut [str]) {
             }
         }
         For => {
-            pat = kid(p, n, 0)
-            if pat.kind == PBind {
-                out.push(src[pat.a..pat.b])
-            }
+            pattern_binders(src, p, kid_id(p, n, 0), out)
             block_binders(src, p, kid_id(p, n, 2), out)
         }
+        Destructure => pattern_binders(src, p, kid_id(p, n, 0), out)
+        TupleAssign => target_binders(src, p, kid_id(p, n, 0), out)
         _ => {}
+    }
+}
+
+# The names on the left of a tuple assignment (ADR 0102).
+fn target_binders(src: str, p: Parser, id: int, out: mut [str]) {
+    n = p.nodes[id]
+    if n.kind == Name {
+        out.push(src[n.a..n.b])
+    } else if n.kind == Tuple {
+        for i in 0..n.count {
+            target_binders(src, p, kid_id(p, n, i), out)
+        }
     }
 }
 
@@ -157,6 +168,30 @@ fn block_binders(src: str, p: Parser, id: int, out: mut [str]) {
     b = p.nodes[id]
     for i in 0..b.count {
         binders(src, p, kid_id(p, b, i), out)
+    }
+}
+
+# Every name a pattern binds.
+fn pattern_binders(src: str, p: Parser, id: int, out: mut [str]) {
+    n = p.nodes[id]
+    match n.kind {
+        PBind => out.push(src[n.a..n.b])
+        POr | PTuple => {
+            for i in 0..n.count {
+                pattern_binders(src, p, kid_id(p, n, i), out)
+            }
+        }
+        PVariant => {
+            for i in 0..n.count {
+                f = kid(p, n, i)
+                if kid(p, f, 0).kind == Missing {
+                    out.push(src[f.start..f.end])
+                } else {
+                    pattern_binders(src, p, kid_id(p, f, 0), out)
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -201,19 +236,14 @@ fn stmt(w: mut W, id: int) {
             block(w, kid_id(p, n, 1))
         }
         For => {
-            pat = kid(p, n, 0)
             iter = kid(p, n, 1)
-            if pat.kind == PBind or pat.kind == PWild {
-                if iter.kind == Range {
-                    expr(w, kid_id(p, iter, 0))
-                    expr(w, kid_id(p, iter, 1))
-                } else {
-                    expr(w, kid_id(p, n, 1))
-                }
-                block(w, kid_id(p, n, 2))
+            if iter.kind == Range {
+                expr(w, kid_id(p, iter, 0))
+                expr(w, kid_id(p, iter, 1))
             } else {
-                add(w, "for")
+                expr(w, kid_id(p, n, 1))
             }
+            block(w, kid_id(p, n, 2))
         }
         Return => {
             if kid(p, n, 0).kind != Missing {
@@ -221,7 +251,11 @@ fn stmt(w: mut W, id: int) {
             }
         }
         Break | Continue => {}
-        Destructure | TupleAssign => add(w, "destructure")
+        Destructure => expr(w, kid_id(p, n, 1))
+        TupleAssign => {
+            expr(w, kid_id(p, n, 0))
+            expr(w, kid_id(p, n, 1))
+        }
         Fail => add(w, "fail")
         IfLet => {
             expr(w, kid_id(p, n, 0))
@@ -329,18 +363,55 @@ fn expr(w: mut W, id: int) {
             }
         }
         NoneLit => {}
-        Map => add(w, "map")
+        Map => {
+            for i in 0..n.count {
+                e = kid(p, n, i)
+                expr(w, kid_id(p, e, 0))
+                expr(w, kid_id(p, e, 1))
+            }
+        }
         Lambda => add(w, "lambda")
-        Range => add(w, "range")
+        # Refused without checking its bounds.
+        Range => {}
         Method => add(w, "method")
-        Slice => add(w, "slice")
+        Slice => {
+            expr(w, kid_id(p, n, 0))
+            for i in 1..3 {
+                if kid(p, n, i).kind != Missing {
+                    expr(w, kid_id(p, n, i))
+                }
+            }
+        }
         With => {
             expr(w, kid_id(p, n, 0))
             for i in 1..n.count {
                 expr(w, p.kids[kid(p, n, i).first])
             }
         }
-        Match => add(w, "match")
+        Match => {
+            expr(w, kid_id(p, n, 0))
+            src = w.src
+            for i in 1..n.count {
+                arm = kid(p, n, i)
+                # The arm's pattern names and its block's are bound in it.
+                outer = w.bound
+                mut more = w.bound
+                pattern_binders(src, p, kid_id(p, arm, 0), more)
+                if kid(p, arm, 2).kind == Block {
+                    block_binders(src, p, kid_id(p, arm, 2), more)
+                }
+                w.bound = more
+                if kid(p, arm, 1).kind != Missing {
+                    expr(w, kid_id(p, arm, 1))
+                }
+                if kid(p, arm, 2).kind == Block {
+                    block(w, kid_id(p, arm, 2))
+                } else {
+                    expr(w, kid_id(p, arm, 2))
+                }
+                w.bound = outer
+            }
+        }
         Try => add(w, "try")
         Catch => add(w, "catch")
         SqlBlock => add(w, "sql")
