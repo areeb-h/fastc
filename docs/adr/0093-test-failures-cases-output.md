@@ -1,7 +1,7 @@
 # ADR 0093: Tests that expect a failure, tests with cases, and the runner's output (T1–T3)
 
-- **Status:** Accepted 2026-12-15. T1 implemented 2026-12-15 (see
-  Implementation status); T2 and T3 not yet.
+- **Status:** Accepted 2026-12-15. T1, T2 and T3 implemented 2026-12-15
+  (see Implementation status).
 - **Revises:** [ADR 0052](0052-tests.md) (`fastc test`), whose
   `tests_and_assert` and `test` entries are Preview since
   [ADR 0070](0070-preview-and-the-road-to-stable.md). Every change here is
@@ -87,26 +87,28 @@ test "a full queue says who is waiting" {
 - `assert EXPR fails` passes when `EXPR` fails with any error;
   `assert EXPR fails PATTERN` passes when the error matches `PATTERN`,
   which is any pattern `match` accepts for that error: a type of the
-  error set (`BadPrice`, `Busy(_)`), with fields (`Busy(9)`,
-  `Gone(why)`). A message may follow, as for any `assert`.
+  error set (`BadPrice`, `Busy(_)`), with fields (`Busy(9)`), or
+  several (`Busy(_) | Gone(_)`). A message may follow, as for any
+  `assert`.
 - `EXPR` must be able to fail: a call whose function `fails`, with no
   `?` or `catch`. Anything else is an error ("`f()` can't fail, so
   `assert … fails` would never pass"). A pattern no error of the set can
   match is an error as well, like an impossible `match` arm.
-- `EXPR` is evaluated once. Names a pattern binds aren't visible after
-  the `assert`; a test that inspects an error's fields further uses
-  `catch`.
+- `EXPR` is evaluated once. Nothing after the `assert` could see a name
+  the pattern binds, so one is refused as never used (write `_`); a test
+  that inspects an error's fields further uses `catch`.
 - **When it doesn't fail as expected,** the report says what happened,
-  shown the way `print` shows it, or by type name when the value can't
-  be printed:
+  shown the way `print` shows it: `nothing` for a call that returns
+  nothing, and the type's name for a value that can't be shown or isn't
+  `Log` (a panic's report is an operational diagnostic, ADR 0063):
 
   ```
-  FAIL prices.fc:12 rejects two dots
-    assert parse_price("1.2.3") fails BadPrice
-    returned: 123
+  FAIL prices.fc:11 rejects two dots
+    panic at prices.fc:12: assert parse_price("1.2.3") fails BadPrice
+      returned: 123
   ```
 
-  or `failed with: Busy(n: 3)` for an error that doesn't match.
+  or `failed with: Busy(waiting: 3)` for an error that doesn't match.
 - It is a statement, like `assert`, and works outside tests as a check
   that panics with the same report. It never catches a panic: a panic
   ends the process (ADR 0052 §3), and `panics "text"` remains the way to
@@ -140,14 +142,15 @@ test "adds" for (a, b, want) in [
   the row:
 
   ```
-  FAIL math.fc:4 adds [3]
-    assert add(a, b) == want
-    left:  -1
-    right: 0
-    case:  (-1, 1, 0)
+  FAIL math.fc:3 adds [2]
+    panic at math.fc:7: assert add(a, b) == want
+      left:  4
+      right: 5
+    case: (2, 2, 5)
   ```
 
-  The `case:` line is shown when the element can be printed.
+  The `case:` line shows the element as written (see Implementation
+  status).
 - `--filter` matches against the full name: `--filter adds` runs every
   case, `--filter "adds [3]"` runs one. The counts count cases.
 - `--json` lists each case as one entry with an added `"case"` key (its
@@ -183,7 +186,7 @@ test "adds" for (a, b, want) in [
     unprintable value) and when it fails with a different error;
   - outside a test, it panics with the same report.
 - Rejections (`err_*.fc`): a call that can't fail, a call with `?`, a
-  pattern no error can match, a binding used after the `assert`.
+  `T?`, a pattern no error can match, a name the pattern binds.
 - The operand is evaluated once (a golden counting calls).
 - The formatter, the self-hosted parser (identical trees on new
   fragments), the agent topic.
@@ -223,6 +226,61 @@ test "adds" for (a, b, want) in [
   `a_module_name_selects_its_file` in `crates/cli/tests/testing.rs`; the
   default output is pinned by `failures_are_reported_in_file_and_line_order`,
   which is unchanged.
+
+**T2, implemented 2026-12-15:**
+- The parser rewrites `assert value fails [pattern] [, message]`, as it
+  rewrites `assert`, into a loop run once:
+  `for _ in 0..1 { panic("assert …\n  returned: {value catch …}") }`.
+  The `catch` leaves the loop on an error; with a pattern it first
+  matches it, `pattern if true => {}` then `_ =>` a `panic` reporting
+  `failed with:` (the guard keeps that arm reachable when the pattern
+  covers every error). One expression kind is new, `Shown`, for what
+  only the checker knows: whether the value can fail, and how a value
+  that is nothing, can't be shown or isn't `Log` is reported.
+- A call that can't fail, one passed on with `?`, and a `T?` are refused
+  with their own help ("`find(1)` is a `T?`, and `none` isn't an
+  error"). A pattern of a type outside the error set is refused as in a
+  `match`.
+- The self-hosted parser keeps the `assert` as written;
+  `compiler/parse_dump.fc` prints the rewriting and its budget walk visits
+  the rewriting's nodes, checked by fragments and three generated budget
+  cases in `scripts/self-host-parser.sh`. The formatter needed no
+  change: it keeps the spacing between words as written.
+- Found and fixed on the way: a valued `match` whose arms are all `_`
+  left its scrutinee unused in the C, and every `fastc test` failed under
+  `FASTC_STRICT=1` on an unused, empty field table; a `panic` message's
+  holes were checked twice, so their errors were reported twice; and the
+  checker now reports identical diagnostics once (a pure side of an
+  `assert` is checked once per copy in its report).
+- ADR 0052 §1's "rejects two dots" now reads
+  `assert parse_price("1.2.3") fails BadPrice`.
+- Tests: goldens `assert_fails`, `panic_assert_fails`,
+  `panic_assert_fails_error`, `err_assert_fails`;
+  `assert_fails_reports_what_happened_instead` in
+  `crates/cli/tests/testing.rs`; `tests/self-host/parser/assert_fails.frag`.
+
+**T3, implemented 2026-12-15:**
+- `TestDecl` holds its cases (the pattern and the array literal's
+  elements). `fastc_syntax::testing::runs` lists what runs as one process
+  each, a test or one case, and both the runner and the test functions
+  follow it, so their numbering can't disagree. A case's function binds
+  the pattern to its element (a name or `_` as `name = value`, a tuple as
+  a destructuring), then runs the body. One more function, never called,
+  holds the cases as the array they were written as, so the elements are
+  checked to share a type, as in a `for` over that array; an element's
+  error is reported once (T2's rule).
+- The `case:` line shows the element **as written**, its whitespace
+  collapsed, after the failure's output, rather than its value: the
+  runner knows the text without running the case, and the row is what
+  the reader edits. A value printed by the case's process would add a
+  protocol for a line the source already gives.
+- The pattern is refused where a `for` refuses it: only names, `_` and
+  tuples of them ("this pattern might not match").
+- `fastc symbols --json` gives each test a `cases` count, or `null`
+  (`docs/formats.md`).
+- Tests: `each_case_is_a_test_of_its_own` and
+  `cases_are_an_array_literal_of_one_type` in
+  `crates/cli/tests/testing.rs`; `tests/self-host/parser/test_cases.frag`.
 
 ## Later slices (not decided here)
 

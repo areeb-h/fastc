@@ -892,6 +892,7 @@ static void test_resource_metrics(void) {
 #include "string_views.h"
 #include "regions.h"
 #include "array_kinds.h"
+#include "map_layout.h"
 
 /* Integers formatted for output, against snprintf at every digit count's
  * edges and at the ends of the range. */
@@ -923,6 +924,7 @@ int main(void) {
     RUN(test_pair_distance);
     RUN(test_map_model);
     RUN(test_maps);
+    RUN(test_map_layout);
     RUN(test_split_join);
     RUN(test_find_last);
     RUN(test_strings);

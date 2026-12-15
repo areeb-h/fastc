@@ -349,9 +349,10 @@ pub fn run(args: &[String]) -> i32 {
     };
     let rev = revision(&src);
     let mut parsed = fastc_syntax::parser::parse_module(&src);
-    let tests = parsed.0.tests.iter().map(|t| format!("{{\"name\":{},\"line\":{},\"panics\":{}}}",
+    let tests = parsed.0.tests.iter().map(|t| format!("{{\"name\":{},\"line\":{},\"panics\":{},\"cases\":{}}}",
         quote(&t.name), 1 + src[..t.name_span.start as usize].matches('\n').count(),
-        t.panics.as_deref().map_or_else(|| "null".into(), quote))).collect::<Vec<_>>().join(",");
+        t.panics.as_deref().map_or_else(|| "null".into(), quote),
+        t.cases.as_ref().map_or_else(|| "null".into(), |c| c.items.len().to_string()))).collect::<Vec<_>>().join(",");
     fastc_syntax::testing::include(&mut parsed.0);
     if super::has_modules(&parsed) {
         failure("invocation_error", "FC_SYMBOLS_MODULES_UNSUPPORTED"); return 2;

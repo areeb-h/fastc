@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Added (ADR 0093 T3)
+
+- Test cases (experimental): `test "adds" for (a, b, want) in [ … ] { … }`
+  runs each element as a test of its own, named `adds [2]` and located at
+  its row; a failing case shows `case: (2, 2, 4)`. `--filter` selects a
+  test's cases or one case, `--json` adds `"case"`, and `fastc symbols`
+  gives each test's `cases` count.
+
+### Added (ADR 0093 T2)
+
+- `assert value fails [pattern] [, message]` (experimental): passes when
+  the call fails with an error matching the pattern, and otherwise
+  reports what it returned (`returned: 3`, `returned: nothing`) or the
+  error it failed with.
+
+### Fixed
+
+- A valued `match` whose arms are all `_`, and every `fastc test`, no
+  longer fail the C compiler under `FASTC_STRICT=1`.
+- An error in a `panic` message's hole, or in a pure side of an
+  `assert`, is reported once instead of twice or three times.
+
 ### Added
 
 - Phase profile (ADR 0095): with `FASTC_TIMING_FILE` set, the compiler
@@ -87,6 +109,15 @@
 - Inside the compiler, blocks reach their database's engine, which
   builds the schema the migrations make; a test keeps std.sqlite's
   transaction statements equal to the engine's.
+
+### Changed (ADR 0098)
+
+- Smaller small maps: the map header is 64 bytes (was 112) and a map's
+  first entry block holds 2 entries (was 8), growing to 4, 8 and on. A
+  `{str: int}` of 1 or 2 entries takes 151 bytes (was 343), `{}` 88 (was
+  135). Large maps use the same memory; operations on them run about
+  10 more instructions each, with no resolved difference in time.
+  Measurements in ADR 0098.
 
 ### Added (map measurements)
 

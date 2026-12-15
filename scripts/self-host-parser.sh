@@ -48,6 +48,18 @@ mapfile -d '' cases < <(find tests/self-host/parser -name '*.frag' -print0 | sor
     for ((i = 0; i < 23900; i++)); do printf '    assert a == %d\n' "$i"; done
     printf '}\n%%%% file\nfn main() {\n'
     for ((i = 0; i < 13200; i++)); do printf '    assert f(a) == g(%d), "m"\n' "$i"; done
+    # `assert … fails` (ADR 0093 T2): its rewriting by count, then by
+    # depth, running out among the rewritten nodes and in its pattern.
+    printf '}\n%%%% file\nfn main() {\n'
+    for ((i = 0; i < 9000; i++)); do printf '    assert f(a) fails Busy(%d), "m"\n' "$i"; done
+    printf '}\n%%%% file\nfn main() {\n'
+    for ((i = 0; i < 56; i++)); do printf 'while c {\n'; done
+    printf 'assert f(g(x)) fails Busy(Gone(1)), "m {n}"\n'
+    for ((i = 0; i < 56; i++)); do printf '}\n'; done
+    printf '}\n%%%% file\nfn main() {\n'
+    for ((i = 0; i < 55; i++)); do printf 'while c {\n'; done
+    printf 'if c {\n} else {\nassert f(x) fails Busy(_)\n}\n'
+    for ((i = 0; i < 55; i++)); do printf '}\n'; done
     printf '}\n'
     # Types are walked first, functions last statement first: here the
     # budget runs out inside the typed binding.

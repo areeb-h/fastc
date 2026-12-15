@@ -1,0 +1,9 @@
+error: `plain(1)` can't fail, so `assert … fails` would never pass; it is int
+help: assert its value instead: `assert plain(1) == …`
+error: `reserve(1)?` can't fail, so `assert … fails` would never pass; it is int
+help: remove the `?`: `assert … fails` catches the error itself
+error: `find(1)` can't fail, so `assert … fails` would never pass; it is int?
+help: `find(1)` is a `T?`, and `none` isn't an error; test it with `assert find(1) == none`
+error: `Other` is a record, but this is Busy
+error: `n` is never used
+error: `n` is not defined

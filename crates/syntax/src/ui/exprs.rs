@@ -66,7 +66,7 @@ pub fn reads(e: &Expr, out: &mut BTreeSet<String>) {
                 }
                 out.extend(inner);
             }
-            ExprKind::Unary(_, x) | ExprKind::Try(x) => work.push(x),
+            ExprKind::Unary(_, x) | ExprKind::Try(x) | ExprKind::Shown { value: x, .. } => work.push(x),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 work.push(a);
                 work.push(b);
