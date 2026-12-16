@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 /// local behavior, invalid targets, or any dependency on a cycle/unknown
 /// node never enter the queue. No recursive DFS, including on hostile
 /// long call chains. Duplicate edges are legal and balanced individually.
-fn finite_order(edges: &[Vec<usize>], unknown: &[bool]) -> Vec<usize> {
+pub fn finite_order(edges: &[Vec<usize>], unknown: &[bool]) -> Vec<usize> {
     assert_eq!(edges.len(), unknown.len());
     let n = edges.len();
     let mut callers = vec![Vec::new(); n];
