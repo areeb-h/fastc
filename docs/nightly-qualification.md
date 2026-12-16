@@ -1,0 +1,42 @@
+# 0.3.0 nightly qualification (proposed, not achieved)
+
+The current approved design and security guidelines remain authoritative.
+The baseline is the immutable main revision 9873b0876889016d3ffe4b721f1ea40fd32d3da3 (v0.2.9 era). Also compare the latest accepted main at integration, without replacing or weakening the original baseline. No release on a skipped, failed, unexecuted or inconclusive required gate. Do not reset a baseline to hide a regression.
+
+## Failure inventory and countermeasures
+
+| Boundary | Failures to exercise | Required evidence |
+|---|---|---|
+| Scheduler | Lost/duplicate readiness, stale tickets or fd reuse, timer ties/wrap, cancellation before first step and after readiness, nested join deadlock, starvation, zero/full budget, late cleanup | Independent deterministic event model, 200+ seeds, exhaustive small schedules, real epoll faults, no live frames or reservations after join |
+| Memory | Use after free, double release, leaks, RC overflow, alias/COW races, invalid pointer/stride/size, failed allocation, stack exhaustion, region escape | ASan/UBSan, TSan for threads, allocation failure injection, negative checks, debug resource facts |
+| CPU parallel | Thread creation failure, worker exit, nested oversubscription, work stealing races, false sharing, uneven chunks, cancellation during reduction, shared foreign state | 1/2/4/8 worker parity, fixed numerical order when promised, bounded fallback, TSan, stress and scaling |
+| Numerics | Overflow, NaN, infinity, signed zero, subnormals, rounding and reduction order, SIMD tail/misalignment, invalid shape and aliasing | Independent exact or specified tolerance oracle; scalar vs vector vs multicore; no silent fast-math |
+| HTTP | Request/response limits, slow clients, disconnect during write, fragmented requests, stale registration, overload, pipeline ordering, worker shutdown | Fault injection, fuzz, full bounded-load tests, p99 latency and resource caps |
+| PostgreSQL/finance | Unknown commit, concurrent cancellation, partial responses, connection pool exhaustion, transaction overlap, deadlock, retry/idempotency and rounding | ADR 0107/C4 state table, actual DB fault injection; no retry of unknown writes, no false success |
+| Self-hosting | Wrong types or diagnostics, hidden skips, non-deterministic ordering, generic recursion, changed codegen, bootstrap corruption, shared bug in two ports | Exact covered parity, independent oracles, mutation tests, explicit skip accounting, stage2/stage3 reproducibility |
+| Compiler tooling | Parser depth, huge tokens, malformed Unicode, invalid module/cache identity, stale LSP state, nondeterministic builds | Fuzz and resource limits, API/diagnostic compatibility, pinned dependencies, editor/agent examples |
+| Native/FFI | Incorrect alignment/ABI, invalid foreign ownership and callback lifetimes, blocking worker, partial output, untrusted library inputs | C ABI probes, explicit contracts, sanitizer tests, failure injection and scalar fallback |
+| Packaging | Wrong revision/version, incomplete artifacts, accidental latest tag, dependency drift, broken installer, bad hashes | Clean release build, provenance, verified installer, prerelease only and exact SHA |
+
+## Performance contract
+
+The goal is no known regression. Exact zero regression on every possible program cannot be proved by finite measurements. A non-regression decision requires stable measurements and declared detection resolution, not an average speedup hiding a slower workload.
+
+The first paired runner, scripts/nightly-regression.py, builds both production compilers with --locked and --no-default-features. It uses the pinned baseline's unmodified workload sources and identical inputs, warm-up and 15 alternating pairs per case. It compares output and captures wall time, CPU time, RSS and executable size. Each measured resource metric requires a median candidate/baseline ratio at most 1.00 and a median interval upper bound at most 1.02; lower bound above 1.00 is a regression. Otherwise the result is inconclusive and blocks qualification. The interval assumes independent pairs; interference, throttling or unstable results require controlled measurement, not repeated runs until a pass. Size is recorded for review, not automatically gated. The runner covers eight CPU/JSON cases only; it is not full performance certification.
+
+Still required: paired compiler cold/warm/large project and bootstrap benchmarks; allocation counters and instruction counts; direct HTTP throughput/CPU/p50/p99, waiting requests, overload and disconnect; database and scientific workloads, thread scaling and idle CPU; stripped binary and installation/cache footprint. Preserve historical fixtures and independent correctness references. Compare on identical machines and pinned toolchains. An optimization must not change output, failures, cleanup or documented numeric semantics.
+
+## WSL verification
+
+Run in a clean separate worktree with Rust 1.97, GCC, Clang, Python, GNU time, Node and the full gate's oha/taskset prerequisites. Avoid competing workloads and Windows updates; use the Linux filesystem. Record available CPUs and runner conditions. Run:
+
+- bash scripts/parallel-selfhost-baseline.sh
+- cargo test --locked -p fastc --test testing
+- python3 scripts/nightly-regression.py --self-test
+- python3 scripts/nightly-regression.py
+- bash scripts/gate.sh --full (no skipped required stages)
+- python3 scripts/security-lint.py and the repository security workflow
+
+Retain all logs and JSON, including failures and inconclusive evidence. GitHub Actions tests correctness; shared CI timing is useful evidence but not a substitute for controlled release timing. The current nightly workflow does not publish a release. The distribution workflow's accepted tag format must be reviewed before a 0.3.0 prerelease is tagged; do not replace stable v0.2.9.
+
+No component is considered complete by this document alone.
