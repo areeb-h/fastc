@@ -1,19 +1,24 @@
 # Command-line options read into a record whose fields have defaults
-# (ADR 0099), with a usage message on stderr. Tests pass argument lists
+# (ADR 0099), with a usage message on stderr; `--help` prints the text
+# made from the record (`usage[T]`) on stdout. Tests pass argument lists
 # to `options_from`; `fastc run cli_options.fc --port 9000` (or a build)
 # reads the program's own. `--port 9000` and `--port=9000` both work,
 # `--verbose` is a flag, and anything else is refused, naming the option.
-import std.process.{options, options_from, OptionError}
+import std.process.{options, options_from, usage, OptionError}
 
 type Options(port: int = 8080, db: str = "library.db", workers: int = 0, verbose: bool = false)
 
-fn usage(e: OptionError) -> Options {
-    eprint("usage: app [--port N] [--db PATH] [--workers N] [--verbose]: {e.message}")
+fn refused(e: OptionError) -> Options {
+    if e.option == "--help" {
+        print(e.message)
+    } else {
+        eprint("{e.message} (`--help` lists the options)")
+    }
     Options(port: -1)
 }
 
 fn main() {
-    o: Options = options() catch e => usage(e)
+    o: Options = options() catch e => refused(e)
     if o.port < 0 {
         return
     }
@@ -35,4 +40,10 @@ test "refusals name the option" {
     assert bad.db == "--port"
     unknown: Options = options_from(["--prot", "1"]) catch e => Options(db: e.message)
     assert unknown.db == "unknown option `--prot`"
+}
+
+test "help is the usage text" {
+    h: Options = options_from(["--help"]) catch e => Options(db: e.option)
+    assert h.db == "--help"
+    assert usage[Options]("app").contains("  --port <int>     default 8080\n")
 }

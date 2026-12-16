@@ -75,7 +75,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         Err(code) => return code,
     };
     match super::executable_cache::get_or_build(&c, mode) {
-        Ok(bin) => super::exec(&bin, prog_args),
+        Ok(bin) => super::exec(&bin, Path::new(entry), prog_args),
         Err(code) => code,
     }
 }

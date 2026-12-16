@@ -1,0 +1,41 @@
+# `--help` and the usage text (ADR 0099, amended): the text is made from
+# the record's fields, `--help` asks for it, and a record with its own
+# `help` field keeps that field's meaning.
+import std.process.{options_from, usage, OptionError}
+
+type Options(user: str, limit: int?, port: int = 8080, db: str = "library.db", verbose: bool = false, tag: [str] = [], rate: float = 1.5, max_workers: int = 4, args: [str] = [])
+type Bare(dry_run: bool = true, level: float = 1.5)
+type Keyed(internal: int = 7, type_name: str = "a") json(skip: [internal], rename: [type_name: "kind"])
+type Helpful(help: bool = false, topic: str = "")
+
+fn main() {
+    print(usage[Options]("app"))
+    print(usage[Bare]("bare"))
+    print(usage[Keyed]("keyed"))
+    print(usage[Helpful]("helpful"))
+    print(usage[int]("plain"))
+
+    # `--help` is refused with the usage text, so a program that prints its
+    # option errors shows it; the program name's line depends on how the
+    # program was started, so only the lines after it are printed here.
+    o: Options = options_from(["--port", "1", "--help"]) catch e {
+        print(e.option)
+        lines = e.message.split("\n")
+        print(lines[0].starts_with("usage: "))
+        print(lines[1..].join("\n"))
+        Options(user: "?", limit: none)
+    }
+    print(o.user)
+
+    # Only exactly `--help`, and only before `--`.
+    a: Options = options_from(["--user", "x", "--", "--help"]) catch Options(user: "?", limit: none)
+    print(a.args)
+    _b: Options = options_from(["--help=yes"]) catch e {
+        print("refused {e.option}: {e.message}")
+        Options(user: "?", limit: none)
+    }
+
+    # A record with a `help` field reads `--help` into it.
+    h: Helpful = options_from(["--help", "--topic", "files"]) catch Helpful(topic: "?")
+    print(h)
+}

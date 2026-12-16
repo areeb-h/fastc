@@ -119,6 +119,55 @@ fields.
   argument lists to `options_from`.
 - Programs keep full control of usage text: `options` returns an error
   value and prints nothing.
-- Not decided here: short options and `--help` text generated from the
-  type. Both can be added without changing what an accepted command line
-  means.
+- Not decided here: short options. They can be added without changing
+  what an accepted command line means.
+
+## Amendment (2026-12-16): `--help` and `usage`
+
+`usage[T: Decode](program: str) -> str` is the usage text for `T`'s
+options, made from the record's fields:
+
+```
+usage: app [options] [args…]
+
+options:
+  --user <str>         required
+  --limit <int>
+  --port <int>         default 8080
+  --verbose            a flag
+  --tag <str>          may be given more than once
+  --max-workers <int>  default 4
+  --help               show this text
+```
+
+Each option is written as it is given (its key, `json(rename)` applied,
+`json(skip)` fields left out), with its value's type, or none for a
+flag. Its notes say whether it is a flag, may be repeated, is required
+(no default and not optional), or its default: numbers, `bool`, `str`
+(quoted) and arrays of them. A default the compiler can't show as text
+(a record, a call's result) is left out rather than guessed; a flag's
+`false` and an array's `[]` are not shown either, as they are what
+leaving the option out means. `[args…]` is shown when there is an
+`args` field. For a non-record `T` the text is only the first line.
+
+`--help`, given exactly and before `--`, fails `options` with
+`OptionError(option: "--help", message: usage[T](name))`, where `name`
+is the program's file name without its folder (`program` when there is
+none, as under `fastc test`, or it isn't UTF-8). A program that prints
+its option errors so shows the usage text; one that wants it on stdout
+with exit 0 checks `e.option == "--help"`. `options` still prints
+nothing. `--help=…` is refused (`--help` doesn't take a value).
+
+A record with its own `help` field keeps it: `--help` is read into that
+field like any other option and no `--help` line is added, so adding
+this changed no program whose `T` has `help`. For any other `T`, a
+command line holding `--help` was refused before (unknown option) and
+still is, with the usage text as the message: no accepted command line
+changed meaning.
+
+The compiler writes the list `usage` reads (`option_help`, beside
+`option_fields`), each field's key, kind, value type name, default text
+and whether it is required. The default text comes from the field's
+default expression only when it is a literal of a shown type; nothing
+is evaluated to make it. Descriptions for each option are not decided
+here.
