@@ -846,27 +846,31 @@ fn predicated_pipeline_reference() {
         }
     }
     profile_matrix::verify(rel, &expected);
-    let invalid = fastc_with_narrow(&["run", rel], true, Some("1"), "0", "1", "1", ("1", "1", "1", "invalid"));
-    assert_eq!(invalid.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_NARROW"));
-    let invalid = fastc_with_unroll(&["run", rel], true, Some("1"), "0", "1", "1", ("1", "1", "invalid"));
-    assert_eq!(invalid.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_UNROLL"));
-    let invalid = fastc_with_mask(&["run", rel], true, Some("1"), "0", "1", "1", ("1", "invalid"));
-    assert_eq!(invalid.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_MASK"));
-    let invalid = fastc_with_predicate(&["run", rel], true, Some("1"), "invalid");
-    assert_eq!(invalid.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_PREDICATE"));
-    let invalid = fastc_with_vector(&["run", rel], true, Some("1"), "0", "invalid");
-    assert_eq!(invalid.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD"));
-    let invalid = fastc_with_wide(&["run", rel], true, Some("1"), "0", "1", "invalid");
-    assert_eq!(invalid.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_WIDE"));
-    let invalid = fastc_with_max(&["run", rel], true, Some("1"), "0", "1", "1", "invalid");
-    assert_eq!(invalid.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_MAX"));
+    // The shipped compiler (no `research-controls`) ignores these
+    // variables, so only a research build refuses a bad value.
+    if cfg!(feature = "research-controls") {
+        let invalid = fastc_with_narrow(&["run", rel], true, Some("1"), "0", "1", "1", ("1", "1", "1", "invalid"));
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_NARROW"));
+        let invalid = fastc_with_unroll(&["run", rel], true, Some("1"), "0", "1", "1", ("1", "1", "invalid"));
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_UNROLL"));
+        let invalid = fastc_with_mask(&["run", rel], true, Some("1"), "0", "1", "1", ("1", "invalid"));
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_MASK"));
+        let invalid = fastc_with_predicate(&["run", rel], true, Some("1"), "invalid");
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_PREDICATE"));
+        let invalid = fastc_with_vector(&["run", rel], true, Some("1"), "0", "invalid");
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD"));
+        let invalid = fastc_with_wide(&["run", rel], true, Some("1"), "0", "1", "invalid");
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_WIDE"));
+        let invalid = fastc_with_max(&["run", rel], true, Some("1"), "0", "1", "1", "invalid");
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_MAX"));
+    }
     std::fs::remove_file(path).unwrap();
 }
 

@@ -68,11 +68,15 @@ fn narrow_local_pipeline_reference() {
             assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
         }
     }
-    let invalid_tune = fastc_with_direct_tune(&["run",rel], true, Some("1"), "0", "1", "1", ("1","1","1","0"), ("1","invalid"));
-    assert_eq!(invalid_tune.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&invalid_tune.stderr).contains("FASTC_SIMD_DIRECT_TUNE"));
-    let invalid = run(&["run",rel], "1", "invalid");
-    assert_eq!(invalid.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_PIPELINE_LAYOUT"));
+    // The shipped compiler (no `research-controls`) ignores these
+    // variables, so only a research build refuses a bad value.
+    if cfg!(feature = "research-controls") {
+        let invalid_tune = fastc_with_direct_tune(&["run",rel], true, Some("1"), "0", "1", "1", ("1","1","1","0"), ("1","invalid"));
+        assert_eq!(invalid_tune.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&invalid_tune.stderr).contains("FASTC_SIMD_DIRECT_TUNE"));
+        let invalid = run(&["run",rel], "1", "invalid");
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_PIPELINE_LAYOUT"));
+    }
     std::fs::remove_file(path).unwrap();
 }

@@ -14,7 +14,7 @@ extern "unistd.h" {
     fn fastc_net_take_scratch(buf: mut [byte])
     fn fastc_net_write(fd: Socket, data: [byte]) -> ssize_t
     fn fastc_net_poller() -> PollFd?
-    fn fastc_net_watch(poller: PollFd, fd: Socket, token: i64, write: bool) -> c_int
+    fn fastc_net_watch(poller: PollFd, fd: Socket, token: i64, write: bool, read: bool) -> c_int
     fn fastc_net_watch_listener(poller: PollFd, fd: Socket, token: i64) -> c_int
     fn fastc_net_wait(poller: PollFd, timeout_ms: c_int) -> c_int
     fn fastc_net_event_token(i: c_int) -> i64
@@ -172,9 +172,12 @@ export fn watch_listener(p: Poller, l: Listener, token: int) fails NetError {
 }
 
 # Watches a connection for reading, and for writing when `write` is true.
-# Watching it again replaces the earlier registration.
-export fn watch(p: Poller, c: Conn, token: int, write: bool) fails NetError {
-    if fastc_net_watch(p.fd, c.socket, token, write) != 0 {
+# Watching it again replaces the earlier registration. `read: false`
+# stops reporting it as readable, for a connection its owner won't read
+# for now (polling is level-triggered); a full hangup or an error is
+# still reported.
+export fn watch(p: Poller, c: Conn, token: int, write: bool, read: bool = true) fails NetError {
+    if fastc_net_watch(p.fd, c.socket, token, write, read) != 0 {
         fail error("")
     }
 }

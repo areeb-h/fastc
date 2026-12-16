@@ -27,6 +27,8 @@ extern "time.h" {
     fn fastc_http_close() -> bool
     fn fastc_http_begin(status: c_int, reason: cstr, body: i64, close: bool)
     fn fastc_http_header(name: cstr, value: cstr) -> bool
+    fn fastc_http_unsendable()
+    fn fastc_http_max_connections() -> i64
     fn fastc_http_head_end() -> i64
     fn fastc_http_take_response(buf: mut [byte], body: [byte])
     fn fastc_http_cores() -> c_int
@@ -222,7 +224,10 @@ fn wire_bytes(res: Response, head_only: bool, close: bool) -> [byte] {
     fastc_http_begin(res.status.to(i32), reason(res.status), res.body.count(), close)
     for (name, value) in res.headers {
         if name.contains("\0") or value.contains("\0") or not fastc_http_header(name, value) {
-            panic("the response header `{name}` can't be sent")
+            # A value from the request (a redirect target, an echoed name)
+            # can hold a line break: answer 500 and keep serving, rather
+            # than end the worker and every connection it holds.
+            return wire_bytes(unsendable(), head_only, close)
         }
     }
     size = fastc_http_head_end()
@@ -232,9 +237,20 @@ fn wire_bytes(res: Response, head_only: bool, close: bool) -> [byte] {
     out
 }
 
+# The answer sent in place of a response with a header that can't be
+# sent. Plain text, so a server that never uses `problem` or `std.log`
+# doesn't link them for it; the log line is written by the C shim.
+fn unsendable() -> Response {
+    fastc_http_unsendable()
+    Response(status: 500, headers: [("content-type", "text/plain; charset=utf-8")], body: "500 Internal Server Error\n".bytes())
+}
+
 # A connection being served: input not yet parsed, output not yet sent,
-# and when it last made progress.
-type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: bool, last_ms: int)
+# whether it is watched for reading and writing, when it last made
+# progress, when the request now arriving began, and whether it has sent
+# nothing yet.
+type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: bool, last_ms: int,
+    reading: bool, started_ms: int, fresh: bool)
 
 # Bytes asked for in one read.
 fn read_size() -> int = 65536
@@ -244,6 +260,21 @@ fn read_size() -> int = 65536
 fn stall_ms() -> int = 10000
 
 fn idle_ms() -> int = 60000
+
+# Milliseconds a request may take to arrive whole, however steadily its
+# bytes trickle in: a connection sending a byte now and then otherwise
+# holds its place forever.
+fn request_ms() -> int = 30000
+
+# Bytes of responses a connection may have waiting to be sent before the
+# server stops reading and answering its requests; it goes on when the
+# peer has read them. A peer that sends requests and never reads would
+# otherwise make the server hold every answer.
+fn output_limit() -> int = 262144
+
+# Requests answered for one connection in one turn of the loop, so one
+# connection's pipelined requests don't keep the others waiting.
+fn turn_limit() -> int = 64
 
 # Serves until the process ends.
 export fn serve(l: Listener, handler: fn(Request) -> Response) fails NetError {
@@ -342,6 +373,9 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
     mut answered = 0
     mut last_sweep = fastc_http_now_ms()
     mut spin = true
+    # Connections beyond this are accepted and closed at once, keeping
+    # file descriptors for the ones being served.
+    most = fastc_http_max_connections().to(int)
     while limit < 0 or answered < limit or clients.values().any(it.output.count() > 0) {
         (events, spinning) = next_events(p, spin)?
         spin = spinning
@@ -354,8 +388,9 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
                 while more {
                     waiting = accept(l) catch none
                     if let c = waiting {
-                        if watched(p, c, next_token) {
-                            clients[next_token] = Client(conn: c, input: [], output: [], closing: false, writing: false, last_ms: now)
+                        if clients.count() < most and watched(p, c, next_token) {
+                            clients[next_token] = Client(conn: c, input: [], output: [], closing: false, writing: false, last_ms: now,
+                                reading: true, started_ms: now, fresh: true)
                             next_token += 1
                         }
                         more = not shared
@@ -424,10 +459,14 @@ fn watched(p: Poller, c: Conn, token: int) -> bool {
     true
 }
 
-# Whether `c` has gone too long without progress.
+# Whether `c` has gone too long without progress, taken too long over a
+# request, or sent nothing since it connected.
 fn stalled(c: Client, now: int) -> bool {
     waited = now - c.last_ms
-    if c.output.count() > 0 or c.input.count() > 0 {
+    if c.input.count() > 0 and now - c.started_ms > request_ms() {
+        return true
+    }
+    if c.output.count() > 0 or c.input.count() > 0 or c.fresh {
         return waited > stall_ms()
     }
     waited > idle_ms()
@@ -438,7 +477,7 @@ fn stalled(c: Client, now: int) -> bool {
 # or none once it should be closed, and how many requests it answered.
 fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now: int, handler: fn(Request) -> Response) -> (Client?, int) {
     mut c = client
-    if readable and not c.closing {
+    if readable and not c.closing and c.output.count() <= output_limit() {
         mut reading = true
         while reading and c.input.count() <= head_limit() + body_limit() {
             got = read(c.conn, read_size()) catch return (none, 0)
@@ -448,6 +487,10 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
                     c.closing = true
                     reading = false
                 } else {
+                    if c.input.count() == 0 {
+                        c.started_ms = now
+                    }
+                    c.fresh = false
                     c.input = joined_all(c.input, bytes)
                     c.last_ms = now
                     # A short read emptied the socket; the poller says
@@ -461,13 +504,14 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
     }
     mut served = 0
     mut parsing = not c.closing or c.input.count() > 0
-    while parsing and (budget < 0 or served < budget) {
+    while parsing and (budget < 0 or served < budget) and served < turn_limit() and c.output.count() <= output_limit() {
         (parsed, close) = read_request(c.input)
         match parsed {
             Complete(request, used) => {
                 res = handler(request)
                 c.output = joined_all(c.output, wire_bytes(res, request.method == "HEAD", close))
                 c.input = c.input[used..]
+                c.started_ms = now
                 served += 1
                 if close {
                     c.closing = true
@@ -498,13 +542,22 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
             sending = c.output.count() > 0
         }
     }
-    if c.closing and c.output.count() == 0 {
+    # Requests already read but left for a later turn by its limits: the
+    # peer may have closed its side after sending them, and still reads.
+    pending = parsing and c.input.count() > 0
+    if c.closing and c.output.count() == 0 and not pending {
         return (none, served)
     }
-    wants = c.output.count() > 0
-    if wants != c.writing {
-        watch(p, c.conn, token, wants) catch return (none, served)
-        c.writing = wants
+    # Read only while there is room for what reading brings: unsent output
+    # under its limit and input under the request limits. Pending requests,
+    # with nothing to send, are picked up when the socket is next writable,
+    # which is at once.
+    reads = not c.closing and c.output.count() <= output_limit() and c.input.count() <= head_limit() + body_limit()
+    writes = c.output.count() > 0 or pending
+    if writes != c.writing or reads != c.reading {
+        watch(p, c.conn, token, writes, read: reads) catch return (none, served)
+        c.writing = writes
+        c.reading = reads
     }
     (c, served)
 }
@@ -727,6 +780,9 @@ export fn handle[S, E](routes: [Route[S, E]], state: S, errors: fn(E) -> Respons
     route = routes[best]
     fastc_log_request_route(route.label)
     ps = params_of(route.segments, parts)
+    if ps.any(p => p == "/") {
+        return problem(400, "Bad Request", detail: "a path segment holds a character it can't")
+    }
     if let p = route_check(r, ps, route.specs) {
         return p
     }
@@ -853,17 +909,32 @@ fn match_rank(pattern: [str], parts: [str]) -> str {
     rank
 }
 
+# Each parameter's value: one decoded segment for `{name}`, the decoded
+# segments joined by `/` for `*`. A decoded segment that isn't one (it
+# holds `/`, `\` or a control character) is passed on as "/", which
+# `handle` answers 400: a parameter is never a path that climbs out of
+# where a handler puts it.
 fn params_of(pattern: [str], parts: [str]) -> [str] {
     mut ps: [str] = []
     for (i, seg) in pattern.enumerate() {
         if seg == "*" {
-            ps.push(parts[i..].map(p => percent_decoded(p, false)).reduce("", (all, p) => if all == "" then p else "{all}/{p}"))
+            decoded = parts[i..].map(p => percent_decoded(p, false))
+            if decoded.any(d => not one_segment(d)) {
+                ps.push("/")
+            } else {
+                ps.push(decoded.reduce("", (all, p) => if all == "" then p else "{all}/{p}"))
+            }
         } else if seg.starts_with("{{") {
-            ps.push(percent_decoded(parts[i], false))
+            d = percent_decoded(parts[i], false)
+            ps.push(if one_segment(d) then d else "/")
         }
     }
     ps
 }
+
+# Whether `s`, decoded, is a single path segment: no `/`, no `\`, no
+# control character (NUL, CR, LF and the rest).
+fn one_segment(s: str) -> bool = not s.contains("/") and not s.contains("\\") and not s.bytes().any(b => b < 32 or b == 127)
 
 fn allow_header(methods: [str]) -> str = "{methods.map(m => if m == "GET" then "GET, HEAD" else m).reduce("", (all, m) => "{all}{m}, ")}OPTIONS"
 
@@ -959,7 +1030,9 @@ builtin fn route_no_cookie() -> Cookie = Cookie(value: Secret(value: ""))
 fn cookie_of(r: Request, name: str) -> str? =
     ((r.header("cookie") catch return none).split(";").map(it.trim()).find(it.starts_with("{name}=")) catch return none)[name.byte_count() + 1..]
 
-# `%2F` and the rest decoded, and `+` as a space in a query (`plus`).
+# `%2F` and the rest decoded, and `+` as a space in a query (`plus`);
+# `params_of` refuses a path parameter whose decoded value is not one
+# segment.
 # A `%` not followed by two hex digits stays as it is.
 fn percent_decoded(s: str, plus: bool) -> str {
     if not s.contains("%") and not (plus and s.contains("+")) {
@@ -995,6 +1068,10 @@ export fn etag(res: Response, tag: str) -> Response = res.header("etag", "\"{tag
 # `Last-Modified` from its size and time, answering `Range` requests; 404
 # when there's no such file.
 export fn file(path: str) -> Response {
+    # C stops reading a path at NUL: no file is named by one.
+    if path.contains("\0") {
+        return problem(404, "Not Found", detail: "no such file")
+    }
     size = fastc_http_file_size(path).to(int)
     if size < 0 {
         return problem(404, "Not Found", detail: "no such file")
@@ -1018,7 +1095,7 @@ export fn file(path: str) -> Response {
 # `rest`, the path after a `files` route's prefix, under `dir`; 404 for a
 # path climbing out of it or naming a hidden file.
 builtin fn file_under(dir: str, rest: str) -> Response {
-    if rest.split("/").any(seg => seg == "" or seg.starts_with(".") or seg.contains("\\")) {
+    if rest.split("/").any(seg => seg == "" or seg.starts_with(".") or not one_segment(seg)) {
         return problem(404, "Not Found", detail: "no such file")
     }
     file("{dir.strip_suffix("/") catch dir}/{rest}")
