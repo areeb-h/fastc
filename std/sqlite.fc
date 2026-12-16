@@ -121,7 +121,9 @@ fn failure(code: i32, message: str) -> SqlError {
 # 0083 section 2). A library older than
 # the database needs, for the newest feature its migrations and the
 # program's statements use (`fastc explain sql` says which), fails with
-# `EngineVersion`, before the file is touched.
+# `EngineVersion`, before the file is touched. The connection reaches
+# only that file: `ATTACH`, `DETACH` and `VACUUM INTO` are refused, no
+# extension loads, and a `file:` name is a file name, not a URI.
 export builtin fn open(path: str, database: str = "") -> Db fails SqlError {
     index = fastc_database_index(database)
     if index < 0 {

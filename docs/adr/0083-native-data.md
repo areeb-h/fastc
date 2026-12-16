@@ -393,6 +393,16 @@ and must reach nothing else:
 - No file, network or process is reachable. The migration files join the
   build's cache key.
 
+**Run-time connections are closed off too** (security amendment, after
+v0.2.7). `std.sqlite`'s `open` sets `SQLITE_DBCONFIG_DEFENSIVE` on,
+`trusted_schema` off, extension loading off and `SQLITE_LIMIT_ATTACHED` 0,
+and its authorizer refuses `ATTACH` and `DETACH`, which also refuses
+`VACUUM INTO`, for every statement, `trusted` text and string literals
+included. A name starting with `file:` is opened as that relative file,
+not read as a URI, whatever the system library's build. To copy a
+database, copy its file. The compile-time refusal of `VACUUM INTO` also
+covers `VACUUM schema INTO`.
+
 **Engine versions differ between compile time and run time.** The
 compiler's SQLite has one version. Applications link the system's
 `libsqlite3`, which may be older and lack features that passed the check

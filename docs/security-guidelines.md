@@ -84,8 +84,9 @@ Treat as hostile, and bound in size, depth and count:
 
 - No new Rust crate dependency without an ADR. New system libraries are
   listed in SECURITY.md's table.
-- Bundled code (SQLite) is updated when upstream publishes a security fix;
-  record the version in the commit.
+- Bundled code (SQLite in the compiler) is updated when upstream publishes a
+  security fix; record the version in the commit. Programs use the system's
+  libsqlite3 and libpq, so std code must not rely on how they were built.
 - GitHub Actions are pinned by commit SHA, workflows declare the smallest
   `permissions:`, and `${{ github.event.* }}` values never appear inside
   `run:` scripts. No `pull_request_target` that checks out pull request
@@ -103,6 +104,13 @@ Treat as hostile, and bound in size, depth and count:
   engineering-assurance.md. Never report a skipped check as passed.
 - Parsers of untrusted input (HTTP, JSON, SQL results, PostgreSQL messages,
   the lexer and parser) keep or gain a fuzz or property test.
+- `.github/workflows/security.yml` runs on every pull request and on
+  `main`: `scripts/security-lint.py` (actions pinned by SHA, scoped
+  permissions, no untrusted `${{ }}` in scripts, no outside crates,
+  installer checks), Clippy, the runtime under ASan and UBSan, the
+  ownership, block, region and fusion suites in a debug compiler, the
+  std boundary suites and the HTTP parser fuzz. A new security test
+  joins one of its jobs once it can be public.
 
 ## 8. Changes that need a security review before merging to `main`
 
