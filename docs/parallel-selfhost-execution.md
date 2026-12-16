@@ -147,3 +147,47 @@ a task-context audit. The next integration must preserve these semantics,
 including nested calls, cancellation cleanup and result extraction.
 Do not simply multiplex existing C1 steps with shared globals. No
 production HTTP, C1 code generation, self-host port or release changed.
+
+## C2b execution-context checkpoint (2026-12-17)
+
+Owner WSL validation at 5d4c5921 reports all 24 configurations passed,
+including the real epoll and polling-turn tests. No new checkpoint is
+certified by those results.
+
+The next slice adds an internal execution-context adapter, deliberately
+not yet included by generated code. It exchanges C1 cancellation,
+pending timer and live-frame counters at dispatch, preserving the outer
+direct state. All nested frame operations and result extraction use the
+same root context. A context cannot enter during an active direct loop,
+while another context is active or when the outer scratch stack is open.
+The worker base allocator is captured outside regions; entry and exit
+refuse a changed allocator, rather than allowing a region to cross a
+suspension. Existing C1 cancellation injection is reserved for direct
+roots; scheduled tests inject cancellation explicitly.
+
+The JSON scratch descriptor can now be transferred between detached task
+storage and the original thread-local scratch variable. The decoder's
+normal mark/push/take path does not gain a pointer lookup or branch.
+Detached empty scratch storage is disposed through the heap. Open
+scratch frames must be unwound by the frame's own cleanup first.
+The existing thread-local storage remains for ordinary programs.
+
+The new task_context.c tests use hand-written C1-shaped step functions
+and the actual task.h and runtime implementation. They interleave 96
+roots with nested frames, independent scratch arrays (including spill),
+timers, cancellation before and after the first step, successful result
+extraction, nested direct calls, outer-state preservation and allocator
+guards. The lifecycle owns each admitted wrapper and releases its
+reservation only after context disposal. No generated compiler frame or
+production HTTP path uses the new adapter yet. The context runner
+compiles the native runtime with GCC/Clang and uses FC_DEBUG for
+sanitized builds, disabling the frame cache in that configuration.
+
+Remaining integration requirements: actual compiler-generated
+start/step/take adapters; admission before allocating root frames; enforce
+byte budgets for root/child frames, scratch retention and worker cache;
+bounded cleanup and join propagation; audit other global runtime
+state, foreign calls and nested direct wrappers that can block. A region
+must not span a yield. Do not treat the shared allocator or non-atomic
+reference counts as thread-safe. This is single-owner execution,
+not multicore. Tests and performance verification are pending.
