@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `npx @vscode/vsce package` (the README's build command) works again with
+  vsce 3.9: `package.json` names the repository, so the README's link to
+  `CHANGELOG.md` resolves, plus the Apache-2.0 license, homepage and issue
+  links. The package leaves out the extension's own tests (21.5 KB, was 34 KB).
 - Strings highlight as the compiler reads them: `{{` and `}}` are literal
   braces, not the start of an interpolation, so a string such as
   `"fn main() {{ print(\"x\") }}"` no longer colours the rest of the file as
