@@ -1,0 +1,61 @@
+# Research self-hosting primitive: finite dependency closure for heap-frame
+# chains. The Rust compiler remains authoritative. A flat reverse graph
+# keeps the work linear in vertices plus edges and avoids nested array
+# copy-on-write while filling adjacency lists.
+#
+# A blocked vertex (unknown local behavior or an invalid edge), a cycle,
+# and every vertex depending on one are absent from the returned order.
+# Duplicated edges count independently. This is not the whole SH4 checker.
+
+export fn finite_order(edges: [[int]], unknown: [bool]) -> [int] {
+    n = edges.count()
+    assert unknown.count() == n
+    mut blocked = unknown.copy()
+    mut pending = [0].repeat(n)
+    mut incoming = [0].repeat(n)
+    for i in 0..n {
+        pending[i] = edges[i].count()
+        for j in edges[i] {
+            if j < 0 or j >= n {
+                blocked[i] = true
+            } else {
+                incoming[j] += 1
+            }
+        }
+    }
+
+    # CSR reverse edges: offsets delimit each target's callers.
+    mut offsets = [0].repeat(n + 1)
+    for i in 0..n {
+        offsets[i + 1] = offsets[i] + incoming[i]
+    }
+    mut cursor = offsets.copy()
+    mut callers = [0].repeat(offsets[n])
+    for i in 0..n {
+        for j in edges[i] {
+            if j >= 0 and j < n {
+                callers[cursor[j]] = i
+                cursor[j] += 1
+            }
+        }
+    }
+    mut queue: [int] = []
+    for i in 0..n {
+        if not blocked[i] and pending[i] == 0 {
+            queue.push(i)
+        }
+    }
+    mut head = 0
+    while head < queue.count() {
+        i = queue[head]
+        head += 1
+        for at in offsets[i]..offsets[i + 1] {
+            caller = callers[at]
+            pending[caller] -= 1
+            if not blocked[caller] and pending[caller] == 0 {
+                queue.push(caller)
+            }
+        }
+    }
+    queue
+}
