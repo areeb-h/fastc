@@ -153,6 +153,10 @@ static void underreserve(void) {
                            sizeof(PROBE_FRAME), &task, &args,
                            probe_start, PROBE_STEP, probe_terminal, &id) == FC_ADMIT_IMPOSSIBLE);
     assert(!task.active && !args.starts && !life.live && !root.used.bytes);
+    assert(fc_driver_admit(&life, &root, (FcTaskCost){1, SIZE_MAX},
+                           sizeof(PROBE_FRAME), &task, &args,
+                           probe_start, PROBE_STEP, probe_terminal, &id) == FC_ADMIT_IMPOSSIBLE);
+    assert(!task.active && !args.starts && !life.live && !root.used.bytes);
     assert(fc_driver_admit(&life, &root, root.limit, sizeof(PROBE_FRAME),
                            &task, &args, probe_start, PROBE_STEP,
                            probe_terminal, &id) == FC_ADMIT_OK);
