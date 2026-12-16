@@ -12,6 +12,8 @@
 #define PROBE_FREE FC_CAT(PROBE, __free)
 #define PROBE_FRAME FC_CAT(PROBE, __frame)
 #define NAP_FRAME FC_CAT(NAP, __frame)
+#define PROBE_INDEX FC_CAT(PROBE, __chain_index)
+#define NAP_INDEX FC_CAT(NAP, __chain_index)
 
 typedef struct {
     i64 input, result;
@@ -38,7 +40,9 @@ static void probe_terminal(void *ptr, void *frame, int status) {
     }
 }
 
-static size_t chain_bytes(void) {
+static size_t bounds[FC_CHAIN_COUNT];
+
+static size_t fixture_chain_bytes(void) {
     size_t root, child;
     assert(fc_frame_rounded(sizeof(PROBE_FRAME), &root));
     assert(fc_frame_rounded(sizeof(NAP_FRAME), &child));
@@ -50,10 +54,15 @@ static size_t chain_bytes(void) {
     return root + child;
 }
 
+static size_t chain_bytes(void) {
+    assert(bounds[PROBE_INDEX] != SIZE_MAX);
+    return bounds[PROBE_INDEX];
+}
+
 static FcAdmission admit_probe(FcLife *life, FcTaskBudget *root,
                                 FcDrivenTask *task, ProbeArgs *args, FcTaskId *id) {
-    /* Exact fixture chain: root, sleeping child and optional sleep wrapper.
-     * General chain calculation is not implemented in the compiler. */
+    /* Compiler-produced bound; the fixture independently checks it
+     * against the exact layouts and live allocations. */
     return fc_driver_admit(life, root, (FcTaskCost){1, chain_bytes()}, sizeof(PROBE_FRAME), task, args,
                            probe_start, PROBE_STEP, probe_terminal, id);
 }
@@ -159,6 +168,10 @@ int main(int argc, char **argv) {
         return 99;
     }
     assert(argc == 1);
+    assert(!fc_chain_bounds(NULL, FC_CHAIN_COUNT));
+    assert(!fc_chain_bounds(bounds, FC_CHAIN_COUNT - 1));
+    assert(fc_chain_bounds(bounds, FC_CHAIN_COUNT));
+    assert(chain_bytes() == fixture_chain_bytes());
     size_t bytes;
     assert(fc_frame_rounded(0, &bytes) && bytes == 16);
     assert(fc_frame_rounded(17, &bytes) && bytes == 32);
@@ -173,6 +186,6 @@ int main(int argc, char **argv) {
     FcScratchState scratch = {0};
     fc_scratch_exchange(&scratch);
     fc_scratch_dispose(&scratch);
-    puts("generated frames: 128 roots, admission, nested suspension, cancellation, exact frame budgets, slot reuse and results passed");
+    puts("generated frames: 128 roots, admission, nested suspension, cancellation, compiler-derived exact frame budgets, slot reuse and results passed");
     return fc_rt_finish(0);
 }
