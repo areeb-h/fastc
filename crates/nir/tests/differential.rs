@@ -316,6 +316,7 @@ fn reach_over_the_examples() {
     files.sort();
     let (mut programs, mut total, mut lowered, mut compiled) = (0, 0, 0, 0);
     let mut reasons: std::collections::BTreeMap<String, usize> = Default::default();
+    let full = std::env::var_os("NIR_FULL").is_some();
     for path in &files {
         let Ok(source) = std::fs::read_to_string(path) else { continue };
         let (ast, errors) = fastc_syntax::parse(&source);
@@ -330,7 +331,8 @@ fn reach_over_the_examples() {
         let l = mixed(&prog, &base, &mut |_| {});
         lowered += l.fns.len();
         for (_, why) in &l.refused {
-            let key: String = why.split(['`', '(']).next().unwrap_or(why).trim().to_owned();
+            // NIR_FULL=1 shows each reason whole, not its first words.
+            let key: String = if full { why.chars().take(90).collect() } else { why.split(['`', '(']).next().unwrap_or(why).trim().to_owned() };
             *reasons.entry(key).or_default() += 1;
         }
         if !l.fns.is_empty() {
@@ -345,7 +347,7 @@ fn reach_over_the_examples() {
     let mut top: Vec<_> = reasons.into_iter().collect();
     top.sort_by_key(|t| std::cmp::Reverse(t.1));
     eprintln!("{programs} programs, {total} functions, {lowered} lowered and verified, {compiled} mixed programs compiled");
-    for (why, n) in top.iter().take(12) {
+    for (why, n) in top.iter().take(if full { 40 } else { 12 }) {
         eprintln!("  {n:5}  {why}");
     }
     assert!(programs > 0 && lowered > 0);
@@ -660,4 +662,226 @@ fn the_verifier_refuses_mixed_element_types() {
     g.blocks[0].insts.insert(0, inst(n, Op::Const(3)));
     g.blocks[0].insts.insert(1, fastc_nir::Inst { dst: None, op: Op::Print(1, n), line: 0 });
     refuse(g, "an int through the float printer");
+}
+
+/// Strings follow the arrays' ownership: a string pushed into an array is
+/// moved, so using it afterwards, or pushing a borrowed parameter without
+/// a share, is refused; a method's argument types are checked.
+#[test]
+fn the_verifier_refuses_string_errors() {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "strings").unwrap();
+    let prog = front(&source, "strings.fc");
+    let lowered = |name: &str| {
+        let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+        let f = lower(&prog, index).unwrap();
+        verify(&f, &prog).unwrap();
+        f
+    };
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+
+    // The pushed string read after the push.
+    let f = lowered("shout");
+    let (b, i) = find(&f, |op| matches!(op, Op::ArrPush(..)))[0];
+    let Op::ArrPush(_, v) = f.blocks[b].insts[i].op else { unreachable!() };
+    let mut g = f.clone();
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[b].insts.insert(i + 1, inst(n, Op::Text(fastc_nir::TextOp::Count, vec![v])));
+    refuse(g, "a string used after it was pushed", "holds no array");
+
+    // A borrowed parameter pushed without a share.
+    let f = lowered("count");
+    let w = f.params[1];
+    let mut g = f.clone();
+    let t = fresh(&mut g, fastc_nir::NTy::ArrStr);
+    g.blocks[0].insts.splice(0..0, [inst(t, Op::ArrNew), fastc_nir::Inst { dst: None, op: Op::ArrPush(t, w), line: 0 }]);
+    refuse(g, "a parameter pushed", "borrowed parameter");
+
+    // A method given an int where it takes a string.
+    let f = lowered("methods");
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| matches!(op, Op::Text(fastc_nir::TextOp::Contains, _)))[0];
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    if let Op::Text(_, args) = &mut g.blocks[b].insts[i].op {
+        args[1] = n;
+    }
+    g.blocks[b].insts.insert(i, inst(n, Op::Const(1)));
+    refuse(g, "an int for a string argument", "takes");
+}
+
+/// Records follow the same ownership: a value moved into a record can't be
+/// used after, a borrowed record can't be changed, a field read of a
+/// string or array must be released, and the types of fields are checked
+/// against the program's record.
+#[test]
+fn the_verifier_refuses_record_errors() {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "records").unwrap();
+    let prog = front(&source, "records.fc");
+    let lowered = |name: &str| {
+        let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+        let f = lower(&prog, index).unwrap();
+        verify(&f, &prog).unwrap();
+        f
+    };
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+    let point = prog.types.iter().position(|t| t.name == "Point").unwrap() as u32;
+
+    // The string set into a field read after the set.
+    let f = lowered("renamed");
+    let (b, i) = find(&f, |op| matches!(op, Op::SetField(_, _, v) if f.ty(*v) == fastc_nir::NTy::Str))[0];
+    let Op::SetField(_, _, v) = f.blocks[b].insts[i].op else { unreachable!() };
+    let mut g = f.clone();
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[b].insts.insert(i + 1, inst(n, Op::Text(fastc_nir::TextOp::Count, vec![v])));
+    refuse(g, "a string used after it was set into a field", "holds no array");
+
+    // A field of the borrowed parameter changed in place.
+    let f = lowered("moved");
+    let p = f.params[0];
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| matches!(op, Op::SetField(..)))[0];
+    if let Op::SetField(a, ..) = &mut g.blocks[b].insts[i].op {
+        *a = p;
+    }
+    refuse(g, "a borrowed record changed", "borrowed parameter");
+
+    // A new record given its fields out of order.
+    let f = lowered("item");
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| matches!(op, Op::RecNew(vals) if vals.len() == 5))[0];
+    if let Op::RecNew(vals) = &mut g.blocks[b].insts[i].op {
+        vals.swap(1, 2);
+    }
+    refuse(g, "fields out of order", "the record's fields are");
+
+    // An array read from a field and never released.
+    let f = lowered("tag_count");
+    let (fb, fi) = find(&f, |op| matches!(op, Op::Field(..)))[0];
+    let tags = f.blocks[fb].insts[fi].dst.unwrap();
+    assert!(f.ty(tags).is_arr());
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| *op == Op::Release(tags))[0];
+    g.blocks[b].insts.remove(i);
+    refuse(g, "a field's array never released", "holding");
+
+    // A field the record doesn't have.
+    let mut g = f.clone();
+    if let Op::Field(_, k) = &mut g.blocks[fb].insts[fi].op {
+        *k = 99;
+    }
+    refuse(g, "a field out of range", "no field");
+
+    // A register of a type that isn't a record NIR has.
+    let mut g = f.clone();
+    fresh(&mut g, fastc_nir::NTy::Rec(9999));
+    refuse(g, "a made-up record type", "isn't a record NIR has");
+
+    // Records compared with `==`, which the C backend does by field.
+    let f = lowered("origin");
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| matches!(op, Op::RecNew(_)))[0];
+    let r = g.blocks[b].insts[i].dst.unwrap();
+    assert_eq!(g.ty(r), fastc_nir::NTy::Rec(point));
+    let c = fresh(&mut g, fastc_nir::NTy::Bool);
+    g.blocks[b].insts.insert(i + 1, inst(c, Op::Cmp(fastc_nir::CmpOp::Eq, r, r)));
+    refuse(g, "records compared", "comparing");
+}
+
+/// Failure is checked like the rest: a result's value is taken only on
+/// the edge that tested it, an error is released or passed on exactly
+/// once, a failing call's result is always split, and nothing owned is
+/// left behind when a function fails.
+#[test]
+fn the_verifier_refuses_failure_errors() {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "failures").unwrap();
+    let prog = front(&source, "failures.fc");
+    let lowered = |name: &str| {
+        let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+        let f = lower(&prog, index).unwrap();
+        verify(&f, &prog).unwrap();
+        f
+    };
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+    let f = lowered("sum_all");
+
+    // The ok value taken after another instruction.
+    let (b, i) = find(&f, |op| matches!(op, Op::TakeOk(_)))[0];
+    assert_eq!(i, 0);
+    let mut g = f.clone();
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[b].insts.insert(0, inst(n, Op::Const(0)));
+    refuse(g, "a take after another instruction", "takes from");
+
+    // The error taken on the ok edge.
+    let mut g = f.clone();
+    let Op::TakeOk(x) = g.blocks[b].insts[0].op else { unreachable!() };
+    let err = g.err.unwrap();
+    let e = fresh(&mut g, err);
+    g.blocks[b].insts[0] = inst(e, Op::TakeErr(x));
+    refuse(g, "an error taken on the ok edge", "takes from");
+
+    // Failing while the array the loop keeps is still held.
+    let mut g = f.clone();
+    let (fb, _) = (0..g.blocks.len()).map(|b| (b, 0)).find(|&(b, _)| matches!(g.blocks[b].term, fastc_nir::Term::Fail(..))).unwrap();
+    let r = g.blocks[fb].insts.iter().rposition(|i| matches!(i.op, Op::Release(_))).expect("a release before failing");
+    g.blocks[fb].insts.remove(r);
+    refuse(g, "an array leaked by `?`", "leak");
+
+    // Failing with something other than the error type.
+    let mut g = f.clone();
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[fb].insts.push(inst(n, Op::Const(1)));
+    if let fastc_nir::Term::Fail(r, ..) = &mut g.blocks[fb].term {
+        *r = n;
+    }
+    refuse(g, "failing with an int", "fails with");
+
+    // A failing call's result kept in an int.
+    let mut g = f.clone();
+    let (cb, ci) = find(&g, |op| matches!(op, Op::Call(..)))[0];
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[cb].insts[ci].dst = Some(n);
+    refuse(g, "a result not split", "isn't kept for a split");
+
+    // A result released instead of split.
+    let mut g = f.clone();
+    let x = g.blocks[cb].insts[ci].dst.unwrap();
+    g.blocks[cb].insts.insert(ci + 1, fastc_nir::Inst { dst: None, op: Op::Release(x), line: 0 });
+    refuse(g, "a result released", "expected an array");
+
+    // A caught error never released.
+    let f = lowered("first_bad");
+    let (b, _) = find(&f, |op| matches!(op, Op::TakeErr(_)))[0];
+    let Some(e) = f.blocks[b].insts[0].dst else { unreachable!() };
+    let mut g = f.clone();
+    let (rb, ri) = find(&g, |op| *op == Op::Release(e))[0];
+    g.blocks[rb].insts.remove(ri);
+    refuse(g, "a caught error leaked", "leak");
+}
+
+/// `any` and `all` leave their loop early: the element they hold is
+/// released on that path too, or the verifier refuses the function.
+#[test]
+fn the_verifier_refuses_an_early_exit_that_leaks() {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "each").unwrap();
+    let prog = front(&source, "each.fc");
+    let index = prog.fns.iter().position(|f| f.name == "has").unwrap();
+    let f = lower(&prog, index).unwrap();
+    verify(&f, &prog).unwrap();
+    // The decided path: sets the result to true, releases the element,
+    // leaves the loop.
+    let (b, i) = find(&f, |op| *op == Op::Bool(true))[0];
+    let r = f.blocks[b].insts[i + 2..].iter().position(|i| matches!(i.op, Op::Release(_))).expect("a release before leaving") + i + 2;
+    let mut g = f.clone();
+    g.blocks[b].insts.remove(r);
+    let e = verify(&g, &prog).expect_err("an element leaked by `any`");
+    assert!(e.0.contains("holding"), "{}", e.0);
 }

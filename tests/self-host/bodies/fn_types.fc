@@ -1,0 +1,168 @@
+# Function types, SH4c's fourth step: specialized parameters (ADR 0007),
+# given lambdas, `it`, functions and parameters passed on; function
+# values (ADR 0008), failing ones (ADR 0054), in locals, fields, arrays
+# and maps, called through; and every refusal.
+type Bad(code: int)
+
+type Other(n: int)
+
+type Route(path: str, handler: fn(str) -> str)
+
+fn double(x: int) -> int = x * 2
+
+fn shout(s: str) -> str = "{s}!"
+
+fn check(n: int) -> int fails Bad {
+    if n < 0 {
+        fail Bad(code: n)
+    }
+    n
+}
+
+fn first(xs: [int]) -> int? = if xs.count() > 0 then xs[0] else none
+
+fn apply(f: fn(int) -> int, x: int) -> int = f(x)
+
+fn combine(f: fn(int, int) -> int, a: int, b: int) -> int = f(a, b)
+
+fn twice(f: fn(int) -> int, x: int) -> int = apply(f, apply(f, x))
+
+fn keep(f: fn(int) -> int) -> fn(int) -> int = f
+
+fn adder(n: int) -> fn(int) -> int = x => x + n
+
+fn plus() -> fn(int, int) -> int = (a, b) => a + b
+
+fn takes_fn(f: fn(int) -> int) -> int = f(1)
+
+fn route(path: str, handler: fn(str) -> str) -> Route = Route(path: path, handler: handler)
+
+fn passing(xs: [int]) -> int {
+    a = apply(double, 1)
+    b = apply(x => x + 1, 2)
+    c = apply(it * 3, 3)
+    d = twice(double, 4)
+    k = 5
+    e = apply(x => x + k, 5)
+    f = apply(adder(2), 6)
+    g = combine(plus(), 1, 2)
+    h = combine((p, q) => p * q, 3, 4)
+    i = apply(x: 7, f: double)
+    j = xs.map(adder(1)).count()
+    a + b + c + d + e + f + g + h + i + j
+}
+
+fn values() -> int {
+    f: fn(int) -> int = double
+    k = 10
+    g: fn(int) -> int = x => x + k
+    d = double
+    h = adder(100)
+    fs: [fn(int) -> int] = [double, x => x * x, adder(3)]
+    mut total = 0
+    for q in fs {
+        total += q(7)
+    }
+    ops: {str: fn(int) -> int} = {"double": double, "square": x => x * x}
+    square = ops["square"]
+    r = route("/a", s => "{s}: {k}")
+    loud = route("/b", shout)
+    kept = keep(double)
+    print(r.handler("count"), loud.handler("x"))
+    f(1) + g(2) + d(3) + h(4) + total + square(9) + kept(1) + apply(f, 2) + [1, 2].map(g).count()
+}
+
+fn failing(n: int) -> int fails Bad {
+    f: fn(int) -> int fails Bad = check
+    g: fn(int) -> int fails Bad = x => check(x)? + 1
+    plain: fn(int) -> int = double
+    widened: fn(int) -> int fails Bad = plain
+    h: fn(int) -> int fails Bad = x => match x {
+        0 => {
+            fail Bad(code: x)
+        }
+        _ => x
+    }
+    f(n)? + g(n)? + widened(n)? + (h(n) catch 0)
+}
+
+fn refused(xs: [int]) -> int {
+    a = apply(x => x, 1, 2)
+    b = apply((x, y) => x, 1)
+    c = apply(it, 1)
+    d = apply(takes_fn, 1)
+    e = apply(shout, 1)
+    s: fn(str) -> str = shout
+    f = apply(s, 1)
+    g = combine(5, 1, 2)
+    v: fn(int) -> int = double
+    h = v(1, 2)
+    i = v(x: 1)
+    j = v("one")
+    n: int = x => x
+    lone = x => x
+    r = route("/c", shout)
+    k = r.handler()
+    l = check(1)
+    w: fn(int) -> int fails Bad = check
+    m = w(1)
+    o: fn(int) -> int = check
+    p: fn(int) -> int fails Other = check
+    q: fn(int) -> int fails Bad = x => first(xs)?
+    u: fn(int) -> int fails Bad = x => match x {
+        0 => {
+            fail Other(n: x)
+        }
+        _ => x
+    }
+    z = double == double
+    a + b + c + d + e + f + g + h + i + j + n + k + l + m
+}
+
+fn calls_param(f: fn(int) -> int) -> int {
+    a = f(1, 2)
+    b = f("x")
+    c = f(x: 1)
+    a + b + c
+}
+
+type Box[T](f: fn(T) -> T)
+
+fn shower() -> fn(int) -> str = x => "{x}"
+
+fn pair_text() -> fn(int, int) -> str = (a, b) => "{a}{b}"
+
+fn take_failing(f: fn(int) -> int fails Bad) -> int fails Bad = f(1)?
+
+fn alias(f: fn(int) -> int) -> int {
+    g = f
+    g(1)
+}
+
+fn widen_param(f: fn(int) -> int) -> int fails Bad {
+    w: fn(int) -> int fails Bad = f
+    w(1)?
+}
+
+fn use_box(b: Box[int]) -> int = b.f(1)
+
+fn fits(xs: [int]) -> int fails Bad {
+    s: fn(str) -> int = x => x.count()
+    t: fn(int) -> str = x => "{x}"
+    o: fn(int) -> int fails Other = x => x
+    plain: fn(int) -> int = double
+    a = apply(s, 1)
+    b = apply(t, 2)
+    c = take_failing(t)?
+    d = take_failing(o)?
+    e = take_failing(plain)?
+    f = combine(pair_text(), 1, 2)
+    g = apply(shower(), 3)
+    n: fn(int) -> int? fails Bad = x => none
+    double: fn(int) -> int = x => x + 1
+    h: fn(int) -> int = double
+    i = double(x: 1)
+    a + b + c + d + e + f + g + h(1) + i + xs.count()
+}
+
+fn too_few(f: fn(int) -> int) -> int = f()

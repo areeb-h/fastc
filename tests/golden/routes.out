@@ -7,7 +7,8 @@ GET /tasks/search page=2 400 - {"type":"about:blank","title":"Bad Request","stat
 GET /tasks/search q=x&page=two 400 - {"type":"about:blank","title":"Bad Request","status":400,"detail":"query parameter `page` must be an int"}
 GET /tasks/agent  200 - curl Cookie(value: Secret(…))
 GET /tasks/agent  400 - {"type":"about:blank","title":"Bad Request","status":400,"detail":"missing header `user-agent`"}
-POST /tasks/echo/b%2Fc  200 - POST b/c
+POST /tasks/echo/b%20c  200 - POST b c
+POST /tasks/echo/b%2Fc  400 - {"type":"about:blank","title":"Bad Request","status":400,"detail":"a path segment holds a character it can't"}
 GET /tasks/me  401 - {"type":"about:blank","title":"Sign in","status":401,"detail":"no token"}
 GET /tasks/me  200 - you are ada
 DELETE /tasks/4  401 - {"type":"about:blank","title":"Sign in","status":401,"detail":"bad token"}

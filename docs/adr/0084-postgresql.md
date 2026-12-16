@@ -3,7 +3,10 @@
 - **Status:** Accepted in direction 2026-12-14 (the owner's review),
   with *Revision 1* as acceptance tests and *Revision 2* (isolation and
   row locking, proposed 2026-12-15). PG1 is implemented (2026-12-15,
-  experimental): see *PG1 as built*.
+  experimental): see *PG1 as built*. PG3's first slice, transaction
+  blocks with Revision 2's isolation forms, is implemented (2026-12-15,
+  experimental): see *PG3a as built*; its second, checked row locks, in
+  *PG3b as built*.
 - **Date:** 2026-12-14
 - **Builds on:**
   - ADR 0083 (the language layer, the Native Data IR, named databases,
@@ -350,7 +353,9 @@ Each item is an acceptance test in PG1 to PG4.
 Proposed at the owner's request, after an outside review suggested
 `transaction db as tx isolation serializable` and locking for financial
 programs. Section 7 already maps three forms; this revision completes the
-set and adds row locks, as part of PG3. Nothing here is implemented.
+set and adds row locks, as part of PG3. The isolation forms are
+implemented (*PG3a as built*), and so are row locks (*PG3b as built*)
+and the per-transaction limits (*PG3c as built*).
 
 **Isolation stays a word after `transaction`, not a trailing clause.**
 `read` and `serializable` are already contextual words there (ADR 0083
@@ -493,8 +498,7 @@ with `pg_config --includedir` and `--libdir`, so Debian's
 (`PQexecParams`) block the program while a statement runs; the
 asynchronous API and pipelining are PG3 and PG4. A result is held whole
 in its `PGresult`; single-row mode, `rows` and `max_result` come with
-PG3. Transactions (`transaction` blocks are refused on std.postgres's
-`Db`, naming PG3), pools, binary codecs (PG2), the catalogue and `table`
+PG3. Transactions (since *PG3a*, below), pools, binary codecs (PG2), the catalogue and `table`
 records (PG5, refused by name today) are later slices. PG0's measurements
 (libpq's size, static linking) weren't taken before PG1. The `sql { … }`
 lexer still ends a `/* … */` comment at its first `*/`, where PostgreSQL
@@ -503,3 +507,147 @@ block would end the block early. Fixing it changes the Rust lexer and its
 Fastc port together, so it is a slice of its own. A hand-written `BEGIN`
 or `COMMIT` is refused in a block when compiling, as on SQLite; `exec`
 text is the program's own, as on SQLite.
+
+## PG3a as built (2026-12-15)
+
+`transaction` blocks run on std.postgres's `Db`, with every form in
+*Revision 2*'s table. Experimental.
+
+- **Statements.** Each form begins with exactly the statement in
+  Revision 2's table: `transaction` READ COMMITTED, `snapshot`
+  REPEATABLE READ, `serializable` SERIALIZABLE, `read` REPEATABLE READ
+  READ ONLY, `read serializable` SERIALIZABLE READ ONLY DEFERRABLE. They
+  end with `COMMIT` or `ROLLBACK`. `std/postgres.c` writes them in C;
+  `crates/data/tests/engines.rs` checks they are the engine's
+  (`crates/data/src/postgres.rs`). `explain sql` shows, for a statement
+  in a block, the statement that begins it on its engine (`isolation` in
+  `--json`, a key added to `fastc.explain.sql.v1`), so SQLite's
+  `BEGIN IMMEDIATE` for `snapshot` is visible.
+- **SQLite** accepts the new words: `snapshot` and `serializable` run
+  as `transaction` (one writer), `read serializable` as `read`.
+- **Savepoints.** A block begun on a block's handle is
+  `SAVEPOINT fastc_N`, released at its end and rolled back to (then
+  released) on failure, so `transaction tx as inner { … } catch e => …`
+  undoes only the inner block, as on SQLite. PostgreSQL sets the
+  isolation once, at BEGIN: a nested block on the same connection whose
+  form isn't plain `transaction` or the outer block's own is refused when
+  compiling (`transaction.nested_isolation`), since it would run weaker
+  than written. A block on another connection is a transaction of its
+  own.
+- **The runtime's rules are SQLite's** (ADR 0083 section 8): while a
+  block is open only its handle runs statements (`InTransaction`), a
+  failure caught by a helper aborts the block (`TransactionAborted` at
+  the next statement or at the end, its `first` shown as section 8
+  shows an error: a data exception's quoted values blanked), and SQL written to begin, end or
+  split a transaction (`BEGIN`, `START`, `COMMIT`, `END`, `ROLLBACK`,
+  `ABORT`, `SAVEPOINT`, `RELEASE`, `PREPARE TRANSACTION`, first in any
+  statement of `exec` or `run` text, outside quotes and comments) is
+  refused before it runs with `InTransaction`. If SQL still leaves the
+  connection outside its transaction, the block is aborted.
+- **Errors.** `SerializationFailure` (40001) and `Deadlock` (40P01)
+  stay typed and `retryable`, from a statement or from `COMMIT`. A
+  connection lost during `COMMIT` fails with the new `CommitUnknown`
+  (std.sql's `SqlError`), which isn't retryable, since the transaction
+  may have been kept. A COMMIT the server answers with ROLLBACK is
+  `TransactionAborted`. No automatic retry.
+- **Tests** (`crates/cli/tests/postgres.rs`, against the private
+  server): each form's isolation, read-only and deferrable settings as
+  the server reports them from inside the block; keep and undo, a
+  savepoint's caught failure, the server refusing a write in `read`, a
+  hand-written `COMMIT` refused (with quoted and commented `COMMIT`s
+  running), an aborted block, the connection's own handle refused; write
+  skew committing under `snapshot` and failing with a retryable
+  `SerializationFailure` under `serializable`; a backend terminated
+  before `COMMIT` giving `CommitUnknown`; the nested-isolation and
+  `read serializable` write refusals when compiling. The golden
+  `sql_transactions.fc` runs the new words on SQLite, and the self-hosted
+  parser reads them identically (`tests/self-host/parser/transactions.frag`).
+
+**Not yet, from PG3:** pools (`[database.NAME.pool]`, `max_total`,
+reset between users), which wait on ADR 0087's scheduler: a worker runs
+one statement at a time today, so a pool of more than one connection
+per worker would hold connections nothing can use. Single-row mode
+with `max_result`, and cancellation are later slices of PG3. (Row locks
+followed in PG3b, and per-transaction `lock_timeout` and
+`statement_timeout` in PG3c.)
+
+## PG3b as built (2026-12-15)
+
+Row locks are written in the SQL and checked, as Revision 2 decided.
+Experimental.
+
+- **Found by the statement's shape** (`crates/data/src/shape.rs`):
+  `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE` and `FOR KEY SHARE`, in
+  a subquery too, with their `OF` tables and `NOWAIT` or `SKIP LOCKED`.
+  `FOR` followed by anything else (`substring(x FROM 1 FOR 2)`) isn't a
+  lock.
+- **Refused when compiling** (`sql.row_lock`): on SQLite, by name; on
+  PostgreSQL outside a `transaction` block, since the lock would end
+  with the statement; in `read` and `read serializable` blocks, which
+  PostgreSQL refuses. The rule is lexical: the statement must be written
+  inside the block. A helper function that takes a `Db` and locks is
+  refused, since nothing shows it is called with a block's handle; the
+  locking read goes in the block itself. Relaxing this with a check when
+  running is possible later without breaking a program.
+- **`explain sql`** lists each statement's locks ("locks rows: FOR
+  UPDATE SKIP LOCKED (of every table it reads, until the block ends)";
+  `locks` in `--json`, each with `strength`, `of` and `wait`), so a
+  review finds every place a program locks rows.
+- **Tests:** `row_locks_last_until_the_block_ends` in
+  `crates/cli/tests/postgres.rs`: a row held with `FOR UPDATE` makes a
+  second connection's `NOWAIT` fail with `Busy` until the holding block
+  ends, then succeed; two consumers using `SKIP LOCKED` take different
+  jobs. `row_locks_are_refused_where_they_wouldnt_hold` checks the three
+  refusals. A unit test covers the shapes. A lock that waits is shown
+  through `NOWAIT`, since a test program runs one statement at a time.
+
+## PG3c as built (2026-12-15)
+
+Per-transaction limits, as Revision 2 decided. Experimental.
+
+- **Written after the handle's name**: `transaction db as tx
+  lock_timeout 2s statement_timeout 30s { … }`, either or both, in
+  either order, each once. A duration is a whole number and its unit,
+  `ms`, `s`, `m` or `h`, with no space between (`2s` is the number token
+  followed at once by the unit's name), from 1ms to a day: `0s`, which
+  would turn the limit off, and anything over `24h` are refused by the
+  parser, as are `2 s` and `1.5s`. `lock_timeout` and
+  `statement_timeout` are words only there; before, the name had to be
+  followed by `{`, so no program changes meaning. The self-hosted parser
+  reads them identically (`tests/self-host/parser/transactions.frag`).
+- **PostgreSQL** runs `SET LOCAL lock_timeout = N` and `SET LOCAL
+  statement_timeout = N` (milliseconds) right after `BEGIN` or the
+  nested block's `SAVEPOINT`. `SET LOCAL` ends with the transaction, so
+  nothing outlasts the outermost block: the connection's next user sees
+  the server's setting, as section 6 requires of a pool. A `RELEASE`
+  would keep a nested block's value for the rest of the enclosing
+  block, so a nested block first reads the enclosing value
+  (`current_setting`) and puts it back (`set_config(name, value, true)`,
+  the value bound as a parameter) when it is released; a `ROLLBACK TO`
+  undoes it by itself. A lock wait past `lock_timeout` is `Busy`
+  (`55P03`); a statement past `statement_timeout` is `Engine(code:
+  "57014")`. Both abort the block, like any failed statement.
+- **SQLite** takes `lock_timeout` as its busy timeout while the block is
+  open, set before `BEGIN IMMEDIATE` (which waits for the write lock),
+  and puts back the one before (the connection's 5 seconds) when the
+  block ends. SQLite stops no statement, so `statement_timeout` on a
+  SQLite handle is refused when compiling
+  (`transaction.statement_timeout`) rather than ignored.
+- **`explain sql`** shows the limits each statement runs under as
+  written, the innermost block's own or an enclosing one's ("limits:
+  lock_timeout 2000ms (until the block ends)"; `lock_timeout_ms` and
+  `statement_timeout_ms` in `--json`, `null` when not set). A block a
+  helper opens on a handle it was given is outside this lexical view.
+- **Tests:** `transaction_limits_end_with_their_block` in
+  `crates/cli/tests/postgres.rs`: each block's `SET LOCAL` values, a
+  nested block's put back after it is released and after it fails, a
+  second connection's update of a held row failing with `Busy` after its
+  block's `lock_timeout` (without one, a program running one statement
+  at a time would wait for ever), a slow statement stopped by
+  `statement_timeout`, and both connections back at the server's
+  defaults afterwards. `a_blocks_lock_timeout_is_the_busy_timeout_while_it_is_open`
+  in `crates/cli/tests/databases.rs`: on SQLite, a block with
+  `lock_timeout 200ms` gives up on a held database in under two seconds,
+  a plain block after it waits the connection's five, and
+  `statement_timeout` is refused. `explain_sql_gives_levels_and_minimum`
+  checks the explain output; the parser's refusals are fragments.

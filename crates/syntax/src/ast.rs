@@ -432,10 +432,11 @@ pub enum ExprKind {
     Try(Box<Expr>),
     /// `x catch fallback` or `x catch e => fallback`.
     Catch { value: Box<Expr>, bind: Option<(String, Span)>, handler: Box<Handler> },
-    /// `transaction [read | serializable] db as tx { … }` (ADR 0083
+    /// `transaction [read | serializable | snapshot | read serializable] db as tx { … }` (ADR 0083
     /// section 8): `handle` is a name or a field path, `name` the handle
-    /// the body uses; the block's last line may be its value.
-    Transaction { mode: TxMode, handle: Box<Expr>, name: String, name_span: Span, body: Block },
+    /// the body uses; the block's last line may be its value; `limits`
+    /// its `lock_timeout` and `statement_timeout` (ADR 0084 PG3c).
+    Transaction { mode: TxMode, handle: Box<Expr>, name: String, name_span: Span, limits: TxLimits, body: Block },
     /// What an `assert … fails` report shows (ADR 0093 T2), as a `str`:
     /// the value as `print` shows it, `nothing` when it is nothing, or its
     /// type's name when it can't be shown or isn't `Log`. With `must_fail`, `value` is
@@ -447,13 +448,34 @@ pub enum ExprKind {
     Error,
 }
 
-/// A transaction block's kind (ADR 0083 section 8).
+/// A transaction block's kind (ADR 0083 section 8; ADR 0084 Revision 2
+/// adds `snapshot` and `read serializable`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TxMode {
     Write,
     Read,
     Serializable,
+    Snapshot,
+    ReadSerializable,
 }
+
+/// A `transaction` block's limits, `lock_timeout 2s` and
+/// `statement_timeout 30s` after its handle (ADR 0084 PG3c).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TxLimits {
+    pub lock: Option<TxLimit>,
+    pub statement: Option<TxLimit>,
+}
+
+/// One limit: milliseconds, from 1 to a day, and where it is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TxLimit {
+    pub ms: u32,
+    pub span: Span,
+}
+
+/// The longest limit a block may set, a day in milliseconds.
+pub const TX_LIMIT_MAX_MS: u32 = 86_400_000;
 
 /// What `catch` does instead: give a value, or leave with `return`,
 /// `break` or `continue`.

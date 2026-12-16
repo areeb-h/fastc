@@ -163,6 +163,12 @@ fn simple_signatures(ty: &Ty) -> String {
             if *name == "repeat" {
                 return Some(format!(r#"{{"name":"repeat","parameters":"times: int","returns":"{}","mutable":false,"example":"x.repeat(3)"}}"#, ty.name()));
             }
+            if matches!(*name, "first" | "last") {
+                return Some(format!(r#"{{"name":"{name}","parameters":"","returns":"{}?","mutable":false,"example":"x.{name}()"}}"#, elem.name()));
+            }
+            if *name == "flatten" {
+                return Some(format!(r#"{{"name":"flatten","parameters":"","returns":"{}","mutable":false,"example":"x.flatten()"}}"#, elem.name()));
+            }
             if let Some(signature) = byte_order_signature(name) {
                 return Some(signature);
             }

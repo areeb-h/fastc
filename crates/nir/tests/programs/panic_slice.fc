@@ -1,0 +1,8 @@
+fn cut(s: str, n: int) -> str {
+    return s[0..n]
+}
+
+fn main() {
+    print(cut("hello", 2))
+    print(cut("hello", 9))
+}

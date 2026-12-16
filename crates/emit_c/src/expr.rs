@@ -539,6 +539,14 @@ impl Gen<'_> {
         if b == Builtin::Copy {
             return self.copy_value(&args[0], ty);
         }
+        if b == Builtin::Flatten {
+            // ADR 0108: the inner arrays' elements, retained, in one array
+            // of the inner element type.
+            let a = self.expr(&args[0]);
+            let Ty::Array(inner) = ty else { unreachable!("flatten gives an array") };
+            let d = self.desc(inner);
+            return self.materialize(ty, format!("fc_arr_flatten({}, {d}, FC_LOC)", a.c), true);
+        }
         if let Builtin::Take | Builtin::ArrayRepeat = b {
             let a = self.expr(&args[0]);
             let n = self.expr(&args[1]);
@@ -640,7 +648,7 @@ impl Gen<'_> {
             Builtin::Ceil => format!("ceil({x})"),
             Builtin::Floor => format!("floor({x})"),
             Builtin::Round => format!("round({x})"),
-            Builtin::Print(_) | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat
+            Builtin::Print(_) | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::Flatten | Builtin::ArrayRepeat
             | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) | Builtin::ArrContains | Builtin::Min | Builtin::Max
             | Builtin::ScratchMark | Builtin::ScratchPush | Builtin::ScratchTake => unreachable!(),
         };

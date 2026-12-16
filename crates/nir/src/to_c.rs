@@ -19,22 +19,119 @@ use crate::*;
 use fastc_check::hir::HProgram;
 use std::fmt::Write;
 
-fn c_ty(t: NTy) -> &'static str {
+/// A type's C name, as the C backend spells it.
+fn c_ty(prog: &HProgram, t: NTy) -> String {
     match t {
-        NTy::I64 => "int64_t",
-        NTy::Bool => "bool",
-        NTy::F64 => "double",
-        NTy::ArrI64 | NTy::ArrF64 | NTy::ArrBool => "FcArr *",
+        NTy::I64 => "int64_t".into(),
+        NTy::Bool => "bool".into(),
+        NTy::F64 => "double".into(),
+        NTy::ArrI64 | NTy::ArrF64 | NTy::ArrBool | NTy::ArrStr | NTy::ArrRec(_) => "FcArr *".into(),
+        NTy::Str => "FcStr *".into(),
+        NTy::Rec(id) => format!("{}_t", rec_c(prog, id)),
+        NTy::Res(index) => res_c(prog, index as usize),
+        NTy::OptI64 => "struct nir_opt_i64".into(),
     }
 }
 
-/// The runtime's type descriptor for a scalar.
-fn desc(t: NTy) -> &'static str {
+/// The C type of what `prog.fns[index]` (which can fail) returns: the C
+/// backend names it after the order it meets result types in, so it is
+/// written as the type of a call (never evaluated) to the function,
+/// declared earlier in the C backend's output.
+fn res_c(prog: &HProgram, index: usize) -> String {
+    let f = &prog.fns[index];
+    let zeros: Vec<String> = f
+        .params
+        .iter()
+        .map(|&p| match crate::lower::param_ty(prog, &f.locals[p].ty).expect("callable") {
+            t @ NTy::Rec(_) => format!("({}){{0}}", c_ty(prog, t)),
+            _ => "0".to_owned(),
+        })
+        .collect();
+    format!("__typeof__({}({}))", c_name(f), zeros.join(", "))
+}
+
+/// A record's C stem: `P` for `P_t`, `P_ret`, `P_rel` and `P_ty`.
+fn rec_c(prog: &HProgram, id: u32) -> &str {
+    &prog.types[id as usize].c
+}
+
+/// A record field's C member name (`fastc_emit_c`'s `field_c`).
+fn field_c(prog: &HProgram, id: u32, k: usize) -> String {
+    format!("{}_", prog.types[id as usize].fields()[k].0)
+}
+
+/// The runtime's type descriptor for an element type.
+fn desc(prog: &HProgram, t: NTy) -> String {
     match t {
-        NTy::I64 => "&fc_t_int",
-        NTy::F64 => "&fc_t_float",
-        NTy::Bool => "&fc_t_bool",
-        _ => unreachable!("a scalar"),
+        NTy::I64 => "&fc_t_int".into(),
+        NTy::F64 => "&fc_t_float".into(),
+        NTy::Bool => "&fc_t_bool".into(),
+        NTy::Str => "&fc_t_str".into(),
+        NTy::Rec(id) => format!("&{}_ty", rec_c(prog, id)),
+        _ => unreachable!("an element type"),
+    }
+}
+
+/// The C that takes a new reference to `v`, an owned value of type `t`
+/// (a record copy whose string and array fields are retained).
+fn retain(prog: &HProgram, t: NTy, v: &str) -> String {
+    match t {
+        NTy::Str => format!("fc_str_retain({v})"),
+        NTy::Rec(id) => format!("{}_ret({v})", rec_c(prog, id)),
+        t if t.is_arr() => format!("fc_arr_retain({v})"),
+        _ => v.to_owned(),
+    }
+}
+
+/// The C that ends a reference to `v`.
+fn release(prog: &HProgram, t: NTy, v: &str) -> String {
+    match t {
+        NTy::Str => format!("fc_str_release({v})"),
+        NTy::Rec(id) => format!("{}_rel({v})", rec_c(prog, id)),
+        t if t.is_arr() => format!("fc_arr_release({v})"),
+        _ => "(void)0".to_owned(),
+    }
+}
+
+/// A C string literal as the C backend writes one (`fastc_emit_c`'s
+/// `c_str`): printable ASCII as is, every other byte in octal.
+fn c_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b" ,.:;!#$%&'()*+-/<=>@[]^_`{|}~".contains(&b) {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "\\{:03o}", b);
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The C that appends register `r` (of type `t`) to buffer `buf`, with
+/// the C backend's choice of call for each type and spec.
+fn fmt_into(buf: &str, r: Reg, t: NTy, spec: Option<&Spec>) -> String {
+    match (t, spec) {
+        (NTy::Str, None) => format!("{{ FcStr *fs = {r}; fc_buf_add(&{buf}, fs->ptr, fs->len); }}"),
+        (NTy::I64, None) => format!("fc_buf_int(&{buf}, {r});"),
+        _ => {
+            let spec = match spec {
+                None => "NULL".to_owned(),
+                Some(s) => format!(
+                    "&(FcSpec){{ {}, {}, {} }}",
+                    s.align.map(|c| format!("'{c}'")).unwrap_or_else(|| "0".into()),
+                    s.width.map_or(-1, i64::from),
+                    s.prec.map_or(-1, i64::from)
+                ),
+            };
+            let (ct, d) = match t {
+                NTy::I64 => ("int64_t", "&fc_t_int"),
+                NTy::F64 => ("double", "&fc_t_float"),
+                NTy::Bool => ("bool", "&fc_t_bool"),
+                _ => ("FcStr *", "&fc_t_str"),
+            };
+            format!("{{ {ct} fv = {r}; fc_fmt(&{buf}, {d}, &fv, {spec}); }}")
+        }
     }
 }
 
@@ -49,15 +146,23 @@ fn c_float(v: f64) -> String {
 /// backend gives it.
 pub fn to_c(f: &NFn, prog: &HProgram) -> String {
     let hf = &prog.fns[f.hir];
-    let ret = f.ret.map_or("void", c_ty);
-    let params: Vec<String> = f.params.iter().zip(&f.param_names).map(|(&p, n)| format!("{} {n}", c_ty(f.ty(p)))).collect();
+    let res = f.err.map(|_| res_c(prog, f.hir));
+    let ret = match &res {
+        Some(r) => r.clone(),
+        None => f.ret.map_or("void".to_owned(), |t| c_ty(prog, t)),
+    };
+    let params: Vec<String> = f.params.iter().zip(&f.param_names).map(|(&p, n)| format!("{} {n}", c_ty(prog, f.ty(p)))).collect();
     let params = if params.is_empty() { "void".to_owned() } else { params.join(", ") };
     let mut s = String::new();
     let _ = writeln!(s, "{ret} {}({params}) {{", c_name(hf));
+    if f.regs.contains(&NTy::OptI64) {
+        s.push_str("    struct nir_opt_i64 { bool some; int64_t v; };\n");
+    }
     // Every register starts at zero: the verifier proves each is assigned
     // before it is read, and this keeps a lowering bug from reading garbage.
     for (i, &t) in f.regs.iter().enumerate() {
-        let _ = writeln!(s, "    {} r{i} = 0;", c_ty(t));
+        let zero = if matches!(t, NTy::Rec(_) | NTy::Res(_) | NTy::OptI64) { "{0}" } else { "0" };
+        let _ = writeln!(s, "    {} r{i} = {zero};", c_ty(prog, t));
     }
     for (&p, n) in f.params.iter().zip(&f.param_names) {
         let _ = writeln!(s, "    {p} = {n};");
@@ -74,9 +179,22 @@ pub fn to_c(f: &NFn, prog: &HProgram) -> String {
         let t = match &b.term {
             Term::Jump(t) => format!("goto {t};"),
             Term::Branch(c, t, e) => format!("if ({c}) goto {t}; else goto {e};"),
-            Term::Ret(Some(r)) => format!("return {r};"),
-            Term::Ret(None) => "return;".to_owned(),
+            Term::Ret(Some(r)) => match &res {
+                Some(rt) => format!("return ({rt}){{ .tag = 0u, .u.ok = {r} }};"),
+                None => format!("return {r};"),
+            },
+            Term::Ret(None) => match &res {
+                Some(rt) => format!("return ({rt}){{ .tag = 0u }};"),
+                None => "return;".to_owned(),
+            },
             Term::Unreachable => "__builtin_trap();".to_owned(),
+            Term::Split(x, t, e) if f.ty(*x) == NTy::OptI64 => format!("if ({x}.some) goto {t}; else goto {e};"),
+            Term::Split(x, t, e) => format!("if ({x}.tag == 0u) goto {t}; else goto {e};"),
+            Term::Fail(r, start, line) => format!(
+                "fc_trace_{}(__FILE__, {line}); return ({}){{ .tag = 1u, .u.err = {r} }};",
+                if *start { "start" } else { "push" },
+                res.as_deref().expect("verified: the function can fail")
+            ),
         };
         let _ = writeln!(s, "    {t}");
     }
@@ -87,8 +205,9 @@ pub fn to_c(f: &NFn, prog: &HProgram) -> String {
 fn op(f: &NFn, inst: &Inst, prog: &HProgram) -> String {
     let (op, line) = (&inst.op, inst.line);
     let at = format!("__FILE__, {line}");
-    // The element type of an array register, as C.
-    let et = |a: &Reg| c_ty(f.ty(*a).elem().expect("an array"));
+    // The element type of an array register, and its C name.
+    let el = |a: &Reg| f.ty(*a).elem().expect("an array");
+    let et = |a: &Reg| c_ty(prog, el(a));
     match op {
         Op::Float(v) => c_float(*v),
         Op::FBin(o, a, b) => {
@@ -101,10 +220,45 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram) -> String {
         Op::FAbs(a) => format!("fabs({a})"),
         Op::FSqrt(a) => format!("sqrt({a})"),
         Op::Print(fd, a) => format!(
-            "{{ FcBuf pb = {{0}}; pb.ptr = pb.small; pb.cap = sizeof pb.small; {} pv = {a}; fc_fmt(&pb, {}, &pv, NULL); fc_out_line(&pb, {fd}); }}",
-            c_ty(f.ty(*a)),
-            desc(f.ty(*a))
+            "{{ FcBuf pb = {{0}}; pb.ptr = pb.small; pb.cap = sizeof pb.small; {} fc_out_line(&pb, {fd}); }}",
+            fmt_into("pb", *a, f.ty(*a), None)
         ),
+        Op::Str(text) => format!(
+            "({{ static FcStrX lit = {{ {{ {{ -1 }}, {}, {} }}, 0, NULL }}; &lit.s; }})",
+            text.len(),
+            c_str(text)
+        ),
+        Op::Interp(pieces) => {
+            let mut s = String::from("({ FcBuf ib = {0}; ");
+            for p in pieces {
+                match p {
+                    Piece::Lit(text) => {
+                        let _ = write!(s, "fc_buf_add(&ib, {}, {}); ", c_str(text), text.len());
+                    }
+                    Piece::Val(r, spec) => {
+                        let _ = write!(s, "{} ", fmt_into("ib", *r, f.ty(*r), spec.as_ref()));
+                    }
+                }
+            }
+            s.push_str("fc_buf_finish(&ib); })");
+            s
+        }
+        Op::Text(t, args) => {
+            let (name, loc) = t.c();
+            let mut args: Vec<String> = args.iter().map(Reg::to_string).collect();
+            if loc {
+                args.push(at.clone());
+            }
+            format!("{name}({})", args.join(", "))
+        }
+        Op::Cmp(o, a, b) if f.ty(*a) == NTy::Str => match o {
+            CmpOp::Eq => format!("fc_str_eq({a}, {b})"),
+            CmpOp::Ne => format!("(!fc_str_eq({a}, {b}))"),
+            _ => {
+                let o = match o { CmpOp::Lt => "<", CmpOp::Le => "<=", CmpOp::Gt => ">", _ => ">=" };
+                format!("(fc_str_cmp({a}, {b}) {o} 0)")
+            }
+        },
         Op::Cmp(o, a, b) if f.ty(*a) == NTy::F64 && !matches!(o, CmpOp::Eq | CmpOp::Ne) => {
             // An ordering comparison panics on NaN, as in the C backend.
             let name = match o { CmpOp::Lt => "flt", CmpOp::Le => "fle", CmpOp::Gt => "fgt", _ => "fge" };
@@ -143,20 +297,61 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram) -> String {
         }
         Op::PrintInt(fd, a) => format!("fc_out_int_line({a}, {fd})"),
         Op::ArrLen(a) => format!("(int64_t){a}->len"),
-        Op::ArrGet(a, i, _, Check::Proven(_)) => format!("(({} *){a}->data)[{i}]", et(a)),
-        Op::ArrGet(a, i, from_end, Check::Checked) => format!("(({} *){a}->data)[fc_idx({a}, {i}, {from_end}, {at})]", et(a)),
+        // A string or record read from an array is a new reference.
+        Op::ArrGet(a, i, from_end, c) => {
+            let p = match c {
+                Check::Proven(_) => i.to_string(),
+                Check::Checked => format!("fc_idx({a}, {i}, {from_end}, {at})"),
+            };
+            retain(prog, el(a), &format!("(({} *){a}->data)[{p}]", et(a)))
+        }
         Op::ArrNew => {
             let t = f.ty(inst.dst.expect("ArrNew has a result")).elem().expect("an array");
-            format!("fc_arr_new({}, 0)", desc(t))
+            format!("fc_arr_new({}, 0)", desc(prog, t))
         }
         Op::ArrPush(a, v) => format!("FC_ARR_PUSH(&{a}, {}, {v})", et(a)),
-        // The order of the C backend's store: the check, then the copy.
-        Op::ArrSet(a, i, v, _, Check::Proven(_)) => format!("{{ fc_arr_unique(&{a}); (({} *){a}->data)[{i}] = {v}; }}", et(a)),
-        Op::ArrSet(a, i, v, from_end, Check::Checked) => {
-            format!("{{ usize p = fc_idx({a}, {i}, {from_end}, {at}); fc_arr_unique(&{a}); (({} *){a}->data)[p] = {v}; }}", et(a))
+        // The order of the C backend's store: the check, then the copy. A
+        // string or record stored replaces one the (now unshared) array
+        // owned.
+        Op::ArrSet(a, i, v, from_end, c) => {
+            let p = match c {
+                Check::Proven(_) => format!("(usize){i}"),
+                Check::Checked => format!("fc_idx({a}, {i}, {from_end}, {at})"),
+            };
+            let t = et(a);
+            if el(a).is_ref() {
+                format!("{{ usize p = {p}; fc_arr_unique(&{a}); {t} *sd = ({t} *){a}->data; {t} old = sd[p]; sd[p] = {v}; {}; }}", release(prog, el(a), "old"))
+            } else {
+                format!("{{ usize p = {p}; fc_arr_unique(&{a}); (({t} *){a}->data)[p] = {v}; }}")
+            }
         }
-        Op::ArrShare(a) => format!("fc_arr_retain({a})"),
+        Op::ArrShare(a) => retain(prog, f.ty(*a), &a.to_string()),
         Op::Move(a) => a.to_string(),
-        Op::Release(a) => format!("fc_arr_release({a})"),
+        Op::Release(a) => release(prog, f.ty(*a), &a.to_string()),
+        Op::ToInt(a) => format!("({{ struct nir_opt_i64 o = {{0}}; o.some = fc_str_to_int({a}, &o.v); o; }})"),
+        Op::TakeOk(x) if inst.dst.is_none() => format!("(void){x}"),
+        Op::TakeOk(x) if f.ty(*x) == NTy::OptI64 => format!("{x}.v"),
+        Op::TakeOk(x) => format!("{x}.u.ok"),
+        Op::TakeErr(x) => format!("{x}.u.err"),
+        Op::RecNew(vals) => {
+            let NTy::Rec(id) = f.ty(inst.dst.expect("RecNew has a result")) else { unreachable!("verified") };
+            let inits: Vec<String> = vals.iter().enumerate().map(|(k, v)| format!(".{} = {v}", field_c(prog, id, k))).collect();
+            format!("({}_t){{ {} }}", rec_c(prog, id), inits.join(", "))
+        }
+        Op::Field(a, k) => {
+            let NTy::Rec(id) = f.ty(*a) else { unreachable!("verified") };
+            let t = rec_fields(prog, id).expect("verified")[*k];
+            retain(prog, t, &format!("({a}).{}", field_c(prog, id, *k)))
+        }
+        Op::SetField(a, k, v) => {
+            let NTy::Rec(id) = f.ty(*a) else { unreachable!("verified") };
+            let t = rec_fields(prog, id).expect("verified")[*k];
+            let m = format!("({a}).{}", field_c(prog, id, *k));
+            if t.is_ref() {
+                format!("{{ {} old = {m}; {m} = {v}; {}; }}", c_ty(prog, t), release(prog, t, "old"))
+            } else {
+                format!("{m} = {v}")
+            }
+        }
     }
 }

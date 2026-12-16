@@ -3,7 +3,7 @@
   "commands": {
     "check": {
       "args": [
-        "file (optional: the project's main.fc)",
+        "file (optional: the project's entry, main.fc unless fastc.toml sets entry)",
         "--json or --json-v1 (optional)"
       ],
       "status": "supported"
@@ -18,7 +18,7 @@
         "--json (optional)"
       ],
       "status": "supported",
-      "scope": "test blocks of the files named, or of every .fc file under the folder"
+      "scope": "test blocks of the files named and the project modules they import, or of every .fc file under the folder"
     },
     "fmt": {
       "args": [
@@ -29,7 +29,7 @@
     },
     "run": {
       "args": [
-        "file (optional: the project's main.fc)",
+        "file (optional: the project's entry, main.fc unless fastc.toml sets entry)",
         "--debug (optional)",
         "--fast (optional, experimental: builds quickest, without the sanitizers, running slower; ADR 0103)",
         "program arguments (optional)"
@@ -225,6 +225,7 @@
     "match_block_values": "experimental",
     "array_truncate": "experimental",
     "array_contains": "experimental",
+    "array_ends": "experimental",
     "number_min_max": "experimental",
     "tuple_assignment": "experimental",
     "stderr_print": "experimental",

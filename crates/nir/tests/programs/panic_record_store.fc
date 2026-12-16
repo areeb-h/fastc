@@ -1,0 +1,17 @@
+# A store into a field of an element past the end panics, as in the C backend.
+
+type Cell(v: int, label: str)
+
+fn fill(n: int, k: int) -> int {
+    mut cells: [Cell] = []
+    for i in 0..n {
+        cells.push(Cell(v: i, label: "c{i}"))
+    }
+    cells[k].v = 99
+    return cells[0].v
+}
+
+fn main() {
+    print(fill(3, 1))
+    print(fill(3, 3))
+}

@@ -25,10 +25,18 @@ fn report((message, help): Failure) -> i32 {
     1
 }
 
-/// The entry of the project in the current folder, for `fastc run` and
-/// friends given no file.
-pub(super) fn project_entry() -> Option<&'static str> {
-    Path::new(MANIFEST).is_file().then_some("main.fc")
+/// The entry of the project in the current folder, for `fastc run`,
+/// `build` and `check` given no file: `[package] entry`, else `main.fc`.
+/// `None` outside a project; an error when its `fastc.toml` is.
+pub(super) fn project_entry() -> Result<Option<&'static str>, &'static str> {
+    static ENTRY: std::sync::OnceLock<Result<Option<String>, String>> = std::sync::OnceLock::new();
+    ENTRY.get_or_init(|| {
+        if !Path::new(MANIFEST).is_file() {
+            return Ok(None);
+        }
+        let manifest = manifest_at(Path::new(".")).map_err(|(message, _)| message)?;
+        Ok(Some(manifest.entry.unwrap_or_else(|| "main.fc".into())))
+    }).as_ref().map(Option::as_deref).map_err(String::as_str)
 }
 
 static PROJECT_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();

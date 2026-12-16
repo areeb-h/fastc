@@ -28,7 +28,7 @@ extern "sqlite3.h" link "sqlite3" {
     const SQLITE_TEXT: c_int
     fn fastc_sqlite_open(path: cstr, db: out Conn?) -> c_int
     fn sqlite3_errmsg(db: Conn) -> cstr
-    fn sqlite3_busy_timeout(db: Conn, ms: c_int) -> c_int
+    fn fastc_sqlite_busy_timeout(db: Conn, ms: c_int) -> c_int
     fn sqlite3_changes(db: Conn) -> c_int
     fn fastc_sqlite_begun(db: Conn, open: out Begun?) -> c_int
     fn fastc_sqlite_cursor_begin(db: Conn, open: out Cursor?) -> c_int
@@ -37,7 +37,7 @@ extern "sqlite3.h" link "sqlite3" {
     fn fastc_sqlite_tx_first(db: Conn) -> cstr
     fn fastc_sqlite_tx_fail(db: Conn, message: cstr)
     fn fastc_sqlite_tx_denied(db: Conn) -> c_int
-    fn fastc_sqlite_tx_begin(db: Conn, kind: c_int, owner: i64, guard: out TxOpen?) -> c_int
+    fn fastc_sqlite_tx_begin(db: Conn, kind: c_int, lock_ms: c_int, owner: i64, guard: out TxOpen?) -> c_int
     fn fastc_sqlite_tx_owner(db: Conn) -> i64
     fn fastc_sqlite_tx_commit(guard: TxOpen) -> c_int
     fn fastc_sqlite_tx_message(db: Conn) -> cstr
@@ -141,7 +141,7 @@ export builtin fn open(path: str, database: str = "") -> Db fails SqlError {
     if code != SQLITE_OK {
         fail error(c, code)
     }
-    sqlite3_busy_timeout(c, 5000)
+    fastc_sqlite_busy_timeout(c, 5000)
     Db(conn: c, database: index)
 }
 
@@ -587,7 +587,7 @@ export fn last_id(db: Db) -> int = fastc_sqlite_last_id(db.conn)
 # `balance = transaction(db, d => withdraw(d, amount)?)?`. A body that
 # returns nothing gives nothing: `transaction(db, d => record(d)?)?`.
 export fn transaction[T, E](db: Db, body: fn(Db) -> T fails E) -> T fails E | SqlError {
-    t = tx_begin(db, 0)?
+    t = tx_begin(db, 0, 0, 0)?
     value = body(tx_handle(t))?
     tx_commit(t)?
     value
@@ -600,10 +600,18 @@ type Tx(open: TxOpen, db: Db)
 # What a `transaction` block is made of: the compiler writes `tx_begin`
 # before the body, binds the body's handle to `tx_handle`, and writes
 # `tx_commit` after it. `kind` is 0 for `transaction`, 1 for `read`, 2
-# for `serializable`; a block begun through a block's handle is a
-# savepoint.
-builtin fn tx_begin(db: Db, kind: int) -> Tx fails SqlError {
-    (code, guard) = fastc_sqlite_tx_begin(db.conn, kind.to(i32), db.owner)
+# for `serializable`, 3 for `snapshot` and 4 for `read serializable`
+# (ADR 0084 Revision 2): SQLite has one writer, so every write form runs
+# as `transaction` and `read serializable` as `read`. A block begun
+# through a block's handle is a savepoint. `lock_ms` is the block's
+# `lock_timeout` in milliseconds, 0 for none: the busy timeout while it
+# is open (ADR 0084 PG3c). The compiler refuses `statement_timeout` on
+# SQLite, so `statement_ms` is 0.
+builtin fn tx_begin(db: Db, kind: int, lock_ms: int, statement_ms: int) -> Tx fails SqlError {
+    if statement_ms != 0 {
+        fail Engine(code: "{SQLITE_MISUSE}", message: "SQLite has no `statement_timeout`")
+    }
+    (code, guard) = fastc_sqlite_tx_begin(db.conn, kind.to(i32), lock_ms.to(i32), db.owner)
     if code == -2 {
         admit(db)?
     }

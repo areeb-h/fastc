@@ -1,5 +1,6 @@
-//! `transaction [read|serializable] db as tx { … }` blocks (ADR 0083
-//! section 8). A block is a fallible expression: std.sqlite's `tx_begin`,
+//! `transaction [read|serializable|snapshot|read serializable] db as tx
+//! { … }` blocks (ADR 0083 section 8, ADR 0084 Revision 2). A block is a
+//! fallible expression: the engine's (std.sqlite's or std.postgres's) `tx_begin`,
 //! the handle bound to `tx_handle`, the body, then `tx_commit`. An error
 //! raised inside, by `fail`, `?` or the commit, goes to the block's end,
 //! where the guard's drop rolls the transaction back, and on to the
@@ -11,7 +12,7 @@ use crate::builtins::Known;
 use crate::hir::*;
 use crate::*;
 use fastc_data::engine::TransactionKind;
-use fastc_syntax::ast::{Expr, ExprKind, StmtKind, TxMode};
+use fastc_syntax::ast::{Expr, ExprKind, StmtKind, TxLimits, TxMode};
 
 /// An open `transaction` block, while its body is checked.
 pub(crate) struct TxScope {
@@ -26,6 +27,10 @@ pub(crate) struct TxScope {
     /// the connection.
     pub path: Vec<String>,
     pub kind: TransactionKind,
+    /// The block's own handle, `tx` in `transaction db as tx`.
+    pub handle: LocalId,
+    /// Its `lock_timeout` and `statement_timeout` (ADR 0084 PG3c).
+    pub limits: TxLimits,
 }
 
 impl FnCx {
@@ -39,20 +44,28 @@ impl FnCx {
     pub(crate) fn transaction_kind(&self) -> Option<TransactionKind> {
         self.transactions.last().map(|t| t.kind)
     }
+
+    /// The `lock_timeout` and `statement_timeout`, in milliseconds, a
+    /// statement here runs with as written: the innermost block's own, or
+    /// an enclosing one's.
+    pub(crate) fn transaction_limits(&self) -> (Option<u32>, Option<u32>) {
+        let lock = self.transactions.iter().rev().find_map(|t| t.limits.lock).map(|l| l.ms);
+        let statement = self.transactions.iter().rev().find_map(|t| t.limits.statement).map(|l| l.ms);
+        (lock, statement)
+    }
 }
 
 impl Checker<'_> {
     /// `e`, a `transaction` block.
     pub(crate) fn transaction_expr(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> (HExprKind, Ty) {
-        let ExprKind::Transaction { mode, handle, name, name_span, body } = &e.kind else { unreachable!("a transaction block") };
-        let (mode, name_span, span) = (*mode, *name_span, e.span);
+        let ExprKind::Transaction { mode, handle, name, name_span, limits, body } = &e.kind else { unreachable!("a transaction block") };
+        let (mode, name_span, span, limits) = (*mode, *name_span, e.span, *limits);
         let h = self.expr(cx, handle, None);
-        if self.is_engine_handle(&h.ty, "postgres") {
-            self.err(handle.span, "a `transaction` block on std.postgres's `Db` isn't there yet: PostgreSQL transactions come with ADR 0084's PG3",
-                "run each statement on its own for now; a `transaction` block begins on std.sqlite's `Db`");
-            return (HExprKind::Int(0), Ty::Error);
-        }
-        let (Some(begin), Some(bind), Some(commit)) = (self.known(Known::TxBegin), self.known(Known::TxHandle), self.known(Known::TxCommit)) else {
+        // The engine is the handle's: std.postgres's `Db` begins on
+        // PostgreSQL, anything else on std.sqlite (whose message names a
+        // wrong handle).
+        let engine = if self.is_engine_handle(&h.ty, "postgres") { "postgres" } else { "sqlite" };
+        let (Some(begin), Some(bind), Some(commit)) = (self.known_for(Known::TxBegin, engine), self.known_for(Known::TxHandle, engine), self.known_for(Known::TxCommit, engine)) else {
             self.err(span, "a `transaction` block needs std.sqlite", "import it: `import std.sqlite.{Db, open}`");
             return (HExprKind::Int(0), Ty::Error);
         };
@@ -61,31 +74,45 @@ impl Checker<'_> {
         let begin_errs = self.sigs[begin].errs.clone().unwrap_or_default();
         if !h.ty.has_error() && h.ty != db_ty {
             self.err(handle.span, format!("a `transaction` block begins on a {}; this is {}", db_ty.name(), h.ty.name()),
-                "write `transaction db as tx { … }`, where `db` is std.sqlite's `Db`");
+                "write `transaction db as tx { … }`, where `db` is std.sqlite's or std.postgres's `Db`");
         }
         let kind = match mode {
             TxMode::Write => TransactionKind::Write,
             TxMode::Read => TransactionKind::Read,
             TxMode::Serializable => TransactionKind::Serializable,
+            TxMode::Snapshot => TransactionKind::Snapshot,
+            TxMode::ReadSerializable => TransactionKind::ReadSerializable,
         };
-        let code = match kind {
-            TransactionKind::Write => 0,
-            TransactionKind::Read => 1,
-            TransactionKind::Serializable => 2,
-        };
+        let code = kind.code();
+        // A block begun on an enclosing block's handle is a savepoint in
+        // that transaction. PostgreSQL sets the isolation once, at BEGIN,
+        // so a savepoint can't be stronger or read-only: refused rather
+        // than run weaker than written.
+        let enclosing = root_local(&h).and_then(|l| cx.transactions.iter().rev().find(|t| t.handle == l)).map(|t| t.kind);
+        if let Some(outer) = enclosing.filter(|o| engine == "postgres" && kind != TransactionKind::Write && kind != *o) {
+            self.err(e.span, format!("`transaction {}` is nested in a `transaction{}{}` block on the same connection, so it would be a savepoint at the outer block's isolation",
+                kind.words(), if outer.words().is_empty() { "" } else { " " }, outer.words()),
+                "write the outer block with this isolation, or nest a plain `transaction` block, a savepoint (transaction.nested_isolation)");
+        }
+        // SQLite stops no statement: a limit it would ignore is refused.
+        if let Some(l) = limits.statement.filter(|_| engine == "sqlite") {
+            self.err(l.span, "SQLite has no `statement_timeout`: a statement there runs until it ends",
+                "leave it out; `lock_timeout` sets how long SQLite waits for the database's lock (transaction.statement_timeout)");
+        }
         let guard = self.hidden(cx, "_tx", tx_ty.clone());
         let first = cx.locals.len();
         cx.scopes.push(Vec::new());
         let handle_local = self.declare(cx, name, name_span, db_ty.clone(), LocalKind::Var, false);
-        cx.transactions.push(TxScope { lambdas: cx.lambdas.len(), outer: root_local(&h), path: ast_path(handle).unwrap_or_default(), kind });
+        cx.transactions.push(TxScope { lambdas: cx.lambdas.len(), outer: root_local(&h), path: ast_path(handle).unwrap_or_default(), kind, handle: handle_local, limits });
         cx.lambda_errs.push(Some(LambdaErrs { errs: begin_errs.clone(), open: true }));
         let loops = std::mem::replace(&mut cx.loops, 0);
 
         let local = |id: LocalId, ty: &Ty| HExpr { kind: HExprKind::Local(id), ty: ty.clone() };
+        let int = |n: i64| HExpr { kind: HExprKind::Int(n), ty: Ty::Int };
         let call = |f: usize, args: Vec<HExpr>, ty: Ty| HExpr { kind: HExprKind::Call(f, args), ty };
         let line = self.line(span);
         let mut stmts = vec![
-            HStmt { kind: HStmtKind::Let { local: guard, value: try_of(call(begin, vec![h, HExpr { kind: HExprKind::Int(code), ty: Ty::Int }], Ty::Fail(Box::new(tx_ty.clone()), begin_errs.clone()))) }, line },
+            HStmt { kind: HStmtKind::Let { local: guard, value: try_of(call(begin, vec![h, int(code), int(limits.lock.map_or(0, |l| l.ms.into())), int(limits.statement.map_or(0, |l| l.ms.into()))], Ty::Fail(Box::new(tx_ty.clone()), begin_errs.clone()))) }, line },
             HStmt { kind: HStmtKind::Let { local: handle_local, value: call(bind, vec![local(guard, &tx_ty)], db_ty.clone()) }, line },
         ];
         // The last line is the block's value unless the block is a

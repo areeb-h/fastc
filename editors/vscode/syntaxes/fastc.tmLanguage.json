@@ -210,6 +210,16 @@
         }
       ]
     },
+    "interpolation-braces": {
+      "comment": "Braces inside an interpolation, so `{ {a: 1}.a }` closes at the right `}`.",
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        { "include": "#strings" },
+        { "include": "#interpolation-braces" },
+        { "include": "#code" }
+      ]
+    },
     "strings": {
       "patterns": [
         {
@@ -229,16 +239,24 @@
         {
           "name": "string.quoted.double.fastc",
           "begin": "\"",
-          "end": "\"",
+          "end": "\"|$",
           "patterns": [
             {
               "name": "constant.character.escape.fastc",
+              "match": "\\\\[ntr0\\\\\"]"
+            },
+            {
+              "name": "invalid.illegal.escape.fastc",
               "match": "\\\\."
             },
             {
+              "name": "constant.character.escape.brace.fastc",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
               "name": "meta.interpolation.fastc",
-              "begin": "(?<!\\\\)\\{",
-              "end": "\\}",
+              "begin": "\\{",
+              "end": "\\}|(?=$)",
               "beginCaptures": {
                 "0": {
                   "name": "punctuation.section.embedded.begin.fastc"
@@ -254,9 +272,16 @@
                   "include": "#strings"
                 },
                 {
+                  "include": "#interpolation-braces"
+                },
+                {
                   "include": "#code"
                 }
               ]
+            },
+            {
+              "name": "invalid.illegal.brace.fastc",
+              "match": "\\}"
             }
           ]
         }
@@ -355,8 +380,8 @@
           }
         },
         {
-          "comment": "`transaction` (ADR 0083 DB5) is a keyword only before a handle, `as` and a name with `{` after it; `read` and `serializable` only between it and the handle. All are names elsewhere.",
-          "match": "\\b(transaction)\\s+(?:(read|serializable)\\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*\\s+(as)\\s+(?=[A-Za-z_][A-Za-z0-9_]*\\s*\\{)",
+          "comment": "`transaction` (ADR 0083 DB5) is a keyword only before a handle, `as` and a name with `{` after it; `read`, `serializable`, `snapshot` and `read serializable` only between it and the handle; `lock_timeout 2s` and `statement_timeout 30s` may follow the name (ADR 0084 PG3c). All are names elsewhere.",
+          "match": "\\b(transaction)\\s+(?:(read\\s+serializable|read|serializable|snapshot)\\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*\\s+(as)\\s+(?=[A-Za-z_][A-Za-z0-9_]*\\s*(?:(?:lock_timeout|statement_timeout)\\s+[0-9][0-9_]*(?:ms|s|m|h)\\s*)*\\{)",
           "captures": {
             "1": { "name": "keyword.control.fastc" },
             "2": { "name": "storage.modifier.fastc" },

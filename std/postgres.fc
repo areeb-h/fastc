@@ -10,6 +10,7 @@ extern "libpq-fe.h" link "pq" {
     type Conn = ptr PGconn drop fastc_pg_close
     type Params = ptr FcPgParams drop fastc_pg_params_free
     type Result = ptr FcPgResult drop fastc_pg_result_free
+    type TxOpen = ptr FcPgGuard drop fastc_pg_tx_settle
     fn fastc_pg_connect(url: cstr, insecure_local: c_int, conn: out Conn?) -> c_int
     fn fastc_pg_refusal() -> cstr
     fn fastc_pg_conn_error(conn: Conn) -> cstr
@@ -39,14 +40,22 @@ extern "libpq-fe.h" link "pq" {
     fn fastc_pg_bytes_copy(r: Result, c: c_int, buf: mut [byte]) -> c_int
     fn fastc_pg_shape(r: Result, names: cstr) -> c_int
     fn fastc_pg_column_index(r: Result, name: cstr, guess: c_int) -> c_int
+    fn fastc_pg_tx_check(conn: Conn, owner: i64) -> c_int
+    fn fastc_pg_tx_first(conn: Conn) -> cstr
+    fn fastc_pg_tx_begin(conn: Conn, kind: c_int, lock_ms: c_int, statement_ms: c_int, owner: i64, guard: out TxOpen?, failed: out Result?) -> c_int
+    fn fastc_pg_tx_commit(guard: TxOpen, failed: out Result?) -> c_int
+    fn fastc_pg_tx_owner(conn: Conn) -> i64
     fn fastc_database_index(name: cstr) -> c_int
     fn fastc_database_name(i: c_int) -> cstr
     fn fastc_database_engine(i: c_int) -> cstr
 }
 
 # A connection, closed when dropped, to one of the program's databases:
-# `database` is its place in fastc.toml.
-export type Db(conn: Conn, database: i32)
+# `database` is its place in fastc.toml. `owner` is 0 for the
+# connection's own handle, or the token of the `transaction` block whose
+# handle this is (ADR 0084 section 7): while a block is open, only its
+# handle runs statements.
+export type Db(conn: Conn, database: i32, owner: int = 0)
 
 # Connects to the PostgreSQL server `url` names (a postgresql:// URL or
 # libpq's key=value text), held as a `Secret` since it may carry a
@@ -127,13 +136,38 @@ fn without_values(message: str) -> str {
 # Without a result: the connection is gone, or memory ran out.
 fn lost(db: Db) -> SqlError = Engine(code: "08006", message: fastc_pg_conn_error(db.conn).to_str() catch "the connection was lost")
 
+# Whether a statement may run through `db` now: not through the
+# connection's own handle while a `transaction` block is open on it, nor
+# through a block's handle after the block ended or a statement in it
+# failed (ADR 0083 section 8).
+fn admit(db: Db) fails SqlError {
+    code = fastc_pg_tx_check(db.conn, db.owner)
+    if code == 1 {
+        fail InTransaction(message: "a `transaction` block is open on this connection: run the statement through the block's handle")
+    }
+    if code == 2 {
+        fail TransactionAborted(first: fastc_pg_tx_first(db.conn).to_str() catch "")
+    }
+    if code == 3 {
+        fail InTransaction(message: "this handle's `transaction` block has ended: use the connection's own handle")
+    }
+}
+
+# SQL written to begin, end or split a transaction, inside a block, which
+# is refused before it runs: a block's transaction is the block's.
+fn manual() -> SqlError = InTransaction(message: "a `transaction` block is open: its transaction is begun, kept and undone by the block, not by BEGIN, COMMIT, ROLLBACK, SAVEPOINT or RELEASE")
+
 # Runs SQL without parameters, which may hold several statements.
 export fn exec(db: Db, sql: Sql) fails SqlError {
     if sql.params.count() > 0 or sql.refused != "" {
         fail Engine(code: "42P02", message: "exec runs SQL without values: run a statement with `$` values with `run`")
     }
+    admit(db)?
     check_database(db, sql)?
     (status, result) = fastc_pg_exec(db.conn, sql.text)
+    if status == -3 {
+        fail manual()
+    }
     r = result catch fail lost(db)
     if fastc_pg_ok(status) == 0 {
         fail failure(r)
@@ -153,6 +187,7 @@ fn execute(db: Db, sql: Sql, given: [Value]) -> Result fails SqlError {
     if given.count() > 0 and sql.params.count() > 0 {
         fail Engine(code: "42P02", message: "a `sql` block binds its own `$` values: give it no list of values")
     }
+    admit(db)?
     check_database(db, sql)?
     if sql.refused != "" {
         parts = sql.refused.split("\n")
@@ -178,6 +213,9 @@ fn execute(db: Db, sql: Sql, given: [Value]) -> Result fails SqlError {
         }
     }
     (status, result) = fastc_pg_run(db.conn, sql.text, p)
+    if status == -3 {
+        fail manual()
+    }
     r = result catch fail lost(db)
     if fastc_pg_ok(status) == 0 {
         fail failure(r)
@@ -409,4 +447,55 @@ builtin fn row_bytes(r: Result, c: int, name: str) -> [byte] fails SqlError {
         fail Column(name: label(r, at, name), message: "is bytea in a form other than hex")
     }
     buf
+}
+
+# An open `transaction` block (ADR 0084 section 7): its guard, whose drop
+# undoes the block unless it was kept, and its handle.
+type Tx(open: TxOpen, db: Db)
+
+# What a `transaction` block is made of: the compiler writes `tx_begin`
+# before the body, binds the body's handle to `tx_handle`, and writes
+# `tx_commit` after it. `kind` is 0 for `transaction` (READ COMMITTED), 1
+# for `read`, 2 for `serializable`, 3 for `snapshot` and 4 for `read
+# serializable` (ADR 0084 Revision 2); a block begun through a block's
+# handle is a savepoint, in its transaction's isolation. `lock_ms` and
+# `statement_ms` are its `lock_timeout` and `statement_timeout` in
+# milliseconds, 0 for none: `SET LOCAL`, put back as the enclosing
+# block had them when a savepoint is released (ADR 0084 PG3c).
+builtin fn tx_begin(db: Db, kind: int, lock_ms: int, statement_ms: int) -> Tx fails SqlError {
+    (code, guard, failed) = fastc_pg_tx_begin(db.conn, kind.to(i32), lock_ms.to(i32), statement_ms.to(i32), db.owner)
+    if code == -2 {
+        admit(db)?
+    }
+    if code == -3 {
+        fail Engine(code: "54000", message: "`transaction` blocks nest at most 64 deep")
+    }
+    if code == 1 {
+        r = failed catch fail lost(db)
+        fail failure(r)
+    }
+    if code != 0 {
+        fail lost(db)
+    }
+    open = guard catch fail lost(db)
+    Tx(open:, db: Db(conn: db.conn, database: db.database, owner: fastc_pg_tx_owner(db.conn)))
+}
+
+builtin fn tx_handle(t: Tx) -> Db = t.db
+
+builtin fn tx_commit(t: Tx) fails SqlError {
+    (code, failed) = fastc_pg_tx_commit(t.open)
+    if code == -2 {
+        fail TransactionAborted(first: fastc_pg_tx_first(t.db.conn).to_str() catch "")
+    }
+    if code == -4 {
+        fail CommitUnknown(message: "the connection was lost during COMMIT, so whether the transaction was kept isn't known")
+    }
+    if code == 1 {
+        r = failed catch fail lost(t.db)
+        fail failure(r)
+    }
+    if code != 0 {
+        fail lost(t.db)
+    }
 }

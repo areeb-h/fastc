@@ -62,7 +62,7 @@ escapes and no `{…}` holes, so JSON, regexes and paths are written as they are
 before the program waits (input, a socket, a sleep) or exits, and within 10 ms while it computes. `eprint(…)` writes
 the line to stderr at once (experimental, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.
 Strings and arrays slice by offset (Preview): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
-and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (experimental, ADR 0090), as for strings and maps; elements must support `==`, so generic code writes `[T: Eq]`.
+and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (experimental, ADR 0090), as for strings and maps; elements must support `==`, so generic code writes `[T: Eq]`. `xs.first()` and `xs.last()` give `T?`, none when empty (experimental, ADR 0108; refused on `[T?]`: check the count and index instead), and `xs.flatten()` joins `[[T]]` into `[T]`, one level.
 Single quotes make a byte, not a string (experimental, ADR 0082): `'a'` is a `byte`, compared with
 `s.byte_at(i)` or `data[i]` directly (`s.byte_at(i) == '{'`) and matched as a pattern, ranges included
 (`'0'..='9' => (c - '0').to(int)`). Escapes: `\n \t \r \0 \\ \'` and `\xNN`. One ASCII character only:
@@ -322,7 +322,9 @@ when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created(
 `problem(409, "Title taken", detail: …)`, `file("static/app.css")`, `.header(name, value)`,
 `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
-"public")` is a route serving a folder, with ranges. `routes.same_origin()` refuses unsafe requests
+"public")` is a route serving a folder, with ranges. A path parameter whose decoded segment holds `/`, `\`
+or a control character is answered 400, so `file("public/{name}")` stays in `public`; a response header
+that can't be sent (a line break from the request in `redirect(next)`) is answered 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
 from other sites with 403; `routes.cors(origins: ["https://app.example"], credentials: true)` answers
 preflights.
 
@@ -698,7 +700,7 @@ Local modules work with run, check and build (experimental, ADR 0065): `import g
 from the project's folder (the nearest at or above the file with fastc.toml), else from the entry file's folder, so
 a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
 settings as the project's build does. `fastc check` of a library, a file that exports and has no `main`, checks it
-as the build checks a module; the project's entry (`main.fc` beside fastc.toml), a file that exports nothing and
+as the build checks a module; the project's entry (`main.fc` beside fastc.toml, or the file `[package] entry = "src/main.fc"` names; `run`, `build` and `check` given no file use it), a file that exports nothing and
 `fastc run` still ask for `main`. Definitions are private unless written `export fn` or `export type`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
@@ -765,7 +767,7 @@ socket's peer login), and is refused for any other host; a socket without it is 
 `Constraint` (23…), `SerializationFailure` (40001), `Deadlock` (40P01), `ReadOnly`, `Busy` (55P03), else
 `Engine(code: "SQLSTATE", message)`; only the primary message is kept. Columns decode by type: `int` from
 smallint, integer, bigint; `float` from real and double precision (numeric is refused); `bool` from boolean;
-`[byte]` from bytea; `str` from any other type's text (dates, uuid, json). Not yet: `transaction` blocks and
+`[byte]` from bytea; `str` from any other type's text (dates, uuid, json). `transaction` blocks work as on SQLite (below). Not yet:
 `table` records (refused by name), `rows`, `query`, `migrate` (std.postgres has none), pools and binary codecs. libpq's headers are
 found with `pg_config` (install libpq-dev or Homebrew's libpq).
 UUIDs (ADR 0100 U1 and U2, experimental): `import std.uuid.{Uuid, UuidError, v7, parse}`. A `Uuid` is 16 bytes held by
@@ -817,7 +819,18 @@ Transactions (ADR 0083 DB5, experimental): `transaction db as tx { … }` runs i
 failed commit rolls everything back and passes the error on, as if written with `?` (`catch` after the block
 handles it instead). Its last line is its value, `n = transaction db as tx { tx.run(…)? }`, unless the block is
 on a line of its own. `transaction read db as tx` refuses writes (`PRAGMA query_only`; a write written in it is
-refused when compiling); `transaction serializable` is `transaction` in SQLite (one writer). A block begun on
+refused when compiling); `transaction serializable` is `transaction` in SQLite (one writer). On PostgreSQL (ADR 0084
+PG3a) each form is an isolation level: `transaction` READ COMMITTED, `transaction snapshot` REPEATABLE READ (allows
+write skew), `transaction serializable` SERIALIZABLE (fails a conflicting one with retryable `SerializationFailure`),
+`transaction read` REPEATABLE READ READ ONLY, `transaction read serializable` SERIALIZABLE READ ONLY DEFERRABLE
+(waits for a safe snapshot, then can't fail); SQLite runs `snapshot` as `transaction` and `read serializable` as
+`read`. A connection lost during COMMIT fails with `CommitUnknown` (not retryable: it may have been kept). Row locks
+(PG3b) are written in the SQL, `SELECT … FOR UPDATE [SKIP LOCKED | NOWAIT]`, and only inside a write `transaction` block
+on PostgreSQL, written in the block itself (a helper taking `Db` can't lock); `NOWAIT` on a taken row is `Busy`. Limits
+(PG3c) follow the handle's name: `transaction db as tx lock_timeout 2s statement_timeout 30s { … }`, a whole number
+and `ms`, `s`, `m` or `h` with no space, 1ms to `24h`; PostgreSQL runs `SET LOCAL` (a lock wait past it is `Busy`, a
+statement past it `Engine(code: "57014")`), and a nested block's are put back as the outer block had them when it ends;
+SQLite takes `lock_timeout` as its busy timeout while the block is open and refuses `statement_timeout`. A block begun on
 `tx` is a savepoint: `transaction tx as inner { … } catch e => …` undoes only the inner block. Refused when
 compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, using `db`, `tx` escaping
 (stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.
@@ -832,7 +845,7 @@ out only DEFAULT, generated and rowid-key columns; a nullable one is named, `not
 fields named. They work through `tx` in a transaction block and `explain sql` shows each statement. std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
 (none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
-`watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric
+`watch_listener(p, l, token)`, `watch(p, c, token, write, read: true)` (`read: false` stops reporting a socket you aren't reading), `wait(p, timeout_ms) -> [Event]`; numeric
 addresses only; sockets are non-blocking and close when dropped; failures are `NetError`.
 `fastc docs std.net --json` lists the signatures.
 std.process (ADR 0074): `args() -> [str]`, the arguments after the program's name (`./app a.txt` gives
@@ -850,7 +863,7 @@ compile time: arguments are visible to other users, so secrets come from the env
 std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
 all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, `Denied(path)` EACCES,
-`IsDirectory(path)` EISDIR, `NotUtf8(path)`, `Other(path, code)` any other errno); `fs.code(e)` is the errno
+`IsDirectory(path)` EISDIR, `NotUtf8(path)`, `Other(path, code)` any other errno, 22 (EINVAL) for a path holding NUL); `fs.code(e)` is the errno
 (0 for `NotUtf8`) and `fs.describe(e)` the system's text ("No such file or directory").
 `import std.fs.{FsError}` brings the variants for a `match`. ADR 0094:
 `entry(path) -> Entry` (`RegularFile`, `Directory`, `SymbolicLink`, `Special`) follows links, so a link to

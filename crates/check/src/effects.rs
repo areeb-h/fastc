@@ -102,7 +102,7 @@ impl Effects {
                 crate::hir::Builtin::Round | crate::hir::Builtin::IntTo |
                 crate::hir::Builtin::ReadBytes(_) | crate::hir::Builtin::Panic |
                 crate::hir::Builtin::Min | crate::hir::Builtin::Max => self.may_fail = true,
-                crate::hir::Builtin::Enumerate | crate::hir::Builtin::Take | crate::hir::Builtin::ArrayRepeat | crate::hir::Builtin::Copy |
+                crate::hir::Builtin::Enumerate | crate::hir::Builtin::Take | crate::hir::Builtin::Flatten | crate::hir::Builtin::ArrayRepeat | crate::hir::Builtin::Copy |
                 crate::hir::Builtin::BlockAlloc | crate::hir::Builtin::BlockToArray | crate::hir::Builtin::BlockFree |
                 crate::hir::Builtin::ScratchMark | crate::hir::Builtin::ScratchPush | crate::hir::Builtin::ScratchTake |
                 crate::hir::Builtin::ArraySlice | crate::hir::Builtin::ArraySliceFrom |

@@ -4,7 +4,7 @@
 //! re-proved from its rule.
 
 use crate::*;
-use fastc_check::hir::{HProgram, Ty};
+use fastc_check::hir::HProgram;
 use std::collections::{BTreeSet, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,16 +14,6 @@ type R = Result<(), VerifyError>;
 
 fn bad(why: impl Into<String>) -> R {
     Err(VerifyError(why.into()))
-}
-
-fn hir_ty(t: &Ty) -> Option<NTy> {
-    match t {
-        Ty::Int => Some(NTy::I64),
-        Ty::Bool => Some(NTy::Bool),
-        Ty::Float => Some(NTy::F64),
-        Ty::Array(e) => hir_ty(e).and_then(NTy::array_of),
-        _ => None,
-    }
 }
 
 pub fn verify(f: &NFn, prog: &HProgram) -> R {
@@ -36,6 +26,26 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
     for &p in &f.params {
         if !reg_ok(p) {
             return bad(format!("parameter {p} out of range"));
+        }
+    }
+    // A record type names a record NIR has; a result type, a function
+    // NIR can call that can fail.
+    for (r, t) in f.regs.iter().enumerate() {
+        if let NTy::Rec(id) | NTy::ArrRec(id) = *t {
+            if rec_fields(prog, id).is_none() {
+                return bad(format!("r{r}: type {id} isn't a record NIR has"));
+            }
+        }
+        if let NTy::Res(index) = *t {
+            let ok = prog.fns.get(index as usize).is_some_and(|c| crate::lower::callable(prog, c) && c.errs.is_some());
+            if !ok {
+                return bad(format!("r{r}: function {index} isn't one NIR calls that can fail"));
+            }
+        }
+    }
+    if let Some(e) = f.err {
+        if !matches!(e, NTy::Rec(_)) || crate::lower::err_ty(prog, &prog.fns[f.hir]) != Some(Some(e)) {
+            return bad(format!("the function fails with {e:?}, not its one record error type"));
         }
     }
     // Types and shapes, instruction by instruction.
@@ -60,6 +70,9 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
             let arr = |r: Reg| -> Result<NTy, VerifyError> {
                 ty(r).elem().ok_or_else(|| VerifyError(format!("{at}: {r} is {:?}, expected an array", ty(r))))
             };
+            let counted = |r: Reg| -> R {
+                if ty(r).is_ref() && !matches!(ty(r), NTy::Res(_)) { Ok(()) } else { bad(format!("{at}: {r} is {:?}, expected an array, a string or a record", ty(r))) }
+            };
             match &i.op {
                 Op::Const(_) => want_dst(Some(NTy::I64))?,
                 Op::Bool(_) => want_dst(Some(NTy::Bool))?,
@@ -80,8 +93,27 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     all(&[*a], NTy::F64)?;
                     want_dst(Some(NTy::I64))?;
                 }
+                Op::Str(_) => want_dst(Some(NTy::Str))?,
+                Op::Interp(pieces) => {
+                    for p in pieces {
+                        if let Piece::Val(r, _) = p {
+                            if !matches!(ty(*r), NTy::I64 | NTy::F64 | NTy::Bool | NTy::Str) {
+                                return bad(format!("{at}: interpolating {:?}", ty(*r)));
+                            }
+                        }
+                    }
+                    want_dst(Some(NTy::Str))?;
+                }
+                Op::Text(t, args) => {
+                    let Some((params, result)) = text_sig(*t) else { return bad(format!("{at}: string method {t:?} isn't in NIR")) };
+                    let got: Vec<NTy> = args.iter().map(|&a| ty(a)).collect();
+                    if got != params {
+                        return bad(format!("{at}: {t:?} takes {params:?}, given {got:?}"));
+                    }
+                    want_dst(Some(result))?;
+                }
                 Op::Print(fd, a) => {
-                    if !matches!(ty(*a), NTy::F64 | NTy::Bool) {
+                    if !matches!(ty(*a), NTy::F64 | NTy::Bool | NTy::Str) {
                         return bad(format!("{at}: print of {:?}", ty(*a)));
                     }
                     want_dst(None)?;
@@ -90,7 +122,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     }
                 }
                 Op::Copy(s) => {
-                    if ty(*s).is_arr() {
+                    if ty(*s).is_ref() {
                         return bad(format!("{at}: an array register is assigned by a plain copy, outside ownership"));
                     }
                     want_dst(Some(ty(*s)))?
@@ -124,23 +156,28 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     if ty(*a) == NTy::Bool && !matches!(op, CmpOp::Eq | CmpOp::Ne) {
                         return bad(format!("{at}: ordering bools"));
                     }
-                    if ty(*a).is_arr() {
-                        return bad(format!("{at}: comparing arrays"));
+                    if ty(*a).is_arr() || matches!(ty(*a), NTy::Rec(_) | NTy::Res(_) | NTy::OptI64) {
+                        return bad(format!("{at}: comparing arrays or records"));
                     }
+                    // Strings compare with every operator, by bytes.
                     want_dst(Some(NTy::Bool))?;
                 }
                 Op::Call(index, args) => {
                     let Some(callee) = prog.fns.get(*index) else { return bad(format!("{at}: no function {index}")) };
-                    if !crate::lower::callable(callee) {
+                    if !crate::lower::callable(prog, callee) {
                         return bad(format!("{at}: `{}` can't be called from NIR", callee.name));
                     }
-                    let params: Vec<NTy> = callee.params.iter().map(|&p| crate::lower::param_ty(&callee.locals[p].ty).unwrap()).collect();
+                    let params: Vec<NTy> = callee.params.iter().map(|&p| crate::lower::param_ty(prog, &callee.locals[p].ty).unwrap()).collect();
                     let got: Vec<NTy> = args.iter().map(|&a| ty(a)).collect();
                     if params != got {
                         return bad(format!("{at}: `{}` takes {params:?}, given {got:?}", callee.name));
                     }
-                    if let Some(d) = i.dst {
-                        if Some(ty(d)) != hir_ty(&callee.ret) {
+                    if callee.errs.is_some() {
+                        if i.dst.map(ty) != Some(NTy::Res(*index as u32)) {
+                            return bad(format!("{at}: the result of `{}`, which can fail, isn't kept for a split", callee.name));
+                        }
+                    } else if let Some(d) = i.dst {
+                        if Some(ty(d)) != nir_ty(prog, &callee.ret) {
                             return bad(format!("{at}: `{}` gives {:?}, stored in {:?}", callee.name, callee.ret, ty(d)));
                         }
                     }
@@ -184,22 +221,57 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     }
                 }
                 Op::ArrShare(a) => {
-                    arr(*a)?;
+                    counted(*a)?;
                     want_dst(Some(ty(*a)))?;
                 }
                 Op::Move(a) => {
-                    arr(*a)?;
+                    counted(*a)?;
                     want_dst(Some(ty(*a)))?;
                     if i.dst == Some(*a) {
                         return bad(format!("{at}: a move onto itself"));
                     }
                 }
                 Op::Release(a) => {
-                    arr(*a)?;
+                    counted(*a)?;
                     want_dst(None)?;
                 }
+                Op::RecNew(vals) => {
+                    let Some(NTy::Rec(id)) = i.dst.map(ty) else { return bad(format!("{at}: a new record not stored in a record register")) };
+                    let fields = rec_fields(prog, id).expect("checked above");
+                    let got: Vec<NTy> = vals.iter().map(|&v| ty(v)).collect();
+                    if got != fields {
+                        return bad(format!("{at}: the record's fields are {fields:?}, given {got:?}"));
+                    }
+                }
+                Op::ToInt(a) => {
+                    all(&[*a], NTy::Str)?;
+                    want_dst(Some(NTy::OptI64))?;
+                }
+                Op::TakeOk(x) | Op::TakeErr(x) => {
+                    let want = match (ty(*x), &i.op) {
+                        (NTy::OptI64, Op::TakeOk(_)) => Some(NTy::I64),
+                        (NTy::Res(index), Op::TakeOk(_)) => {
+                            let c = &prog.fns[index as usize];
+                            if c.ret == fastc_check::hir::Ty::Unit { None } else { nir_ty(prog, &c.ret) }
+                        }
+                        (NTy::Res(index), _) => crate::lower::err_ty(prog, &prog.fns[index as usize]).flatten(),
+                        (t, _) => return bad(format!("{at}: taking from {t:?}, which isn't a result")),
+                    };
+                    want_dst(want)?;
+                }
+                Op::Field(a, k) | Op::SetField(a, k, _) => {
+                    let NTy::Rec(id) = ty(*a) else { return bad(format!("{at}: {a} is {:?}, expected a record", ty(*a))) };
+                    let Some(&t) = rec_fields(prog, id).expect("checked above").get(*k) else { return bad(format!("{at}: no field {k}")) };
+                    match &i.op {
+                        Op::SetField(_, _, v) => {
+                            all(&[*v], t)?;
+                            want_dst(None)?;
+                        }
+                        _ => want_dst(Some(t))?,
+                    }
+                }
             }
-            if i.dst.is_some_and(|d| f.params.contains(&d) && ty(d).is_arr()) {
+            if i.dst.is_some_and(|d| f.params.contains(&d) && ty(d).is_ref()) {
                 return bad(format!("{at}: an array register is assigned: a borrowed parameter"));
             }
         }
@@ -211,6 +283,19 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                 }
                 if !reg_ok(*c) || f.ty(*c) != NTy::Bool {
                     return bad(format!("b{bi}: branch on a non-bool"));
+                }
+            }
+            Term::Split(x, t, e) => {
+                if !block_ok(*t) || !block_ok(*e) || t == e {
+                    return bad(format!("b{bi}: a split to a missing block, or to one block twice"));
+                }
+                if !reg_ok(*x) || !matches!(f.ty(*x), NTy::Res(_) | NTy::OptI64) {
+                    return bad(format!("b{bi}: a split on something other than a result"));
+                }
+            }
+            Term::Fail(r, ..) => {
+                if !reg_ok(*r) || f.err.is_none() || Some(f.ty(*r)) != f.err {
+                    return bad(format!("b{bi}: fails with {r}, not the function's error"));
                 }
             }
             Term::Ret(v) => {
@@ -227,6 +312,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
         }
     }
     let cfg = Cfg::new(f);
+    takes(f, &cfg)?;
     definite_assignment(f, &cfg)?;
     ownership(f, &cfg)?;
     for (bi, b) in f.blocks.iter().enumerate() {
@@ -250,13 +336,19 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
 /// Registers an operation reads.
 pub fn used(op: &Op) -> Vec<Reg> {
     match op {
-        Op::Const(_) | Op::Bool(_) | Op::Float(_) | Op::ArrNew => vec![],
+        Op::Const(_) | Op::Bool(_) | Op::Float(_) | Op::ArrNew | Op::Str(_) => vec![],
+        Op::Interp(pieces) => pieces.iter().filter_map(|p| match p { Piece::Val(r, _) => Some(*r), Piece::Lit(_) => None }).collect(),
+        Op::Text(_, args) => args.clone(),
         Op::Copy(a) | Op::Neg(a, _) | Op::BitNot(a) | Op::Not(a) | Op::PrintInt(_, a) | Op::Print(_, a) => vec![*a],
         Op::FNeg(a) | Op::FAbs(a) | Op::FSqrt(a) | Op::IntToFloat(a) | Op::FloatToInt(a) => vec![*a],
         Op::FBin(_, a, b) => vec![*a, *b],
         Op::ArrShare(a) | Op::Move(a) | Op::Release(a) => vec![*a],
         Op::ArrPush(a, v) => vec![*a, *v],
         Op::ArrSet(a, i, v, _, _) => vec![*a, *i, *v],
+        Op::RecNew(vals) => vals.clone(),
+        Op::ToInt(a) | Op::TakeOk(a) | Op::TakeErr(a) => vec![*a],
+        Op::Field(a, _) => vec![*a],
+        Op::SetField(a, _, v) => vec![*a, *v],
         Op::Bin(_, a, b, _) | Op::Cmp(_, a, b) => vec![*a, *b],
         Op::Call(_, args) => args.clone(),
         Op::ArrLen(a) => vec![*a],
@@ -355,7 +447,7 @@ fn definite_assignment(f: &NFn, cfg: &Cfg) -> R {
             have.extend(i.dst);
         }
         let read = match f.blocks[b].term {
-            Term::Branch(c, ..) => Some(c),
+            Term::Branch(c, ..) | Term::Split(c, ..) | Term::Fail(c, ..) => Some(c),
             Term::Ret(v) => v,
             _ => None,
         };
@@ -385,7 +477,7 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
         for (ii, i) in f.blocks[b].insts.iter().enumerate() {
             let at = format!("b{b}[{ii}]");
             let need = |r: Reg, live: &BTreeSet<Reg>| -> R {
-                if !f.ty(r).is_arr() || borrowed(r) || live.contains(&r) {
+                if !f.ty(r).is_ref() || borrowed(r) || live.contains(&r) {
                     Ok(())
                 } else {
                     bad(format!("{at}: {r} is used when it holds no array (released, moved or never set)"))
@@ -401,10 +493,39 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
                 }
             };
             match &i.op {
-                Op::ArrPush(a, _) | Op::ArrSet(a, ..) => owned(*a, &live, "changes")?,
+                // A string, array or record pushed or stored is moved in.
+                Op::ArrPush(a, v) | Op::ArrSet(a, _, v, ..) | Op::SetField(a, _, v) => {
+                    owned(*a, &live, "changes")?;
+                    if f.ty(*v).is_ref() {
+                        owned(*v, &live, "moves into an array")?;
+                        live.remove(v);
+                    } else {
+                        need(*v, &live)?;
+                    }
+                }
                 Op::Release(a) => {
                     owned(*a, &live, "releases")?;
                     live.remove(a);
+                }
+                // A result's value or error is moved out of it.
+                Op::TakeOk(x) | Op::TakeErr(x) if f.ty(*x).is_ref() => {
+                    owned(*x, &live, "takes from")?;
+                    live.remove(x);
+                }
+                Op::RecNew(vals) => {
+                    for (k, v) in vals.iter().enumerate() {
+                        if f.ty(*v).is_ref() {
+                            if vals[..k].contains(v) {
+                                return bad(format!("{at}: {v} moved into a record twice"));
+                            }
+                            owned(*v, &live, "moves into a record")?;
+                        } else {
+                            need(*v, &live)?;
+                        }
+                    }
+                    for v in vals {
+                        live.remove(v);
+                    }
                 }
                 Op::Move(a) => {
                     owned(*a, &live, "moves")?;
@@ -416,16 +537,22 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
                     }
                 }
             }
-            if let Some(d) = i.dst.filter(|&d| f.ty(d).is_arr()) {
+            if let Some(d) = i.dst.filter(|&d| f.ty(d).is_ref()) {
                 if !live.insert(d) {
                     return bad(format!("{at}: {d} is set while it still holds an array, which would leak"));
                 }
             }
         }
         match f.blocks[b].term {
-            Term::Ret(r) => {
+            // Returning a value or failing with an error moves it out.
+            Term::Ret(_) | Term::Fail(..) => {
+                let r = match f.blocks[b].term {
+                    Term::Fail(e, ..) => Some(e),
+                    Term::Ret(r) => r,
+                    _ => unreachable!(),
+                };
                 let mut left = live.clone();
-                if let Some(r) = r.filter(|&r| f.ty(r).is_arr()) {
+                if let Some(r) = r.filter(|&r| f.ty(r).is_ref()) {
                     if borrowed(r) || !left.remove(&r) {
                         return bad(format!("b{b}: returns {r}, which the function doesn't own"));
                     }
@@ -435,7 +562,7 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
                 }
             }
             Term::Unreachable => {}
-            Term::Jump(_) | Term::Branch(..) => {
+            Term::Jump(_) | Term::Branch(..) | Term::Split(..) => {
                 for s in f.succs(Block(b as u32)) {
                     let s = s.0 as usize;
                     match &ins[s] {
@@ -453,6 +580,32 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
         }
     }
     debug_assert!((0..n).all(|b| !cfg.reachable[b] || done[b]));
+    Ok(())
+}
+
+/// [`Op::TakeOk`] and [`Op::TakeErr`] come first in a block whose only
+/// predecessor splits on the same register, on the matching edge, so the
+/// tag was tested on the way in and nothing ran since.
+fn takes(f: &NFn, cfg: &Cfg) -> R {
+    for b in (0..f.blocks.len()).filter(|&b| cfg.reachable[b]) {
+        for (ii, i) in f.blocks[b].insts.iter().enumerate() {
+            let (x, ok) = match i.op {
+                Op::TakeOk(x) => (x, true),
+                Op::TakeErr(x) => (x, false),
+                _ => continue,
+            };
+            let entered = match cfg.preds[b].as_slice() {
+                [p] => match f.block(*p).term {
+                    Term::Split(y, t, e) if y == x => (if ok { t } else { e }).0 as usize == b,
+                    _ => false,
+                },
+                _ => false,
+            };
+            if ii != 0 || !entered {
+                return bad(format!("b{b}[{ii}]: takes from {x} other than first on the matching edge of a split on it"));
+            }
+        }
+    }
     Ok(())
 }
 

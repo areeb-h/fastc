@@ -1,0 +1,87 @@
+# NB0 slice 5: strings.
+
+fn greet(name: str, n: int) -> str {
+    mut out = "hi "
+    out = "{out}{name}"
+    if name == "bob" {
+        return out
+    }
+    if n > 2 {
+        return "{name} x{n}"
+    }
+    return name
+}
+
+fn count(xs: [str], w: str) -> int {
+    mut c = 0
+    for x in xs {
+        if x == w {
+            c += 1
+        }
+    }
+    return c
+}
+
+fn first_long(xs: [str], n: int) -> str {
+    for x in xs {
+        if x.count() > n {
+            return x
+        }
+    }
+    return "none"
+}
+
+fn report(n: int, x: float, b: bool, s: str) -> str {
+    return "n={n} x={x} b={b} s={s} p={x:.2} w=[{n:>5}] [{s:<4}] {{lit}}"
+}
+
+fn shout(words: [str]) -> [str] {
+    mut out: [str] = []
+    for w in words {
+        if w == "skip" {
+            continue
+        }
+        if w == "stop" {
+            break
+        }
+        out.push(w.upper())
+    }
+    if out.count() > 0 {
+        out[0] = "<{out[0]}>"
+    }
+    return out
+}
+
+fn methods(s: str) -> int {
+    mut score = 0
+    if s.contains("lo") {
+        score += 1
+    }
+    if s.starts_with("he") and s.ends_with("ld") {
+        score += 10
+    }
+    t = s.trim()
+    parts = t.split(" ")
+    score += parts.count() * 100
+    score += t.byte_count() * 1000 + t.chars().count()
+    return score
+}
+
+fn main() {
+    print(greet("ann", 2))
+    print(greet("bob", 1))
+    print(greet("cy", 3))
+    print(count(["a", "b", "a"], "a"))
+    print(first_long(["no", "maybe", "yes"], 3))
+    print(first_long([], 3))
+    print(report(42, 3.14159, false, "z"))
+    print(shout(["go", "skip", "on", "stop", "never"]).count())
+    print(shout(["go", "on"])[0])
+    print("  hello world ".trim().replace("o", "0"))
+    print("ab" < "b")
+    print("é tab\\there \"q\"")
+    print("x".repeat(3))
+    print("hello world"[0..5])
+    print(["a", "b", "c"].join("-"))
+    print(methods(" hello world "))
+}

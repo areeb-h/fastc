@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+### Added (ADR 0108)
+
+- `xs.first()` and `xs.last()` (experimental) give an array's first or
+  last element as `T?`, none when it is empty, evaluating `xs` once;
+  refused on `[T?]`, where none would mean two things. `xs.flatten()`
+  joins `[[T]]` into `[T]`, one level. Route tables keep std.http's
+  `flatten`, and a program's own function of these names is still the
+  one called.
+
+### Added (ADR 0084 PG3a)
+
+- `transaction` blocks on std.postgres's `Db` (experimental), each form
+  an isolation level, with ADR 0084 Revision 2's new words:
+  `transaction` (READ COMMITTED), `transaction snapshot` (REPEATABLE
+  READ), `transaction serializable`, `transaction read` (REPEATABLE READ
+  READ ONLY) and `transaction read serializable` (SERIALIZABLE READ ONLY
+  DEFERRABLE). Blocks on a block's handle are savepoints; a nested block
+  asking for another isolation on the same connection is refused when
+  compiling. SQLite accepts the new words (`snapshot` runs as
+  `transaction`, `read serializable` as `read`). `explain sql` shows the
+  statement that begins each statement's block (`isolation` in JSON).
+- Row locks on PostgreSQL (ADR 0084 PG3b): `SELECT … FOR UPDATE`, `FOR
+  NO KEY UPDATE`, `FOR SHARE` and `FOR KEY SHARE`, with `NOWAIT` or
+  `SKIP LOCKED`, are accepted only inside a write `transaction` block,
+  written in the block; refused outside one, in a `read` block and on
+  SQLite. `explain sql` lists each statement's locks (`locks` in JSON).
+- Per-block limits (ADR 0084 PG3c): `transaction db as tx lock_timeout
+  2s statement_timeout 30s { … }`, each a whole number and `ms`, `s`,
+  `m` or `h`, from 1ms to a day. PostgreSQL runs `SET LOCAL`, and a
+  nested block's limits are put back as the enclosing block had them
+  when it is released, so none outlasts its block. SQLite takes
+  `lock_timeout` as its busy timeout while the block is open and refuses
+  `statement_timeout` when compiling. `explain sql` shows them
+  (`lock_timeout_ms` and `statement_timeout_ms` in JSON).
+- std.sql's `SqlError` gains `CommitUnknown(message:)`: the connection
+  was lost during COMMIT, so whether the transaction was kept isn't
+  known. It isn't `retryable`.
+
+### Added (ADR 0051, amended)
+
+- `[package] entry = "src/main.fc"` in `fastc.toml` names the file
+  `fastc run`, `build` and `check` use when given none (`main.fc`
+  without it). It must be a `.fc` file inside the project.
+
 ### Added (ADR 0107, slice C1)
 
 - Functions that can reach std.time's `sleep` through direct calls are
@@ -68,6 +112,32 @@
   SH4b's constructs; a `panic` message with holes (and so an `assert`
   report) still skips, as its holes take the `Log` checks of SH4f's
   logs.
+- Self-hosting SH4c, first step: calls of the program's own functions
+  (declared once, without type parameters, `fails` or function types),
+  with arguments by name, parameter defaults, reordered names bound
+  first and `mut` arguments, and every refusal, as the Rust checker
+  gives them. The parity dumps print HIR `Inline`.
+- Self-hosting SH4c, second step: method calls, for every method but
+  those taking a lambda, `copy`, `to_str`, `through` and std.bytes'
+  reads and writes: changing places, map reads, arrays, numbers, text,
+  `to` and `wrap`, UFCS calls of the program's functions, "has no
+  method" with every help, and `for (i, x) in xs.enumerate()`. Two
+  gaps of the port found on the way are fixed: a parenthesized float
+  literal and comparing with `none`.
+- Self-hosting SH4c, third step: lambdas, for the array methods taking
+  a function (`map`, `filter`, `reduce`, `any`, `all`, `find`,
+  `sort_by`), with a lambda, `it` or a function's name; captured
+  variables a lambda can't change; a function's name as a value; and
+  every refusal.
+- Self-hosting SH4d, first step: functions declaring their errors
+  (`fails E | F`) and their calls, with `fail`, errors returned, `?` on
+  calls and optionals, every form of `catch`, matching a caught error
+  union, and every refusal; an inferred `fails` is still skipped. The
+  port now refuses a lambda's `return`, as Rust does.
+- Self-hosting SH4c, fourth step: function types. The checker port
+  now checks specialized function parameters and their calls, function
+  values in locals, fields, arrays, maps and results, calls through
+  them, failing function types and lambdas, and every refusal.
 
 ### Documentation
 

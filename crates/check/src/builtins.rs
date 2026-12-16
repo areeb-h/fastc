@@ -52,7 +52,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 202] = [
+const FUNCTIONS: [Entry; 205] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -206,7 +206,7 @@ const FUNCTIONS: [Entry; 202] = [
     Entry(Known::SqlRows, "sqlite", "rows", 2, Std),
     Entry(Known::SqlRun, "sqlite", "run", 3, Std),
     Entry(Known::SqlOpen, "sqlite", "open", 2, Std),
-    Entry(Known::TxBegin, "sqlite", "tx_begin", 2, Std),
+    Entry(Known::TxBegin, "sqlite", "tx_begin", 4, Std),
     Entry(Known::TxHandle, "sqlite", "tx_handle", 1, Std),
     Entry(Known::TxCommit, "sqlite", "tx_commit", 1, Std),
     Entry(Known::SqlKeyChanged, "sqlite", "key_changed", 2, Std),
@@ -229,6 +229,9 @@ const FUNCTIONS: [Entry; 202] = [
     Entry(Known::SqlAll, "postgres", "all", 2, Std),
     Entry(Known::SqlRun, "postgres", "run", 3, Std),
     Entry(Known::SqlOpen, "postgres", "connect", 3, Std),
+    Entry(Known::TxBegin, "postgres", "tx_begin", 4, Std),
+    Entry(Known::TxHandle, "postgres", "tx_handle", 1, Std),
+    Entry(Known::TxCommit, "postgres", "tx_commit", 1, Std),
     Entry(Known::MemoryAlloc, "memory", "alloc", 2, Compiler),
     Entry(Known::MemoryFree, "memory", "free", 1, Compiler),
     Entry(Known::MemoryToArray, "memory", "to_array", 1, Compiler),
@@ -368,6 +371,12 @@ impl Checker<'_> {
     /// The declaration known as `k`, when its module is loaded.
     pub(crate) fn known(&self, k: Known) -> Option<usize> {
         self.known_idx.get(&k).copied()
+    }
+
+    /// The declaration known as `k` in std module `engine` (`sqlite`,
+    /// `postgres`), when that module is loaded.
+    pub(crate) fn known_for(&self, k: Known, engine: &str) -> Option<usize> {
+        self.known_in.iter().find(|(&(key, _), &idx)| key == k && self.known_std.get(&idx) == Some(&engine)).map(|(_, &idx)| idx)
     }
 
     /// Whether `t` is the handle (`Db`) of std module `engine`'s database

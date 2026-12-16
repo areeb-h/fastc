@@ -1,0 +1,26 @@
+# Method calls SH4c's second step leaves to later steps, on both sides:
+# a name a field holding a function has (of function type, in a record
+# or a variant, or of a type parameter), a name a generic function of
+# the program has, and a method given type arguments.
+type Checker(contains: fn(int) -> bool)
+
+type Holder[T](apply: T)
+
+type Job = Run(go: fn() -> int) | Idle
+
+type Point(x: int, y: int)
+
+fn norm(p: Point) -> int = p.x * p.x + p.y * p.y
+
+fn ident[T](x: T) -> T = x
+
+# `x in xs` is `xs.contains(x)`, and `contains` is a field's name here.
+fn member(xs: [int]) -> bool = 2 in xs
+
+fn held(h: Holder[int]) -> int = h.x.apply()
+
+fn job(p: Point) -> int = p.go()
+
+fn generic_method() -> int = 1.ident()
+
+fn with_type_args(p: Point) -> int = p.norm[int]()

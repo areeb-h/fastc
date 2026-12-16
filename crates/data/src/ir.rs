@@ -113,6 +113,12 @@ pub struct Statement {
     pub cardinality: Option<Cardinality>,
     pub effect: Effect,
     pub transaction: Option<TransactionKind>,
+    /// The row locks it takes (ADR 0084 Revision 2), as written.
+    pub locks: Vec<crate::shape::Lock>,
+    /// The `lock_timeout` and `statement_timeout` its `transaction`
+    /// blocks set as written, in milliseconds (ADR 0084 PG3c).
+    pub lock_timeout_ms: Option<u32>,
+    pub statement_timeout_ms: Option<u32>,
     pub ownership: Ownership,
     pub contract: Contract,
     pub site: Site,

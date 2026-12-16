@@ -1,0 +1,90 @@
+# NB0 slice 7: functions that can fail with one record error type.
+
+type Bad(text: str, at: int, seen: [int])
+
+fn parse(s: str, at: int) -> int fails Bad {
+    n = s.to_int() catch fail Bad(text: s, at: at, seen: [at])
+    if n < 0 {
+        fail Bad(text: "negative {s}", at: at, seen: [at, n])
+    }
+    return n
+}
+
+fn sum_all(xs: [str]) -> int fails Bad {
+    mut total = 0
+    mut kept: [int] = []
+    for i in 0..xs.count() {
+        n = parse(xs[i], i)?
+        kept.push(n)
+        total += n
+    }
+    return total + kept.count()
+}
+
+fn label(s: str) -> str fails Bad {
+    n = parse(s, 0)?
+    if n > 100 {
+        return "big"
+    }
+    return "n={n}"
+}
+
+fn check(n: int) fails Bad {
+    if n == 13 {
+        fail Bad(text: "unlucky", at: n, seen: [])
+    }
+}
+
+fn twice(n: int) -> int fails Bad {
+    check(n)?
+    check(n + 1)?
+    return n * 2
+}
+
+fn first_bad(xs: [str]) -> int {
+    for i in 0..xs.count() {
+        n = parse(xs[i], i) catch e {
+            print("bad at {e.at}: {e.text} ({e.seen.count()})")
+            return i
+        }
+        if n == 0 {
+            continue
+        }
+    }
+    return -1
+}
+
+fn count_good(xs: [str]) -> int {
+    mut good = 0
+    for x in xs {
+        _ = parse(x, 0) catch continue
+        good += 1
+        if good == 3 {
+            break
+        }
+    }
+    return good
+}
+
+fn main() {
+    print(sum_all(["1", "2", "3"]) catch -1)
+    print(sum_all(["1", "x", "3"]) catch e => e.at)
+    print(sum_all(["4", "-5"]) catch e => e.seen[-1])
+    print(label("7") catch "?")
+    print(label("700") catch "?")
+    print(label("seven") catch e => "no: {e.text}")
+    print(twice(5) catch 0)
+    print(twice(12) catch e => e.at)
+    print(twice(13) catch e => e.at)
+    print(first_bad(["0", "1", "zz", "3"]))
+    print(first_bad(["1"]))
+    print(count_good(["1", "a", "2", "3", "4"]))
+    v = "41".to_int() catch 0
+    w = "4x".to_int() catch -7
+    y = parse("q", 9) catch e {
+        msg = "not a number: {e.text}"
+        print(msg)
+        e.at * -1
+    }
+    print(v + w + y)
+}

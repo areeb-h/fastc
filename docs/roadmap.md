@@ -251,11 +251,12 @@ Released in v0.2.7 (all experimental):
 
 Next:
 
-- PG2 and PG3, PostgreSQL's remaining slices;
+- PG2 and the rest of PG3 (pools, single-row mode, cancellation), PostgreSQL's remaining slices;
 - DB7, prepared statement slots, which must beat the text cache;
 - T4, property tests ([ADR 0101](adr/0101-property-tests.md)), pending
   acceptance;
-- SH4c, calls, starting with calls of the program's own functions;
+- SH4c's last steps, calls of overloaded and generic functions, and
+  SH4d's inferred error sets;
 - time zones for std.time;
 - the remaining map slices.
 
@@ -317,8 +318,13 @@ as Rust does, and SH4b checks the core of function bodies
 tuples, indexing, fields, places, `for` over arrays and `if let`; then
 building records and variants and `with`; then `match` and patterns,
 with exhaustiveness and unreachable arms; then unpacking and tuple
-assignment; then map literals and slices) as Rust does (gate
-stages); it led to `a.min(b)` and `a.max(b)`
+assignment; then map literals and slices) as Rust does, and SH4c's
+first step checks calls of the program's own functions, with named
+arguments, defaults and `mut` arguments, its second method calls,
+its third lambdas and the array methods taking them, and its fourth
+function types, specialized parameters and function values; SH4d's
+first step checks functions declaring their errors, with `fail`, `?` and
+`catch`, as Rust does (gate stages); it led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), experimental) and to assigning
 tuples to existing variables and places, `(a, b) = (b, a + b)`
 ([ADR 0102](adr/0102-tuple-assignment.md), experimental).
@@ -352,7 +358,19 @@ the verifier checks; 22 of the 134, and every program frees each array once
 in a debug build with its NIR functions. The fourth (section 11) adds `float`
 and arrays of floats and bools, matching the C backend's rounding and its NaN
 checks; only 24 of the 134, because those functions' next refusals are strings
-and records.
+and records. The fifth (section 12) adds `str`: literals, interpolation with
+format specs, comparisons, the plain string methods and `[str]`, owned and
+released like arrays; 31 of the 134. The sixth (section 13) adds records
+of those types and arrays of records, built, read and changed field by
+field (`xs[i].f = v` included), released through the C backend's own
+release functions; 40 of the 134. The seventh (section 14) adds functions
+that fail with one record error type, `fail`, `?` and `catch`, with the
+error-return trace written as the C backend writes it; 47 of 128 (one
+program left the count when it began importing a module). The eighth
+(section 15) adds `map`, `filter`, `reduce`, `any` and `all` as checked
+loops and `print` of several values; 61 of 128. Without the C backend's
+fusion and reuse in place, NIR's loops ran up to about 1.5× slower where
+those apply (informal).
 NB-B ([ADR 0104](adr/0104-parallel-release-builds.md)) measured splitting a
 program's C into parallel units (3.2 s at four units, but its programs ran
 5–8% slower) against GCC's own parallel link-time optimization (2.65 s, no

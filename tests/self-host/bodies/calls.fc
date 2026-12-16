@@ -1,0 +1,117 @@
+# Calls of the program's own functions (args.rs's `call_resolved`):
+# by position and by name (ADR 0055), defaults, reordered names bound
+# first, `mut` arguments (ADR 0073), and every refusal.
+type Point(x: int, y: int)
+
+fn add(a: int, b: int) -> int = a + b
+
+fn greet(name: str, greeting: str = "hello", times: int = 1) -> str = "{greeting} {name} {times}"
+
+fn maybe(x: int?) -> int = x catch 0
+
+fn bump(n: mut int) {
+    n += 1
+}
+
+fn grow(xs: mut [int], extra: [int]) {
+    xs.append(extra)
+}
+
+fn move_by(p: mut Point, dx: int) {
+    p.x += dx
+}
+
+fn nothing() {}
+
+fn positional() -> int {
+    x = add(1, 2)
+    y = add(add(1, 2), x)
+    s = greet("ann")
+    m = maybe(3)
+    n = maybe(none)
+    nothing()
+    print(s)
+    x + y + m + n
+}
+
+fn named() -> str {
+    a = greet("bob", greeting: "hi")
+    b = greet(name: "cy", times: 2)
+    c = greet(times: 3, name: "di")
+    d = add(b: 1, a: 2)
+    e = greet("ed", times: add(1, 1), greeting: "yo")
+    "{a}{b}{c}{d}{e}"
+}
+
+fn mut_args() {
+    mut n = 1
+    bump(n)
+    mut xs = [1]
+    grow(xs, [2, 3])
+    ys = [4]
+    grow(xs, ys)
+    mut p = Point(x: 1, y: 2)
+    move_by(p, p.x)
+    print("{n}{xs[0]}{p.x}")
+}
+
+fn count_refusals() {
+    a = add(1)
+    b = add(1, 2, 3)
+    c = nothing(1)
+    d = greet()
+    e = greet(times: 2)
+    f = add(a: 1)
+}
+
+fn name_refusals() {
+    a = add(1, a: 2)
+    b = add(a: 1, a: 2)
+    c = add(1, c: 2)
+    d = add(1, bb: 2)
+    e = greet("x", grreting: "y")
+    f = add(a: 1, 2)
+    g = add(...a)
+    print("x", sep: " ")
+}
+
+fn type_refusals() {
+    a = add("one", 2)
+    b = add(1, true)
+    c = greet(1)
+    d = add(b: "two", a: 1)
+    e: str = add(1, 2)
+    f = add(undefined, 2)
+}
+
+fn mut_refusals() {
+    n = 1
+    bump(n)
+    bump(1)
+    mut xs = [1]
+    grow(xs, xs)
+    grow(xs, [xs[0]])
+    mut p = Point(x: 1, y: 2)
+    move_by(p.x, 1)
+}
+
+fn unknown_with_names() {
+    frobnicate(1, level: 2)
+    ad(1, 2)
+    frobnicate(level: missing_level)
+}
+
+# The arguments of a refused call are still checked.
+fn refused_arguments() {
+    a = add(missing_first, b: 1, 3)
+    b = add(missing_only)
+    c = maybe(1, 2)
+}
+
+# A `mut` argument is never bound first; the bound arguments' locals
+# have no name a program can write.
+fn reordered_mut() {
+    mut p = Point(x: 1, y: 2)
+    move_by(dx: 1, p: p)
+    print(_argument)
+}

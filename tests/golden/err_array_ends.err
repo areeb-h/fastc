@@ -1,0 +1,9 @@
+error: `.first()` takes no arguments
+it gives the element, or none when the array is empty
+error: `.flatten()` joins an array of arrays; this is [int]
+it takes `[[T]]` and gives `[T]`
+error: `.first()` on [int?] would give int??, where none could mean an empty array or a none element
+check the count and index: `if xs.count() > 0 { x = xs[0] }`
+error: `.last()` on [int?] would give int??, where none could mean an empty array or a none element
+check the count and index: `if xs.count() > 0 { x = xs[-1] }`
+(no other errors)

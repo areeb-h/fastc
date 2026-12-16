@@ -16,8 +16,8 @@ import syntax.parser.{Parser}
 import syntax.loader.{Parsed, parse_module}
 import check.types.{Types, dump}
 import check.decls.{C, Collected, FnDef, collected}
-import check.slice.{Names, file_skip, names_of, fn_skip}
-import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, checked}
+import check.slice.{Names, file_skip, names_of, fn_skip, is_plain}
+import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, checked, builtin_names}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
 
@@ -32,19 +32,7 @@ fn arith_name(op: int) -> str = [
 
 fn cmp_name(op: int) -> str = ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"][op]
 
-fn builtin_name(b: int) -> str {
-    names = [
-        "Print(Stdout)",
-        "Print(Stderr)",
-        "Panic",
-        "Map(Pairs)",
-        "Text(Slice)",
-        "Text(SliceFrom)",
-        "ArraySlice",
-        "ArraySliceFrom"
-    ]
-    names[b]
-}
+fn builtin_name(b: int) -> str = builtin_names()[b]
 
 fn list(h: Bodies, t: Types, n: HN) -> str {
     mut out: [str] = []
@@ -105,6 +93,11 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             "variant {n.a} {parts.join(" ")}"
         }
         XCall => "call {n.a} {list(h, t, n)}"
+        XPush => "push {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
+        XAppend => "append {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
+        XPop => "pop {place_text(h, t, kid(h, n, 0))}"
+        XTruncate => "truncate {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
+        XRemove => "remove {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
         XMap => {
             mut parts: [str] = []
             for i in 0..n.count // 2 {
@@ -119,11 +112,53 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             }
             "match {expr(h, t, kid(h, n, 0))} {arms.join(" ")}"
         }
-        # Later sub-slices' forms, as selfhost.rs prints them.
-        XInline => "later Inline"
+        XEach => {
+            names = ["Map", "Filter", "Reduce", "Any", "All", "Find", "SortBy"]
+            init = if n.b == 1 then " {expr(h, t, kid(h, n, 1))}" else ""
+            "each {names[n.a]} {expr(h, t, kid(h, n, 0))}{init} {lambda(h, t, kid(h, n, n.count - 1))}"
+        }
+        XMakeFn => "make-fn {lambda(h, t, kid(h, n, 0))}"
+        XLambdaArg => "lambda {lambda(h, t, kid(h, n, 0))}"
+        XCallParam => "call-param {n.a} {list(h, t, n)}"
+        XCallFn => {
+            mut rest: [str] = []
+            for i in 1..n.count {
+                rest.push(expr(h, t, kid(h, n, i)))
+            }
+            "call-fn {expr(h, t, kid(h, n, 0))} {rest.join(" ")}"
+        }
+        XTry => "try {expr(h, t, kid(h, n, 0))}"
+        XCatch => {
+            bind = if n.a < 0 then "-" else "{n.a}"
+            handler = match n.b {
+                0 => "value {expr(h, t, kid(h, n, 1))}"
+                1 => "jump {{{inline_stmt(h, t, kid(h, n, 1))}}}"
+                2 => "{{{inline_block(h, t, kid(h, n, 1))}}}"
+                _ => "{{{inline_block(h, t, kid(h, n, 1))} => {expr(h, t, kid(h, n, 2))}}}"
+            }
+            "catch {expr(h, t, kid(h, n, 0))} {bind} {handler}"
+        }
+        XInline => {
+            mut parts: [str] = []
+            for i in 0..n.count - 1 {
+                bind = h.nodes[kid(h, n, i)]
+                parts.push("{bind.a}={expr(h, t, kid(h, bind, 0))}")
+            }
+            "inline {parts.join(" ")} {expr(h, t, kid(h, n, n.count - 1))}"
+        }
         _ => "?"
     }
     "({inner} : {dump(t, n.ty)})"
+}
+
+# A lambda as `fn(PARAMS) BODY`, as selfhost.rs's `lambda`.
+fn lambda(h: Bodies, t: Types, id: int) -> str {
+    n = h.nodes[id]
+    mut ps: [str] = []
+    for i in 0..n.count - 1 {
+        ps.push("{h.nodes[kid(h, n, i)].a}")
+    }
+    "fn({ps.join(" ")}) {expr(h, t, kid(h, n, n.count - 1))}"
 }
 
 # An arm as `[PAT{ if GUARD} -> BODY]`, as selfhost.rs's `arm`.
@@ -143,6 +178,13 @@ fn arm(h: Bodies, t: Types, id: int) -> str {
 fn inline_block(h: Bodies, t: Types, id: int) -> str {
     mut lines: [str] = []
     block(h, t, id, 0, lines)
+    lines.join("\n").trim_end().replace("\n", "; ")
+}
+
+# A statement inside an expression, on one line.
+fn inline_stmt(h: Bodies, t: Types, id: int) -> str {
+    mut lines: [str] = []
+    stmt(h, t, id, 0, lines)
     lines.join("\n").trim_end().replace("\n", "; ")
 }
 
@@ -172,6 +214,7 @@ fn pat(h: Bodies, id: int) -> str {
         }
         PtNone => "none"
         PtSome => "some {pat(h, kid(h, n, 0))}"
+        PtMember => "member {n.a} {pat(h, kid(h, n, 0))}"
         _ => "?"
     }
 }
@@ -256,6 +299,7 @@ fn stmt(h: Bodies, t: Types, id: int, depth: int, out: mut [str]) {
                 block(h, t, kid(h, n, 2), depth + 1, out)
             }
         }
+        SRaise => out.push("{head}raise {expr(h, t, kid(h, n, 0))}")
         SReturn => {
             v = if n.count == 0 then "-" else expr(h, t, kid(h, n, 0))
             out.push("{head}return {v}")
@@ -287,7 +331,14 @@ fn function(h: Bodies, t: Types, f: HFn, nm: str, out: mut [str]) {
 fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     (c, col, t0) = collected(source, parsed.p, parsed.root)
     mut t = t0
-    names = names_of(source, parsed, col.fns.map(f => f.name))
+    all_names = col.fns.map(f => f.name)
+    mut plain: [str] = []
+    for f in col.fns {
+        if all_names.filter(n => n == f.name).count() == 1 and is_plain(parsed.p, f.generics, f.fails, f.body) {
+            plain.push(f.name)
+        }
+    }
+    names = names_of(source, parsed, all_names, plain)
     mut skipped: [str] = []
     for f in col.fns {
         skipped.push(fn_skip(source, parsed.p, names, f.generics, f.params, f.ret, f.fails, f.body))

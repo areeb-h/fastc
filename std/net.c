@@ -260,7 +260,25 @@ static inline __attribute__((unused)) int fastc_net_port(int fd) {
 #ifdef __linux__
 extern int accept4(int, struct sockaddr *, socklen_t *, int);
 #endif
+/* A descriptor held back for accept: when the process has none left
+ * (EMFILE), it is closed so the waiting connection can be accepted and
+ * closed at once, then taken again. Otherwise the listener would stay
+ * readable with nothing able to accept, and a level-triggered wait would
+ * report it in a loop until a connection ended. */
+static int fastc_net_reserve = -1;
+
+static inline __attribute__((unused)) void fastc_net_shed(int fd) {
+    int saved = errno;
+    close(fastc_net_reserve);
+    fastc_net_reserve = -1;
+    int c = accept(fd, NULL, NULL);
+    if (c >= 0) close(c);
+    fastc_net_reserve = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    errno = saved;
+}
+
 static inline __attribute__((unused)) int fastc_net_accept(int fd) {
+    if (fastc_net_reserve < 0) fastc_net_reserve = open("/dev/null", O_RDONLY | O_CLOEXEC);
     for (;;) {
 #ifdef __linux__
         int c = accept4(fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -285,6 +303,7 @@ static inline __attribute__((unused)) int fastc_net_accept(int fd) {
             fastc_net_err = 0;
             return -1;
         }
+        if ((errno == EMFILE || errno == ENFILE) && fastc_net_reserve >= 0) fastc_net_shed(fd);
         return fastc_net_fail();
     }
 }
@@ -380,20 +399,24 @@ static inline __attribute__((unused)) int fastc_net_poller(void) {
 #endif
 }
 
-/* Watches `fd` for reading, and for writing when `write` is set; a second
- * call replaces the first. Polling is level-triggered. The first call for
- * a socket, once per connection, is the common one, so epoll is asked to
- * add before it is asked to change. */
-static inline __attribute__((unused)) int fastc_net_watch(int poller, int fd, int64_t token, bool write) {
+/* Watches `fd` for reading when `read` is set, and for writing when
+ * `write` is; a second call replaces the first. Polling is level-triggered,
+ * so a socket its owner has stopped reading is watched without `read`, or
+ * every wait would report it again; that drops the peer's half-close too,
+ * which is read as end of input once reading resumes. A full hangup or an
+ * error is always reported. The
+ * first call for a socket, once per connection, is the common one, so
+ * epoll is asked to add before it is asked to change. */
+static inline __attribute__((unused)) int fastc_net_watch(int poller, int fd, int64_t token, bool write, bool read) {
 #ifdef __APPLE__
     struct kevent ch[2];
-    EV_SET(&ch[0], fd, EVFILT_READ, EV_ADD, 0, 0, (void *)(intptr_t)token);
+    EV_SET(&ch[0], fd, EVFILT_READ, read ? EV_ADD : EV_DELETE, 0, 0, (void *)(intptr_t)token);
     EV_SET(&ch[1], fd, EVFILT_WRITE, write ? EV_ADD : EV_DELETE, 0, 0, (void *)(intptr_t)token);
-    if (kevent(poller, ch, 1, NULL, 0, NULL) < 0) return fastc_net_fail();
+    if (kevent(poller, ch, 1, NULL, 0, NULL) < 0 && !(errno == ENOENT && !read)) return fastc_net_fail();
     if (kevent(poller, &ch[1], 1, NULL, 0, NULL) < 0 && !(errno == ENOENT && !write)) return fastc_net_fail();
     return 0;
 #else
-    struct epoll_event ev = { .events = EPOLLIN | EPOLLRDHUP | (write ? EPOLLOUT : 0u), .data.u64 = (uint64_t)token };
+    struct epoll_event ev = { .events = (read ? EPOLLIN | EPOLLRDHUP : 0u) | (write ? EPOLLOUT : 0u), .data.u64 = (uint64_t)token };
     if (epoll_ctl(poller, EPOLL_CTL_ADD, fd, &ev) == 0) return 0;
     if (errno == EEXIST && epoll_ctl(poller, EPOLL_CTL_MOD, fd, &ev) == 0) return 0;
     return fastc_net_fail();
@@ -405,7 +428,7 @@ static inline __attribute__((unused)) int fastc_net_watch(int poller, int fd, in
  * all of them. */
 static inline __attribute__((unused)) int fastc_net_watch_listener(int poller, int fd, int64_t token) {
 #ifdef __APPLE__
-    return fastc_net_watch(poller, fd, token, false);
+    return fastc_net_watch(poller, fd, token, false, true);
 #else
     struct epoll_event ev = { .events = EPOLLIN | EPOLLEXCLUSIVE, .data.u64 = (uint64_t)token };
     if (epoll_ctl(poller, EPOLL_CTL_ADD, fd, &ev) == 0) return 0;

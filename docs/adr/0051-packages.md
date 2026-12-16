@@ -205,3 +205,30 @@ manifest the lock doesn't match, a bad manifest line, two sources for one
 name, and an import cycle across packages). Unit tests cover the TOML
 subset, manifest and lock round trips, the manifest edit and the tree
 hash.
+
+## Amendment (2026-12-15): the entry
+
+`[package]` may name the project's entry, as a file from the project's
+folder (batch item 4.2):
+
+```toml
+[package]
+name = "todo_api"
+version = "0.1.0"
+entry = "src/main.fc"
+```
+
+- `fastc run`, `build` and `check` given no file use it; without it they
+  use `main.fc`, as before. A file given on the command line wins.
+- It must be a `.fc` file inside the project: a path of plain folder
+  names, with no `..` and not absolute, so a manifest can't point a
+  build at a file elsewhere. Anything else is an error naming the
+  line (exit 1, as for any broken `fastc.toml`).
+- Imports from the entry resolve from the project's folder, as for any
+  file in it (batch item 4.1), so `src/main.fc` imports `src.words`.
+
+Tests: `run_build_and_check_with_no_file_use_the_entry` in
+`crates/cli/tests/packages.rs` (the entry used by all three, a file
+given winning, `main.fc` without `entry`, and a path out of the project
+refused by all three) and `the_entry_is_a_fc_file_inside_the_project`
+in `crates/cli/src/project.rs`.
