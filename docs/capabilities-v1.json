@@ -250,6 +250,7 @@
     "array_slices": "supported",
     "string_views": "supported",
     "local_modules": "experimental",
+    "grouped_imports": "experimental",
     "c_interop": "in_progress",
     "packages": "experimental",
     "tests_and_assert": "supported",

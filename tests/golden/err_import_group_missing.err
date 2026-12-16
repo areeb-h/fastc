@@ -1,0 +1,3 @@
+error: no module `modlib.shapez`: there is no modlib/shapez.fc
+help: module paths start from the project's folder (the nearest with fastc.toml), else the entry file's; check the spelling, or create the file
+(no other errors)

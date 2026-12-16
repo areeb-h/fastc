@@ -1,6 +1,7 @@
 //! Local source graph loader for a trusted, stable project filesystem.
 //! Canonicalization is not a sandbox against concurrent filesystem mutation.
-use crate::{ast::Program, diag::{Diagnostic, Span}, module_decl::ModuleDeclarations,
+use crate::{ast::Program, diag::{Diagnostic, Span}, module_decl::{ImportDecl, ImportSelection, ModuleDeclarations},
+    module_path::ModulePath,
     module_graph::{dependency_order, GraphError, GraphLimits}, packages::{self, Packages, NO_PACKAGES},
     parser::parse_module, std_library::{self, StdSource, STD_SOURCES}};
 use std::{collections::BTreeMap, fs::{self, File}, io::{self, Read}, path::{Path, PathBuf}};
@@ -236,6 +237,7 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
     let mut modules = vec![first];
     let mut index = 0;
     while index < modules.len() {
+        expand_groups(&root, packages, overlays, &mut modules[index])?;
         let count = modules[index].declarations.imports.len();
         edge_budget = edge_budget.checked_sub(count).ok_or(LoadError::Budget)?;
         for i in 0..count {
@@ -294,6 +296,59 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
         other => LoadError::Graph(other),
     })?;
     Ok(LoadedGraph { modules, order })
+}
+
+/// Whether `import P.{…}` in the module at `from` lists modules: `P` is
+/// a namespace, a prefix that can't be a module (ADR 0111). `std` is one;
+/// so is a folder with no `P.fc` beside it that names no dependency.
+fn is_namespace(root: &Path, packages: &Packages, overlays: &BTreeMap<PathBuf, String>, from: &Path, prefix: &ModulePath) -> bool {
+    let segments = prefix.segments();
+    if segments.len() == 1 && segments[0] == "std" {
+        return true;
+    }
+    if segments[0] == "std" || std_library::is_std(from) {
+        return false;
+    }
+    let context = packages::package_of(from);
+    if packages.visible(context).iter().any(|d| *d == segments[0]) {
+        return false;
+    }
+    let home = match context {
+        Some(name) => match packages.get(name) {
+            Some(p) => p.root.clone(),
+            None => return false,
+        },
+        None => root.to_path_buf(),
+    };
+    let folder = segments.iter().fold(home, |at, s| at.join(s));
+    let file = folder.with_extension("fc");
+    !file.exists() && !overlays.contains_key(&file) && folder.is_dir()
+}
+
+/// Writes each group of modules (ADR 0111) out as one whole-module import
+/// per name, spanning the name, in the order written. Every other import
+/// is left as it is.
+fn expand_groups(root: &Path, packages: &Packages, overlays: &BTreeMap<PathBuf, String>, module: &mut LoadedModule) -> Result<(), LoadError> {
+    if !module.declarations.imports.iter().any(|i| matches!(i.selection, ImportSelection::Names(_))) {
+        return Ok(());
+    }
+    let mut out = Vec::with_capacity(module.declarations.imports.len());
+    for import in std::mem::take(&mut module.declarations.imports) {
+        match &import.selection {
+            ImportSelection::Names(names) if is_namespace(root, packages, overlays, &module.path, &import.path) => {
+                for n in names {
+                    let Ok(path) = ModulePath::parse(&format!("{}.{}", import.path.qualified(), n.name)) else {
+                        return Err(LoadError::Syntax { path: module.path.clone(), source: module.source.clone(),
+                            diagnostics: vec![Diagnostic::new(n.span, "module path is too long")] });
+                    };
+                    out.push(ImportDecl { path, selection: ImportSelection::Module, span: n.span });
+                }
+            }
+            _ => out.push(import),
+        }
+    }
+    module.declarations.imports = out;
+    Ok(())
 }
 
 /// Where an import from the module at `from` leads when packages are
@@ -538,6 +593,71 @@ mod tests {
                 assert_eq!(message, "these imports form a cycle: main.fc:1 imports a, a.fc:1 imports main"),
             _ => panic!("expected a cycle"),
         }
+    }
+
+    /// The module path and span of an import that couldn't be followed.
+    fn failed_import(graph: Result<LoadedGraph, LoadError>) -> (String, Span) {
+        match graph {
+            Err(LoadError::Import { module, span, .. }) => (module, span),
+            other => panic!("expected an import error, got {:?}", other.map(|g| g.modules.len())),
+        }
+    }
+
+    #[test]
+    fn groups_under_a_namespace_list_modules() {
+        let f = Fixture::new();
+        // `std` is never a module: the braces list std modules.
+        f.write("main.fc", "import std.{greet, words}
+fn main() {}
+");
+        let g = load_with_std(&f.0, Path::new("main.fc"), LIMITS, STD).unwrap();
+        let imports = &g.modules[0].declarations.imports;
+        assert_eq!(imports.iter().map(|i| (i.path.qualified(), i.selection.clone())).collect::<Vec<_>>(),
+            vec![("std.greet".into(), ImportSelection::Module), ("std.words".into(), ImportSelection::Module)]);
+        assert_eq!((imports[0].span, imports[1].span), (Span::new(12, 17), Span::new(19, 24)));
+        assert_eq!(g.modules[0].dependencies.len(), 2);
+        assert_eq!(g.modules.len(), 3, "std.words, which std.greet imports too, is loaded once");
+        // A folder without a file beside it is a namespace too.
+        fs::create_dir(f.0.join("geo")).unwrap();
+        f.write("geo/shapes.fc", "export fn area() -> int = 1
+");
+        f.write("geo/units.fc", "export fn metre() -> int = 1
+");
+        f.write("main.fc", "import geo.{\n    shapes,\n    units,\n}\nfn main() {}\n");
+        let g = f.load(LIMITS).unwrap();
+        let paths: Vec<_> = g.modules[0].declarations.imports.iter().map(|i| i.path.qualified()).collect();
+        assert_eq!(paths, ["geo.shapes", "geo.units"]);
+        // A name that is no module is reported at the name, as its module.
+        f.write("main.fc", "import geo.{shapes, area}\n");
+        assert_eq!(failed_import(f.load(LIMITS)), ("geo.area".into(), Span::new(20, 24)));
+        f.write("main.fc", "import std.{greet, nope}\n");
+        assert_eq!(std_error(load_with_std(&f.0, Path::new("main.fc"), LIMITS, STD)).0, "no std module `nope`");
+    }
+
+    #[test]
+    fn groups_after_a_module_keep_their_meaning() {
+        let f = Fixture::new();
+        fs::create_dir(f.0.join("geo")).unwrap();
+        f.write("geo/shapes.fc", "export fn area() -> int = 1\n");
+        // `geo.fc` beside the folder: the braces name its exports, even one
+        // named like a module in the folder.
+        f.write("geo.fc", "export fn shapes() -> int = 2\n");
+        f.write("main.fc", "import geo.{shapes}\nfn main() {}\n");
+        let g = f.load(LIMITS).unwrap();
+        let import = &g.modules[0].declarations.imports[0];
+        assert_eq!(import.path.qualified(), "geo");
+        assert!(matches!(&import.selection, ImportSelection::Names(n) if n[0].name == "shapes"));
+        assert_eq!(g.modules.len(), 2);
+        // No file and no folder: still "no module `nowhere`", not a group.
+        f.write("main.fc", "import nowhere.{a, b}\n");
+        assert_eq!(failed_import(f.load(LIMITS)).0, "nowhere");
+        // A two-level std path is no namespace; its old error stands.
+        f.write("main.fc", "import std.greet.{hello}\n");
+        let g = load_with_std(&f.0, Path::new("main.fc"), LIMITS, STD).unwrap();
+        assert_eq!(g.modules[0].declarations.imports[0].path.qualified(), "std.greet");
+        f.write("main.fc", "import std.greet.deep.{x}\n");
+        assert_eq!(std_error(load_with_std(&f.0, Path::new("main.fc"), LIMITS, STD)).0,
+            "`std.greet.deep` can't name a std module");
     }
 
     #[test]

@@ -703,6 +703,10 @@ settings as the project's build does. `fastc check` of a library, a file that ex
 as the build checks a module; the project's entry (`main.fc` beside fastc.toml, or the file `[package] entry = "src/main.fc"` names; `run`, `build` and `check` given no file use it), a file that exports nothing and
 `fastc run` still ask for `main`. Definitions are private unless written `export fn` or `export type`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
+Several modules under `std` or a folder that has no file of its name, `import std.{http, json}` or
+`import geo.{shapes, units}`, are imported as if each were on its own line (experimental, ADR 0111);
+after a module, `import geo.shapes.{area}`, braces still name its exports. One level only: no nested
+groups, no `import { … }`, no aliases.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
 redefining print, eprint or panic are compile errors. The run-modules and check-modules commands are experimental.

@@ -27,8 +27,9 @@ export type Overlay(path: str, source: str)
 
 export type StdSource(name: str, source: str)
 
-# An import as written: its segments and the span of the declaration.
-export type ImportDecl(segments: [str], whole: bool, start: int, end: int)
+# An import as written: its segments, the span of the declaration, and
+# the names in its braces with their spans (empty for a whole module).
+export type ImportDecl(segments: [str], whole: bool, start: int, end: int, names: [(str, int, int)])
 
 export type LoadedModule(path: str, source: str, imports: [ImportDecl], dependencies: [int], views: bool)
 
@@ -243,14 +244,20 @@ export fn parse_source(path: str, source: str) -> LoadedModule fails Cause {
                 k = kid(p, d, s)
                 segments.push(source[k.start..k.end])
             }
-            imports.push(ImportDecl(segments: segments, whole: d.value == 0, start: d.start, end: d.end))
+            mut names: [(str, int, int)] = []
+            for s in d.a..d.count {
+                k = kid(p, d, s)
+                names.push((source[k.start..k.end], k.start, k.end))
+            }
+            imports.push(ImportDecl(segments: segments, whole: d.value == 0, start: d.start, end: d.end, names: names))
         }
     }
     # View expansion imports std.html for the markup it writes (ui/mod.rs),
     # with an empty span at the first view.
-    if first_view >= 0 and not imports.any(i => i.whole and qualified(i.segments) == "std.html") {
+    # `std.html` in a group, `import std.{html, …}`, counts (ADR 0111).
+    if first_view >= 0 and not imports.any(i => if i.whole then qualified(i.segments) == "std.html" else qualified(i.segments) == "std" and i.names.any(n => n.0 == "html")) {
         html = ["std", "html"]
-        imports.push(ImportDecl(segments: html, whole: true, start: first_view, end: first_view))
+        imports.push(ImportDecl(segments: html, whole: true, start: first_view, end: first_view, names: []))
     }
     LoadedModule(path: path, source: source, imports: imports, dependencies: [], views: first_view >= 0)
 }
@@ -411,6 +418,62 @@ fn id_of(paths: [str], path: str) -> int {
     -1
 }
 
+# Whether `import P.{…}` in the module at `from` lists modules: `P` is a
+# namespace, a prefix that can't be a module (ADR 0111). `std` is one; so
+# is a folder with no `P.fc` beside it that names no dependency.
+fn is_namespace(root: str, packages: Packages, overlays: [Overlay], from: str, segments: [str]) -> bool {
+    if segments.count() == 1 and segments[0] == "std" {
+        return true
+    }
+    if segments[0] == "std" or is_std(from) {
+        return false
+    }
+    context = package_of(from)
+    if visible(packages, context).any(d => d == segments[0]) {
+        return false
+    }
+    mut folder = root
+    match context {
+        none => {}
+        name => match package_named(packages, name) {
+            none => return false
+            p => {
+                folder = p.root
+            }
+        }
+    }
+    for s in segments {
+        folder = join(folder, s)
+    }
+    file = "{folder}.fc"
+    not exists(file) and not overlays.any(o => o.path == file) and is_dir(folder)
+}
+
+# Writes each group of modules (ADR 0111) out as one whole-module import
+# per name, spanning the name, in the order written. Every other import
+# is left as it is.
+fn expand_groups(root: str, packages: Packages, overlays: [Overlay], m: mut LoadedModule) fails Cause {
+    if m.imports.all(i => i.whole) {
+        return
+    }
+    mut out: [ImportDecl] = []
+    for imp in m.imports {
+        if imp.whole or not is_namespace(root, packages, overlays, m.path, imp.segments) {
+            out.push(imp)
+            continue
+        }
+        for (name, start, end) in imp.names {
+            mut segments = imp.segments
+            segments.push(name)
+            if qualified(segments).byte_count() > 4096 or segments.count() > 64 {
+                fail Syntax(path: m.path, source: m.source, diagnostics: [Diag(start: start, end: end, message: "module path is too long", help: "")])
+            }
+            out.push(ImportDecl(segments: segments, whole: true, start: start, end: end, names: []))
+        }
+    }
+    m.imports = out
+}
+
 # The target of import `imp` of module `index`, loading it if new.
 fn target(root: str, limits: LoadLimits, overlays: [Overlay], std: [StdSource], packages: Packages, modules: mut [LoadedModule], paths: mut [str], remaining: mut int, index: int, imp: ImportDecl) -> int fails Cause {
     segments = imp.segments
@@ -509,6 +572,9 @@ fn load_inner(root_given: str, entry: str, limits: LoadLimits, overlays: [Overla
     mut modules = [first]
     mut index = 0
     while index < modules.count() {
+        mut m = modules[index]
+        expand_groups(root, packages, overlays, m) catch c => fail Plain(cause: c)
+        modules[index] = m
         count = modules[index].imports.count()
         if count > edge_budget {
             fail Plain(cause: OverBudget)

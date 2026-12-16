@@ -45,7 +45,12 @@ pub(crate) fn expand(prog: &mut Program, modules: &mut ModuleDeclarations, diags
         prog.fns.extend(lower::lower_view(v));
         prog.fns.extend(lower::lower_handlers(v));
     }
-    let imported = modules.imports.iter().any(|i| i.path.qualified() == "std.html" && i.selection == ImportSelection::Module);
+    // `import std.html`, or `std.html` in a group, `import std.{html, …}`
+    // (ADR 0111: `std` is never a module, so the group lists modules).
+    let imported = modules.imports.iter().any(|i| match &i.selection {
+        ImportSelection::Module => i.path.qualified() == "std.html",
+        ImportSelection::Names(names) => i.path.qualified() == "std" && names.iter().any(|n| n.name == "html"),
+    });
     if !imported {
         let at = prog.views[0].span.start as usize;
         // An empty span marks the import as generated.

@@ -241,6 +241,8 @@ Released in v0.2.8 (all experimental):
   contracts and `explain resources`. One task only: C2 (`parallel`) is next.
 - **Arrays** ([ADR 0108](adr/0108-array-ends-and-flatten.md)): `first`,
   `last` and `flatten`.
+- **Imports** ([ADR 0111](adr/0111-grouped-imports.md), experimental):
+  `import std.{http, json}`, one level, written out by the loader.
 - **Security**: std.http answers climbing route values, NUL paths and
   unsendable headers instead of ending the worker, and bounds each
   connection; std.fs refuses NUL paths; package revs must name commits

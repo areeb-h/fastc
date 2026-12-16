@@ -144,6 +144,33 @@ printf 'import secret\nfn main() {}\n' > "$fx/noread/main.fc"
 printf 'export fn s() -> int = 1\n' > "$fx/noread/secret.fc"
 chmod 000 "$fx/noread/secret.fc"
 if [[ $(id -u) != 0 ]]; then emit fixture/unreadable "$fx/noread" main.fc; fi
+# Groups of modules (ADR 0111): under `std` and a folder, a name that is
+# no module, and prefixes that are modules (a file, an overlay) or
+# nothing at all, which keep their old meaning and errors.
+tree group main.fc='import std.{fs, json}\nimport geo.{\n    shapes,\n    units,\n}\nfn main() {}\n' \
+    geo/shapes.fc='export fn area() -> int = 1\n' geo/units.fc='export fn metre() -> int = 1\n'
+emit fixture/group "$fx/group" main.fc
+tree groupleaf main.fc='import geo.{shapes, area}\nfn main() {}\n' geo/shapes.fc='export fn area() -> int = 1\n'
+emit fixture/group-missing-name "$fx/groupleaf" main.fc
+tree groupmod main.fc='import geo.{shapes}\nfn main() {}\n' geo.fc='export fn shapes() -> int = 2\n' \
+    geo/shapes.fc='export fn area() -> int = 1\n'
+emit fixture/group-module-prefix "$fx/groupmod" main.fc
+emit fixture/group-overlay-prefix "$fx/groupleaf" main.fc "overlay geo.fc $fx/ok/util.fc"
+tree groupnone main.fc='import nowhere.{a, b}\nfn main() {}\n'
+emit fixture/group-no-folder "$fx/groupnone" main.fc
+tree groupstd main.fc='import std.{fs, nope}\nfn main() {}\n'
+emit fixture/group-std-missing "$fx/groupstd" main.fc
+tree grouppkg main.fc='import geo.{a}\nfn main() {}\n'
+emit fixture/group-package-prefix "$fx/grouppkg" main.fc 'dependencies geo' "package geo $fx/pkg-geo calc" "package calc $fx/pkg-calc"
+# A namespace folder that is a link out of the project: its modules
+# still lead outside, and are refused.
+tree groupescape main.fc='import far.{f}\nfn main() {}\n' ../groupescape-far/f.fc='export fn f() -> int = 1\n'
+ln -sfn ../groupescape-far "$fx/groupescape/far"
+emit fixture/group-symlink-escape "$fx/groupescape" main.fc
+tree groupinpkg main.fc='import shapes\nfn main() {}\n' \
+    ../pkg-shapes/lib.fc='import parts.{x, y}\nexport fn s() -> int = 1\n' \
+    ../pkg-shapes/parts/x.fc='export fn x() -> int = 1\n' ../pkg-shapes/parts/y.fc='export fn y() -> int = 2\n'
+emit fixture/group-in-package "$fx/groupinpkg" main.fc 'dependencies shapes' "package shapes $fx/pkg-shapes"
 fixtures=$(grep -c '^case fixture/' "$cases")
 
 "$rust_dump" "$cases" > "$out/rust.txt"

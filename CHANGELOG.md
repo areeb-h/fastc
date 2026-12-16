@@ -11,6 +11,18 @@
 
 ## 0.2.8 — 2026-12-16
 
+### Added (ADR 0111)
+
+- Grouped module imports (experimental): `import std.{http, json,
+  time}` and `import geo.{shapes, units}` import several modules under
+  a namespace, `std` or a folder with no file of its name, as if each
+  were on its own line; the loader writes them out, so checking,
+  generated code and binaries are the same either way. After a module,
+  braces still name its exports, with their old meaning and errors. One
+  level only: nested groups and a root `import { … }` are rejected in
+  the ADR, and aliases are not part of it. The Fastc loader port does
+  the same, checked by `scripts/self-host-loader.sh`.
+
 ### Added (ADR 0108)
 
 - `xs.first()` and `xs.last()` (experimental) give an array's first or

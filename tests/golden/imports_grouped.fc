@@ -1,0 +1,19 @@
+# Groups of modules (ADR 0111): `std` and the folder `modlib` are
+# namespaces, not modules, so the braces list modules, each imported
+# whole as if on its own line. `modlib.stack.{Stack}` still names an
+# export: `modlib.stack` is a module.
+import std.{json, process}
+import modlib.{
+    shapes,
+    stack,
+}
+import modlib.stack.{Stack}
+
+fn main() {
+    print(shapes.area(shapes.Rect(w: 2.0, h: 3.0)))
+    s: Stack[int] = stack.Stack(items: [4])
+    t: Stack[int] = s.push(5)
+    print(t.items)
+    print(json.encode([1, 2]))
+    print((process.args() catch []).count())
+}
