@@ -167,6 +167,40 @@ static void cancel_tree(void) {
     empty(&f);
 }
 
+/* Retirement failure during a subtree walk is not a successful
+ * cancellation. Once the poller is destroyed the owner may drain the
+ * partially marked tree; no parent is released before its descendants. */
+static void failed_retirement(void) {
+    Fixture f;
+    init(&f, 3, 60);
+    Frame a={0}, b={0}, c={0};
+    FcTaskId ai=admit(&f,&f.root,&a,(FcTaskCost){2,40});
+    dispatch(&f,ai,false);
+    FcTaskId bi=first(&f,ai,&b,20,(FcTaskCost){1,20});
+    FcTaskId ci=extra(&f,ai,&c,(FcTaskCost){1,20});
+    dispatch(&f,bi,false);
+    assert(fc_life_sleep(&f.life,bi,100));
+    dispatch(&f,ci,false);
+    int fd[2];
+    assert(socketpair(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0,fd)==0);
+    assert(fc_poll_arm(&f.poll,ci,fd[0],EPOLLIN)==0);
+    assert(close(fd[0])==0);
+    assert(fc_poll_cancel(&f.poll,ai)==-1 && f.poll.poisoned);
+    assert(f.slots[ai.slot].state==FC_LIFE_JOIN && f.slots[ai.slot].cancelled);
+    assert(f.slots[bi.slot].state==FC_LIFE_READY && f.slots[bi.slot].cancelled);
+    assert(f.slots[ci.slot].state==FC_LIFE_EVENT && !f.slots[ci.slot].cancelled);
+    assert(!a.drops && !b.drops && !c.drops);
+    assert(fc_poll_close(&f.poll)==0);
+    assert(close(fd[1])==0);
+    /* The closed poller can no longer deliver registrations. */
+    assert(fc_life_cancel(&f.life,ai));
+    dispatch(&f,bi,true); finish(&f,bi);
+    dispatch(&f,ci,true); finish(&f,ci);
+    dispatch(&f,ai,true); finish(&f,ai);
+    assert(a.drops==1 && b.drops==1 && c.drops==1);
+    assert(!f.life.live && !f.root.used.bytes && !f.life.worker.used.tasks);
+}
+
 /* Reuse all slots repeatedly; cancellation may target only a child,
  * or the entire parent tree. Parent is released after the last sibling
  * regardless of which child returns its loan first. */
@@ -202,6 +236,7 @@ static void repeated(void) {
 int main(void) {
     full_chain();
     cancel_tree();
+    failed_retirement();
     repeated();
     puts("task hierarchy: reserved slots, nested joins, subtree epoll cancellation and 1000 reuse rounds passed");
     return 0;
