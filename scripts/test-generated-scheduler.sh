@@ -92,3 +92,109 @@ for profile in optimized sanitized; do
     fi
     printf 'underreservation rejected before child allocation (exit 101)\n'
 done
+
+
+# Independently exercise the compiler's longest path and conservative
+# unknown propagation on real HIR, not only the graph algorithm unit tests.
+cat > "$out/chain_cases.fc" <<'FC'
+import std.time.{sleep, milliseconds, now}
+
+fn branch_leaf(n: int) -> int {
+    sleep(milliseconds(1))
+    n + 1
+}
+
+fn branch_deep(n: int) -> int {
+    x = branch_leaf(n)
+    sleep(milliseconds(1))
+    x + 1
+}
+
+fn forked(n: int) -> int {
+    if n > 0 {
+        return branch_deep(n)
+    }
+    branch_leaf(n)
+}
+
+fn self_cycle(n: int) -> int {
+    sleep(milliseconds(1))
+    if n == 0 {
+        return 0
+    }
+    self_cycle(n - 1)
+}
+
+fn mutual_a(n: int) -> int {
+    if n == 0 {
+        return 0
+    }
+    mutual_b(n - 1)
+}
+
+fn mutual_b(n: int) -> int {
+    sleep(milliseconds(1))
+    mutual_a(n)
+}
+
+fn opaque_leaf() -> int = now().unix_nanos
+
+fn foreign_chain() -> int {
+    sleep(milliseconds(1))
+    opaque_leaf()
+}
+
+fn main() {
+    print(forked(1), self_cycle(1), mutual_a(1), foreign_chain())
+}
+FC
+FASTC_RESEARCH_FRAME_BOUNDS=1 FASTC_FORCE_RESUMABLE=0 FASTC_STRICT=1 CC="$cc" \
+    target/debug/fastc explain-c "$out/chain_cases.fc" > "$out/chain_cases.c"
+python3 - "$out/chain_cases.c" <<'PY'
+import pathlib
+import re
+import sys
+p = pathlib.Path(sys.argv[1])
+src = p.read_text()
+assert src.count("int main(void) {") == 1
+src = src.replace("int main(void) {", "int fastc_direct_main(void) {", 1)
+symbols = re.findall(r"^#define ([A-Za-z_][A-Za-z0-9_]*)__chain_index \d+$", src, re.M)
+def sym(name):
+    found = [s for s in symbols if s == name + "_fn" or s.endswith("_" + name + "_fn")]
+    assert len(found) == 1, (name, found)
+    return found[0]
+
+def size(name):
+    return "rounded(sizeof(" + sym(name) + "__frame))"
+
+def val(name):
+    return "b[" + sym(name) + "__chain_index]"
+
+body = """
+#include <assert.h>
+static size_t rounded(size_t n) { return (n + 15) & ~(size_t)15; }
+int main(void) {
+    size_t b[FC_CHAIN_COUNT];
+    assert(fc_chain_bounds(b, FC_CHAIN_COUNT));
+"""
+sleep = [s for s in symbols if s == "sleep_fn" or s.endswith("_sleep_fn")]
+assert len(sleep) <= 1, sleep
+base = "0" if not sleep else "rounded(sizeof(" + sleep[0] + "__frame))"
+body += f"    assert({val('branch_leaf')} == {size('branch_leaf')} + {base});\n"
+body += f"    assert({val('branch_deep')} == {size('branch_deep')} + {val('branch_leaf')});\n"
+body += f"    assert({val('forked')} == {size('forked')} + {val('branch_deep')});\n"
+for name in ("self_cycle", "mutual_a", "mutual_b", "foreign_chain", "main"):
+    body += f"    assert({val(name)} == SIZE_MAX);\n"
+body += '    puts("frame bounds: maximum sibling chain, recursive cycles and unknown foreign descendants passed");\n    return 0;\n}\n'
+p.write_text(src + body)
+PY
+for profile in optimized sanitized; do
+    flags=(-O3)
+    if [[ $profile == sanitized ]]; then
+        flags=(-O1 -g -DFC_DEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    fi
+    printf '%s / compiler chain bounds / %s\n' "$cc" "$profile"
+    "$cc" -std=gnu11 "${flags[@]}" -I "$root/runtime/include" -I "$root/std" \
+        "$out/chain_cases.c" runtime/src/*.c -lm -o "$out/chain-test"
+    timeout 30s "$out/chain-test"
+done
