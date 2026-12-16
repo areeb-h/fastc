@@ -73,3 +73,18 @@ jobs:
         env:
           CC: ${{ matrix.cc }}
         run: bash scripts/test-generated-scheduler.sh
+  selfhost-frame-graph:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare pinned toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential libsqlite3-dev
+      - name: Compare Fastc and Rust frame dependency closure
+        run: bash scripts/self-host-frame-graph.sh
