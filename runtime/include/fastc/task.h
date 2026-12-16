@@ -46,6 +46,12 @@ static struct {
      * loop gives back every frame it took. */
     size_t live;
     void *free_frames[FC_FRAME_CLASSES];
+#ifdef FC_TASK_FRAME_BUDGET
+    /* Opt-in C2 only. Charge rounded live heap-frame bytes against the
+     * admitted reservation. Budgeted frames bypass the C1 cache. */
+    bool budgeted;
+    size_t frame_bytes, frame_limit, frame_peak;
+#endif
 #ifdef FC_DEBUG
     /* Debug builds only, so tests can check cleanup at every suspension
      * point: FASTC_CANCEL_AT=N cancels the root task at its Nth
@@ -65,9 +71,40 @@ static struct {
 #endif
 } fc_task_state;
 
+#ifdef FC_TASK_FRAME_BUDGET
+/* Exactly the allocation size used by C1: at least 16 bytes, rounded
+ * upwards to 16. Do not allow overflow even for hostile size inputs. */
+static inline bool fc_frame_rounded(size_t size, size_t *bytes) {
+    if (size > SIZE_MAX - 15) return false;
+    *bytes = size ? (size + 15) & ~(size_t)15 : 16;
+    return true;
+}
+
+static inline bool fc_frame_can_charge(size_t bytes, size_t used, size_t limit) {
+    return used <= limit && bytes <= limit - used;
+}
+#endif
+
 /* Frames: one allocation per call that can suspend, with the frame's exact
  * layout known at compile time. */
 static inline __attribute__((unused)) void *fc_frame_alloc(size_t size) {
+#ifdef FC_TASK_FRAME_BUDGET
+    if (fc_task_state.budgeted) {
+        size_t bytes;
+        if (!fc_frame_rounded(size, &bytes) ||
+            !fc_frame_can_charge(bytes, fc_task_state.frame_bytes, fc_task_state.frame_limit))
+            fc_panic(__FILE__, __LINE__, "task frame reservation exceeded");
+        if (fc_task_state.live == SIZE_MAX)
+            fc_panic(__FILE__, __LINE__, "task frame count overflow");
+        void *p = malloc(bytes);
+        if (!p) fc_panic(__FILE__, __LINE__, "out of memory for a task frame of %zu bytes", size);
+        fc_task_state.live++;
+        fc_task_state.frame_bytes += bytes;
+        if (fc_task_state.frame_bytes > fc_task_state.frame_peak)
+            fc_task_state.frame_peak = fc_task_state.frame_bytes;
+        return p;
+    }
+#endif
     size_t units = (size + 15) / 16;
     fc_task_state.live++;
 #ifndef FC_DEBUG
@@ -83,6 +120,18 @@ static inline __attribute__((unused)) void *fc_frame_alloc(size_t size) {
 }
 
 static inline __attribute__((unused)) void fc_frame_free(void *p, size_t size) {
+#ifdef FC_TASK_FRAME_BUDGET
+    if (fc_task_state.budgeted) {
+        size_t bytes;
+        if (!p || !fc_frame_rounded(size, &bytes) ||
+            !fc_task_state.live || bytes > fc_task_state.frame_bytes)
+            fc_panic(__FILE__, __LINE__, "task frame accounting underflow");
+        fc_task_state.live--;
+        fc_task_state.frame_bytes -= bytes;
+        free(p);
+        return;
+    }
+#endif
     size_t units = (size + 15) / 16;
     fc_task_state.live--;
 #ifndef FC_DEBUG
