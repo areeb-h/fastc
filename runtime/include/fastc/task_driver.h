@@ -27,7 +27,7 @@ typedef struct {
     FcDriverTerminal terminal;
     void *args, *frame;
     int status;
-    size_t peak_frame_bytes; /* retained after terminal cleanup */
+    size_t root_frame_bytes, peak_frame_bytes; /* retained after terminal cleanup */
     bool active;
 } FcDrivenTask;
 
@@ -66,7 +66,8 @@ static inline FcAdmission fc_driver_admit(FcLife *life, FcTaskBudget *root,
     FcAdmission rc = fc_life_admit(life, root, cost, t, fc_driver_dispose, id);
     if (rc != FC_ADMIT_OK) return rc;
     *t = (FcDrivenTask){ .start = start, .step = step, .terminal = terminal,
-                        .args = args, .status = FC_WAIT, .active = true };
+                        .args = args, .status = FC_WAIT, .root_frame_bytes = root_bytes,
+                        .active = true };
     fc_context_init(&t->context, fc_rt_al);
     t->context.budgeted = true;
     t->context.frame_limit = cost.bytes;
@@ -90,7 +91,7 @@ static inline bool fc_driver_dispatch(FcLife *life) {
         t->frame = t->start(t->args);
         fc_life_require(t->frame != NULL);
         fc_life_require(fc_context_leave(&scope));
-        fc_life_require(t->context.live == 1 && t->context.frame_bytes != 0);
+        fc_life_require(t->context.live == 1 && t->context.frame_bytes == t->root_frame_bytes);
     }
     t->status = fc_context_step(&t->context, t->step, t->frame, run.cancelled);
     if (t->status == FC_WAIT) {
