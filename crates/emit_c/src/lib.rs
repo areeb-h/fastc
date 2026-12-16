@@ -29,6 +29,8 @@ mod facts;
 mod frame;
 mod frame_c;
 mod frame_reservation;
+#[doc(hidden)]
+pub use frame_reservation::finite_order as finite_frame_order;
 pub use frame::ForceResumable;
 
 /// The C name of function `f` (ADR 0107: its frame is `NAME__frame`).
