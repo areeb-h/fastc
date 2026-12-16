@@ -590,6 +590,20 @@ typedef struct { void *ptr; usize len; } FcBlock;
 FcBlock fc_block_alloc(usize elem_size, i64 n, const char *f, int l);
 void    fc_block_free(FcBlock b, usize elem_size, const char *f, int l);
 FcArr  *fc_block_to_array(const FcType *et, FcBlock b);
+/* Internal scheduler context: the scratch buffers have one owner. A
+ * zero-initialized state is empty; exchange moves ownership in both
+ * directions without changing the decoder's hot path. Never copy a live
+ * state, and dispose only a detached, empty stack. */
+typedef struct FcScratchFrame FcScratchFrame;
+typedef struct {
+    char *base;
+    usize used, cap;
+    FcScratchFrame *frames;
+    usize depth, room;
+} FcScratchState;
+void fc_scratch_exchange(FcScratchState *state);
+void fc_scratch_dispose(FcScratchState *state);
+
 /* The JSON decoder's scratch stack (ADR 0080, L3). */
 usize  fc_scratch_mark(void);                                  /* opens an array */
 void   fc_scratch_push(const FcType *et, const void *elem);     /* moves the element in */
