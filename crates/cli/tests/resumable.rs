@@ -169,8 +169,8 @@ fn cancellation_unwinds_every_resume_point() {
     // Every golden with every function resumable and every call a resume
     // point; and the programs that really sleep, lowered as they ship.
     let mut cases: Vec<(&Golden, &str)> = goldens.iter().filter(|g| !SLOW.contains(&g.name.as_str())).map(|g| (g, "yield")).collect();
-    cases.extend(goldens.iter().filter(|g| matches!(g.name.as_str(), "suspend" | "std_time")).map(|g| (g, "0")));
-    assert_eq!(cases.len(), goldens.len() - SLOW.len() + 2, "suspend.fc and std_time.fc are the programs that sleep");
+    cases.extend(goldens.iter().filter(|g| matches!(g.name.as_str(), "suspend" | "suspend_blocks" | "std_time")).map(|g| (g, "0")));
+    assert_eq!(cases.len(), goldens.len() - SLOW.len() + 3, "suspend.fc, suspend_blocks.fc and std_time.fc are the programs that sleep");
     sweep_all(&cases);
 }
 
@@ -221,7 +221,7 @@ fn programs_that_cannot_suspend_have_no_frames() {
             sleepers.push(g.name);
         }
     }
-    assert_eq!(sleepers, ["std_time", "suspend"]);
+    assert_eq!(sleepers, ["std_time", "suspend", "suspend_blocks"]);
 }
 
 #[test]
