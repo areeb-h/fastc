@@ -1,0 +1,48 @@
+# Canonical finite-order output shared with the Rust research oracle.
+# Exhaust all 3-vertex graphs and masks; add duplicates and invalid edges,
+# then a long chain to detect recursive or accidentally quadratic work.
+import check.frame_graph.{finite_order}
+
+fn dump(order: [int]) {
+    mut code = 0
+    for i in order {
+        code = code * 4 + i + 1
+    }
+    print(order.count(), code)
+}
+
+fn main() {
+    for bits in 0..512 {
+        mut edges: [[int]] = []
+        for i in 0..3 {
+            mut row: [int] = []
+            for j in 0..3 {
+                if (bits & (1 << (i * 3 + j))) != 0 {
+                    row.push(j)
+                }
+            }
+            edges.push(row)
+        }
+        for mask in 0..8 {
+            mut unknown: [bool] = []
+            for i in 0..3 {
+                unknown.push((mask & (1 << i)) != 0)
+            }
+            dump(finite_order(edges, unknown))
+        }
+    }
+    dump(finite_order([[1, 1], [], [3], [], [99], [-1], [4], [5]],
+                      [false, false, false, true, false, false, false, false]))
+    n = 50000
+    mut chain: [[int]] = []
+    for i in 1..n {
+        chain.push([i])
+    }
+    chain.push([])
+    order = finite_order(chain, [false].repeat(n))
+    assert order.count() == n
+    for i in 0..n {
+        assert order[i] == n - i - 1
+    }
+    print(order.count(), order[0], order[n - 1])
+}
