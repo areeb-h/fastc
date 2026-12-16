@@ -105,3 +105,45 @@ lending, I/O registration retirement, admission waiters and epoll. No claims
 of production scheduler integration, multicore speedup or completed C2.
 Existing direct code and compiler ports are unchanged. Validation of this
 checkpoint is pending.
+
+## C2b Linux poller checkpoint (2026-12-17)
+
+Owner WSL validation at 30d21814: all 16 scheduler component configurations
+passed (6.4 million randomized operations across configurations); this is
+not evidence for subsequent commits.
+
+This batch adds task_epoll.h and task_loop.h. One owner thread manages a
+CLOEXEC epoll descriptor, one registration per waiting task, one-shot
+readiness and a bounded caller-provided event buffer. Kernel event tokens
+pack a slot index and a nonwrapping registration serial; at most 20 slot
+bits leave at least 44 serial bits per slot. Old events do not affect a
+new wait. ADD failure leaves dispatch running; DEL precedes wake/cancel.
+Unexpected retirement/poll failures poison the poller and require worker
+teardown, not speculative descriptor reuse. The adapter borrows descriptors:
+the caller keeps them nonblocking and must not close or replace them until
+retirement. A cancelled wait does not dispose the frame. Closing a healthy
+poller requires no active registrations.
+
+Poll turns service due monotonic timers, then a bounded readiness batch,
+then newly expired timers. Busy ready queues poll without blocking, idle
+workers sleep in epoll until I/O or the next timer, and a stalled task
+with no registered work is reported explicitly. Millisecond conversion
+rounds up and caps at INT_MAX without overflow; EINTR returns to the
+caller to recompute the deadline. The clock is injected, and regressions
+or failure poison the poller. Kernel order of simultaneous I/O is not
+promised. No request deadline or hard real-time guarantee is inferred.
+
+The new socketpair and poll-turn tests exercise actual Linux epoll,
+read/write readiness, hangup, duplicate registrations, stale delivery,
+rearm, cancellation, retirement failure, timer/ready ordering, time
+boundaries and clock failure. The component runner includes both, with
+a 30-second timeout per binary. Validation of this batch is pending.
+
+Generated frames remain deliberately disconnected. Inspection of
+runtime/include/fastc/task.h and crates/emit_c/src/frame.rs shows that C1
+shares current cancellation, timer and frame-accounting state in one
+translation unit; the JSON scratch stack and region allocator also need
+a task-context audit. The next integration must preserve these semantics,
+including nested calls, cancellation cleanup and result extraction.
+Do not simply multiplex existing C1 steps with shared globals. No
+production HTTP, C1 code generation, self-host port or release changed.
