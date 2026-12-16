@@ -45,11 +45,13 @@ import sys
 src = pathlib.Path(sys.argv[1]).read_text()
 names = re.findall(r"^typedef struct ([A-Za-z_][A-Za-z0-9_]*scheduled_probe_fn|scheduled_probe_fn)__frame \{$", src, re.M)
 assert len(names) == 1, names
+nap = re.findall(r"^typedef struct ([A-Za-z_][A-Za-z0-9_]*probe_nap_fn|probe_nap_fn)__frame \{$", src, re.M)
+assert len(nap) == 1, nap
 assert src.count("int main(void) {") == 1, "generated entry point changed"
 for suffix in ("__start", "__step", "__take", "__free"):
     assert names[0] + suffix + "(" in src, suffix
 src = src.replace("int main(void) {", "int fastc_direct_main(void) {", 1)
-pathlib.Path(sys.argv[2]).write_text(src + "\n#define PROBE " + names[0] + '\n#include "task_generated.h"\n')
+pathlib.Path(sys.argv[2]).write_text(src + "\n#define PROBE " + names[0] + "\n#define NAP " + nap[0] + '\n#include "task_generated.h"\n')
 PY
 for profile in optimized sanitized; do
     flags=(-O3)
@@ -57,7 +59,16 @@ for profile in optimized sanitized; do
         flags=(-O1 -g -DFC_DEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     fi
     printf '%s / generated frames / %s\n' "$cc" "$profile"
-    "$cc" -std=gnu11 "${flags[@]}" -I "$root/runtime/include" -I "$root/std" -I "$root/runtime/tests" \
+    "$cc" -std=gnu11 -DFC_TASK_FRAME_BUDGET "${flags[@]}" -I "$root/runtime/include" -I "$root/std" -I "$root/runtime/tests" \
         "$out/test.c" runtime/src/*.c -lm -o "$out/test"
     timeout 30s "$out/test"
+    rc=0
+    timeout 30s "$out/test" underreserve > "$out/negative.out" 2> "$out/negative.err" || rc=$?
+    if [[ $rc != 101 ]] || ! grep -q 'task frame reservation exceeded' "$out/negative.err" ||
+        grep -Eq 'AddressSanitizer|runtime error:' "$out/negative.err"; then
+        cat "$out/negative.out" "$out/negative.err" >&2
+        printf 'underreservation negative control failed (exit %s)\n' "$rc" >&2
+        exit 1
+    fi
+    printf 'underreservation rejected before child allocation (exit 101)\n'
 done
