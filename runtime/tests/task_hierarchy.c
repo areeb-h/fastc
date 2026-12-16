@@ -261,7 +261,42 @@ static void limited_lanes(void) {
     empty(&f);
 }
 
+static void deadline_tree(bool indexed) {
+    Fixture f;
+    init(&f,4,100);
+    FcTimerSlot deadlines[CAP];
+    size_t heap[CAP];
+    if (indexed) assert(fc_life_init_deadlines(&f.life,deadlines,heap));
+    for (unsigned round=0;round<1000;++round) {
+        Frame a={0}, b={0}, c={0};
+        FcTaskId ai=admit(&f,&f.root,&a,(FcTaskCost){2,40});
+        dispatch(&f,ai,false);
+        assert(fc_life_deadline(&f.life,ai,100));
+        FcTaskId bi=first(&f,ai,&b,20,(FcTaskCost){1,20});
+        FcTaskId ci=extra(&f,ai,&c,(FcTaskCost){1,20});
+        assert(f.slots[bi.slot].deadline==100 && f.slots[ci.slot].deadline==100);
+        dispatch(&f,bi,false);
+        assert(fc_life_deadline(&f.life,bi,50));
+        assert(fc_life_sleep(&f.life,bi,200));
+        dispatch(&f,ci,false);
+        assert(fc_life_sleep(&f.life,ci,200));
+        assert(fc_life_expire_deadlines(&f.life,49,NULL,NULL));
+        assert(!f.life.ready.len);
+        assert(fc_life_expire_deadlines(&f.life,50,NULL,NULL));
+        dispatch(&f,bi,true); finish(&f,bi);
+        assert(!f.slots[ai.slot].cancelled && !f.slots[ci.slot].cancelled);
+        assert(fc_life_expire_deadlines(&f.life,100,NULL,NULL));
+        dispatch(&f,ci,true); finish(&f,ci);
+        dispatch(&f,ai,true); finish(&f,ai);
+        assert(!f.life.deadlines.len && !f.life.timers.len && !f.life.live);
+        assert(a.drops==1 && b.drops==1 && c.drops==1);
+    }
+    empty(&f);
+}
+
 int main(void) {
+    deadline_tree(false);
+    deadline_tree(true);
     limited_lanes();
     full_chain();
     cancel_tree();
