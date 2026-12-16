@@ -42,3 +42,16 @@ the problem reachable.
 Experimental and research features (see `docs/stability.md`, `compiler/`,
 `crates/nir`, `experiments/`) are still in scope, but carry no stability
 promise.
+
+## Verifying a release
+
+Each release archive has a SHA-256 file beside it, which detects
+corruption but comes from the same place. Releases after v0.2.7 also have
+a GitHub build attestation, signed by the release workflow:
+
+```sh
+gh attestation verify fastc-linux-x86_64.tar.gz --repo areeb-h/fastc
+```
+
+`FASTC_VERSION=vX.Y.Z FASTC_VERIFY=attestation sh install.sh` does the
+same check and refuses to install without it.

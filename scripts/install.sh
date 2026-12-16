@@ -14,7 +14,23 @@ trap 'cd /; rm -rf "$tmp"' EXIT HUP INT TERM
 cd "$tmp"
 curl -fLsS --proto '=https' "$base/$asset" -o "$asset"
 curl -fLsS --proto '=https' "$base/$asset.sha256" -o "$asset.sha256"
-sha256sum -c "$asset.sha256"
+# Compare the digest itself: `sha256sum -c` would check whatever file the
+# checksum line names.
+expected=$(cut -d' ' -f1 "$asset.sha256")
+actual=$(sha256sum "$asset" | cut -d' ' -f1)
+case "$expected" in *[!0-9a-f]*|"") echo "The checksum file is malformed." >&2; exit 1 ;; esac
+[ "${#expected}" -eq 64 ] && [ "$expected" = "$actual" ] || { echo "$asset doesn't match its checksum." >&2; exit 1; }
+# The checksum comes from the same place as the archive. FASTC_VERIFY=attestation
+# also checks the build's GitHub attestation (releases after v0.2.7), which
+# needs the GitHub CLI signed in; any failure stops the install.
+case "${FASTC_VERIFY:-}" in
+ "") ;;
+ attestation)
+  command -v gh >/dev/null 2>&1 || { echo "FASTC_VERIFY=attestation needs the GitHub CLI (gh)." >&2; exit 1; }
+  gh attestation verify "$asset" --repo areeb-h/fastc >/dev/null || { echo "$asset has no valid attestation from areeb-h/fastc." >&2; exit 1; }
+  echo "Verified the attestation of $asset" ;;
+ *) echo "FASTC_VERIFY is empty or \`attestation\`." >&2; exit 1 ;;
+esac
 tar -xzf "$asset" fastc
 dest=${FASTC_BIN_DIR:-"$HOME/.local/bin"}
 mkdir -p "$dest"
@@ -30,7 +46,7 @@ first=$(command -v fastc 2>/dev/null || true)
 if [ -n "$first" ] && [ "$first" != "$dest/fastc" ]; then
  echo ""
  echo "Warning: $first comes first on your PATH, so \`fastc\` runs it, not $dest/fastc:"
- echo "  $("$first" --version 2>/dev/null || echo "$first: version unknown")  (installed: $("$dest/fastc" --version))"
+ echo "  (installed: $("$dest/fastc" --version))"
  case "$first" in
   "$HOME/.cargo/bin/fastc") echo "Remove it with: cargo uninstall fastc" ;;
   *) echo "Remove it, or put $dest before its directory on PATH." ;;
