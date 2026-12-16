@@ -1,14 +1,14 @@
 # Canonical finite-order output shared with the Rust research oracle.
 # Exhaust all 3-vertex graphs and masks; add duplicates and invalid edges,
 # then a long chain to detect recursive or accidentally quadratic work.
-import check.frame_graph.{finite_order}
+import check.frame_graph.{finite_order, weighted_bounds}
 
-fn dump(order: [int]) {
+fn dump(order: [int], bounds: [int]) {
     mut code = 0
     for i in order {
         code = code * 4 + i + 1
     }
-    print(order.count(), code)
+    print(order.count(), code, bounds.map(x => "{x}").join(" "))
 }
 
 fn main() {
@@ -28,11 +28,16 @@ fn main() {
             for i in 0..3 {
                 unknown.push((mask & (1 << i)) != 0)
             }
-            dump(finite_order(edges, unknown))
+            dump(finite_order(edges, unknown), weighted_bounds(edges, unknown, [0, 16, 32], 32))
         }
     }
-    dump(finite_order([[1, 1], [], [3], [], [99], [-1], [4], [5]],
-                      [false, false, false, true, false, false, false, false]))
+    bad = [[1, 1], [], [3], [], [99], [-1], [4], [5]]
+    flags = [false, false, false, true, false, false, false, false]
+    dump(finite_order(bad, flags), weighted_bounds(bad, flags, [16].repeat(8), 64))
+    huge = [[1], [], [0], [], [3], [5]]
+    unknown = [false].repeat(6)
+    weights = [1, 9223372036854775807, 0, -1, 16, 0]
+    dump(finite_order(huge, unknown), weighted_bounds(huge, unknown, weights, 9223372036854775807))
     n = 50000
     mut chain: [[int]] = []
     for i in 1..n {
@@ -44,5 +49,9 @@ fn main() {
     for i in 0..n {
         assert order[i] == n - i - 1
     }
-    print(order.count(), order[0], order[n - 1])
+    bounds = weighted_bounds(chain, [false].repeat(n), [16].repeat(n), n * 16)
+    for i in 0..n {
+        assert bounds[i] == (n - i) * 16
+    }
+    print(order.count(), order[0], order[n - 1], bounds[0], bounds[n - 1])
 }
