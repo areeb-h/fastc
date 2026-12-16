@@ -2,8 +2,9 @@
  * on the owner thread, never piecemeal. This is a ledger, not the chain
  * reserve analysis: the caller must supply the whole verified reservation.
  * Worker and root counters are charged together, or neither changes.
- * No dynamic allocation or synchronization. One live root ledger per root,
- * and each reservation token is returned exactly once to that ledger.
+ * No dynamic allocation or synchronization. One live root ledger per root.
+ * Tokens live in scheduler-owned slots: initialize to zero, never copy,
+ * and never reuse or destroy a live token. Ledgers outlive their tokens.
  * Not connected to C1 yet.
  */
 #ifndef FASTC_TASK_BUDGET_H
@@ -19,6 +20,11 @@ typedef struct {
 typedef struct {
     FcTaskCost limit, used;
 } FcTaskBudget;
+
+typedef struct {
+    FcTaskBudget *root, *worker;
+    FcTaskCost cost;
+} FcReservation;
 
 typedef enum {
     FC_ADMIT_OK,
@@ -41,8 +47,8 @@ static inline bool fc_task_budget_room(const FcTaskBudget *b, FcTaskCost cost) {
  * The HTTP caller decides whether a WAIT becomes immediate 503. */
 static inline FcAdmission fc_task_reserve(FcTaskBudget *root,
                                             FcTaskBudget *worker,
-                                            FcTaskCost cost) {
-    if (root == worker || !cost.tasks ||
+                                            FcTaskCost cost, FcReservation *token) {
+    if (token->root || token->worker || root == worker || !cost.tasks ||
         !fc_task_cost_fits(cost, root->limit) ||
         !fc_task_cost_fits(cost, worker->limit))
         return FC_ADMIT_IMPOSSIBLE;
@@ -52,15 +58,17 @@ static inline FcAdmission fc_task_reserve(FcTaskBudget *root,
     root->used.bytes += cost.bytes;
     worker->used.tasks += cost.tasks;
     worker->used.bytes += cost.bytes;
+    *token = (FcReservation){ .root = root, .worker = worker, .cost = cost };
     return FC_ADMIT_OK;
 }
 
-/* Reject underflow without changing either ledger. The caller is
- * responsible for reservation identity and single release; this aggregate
- * ledger cannot distinguish two reservations with equal costs. */
-static inline bool fc_task_release(FcTaskBudget *root, FcTaskBudget *worker,
-                                   FcTaskCost cost) {
-    if (root == worker || !cost.tasks ||
+/* Reject duplicate release or an inconsistent ledger without changing
+ * either ledger. A successful release consumes this slot's token.
+ * The scheduler separately validates task generations before release. */
+static inline bool fc_task_release(FcReservation *token) {
+    FcTaskBudget *root = token->root, *worker = token->worker;
+    FcTaskCost cost = token->cost;
+    if (!root || !worker || root == worker || !cost.tasks ||
         !fc_task_cost_fits(cost, root->used) ||
         !fc_task_cost_fits(cost, worker->used))
         return false;
@@ -68,6 +76,7 @@ static inline bool fc_task_release(FcTaskBudget *root, FcTaskBudget *worker,
     root->used.bytes -= cost.bytes;
     worker->used.tasks -= cost.tasks;
     worker->used.bytes -= cost.bytes;
+    *token = (FcReservation){0};
     return true;
 }
 #endif
