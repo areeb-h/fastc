@@ -1,7 +1,8 @@
 /* C2b: opt-in driver for the existing generated C1 frame ABI.
  * A stable caller-owned descriptor is admitted before starting its frame.
  * This slice supports ordinary C1 timer waits and cooperative yields only.
- * It does not implement child admission, asynchronous cleanup or I/O.
+ * An internal join hook can admit structured children between steps.
+ * It does not implement language-level join lowering, cleanup waits or I/O.
  * A single worker owns all callbacks, contexts and frame allocations.
  */
 #ifndef FASTC_TASK_DRIVER_H
@@ -45,34 +46,88 @@ static inline void fc_driver_dispose(void *ptr) {
     t->active = false;
 }
 
-/* Descriptor must be zero initialized or have completed a prior task.
- * Args must outlive the task, including cancellation before first step.
- * Failed admission invokes no callbacks and transfers no ownership.
- * A verified full chain cost is required from the caller. Root size is
- * checked before admission; nested allocation exceeding the reservation
- * is an internal invariant violation, not a recoverable task failure.
- */
-static inline FcAdmission fc_driver_admit(FcLife *life, FcTaskBudget *root,
-                                         FcTaskCost cost, size_t root_frame_size, FcDrivenTask *t,
-                                         void *args, FcDriverStart start,
-                                         FcDriverStep step,
-                                         FcDriverTerminal terminal, FcTaskId *id) {
-    if (!life || !t || t->active || !start || !step || !terminal ||
-        fc_context_active || fc_task_state.depth || fc_scratch_depth() ||
-        !fc_rt_al.fn) return FC_ADMIT_IMPOSSIBLE;
-    size_t root_bytes;
-    if (!root_frame_size || !fc_frame_rounded(root_frame_size, &root_bytes) ||
-        cost.bytes == SIZE_MAX || root_bytes > cost.bytes) return FC_ADMIT_IMPOSSIBLE;
-    FcAdmission rc = fc_life_admit(life, root, cost, t, fc_driver_dispose, id);
-    if (rc != FC_ADMIT_OK) return rc;
+/* Validate the lazy-start contract without transferring ownership. */
+static inline bool fc_driver_prepare(FcDrivenTask *t, FcTaskCost cost,
+                                     size_t root_frame_size, FcDriverStart start,
+                                     FcDriverStep step, FcDriverTerminal terminal,
+                                     size_t *root_bytes) {
+    return t && !t->active && start && step && terminal &&
+        !fc_context_active && !fc_task_state.depth && !fc_scratch_depth() &&
+        fc_rt_al.fn && root_frame_size &&
+        fc_frame_rounded(root_frame_size, root_bytes) &&
+        cost.bytes != SIZE_MAX && *root_bytes <= cost.bytes;
+}
+
+static inline void fc_driver_initialize(FcDrivenTask *t, FcTaskCost cost,
+                                         size_t root_bytes, void *args,
+                                         FcDriverStart start, FcDriverStep step,
+                                         FcDriverTerminal terminal) {
     *t = (FcDrivenTask){ .start = start, .step = step, .terminal = terminal,
                         .args = args, .status = FC_WAIT, .root_frame_bytes = root_bytes,
                         .active = true };
     fc_context_init(&t->context, fc_rt_al);
     t->context.budgeted = true;
     t->context.frame_limit = cost.bytes;
-    return FC_ADMIT_OK;
 }
+
+/* Descriptor must be zero initialized or have completed a prior task.
+ * Failed admission invokes no callbacks and transfers no ownership.
+ * The chain bound must include allocated slots and heap-frame bytes.
+ * A nested allocation exceeding its reservation remains a fatal
+ * invariant violation rather than a recoverable task failure. */
+static inline FcAdmission fc_driver_admit(FcLife *life, FcTaskBudget *root,
+                                         FcTaskCost cost, size_t root_frame_size, FcDrivenTask *t,
+                                         void *args, FcDriverStart start,
+                                         FcDriverStep step,
+                                         FcDriverTerminal terminal, FcTaskId *id) {
+    size_t root_bytes;
+    if (!life || !fc_driver_prepare(t, cost, root_frame_size, start, step, terminal, &root_bytes))
+        return FC_ADMIT_IMPOSSIBLE;
+    FcAdmission rc = fc_life_admit(life, root, cost, t, fc_driver_dispose, id);
+    if (rc == FC_ADMIT_OK)
+        fc_driver_initialize(t, cost, root_bytes, args, start, step, terminal);
+    return rc;
+}
+
+/* Admit a child using either the parent's precharged first-child loan
+ * or an independent sibling reservation. This runs outside an active
+ * frame context. The dormant parent's actual retained frame bytes are
+ * unavailable to the loan. It cannot allocate again until all children
+ * return, and the child has its own enforced byte ceiling.
+ * Caller supplies stable args, descriptor and verified child chain.
+ */
+static inline FcAdmission fc_driver_join(FcLife *life, FcTaskId parent,
+                                        bool first, FcTaskCost cost,
+                                        size_t root_frame_size, FcDrivenTask *t,
+                                        void *args, FcDriverStart start,
+                                        FcDriverStep step, FcDriverTerminal terminal,
+                                        FcTaskId *id) {
+    size_t root_bytes;
+    if (!life || !fc_life_valid(life, parent) ||
+        !fc_driver_prepare(t, cost, root_frame_size, start, step, terminal, &root_bytes))
+        return FC_ADMIT_IMPOSSIBLE;
+    FcLifeSlot *p = &life->slots[parent.slot];
+    if (p->dispose != fc_driver_dispose) return FC_ADMIT_IMPOSSIBLE;
+    FcDrivenTask *owner = p->frame;
+    if (!owner->active || !owner->frame || owner->status != FC_WAIT ||
+        owner->context.timer || owner->context.cancelled)
+        return FC_ADMIT_IMPOSSIBLE;
+    FcAdmission rc = first
+        ? fc_life_join_first(life, parent, owner->context.frame_bytes, cost,
+                             t, fc_driver_dispose, id)
+        : fc_life_join_extra(life, parent, cost, t, fc_driver_dispose, id);
+    if (rc == FC_ADMIT_OK)
+        fc_driver_initialize(t, cost, root_bytes, args, start, step, terminal);
+    return rc;
+}
+
+/* An opt-in boundary hook recognizes a join request in a suspended
+ * frame's caller-owned arguments. It may atomically admit the first
+ * child or leave the dispatch running (e.g. to deliver a typed failure
+ * on the next step). It must not dispatch, block, or finish the parent.
+ * A false result means ordinary FIFO yield. No hook runs on timer waits.
+ */
+typedef bool (*FcDriverJoinHook)(FcLife *, FcTaskId, FcDrivenTask *, void *);
 
 /* Dispatch one task. The lazy start is run even on cancellation before
  * first dispatch: the generated step must be allowed to unwind any
@@ -80,7 +135,7 @@ static inline FcAdmission fc_driver_admit(FcLife *life, FcTaskBudget *root,
  * Invalid transitions fail closed (not an apparent successful result).
  * The driver owns all slots of the lifecycle passed to this function.
  */
-static inline bool fc_driver_dispatch(FcLife *life) {
+static inline bool fc_driver_dispatch_with_join(FcLife *life, FcDriverJoinHook hook, void *context) {
     FcLifeRun run;
     if (!fc_life_dispatch(life, &run)) return false;
     FcDrivenTask *t = run.frame;
@@ -95,13 +150,21 @@ static inline bool fc_driver_dispatch(FcLife *life) {
     }
     t->status = fc_context_step(&t->context, t->step, t->frame, run.cancelled);
     if (t->status == FC_WAIT) {
-        bool ok = t->context.timer
-            ? fc_life_sleep(life, run.id, t->context.wake)
-            : fc_life_yield(life, run.id);
-        fc_life_require(ok);
+        if (t->context.timer) {
+            fc_life_require(fc_life_sleep(life, run.id, t->context.wake));
+        } else if (hook && hook(life, run.id, t, context)) {
+            fc_life_require(fc_life_valid(life, run.id) &&
+                            life->slots[run.id.slot].state == FC_LIFE_JOIN &&
+                            life->running == SIZE_MAX);
+        } else {
+            fc_life_require(fc_life_yield(life, run.id));
+        }
     } else {
         fc_life_require(fc_life_finish(life, run.id));
     }
     return true;
+}
+static inline bool fc_driver_dispatch(FcLife *life) {
+    return fc_driver_dispatch_with_join(life, NULL, NULL);
 }
 #endif
