@@ -28,6 +28,7 @@ mod fallible;
 mod facts;
 mod frame;
 mod frame_c;
+mod frame_reservation;
 pub use frame::ForceResumable;
 
 /// The C name of function `f` (ADR 0107: its frame is `NAME__frame`).
@@ -123,6 +124,18 @@ pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) 
 
 /// Function declaration paths, keyed by HIR name (including specialized copies).
 pub fn emit_with_function_paths(prog: &HProgram, src_path: &str, options: EmitOptions, paths: &HashMap<String, String>) -> String {
+    emit_whole(prog, src_path, options, paths, false)
+}
+
+/// Research-only explain output with target-layout heap-frame bounds.
+/// Kept out of the normal build/cache path.
+pub fn emit_with_reservation_metadata(prog: &HProgram, src_path: &str, options: EmitOptions,
+    paths: &HashMap<String, String>) -> String {
+    emit_whole(prog, src_path, options, paths, true)
+}
+
+fn emit_whole(prog: &HProgram, src_path: &str, options: EmitOptions,
+    paths: &HashMap<String, String>, frame_metadata: bool) -> String {
     let deciding = fastc_check::profile::phase("emit.string_match");
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
     drop(deciding);
@@ -130,7 +143,7 @@ pub fn emit_with_function_paths(prog: &HProgram, src_path: &str, options: EmitOp
     let proofs = Proofs::of(prog, options);
     drop(proving);
     let _p = fastc_check::profile::phase("emit.functions");
-    emit_partition(prog, src_path, options, paths, None, &views, &proofs)
+    emit_partition(prog, src_path, options, paths, None, &views, &proofs, frame_metadata)
 }
 
 /// What the ownership facts, computed once per emission for this program,
@@ -240,12 +253,12 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
     let proofs = Proofs::of(prog, options);
     Some((0..count).map(|unit| emit_partition(prog, src_path, options, paths,
-        Some((owners, unit)), &views, &proofs)).collect())
+        Some((owners, unit)), &views, &proofs, false)).collect())
 }
 
 fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     paths: &HashMap<String, String>, partition: Option<(&[usize], usize)>,
-    views: &[string_match::ViewDecision], proofs: &Proofs) -> String {
+    views: &[string_match::ViewDecision], proofs: &Proofs, frame_metadata: bool) -> String {
     let mut g = Gen::new(prog, src_path, options, partition.is_some(), views);
     g.proofs = proofs.clone();
     let mut protos = String::new();
@@ -297,6 +310,9 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
             }
             None => g.function(f),
         }
+    }
+    if frame_metadata && partition.is_none() {
+        g.out.push_str(&frame_reservation::emit(prog, &g.resumable));
     }
     let main = &prog.fns[prog.main];
     // An error that reaches the end of `main` is printed with its trace.
