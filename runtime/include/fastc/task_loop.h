@@ -28,6 +28,18 @@ static inline int fc_loop_timeout_ms(int64_t now, int64_t due) {
     return ms > INT_MAX ? INT_MAX : (int)ms;
 }
 
+static inline bool fc_loop_read_clock(FcPoller *p, FcLoopClock clock,
+                                       void *context, int64_t *now) {
+    if (!clock(context, now) || (p->clock_seen && *now < p->last_clock)) {
+        p->poisoned = true;
+        errno = EIO;
+        return false;
+    }
+    p->clock_seen = true;
+    p->last_clock = *now;
+    return true;
+}
+
 static inline void fc_loop_expire(FcLife *life, int64_t now) {
     while (fc_life_expire_one(life, now)) {}
 }
@@ -53,19 +65,19 @@ static inline FcTurn fc_loop_turn(FcPoller *p, FcLoopClock clock, void *context,
     FcLife *life = p->life;
     if (!life->live) return FC_TURN_IDLE;
     int64_t before, after, due;
-    if (!clock(context, &before)) { errno = EIO; return FC_TURN_ERROR; }
+    if (!fc_loop_read_clock(p, clock, context, &before)) return FC_TURN_ERROR;
     fc_loop_expire(life, before);
     bool timer = fc_timers_next(&life->timers, &due);
     if (!life->ready.len && !timer && !p->active) return FC_TURN_STALLED;
     if (life->ready.len && !p->active) return FC_TURN_READY;
     int timeout = life->ready.len ? 0 : timer ? fc_loop_timeout_ms(before, due) : -1;
     int rc = fc_poll_collect(p, events, capacity, timeout);
-    if (rc < 0) return errno == EINTR && !p->poisoned ? FC_TURN_INTERRUPTED : FC_TURN_ERROR;
-    if (!clock(context, &after) || after < before) {
+    if (rc < 0) {
+        if (errno == EINTR && !p->poisoned) return FC_TURN_INTERRUPTED;
         p->poisoned = true;
-        errno = EIO;
         return FC_TURN_ERROR;
     }
+    if (!fc_loop_read_clock(p, clock, context, &after)) return FC_TURN_ERROR;
     fc_loop_expire(life, after);
     return life->ready.len ? FC_TURN_READY : FC_TURN_WAITING;
 }
