@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added (ADR 0108)
+
+- `xs.first()` and `xs.last()` (experimental) give an array's first or
+  last element as `T?`, none when it is empty, evaluating `xs` once;
+  refused on `[T?]`, where none would mean two things. `xs.flatten()`
+  joins `[[T]]` into `[T]`, one level. Route tables keep std.http's
+  `flatten`, and a program's own function of these names is still the
+  one called.
+
 ### Added (ADR 0084 PG3a)
 
 - `transaction` blocks on std.postgres's `Db` (experimental), each form

@@ -847,6 +847,29 @@ FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l) {
     return r;
 }
 
+/* `xs.flatten()` (ADR 0108): `a` holds arrays of `et`; their elements,
+ * in order, retained, in one new array. The total is checked before it
+ * is allocated. */
+FcArr *fc_arr_flatten(const FcArr *a, const FcType *et, const char *f, int l) {
+    FcArr *const *inner = (FcArr *const *)a->data;
+    usize total = 0;
+    for (usize i = 0; i < a->len; i++) {
+        if (inner[i]->len > SIZE_MAX - total) fc_panic(f, l, "flatten(): the array would be too large");
+        total += inner[i]->len;
+    }
+    FcArr *r = fc_arr_new(et, total);
+    usize es = fc_type_size(et), at = 0;
+    for (usize i = 0; i < a->len; i++) {
+        usize n = inner[i]->len;
+        if (n) memcpy((char *)r->data + at * es, inner[i]->data, n * es);
+        at += n;
+    }
+    r->len = total;
+    if (fc_type_drops(et))
+        for (usize i = 0; i < total; i++) fc_val_retain(et, (char *)r->data + i * es);
+    return r;
+}
+
 FcArr *fc_arr_repeat(const FcArr *a, i64 n, const char *f, int l) {
     if (n < 0) fc_panic(f, l, "repeat(%lld): the count can't be negative", (long long)n);
     usize es = fc_type_size(fc_arr_et(a));

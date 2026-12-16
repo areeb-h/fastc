@@ -645,6 +645,7 @@ void   fc_arr_pop(FcArr **slot, void *out, const char *f, int l);
 void   fc_arr_truncate(FcArr **slot, i64 n, const char *f, int l);
 bool   fc_arr_eq(const FcArr *a, const FcArr *b);
 FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l); /* the first n, or all if fewer */
+FcArr *fc_arr_flatten(const FcArr *a, const FcType *et, const char *f, int l); /* [[T]]'s elements as one [T] of `et` */
 /* a[lo..hi] (ADR 0049): a view sharing a's elements from 64 bytes, a copy
  * below. Panics unless 0 <= lo <= hi <= count. */
 FcArr *fc_arr_slice(FcArr *a, i64 lo, i64 hi, const char *f, int l);

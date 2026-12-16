@@ -1,0 +1,34 @@
+# ADR 0108: `xs.first()` and `xs.last()` give an element or none, and
+# `xs.flatten()` joins an array of arrays.
+type Point(x: int, y: int)
+
+# A program's own function of the name takes the receiver first.
+fn first(points: [Point]) -> int = points.count() * 10
+
+fn counted() -> [int] {
+    print("counted")
+    return [1, 2, 3]
+}
+
+fn main() {
+    xs = [3, 1, 4]
+    print(xs.first(), xs.last())
+    empty = [0].take(0)
+    print(empty.first(), empty.last())
+    print(counted().last())
+    names = ["fn", "type", "test"]
+    if let n = names.first() {
+        print(n)
+    }
+    last = names.last() catch "none"
+    print(last)
+    print([Point(x: 1, y: 2)].last(), [Point(x: 1, y: 2)].first())
+    print([[1, 2], [], [3]].flatten())
+    words = [["a"], ["b", "c"]].flatten()
+    print(words, words.count())
+    deep = [[[1], [2]], [[3]]].flatten()
+    print(deep, deep.flatten())
+    none_inside: [[int]] = []
+    print(none_inside.flatten(), [[0].take(0)].flatten().count())
+    print([[1, 2], [3]].flatten().last(), [["x"]].flatten().first())
+}

@@ -385,6 +385,46 @@ impl Checker<'_> {
         if let Some(result) = self.byte_read(cx, r.clone(), name, args, span) {
             return result;
         }
+        // `xs.first()`, `xs.last()` and `xs.flatten()` (ADR 0108), unless a
+        // function of that name takes the receiver: route tables keep
+        // std.http's `flatten`, and a program's own come first.
+        if let (Ty::Array(elem), "first" | "last" | "flatten", None) = (&rty, name, ufcs) {
+            if !args.is_empty() {
+                self.err(span, format!("`.{name}()` takes no arguments"), match name {
+                    "flatten" => "like `[[1], [2, 3]].flatten()`, which gives `[1, 2, 3]`",
+                    _ => "it gives the element, or none when the array is empty",
+                });
+                return err;
+            }
+            let elem = (**elem).clone();
+            if name == "flatten" {
+                let Ty::Array(inner) = &elem else {
+                    self.err(name_span, format!("`.flatten()` joins an array of arrays; this is {}", rty.name()), "it takes `[[T]]` and gives `[T]`");
+                    return err;
+                };
+                let ty = Ty::Array(inner.clone());
+                return (HExprKind::Builtin(Builtin::Flatten, vec![r]), ty);
+            }
+            if let Ty::Opt(_) = elem {
+                self.err(name_span, format!("`.{name}()` on {} would give {}?, where none could mean an empty array or a none element", rty.name(), elem.name()),
+                    format!("check the count and index: `if xs.count() > 0 {{ x = xs[{}] }}`", if name == "first" { "0" } else { "-1" }));
+                return err;
+            }
+            // The array once, then its element if it has one: `xs[0]` or
+            // `xs[-1]`, which can't fail after the count is checked.
+            let arr = self.hidden(cx, "_xs", rty.clone());
+            let local = HExpr { kind: HExprKind::Local(arr), ty: rty.clone() };
+            let count = HExpr { kind: HExprKind::Builtin(Builtin::ArrCount, vec![local.clone()]), ty: Ty::Int };
+            let any = HExpr { kind: HExprKind::Cmp(Cmp::Gt, Box::new(count), Box::new(HExpr { kind: HExprKind::Int(0), ty: Ty::Int })), ty: Ty::Bool };
+            let (at, from_end) = if name == "first" { (0, false) } else { (-1, true) };
+            let element = HExpr { kind: HExprKind::Index { arr: Box::new(local), index: Box::new(HExpr { kind: HExprKind::Int(at), ty: Ty::Int }), from_end }, ty: elem.clone() };
+            let opt = Ty::Opt(Box::new(elem));
+            let pick = HExpr {
+                kind: HExprKind::IfElse(Box::new(any), Box::new(HExpr { kind: HExprKind::Some(Box::new(element)), ty: opt.clone() }), Box::new(HExpr { kind: HExprKind::None, ty: opt.clone() })),
+                ty: opt.clone(),
+            };
+            return (HExprKind::Inline { binds: vec![(arr, r)], body: Box::new(pick) }, opt);
+        }
         if let (Ty::Array(_), "take") = (&rty, name) {
             if args.len() != 1 {
                 self.err(span, "`.take()` takes how many elements to keep", "");
@@ -605,8 +645,18 @@ pub fn methods_of(t: &Ty) -> Vec<&'static str> {
     let mut methods = receiver_methods(t);
     if matches!(t, Ty::Array(_) | Ty::Map(..) | Ty::Str) {
         methods.push("copy");
-        methods.sort_unstable();
     }
+    // ADR 0108: the ends of an array whose elements aren't optional, and
+    // an array of arrays joined.
+    if let Ty::Array(e) = t {
+        if !matches!(**e, Ty::Opt(_)) {
+            methods.extend(["first", "last"]);
+        }
+        if matches!(**e, Ty::Array(_)) {
+            methods.push("flatten");
+        }
+    }
+    methods.sort_unstable();
     methods
 }
 

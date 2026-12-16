@@ -653,6 +653,9 @@ pub enum Builtin {
     Enumerate,
     /// `xs.take(n)`: the first n elements, or all of them if fewer.
     Take,
+    /// `xs.flatten()` on `[[T]]` (ADR 0108): the inner arrays' elements
+    /// in order, as one `[T]`.
+    Flatten,
     /// `a.min(b)` and `a.max(b)` on integers and floats (ADR 0092): `a`
     /// when the two are equal; floats compare as `<` does.
     Min,

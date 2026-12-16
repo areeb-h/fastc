@@ -85,6 +85,7 @@ requirements, none of which the entry has been audited against yet.
 | `match_block_values` | Experimental | Preview checklist (ADR 0075) |
 | `array_truncate` | Experimental | Preview checklist (ADR 0075) |
 | `array_contains` | Experimental | Preview checklist (ADR 0090) |
+| `array_ends` | Experimental | Preview checklist (ADR 0108): `xs.first()`, `xs.last()` (`T?`, refused on `[T?]`) and `xs.flatten()` on `[[T]]` |
 | `number_min_max` | Experimental | Preview checklist (ADR 0092) |
 | `tuple_assignment` | Experimental | Preview checklist (ADR 0102) |
 | `stderr_print` | Experimental | Preview checklist (ADR 0081) |
