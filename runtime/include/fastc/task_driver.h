@@ -148,6 +148,16 @@ static inline FcAdmission fc_driver_join_wave(FcLife *life, FcTaskId parent,
     const FcDriverChild *children, size_t count, size_t *cursor) {
     if (!life || !cursor || *cursor >= count || !children ||
         !fc_life_running(life,parent)) return FC_ADMIT_IMPOSSIBLE;
+    /* Validate the remaining descriptors before parking the parent.
+     * A malformed later descriptor must not create a partial wave. */
+    for (size_t i=*cursor;i<count;++i) {
+        const FcDriverChild *c=&children[i];
+        size_t bytes;
+        if (!c->cost.tasks ||
+            !fc_driver_prepare(c->task,c->cost,c->root_frame_size,
+                c->start,c->step,c->terminal,&bytes))
+            return FC_ADMIT_IMPOSSIBLE;
+    }
     bool first=true;
     while (*cursor<count) {
         const FcDriverChild *c=&children[*cursor];
