@@ -493,3 +493,46 @@ adoption are first-class product requirements.
 These objectives guide self-hosting obstacle remedies and future ADRs.
 They do not expand or relax the agreed v0.3.0 nightly qualification
 scope, change language semantics, or declare any competitive result.
+
+## Cross-language research discipline (2026-12-17)
+
+Study upstream developments continuously at engineering checkpoints,
+not as a feature-copying exercise. Record source, mechanism, applicability,
+alternatives, minimal reproducer and measured outcome before adopting
+a change. Preserve Fastc semantics and independent correctness oracles.
+
+Primary references:
+- https://docs.python.org/3.15/whatsnew/3.15.html
+- https://go.dev/doc/go1.27
+- https://blog.rust-lang.org/2026/11/16/enabling-parallel-frontend-on-nightly/
+
+Python 3.15: investigate static elimination of redundant ownership
+operations, unique-owner in-place updates, register allocation, CPU
+pipelining in byte codecs, initialization dependency pruning, immutable
+shared data, profiler/unwind support and stable FFI contracts. Do not
+adopt dynamic tracing JIT or LLVM merely because CPython uses them.
+Preserve initialization side effects and failure ordering.
+
+Go 1.27: investigate allocation size specialization versus elimination,
+portable SIMD with scalar parity, strict streaming JSON, task leak
+diagnostics, closure code sharing and generic inference. Evaluate code
+size costs and preserve distinct closure identity where observable.
+Use established audited cryptographic implementations rather than
+inventing primitives.
+
+Rust nightly parallel frontend: benchmark full dependency graphs and
+incremental builds, not just isolated functions. Bound total frontend
+and backend worker resources together; deterministic diagnostics and
+reproducible outputs are correctness requirements, not optional polish.
+
+Further research directions (not verified latest release claims):
+Swift ownership and isolation, Zig compile-time evaluation and native
+linking, Koka effect analysis, Lean proof tooling, Julia specialization,
+and OCaml compact representations. Prefer simple general primitives
+and explicit proof obligations to feature proliferation. Research
+current primary sources before proposing concrete adoption.
+
+Prioritize measurable obstacles in self-hosting, JSON, scheduler and
+native backend work. No automatic expansion of nightly release scope,
+no new dependencies or semantics without review, and no performance
+or safety claims without evidence.
