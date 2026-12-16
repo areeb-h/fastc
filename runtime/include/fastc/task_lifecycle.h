@@ -11,6 +11,7 @@
 #include "task_ready.h"
 #include "task_timers.h"
 #include "task_budget.h"
+#include "task_permit.h"
 #include <stdlib.h>
 
 typedef struct { size_t slot; uint64_t generation; } FcTaskId;
@@ -33,12 +34,15 @@ typedef struct {
     void *frame;
     FcLifeDispose dispose;
     FcReservation reservation;
+    FcPermit permit;
 } FcLifeSlot;
 
 typedef struct {
     FcReady ready;
     FcTimers timers;
     FcTaskBudget worker;
+    FcPermitBudget lanes;
+    bool limited_lanes;
     FcLifeSlot *slots;
     size_t capacity, free_head, running, live;
     uint64_t sequence;
@@ -70,6 +74,14 @@ static inline void fc_life_init(FcLife *s, FcLifeSlot *slots,
     fc_timers_init(&s->timers, timers, heap, capacity);
     for (size_t i = 0; i < capacity; ++i)
         slots[i] = (FcLifeSlot){ .free_next = i + 1 < capacity ? i + 1 : SIZE_MAX };
+}
+
+/* Configure before admission; zero lanes intentionally rejects work. */
+static inline bool fc_life_limit_lanes(FcLife *s, size_t limit) {
+    if (s->live) return false;
+    s->limited_lanes = true;
+    s->lanes = (FcPermitBudget){.limit=limit};
+    return true;
 }
 
 /* Both task identities and individual wait registrations draw from a
@@ -112,7 +124,8 @@ static inline void fc_life_publish(FcLife *s, size_t i, void *frame,
 /* Successful admission transfers frame ownership. On WAIT or IMPOSSIBLE
  * caller retains it. Cost includes every slot and frame byte reserved for
  * the first-child chain. Disposal must not reenter the scheduler. */
-static inline FcAdmission fc_life_admit(FcLife *s, FcTaskBudget *root,
+static inline FcAdmission fc_life_admit_lanes(FcLife *s, FcTaskBudget *root,
+                                         FcPermitBudget *lanes,
                                          FcTaskCost cost, void *frame,
                                          FcLifeDispose dispose, FcTaskId *id) {
     if (!root || root == &s->worker || !frame || !dispose || !id ||
@@ -125,8 +138,21 @@ static inline FcAdmission fc_life_admit(FcLife *s, FcTaskBudget *root,
     fc_life_require(slot->state == FC_LIFE_FREE);
     FcAdmission rc = fc_task_reserve(root, &s->worker, cost, &slot->reservation);
     if (rc != FC_ADMIT_OK) return rc;
+    if (s->limited_lanes) {
+        rc = fc_permit_take(lanes, &s->lanes, &slot->permit);
+        if (rc != FC_ADMIT_OK) {
+            fc_life_require(fc_task_release(&slot->reservation));
+            return rc;
+        }
+    }
     fc_life_publish(s, i, frame, dispose, id);
     return FC_ADMIT_OK;
+}
+
+static inline FcAdmission fc_life_admit(FcLife *s, FcTaskBudget *root,
+                                         FcTaskCost cost, void *frame,
+                                         FcLifeDispose dispose, FcTaskId *id) {
+    return fc_life_admit_lanes(s, root, NULL, cost, frame, dispose, id);
 }
 
 static inline void fc_life_link_child(FcLife *s, FcTaskId parent, FcTaskId child) {
@@ -159,6 +185,13 @@ static inline FcAdmission fc_life_join_first(FcLife *s, FcTaskId parent,
     FcAdmission rc = fc_task_lend(&p->reservation, (FcTaskCost){1, own_bytes},
                                  cost, &c->reservation);
     if (rc != FC_ADMIT_OK) return rc;
+    if (s->limited_lanes) {
+        rc = fc_permit_lend(&p->permit, &c->permit);
+        if (rc != FC_ADMIT_OK) {
+            fc_life_require(fc_task_release(&c->reservation));
+            return rc;
+        }
+    }
     fc_life_publish(s, i, frame, dispose, id);
     fc_life_link_child(s, parent, *id);
     p->state = FC_LIFE_JOIN;
@@ -178,7 +211,7 @@ static inline FcAdmission fc_life_join_extra(FcLife *s, FcTaskId parent,
     FcLifeSlot *p = &s->slots[parent.slot];
     if (p->state != FC_LIFE_JOIN || p->cancelled ||
         p->depth >= s->max_depth) return FC_ADMIT_IMPOSSIBLE;
-    FcAdmission rc = fc_life_admit(s, p->reservation.root, cost, frame, dispose, id);
+    FcAdmission rc = fc_life_admit_lanes(s, p->reservation.root, p->permit.root, cost, frame, dispose, id);
     if (rc == FC_ADMIT_OK) fc_life_link_child(s, parent, *id);
     return rc;
 }
@@ -308,7 +341,9 @@ static inline bool fc_life_finish(FcLife *s, FcTaskId id) {
     if (!fc_life_running(s, id)) return false;
     FcLifeSlot *slot = &s->slots[id.slot];
     if (slot->child_head != SIZE_MAX || slot->reservation.child) return false;
+    if (slot->permit.child) return false;
     slot->dispose(slot->frame);
+    if (s->limited_lanes) fc_life_require(fc_permit_return(&slot->permit));
     fc_life_require(fc_task_release(&slot->reservation));
     if (slot->parent.generation) {
         fc_life_require(fc_life_valid(s, slot->parent));
