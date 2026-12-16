@@ -65,9 +65,10 @@ The rules:
   elements, and retains them when the element type holds references.
   The arrays given are not changed.
 
-`fastc docs` and a refused method's help list `first` and `last` for
-arrays whose elements aren't optional and `flatten` for arrays of
-arrays.
+`fastc docs` lists `first` and `last` for its array receivers
+(`[int]`, `[str]`, …). A refused method's help lists them for arrays
+whose elements aren't optional, and `flatten` for arrays of arrays,
+which `fastc docs` has no receiver for.
 
 ## Alternatives
 
