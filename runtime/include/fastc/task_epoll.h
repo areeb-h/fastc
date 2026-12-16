@@ -29,6 +29,8 @@ typedef struct {
     uint64_t mask;
     size_t active;
     bool poisoned;
+    bool clock_seen;
+    int64_t last_clock;
 } FcPoller;
 
 /* A packed kernel token is slot index plus per-slot registration serial.
