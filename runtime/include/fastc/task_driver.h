@@ -130,6 +130,41 @@ static inline FcAdmission fc_driver_join(FcLife *life, FcTaskId parent,
     return rc;
 }
 
+/* Caller-owned immutable child descriptions. A cursor advances only
+ * after ownership transfers. WAIT on an extra sibling leaves it pending;
+ * after the admitted wave joins, the parent may submit the next wave
+ * using its reserved first-child loan. No spin or global pending queue. */
+typedef struct {
+    FcTaskCost cost;
+    size_t root_frame_size;
+    FcDrivenTask *task;
+    void *args;
+    FcDriverStart start;
+    FcDriverStep step;
+    FcDriverTerminal terminal;
+} FcDriverChild;
+
+static inline FcAdmission fc_driver_join_wave(FcLife *life, FcTaskId parent,
+    const FcDriverChild *children, size_t count, size_t *cursor) {
+    if (!life || !cursor || *cursor >= count || !children ||
+        !fc_life_running(life,parent)) return FC_ADMIT_IMPOSSIBLE;
+    bool first=true;
+    while (*cursor<count) {
+        const FcDriverChild *c=&children[*cursor];
+        FcTaskId id;
+        FcAdmission rc=fc_driver_join(life,parent,first,c->cost,
+            c->root_frame_size,c->task,c->args,c->start,c->step,c->terminal,&id);
+        if (rc!=FC_ADMIT_OK) {
+            /* Once a wave starts the parent is parked. Return the
+             * failure to the adapter without losing admitted children. */
+            return rc;
+        }
+        ++*cursor;
+        first=false;
+    }
+    return FC_ADMIT_OK;
+}
+
 /* An opt-in boundary hook recognizes a join request in a suspended
  * frame's caller-owned arguments. It may atomically admit the first
  * child or leave the dispatch running (e.g. to deliver a typed failure
