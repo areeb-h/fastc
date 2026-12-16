@@ -373,7 +373,8 @@ static inline __attribute__((unused)) void fastc_sqlite_tx_undo(FcSqlCache *s, i
     s->depth = depth - 1;
 }
 
-/* Opens a block of kind `kind` (0 write, 1 read, 2 serializable) through
+/* Opens a block of kind `kind` (0 write, 1 read, 2 serializable, 3
+ * snapshot, 4 read serializable: 1 and 4 read, the rest write) through
  * a handle with token `owner`: a transaction, or a savepoint inside the
  * owner's block. Gives the guard; fastc_sqlite_tx_owner gives the new
  * block's token. -2 when the
@@ -388,7 +389,7 @@ static inline __attribute__((unused)) int fastc_sqlite_tx_begin(sqlite3 *db, int
     FcSqlGuard *g = malloc(sizeof *g);
     if (!g) return SQLITE_NOMEM;
     char sql[64];
-    if (s->depth == 0) snprintf(sql, sizeof sql, "%s", kind == 1 ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE");
+    if (s->depth == 0) snprintf(sql, sizeof sql, "%s", (kind == 1 || kind == 4) ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE");
     else snprintf(sql, sizeof sql, "SAVEPOINT fastc_%d", s->depth);
     int code = fastc_sqlite_internal(s, sql);
     if (code != SQLITE_OK) {
@@ -396,7 +397,7 @@ static inline __attribute__((unused)) int fastc_sqlite_tx_begin(sqlite3 *db, int
         return code;
     }
     s->depth++;
-    if (kind == 1 && !s->read_at) {
+    if ((kind == 1 || kind == 4) && !s->read_at) {
         code = fastc_sqlite_internal(s, "PRAGMA query_only = 1");
         if (code != SQLITE_OK) {
             fastc_sqlite_tx_undo(s, s->depth);

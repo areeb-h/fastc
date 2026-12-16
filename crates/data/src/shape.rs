@@ -201,6 +201,21 @@ pub struct Shape {
     /// Bound values meeting a column: `(slot, table, column)`, the table
     /// resolved where the statement shows it.
     pub pairings: Vec<(u32, Option<String>, String)>,
+    /// The row locks it takes (`FOR UPDATE` and the others), in a
+    /// subquery too (ADR 0084 Revision 2).
+    pub locks: Vec<Lock>,
+}
+
+/// A locking clause: `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE` or
+/// `FOR KEY SHARE`, with its `OF` tables and `NOWAIT` or `SKIP LOCKED`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lock {
+    /// `UPDATE`, `NO KEY UPDATE`, `SHARE` or `KEY SHARE`.
+    pub strength: String,
+    /// The tables after `OF`, as written; empty for every table read.
+    pub of: Vec<String>,
+    /// `NOWAIT`, `SKIP LOCKED` or "" (wait).
+    pub wait: String,
 }
 
 impl Shape {
@@ -230,12 +245,12 @@ impl Shape {
 }
 
 /// Keywords that end a `FROM` clause (or a select list without one).
-const CLAUSE_END: &[&str] = &["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW", "RETURNING", "UNION", "INTERSECT", "EXCEPT", "OFFSET", "ON", "USING"];
+const CLAUSE_END: &[&str] = &["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW", "RETURNING", "UNION", "INTERSECT", "EXCEPT", "OFFSET", "ON", "USING", "FOR"];
 
 /// Words that can't be a table's alias.
 const NOT_ALIAS: &[&str] = &["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW", "RETURNING", "UNION", "INTERSECT",
     "EXCEPT", "OFFSET", "ON", "USING", "JOIN", "LEFT", "RIGHT", "FULL", "INNER", "CROSS", "NATURAL", "OUTER", "SET",
-    "VALUES", "DEFAULT", "AS", "INDEXED", "NOT", "SELECT", "FROM"];
+    "VALUES", "DEFAULT", "AS", "INDEXED", "NOT", "SELECT", "FROM", "FOR"];
 
 /// Analyses a statement's tokens.
 pub fn analyse(toks: &[Token]) -> Shape {
@@ -279,7 +294,61 @@ pub fn analyse(toks: &[Token]) -> Shape {
         }
     }
     comparisons(toks, &mut s);
+    s.locks = locks(toks);
     s
+}
+
+/// Every locking clause, at any depth: `FOR` and then `UPDATE`, `NO KEY
+/// UPDATE`, `SHARE` or `KEY SHARE` (so `substring(x FROM 1 FOR 2)` isn't
+/// one).
+fn locks(toks: &[Token]) -> Vec<Lock> {
+    let words: Vec<Option<&str>> = toks.iter().map(|t| match &t.tok {
+        Tok::Word { upper, .. } => Some(upper.as_str()),
+        _ => None,
+    }).collect();
+    let at = |i: usize| words.get(i).copied().flatten();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        if at(i) != Some("FOR") {
+            i += 1;
+            continue;
+        }
+        let (strength, len) = match (at(i + 1), at(i + 2), at(i + 3)) {
+            (Some("UPDATE"), _, _) => ("UPDATE", 1),
+            (Some("SHARE"), _, _) => ("SHARE", 1),
+            (Some("NO"), Some("KEY"), Some("UPDATE")) => ("NO KEY UPDATE", 3),
+            (Some("KEY"), Some("SHARE"), _) => ("KEY SHARE", 2),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let depth = toks[i].depth;
+        let mut lock = Lock { strength: strength.into(), ..Lock::default() };
+        i += 1 + len;
+        if at(i) == Some("OF") {
+            i += 1;
+            while i < toks.len() && toks[i].depth == depth {
+                match &toks[i].tok {
+                    Tok::Word { upper, text } if !["NOWAIT", "SKIP", "FOR"].contains(&upper.as_str()) => lock.of.push(text.clone()),
+                    Tok::Quoted(name) => lock.of.push(name.clone()),
+                    Tok::Punct(p) if p == "," => {}
+                    _ => break,
+                }
+                i += 1;
+            }
+        }
+        if at(i) == Some("NOWAIT") {
+            lock.wait = "NOWAIT".into();
+            i += 1;
+        } else if at(i) == Some("SKIP") && at(i + 1) == Some("LOCKED") {
+            lock.wait = "SKIP LOCKED".into();
+            i += 2;
+        }
+        out.push(lock);
+    }
+    out
 }
 
 /// The first top-level `word` at or after `from`.
@@ -314,7 +383,7 @@ fn from_tables(toks: &[Token], mut i: usize, s: &mut Shape) {
     let mut expect_table = true;
     while i < toks.len() {
         let t = &toks[i];
-        if t.depth == 0 && ["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW", "RETURNING", "UNION", "INTERSECT", "EXCEPT", "SET"]
+        if t.depth == 0 && ["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW", "RETURNING", "UNION", "INTERSECT", "EXCEPT", "SET", "FOR"]
             .iter().any(|w| t.tok.is(w)) {
             break;
         }
@@ -667,6 +736,21 @@ mod tests {
 
     fn col(t: Option<&str>, c: &str) -> Item {
         Item::Column { table: t.map(str::to_string), column: c.into() }
+    }
+
+    #[test]
+    fn row_locks_are_found_with_their_tables_and_waits() {
+        let lock = |strength: &str, of: &[&str], wait: &str| Lock { strength: strength.into(), of: of.iter().map(|t| t.to_string()).collect(), wait: wait.into() };
+        let s = shape("SELECT id FROM jobs WHERE done = 0 ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED");
+        assert_eq!(s.locks, [lock("UPDATE", &[], "SKIP LOCKED")]);
+        assert_eq!(s.tables, [("jobs".to_string(), "jobs".to_string())]);
+        assert_eq!(shape("SELECT a.id FROM a JOIN b ON a.id = b.id FOR NO KEY UPDATE OF a, \"b\" NOWAIT").locks,
+            [lock("NO KEY UPDATE", &["a", "b"], "NOWAIT")]);
+        assert_eq!(shape("SELECT id FROM t FOR SHARE OF t FOR KEY SHARE").locks, [lock("SHARE", &["t"], ""), lock("KEY SHARE", &[], "")]);
+        assert_eq!(shape("SELECT x FROM (SELECT x FROM t FOR UPDATE) s").locks, [lock("UPDATE", &[], "")]);
+        assert_eq!(shape("SELECT name FROM t FOR UPDATE").items, [col(None, "name")]);
+        assert!(shape("SELECT substring(name FROM 1 FOR 2) FROM t").locks.is_empty());
+        assert!(shape("UPDATE t SET n = 1").locks.is_empty());
     }
 
     #[test]

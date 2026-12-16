@@ -97,8 +97,9 @@ impl Engine for Sqlite {
 
     fn transaction(&self, kind: TransactionKind) -> TransactionStatements {
         let (begin, commit, rollback): (Vec<&str>, Vec<&str>, Vec<&str>) = match kind {
-            TransactionKind::Write | TransactionKind::Serializable => (vec!["BEGIN IMMEDIATE"], vec!["COMMIT"], vec!["ROLLBACK"]),
-            TransactionKind::Read => (
+            // One writer at a time: every write form is serializable here.
+            TransactionKind::Write | TransactionKind::Serializable | TransactionKind::Snapshot => (vec!["BEGIN IMMEDIATE"], vec!["COMMIT"], vec!["ROLLBACK"]),
+            TransactionKind::Read | TransactionKind::ReadSerializable => (
                 vec!["BEGIN DEFERRED", "PRAGMA query_only = 1"],
                 vec!["PRAGMA query_only = 0", "COMMIT"],
                 vec!["PRAGMA query_only = 0", "ROLLBACK"],

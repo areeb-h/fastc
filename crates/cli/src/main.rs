@@ -92,7 +92,7 @@ const HELP: &str = "\
 fastc — a readable language that compiles to C
 
 usage:
-  fastc run [--debug|--fast] [file] [args…]   compile (cached) and run; no file: the project's main.fc; --fast builds quickest
+  fastc run [--debug|--fast] [file] [args…]   compile (cached) and run; no file: the project's entry (main.fc unless fastc.toml sets entry); --fast builds quickest
   fastc build [file] [-o out] [--debug|--fast] [--log level]  compile to a native binary; --log warn leaves debug and info logging out
   fastc check [file] [--json|--json-v1]           type-check without compiling
   fastc test [file|dir|module]… [--filter text] [--release] [--timeout s] [--verbose] [--json]  run the tests
@@ -290,9 +290,16 @@ fn cmd_run(args: &[String]) -> i32 {
             prog_args.push(a.clone());
         }
     }
-    let Some(file) = file.or_else(|| package_cli::project_entry().map(String::from)) else {
-        eprintln!("error: `fastc run` needs a file\nhelp: fastc run app.fc");
-        return 2;
+    let file = match file.map_or_else(|| package_cli::project_entry().map(|e| e.map(String::from)), |f| Ok(Some(f))) {
+        Ok(Some(file)) => file,
+        Ok(None) => {
+            eprintln!("error: `fastc run` needs a file\nhelp: fastc run app.fc");
+            return 2;
+        }
+        Err(message) => {
+            eprintln!("error: {message}");
+            return 1;
+        }
     };
     let mode = match build_mode(debug, fast) {
         Ok(m) => m,
@@ -355,9 +362,16 @@ fn cmd_build(args: &[String]) -> i32 {
             }
         }
     }
-    let Some(file) = file.or_else(|| package_cli::project_entry().map(String::from)) else {
-        eprintln!("error: `fastc build` needs a file\nhelp: fastc build app.fc -o app");
-        return 2;
+    let file = match file.map_or_else(|| package_cli::project_entry().map(|e| e.map(String::from)), |f| Ok(Some(f))) {
+        Ok(Some(file)) => file,
+        Ok(None) => {
+            eprintln!("error: `fastc build` needs a file\nhelp: fastc build app.fc -o app");
+            return 2;
+        }
+        Err(message) => {
+            eprintln!("error: {message}");
+            return 1;
+        }
     };
     let (path, src) = match read_source(&file) {
         Ok(x) => x,
@@ -408,7 +422,7 @@ fn check_args(args: &[String]) -> Result<(&str, CheckOutput), &'static str> {
     }
     match file {
         Some(path) => Ok((path, json)),
-        None => package_cli::project_entry().map(|path| (path, json)).ok_or("fastc check needs a file"),
+        None => package_cli::project_entry()?.map(|path| (path, json)).ok_or("fastc check needs a file"),
     }
 }
 

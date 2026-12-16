@@ -698,7 +698,7 @@ Local modules work with run, check and build (experimental, ADR 0065): `import g
 from the project's folder (the nearest at or above the file with fastc.toml), else from the entry file's folder, so
 a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
 settings as the project's build does. `fastc check` of a library, a file that exports and has no `main`, checks it
-as the build checks a module; the project's entry (`main.fc` beside fastc.toml), a file that exports nothing and
+as the build checks a module; the project's entry (`main.fc` beside fastc.toml, or the file `[package] entry = "src/main.fc"` names; `run`, `build` and `check` given no file use it), a file that exports nothing and
 `fastc run` still ask for `main`. Definitions are private unless written `export fn` or `export type`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
@@ -765,7 +765,7 @@ socket's peer login), and is refused for any other host; a socket without it is 
 `Constraint` (23…), `SerializationFailure` (40001), `Deadlock` (40P01), `ReadOnly`, `Busy` (55P03), else
 `Engine(code: "SQLSTATE", message)`; only the primary message is kept. Columns decode by type: `int` from
 smallint, integer, bigint; `float` from real and double precision (numeric is refused); `bool` from boolean;
-`[byte]` from bytea; `str` from any other type's text (dates, uuid, json). Not yet: `transaction` blocks and
+`[byte]` from bytea; `str` from any other type's text (dates, uuid, json). `transaction` blocks work as on SQLite (below). Not yet:
 `table` records (refused by name), `rows`, `query`, `migrate` (std.postgres has none), pools and binary codecs. libpq's headers are
 found with `pg_config` (install libpq-dev or Homebrew's libpq).
 UUIDs (ADR 0100 U1 and U2, experimental): `import std.uuid.{Uuid, UuidError, v7, parse}`. A `Uuid` is 16 bytes held by
@@ -817,7 +817,14 @@ Transactions (ADR 0083 DB5, experimental): `transaction db as tx { … }` runs i
 failed commit rolls everything back and passes the error on, as if written with `?` (`catch` after the block
 handles it instead). Its last line is its value, `n = transaction db as tx { tx.run(…)? }`, unless the block is
 on a line of its own. `transaction read db as tx` refuses writes (`PRAGMA query_only`; a write written in it is
-refused when compiling); `transaction serializable` is `transaction` in SQLite (one writer). A block begun on
+refused when compiling); `transaction serializable` is `transaction` in SQLite (one writer). On PostgreSQL (ADR 0084
+PG3a) each form is an isolation level: `transaction` READ COMMITTED, `transaction snapshot` REPEATABLE READ (allows
+write skew), `transaction serializable` SERIALIZABLE (fails a conflicting one with retryable `SerializationFailure`),
+`transaction read` REPEATABLE READ READ ONLY, `transaction read serializable` SERIALIZABLE READ ONLY DEFERRABLE
+(waits for a safe snapshot, then can't fail); SQLite runs `snapshot` as `transaction` and `read serializable` as
+`read`. A connection lost during COMMIT fails with `CommitUnknown` (not retryable: it may have been kept). Row locks
+(PG3b) are written in the SQL, `SELECT … FOR UPDATE [SKIP LOCKED | NOWAIT]`, and only inside a write `transaction` block
+on PostgreSQL, written in the block itself (a helper taking `Db` can't lock); `NOWAIT` on a taken row is `Busy`. A block begun on
 `tx` is a savepoint: `transaction tx as inner { … } catch e => …` undoes only the inner block. Refused when
 compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, using `db`, `tx` escaping
 (stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.

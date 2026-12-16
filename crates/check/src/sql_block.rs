@@ -274,9 +274,24 @@ impl Checker<'_> {
         let known = self.sql.by_site.contains_key(&site);
         let toks = shape::tokens(text, &db.engine.quoting());
         let shape = shape::analyse(&toks);
-        if transaction == Some(fastc_data::engine::TransactionKind::Read) && matches!(shape.kind, Some(shape::Kind::Insert | shape::Kind::Update | shape::Kind::Delete)) {
+        if transaction.is_some_and(|t| t.read_only()) && matches!(shape.kind, Some(shape::Kind::Insert | shape::Kind::Update | shape::Kind::Delete)) {
             self.err(span, "this statement changes the database, inside a `read` transaction block",
                 "write it in a `transaction` block, or outside this one (transaction.read_only)");
+        }
+        // Row locks (ADR 0084 Revision 2): PostgreSQL's, held to the end
+        // of a write transaction, so only inside one.
+        if let Some(lock) = shape.locks.first() {
+            let clause = format!("`FOR {}`", lock.strength);
+            if db.engine.kind() == fastc_data::engine::EngineKind::Sqlite {
+                self.err(span, format!("{clause} locks rows, which SQLite doesn't have: a write `transaction` block already holds the database's one write lock"),
+                    "leave the locking clause out (sql.row_lock)");
+            } else if transaction.is_none() {
+                self.err(span, format!("{clause} outside a `transaction` block would release its lock as soon as the statement ends"),
+                    "run it in a `transaction` block on this connection, where the lock lasts until the block ends (sql.row_lock)");
+            } else if transaction.is_some_and(|t| t.read_only()) {
+                self.err(span, format!("{clause} in a `read` block: PostgreSQL refuses row locks in a read-only transaction"),
+                    "lock rows in a `transaction` block that may write (sql.row_lock)");
+            }
         }
         let (mut facts, mut writes) = (None, None);
         let checked = match db.describe(text) {
@@ -363,6 +378,7 @@ impl Checker<'_> {
             cardinality: None,
             effect,
             transaction,
+            locks: shape.locks.clone(),
             ownership: data_ir::Ownership::Value,
             contract: Default::default(),
             site: data_ir::Site { file: self.current_module as u32, start: span.start, end: span.end },

@@ -105,6 +105,8 @@ impl Engine for Postgres {
             TransactionKind::Write => "BEGIN ISOLATION LEVEL READ COMMITTED",
             TransactionKind::Read => "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
             TransactionKind::Serializable => "BEGIN ISOLATION LEVEL SERIALIZABLE",
+            TransactionKind::Snapshot => "BEGIN ISOLATION LEVEL REPEATABLE READ",
+            TransactionKind::ReadSerializable => "BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY DEFERRABLE",
         };
         TransactionStatements { begin: vec![begin.into()], commit: vec!["COMMIT".into()], rollback: vec!["ROLLBACK".into()] }
     }
