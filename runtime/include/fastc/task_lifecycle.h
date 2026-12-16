@@ -27,6 +27,8 @@ typedef void (*FcLifeDispose)(void *);
 typedef struct {
     FcLifeState state;
     bool cancelled;
+    bool has_deadline;
+    int64_t deadline;
     uint64_t generation, wait_ticket;
     size_t free_next;
     FcTaskId parent;
@@ -158,6 +160,8 @@ static inline FcAdmission fc_life_admit(FcLife *s, FcTaskBudget *root,
 static inline void fc_life_link_child(FcLife *s, FcTaskId parent, FcTaskId child) {
     FcLifeSlot *p = &s->slots[parent.slot], *c = &s->slots[child.slot];
     c->parent = parent;
+    c->has_deadline = p->has_deadline;
+    c->deadline = p->deadline;
     c->depth = p->depth + 1;
     c->sibling_prev = p->child_tail;
     if (p->child_tail == SIZE_MAX) p->child_head = child.slot;
@@ -326,6 +330,33 @@ static inline bool fc_life_cancel_tree(FcLife *s, FcTaskId id,
         if (i == id.slot) return true;
         i = s->slots[i].sibling_next;
     }
+}
+
+/* Tighten a running scope before it creates children. Descendants
+ * inherit the bound; deadlines cannot be extended or cleared. */
+static inline bool fc_life_deadline(FcLife *s, FcTaskId id, int64_t due) {
+    if (!fc_life_running(s,id)) return false;
+    FcLifeSlot *slot=&s->slots[id.slot];
+    if (slot->cancelled || slot->child_head != SIZE_MAX ||
+        (slot->has_deadline && due > slot->deadline)) return false;
+    slot->has_deadline=true;
+    slot->deadline=due;
+    return true;
+}
+
+/* Reference deadline sweep, bounded by physical capacity. The owner
+ * supplies monotonic time and the same retirement hook as cancellation.
+ * This is not the production timer index. */
+static inline bool fc_life_expire_deadlines(FcLife *s, int64_t now,
+                                         FcLifeBeforeCancel before, void *context) {
+    for (size_t i=0;i<s->capacity;++i) {
+        FcLifeSlot *slot=&s->slots[i];
+        if (slot->state != FC_LIFE_FREE && slot->has_deadline &&
+            slot->deadline <= now && !slot->cancelled &&
+            !fc_life_cancel_tree(s,(FcTaskId){i,slot->generation},before,context))
+            return false;
+    }
+    return true;
 }
 
 /* Only for trees with no outstanding kernel registrations. */
