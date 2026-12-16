@@ -15,6 +15,10 @@ typedef struct {
     FcAlloc allocator; /* worker's initialized base allocator */
     FcScratchState scratch;
     size_t live;
+#ifdef FC_TASK_FRAME_BUDGET
+    bool budgeted;
+    size_t frame_bytes, frame_limit, frame_peak;
+#endif
     int64_t wake;
     bool timer, cancelled, initialized;
 } FcTaskContext;
@@ -22,6 +26,10 @@ typedef struct {
 typedef struct {
     FcTaskContext *context;
     size_t outer_live;
+#ifdef FC_TASK_FRAME_BUDGET
+    bool outer_budgeted;
+    size_t outer_frame_bytes, outer_frame_limit, outer_frame_peak;
+#endif
     int64_t outer_wake;
     bool outer_timer, outer_cancelled;
 } FcTaskScope;
@@ -55,6 +63,16 @@ static inline bool fc_context_enter(FcTaskContext *c, FcTaskScope *scope) {
                             .outer_cancelled = fc_task_state.cancelled };
     fc_context_active = c;
     fc_task_state.live = c->live;
+#ifdef FC_TASK_FRAME_BUDGET
+    scope->outer_budgeted = fc_task_state.budgeted;
+    scope->outer_frame_bytes = fc_task_state.frame_bytes;
+    scope->outer_frame_limit = fc_task_state.frame_limit;
+    scope->outer_frame_peak = fc_task_state.frame_peak;
+    fc_task_state.budgeted = c->budgeted;
+    fc_task_state.frame_bytes = c->frame_bytes;
+    fc_task_state.frame_limit = c->frame_limit;
+    fc_task_state.frame_peak = c->frame_peak;
+#endif
     fc_task_state.wake = c->wake;
     fc_task_state.timer = c->timer;
     fc_task_state.cancelled = c->cancelled;
@@ -74,6 +92,14 @@ static inline bool fc_context_leave(FcTaskScope *scope) {
         return false;
     fc_scratch_exchange(&c->scratch);
     c->live = fc_task_state.live;
+#ifdef FC_TASK_FRAME_BUDGET
+    c->frame_bytes = fc_task_state.frame_bytes;
+    c->frame_peak = fc_task_state.frame_peak;
+    fc_task_state.budgeted = scope->outer_budgeted;
+    fc_task_state.frame_bytes = scope->outer_frame_bytes;
+    fc_task_state.frame_limit = scope->outer_frame_limit;
+    fc_task_state.frame_peak = scope->outer_frame_peak;
+#endif
     c->wake = fc_task_state.wake;
     c->timer = fc_task_state.timer;
     c->cancelled = fc_task_state.cancelled;
@@ -119,6 +145,9 @@ static inline int fc_context_step(FcTaskContext *c, int (*step)(void *),
 static inline bool fc_context_dispose(FcTaskContext *c) {
     if (!c || !c->initialized || fc_context_active == c ||
         c->live || c->timer || c->scratch.depth) return false;
+#ifdef FC_TASK_FRAME_BUDGET
+    if (c->frame_bytes) return false;
+#endif
     fc_scratch_dispose(&c->scratch);
     *c = (FcTaskContext){0};
     return true;
