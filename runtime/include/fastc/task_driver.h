@@ -75,7 +75,8 @@ static inline void fc_driver_initialize(FcDrivenTask *t, FcTaskCost cost,
  * The chain bound must include allocated slots and heap-frame bytes.
  * A nested allocation exceeding its reservation remains a fatal
  * invariant violation rather than a recoverable task failure. */
-static inline FcAdmission fc_driver_admit(FcLife *life, FcTaskBudget *root,
+static inline FcAdmission fc_driver_admit_lanes(FcLife *life, FcTaskBudget *root,
+                                         FcPermitBudget *lanes,
                                          FcTaskCost cost, size_t root_frame_size, FcDrivenTask *t,
                                          void *args, FcDriverStart start,
                                          FcDriverStep step,
@@ -83,10 +84,18 @@ static inline FcAdmission fc_driver_admit(FcLife *life, FcTaskBudget *root,
     size_t root_bytes;
     if (!life || !fc_driver_prepare(t, cost, root_frame_size, start, step, terminal, &root_bytes))
         return FC_ADMIT_IMPOSSIBLE;
-    FcAdmission rc = fc_life_admit(life, root, cost, t, fc_driver_dispose, id);
+    FcAdmission rc = fc_life_admit_lanes(life, root, lanes, cost, t, fc_driver_dispose, id);
     if (rc == FC_ADMIT_OK)
         fc_driver_initialize(t, cost, root_bytes, args, start, step, terminal);
     return rc;
+}
+
+static inline FcAdmission fc_driver_admit(FcLife *life, FcTaskBudget *root,
+                                         FcTaskCost cost, size_t root_frame_size, FcDrivenTask *t,
+                                         void *args, FcDriverStart start,
+                                         FcDriverStep step, FcDriverTerminal terminal, FcTaskId *id) {
+    return fc_driver_admit_lanes(life, root, NULL, cost, root_frame_size,
+                                 t, args, start, step, terminal, id);
 }
 
 /* Admit a child using either the parent's precharged first-child loan
