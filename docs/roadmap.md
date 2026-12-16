@@ -227,6 +227,32 @@ Start with immutable snapshots and source providers; retain existing CLI and
 editor fallback until parity. The application and concurrency roadmap remains
 open; historical priorities below are not the immediate execution order.
 
+## Progress at v0.2.9 (2026-12-16)
+
+Released in v0.2.9 (all experimental):
+
+- **Arrays** ([ADR 0110](adr/0110-arrays-and-bytes-for-numeric-code.md)):
+  A1, in-place `xs.sort()` and `xs.sort(a..b)` by `<`, a typed introsort
+  per element type with no copy; recipe `bucket_counts`. The rest of
+  ADR 0110 is still to come.
+- **Imports** ([ADR 0111](adr/0111-grouped-imports.md)):
+  `import std.{http, json}` and project folders, one level, written out
+  by the loader; the Fastc loader port matches.
+- **Options** ([ADR 0099](adr/0099-process-options.md), amended):
+  `--help` and `usage[T](program)`.
+- **Security**: std.sqlite connections reach only their own database;
+  Actions pinned by commit, a fixed release toolchain and build
+  attestations; a security workflow on every pull request.
+- **Fixed**: a `std.memory` block a loop reads is freed when its task is
+  cancelled at `sleep` (ADR 0107 C1).
+
+Next:
+
+- the rest of ADR 0110 (bytes and numeric arrays);
+- C2, `parallel { }` blocks, once the owner gives the go-ahead;
+- HTTP hardening tests and per-worker output budgets;
+- PG2, DB7, T4 (pending ADR 0101's acceptance), SH4c/SH4d, NB0 builtins.
+
 ## Progress at v0.2.8 (2026-12-16)
 
 Released in v0.2.8 (all experimental):
@@ -241,8 +267,6 @@ Released in v0.2.8 (all experimental):
   contracts and `explain resources`. One task only: C2 (`parallel`) is next.
 - **Arrays** ([ADR 0108](adr/0108-array-ends-and-flatten.md)): `first`,
   `last` and `flatten`.
-- **Imports** ([ADR 0111](adr/0111-grouped-imports.md), experimental):
-  `import std.{http, json}`, one level, written out by the loader.
 - **Security**: std.http answers climbing route values, NUL paths and
   unsendable headers instead of ending the worker, and bounds each
   connection; std.fs refuses NUL paths; package revs must name commits

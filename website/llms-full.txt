@@ -1,12 +1,12 @@
 # Fastc release onboarding
 
-Release: v0.2.8. Source revision: 0f24af7c5683d71534994572ea3b3b70a19b68c5.
+Release: v0.2.9. Source revision: b4fd1244f7a1132675b1a45bcbbdd30cc45b67f3.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.8/scripts/install.sh
-FASTC_VERSION=v0.2.8 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.9/scripts/install.sh
+FASTC_VERSION=v0.2.9 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
@@ -88,7 +88,7 @@ escapes and no `{…}` holes, so JSON, regexes and paths are written as they are
 before the program waits (input, a socket, a sleep) or exits, and within 10 ms while it computes. `eprint(…)` writes
 the line to stderr at once (experimental, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.
 Strings and arrays slice by offset (Preview): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
-and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (experimental, ADR 0090), as for strings and maps; elements must support `==`, so generic code writes `[T: Eq]`. `xs.first()` and `xs.last()` give `T?`, none when empty (experimental, ADR 0108; refused on `[T?]`: check the count and index instead), and `xs.flatten()` joins `[[T]]` into `[T]`, one level.
+and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (experimental, ADR 0090), as for strings and maps; elements must support `==`, so generic code writes `[T: Eq]`. `xs.first()` and `xs.last()` give `T?`, none when empty (experimental, ADR 0108; refused on `[T?]`: check the count and index instead), and `xs.flatten()` joins `[[T]]` into `[T]`, one level. `xs.sort()` sorts a `mut` array in place by `<` and `xs.sort(a..b)` only the elements at a up to b - 1 (experimental, ADR 0110): no copy, not stable, a NaN panics, a range outside the array panics; `xs.sort_by(key)` gives a stable sorted copy. Recipe `bucket_counts` counts repeats by sorting buckets in place.
 Single quotes make a byte, not a string (experimental, ADR 0082): `'a'` is a `byte`, compared with
 `s.byte_at(i)` or `data[i]` directly (`s.byte_at(i) == '{'`) and matched as a pattern, ranges included
 (`'0'..='9' => (c - '0').to(int)`). Escapes: `\n \t \r \0 \\ \'` and `\xNN`. One ASCII character only:
@@ -729,6 +729,10 @@ settings as the project's build does. `fastc check` of a library, a file that ex
 as the build checks a module; the project's entry (`main.fc` beside fastc.toml, or the file `[package] entry = "src/main.fc"` names; `run`, `build` and `check` given no file use it), a file that exports nothing and
 `fastc run` still ask for `main`. Definitions are private unless written `export fn` or `export type`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
+Several modules under `std` or a folder that has no file of its name, `import std.{http, json}` or
+`import geo.{shapes, units}`, are imported as if each were on its own line (experimental, ADR 0111);
+after a module, `import geo.shapes.{area}`, braces still name its exports. One level only: no nested
+groups, no `import { … }`, no aliases.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
 redefining print, eprint or panic are compile errors. The run-modules and check-modules commands are experimental.
@@ -770,7 +774,7 @@ column, a result column whose type the field can't hold (`title` TEXT into `int`
 column and a value bound to a STRICT BLOB column are errors. What it can't prove (outer joins, UNION,
 expressions) is checked on every row; `fastc explain sql app.fc [--json]` shows each statement's parameters,
 columns with their level (proven, incompatible, unknown and why), the features it uses, its effect (read or
-write) and each database's engine and oldest accepted SQLite. With several databases, `open(path, database: "logs")` says which a handle holds, a
+write) and each database's engine and, for SQLite, the oldest version accepted. With several databases, `open(path, database: "logs")` says which a handle holds, a
 module names its blocks' default with a top-level `database logs` line, and `sql main { … }` names another;
 a block run on a handle of another database fails with `WrongDatabase`. `open` refuses a library older than the
 newest feature the database's SQL uses (`EngineVersion`; `sqlite_minimum = "3.31"` in the table makes the
@@ -884,8 +888,11 @@ ADR 0099: `o: Options = options()?` reads them into a record (`options_from(argv
 used), a `bool` field is a flag (`--verbose`, `--verbose=false`), an array field may repeat (`--tag a --tag b`),
 other arguments go to a field `args: [str]`, `--` ends the options; defaults and `check`s apply as in
 `decode_form`. Unknown, repeated or valueless options, short options (`-v`) and stray arguments fail with
-`OptionError(option, message)`, `option` as written (`--port`) or `""`. A record holding a `Secret` is refused at
-compile time: arguments are visible to other users, so secrets come from the environment or a file.
+`OptionError(option, message)`, `option` as written (`--port`) or `""`. `--help` fails with `option` `"--help"`
+and the usage text as `message` (print it on stdout for that option), unless the record has its own `help` field;
+`usage[Options]("app")` is that text, made from the fields (types, defaults, flags, required ones). A record holding
+a `Secret` is refused at compile time: arguments are visible to other users, so secrets come from the environment
+or a file.
 std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
 all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, `Denied(path)` EACCES,
@@ -1446,6 +1453,7 @@ fastc symbols app.fc --json --locals --name reconcile --related-types --calls --
     "array_truncate": "experimental",
     "array_contains": "experimental",
     "array_ends": "experimental",
+    "array_sort": "experimental",
     "number_min_max": "experimental",
     "tuple_assignment": "experimental",
     "stderr_print": "experimental",
@@ -1470,6 +1478,7 @@ fastc symbols app.fc --json --locals --name reconcile --related-types --calls --
     "array_slices": "supported",
     "string_views": "supported",
     "local_modules": "experimental",
+    "grouped_imports": "experimental",
     "c_interop": "in_progress",
     "packages": "experimental",
     "tests_and_assert": "supported",
@@ -1580,5 +1589,5 @@ removing a parameter of one changes the registry too; the unit test
 | `std.auth` | [0061](../docs/adr/0061-authorization.md) | experimental; tokens, values signed for a purpose with rotating keys, Argon2id passwords with bounded verification, keys as `Secret` |
 | `std.memory` | [0067](../docs/adr/0067-ownership-foundation.md) O6, [0069](../docs/adr/0069-record-layouts.md) | experimental; owned blocks, `Block[T]` with `alloc`, `free` and `to_array`, each block used up exactly once on every path, checked by the compiler; `size(T)`, a layout record's size in bytes |
 | `std.fs` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; whole files read and written (`read`, `read_text`, `write`, `write_text`), errors carrying the path; POSIX only |
-| `std.process` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; `args()`, the program's arguments, UTF-8 or a typed error; empty under `fastc test`; `env(name)` and `env_secret(name)`, environment variables, typed errors for a bad name or a value that isn't UTF-8; `options()` and `options_from(argv)` read them into a record ([0099](../docs/adr/0099-process-options.md)) |
+| `std.process` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; `args()`, the program's arguments, UTF-8 or a typed error; empty under `fastc test`; `env(name)` and `env_secret(name)`, environment variables, typed errors for a bad name or a value that isn't UTF-8; `options()` and `options_from(argv)` read them into a record, `--help` giving the text `usage[T](program)` makes from it ([0099](../docs/adr/0099-process-options.md)) |
 | `std.secret` | [0063](../docs/adr/0063-logging.md) | experimental; `Secret[T]` (`opaque without(Data, Eq, Hash, Log)`, ADR 0062 and 0063) and `reveal`, with no C, so std.http holds `Bearer` and `Cookie` values in it without std.auth's cryptography |

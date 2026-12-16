@@ -61,19 +61,23 @@
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-2-9">
+      <span class="vnum">0.2.9</span>
+      <span class="pill latest">Latest</span>
+      <span class="vsum">Sorting in place, grouped imports, <code>--help</code>, SQLite locked to its database</span>
+    </a>
     <a href="#v0-2-8">
       <span class="vnum">0.2.8</span>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <span class="vsum">PostgreSQL transactions and row locks, a hardened HTTP server, array ends</span>
     </a>
     <a href="#v0-2-7">
       <span class="vnum">0.2.7</span>
-      <span class="pill">Previous</span>
+      <span class="pill">Older</span>
       <span class="vsum"><code>std.time</code>, large builds on every core, editor and route fixes</span>
     </a>
     <a href="#v0-2-6">
       <span class="vnum">0.2.6</span>
-      <span class="pill">Older</span>
       <span class="vsum">UUIDs, PostgreSQL, test cases, command-line options, <code>--fast</code></span>
     </a>
     <a href="#v0-2-5">
@@ -103,11 +107,97 @@
     </a>
   </nav>
 
+  <!-- 0.2.9 -->
+  <section class="release" id="v0-2-9" aria-labelledby="v0-2-9-title">
+    <div class="release-meta">
+      <h2 id="v0-2-9-title">0.2.9</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 16, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.9/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.9">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change. A SQLite connection now refuses <code>ATTACH</code>, <code>DETACH</code> and <code>VACUUM INTO</code>, and a database name starting with <code>file:</code> opens as that file, not as a URI.</p>
+      <p class="upgrade">The download is 3.83 MB (was 3.82 MB); web servers are the same size as in 0.2.8: 131,360 bytes stripped, 167,584 with <code>musl-gcc -static</code>.</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Sort an array where it is</h3></div>
+        <p><code>xs.sort()</code> sorts a <code>mut</code> array by <code>&lt;</code>, and <code>xs.sort(a..b)</code> sorts only the elements at <code>a</code> up to <code>b - 1</code>. Nothing is copied unless another value shares the array, so a copy made before keeps its order. It isn’t stable; a range outside the array or a NaN panics. In the k-mer benchmark a whole-array sort peaks at 41.7 MB, against 229.7 MB with <code>sort_by</code>. Experimental (ADR 0110).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">scores.fc</span></div>
+<pre tabindex="0"><code><span class="kw">fn</span> main() {
+    <span class="kw">mut</span> scores = [<span class="num">85</span>, <span class="num">70</span>, <span class="num">92</span>, <span class="num">61</span>, <span class="num">77</span>]
+    before = scores
+    scores.sort()
+    print(scores, before)
+    <span class="kw">mut</span> queue = [<span class="num">9</span>, <span class="num">8</span>, <span class="num">7</span>, <span class="num">6</span>, <span class="num">5</span>, <span class="num">4</span>]
+    queue.sort(<span class="num">1</span>..<span class="num">4</span>)
+    print(queue)
+    <span class="kw">mut</span> names = [<span class="str">"pear"</span>, <span class="str">"apple"</span>, <span class="str">"fig"</span>]
+    names.sort()
+    print(names)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>[61, 70, 77, 85, 92] [85, 70, 92, 61, 77]
+[9, 6, 7, 8, 5, 4]
+["apple", "fig", "pear"]</code></pre></div>
+          <div class="ba-pane before"><span class="ba-label">Without <code>mut</code>: fastc check</span><pre class="wrapped" tabindex="0"><code>error: `scores` is immutable, so `.sort()` can't change it
+help: declare it with `mut scores = …`</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Several modules on one import line</h3></div>
+        <p><code>import std.{json, process}</code> imports each module as if it had its own line, and so does a project folder: <code>import geo.{shapes, units}</code> for <code>geo/shapes.fc</code> and <code>geo/units.fc</code>. After a module, braces still name its exports, as before (<code>import std.http.{serve, Request}</code>). One level only. Checking, generated code and binaries are the same either way. Experimental (ADR 0111).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">main.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.{json, process}
+<span class="kw">import</span> geo.{shapes, units}
+
+<span class="kw">fn</span> main() {
+    print(shapes.area(<span class="num">2.0</span>, units.metres(<span class="num">150</span>)))
+    print(json.encode([<span class="num">1</span>, <span class="num">2</span>, <span class="num">3</span>]))
+    print((process.args() <span class="kw">catch</span> []).count())
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>3.0
+[1,2,3]
+0</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3><code>--help</code> from your options record</h3></div>
+        <p><code>std.process.options()</code> fails with <code>OptionError(option: "--help")</code>, whose message is a usage text made from the record: each option, its type and its default, flag or requirement. <code>usage[T](program)</code> gives the same text. The <code>cli_options</code> recipe prints it.</p>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">fastc run app.fc --help</span><pre class="wrapped" tabindex="0"><code>usage: app [options]
+
+options:
+  --port &lt;int&gt;     default 8080
+  --db &lt;str&gt;       default "library.db"
+  --workers &lt;int&gt;  default 0
+  --verbose        a flag
+  --help           show this text</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><span class="kind better">Better</span><h3>Also in 0.2.9</h3></div>
+        <ul class="ticks">
+          <li>SQLite connections reach only their own database: defensive mode, no extensions, and <code>ATTACH</code>, <code>DETACH</code> and <code>VACUUM INTO</code> refused while running, <code>trusted</code> text included. Affects 0.2.8 and earlier.</li>
+          <li>Releases: GitHub Actions pinned by commit, a fixed Rust toolchain, and a build attestation for each archive (<code>gh attestation verify fastc-linux-x86_64.tar.gz --repo areeb-h/fastc</code>); the installer checks the checksum itself and can check the attestation with <code>FASTC_VERIFY=attestation</code>.</li>
+          <li>Fixed: a <code>std.memory</code> block a loop reads was not freed when its task was cancelled at <code>sleep</code>. Affects 0.2.8.</li>
+          <li>Fixed: <code>fastc explain sql</code> names PostgreSQL in its header for a PostgreSQL database. The VS Code extension is unchanged at 0.12.0.</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
   <!-- 0.2.8 -->
   <section class="release" id="v0-2-8" aria-labelledby="v0-2-8-title">
     <div class="release-meta">
       <h2 id="v0-2-8-title">0.2.8</h2>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <p>Released December 16, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.8/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
@@ -217,7 +307,7 @@ help: run it in a `transaction` block on this connection, where the lock lasts u
   <section class="release" id="v0-2-7" aria-labelledby="v0-2-7-title">
     <div class="release-meta">
       <h2 id="v0-2-7-title">0.2.7</h2>
-      <span class="pill">Previous</span>
+      <span class="pill">Older</span>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.7/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
@@ -328,7 +418,6 @@ help: write `Engine(code: c, message: m)`; `code` is now the engine's own code a
   <section class="release" id="v0-2-6" aria-labelledby="v0-2-6-title">
     <div class="release-meta">
       <h2 id="v0-2-6-title">0.2.6</h2>
-      <span class="pill">Older</span>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.6/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
