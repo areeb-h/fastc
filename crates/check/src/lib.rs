@@ -18,6 +18,7 @@ pub mod route_pattern;
 pub mod route_table;
 pub mod effects;
 pub mod continuation_plan;
+pub mod suspension;
 pub mod hir;
 pub mod ownership;
 pub mod symbolic;
@@ -270,11 +271,11 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         let mut sync = vec![false; program.fns.len()];
         for (i, f) in prog.fns.iter().enumerate() { sync[i] = f.synchronous; }
         if !sync.iter().any(|&contract| contract) { return Ok(program); }
-        let seeds = vec![effects::ExecutionEffects::default(); program.fns.len()];
+        let seeds = crate::suspension::seeds(&program);
         let violations = effects::suspension_contract_violations(&program, &seeds, &sync).unwrap();
         if violations.is_empty() { Ok(program) } else {
             Err(violations.into_iter().map(|i| Diagnostic::new(prog.fns[i].name_span,
-                "sync function may suspend")).collect())
+                "sync function may suspend").help(crate::suspension::contract_help(&program, i))).collect())
         }
     } else {
         c.diags.sort_by_key(|d| d.span.start);

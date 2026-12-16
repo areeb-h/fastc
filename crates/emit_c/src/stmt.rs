@@ -49,6 +49,9 @@ impl Gen<'_> {
             let n = self.names[p].clone();
             self.line(format!("(void){n};"));
         }
+        if self.scratch_unwind {
+            self.line("usize fc_scratch0 = fc_scratch_depth();");
+        }
         let mut moved: Vec<LocalId> = self.moved.iter().copied().collect();
         if !moved.is_empty() {
             moved.sort_unstable();

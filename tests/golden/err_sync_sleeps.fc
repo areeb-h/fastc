@@ -1,0 +1,16 @@
+# A `sync fn` promises it never suspends (ADR 0107): reaching std.time's
+# sleep, the C1 suspension point, through any chain of calls is refused.
+import std.time.{sleep, milliseconds}
+
+fn nap() { sleep(milliseconds(1)) }
+
+sync fn quick() -> int {
+    nap()
+    1
+}
+
+sync fn fine() -> int = 2
+
+fn main() {
+    print(quick() + fine())
+}

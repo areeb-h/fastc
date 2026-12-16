@@ -1,8 +1,8 @@
 # Inherent suspension and structured concurrency — proposed contract
 
-The design that implements this contract is accepted in [ADR 0107](adr/0107-structured-concurrency.md) (2026-12-15, after two owner reviews the same day; nothing implemented yet, C1 next): structured `parallel`, `parallel for … limit`, `timeout` and `deadline` scopes, budgets shared by nested scopes, and slices C0–C7 built in the order C1, C2, C4, C3, C5, C6, C7.
+The design that implements this contract is accepted in [ADR 0107](adr/0107-structured-concurrency.md) (2026-12-15, after two owner reviews the same day; slice C1, the production suspending lowering with no new syntax, implemented 2026-12-15, C2 next): structured `parallel`, `parallel for … limit`, `timeout` and `deadline` scopes, budgets shared by nested scopes, and slices C0–C7 built in the order C1, C2, C4, C3, C5, C6, C7.
 
-Status: execution-effect analysis and source declaration syntax development-validated at d3023e8. Research-only generated frames/scheduler cover repeated suspension, contextual managed ownership and terminal typed errors (M10.41). M10.42 connects an opt-in source sleep binding, sync contracts and bounded call fusion to that scheduler. Production suspension ABI, stable source primitives and structured concurrency remain unimplemented. Not release-certified.
+Status: execution-effect analysis and source declaration syntax development-validated at d3023e8. Research-only generated frames/scheduler cover repeated suspension, contextual managed ownership and terminal typed errors (M10.41). M10.42 connects an opt-in source sleep binding, sync contracts and bounded call fusion to that scheduler. Since ADR 0107's slice C1 (2026-12-15) production builds lower every function that can reach std.time's `sleep` to a stackless frame with one root task (`crates/emit_c/src/frame.rs`); the scheduler that runs several tasks (C2), stable source primitives and structured concurrency remain unimplemented. Not release-certified.
 
 ## Semantics
 
@@ -87,7 +87,7 @@ and cancellation latency. No fixed performance superiority claim.
 
 ## First compiler implementation boundary
 
-ExecutionLowering classifies checked functions as Direct or Resumable from the transitive suspension fixed point. suspension_contract_violations checks explicit HIR-indexed no-suspension contracts; blocking alone is not a violation. Both APIs reject mismatched tables. Regression tests cover recursion and transitive contract violations. These APIs are connected to source sync contracts, but not native suspension emission. Seeds remain trusted prototype inputs; no actual suspension primitive exists yet. Next implement source contracts and a narrow continuation lowering prototype, with ownership verification before widening support.
+ExecutionLowering classifies checked functions as Direct or Resumable from the transitive suspension fixed point. suspension_contract_violations checks explicit HIR-indexed no-suspension contracts; blocking alone is not a violation. Both APIs reject mismatched tables. Regression tests cover recursion and transitive contract violations. These APIs are connected to source sync contracts. Since ADR 0107's slice C1 (2026-12-15) the contracts are seeded with the one suspension point that exists, std.time's `sleep`, and the same classification (`fastc_check::suspension`) chooses which functions the emitter lowers to stackless frames, so a `sync fn` is refused exactly when its lowering would be resumable.
 
 
 ## Source syntax and implementation status
@@ -113,7 +113,7 @@ Parallel iteration preserves input order. Optional parallel(limit: 32) bounds co
 
 ## Next implementation batch
 
-Implement a narrow native continuation prototype with ready, running, waiting, completed and cancelled states; preserve live owned values, reject invalid transitions, and verify exactly-once cleanup. Use monotonic timers and bounded admission. Test actual overlapping timers before claiming asynchronous execution. No blocking sleep substitution. Extend to readiness I/O and structured scopes only after native ownership and suspension correctness are established.
+Superseded by ADR 0107's slices. C1 (done 2026-12-15) is the production lowering with one root task: live owned values preserved across suspension, exactly-once cleanup at every resume point. C2 adds the scheduler with timers and `epoll` and runs several tasks, which is where overlapping timers are first tested; until then a sleeping task makes the thread wait, as before.
 
 See roadmap M10.27 for milestone exit criteria and CI status.
 

@@ -572,7 +572,9 @@ FcArr *fc_block_to_array(const FcType *et, FcBlock b) {
  * When the stack empties it keeps up to FC_SCRATCH_KEEP bytes. */
 #define FC_SCRATCH_SPILL ((usize)64 << 10)
 #define FC_SCRATCH_KEEP ((usize)1 << 20)
-typedef struct { usize start; FcArr *spill; } ScratchFrame;
+/* `et` is the element type of the last push, so a task unwinding after
+ * cancellation can close and release the arrays it left open. */
+typedef struct { usize start; FcArr *spill; const FcType *et; } ScratchFrame;
 static _Thread_local struct {
     char *base;
     usize used, cap;
@@ -594,7 +596,7 @@ usize fc_scratch_mark(void) {
     if (at < scratch.used) fc_panic(FC_LOC, "array size overflow");
     scratch.used = at; /* within cap: cap is a multiple of 4096, used <= cap */
     scratch.frames = scratch_grow(scratch.frames, &scratch.room, scratch.depth + 1, 16, sizeof(ScratchFrame));
-    scratch.frames[scratch.depth] = (ScratchFrame){ at, NULL };
+    scratch.frames[scratch.depth] = (ScratchFrame){ at, NULL, NULL };
     return scratch.depth++;
 }
 
@@ -604,6 +606,7 @@ usize fc_scratch_mark(void) {
 void fc_scratch_push(const FcType *et, const void *elem) {
     if (!scratch.depth) fc_panic(FC_LOC, "the decoder's scratch stack is inconsistent (runtime bug)");
     ScratchFrame *f = &scratch.frames[scratch.depth - 1];
+    f->et = et;
     if (f->spill) {
         fc_arr_push(&f->spill, elem);
         return;
@@ -627,6 +630,19 @@ void fc_scratch_push(const FcType *et, const void *elem) {
 
 /* The innermost open array's elements, moved into a new array of exactly
  * their count (inline when they fit, ADR 0080 L2), or its spilled array. */
+usize fc_scratch_depth(void) {
+    return scratch.depth;
+}
+
+/* A resumable function unwinding after cancellation (ADR 0107, C1):
+ * closes the arrays opened since `depth` and releases their elements. */
+void fc_scratch_unwind(usize depth) {
+    while (scratch.depth > depth) {
+        const FcType *et = scratch.frames[scratch.depth - 1].et;
+        fc_arr_release(fc_scratch_take(et ? et : &fc_t_int, scratch.depth - 1));
+    }
+}
+
 FcArr *fc_scratch_take(const FcType *et, usize mark) {
     if (!scratch.depth || mark != scratch.depth - 1)
         fc_panic(FC_LOC, "the decoder's scratch stack is inconsistent (runtime bug)");

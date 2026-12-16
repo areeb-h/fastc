@@ -361,12 +361,13 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 let mut sync = vec![false; program.fns.len()];
                 for (i, (_, f)) in declarations.iter().enumerate() { sync[i] = f.synchronous; }
                 if !sync.iter().any(|&contract| contract) { return Ok(program); }
-                let seeds = vec![effects::ExecutionEffects::default(); program.fns.len()];
+                let seeds = crate::suspension::seeds(&program);
                 let violations = effects::suspension_contract_violations(&program, &seeds, &sync).unwrap();
                 if violations.is_empty() { return Ok(program); }
                 return Err(violations.into_iter().map(|i| ModuleDiagnostic {
                     module: declarations[i].0,
-                    diagnostic: Diagnostic::new(declarations[i].1.name_span, "sync function may suspend"),
+                    diagnostic: Diagnostic::new(declarations[i].1.name_span, "sync function may suspend")
+                        .help(crate::suspension::contract_help(&program, i)),
                 }).collect());
             }
             Err(i) => {

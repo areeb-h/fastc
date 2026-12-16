@@ -11,6 +11,7 @@ use fastc_emit_c::ops::{binding_of, Op, OpKind};
 use std::collections::HashMap;
 use std::fmt::Write;
 
+mod execution;
 mod layout;
 mod sql;
 
@@ -53,8 +54,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         Format::Facts => dump::facts(&prog, &facts, &|i| shown(&prog, &own, i)) + &block_facts(&prog, &own),
         _ => {
             let ops = fastc_emit_c::ops::scan(&prog, &c);
-            let report = explain(&prog, &facts, &ops, &own);
-            if format == Format::Json { json(&path, &prog, &report) } else { text(&path, &prog, &report) }
+            let execution = execution::of(&prog, &c);
+            let report = explain(&prog, &facts, &ops, &own, &execution);
+            if format == Format::Json { json(&path, &prog, &report, &execution) } else { text(&path, &prog, &report, &execution) }
         }
     };
     print!("{out}");
@@ -126,7 +128,8 @@ struct FnReport<'a> {
     entries: Vec<Entry>,
 }
 
-fn explain<'a>(prog: &HProgram, facts: &'a ownership::Facts, ops: &[Op], own: &[bool]) -> Vec<FnReport<'a>> {
+fn explain<'a>(prog: &HProgram, facts: &'a ownership::Facts, ops: &[Op], own: &[bool],
+    execution: &HashMap<usize, execution::Execution>) -> Vec<FnReport<'a>> {
     let mut reports = Vec::new();
     let blocks = fastc_check::linear::facts(prog);
     for (index, f) in prog.fns.iter().enumerate() {
@@ -145,7 +148,7 @@ fn explain<'a>(prog: &HProgram, facts: &'a ownership::Facts, ops: &[Op], own: &[
         let fops: Vec<&Op> = fops.into_iter().filter(|o| o.kind != OpKind::Stage).collect();
         let managed_params = f.params.iter().any(|&p| f.locals[p].ty.needs_drop());
         let moved = block_moves(f, index, blocks[index].as_ref());
-        if fops.is_empty() && !managed_params && moved.is_empty() {
+        if fops.is_empty() && !managed_params && moved.is_empty() && !execution.contains_key(&index) {
             continue;
         }
         let mut temps: HashMap<&str, (String, usize)> = HashMap::new();
@@ -210,7 +213,7 @@ fn block_facts(prog: &HProgram, own: &[bool]) -> String {
 fn block_moves(f: &HFn, function: usize, facts: Option<&fastc_check::linear::BlockFacts>) -> Vec<Entry> {
     let Some(facts) = facts else { return Vec::new() };
     facts.events.iter().filter(|(_, _, how)| how != "freed").map(|(line, b, how)| Entry {
-        op: Op { function, line: *line, kind: OpKind::Move, call: String::new(), target: None, operand: String::new(), snapshot: false },
+        op: Op { function, line: *line, kind: OpKind::Move, call: String::new(), target: None, operand: String::new(), snapshot: false, cancel: false },
         subject: Some(f.locals[*b].name.clone()),
         reason: format!("the block is {how}; it has one owner, so nothing is counted or copied"),
         removable: None,
@@ -278,6 +281,9 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, stages: &HashMap<
     let binding = binding_of(f, &op.operand);
     let complete = ff.analysis == Analysis::Complete;
     let uses = |id| ff.uses.iter().filter(move |u| u.local == id);
+    if op.cancel {
+        return ("only if the task is cancelled while suspended here: unwinding releases what a return would (ADR 0107)".into(), None);
+    }
     match op.kind {
         OpKind::Create | OpKind::Release if fallback(ops, i).is_some() => {
             let name = fallback(ops, i).and_then(|r| binding_of(f, &r.operand)).map_or("the source".into(), |id| format!("`{}`", f.locals[id].name));
@@ -460,13 +466,16 @@ fn param_lines(f: &HFn, ff: &FnFacts) -> Vec<(String, String)> {
     }).collect()
 }
 
-fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
+fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>], execution: &HashMap<usize, execution::Execution>) -> String {
     let mut out = format!("resources of {path} (experimental, ADR 0067)\n");
     let mut totals = [0usize; 12];
     let (mut o2, mut o3, mut ri1, mut o4) = (0, 0, 0, 0);
     for r in reports {
         let f = &prog.fns[r.index];
         let _ = writeln!(out, "\nfn {} (line {})", dump::function_name(f), f.line);
+        if let Some(e) = execution.get(&r.index) {
+            let _ = writeln!(out, "{}", execution::text(e));
+        }
         if let Analysis::Pessimistic(why) = &r.facts.analysis {
             let _ = writeln!(out, "  no facts, so nothing is marked removable: {why}");
         }
@@ -513,7 +522,7 @@ fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
     out
 }
 
-fn json(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
+fn json(path: &str, prog: &HProgram, reports: &[FnReport<'_>], execution: &HashMap<usize, execution::Execution>) -> String {
     let mut fns = Vec::new();
     for r in reports {
         let f = &prog.fns[r.index];
@@ -530,7 +539,8 @@ fn json(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
             format!("{{\"line\":{},\"kind\":\"{}\",\"call\":{},\"binding\":{subject},\"reason\":{},\"removable\":{slice}}}",
                 e.op.line, kind(e.op.kind), quote(&e.op.call), quote(&e.reason))
         }).collect();
-        fns.push(format!("{{\"name\":{},\"line\":{},\"analysis\":{analysis},\"params\":[{}],\"operations\":[{}]}}",
+        let exec = execution.get(&r.index).map_or(String::new(), execution::json);
+        fns.push(format!("{{\"name\":{},\"line\":{},\"analysis\":{analysis},\"params\":[{}],\"operations\":[{}]{exec}}}",
             quote(&dump::function_name(f)), f.line, params.join(","), ops.join(",")));
     }
     format!("{{\"schema\":\"fastc.resources.v1\",\"experimental\":true,\"file\":{},\"functions\":[{}]}}\n", quote(path), fns.join(","))

@@ -80,6 +80,7 @@ const RUNTIME: &[(&str, &str)] = &[
     ("include/fastc/core.h", include_str!("../../../runtime/include/fastc/core.h")),
     ("include/fastc/alloc.h", include_str!("../../../runtime/include/fastc/alloc.h")),
     ("include/fastc/rt.h", include_str!("../../../runtime/include/fastc/rt.h")),
+    ("include/fastc/task.h", include_str!("../../../runtime/include/fastc/task.h")),
     ("src/alloc.c", include_str!("../../../runtime/src/alloc.c")),
     ("src/rt.c", include_str!("../../../runtime/src/rt.c")),
     ("src/fmt.c", include_str!("../../../runtime/src/fmt.c")),
@@ -805,6 +806,26 @@ fn emit_options() -> fastc_emit_c::EmitOptions {
         log_floor: log_build::floor(),
         log_defaults: log_build::defaults(),
         explain: false,
+        force_resumable: force_resumable(),
+    }
+}
+
+/// `FASTC_FORCE_RESUMABLE` (research controls only): `1` lowers every
+/// function with a stackless frame, `yield` also suspends once at every
+/// call (ADR 0107 section 10, the differential oracle for slice C1).
+fn force_resumable() -> fastc_emit_c::ForceResumable {
+    use fastc_emit_c::ForceResumable::*;
+    if !cfg!(feature = "research-controls") {
+        return Off;
+    }
+    match env::var("FASTC_FORCE_RESUMABLE").as_deref() {
+        Err(_) | Ok("" | "0") => Off,
+        Ok("1") => Lower,
+        Ok("yield") => Yield,
+        Ok(other) => {
+            eprintln!("error: FASTC_FORCE_RESUMABLE is `{other}`; it must be 0, 1 or yield");
+            exit(2);
+        }
     }
 }
 

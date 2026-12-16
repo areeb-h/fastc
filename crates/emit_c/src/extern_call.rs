@@ -9,6 +9,9 @@ impl Gen<'_> {
     /// handles become results after the return value.
     pub(crate) fn extern_call(&mut self, idx: usize, args: &[HExpr], ty: &Ty) -> V {
         let f = self.prog.externs[idx].clone();
+        if self.frame_mode && f.name == fastc_check::suspension::SLEEP_SHIM && !f.konst {
+            return self.suspending_sleep(args);
+        }
         if f.konst {
             let c = self.ctype(ty);
             return self.materialize(ty, format!("({c})({})", f.name), false);

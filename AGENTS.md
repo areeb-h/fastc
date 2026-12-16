@@ -83,6 +83,12 @@ longer needed. `fs.entry`, `link_entry`, `exists` and `canonical`
 The Preview `region name { … }` statement (O5) frees every value
 made inside it when it ends; the checker refuses values escaping it,
 and `.copy()` takes one out.
+Functions that can reach std.time's `sleep` are compiled to stackless
+frames that suspend there (ADR 0107 slice C1, `crates/emit_c/src/frame.rs`);
+there is no concurrency syntax yet, and every other function's C is
+unchanged. `FASTC_FORCE_RESUMABLE=1|yield` (research controls) lowers every
+function so, and `crates/cli/tests/resumable.rs` checks the golden suite and
+cancellation at every resume point under it.
 The experimental `std.memory` blocks (O6) are allocated and freed by
 the program; the checker refuses any path that leaks one, uses it after
 it is freed or handed on, or frees it twice.

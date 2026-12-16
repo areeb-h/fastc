@@ -127,8 +127,11 @@ export fn remaining(deadline: Instant) -> Duration {
     left
 }
 
-# Waits for `d`, or not at all when it isn't positive. The whole process
-# waits: in a std.http server, a worker serves no one while it sleeps.
+# Waits for `d`, or not at all when it isn't positive. A function that
+# sleeps, and every function that calls it, is lowered to a frame that
+# suspends (ADR 0107, slice C1), but until slice C2's scheduler nothing else
+# runs meanwhile: the whole process waits, and in a std.http server a worker
+# serves no one while it sleeps.
 export fn sleep(d: Duration) {
     fastc_time_sleep(d.nanos)
 }

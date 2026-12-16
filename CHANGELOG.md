@@ -46,6 +46,23 @@
   `fastc run`, `build` and `check` use when given none (`main.fc`
   without it). It must be a `.fc` file inside the project.
 
+### Added (ADR 0107, slice C1)
+
+- Functions that can reach std.time's `sleep` through direct calls are
+  compiled to stackless frames that suspend there, with no new syntax:
+  every other function, and every program that never sleeps, compiles to
+  the C it did before (Hello World stays 22,568 bytes; no task runtime is
+  included). With one root task nothing else runs while it waits, so a
+  program prints and waits exactly as before. A `sync fn` that can reach
+  `sleep` is now refused, naming the calls. `fastc explain resources`
+  gives each resumable function's execution class, the calls that make
+  it resumable and its frame's bytes (`"execution"` in `--json`), and
+  marks the releases that run only when a task is cancelled.
+  `FASTC_FORCE_RESUMABLE=1|yield` (research controls) lowers every
+  function this way; the golden suite prints the same under it with GCC
+  and Clang, and cancelling at every resume point cleans up exactly once
+  (`crates/cli/tests/resumable.rs`).
+
 ## 0.2.7 — 2026-12-15
 
 ### Fixed (ADR 0052, amended)

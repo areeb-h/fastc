@@ -443,7 +443,8 @@ impl ExecutionEffects {
 }
 
 /// Prototype analysis only: seeds describe trusted intrinsic or interface
-/// contracts in HIR function order. No suspension lowering is performed.
+/// contracts in HIR function order. It lowers nothing: which functions the
+/// emitter makes resumable is `crate::suspension` (ADR 0107, C1).
 /// Reject mismatched seed tables rather than silently losing effects.
 pub fn execution_effects(program: &HProgram, seeds: &[ExecutionEffects]) -> Option<Vec<ExecutionEffects>> {
     let n = program.fns.len();

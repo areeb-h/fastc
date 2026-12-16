@@ -101,6 +101,11 @@ pub struct BlockFacts {
     pub events: Vec<(usize, LocalId, String)>,
     /// Each way out of the function.
     pub exits: Vec<Exit>,
+    /// At each call, by the call's address, the blocks still owned once its
+    /// arguments are handed over: what a resumable function frees if it is
+    /// cancelled while the call is suspended (ADR 0107, C1). The check
+    /// refuses a block owned on some paths only, so these are exact.
+    pub owned_at_calls: Vec<(usize, Vec<LocalId>)>,
 }
 
 /// A way out of a function.
@@ -116,6 +121,11 @@ pub struct Exit {
 /// The linear check's facts for each function that uses blocks.
 pub fn facts(prog: &HProgram) -> Vec<Option<BlockFacts>> {
     prog.fns.iter().map(|f| run(prog, f).map(|c| c.facts)).collect()
+}
+
+/// The linear check's facts for function `f` of `prog`, if it uses blocks.
+pub fn facts_of(prog: &HProgram, f: &HFn) -> Option<BlockFacts> {
+    run(prog, f).map(|c| c.facts)
 }
 
 /// Follows `f`'s blocks along every path; None if it has none.
@@ -517,6 +527,8 @@ impl Check<'_> {
                         self.reread(a, st, line);
                     }
                 }
+                let owned = st.iter().filter(|(_, s)| **s == St::Owned).map(|(l, _)| *l).collect();
+                self.facts.owned_at_calls.push((e as *const HExpr as usize, owned));
             }
             HExprKind::CallFn(f, args) => {
                 self.expr(f, st, line, other);
