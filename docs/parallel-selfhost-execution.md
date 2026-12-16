@@ -444,3 +444,52 @@ alternatives, parity coverage and measured outcome. Review it at each
 self-hosting checkpoint. Do not broaden the current nightly scope into
 an unqualified native-backend rewrite; prioritize existing gates and
 introduce major architecture changes through reviewed ADRs.
+
+## Long-term competitive position (design objectives, not release claims)
+
+The goal is a practical native language with low developer complexity,
+strong checked safety, semantic optimization, predictable resources and
+a compact independent toolchain. Use Rust, Go and C as comparative
+reference implementations rather than syntax or architecture templates.
+The existing foundational principles and accepted ADRs remain authoritative.
+
+- Memory: retain checked ownership and value semantics; measure reference
+  counting, COW, allocator traffic, peak retained memory and tail latency.
+  Absence of a tracing collector alone is not proof of low memory cost,
+  absence of pauses, or memory safety. Explicitly qualify FFI, races,
+  resource exhaustion and release paths.
+- Concurrency: preserve simple synchronous-looking code and structured
+  lifetime/cancellation rules. Measure CPU parallel scaling independently
+  of I/O concurrency; include overload, fairness, blocking foreign calls,
+  database transaction correctness and bounded cleanup.
+- Toolchain: aim for a compact install (5–20 MB is an aspirational target,
+  not a limit that can justify dropping checks or diagnostics). Report
+  stripped executable, complete installed files, all mandatory external
+  dependencies, clean build workspace and deployable artifact sizes
+  separately, per target. Self-hosting does not itself remove the C
+  compiler/linker dependency. Qualify an independent native backend and
+  object/link pipeline separately, with C as a reference/fallback.
+- Semantic tooling: make diagnostics, ownership/effect facts, API
+  discovery, SQL schema checks and machine-readable compiler interfaces
+  useful to both humans and agents. Treat generated code as untrusted;
+  require deterministic check/build/test results and reproducible inputs.
+- Comparative evidence: benchmark equivalent, verified implementations
+  against pinned Rust, Go and C toolchains with comparable safety,
+  optimization and dependency settings. Report workloads separately:
+  CLI startup, build latency, allocation-heavy JSON, numeric kernels,
+  HTTP and database workloads. Include throughput, latency distributions,
+  CPU, RSS, output correctness and binary/deployment footprint. Do not
+  select only wins or average away a regression. Safety assurance requires
+  independent verification and a sustained security record, not benchmark
+  rankings or claims of equivalence to another language.
+
+Prioritize a trustworthy core and backend/CLI workloads before broad
+domain expansion. Libraries for scientific computing, bioinformatics,
+image processing, databases, embedded and inference are future use cases
+that need separate correctness and portability evidence. Developer trust,
+documentation, compatibility policy, package provenance and independent
+adoption are first-class product requirements.
+
+These objectives guide self-hosting obstacle remedies and future ADRs.
+They do not expand or relax the agreed v0.3.0 nightly qualification
+scope, change language semantics, or declare any competitive result.
