@@ -6,6 +6,9 @@
  */
 #ifndef FASTC_TASK_DRIVER_H
 #define FASTC_TASK_DRIVER_H
+#ifndef FC_TASK_FRAME_BUDGET
+#error "The experimental scheduler driver requires FC_TASK_FRAME_BUDGET before task.h"
+#endif
 #include "task_context.h"
 #include "task_lifecycle.h"
 
@@ -24,6 +27,7 @@ typedef struct {
     FcDriverTerminal terminal;
     void *args, *frame;
     int status;
+    size_t peak_frame_bytes; /* retained after terminal cleanup */
     bool active;
 } FcDrivenTask;
 
@@ -36,6 +40,7 @@ static inline void fc_driver_dispose(void *ptr) {
     t->terminal(t->args, t->frame, t->status);
     t->frame = NULL;
     fc_life_require(fc_context_leave(&scope));
+    t->peak_frame_bytes = t->context.frame_peak;
     fc_life_require(fc_context_dispose(&t->context));
     t->active = false;
 }
@@ -43,22 +48,28 @@ static inline void fc_driver_dispose(void *ptr) {
 /* Descriptor must be zero initialized or have completed a prior task.
  * Args must outlive the task, including cancellation before first step.
  * Failed admission invokes no callbacks and transfers no ownership.
- * A verified full chain cost is required from the caller; actual frame
- * byte enforcement and compile-time chain analysis are not in this slice.
+ * A verified full chain cost is required from the caller. Root size is
+ * checked before admission; nested allocation exceeding the reservation
+ * is an internal invariant violation, not a recoverable task failure.
  */
 static inline FcAdmission fc_driver_admit(FcLife *life, FcTaskBudget *root,
-                                         FcTaskCost cost, FcDrivenTask *t,
+                                         FcTaskCost cost, size_t root_frame_size, FcDrivenTask *t,
                                          void *args, FcDriverStart start,
                                          FcDriverStep step,
                                          FcDriverTerminal terminal, FcTaskId *id) {
     if (!life || !t || t->active || !start || !step || !terminal ||
         fc_context_active || fc_task_state.depth || fc_scratch_depth() ||
         !fc_rt_al.fn) return FC_ADMIT_IMPOSSIBLE;
+    size_t root_bytes;
+    if (!root_frame_size || !fc_frame_rounded(root_frame_size, &root_bytes) ||
+        root_bytes > cost.bytes) return FC_ADMIT_IMPOSSIBLE;
     FcAdmission rc = fc_life_admit(life, root, cost, t, fc_driver_dispose, id);
     if (rc != FC_ADMIT_OK) return rc;
     *t = (FcDrivenTask){ .start = start, .step = step, .terminal = terminal,
                         .args = args, .status = FC_WAIT, .active = true };
     fc_context_init(&t->context, fc_rt_al);
+    t->context.budgeted = true;
+    t->context.frame_limit = cost.bytes;
     return FC_ADMIT_OK;
 }
 
@@ -79,6 +90,7 @@ static inline bool fc_driver_dispatch(FcLife *life) {
         t->frame = t->start(t->args);
         fc_life_require(t->frame != NULL);
         fc_life_require(fc_context_leave(&scope));
+        fc_life_require(t->context.live == 1 && t->context.frame_bytes != 0);
     }
     t->status = fc_context_step(&t->context, t->step, t->frame, run.cancelled);
     if (t->status == FC_WAIT) {
