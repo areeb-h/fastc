@@ -325,3 +325,69 @@ typed impossible-admission errors. Recursive scope bounds via depth
 limits, total scratch/application memory budgets and HTTP remain open.
 No production scheduler, release, or measured performance equivalence
 is claimed.
+
+## Batch 9: structured task hierarchy and generated-child joins (2026-12-17)
+
+Owner WSL validation at ef65025d: all 32 scheduler configurations,
+four generated-frame and four compiler-bound configurations, all
+underreservation controls and all three Rust graph unit tests passed.
+The Fastc dependency order matched Rust on 4096 graph/mask combinations
+and the 50000-node chain. CI run 49898087657 also completed all six jobs
+successfully, including the nine existing self-hosting parity checks.
+These results validate batch 8, not the changes below.
+
+The lifecycle now has a JOIN state and stable generation-checked parent
+identities. A task can atomically lend its first child's entire reserved
+chain and enter JOIN; independently charged additional children may
+be admitted by the owner between dispatches. The worker task ceiling
+is clamped to the actual slot capacity, so another root cannot consume
+the slots already reserved for an admitted chain. Children attach and
+detach using intrusive sibling links. Joining parents remain allocated
+but are never dispatched until the last child has disposed its frame
+and returned its reservation. Nesting is bounded (default 16 edges
+below a root). Failed admission leaves arguments and frame ownership
+with the caller. Extra admission WAIT has no implicit queue.
+
+Cancellation walks the structured subtree iteratively in admission order.
+It marks joining ancestors but does not resume them prematurely.
+The Linux poller retires each descendant's descriptor before marking it
+runnable. Failed kernel retirement poisons the worker; a partially
+cancelled tree is not treated as successful cancellation. Only after
+destroying the poller can the owner drain the remaining tasks without
+outstanding registrations. Unrelated roots are not cancelled. Completion
+still occurs leaf-first; stale identities cannot cancel recycled slots.
+
+The opt-in driver now admits generated children at a safe step boundary.
+The suspended parent's measured retained heap-frame bytes cannot be
+lent to the child, whose own context enforces its chain limit. A
+manual C1-style parent adapter requests a join; its children are
+actual compiler-generated frames. The new harness exercises successful
+joins, cancellation during generated child sleeps and impossible
+admission delivered back to the parent as an internal outcome (not
+yet a language-level typed BudgetExceeded). The old direct driver
+remains a wrapper with no join hook. This does not implement parallel
+syntax or generated join lowering.
+
+The hierarchy suite covers fully reserved physical capacity, nested
+joins, independent sibling reservations, leaf-first disposal, stale
+identities, bounded depth, real socket cancellation and partial
+retirement failure, plus 1000 reuse rounds. The generated harness adds
+24 parent scope rounds to its existing 128 generated root tests.
+
+On the self-hosting track, weighted_bounds in compiler/check/frame_graph.fc
+now computes the maximum weighted chain with a ceiling, propagates
+unknowns, and rejects overflow without wrapping. The Rust comparison
+uses an independent fixed-point oracle for small graphs and a
+closed-form result for a 50000-node chain. The existing parity script
+checks 4099 canonical output lines, including signed overflow,
+invalid weights and malformed edges. This is a research compiler
+primitive; Rust still emits target-layout metadata and SH4 remains
+incomplete.
+
+Remaining: independent runnable-permit budgets, queued extra admission
+and scope limits, error selection and typed failure lowering, recursive
+structured-scope bounds, bounded cleanup waits, HTTP integration and
+production security/performance qualification. The implemented JOIN
+state parks the parent; this is not a separate configurable runnable
+permit ledger. All new tests require validation. No change to main,
+stable release or production code generation is made.
