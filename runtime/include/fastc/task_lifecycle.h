@@ -42,6 +42,8 @@ typedef struct {
 typedef struct {
     FcReady ready;
     FcTimers timers;
+    FcTimers deadlines;
+    bool indexed_deadlines;
     FcTaskBudget worker;
     FcPermitBudget lanes;
     bool limited_lanes;
@@ -76,6 +78,15 @@ static inline void fc_life_init(FcLife *s, FcLifeSlot *slots,
     fc_timers_init(&s->timers, timers, heap, capacity);
     for (size_t i = 0; i < capacity; ++i)
         slots[i] = (FcLifeSlot){ .free_next = i + 1 < capacity ? i + 1 : SIZE_MAX };
+}
+
+/* Separate storage: a task may have a sleep and a deadline simultaneously. */
+static inline bool fc_life_init_deadlines(FcLife *s, FcTimerSlot *slots, size_t *heap) {
+    if (s->live || (s->capacity && (!slots || !heap)) ||
+        slots == s->timers.slots || heap == s->timers.heap) return false;
+    fc_timers_init(&s->deadlines,slots,heap,s->capacity);
+    s->indexed_deadlines=true;
+    return true;
 }
 
 /* Configure before admission; zero lanes intentionally rejects work. */
@@ -162,6 +173,8 @@ static inline void fc_life_link_child(FcLife *s, FcTaskId parent, FcTaskId child
     c->parent = parent;
     c->has_deadline = p->has_deadline;
     c->deadline = p->deadline;
+    if (s->indexed_deadlines && c->has_deadline)
+        fc_life_require(fc_timers_arm(&s->deadlines,child.slot,child.generation,c->deadline));
     c->depth = p->depth + 1;
     c->sibling_prev = p->child_tail;
     if (p->child_tail == SIZE_MAX) p->child_head = child.slot;
@@ -291,6 +304,8 @@ static inline void fc_life_cancel_one(FcLife *s, size_t i) {
     FcLifeSlot *slot = &s->slots[i];
     if (slot->cancelled) return;
     slot->cancelled = true;
+    if (s->indexed_deadlines && slot->has_deadline)
+        fc_life_require(fc_timers_cancel(&s->deadlines,i,slot->generation));
     if (slot->state == FC_LIFE_TIMER) {
         fc_life_require(fc_timers_cancel(&s->timers, i, slot->wait_ticket));
         fc_life_enqueue(s, i);
@@ -339,6 +354,11 @@ static inline bool fc_life_deadline(FcLife *s, FcTaskId id, int64_t due) {
     FcLifeSlot *slot=&s->slots[id.slot];
     if (slot->cancelled || slot->child_head != SIZE_MAX ||
         (slot->has_deadline && due > slot->deadline)) return false;
+    if (s->indexed_deadlines) {
+        if (slot->has_deadline)
+            fc_life_require(fc_timers_cancel(&s->deadlines,id.slot,id.generation));
+        fc_life_require(fc_timers_arm(&s->deadlines,id.slot,id.generation,due));
+    }
     slot->has_deadline=true;
     slot->deadline=due;
     return true;
@@ -349,6 +369,16 @@ static inline bool fc_life_deadline(FcLife *s, FcTaskId id, int64_t due) {
  * This is not the production timer index. */
 static inline bool fc_life_expire_deadlines(FcLife *s, int64_t now,
                                          FcLifeBeforeCancel before, void *context) {
+    if (s->indexed_deadlines) {
+        int64_t due;
+        while (fc_timers_next(&s->deadlines,&due) && due <= now) {
+            size_t i=s->deadlines.heap[0];
+            FcTaskId id={i,s->deadlines.slots[i].ticket};
+            fc_life_require(fc_life_valid(s,id));
+            if (!fc_life_cancel_tree(s,id,before,context)) return false;
+        }
+        return true;
+    }
     for (size_t i=0;i<s->capacity;++i) {
         FcLifeSlot *slot=&s->slots[i];
         if (slot->state != FC_LIFE_FREE && slot->has_deadline &&
@@ -374,6 +404,8 @@ static inline bool fc_life_finish(FcLife *s, FcTaskId id) {
     if (slot->child_head != SIZE_MAX || slot->reservation.child) return false;
     if (slot->permit.child) return false;
     slot->dispose(slot->frame);
+    if (s->indexed_deadlines && slot->has_deadline && !slot->cancelled)
+        fc_life_require(fc_timers_cancel(&s->deadlines,id.slot,id.generation));
     if (s->limited_lanes) fc_life_require(fc_permit_return(&slot->permit));
     fc_life_require(fc_task_release(&slot->reservation));
     if (slot->parent.generation) {
