@@ -66,8 +66,18 @@ static inline FcTurn fc_loop_turn(FcPoller *p, FcLoopClock clock, void *context,
     if (!life->live) return FC_TURN_IDLE;
     int64_t before, after, due;
     if (!fc_loop_read_clock(p, clock, context, &before)) return FC_TURN_ERROR;
+    if (life->indexed_deadlines &&
+        !fc_life_expire_deadlines(life,before,fc_poll_before_cancel,p)) {
+        p->poisoned=true;
+        return FC_TURN_ERROR;
+    }
     fc_loop_expire(life, before);
     bool timer = fc_timers_next(&life->timers, &due);
+    int64_t deadline;
+    if (life->indexed_deadlines && fc_timers_next(&life->deadlines,&deadline)) {
+        if (!timer || deadline < due) due=deadline;
+        timer=true;
+    }
     if (!life->ready.len && !timer && !p->active) return FC_TURN_STALLED;
     if (life->ready.len && !p->active) return FC_TURN_READY;
     int timeout = life->ready.len ? 0 : timer ? fc_loop_timeout_ms(before, due) : -1;
@@ -78,6 +88,11 @@ static inline FcTurn fc_loop_turn(FcPoller *p, FcLoopClock clock, void *context,
         return FC_TURN_ERROR;
     }
     if (!fc_loop_read_clock(p, clock, context, &after)) return FC_TURN_ERROR;
+    if (life->indexed_deadlines &&
+        !fc_life_expire_deadlines(life,after,fc_poll_before_cancel,p)) {
+        p->poisoned=true;
+        return FC_TURN_ERROR;
+    }
     fc_loop_expire(life, after);
     return life->ready.len ? FC_TURN_READY : FC_TURN_WAITING;
 }
