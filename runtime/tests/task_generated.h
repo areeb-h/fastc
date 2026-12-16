@@ -148,6 +148,8 @@ typedef struct {
     int status;
     i64 result;
     bool impossible;
+    bool waves;
+    size_t cursor;
 } JoinArgs;
 
 typedef struct {
@@ -166,7 +168,7 @@ static int join_step(void *ptr) {
     JoinArgs *a = f->args;
     if (fc_task_cancelled()) {
         if (f->pc && !a->impossible)
-            assert(a->args[0].terminals && a->args[1].terminals);
+            assert(a->args[0].terminals && (!a->waves || a->cursor==1 || a->args[1].terminals));
         return FC_UNWOUND;
     }
     if (!f->pc) {
@@ -177,6 +179,7 @@ static int join_step(void *ptr) {
         assert(!a->args[0].starts && !a->args[1].starts);
         return FC_DONE;
     }
+    if (a->waves && a->cursor<2) return FC_WAIT;
     assert(a->args[0].terminals == 1 && a->args[1].terminals == 1);
     assert(a->args[0].status == FC_DONE && a->args[1].status == FC_DONE);
     a->result = a->args[0].result + a->args[1].result;
@@ -195,6 +198,15 @@ static bool join_hook(FcLife *life, FcTaskId id, FcDrivenTask *t, void *context)
     (void)context;
     assert(t->step == join_step);
     JoinArgs *a = t->args;
+    if (a->waves) {
+        FcDriverChild children[2];
+        for (size_t i=0;i<2;++i)
+            children[i]=(FcDriverChild){ {1,chain_bytes()},sizeof(PROBE_FRAME),
+                &a->child[i],&a->args[i],probe_start,PROBE_STEP,probe_terminal };
+        FcAdmission rc=fc_driver_join_wave(life,id,children,2,&a->cursor);
+        assert(rc==FC_ADMIT_OK || rc==FC_ADMIT_WAIT);
+        return true;
+    }
     assert(!a->child[0].active);
     FcAdmission rc = fc_driver_join(life, id, true,
         (FcTaskCost){1, chain_bytes()}, sizeof(PROBE_FRAME), &a->child[0],
@@ -266,6 +278,36 @@ static void join_round(unsigned mode, bool limited) {
     assert(!root.used.tasks && !root.used.bytes);
 }
 
+static void wave_round(bool cancel) {
+    FcLife life;
+    FcLifeSlot slots[2];
+    FcReadySlot ready[2];
+    FcTimerSlot timers[2];
+    size_t heap[2], own;
+    assert(fc_frame_rounded(sizeof(JoinFrame),&own));
+    FcTaskBudget root={.limit={2,own+chain_bytes()}};
+    FcPermitBudget lanes={.limit=1};
+    fc_life_init(&life,slots,ready,timers,heap,2,root.limit);
+    assert(fc_life_limit_lanes(&life,1));
+    FcDrivenTask parent={0};
+    JoinArgs a={.args={{.input=11},{.input=17}},.waves=true};
+    FcTaskId id;
+    assert(fc_driver_admit_lanes(&life,&root,&lanes,root.limit,sizeof(JoinFrame),
+        &parent,&a,join_start,join_step,join_terminal,&id)==FC_ADMIT_OK);
+    assert(fc_driver_dispatch_with_join(&life,join_hook,NULL));
+    assert(a.cursor==1 && life.live==2 && !a.child[1].active);
+    if (cancel) assert(fc_life_cancel(&life,id));
+    for (unsigned turn=0;life.live && turn<32;++turn) {
+        while (fc_life_expire_one(&life,INT64_MAX)) {}
+        while (fc_driver_dispatch_with_join(&life,join_hook,NULL)) {}
+    }
+    assert(!life.live && !root.used.bytes && !root.used.tasks && !lanes.used);
+    assert(a.terminals==1 && a.args[0].terminals==1);
+    assert(a.status==(cancel?FC_UNWOUND:FC_DONE));
+    if (cancel) assert(a.cursor==1 && !a.args[1].starts);
+    else assert(a.cursor==2 && a.args[1].terminals==1 && a.result==180);
+}
+
 /* Negative control: root fits exactly but the generated nested start
  * cannot fit. It must panic before allocating the child, never return
  * a successful result. Run in a separate process. */
@@ -320,6 +362,7 @@ int main(int argc, char **argv) {
     assert(PROBE(17) == 108);
     for (unsigned i = 0; i < 32; ++i) probe_round(i % 2 != 0);
     for (unsigned i = 0; i < 24; ++i) join_round(i % 3, i % 2 != 0);
+    for (unsigned i=0;i<32;++i) wave_round(i%2!=0);
     puts("generated joins: 24 successful, cancelled and impossible-admission scopes passed");
     FcScratchState scratch = {0};
     fc_scratch_exchange(&scratch);
