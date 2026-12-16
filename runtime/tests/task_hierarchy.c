@@ -233,7 +233,36 @@ static void repeated(void) {
     empty(&f);
 }
 
+static void limited_lanes(void) {
+    Fixture f;
+    init(&f, 6, 120);
+    FcPermitBudget lanes={.limit=2}, other={.limit=1};
+    assert(fc_life_limit_lanes(&f.life,2));
+    Frame a={0}, b={0}, c={0}, d={0};
+    FcTaskId ai, di, rejected;
+    assert(fc_life_admit_lanes(&f.life,&f.root,&lanes,(FcTaskCost){2,40},&a,dispose,&ai)==FC_ADMIT_OK);
+    assert(fc_life_admit_lanes(&f.life,&f.other,&other,(FcTaskCost){1,20},&d,dispose,&di)==FC_ADMIT_OK);
+    assert(!fc_life_limit_lanes(&f.life,3));
+    dispatch(&f,ai,false);
+    FcTaskId bi=first(&f,ai,&b,20,(FcTaskCost){1,20});
+    assert(f.life.lanes.used==2 && lanes.used==1);
+    assert(fc_life_join_extra(&f.life,ai,(FcTaskCost){1,20},&c,dispose,&rejected)==FC_ADMIT_WAIT);
+    assert(f.life.worker.used.tasks==3 && f.life.worker.used.bytes==60);
+    dispatch(&f,di,false); finish(&f,di);
+    FcTaskId ci=extra(&f,ai,&c,(FcTaskCost){1,20});
+    assert(f.life.lanes.used==2 && lanes.used==2 && !other.used);
+    assert(fc_life_cancel(&f.life,ai));
+    dispatch(&f,bi,true); finish(&f,bi);
+    assert(f.life.lanes.used==2);
+    dispatch(&f,ci,true); finish(&f,ci);
+    assert(f.life.lanes.used==1);
+    dispatch(&f,ai,true); finish(&f,ai);
+    assert(!f.life.lanes.used && !lanes.used);
+    empty(&f);
+}
+
 int main(void) {
+    limited_lanes();
     full_chain();
     cancel_tree();
     failed_retirement();
