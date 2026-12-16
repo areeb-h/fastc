@@ -134,6 +134,131 @@ static void probe_round(void) {
     assert(!fc_task_state.cancelled && !fc_task_state.timer && !fc_scratch_depth());
 }
 
+/* A manual parent adapter issues a structured join at a C1 suspension
+ * boundary. Its children are actual generated PROBE frames. This is
+ * integration coverage, not a claim that Fastc emits parallel syntax. */
+typedef struct {
+    FcDrivenTask child[2];
+    ProbeArgs args[2];
+    FcTaskId ids[2];
+    unsigned terminals;
+    int status;
+    i64 result;
+    bool impossible;
+} JoinArgs;
+
+typedef struct {
+    uint32_t pc;
+    JoinArgs *args;
+} JoinFrame;
+
+static void *join_start(void *ptr) {
+    JoinFrame *f = fc_frame_alloc(sizeof *f);
+    *f = (JoinFrame){ .args = ptr };
+    return f;
+}
+
+static int join_step(void *ptr) {
+    JoinFrame *f = ptr;
+    JoinArgs *a = f->args;
+    if (fc_task_cancelled()) {
+        if (f->pc && !a->impossible)
+            assert(a->args[0].terminals && a->args[1].terminals);
+        return FC_UNWOUND;
+    }
+    if (!f->pc) {
+        f->pc = 1;
+        return FC_WAIT;
+    }
+    if (a->impossible) {
+        assert(!a->args[0].starts && !a->args[1].starts);
+        return FC_DONE;
+    }
+    assert(a->args[0].terminals == 1 && a->args[1].terminals == 1);
+    assert(a->args[0].status == FC_DONE && a->args[1].status == FC_DONE);
+    a->result = a->args[0].result + a->args[1].result;
+    return FC_DONE;
+}
+
+static void join_terminal(void *ptr, void *frame, int status) {
+    JoinArgs *a = ptr;
+    assert(!a->terminals);
+    a->terminals++;
+    a->status = status;
+    fc_frame_free(frame, sizeof(JoinFrame));
+}
+
+static bool join_hook(FcLife *life, FcTaskId id, FcDrivenTask *t, void *context) {
+    (void)context;
+    assert(t->step == join_step);
+    JoinArgs *a = t->args;
+    assert(!a->child[0].active);
+    FcAdmission rc = fc_driver_join(life, id, true,
+        (FcTaskCost){1, chain_bytes()}, sizeof(PROBE_FRAME), &a->child[0],
+        &a->args[0], probe_start, PROBE_STEP, probe_terminal, &a->ids[0]);
+    if (rc == FC_ADMIT_IMPOSSIBLE) {
+        assert(!a->child[0].active && !a->args[0].starts);
+        a->impossible = true;
+        return false; /* deliver the admission outcome to the next step */
+    }
+    assert(rc == FC_ADMIT_OK);
+    assert(fc_driver_join(life, id, false, (FcTaskCost){1, chain_bytes()},
+        sizeof(PROBE_FRAME), &a->child[1], &a->args[1], probe_start,
+        PROBE_STEP, probe_terminal, &a->ids[1]) == FC_ADMIT_OK);
+    return true;
+}
+
+static void join_round(unsigned mode) {
+    enum { CAP = 3 };
+    FcLife life;
+    FcLifeSlot slots[CAP];
+    FcReadySlot ready[CAP];
+    FcTimerSlot timers[CAP];
+    size_t heap[CAP], own;
+    assert(fc_frame_rounded(sizeof(JoinFrame), &own));
+    FcTaskBudget root = {.limit = {CAP, own + 2 * chain_bytes()}};
+    fc_life_init(&life, slots, ready, timers, heap, CAP, root.limit);
+    FcDrivenTask parent = {0};
+    JoinArgs a = {.args = {{.input=11},{.input=17}}};
+    FcTaskId id;
+    FcTaskCost cost = mode == 2 ? (FcTaskCost){1, own}
+                                 : (FcTaskCost){2, own + chain_bytes()};
+    assert(fc_driver_admit(&life, &root, cost, sizeof(JoinFrame),
+        &parent, &a, join_start, join_step, join_terminal, &id) == FC_ADMIT_OK);
+    assert(fc_driver_dispatch_with_join(&life, join_hook, NULL));
+    if (mode == 2) {
+        assert(a.impossible && life.live == 1 && life.ready.len == 1);
+        assert(fc_driver_dispatch_with_join(&life, join_hook, NULL));
+    } else {
+        assert(!a.impossible && life.live == CAP);
+        assert(life.worker.used.bytes == own + 2 * chain_bytes());
+        assert(slots[id.slot].state == FC_LIFE_JOIN && parent.context.frame_bytes == own);
+        assert(fc_driver_dispatch_with_join(&life, join_hook, NULL));
+        assert(fc_driver_dispatch_with_join(&life, join_hook, NULL));
+        assert(a.child[0].context.frame_bytes == chain_bytes());
+        assert(a.child[1].context.frame_bytes == chain_bytes());
+        if (mode == 1) {
+            assert(fc_life_cancel(&life, id));
+            assert(fc_life_cancel(&life, id));
+            assert(slots[id.slot].state == FC_LIFE_JOIN);
+        }
+        for (unsigned turn = 0; life.live && turn < 32; ++turn) {
+            while (fc_life_expire_one(&life, INT64_MAX)) {}
+            while (fc_driver_dispatch_with_join(&life, join_hook, NULL)) {}
+        }
+        assert(a.args[0].terminals == 1 && a.args[1].terminals == 1);
+        assert(a.args[0].status == (mode == 1 ? FC_UNWOUND : FC_DONE));
+        assert(a.args[1].status == (mode == 1 ? FC_UNWOUND : FC_DONE));
+        assert(a.child[0].peak_frame_bytes == chain_bytes());
+        assert(a.child[1].peak_frame_bytes == chain_bytes());
+        if (mode == 0) assert(a.result == 180);
+    }
+    assert(a.terminals == 1 && a.status == (mode == 1 ? FC_UNWOUND : FC_DONE));
+    assert(!parent.active && parent.peak_frame_bytes == own);
+    assert(!life.live && !life.worker.used.tasks && !life.worker.used.bytes);
+    assert(!root.used.tasks && !root.used.bytes);
+}
+
 /* Negative control: root fits exactly but the generated nested start
  * cannot fit. It must panic before allocating the child, never return
  * a successful result. Run in a separate process. */
@@ -187,6 +312,8 @@ int main(int argc, char **argv) {
     assert(PROBE(11) == 72);
     assert(PROBE(17) == 108);
     for (unsigned i = 0; i < 32; ++i) probe_round();
+    for (unsigned i = 0; i < 24; ++i) join_round(i % 3);
+    puts("generated joins: 24 successful, cancelled and impossible-admission scopes passed");
     FcScratchState scratch = {0};
     fc_scratch_exchange(&scratch);
     fc_scratch_dispose(&scratch);
