@@ -62,7 +62,7 @@ static inline FcAdmission fc_driver_admit(FcLife *life, FcTaskBudget *root,
         !fc_rt_al.fn) return FC_ADMIT_IMPOSSIBLE;
     size_t root_bytes;
     if (!root_frame_size || !fc_frame_rounded(root_frame_size, &root_bytes) ||
-        root_bytes > cost.bytes) return FC_ADMIT_IMPOSSIBLE;
+        cost.bytes == SIZE_MAX || root_bytes > cost.bytes) return FC_ADMIT_IMPOSSIBLE;
     FcAdmission rc = fc_life_admit(life, root, cost, t, fc_driver_dispose, id);
     if (rc != FC_ADMIT_OK) return rc;
     *t = (FcDrivenTask){ .start = start, .step = step, .terminal = terminal,
