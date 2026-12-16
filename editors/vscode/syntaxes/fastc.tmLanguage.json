@@ -210,6 +210,16 @@
         }
       ]
     },
+    "interpolation-braces": {
+      "comment": "Braces inside an interpolation, so `{ {a: 1}.a }` closes at the right `}`.",
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        { "include": "#strings" },
+        { "include": "#interpolation-braces" },
+        { "include": "#code" }
+      ]
+    },
     "strings": {
       "patterns": [
         {
@@ -229,16 +239,24 @@
         {
           "name": "string.quoted.double.fastc",
           "begin": "\"",
-          "end": "\"",
+          "end": "\"|$",
           "patterns": [
             {
               "name": "constant.character.escape.fastc",
+              "match": "\\\\[ntr0\\\\\"]"
+            },
+            {
+              "name": "invalid.illegal.escape.fastc",
               "match": "\\\\."
             },
             {
+              "name": "constant.character.escape.brace.fastc",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
               "name": "meta.interpolation.fastc",
-              "begin": "(?<!\\\\)\\{",
-              "end": "\\}",
+              "begin": "\\{",
+              "end": "\\}|(?=$)",
               "beginCaptures": {
                 "0": {
                   "name": "punctuation.section.embedded.begin.fastc"
@@ -254,9 +272,16 @@
                   "include": "#strings"
                 },
                 {
+                  "include": "#interpolation-braces"
+                },
+                {
                   "include": "#code"
                 }
               ]
+            },
+            {
+              "name": "invalid.illegal.brace.fastc",
+              "match": "\\}"
             }
           ]
         }

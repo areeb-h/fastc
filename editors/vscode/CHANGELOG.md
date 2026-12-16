@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Strings highlight as the compiler reads them: `{{` and `}}` are literal
+  braces, not the start of an interpolation, so a string such as
+  `"fn main() {{ print(\"x\") }}"` no longer colours the rest of the file as
+  code and breaks bracket matching. A single `{` opens an interpolation that
+  closes at its own `}` (braces nested inside it pair up); `\q` and other
+  unknown escapes and a lone `}` are marked as errors; an unclosed string
+  stops at the end of its line.
 - `transaction snapshot` and `transaction read serializable` are
   highlighted (ADR 0084 Revision 2).
 - `transaction` stays highlighted when `lock_timeout 2s` or
