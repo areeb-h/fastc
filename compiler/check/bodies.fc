@@ -2092,7 +2092,40 @@ fn field_of(b: mut B, t: mut Types, ty: int, nm: str, start: int, end: int) -> (
 }
 
 # call.rs's `methods_of`: the builtin methods of a receiver, for help.
+# call.rs's `methods_of`: ADR 0108's `first` and `last` on an array
+# whose elements aren't optional, and `flatten` on an array of arrays,
+# in order among the others.
 fn methods_of(t: Types, ty: int) -> [str] {
+    base = base_methods(t, ty)
+    if kind(t, ty) != KArray {
+        return base
+    }
+    e = kid(t, ty, 0)
+    mut extra: [str] = []
+    if kind(t, e) != KOpt {
+        extra.push("first")
+        extra.push("last")
+    }
+    if kind(t, e) == KArray {
+        extra.push("flatten")
+    }
+    mut out: [str] = []
+    mut j = 0
+    for m in base {
+        while j < extra.count() and extra[j] < m {
+            out.push(extra[j])
+            j += 1
+        }
+        out.push(m)
+    }
+    while j < extra.count() {
+        out.push(extra[j])
+        j += 1
+    }
+    out
+}
+
+fn base_methods(t: Types, ty: int) -> [str] {
     k = kind(t, ty)
     if k == KArray {
         e = kid(t, ty, 0)
@@ -4145,8 +4178,49 @@ export fn builtin_names() -> [str] = [
     "Text(Bytes)",
     "Text(ToInt)",
     "Text(ToFloat)",
-    "Text(Join)"
+    "Text(Join)",
+    "Flatten"
 ]
+
+# call.rs's array ends (ADR 0108). `first` and `last` hold the array
+# once, then give its element if it has one: `xs[0]` or `xs[-1]`, which
+# can't fail after the count is checked.
+fn array_end(b: mut B, t: mut Types, r: int, nm: str, args: [int], start: int, end: int, name_start: int, name_end: int) -> int {
+    rty = ty_of(b, r)
+    if args.count() != 0 {
+        help = if nm == "flatten" then "like `[[1], [2, 3]].flatten()`, which gives `[1, 2, 3]`" else "it gives the element, or none when the array is empty"
+        report(b, start, end, "`.{nm}()` takes no arguments", help)
+        return broken(b)
+    }
+    elem = kid(t, rty, 0)
+    if nm == "flatten" {
+        if kind(t, elem) != KArray {
+            report(b, name_start, name_end, "`.flatten()` joins an array of arrays; this is {name(t, rty)}", "it takes `[[T]]` and gives `[T]`")
+            return broken(b)
+        }
+        return mk(b, XBuiltin, elem, builtin("Flatten"), 0, 0, 0, [r])
+    }
+    at = if nm == "first" then "0" else "-1"
+    if kind(t, elem) == KOpt {
+        report(b, name_start, name_end, "`.{nm}()` on {name(t, rty)} would give {name(t, elem)}?, where none could mean an empty array or a none element", "check the count and index: `if xs.count() > 0 {{ x = xs[{at}] }}`")
+        return broken(b)
+    }
+    arr = hidden(b, "_xs", rty)
+    whole = leaf(b, XLocal, rty, arr)
+    count = mk(b, XBuiltin, t_int(), builtin("ArrCount"), 0, 0, 0, [whole])
+    zero = leaf(b, XInt, t_int(), 0)
+    any = mk(b, XCmp, t_bool(), 4, 0, 0, 0, [count, zero])
+    from_end = if nm == "first" then 0 else 1
+    again = leaf(b, XLocal, rty, arr)
+    at_i = leaf(b, XInt, t_int(), if nm == "first" then 0 else -1)
+    element = mk(b, XIndex, elem, from_end, 0, 0, 0, [again, at_i])
+    opt = opt_of(t, elem)
+    present = mk(b, XSome, opt, 0, 0, 0, 0, [element])
+    absent = leaf(b, XNone, opt, 0)
+    pick = mk(b, XIfElse, opt, 0, 0, 0, 0, [any, present, absent])
+    bind = mk(b, XBind, rty, arr, 0, 0, 0, [r])
+    mk(b, XInline, opt, 0, 0, 0, 0, [bind, pick])
+}
 
 fn builtin(nm: str) -> int {
     names = builtin_names()
@@ -4230,6 +4304,12 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         if done >= 0 {
             return done
         }
+    }
+    # `xs.first()`, `xs.last()` and `xs.flatten()` (ADR 0108), unless a
+    # function of that name takes the receiver: route tables keep
+    # std.http's `flatten`, and a program's own come first.
+    if rk == KArray and (nm == "first" or nm == "last" or nm == "flatten") and ufcs < 0 {
+        return array_end(b, t, r, nm, args, n.start, n.end, n.a, n.b)
     }
     if rk == KArray and (nm == "take" or nm == "repeat") {
         if args.count() != 1 {
