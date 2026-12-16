@@ -126,7 +126,7 @@ fn embedded_recipes_check_run_and_pass_their_tests() {
     let _cleanup = Cleanup(root.clone());
     let compiler = env!("CARGO_BIN_EXE_fastc");
     // What each prints when run; None for a server, which runs until stopped.
-    let expected: [(&str, Option<&str>); 22] = [
+    let expected: [(&str, Option<&str>); 23] = [
         ("memory_values", Some("10 99\n")),
         ("memory_slices", Some("2 3\n")),
         ("byte_buffer", Some("4096\n")),
@@ -141,6 +141,7 @@ fn embedded_recipes_check_run_and_pass_their_tests() {
         ("risk_rules", Some("1 approve\n2 review\n3 reject\n")),
         ("inventory", Some("A 13\nB 5\n")),
         ("byte_scanner", Some("6\n6\n0\n")),
+        ("bucket_counts", Some("5 3\n")),
         ("route_tests", Some("200\n")),
         ("cli_options", Some("8080 library.db 0\n")),
         ("library_api", None),

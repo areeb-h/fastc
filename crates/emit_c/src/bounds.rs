@@ -122,7 +122,7 @@ impl Gen<'_> {
                 None => changed.push(place.local),
                 _ => {}
             },
-            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::WriteBytes { place: p, at: None, .. }, .. }) if p.path.is_empty() => changed.push(p.local),
+            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::Sort(p, _) | HExprKind::WriteBytes { place: p, at: None, .. }, .. }) if p.path.is_empty() => changed.push(p.local),
             Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) => changed.push(*local),
             _ => {}
         });
@@ -203,7 +203,7 @@ impl Gen<'_> {
         let mut visit = |n: Node| match n {
             Node::Stmt(HStmt { kind: HStmtKind::Let { local, .. }, .. }) => declared.push(*local),
             Node::Stmt(HStmt { kind: HStmtKind::PlaceSet { place, .. } | HStmtKind::PlaceCompound { place, .. }, .. }) => written.push(place.local),
-            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::Remove(p, _) | HExprKind::WriteBytes { place: p, .. }, .. }) => written.push(p.local),
+            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::Sort(p, _) | HExprKind::Remove(p, _) | HExprKind::WriteBytes { place: p, .. }, .. }) => written.push(p.local),
             // Assigning a whole new array may share it with another.
             Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) => uses.push(*local),
             Node::Expr(HExpr { kind: HExprKind::Local(x), .. }) => uses.push(*x),

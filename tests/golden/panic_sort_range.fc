@@ -1,0 +1,6 @@
+# A range outside the array (ADR 0110) panics before anything moves.
+fn main() {
+    mut xs = [3, 2, 1]
+    print("before")
+    xs.sort(1..4)
+}

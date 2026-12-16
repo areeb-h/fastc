@@ -156,7 +156,7 @@ impl Scan<'_> {
         let mut found = Vec::new();
         walk_expr(e, &mut |n| match n {
             Walked::Expr(x) => match &x.kind {
-                HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::Remove(p, _)
+                HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::Sort(p, _) | HExprKind::Remove(p, _)
                 | HExprKind::WriteBytes { place: p, .. } if p.local == b => {
                     found.push(Keep::Written(line));
                 }

@@ -1,0 +1,58 @@
+# FastBio-style k-mer counting: 2-bit codes of every k-mer packed into a
+# [u32] bucketed by the k-mer's first 4 bases, filled in two passes, then
+# each bucket sorted in place and runs counted.
+
+fn main() {
+    n = 8000000
+    k = 15
+    mask = (1 << (2 * k)) - 1
+    shift = 2 * (k - 4)
+    # A deterministic sequence of bases 0..3 with some repeats.
+    mut seq: [byte] = [0.to(byte)].repeat(n)
+    mut x = 246353424
+    for i in 0..n {
+        x = (x * 48271) % 2147483647
+        seq[i] = ((x // 1024) % 4).to(byte)
+    }
+    for i in 0..n // 10 {
+        seq[i + n // 2] = seq[i]
+    }
+    # Pass 1: how many k-mers each bucket holds.
+    mut starts = [0].repeat(257)
+    mut code = 0
+    for i in 0..n {
+        code = ((code << 2) | seq[i].to(int)) & mask
+        if i >= k - 1 {
+            starts[(code >> shift) + 1] += 1
+        }
+    }
+    for b in 0..256 {
+        starts[b + 1] += starts[b]
+    }
+    # Pass 2: each code into its bucket.
+    mut fill = starts.copy()
+    mut codes: [u32] = [0.to(u32)].repeat(starts[256])
+    code = 0
+    for i in 0..n {
+        code = ((code << 2) | seq[i].to(int)) & mask
+        if i >= k - 1 {
+            b = code >> shift
+            codes[fill[b]] = code.to(u32)
+            fill[b] += 1
+        }
+    }
+
+    mut distinct = 0
+    mut most = 0
+    mut run = 0
+    for i in 0..codes.count() {
+        if i > 0 and codes[i] == codes[i - 1] {
+            run += 1
+        } else {
+            distinct += 1
+            run = 1
+        }
+        most = most.max(run)
+    }
+    print(codes.count(), distinct, most)
+}

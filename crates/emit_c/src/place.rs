@@ -257,6 +257,25 @@ impl Gen<'_> {
         V::plain("/* nothing */")
     }
 
+    /// `xs.sort()` or `xs.sort(lo..hi)` (ADR 0110): the range checked once,
+    /// the array made unshared, then its elements sorted where they are.
+    pub(crate) fn place_sort(&mut self, place: &Place, range: Option<&[HExpr; 2]>) -> V {
+        let idx = self.place_indices(place);
+        let (lo, hi) = match range {
+            Some([lo, hi]) => (self.expr(lo).c, self.expr(hi).c),
+            None => ("0".to_string(), "0".to_string()),
+        };
+        let (lv, ty) = self.place_walk(place, &idx);
+        let Ty::Array(elem) = &ty else { unreachable!("sort on an array") };
+        let sort = self.sort_fn(elem);
+        let (p, n) = (self.tmp(), self.tmp());
+        self.line(format!("size_t {n};"));
+        let whole = if range.is_none() { "true" } else { "false" };
+        self.line(format!("void *{p} = fc_arr_sort_span(&({lv}), {lo}, {hi}, {whole}, &{n}, FC_LOC);"));
+        self.line(format!("if ({p}) {sort}({p}, {n}, FC_LOC);"));
+        V::plain("/* nothing */")
+    }
+
     pub(crate) fn place_pop(&mut self, place: &Place, ty: &Ty) -> V {
         let idx = self.place_indices(place);
         let (lv, _) = self.place_walk(place, &idx);

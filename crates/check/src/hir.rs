@@ -792,6 +792,10 @@ pub enum HExprKind {
     /// `xs.truncate(n)`: keeps the first `n` elements (all, when there are
     /// fewer); a negative `n` panics.
     Truncate(Place, Box<HExpr>),
+    /// `xs.sort()` or `xs.sort(a..b)` (ADR 0110): the place's elements,
+    /// or those at `a` up to `b`, sorted in place by `<`. The range is
+    /// checked once, before anything moves.
+    Sort(Place, Option<Box<[HExpr; 2]>>),
     /// `m.remove(k)`: the removed value, a `V?`.
     Remove(Place, Box<HExpr>),
     /// `data.write_le(at, v)`, or `data.push_le(v)` without `at` (ADR

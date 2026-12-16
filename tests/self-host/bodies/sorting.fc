@@ -1,0 +1,15 @@
+# ADR 0110: `xs.sort()` and `xs.sort(a..b)` on array places.
+type Counts(seen: [int])
+
+fn main() {
+    mut xs = [3, 1, 2]
+    xs.sort()
+    xs.sort(1..xs.count())
+    mut c = Counts(seen: [2, 1])
+    c.seen.sort(0..2)
+    mut grid = [["b", "a"]]
+    grid[0].sort()
+    mut pairs = [(2, 1.5), (1, 0.5)]
+    pairs.sort()
+    print(xs, c.seen, grid, pairs)
+}

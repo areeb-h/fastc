@@ -1,0 +1,20 @@
+# `xs.sort()` (ADR 0110) changes a `mut` array of elements `<` orders,
+# and takes nothing or a range that leaves out its end.
+type Point(x: int, y: int)
+
+fn main() {
+    fixed = [3, 1]
+    fixed.sort()
+    [3, 1].sort()
+    mut points = [Point(x: 1, y: 2)]
+    points.sort()
+    mut nested = [[2], [1]]
+    nested.sort()
+    mut xs = [3, 2, 1]
+    xs.sort(0..=1)
+    xs.sort(1)
+    xs.sort(0, 2)
+    xs.sort(from: 0)
+    xs.sort(0.."2")
+    print(xs.sort())
+}

@@ -107,6 +107,7 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
         XAppend => "append {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
         XPop => "pop {place_text(h, t, kid(h, n, 0))}"
         XTruncate => "truncate {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
+        XSort => if n.count == 1 then "sort {place_text(h, t, kid(h, n, 0))}" else "sort {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))} {expr(h, t, kid(h, n, 2))}"
         XRemove => "remove {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
         XMap => {
             mut parts: [str] = []

@@ -1,0 +1,40 @@
+# `xs.sort()` and `xs.sort(a..b)` (ADR 0110) against `sort_by`, the stable
+# sort that copies, for 300 sizes of ints, floats and strings with many
+# ties, whole and in a range.
+fn main() {
+    mut seed = 7
+    mut bad = 0
+    for n in 0..300 {
+        mut xs: [int] = []
+        mut fs: [float] = []
+        mut ss: [str] = []
+        for _i in 0..n {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            v = (seed // 16) % (n // 3 + 2)
+            xs.push(v)
+            fs.push(v.to_float() / 3.0)
+            ss.push("k{v}")
+        }
+        want = xs.sort_by(x => x)
+        mut got = xs
+        got.sort()
+        if got != want { bad += 1 }
+        wf = fs.sort_by(x => x)
+        fs.sort()
+        if fs != wf { bad += 1 }
+        ws = ss.sort_by(x => x)
+        ss.sort()
+        if ss != ws { bad += 1 }
+        lo = n // 4
+        hi = n - n // 5
+        mut part = xs
+        part.sort(lo..hi)
+        mut whole = xs[0..lo]
+        whole.append(xs[lo..hi].sort_by(x => x))
+        whole.append(xs[hi..n])
+        if part != whole {
+            bad += 1
+        }
+    }
+    print("mismatches:", bad)
+}

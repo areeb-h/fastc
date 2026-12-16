@@ -54,6 +54,7 @@ mod fail;
 mod lambda;
 pub use lambda::each_signature;
 mod map;
+mod sort;
 mod extern_fn;
 mod qualified;
 pub use map::map_signature;

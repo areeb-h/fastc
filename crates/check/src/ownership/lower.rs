@@ -357,6 +357,11 @@ impl<'a> Lower<'a> {
                 seq(vec![v, self.place(place)])
             }
             HExprKind::Pop(place) => self.place(place),
+            HExprKind::Sort(place, range) => {
+                let mut nodes: Vec<Node> = range.iter().flat_map(|r| r.iter()).map(|n| self.expr(n)).collect();
+                nodes.push(self.place(place));
+                seq(nodes)
+            }
             HExprKind::WriteBytes { place, at, value, .. } => {
                 let mut nodes: Vec<Node> = at.iter().map(|a| self.expr(a)).collect();
                 nodes.push(self.expr(value));

@@ -87,6 +87,7 @@ requirements, none of which the entry has been audited against yet.
 | `array_truncate` | Experimental | Preview checklist (ADR 0075) |
 | `array_contains` | Experimental | Preview checklist (ADR 0090) |
 | `array_ends` | Experimental | Preview checklist (ADR 0108): `xs.first()`, `xs.last()` (`T?`, refused on `[T?]`) and `xs.flatten()` on `[[T]]` |
+| `array_sort` | Experimental | Preview checklist (ADR 0110): `xs.sort()` and `xs.sort(a..b)` in place on a `mut` array `<` orders; not stable |
 | `number_min_max` | Experimental | Preview checklist (ADR 0092) |
 | `tuple_assignment` | Experimental | Preview checklist (ADR 0102) |
 | `stderr_print` | Experimental | Preview checklist (ADR 0081) |

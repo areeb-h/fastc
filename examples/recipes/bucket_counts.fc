@@ -1,0 +1,63 @@
+# Counting repeated codes in a large array without building a map or a
+# sorted copy (ADR 0110): codes are placed into buckets by their top bits
+# in two passes, each bucket is sorted in place with `xs.sort(a..b)`, and
+# equal codes are then neighbours. Memory is the codes array and one
+# count per bucket.
+fn bucket_starts(codes: [u32], shift: int, buckets: int) -> [int] {
+    mut starts = [0].repeat(buckets + 1)
+    for c in codes {
+        starts[(c.to(int) >> shift) + 1] += 1
+    }
+    for b in 0..buckets {
+        starts[b + 1] += starts[b]
+    }
+    starts
+}
+
+# How many distinct codes there are, and the most times one appears.
+fn counts(codes: [u32], shift: int, buckets: int) -> (int, int) {
+    starts = bucket_starts(codes, shift, buckets)
+    mut next = starts.copy()
+    mut placed: [u32] = [0.to(u32)].repeat(codes.count())
+    for c in codes {
+        b = c.to(int) >> shift
+        placed[next[b]] = c
+        next[b] += 1
+    }
+    for b in 0..buckets {
+        placed.sort(starts[b]..starts[b + 1])
+    }
+    mut distinct = 0
+    mut most = 0
+    mut run = 0
+    for i in 0..placed.count() {
+        if i > 0 and placed[i] == placed[i - 1] {
+            run += 1
+        } else {
+            distinct += 1
+            run = 1
+        }
+        most = most.max(run)
+    }
+    (distinct, most)
+}
+
+fn main() {
+    codes: [u32] = [900, 17, 300, 17, 65000, 900, 17, 4]
+    (distinct, most) = counts(codes, 8, 256)
+    print(distinct, most)
+}
+
+test "every code once" {
+    assert counts([5, 3, 1], 8, 256) == (3, 1)
+}
+
+test "one bucket holds every repeat" {
+    assert counts([7, 7, 7, 300, 7], 8, 256) == (2, 4)
+}
+
+test "a range sorts only its part" {
+    mut xs = [9, 8, 7, 6, 5]
+    xs.sort(1..4)
+    assert xs == [9, 6, 7, 8, 5]
+}

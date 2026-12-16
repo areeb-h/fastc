@@ -267,6 +267,8 @@ fn expr(e: &HExpr) -> String {
         HExprKind::Append(p, x) => format!("append {} {}", place_text(p), expr(x)),
         HExprKind::Pop(p) => format!("pop {}", place_text(p)),
         HExprKind::Truncate(p, x) => format!("truncate {} {}", place_text(p), expr(x)),
+        HExprKind::Sort(p, None) => format!("sort {}", place_text(p)),
+        HExprKind::Sort(p, Some(r)) => format!("sort {} {} {}", place_text(p), expr(&r[0]), expr(&r[1])),
         HExprKind::Remove(p, x) => format!("remove {} {}", place_text(p), expr(x)),
         HExprKind::Inline { binds, body } => format!("inline {} {}", binds.iter().map(|(l, v)| format!("{l}={}", expr(v))).collect::<Vec<_>>().join(" "), expr(body)),
         HExprKind::Each { op, arr, init, lambda: l } => format!("each {op:?} {}{} {}", expr(arr), init.as_ref().map_or(String::new(), |i| format!(" {}", expr(i))), lambda(l)),

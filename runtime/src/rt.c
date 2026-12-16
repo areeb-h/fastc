@@ -852,6 +852,20 @@ FcArr *fc_arr_sort_by(const FcArr *a, const FcArr *keys, FcKeyCmp cmp, const cha
     return r;
 }
 
+void *fc_arr_sort_span(FcArr **slot, i64 lo, i64 hi, bool whole, usize *n, const char *f, int l) {
+    usize len = (*slot)->len;
+    if (whole) {
+        lo = 0;
+        hi = (i64)len;
+    } else if (lo < 0 || hi < lo || (u64)hi > len) {
+        fc_panic(f, l, "sort(%lld..%lld) out of bounds (count %zu)", (long long)lo, (long long)hi, len);
+    }
+    *n = (usize)(hi - lo);
+    if (*n < 2) return NULL;
+    fc_arr_unique(slot);
+    return (char *)(*slot)->data + (usize)lo * fc_type_size(fc_arr_et(*slot));
+}
+
 FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l) {
     if (n < 0) fc_panic(f, l, "take(%lld): the count can't be negative", (long long)n);
     usize k = (u64)n < a->len ? (usize)n : a->len, es = fc_type_size(fc_arr_et(a));
