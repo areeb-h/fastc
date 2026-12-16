@@ -180,7 +180,7 @@ pub fn narrow_local_arrays_with_pipelines(f: &HFn, local_mut: &[bool], pipelines
                 }
             }
         }
-        Node::Expr(HExpr { kind: HExprKind::Pop(p) | HExprKind::Truncate(p, _), .. }) => {
+        Node::Expr(HExpr { kind: HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::Sort(p, _), .. }) => {
             candidates.remove(&p.local);
         }
         // Closures may capture locals; decline until captures are modeled.

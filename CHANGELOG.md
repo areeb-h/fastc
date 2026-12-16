@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added (ADR 0110 A1)
+
+- `xs.sort()` and `xs.sort(a..b)` (experimental) sort a `mut` array, or
+  the elements at a up to b - 1, in place by `<`: no copy, not stable,
+  the range checked once (outside the array it panics), and a NaN
+  panics as it does in other float orderings. Each element type gets a
+  typed introsort from the runtime, O(n log n) always. In the
+  bench/kmer_sort program, per-bucket sorting takes 0.417 s against
+  0.551 s for a hand-written Fastc quicksort, and a whole-array sort
+  peaks at 41.7 MB against 229.7 MB with `sort_by` (best of 5; see the
+  ADR). A function named `sort` that takes the array is still the one
+  called. New recipe `bucket_counts`.
+
 ### Fixed
 
 - `fastc explain sql` names a PostgreSQL database's engine in its text

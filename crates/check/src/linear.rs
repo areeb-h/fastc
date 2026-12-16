@@ -579,6 +579,12 @@ impl Check<'_> {
                 self.steps(&place.path, st, line);
                 self.expr(n, st, line, Pos::Read);
             }
+            HExprKind::Sort(place, range) => {
+                self.steps(&place.path, st, line);
+                for n in range.iter().flat_map(|r| r.iter()) {
+                    self.expr(n, st, line, Pos::Read);
+                }
+            }
             HExprKind::WriteBytes { place, at, value, .. } => {
                 self.steps(&place.path, st, line);
                 if let Some(at) = at {

@@ -10,7 +10,7 @@
 //!   compiled code: formatted (interpolation, `print`, std.log), compared,
 //!   used as a map key, passed to C or to a builtin other than the few
 //!   that only move values (`count`, `enumerate`, `take`, slices, `copy`,
-//!   `repeat`), or sorted by;
+//!   `repeat`), sorted by, or sorted in place (`xs.sort()`);
 //! - it is in an error type, which the runtime prints whole when the
 //!   error leaves `main` or a test.
 //!
@@ -95,6 +95,11 @@ impl Reads<'_> {
                 }
             }
             HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _) => self.place(p, f),
+            // `xs.sort()` compares its elements whole (ADR 0110).
+            HExprKind::Sort(p, _) => {
+                self.place(p, f);
+                self.all(&f.locals[p.local].ty);
+            }
             _ => {}
         }
     }

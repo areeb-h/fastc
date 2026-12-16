@@ -166,6 +166,9 @@ fn simple_signatures(ty: &Ty) -> String {
             if matches!(*name, "first" | "last") {
                 return Some(format!(r#"{{"name":"{name}","parameters":"","returns":"{}?","mutable":false,"example":"x.{name}()"}}"#, elem.name()));
             }
+            if *name == "sort" {
+                return Some(format!(r#"{{"name":"sort","parameters":"range: a..b (optional)","returns":"unit","mutable":true,"constraints":"{} must be orderable","example":"x.sort()"}}"#, elem.name()));
+            }
             if *name == "flatten" {
                 return Some(format!(r#"{{"name":"flatten","parameters":"","returns":"{}","mutable":false,"example":"x.flatten()"}}"#, elem.name()));
             }

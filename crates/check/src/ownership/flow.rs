@@ -268,6 +268,12 @@ impl<'a> Flow<'a> {
                 self.value(n, Dest::None);
                 self.place(place);
             }
+            HExprKind::Sort(place, range) => {
+                for n in range.iter().flat_map(|r| r.iter()) {
+                    self.value(n, Dest::None);
+                }
+                self.place(place);
+            }
             HExprKind::WriteBytes { place, at, value, .. } => {
                 if let Some(at) = at {
                     self.value(at, Dest::None);

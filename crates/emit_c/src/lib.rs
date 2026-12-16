@@ -408,6 +408,8 @@ struct Gen<'a> {
     empty_maps: HashMap<Ty, String>,
     /// `sort_by`'s comparison for each key type.
     key_cmps: HashMap<Ty, String>,
+    /// `xs.sort()`'s typed sort for each element type (ADR 0110).
+    sorts: HashMap<Ty, String>,
     /// Unnamed types (`T?`, error unions, results) by first use.
     anon: RefCell<Anon>,
     out: String,
@@ -501,6 +503,7 @@ impl<'a> Gen<'a> {
             ty_descs: HashMap::new(),
             empty_maps: HashMap::new(),
             key_cmps: HashMap::new(),
+            sorts: HashMap::new(),
             anon: RefCell::new(Anon::with_canonical(canonical)),
             out: String::new(),
             indent: 0,

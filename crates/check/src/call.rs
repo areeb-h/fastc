@@ -269,6 +269,11 @@ impl Checker<'_> {
                 return result;
             }
         }
+        if name == "sort" && named.is_empty() && Self::is_place(recv) && !given_targs {
+            if let Some(result) = self.array_sort(cx, recv, args, span) {
+                return result;
+            }
+        }
         if name == "remove" && Self::is_place(recv) && !given_targs {
             if let Some(result) = self.map_remove(cx, recv, args, span) {
                 return result;
@@ -377,6 +382,10 @@ impl Checker<'_> {
                 _ => "array",
             };
             self.err(recv.span, format!("`.{name}()` changes its {what}, so it needs a variable"), format!("bind it first: `mut x = …` then `x.{name}(…)`"));
+            return err;
+        }
+        if let (Ty::Array(_), "sort", None) = (&rty, name, ufcs) {
+            self.err(recv.span, "`.sort()` changes its array, so it needs a variable", "bind it first: `mut x = …` then `x.sort()`; `xs.sort_by(x => x)` gives a sorted copy");
             return err;
         }
         if let Some(result) = self.map_method(cx, r.clone(), name, args, span) {
@@ -649,6 +658,10 @@ pub fn methods_of(t: &Ty) -> Vec<&'static str> {
     // ADR 0108: the ends of an array whose elements aren't optional, and
     // an array of arrays joined.
     if let Ty::Array(e) = t {
+        // ADR 0110: sorted in place when `<` orders its elements.
+        if e.ordered() {
+            methods.push("sort");
+        }
         if !matches!(**e, Ty::Opt(_)) {
             methods.extend(["first", "last"]);
         }

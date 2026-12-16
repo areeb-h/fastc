@@ -270,7 +270,7 @@ fn pure_in(e: &HExpr, nan_ok: bool) -> Result<(), Impure> {
         | HExprKind::Inline { .. } => Err(Impure::Calls),
         HExprKind::Interp(_) | HExprKind::Array(_) | HExprKind::Map(_) | HExprKind::Tuple(_) | HExprKind::Record { .. }
         | HExprKind::Variant { .. } | HExprKind::Each { .. } | HExprKind::Builtin(..) | HExprKind::Push(..)
-        | HExprKind::Append(..) | HExprKind::Pop(_) | HExprKind::Truncate(..) | HExprKind::Remove(..) | HExprKind::WriteBytes { .. } | HExprKind::Lambda(_) | HExprKind::MakeFn(..)
+        | HExprKind::Append(..) | HExprKind::Pop(_) | HExprKind::Truncate(..) | HExprKind::Sort(..) | HExprKind::Remove(..) | HExprKind::WriteBytes { .. } | HExprKind::Lambda(_) | HExprKind::MakeFn(..)
         | HExprKind::LogWrite(_) | HExprKind::ApiDoc(_) => Err(Impure::Allocates),
         _ => Err(Impure::Unproven),
     }

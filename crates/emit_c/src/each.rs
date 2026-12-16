@@ -365,6 +365,28 @@ impl Gen<'_> {
         V { c: r, owned: true }
     }
 
+    /// The in-place sort `xs.sort()` uses for elements of type `t` (ADR
+    /// 0110), made once per type from the runtime's FC_SORT_DEFINE with the
+    /// language's `<` for `t`: plain for integers, NaN-checked for floats.
+    pub(crate) fn sort_fn(&mut self, t: &Ty) -> String {
+        if let Some(n) = self.sorts.get(t) {
+            return n.clone();
+        }
+        let n = format!("fsort{}", self.sorts.len());
+        let ct = self.ctype(t);
+        let less = match t {
+            Ty::Float => "fc_flt(x, y, f, l)".to_string(),
+            Ty::Str => "(fc_str_cmp(x, y) < 0)".to_string(),
+            Ty::Tuple(_) => format!("({}_cmp(x, y, f, l) < 0)", self.anon(t)),
+            Ty::Record(r) => format!("({}_cmp(x, y, f, l) < 0)", r.c),
+            _ => "((x) < (y))".to_string(),
+        };
+        let _ = writeln!(self.statics, "#define {n}_less(x, y) {less}");
+        let _ = writeln!(self.statics, "FC_SORT_DEFINE({n}, {ct}, {n}_less) /* {} */", t.name());
+        self.sorts.insert(t.clone(), n.clone());
+        n
+    }
+
     /// The comparison `sort_by` uses for keys of type `k`, made once per type.
     fn key_cmp(&mut self, k: &Ty) -> String {
         if let Some(n) = self.key_cmps.get(k) {

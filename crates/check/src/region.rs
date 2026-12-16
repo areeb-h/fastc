@@ -196,7 +196,7 @@ impl Escapes<'_> {
     fn expr(&self, e: &HExpr) -> Vec<Found> {
         let named = |g: usize| ownership::dump::function_name(&self.prog.fns[g]);
         match &e.kind {
-            HExprKind::Push(place, _) | HExprKind::Append(place, _) | HExprKind::Pop(place) | HExprKind::Truncate(place, _) | HExprKind::Remove(place, _)
+            HExprKind::Push(place, _) | HExprKind::Append(place, _) | HExprKind::Pop(place) | HExprKind::Truncate(place, _) | HExprKind::Sort(place, _) | HExprKind::Remove(place, _)
             | HExprKind::WriteBytes { place, .. }
                 if self.older(place.local) => vec![Found::Changed(place.local, "storage")],
             HExprKind::Try(inner) if matches!(&inner.ty, Ty::Fail(_, errs) if errs.iter().any(Ty::needs_drop))

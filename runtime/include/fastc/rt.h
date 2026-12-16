@@ -662,6 +662,66 @@ f64    fc_arr_sum_float(const FcArr *a);
  * element i and stable among equal keys. */
 typedef int (*FcKeyCmp)(const void *keys, usize a, usize b, const char *f, int l);
 FcArr *fc_arr_sort_by(const FcArr *a, const FcArr *keys, FcKeyCmp cmp, const char *f, int l);
+/* `xs.sort()` and `xs.sort(lo..hi)` (ADR 0110): checks lo..hi against the
+ * count once (whole = the whole array), makes *slot unshared and gives
+ * where element lo starts, with *n the count to sort; NULL when fewer than
+ * two elements are in range, as nothing then moves. */
+void *fc_arr_sort_span(FcArr **slot, i64 lo, i64 hi, bool whole, usize *n, const char *f, int l);
+/* An in-place introsort of n elements of C type T, `LESS(x, y)` being the
+ * language's `<` for them (f and l in scope, for a NaN's panic):
+ * quicksort with a median-of-three pivot, heapsort past 2*log2(n) levels,
+ * insertion sort for 16 or fewer. Not stable; O(n log n) always, and
+ * recursion only into the smaller side, so at most log2(n) deep. Elements
+ * are moved, never copied or dropped: the array owns the same values. */
+#define FC_SORT_SWAP(T, x, y) do { T fc_t_ = (x); (x) = (y); (y) = fc_t_; } while (0)
+#define FC_SORT_DEFINE(name, T, LESS) \
+static void name##_ins(T *a, usize n, const char *f, int l) { \
+    (void)f; (void)l; \
+    for (usize i = 1; i < n; i++) { \
+        T x = a[i]; usize j = i; \
+        while (j > 0 && LESS(x, a[j - 1])) { a[j] = a[j - 1]; j--; } \
+        a[j] = x; \
+    } \
+} \
+static void name##_sift(T *a, usize i, usize n, const char *f, int l) { \
+    (void)f; (void)l; \
+    for (;;) { \
+        usize c = 2 * i + 1; \
+        if (c >= n) return; \
+        if (c + 1 < n && LESS(a[c], a[c + 1])) c++; \
+        if (!LESS(a[i], a[c])) return; \
+        FC_SORT_SWAP(T, a[i], a[c]); i = c; \
+    } \
+} \
+static void name##_intro(T *a, usize n, int depth, const char *f, int l) { \
+    while (n > 16) { \
+        if (depth-- == 0) { \
+            for (usize i = n / 2; i-- > 0;) name##_sift(a, i, n, f, l); \
+            for (usize e = n - 1; e > 0; e--) { FC_SORT_SWAP(T, a[0], a[e]); name##_sift(a, 0, e, f, l); } \
+            return; \
+        } \
+        usize m = n / 2; \
+        if (LESS(a[m], a[0])) FC_SORT_SWAP(T, a[m], a[0]); \
+        if (LESS(a[n - 1], a[m])) { FC_SORT_SWAP(T, a[n - 1], a[m]); if (LESS(a[m], a[0])) FC_SORT_SWAP(T, a[m], a[0]); } \
+        T p = a[m]; \
+        usize i = 0, j = n - 1; \
+        for (;;) { /* Hoare: a[0] <= p <= a[n-1] stop both scans */ \
+            while (LESS(a[i], p)) i++; \
+            while (LESS(p, a[j])) j--; \
+            if (i >= j) break; \
+            FC_SORT_SWAP(T, a[i], a[j]); i++; j--; \
+        } \
+        usize left = j + 1; /* [0, left) <= p <= [left, n), both non-empty */ \
+        if (left < n - left) { name##_intro(a, left, depth, f, l); a += left; n -= left; } \
+        else { name##_intro(a + left, n - left, depth, f, l); n = left; } \
+    } \
+    name##_ins(a, n, f, l); \
+} \
+static __attribute__((unused)) void name(T *a, usize n, const char *f, int l) { \
+    int depth = 0; \
+    for (usize k = n; k > 1; k >>= 1) depth += 2; \
+    name##_intro(a, n, depth, f, l); \
+}
 
 static inline FcArr *fc_arr_retain(FcArr *a) {
     FC_OWN_COUNT(retain_calls);

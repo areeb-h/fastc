@@ -226,6 +226,7 @@ impl Calls {
             Push(p,v) | Append(p,v) | Remove(p,v) => { self.place(p); self.expr(v); }
             Pop(p) => self.place(p),
             Truncate(p, n) => { self.place(p); self.expr(n); }
+            Sort(p, range) => { self.place(p); for n in range.iter().flat_map(|r| r.iter()) { self.expr(n); } }
             WriteBytes { place, at, value, .. } => {
                 self.place(place);
                 if let std::option::Option::Some(a) = at { self.expr(a); }

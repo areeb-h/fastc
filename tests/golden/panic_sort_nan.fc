@@ -1,0 +1,7 @@
+# NaN has no place in `<` order, so sorting floats holding one panics,
+# as comparing it with `<` does.
+fn main() {
+    mut xs = [1.0, 0.0 / 0.0, 2.0]
+    print("before")
+    xs.sort()
+}

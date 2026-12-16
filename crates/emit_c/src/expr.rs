@@ -191,6 +191,7 @@ impl Gen<'_> {
             HExprKind::Append(place, xs) => self.place_append(place, xs),
             HExprKind::Pop(place) => self.place_pop(place, &e.ty),
             HExprKind::Truncate(place, n) => self.place_truncate(place, n),
+            HExprKind::Sort(place, range) => self.place_sort(place, range.as_deref()),
             HExprKind::Remove(place, key) => self.place_remove(place, key, &e.ty),
             HExprKind::Map(entries) => self.map_value(&e.ty, entries),
             HExprKind::Key { map, key } => {

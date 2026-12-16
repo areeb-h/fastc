@@ -88,6 +88,7 @@ export type HK = XInt
     | XAppend
     | XPop
     | XTruncate
+    | XSort
     | XRemove
     | XEach
     | XMakeFn
@@ -118,7 +119,8 @@ export type HK = XInt
 # (1), or a block and its value (2). Patterns (hir.rs's `HPat`, `Pt…`):
 # a name's local; an int's value; a range's low, high and inclusiveness;
 # a bool's 0 or 1; a string's entry in `strs`; a variant's tag, its kids
-# `XFieldVal`s; `|`'s alternatives; a present value's pattern. A place (`XPlace`) is its
+# `XFieldVal`s; `|`'s alternatives; a present value's pattern. `XSort`
+# (ADR 0110) is its place, then a range's start and end when it has one. A place (`XPlace`) is its
 # local and its steps, each a field's number or an index or key below it;
 # `SPlaceSet` and `SPlaceCompound` hold a place and the value. A lambda
 # (`XLambda`) is its parameters' `XLocal`s and its body; `XEach` (an
@@ -2098,8 +2100,8 @@ fn field_of(b: mut B, t: mut Types, ty: int, nm: str, start: int, end: int) -> (
 
 # call.rs's `methods_of`: the builtin methods of a receiver, for help.
 # call.rs's `methods_of`: ADR 0108's `first` and `last` on an array
-# whose elements aren't optional, and `flatten` on an array of arrays,
-# in order among the others.
+# whose elements aren't optional, `flatten` on an array of arrays, and
+# ADR 0110's `sort` on an array `<` orders, in order among the others.
 fn methods_of(t: Types, ty: int) -> [str] {
     base = base_methods(t, ty)
     if kind(t, ty) != KArray {
@@ -2114,6 +2116,10 @@ fn methods_of(t: Types, ty: int) -> [str] {
     if kind(t, e) == KArray {
         extra.push("flatten")
     }
+    if ordered(t, e) {
+        extra.push("sort")
+    }
+    extra.sort()
     mut out: [str] = []
     mut j = 0
     for m in base {
@@ -4387,6 +4393,12 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
             return done
         }
     }
+    if place_like and nm == "sort" and named.count() == 0 {
+        done = array_sort(b, t, recv, args, n.start, n.end)
+        if done >= 0 {
+            return done
+        }
+    }
     if place_like and nm == "remove" {
         done = map_remove(b, t, recv, args, n.start, n.end)
         if done >= 0 {
@@ -4426,6 +4438,10 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
     if changes {
         what = if rty == t_str() then "string" else if rk == KMap then "map" else "array"
         report(b, rn.start, rn.end, "`.{nm}()` changes its {what}, so it needs a variable", "bind it first: `mut x = …` then `x.{nm}(…)`")
+        return broken(b)
+    }
+    if rk == KArray and nm == "sort" and ufcs < 0 {
+        report(b, rn.start, rn.end, "`.sort()` changes its array, so it needs a variable", "bind it first: `mut x = …` then `x.sort()`; `xs.sort_by(x => x)` gives a sorted copy")
         return broken(b)
     }
     if rk == KMap {
@@ -4721,6 +4737,63 @@ fn push_pop(b: mut B, t: mut Types, recv: int, nm: str, args: [int], start: int,
         return broken(b)
     }
     mk(b, XPop, kid(t, ty, 0), 0, 0, 0, 0, [at])
+}
+
+# sort.rs's `array_sort` (ADR 0110): `place.sort()` or `place.sort(a..b)`;
+# -1 when the place isn't an array or a function named `sort` takes it.
+fn array_sort(b: mut B, t: mut Types, recv: int, args: [int], start: int, end: int) -> int {
+    mut steps: [int] = []
+    (local, ty) = place(b, t, recv, steps)
+    if local < 0 {
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
+    if kind(t, ty) != KArray {
+        return -1
+    }
+    own = b.c.fn_index.get("sort") catch -1
+    if own >= 0 and takes_receiver(b, t, own, ty, false) {
+        return -1
+    }
+    b.locals[local].used = true
+    rn = node(b, recv)
+    e = kid(t, ty, 0)
+    if not ordered(t, e) {
+        report(b, rn.start, rn.end, "`.sort()` orders elements with `<`, and {name(t, e)} can't be compared that way", "ints, floats, strs and tuples of them can; for others, sort a copy by a key: `xs = xs.sort_by(x => key)`")
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
+    mut bounds: [int] = []
+    if args.count() == 1 and node(b, args[0]).kind == Range {
+        an = node(b, args[0])
+        if an.value != 0 {
+            report(b, an.start, an.end, "`.sort()` takes a range that leaves out its end", "write `xs.sort(a..b)`, which sorts the elements at a up to b - 1")
+            return broken(b)
+        }
+        (s, f) = (child(b, args[0], 0), child(b, args[0], 1))
+        (sn, fnode) = (node(b, s), node(b, f))
+        lo = expr(b, t, s, t_int())
+        bounds.push(fit(b, t, lo, t_int(), sn.start, sn.end, "the start of the range to sort"))
+        hi = expr(b, t, f, t_int())
+        bounds.push(fit(b, t, hi, t_int(), fnode.start, fnode.end, "the end of the range to sort"))
+    } else if args.count() > 0 {
+        report(b, start, end, "`.sort()` takes nothing, or the range of elements to sort", "like `xs.sort()`, or `xs.sort(2..5)` for the elements at 2, 3 and 4")
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
+    if not changeable(b, t, local, rn.start, rn.end, "sort") {
+        return broken(b)
+    }
+    at = mk(b, XPlace, 0, local, 0, 0, 0, steps)
+    mut kids = [at]
+    kids.append(bounds)
+    mk(b, XSort, t_unit(), 0, 0, 0, 0, kids)
 }
 
 # map.rs's `map_remove`: `place.remove(k)`; -1 when the place isn't a map.
