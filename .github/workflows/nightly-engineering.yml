@@ -1,0 +1,58 @@
+name: 0.3.0 nightly engineering checks
+on:
+  push:
+    branches: [engineering/parallel-selfhost]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nightly-engineering-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  timer-queue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify workflow policy
+        run: python3 scripts/security-lint.py
+      - name: Timer queue under optimized and sanitized builds
+        env:
+          CC: ${{ matrix.cc }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/nightly-timers
+          "$CC" -std=c11 -Wall -Wextra -Werror -O3 -I runtime/include runtime/tests/task_timers.c -o target/nightly-timers/optimized
+          target/nightly-timers/optimized
+          "$CC" -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -I runtime/include runtime/tests/task_timers.c -o target/nightly-timers/sanitized
+          target/nightly-timers/sanitized
+  compiler-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare pinned toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libsqlite3-dev
+      - name: C1 and nine self-host parity checks
+        run: bash scripts/parallel-selfhost-baseline.sh
+      - name: Upload baseline evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: parallel-selfhost-baseline
+          path: target/parallel-selfhost/
+          if-no-files-found: warn
+      - name: Assertion regression suite
+        run: cargo test --locked -p fastc --test testing
