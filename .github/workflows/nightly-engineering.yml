@@ -24,16 +24,10 @@ jobs:
         run: python3 scripts/security-lint.py
       - name: Regression gate decision controls
         run: python3 scripts/nightly-regression.py --self-test
-      - name: Timer queue under optimized and sanitized builds
+      - name: Scheduler components under optimized and sanitized builds
         env:
           CC: ${{ matrix.cc }}
-        run: |
-          set -euo pipefail
-          mkdir -p target/nightly-timers
-          "$CC" -std=c11 -Wall -Wextra -Werror -O3 -I runtime/include runtime/tests/task_timers.c -o target/nightly-timers/optimized
-          target/nightly-timers/optimized
-          "$CC" -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -I runtime/include runtime/tests/task_timers.c -o target/nightly-timers/sanitized
-          target/nightly-timers/sanitized
+        run: bash scripts/test-scheduler-components.sh
   compiler-baseline:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
