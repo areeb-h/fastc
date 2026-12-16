@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import platform
 import statistics
+import signal
 import subprocess
 import tempfile
 import time
@@ -78,10 +79,22 @@ def clean_env(cache):
 
 
 def checked(cmd, cwd, env, timeout=1800):
-    p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, timeout=timeout)
-    if p.returncode:
-        raise RuntimeError(f"{cmd!r} exited {p.returncode}: {p.stderr[-4000:]!r}")
-    return p
+    # Kill the entire process group on timeout, including a compiler's
+    # child processes or the program launched through GNU time.
+    with subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, start_new_session=True) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except BaseException:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
+            raise
+        if proc.returncode:
+            raise RuntimeError(f"{cmd!r} exited {proc.returncode}: {stderr[-4000:]!r}")
+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
 def measure(binary, cwd, env, usage):
