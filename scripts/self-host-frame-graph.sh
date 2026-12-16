@@ -12,5 +12,5 @@ target/release/fastc build compiler/frame_graph_dump.fc -o "$out/fastc"
 timeout 60s target/release/examples/frame_graph_dump > "$out/rust.txt"
 timeout 60s "$out/fastc" > "$out/fastc.txt"
 diff -u "$out/rust.txt" "$out/fastc.txt"
-test "$(wc -l < "$out/rust.txt")" -eq 4098
-printf 'self-hosted frame graph: 4096 exhaustive graphs/masks, malformed/duplicate edges and 50000-node chain match Rust\n'
+test "$(wc -l < "$out/rust.txt")" -eq 4099
+printf 'self-hosted frame graph: 4096 exhaustive graphs/masks, weighted bounds, malformed/duplicate edges, overflow and 50000-node chain match Rust\n'
