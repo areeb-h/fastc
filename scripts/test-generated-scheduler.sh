@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# C2b generated-frame integration, using the actual emitted C, not a mock.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+cc=${CC:-gcc}
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+
+cargo build --locked -p fastc --quiet
+cat > "$out/probe.fc" <<'FC'
+import std.memory
+import std.time.{sleep, milliseconds}
+
+fn probe_nap(x: int) -> int {
+    sleep(milliseconds(1))
+    x * 2
+}
+
+fn scheduled_probe(n: int) -> int {
+    mut b = memory.alloc(int, 3)
+    for i in 0..3 {
+        b[i] = n + i
+    }
+    mut total = 0
+    for x in b {
+        total += probe_nap(x)
+    }
+    memory.free(b)
+    total
+}
+
+fn main() {
+    print(scheduled_probe(11))
+}
+FC
+FASTC_FORCE_RESUMABLE=0 FASTC_STRICT=1 CC="$cc" \
+    target/debug/fastc explain-c "$out/probe.fc" > "$out/emitted.c"
+# The compiler's exact frame symbol is discovered from its definition.
+# Refuse unexpected shapes, rather than silently testing a different body.
+python3 - "$out/emitted.c" "$out/test.c" <<'PY'
+import pathlib
+import re
+import sys
+src = pathlib.Path(sys.argv[1]).read_text()
+names = re.findall(r"^typedef struct ([A-Za-z_][A-Za-z0-9_]*scheduled_probe_fn|scheduled_probe_fn)__frame \{$", src, re.M)
+assert len(names) == 1, names
+assert src.count("int main(void) {") == 1, "generated entry point changed"
+for suffix in ("__start", "__step", "__take", "__free"):
+    assert names[0] + suffix + "(" in src, suffix
+src = src.replace("int main(void) {", "int fastc_direct_main(void) {", 1)
+pathlib.Path(sys.argv[2]).write_text(src + "\n#define PROBE " + names[0] + '\n#include "task_generated.h"\n')
+PY
+for profile in optimized sanitized; do
+    flags=(-O3)
+    if [[ $profile == sanitized ]]; then
+        flags=(-O1 -g -DFC_DEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    fi
+    printf '%s / generated frames / %s\n' "$cc" "$profile"
+    "$cc" -std=gnu11 "${flags[@]}" -I "$root/runtime/include" -I "$root/std" -I "$root/runtime/tests" \
+        "$out/test.c" runtime/src/*.c -lm -o "$out/test"
+    timeout 30s "$out/test"
+done
