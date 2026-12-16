@@ -34,8 +34,21 @@ fn main() {
     print(scheduled_probe(11))
 }
 FC
-FASTC_FORCE_RESUMABLE=0 FASTC_STRICT=1 CC="$cc" \
+FASTC_RESEARCH_FRAME_BOUNDS=1 FASTC_FORCE_RESUMABLE=0 FASTC_STRICT=1 CC="$cc" \
     target/debug/fastc explain-c "$out/probe.fc" > "$out/emitted.c"
+FASTC_RESEARCH_FRAME_BOUNDS=0 FASTC_FORCE_RESUMABLE=0 FASTC_STRICT=1 CC="$cc" \
+    target/debug/fastc explain-c "$out/probe.fc" > "$out/ordinary.c"
+# Opt-in metadata may add only the marked section, not change any step,
+# frame layout, source diagnostics or the direct entry.
+python3 - "$out/emitted.c" "$out/ordinary.c" <<'PY'
+import pathlib
+import sys
+text = pathlib.Path(sys.argv[1]).read_text()
+plain = pathlib.Path(sys.argv[2]).read_text()
+start = text.index("\n/* Research C1 heap-frame chain bounds;")
+end = text.index("    return true;\n}\n", start) + len("    return true;\n}\n")
+assert text[:start] + text[end:] == plain, "metadata changed ordinary C"
+PY
 # The compiler's exact frame symbol is discovered from its definition.
 # Refuse unexpected shapes, rather than silently testing a different body.
 python3 - "$out/emitted.c" "$out/test.c" <<'PY'
