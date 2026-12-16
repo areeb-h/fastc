@@ -92,6 +92,9 @@ export type HK = XInt
     | XEach
     | XMakeFn
     | XLambda
+    | XLambdaArg
+    | XCallParam
+    | XCallFn
     | XTry
     | XCatch
     | SRaise
@@ -121,7 +124,10 @@ export type HK = XInt
 # (`XLambda`) is its parameters' `XLocal`s and its body; `XEach` (an
 # array method taking a function, `a` its `each_op`, `b` 1 with a
 # starting value) the array, that value and the lambda; `XMakeFn` a
-# function value, its lambda. `line` is a
+# function value, its lambda; `XLambdaArg` a lambda given for a
+# specialized parameter (hir.rs's `Lambda`). `XCallParam` calls
+# parameter `a` of function type (kids the arguments), and `XCallFn` a
+# function value (kids the value, then the arguments). `line` is a
 # statement's line. Expressions have a type in `ty`.
 export type HN(kind: HK, ty: int, a: int, b: int, c: int, line: int, first: int, count: int)
 
@@ -150,6 +156,12 @@ type B(
     # lib.rs's `FnCx.lambdas`: the first local of each lambda being
     # checked, innermost last; the locals below it are captured.
     lambdas: [int],
+    # lib.rs's `FnCx.lambda_errs`, one for each lambda being checked:
+    # the errors a lambda of a failing function type may fail with.
+    lambda_errs: [LErrs],
+    # lib.rs's `FnCx.hoisted`: function values computed before the
+    # expression being checked (`XBind`s), which `expr_any` binds.
+    hoisted: [int],
     index: int,
     ret: int,
     # The span of the expression a statement is made of (lib.rs's
@@ -158,6 +170,10 @@ type B(
     stmt_end: int,
     wild: int
 )
+
+# A lambda's errors (lib.rs's `LambdaErrs`, never open here): `on`
+# when its function type fails, with these errors.
+type LErrs(on: bool, errs: [int])
 
 fn node(b: B, id: int) -> Node = b.p.nodes[id]
 
@@ -459,7 +475,7 @@ fn stmt(b: mut B, t: mut Types, id: int) -> int {
         }
         Assert => assert_stmt(b, t, id, ln)
         Fail => {
-            if b.lambdas.count() > 0 {
+            if b.lambdas.count() > 0 and not failing_lambda(b) {
                 report(b, n.start, n.end, "`fail` can't leave a lambda", "give it a failing function type, like `fn(int) -> int fails E`, or write a named function")
                 return -1
             }
@@ -1535,8 +1551,43 @@ fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
 }
 
 # expr.rs's `expr_any`: a value, or the result of a call that can fail
-# (for `?` and `catch`).
+# (for `?` and `catch`). Function values hoisted while checking it are
+# bound first.
 fn expr_any(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    mark = b.hoisted.count()
+    v = expr_unhoisted(b, t, id, expected)
+    if b.hoisted.count() == mark {
+        return v
+    }
+    mut parts = b.hoisted[mark..]
+    b.hoisted.truncate(mark)
+    parts.push(v)
+    mk(b, XInline, ty_of(b, v), 0, 0, 0, 0, parts)
+}
+
+# expr.rs's `expr_unhoisted`: a lambda or a function's name where a
+# function type is expected is a function value (ADR 0008), and a
+# function value failing with fewer errors, or none, is widened to the
+# failing type expected (ADR 0054).
+fn expr_unhoisted(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    if expected < 0 or kind(t, expected) != KFn {
+        return expr_plain(b, t, id, expected)
+    }
+    ps = fn_params(t, expected)
+    r = fn_ret(t, expected)
+    made = make_fn(b, t, id, ps, r)
+    if made != -2 {
+        return made
+    }
+    v = expr_plain(b, t, id, expected)
+    vt = ty_of(b, v)
+    if vt != expected and fn_fits(t, vt, expected) {
+        return widen_fn(b, t, v, expected)
+    }
+    v
+}
+
+fn expr_plain(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     match n.kind {
         IntLit => int_literal(b, t, false, n.value, expected, n.start, n.end)
@@ -1551,9 +1602,7 @@ fn expr_any(b: mut B, t: mut Types, id: int, expected: int) -> int {
         Name => name_expr(b, t, id)
         Lambda => lambda_value(b, t, id, expected)
         Try => {
-            # A lambda's type here never fails (function types skip
-            # their function), so `?` can't leave one.
-            if b.lambdas.count() > 0 {
+            if b.lambdas.count() > 0 and not failing_lambda(b) {
                 report(b, n.start, n.end, "`?` can't leave a lambda", "handle it inside with `catch`, or give the lambda a failing function type: `fn(int) -> int fails E`")
                 return broken(b)
             }
@@ -2232,6 +2281,12 @@ fn name_expr(b: mut B, t: mut Types, id: int) -> int {
     n = node(b, id)
     nm = text(b, n.a, n.b)
     local = lookup(b, nm)
+    if local >= 0 and specialized_param(b, t, local) {
+        lt = b.locals[local].ty
+        ps = fn_params(t, lt)
+        r = fn_ret(t, lt)
+        return make_fn(b, t, id, ps, r)
+    }
     if local >= 0 {
         b.locals[local].used = true
         return leaf(b, XLocal, b.locals[local].ty, local)
@@ -2417,8 +2472,9 @@ fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
 }
 
 # call.rs's `call`, for constructors, the builtins, names known to no
-# one, and the program's functions slice.fc lets through (`is_plain`:
-# no type parameters, `fails` or function types, declared once).
+# one, locals holding functions, and the program's functions slice.fc
+# lets through (`is_plain`: no type parameters or inferred `fails`,
+# declared once).
 fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     nm = text(b, n.a, n.b)
@@ -2427,9 +2483,11 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     }
     builtin = nm == "print" or nm == "eprint" or nm == "panic"
     declared = b.c.fn_index.contains(nm)
+    local = lookup(b, nm)
     # Functions declared with `fn` take arguments by name too (ADR 0055);
     # an unknown name's labels are read, and the error says it's unknown.
-    named_ok = declared or not builtin
+    unknown = local < 0 and not declared and not builtin
+    named_ok = unknown or (local < 0 and declared)
     mut by_position = true
     mut args: [int] = []
     mut named: [NamedArg] = []
@@ -2445,7 +2503,7 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
             report(b, an.start, an.end, "an argument by position can't follow a named one", "put the arguments by position first")
             by_position = false
         } else {
-            why = if spread then "`...` is for building records" else "built-in functions take their arguments by position"
+            why = if spread then "`...` is for building records" else if local >= 0 then "a function value takes its arguments by position" else "built-in functions take their arguments by position"
             (at, to) = if an.a >= 0 then (an.a, an.b) else (an.start, an.end)
             report(b, at, to, "`{nm}` takes its arguments by position", why)
             by_position = false
@@ -2459,6 +2517,14 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
             expr(b, t, a.value, -1)
         }
         return broken(b)
+    }
+    if local >= 0 and kind(t, b.locals[local].ty) == KFn {
+        if specialized_param(b, t, local) {
+            return call_param(b, t, local, args, n.start, n.end)
+        }
+        b.locals[local].used = true
+        callee = leaf(b, XLocal, b.locals[local].ty, local)
+        return call_value(b, t, callee, "`{nm}`", args, n.start, n.end)
     }
     if declared and not builtin {
         return call_resolved(b, t, b.c.fn_index[nm], nm, -1, args, named, n.start, n.end)
@@ -2519,8 +2585,8 @@ fn param_default(b: B, idx: int, j: int) -> int {
     b.c.fn_index.get("__default_{f.name}__{j}") catch -1
 }
 
-# args.rs's `call_resolved` for a function without type parameters,
-# `fails` or function types (slice.fc's `is_plain`), called by name, or
+# args.rs's `call_resolved` for a function without type parameters or
+# an inferred `fails` (slice.fc's `is_plain`), called by name, or
 # by UFCS with the checked receiver `recv` (-1 for none).
 fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [int], named: [NamedArg], start: int, end: int) -> int {
     sig = b.col.sigs[idx]
@@ -2610,12 +2676,11 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
     for k in 0..sources.count() {
         j = slot_of[k]
         what = if k < args.count() then "argument {j + 1} of `{nm}`" else "argument `{params[j].name}` of `{nm}`"
-        an = node(b, sources[k])
-        v = expr(b, t, sources[k], params[j].ty)
-        checked.push(fit(b, t, v, params[j].ty, an.start, an.end, what))
+        checked.push(arg_for(b, t, sources[k], params[j].ty, what))
     }
     # Reordered named arguments are bound first, in the order written; a
-    # `mut` argument is the caller's variable itself (ADR 0073).
+    # `mut` argument is the caller's variable itself (ADR 0073), and
+    # function arguments have no effects and stay in place.
     mut binds: [int] = []
     mut reordered = false
     for k in 1..slot_of.count() {
@@ -2624,7 +2689,7 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
     if reordered {
         for k in 0..checked.count() {
             j = slot_of[k]
-            if sig.muts[j] {
+            if sig.muts[j] or kind(t, params[j].ty) == KFn {
                 continue
             }
             ty = params[j].ty
@@ -3988,7 +4053,7 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
 # then the bodies'.
 export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, skipped: [str]) -> (Bodies, [Diag]) {
     mut b = B(
-        c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [],
+        c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [], lambda_errs: [], hoisted: [],
         index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0
     )
     b.wild = leaf(b, PtWild, 0, 0)
@@ -4095,8 +4160,8 @@ fn builtin(nm: str) -> int {
 }
 
 # call.rs's `method`, for every method but those slice.fc leaves to
-# later steps (lambdas, `copy`, `to_str`, `through`, std.bytes' reads
-# and writes) and fields holding functions.
+# later steps (`copy`, `to_str`, `through`, std.bytes' reads and writes)
+# and fields of a type parameter.
 fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     nm = if n.value & 1 == 1 then "contains" else text(b, n.a, n.b)
@@ -4236,6 +4301,18 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
         return mk(b, XBuiltin, sty, builtin(simple), 0, 0, 0, [r])
     }
+    # A field holding a function: `r.handler(req)` calls it.
+    if rk == KRecord {
+        fields = b.col.types[t.nodes[rty].a].variants[0].fields
+        for i in 0..fields.count() {
+            targs = kids(t, rty)
+            fty = subst(t, fields[i].ty, targs)
+            if fields[i].name == nm and kind(t, fty) == KFn {
+                f = mk(b, XField, fty, i, 0, 0, 0, [r])
+                return call_value(b, t, f, "`.{nm}`", args, n.start, n.end)
+            }
+        }
+    }
     if ufcs >= 0 {
         return call_resolved(b, t, ufcs, nm, r, args, named, n.start, n.end)
     }
@@ -4247,11 +4324,25 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
     broken(b)
 }
 
-# lambda.rs's `arg_for` for a parameter that isn't a function type.
+# lambda.rs's `arg_for`: an argument for parameter type `want`. A
+# specialized function parameter takes a lambda, or a parameter of the
+# caller's passed on; a failing function type is passed as a value.
 fn arg_for(b: mut B, t: mut Types, a: int, want: int, what: str) -> int {
-    an = node(b, a)
-    v = expr(b, t, a, want)
-    fit(b, t, v, want, an.start, an.end, what)
+    if not is_specialized_fn(t, want) {
+        an = node(b, a)
+        v = expr(b, t, a, want)
+        return fit(b, t, v, want, an.start, an.end, what)
+    }
+    ps = fn_params(t, want)
+    r = fn_ret(t, want)
+    f = fn_arg(b, t, a, ps, r, what)
+    if f < 0 {
+        return broken(b)
+    }
+    if b.nodes[f].kind == XLocal {
+        return leaf(b, XLocal, want, b.nodes[f].a)
+    }
+    mk(b, XLambdaArg, want, 0, 0, 0, 0, [f])
 }
 
 # expr.rs's `eq_refusal` for a file whose types give up nothing (a type
@@ -4660,13 +4751,68 @@ fn no_method_help(b: B, t: Types, rty: int, nm: str) -> str {
 }
 
 # --------------------------------------------------------------- lambdas
-# lambda.rs: functions as arguments of the array methods taking one, and
-# the program's functions used as values. A checked function has no
-# value of function type (a function type skips it, and so does a lambda
-# or a function's name anywhere but as such an argument), so no
-# function value is ever called through here: lambda.rs's `hoist`,
-# `call_through`, specialized parameters and `make_fn`'s lambdas come
-# with SH4c's later steps.
+# lambda.rs: functions as arguments (ADR 0007), lambdas, `it` and the
+# program's functions, given for a specialized parameter or to an array
+# method taking one; and function values (ADR 0008, failing ones ADR
+# 0054), made where a function type is expected and called through.
+# lambda.rs's `open_lambda`, whose errors decide a type parameter, comes
+# with generics.
+
+# The parameters and the result of function type `ty`.
+fn fn_params(t: Types, ty: int) -> [int] {
+    all = kids(t, ty)
+    all[..all.count() - 1]
+}
+
+fn fn_ret(t: Types, ty: int) -> int = kid(t, ty, t.nodes[ty].count - 1)
+
+# hir.rs's `is_specialized_fn`: a function type whose arguments are
+# specialized at each call, one that doesn't fail.
+fn is_specialized_fn(t: Types, ty: int) -> bool = kind(t, ty) == KFn and kind(t, fn_ret(t, ty)) != KFail
+
+# hir.rs's `fn_fits`: whether a function value of type `ty` can be used
+# as `to`: the same parameters and result, failing with no error `to`
+# doesn't list.
+fn fn_fits(t: Types, ty: int, to: int) -> bool {
+    if kind(t, ty) != KFn or kind(t, to) != KFn or fn_params(t, ty) != fn_params(t, to) {
+        return false
+    }
+    r = fn_ret(t, ty)
+    want = fn_ret(t, to)
+    if kind(t, want) != KFail {
+        return r == want
+    }
+    if kind(t, r) != KFail {
+        return r == kid(t, want, 0)
+    }
+    listed = kids(t, want)[1..]
+    kid(t, r, 0) == kid(t, want, 0) and kids(t, r)[1..].all(e => e in listed)
+}
+
+# lib.rs's `failing_lambda`: whether the innermost lambda's function
+# type fails.
+fn failing_lambda(b: B) -> bool = b.lambda_errs.count() > 0 and b.lambda_errs[b.lambda_errs.count() - 1].on
+
+# lambda.rs's `lambda_result`: for a lambda made for result `ret`, the
+# value its body gives and its errors.
+fn lambda_result(t: Types, ret: int) -> (int, LErrs) {
+    if ret >= 0 and kind(t, ret) == KFail {
+        return (kid(t, ret, 0), LErrs(on: true, errs: kids(t, ret)[1..]))
+    }
+    (ret, LErrs(on: false, errs: []))
+}
+
+# lambda.rs's `passed_on`: a call's result as a failing lambda's body,
+# its errors passed on as `?` does.
+fn passed_on(b: mut B, t: Types, body: int) -> int {
+    bt = ty_of(b, body)
+    if kind(t, bt) == KFail then mk(b, XTry, kid(t, bt, 0), 0, 0, 0, 0, [body]) else body
+}
+
+# lambda.rs's `specialized_param`: is local `id` a function-typed
+# parameter of the function being checked, whose calls are specialized
+# (ADR 0007)? Every other function-typed local holds a value (ADR 0008).
+fn specialized_param(b: B, t: Types, id: int) -> bool = id < b.col.sigs[b.index].params.count() and is_specialized_fn(t, b.locals[id].ty)
 
 # lambda.rs's `each_operation`: hir.rs's `Each`, or -1.
 fn each_op(nm: str) -> int = match nm {
@@ -4693,7 +4839,7 @@ fn lambda_value(b: mut B, t: Types, id: int, expected: int) -> int {
     n = node(b, id)
     if expected < 0 {
         report(b, n.start, n.end, "can't tell this lambda's type", "say its type: `f: fn(int) -> int = x => x * 2`")
-    } else if not has_error(t, expected) {
+    } else if kind(t, expected) != KFn and not has_error(t, expected) {
         report(b, n.start, n.end, "expected {name(t, expected)}, found a lambda", "")
     }
     broken(b)
@@ -4731,10 +4877,11 @@ fn each(b: mut B, t: mut Types, r: int, elem: int, nm: str, args: [int], start: 
     } else if op != 0 and op != 6 {
         ret = t_bool()
     }
-    lam = fn_arg(b, t, args[takes - 1], params, ret, "`.{nm}()`")
-    if lam < 0 {
+    f = fn_arg(b, t, args[takes - 1], params, ret, "`.{nm}()`")
+    if f < 0 {
         return broken(b)
     }
+    lam = as_lambda(b, t, f)
     got = ty_of(b, lam)
     if has_error(t, got) {
         return broken(b)
@@ -4762,7 +4909,8 @@ fn each(b: mut B, t: mut Types, r: int, elem: int, nm: str, args: [int], start: 
 
 # lambda.rs's `fn_arg`: an argument for a parameter of type
 # `fn(params) -> ret` (`ret` -1 when the callee takes whatever the
-# function gives); its lambda, or -1 when it was refused.
+# function gives); its lambda, the `XLocal` of a specialized parameter
+# passed on (lambda.rs's `FnArg::Param`), or -1 when it was refused.
 fn fn_arg(b: mut B, t: mut Types, arg: int, params: [int], ret: int, what: str) -> int {
     c = params.count()
     s = if c == 1 then "" else "s"
@@ -4776,7 +4924,22 @@ fn fn_arg(b: mut B, t: mut Types, arg: int, params: [int], ret: int, what: str) 
     }
     if an.kind == Name {
         nm = text(b, an.a, an.b)
-        if lookup(b, nm) < 0 and b.c.fn_index.contains(nm) {
+        id = lookup(b, nm)
+        if id >= 0 and kind(t, b.locals[id].ty) == KFn {
+            b.locals[id].used = true
+            ty = b.locals[id].ty
+            want = fn_of(t, params, if ret >= 0 then ret else fn_ret(t, ty))
+            if not fn_fits(t, ty, want) {
+                report(b, an.start, an.end, "expected {name(t, want)}, found {name(t, ty)}", "")
+                return -1
+            }
+            if ty == want and specialized_param(b, t, id) {
+                return leaf(b, XLocal, ty, id)
+            }
+            # A function value passed on is called through: `x => f(x)`.
+            return call_through(b, id, ty, t)
+        }
+        if id < 0 and b.c.fn_index.contains(nm) {
             return named_fn(b, t, nm, an.start, an.end, params, ret, what)
         }
     }
@@ -4785,7 +4948,11 @@ fn fn_arg(b: mut B, t: mut Types, arg: int, params: [int], ret: int, what: str) 
     }
     want = if ret >= 0 then fn_of(t, params, ret) else -1
     v = expr(b, t, arg, want)
-    if not has_error(t, ty_of(b, v)) {
+    vt = ty_of(b, v)
+    if kind(t, vt) == KFn and fn_params(t, vt) == params and (ret < 0 or ret == fn_ret(t, vt)) {
+        return hoist(b, t, v)
+    }
+    if not has_error(t, vt) {
         report(b, an.start, an.end, "{what} takes a function of {c} parameters", "name them: `(a, b) => …`")
     }
     -1
@@ -4806,15 +4973,18 @@ fn lambda(b: mut B, t: mut Types, arg: int, params: [int], ret: int) -> int {
     }
     body = child(b, arg, params.count())
     bn = node(b, body)
+    (ok, errs) = lambda_result(t, ret)
     b.lambdas.push(start)
+    b.lambda_errs.push(errs)
     loops = b.loops
     b.loops = 0
-    mut v = expr(b, t, body, ret)
-    if ret >= 0 {
-        v = fit(b, t, v, ret, bn.start, bn.end, "the function's result")
+    mut v = expr(b, t, body, ok)
+    if ok >= 0 {
+        v = fit(b, t, v, ok, bn.start, bn.end, "the function's result")
     }
     b.loops = loops
     b.lambdas.pop()
+    b.lambda_errs.pop()
     pop_scope(b)
     lambda_node(b, ids, v)
 }
@@ -4830,25 +5000,157 @@ fn implicit_it(b: mut B, t: mut Types, arg: int, param: int, ret: int, what: str
     start = b.locals.count()
     push_scope(b)
     it = declare(b, "it", an.start, an.end, param, 0, false)
+    (ok, errs) = lambda_result(t, ret)
     b.lambdas.push(start)
+    b.lambda_errs.push(errs)
     loops = b.loops
     b.loops = 0
-    mut body = expr(b, t, arg, ret)
+    mut body = expr(b, t, arg, ok)
     b.loops = loops
     b.lambdas.pop()
+    b.lambda_errs.pop()
     used = b.locals[it].used
     pop_scope(b)
     if not used {
         bt = ty_of(b, body)
+        if kind(t, bt) == KFn and fn_params(t, bt) == [param] and (ret < 0 or ret == fn_ret(t, bt)) {
+            return hoist(b, t, body)
+        }
         if not has_error(t, bt) {
             report(b, an.start, an.end, "{what} takes a function, not {name(t, bt)}", "like `x => x * 2`, or `it` for the value: `it * 2`")
         }
         return -1
     }
-    if ret >= 0 {
-        body = fit(b, t, body, ret, an.start, an.end, "the function's result")
+    if ok >= 0 {
+        body = fit(b, t, body, ok, an.start, an.end, "the function's result")
     }
     lambda_node(b, [it], body)
+}
+
+# lambda.rs's `hoist`: a function value computed by an expression and
+# passed to a function parameter, computed once, before the call, and
+# called through.
+fn hoist(b: mut B, t: Types, v: int) -> int {
+    ty = ty_of(b, v)
+    tmp = hidden(b, "fn", ty)
+    b.hoisted.push(mk(b, XBind, ty, tmp, 0, 0, 0, [v]))
+    call_through(b, tmp, ty, t)
+}
+
+# lambda.rs's `call_through`: `x => f(x)`, where local `f` holds a
+# function value of type `ty`.
+fn call_through(b: mut B, f: int, ty: int, t: Types) -> int {
+    mut ids: [int] = []
+    mut parts = [leaf(b, XLocal, ty, f)]
+    for p in fn_params(t, ty) {
+        id = hidden(b, "arg", p)
+        ids.push(id)
+        parts.push(leaf(b, XLocal, p, id))
+    }
+    lambda_node(b, ids, mk(b, XCallFn, fn_ret(t, ty), 0, 0, 0, 0, parts))
+}
+
+# lambda.rs's `widen_fn`: `v`, a function value failing with fewer
+# errors than `want` or none, made a `want`: computed once, and called
+# through.
+fn widen_fn(b: mut B, t: Types, v: int, want: int) -> int {
+    l = hoist(b, t, v)
+    ln_ = b.nodes[l]
+    mut parts: [int] = []
+    for i in 0..ln_.count - 1 {
+        parts.push(kid_of(b, ln_, i))
+    }
+    parts.push(passed_on(b, t, kid_of(b, ln_, ln_.count - 1)))
+    lam = mk(b, XLambda, 0, 0, 0, 0, 0, parts)
+    mk(b, XMakeFn, want, 0, 0, 0, 0, [lam])
+}
+
+# lambda.rs's `make_fn`: a function value where function type
+# `fn(params) -> ret` is expected: a lambda, a named function, or a
+# specialized parameter (ADR 0008). -2 when `e` is none of these, and
+# is checked as an ordinary expression.
+fn make_fn(b: mut B, t: mut Types, e: int, params: [int], ret: int) -> int {
+    ty = fn_of(t, params, ret)
+    what = name(t, ty)
+    n = node(b, e)
+    mut f = -1
+    if n.kind == Lambda {
+        f = fn_arg(b, t, e, params, ret, what)
+    } else if n.kind == Name {
+        nm = text(b, n.a, n.b)
+        id = lookup(b, nm)
+        if id >= 0 and specialized_param(b, t, id) {
+            f = fn_arg(b, t, e, params, ret, what)
+        } else if id >= 0 or not b.c.fn_index.contains(nm) {
+            return -2
+        } else {
+            f = named_fn(b, t, nm, n.start, n.end, params, ret, what)
+        }
+    } else {
+        return -2
+    }
+    if f < 0 {
+        return broken(b)
+    }
+    l = as_lambda(b, t, f)
+    mk(b, XMakeFn, ty, 0, 0, 0, 0, [l])
+}
+
+# lambda.rs's `as_lambda`: a function argument as a lambda; a parameter
+# passed on becomes `p => f(p)`.
+fn as_lambda(b: mut B, t: Types, f: int) -> int {
+    if b.nodes[f].kind != XLocal {
+        return f
+    }
+    local = b.nodes[f].a
+    ty = b.locals[local].ty
+    mut ids: [int] = []
+    mut args: [int] = []
+    for p in fn_params(t, ty) {
+        id = hidden(b, "arg", p)
+        ids.push(id)
+        args.push(leaf(b, XLocal, p, id))
+    }
+    lambda_node(b, ids, mk(b, XCallParam, fn_ret(t, ty), local, 0, 0, 0, args))
+}
+
+# lambda.rs's `call_param`: `f(args)` where `f` is a parameter of
+# function type.
+fn call_param(b: mut B, t: mut Types, f: int, args: [int], start: int, end: int) -> int {
+    b.locals[f].used = true
+    nm = b.locals[f].name
+    ty = b.locals[f].ty
+    ps = fn_params(t, ty)
+    if args.count() != ps.count() {
+        report(b, start, end, "`{nm}` takes {ps.count()} argument(s), but {args.count()} were given", "")
+        return broken(b)
+    }
+    mut hargs: [int] = []
+    for i in 0..args.count() {
+        an = node(b, args[i])
+        v = expr(b, t, args[i], ps[i])
+        hargs.push(fit(b, t, v, ps[i], an.start, an.end, "argument {i + 1} of `{nm}`"))
+    }
+    mk(b, XCallParam, fn_ret(t, ty), f, 0, 0, 0, hargs)
+}
+
+# lambda.rs's `call_value`: `f(args)` where node `f` is a function value;
+# `what` names it. Its arguments are values, functions included: a call
+# through a value isn't specialized.
+fn call_value(b: mut B, t: mut Types, f: int, what: str, args: [int], start: int, end: int) -> int {
+    ty = ty_of(b, f)
+    ps = fn_params(t, ty)
+    if args.count() != ps.count() {
+        report(b, start, end, "{what} takes {ps.count()} argument(s), but {args.count()} were given", "")
+        return broken(b)
+    }
+    mut parts = [f]
+    for i in 0..args.count() {
+        an = node(b, args[i])
+        v = expr(b, t, args[i], ps[i])
+        parts.push(fit(b, t, v, ps[i], an.start, an.end, "argument {i + 1} of {what}"))
+    }
+    mk(b, XCallFn, fn_ret(t, ty), 0, 0, 0, 0, parts)
 }
 
 # lambda.rs's `refuse_fn_value` for a function whose calls are checked
@@ -4863,7 +5165,7 @@ fn refuse_fn_value(b: mut B, nm: str, start: int, end: int) -> bool {
 }
 
 # lambda.rs's `named_fn`: a function of the program passed as an
-# argument, `p => f(p)`. Such a function takes no function. `ret` may
+# argument, `p => f(p)`. `ret` may
 # be a failing result (`lambda_result`): its errors are those the
 # function may fail with.
 fn named_fn(b: mut B, t: mut Types, nm: str, start: int, end: int, params: [int], ret: int, what: str) -> int {
@@ -4890,6 +5192,10 @@ fn named_fn(b: mut B, t: mut Types, nm: str, start: int, end: int, params: [int]
     mut ps: [int] = []
     for p in sig.params {
         ps.push(p.ty)
+    }
+    if ps.any(p => kind(t, p) == KFn) {
+        report(b, start, end, "`{nm}` takes a function, so it can't be passed as one", "")
+        return -1
     }
     if ps != params or (want_ok >= 0 and want_ok != sig.ret) {
         want = fn_of(t, params, if ret >= 0 then ret else full)
@@ -4945,6 +5251,17 @@ fn errs_name(t: Types, errs: [int]) -> str = errs.map(e => name(t, e)).join(" | 
 # fail.rs's `allow_error` for a declared set: lets the function fail
 # with `err`, or reports why not. (A lambda's type here never fails.)
 fn allow_error(b: mut B, t: mut Types, err: int, start: int, end: int) -> bool {
+    if failing_lambda(b) {
+        errs = b.lambda_errs[b.lambda_errs.count() - 1].errs
+        if err in errs {
+            return true
+        }
+        mut all = errs
+        all.push(err)
+        listed = errs_name(t, canonical_errors(t, all))
+        report(b, start, end, "this lambda can't fail with {name(t, err)}: its type lists only {errs_name(t, errs)}", "list it in the function type: `fails {listed}`, or handle it here with `catch`")
+        return false
+    }
     sig = b.col.sigs[b.index]
     fname = b.col.fns[b.index].name
     ok = if sig.ret == t_unit() then "" else "-> {name(t, sig.ret)} "
@@ -4995,6 +5312,10 @@ fn try_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     fname = b.col.fns[b.index].name
     k = kind(t, vt)
     mut ty = -1
+    if k == KOpt and b.lambdas.count() > 0 {
+        report(b, n.start, n.end, "`?` on an optional can't leave a lambda", "handle `none` here with `catch`")
+        return broken(b)
+    }
     if k == KOpt {
         if kind(t, b.ret) != KOpt {
             help = if b.col.sigs[b.index].fails then "turn it into an error: `x catch fail SomeError(…)`" else "handle it here with `catch`, `if let` or `match`, or make `{fname}` return a `T?`"

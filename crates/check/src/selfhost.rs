@@ -250,6 +250,9 @@ fn expr(e: &HExpr) -> String {
         HExprKind::Inline { binds, body } => format!("inline {} {}", binds.iter().map(|(l, v)| format!("{l}={}", expr(v))).collect::<Vec<_>>().join(" "), expr(body)),
         HExprKind::Each { op, arr, init, lambda: l } => format!("each {op:?} {}{} {}", expr(arr), init.as_ref().map_or(String::new(), |i| format!(" {}", expr(i))), lambda(l)),
         HExprKind::MakeFn(l, _) => format!("make-fn {}", lambda(l)),
+        HExprKind::Lambda(l) => format!("lambda {}", lambda(l)),
+        HExprKind::CallParam(f, args) => format!("call-param {f} {}", list(args)),
+        HExprKind::CallFn(f, args) => format!("call-fn {} {}", expr(f), list(args)),
         HExprKind::Try(x) => format!("try {}", expr(x)),
         HExprKind::Catch { value, bind, handler } => format!("catch {} {} {}", expr(value), opt_local(*bind), match &**handler {
             HHandler::Value(e) => format!("value {}", expr(e)),

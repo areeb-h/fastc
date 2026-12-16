@@ -27,11 +27,11 @@ struct Names {
     sums: HashSet<String>,
     /// Constructors of types with type parameters (SH4c).
     generic: HashSet<String>,
-    /// Functions whose calls SH4c's first step checks: declared once,
-    /// without type parameters, an inferred `fails` or function types.
+    /// Functions whose calls are checked: declared once, without type
+    /// parameters or an inferred `fails`.
     plain: HashSet<String>,
-    /// Fields that may hold a function, which `r.name(…)` calls (SH4c's
-    /// later steps): a field of function type, or of a type parameter.
+    /// Fields of a type parameter, which may hold a function `r.name(…)`
+    /// calls (SH4c's later steps, with generics).
     fn_fields: HashSet<String>,
 }
 
@@ -63,9 +63,6 @@ fn reasons(f: &ast::FnDecl, names: &Names) -> String {
     if inferred(f) {
         why.insert("fails");
     }
-    if f.params.iter().map(|p| &p.ty).chain(f.ret.as_ref()).any(mentions_fn) {
-        why.insert("fn-type");
-    }
     let mut bound: HashSet<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
     match &f.body {
         FnBody::Block(b) => {
@@ -91,15 +88,6 @@ fn inferred(f: &ast::FnDecl) -> bool {
     f.fails.as_ref().is_some_and(|x| x.errs.is_empty())
 }
 
-fn mentions_fn(t: &TypeExpr) -> bool {
-    match t {
-        TypeExpr::Fn(..) => true,
-        TypeExpr::Name(..) => false,
-        TypeExpr::Applied(_, ts, _) | TypeExpr::Tuple(ts, _) | TypeExpr::Union(ts, _) => ts.iter().any(mentions_fn),
-        TypeExpr::Array(t, _) | TypeExpr::Opt(t, _) => mentions_fn(t),
-        TypeExpr::Map(k, v, _) => mentions_fn(k) || mentions_fn(v),
-    }
-}
 
 /// Every name a statement binds, at any depth: a call to one of them
 /// may call a local, which SH4b leaves to SH4c.
@@ -181,9 +169,6 @@ impl Walk<'_> {
 
     fn stmt(&self, s: &Stmt, why: &mut BTreeSet<&'static str>) {
         match &s.kind {
-            StmtKind::Let { ty: Some(t), .. } if mentions_fn(t) => {
-                why.insert("fn-type");
-            }
             StmtKind::Set { value, .. } | StmtKind::Let { value, .. } => self.expr(value, why),
             StmtKind::Assign { target, value, .. } => {
                 self.expr(target, why);
@@ -251,9 +236,9 @@ impl Walk<'_> {
         }
     }
 
-    /// An argument of a method taking a function: a lambda, whose
-    /// parameters its body binds; the name of a function whose calls are
-    /// checked; or anything else, which may read `it`.
+    /// A lambda, whose parameters its body binds, or an argument of a
+    /// method taking a function: also the name of a function whose calls
+    /// are checked, or anything else, which may read `it`.
     fn fn_arg(&self, e: &Expr, why: &mut BTreeSet<&'static str>) {
         let mut bound: HashSet<&str> = self.bound.iter().copied().collect();
         let body = match &e.kind {
@@ -281,7 +266,7 @@ impl Walk<'_> {
                 }
                 return;
             }
-            ExprKind::Name(n) if self.names.fns.contains(n) => "fn-value",
+            ExprKind::Name(n) if self.names.fns.contains(n) && !self.names.plain.contains(n) => "fn-value",
             ExprKind::Name(n) if self.names.ctors.contains(n) => match self.ctor_reason(n) {
                 Some(why) => why,
                 None => return,
@@ -316,8 +301,6 @@ impl Walk<'_> {
                         }
                         return;
                     }
-                } else if self.bound.contains(name.as_str()) {
-                    "call-local"
                 } else if name == "panic" && args.iter().any(|a| matches!(&a.value.kind, ExprKind::Str(ps) if ps.iter().any(|p| matches!(p, StrPart::Hole(..))))) {
                     "panic-holes"
                 } else if name == "print" || name == "eprint" || name == "panic" {
@@ -356,7 +339,7 @@ impl Walk<'_> {
                 }
                 return;
             }
-            ExprKind::Lambda { .. } => "lambda",
+            ExprKind::Lambda { .. } => return self.fn_arg(e, why),
             // Refused without checking its bounds.
             ExprKind::Range { .. } => return,
             ExprKind::Method { recv, name, targs, args, named, .. } if targs.is_empty() && self.names.method_ok(name) => {
@@ -484,7 +467,7 @@ fn names(prog: &Program) -> Names {
         };
         for f in fields {
             let param = matches!(&f.ty, TypeExpr::Name(n, _) if t.generics.iter().any(|g| &g.name == n));
-            if matches!(f.ty, TypeExpr::Fn(..)) || param {
+            if param {
                 fn_fields.insert(f.name.clone());
             }
         }
@@ -492,7 +475,6 @@ fn names(prog: &Program) -> Names {
     let declared = |n: &str| prog.fns.iter().filter(|f| f.name == n).count();
     let plain = prog.fns.iter()
         .filter(|f| f.generics.is_empty() && !inferred(f) && declared(&f.name) == 1 && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_)))
-        .filter(|f| !f.params.iter().map(|p| &p.ty).chain(f.ret.as_ref()).any(mentions_fn))
         .map(|f| f.name.clone()).collect();
     Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, generic, plain, fn_fields }
 }

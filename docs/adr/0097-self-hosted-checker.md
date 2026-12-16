@@ -718,6 +718,62 @@ prints `try`, `catch VALUE BIND HANDLER` and `member K PAT`.
 - A name of a function used as a value is a reason to skip even where
   a local of that name shadows it (both sides); this only skips more.
 
+### 13. SH4c, fourth step: function types
+
+A function type in a signature or a `let` no longer skips its function,
+nor does a call of a function with one, a call of a local, a lambda
+anywhere, or the name of a function whose calls are checked used as a
+value. lambda.rs's paths for values of function type are ported:
+
+- A parameter of a function type that doesn't fail is specialized at
+  each call (ADR 0007): `arg_for` gives it a lambda (`XLambdaArg`),
+  `it`, a function's name, or a parameter of the caller passed on
+  unchanged, and `call_param` calls it (`XCallParam`). Reordered named
+  arguments leave function arguments in place.
+- Anywhere else a function type is a value (ADR 0008): `make_fn` makes
+  one where a function type is expected (in a `let`, a field, an
+  argument, an element or a returned value), from a lambda, a
+  function's name or a specialized parameter; `call_value` calls a
+  local or a field holding one (`XCallFn`, `r.handler(req)` after
+  the builtin methods and before UFCS). A value given for a specialized
+  parameter is called through (`call_through`); one computed by an
+  expression is computed once before it (`hoist`, bound by `expr_any`
+  in an `XInline`); one failing with fewer errors than expected is
+  widened (`widen_fn`, ADR 0054).
+- A lambda of a failing function type may use `?` and `fail`, its
+  errors limited to those its type lists ("this lambda can't fail with
+  …"), and `?` on an optional can't leave a lambda.
+- `named_fn` refuses a function taking a function ("can't be passed as
+  one").
+
+lambda.rs's `open_lambda`, whose errors decide a type parameter, and
+fields of a type parameter, which may hold a function, wait for
+generics. selfhost.rs prints `lambda fn(PARAMS) BODY`, `call-param F
+ARGS` and `call-fn F ARGS`.
+
+- The corpus gained `fn_types.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 629 files (287 skipped), 991 functions checked and 121
+  skipped, 961 diagnostics, identical (966 checked and 925 diagnostics
+  before the corpus grew, after one fix: `each` takes a parameter
+  passed on through `as_lambda`); no function is skipped any more for a
+  function type, a lambda or a call of a local, those skipped for a
+  method fell from 19 to 11, and those for a function's name as a value
+  from 13 to 4.
+- Fifty-three changes to the checker, each made alone: fifty failed the
+  comparison in the end, thirteen of them only once the corpus gained a
+  case, and two had first been written so that they didn't compile.
+  Three survive, and are equivalent: the "found a lambda" refusal's
+  guard against a function type, and the errors of an `it` lambda, are
+  unreachable (`make_fn` takes every lambda a function type is expected
+  for, and `implicit_it` never gets a failing result), and marking a
+  parameter used changes nothing reported. Six changes to the skip rule
+  all failed it. All were reverted.
+- Time, the 629 files in one process: Rust 123 ms, Fastc 87 ms,
+  measuring different work as the third step explains.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust
