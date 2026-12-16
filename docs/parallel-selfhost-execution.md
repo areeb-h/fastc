@@ -73,3 +73,35 @@ runs the same commands. Record actual job results before accepting the slice.
 Next: compose these primitives into a deterministic task lifecycle, explicitly
 check generation and wake/cancellation transitions, and prove admission
 progress before connecting epoll or changing the production path.
+
+## C2b lifecycle checkpoint (2026-12-17)
+
+The owner's WSL run at c6ed77eb reports all 12 component configurations
+(GCC/Clang, optimized/sanitized, three suites) passed; 4.8 million model
+operations in total. These results apply to the C2a checkpoint only.
+
+task_lifecycle.h now composes the timer heap, FIFO and budget ledger. Its
+caller supplies bounded storage and stable root ledgers. Task generations
+and wait tickets never wrap; stale events cannot wake a new task or a later
+wait of the same task. One dispatch at a time; yield appends to the FIFO;
+cancel marks a live task, removes a sleeping timer and wakes a waiter once.
+Cancelled tasks may not begin another ordinary wait. Finish requires the
+current dispatch, disposes its frame after the adapter has taken the result
+and completed cleanup, consumes the reservation and recycles the slot.
+The disposal callback cannot reenter the scheduler. Admission failure leaves
+ownership with the caller. There are no per-operation allocations.
+
+task_lifecycle.c compares transitions against a flat state-table/array-FIFO
+oracle with 200 deterministic seeds and 2,000 operations per seed, checks
+queue membership and root/worker accounting after every operation, and
+drains every admitted frame. Edge cases include ticket exhaustion, stale
+wake, cancellation before dispatch, cancellation during execution, duplicate
+completion and reuse. The component runner now includes this suite under
+GCC and Clang in optimized and ASan/UBSan builds.
+
+Remaining: adapter for generated C1 frame operations, actual frame-allocation
+accounting, explicit cleanup waits, cancellation propagation, chain reserve
+lending, I/O registration retirement, admission waiters and epoll. No claims
+of production scheduler integration, multicore speedup or completed C2.
+Existing direct code and compiler ports are unchanged. Validation of this
+checkpoint is pending.
