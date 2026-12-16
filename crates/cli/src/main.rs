@@ -506,9 +506,16 @@ fn cmd_explain(args: &[String]) -> i32 {
         Ok(x) => x,
         Err(code) => return code,
     };
+    // Internal research control only: never affects build/cache identity.
+    let frame_bounds = cfg!(feature = "research-controls")
+        && env::var("FASTC_RESEARCH_FRAME_BOUNDS").as_deref() == Ok("1");
     let parsed = fastc_syntax::parser::parse_module(&src);
     if has_modules(&parsed) {
-        let result = module_cli::automatic(&path, &src, parsed).expect("module entry");
+        let result = if frame_bounds {
+            module_cli::automatic_frame_bounds(&path, &src, parsed)
+        } else {
+            module_cli::automatic(&path, &src, parsed)
+        }.expect("module entry");
         return match result {
             Ok(c) => { print!("{c}"); 0 }
             Err(code) => code,
@@ -521,7 +528,12 @@ fn cmd_explain(args: &[String]) -> i32 {
     match checked {
         Ok(prog) => {
             let started = std::time::Instant::now();
-            let c = fastc_emit_c::emit_with_options(&prog, &path, emit_options());
+            let c = if frame_bounds {
+                fastc_emit_c::emit_with_reservation_metadata(&prog, &path, emit_options(),
+                    &std::collections::HashMap::new())
+            } else {
+                fastc_emit_c::emit_with_options(&prog, &path, emit_options())
+            };
             timing("emit", started);
             print!("{c}");
             0
