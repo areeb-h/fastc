@@ -42,7 +42,7 @@ extern "libpq-fe.h" link "pq" {
     fn fastc_pg_column_index(r: Result, name: cstr, guess: c_int) -> c_int
     fn fastc_pg_tx_check(conn: Conn, owner: i64) -> c_int
     fn fastc_pg_tx_first(conn: Conn) -> cstr
-    fn fastc_pg_tx_begin(conn: Conn, kind: c_int, owner: i64, guard: out TxOpen?, failed: out Result?) -> c_int
+    fn fastc_pg_tx_begin(conn: Conn, kind: c_int, lock_ms: c_int, statement_ms: c_int, owner: i64, guard: out TxOpen?, failed: out Result?) -> c_int
     fn fastc_pg_tx_commit(guard: TxOpen, failed: out Result?) -> c_int
     fn fastc_pg_tx_owner(conn: Conn) -> i64
     fn fastc_database_index(name: cstr) -> c_int
@@ -458,9 +458,12 @@ type Tx(open: TxOpen, db: Db)
 # `tx_commit` after it. `kind` is 0 for `transaction` (READ COMMITTED), 1
 # for `read`, 2 for `serializable`, 3 for `snapshot` and 4 for `read
 # serializable` (ADR 0084 Revision 2); a block begun through a block's
-# handle is a savepoint, in its transaction's isolation.
-builtin fn tx_begin(db: Db, kind: int) -> Tx fails SqlError {
-    (code, guard, failed) = fastc_pg_tx_begin(db.conn, kind.to(i32), db.owner)
+# handle is a savepoint, in its transaction's isolation. `lock_ms` and
+# `statement_ms` are its `lock_timeout` and `statement_timeout` in
+# milliseconds, 0 for none: `SET LOCAL`, put back as the enclosing
+# block had them when a savepoint is released (ADR 0084 PG3c).
+builtin fn tx_begin(db: Db, kind: int, lock_ms: int, statement_ms: int) -> Tx fails SqlError {
+    (code, guard, failed) = fastc_pg_tx_begin(db.conn, kind.to(i32), lock_ms.to(i32), statement_ms.to(i32), db.owner)
     if code == -2 {
         admit(db)?
     }

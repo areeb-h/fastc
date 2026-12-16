@@ -354,8 +354,8 @@ Proposed at the owner's request, after an outside review suggested
 `transaction db as tx isolation serializable` and locking for financial
 programs. Section 7 already maps three forms; this revision completes the
 set and adds row locks, as part of PG3. The isolation forms are
-implemented (*PG3a as built*), and so are row locks (*PG3b as built*);
-`lock_timeout` is not.
+implemented (*PG3a as built*), and so are row locks (*PG3b as built*)
+and the per-transaction limits (*PG3c as built*).
 
 **Isolation stays a word after `transaction`, not a trailing clause.**
 `read` and `serializable` are already contextual words there (ADR 0083
@@ -566,10 +566,10 @@ text is the program's own, as on SQLite.
 **Not yet, from PG3:** pools (`[database.NAME.pool]`, `max_total`,
 reset between users), which wait on ADR 0087's scheduler: a worker runs
 one statement at a time today, so a pool of more than one connection
-per worker would hold connections nothing can use. Per-transaction
-`lock_timeout` and `statement_timeout`, single-row mode with
-`max_result`, and cancellation are later slices of PG3. (Row locks
-followed in PG3b.)
+per worker would hold connections nothing can use. Single-row mode
+with `max_result`, and cancellation are later slices of PG3. (Row locks
+followed in PG3b, and per-transaction `lock_timeout` and
+`statement_timeout` in PG3c.)
 
 ## PG3b as built (2026-12-15)
 
@@ -601,3 +601,53 @@ Experimental.
   refusals. A unit test covers the shapes. A lock that waits is shown
   through `NOWAIT`, since a test program runs one statement at a time.
 
+## PG3c as built (2026-12-15)
+
+Per-transaction limits, as Revision 2 decided. Experimental.
+
+- **Written after the handle's name**: `transaction db as tx
+  lock_timeout 2s statement_timeout 30s { … }`, either or both, in
+  either order, each once. A duration is a whole number and its unit,
+  `ms`, `s`, `m` or `h`, with no space between (`2s` is the number token
+  followed at once by the unit's name), from 1ms to a day: `0s`, which
+  would turn the limit off, and anything over `24h` are refused by the
+  parser, as are `2 s` and `1.5s`. `lock_timeout` and
+  `statement_timeout` are words only there; before, the name had to be
+  followed by `{`, so no program changes meaning. The self-hosted parser
+  reads them identically (`tests/self-host/parser/transactions.frag`).
+- **PostgreSQL** runs `SET LOCAL lock_timeout = N` and `SET LOCAL
+  statement_timeout = N` (milliseconds) right after `BEGIN` or the
+  nested block's `SAVEPOINT`. `SET LOCAL` ends with the transaction, so
+  nothing outlasts the outermost block: the connection's next user sees
+  the server's setting, as section 6 requires of a pool. A `RELEASE`
+  would keep a nested block's value for the rest of the enclosing
+  block, so a nested block first reads the enclosing value
+  (`current_setting`) and puts it back (`set_config(name, value, true)`,
+  the value bound as a parameter) when it is released; a `ROLLBACK TO`
+  undoes it by itself. A lock wait past `lock_timeout` is `Busy`
+  (`55P03`); a statement past `statement_timeout` is `Engine(code:
+  "57014")`. Both abort the block, like any failed statement.
+- **SQLite** takes `lock_timeout` as its busy timeout while the block is
+  open, set before `BEGIN IMMEDIATE` (which waits for the write lock),
+  and puts back the one before (the connection's 5 seconds) when the
+  block ends. SQLite stops no statement, so `statement_timeout` on a
+  SQLite handle is refused when compiling
+  (`transaction.statement_timeout`) rather than ignored.
+- **`explain sql`** shows the limits each statement runs under as
+  written, the innermost block's own or an enclosing one's ("limits:
+  lock_timeout 2000ms (until the block ends)"; `lock_timeout_ms` and
+  `statement_timeout_ms` in `--json`, `null` when not set). A block a
+  helper opens on a handle it was given is outside this lexical view.
+- **Tests:** `transaction_limits_end_with_their_block` in
+  `crates/cli/tests/postgres.rs`: each block's `SET LOCAL` values, a
+  nested block's put back after it is released and after it fails, a
+  second connection's update of a held row failing with `Busy` after its
+  block's `lock_timeout` (without one, a program running one statement
+  at a time would wait for ever), a slow statement stopped by
+  `statement_timeout`, and both connections back at the server's
+  defaults afterwards. `a_blocks_lock_timeout_is_the_busy_timeout_while_it_is_open`
+  in `crates/cli/tests/databases.rs`: on SQLite, a block with
+  `lock_timeout 200ms` gives up on a held database in under two seconds,
+  a plain block after it waits the connection's five, and
+  `statement_timeout` is refused. `explain_sql_gives_levels_and_minimum`
+  checks the explain output; the parser's refusals are fragments.

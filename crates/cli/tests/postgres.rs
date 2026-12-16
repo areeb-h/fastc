@@ -722,6 +722,69 @@ fn row_locks_last_until_the_block_ends() {
     ], "{out}");
 }
 
+/// ADR 0084 PG3c: `lock_timeout` and `statement_timeout` are `SET LOCAL`
+/// for the block. A nested block's are put back as the enclosing block
+/// had them when it is released (a ROLLBACK TO undoes them itself), and
+/// none outlasts the transaction: the connection's next user sees the
+/// server's default.
+#[test]
+fn transaction_limits_end_with_their_block() {
+    let s = server();
+    let url = s.tls("scram", "ca.crt", "");
+    let work = format!(r#"type Stop = Boom
+
+fn setting(db: Db) -> str fails SqlError = db.one(sql {{ SELECT current_setting('lock_timeout') || ' ' || current_setting('statement_timeout') }})?
+
+fn work(db: Db) fails SqlError | Stop {{
+    other = connect(Secret(value: "{url}"))?
+    db.exec(sql {{ DROP TABLE IF EXISTS jobs }})?
+    db.exec(sql {{ CREATE TABLE jobs (id int PRIMARY KEY, done boolean NOT NULL DEFAULT false) }})?
+    db.exec(sql {{ INSERT INTO jobs (id) VALUES (1) }})?
+    print("before: {{setting(db)?}}")
+    transaction db as a lock_timeout 1s statement_timeout 5s {{
+        print("outer: {{setting(a)?}}")
+        transaction a as inner lock_timeout 200ms {{
+            print("inner: {{setting(inner)?}}")
+        }}
+        print("after inner: {{setting(a)?}}")
+        transaction a as inner statement_timeout 3s {{
+            print("inner failing: {{setting(inner)?}}")
+            fail Boom
+        }} catch e {{
+            print("inner failed: {{e}}")
+        }}
+        print("after failed inner: {{setting(a)?}}")
+        _held: int = a.one(sql {{ SELECT id FROM jobs WHERE id = 1 FOR UPDATE }})?
+        transaction other as b lock_timeout 100ms {{
+            _n = b.run(sql {{ UPDATE jobs SET done = true WHERE id = 1 }})?
+        }} catch e {{
+            print("b waited: {{e}}")
+        }}
+    }}
+    print("after: {{setting(db)?}}, {{setting(other)?}}")
+    transaction other as b statement_timeout 100ms {{
+        _slept: str = b.one(sql {{ SELECT pg_sleep(2)::text }})?
+    }} catch e {{
+        print("slow: {{e}}")
+    }}
+    print("other after: {{setting(other)?}}")
+}}"#);
+    let out = program("limits", &url, "", &work);
+    assert_eq!(out.lines().collect::<Vec<_>>(), [
+        "before: 0 0",
+        "outer: 1s 5s",
+        "inner: 200ms 5s",
+        "after inner: 1s 5s",
+        "inner failing: 1s 3s",
+        "inner failed: Boom",
+        "after failed inner: 1s 5s",
+        "b waited: Busy(message: \"canceling statement due to lock timeout\")",
+        "after: 0 0, 0 0",
+        "slow: Engine(code: \"57014\", message: \"canceling statement due to statement timeout\")",
+        "other after: 0 0",
+    ], "{out}");
+}
+
 #[test]
 fn row_locks_are_refused_where_they_wouldnt_hold() {
     let app = |body: &str| format!("import std.postgres.{{Db}}\nimport std.sql.{{SqlError}}\n\nfn work(db: Db) fails SqlError {{\n{body}\n}}\n\nfn main() {{}}\n");

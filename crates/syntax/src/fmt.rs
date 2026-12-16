@@ -308,6 +308,14 @@ mod spacing_tests {
     }
 
     #[test]
+    fn keeps_a_transaction_limits_number_and_unit_together() {
+        let source = "fn f(db: Db) {\ntransaction db as tx lock_timeout 2s statement_timeout   500ms {\n}\n}\n";
+        let expected = "fn f(db: Db) {\n    transaction db as tx lock_timeout 2s statement_timeout   500ms {\n    }\n}\n";
+        assert_eq!(format(source), expected);
+        assert_eq!(format(expected), expected);
+    }
+
+    #[test]
     fn leaves_lexically_invalid_source_untouched() {
         let source = "fn main() { x = 1 && 2 }";
         assert_eq!(format(source), source);

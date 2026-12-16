@@ -174,6 +174,10 @@ typedef struct FcPgState {
     int64_t owners[FASTC_PG_DEPTH];
     int64_t next_owner;
     char *first;
+    /* For a nested block that set `lock_timeout` ([0]) or
+     * `statement_timeout` ([1]), the enclosing block's value, put back
+     * when it is released (ADR 0084 PG3c); NULL otherwise. */
+    char *outer_limit[FASTC_PG_DEPTH][2];
     struct FcPgState *next;
 } FcPgState;
 
@@ -198,6 +202,10 @@ static inline __attribute__((unused)) void fastc_pg_close(PGconn *c) {
             FcPgState *s = *at;
             *at = s->next;
             free(s->first);
+            for (int d = 0; d < FASTC_PG_DEPTH; d++) {
+                free(s->outer_limit[d][0]);
+                free(s->outer_limit[d][1]);
+            }
             free(s);
             break;
         }
@@ -654,8 +662,64 @@ static inline int fastc_pg_internal(PGconn *c, const char *sql, PGresult **keep)
     return ok ? 0 : 1;
 }
 
+static const char *const fastc_pg_limit_names[2] = {"lock_timeout", "statement_timeout"};
+
+/* Forgets the enclosing values block `depth` kept. */
+static inline void fastc_pg_tx_forget(FcPgState *s, int depth) {
+    for (int i = 0; i < 2; i++) {
+        free(s->outer_limit[depth - 1][i]);
+        s->outer_limit[depth - 1][i] = NULL;
+    }
+}
+
+/* Sets limit `i` to `ms` milliseconds for the rest of the innermost
+ * block, which is depth `depth`: `SET LOCAL`, which ends with the
+ * transaction. A nested block first keeps the enclosing value, which a
+ * RELEASE would otherwise leave changed. 0 when it succeeded, else 1 with
+ * the failed result in `res`. */
+static inline int fastc_pg_tx_limit(FcPgState *s, int depth, int i, int ms, PGresult **res) {
+    char sql[96];
+    *res = NULL;
+    if (depth > 1) {
+        snprintf(sql, sizeof sql, "SELECT current_setting('%s')", fastc_pg_limit_names[i]);
+        PGresult *r = PQexec(s->conn, sql);
+        if (!r || PQresultStatus(r) != PGRES_TUPLES_OK || PQntuples(r) != 1) {
+            *res = r;
+            return 1;
+        }
+        char *keep = strdup(PQgetvalue(r, 0, 0));
+        PQclear(r);
+        if (!keep) return 1;
+        s->outer_limit[depth - 1][i] = keep;
+    }
+    snprintf(sql, sizeof sql, "SET LOCAL %s = %d", fastc_pg_limit_names[i], ms);
+    return fastc_pg_internal(s->conn, sql, res);
+}
+
+/* After block `depth` is released: the enclosing block's values back.
+ * 0 when they are, else 1 with the failed result in `res`. */
+static inline int fastc_pg_tx_restore(FcPgState *s, int depth, PGresult **res) {
+    *res = NULL;
+    int bad = 0;
+    for (int i = 0; i < 2 && !bad; i++) {
+        const char *value = s->outer_limit[depth - 1][i];
+        if (!value) continue;
+        const char *params[2] = {fastc_pg_limit_names[i], value};
+        PGresult *r = PQexecParams(s->conn, "SELECT set_config($1, $2, true)", 2, NULL, params, NULL, NULL, 0);
+        if (!r || PQresultStatus(r) != PGRES_TUPLES_OK) {
+            *res = r;
+            bad = 1;
+        } else {
+            PQclear(r);
+        }
+    }
+    fastc_pg_tx_forget(s, depth);
+    return bad;
+}
+
 /* Runs the statements that undo the innermost block, which must be depth
- * `depth`, and closes it. */
+ * `depth`, and closes it. A ROLLBACK TO SAVEPOINT also undoes its
+ * `SET LOCAL`s. */
 static inline void fastc_pg_tx_undo(FcPgState *s, int depth) {
     char sql[96];
     if (depth == 1) {
@@ -669,6 +733,7 @@ static inline void fastc_pg_tx_undo(FcPgState *s, int depth) {
         free(s->first);
         s->first = NULL;
     }
+    fastc_pg_tx_forget(s, depth);
     s->depth = depth - 1;
 }
 
@@ -692,9 +757,10 @@ static inline const char *fastc_pg_begin_statement(int kind) {
  * when the handle may not (fastc_pg_tx_check says why); -3 past
  * FASTC_PG_DEPTH; -1 out of memory or without a connection; 1 when the
  * statement failed, with its result in `failed`. */
-static inline __attribute__((unused)) int fastc_pg_tx_begin(PGconn *c, int kind, int64_t owner, FcPgGuard **guard, FcPgResult **failed) {
+static inline __attribute__((unused)) int fastc_pg_tx_begin(PGconn *c, int kind, int lock_ms, int statement_ms, int64_t owner, FcPgGuard **guard, FcPgResult **failed) {
     *guard = NULL;
     *failed = NULL;
+    if (lock_ms < 0 || lock_ms > 86400000 || statement_ms < 0 || statement_ms > 86400000) return -1;
     if (fastc_pg_tx_check(c, owner) != 0) return -2;
     FcPgState *s = fastc_pg_state(c, 1);
     if (!s) return -1;
@@ -713,6 +779,16 @@ static inline __attribute__((unused)) int fastc_pg_tx_begin(PGconn *c, int kind,
     PQclear(res);
     s->depth++;
     s->owners[s->depth - 1] = ++s->next_owner;
+    const int limits[2] = {lock_ms, statement_ms};
+    for (int i = 0; i < 2; i++) {
+        if (limits[i] == 0) continue;
+        if (fastc_pg_tx_limit(s, s->depth, i, limits[i], &res) != 0) {
+            free(g);
+            fastc_pg_tx_undo(s, s->depth);
+            int status = fastc_pg_wrap(res, failed);
+            return status < 0 ? -1 : 1;
+        }
+    }
     *g = (FcPgGuard){ .conn = c, .depth = s->depth, .open = 1 };
     *guard = g;
     return 0;
@@ -761,6 +837,13 @@ static inline __attribute__((unused)) int fastc_pg_tx_commit(FcPgGuard *g, FcPgR
         fastc_pg_tx_undo(s, g->depth);
     } else {
         s->depth = g->depth - 1;
+        PQclear(res);
+        res = NULL;
+        if (fastc_pg_tx_restore(s, g->depth, &res) != 0) {
+            /* The enclosing transaction is aborted on the server now. */
+            fastc_pg_tx_fail(s, "the enclosing block's limits couldn't be put back");
+            bad = 1;
+        }
     }
     if (bad) {
         int status = fastc_pg_wrap(res, failed);

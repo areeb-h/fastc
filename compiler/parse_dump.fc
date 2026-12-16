@@ -5,7 +5,7 @@
 
 import io.{read_source}
 import syntax.lexer.{lex, Diag, Lexed}
-import syntax.parser.{parser, expr, type_or_union, pattern, block, finish, file, verify, pure, plain_text, type_name, op_name, Parser, Node, N}
+import syntax.parser.{parser, expr, type_or_union, pattern, block, finish, file, verify, pure, plain_text, type_name, op_name, Parser, Node, N, tx_statement_shift}
 
 # Text quoted, with `\ " newline tab return NUL` escaped.
 fn q(s: str) -> str {
@@ -391,10 +391,20 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             rest(src, p, n, 0, out)
         }
         Transaction => {
-            mode = if n.value == 0 then "write" else if n.value == 1 then "read" else if n.value == 2 then "serializable" else if n.value == 3 then "snapshot" else "read serializable"
+            m = n.value % 8
+            mode = if m == 0 then "write" else if m == 1 then "read" else if m == 2 then "serializable" else if m == 3 then "snapshot" else "read serializable"
+            lock = n.value // 8 % (tx_statement_shift() // 8)
+            statement = n.value // tx_statement_shift()
             out.push("(Transaction {head} {mode} ")
             dump(src, p, kid(p, n, 0), out)
-            out.push("{named(src[n.a..n.b], n.a, n.b)} ")
+            out.push("{named(src[n.a..n.b], n.a, n.b)}")
+            if lock != 0 {
+                out.push(" lock_timeout={lock}")
+            }
+            if statement != 0 {
+                out.push(" statement_timeout={statement}")
+            }
+            out.push(" ")
             dump(src, p, kid(p, n, 1), out)
         }
         Assert => {

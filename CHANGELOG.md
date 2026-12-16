@@ -19,6 +19,14 @@
   `SKIP LOCKED`, are accepted only inside a write `transaction` block,
   written in the block; refused outside one, in a `read` block and on
   SQLite. `explain sql` lists each statement's locks (`locks` in JSON).
+- Per-block limits (ADR 0084 PG3c): `transaction db as tx lock_timeout
+  2s statement_timeout 30s { … }`, each a whole number and `ms`, `s`,
+  `m` or `h`, from 1ms to a day. PostgreSQL runs `SET LOCAL`, and a
+  nested block's limits are put back as the enclosing block had them
+  when it is released, so none outlasts its block. SQLite takes
+  `lock_timeout` as its busy timeout while the block is open and refuses
+  `statement_timeout` when compiling. `explain sql` shows them
+  (`lock_timeout_ms` and `statement_timeout_ms` in JSON).
 - std.sql's `SqlError` gains `CommitUnknown(message:)`: the connection
   was lost during COMMIT, so whether the transaction was kept isn't
   known. It isn't `retryable`.

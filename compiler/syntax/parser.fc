@@ -1257,12 +1257,64 @@ fn transaction(src: str, p: mut Parser, start: int) -> int fails Stop {
     }
     bump(p)
     bound = ident(src, p, "the transaction's handle")?
+    mut lock: u64 = 0
+    mut statement: u64 = 0
+    while kind(p) == Ident and (text(src, p, p.pos) == "lock_timeout" or text(src, p, p.pos) == "statement_timeout") {
+        word = text(src, p, p.pos)
+        at = cur_start(p)
+        at_end = cur_end(p)
+        bump(p)
+        ms = duration(src, p, word)?
+        if (word == "lock_timeout" and lock != 0) or (word == "statement_timeout" and statement != 0) {
+            return error(p, at, at_end, "`{word}` is written twice", "write `{word}` once")?
+        }
+        if word == "lock_timeout" {
+            lock = ms
+        } else {
+            statement = ms
+        }
+    }
     if kind(p) != LBrace {
         return error(p, cur_start(p), cur_end(p), "expected `{{` and the transaction's body", "write `transaction db as tx {{ … }}`")?
     }
     push(p, handle)
     push(p, block(src, p)?)
-    node(p, Transaction, start, prev_end(p), 2, p.toks[bound].start, p.toks[bound].end, mode)
+    node(p, Transaction, start, prev_end(p), 2, p.toks[bound].start, p.toks[bound].end, mode + lock * 8 + statement * tx_statement_shift())
+}
+
+# A `transaction` node's value holds its mode in 3 bits, then its
+# `lock_timeout` and its `statement_timeout` in milliseconds, 27 bits
+# each (at most a day, 86,400,000): `mode + lock * 8 + statement *
+# tx_statement_shift()`, 0 for a limit not written (ADR 0084 PG3c).
+export fn tx_statement_shift() -> u64 = 1073741824
+
+# A limit's duration after `word`: a whole number and its unit, `ms`,
+# `s`, `m` or `h`, with no space between, from 1ms to a day; in
+# milliseconds.
+fn duration(src: str, p: mut Parser, word: str) -> u64 fails Stop {
+    help = "write a whole number and its unit with no space: `500ms`, `2s`, `1m` or `1h`, at most `24h`"
+    at = cur_start(p)
+    at_end = cur_end(p)
+    if kind(p) != Int {
+        error(p, at, at_end, "expected a duration such as `2s` after `{word}`", help)?
+    }
+    n = p.toks[bump(p)].value
+    mut unit: u64 = 0
+    if kind(p) == Ident and cur_start(p) == at_end {
+        u = text(src, p, p.pos)
+        unit = if u == "ms" then 1 else if u == "s" then 1000 else if u == "m" then 60000 else if u == "h" then 3600000 else 0
+    }
+    if unit == 0 {
+        error(p, at, at_end, "expected a duration such as `2s` after `{word}`", help)?
+    }
+    bump(p)
+    if n == 0 {
+        error(p, at, prev_end(p), "a `{word}` of 0 would turn the limit off", "leave `{word}` out for the server's own setting")?
+    }
+    if n > 86400000 // unit {
+        error(p, at, prev_end(p), "a `{word}` is at most a day", help)?
+    }
+    n * unit
 }
 
 # Whether the token `at` places ahead is the word `w` with a name other

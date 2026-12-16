@@ -4,6 +4,8 @@
 
 - `transaction snapshot` and `transaction read serializable` are
   highlighted (ADR 0084 Revision 2).
+- `transaction` stays highlighted when `lock_timeout 2s` or
+  `statement_timeout 30s` follows the handle's name (ADR 0084 PG3c).
 
 ## 0.11.0 (with Fastc 0.2.7)
 

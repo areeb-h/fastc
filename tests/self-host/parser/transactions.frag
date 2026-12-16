@@ -37,3 +37,57 @@ fn g(db: Db, serializable: Db, snapshot: Db) {
 {
     transaction read serializable db tx {}
 }
+%% file
+fn f(db: Db, app: App) {
+    transaction db as tx lock_timeout 2s {
+        x = 1
+    }
+    transaction snapshot app.db as tx statement_timeout 500ms lock_timeout 1_000ms { }
+    transaction read db as tx statement_timeout 1m {}
+    transaction db as tx lock_timeout 24h statement_timeout 86400000ms {}
+    n = transaction db as tx lock_timeout 3s { 2 }
+}
+%% block
+{
+    transaction db as tx lock_timeout 2 s {}
+}
+%% block
+{
+    transaction db as tx lock_timeout 0s {}
+}
+%% block
+{
+    transaction db as tx lock_timeout 25h {}
+}
+%% block
+{
+    transaction db as tx statement_timeout 86400001ms {}
+}
+%% block
+{
+    transaction db as tx lock_timeout 2d {}
+}
+%% block
+{
+    transaction db as tx lock_timeout 2s lock_timeout 1s {}
+}
+%% block
+{
+    transaction db as tx lock_timeout x {}
+}
+%% block
+{
+    transaction db as tx lock_timeout {}
+}
+%% block
+{
+    transaction db as tx statement_timeout 1.5s {}
+}
+%% block
+{
+    transaction db as tx lock_timeout 18446744073709551615h {}
+}
+%% block
+{
+    transaction db as tx timeout 2s {}
+}

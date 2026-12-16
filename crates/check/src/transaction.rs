@@ -12,7 +12,7 @@ use crate::builtins::Known;
 use crate::hir::*;
 use crate::*;
 use fastc_data::engine::TransactionKind;
-use fastc_syntax::ast::{Expr, ExprKind, StmtKind, TxMode};
+use fastc_syntax::ast::{Expr, ExprKind, StmtKind, TxLimits, TxMode};
 
 /// An open `transaction` block, while its body is checked.
 pub(crate) struct TxScope {
@@ -29,6 +29,8 @@ pub(crate) struct TxScope {
     pub kind: TransactionKind,
     /// The block's own handle, `tx` in `transaction db as tx`.
     pub handle: LocalId,
+    /// Its `lock_timeout` and `statement_timeout` (ADR 0084 PG3c).
+    pub limits: TxLimits,
 }
 
 impl FnCx {
@@ -42,13 +44,22 @@ impl FnCx {
     pub(crate) fn transaction_kind(&self) -> Option<TransactionKind> {
         self.transactions.last().map(|t| t.kind)
     }
+
+    /// The `lock_timeout` and `statement_timeout`, in milliseconds, a
+    /// statement here runs with as written: the innermost block's own, or
+    /// an enclosing one's.
+    pub(crate) fn transaction_limits(&self) -> (Option<u32>, Option<u32>) {
+        let lock = self.transactions.iter().rev().find_map(|t| t.limits.lock).map(|l| l.ms);
+        let statement = self.transactions.iter().rev().find_map(|t| t.limits.statement).map(|l| l.ms);
+        (lock, statement)
+    }
 }
 
 impl Checker<'_> {
     /// `e`, a `transaction` block.
     pub(crate) fn transaction_expr(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> (HExprKind, Ty) {
-        let ExprKind::Transaction { mode, handle, name, name_span, body } = &e.kind else { unreachable!("a transaction block") };
-        let (mode, name_span, span) = (*mode, *name_span, e.span);
+        let ExprKind::Transaction { mode, handle, name, name_span, limits, body } = &e.kind else { unreachable!("a transaction block") };
+        let (mode, name_span, span, limits) = (*mode, *name_span, e.span, *limits);
         let h = self.expr(cx, handle, None);
         // The engine is the handle's: std.postgres's `Db` begins on
         // PostgreSQL, anything else on std.sqlite (whose message names a
@@ -83,19 +94,25 @@ impl Checker<'_> {
                 kind.words(), if outer.words().is_empty() { "" } else { " " }, outer.words()),
                 "write the outer block with this isolation, or nest a plain `transaction` block, a savepoint (transaction.nested_isolation)");
         }
+        // SQLite stops no statement: a limit it would ignore is refused.
+        if let Some(l) = limits.statement.filter(|_| engine == "sqlite") {
+            self.err(l.span, "SQLite has no `statement_timeout`: a statement there runs until it ends",
+                "leave it out; `lock_timeout` sets how long SQLite waits for the database's lock (transaction.statement_timeout)");
+        }
         let guard = self.hidden(cx, "_tx", tx_ty.clone());
         let first = cx.locals.len();
         cx.scopes.push(Vec::new());
         let handle_local = self.declare(cx, name, name_span, db_ty.clone(), LocalKind::Var, false);
-        cx.transactions.push(TxScope { lambdas: cx.lambdas.len(), outer: root_local(&h), path: ast_path(handle).unwrap_or_default(), kind, handle: handle_local });
+        cx.transactions.push(TxScope { lambdas: cx.lambdas.len(), outer: root_local(&h), path: ast_path(handle).unwrap_or_default(), kind, handle: handle_local, limits });
         cx.lambda_errs.push(Some(LambdaErrs { errs: begin_errs.clone(), open: true }));
         let loops = std::mem::replace(&mut cx.loops, 0);
 
         let local = |id: LocalId, ty: &Ty| HExpr { kind: HExprKind::Local(id), ty: ty.clone() };
+        let int = |n: i64| HExpr { kind: HExprKind::Int(n), ty: Ty::Int };
         let call = |f: usize, args: Vec<HExpr>, ty: Ty| HExpr { kind: HExprKind::Call(f, args), ty };
         let line = self.line(span);
         let mut stmts = vec![
-            HStmt { kind: HStmtKind::Let { local: guard, value: try_of(call(begin, vec![h, HExpr { kind: HExprKind::Int(code), ty: Ty::Int }], Ty::Fail(Box::new(tx_ty.clone()), begin_errs.clone()))) }, line },
+            HStmt { kind: HStmtKind::Let { local: guard, value: try_of(call(begin, vec![h, int(code), int(limits.lock.map_or(0, |l| l.ms.into())), int(limits.statement.map_or(0, |l| l.ms.into()))], Ty::Fail(Box::new(tx_ty.clone()), begin_errs.clone()))) }, line },
             HStmt { kind: HStmtKind::Let { local: handle_local, value: call(bind, vec![local(guard, &tx_ty)], db_ty.clone()) }, line },
         ];
         // The last line is the block's value unless the block is a

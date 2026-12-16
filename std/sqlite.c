@@ -71,6 +71,12 @@ typedef struct FcSqlCache {
     int64_t owners[FASTC_SQLITE_DEPTH];
     int64_t next_owner;
     char *first;
+    /* The busy timeout set now, in milliseconds, and for each block that
+     * set its own (`lock_timeout`, ADR 0084 PG3c) the one before it, put
+     * back when the block ends. */
+    int busy_ms;
+    int outer_busy[FASTC_SQLITE_DEPTH];
+    unsigned char sets_busy[FASTC_SQLITE_DEPTH];
     FcSqlEntry entries[FASTC_SQLITE_CACHE];
     struct FcSqlCache *next;
 } FcSqlCache;
@@ -351,6 +357,23 @@ static inline __attribute__((unused)) void fastc_sqlite_tx_fail(sqlite3 *db, con
     s->first = strdup(message ? message : "");
 }
 
+/* Sets how long a statement waits for the database's lock before
+ * failing with SQLITE_BUSY, remembering it. */
+static inline __attribute__((unused)) int fastc_sqlite_busy_timeout(sqlite3 *db, int ms) {
+    FcSqlCache *s = fastc_sqlite_cache(db, 1);
+    if (!s) return SQLITE_NOMEM;
+    s->busy_ms = ms;
+    return sqlite3_busy_timeout(db, ms);
+}
+
+/* Block `depth` ends: the busy timeout before it, if it set its own. */
+static inline void fastc_sqlite_tx_unbusy(FcSqlCache *s, int depth) {
+    if (!s->sets_busy[depth - 1]) return;
+    s->sets_busy[depth - 1] = 0;
+    s->busy_ms = s->outer_busy[depth - 1];
+    sqlite3_busy_timeout(s->db, s->busy_ms);
+}
+
 /* Runs the statements that undo the innermost block, which must be
  * depth `depth`, and closes it. */
 static inline __attribute__((unused)) void fastc_sqlite_tx_undo(FcSqlCache *s, int depth) {
@@ -370,6 +393,7 @@ static inline __attribute__((unused)) void fastc_sqlite_tx_undo(FcSqlCache *s, i
         free(s->first);
         s->first = NULL;
     }
+    fastc_sqlite_tx_unbusy(s, depth);
     s->depth = depth - 1;
 }
 
@@ -380,19 +404,29 @@ static inline __attribute__((unused)) void fastc_sqlite_tx_undo(FcSqlCache *s, i
  * block's token. -2 when the
  * handle may not (fastc_sqlite_tx_check's reason is then asked
  * separately), -3 past FASTC_SQLITE_DEPTH. */
-static inline __attribute__((unused)) int fastc_sqlite_tx_begin(sqlite3 *db, int kind, int64_t owner, FcSqlGuard **guard) {
+static inline __attribute__((unused)) int fastc_sqlite_tx_begin(sqlite3 *db, int kind, int lock_ms, int64_t owner, FcSqlGuard **guard) {
     *guard = NULL;
+    if (lock_ms < 0 || lock_ms > 86400000) return SQLITE_MISUSE;
     if (fastc_sqlite_tx_check(db, owner) != 0) return -2;
     FcSqlCache *s = fastc_sqlite_cache(db, 1);
     if (!s) return SQLITE_NOMEM;
     if (s->depth == FASTC_SQLITE_DEPTH) return -3;
     FcSqlGuard *g = malloc(sizeof *g);
     if (!g) return SQLITE_NOMEM;
+    /* `lock_timeout` is the busy timeout while the block is open, set
+     * before BEGIN IMMEDIATE, which waits for the write lock. */
+    if (lock_ms > 0) {
+        s->outer_busy[s->depth] = s->busy_ms;
+        s->sets_busy[s->depth] = 1;
+        s->busy_ms = lock_ms;
+        sqlite3_busy_timeout(db, lock_ms);
+    }
     char sql[64];
     if (s->depth == 0) snprintf(sql, sizeof sql, "%s", (kind == 1 || kind == 4) ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE");
     else snprintf(sql, sizeof sql, "SAVEPOINT fastc_%d", s->depth);
     int code = fastc_sqlite_internal(s, sql);
     if (code != SQLITE_OK) {
+        fastc_sqlite_tx_unbusy(s, s->depth + 1);
         free(g);
         return code;
     }
@@ -441,6 +475,7 @@ static inline __attribute__((unused)) int fastc_sqlite_tx_commit(FcSqlGuard *g) 
         fastc_sqlite_tx_undo(s, g->depth);
         return code;
     }
+    fastc_sqlite_tx_unbusy(s, g->depth);
     s->depth = g->depth - 1;
     return SQLITE_OK;
 }

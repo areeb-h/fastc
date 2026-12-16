@@ -251,7 +251,7 @@ Released in v0.2.7 (all experimental):
 
 Next:
 
-- PG2 and the rest of PG3 (pools, `lock_timeout`, cancellation), PostgreSQL's remaining slices;
+- PG2 and the rest of PG3 (pools, single-row mode, cancellation), PostgreSQL's remaining slices;
 - DB7, prepared statement slots, which must beat the text cache;
 - T4, property tests ([ADR 0101](adr/0101-property-tests.md)), pending
   acceptance;

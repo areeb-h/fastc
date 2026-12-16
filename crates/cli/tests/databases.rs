@@ -108,7 +108,7 @@ fn main() {
     _c = db.run(sql { INSERT INTO books (title, year) VALUES ($title, 1965) RETURNING id }) catch _ {
         return
     }
-    transaction snapshot db as tx {
+    transaction snapshot db as tx lock_timeout 2s {
         _d = tx.run(sql { DELETE FROM books WHERE year < 1900 })?
     } catch _ {
         return
@@ -133,11 +133,13 @@ fn main() {
     assert!(j.contains("{\"name\":\"main\",\"engine\":\"sqlite\","), "{j}");
     assert!(j.contains("\"engine\":\"sqlite\",\"number\":1,"), "{j}");
     assert!(j.contains("\"run_as\":\"all\",\"effect\":\"read\",\"transaction\":null"), "{j}");
-    assert!(j.contains("\"effect\":\"write\",\"transaction\":null,\"isolation\":null,\"locks\":[],\"text\":\"INSERT"), "{j}");
+    assert!(j.contains("\"effect\":\"write\",\"transaction\":null,\"isolation\":null,\"locks\":[],\"lock_timeout_ms\":null,\"statement_timeout_ms\":null,\"text\":\"INSERT"), "{j}");
     // A block's form, and what the engine runs for it (ADR 0084 Revision 2):
     // SQLite has one writer, so `snapshot` begins as `transaction` does.
     assert!(t.contains("  in a `transaction snapshot` block, begun with BEGIN IMMEDIATE"), "{t}");
-    assert!(j.contains("\"transaction\":\"snapshot\",\"isolation\":\"BEGIN IMMEDIATE\",\"locks\":[],\"text\":\"DELETE"), "{j}");
+    // Its `lock_timeout` (ADR 0084 PG3c), SQLite's busy timeout there.
+    assert!(t.contains("  limits: lock_timeout 2000ms (until the block ends)"), "{t}");
+    assert!(j.contains("\"transaction\":\"snapshot\",\"isolation\":\"BEGIN IMMEDIATE\",\"locks\":[],\"lock_timeout_ms\":2000,\"statement_timeout_ms\":null,\"text\":\"DELETE"), "{j}");
 }
 
 #[test]
@@ -432,4 +434,66 @@ fn fastc_db_validates_shows_and_migrates() {
     assert_eq!(String::from_utf8_lossy(&migrate.stdout), "database main, at app.db\napplied  migrations/main/0001_books.sql\nup to date\n");
     assert!(text(&fastc(&dir, &["db", "status", "nope", "app.db"])).contains("there is no database `nope`"));
     assert_eq!(fastc(&dir, &["db"]).status.code(), Some(2));
+}
+
+/// ADR 0084 PG3c: a block's `lock_timeout` is SQLite's busy timeout while
+/// it is open, and the connection's own (5 seconds) is back after it.
+/// `statement_timeout` is refused: SQLite stops no statement.
+#[test]
+fn a_blocks_lock_timeout_is_the_busy_timeout_while_it_is_open() {
+    let app = r#"import std.sqlite.{Db, open}
+import std.sql.{SqlError}
+import std.time.{monotonic, elapsed, as_millis}
+
+fn wait(other: Db, limited: bool) -> int {
+    start = monotonic()
+    if limited {
+        transaction other as b lock_timeout 200ms {
+            _n = b.run(sql { INSERT INTO books (title, year) VALUES ('b', 2) })?
+        } catch e {
+            print("b: {e}")
+        }
+    } else {
+        transaction other as b {
+            _n = b.run(sql { INSERT INTO books (title, year) VALUES ('b', 2) })?
+        } catch e {
+            print("b: {e}")
+        }
+    }
+    as_millis(elapsed(start))
+}
+
+fn work() fails SqlError {
+    db = open("busy.db")?
+    other = open("busy.db")?
+    db.exec(sql { CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, year INTEGER NOT NULL, cover BLOB, note TEXT) STRICT })?
+    transaction db as a {
+        _n = a.run(sql { INSERT INTO books (title, year) VALUES ('a', 1) })?
+        limited = wait(other, true)
+        print("limited wait under 2s: {limited >= 150 and limited < 2000}")
+        plain = wait(other, false)
+        print("default wait over 4s: {plain >= 4000}")
+    }
+}
+
+fn main() {
+    work() catch e => print("failed: {e}")
+}
+"#;
+    let dir = project("busy", &[("fastc.toml", MANIFEST), ("migrations/main/0001_books.sql", BOOKS), ("app.fc", app)]);
+    let out = fastc(&dir, &["run", "app.fc"]);
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).lines().collect::<Vec<_>>(), [
+        "b: Busy(message: \"database is locked\")",
+        "limited wait under 2s: true",
+        "b: Busy(message: \"database is locked\")",
+        "default wait over 4s: true",
+    ], "{t}");
+
+    let refused = "import std.sqlite.{Db}\nimport std.sql.{SqlError}\n\nfn work(db: Db) fails SqlError {\n    transaction db as tx statement_timeout 2s {\n        _n = tx.run(sql { DELETE FROM books })?\n    }\n}\n\nfn main() {}\n";
+    let dir = project("busy-refused", &[("fastc.toml", MANIFEST), ("migrations/main/0001_books.sql", BOOKS), ("app.fc", refused)]);
+    let t = text(&fastc(&dir, &["check", "app.fc"]));
+    assert!(t.contains("SQLite has no `statement_timeout`: a statement there runs until it ends"), "{t}");
+    assert!(t.contains("(transaction.statement_timeout)"), "{t}");
 }
