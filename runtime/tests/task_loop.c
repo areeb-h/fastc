@@ -195,7 +195,54 @@ static void invalid_clock(void) {
     assert(a == 1 && b == 1 && !f.life.live && !f.root.used.tasks);
 }
 
+static void deadline_reuse(void) {
+    Fixture f;
+    setup(&f);
+    FcTimerSlot deadlines[CAP];
+    size_t heap[CAP];
+    assert(fc_life_init_deadlines(&f.life,deadlines,heap));
+    for (int64_t round=0;round<1000;++round) {
+        unsigned drops=0;
+        FcTaskId id=admit(&f,&drops);
+        dispatch(&f,id,false);
+        int64_t due=round*10+5;
+        assert(fc_life_deadline(&f.life,id,due+1));
+        assert(fc_life_deadline(&f.life,id,due));
+        assert(!fc_life_deadline(&f.life,id,due+1));
+        assert(fc_life_sleep(&f.life,id,due));
+        assert(turn(&f,due)==FC_TURN_READY);
+        assert(!f.life.deadlines.len && !f.life.timers.len);
+        dispatch(&f,id,true);
+        assert(fc_life_finish(&f.life,id) && drops==1);
+    }
+    teardown(&f);
+}
+
+static void deadline_socket(void) {
+    Fixture f;
+    setup(&f);
+    FcTimerSlot deadlines[CAP];
+    size_t heap[CAP];
+    assert(fc_life_init_deadlines(&f.life,deadlines,heap));
+    unsigned drops=0;
+    FcTaskId id=admit(&f,&drops);
+    dispatch(&f,id,false);
+    int fd[2];
+    assert(socketpair(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0,fd)==0);
+    assert(fc_life_deadline(&f.life,id,10));
+    assert(fc_poll_arm(&f.poll,id,fd[0],EPOLLIN)==0);
+    assert(write(fd[1],"x",1)==1);
+    assert(turn(&f,10)==FC_TURN_READY);
+    assert(!f.poll.active && !f.life.deadlines.len);
+    dispatch(&f,id,true);
+    assert(fc_life_finish(&f.life,id) && drops==1);
+    assert(close(fd[0])==0 && close(fd[1])==0);
+    teardown(&f);
+}
+
 int main(void) {
+    deadline_reuse();
+    deadline_socket();
     timeout_edges();
     readiness_with_busy_fifo();
     stalled_and_cancelled();
