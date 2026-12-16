@@ -1036,8 +1036,7 @@ fn cookie_of(r: Request, name: str) -> str? =
     ((r.header("cookie") catch return none).split(";").map(it.trim()).find(it.starts_with("{name}=")) catch return none)[name.byte_count() + 1..]
 
 # `%2F` and the rest decoded, and `+` as a space in a query (`plus`);
-# `params_of` refuses a path parameter whose decoded value is not one
-# segment.
+# `params_of` refuses a path parameter whose decoded value could climb.
 # A `%` not followed by two hex digits stays as it is.
 fn percent_decoded(s: str, plus: bool) -> str {
     if not s.contains("%") and not (plus and s.contains("+")) {

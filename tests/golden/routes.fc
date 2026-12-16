@@ -89,6 +89,7 @@ fn main() {
     ask("GET", "/tasks/agent")
     ask("POST", "/tasks/echo/b%20c")
     ask("POST", "/tasks/echo/b%2Fc")
+    ask("POST", "/tasks/echo/%2E%2E")
     ask("GET", "/tasks/me")
     ask("GET", "/tasks/me", headers: [("authorization", "Bearer ada")])
     ask("DELETE", "/tasks/4", headers: [("authorization", "Bearer x")])
