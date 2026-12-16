@@ -176,10 +176,23 @@ fn fact(e: &HExpr) -> Option<ChainFact> {
     let kept = if integer {
         Some(Kept::Integer)
     } else {
-        stages.iter().enumerate().find_map(|(i, (op, l))| {
-            let why = pure(&l.body).err().or_else(|| (*op == Each::Map && l.body.ty.needs_drop() && !borrowed(&l.body)).then_some(Impure::Counted));
+        let why_kept = |i: usize, op: &Each, l: &HLambda, nan_ok: bool| {
+            let why = pure_in(&l.body, nan_ok).err().or_else(|| (*op == Each::Map && l.body.ty.needs_drop() && !borrowed(&l.body)).then_some(Impure::Counted));
             why.map(|why| Kept::Stage { stage: i, why })
-        })
+        };
+        let strict = stages.iter().enumerate().find_map(|(i, (op, l))| why_kept(i, op, l, false));
+        // One loop keeps the stages' failures in order when only one part
+        // can fail and every element reaches the end. So a single stage
+        // whose only failure is a float comparison meeting NaN can join
+        // the loop before `count()` or a float `sum()`, which visit every
+        // element and can't fail; never before `any`, `all` or `find`,
+        // which stop early and would skip the failure.
+        let visits_all_infallibly = matches!(terminal, Terminal::Count) || (matches!(terminal, Terminal::Sum) && e.ty == Ty::Float);
+        let nan_only: Vec<usize> = stages.iter().enumerate()
+            .filter(|(i, (op, l))| why_kept(*i, op, l, false).is_some() && why_kept(*i, op, l, true).is_none())
+            .map(|(i, _)| i).collect();
+        let others_pure = stages.iter().enumerate().all(|(i, (op, l))| nan_only.contains(&i) || why_kept(i, op, l, false).is_none());
+        if strict.is_some() && visits_all_infallibly && nan_only.len() == 1 && others_pure { None } else { strict }
     };
     Some(ChainFact {
         address: e as *const HExpr as usize, line: 0, stages: stages.iter().map(|(op, _)| *op).collect(),
@@ -217,12 +230,17 @@ fn scalar(t: &Ty) -> bool {
 }
 
 /// Whether evaluating `e` can't fail, panic, allocate, call or change
-/// anything.
-fn pure(e: &HExpr) -> Result<(), Impure> {
+/// anything; float ordering comparisons, which panic on NaN, are taken as
+/// pure when `nan_ok`.
+fn pure_in(e: &HExpr, nan_ok: bool) -> Result<(), Impure> {
+    let pure = |x: &HExpr| pure_in(x, nan_ok);
     match &e.kind {
         HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::Local(_) => Ok(()),
         HExprKind::Field(x, _) | HExprKind::Not(x) | HExprKind::FloatNeg(x) | HExprKind::BitNot(x) => pure(x),
         HExprKind::And(a, b) | HExprKind::Or(a, b) => pure(a).and(pure(b)),
+        // An ordering comparison of floats panics on NaN (`fc_flt` and the
+        // rest); `==` and `!=` don't.
+        HExprKind::Cmp(Cmp::Lt | Cmp::Le | Cmp::Gt | Cmp::Ge, a, _) if matches!(a.ty, Ty::Float) && !nan_ok => Err(Impure::Fails("a float comparison")),
         HExprKind::Cmp(_, a, b) if scalar(&a.ty) => pure(a).and(pure(b)),
         HExprKind::Cmp(..) => Err(Impure::Calls),
         HExprKind::IfElse(c, a, b) => pure(c).and(pure(a)).and(pure(b)),

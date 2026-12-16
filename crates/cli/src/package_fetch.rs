@@ -10,9 +10,15 @@ pub(super) fn cache_root() -> PathBuf {
     super::cache_dir().join("pkg")
 }
 
-/// Where the package with this hash is cached.
+/// Where the package with this hash is cached. Anything but a SHA-256 in
+/// lowercase hex names no entry, so a lock can't point outside the cache.
 pub(super) fn cached(sha256: &str) -> PathBuf {
-    cache_root().join(sha256)
+    if is_sha256(sha256) { cache_root().join(sha256) } else { cache_root().join("invalid") }
+}
+
+/// True for 64 lowercase hex digits, the form `tree_hash` writes.
+pub(super) fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Where the cache records which tree a commit of a repository has:
@@ -40,6 +46,9 @@ pub(super) fn cached_rev(url: &str, rev: &str) -> Option<Fetched> {
     }
     let name = found?;
     let sha256 = fs::read_to_string(dir.join(&name)).ok()?.trim().to_string();
+    if !is_sha256(&sha256) {
+        return None;
+    }
     let target = cached(&sha256);
     target.is_dir().then(|| Fetched { rev: name[prefix.len()..].to_string(), sha256, dir: target })
 }
@@ -127,6 +136,12 @@ pub(super) fn fetch_git(url: &str, rev: &str, expect: Option<&str>) -> Result<Fe
     git(None, &["clone", "--quiet", "--no-checkout", "--", url, &dir])?;
     let full = git(Some(&stage.0), &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{rev}^{{commit}}")])
         .map_err(|_| format!("{url} has no commit `{rev}`"))?;
+    // A tag or branch may be named like a commit prefix, and git prefers
+    // it: a hex rev must name the commit it starts.
+    if rev.len() >= 7 && rev.bytes().all(|b| b.is_ascii_hexdigit()) && !full.starts_with(&rev.to_ascii_lowercase()) {
+        return Err(format!("`{rev}` in {url} names a tag or branch at {}, not a commit starting `{rev}`; pin the commit",
+            &full[..full.len().min(12)]));
+    }
     git(Some(&stage.0), &["checkout", "--quiet", &full])?;
     fs::remove_dir_all(stage.0.join(".git")).map_err(|e| format!("can't clean the checkout: {e}"))?;
     let sha256 = tree_hash(&stage.0)?;
