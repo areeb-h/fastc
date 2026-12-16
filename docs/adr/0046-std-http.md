@@ -102,6 +102,19 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
   more for 10 seconds, or an idle keep-alive connection after 60 seconds,
   is closed. A client that stops reading has 10 seconds to accept any
   output before the server closes it. This is what stops slowloris.
+  (Amended 2026-12-16.) A request must also arrive whole within 30
+  seconds, however steadily its bytes trickle, and a new connection that
+  sends nothing for 10 seconds is closed.
+- **Bounds (2026-12-16):** the server stops reading and answering a
+  connection's requests while more than 256 KiB of its responses are
+  unsent, and goes on once the peer reads them; it answers at most 64 of
+  one connection's requests per turn of the loop; and a worker serves at
+  most its file descriptor limit less 64 connections, closing the rest
+  as they arrive. A socket it isn't reading is watched without read
+  interest (`std.net.watch(read: false)`), so the loop doesn't spin on
+  it, and when no descriptor is left, `std.net` accepts and closes the
+  waiting connection with one held in reserve rather than leave the
+  listener readable.
 - **Errors on one connection close that connection** and never fail
   `serve`. `serve` fails only when the listener or poller does.
 - **`serve` runs until the process ends.** `serve_count` returns after

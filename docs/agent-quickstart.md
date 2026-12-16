@@ -834,7 +834,7 @@ out only DEFAULT, generated and rowid-key columns; a nullable one is named, `not
 fields named. They work through `tx` in a transaction block and `explain sql` shows each statement. std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
 (none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
-`watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric
+`watch_listener(p, l, token)`, `watch(p, c, token, write, read: true)` (`read: false` stops reporting a socket you aren't reading), `wait(p, timeout_ms) -> [Event]`; numeric
 addresses only; sockets are non-blocking and close when dropped; failures are `NetError`.
 `fastc docs std.net --json` lists the signatures.
 std.process (ADR 0074): `args() -> [str]`, the arguments after the program's name (`./app a.txt` gives

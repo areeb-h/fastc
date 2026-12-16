@@ -44,9 +44,17 @@ export fn write(c: Conn, data: [byte]) -> int fails NetError
 
 export fn poller() -> Poller fails NetError
 export fn watch_listener(p: Poller, l: Listener, token: int) fails NetError
-export fn watch(p: Poller, c: Conn, token: int, write: bool) fails NetError
+export fn watch(p: Poller, c: Conn, token: int, write: bool, read: bool = true) fails NetError
 export fn wait(p: Poller, timeout_ms: int) -> [Event] fails NetError
 ```
+
+(Amended 2026-12-16: `watch` takes `read: bool = true`; `read: false`
+stops reporting a socket its owner isn't reading, which level-triggered
+polling would otherwise report on every wait, and drops the peer's
+half-close with it; a full hangup or an error is still reported. Existing
+calls are unchanged. `accept` keeps one descriptor in reserve: when none is
+left it accepts and closes the waiting connection, then fails with the
+error, so the listener doesn't stay readable with nothing able to accept.)
 
 ### Behavior
 
