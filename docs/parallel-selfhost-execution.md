@@ -226,3 +226,38 @@ byte accounting, compiler-computed chain reserves, allocator failure
 handling, cleanup waits, joins, cancellation propagation and HTTP
 integration remain incomplete. No performance improvement or equivalence
 claim is made. New tests must pass before this checkpoint is accepted.
+
+## C2b frame-byte enforcement checkpoint (2026-12-17)
+
+Owner WSL validation at b773322d: all four generated-frame configurations
+passed (512 roots). These results predate this checkpoint.
+
+The opt-in FC_TASK_FRAME_BUDGET path charges each live heap frame's
+actual rounded allocation size against its admitted root reservation,
+including nested resumable calls. It rejects size arithmetic overflow
+and aggregate underflow. Each context preserves live/peak charges across
+dispatches. The driver rejects an undersized root reservation before
+admission and retains the measured peak after disposal. Budgeted frames
+bypass the C1 free-list cache, so released bytes do not remain held by
+that cache. Ordinary generated code does not define this macro; its
+existing allocation path is preserved.
+
+The generated-frame fixture now uses the emitted C frame layouts for its
+known call chain rather than a guessed 4096-byte allowance. It checks
+exact simultaneous live bytes and terminal peak, including the sleeping
+wrapper if present. An intentionally underestimated child reservation
+must fail with the specific frame-reservation panic (exit 101), not a
+successful result, timeout or sanitizer failure. This is an internal
+invariant violation, not a recoverable BudgetExceeded path; the worker
+would terminate. The negative control is deliberately isolated in a
+separate process.
+
+Limitations: this charges heap frame payload rounded to 16 bytes, not
+malloc metadata, C stack frames, task descriptors, owned application
+data or scratch memory. It does not prove ownership of arbitrary C
+pointers. Compiler-generated chain bounds, recursive admission,
+recoverable typed budget failures, bounded cache reuse and hierarchical
+permit lending remain to be implemented. No production scheduler or
+self-hosting port has changed. No measured performance claim is made.
+Run CC=gcc and CC=clang bash scripts/test-generated-scheduler.sh;
+both normal and negative controls must pass before acceptance.
