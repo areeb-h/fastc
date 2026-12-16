@@ -381,6 +381,10 @@ Router R1, slice 1, implemented 2026-12-12, experimental (`routes`):
 - 404 and 405 with `Allow`, `OPTIONS`, `HEAD` (through the server),
   percent-decoding, 400 for a missing or malformed query parameter,
   header or cookie, and 404 for a path parameter that doesn't convert.
+  (Amended 2026-12-16: 400 for a path parameter, `{name}` or a segment of
+  `*`, whose decoded value holds `/`, `\` or a control character, so a
+  parameter is always one segment and never a path that climbs out of
+  the folder a handler puts it in.)
   The router's own errors are RFC 9457 problem responses. `problem`,
   `redirect` and `Response.header` are in.
 - A table's type names every error its routes can fail with:

@@ -106,6 +106,9 @@ export fn env_secret(name: str) -> Secret[str]? fails EnvError
   or replaced characters, so a program never reads text that wasn't
   there. (`NotUtf8` is `ArgError`'s case; a module's case names are
   unique.) Neither error quotes the value.
+- (Amended 2026-12-16.) A path holding a NUL byte is refused the same way
+  by every `std.fs` function: `Other(path, 22)` (EINVAL), where it
+  panicked before, so a path from input can't end the program.
 - `env_secret(name)` is the same value as a std.secret `Secret[str]`: not
   printed, logged or compared with `==`, read with `.reveal()` where it is
   used. Secrets belong in the environment or a file, not on the command

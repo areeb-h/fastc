@@ -15,6 +15,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -368,6 +369,24 @@ static inline __attribute__((unused)) void fastc_http_begin(int status, const ch
     fastc_http_append(" ", 1);
     fastc_http_append(reason, strlen(reason));
     fastc_http_append("\r\n", 2);
+}
+
+/* Connections one worker serves at once: its file descriptor limit, less
+ * a margin for the listener, the poller, logs, files and databases. */
+static inline __attribute__((unused)) int64_t fastc_http_max_connections(void) {
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > 1048576) return 1048576 - 64;
+    int64_t n = (int64_t)rl.rlim_cur - 64;
+    return n < 16 ? 16 : n;
+}
+
+/* Says on stderr that a response was replaced with a 500 because one of
+ * its headers can't be sent (a line break or NUL, often from the
+ * request). The header's value is not written: it may be the client's. */
+static inline __attribute__((unused)) void fastc_http_unsendable(void) {
+    static const char line[] = "std.http: a response header can't be sent (a line break or NUL in it), so the answer is 500\n";
+    ssize_t ignored = write(2, line, sizeof line - 1);
+    (void)ignored;
 }
 
 /* Adds a header line; false, adding nothing, if it can't be sent. */
