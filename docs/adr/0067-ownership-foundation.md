@@ -1282,6 +1282,13 @@ syntax, result, effect or failure changes.
 
 - **The pure set is a little wider.** It adds `&`, `|`, `^` and `~` on
   integers, which can't fail, and an array's `count()`.
+- **Float ordering comparisons can fail.** `<`, `<=`, `>` and `>=` on
+  floats panic on NaN, so they are not in the pure set. A chain whose
+  one such stage is the only part that can fail stays fused when the
+  terminal visits every element in order (`count`, `sum` over
+  `[float]`): the first NaN is then reached at the same element in
+  either order. Otherwise the chain is kept, with "a float comparison"
+  as the reason. Float arithmetic and `==` can't fail and stay pure.
 - **The reasons are by stage, not by line.** The report says "the map
   (step 1) can fail at *", not "the map at line 9 can overflow, and so
   can the sum". The facts have the statement's line, the first line of
