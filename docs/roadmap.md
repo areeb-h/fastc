@@ -227,6 +227,47 @@ Start with immutable snapshots and source providers; retain existing CLI and
 editor fallback until parity. The application and concurrency roadmap remains
 open; historical priorities below are not the immediate execution order.
 
+## Progress at v0.2.8 (2026-12-16)
+
+Released in v0.2.8 (all experimental):
+
+- **PostgreSQL** ([ADR 0084](adr/0084-postgresql.md)): PG3a to PG3c,
+  `transaction` blocks with Revision 2's isolation forms, savepoints,
+  checked row locks and per-block `lock_timeout` and `statement_timeout`;
+  `SqlError.CommitUnknown` when a COMMIT's outcome can't be known.
+- **Concurrency** ([ADR 0107](adr/0107-structured-concurrency.md),
+  accepted): C1, functions that can reach `sleep` compile to stackless
+  resumable frames, with cancellation at every resume point, sync
+  contracts and `explain resources`. One task only: C2 (`parallel`) is next.
+- **Arrays** ([ADR 0108](adr/0108-array-ends-and-flatten.md)): `first`,
+  `last` and `flatten`.
+- **Security**: std.http answers climbing route values, NUL paths and
+  unsendable headers instead of ending the worker, and bounds each
+  connection; std.fs refuses NUL paths; package revs must name commits
+  and every locked package's dependencies are checked. A security policy,
+  guidelines and roadmap. Regression and adversarial tests for the HTTP
+  limits, and the kqueue path, are still to come.
+- **Self-hosting** ([ADR 0097](adr/0097-self-hosted-checker.md)): SH4c's
+  first five steps (calls, method calls, lambdas, function types,
+  generics) and SH4d's first step (declared failure).
+- **Native code generation** ([ADR 0096](adr/0096-native-code-generation.md)):
+  NB0 slices 5 to 8 (research, unused by the shipped compiler).
+- `[package] entry`, `std.process.env` and `env_secret`.
+
+Next:
+
+- C2, `parallel { }` blocks over the scheduler, then C4, C3 and the rest
+  of ADR 0107's slices, each promoted only when its acceptance gate passes;
+- HTTP hardening tests (rejections, limits, slow and stalled peers,
+  saturation) and per-worker output budgets;
+- PG2 and the rest of PostgreSQL (pools, single-row mode, cancellation);
+- DB7, prepared statement slots;
+- T4, property tests ([ADR 0101](adr/0101-property-tests.md)), pending
+  acceptance;
+- SH4c's last steps and SH4d's inferred error sets;
+- NB0's common builtins, then maps;
+- time zones for std.time.
+
 ## Progress at v0.2.7 (2026-12-15)
 
 Released in v0.2.7 (all experimental):

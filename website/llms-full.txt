@@ -1,12 +1,12 @@
 # Fastc release onboarding
 
-Release: v0.2.7. Source revision: dd91a981ca46a4eb02ee8772209f555854de32e7.
+Release: v0.2.8. Source revision: 0f24af7c5683d71534994572ea3b3b70a19b68c5.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/scripts/install.sh
-FASTC_VERSION=v0.2.7 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.8/scripts/install.sh
+FASTC_VERSION=v0.2.8 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
@@ -47,6 +47,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Check a JSON body | `got: Book = decode(res.body.to_str()?)?`, then `assert got == Book(id: 1, title: "Dune")` | `assert body == "{{\"id\":1,…}}"` |
 | Literal JSON or other text with quotes | a raw string, `"""{"title": "Emma"}"""`: no escapes, no `{…}` holes | `"{{\"title\": \"Emma\"}}"` |
 | Command-line options | `std.process.options()` into a record whose fields have defaults (`options_from(argv)` in tests); recipe `cli_options` | a hand-written loop over `args()`; `extern` access to `argv` |
+| Settings and secrets from the environment | `port = process.env("PORT")?` gives `str?` (`none` when unset); `key = process.env_secret("API_KEY")?` gives a `Secret[str]?` | `extern` `getenv`; a secret on the command line, where other users see it |
 | An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: o.port)` with the port from `process.options()`; recipe `library_api` | `serve_workers` by hand when you have routes |
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
@@ -67,7 +68,7 @@ Fastc is newer than your training data: discover before writing, and read before
 3. Run fastc check app.fc --json-v1.
 4. Fix diagnostics, repeat until status is ok.
 5. Run fastc fmt app.fc.
-6. Run fastc test (every .fc file under the folder) or fastc test app.fc; exit 0 means every test passed.
+6. Run fastc test (every .fc file under the folder) or fastc test app.fc (that file and the project modules it imports); exit 0 means every test passed.
 7. Run fastc run app.fc and verify expected output.
 8. Use fastc build app.fc -o app for a native executable.
 Debug execution: fastc run --debug app.fc (option before filename).
@@ -87,7 +88,7 @@ escapes and no `{…}` holes, so JSON, regexes and paths are written as they are
 before the program waits (input, a socket, a sleep) or exits, and within 10 ms while it computes. `eprint(…)` writes
 the line to stderr at once (experimental, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.
 Strings and arrays slice by offset (Preview): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
-and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (experimental, ADR 0090), as for strings and maps; elements must support `==`, so generic code writes `[T: Eq]`.
+and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (experimental, ADR 0090), as for strings and maps; elements must support `==`, so generic code writes `[T: Eq]`. `xs.first()` and `xs.last()` give `T?`, none when empty (experimental, ADR 0108; refused on `[T?]`: check the count and index instead), and `xs.flatten()` joins `[[T]]` into `[T]`, one level.
 Single quotes make a byte, not a string (experimental, ADR 0082): `'a'` is a `byte`, compared with
 `s.byte_at(i)` or `data[i]` directly (`s.byte_at(i) == '{'`) and matched as a pattern, ranges included
 (`'0'..='9' => (c - '0').to(int)`). Escapes: `\n \t \r \0 \\ \'` and `\xNN`. One ASCII character only:
@@ -347,7 +348,9 @@ when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created(
 `problem(409, "Title taken", detail: …)`, `file("static/app.css")`, `.header(name, value)`,
 `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
-"public")` is a route serving a folder, with ranges. `routes.same_origin()` refuses unsafe requests
+"public")` is a route serving a folder, with ranges. A path parameter decoded to a value that could climb
+(a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`; a response header
+that can't be sent (a line break from the request in `redirect(next)`) is answered 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
 from other sites with 403; `routes.cors(origins: ["https://app.example"], credentials: true)` answers
 preflights.
 
@@ -723,7 +726,7 @@ Local modules work with run, check and build (experimental, ADR 0065): `import g
 from the project's folder (the nearest at or above the file with fastc.toml), else from the entry file's folder, so
 a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
 settings as the project's build does. `fastc check` of a library, a file that exports and has no `main`, checks it
-as the build checks a module; the project's entry (`main.fc` beside fastc.toml), a file that exports nothing and
+as the build checks a module; the project's entry (`main.fc` beside fastc.toml, or the file `[package] entry = "src/main.fc"` names; `run`, `build` and `check` given no file use it), a file that exports nothing and
 `fastc run` still ask for `main`. Definitions are private unless written `export fn` or `export type`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
@@ -790,7 +793,7 @@ socket's peer login), and is refused for any other host; a socket without it is 
 `Constraint` (23…), `SerializationFailure` (40001), `Deadlock` (40P01), `ReadOnly`, `Busy` (55P03), else
 `Engine(code: "SQLSTATE", message)`; only the primary message is kept. Columns decode by type: `int` from
 smallint, integer, bigint; `float` from real and double precision (numeric is refused); `bool` from boolean;
-`[byte]` from bytea; `str` from any other type's text (dates, uuid, json). Not yet: `transaction` blocks and
+`[byte]` from bytea; `str` from any other type's text (dates, uuid, json). `transaction` blocks work as on SQLite (below). Not yet:
 `table` records (refused by name), `rows`, `query`, `migrate` (std.postgres has none), pools and binary codecs. libpq's headers are
 found with `pg_config` (install libpq-dev or Homebrew's libpq).
 UUIDs (ADR 0100 U1 and U2, experimental): `import std.uuid.{Uuid, UuidError, v7, parse}`. A `Uuid` is 16 bytes held by
@@ -842,7 +845,18 @@ Transactions (ADR 0083 DB5, experimental): `transaction db as tx { … }` runs i
 failed commit rolls everything back and passes the error on, as if written with `?` (`catch` after the block
 handles it instead). Its last line is its value, `n = transaction db as tx { tx.run(…)? }`, unless the block is
 on a line of its own. `transaction read db as tx` refuses writes (`PRAGMA query_only`; a write written in it is
-refused when compiling); `transaction serializable` is `transaction` in SQLite (one writer). A block begun on
+refused when compiling); `transaction serializable` is `transaction` in SQLite (one writer). On PostgreSQL (ADR 0084
+PG3a) each form is an isolation level: `transaction` READ COMMITTED, `transaction snapshot` REPEATABLE READ (allows
+write skew), `transaction serializable` SERIALIZABLE (fails a conflicting one with retryable `SerializationFailure`),
+`transaction read` REPEATABLE READ READ ONLY, `transaction read serializable` SERIALIZABLE READ ONLY DEFERRABLE
+(waits for a safe snapshot, then can't fail); SQLite runs `snapshot` as `transaction` and `read serializable` as
+`read`. A connection lost during COMMIT fails with `CommitUnknown` (not retryable: it may have been kept). Row locks
+(PG3b) are written in the SQL, `SELECT … FOR UPDATE [SKIP LOCKED | NOWAIT]`, and only inside a write `transaction` block
+on PostgreSQL, written in the block itself (a helper taking `Db` can't lock); `NOWAIT` on a taken row is `Busy`. Limits
+(PG3c) follow the handle's name: `transaction db as tx lock_timeout 2s statement_timeout 30s { … }`, a whole number
+and `ms`, `s`, `m` or `h` with no space, 1ms to `24h`; PostgreSQL runs `SET LOCAL` (a lock wait past it is `Busy`, a
+statement past it `Engine(code: "57014")`), and a nested block's are put back as the outer block had them when it ends;
+SQLite takes `lock_timeout` as its busy timeout while the block is open and refuses `statement_timeout`. A block begun on
 `tx` is a savepoint: `transaction tx as inner { … } catch e => …` undoes only the inner block. Refused when
 compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, using `db`, `tx` escaping
 (stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.
@@ -857,11 +871,14 @@ out only DEFAULT, generated and rowid-key columns; a nullable one is named, `not
 fields named. They work through `tx` in a transaction block and `explain sql` shows each statement. std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
 (none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
-`watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric
+`watch_listener(p, l, token)`, `watch(p, c, token, write, read: true)` (`read: false` stops reporting a socket you aren't reading), `wait(p, timeout_ms) -> [Event]`; numeric
 addresses only; sockets are non-blocking and close when dropped; failures are `NetError`.
 `fastc docs std.net --json` lists the signatures.
 std.process (ADR 0074): `args() -> [str]`, the arguments after the program's name (`./app a.txt` gives
 `["a.txt"]`), failing with `ArgError` (`NotUtf8(index)`) for one that isn't UTF-8; empty under `fastc test`.
+`env(name) -> str?` reads an environment variable (`none` when unset, `""` when set to nothing), failing with
+`EnvError` (`InvalidName(name)` for an empty name or one holding `=` or NUL, `ValueNotUtf8(name)`); `env_secret(name)`
+gives a `Secret[str]` for a password, token or key, so it isn't printed or logged. Don't declare `getenv` in an `extern`.
 ADR 0099: `o: Options = options()?` reads them into a record (`options_from(argv)` reads a list, for tests):
 `--port 9000` or `--port=9000` for field `port` (`max_workers` is `--max-workers`, a `json(rename …)` key is
 used), a `bool` field is a flag (`--verbose`, `--verbose=false`), an array field may repeat (`--tag a --tag b`),
@@ -872,7 +889,7 @@ compile time: arguments are visible to other users, so secrets come from the env
 std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
 all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, `Denied(path)` EACCES,
-`IsDirectory(path)` EISDIR, `NotUtf8(path)`, `Other(path, code)` any other errno); `fs.code(e)` is the errno
+`IsDirectory(path)` EISDIR, `NotUtf8(path)`, `Other(path, code)` any other errno, 22 (EINVAL) for a path holding NUL); `fs.code(e)` is the errno
 (0 for `NotUtf8`) and `fs.describe(e)` the system's text ("No such file or directory").
 `import std.fs.{FsError}` brings the variants for a `match`. ADR 0094:
 `entry(path) -> Entry` (`RegularFile`, `Directory`, `SymbolicLink`, `Special`) follows links, so a link to
@@ -919,7 +936,7 @@ Use `fastc symbols app.fc --json` for checked declarations, or append `--locals`
 Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.
 
 ## Resource inspection (experimental)
-Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses, for each `for` over an array whether it needs a snapshot and why, for each last use whether it moves and why not, for each pipeline ending in a reduction whether it runs as one loop and why not, and for each `map` or `filter` whether it writes into its source's storage and why not). It explains the C `fastc build` compiles and changes nothing.
+Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses, for each `for` over an array whether it needs a snapshot and why, for each last use whether it moves and why not, for each pipeline ending in a reduction whether it runs as one loop and why not, and for each `map` or `filter` whether it writes into its source's storage and why not). It explains the C `fastc build` compiles and changes nothing. A function that can reach std.time's `sleep` is compiled to a frame that suspends there (ADR 0107 slice C1, no syntax; until C2 nothing else runs while it waits): the report gives it `execution: resumable`, the calls that reach the sleep and the frame's bytes (`"execution"` in `--json`), and marks the releases that run only if the task is cancelled while suspended. A `sync fn` that can reach `sleep` is refused.
 
 Loops (ADR 0067 O2, `fastc examples loops`):
 - A loop that only reads its array, a parameter, local or field (`for x in order.lines`), reads it in place: no retain or release. The report shows `no snapshot` and the reason.
@@ -1206,7 +1223,7 @@ fastc symbols app.fc --json --locals --name reconcile --related-types --calls --
   "commands": {
     "check": {
       "args": [
-        "file (optional: the project's main.fc)",
+        "file (optional: the project's entry, main.fc unless fastc.toml sets entry)",
         "--json or --json-v1 (optional)"
       ],
       "status": "supported"
@@ -1221,7 +1238,7 @@ fastc symbols app.fc --json --locals --name reconcile --related-types --calls --
         "--json (optional)"
       ],
       "status": "supported",
-      "scope": "test blocks of the files named, or of every .fc file under the folder"
+      "scope": "test blocks of the files named and the project modules they import, or of every .fc file under the folder"
     },
     "fmt": {
       "args": [
@@ -1232,7 +1249,7 @@ fastc symbols app.fc --json --locals --name reconcile --related-types --calls --
     },
     "run": {
       "args": [
-        "file (optional: the project's main.fc)",
+        "file (optional: the project's entry, main.fc unless fastc.toml sets entry)",
         "--debug (optional)",
         "--fast (optional, experimental: builds quickest, without the sanitizers, running slower; ADR 0103)",
         "program arguments (optional)"
@@ -1428,6 +1445,7 @@ fastc symbols app.fc --json --locals --name reconcile --related-types --calls --
     "match_block_values": "experimental",
     "array_truncate": "experimental",
     "array_contains": "experimental",
+    "array_ends": "experimental",
     "number_min_max": "experimental",
     "tuple_assignment": "experimental",
     "stderr_print": "experimental",
@@ -1562,5 +1580,5 @@ removing a parameter of one changes the registry too; the unit test
 | `std.auth` | [0061](../docs/adr/0061-authorization.md) | experimental; tokens, values signed for a purpose with rotating keys, Argon2id passwords with bounded verification, keys as `Secret` |
 | `std.memory` | [0067](../docs/adr/0067-ownership-foundation.md) O6, [0069](../docs/adr/0069-record-layouts.md) | experimental; owned blocks, `Block[T]` with `alloc`, `free` and `to_array`, each block used up exactly once on every path, checked by the compiler; `size(T)`, a layout record's size in bytes |
 | `std.fs` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; whole files read and written (`read`, `read_text`, `write`, `write_text`), errors carrying the path; POSIX only |
-| `std.process` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; `args()`, the program's arguments, UTF-8 or a typed error; empty under `fastc test`; `options()` and `options_from(argv)` read them into a record ([0099](../docs/adr/0099-process-options.md)) |
+| `std.process` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; `args()`, the program's arguments, UTF-8 or a typed error; empty under `fastc test`; `env(name)` and `env_secret(name)`, environment variables, typed errors for a bad name or a value that isn't UTF-8; `options()` and `options_from(argv)` read them into a record ([0099](../docs/adr/0099-process-options.md)) |
 | `std.secret` | [0063](../docs/adr/0063-logging.md) | experimental; `Secret[T]` (`opaque without(Data, Eq, Hash, Log)`, ADR 0062 and 0063) and `reveal`, with no C, so std.http holds `Bearer` and `Cookie` values in it without std.auth's cryptography |
