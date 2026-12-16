@@ -47,11 +47,18 @@ names = re.findall(r"^typedef struct ([A-Za-z_][A-Za-z0-9_]*scheduled_probe_fn|s
 assert len(names) == 1, names
 nap = re.findall(r"^typedef struct ([A-Za-z_][A-Za-z0-9_]*probe_nap_fn|probe_nap_fn)__frame \{$", src, re.M)
 assert len(nap) == 1, nap
+# std.time.sleep itself may be a third resumable frame, depending on
+# whether the compiler eliminates its wrapper. Account for its layout.
+sleep = re.findall(r"^typedef struct ((?:[A-Za-z_][A-Za-z0-9_]*_)?sleep_fn)__frame \{$", src, re.M)
+assert len(sleep) <= 1, sleep
+frames = re.findall(r"^typedef struct ([A-Za-z_][A-Za-z0-9_]*)__frame \{$", src, re.M)
+assert set(frames) == set(names + nap + sleep + ["main_fn"]), frames
+sleep_macro = "\n#define SLEEP_FRAME " + sleep[0] + "__frame" if sleep else ""
 assert src.count("int main(void) {") == 1, "generated entry point changed"
 for suffix in ("__start", "__step", "__take", "__free"):
     assert names[0] + suffix + "(" in src, suffix
 src = src.replace("int main(void) {", "int fastc_direct_main(void) {", 1)
-pathlib.Path(sys.argv[2]).write_text(src + "\n#define PROBE " + names[0] + "\n#define NAP " + nap[0] + '\n#include "task_generated.h"\n')
+pathlib.Path(sys.argv[2]).write_text(src + "\n#define PROBE " + names[0] + "\n#define NAP " + nap[0] + sleep_macro + '\n#include "task_generated.h"\n')
 PY
 for profile in optimized sanitized; do
     flags=(-O3)
