@@ -322,7 +322,9 @@ when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created(
 `problem(409, "Title taken", detail: …)`, `file("static/app.css")`, `.header(name, value)`,
 `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
-"public")` is a route serving a folder, with ranges. `routes.same_origin()` refuses unsafe requests
+"public")` is a route serving a folder, with ranges. A path parameter whose decoded segment holds `/`, `\`
+or a control character is answered 400, so `file("public/{name}")` stays in `public`; a response header
+that can't be sent (a line break from the request in `redirect(next)`) is answered 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
 from other sites with 403; `routes.cors(origins: ["https://app.example"], credentials: true)` answers
 preflights.
 
@@ -850,7 +852,7 @@ compile time: arguments are visible to other users, so secrets come from the env
 std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
 all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, `Denied(path)` EACCES,
-`IsDirectory(path)` EISDIR, `NotUtf8(path)`, `Other(path, code)` any other errno); `fs.code(e)` is the errno
+`IsDirectory(path)` EISDIR, `NotUtf8(path)`, `Other(path, code)` any other errno, 22 (EINVAL) for a path holding NUL); `fs.code(e)` is the errno
 (0 for `NotUtf8`) and `fs.describe(e)` the system's text ("No such file or directory").
 `import std.fs.{FsError}` brings the variants for a `match`. ADR 0094:
 `entry(path) -> Entry` (`RegularFile`, `Directory`, `SymbolicLink`, `Special`) follows links, so a link to

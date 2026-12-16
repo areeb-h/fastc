@@ -197,6 +197,10 @@ and behavior above. Details settled in implementation:
   and `fastc_http_head_end`,** with the Date header formatted once a
   second. A response header containing a NUL byte now panics, with the
   same message as CR or LF; it was sent before, which RFC 9110 forbids.
+  (Amended 2026-12-16: such a response is no longer a panic, which ended
+  the worker and every connection it held. It is replaced by a 500
+  plain-text response, with a line on stderr that leaves the value out;
+  the header is still never sent.)
 - Input and output are cut and joined with array slices and `append`
   (ADR 0049). Before those existed, the module copied byte by byte in
   loops, then through a C `memcpy` helper. A response is written into one

@@ -370,6 +370,15 @@ static inline __attribute__((unused)) void fastc_http_begin(int status, const ch
     fastc_http_append("\r\n", 2);
 }
 
+/* Says on stderr that a response was replaced with a 500 because one of
+ * its headers can't be sent (a line break or NUL, often from the
+ * request). The header's value is not written: it may be the client's. */
+static inline __attribute__((unused)) void fastc_http_unsendable(void) {
+    static const char line[] = "std.http: a response header can't be sent (a line break or NUL in it), so the answer is 500\n";
+    ssize_t ignored = write(2, line, sizeof line - 1);
+    (void)ignored;
+}
+
 /* Adds a header line; false, adding nothing, if it can't be sent. */
 static inline __attribute__((unused)) bool fastc_http_header(const char *name, const char *value) {
     size_t nl = strlen(name), vl = strlen(value);
