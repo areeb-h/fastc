@@ -1,0 +1,7 @@
+fn main() {
+    print([1, 2].first(1))
+    print([1, 2].flatten())
+    maybe: [int?] = [none, 1]
+    print(maybe.first())
+    print(maybe.last())
+}

@@ -75,7 +75,7 @@ impl Reads<'_> {
                 self.all(&b.ty);
             }
             HExprKind::Builtin(b, args) => {
-                let moves_only = matches!(b, Builtin::ArrCount | Builtin::Enumerate | Builtin::Take | Builtin::ArraySlice
+                let moves_only = matches!(b, Builtin::ArrCount | Builtin::Enumerate | Builtin::Take | Builtin::Flatten | Builtin::ArraySlice
                     | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ArrayRepeat);
                 if !moves_only {
                     for a in args {

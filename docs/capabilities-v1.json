@@ -225,6 +225,7 @@
     "match_block_values": "experimental",
     "array_truncate": "experimental",
     "array_contains": "experimental",
+    "array_ends": "experimental",
     "number_min_max": "experimental",
     "tuple_assignment": "experimental",
     "stderr_print": "experimental",
