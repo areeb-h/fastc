@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.8 — 2026-12-16
+
 ### Added (ADR 0108)
 
 - `xs.first()` and `xs.last()` (experimental) give an array's first or
@@ -63,7 +65,54 @@
   and Clang, and cancelling at every resume point cleans up exactly once
   (`crates/cli/tests/resumable.rs`).
 
-## 0.2.7 — 2026-12-15
+### Security
+
+- std.http answers bad input instead of ending the worker: a path
+  parameter whose decoded value could climb out of the folder a handler
+  puts it in (a `.` or `..` segment, a leading `/`, a `\` or a control
+  character) is 404, while `%2F` still decodes to `/` below it; `file`
+  and `files` answer a path holding NUL with 404; a response whose
+  header can't be sent (a line break from the request, as in
+  `redirect(next)`) is replaced by a plain 500 with a line on stderr,
+  and the worker goes on serving. Every std.fs function refuses a path
+  holding NUL with `Other(path, 22)` instead of panicking. ADRs 0046,
+  0057 and 0074 amended.
+- std.http bounds what one connection can hold: it stops reading and
+  answering a connection while more than 256 KiB of its responses are
+  unsent, answers at most 64 of its requests per loop turn, gives a
+  request 30 seconds to arrive whole and a silent new connection 10, and
+  serves at most the descriptor limit less 64 connections per worker.
+  std.net's `watch` takes `read: bool = true`, so a connection the
+  server isn't reading isn't reported again and again, and `accept`
+  keeps a reserve descriptor so a full table doesn't leave the listener
+  readable. Throughput and latency were unchanged within noise on Linux
+  (epoll); the macOS (kqueue) path isn't measured yet. ADRs 0044 and
+  0046 amended.
+- Packages: a hex `rev` must name the commit it starts, not a tag or
+  branch of that name; the lock's `sha256` must be a lowercase SHA-256,
+  which alone names a cache entry; builds and `fastc verify`
+  check each locked package's own dependencies against the lock, as they
+  do the project's.
+- A security policy (SECURITY.md) and guidelines
+  (docs/security-guidelines.md), with the paths whose changes need a
+  security review, and a security roadmap.
+
+### Fixed
+
+- RI1 (ADR 0067): a float ordering comparison, which panics on NaN, is
+  taken as able to fail, so a pipeline run as one loop can't skip or
+  reorder that panic; such a stage joins the loop only before `count()`
+  or a float `sum()`, which visit every element in order.
+- std.postgres: a block's first failure in `TransactionAborted(first:)`
+  reads as the same failure does through `failure()`, quoted parts
+  blanked.
+- The block check (ADR 0066 O6) follows a `while` condition before every
+  iteration and at loop exit, a match guard's effects into later arms,
+  and a block lent to a `for` loop for its whole body. Generated C is
+  unchanged.
+- `fastc check` with a broken manifest exits 1, as `run` and `build` do.
+- The golden suite checks the research controls' refusals only in builds
+  that have them, so it passes in the shipped configuration.
 
 ### Fixed (ADR 0052, amended)
 
@@ -80,38 +129,8 @@
   as a `Secret[str]`. `todo_server` and the JSON and map benchmarks use
   it instead of declaring C's `getenv` (ADR 0042's count: 41).
 
-### Added (ADR 0106)
-
-- `std.time` (experimental): `now()` reads the wall clock as a `Time`
-  (nanoseconds since 1970, plain data), `monotonic()` the monotonic clock
-  as an `Instant` (sealed and opaque: not read, made, sent as JSON or
-  logged outside std.time), and `elapsed`, `since`, `plus` and
-  `remaining` measure and set deadlines with a `Duration`. Durations are
-  made with `nanoseconds` … `hours` and read with `as_millis`,
-  `as_seconds` and `text` (`1h2m3.5s`). `t.rfc3339()` writes RFC 3339 in
-  UTC and `parse` reads it strictly, with `Z` or an offset, failing with
-  `TimeError`; `utc`, `from_utc` and `weekday` give UTC calendar fields;
-  `sleep(d)` waits. Time zones other than UTC aren't included yet. Recipe
-  `timing`; VS Code snippet `elapsed`.
-
 ### Added (ADR 0097)
 
-- Self-hosting SH4b, fourth step: `compiler/check/bodies.fc` checks
-  `match` and every pattern form (names, integers, ranges, bytes, bools,
-  strings, `none`, variants and records by name, shorthand and position,
-  nested, `|`, tuples), guards, arm types, valued and statement
-  matches, and reports unreachable arms and the values a `match`
-  misses, each refusal and help as the Rust checker gives it. The SH4
-  skip rule walks a `match` instead of skipping it, on both sides.
-- Self-hosting SH4b, fifth step: unpacking (`(a, b) = value`, `mut (a,
-  b) = …`, `for (k, v) in …` over arrays and maps) and ADR 0102's
-  tuple assignment to existing variables and places, with every
-  refusal, as the Rust checker gives them.
-- Self-hosting SH4b, sixth step: map literals, slices of strings and
-  arrays, and the refusal of a range used as a value. That ports
-  SH4b's constructs; a `panic` message with holes (and so an `assert`
-  report) still skips, as its holes take the `Log` checks of SH4f's
-  logs.
 - Self-hosting SH4c, first step: calls of the program's own functions
   (declared once, without type parameters, `fails` or function types),
   with arguments by name, parameter defaults, reordered names bound
@@ -145,6 +164,48 @@
   defaults, and every refusal. The port's `unify` now treats an
   already reported value as Rust's does, so it no longer adds a second
   "can't tell what `T` is".
+
+### Research
+
+- ADR 0096 NB0 slices 5 to 8 (`crates/nir`, not used by the shipped
+  compiler): strings, records, functions that fail with one record error
+  type, and `map`, `filter`, `reduce`, `any`, `all` and printing several
+  values, each lowered back to C and compared against the C backend.
+
+## 0.2.7 — 2026-12-15
+
+### Added (ADR 0106)
+
+- `std.time` (experimental): `now()` reads the wall clock as a `Time`
+  (nanoseconds since 1970, plain data), `monotonic()` the monotonic clock
+  as an `Instant` (sealed and opaque: not read, made, sent as JSON or
+  logged outside std.time), and `elapsed`, `since`, `plus` and
+  `remaining` measure and set deadlines with a `Duration`. Durations are
+  made with `nanoseconds` … `hours` and read with `as_millis`,
+  `as_seconds` and `text` (`1h2m3.5s`). `t.rfc3339()` writes RFC 3339 in
+  UTC and `parse` reads it strictly, with `Z` or an offset, failing with
+  `TimeError`; `utc`, `from_utc` and `weekday` give UTC calendar fields;
+  `sleep(d)` waits. Time zones other than UTC aren't included yet. Recipe
+  `timing`; VS Code snippet `elapsed`.
+
+### Added (ADR 0097)
+
+- Self-hosting SH4b, fourth step: `compiler/check/bodies.fc` checks
+  `match` and every pattern form (names, integers, ranges, bytes, bools,
+  strings, `none`, variants and records by name, shorthand and position,
+  nested, `|`, tuples), guards, arm types, valued and statement
+  matches, and reports unreachable arms and the values a `match`
+  misses, each refusal and help as the Rust checker gives it. The SH4
+  skip rule walks a `match` instead of skipping it, on both sides.
+- Self-hosting SH4b, fifth step: unpacking (`(a, b) = value`, `mut (a,
+  b) = …`, `for (k, v) in …` over arrays and maps) and ADR 0102's
+  tuple assignment to existing variables and places, with every
+  refusal, as the Rust checker gives them.
+- Self-hosting SH4b, sixth step: map literals, slices of strings and
+  arrays, and the refusal of a range used as a value. That ports
+  SH4b's constructs; a `panic` message with holes (and so an `assert`
+  report) still skips, as its holes take the `Log` checks of SH4f's
+  logs.
 
 ### Documentation
 

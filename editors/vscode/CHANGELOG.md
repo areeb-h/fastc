@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.12.0 (with Fastc 0.2.8)
+
 - `npx @vscode/vsce package` (the README's build command) works again with
   vsce 3.9: `package.json` names the repository, so the README's link to
   `CHANGELOG.md` resolves, plus the Apache-2.0 license, homepage and issue
