@@ -322,8 +322,8 @@ when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created(
 `problem(409, "Title taken", detail: …)`, `file("static/app.css")`, `.header(name, value)`,
 `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
-"public")` is a route serving a folder, with ranges. A path parameter whose decoded segment holds `/`, `\`
-or a control character is answered 400, so `file("public/{name}")` stays in `public`; a response header
+"public")` is a route serving a folder, with ranges. A path parameter decoded to a value that could climb
+(a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`; a response header
 that can't be sent (a line break from the request in `redirect(next)`) is answered 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
 from other sites with 403; `routes.cors(origins: ["https://app.example"], credentials: true)` answers
 preflights.

@@ -781,7 +781,7 @@ export fn handle[S, E](routes: [Route[S, E]], state: S, errors: fn(E) -> Respons
     fastc_log_request_route(route.label)
     ps = params_of(route.segments, parts)
     if ps.any(p => p == "/") {
-        return problem(400, "Bad Request", detail: "a path segment holds a character it can't")
+        return problem(404, "Not Found", detail: "no route for a path that climbs or holds a control character")
     }
     if let p = route_check(r, ps, route.specs) {
         return p
@@ -909,32 +909,37 @@ fn match_rank(pattern: [str], parts: [str]) -> str {
     rank
 }
 
-# Each parameter's value: one decoded segment for `{name}`, the decoded
-# segments joined by `/` for `*`. A decoded segment that isn't one (it
-# holds `/`, `\` or a control character) is passed on as "/", which
-# `handle` answers 400: a parameter is never a path that climbs out of
-# where a handler puts it.
+# Each parameter's value: one decoded segment for `{name}` (`%2F` gives a
+# `/`), the decoded segments joined by `/` for `*`. A decoded value that
+# could climb out of where a handler puts it (see `confined`) is passed
+# on as "/", which `handle` answers 404, as `files` answers a path that
+# climbs, so `file("public/{name}")` stays in `public`.
 fn params_of(pattern: [str], parts: [str]) -> [str] {
     mut ps: [str] = []
     for (i, seg) in pattern.enumerate() {
         if seg == "*" {
             decoded = parts[i..].map(p => percent_decoded(p, false))
-            if decoded.any(d => not one_segment(d)) {
+            if decoded.any(d => not confined(d)) {
                 ps.push("/")
             } else {
                 ps.push(decoded.reduce("", (all, p) => if all == "" then p else "{all}/{p}"))
             }
         } else if seg.starts_with("{{") {
             d = percent_decoded(parts[i], false)
-            ps.push(if one_segment(d) then d else "/")
+            ps.push(if confined(d) then d else "/")
         }
     }
     ps
 }
 
-# Whether `s`, decoded, is a single path segment: no `/`, no `\`, no
-# control character (NUL, CR, LF and the rest).
-fn one_segment(s: str) -> bool = not s.contains("/") and not s.contains("\\") and not s.bytes().any(b => b < 32 or b == 127)
+# Whether decoded `s`, put after a folder's path, stays under it: it
+# doesn't start with `/`, has no `.` or `..` segment, and holds no `\`
+# and no control character (NUL, CR, LF and the rest).
+fn confined(s: str) -> bool =
+    not s.starts_with("/") and not s.split("/").any(seg => seg == "." or seg == "..") and not s.contains("\\") and not controls(s)
+
+# Whether `s` holds a control character.
+fn controls(s: str) -> bool = s.bytes().any(b => b < 32 or b == 127)
 
 fn allow_header(methods: [str]) -> str = "{methods.map(m => if m == "GET" then "GET, HEAD" else m).reduce("", (all, m) => "{all}{m}, ")}OPTIONS"
 
@@ -1093,7 +1098,7 @@ export fn file(path: str) -> Response {
 # `rest`, the path after a `files` route's prefix, under `dir`; 404 for a
 # path climbing out of it or naming a hidden file.
 builtin fn file_under(dir: str, rest: str) -> Response {
-    if rest.split("/").any(seg => seg == "" or seg.starts_with(".") or not one_segment(seg)) {
+    if rest.split("/").any(seg => seg == "" or seg.starts_with(".") or seg.contains("\\") or controls(seg)) {
         return problem(404, "Not Found", detail: "no such file")
     }
     file("{dir.strip_suffix("/") catch dir}/{rest}")
