@@ -138,6 +138,13 @@
   now checks specialized function parameters and their calls, function
   values in locals, fields, arrays, maps and results, calls through
   them, failing function types and lambdas, and every refusal.
+- Self-hosting SH4c, fifth step: generic types and generic function
+  bodies. The checker port now checks the bodies of generic functions
+  and builds generic records and sum types, their type arguments taken
+  from the expected type, a spread and the fields, with generic field
+  defaults, and every refusal. The port's `unify` now treats an
+  already reported value as Rust's does, so it no longer adds a second
+  "can't tell what `T` is".
 
 ### Documentation
 

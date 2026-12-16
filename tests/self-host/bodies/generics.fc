@@ -1,0 +1,141 @@
+# Generic types and generic function bodies, SH4c's fifth step: bodies
+# that name their type parameters and use their constraints; generic
+# records and sum types built with type arguments from the expected
+# type, a spread and the fields (ADR 0058), in that order; generic field
+# defaults; and every refusal.
+type Box[T](v: T)
+
+type Pair[T](a: T, b: T)
+
+type Duo[A, B](first: A, second: B)
+
+type Keyed[K: Hash](k: K, n: int)
+
+type Sorted[T: Ordered](items: [T])
+
+type Listed[T](items: [T] = [], count: int = 0)
+
+type Maybe[T] = Some1(v: T) | Nothing1
+
+type Flat(v: int, w: int)
+
+type Tagged[T](tags: [[str]], v: T)
+
+type Slot[T](v: T?)
+
+type Holder[T](v: T, xs: [T] = [])
+
+fn same[T: Eq](a: T, b: T) -> bool = a == b
+
+fn less[T: Ordered](a: T, b: T) -> bool = a < b
+
+fn shown[T: Show](x: T) -> str = "value {x}"
+
+fn keyed[K: Hash](k: K) -> {K: int} {
+    mut m: {K: int} = {}
+    m[k] = 1
+    m
+}
+
+fn unequal[T](a: T, b: T) -> bool = a == b
+
+fn unordered[T](a: T, b: T) -> bool = a < b
+
+fn unshown[T](x: T) -> str = "value {x}"
+
+fn ident[T](x: T) -> T {
+    y: T = x
+    y
+}
+
+fn boxed[T](x: T) -> Box[T] = Box(v: x)
+
+fn boxes() -> int {
+    a = Box(v: 1)
+    b: Box[str] = Box(v: "s")
+    c = Box(1.5)
+    d = Duo(first: 1, second: "two")
+    e = Duo(second: [1], first: none)
+    f: Duo[int?, [int]] = Duo(second: [1], first: none)
+    p = Pair(a: [], b: [2])
+    q = Pair(a: 1, b: 2)
+    o: int? = none
+    r = Pair(a: none, b: o)
+    s = Pair(a: Nothing1, b: Some1(v: 1))
+    u = Tagged(tags: [[]], v: 1)
+    w = Slot(v: 1)
+    x = Pair([], [2])
+    y = Holder(1)
+    n = u.tags.count() + x.a.count() + y.xs.count()
+    print("{r.b} {w.v} {n}")
+    match s.a {
+        Some1(v) => v
+        Nothing1 => 0
+    }
+    a.v + q.b + d.first + p.a.count() + f.second.count() + c.v.to(int) + b.v.count() + e.second.count()
+}
+
+fn refusals() -> int {
+    a = Pair(a: 1, b: "x")
+    b = Box(v: [])
+    c = Box(v: none)
+    d = Keyed(k: 1.5, n: 2)
+    e = Sorted(items: [true])
+    f = Nothing1
+    g = Some1()
+    h = Pair(1, "y")
+    i: Box[str] = Pair(a: 1, b: 2)
+    0
+}
+
+fn sums() -> int {
+    a: Maybe[int] = Nothing1
+    b = Some1(v: "s")
+    c: Maybe[str] = Some1(v: "t")
+    k: Maybe[[int]] = Some1(v: [])
+    match a {
+        Some1(v) => v
+        Nothing1 => 0
+    }
+}
+
+fn spreads() -> int {
+    a = Box(v: 1)
+    b = Box(...a, v: 2)
+    c: Box[int] = Box(...a)
+    d = Box(...a, v: "no")
+    f = Flat(v: 1, w: 2)
+    g = Box(...f)
+    h = Pair(...a)
+    i = a with (v: 3)
+    j = a with (v: "x")
+    k: Box[[int]] = Box(...Box(v: []))
+    m = Box(v: "s")
+    n: Box[int] = Box(...m)
+    q: Box[str] = Box(...f)
+    b.v + c.v + g.v + i.v
+}
+
+fn defaults() -> int {
+    a = Listed(items: [1])
+    b: Listed[str] = Listed()
+    c: Listed[str] = Listed(count: 2)
+    d = Listed(items: [2], count: 1)
+    e = Listed()
+    f: Listed[int] = Listed([3])
+    a.count + b.count + c.items.count() + d.count + f.count
+}
+
+fn inside[T](x: T, y: T) -> int {
+    p = Pair(a: x, b: y)
+    q: Box[T] = Box(v: x)
+    r = Box(v: [x])
+    s = Duo(first: x, second: 1)
+    t = Pair(a: x, b: 1)
+    u = Keyed(k: x, n: 1)
+    s.second
+}
+
+fn main() {
+    print(boxes() + refusals() + sums() + spreads() + defaults())
+}

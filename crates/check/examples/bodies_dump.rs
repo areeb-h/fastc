@@ -25,8 +25,6 @@ struct Names {
     ctors: HashSet<String>,
     /// Sum types' own names, which build nothing.
     sums: HashSet<String>,
-    /// Constructors of types with type parameters (SH4c).
-    generic: HashSet<String>,
     /// Functions whose calls are checked: declared once, without type
     /// parameters or an inferred `fails`.
     plain: HashSet<String>,
@@ -57,9 +55,6 @@ impl Names {
 /// when it is checked.
 fn reasons(f: &ast::FnDecl, names: &Names) -> String {
     let mut why = BTreeSet::new();
-    if !f.generics.is_empty() {
-        why.insert("generic");
-    }
     if inferred(f) {
         why.insert("fails");
     }
@@ -224,16 +219,10 @@ impl Walk<'_> {
     }
 
     /// Why a constructor's name is skipped, if it is: a name the
-    /// function binds may be a local, a sum type's own name builds
-    /// nothing, and a generic type's constructors are SH4c's.
+    /// function binds may be a local, and a sum type's own name builds
+    /// nothing.
     fn ctor_reason(&self, name: &str) -> Option<&'static str> {
-        if self.bound.contains(name) || self.names.sums.contains(name) {
-            Some("ctor")
-        } else if self.names.generic.contains(name) {
-            Some("generic")
-        } else {
-            None
-        }
+        (self.bound.contains(name) || self.names.sums.contains(name)).then_some("ctor")
     }
 
     /// A lambda, whose parameters its body binds, or an argument of a
@@ -442,13 +431,9 @@ fn main() {
 fn names(prog: &Program) -> Names {
     let mut ctors: HashSet<String> = HashSet::from(["InvalidUtf8".to_string()]);
     let mut sums = HashSet::new();
-    let mut generic = HashSet::new();
     for t in &prog.types {
         let mut add = |n: &str| {
             ctors.insert(n.to_string());
-            if !t.generics.is_empty() {
-                generic.insert(n.to_string());
-            }
         };
         if let TypeBody::Sum(vs) = &t.body {
             sums.insert(t.name.clone());
@@ -476,5 +461,5 @@ fn names(prog: &Program) -> Names {
     let plain = prog.fns.iter()
         .filter(|f| f.generics.is_empty() && !inferred(f) && declared(&f.name) == 1 && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_)))
         .map(|f| f.name.clone()).collect();
-    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, generic, plain, fn_fields }
+    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, plain, fn_fields }
 }

@@ -34,6 +34,16 @@ fn cmp_name(op: int) -> str = ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"][op]
 
 fn builtin_name(b: int) -> str = builtin_names()[b]
 
+# A called function: its number, or an instance's text (what it copies:
+# instance numbers depend on functions the dump skips).
+fn callee(h: Bodies, t: Types, f: int) -> str {
+    if f < h.base {
+        return "{f}"
+    }
+    (d, args) = h.instances[f - h.base]
+    "inst fn{d}<{args.map(x => dump(t, x)).join(",")}>"
+}
+
 fn list(h: Bodies, t: Types, n: HN) -> str {
     mut out: [str] = []
     for i in 0..n.count {
@@ -92,7 +102,7 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             }
             "variant {n.a} {parts.join(" ")}"
         }
-        XCall => "call {n.a} {list(h, t, n)}"
+        XCall => "call {callee(h, t, n.a)} {list(h, t, n)}"
         XPush => "push {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
         XAppend => "append {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
         XPop => "pop {place_text(h, t, kid(h, n, 0))}"
@@ -341,7 +351,7 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     names = names_of(source, parsed, all_names, plain)
     mut skipped: [str] = []
     for f in col.fns {
-        skipped.push(fn_skip(source, parsed.p, names, f.generics, f.params, f.ret, f.fails, f.body))
+        skipped.push(fn_skip(source, parsed.p, names, f.params, f.ret, f.fails, f.body))
     }
     (h, all) = check_bodies(source, parsed.p, c, col, t, skipped)
     mut next = 0

@@ -14,8 +14,8 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, kind, kid, kids, name, user_of, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named}
+import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named, missing_bounds, bound_help}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
 # pieces of an interpolation, statements (`HStmtKind`) and blocks.
@@ -138,7 +138,9 @@ export type Local(name: str, ty: int, kind: int, mutable: bool, used: bool, star
 # A checked function: its locals, parameters (by local number) and body.
 export type HFn(index: int, line: int, params: [int], locals: [Local], body: int)
 
-export type Bodies(fns: [HFn], nodes: [HN], kids: [int], strs: [str])
+# `base` numbers the first of `instances`, which calls print by what
+# they copy.
+export type Bodies(fns: [HFn], nodes: [HN], kids: [int], strs: [str], base: int, instances: [(int, [int])])
 
 # The state while checking one file's bodies.
 type B(
@@ -162,6 +164,9 @@ type B(
     # lib.rs's `FnCx.hoisted`: function values computed before the
     # expression being checked (`XBind`s), which `expr_any` binds.
     hoisted: [int],
+    # lib.rs's `instances`: the copies of generic functions called, each
+    # numbered after the signatures in the order first called.
+    instances: [(int, [int])],
     index: int,
     ret: int,
     # The span of the expression a statement is made of (lib.rs's
@@ -1599,7 +1604,7 @@ fn expr_plain(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
         BoolLit => leaf(b, XBool, t_bool(), n.value.to(int))
         StrLit => string_expr(b, t, id)
-        Name => name_expr(b, t, id)
+        Name => name_expr(b, t, id, expected)
         Lambda => lambda_value(b, t, id, expected)
         Try => {
             if b.lambdas.count() > 0 and not failing_lambda(b) {
@@ -2310,7 +2315,7 @@ fn printable(b: mut B, t: Types, v: int, start: int, end: int) {
     }
 }
 
-fn name_expr(b: mut B, t: mut Types, id: int) -> int {
+fn name_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     nm = text(b, n.a, n.b)
     local = lookup(b, nm)
@@ -2325,7 +2330,7 @@ fn name_expr(b: mut B, t: mut Types, id: int) -> int {
         return leaf(b, XLocal, b.locals[local].ty, local)
     }
     if b.c.ctor_type.contains(nm) {
-        return bare_ctor(b, t, nm, n.start, n.end)
+        return bare_ctor(b, t, nm, n.start, n.end, expected)
     }
     if b.c.fn_index.contains(nm) {
         return named_fn_value(b, t, nm, n.start, n.end)
@@ -2512,7 +2517,7 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     nm = text(b, n.a, n.b)
     if b.c.ctor_type.contains(nm) {
-        return construct(b, t, id, nm)
+        return construct(b, t, id, nm, expected)
     }
     builtin = nm == "print" or nm == "eprint" or nm == "panic"
     declared = b.c.fn_index.contains(nm)
@@ -3336,7 +3341,7 @@ fn binds_name(b: B, id: int) -> int {
 # declare the names it binds, so their uses don't report "not defined".
 fn declare_as_error(b: mut B, id: int) {
     mut names: [(str, int, int)] = []
-    bound_names(b, id, names)
+    pattern_binds(b, id, names)
     for (nm, start, end) in names {
         scope = b.scopes[b.scopes.count() - 1]
         if not scope.any(l => b.locals[l].name == nm) {
@@ -3346,13 +3351,13 @@ fn declare_as_error(b: mut B, id: int) {
     }
 }
 
-fn bound_names(b: B, id: int, out: mut [(str, int, int)]) {
+fn pattern_binds(b: B, id: int, out: mut [(str, int, int)]) {
     p = node(b, id)
     match p.kind {
         PBind => out.push((text(b, p.a, p.b), p.start, p.end))
         POr | PTuple => {
             for i in 0..p.count {
-                bound_names(b, child(b, id, i), out)
+                pattern_binds(b, child(b, id, i), out)
             }
         }
         PVariant => {
@@ -3363,7 +3368,7 @@ fn bound_names(b: B, id: int, out: mut [(str, int, int)]) {
                     fnode = node(b, f)
                     out.push((text(b, fnode.start, fnode.end), fnode.start, fnode.end))
                 } else {
-                    bound_names(b, sub, out)
+                    pattern_binds(b, sub, out)
                 }
             }
         }
@@ -3705,11 +3710,130 @@ fn ctor_of(b: B, nm: str) -> (int, int) {
     (id, tag)
 }
 
-fn own_ty(b: B, t: mut Types, id: int) -> int = user_of(t, id, b.c.type_sum[id], [])
+# Type `id` as its own fields see it: with its type parameters.
+fn own_ty(b: B, t: mut Types, id: int) -> int {
+    mut params: [int] = []
+    for p in b.c.generics[id] {
+        params.push(param_ty(t, p))
+    }
+    user_of(t, id, b.c.type_sum[id], params)
+}
 
 # The hidden function giving field `fi`'s default, or -1 (args.rs's
 # `field_defaults`, named as defaults.rs names it).
 fn field_default(b: B, owner: str, fi: int) -> int = b.c.fn_index.get("__default_{owner}__{fi}") catch -1
+
+# A call of field `fi`'s default, of type `fty`; a generic one calls its
+# copy for the type arguments `targs` (args.rs's `field_default`).
+fn default_call(b: mut B, owner: str, fi: int, fty: int, targs: [int]) -> int {
+    d = field_default(b, owner, fi)
+    target = if b.col.sigs[d].generics.count() > 0 then instance(b, d, targs) else d
+    leaf(b, XCall, fty, target)
+}
+
+# The number of function `d`'s copy for `args`, reserved if new
+# (generic.rs's `Instances::id`).
+fn instance(b: mut B, d: int, args: [int]) -> int {
+    for i in 0..b.instances.count() {
+        if b.instances[i].0 == d and b.instances[i].1 == args {
+            return b.col.sigs.count() + i
+        }
+    }
+    b.instances.push((d, args))
+    b.col.sigs.count() + b.instances.count() - 1
+}
+
+# The type arguments of type `id` that the expected type gives, -1 for
+# each not known yet (record.rs's `expected_args`).
+fn expected_args(b: B, t: Types, id: int, expected: int) -> [int] {
+    if expected >= 0 {
+        k = kind(t, expected)
+        if (k == KRecord or k == KSum) and t.nodes[expected].a == id and t.nodes[expected].count > 0 {
+            return kids(t, expected)
+        }
+    }
+    b.c.generics[id].map(_ => -1)
+}
+
+# Whether `ty` mentions a type parameter `binding` doesn't know yet
+# (generic.rs's `unbound`).
+fn unbound(t: Types, ty: int, binding: [int]) -> bool {
+    for i in 0..binding.count() {
+        if binding[i] < 0 and mentions(t, ty, i) {
+            return true
+        }
+    }
+    false
+}
+
+# The order a generic constructor's values are checked in: `[]`, `{}`,
+# `none` and constructors' names last, once the others have said what
+# the type parameters are (args.rs's `check_order`).
+fn check_order(b: B, values: [int], generic: bool) -> [int] {
+    mut early: [int] = []
+    mut late: [int] = []
+    for k in 0..values.count() {
+        n = node(b, values[k])
+        outside = match n.kind {
+            Array => n.count == 0
+            Map => n.count == 0
+            NoneLit => true
+            Name => "ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(b.src[n.a..n.a + 1])
+            _ => false
+        }
+        if generic and outside {
+            late.push(k)
+        } else {
+            early.push(k)
+        }
+    }
+    early.append(late)
+    early
+}
+
+# A field's value. While the field's type mentions a type parameter not
+# yet known, the value says what it is (record.rs's `field_value`).
+fn field_value(b: mut B, t: mut Types, value: int, fty: int, binding: mut [int], what: str) -> int {
+    vn = node(b, value)
+    if not unbound(t, fty, binding) {
+        want = subst(t, fty, binding)
+        v = expr(b, t, value, want)
+        return fit(b, t, v, want, vn.start, vn.end, what)
+    }
+    v = expr(b, t, value, -1)
+    vt = ty_of(b, v)
+    if not unify(t, fty, vt, binding) {
+        want = subst(t, fty, binding)
+        report(b, vn.start, vn.end, "{what} is {name(t, vt)}, but it must be {name(t, want)}", "the fields that share a type parameter must have the same type")
+        return broken(b)
+    }
+    want = subst(t, fty, binding)
+    fit(b, t, v, want, vn.start, vn.end, what)
+}
+
+# The type a constructor builds, once each type argument is known and
+# meets its constraints; -1 after reporting why not (record.rs's
+# `constructed_ty`).
+fn constructed_ty(b: mut B, t: mut Types, id: int, nm: str, binding: [int], start: int, end: int) -> int {
+    gs = b.c.generics[id]
+    tname = b.c.type_names[id]
+    for i in 0..gs.count() {
+        if binding[i] < 0 {
+            example = gs.map(_ => "int").join(", ")
+            report(b, start, end, "can't tell what `{gs[i].name}` is in this `{nm}`", "say which type it builds, like `x: {tname}[{example}] = …`")
+            return -1
+        }
+        if has_error(t, binding[i]) {
+            return -1
+        }
+        missing = missing_bounds(b.c, t, binding[i], gs[i].bounds)
+        if missing != 0 {
+            report(b, start, end, "`{tname}` needs `{gs[i].name}` to be {bound_names(missing).join(" and ")}, and {name(t, binding[i])} isn't", bound_help(missing))
+            return -1
+        }
+    }
+    user_of(t, id, b.c.type_sum[id], binding)
+}
 
 # A record type's fields, with its type arguments (decls.rs's `fields_at`).
 fn fields_at(b: B, t: mut Types, ty: int) -> [Member] {
@@ -3728,42 +3852,14 @@ fn field_val(b: mut B, fi: int, v: int) -> int = mk(b, XFieldVal, 0, fi, 0, 0, 0
 
 fn field_list(fields: [Member]) -> str = fields.map(f => "`{f.name}`").join(", ")
 
-# generic.rs's `unify` for a pattern without type parameters: the same
-# type, a plain value where an optional is taken, or an error.
-fn fits(t: Types, pattern: int, ty: int) -> bool {
-    if has_error(t, ty) {
-        return true
-    }
-    pk = kind(t, pattern)
-    tk = kind(t, ty)
-    if pk == KOpt {
-        return fits(t, kid(t, pattern, 0), if tk == KOpt then kid(t, ty, 0) else ty)
-    }
-    if pk != tk {
-        return false
-    }
-    if pk == KArray or pk == KMap or pk == KTuple or ((pk == KRecord or pk == KSum) and t.nodes[pattern].a == t.nodes[ty].a and t.nodes[pattern].count > 0) {
-        ps = kids(t, pattern)
-        ts = kids(t, ty)
-        if ps.count() != ts.count() {
-            return false
-        }
-        for i in 0..ps.count() {
-            if not fits(t, ps[i], ts[i]) {
-                return false
-            }
-        }
-        return true
-    }
-    pattern == ty
-}
-
 # A constructor named without parentheses (record.rs's `bare_ctor`).
-fn bare_ctor(b: mut B, t: mut Types, nm: str, start: int, end: int) -> int {
+fn bare_ctor(b: mut B, t: mut Types, nm: str, start: int, end: int, expected: int) -> int {
     (id, tag) = ctor_of(b, nm)
     fields = b.col.types[id].variants[tag].fields
     if b.c.type_sum[id] and fields.count() == 0 {
-        return mk(b, XVariant, own_ty(b, t, id), tag, 0, 0, 0, [])
+        binding = expected_args(b, t, id, expected)
+        ty = constructed_ty(b, t, id, nm, binding, start, end)
+        return if ty < 0 then broken(b) else mk(b, XVariant, ty, tag, 0, 0, 0, [])
     }
     example = fields.map(f => "{f.name}: …").join(", ")
     report(b, start, end, "`{nm}` needs its fields", "write `{nm}({example})`")
@@ -3772,7 +3868,7 @@ fn bare_ctor(b: mut B, t: mut Types, nm: str, start: int, end: int) -> int {
 
 # `Point(x: 1.0, y: 2.0)`, `Point(1.0, 2.0)`, `Point(...p, y: 5.0)` or a
 # variant (record.rs's `construct`).
-fn construct(b: mut B, t: mut Types, id: int, nm: str) -> int {
+fn construct(b: mut B, t: mut Types, id: int, nm: str, expected: int) -> int {
     n = node(b, id)
     (tid, tag) = ctor_of(b, nm)
     sum = b.c.type_sum[tid]
@@ -3788,6 +3884,9 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str) -> int {
         report(b, n.start, n.end, "`{nm}` has no fields", "write `{nm}` without parentheses")
         return broken(b)
     }
+    mut binding = expected_args(b, t, tid, expected)
+    values = args.map(a => arg_value(b, a))
+    order = check_order(b, values, binding.count() > 0)
     if args.any(a => a.a < 0 and a.value == 0) {
         if args.any(a => a.a >= 0 or a.value != 0) {
             report(b, n.start, n.end, "cannot mix positional fields with named fields or spread", "use all positional fields or all named fields")
@@ -3803,24 +3902,28 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str) -> int {
             report(b, n.start, n.end, "{nm} expects {fields.count()} fields, found {args.count()}", "supply every field in declaration order")
             return broken(b)
         }
-        mut out: [int] = []
-        for i in 0..args.count() {
-            vn = node(b, arg_value(b, args[i]))
-            v = expr(b, t, arg_value(b, args[i]), fields[i].ty)
-            out.push(field_val(b, i, fit(b, t, v, fields[i].ty, vn.start, vn.end, "field `{fields[i].name}` of {nm}")))
+        mut slots = args.map(_ => -1)
+        for i in order {
+            slots[i] = field_val(b, i, field_value(b, t, values[i], fields[i].ty, binding, "field `{fields[i].name}` of {nm}"))
         }
+        ty = constructed_ty(b, t, tid, nm, binding, n.start, n.end)
+        if ty < 0 {
+            return broken(b)
+        }
+        mut out = slots
         for fi in args.count()..fields.count() {
-            out.push(field_val(b, fi, leaf(b, XCall, fields[fi].ty, field_default(b, nm, fi))))
+            fty = subst(t, fields[fi].ty, binding)
+            out.push(field_val(b, fi, default_call(b, nm, fi, fty, binding)))
         }
-        return mk(b, if sum then XVariant else XRecord, own_ty(b, t, tid), if sum then tag else 0, 0, 0, 0, out)
+        return mk(b, if sum then XVariant else XRecord, ty, if sum then tag else 0, 0, 0, 0, out)
     }
     mut spread = -1
     mut source = -1
     mut from: [Member] = []
     mut given = fields.map(_ => false)
-    mut out: [int] = []
+    mut pairs: [(int, int)] = []
     mut ok = true
-    for k in 0..args.count() {
+    for k in order {
         a = args[k]
         vn = node(b, arg_value(b, a))
         if a.value != 0 {
@@ -3832,7 +3935,8 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str) -> int {
                 continue
             }
             pattern = own_ty(b, t, tid)
-            v = expr(b, t, arg_value(b, a), pattern)
+            known = if binding.any(x => x < 0) then -1 else subst(t, pattern, binding)
+            v = expr(b, t, arg_value(b, a), known)
             if k != 0 {
                 report(b, vn.start, vn.end, "`...` must come first", "write `{nm}(...value, field: …)`")
                 ok = false
@@ -3843,8 +3947,9 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str) -> int {
                 source = v
                 continue
             }
-            if not fits(t, pattern, vt) {
-                expect_ty(b, t, vt, pattern, vn.start, vn.end, "`...` copies the fields of a record, and this is {name(t, vt)}")
+            if not unify(t, pattern, vt, binding) {
+                want = if known >= 0 then known else pattern
+                expect_ty(b, t, vt, want, vn.start, vn.end, "`...` copies the fields of a record, and this is {name(t, vt)}")
             }
             spread = v
             continue
@@ -3866,14 +3971,33 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str) -> int {
             ok = false
             continue
         }
-        v = expr(b, t, arg_value(b, a), fields[fi].ty)
-        fitted = fit(b, t, v, fields[fi].ty, vn.start, vn.end, "field `{label}` of {nm}")
+        fitted = field_value(b, t, arg_value(b, a), fields[fi].ty, binding, "field `{label}` of {nm}")
         if given[fi] {
             report(b, a.a, a.b, "field `{label}` is given twice", "remove one of them")
             ok = false
         }
         given[fi] = true
-        out.push(field_val(b, fi, fitted))
+        pairs.push((fi, field_val(b, fi, fitted)))
+    }
+    # Back in the order written, which is the order they run in.
+    mut written: [int] = []
+    for a in args {
+        if a.a >= 0 {
+            label = text(b, a.a, a.b)
+            for i in 0..fields.count() {
+                if fields[i].name == label and not written.any(w => w == i) {
+                    written.push(i)
+                }
+            }
+        }
+    }
+    mut out: [int] = []
+    for w in written {
+        for (fi, v) in pairs {
+            if fi == w {
+                out.push(v)
+            }
+        }
     }
     mut taken: [(int, int, int)] = []
     if source >= 0 {
@@ -3891,10 +4015,11 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str) -> int {
                     j = x
                 }
             }
-            if j >= 0 and fits(t, fields[fi].ty, from[j].ty) {
+            want = subst(t, fields[fi].ty, binding)
+            if j >= 0 and unify(t, fields[fi].ty, from[j].ty, binding) {
                 taken.push((fi, j, from[j].ty))
             } else if j >= 0 {
-                report(b, sn.start, sn.end, "`{fname}` of {name(t, st)} is {name(t, from[j].ty)}, but {nm}'s is {name(t, fields[fi].ty)}", "convert it: `{nm}(...{shown}, {fname}: …)`")
+                report(b, sn.start, sn.end, "`{fname}` of {name(t, st)} is {name(t, from[j].ty)}, but {nm}'s is {name(t, want)}", "convert it: `{nm}(...{shown}, {fname}: …)`")
                 ok = false
             } else if field_default(b, nm, fi) < 0 {
                 report(b, sn.start, sn.end, "{name(t, st)} has no field `{fname}` for {nm}", "give it: `{nm}(...{shown}, {fname}: …)`")
@@ -3919,11 +4044,15 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str) -> int {
     if not ok {
         return broken(b)
     }
-    ty = own_ty(b, t, tid)
+    ty = constructed_ty(b, t, tid, nm, binding, n.start, n.end)
+    if ty < 0 {
+        return broken(b)
+    }
     if spread < 0 {
         for fi in 0..fields.count() {
             if not given[fi] {
-                out.push(field_val(b, fi, leaf(b, XCall, fields[fi].ty, field_default(b, nm, fi))))
+                fty = subst(t, fields[fi].ty, binding)
+                out.push(field_val(b, fi, default_call(b, nm, fi, fty, binding)))
             }
         }
     }
@@ -4026,8 +4155,8 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
     b.loops = 0
     b.index = index
     b.ret = sig.ret
-    # Its body names no type parameters (a generic function is skipped).
-    b.c.scope = []
+    # Its body names its type parameters.
+    b.c.scope = sig.generics
     mut params: [int] = []
     if f.params >= 0 {
         for i in 0..node(b, f.params).count {
@@ -4086,7 +4215,7 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
 # then the bodies'.
 export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, skipped: [str]) -> (Bodies, [Diag]) {
     mut b = B(
-        c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [], lambda_errs: [], hoisted: [],
+        c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [], lambda_errs: [], hoisted: [], instances: [],
         index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0
     )
     b.wild = leaf(b, PtWild, 0, 0)
@@ -4097,7 +4226,7 @@ export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, 
         }
         fns.push(function_body(b, t, i))
     }
-    (Bodies(fns: fns, nodes: b.nodes, kids: b.hkids, strs: b.strs), b.c.diags)
+    (Bodies(fns: fns, nodes: b.nodes, kids: b.hkids, strs: b.strs, base: b.col.sigs.count(), instances: b.instances), b.c.diags)
 }
 
 # Whether function `i` is checked: the first of its name, or one of an
@@ -4462,6 +4591,13 @@ fn takes_receiver(b: B, t: Types, idx: int, rty: int, same_opt: bool) -> bool {
 # stands for an unknown binding).
 fn unify(t: Types, pattern: int, ty: int, binding: mut [int]) -> bool {
     if has_error(t, ty) {
+        # Already reported: what the pattern's parameters stand for is
+        # unknown, not missing, so nothing more is said about them.
+        for i in 0..binding.count() {
+            if binding[i] < 0 and mentions(t, pattern, i) {
+                binding[i] = t_error()
+            }
+        }
         return true
     }
     pk = kind(t, pattern)

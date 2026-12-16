@@ -378,7 +378,7 @@ export fn map_key(c: mut C, t: mut Types, key: int, start: int, end: int) {
 }
 
 # `missing_bounds`: the constraints of `bits` type `ty` doesn't meet.
-fn missing_bounds(c: C, t: mut Types, ty: int, bits: int) -> int {
+export fn missing_bounds(c: C, t: mut Types, ty: int, bits: int) -> int {
     mut missing = 0
     unit = ty == t_unit()
     if bits & 1 != 0 and (unit or holds_any(c, t, ty, 0) or holds_any(c, t, ty, 1) or lacks(t, ty, 1)) {
@@ -401,7 +401,7 @@ fn missing_bounds(c: C, t: mut Types, ty: int, bits: int) -> int {
     missing
 }
 
-fn bound_help(missing: int) -> str {
+export fn bound_help(missing: int) -> str {
     if missing & 2 != 0 {
         return "ints, floats, strs and tuples of them have an order"
     }

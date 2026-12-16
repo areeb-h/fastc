@@ -321,8 +321,9 @@ with exhaustiveness and unreachable arms; then unpacking and tuple
 assignment; then map literals and slices) as Rust does, and SH4c's
 first step checks calls of the program's own functions, with named
 arguments, defaults and `mut` arguments, its second method calls,
-its third lambdas and the array methods taking them, and its fourth
-function types, specialized parameters and function values; SH4d's
+its third lambdas and the array methods taking them, its fourth
+function types, specialized parameters and function values, and its
+fifth the bodies of generic functions and generic types; SH4d's
 first step checks functions declaring their errors, with `fail`, `?` and
 `catch`, as Rust does (gate stages); it led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), experimental) and to assigning

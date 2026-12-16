@@ -92,6 +92,14 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
     let mut c = collected(prog, &files);
     let baseline = c.diags.len();
     let fns = c.bodies(prog);
+    // An instance prints as what it copies, not by number: functions the
+    // dump skips reserve numbers too.
+    let base = c.sigs.len();
+    let keys = c.instances.keys.iter().map(|(target, args)| match target {
+        generic::Target::Fn(d) => format!("fn{d}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
+        generic::Target::Method { iface, method } => format!("m{iface}.{method}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
+    }).collect();
+    INSTANCES.with(|i| *i.borrow_mut() = (base, keys));
     let mut out = String::new();
     for (i, (f, h)) in prog.fns.iter().zip(&fns).enumerate() {
         if !skipped[i].is_empty() {
@@ -123,6 +131,19 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
         out.push_str(&format!("diag {} {} {} | {}\n", d.span.start, d.span.end, esc(&d.message), esc(d.help.as_deref().unwrap_or(""))));
     }
     out
+}
+
+thread_local! {
+    /// The first instance's number and each instance's text, for `expr`.
+    static INSTANCES: std::cell::RefCell<(usize, Vec<String>)> = const { std::cell::RefCell::new((0, Vec::new())) };
+}
+
+/// A called function: its number, or an instance's text.
+fn callee(f: usize) -> String {
+    INSTANCES.with(|i| {
+        let (base, keys) = &*i.borrow();
+        if f >= *base { format!("inst {}", keys[f - base]) } else { f.to_string() }
+    })
 }
 
 fn block(out: &mut String, b: &HBlock, depth: usize) {
@@ -231,7 +252,7 @@ fn expr(e: &HExpr) -> String {
         HExprKind::Cmp(op, a, b) => format!("{op:?} {} {}", expr(a), expr(b)),
         HExprKind::And(a, b) => format!("and {} {}", expr(a), expr(b)),
         HExprKind::Or(a, b) => format!("or {} {}", expr(a), expr(b)),
-        HExprKind::Call(f, args) => format!("call {f} {}", list(args)),
+        HExprKind::Call(f, args) => format!("call {} {}", callee(*f), list(args)),
         HExprKind::Builtin(b, args) => format!("{b:?} {}", list(args)),
         HExprKind::Record { spread, fields: fs } => format!("record {}{}", spread.as_ref().map_or(String::new(), |s| format!("...{} ", expr(s))), fields(fs)),
         HExprKind::Variant { tag, fields: fs } => format!("variant {tag} {}", fields(fs)),

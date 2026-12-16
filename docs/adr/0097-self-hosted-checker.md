@@ -774,6 +774,58 @@ ARGS` and `call-fn F ARGS`.
 - Time, the 629 files in one process: Rust 123 ms, Fastc 87 ms,
   measuring different work as the third step explains.
 
+### 14. SH4c, fifth step: generic types and generic function bodies
+
+A function with type parameters no longer skips itself, nor does
+building a value of a generic type. The body of a generic function is
+checked with its type parameters in scope, so their constraints decide
+what it may do (`==` needs `Eq`, `<` `Ordered`, a hole `Show`, a key
+`Hash`), as lib.rs does. record.rs's generic construction is ported:
+
+- `expected_args` takes the type arguments the expected type gives;
+  `check_order` checks `[]`, `{}`, `none` and constructors' names last;
+  `field_value` lets a field whose type mentions an unknown type
+  parameter say what it is ("the fields that share a type parameter
+  must have the same type"); a spread is checked against the type once
+  every argument is known, and a record of another type's fields bind
+  them too.
+- `constructed_ty` refuses a type argument still unknown ("can't tell
+  what `T` is in this `Box`") or one missing a constraint ("`Keyed`
+  needs `K` to be Hash, and float isn't"), for constructors with
+  fields and for bare ones like `Nothing1`.
+- A generic field default calls its copy for the type arguments
+  (args.rs's `field_default`), numbered as generic.rs's `Instances`
+  numbers them. Functions the dump skips reserve copies too, so both
+  dumps print a copy as what it copies, `call inst fnD<ARGS>`, not by
+  number.
+- The port's `unify` gave no binding for a value already refused, so
+  a second "can't tell what `T` is" followed; it now binds the unknown
+  parameters to an error, as generic.rs's does.
+
+The skip rule loses its `generic` reason on both sides. Calls of
+generic functions (args.rs's bindings, `instance_for`, open error sets)
+keep the reason `call`, for the next step.
+
+- The corpus gained `generics.fc`.
+
+**Evidence (2026-12-16, the same container; informal):**
+
+- Parity: 642 files (289 skipped), 1112 functions checked and 64
+  skipped, 1012 diagnostics, identical (1087 checked with generic
+  bodies alone, 1093 with generic types, before the corpus grew, after
+  one fix: the `unify` above); no function is skipped any more for
+  type parameters or a generic constructor.
+- Thirty-two changes to the checker, each made alone: thirty-one failed
+  the comparison in the end, ten of them only once the corpus gained a
+  case, and five had first been written so that they didn't compile.
+  One survives, and is equivalent for the dumps: reserving a new copy
+  for each generic default called, instead of reusing one, prints the
+  same, as copies print by what they copy. Two changes to the skip rule,
+  skipping generic functions or a generic type's constructor again on
+  the Rust side, both failed it. All were reverted.
+- Time, the 642 files in one process: Rust 112 ms, Fastc 78 ms,
+  measuring different work as the third step explains.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust
