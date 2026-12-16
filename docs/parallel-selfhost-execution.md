@@ -1,0 +1,49 @@
+# Parallel execution, self-hosting and application-driven compiler work
+
+Status: proposed execution sequence on an isolated engineering branch. Base: 9873b087. This is not an implementation or a promotion of a language feature. Accepted ADRs 0107, 0071, 0097, 0064 and 0096 remain authoritative. Do not create a competing scheduler, memory model or IR.
+
+## Ordering and ownership
+
+Maintain three coordinated tracks. Keep changes to shared checker/HIR/runtime contracts serialized; rebase dependent branches before integration. Each slice must include applicable Rust/Fastc parity, negative tests, documentation integrity, security review, and measured evidence. Keep main and release tags unchanged until release qualification. No new external Rust crates without an ADR.
+
+### Track A: C2 -> C4 -> C3 -> C5 -> C6 -> C7
+
+- C2a: inventory C1 frame allocation, cancellation, task lifecycle, HTTP readiness loop and net shims. Preserve direct native code and the existing worker isolation. Define scheduler-owned ready queue, timer heap, I/O registration and exactly-once destruction contracts. Implement deterministic clock/readiness test seam before integrating real epoll.
+- C2b: implement bounded ready/waiting tasks, timer expiry, stale-event protection, root/worker budget reservation, chain reserves, and background closes under ADR 0107. Test nested admission, queue exhaustion, disconnects, repeated cancellation and fairness. No detached tasks.
+- C2c: integrate non-blocking net and HTTP request roots, max_in_flight, backpressure, 503, deadlines and cancellation. Keep current direct HTTP path for non-suspending handlers where equivalent. Record request frame memory, p50/p99, idle CPU, 100ms-wait scaling and direct throughput against the ADR baseline.
+- C4: non-blocking PostgreSQL connection/pool wait and statement state machine. Never hide CommitUnknown under timeout or cancellation; reuse only ReadyForQuery idle; no automatic retry of unknown writes. Fault-inject every state; test 10,000 cancellations, pool exhaustion, exclusive connection/transaction refusal and idempotency reconciliation.
+- C3: expose only accepted structured expressions (parallel, parallel for ... limit, timeout, deadline); no required async/await and no spawn. Place-sensitive isolation, unique-before-fork, admission error inference, source-ordered results, fail-fast cleanup and deterministic seeded scheduler. Include parser/checker/formatter/LSP/self-host ports and all ADR refusals. Do not ship syntax until C2/C4 gates pass.
+- C5: bounded blocking bridge with verified transfer; do not move thread-affine values. Test cancellation and cleanup even when foreign calls finish late.
+- C6: actual CPU multicore execution, not just overlapping I/O. Start with explicit bounded pure array kernels, owner-thread release or verified shared representation as ADR 0107 specifies; avoid global atomic reference counts. Prove disjoint ranges and prevent resizing/retaining during writes. Establish TSan and memory-model tests before enabling work stealing. Measure 1/2/4/8 threads, speedup, RSS, overhead and saturation with matched scalar C/Rust. Numerical NC7 must reuse this mechanism rather than create a separate scheduler.
+- C7: promotion only after ADR acceptance criteria, full release gate, sanitizers, deterministic/fault-injection stress, security review and documentation audit.
+
+### Track B: self-hosting closure
+
+- B1: complete SH4c and SH4d (generic calls, inferred/propagated error sets, catch and fixed point) in the existing checker port. Inspect current coverage first, do not reimplement completed steps.
+- B2: SH4e modules and SH4f domain features in independent slices; close skip rules deliberately with named fixtures, track counts of actually checked functions and files, not just equality of skip output.
+- B3: SH4g generic instantiation, specialization and defunctionalization, canonical typed HIR and diagnostic parity.
+- B4: SH5 ownership/borrow/region/linear/effect checks. Use shared semantic facts to support parallel place isolation; port new checks in the same batch. Mutation tests must detect missing releases, unsafe escapes and changed diagnostics.
+- B5: SH6 semantic optimizations with off switches and independent oracles; SH7 C emission with matched executable output and resource behavior, not textual parity alone where C is structurally different.
+- B6: SH8 driver compiles itself using reviewed bootstrap; SH9 stage2/stage3 reproducibility with pinned toolchains and normalized metadata. SH10 remove Rust from normal builds only after equal coverage, correctness and competitive performance. Retain the Rust oracle during migration. C backend remains independent of replacing Rust.
+- Parallelize compiler work itself only after deterministic semantic ordering, independent module/function work and measured allocation costs are established. Do not parallelize mutable checker state or alter diagnostic order.
+
+### Track C: application-derived compiler improvements
+
+- T1: inspect assert ... fails lowering in syntax/checker and self-host parser. On unexpected success, drop the returned value exactly once without requiring Log/printability; retain existing failure matching and evaluation count. Include opaque records, arrays, resource-bearing results, unit, incorrect error variants and unexpected success. Verify test failure status and diagnostics.
+- T2: audit the borrow rejection from FastBio using a minimized non-sensitive reproduction (not the unavailable local project). Extend field-sensitive provenance and interprocedural return/retention summaries conservatively; unknown foreign calls and opaque boundaries cannot be assumed safe. Include positive fresh record/array construction and negative retained slices, nested aggregates, closure captures, region escape and cancellation. Never remove checks to make the sample compile.
+- T3: design shared read-only byte/array views under existing systems-memory and numeric ADRs. Checked offset/length/stride arithmetic, owner lifetime, COW aliasing and no implicit copies. Start with string UTF-8 byte view (not writable), then array and mapped-file views. Specify escape, iteration, suspension, FFI and thread-transfer semantics before syntax. Compare allocations and peak RSS, not only elapsed time.
+- T4: NC0/NC1/NC2: inventory exact scalar types, packed layouts and dense storage; implement packed data and checked shape/stride support in the accepted order. Ambiguous DNA bases require separate representation; do not claim all DNA fits two bits.
+- T5: SIMD scanning, specialized integer maps and allocation reuse only after profile evidence; preserve collision resistance for untrusted keys and scalar parity for tails/misalignment. Avoid duplicate find_all if find_from already suffices; optimize common primitives instead.
+- T6: expand safe C ABI in explicit slices (layout probes, lifetime contracts, zero-copy views, optional foreign dependencies, static/shared exports). Header declarations cannot prove foreign behavior. Reuse numerical buffers for BLAS and later scientific integrations.
+
+## First execution batches
+
+1. Record baseline on a reviewed Linux checkout with GCC, Clang, Rust 1.97 and existing gates. Run scripts/parallel-selfhost-baseline.sh; then full scripts/gate.sh and relevant security workflow. Record exact commit, toolchain, timing, skips and failures.
+2. Start C2a/C2b with deterministic tests and no public syntax. In parallel, close the next unfinished SH4 sub-slice. Do T1 on a separate small branch once its lowering is located. Review shared checker contracts before combining.
+3. Integrate batches only on actual pass evidence; do not publish 0.2.10 merely because a plan is committed. Use the existing release workflow, attestation, installer/version pins and website deployment after release qualification.
+
+## Evidence requirements
+
+For each batch: commit, compiler and flags, workload, oracle, commands, pass/fail/skip counts, sanitizer and negative-control results, median and spread on matched workloads, peak RSS and allocated bytes where relevant, unresolved limitations. Compare plain direct HTTP, waiting HTTP, database cancellation, scientific kernels and compiler bootstrap separately. A FastBio distinct count is not a frequency map benchmark. A partial self-hosted dump is not a self-hosted compiler. An event loop is not CPU parallelism.
+
+This branch begins with a baseline runner only. No scheduler, borrow checker, assertion lowering, self-hosting port, language syntax, or release is changed by this document. The local FastBio code is not available here. The runner invokes existing tests; it cannot certify release readiness.
