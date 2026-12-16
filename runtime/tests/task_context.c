@@ -153,7 +153,7 @@ static void run_one(FcLife *life, FcTaskId expected, int status) {
     }
 }
 
-static void interleave(void) {
+static void interleave(bool cancel_spill) {
     FcLife life;
     FcLifeSlot slots[CAP];
     FcReadySlot ready[CAP];
@@ -162,8 +162,8 @@ static void interleave(void) {
     FcTaskBudget root = { .limit = {CAP, 1024} };
     fc_life_init(&life, slots, ready, timers, heap, CAP, root.limit);
     Task a, b, c;
-    start(&a, 11, true);
-    start(&b, 29, false);
+    start(&a, 11, cancel_spill);
+    start(&b, 29, !cancel_spill);
     start(&c, 47, false);
     FcTaskId ai, bi, ci;
     assert(fc_life_admit(&life, &root, (FcTaskCost){1, 100}, &a, dispose, &ai) == FC_ADMIT_OK);
@@ -222,7 +222,7 @@ static void guards_and_outer_state(void) {
 int main(void) {
     fc_rt_init(true);
     guards_and_outer_state();
-    for (unsigned i = 0; i < 32; ++i) interleave();
+    for (unsigned i = 0; i < 32; ++i) interleave(i % 2 == 0);
     /* Release the empty direct scratch cache as well for leak checking. */
     FcScratchState scratch = {0};
     fc_scratch_exchange(&scratch);
