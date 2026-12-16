@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.9 — 2026-12-16
+
 ### Added (ADR 0110 A1)
 
 - `xs.sort()` and `xs.sort(a..b)` (experimental) sort a `mut` array, or
@@ -14,6 +16,18 @@
   peaks at 41.7 MB against 229.7 MB with `sort_by` (best of 5; see the
   ADR). A function named `sort` that takes the array is still the one
   called. New recipe `bucket_counts`.
+
+### Added (ADR 0111)
+
+- Grouped module imports (experimental): `import std.{http, json,
+  time}` and `import geo.{shapes, units}` import several modules under
+  a namespace, `std` or a folder with no file of its name, as if each
+  were on its own line; the loader writes them out, so checking,
+  generated code and binaries are the same either way. After a module,
+  braces still name its exports, with their old meaning and errors. One
+  level only: nested groups and a root `import { … }` are rejected in
+  the ADR, and aliases are not part of it. The Fastc loader port does
+  the same, checked by `scripts/self-host-loader.sh`.
 
 ### Added (ADR 0099, amended)
 
@@ -47,24 +61,15 @@
 
 ### Fixed
 
+- A `std.memory` block a loop is reading is freed when the task is
+  cancelled while a call in the loop is suspended at `sleep` (ADR 0107
+  C1); it leaked before. Golden `suspend_blocks`.
 - `fastc explain sql` names a PostgreSQL database's engine in its text
   header (`database main: PostgreSQL (std.postgres)`) instead of the
   oldest SQLite version, which says nothing about PostgreSQL. JSON is
   unchanged.
 
 ## 0.2.8 — 2026-12-16
-
-### Added (ADR 0111)
-
-- Grouped module imports (experimental): `import std.{http, json,
-  time}` and `import geo.{shapes, units}` import several modules under
-  a namespace, `std` or a folder with no file of its name, as if each
-  were on its own line; the loader writes them out, so checking,
-  generated code and binaries are the same either way. After a module,
-  braces still name its exports, with their old meaning and errors. One
-  level only: nested groups and a root `import { … }` are rejected in
-  the ADR, and aliases are not part of it. The Fastc loader port does
-  the same, checked by `scripts/self-host-loader.sh`.
 
 ### Added (ADR 0108)
 
