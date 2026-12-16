@@ -574,13 +574,24 @@ FcArr *fc_block_to_array(const FcType *et, FcBlock b) {
 #define FC_SCRATCH_KEEP ((usize)1 << 20)
 /* `et` is the element type of the last push, so a task unwinding after
  * cancellation can close and release the arrays it left open. */
-typedef struct { usize start; FcArr *spill; const FcType *et; } ScratchFrame;
-static _Thread_local struct {
-    char *base;
-    usize used, cap;
-    ScratchFrame *frames;
-    usize depth, room;
-} scratch;
+struct FcScratchFrame { usize start; FcArr *spill; const FcType *et; };
+typedef FcScratchFrame ScratchFrame;
+static _Thread_local FcScratchState scratch;
+
+/* Transfer the descriptors, not the arrays. The decoder still accesses
+ * its original thread-local storage directly. */
+void fc_scratch_exchange(FcScratchState *state) {
+    FcScratchState old = scratch;
+    scratch = *state;
+    *state = old;
+}
+
+void fc_scratch_dispose(FcScratchState *state) {
+    if (state->depth) fc_panic(FC_LOC, "disposing a live decoder scratch stack");
+    if (state->base) fc_free(fc_heap, state->base, state->cap);
+    if (state->frames) fc_free(fc_heap, state->frames, state->room * sizeof(ScratchFrame));
+    *state = (FcScratchState){0};
+}
 
 static void *scratch_grow(void *p, usize *cap, usize need, usize first, usize size) {
     if (need <= *cap) return p;
