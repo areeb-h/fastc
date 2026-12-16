@@ -22,6 +22,8 @@ jobs:
           persist-credentials: false
       - name: Verify workflow policy
         run: python3 scripts/security-lint.py
+      - name: Regression gate decision controls
+        run: python3 scripts/nightly-regression.py --self-test
       - name: Timer queue under optimized and sanitized builds
         env:
           CC: ${{ matrix.cc }}
