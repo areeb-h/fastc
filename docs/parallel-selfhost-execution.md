@@ -261,3 +261,67 @@ permit lending remain to be implemented. No production scheduler or
 self-hosting port has changed. No measured performance claim is made.
 Run CC=gcc and CC=clang bash scripts/test-generated-scheduler.sh;
 both normal and negative controls must pass before acceptance.
+
+## Batch 8: finite chain metadata, first-child lending, and self-hosted graph primitive (2026-12-17)
+
+Owner WSL validation at 39c8dc19: all four generated-frame configurations
+passed, covering 512 roots; each underestimated-reservation negative control
+exited 101 with the expected diagnostic. Evidence predates the changes below.
+
+The Rust emitter's new frame_reservation module derives a conservative
+dependency order from the checked HIR using iterative reverse-edge traversal.
+Known acyclic C1 chains have a bound of their own actual rounded C frame
+layout plus the maximum child chain; direct nodes have zero heap-frame
+weight. Sibling sequential calls share capacity. Generic templates,
+recursive cycles, unknown external calls (other than the known sleep shim),
+residual function-value/callback operations and regions are conservatively
+excluded, and their callers inherit unknown. This is a restricted C1
+heap-frame analysis, not proof of all suspension effects or of structured
+scope resource requirements. The generated table is evaluated once per
+worker, in leaf-first order, with checked size arithmetic; SIZE_MAX is the
+unknown/overflow sentinel. The opt-in driver rejects it before admission
+and checks that lazy start allocated exactly the declared root layout.
+
+The research-controls compiler recognizes FASTC_RESEARCH_FRAME_BOUNDS=1
+only for explain-c. The build/cache path does not run this analysis.
+The generated-frame test now consumes emitted bounds, compares against
+independent layout and live-allocation measurements, and compares ordinary
+C byte-for-byte with metadata removed. It also checks an actual emitted
+program with different sibling chain lengths, recursive and mutually
+recursive chains, and an unknown foreign descendant.
+
+The existing reservation ledger now lends a first child's whole reserve
+from the already charged parent chain. The parent retains its own capacity;
+the child can lend a sub-reserve in turn; only the outer token charges the
+root and worker. A parent cannot release until its lent descendant has
+returned. Invalid splits and duplicate releases are rejected without
+changing either ledger. The scheduler must separately enforce generation,
+depth, actual child-slot allocation, runnable permits, retained parent
+frame limits, structured joins and cancellation. This primitive alone
+does not certify deadlock freedom.
+
+Local independent C validation: extracted task_budget.h and task_chain.c
+matched repository Git blobs 7f72cd8b7e7e680891e1edc6de784ca2e78f94c8 and
+86750443cbd5ec91fa7553411ea1296febc4be39, respectively. GCC and Clang
+optimized and ASan/UBSan builds all passed the chain lending model
+(200000 operations per configuration). This is targeted evidence, not
+full runtime/compiler qualification.
+
+A new Fastc-written dependency closure primitive under compiler/check/
+uses flat reverse adjacency storage rather than nested mutable arrays.
+The separate script self-host-frame-graph.sh compares its deterministic
+order with the Rust emitter's research implementation on all 4096
+three-vertex graph/unknown-mask combinations, malformed and duplicate
+edges, and a 50000-vertex chain. Rust unit tests independently check
+closure against a fixed-point model. The Fastc primitive is not connected
+to the production compiler or counted as completion of SH4c/SH4.
+No generated-frame or self-hosted graph tests have been confirmed for
+this batch yet. The nightly workflow runs all new targeted gates.
+
+Next: integrate the lending ledger with generation-safe task hierarchy,
+separate runnable permits from allocated slots, enforce parent and child
+limits across actual execution, implement bounded joins/cancellation and
+typed impossible-admission errors. Recursive scope bounds via depth
+limits, total scratch/application memory budgets and HTTP remain open.
+No production scheduler, release, or measured performance equivalence
+is claimed.
