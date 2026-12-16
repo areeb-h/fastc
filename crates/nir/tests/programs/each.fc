@@ -1,0 +1,54 @@
+# NB0 slice 8: map, filter, reduce, any and all, and print of several values.
+
+type Row(name: str, n: int)
+
+fn doubled(xs: [int]) -> [int] {
+    return xs.map(x => x * 2)
+}
+
+fn big(xs: [int], k: int) -> [int] {
+    return xs.filter(x => x > k)
+}
+
+fn total(xs: [int]) -> int {
+    return xs.reduce(0, (a, x) => a + x)
+}
+
+fn joined(ws: [str]) -> str {
+    return ws.reduce("", (acc, w) => "{acc}<{w}>")
+}
+
+fn names(rows: [Row]) -> [str] {
+    return rows.filter(r => r.n > 1).map(r => r.name.upper())
+}
+
+fn has(ws: [str], w: str) -> bool {
+    return ws.any(x => x == w)
+}
+
+fn all_short(ws: [str]) -> bool {
+    return ws.all(x => x.count() < 4)
+}
+
+fn mean(xs: [float]) -> float {
+    return xs.reduce(0.0, (a, x) => a + x) / xs.count().to_float()
+}
+
+fn main() {
+    mut xs = [3, 1, 4, 1, 5, 9, 2, 6]
+    print(doubled(xs).count(), total(doubled(xs)), total(big(xs, 3)))
+    ys = xs.map(x => x % 3 == 0)
+    print(ys.count(), ys[0], ys[1])
+    xs.push(10)
+    print(xs.filter(x => x % 2 == 0).reduce(1, (p, x) => p * x))
+    ws = ["ant", "bee", "wasp", "fly"]
+    print(joined(ws))
+    print(has(ws, "bee"), has(ws, "moth"), all_short(ws), all_short(["a", "bb"]))
+    rows = [Row(name: "a", n: 1), Row(name: "bob", n: 2), Row(name: "cy", n: 3)]
+    for n in names(rows) {
+        print(n)
+    }
+    print(mean([1.0, 2.0, 4.5]), "mean", true, 7)
+    print(ws.map(w => w.count()).reduce(0, (a, n) => a + n))
+    print([1, 2, 3].any(x => x > 2), [1, 2, 3].all(x => x > 0), [0].filter(x => x > 0).count())
+}

@@ -1,8 +1,8 @@
 //! NB0 prototype (ADR 0096): a typed, flat, fact-carrying low-level IR.
 //!
 //! Research only: the shipped compiler never calls this crate. It covers
-//! one slice of the language, functions whose values are all `int` or
-//! `bool` (section "Subset" below), and does three things with it:
+//! one slice of the language, functions whose values all have NIR types
+//! (section "Subset" below), and does three things with it:
 //!
 //! 1. [`lower`] turns a checked HIR function into an [`NFn`]: numbered
 //!    registers with one type each, basic blocks ending in one terminator,
@@ -34,17 +34,33 @@
 //! release, no use after release) and the same proof for stores. Slice 4
 //! adds `float` (`+ - * /`, unary `-`, comparisons, `to_float`,
 //! `to_int`, `abs`, `sqrt`, `print`) and arrays of `float` and `bool`
-//! beside `[int]`. Anything else is refused with a reason, and that
+//! beside `[int]`. Slice 5 adds `str`: literals, parameters, results,
+//! locals, comparisons, interpolation (with format specs), `print`, a set
+//! of string methods ([`text_sig`]) and `[str]` arrays, with strings owned
+//! and released like arrays. Slice 6 adds records whose fields all have
+//! NIR types ([`nir_ty`]): building one ([`Op::RecNew`]), reading
+//! ([`Op::Field`]) and setting ([`Op::SetField`]) fields, `xs[i].f = v`,
+//! record parameters, results and locals, and arrays of records. Slice 7
+//! adds functions that can fail with one record error type: `fail`
+//! ([`Term::Fail`]), calls to them, `?`, and `catch` with a value, a
+//! jump or a block, on those calls and on `s.to_int()` ([`Term::Split`],
+//! [`Op::TakeOk`], [`Op::TakeErr`]). Slice 8 adds `map`, `filter`,
+//! `reduce`, `any` and `all` with a lambda, as checked loops, and `print`
+//! of several values. Anything else is refused with a reason, and that
 //! function stays on the C backend.
 //!
 //! # Ownership
 //!
-//! An `[int]` parameter is borrowed: the caller keeps it alive, and the
-//! function never changes, releases or assigns it. Every other `[int]`
-//! register owns one reference while it is *live*: from the instruction
-//! that defines it ([`Op::ArrNew`], [`Op::ArrShare`], [`Op::Move`] or a
-//! call returning an array) to the one that ends it ([`Op::Release`],
-//! [`Op::Move`] from it, or returning it). Changing an owned array
+//! Arrays, strings and records are *references* ([`NTy::is_ref`]). A reference
+//! parameter is borrowed: the caller keeps it alive, and the function
+//! never changes, releases or assigns it. Every other reference register
+//! owns one reference while it is *live*: from the instruction that
+//! defines it ([`Op::ArrNew`], [`Op::ArrShare`], [`Op::Move`], a literal,
+//! an interpolation, a string method, an element read from a `[str]`, or
+//! a call returning a reference, a new record, a string, array or record
+//! read from a field or an array) to the one that ends it
+//! ([`Op::Release`], [`Op::Move`] from it, pushing or storing it into an
+//! array or a record, or returning it). Changing an owned array
 //! ([`Op::ArrPush`], [`Op::ArrSet`]) copies it first if it is shared, as
 //! the C backend does.
 
@@ -80,6 +96,25 @@ pub enum NTy {
     ArrF64,
     /// A `[bool]`, the same way.
     ArrBool,
+    /// A `str`: borrowed as a parameter, owned otherwise, like an array.
+    Str,
+    /// A `[str]`; an element read from it is a new owned reference.
+    ArrStr,
+    /// A record, by its index in `HProgram::types`: a C struct passed by
+    /// value, owned and released like a string (releasing one releases
+    /// its string and array fields; for a record without any, it does
+    /// nothing). Every field is a type NIR has ([`rec_fields`]).
+    Rec(u32),
+    /// An array of that record; an element read from it is a new owned
+    /// record.
+    ArrRec(u32),
+    /// The result of calling `HProgram::fns[index]`, a function that can
+    /// fail: an owned ok value or error, taken out by [`Op::TakeOk`] or
+    /// [`Op::TakeErr`] after a [`Term::Split`] on it.
+    Res(u32),
+    /// What `s.to_int()` gives: an int or nothing; [`Op::TakeOk`] takes
+    /// the int after a [`Term::Split`].
+    OptI64,
 }
 
 impl NTy {
@@ -89,6 +124,8 @@ impl NTy {
             NTy::ArrI64 => Some(NTy::I64),
             NTy::ArrF64 => Some(NTy::F64),
             NTy::ArrBool => Some(NTy::Bool),
+            NTy::ArrStr => Some(NTy::Str),
+            NTy::ArrRec(id) => Some(NTy::Rec(id)),
             _ => None,
         }
     }
@@ -97,15 +134,102 @@ impl NTy {
         self.elem().is_some()
     }
 
+    /// An owned value: an array, a string, a record or a call's result.
+    pub fn is_ref(self) -> bool {
+        self.is_arr() || matches!(self, NTy::Str | NTy::Rec(_) | NTy::Res(_))
+    }
+
     /// The array of a scalar type.
     pub fn array_of(self) -> Option<NTy> {
         match self {
             NTy::I64 => Some(NTy::ArrI64),
             NTy::F64 => Some(NTy::ArrF64),
             NTy::Bool => Some(NTy::ArrBool),
+            NTy::Str => Some(NTy::ArrStr),
+            NTy::Rec(id) => Some(NTy::ArrRec(id)),
             _ => None,
         }
     }
+}
+
+/// The NIR type of a HIR type: a scalar, `str`, a record whose fields
+/// all have NIR types, or an array of one of those; None otherwise. A
+/// record that contains itself, through arrays, is refused.
+pub fn nir_ty(prog: &fastc_check::hir::HProgram, t: &fastc_check::hir::Ty) -> Option<NTy> {
+    fn go(prog: &fastc_check::hir::HProgram, t: &fastc_check::hir::Ty, seen: &mut Vec<usize>) -> Option<NTy> {
+        use fastc_check::hir::Ty;
+        match t {
+            Ty::Int => Some(NTy::I64),
+            Ty::Float => Some(NTy::F64),
+            Ty::Bool => Some(NTy::Bool),
+            Ty::Str => Some(NTy::Str),
+            Ty::Array(e) => match go(prog, e, seen)? {
+                e if e.is_arr() => None,
+                e => e.array_of(),
+            },
+            Ty::Record(r) if r.args.is_empty() => {
+                let def = prog.types.get(r.id)?;
+                if def.sum || def.template || def.opaque || def.show.is_some() || seen.contains(&r.id) {
+                    return None;
+                }
+                seen.push(r.id);
+                let ok = def.fields().iter().all(|(_, f)| go(prog, f, seen).is_some());
+                seen.pop();
+                ok.then_some(NTy::Rec(r.id as u32))
+            }
+            _ => None,
+        }
+    }
+    go(prog, t, &mut vec![])
+}
+
+/// A record's field types, in declaration order; None if `id` isn't a
+/// record NIR has.
+pub fn rec_fields(prog: &fastc_check::hir::HProgram, id: u32) -> Option<Vec<NTy>> {
+    let def = prog.types.get(id as usize)?;
+    let me = fastc_check::hir::Ty::Record(fastc_check::hir::TyRef { id: id as usize, name: def.name.clone(), c: def.c.clone(), drop: def.drop, args: vec![] });
+    if nir_ty(prog, &me) != Some(NTy::Rec(id)) {
+        return None;
+    }
+    def.fields().iter().map(|(_, t)| nir_ty(prog, t)).collect()
+}
+
+/// A format spec in an interpolation hole: `{x:>8.2}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spec {
+    pub align: Option<char>,
+    pub width: Option<u32>,
+    pub prec: Option<u32>,
+}
+
+/// One piece of an interpolation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Piece {
+    Lit(String),
+    /// An int, float, bool or str register, with its spec.
+    Val(Reg, Option<Spec>),
+}
+
+pub use fastc_check::hir::TextOp;
+
+/// The string methods NIR calls, with their argument and result types:
+/// each is the runtime function the C backend calls (`TextOp::c`), with
+/// the source location when it can panic.
+pub fn text_sig(op: TextOp) -> Option<(&'static [NTy], NTy)> {
+    use NTy::*;
+    Some(match op {
+        TextOp::Count | TextOp::ByteCount => (&[Str], I64),
+        TextOp::Contains | TextOp::StartsWith | TextOp::EndsWith => (&[Str, Str], Bool),
+        TextOp::Lower | TextOp::Upper | TextOp::Trim | TextOp::TrimStart | TextOp::TrimEnd => (&[Str], Str),
+        TextOp::Repeat => (&[Str, I64], Str),
+        TextOp::Replace => (&[Str, Str, Str], Str),
+        TextOp::Slice => (&[Str, I64, I64], Str),
+        TextOp::SliceFrom => (&[Str, I64], Str),
+        TextOp::Split => (&[Str, Str], ArrStr),
+        TextOp::Lines | TextOp::Words | TextOp::Chars => (&[Str], ArrStr),
+        TextOp::Join => (&[ArrStr, Str], Str),
+        _ => return None,
+    })
 }
 
 /// Float arithmetic: never panics; infinities and NaN are values.
@@ -202,6 +326,13 @@ pub enum Op {
     FloatToInt(Reg),
     FAbs(Reg),
     FSqrt(Reg),
+    /// A string literal: an owned reference to a string that is never
+    /// freed (releasing it does nothing).
+    Str(String),
+    /// An interpolation: a new owned string.
+    Interp(Vec<Piece>),
+    /// A string method ([`text_sig`]); a string or array result is owned.
+    Text(TextOp, Vec<Reg>),
     Copy(Reg),
     Bin(BinOp, Reg, Reg, Check),
     /// `-x`; checked for `i64::MIN`.
@@ -213,7 +344,8 @@ pub enum Op {
     Call(usize, Vec<Reg>),
     /// `print(n)` to stdout (1) or stderr (2).
     PrintInt(u8, Reg),
-    /// `print(x)` of one float or bool, formatted as the C backend does.
+    /// `print(x)` of one float, bool or str, formatted as the C backend
+    /// does.
     Print(u8, Reg),
     /// An array's count.
     ArrLen(Reg),
@@ -222,18 +354,39 @@ pub enum Op {
     ArrGet(Reg, Reg, bool, Check),
     /// A new, empty, owned array of the result register's type.
     ArrNew,
-    /// Appends an element to an owned array (copying it first if shared).
+    /// Appends an element to an owned array (copying it first if shared);
+    /// a string element is moved in.
     ArrPush(Reg, Reg),
     /// `arr[i] = v` on an owned array, `arr[-i]` with the flag; checked
-    /// like [`Op::ArrGet`], then the array is copied first if shared.
+    /// like [`Op::ArrGet`], then the array is copied first if shared. A
+    /// string is moved in, and the one it replaces released.
     ArrSet(Reg, Reg, Reg, bool, Check),
-    /// A new owned reference to an array (borrowed or owned): the C
-    /// backend's retain.
+    /// A new owned reference to an array or string (borrowed or owned):
+    /// the C backend's retain.
     ArrShare(Reg),
     /// Moves an owned reference: the source stops being live.
     Move(Reg),
     /// Ends an owned reference.
     Release(Reg),
+    /// A new owned record of the result register's type, from one value
+    /// per field in declaration order; string, array and record values
+    /// are moved in.
+    RecNew(Vec<Reg>),
+    /// A record's field, by index: a string, array or record field is a
+    /// new owned reference (the record keeps its own).
+    Field(Reg, usize),
+    /// Sets an owned record's field; a string, array or record value is
+    /// moved in, and the one it replaces released.
+    SetField(Reg, usize, Reg),
+    /// `s.to_int()`: an [`NTy::OptI64`].
+    ToInt(Reg),
+    /// The ok value of a result ([`NTy::Res`], moved out; no register
+    /// for a unit result) or the int of an [`NTy::OptI64`]. Only as the
+    /// first instruction of the ok successor of a [`Term::Split`] on it.
+    TakeOk(Reg),
+    /// The error of a result, moved out. Only as the first instruction of
+    /// the error successor of a [`Term::Split`] on it.
+    TakeErr(Reg),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -253,6 +406,14 @@ pub enum Term {
     /// The checker proves control can't get here (the end of a function
     /// with a result). Lowered to a trap, never to an assumption.
     Unreachable,
+    /// On a result or an int-or-nothing: to the first block if it holds
+    /// an ok value, to the second if an error or nothing.
+    Split(Reg, Block, Block),
+    /// Returns the owned error in the register (of the function's error
+    /// type). The flag says whether the error starts here (`fail`, which
+    /// starts the error-return trace at the line) or is passed on (`?`,
+    /// which adds the line to the trace), as in the C backend.
+    Fail(Reg, bool, u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -273,6 +434,8 @@ pub struct NFn {
     /// The C parameter names, as the C backend spells them.
     pub param_names: Vec<String>,
     pub ret: Option<NTy>,
+    /// The error type of a function that can fail: one record.
+    pub err: Option<NTy>,
     pub blocks: Vec<BlockData>,
 }
 
@@ -289,20 +452,21 @@ impl NFn {
     pub fn succs(&self, b: Block) -> Vec<Block> {
         match self.block(b).term {
             Term::Jump(t) => vec![t],
-            Term::Branch(_, t, f) => vec![t, f],
-            Term::Ret(_) | Term::Unreachable => vec![],
+            Term::Branch(_, t, f) | Term::Split(_, t, f) => vec![t, f],
+            Term::Ret(_) | Term::Unreachable | Term::Fail(..) => vec![],
         }
     }
 
     /// Operations that can panic, and how many of them are proven. A
-    /// float's ordering comparison (NaN panics) and `to_int` are always
-    /// checked.
+    /// float's ordering comparison (NaN panics), `to_int` and a string
+    /// method that can panic (a slice, say) are always checked.
     pub fn check_counts(&self) -> (usize, usize) {
         let mut checked = 0;
         let mut proven = 0;
         for i in self.blocks.iter().flat_map(|b| &b.insts) {
             let c = match &i.op {
                 Op::FloatToInt(_) => &Check::Checked,
+                Op::Text(t, _) if t.c().1 => &Check::Checked,
                 Op::Cmp(op, a, _) if self.ty(*a) == NTy::F64 && !matches!(op, CmpOp::Eq | CmpOp::Ne) => &Check::Checked,
                 Op::Bin(op, _, _, c) if op.can_panic() => c,
                 Op::Neg(_, c) | Op::ArrGet(_, _, _, c) | Op::ArrSet(_, _, _, _, c) => c,
@@ -339,6 +503,12 @@ impl fmt::Display for NFn {
             NTy::ArrI64 => "[i64]",
             NTy::ArrF64 => "[f64]",
             NTy::ArrBool => "[bool]",
+            NTy::Str => "str",
+            NTy::ArrStr => "[str]",
+            NTy::Rec(_) => "rec",
+            NTy::ArrRec(_) => "[rec]",
+            NTy::Res(_) => "result",
+            NTy::OptI64 => "i64?",
         };
         let params: Vec<String> = self.params.iter().map(|&p| format!("{p}: {}", ty(self.ty(p)))).collect();
         let ret = self.ret.map_or("unit", ty);

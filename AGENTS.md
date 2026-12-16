@@ -97,7 +97,8 @@ checker): Fastc ports of compiler components, checked against the Rust ones by `
 `scripts/self-host-symbols.sh`, `scripts/self-host-loader.sh`,
 `scripts/self-host-decls.sh` and `scripts/self-host-bodies.sh`.
 `crates/nir` holds native-backend research (ADR 0096 NB0): an IR for
-`int`, `bool`, `float` and arrays of them (read-only parameters, owned values) with
+`int`, `bool`, `float`, `str`, records of them and arrays of those (read-only parameters, owned values),
+functions that fail with one record error type, and `map`, `filter`, `reduce`, `any` and `all` loops, with
 checked facts (range steps, bounds, every array released once), lowered
 back to C and compared against the C backend, in debug builds too, by
 `cargo test -p fastc_nir`; nothing in the shipped compiler uses it.

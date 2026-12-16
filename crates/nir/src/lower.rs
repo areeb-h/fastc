@@ -1,8 +1,12 @@
-//! Checked HIR to NIR, for the int-and-bool subset (see the crate docs).
+//! Checked HIR to NIR, for the subset the crate docs describe.
 
 use crate::*;
-use fastc_check::hir::{Arith, Builtin, Cmp, HBlock, HExpr, HExprKind, HFn, HProgram, HStmt, HStmtKind, LocalId, Out, Step, Ty};
+use fastc_check::hir::{Arith, Builtin, Cmp, Each, HBlock, HExpr, HExprKind, HFn, HHandler, HLambda, HPiece, HProgram, HStmt, HStmtKind, LocalId, Out, Step, Ty};
 use std::collections::HashMap;
+
+mod failure;
+mod loops;
+mod values;
 
 /// Why a function stays on the C backend.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,38 +27,39 @@ fn scalar(t: &Ty) -> Option<NTy> {
     }
 }
 
-/// The array type of `[int]`, `[float]` or `[bool]`.
-fn arr_ty(t: &Ty) -> Option<NTy> {
-    match t {
-        Ty::Array(e) => scalar(e).and_then(NTy::array_of),
+/// An owned value's type: an array, a string or a record ([`nir_ty`]).
+fn ref_ty(prog: &HProgram, t: &Ty) -> Option<NTy> {
+    nir_ty(prog, t).filter(|t| t.is_ref())
+}
+
+/// A result's type: a scalar or an owned value; None for unit.
+fn ret_ty(prog: &HProgram, t: &Ty) -> Option<NTy> {
+    nir_ty(prog, t)
+}
+
+/// A parameter's type: a scalar, or a borrowed array, string or record.
+pub fn param_ty(prog: &HProgram, t: &Ty) -> Option<NTy> {
+    ret_ty(prog, t)
+}
+
+/// The error type of a function: None if it can't fail, `Some(None)` if
+/// it fails in a way NIR lacks (more than one error type, or one that
+/// isn't a record NIR has).
+pub fn err_ty(prog: &HProgram, f: &HFn) -> Option<Option<NTy>> {
+    let errs = f.errs.as_ref()?;
+    Some(match errs.as_slice() {
+        [e] => nir_ty(prog, e).filter(|t| matches!(t, NTy::Rec(_))),
         _ => None,
-    }
+    })
 }
 
-fn is_arr(t: &Ty) -> bool {
-    arr_ty(t).is_some()
-}
-
-/// A result's type: a scalar or an owned array; None for unit.
-fn ret_ty(t: &Ty) -> Option<NTy> {
-    arr_ty(t).or_else(|| scalar(t))
-}
-
-/// A parameter's type: a scalar, or a read-only `[int]`.
-pub fn param_ty(t: &Ty) -> Option<NTy> {
-    match t {
-        Ty::Array(_) => arr_ty(t),
-        t => scalar(t),
-    }
-}
-
-/// Whether calls to `f` can be made from NIR: scalar or `[int]`
-/// parameters, none `mut`, a scalar, `[int]` or unit result, and no
-/// failure.
-pub fn callable(f: &HFn) -> bool {
-    f.errs.is_none()
-        && (f.ret == Ty::Unit || ret_ty(&f.ret).is_some())
-        && f.params.iter().all(|&p| !f.locals[p].by_ref && param_ty(&f.locals[p].ty).is_some())
+/// Whether calls to `f` can be made from NIR: parameters of NIR types,
+/// none `mut`, a result of a NIR type or unit, and no failure or one
+/// record error type.
+pub fn callable(prog: &HProgram, f: &HFn) -> bool {
+    !matches!(err_ty(prog, f), Some(None))
+        && (f.ret == Ty::Unit || ret_ty(prog, &f.ret).is_some())
+        && f.params.iter().all(|&p| !f.locals[p].by_ref && param_ty(prog, &f.locals[p].ty).is_some())
 }
 
 /// The C name the C backend gives `f`.
@@ -65,6 +70,7 @@ pub fn c_name(f: &HFn) -> String {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Loop {
     /// Where `continue` goes.
     next: Block,
@@ -74,8 +80,8 @@ struct Loop {
     depth: usize,
 }
 
-/// An `[int]` value, and whether its register is a temporary the
-/// function owns, which whoever takes the value must move or release.
+/// An array or string value, and whether its register is a temporary
+/// the function owns, which whoever takes the value must move or release.
 #[derive(Clone, Copy)]
 struct ArrVal {
     reg: Reg,
@@ -110,17 +116,20 @@ struct Lower<'a> {
 /// Lower `prog.fns[index]`, or say why it is outside the subset.
 pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
     let f = &prog.fns[index];
-    if f.errs.is_some() {
-        return no("the function can fail");
-    }
+    let err = match err_ty(prog, f) {
+        None => None,
+        Some(None) => return no("the function can fail in more than one way, or with a non-record"),
+        Some(Some(_)) if index == prog.main => return no("a `main` that can fail"),
+        Some(e) => e,
+    };
     let ret = match &f.ret {
         Ty::Unit => None,
-        t => Some(ret_ty(t).ok_or_else(|| Unsupported(format!("result type {t:?}")))?),
+        t => Some(ret_ty(prog, t).ok_or_else(|| Unsupported(format!("result type {t:?}")))?),
     };
     let mut l = Lower {
         prog,
         f,
-        out: NFn { hir: index, name: f.name.clone(), regs: vec![], params: vec![], param_names: vec![], ret, blocks: vec![] },
+        out: NFn { hir: index, name: f.name.clone(), regs: vec![], params: vec![], param_names: vec![], ret, err, blocks: vec![] },
         locals: HashMap::new(),
         cur: None,
         loops: vec![],
@@ -133,7 +142,7 @@ pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
         if local.by_ref {
             return no("a `mut` parameter");
         }
-        let Some(t) = param_ty(&local.ty) else { return no(format!("parameter type {:?}", local.ty)) };
+        let Some(t) = param_ty(prog, &local.ty) else { return no(format!("parameter type {:?}", local.ty)) };
         let r = l.reg(t);
         l.locals.insert(p, r);
         l.out.params.push(r);
@@ -196,10 +205,14 @@ impl Lower<'_> {
             return Ok(r);
         }
         let local = &self.f.locals[id];
-        let Some(t) = ret_ty(&local.ty) else { return no(format!("local `{}` of type {:?}", local.name, local.ty)) };
+        let Some(t) = ret_ty(self.prog, &local.ty) else { return no(format!("local `{}` of type {:?}", local.name, local.ty)) };
         let r = self.reg(t);
         self.locals.insert(id, r);
         Ok(r)
+    }
+
+    fn is_ref(&self, t: &Ty) -> bool {
+        ref_ty(self.prog, t).is_some()
     }
 
     fn is_param(&self, r: Reg) -> bool {
@@ -230,73 +243,10 @@ impl Lower<'_> {
         }
     }
 
-    /// An `[int]` expression: a local or parameter (borrowed in place), a
-    /// call, or a literal (both owned temporaries).
-    fn arr_expr(&mut self, e: &HExpr) -> R<ArrVal> {
-        if !is_arr(&e.ty) {
-            return no(format!("a value of type {:?} where an `[int]` is expected", e.ty));
-        }
-        Ok(match &e.kind {
-            HExprKind::Local(id) => ArrVal { reg: self.local(*id)?, temp: false },
-            HExprKind::Call(..) => ArrVal { reg: self.call(e, arr_ty(&e.ty))?.expect("a call with a result"), temp: true },
-            HExprKind::Array(items) => {
-                let r = self.def(arr_ty(&e.ty).expect("checked above"), Op::ArrNew);
-                for item in items {
-                    let v = self.expr(item)?;
-                    self.emit(None, Op::ArrPush(r, v));
-                }
-                ArrVal { reg: r, temp: true }
-            }
-            other => return no(format!("array expression {}", variant(&format!("{other:?}")))),
-        })
-    }
-
-    /// Done with a value: a temporary is released.
-    fn done(&mut self, v: ArrVal) {
-        if v.temp {
-            self.emit(None, Op::Release(v.reg));
-        }
-    }
-
-    /// An owned reference to the value: the temporary itself, or a new one.
-    fn owned(&mut self, v: ArrVal) -> Reg {
-        if v.temp { v.reg } else { self.def(self.out.ty(v.reg), Op::ArrShare(v.reg)) }
-    }
-
-    /// `xs[i] = v` or `xs[i] op= v` on an owned array local. The index,
-    /// then the value, are evaluated before the store's check, as in the
-    /// C backend; in `for i in k..xs.count()` the store carries the same
-    /// fact as a read.
-    fn store(&mut self, place: &fastc_check::hir::Place, op: Option<Arith>, value: &HExpr) -> R<()> {
-        let [Step::Index { index, from_end }] = place.path.as_slice() else { return no("a place other than `xs[i]`") };
-        let Some(et) = arr_ty(&self.f.locals[place.local].ty).and_then(NTy::elem) else {
-            return no("a store into something other than an array of int, float or bool");
-        };
-        let arr = self.local(place.local)?;
-        if self.is_param(arr) {
-            return no("a store into a parameter");
-        }
-        let fact = match &index.kind {
-            HExprKind::Local(id) if !from_end => self.ranges.iter().rev().find(|r| r.var == *id && r.arr == arr).map(|r| (*id, r.bound, r.guard, r.body)),
-            _ => None,
-        };
-        let (i, check) = match fact {
-            Some((id, bound, guard, body)) => (self.locals[&id], Check::Proven(Rule::InBounds { bound, guard, body })),
-            None => (self.expr(index)?, Check::Checked),
-        };
-        let mut v = self.expr(value)?;
-        if let Some(op) = op {
-            let old = self.def(et, Op::ArrGet(arr, i, *from_end, check));
-            v = self.arith(op, old, v, &value.ty)?;
-        }
-        self.emit(None, Op::ArrSet(arr, i, v, *from_end, check));
-        Ok(())
-    }
-
     fn stmt(&mut self, s: &HStmt) -> R<()> {
         self.line = s.line as u32;
         match &s.kind {
-            HStmtKind::Let { local, value } | HStmtKind::Assign { local, value } if is_arr(&self.f.locals[*local].ty) => {
+            HStmtKind::Let { local, value } | HStmtKind::Assign { local, value } if self.is_ref(&self.f.locals[*local].ty) => {
                 // The new value is owned before the old one is released:
                 // `xs = xs` shares, then releases, then moves.
                 let v = self.arr_expr(value)?;
@@ -324,27 +274,72 @@ impl Lower<'_> {
             }
             HStmtKind::Expr(e) => match &e.kind {
                 HExprKind::Builtin(Builtin::Print(out), args) => {
-                    let [a] = args.as_slice() else { return no("print of several values") };
-                    if !matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool) {
-                        return no(format!("print of {:?}", a.ty));
-                    }
-                    let v = self.expr(a)?;
                     let fd = match out { Out::Stdout => 1, Out::Stderr => 2 };
-                    self.emit(None, if a.ty == Ty::Int { Op::PrintInt(fd, v) } else { Op::Print(fd, v) });
+                    if args.len() > 1 {
+                        // The C backend's line: each value as `print` writes
+                        // it, separated by spaces.
+                        let mut pieces = vec![];
+                        let mut held = vec![];
+                        for (k, a) in args.iter().enumerate() {
+                            if k > 0 {
+                                pieces.push(Piece::Lit(" ".into()));
+                            }
+                            let r = if a.ty == Ty::Str {
+                                let v = self.arr_expr(a)?;
+                                held.push(v);
+                                v.reg
+                            } else if matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool) {
+                                self.expr(a)?
+                            } else {
+                                return no(format!("print of {:?}", a.ty));
+                            };
+                            pieces.push(Piece::Val(r, None));
+                        }
+                        let line = self.def(NTy::Str, Op::Interp(pieces));
+                        for v in held {
+                            self.done(v);
+                        }
+                        self.emit(None, Op::Print(fd, line));
+                        self.emit(None, Op::Release(line));
+                        return Ok(());
+                    }
+                    let [a] = args.as_slice() else { return no("print of nothing") };
+                    if a.ty == Ty::Str {
+                        let v = self.arr_expr(a)?;
+                        self.emit(None, Op::Print(fd, v.reg));
+                        self.done(v);
+                    } else {
+                        if !matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool) {
+                            return no(format!("print of {:?}", a.ty));
+                        }
+                        let v = self.expr(a)?;
+                        self.emit(None, if a.ty == Ty::Int { Op::PrintInt(fd, v) } else { Op::Print(fd, v) });
+                    }
                 }
-                HExprKind::Call(..) if is_arr(&e.ty) => {
-                    let r = self.call(e, arr_ty(&e.ty))?.expect("a call with a result");
+                HExprKind::Call(..) if self.is_ref(&e.ty) => {
+                    let r = self.call(e, ref_ty(self.prog, &e.ty))?.expect("a call with a result");
                     self.emit(None, Op::Release(r));
                 }
                 HExprKind::Call(..) => {
                     self.call(e, None)?;
                 }
+                HExprKind::Try(inner) if e.ty == Ty::Unit => {
+                    self.try_value(inner, None)?;
+                }
+                // A value thrown away: an owned one is released.
+                HExprKind::Try(_) | HExprKind::Catch { .. } if self.is_ref(&e.ty) => {
+                    let v = self.arr_expr(e)?;
+                    self.done(v);
+                }
+                HExprKind::Try(_) | HExprKind::Catch { .. } => {
+                    self.expr(e)?;
+                }
                 HExprKind::Push(place, v) => {
-                    if !place.path.is_empty() || !is_arr(&self.f.locals[place.local].ty) {
+                    if !place.path.is_empty() || !nir_ty(self.prog, &self.f.locals[place.local].ty).is_some_and(NTy::is_arr) {
                         return no("a push other than onto an array local");
                     }
                     let arr = self.local(place.local)?;
-                    let v = self.expr(v)?;
+                    let v = self.elem(v)?;
                     self.emit(None, Op::ArrPush(arr, v));
                 }
                 _ => return no("an expression statement other than a call or print"),
@@ -381,7 +376,7 @@ impl Lower<'_> {
             HStmtKind::ForArray { var, arr, body } => self.for_array(*var, arr, body)?,
             HStmtKind::Return(v) => {
                 let v = match v {
-                    Some(e) if is_arr(&e.ty) => {
+                    Some(e) if self.is_ref(&e.ty) => {
                         // An owned local is moved out; a parameter is shared.
                         let a = self.arr_expr(e)?;
                         Some(if a.temp || !self.is_param(a.reg) { a.reg } else { self.owned(a) })
@@ -405,131 +400,18 @@ impl Lower<'_> {
                 self.term(Term::Jump(t));
             }
             HStmtKind::Seq(stmts) => stmts.iter().try_for_each(|s| self.stmt(s))?,
-            other => return no(format!("statement {}", variant(&format!("{other:?}")))),
-        }
-        Ok(())
-    }
-
-    /// `for v in a..b` (or `a..=b`): `a` and `b` are evaluated once, in that
-    /// order, and the counter's step carries a [`Rule::RangeStep`] proof.
-    ///
-    /// ```text
-    ///   v = a; e = b; jump head
-    /// head:   c = v < e (v <= e)   branch c body exit
-    /// body:   ...                  jump latch
-    /// latch:  (inclusive only: d = v < e, branch d step exit)
-    /// step:   v = v + 1 [proven]   jump head
-    /// ```
-    fn for_range(&mut self, var: Option<LocalId>, start: &HExpr, end: &HExpr, inclusive: bool, body: &HBlock) -> R<()> {
-        if start.ty != Ty::Int || end.ty != Ty::Int {
-            return no("a range over a fixed-width integer");
-        }
-        let a = self.expr(start)?;
-        let e0 = self.expr(end)?;
-        // Fresh registers, so each has exactly the definitions the rule needs.
-        let v = self.reg(NTy::I64);
-        let e = self.reg(NTy::I64);
-        self.emit(Some(v), Op::Copy(a));
-        self.emit(Some(e), Op::Copy(e0));
-        if let Some(id) = var {
-            // The loop variable is immutable in the body; reads of it read `v`.
-            if self.f.locals[id].ty != Ty::Int {
-                return no("a non-int loop variable");
-            }
-            self.locals.insert(id, v);
-        }
-        let (head, b, latch, exit) = (self.new_block(), self.new_block(), self.new_block(), self.new_block());
-        self.term(Term::Jump(head));
-        self.start(head);
-        let c = self.def(NTy::Bool, Op::Cmp(if inclusive { CmpOp::Le } else { CmpOp::Lt }, v, e));
-        self.term(Term::Branch(c, b, exit));
-        self.start(b);
-        // `for v in k..arr.count()`, k >= 0: `arr[v]` is in bounds, if the
-        // body doesn't put a new array in `arr` (a push only grows it).
-        let counts = match (&start.kind, &end.kind, var) {
-            (HExprKind::Int(k), HExprKind::Builtin(Builtin::ArrCount, args), Some(id)) if *k >= 0 && !inclusive => match args.as_slice() {
-                [HExpr { kind: HExprKind::Local(a), .. }] if !assigns(body, *a) => {
-                    self.locals.get(a).filter(|&&r| self.out.ty(r).is_arr()).map(|&arr| (id, arr))
+            HStmtKind::Raise(e) => {
+                // The error is made, everything else released, then it
+                // starts the trace here.
+                if ref_ty(self.prog, &e.ty).is_none() || ref_ty(self.prog, &e.ty) != self.out.err {
+                    return no("a `fail` of a type other than the function's one error");
                 }
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some((id, arr)) = counts {
-            self.ranges.push(InRange { var: id, arr, bound: e, guard: head, body: b });
-        }
-        self.loops.push(Loop { next: latch, exit, depth: self.scopes.len() });
-        self.block(body)?;
-        self.loops.pop();
-        if counts.is_some() {
-            self.ranges.pop();
-        }
-        self.term(Term::Jump(latch));
-        self.start(latch);
-        let (guard, step_body) = if inclusive {
-            let step = self.new_block();
-            let d = self.def(NTy::Bool, Op::Cmp(CmpOp::Lt, v, e));
-            self.term(Term::Branch(d, step, exit));
-            self.start(step);
-            (latch, step)
-        } else {
-            (head, b)
-        };
-        let one = self.def(NTy::I64, Op::Const(1));
-        self.emit(Some(v), Op::Bin(BinOp::Add, v, one, Check::Proven(Rule::RangeStep { bound: e, guard, body: step_body })));
-        self.term(Term::Jump(head));
-        self.start(exit);
-        Ok(())
-    }
-
-    /// `for x in arr`: a counted loop whose read carries [`Rule::InBounds`]
-    /// and whose step carries [`Rule::RangeStep`]. A parameter is read in
-    /// place; an owned local is shared first, so the loop sees the
-    /// elements it had when it started whatever the body does to it, and
-    /// that reference, or a temporary's, is released when the loop ends.
-    ///
-    /// ```text
-    ///   z = 0; v = z; e = count(arr); jump head
-    /// head:   c = v < e                branch c body exit
-    /// body:   x = arr[v] [proven]  ... jump latch
-    /// latch:  v = v + 1 [proven]       jump head
-    /// ```
-    fn for_array(&mut self, var: Option<LocalId>, arr: &HExpr, body: &HBlock) -> R<()> {
-        let v0 = self.arr_expr(arr)?;
-        let own = !self.is_param(v0.reg);
-        let a = if own { self.owned(v0) } else { v0.reg };
-        if own {
-            self.scopes.push(vec![a]);
-        }
-        let x = match var {
-            Some(id) => Some(self.local(id)?),
-            None => None,
-        };
-        let zero = self.def(NTy::I64, Op::Const(0));
-        let v = self.reg(NTy::I64);
-        self.emit(Some(v), Op::Copy(zero));
-        let e = self.def(NTy::I64, Op::ArrLen(a));
-        let (head, b, latch, exit) = (self.new_block(), self.new_block(), self.new_block(), self.new_block());
-        self.term(Term::Jump(head));
-        self.start(head);
-        let c = self.def(NTy::Bool, Op::Cmp(CmpOp::Lt, v, e));
-        self.term(Term::Branch(c, b, exit));
-        self.start(b);
-        if let Some(x) = x {
-            self.emit(Some(x), Op::ArrGet(a, v, false, Check::Proven(Rule::InBounds { bound: e, guard: head, body: b })));
-        }
-        self.loops.push(Loop { next: latch, exit, depth: self.scopes.len() });
-        self.block(body)?;
-        self.loops.pop();
-        self.term(Term::Jump(latch));
-        self.start(latch);
-        let one = self.def(NTy::I64, Op::Const(1));
-        self.emit(Some(v), Op::Bin(BinOp::Add, v, one, Check::Proven(Rule::RangeStep { bound: e, guard: head, body: b })));
-        self.term(Term::Jump(head));
-        self.start(exit);
-        if own {
-            self.scopes.pop();
-            self.emit(None, Op::Release(a));
+                let v = self.arr_expr(e)?;
+                let r = self.owned(v);
+                self.release_from(0, None);
+                self.term(Term::Fail(r, true, s.line as u32));
+            }
+            other => return no(format!("statement {}", variant(&format!("{other:?}")))),
         }
         Ok(())
     }
@@ -537,13 +419,13 @@ impl Lower<'_> {
     fn call(&mut self, e: &HExpr, want: Option<NTy>) -> R<Option<Reg>> {
         let HExprKind::Call(index, args) = &e.kind else { unreachable!() };
         let callee = &self.prog.fns[*index];
-        if !callable(callee) {
+        if !callable(self.prog, callee) {
             return no(format!("a call to `{}`, outside the subset", callee.name));
         }
         let mut regs = Vec::with_capacity(args.len());
         let mut temps = vec![];
         for a in args {
-            if is_arr(&a.ty) {
+            if self.is_ref(&a.ty) {
                 let v = self.arr_expr(a)?;
                 regs.push(v.reg);
                 temps.push(v);
@@ -606,10 +488,19 @@ impl Lower<'_> {
                 })
             }
             HExprKind::Cmp(op, a, b) => {
-                let (a, b) = (self.expr(a)?, self.expr(b)?);
                 let op = match op { Cmp::Eq => CmpOp::Eq, Cmp::Ne => CmpOp::Ne, Cmp::Lt => CmpOp::Lt, Cmp::Le => CmpOp::Le, Cmp::Gt => CmpOp::Gt, Cmp::Ge => CmpOp::Ge };
-                self.def(t, Op::Cmp(op, a, b))
+                if a.ty == Ty::Str {
+                    let (x, y) = (self.arr_expr(a)?, self.arr_expr(b)?);
+                    let r = self.def(t, Op::Cmp(op, x.reg, y.reg));
+                    self.done(x);
+                    self.done(y);
+                    r
+                } else {
+                    let (a, b) = (self.expr(a)?, self.expr(b)?);
+                    self.def(t, Op::Cmp(op, a, b))
+                }
             }
+            HExprKind::Builtin(Builtin::Text(op), args) => self.text(*op, args, t)?,
             HExprKind::And(a, b) | HExprKind::Or(a, b) => {
                 let and = matches!(e.kind, HExprKind::And(..));
                 let r = self.reg(NTy::Bool);
@@ -632,45 +523,14 @@ impl Lower<'_> {
                 self.done(a);
                 r
             }
-            HExprKind::Index { arr, index, from_end } => {
-                let av = self.arr_expr(arr)?;
-                let a = av.reg;
-                // Inside `for v in k..arr.count()`, `arr[v]` reads the
-                // counter itself (it can't change in the body) with the fact.
-                let fact = match &index.kind {
-                    HExprKind::Local(id) if !from_end => self.ranges.iter().rev()
-                        .find(|r| r.var == *id && r.arr == a)
-                        .map(|r| (r.bound, r.guard, r.body)),
-                    _ => None,
-                };
-                let r = match fact {
-                    Some((bound, guard, body)) => {
-                        let i = self.locals[match &index.kind { HExprKind::Local(id) => id, _ => unreachable!() }];
-                        self.def(t, Op::ArrGet(a, i, false, Check::Proven(Rule::InBounds { bound, guard, body })))
-                    }
-                    None => {
-                        let i = self.expr(index)?;
-                        self.def(t, Op::ArrGet(a, i, *from_end, Check::Checked))
-                    }
-                };
-                self.done(av);
-                r
-            }
+            HExprKind::Index { .. } => self.index(e, t)?,
+            HExprKind::Field(base, k) => self.field(base, *k, t)?,
+            HExprKind::Try(inner) => self.try_value(inner, Some(t))?.expect("a value"),
+            HExprKind::Catch { value, bind, handler } => self.catch_value(value, *bind, handler, t)?,
+            HExprKind::Each { op, arr, init, lambda } => self.each_value(*op, arr, init.as_deref(), lambda, t)?,
             other => return no(format!("expression {}", variant(&format!("{other:?}")))),
         })
     }
-}
-
-/// Whether `body` assigns the local `id` (a new array in it).
-fn assigns(body: &HBlock, id: LocalId) -> bool {
-    use fastc_check::visit::by_ref::{walk_block, Node};
-    let mut found = false;
-    walk_block(body, &mut |n| {
-        if let Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) = n {
-            found |= *local == id;
-        }
-    });
-    found
 }
 
 impl Lower<'_> {

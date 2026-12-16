@@ -8,7 +8,11 @@
   backend stays the only backend. NB0 slice 2 (read-only `[int]`
   parameters and a bounds proof, section 7) and slice 3 (owned `[int]`
   values with verified releases, section 10) and slice 4 (floats and
-  arrays of floats and bools, section 11) implemented the same way.
+  arrays of floats and bools, section 11) and slice 5 (strings, section
+  12) and slice 6 (records, section 13) and slice 7 (functions that can
+  fail, section 14) and slice 8 (`map`, `filter`, `reduce`, `any`,
+  `all` and `print` of several values, section 15) implemented the same
+  way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -474,6 +478,182 @@ or several values, build records or format text, so the refusals left
 are led by arrays of records (15), functions that can fail (9),
 `map`/`filter`/`reduce` (9) and strings in results, parameters and
 `print` (about 20 together).
+
+### 12. NB0 slice 5: strings
+
+Section 11 found strings were the next refusal of most functions, and
+of most records, whose fields are usually strings. The fifth slice adds
+`str`:
+
+- **Values**: literals (a static, never-freed string in the function,
+  written byte for byte as the C backend writes its literals),
+  parameters (borrowed), results, locals, `==`, `!=` and the ordering
+  comparisons (by bytes, through `fc_str_eq` and `fc_str_cmp`),
+  interpolation with format specs (built in an `FcBuf` with the C
+  backend's call for each hole's type and spec), and `print`.
+- **Methods** with fixed signatures and no optional or failing result,
+  each the runtime function the C backend calls: `count`, `byte_count`,
+  `contains`, `starts_with`, `ends_with`, `lower`, `upper`, the three
+  trims, `repeat`, `replace`, slices, `split`, `lines`, `words`, `chars`
+  and `[str].join`. The verifier checks each call's argument and result
+  types against that table. Those that can panic (a slice out of range)
+  are counted as kept checks.
+- **Ownership** is the arrays': a string is a reference, owned or
+  borrowed, and the verifier's pass covers both. A string read from a
+  `[str]` is a new reference (the C backend borrows it for the
+  statement instead); a string pushed or stored into a `[str]` is moved
+  in, so using it afterwards is refused, and a store releases the string
+  it replaces. A loop over a `[str]` releases its element at the end of
+  each turn, at `continue` and when it leaves.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 28 programs (two new: `strings`
+and `panic_slice`), all lowered functions behaving as the C backend
+alone, in release and debug builds; in `strings.fc` all 7 functions. The
+test refuses a string used after it was pushed, a borrowed parameter
+pushed without a share, and a method given an int for a string. Reach:
+**31 of the 134**, up from 24. The refusals left are led by arrays of
+records (25 with record parameters), `map`/`filter`/`reduce` (10),
+functions that can fail (9), maps (7) and `catch` (6), so records and
+failure are the next slices that would reach real code.
+
+### 13. NB0 slice 6: records
+
+Section 12 found records were the next refusal of most functions. The
+sixth slice adds records whose fields all have NIR types (`int`,
+`float`, `bool`, `str`, another such record, or an array of one of
+those), and arrays of them. A generic, opaque or self-containing record,
+a sum type and a record with a custom text form are refused.
+
+- **Types**: `NTy::Rec(id)` and `NTy::ArrRec(id)` name the checker's
+  record by its index in `HProgram::types`; the verifier checks every
+  such register names a record NIR has, and takes field types from the
+  program, not from the IR.
+- **Operations**: `RecNew` builds a record from one value per field
+  (written in source order, placed by field, as the C backend does);
+  `Field` reads a field; `SetField` sets one. `r.f = v`, `r.f op= v`,
+  `xs[i].f = v` and `xs[i].f op= v` are lowered; the last two read the
+  element, set its field and store it back, with the index's check (or
+  its `InBounds` fact) on both the read and the store. `==` on records
+  is refused (the C backend compares them field by field).
+- **Ownership**: every record is a reference, like a string, released
+  through the C backend's own `T_rel` and shared through `T_ret` (which
+  do nothing for a record of plain fields). A record parameter is
+  borrowed; changing one is refused. A string, array or record read
+  from a field or from an array is a new reference; one put into a
+  record, by `RecNew` or `SetField`, is moved in, and `SetField`
+  releases the value it replaces. This costs a retain and a release
+  where the C backend borrows: `bench/resources/field_sum` (a loop over
+  a record parameter's array field, a million calls) ran in about 8 ms
+  both ways, so no difference was measurable at that size (informal).
+
+Results (GCC 13.3.0 and Clang 18.1.3): 30 programs (two new: `records`
+and `panic_record_store`), all lowered functions behaving as the C
+backend alone, in release and debug builds; in `records.fc` all 9
+functions, with 12 checks proven and 20 kept. The test refuses a string
+used after it was set into a field, a field of a borrowed record
+changed, a record built with fields out of order, an array read from a
+field and never released, a field the record doesn't have, a register
+of a made-up record type and records compared with `==`. The 24 of the
+repository's programs that declare a record and need no input were also
+built both ways once (by hand, not a kept test): output the same in
+release and debug builds, 16 functions lowered. Reach: **40 of the
+134**, up from 31. The refusals left are led by maps (12),
+`map`/`filter`/`reduce` (10), functions that can fail (9), builtins not
+yet lowered (12), arrays of types NIR lacks (7: bytes, maps, sum types,
+a record with a map), `print` of several values (7) and `catch` (6); sum
+type parameters refuse 4. Failure and maps are the next slices that
+would reach real code. (Counted before main's `std.process.env` change
+the same day; after it one more program imports a module, which the count
+skips: 39 of 128 functions in 73 programs.)
+
+### 14. NB0 slice 7: functions that can fail
+
+Section 13 left failure as the next refusal. Every function in the
+repository that can fail fails with records, all but two with one, so
+the seventh slice covers functions with one record error type, and
+their callers:
+
+- **`fail E(…)`** is a terminator, `Term::Fail`, taking the owned error
+  after everything else is released; it starts the error-return trace
+  at its line (`fc_trace_start`), as the C backend does.
+- **A call to a function that can fail** gives a result register
+  (`NTy::Res`, the callee's index), and **`s.to_int()`** an
+  int-or-nothing (`NTy::OptI64`). `Term::Split` branches on either;
+  `Op::TakeOk` and `Op::TakeErr` move the ok value or the error out. The
+  verifier allows a take only as the first instruction of a block whose
+  one predecessor splits on the same register, on the matching edge, so
+  the tag was tested on the way in and nothing ran since; a result must
+  be split (a failing call kept in anything else is refused), and the
+  ownership pass makes both edges take from it.
+- **`x?`** passes the error on: everything is released, the line is
+  added to the trace (`fc_trace_push`) and the function fails with it.
+  The error sets must be the same one type.
+- **`x catch handler`** with a value, a jump (`return`, `break`,
+  `continue`, `fail`) or statements then a value, the error named and
+  released when the handler ends, and a caught value thrown away
+  (`_ = f() catch continue`).
+- **The C types**: the C backend names result types after the order it
+  meets them in (`res0_t`), so NIR writes a result's type as the type of
+  a call to the callee, never evaluated
+  (`__typeof__(parse_fn(0, 0))`), and its own result type the same way.
+
+Not covered: two or more error types (`step` and `score` in
+`bench/errors.fc`), `?` on an optional, failing `main`, and tuple
+results. Results (GCC 13.3.0 and Clang 18.1.3): 32 programs (two new:
+`failures` and `panic_failing`), all lowered functions behaving as the C
+backend alone, in release and debug builds; in `failures.fc` all 8
+functions. The test refuses a take after another instruction, an error
+taken on the ok edge, an array left held when `?` fails, failing with an
+int, a failing call's result kept in an int, a result released instead
+of split and a caught error never released. The repository's 5 programs
+with failing functions that need no input were built both ways once (by
+hand): the same output in release and debug builds, with 8 functions
+lowered; `bench/errors.fc`, its `parse` and `limited` in NIR, ran in
+about 100 ms both ways (informal, no difference beyond noise). Reach:
+**47 of 128**, up from 39. The refusals left are led by maps (10),
+`map`/`filter`/`reduce` (10), builtins not yet lowered (12), `print` of
+several values (7), arrays of types NIR lacks (6), sum type parameters
+(4) and tuples (3).
+
+### 15. NB0 slice 8: lambdas over arrays, and `print` of several values
+
+Section 14 left `map`/`filter`/`reduce` and `print` of several values
+among the larger refusals. The eighth slice lowers:
+
+- **`xs.map(f)`, `filter`, `reduce`, `any` and `all`** with a lambda, as
+  the loop `for x in xs` already is (the loop is now one helper for
+  both): each element read carries the `InBounds` fact and the step the
+  `RangeStep` fact, an owned array is shared first so the loop sees the
+  elements it started with, and a string or record element is released
+  at the end of each turn. A lambda's parameters are locals and its body
+  an expression; `break` and `continue` inside it are refused. `filter`
+  shares the element it keeps; `reduce`'s accumulator is a local, moved
+  out as the result; `any` and `all` leave at the first element that
+  decides, releasing the element they hold (the test refuses that path
+  without the release). `find` and `sort_by` are not lowered.
+- **`print(a, b, …)`** of ints, floats, bools and strings, as one
+  interpolation of the values separated by spaces, printed and released:
+  the bytes the C backend writes.
+
+No new operation or rule was needed. NIR's loops are the C backend's
+unfused ones: the C backend's RI1 fusion (ADR 0067) and O4 reuse in
+place are optimizations NIR doesn't have, so where they apply NIR is
+slower, with the same output. Measured once (informal, GCC `-O3`,
+variants of the benchmarks that avoid builtins NIR lacks): a million
+floats remapped 1,000 times by `xs = xs.map(…)`, about 1.9 s by the C
+backend and 2.8–3.2 s by NIR; a `filter`, `map` and `reduce` over
+100,000 records 20 times, about 19 ms and 23 ms.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 34 programs (two new: `each` and
+`panic_each`), all lowered functions behaving as the C backend alone, in
+release and debug builds; in `each.fc` all 9 functions, with 36 checks
+proven and 8 kept. The repository's 27 examples that use these and need
+no input were built both ways once (by hand): the 10 with a function
+lowered gave the same output in release and debug builds, 19 functions
+in all. Reach: **61 of 128**, up from 47. The refusals left are led by
+maps (10), builtins not yet lowered (13: `repeat`, `sum`, `sort` and
+others), arrays of types NIR lacks (6), sum type parameters (4),
+`print` of an array (4), tuples (3) and regions (3).
 
 ## Consequences
 
