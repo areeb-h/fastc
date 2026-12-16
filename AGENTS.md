@@ -41,6 +41,15 @@ For Fastc language syntax and coding workflow, read [docs/agent-quickstart.md](d
 
 Use `fastc agent recipes` to discover application recipes and `fastc agent recipe NAME` to retrieve embedded source. See [recipe catalog](docs/agent-recipes.md); every embedded recipe is checked, run and tested by `crates/cli/tests/embedded_examples.rs`, so a new or changed recipe must pass there.
 
+## Security
+
+Every change follows [docs/security-guidelines.md](docs/security-guidelines.md).
+The repository is public: never commit, push or post the details of an
+unfixed vulnerability (code path, proof of concept, crashing input);
+report it privately as [SECURITY.md](SECURITY.md) says. Changes to the
+paths in the guidelines' section 8 need a security review before merging
+to `main`.
+
 ## Mandatory language change completion rule
 
 Every language or public API change must update affected tooling, examples and agent-facing interfaces in the same change batch. Follow the [language change completion contract](docs/language-change-contract.md). Record validation and justify unaffected surfaces before marking a milestone complete.
