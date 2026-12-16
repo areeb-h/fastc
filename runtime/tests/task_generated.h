@@ -42,12 +42,17 @@ static size_t chain_bytes(void) {
     size_t root, child;
     assert(fc_frame_rounded(sizeof(PROBE_FRAME), &root));
     assert(fc_frame_rounded(sizeof(NAP_FRAME), &child));
+#ifdef SLEEP_FRAME
+    size_t sleep;
+    assert(fc_frame_rounded(sizeof(SLEEP_FRAME), &sleep));
+    child += sleep;
+#endif
     return root + child;
 }
 
 static FcAdmission admit_probe(FcLife *life, FcTaskBudget *root,
                                 FcDrivenTask *task, ProbeArgs *args, FcTaskId *id) {
-    /* Exact fixture chain: one root and at most one sleeping child.
+    /* Exact fixture chain: root, sleeping child and optional sleep wrapper.
      * General chain calculation is not implemented in the compiler. */
     return fc_driver_admit(life, root, (FcTaskCost){1, chain_bytes()}, sizeof(PROBE_FRAME), task, args,
                            probe_start, PROBE_STEP, probe_terminal, id);
@@ -77,7 +82,11 @@ static void probe_round(void) {
     assert(fc_life_cancel(&life, ids[2]));
     assert(fc_driver_dispatch(&life));
     assert(fc_driver_dispatch(&life));
+#ifdef SLEEP_FRAME
+    assert(tasks[0].context.live == 3 && tasks[1].context.live == 3);
+#else
     assert(tasks[0].context.live == 2 && tasks[1].context.live == 2);
+#endif
     assert(tasks[0].context.frame_bytes == chain_bytes());
     assert(tasks[1].context.frame_bytes == chain_bytes());
     assert(tasks[0].context.frame_peak == chain_bytes());
