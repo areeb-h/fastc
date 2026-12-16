@@ -10,6 +10,7 @@
 
 typedef struct {
     FcTaskBudget *root;
+    FcPermitBudget *lanes;
     FcTaskCost cost;
     void *frame;
     FcLifeDispose dispose;
@@ -34,10 +35,12 @@ static inline size_t fc_admission_index(const FcAdmissionQueue *q, size_t offset
 
 /* OK transfers descriptor ownership to the queue. WAIT means queue full.
  * IMPOSSIBLE means invalid request or exhausted identity space. */
-static inline FcAdmission fc_admission_push(FcAdmissionQueue *q, FcLife *life,
-    FcTaskBudget *root, FcTaskCost cost, void *frame, FcLifeDispose dispose,
+static inline FcAdmission fc_admission_push_lanes(FcAdmissionQueue *q, FcLife *life,
+    FcTaskBudget *root, FcPermitBudget *lanes, FcTaskCost cost, void *frame, FcLifeDispose dispose,
     uint64_t *ticket) {
     if (!root || root == &life->worker || !frame || !dispose || !ticket ||
+        (life->limited_lanes && (!lanes || lanes == &life->lanes ||
+                                 !lanes->limit || !life->lanes.limit)) ||
         !cost.tasks || !life->capacity || life->sequence == UINT64_MAX ||
         q->sequence == UINT64_MAX ||
         !fc_task_cost_fits(cost,root->limit) ||
@@ -45,8 +48,14 @@ static inline FcAdmission fc_admission_push(FcAdmissionQueue *q, FcLife *life,
     if (q->len == q->capacity) return FC_ADMIT_WAIT;
     size_t i = fc_admission_index(q,q->len++);
     *ticket = ++q->sequence;
-    q->items[i] = (FcPendingAdmission){root,cost,frame,dispose,*ticket};
+    q->items[i] = (FcPendingAdmission){root,lanes,cost,frame,dispose,*ticket};
     return FC_ADMIT_OK;
+}
+
+static inline FcAdmission fc_admission_push(FcAdmissionQueue *q, FcLife *life,
+    FcTaskBudget *root, FcTaskCost cost, void *frame, FcLifeDispose dispose,
+    uint64_t *ticket) {
+    return fc_admission_push_lanes(q,life,root,NULL,cost,frame,dispose,ticket);
 }
 
 /* Cancellation transfers the pending descriptor back to the caller.
@@ -75,7 +84,7 @@ static inline FcAdmission fc_admission_pump(FcAdmissionQueue *q, FcLife *life,
     if (!id || !out) return FC_ADMIT_IMPOSSIBLE;
     if (!q->len) return FC_ADMIT_WAIT;
     FcPendingAdmission item = q->items[q->head];
-    FcAdmission rc = fc_life_admit(life,item.root,item.cost,item.frame,item.dispose,id);
+    FcAdmission rc = fc_life_admit_lanes(life,item.root,item.lanes,item.cost,item.frame,item.dispose,id);
     if (rc == FC_ADMIT_WAIT) return rc;
     *out = item;
     q->items[q->head] = (FcPendingAdmission){0};
