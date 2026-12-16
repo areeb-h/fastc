@@ -90,7 +90,9 @@ impl Engine for Sqlite {
                 "write `transaction db as tx { … }`: its writes are kept when the block ends and undone when it fails",
             )),
             "ATTACH" | "DETACH" => Some(refuse(format!("`{first}` reaches another database file"), "open it as its own database")),
-            "VACUUM" if second == "INTO" => Some(refuse("`VACUUM INTO` writes another file", "run it from `exec` with `trusted`")),
+            // `VACUUM schema INTO file` too: INTO in either place.
+            "VACUUM" if second == "INTO" || leading.get(2).copied() == Some("INTO") =>
+                Some(refuse("`VACUUM INTO` writes another file", "copy the database file instead; a connection refuses it when running too")),
             _ => None,
         }
     }

@@ -31,7 +31,8 @@ What Fastc ships and what it takes from the system:
 | Component | Source |
 |---|---|
 | Rust crates | None outside this repository (`Cargo.lock` lists only Fastc's own) |
-| SQLite | Bundled in `crates/data/sqlite/`, version in `sqlite3.h` |
+| SQLite in the compiler (schema checks) | Bundled in `crates/data/sqlite/`, version in `sqlite3.h` |
+| SQLite in programs (`std.sqlite`) | The system's libsqlite3; each connection refuses `ATTACH`, `DETACH` and `VACUUM INTO`, loads no extensions and doesn't trust the schema |
 | PostgreSQL client | The system's libpq, with its TLS library |
 | C compiler and libc | The system's |
 

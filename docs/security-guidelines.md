@@ -84,8 +84,9 @@ Treat as hostile, and bound in size, depth and count:
 
 - No new Rust crate dependency without an ADR. New system libraries are
   listed in SECURITY.md's table.
-- Bundled code (SQLite) is updated when upstream publishes a security fix;
-  record the version in the commit.
+- Bundled code (SQLite in the compiler) is updated when upstream publishes a
+  security fix; record the version in the commit. Programs use the system's
+  libsqlite3 and libpq, so std code must not rely on how they were built.
 - GitHub Actions are pinned by commit SHA, workflows declare the smallest
   `permissions:`, and `${{ github.event.* }}` values never appear inside
   `run:` scripts. No `pull_request_target` that checks out pull request
