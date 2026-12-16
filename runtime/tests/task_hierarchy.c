@@ -294,7 +294,62 @@ static void deadline_tree(bool indexed) {
     empty(&f);
 }
 
+/* Independent flat deadline oracle: vary due times and explicit
+ * cancellation, then compare every live task before draining. */
+static void deadline_random(void) {
+    Fixture f;
+    init(&f,CAP,1000);
+    FcTimerSlot deadlines[CAP];
+    size_t heap[CAP];
+    assert(fc_life_init_deadlines(&f.life,deadlines,heap));
+    uint32_t rng=UINT32_C(0x8f314ca7);
+    for (unsigned round=0;round<10000;++round) {
+        Frame frames[CAP]={0};
+        FcTaskId ids[CAP];
+        int64_t due[CAP];
+        bool cancelled[CAP]={0};
+        for (size_t i=0;i<CAP;++i) {
+            rng^=rng<<13; rng^=rng>>17; rng^=rng<<5;
+            due[i]=(int64_t)(rng%32);
+            ids[i]=admit(&f,&f.root,&frames[i],(FcTaskCost){1,16});
+            dispatch(&f,ids[i],false);
+            assert(fc_life_deadline(&f.life,ids[i],due[i]));
+            assert(fc_life_sleep(&f.life,ids[i],100));
+            if (rng&128) {
+                assert(fc_life_cancel(&f.life,ids[i]));
+                cancelled[i]=true;
+            }
+            /* Drain explicitly cancelled tasks before admitting another. */
+            if (cancelled[i]) {
+                dispatch(&f,ids[i],true);
+                finish(&f,ids[i]);
+            }
+        }
+        for (int64_t now=0;now<32;++now) {
+            assert(fc_life_expire_deadlines(&f.life,now,NULL,NULL));
+            size_t expected=0;
+            for (size_t i=0;i<CAP;++i)
+                if (!cancelled[i] && due[i]<=now) ++expected;
+            assert(f.life.ready.len==expected);
+            while (f.life.ready.len) {
+                FcLifeRun run;
+                assert(fc_life_dispatch(&f.life,&run) && run.cancelled);
+                size_t i=0;
+                while (i<CAP && (ids[i].slot!=run.id.slot ||
+                       ids[i].generation!=run.id.generation)) ++i;
+                assert(i<CAP && !cancelled[i] && due[i]<=now);
+                cancelled[i]=true;
+                finish(&f,run.id);
+            }
+        }
+        assert(!f.life.live && !f.life.deadlines.len && !f.life.timers.len);
+        for (size_t i=0;i<CAP;++i) assert(frames[i].drops==1);
+    }
+    empty(&f);
+}
+
 int main(void) {
+    deadline_random();
     deadline_tree(false);
     deadline_tree(true);
     limited_lanes();
