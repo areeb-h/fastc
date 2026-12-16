@@ -115,18 +115,25 @@ static inline int fc_poll_deliver(FcPoller *p, uint64_t token, uint32_t events) 
     return 1;
 }
 
-/* Cancel an armed wait only after removing the kernel registration.
- * For timer/ready/running tasks this delegates to the lifecycle engine.
- * Stale task identity is rejected before touching the descriptor. */
+/* Retire each registration before its task is marked runnable. A failed
+ * retirement poisons the poller and stops the entire cancellation walk. */
+static inline bool fc_poll_before_cancel(void *context, FcTaskId id) {
+    FcPoller *p = context;
+    FcPollSlot *slot = &p->slots[id.slot];
+    if (slot->fd >= 0) {
+        if (fc_poll_retire(p, id.slot) < 0) return false;
+        slot->events = 0;
+    }
+    return true;
+}
+
+/* Cancel an entire structured subtree. Joining parents remain blocked
+ * until their children have acknowledged cleanup. Stale identities
+ * are rejected before touching any descriptor. */
 static inline int fc_poll_cancel(FcPoller *p, FcTaskId id) {
     if (p->fd < 0 || p->poisoned) { errno = EIO; return -1; }
     if (!fc_life_valid(p->life, id)) return 0;
-    FcPollSlot *slot = &p->slots[id.slot];
-    if (slot->fd >= 0) {
-        if (fc_poll_retire(p, id.slot) < 0) return -1;
-        slot->events = 0;
-    }
-    fc_life_require(fc_life_cancel(p->life, id));
+    if (!fc_life_cancel_tree(p->life, id, fc_poll_before_cancel, p)) return -1;
     return 1;
 }
 
