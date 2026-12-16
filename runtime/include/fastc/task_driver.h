@@ -148,12 +148,20 @@ static inline FcAdmission fc_driver_join_wave(FcLife *life, FcTaskId parent,
     const FcDriverChild *children, size_t count, size_t *cursor) {
     if (!life || !cursor || *cursor >= count || !children ||
         !fc_life_running(life,parent)) return FC_ADMIT_IMPOSSIBLE;
+    FcLifeSlot *p=&life->slots[parent.slot];
+    if (p->dispose!=fc_driver_dispose || p->cancelled ||
+        p->depth>=life->max_depth) return FC_ADMIT_IMPOSSIBLE;
+    FcDrivenTask *owner=p->frame;
+    FcTaskCost reserve=p->reservation.cost;
+    if (!reserve.tasks || owner->context.frame_bytes>reserve.bytes)
+        return FC_ADMIT_IMPOSSIBLE;
+    FcTaskCost available={reserve.tasks-1,reserve.bytes-owner->context.frame_bytes};
     /* Validate the remaining descriptors before parking the parent.
      * A malformed later descriptor must not create a partial wave. */
     for (size_t i=*cursor;i<count;++i) {
         const FcDriverChild *c=&children[i];
         size_t bytes;
-        if (!c->cost.tasks ||
+        if (!c->cost.tasks || !fc_task_cost_fits(c->cost,available) ||
             !fc_driver_prepare(c->task,c->cost,c->root_frame_size,
                 c->start,c->step,c->terminal,&bytes))
             return FC_ADMIT_IMPOSSIBLE;
