@@ -391,3 +391,56 @@ production security/performance qualification. The implemented JOIN
 state parks the parent; this is not a separate configurable runnable
 permit ledger. All new tests require validation. No change to main,
 stable release or production code generation is made.
+
+## Self-hosting as a language improvement feedback loop
+
+Owner direction, 2026-12-17: self-hosting is not a mechanical Rust
+translation. Use compiler workloads to discover and remove general
+language, library, runtime, and optimizer limitations. Preserve the
+existing correctness, security, and no-regression release requirements.
+
+For each obstacle, record a minimal reproducer, affected compiler phase,
+measured time/allocation/peak-memory cost where applicable, and whether
+the root cause is an algorithm, implementation defect, missing library
+primitive, or language limitation. Prefer algorithm/library fixes over
+new syntax. Generalize only when justified by reusable workloads.
+Language changes must follow the language-change contract, including
+Rust and Fastc parity, diagnostics, documentation and negative tests.
+Keep the Rust oracle independent; do not change both implementations
+merely to make a differential test pass. Retain minimized regressions.
+
+Architecture directions (research targets, not shipped capabilities):
+- Compact indexed syntax/IR storage, source spans and safe borrowed
+  views; profile arena lifetimes, interning, allocation and COW costs.
+- Explicit phase boundaries and immutable interfaces; stable semantic
+  identities, deterministic diagnostics and bounded parallel checking.
+- Dependency-aware incremental queries with versioned cache keys,
+  target/options/import fingerprints, corruption handling and atomic
+  publication. Compare incremental output with clean builds.
+- Semantic IR independent of C or a future native backend; preserve
+  ownership/effects and source provenance through lowering. Validate
+  transformations against independent oracles; do not remove checks
+  without proof.
+- Profile-guided optimization of compiler workloads, bounded scratch
+  storage, allocation telemetry and reproducible benchmark corpora.
+- Native backend as a separately qualified track: ABI, relocations,
+  object formats, debug info, unwind and target-specific correctness.
+  Keep the C backend as a portable reference/fallback.
+- Reproducible stage-2/stage-3 bootstrap, pinned trusted seed, offline
+  builds, cross-target checks and independent bootstrap verification.
+  Do not remove Rust until qualification and recovery paths exist.
+
+Measure cold/warm/incremental builds separately, with phase timings,
+CPU time, peak RSS, allocations, executable/install footprint and
+generated program correctness/performance. Separate Fastc frontend,
+optimizer, C emission, external compiler and linker costs. Evaluate
+scaling at 1/2/4/8 workers and deterministic outputs. Include hostile
+source inputs and resource ceilings. Aspirational 1.5–3x compilation,
+3–6x suitable eight-core scaling and 20–50% memory reduction are not
+predictions or release evidence. No target justifies weaker safety.
+
+Keep an obstacle ledger with evidence, chosen remedy, rejected
+alternatives, parity coverage and measured outcome. Review it at each
+self-hosting checkpoint. Do not broaden the current nightly scope into
+an unqualified native-backend rewrite; prioritize existing gates and
+introduce major architecture changes through reviewed ADRs.
