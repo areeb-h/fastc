@@ -1,0 +1,52 @@
+usage: app [options] [args…]
+
+options:
+  --user <str>         required
+  --limit <int>
+  --port <int>         default 8080
+  --db <str>           default "library.db"
+  --verbose            a flag
+  --tag <str>          may be given more than once
+  --rate <float>       default 1.5
+  --max-workers <int>  default 4
+  --help               show this text
+
+usage: bare [options]
+
+options:
+  --dry-run        a flag, default true
+  --level <float>  default 1.5
+  --help           show this text
+
+usage: keyed [options]
+
+options:
+  --kind <str>  default "a"
+  --help        show this text
+
+usage: helpful [options]
+
+options:
+  --help         a flag
+  --topic <str>  default ""
+
+usage: plain
+
+--help
+true
+
+options:
+  --user <str>         required
+  --limit <int>
+  --port <int>         default 8080
+  --db <str>           default "library.db"
+  --verbose            a flag
+  --tag <str>          may be given more than once
+  --rate <float>       default 1.5
+  --max-workers <int>  default 4
+  --help               show this text
+
+?
+["--help"]
+refused --help: `--help` doesn't take a value
+Helpful(help: true, topic: "files")

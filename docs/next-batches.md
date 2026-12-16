@@ -152,7 +152,7 @@ after where speed is claimed.
 | 6.7 | Unicode case mapping for `upper()` and `lower()` | `"straße émile".upper()` gives `STRAßE éMILE` today (ASCII only) |
 | 6.8 | A message for stack overflow in release builds | 10 million nested calls end in a bare SIGSEGV; debug builds name the overflow |
 | 6.9 | `fastc symbols` over a whole project | Today it takes one file |
-| 6.10 | Partly done 2026-12-15 by `std.process.options()` (ADR 0099): `--port 9000` and `--port=9000`, typed values with defaults, unknown options refused, errors naming the option. Open: generated `--help` | A trial wrote its own parser: `json.decode_form` over `args()` ignores unknown names and needs its own pairing loop |
+| 6.10 | Done 2026-12-16: `std.process.options()` (ADR 0099) reads `--port 9000` and `--port=9000`, typed values with defaults, refuses unknown options naming them, and answers `--help` with usage text made from the record (`usage[T]`, ADR 0099 amendment) | A trial wrote its own parser: `json.decode_form` over `args()` ignores unknown names and needs its own pairing loop |
 | 6.11 | A `json(check:)` refusal names no field (`field: ""`), so a form error can't say which input was wrong | The check names the field it refuses, or field-level checks |
 | 6.12 | A panic in one request handler ends the whole std.http server | Answer that request with a 500, log the panic, keep serving; design with ADR 0048 workers |
 | 6.13 | Done 2026-12-14 by ADR 0082: the help after "a `catch` handler is one expression" suggested `catch e => return report(e)`, refused in a function returning nothing. `catch e => { … }` now says "a `catch` handler after `=>` is one expression, not a block" and points to `catch e { … }` | The suggestion checks where it is given |

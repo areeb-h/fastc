@@ -856,8 +856,11 @@ ADR 0099: `o: Options = options()?` reads them into a record (`options_from(argv
 used), a `bool` field is a flag (`--verbose`, `--verbose=false`), an array field may repeat (`--tag a --tag b`),
 other arguments go to a field `args: [str]`, `--` ends the options; defaults and `check`s apply as in
 `decode_form`. Unknown, repeated or valueless options, short options (`-v`) and stray arguments fail with
-`OptionError(option, message)`, `option` as written (`--port`) or `""`. A record holding a `Secret` is refused at
-compile time: arguments are visible to other users, so secrets come from the environment or a file.
+`OptionError(option, message)`, `option` as written (`--port`) or `""`. `--help` fails with `option` `"--help"`
+and the usage text as `message` (print it on stdout for that option), unless the record has its own `help` field;
+`usage[Options]("app")` is that text, made from the fields (types, defaults, flags, required ones). A record holding
+a `Secret` is refused at compile time: arguments are visible to other users, so secrets come from the environment
+or a file.
 std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
 all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, `Denied(path)` EACCES,

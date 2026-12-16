@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added (ADR 0099, amended)
+
+- `--help` for `std.process.options()`: it fails with
+  `OptionError(option: "--help")` whose message is the usage text made
+  from the record (each option, its type, and whether it is a flag,
+  repeatable, required or has a default), unless the record has its own
+  `help` field. `usage[T](program)` gives the text. `fastc run` starts
+  the program under its source's name, so the text says `app`, not the
+  cache file's name. The `cli_options` recipe prints it on stdout.
+
 ### Added (ADR 0108)
 
 - `xs.first()` and `xs.last()` (experimental) give an array's first or
