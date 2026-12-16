@@ -59,15 +59,15 @@ static size_t chain_bytes(void) {
     return bounds[PROBE_INDEX];
 }
 
-static FcAdmission admit_probe(FcLife *life, FcTaskBudget *root,
+static FcAdmission admit_probe(FcLife *life, FcTaskBudget *root, FcPermitBudget *lanes,
                                 FcDrivenTask *task, ProbeArgs *args, FcTaskId *id) {
     /* Compiler-produced bound; the fixture independently checks it
      * against the exact layouts and live allocations. */
-    return fc_driver_admit(life, root, (FcTaskCost){1, chain_bytes()}, sizeof(PROBE_FRAME), task, args,
+    return fc_driver_admit_lanes(life, root, lanes, (FcTaskCost){1, chain_bytes()}, sizeof(PROBE_FRAME), task, args,
                            probe_start, PROBE_STEP, probe_terminal, id);
 }
 
-static void probe_round(void) {
+static void probe_round(bool limited) {
     enum { CAP = 3 };
     FcLife life;
     FcLifeSlot slots[CAP];
@@ -76,12 +76,14 @@ static void probe_round(void) {
     size_t heap[CAP];
     FcTaskBudget root = { .limit = {CAP, CAP * chain_bytes()} };
     fc_life_init(&life, slots, ready, timers, heap, CAP, root.limit);
+    FcPermitBudget lanes = {.limit=CAP};
+    if (limited) assert(fc_life_limit_lanes(&life,CAP));
     FcDrivenTask tasks[4] = {0};
     ProbeArgs args[4] = {{.input=7}, {.input=11}, {.input=13}, {.input=17}};
     FcTaskId ids[4];
     for (size_t i = 0; i < CAP; ++i)
-        assert(admit_probe(&life, &root, &tasks[i], &args[i], &ids[i]) == FC_ADMIT_OK);
-    assert(admit_probe(&life, &root, &tasks[3], &args[3], &ids[3]) == FC_ADMIT_WAIT);
+        assert(admit_probe(&life, &root, &lanes, &tasks[i], &args[i], &ids[i]) == FC_ADMIT_OK);
+    assert(admit_probe(&life, &root, &lanes, &tasks[3], &args[3], &ids[3]) == FC_ADMIT_WAIT);
     assert(!tasks[3].active && !args[3].starts && !args[3].terminals);
     for (size_t i = 0; i < CAP; ++i)
         assert(!args[i].starts && !tasks[i].frame && !tasks[i].context.live);
@@ -107,7 +109,7 @@ static void probe_round(void) {
     assert(fc_frame_rounded(sizeof(PROBE_FRAME), &root_bytes));
     assert(tasks[2].peak_frame_bytes == root_bytes);
     assert(fc_life_cancel(&life, ids[0]));
-    assert(admit_probe(&life, &root, &tasks[3], &args[3], &ids[3]) == FC_ADMIT_OK);
+    assert(admit_probe(&life, &root, &lanes, &tasks[3], &args[3], &ids[3]) == FC_ADMIT_OK);
     assert(ids[3].slot == ids[2].slot && ids[3].generation != ids[2].generation);
     assert(!fc_life_cancel(&life, ids[2]));
 
@@ -120,6 +122,7 @@ static void probe_round(void) {
     assert(!life.live && !life.ready.len && !life.timers.len);
     assert(!root.used.tasks && !root.used.bytes);
     assert(!life.worker.used.tasks && !life.worker.used.bytes);
+    assert(!lanes.used && !life.lanes.used);
     assert(args[0].status == FC_UNWOUND);
     assert(tasks[0].peak_frame_bytes == chain_bytes());
     assert(tasks[1].peak_frame_bytes == chain_bytes());
@@ -208,7 +211,7 @@ static bool join_hook(FcLife *life, FcTaskId id, FcDrivenTask *t, void *context)
     return true;
 }
 
-static void join_round(unsigned mode) {
+static void join_round(unsigned mode, bool limited) {
     enum { CAP = 3 };
     FcLife life;
     FcLifeSlot slots[CAP];
@@ -218,12 +221,14 @@ static void join_round(unsigned mode) {
     assert(fc_frame_rounded(sizeof(JoinFrame), &own));
     FcTaskBudget root = {.limit = {CAP, own + 2 * chain_bytes()}};
     fc_life_init(&life, slots, ready, timers, heap, CAP, root.limit);
+    FcPermitBudget lanes = {.limit=2};
+    if (limited) assert(fc_life_limit_lanes(&life,2));
     FcDrivenTask parent = {0};
     JoinArgs a = {.args = {{.input=11},{.input=17}}};
     FcTaskId id;
     FcTaskCost cost = mode == 2 ? (FcTaskCost){1, own}
                                  : (FcTaskCost){2, own + chain_bytes()};
-    assert(fc_driver_admit(&life, &root, cost, sizeof(JoinFrame),
+    assert(fc_driver_admit_lanes(&life, &root, &lanes, cost, sizeof(JoinFrame),
         &parent, &a, join_start, join_step, join_terminal, &id) == FC_ADMIT_OK);
     assert(fc_driver_dispatch_with_join(&life, join_hook, NULL));
     if (mode == 2) {
@@ -231,6 +236,7 @@ static void join_round(unsigned mode) {
         assert(fc_driver_dispatch_with_join(&life, join_hook, NULL));
     } else {
         assert(!a.impossible && life.live == CAP);
+        assert(life.lanes.used == (limited ? 2u : 0u));
         assert(life.worker.used.bytes == own + 2 * chain_bytes());
         assert(slots[id.slot].state == FC_LIFE_JOIN && parent.context.frame_bytes == own);
         assert(fc_driver_dispatch_with_join(&life, join_hook, NULL));
@@ -255,6 +261,7 @@ static void join_round(unsigned mode) {
     }
     assert(a.terminals == 1 && a.status == (mode == 1 ? FC_UNWOUND : FC_DONE));
     assert(!parent.active && parent.peak_frame_bytes == own);
+    assert(!lanes.used && !life.lanes.used);
     assert(!life.live && !life.worker.used.tasks && !life.worker.used.bytes);
     assert(!root.used.tasks && !root.used.bytes);
 }
@@ -311,8 +318,8 @@ int main(int argc, char **argv) {
     /* Existing synchronous entry and independent arithmetic oracle. */
     assert(PROBE(11) == 72);
     assert(PROBE(17) == 108);
-    for (unsigned i = 0; i < 32; ++i) probe_round();
-    for (unsigned i = 0; i < 24; ++i) join_round(i % 3);
+    for (unsigned i = 0; i < 32; ++i) probe_round(i % 2 != 0);
+    for (unsigned i = 0; i < 24; ++i) join_round(i % 3, i % 2 != 0);
     puts("generated joins: 24 successful, cancelled and impossible-admission scopes passed");
     FcScratchState scratch = {0};
     fc_scratch_exchange(&scratch);
