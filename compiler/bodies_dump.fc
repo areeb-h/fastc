@@ -118,6 +118,15 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             "each {names[n.a]} {expr(h, t, kid(h, n, 0))}{init} {lambda(h, t, kid(h, n, n.count - 1))}"
         }
         XMakeFn => "make-fn {lambda(h, t, kid(h, n, 0))}"
+        XLambdaArg => "lambda {lambda(h, t, kid(h, n, 0))}"
+        XCallParam => "call-param {n.a} {list(h, t, n)}"
+        XCallFn => {
+            mut rest: [str] = []
+            for i in 1..n.count {
+                rest.push(expr(h, t, kid(h, n, i)))
+            }
+            "call-fn {expr(h, t, kid(h, n, 0))} {rest.join(" ")}"
+        }
         XTry => "try {expr(h, t, kid(h, n, 0))}"
         XCatch => {
             bind = if n.a < 0 then "-" else "{n.a}"
@@ -325,7 +334,7 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     all_names = col.fns.map(f => f.name)
     mut plain: [str] = []
     for f in col.fns {
-        if all_names.filter(n => n == f.name).count() == 1 and is_plain(parsed.p, f.generics, f.params, f.ret, f.fails, f.body) {
+        if all_names.filter(n => n == f.name).count() == 1 and is_plain(parsed.p, f.generics, f.fails, f.body) {
             plain.push(f.name)
         }
     }

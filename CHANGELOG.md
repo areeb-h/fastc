@@ -117,6 +117,10 @@
   calls and optionals, every form of `catch`, matching a caught error
   union, and every refusal; an inferred `fails` is still skipped. The
   port now refuses a lambda's `return`, as Rust does.
+- Self-hosting SH4c, fourth step: function types. The checker port
+  now checks specialized function parameters and their calls, function
+  values in locals, fields, arrays, maps and results, calls through
+  them, failing function types and lambdas, and every refusal.
 
 ### Documentation
 
