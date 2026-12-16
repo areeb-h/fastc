@@ -278,9 +278,28 @@ static inline __attribute__((unused)) int fastc_sqlite_cursors(sqlite3 *db) {
  * when missing, and a file name, not a URI. */
 static __attribute__((unused)) int fastc_sqlite_authorize(void *, int, const char *, const char *, const char *, const char *);
 
+/* The connection is the program's database only: a system library built
+ * with URI names would read "file:…?vfs=…" as options, so such a name is
+ * opened as the relative file it spells; a database file from elsewhere
+ * can't run its schema's functions or write the schema itself (defensive
+ * mode, schema not trusted); extensions don't load; and the authorizer
+ * refuses ATTACH, DETACH and VACUUM INTO, which reach other files. */
 static inline __attribute__((unused)) int fastc_sqlite_open(const char *path, sqlite3 **db) {
-    int code = sqlite3_open_v2(path, db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL);
-    if (code == SQLITE_OK) sqlite3_set_authorizer(*db, fastc_sqlite_authorize, *db);
+    char *named = NULL;
+    if (sqlite3_strnicmp(path, "file:", 5) == 0) {
+        named = sqlite3_mprintf("./%s", path);
+        if (!named) { *db = NULL; return SQLITE_NOMEM; }
+    }
+    int code = sqlite3_open_v2(named ? named : path, db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL);
+    sqlite3_free(named);
+    if (code != SQLITE_OK) return code;
+    sqlite3_db_config(*db, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, (int *)0);
+    sqlite3_db_config(*db, SQLITE_DBCONFIG_DEFENSIVE, 1, (int *)0);
+#ifdef SQLITE_DBCONFIG_TRUSTED_SCHEMA
+    sqlite3_db_config(*db, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, (int *)0);
+#endif
+    sqlite3_limit(*db, SQLITE_LIMIT_ATTACHED, 0);
+    sqlite3_set_authorizer(*db, fastc_sqlite_authorize, *db);
     return code;
 }
 
@@ -304,6 +323,7 @@ typedef struct {
  * or split the block's transaction behind its back. */
 static __attribute__((unused)) int fastc_sqlite_authorize(void *db, int action, const char *a, const char *b, const char *c, const char *d) {
     (void)a; (void)b; (void)c; (void)d;
+    if (action == SQLITE_ATTACH || action == SQLITE_DETACH) return SQLITE_DENY;
     if (action != SQLITE_TRANSACTION && action != SQLITE_SAVEPOINT) return SQLITE_OK;
     FcSqlCache *s = fastc_sqlite_cache((sqlite3 *)db, 0);
     if (!s || s->depth == 0 || s->internal) return SQLITE_OK;
