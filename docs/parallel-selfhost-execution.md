@@ -191,3 +191,38 @@ state, foreign calls and nested direct wrappers that can block. A region
 must not span a yield. Do not treat the shared allocator or non-atomic
 reference counts as thread-safe. This is single-owner execution,
 not multicore. Tests and performance verification are pending.
+
+## C2b generated-frame bridge checkpoint (2026-12-17)
+
+Owner WSL validation at 449d9115: all 28 scheduler configurations
+passed, including context switching. The native runtime reported
+1569 checks / 0 failures in each of its two ordinary builds and
+1567 checks / 0 failures under sanitizers. The intentionally injected
+leak-report fixture is expected. These results apply to 449d9115.
+
+The new task_driver.h adapter admits a caller-owned stable descriptor
+before allocating the root frame. It defers the generated start callback
+until dispatch. Each step enters its isolated C1 context, and routes
+FC_WAIT to a timer or FIFO yield; terminal callbacks take/free the root
+while the context and reservation are live. Failed admission invokes
+no callbacks. Cancellation before first dispatch still executes start
+then step, so generated cleanup can run. Invalid internal transitions
+fail closed. Callback ownership and non-reentrancy are explicit contracts.
+
+scripts/test-generated-scheduler.sh compiles a small Fastc program with
+the real compiler, discovers its generated frame symbol, renames only
+the generated C entry point, and appends the C test harness. The fixture
+uses an owned Block and a nested sleeping function. The harness compares
+direct and scheduled results against independent arithmetic, exhausts
+admission, cancels before dispatch and at a suspension, verifies stale
+identities cannot cancel a recycled slot, and checks complete frame and
+budget cleanup. It runs optimized and FC_DEBUG ASan/UBSan configurations
+with GCC/Clang; a dedicated branch CI job runs the same script.
+
+This is opt-in integration, not production code generation: ordinary
+programs still emit the existing C1 entry points. The fixture supplies a
+conservative reservation of 4096 bytes per root. Actual root/child frame
+byte accounting, compiler-computed chain reserves, allocator failure
+handling, cleanup waits, joins, cancellation propagation and HTTP
+integration remain incomplete. No performance improvement or equivalence
+claim is made. New tests must pass before this checkpoint is accepted.
