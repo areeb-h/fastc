@@ -12,6 +12,26 @@
   the program under its source's name, so the text says `app`, not the
   cache file's name. The `cli_options` recipe prints it on stdout.
 
+### Security
+
+- std.sqlite connections reach only their own database: each turns on
+  defensive mode, stops trusting the schema, loads no extensions and
+  refuses `ATTACH`, `DETACH` and `VACUUM INTO` while running, `trusted`
+  text included; a name starting with `file:` opens as that relative
+  file, not as a URI. The compile-time refusal of `VACUUM INTO` also
+  covers `VACUUM schema INTO`. ADR 0083 amended.
+- Releases: GitHub Actions are pinned by commit, the release compiler is
+  built with a fixed Rust toolchain (1.97.0), and each archive gets a
+  GitHub build attestation (`gh attestation verify
+  fastc-linux-x86_64.tar.gz --repo areeb-h/fastc`). `scripts/install.sh`
+  compares the archive's SHA-256 itself, refuses a malformed checksum
+  file, checks the attestation with `FASTC_VERIFY=attestation`, and no
+  longer runs another `fastc` found on `PATH` to print its version.
+- A security workflow runs on every pull request and on main: workflow
+  and dependency lint (`scripts/security-lint.py`), clippy, the runtime
+  under ASan and UBSan, the ownership and boundary suites, and the HTTP
+  parser fuzz.
+
 ### Fixed
 
 - `fastc explain sql` names a PostgreSQL database's engine in its text
