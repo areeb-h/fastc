@@ -88,7 +88,43 @@ fn checked_lock(dir: &Path) -> Result<(Manifest, Vec<Locked>), Failure> {
             None => return Err(fail(format!("`{}` is in fastc.toml but not in fastc.lock", d.name), "run `fastc sync`")),
         }
     }
+    checked_transitive(dir, &lock)?;
     Ok((manifest, lock))
+}
+
+/// Each locked package's own dependencies, as its fastc.toml asks, are
+/// locked as it asks, the check `checked_lock` makes for the project's.
+/// A package not fetched yet is left to `package_dir`, which refuses it.
+fn checked_transitive(project: &Path, lock: &[Locked]) -> Result<(), Failure> {
+    let stale = |m: String| fail(m, "run `fastc sync`");
+    for l in lock {
+        let Ok(dir) = package_dir(project, l) else { continue };
+        let mut names = Vec::new();
+        if dir.join(MANIFEST).is_file() {
+            let theirs = manifest_at(&dir)?;
+            let base = match &l.source { Source::Path(p) => p.clone(), Source::Git { .. } => String::new() };
+            for d in theirs.dependencies {
+                let source = match d.source {
+                    Source::Path(p) if matches!(l.source, Source::Path(_)) => Source::Path(join_lexically(&base, &p)),
+                    Source::Path(_) => return Err(fail(format!("package `{}` comes from git, so it can't depend on `{}` by path", l.name, d.name),
+                        "a git package's dependencies come from git too")),
+                    git => git,
+                };
+                match lock.iter().find(|x| x.name == d.name) {
+                    Some(x) if x.source.satisfies(&source) => {}
+                    _ => return Err(stale(format!("package `{}` needs `{}` as {}, which fastc.lock doesn't pin", l.name, d.name, source.describe()))),
+                }
+                names.push(d.name);
+            }
+        }
+        let mut listed = l.dependencies.clone();
+        names.sort();
+        listed.sort();
+        if names != listed {
+            return Err(stale(format!("fastc.lock lists other dependencies for `{}` than its fastc.toml", l.name)));
+        }
+    }
+    Ok(())
 }
 
 /// The packages a build of the project at `dir` imports, or `None` outside

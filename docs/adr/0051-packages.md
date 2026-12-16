@@ -182,6 +182,14 @@ As of 2026-12-12, implemented and experimental:
   - `fastc add` without `--rev` pins the repository's `HEAD` and writes
     the commit, with `# HEAD` after it; `--rev v1.2` writes the commit
     and `# v1.2`.
+  - A rev of hex digits names a commit: the fetched commit must start
+    with it. A tag or branch with that name, which git would otherwise
+    prefer, stops the fetch.
+  - The lock's `rev` is a full commit and its `sha256` is 64 lowercase
+    hex digits; anything else is a lock error. Builds and `verify` also
+    check each locked package's own `fastc.toml` against the lock: every
+    dependency it names is locked as it asks, and the lock lists the
+    same names for it.
   - The cache is the build cache's `pkg/` folder, so `FASTC_CACHE` moves
     it; `FASTC_PKG_CACHE` was dropped as a second name for one setting.
     `pkg/revs/` records which tree each fetched commit has, so syncing a

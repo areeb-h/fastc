@@ -290,6 +290,14 @@ pub(super) fn read_lock(text: &str, file: &str) -> Result<Vec<Locked>, String> {
         if matches!(source, Source::Git { .. }) && sha256.is_none() {
             return Err(at("missing `sha256`"));
         }
+        if sha256.as_deref().is_some_and(|s| !super::package_fetch::is_sha256(s)) {
+            return Err(at("`sha256` is 64 lowercase hex digits"));
+        }
+        if let Source::Git { rev, .. } = &source {
+            if rev.len() < 40 || !rev.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(at("`rev` is a full commit in lowercase hex"));
+            }
+        }
         let dependencies = match section.entries.iter().find(|e| e.key == "dependencies").map(|e| &e.value) {
             Some(Value::List(items)) => items.clone(),
             None => Vec::new(),
