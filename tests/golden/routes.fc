@@ -87,6 +87,7 @@ fn main() {
     ask("GET", "/tasks/search", query: "q=x&page=two")
     ask("GET", "/tasks/agent", headers: [("user-agent", "curl"), ("cookie", "a=1; session=s3")])
     ask("GET", "/tasks/agent")
+    ask("POST", "/tasks/echo/b%20c")
     ask("POST", "/tasks/echo/b%2Fc")
     ask("GET", "/tasks/me")
     ask("GET", "/tasks/me", headers: [("authorization", "Bearer ada")])
