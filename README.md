@@ -46,8 +46,8 @@ checks arithmetic and bounds, and exposes resource decisions through inspection 
 On Ubuntu 24.04 with GCC or Clang:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.8/scripts/install.sh
-FASTC_VERSION=v0.2.8 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.8/scripts/install.sh &&
+  FASTC_VERSION=v0.2.8 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 

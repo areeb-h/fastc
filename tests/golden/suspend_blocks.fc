@@ -1,0 +1,22 @@
+# An owned block (ADR 0067 O6) alive while a function sleeps inside a loop
+# over it (ADR 0107, C1): cancelling there frees it once.
+import std.memory
+import std.time.{sleep, milliseconds}
+
+fn nap(x: int) -> int {
+    sleep(milliseconds(1))
+    x
+}
+
+fn main() {
+    mut b = memory.alloc(int, 3)
+    for i in 0..3 {
+        b[i] = i + 1
+    }
+    mut total = 0
+    for x in b {
+        total += nap(x)
+    }
+    print(total)
+    memory.free(b)
+}

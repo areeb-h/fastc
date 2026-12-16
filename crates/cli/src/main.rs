@@ -314,7 +314,7 @@ fn cmd_run(args: &[String]) -> i32 {
     if has_modules(&parsed) {
         let result = module_cli::automatic_cached(&path, &src, parsed).expect("module entry");
         return match result.and_then(|c| executable_cache::get_or_build(&c, mode)) {
-            Ok(bin) => exec(&bin, &prog_args),
+            Ok(bin) => exec(&bin, Path::new(&path), &prog_args),
             Err(code) => code,
         };
     }
@@ -334,7 +334,7 @@ fn cmd_run(args: &[String]) -> i32 {
     let c = fastc_emit_c::emit_with_options(&prog, &path, emit_options());
     timing("emit", started);
     match executable_cache::get_or_build(&c, mode) {
-        Ok(bin) => exec(&bin, &prog_args),
+        Ok(bin) => exec(&bin, Path::new(&path), &prog_args),
         Err(code) => code,
     }
 }
@@ -713,16 +713,20 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
     Ok(())
 }
 
-fn exec(bin: &Path, args: &[String]) -> i32 {
+/// Runs a cached binary, on Unix under its source's name (`app` for app.fc),
+/// so what reads its own name (`--help`, ADR 0099) doesn't show the cache's.
+fn exec(bin: &Path, source: &Path, args: &[String]) -> i32 {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        let err = Command::new(bin).args(args).exec();
+        let name = source.file_stem().unwrap_or(source.as_os_str());
+        let err = Command::new(bin).arg0(name).args(args).exec();
         eprintln!("error: can't run {}: {err}", bin.display());
         1
     }
     #[cfg(not(unix))]
     {
+        let _ = source;
         match Command::new(bin).args(args).status() {
             Ok(s) => s.code().unwrap_or(1),
             Err(e) => {

@@ -527,7 +527,8 @@ impl Check<'_> {
                         self.reread(a, st, line);
                     }
                 }
-                let owned = st.iter().filter(|(_, s)| **s == St::Owned).map(|(l, _)| *l).collect();
+                // A block a loop is reading is still owned by this function.
+                let owned = st.iter().filter(|(_, s)| matches!(s, St::Owned | St::Lent(_))).map(|(l, _)| *l).collect();
                 self.facts.owned_at_calls.push((e as *const HExpr as usize, owned));
             }
             HExprKind::CallFn(f, args) => {

@@ -12,8 +12,9 @@ are tracked privately and will be described here once fixed and released
 (guidelines §1). None came from a third-party dependency: Fastc has none, so
 its risk sits in its own checker, standard library and release process.
 
-The bundled SQLite (3.55.0) is not affected by the 2026 SQLite CVEs fixed in
-3.54.0/3.54.1.
+The SQLite bundled in the compiler (3.55.0) is not affected by the 2026 SQLite
+CVEs fixed in 3.54.0/3.54.1. Programs link the system's libsqlite3, so their
+exposure follows the distribution's updates.
 
 ## Phases
 

@@ -110,6 +110,14 @@ export fn options_from[T: Decode](argv: [str]) -> T fails OptionError {
             written = pair.0
             given = pair.1
         }
+        # `--help` asks for the usage text, unless `T` has its own `help`
+        # (ADR 0099, amended).
+        if written == "--help" and not fields.any(f => f.0 == "help") {
+            if a != written {
+                fail OptionError(option: "--help", message: "`--help` doesn't take a value")
+            }
+            fail OptionError(option: "--help", message: usage[T](program_name()))
+        }
         field = fields.find(f => f.0 != "args" and option_name(f.0) == written) catch fail OptionError(option: written, message: "unknown option `{written}`")
         mut value = ""
         if flag(field.1) {
@@ -129,6 +137,71 @@ export fn options_from[T: Decode](argv: [str]) -> T fails OptionError {
         pairs.push((field.0, value))
     }
     decode_form(pairs) catch e => fail refused(e)
+}
+
+# The usage text for record `T`'s options (ADR 0099, amended): a first
+# line naming `program`, then each option with what it reads (`<int>`)
+# and whether it is a flag, may be given more than once, must be given,
+# or its default; `--help` last unless `T` has its own. `options` gives
+# it as the message of `OptionError(option: "--help", …)`, the program's
+# name taken from how it was started.
+export fn usage[T: Decode](program: str) -> str {
+    hint: T? = none
+    fields = option_help(hint)
+    if fields.any(f => f.1 < 0) {
+        return "usage: {program}\n"
+    }
+    has_args = fields.any(f => f.0 == "args" and listed(f.1))
+    mut rows: [(str, str)] = []
+    for f in fields {
+        if f.0 == "args" and listed(f.1) {
+            continue
+        }
+        name = option_name(f.0)
+        left = if flag(f.1) then name else "{name} <{f.2}>"
+        mut notes: [str] = []
+        if flag(f.1) {
+            notes.push("a flag")
+        }
+        if listed(f.1) {
+            notes.push("may be given more than once")
+        }
+        if f.4 {
+            notes.push("required")
+        } else if f.3 != "" and not (flag(f.1) and f.3 == "false") and not (listed(f.1) and f.3 == "[]") {
+            notes.push("default {f.3}")
+        }
+        rows.push((left, notes.join(", ")))
+    }
+    if not fields.any(f => f.0 == "help") {
+        rows.push(("--help", "show this text"))
+    }
+    width = rows.reduce(0, (w, r) => w.max(r.0.count()))
+    mut out = "usage: {program} [options]"
+    if has_args {
+        out.push(" [args…]")
+    }
+    out.push("\n\noptions:\n")
+    for r in rows {
+        if r.1 == "" {
+            out.push("  {r.0}\n")
+        } else {
+            pad = " ".repeat(width - r.0.count() + 2)
+            out.push("  {r.0}{pad}{r.1}\n")
+        }
+    }
+    out
+}
+
+# The name the program was started with, without its folder; "program"
+# when there is none (under `fastc test`) or it isn't UTF-8.
+fn program_name() -> str {
+    bytes = fastc_process_arg(0) catch return "program"
+    name = bytes.to_str() catch return "program"
+    if let at = name.find_last("/") {
+        return name[at + 1..]
+    }
+    name
 }
 
 # The option a key is written as: `max_workers` is `--max-workers`.
@@ -157,3 +230,8 @@ fn listed(kind: int) -> bool = kind == 2
 # Each key of record `T` and its kind of option; written by the compiler
 # (ADR 0099).
 fn option_fields[T: Decode](_hint: T?) -> [(str, int)] = builtin
+
+# Each key of record `T` with its kind, the type its value is read as,
+# its default as text ("" when not shown) and whether it must be given;
+# written by the compiler (ADR 0099, amended).
+fn option_help[T: Decode](_hint: T?) -> [(str, int, str, str, bool)] = builtin
