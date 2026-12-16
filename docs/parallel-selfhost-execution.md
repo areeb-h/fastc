@@ -47,3 +47,29 @@ Maintain three coordinated tracks. Keep changes to shared checker/HIR/runtime co
 For each batch: commit, compiler and flags, workload, oracle, commands, pass/fail/skip counts, sanitizer and negative-control results, median and spread on matched workloads, peak RSS and allocated bytes where relevant, unresolved limitations. Compare plain direct HTTP, waiting HTTP, database cancellation, scientific kernels and compiler bootstrap separately. A FastBio distinct count is not a frequency map benchmark. A partial self-hosted dump is not a self-hosted compiler. An event loop is not CPU parallelism.
 
 This branch begins with a baseline runner only. No scheduler, borrow checker, assertion lowering, self-hosting port, language syntax, or release is changed by this document. The local FastBio code is not available here. The runner invokes existing tests; it cannot certify release readiness.
+
+## C2a engineering checkpoint (2026-12-17)
+
+The timer heap, indexed readiness FIFO and root/worker reservation ledger now
+exist as internal C headers with independent randomized model tests. They are
+not linked into the production C1 runtime. No generated code, language syntax,
+HTTP path, ABI or self-hosting port changed in this batch. The ledger charges
+both limits before admission and consumes a scheduler-owned token on release;
+tokens must not be copied and their owners must outlive them. It does not
+implement chain-reserve calculation, permit lending, I/O and queue/depth limits,
+or task-generation validation. Those are integration requirements, not claims
+of scheduler completion. The FIFO and timer queue rely on non-reused tickets.
+
+The owner's WSL log for revision 1a8f29b reports both C1 compiler suites and all
+nine existing self-hosting parity scripts succeeded; the testing suite passed
+15/15 including the nested opaque-record regression. The eight paired runtime
+benchmarks were all inconclusive; no demonstrated regression or equivalence
+claim is made. This is evidence for that revision, not this new batch.
+
+Focused validation: CC=gcc bash scripts/test-scheduler-components.sh and
+CC=clang bash scripts/test-scheduler-components.sh. Each runs all three
+independent models under optimized and ASan/UBSan builds. The branch workflow
+runs the same commands. Record actual job results before accepting the slice.
+Next: compose these primitives into a deterministic task lifecycle, explicitly
+check generation and wake/cancellation transitions, and prove admission
+progress before connecting epoll or changing the production path.
