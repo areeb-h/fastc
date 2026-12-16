@@ -785,6 +785,26 @@ fn work(db: Db) fails SqlError | Stop {{
     ], "{out}");
 }
 
+/// `fastc explain sql` names a PostgreSQL database's engine, not the
+/// oldest SQLite, and shows a block's isolation, limits and row locks.
+#[test]
+fn explain_sql_names_postgresql() {
+    let dir = std::env::temp_dir().join(format!("fastc-postgres-explain-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fastc.toml"), MANIFEST).unwrap();
+    std::fs::write(dir.join("app.fc"), "import std.postgres.{Db}\nimport std.sql.{SqlError}\n\nfn take(db: Db) -> int fails SqlError {\n    transaction db as tx lock_timeout 2s {\n        id: int = tx.one(sql { SELECT id FROM jobs ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED })?\n        id\n    }\n}\n\nfn main() {}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(&dir).args(["explain", "sql", "app.fc"]).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(text.contains("database main: PostgreSQL (std.postgres), 0 migrations"), "{text}");
+    assert!(!text.contains("SQLite"), "{text}");
+    assert!(text.contains("begun with BEGIN ISOLATION LEVEL READ COMMITTED"), "{text}");
+    assert!(text.contains("limits: lock_timeout 2000ms (until the block ends)"), "{text}");
+    assert!(text.contains("locks rows: FOR UPDATE SKIP LOCKED"), "{text}");
+}
+
 #[test]
 fn row_locks_are_refused_where_they_wouldnt_hold() {
     let app = |body: &str| format!("import std.postgres.{{Db}}\nimport std.sql.{{SqlError}}\n\nfn work(db: Db) fails SqlError {{\n{body}\n}}\n\nfn main() {{}}\n");

@@ -3,7 +3,7 @@
 //! number, its text with numbered parameters and their sources, how far
 //! it was checked, its result columns with the level of what is known
 //! about each and why, and the versioned features it uses; and each
-//! database's engine and oldest accepted SQLite with the feature that
+//! database's engine and, for SQLite, the oldest version accepted with the feature that
 //! sets it; in JSON, each statement's engine, effect and transaction.
 //! A statement in a `transaction` block shows the statement that begins
 //! it on its engine (`isolation` in JSON, ADR 0084 Revision 2), and
@@ -115,8 +115,12 @@ fn lock_text(l: &fastc_data::shape::Lock) -> String {
     t
 }
 
-/// `SQLite 3.35.0 or newer (RETURNING, main #2)`.
+/// `SQLite 3.35.0 or newer (RETURNING, main #2)`, or the engine's name
+/// for a database that isn't SQLite: the oldest SQLite says nothing there.
 fn minimum_text(d: &DatabaseFacts) -> String {
+    if d.engine != fastc_data::engine::EngineKind::Sqlite {
+        return "PostgreSQL (std.postgres)".to_string();
+    }
     let why = d.minimum_reason.as_ref().map_or("what std.sqlite calls".to_string(), |(f, at)| format!("{f}, {at}"));
     format!("SQLite {} or newer ({why})", fastc_data::shape::version_text(d.minimum))
 }

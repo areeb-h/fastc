@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- `fastc explain sql` names a PostgreSQL database's engine in its text
+  header (`database main: PostgreSQL (std.postgres)`) instead of the
+  oldest SQLite version, which says nothing about PostgreSQL. JSON is
+  unchanged.
+
 ## 0.2.8 — 2026-12-16
 
 ### Added (ADR 0108)
