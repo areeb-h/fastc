@@ -12,8 +12,8 @@ The same app three times, with the same endpoints and the same SQLite file:
 | `/sleep` | `Hello, World!` after waiting 100 ms; the other requests are served meanwhile (fastc: ADR 0107 slice C2) |
 
 - `fastc/app.fc` uses `std.http` and `std.sqlite`, one worker process per
-  core (`serve_workers`, ADR 0048), each with its own connection. Its JSON
-  is formatted by hand until `std.json` exists.
+  core (`serve_workers`, ADR 0048), each with its own connection. It uses hand-written JSON for `/json` and `/db`,
+  and `std.json` for `/typed` and `/orders`.
 - `fiber/main.go` uses Fiber v3, `database/sql` with `mattn/go-sqlite3`
   (SQLite compiled in), one connection per core, and Go's JSON encoder.
 - `axum/src/main.rs` uses axum on tokio, `rusqlite` with the system
@@ -32,7 +32,7 @@ machine whose hyperthread pairs are 0-1, 2-3 and 4-5: one server thread
 (CPU 0) with `oha` on its own core (4-5), and one whole server core (0-1)
 with `oha` on the other two (2-5). With four server threads `oha` had one
 core left and was the limit for all three servers, so that layout says
-nothing about them. It writes `results.md`, the only place numbers live.
+nothing about them. It writes `results.md` by default.
 
 `oha` gets one worker thread per CPU it is pinned to (`--worker-threads`).
 By default it starts one per physical core of the machine, whatever its
@@ -44,6 +44,14 @@ Needs Go, cargo, `oha` and `taskset`. The Go and Rust apps download their
 packages on the first build; the compiler itself stays without
 dependencies. Numbers from WSL2 compare the three servers with each other,
 not with other machines.
+
+## Paired Fastc revisions
+
+For the direct-only production compiler comparison, see the
+[HTTP qualification procedure](../../docs/nightly-qualification.md#direct-http-comparison).
+It reuses the pinned five-route app and checks the same SQLite row on
+each request. The mixed app and historical VM measurements above cannot
+qualify a different revision.
 
 ## Phase 6's exit measurements
 

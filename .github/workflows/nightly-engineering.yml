@@ -88,3 +88,30 @@ jobs:
           sudo apt-get install -y build-essential libsqlite3-dev
       - name: Compare Fastc and Rust frame dependency closure
         run: bash scripts/self-host-frame-graph.sh
+  paired-http-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          # The paired runner checks out the immutable nightly baseline.
+          fetch-depth: 0
+      - name: Check HTTP regression decisions
+        run: python3 scripts/test-nightly-http.py
+      - name: Prepare pinned toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          sudo apt-get update
+          sudo apt-get install -y build-essential libsqlite3-dev
+      - name: Verify direct HTTP workloads on both production compilers
+        env:
+          RUSTUP_TOOLCHAIN: 1.97.0
+        run: python3 scripts/nightly-http.py --smoke
+      - name: Preserve paired HTTP smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: paired-http-smoke
+          path: target/nightly-http/
+          if-no-files-found: warn

@@ -24,7 +24,55 @@ The goal is no known regression. Exact zero regression on every possible program
 
 The first paired runner, scripts/nightly-regression.py, builds both production compilers with --locked and --no-default-features. It uses the pinned baseline's unmodified workload sources and identical inputs, warm-up and 15 alternating pairs per case. It compares output and captures wall time, CPU time, RSS and executable size. Each measured resource metric requires a median candidate/baseline ratio at most 1.00 and a median interval upper bound at most 1.02; lower bound above 1.00 is a regression. Otherwise the result is inconclusive and blocks qualification. The interval assumes independent pairs; interference, throttling or unstable results require controlled measurement, not repeated runs until a pass. Size is recorded for review, not automatically gated. The runner covers eight CPU/JSON cases only; it is not full performance certification.
 
-Still required: paired compiler cold/warm/large project and bootstrap benchmarks; allocation counters and instruction counts; direct HTTP throughput/CPU/p50/p99, waiting requests, overload and disconnect; database and scientific workloads, thread scaling and idle CPU; stripped binary and installation/cache footprint. Preserve historical fixtures and independent correctness references. Compare on identical machines and pinned toolchains. An optimization must not change output, failures, cleanup or documented numeric semantics.
+Still required: paired compiler cold/warm/large project and bootstrap benchmarks; allocation counters and instruction counts; controlled runs of the direct HTTP comparison below, waiting requests, overload and disconnect; database and scientific workloads, thread scaling and idle CPU; stripped binary and installation/cache footprint. Preserve historical fixtures and independent correctness references. Compare on identical machines and pinned toolchains. An optimization must not change output, failures, cleanup or documented numeric semantics.
+
+## Direct HTTP comparison
+
+`scripts/nightly-http.py` builds two detached revisions with locked, offline
+release builds and no default compiler features. Both compilers build the
+same baseline `bench/http/fastc/app.fc` using separate caches. The five
+direct routes are plaintext, JSON, typed JSON, POST orders and a fixed
+SQLite lookup at id 42. This isolates the direct-only server. The mixed
+server with a sleeping route, random database IDs in `bench/http/run.sh`
+and measurements against other frameworks are separate workloads.
+
+```sh
+python3 scripts/test-nightly-http.py
+RUSTUP_TOOLCHAIN=1.97.0 python3 scripts/nightly-http.py --smoke
+```
+
+The smoke job checks 20 responses per compiler, including repeated
+requests on a single connection. Its `smoke_only` report has no performance
+verdict. For timing, use a clean Linux checkout with the selected commits
+available locally, Python 3.9+, GCC, SQLite development files, taskset,
+Rust 1.97.0 and oha with JSON and worker-thread support. Use a quiet host.
+Choose disjoint physical cores and leave capacity for the load generator.
+The CPU numbers below are examples for a suitable four-core machine.
+
+```sh
+export RUSTUP_TOOLCHAIN=1.97.0
+python3 scripts/nightly-http.py --server-cpus 0 --load-cpus 2,3
+python3 scripts/nightly-http.py --baseline v0.2.7 --server-cpus 0 --load-cpus 2,3
+```
+
+The default pins 9873b087. The second command separately pins ADR 0107's
+v0.2.7 (dd91a981). Use `--baseline v0.2.9` for the exact release b4fd1244.
+Do not substitute a more favorable baseline. Specify one logical CPU per
+server worker and one per oha thread. Record topology, competing load
+and throttling alongside the JSON under `target/nightly-http/`.
+
+Each route has 15 alternating pairs. Each side starts a fresh supervisor,
+checks responses before and after load, and uses 128 keep-alive connections
+for a 2 s warm-up and a 10 s measurement. The runner rejects any transport
+error, non-200 response, worker replacement or failed response probe.
+Only probes check bodies. CPU is user plus system time across the
+supervisor and its workers during the measured oha invocation. Each
+route applies the paired decision rule above to reciprocal throughput,
+CPU microseconds per request, p50 and p99. A reciprocal throughput ratio
+above 1 means slower. Exit 0 on a timed run means every metric passed,
+1 means regression and 2 means inconclusive or invalid. A saturated
+client, shared host or inconclusive result cannot establish the ADR's
+2% throughput target. The smoke job never qualifies a release.
 
 ## WSL verification
 
