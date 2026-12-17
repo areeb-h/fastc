@@ -27,7 +27,7 @@ typedef void (*FcLifeDispose)(void *);
 typedef struct {
     FcLifeState state;
     bool cancelled;
-    bool has_deadline;
+    bool has_deadline, owns_deadline;
     int64_t deadline;
     uint64_t generation, wait_ticket;
     size_t free_next;
@@ -173,8 +173,8 @@ static inline void fc_life_link_child(FcLife *s, FcTaskId parent, FcTaskId child
     c->parent = parent;
     c->has_deadline = p->has_deadline;
     c->deadline = p->deadline;
-    if (s->indexed_deadlines && c->has_deadline)
-        fc_life_require(fc_timers_arm(&s->deadlines,child.slot,child.generation,c->deadline));
+    /* The live ancestor enforces the inherited deadline for its subtree. */
+    c->owns_deadline = false;
     c->depth = p->depth + 1;
     c->sibling_prev = p->child_tail;
     if (p->child_tail == SIZE_MAX) p->child_head = child.slot;
@@ -304,7 +304,7 @@ static inline void fc_life_cancel_one(FcLife *s, size_t i) {
     FcLifeSlot *slot = &s->slots[i];
     if (slot->cancelled) return;
     slot->cancelled = true;
-    if (s->indexed_deadlines && slot->has_deadline)
+    if (s->indexed_deadlines && slot->owns_deadline)
         fc_life_require(fc_timers_cancel(&s->deadlines,i,slot->generation));
     if (slot->state == FC_LIFE_TIMER) {
         fc_life_require(fc_timers_cancel(&s->timers, i, slot->wait_ticket));
@@ -354,12 +354,14 @@ static inline bool fc_life_deadline(FcLife *s, FcTaskId id, int64_t due) {
     FcLifeSlot *slot=&s->slots[id.slot];
     if (slot->cancelled || slot->child_head != SIZE_MAX ||
         (slot->has_deadline && due > slot->deadline)) return false;
+    if (slot->has_deadline && due == slot->deadline) return true;
     if (s->indexed_deadlines) {
-        if (slot->has_deadline)
+        if (slot->owns_deadline)
             fc_life_require(fc_timers_tighten(&s->deadlines,id.slot,id.generation,due));
         else fc_life_require(fc_timers_arm(&s->deadlines,id.slot,id.generation,due));
     }
     slot->has_deadline=true;
+    slot->owns_deadline=true;
     slot->deadline=due;
     return true;
 }
@@ -404,7 +406,7 @@ static inline bool fc_life_finish(FcLife *s, FcTaskId id) {
     if (slot->child_head != SIZE_MAX || slot->reservation.child) return false;
     if (slot->permit.child) return false;
     slot->dispose(slot->frame);
-    if (s->indexed_deadlines && slot->has_deadline && !slot->cancelled)
+    if (s->indexed_deadlines && slot->owns_deadline && !slot->cancelled)
         fc_life_require(fc_timers_cancel(&s->deadlines,id.slot,id.generation));
     if (s->limited_lanes) fc_life_require(fc_permit_return(&slot->permit));
     fc_life_require(fc_task_release(&slot->reservation));
