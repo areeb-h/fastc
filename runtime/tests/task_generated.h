@@ -2,6 +2,8 @@
  * PROBE to the compiler's generated function name (not a hand-written
  * replacement). Both optimized and FC_DEBUG configurations are tested. */
 #include "fastc/task_driver.h"
+#include "fastc/task_epoll.h"
+#include <sys/socket.h>
 #include <assert.h>
 
 #define FC_CAT_IMPL(a, b) a##b
@@ -168,7 +170,7 @@ static int join_step(void *ptr) {
     JoinArgs *a = f->args;
     if (fc_task_cancelled()) {
         if (f->pc && !a->impossible)
-            assert(a->args[0].terminals && (!a->waves || a->cursor==1 || a->args[1].terminals));
+            assert(a->args[0].terminals && ((a->waves && a->cursor==1) || a->args[1].terminals));
         return FC_UNWOUND;
     }
     if (!f->pc) {
@@ -308,6 +310,84 @@ static void wave_round(bool cancel) {
     else assert(a.cursor==2 && a.args[1].terminals==1 && a.result==180);
 }
 
+/* Manual socket frame adapter exercises the real driver and epoll.
+ * No generated socket lowering is implied. */
+typedef struct {
+    int fd, error, status;
+    unsigned terminals, steps;
+    char value;
+    FcPoller *poll;
+} IoArgs;
+typedef struct { IoArgs *args; } IoFrame;
+static void *io_start(void *ptr) {
+    IoFrame *f=fc_frame_alloc(sizeof *f);
+    f->args=ptr;
+    return f;
+}
+static int io_step(void *ptr) {
+    IoArgs *a=((IoFrame *)ptr)->args;
+    ++a->steps;
+    if (fc_task_cancelled()) return FC_UNWOUND;
+    if (a->error) return FC_DONE;
+    ssize_t n=read(a->fd,&a->value,1);
+    if (n==1 || n==0) return FC_DONE;
+    if (errno==EAGAIN || errno==EWOULDBLOCK) return FC_WAIT;
+    a->error=errno;
+    return FC_DONE;
+}
+static void io_terminal(void *ptr,void *frame,int status) {
+    IoArgs *a=ptr;
+    assert(!a->terminals && !a->poll->active);
+    ++a->terminals;
+    a->status=status;
+    fc_frame_free(frame,sizeof(IoFrame));
+}
+static bool io_hook(FcLife *life,FcTaskId id,FcDrivenTask *t,void *context) {
+    FcPoller *p=context;
+    IoArgs *a=t->args;
+    assert(p->life==life && t->step==io_step);
+    if (fc_poll_arm(p,id,a->fd,EPOLLIN)==0) return true;
+    a->error=errno;
+    return false;
+}
+static void io_round(bool cancel) {
+    FcLife life;
+    FcLifeSlot slots[1];
+    FcReadySlot ready[1];
+    FcTimerSlot timers[1];
+    size_t heap[1],bytes;
+    assert(fc_frame_rounded(sizeof(IoFrame),&bytes));
+    FcTaskBudget root={.limit={1,bytes}};
+    fc_life_init(&life,slots,ready,timers,heap,1,root.limit);
+    FcPoller p;
+    FcPollSlot pollslots[1];
+    assert(fc_poll_init(&p,&life,pollslots)==0);
+    int fd[2];
+    assert(socketpair(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0,fd)==0);
+    IoArgs a={.fd=fd[0],.poll=&p};
+    FcDrivenTask task={0};
+    FcTaskId id;
+    assert(fc_driver_admit(&life,&root,root.limit,sizeof(IoFrame),
+        &task,&a,io_start,io_step,io_terminal,&id)==FC_ADMIT_OK);
+    assert(fc_driver_dispatch_hooks(&life,NULL,io_hook,&p));
+    assert(p.active==1 && slots[id.slot].state==FC_LIFE_EVENT && a.steps==1);
+    assert(!fc_driver_dispatch_hooks(&life,NULL,io_hook,&p));
+    if (cancel) assert(fc_poll_cancel(&p,id)==1);
+    else {
+        assert(write(fd[1],"x",1)==1);
+        struct epoll_event event;
+        assert(fc_poll_collect(&p,&event,1,1000)==1);
+    }
+    assert(!p.active);
+    assert(fc_driver_dispatch_hooks(&life,NULL,io_hook,&p));
+    assert(a.terminals==1 && a.steps==2 && !a.error);
+    assert(a.status==(cancel?FC_UNWOUND:FC_DONE));
+    if (!cancel) assert(a.value=='x');
+    assert(!life.live && !root.used.bytes && !root.used.tasks && !task.active);
+    assert(fc_poll_close(&p)==0);
+    assert(close(fd[0])==0 && close(fd[1])==0);
+}
+
 /* Negative control: root fits exactly but the generated nested start
  * cannot fit. It must panic before allocating the child, never return
  * a successful result. Run in a separate process. */
@@ -363,6 +443,8 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 32; ++i) probe_round(i % 2 != 0);
     for (unsigned i = 0; i < 24; ++i) join_round(i % 3, i % 2 != 0);
     for (unsigned i=0;i<32;++i) wave_round(i%2!=0);
+    for (unsigned i=0;i<64;++i) io_round(i%2!=0);
+    puts("driver socket waits: 64 readiness and cancellation rounds passed");
     puts("generated joins: 24 successful, cancelled and impossible-admission scopes passed");
     FcScratchState scratch = {0};
     fc_scratch_exchange(&scratch);
