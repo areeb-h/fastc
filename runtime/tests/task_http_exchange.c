@@ -47,6 +47,7 @@ static void probe_terminal(void *ptr, void *frame, int status) {
 
 #include "http_exchange_cases.h"
 #include "http_exchange_bench.h"
+#include "http_listener_cases.h"
 int main(int argc, char **argv) {
     fc_out_init();
     if (argc == 2 && !strcmp(argv[1], "http-bench")) {
@@ -59,5 +60,6 @@ int main(int argc, char **argv) {
     fc_rt_init(true);
     http_bench_batch(4, 4);
     http_exchange_cases();
+    http_listener_cases();
     return fc_rt_finish(0);
 }

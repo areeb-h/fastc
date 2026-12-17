@@ -65,6 +65,7 @@ static size_t chain_bytes(void) {
 
 #include "http_exchange_cases.h"
 #include "http_exchange_bench.h"
+#include "http_listener_cases.h"
 
 static FcAdmission admit_probe(FcLife *life, FcTaskBudget *root, FcPermitBudget *lanes,
                                 FcDrivenTask *task, ProbeArgs *args, FcTaskId *id) {
@@ -551,6 +552,7 @@ int main(int argc, char **argv) {
     assert(PROBE(11) == 72);
     assert(PROBE(17) == 108);
     http_exchange_cases();
+    http_listener_cases();
     http_bench_batch(4, 4);
     for (unsigned i = 0; i < 32; ++i) probe_round(i % 2 != 0);
     for (unsigned i = 0; i < 24; ++i) join_round(i % 3, i % 2 != 0);

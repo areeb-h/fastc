@@ -155,6 +155,12 @@ typedef enum {
     FC_HTTP_ACCEPTED, FC_HTTP_BUSY_SENT, FC_HTTP_BUSY_DROPPED, FC_HTTP_INVALID
 } FcHttpOffer;
 
+static inline FcHttpOffer fc_http_busy(int fd) {
+    FcHttpCursor tx = {0};
+    return fc_http_send_overload(fd, &tx) == FC_HTTP_IO_DONE
+         ? FC_HTTP_BUSY_SENT : FC_HTTP_BUSY_DROPPED;
+}
+
 /* Zero-initialize each descriptor. Count slow readers as in-flight from
  * admission through the last write. No rejected fd/task is queued: one
  * nonblocking attempt, then the caller must close even on a short send.
@@ -180,10 +186,7 @@ static inline FcHttpOffer fc_http_offer(FcPoller *p, FcHttpAdmission *gate,
         fc_http_frame_step, fc_http_frame_terminal);
     if (result != FC_ADMIT_OK) {
         *x = (FcHttpExchange){0};
-        if (result != FC_ADMIT_WAIT) return FC_HTTP_INVALID;
-        FcHttpCursor tx = {0};
-        return fc_http_send_overload(endpoint.fd, &tx) == FC_HTTP_IO_DONE
-             ? FC_HTTP_BUSY_SENT : FC_HTTP_BUSY_DROPPED;
+        return result == FC_ADMIT_WAIT ? fc_http_busy(endpoint.fd) : FC_HTTP_INVALID;
     }
     fc_life_require(fc_life_root_deadline(p->life, x->request.id, endpoint.deadline));
     return FC_HTTP_ACCEPTED;
@@ -199,15 +202,11 @@ static inline bool fc_http_park(FcLife *life, FcTaskId id, FcDrivenTask *task, v
     return false;
 }
 
-/* One ordinary poll turn and at most one dispatch. This worker owns only
- * request roots. On completion the owner can immediately release the fd
- * and buffers or reuse the descriptor. ERROR stops the worker. */
-static inline FcTurn fc_http_turn(FcPoller *p, FcLoopClock clock, void *ctx,
-    struct epoll_event *events, int count, FcHttpExchange **completed) {
-    if (!completed) { errno = EINVAL; return FC_TURN_ERROR; }
+/* A listener can share this dispatch path after the same poll turn. */
+static inline FcTurn fc_http_dispatch_ready(FcPoller *p, FcHttpExchange **completed) {
+    if (!p || !p->life || !p->life->ready.len || !completed || p->poisoned ||
+        p->life->running != SIZE_MAX) { errno = EINVAL; return FC_TURN_ERROR; }
     *completed = NULL;
-    FcTurn turn = fc_loop_turn(p, clock, ctx, events, count);
-    if (turn != FC_TURN_READY) return turn;
     FcLife *life = p->life;
     size_t i = life->ready.head;
     FcLifeSlot *slot = &life->slots[i];
@@ -235,5 +234,17 @@ static inline FcTurn fc_http_turn(FcPoller *p, FcLoopClock clock, void *ctx,
         if (x->error && fc_poll_cancel(p, id) < 0) return FC_TURN_ERROR;
     }
     return FC_TURN_READY;
+}
+
+/* One ordinary poll turn and at most one dispatch. This worker owns only
+ * request roots. On completion the owner can immediately release the fd
+ * and buffers or reuse the descriptor. ERROR stops the worker. */
+static inline FcTurn fc_http_turn(FcPoller *p, FcLoopClock clock, void *ctx,
+    struct epoll_event *events, int count, FcHttpExchange **completed) {
+    if (!completed) { errno = EINVAL; return FC_TURN_ERROR; }
+    *completed = NULL;
+    FcTurn turn = fc_loop_turn(p, clock, ctx, events, count);
+    if (turn != FC_TURN_READY) return turn;
+    return fc_http_dispatch_ready(p, completed);
 }
 #endif

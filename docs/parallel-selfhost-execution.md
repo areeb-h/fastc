@@ -592,9 +592,10 @@ body under backpressure. The same cases run with the compiler-emitted
 scheduled_probe in scripts/test-generated-scheduler.sh. Its frame size and
 CI results must be measured separately.
 
-Scope and review. This worker handles one request per fd. It does not run
-a listener, reuse connections, integrate route selection, track background
-closes or replace the production std.http worker. No syntax, public API,
+Scope and review at 9dc559dd. This exchange handled one request per fd.
+The listener checkpoint below adds accept and shutdown handling. Connection
+reuse, route selection, background closes and production integration remain
+open. No syntax, public API,
 standard module, diagnostic, editor, agent, compiler or port changes apply.
 The roadmap and status notes now separate internal C2 from C3 syntax.
 Review covered branch changes, the execution plan, ADR 0107, the concurrency
@@ -641,3 +642,52 @@ limitation described above. These results show overlapped waits on one
 worker. They do not measure the production server, direct throughput,
 end-to-end latency, CPU parallelism or a comparison with another release.
 The four-worker and no-regression gates in ADR 0107 remain open.
+
+## C2c listener and shutdown checkpoint (2026-12-17)
+
+The opt-in Linux listener in runtime/include/fastc/task_http_listener.h
+uses the same poller and FIFO as its request tasks. Provision one extra
+control slot and one extra lane when using permits. This listener holds
+no C1 frame. The owner supplies separate stable bindings, each with a
+bounded input buffer and application state. Reset the application state
+after completion, before the next turn. A turn dispatches at most one
+accept or request step. The listener borrows the listening socket and
+closes each accepted socket exactly once. Admission failures never enter
+a pending queue. A hard accept or rearm error stops new admissions and
+leaves existing requests able to finish. A failed poller still requires
+worker teardown.
+
+The owner can stop admission, drain existing tasks and escalate to forced
+cancellation. Drive the same worker to idle before releasing storage.
+This is an internal one-request-per-connection adapter. The standard
+server, public options, source lowering, editor, examples, agent guidance
+and machine-readable API status are unchanged. It uses the existing
+std.net accept shim and std.http parser in the integration tests.
+It does not yet route production requests, implement keep-alive, track
+background cleanup or qualify multiple workers. The existing audit and
+security review requirements still apply.
+
+GCC 14.2 passed the 12 component suites in both local profiles, with the
+same local leak-inspection limitation. The listener suite now covers 16
+real loopback TCP rounds of admission while a handler sleeps, overload
+bytes, late events after reuse, graceful drain and forced cancellation.
+It also checks a blocking listener refusal, a simulated accept error and
+a real failed rearm after accept. Three more optimized executions passed
+with the process fd limit set to 20.
+
+The [624a34c8 measurements](https://github.com/areeb-h/fastc/actions/runs/49945267490)
+used preconnected sockets, before this listener change. One optimized CI
+run per compiler with 64 requests and the generated 100 ms handler gave
+the following batch times in milliseconds.
+
+| Compiler | Limit 1 | Limit 8 | Limit 64 | CPU at 64 | Admitted p99 at 64 |
+|---|---:|---:|---:|---:|---:|
+| GCC | 6424.459 | 804.063 | 101.450 | 1.280 | 101.446 |
+| Clang | 6421.156 | 803.972 | 101.749 | 1.516 | 101.743 |
+
+Both saw 64 simultaneously sleeping handlers. The timed fixture, which
+computes its delay per call, peaked at 240 charged frame bytes per request.
+On these runners the exchange descriptor took 432 bytes and scheduler
+tables 340 bytes per provisioned slot. These numbers exclude buffers,
+sockets, shared state, application data and allocator overhead. A single
+run on shared CI provides no controlled regression or release evidence.
