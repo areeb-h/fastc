@@ -210,3 +210,14 @@ for profile in optimized sanitized; do
         "$out/chain_cases.c" runtime/src/*.c -lm -o "$out/chain-test"
     timeout 30s "$out/chain-test"
 done
+
+# The C listener is an independent fixture. Also exercise the real Fastc
+# server, including direct handlers, keep-alive and suspended requests.
+# The overload case holds 1,030 client sockets in one process.
+(
+    if [[ $(ulimit -Sn) != unlimited ]] && (( $(ulimit -Sn) < 2048 )); then
+        ulimit -Sn 2048 || { echo "std.http overload tests need a 2048 fd soft limit" >&2; exit 1; }
+    fi
+    printf '%s / std.http server and request tasks\n' "$cc"
+    CC="$cc" timeout 360s cargo test --locked -p fastc --test std_http --test std_http_tasks -- --test-threads=1
+)
