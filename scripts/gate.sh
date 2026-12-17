@@ -18,7 +18,7 @@ if [[ -n ${CI:-} && $profile != full ]]; then
     exit 2
 fi
 if [[ $profile == full ]]; then
-    for tool in gcc clang cargo python3 node; do
+    for tool in gcc clang cargo python3 node oha taskset; do
         command -v "$tool" >/dev/null 2>&1 || { printf 'Full gate requires %s\n' "$tool" >&2; exit 1; }
     done
     cargo clippy --version >/dev/null 2>&1 || { printf 'Full gate requires Clippy\n' >&2; exit 1; }
@@ -285,8 +285,8 @@ if (( done_count != total || passed + ${#skipped[@]} != done_count )); then
     exit 1
 fi
 if (( ${#skipped[@]} )); then
-    if [[ -n ${CI:-} ]]; then
-        printf 'GATE FAILED | CI requires every stage | logs: %s\n' "$logs"
+    if [[ $profile == full || -n ${CI:-} ]]; then
+        printf 'GATE FAILED | full validation requires every stage | logs: %s\n' "$logs"
         exit 1
     fi
     printf '%sGATE PASSED WITH SKIPS%s | %d passed | %d skipped | %ss\n' "$bold" "$reset" "$passed" "${#skipped[@]}" "$((SECONDS-start))"
