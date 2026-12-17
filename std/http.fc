@@ -544,6 +544,13 @@ fn kept(clients: mut {int: Client}, waiting: mut {int: int}, after: Client?, tok
 fn answer(c: Client, res: Response, now: int) -> Client {
     mut a = c with (output: joined_all(c.output, wire_bytes(res, c.task_head, c.task_close)), task: -1, started_ms: now)
     if c.task_close {
+        # A deadline or Connection: close discards later requests.
+        # Closing TCP with unread input can reset an otherwise complete
+        # reply. Consume at most one nonblocking chunk of deferred input.
+        # Never wait for a body, parse it or run another handler here.
+        if not c.reading {
+            _discarded = read(c.conn, read_size()) catch none
+        }
         a.closing = true
         a.input = []
     }

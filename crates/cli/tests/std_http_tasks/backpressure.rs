@@ -1,5 +1,5 @@
 //! Real std.http request tasks with a later request arriving after
-//! suspension. Verify the Linux interest mask before testing either exit.
+//! suspension. Verify the Linux interest mask before testing completion, cancellation and timeout.
 use super::{build_source, check_busy, check_nap, checked_answer, drained, read_now, send, start_app, Server, APP};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -46,8 +46,14 @@ fn pipeline(server: &Server) -> TcpStream {
 #[test]
 fn later_input_waits_for_the_parked_handler_without_hiding_a_disconnect() {
     let source = APP
-        .replace("serve_count(l, count, app)", "serve_count(l, count, app, max_in_flight: 1)")
-        .replace("_ => nap(r)", r#""/echo" => text(200, r.body.to_str() catch "bad body")
+        .replace("serve_count(l, count, app)", r#"serve_count(l, count, app, max_in_flight: 1, handler_timeout_ms: env("HANDLER_MS"))"#)
+        .replace("fn app(r:", r#"fn echo(r: Request) -> Response {
+    print("entered echo")
+    text(200, r.body.to_str() catch "bad body")
+}
+
+fn app(r:"#)
+        .replace("_ => nap(r)", r#""/echo" => echo(r)
     _ => nap(r)"#)
         .replace(r#"sleep(milliseconds(env("NAP_MS")))"#,
                  r#"sleep(milliseconds(if r.path == "/slow" then env("NAP_MS") else 1))"#);
@@ -55,18 +61,18 @@ fn later_input_waits_for_the_parked_handler_without_hiding_a_disconnect() {
     for debug in [false, true] {
         let name = if debug { "input-debug" } else { "input-opt" };
         let app = build_source(name, &source, debug);
-        let server = start_app(&app, 1200, 3, &[]);
+        let server = start_app(&app, 1200, 3, &[("HANDLER_MS", "30000")]);
         let mut s = pipeline(&server);
         s.write_all(b"def").unwrap();
         let got = checked_answer(s);
         assert_eq!(got.matches("HTTP/1.1 200").count(), 2, "{got}");
         assert!(got.contains("slept at /slowHTTP/1.1 200") && got.ends_with("abcdef"), "{got}");
-        assert_eq!(drained(server), "finished /slow\ndone\n");
+        assert_eq!(drained(server), "finished /slow\nentered echo\ndone\n");
 
         // With the sole slot occupied, another connection must see 503.
         // Half-close while the next request is still incomplete, then
         // prove a fresh sleeping request gets both the slot and reply.
-        let server = start_app(&app, 15000, 3, &[]);
+        let server = start_app(&app, 15000, 3, &[("HANDLER_MS", "30000")]);
         let mut s = pipeline(&server);
         check_busy(&checked_answer(send(server.port, "/excess")));
         s.shutdown(Shutdown::Write).unwrap();
@@ -78,6 +84,23 @@ fn later_input_waits_for_the_parked_handler_without_hiding_a_disconnect() {
         }
         check_nap(&checked_answer(send(server.port, "/recovered")), "/recovered");
         assert_eq!(drained(server), "finished /recovered\ndone\n");
-        eprintln!("std.http debug={debug}: deferred POST, ordered replies, disconnect and recovery passed");
+        // Neither a prefix nor a complete queued POST should be
+        // dispatched when the previous handler reaches its deadline.
+        // checked_answer also requires clean EOF after the entire 504.
+        for complete in [false, true] {
+            let server = start_app(&app, 15000, 3, &[("HANDLER_MS", "750")]);
+            let mut s = pipeline(&server);
+            if complete {
+                s.write_all(b"def").unwrap();
+            }
+            let got = checked_answer(s);
+            assert!(got.starts_with("HTTP/1.1 504 Gateway Timeout\r\n"), "{got}");
+            assert!(got.to_ascii_lowercase().contains("\r\nconnection: close\r\n"), "{got}");
+            assert!(got.ends_with("\r\n\r\n504 Gateway Timeout\n"), "{got}");
+            assert_eq!(got.matches("HTTP/1.1 ").count(), 1, "{got}");
+            check_nap(&checked_answer(send(server.port, "/recovered")), "/recovered");
+            assert_eq!(drained(server), "finished /recovered\ndone\n");
+        }
+        eprintln!("std.http debug={debug}: deferred POST, ordered replies, disconnect, two clean 504s and recovery passed");
     }
 }

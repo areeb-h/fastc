@@ -1097,15 +1097,23 @@ A Linux worker defers new pipeline input when it encounters a readable
 socket with a parked task and no outstanding response bytes. The private
 watch keeps `EPOLLRDHUP` active without repeated read notifications.
 The worker still cancels on a disconnect. Closing a connection with
-unread input may give the client a TCP reset. A handler that completes
-normally restores the usual read and write interests as needed.
+unread input may give the client a TCP reset. When a timeout or
+`Connection: close` ends a suspended request with reads disabled, the
+worker makes one nonblocking read of up to 64 KiB to discard queued
+bytes. It never waits for the remaining body or runs the next handler.
+More input than that read consumes, or data arriving later, can still
+cause a reset. A handler returning to keep-alive restores the usual
+read and write interests as needed.
 Sockets without later input need no extra registration. The kqueue
 path continues buffering input. This is transport backpressure only.
 General I/O suspension inside a handler remains open.
 
 The [live server regression](../../crates/cli/tests/std_http_tasks/backpressure.rs)
-checks the kernel watch, a fragmented POST in order, overload rejection
-and recovery after a disconnect with one available task slot.
+checks the kernel watch, a fragmented POST in order, overload rejection,
+and recovery after a disconnect with one available task slot. Two
+deadline cases require a single complete 504 and a clean close with a
+small partial or complete POST already queued. The handler entry log
+must show that neither queued POST ran.
 
 ### Cancellation evidence on the engineering branch
 
