@@ -8,17 +8,25 @@ DEPS  := tests/test_main.c $(wildcard tests/*.h) $(SRC) $(wildcard include/fastc
 
 .PHONY: test check check-debug metrics clean
 
-test: build/test build/test-scalar
+test: build/test build/test-scalar build/crypto-cleanup
 	./build/test
 	./build/test-scalar
+	./build/crypto-cleanup
 
 # The byte loops that targets without SSE2 or NEON use.
 build/test-scalar: $(DEPS) | build
 	$(CC) -Iinclude $(WARN) -O2 -g -DFC_JSON_SCALAR tests/test_main.c $(SRC) -lm -o $@
 
 # The same tests under AddressSanitizer + UBSan.
-check: build/test-san
+check: build/test-san build/crypto-cleanup-san
 	./build/test-san
+	./build/crypto-cleanup-san
+
+build/crypto-cleanup: tests/crypto_cleanup.c ../std/crypto.c | build
+	$(CC) $(WARN) -O3 $< -o $@
+
+build/crypto-cleanup-san: tests/crypto_cleanup.c ../std/crypto.c | build
+	$(CC) $(WARN) -O1 -g $(SAN) $< -o $@
 
 # Also exercise the ownership and layout assertions used by fastc --debug.
 check-debug: build/test-debug-san

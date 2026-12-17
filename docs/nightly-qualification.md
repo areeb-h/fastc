@@ -37,6 +37,22 @@ The [runtime contracts](runtime-architecture.md#ownership-checks-on-the-engineer
 are internal. The language, public APIs, layouts, tools, examples and
 capability levels are unchanged.
 
+## Cryptographic buffer cleanup
+
+`make -C runtime test check` includes the optimized and sanitized
+[cleanup tests](../runtime/tests/crypto_cleanup.c). They inject failures
+at each of three random draws, check adjacent bytes and final hash
+contexts, and inspect Argon2id work memory before it is freed. The
+Argon2id result must still match RFC 9106 section 5.3.
+
+With the compiler built as above, run
+`python3 scripts/test-crypto-diff.py --goldens`. The engineering workflow
+does this with GCC and Clang. It compares 700 outputs with Python's
+`hashlib` and `hmac`, then checks the crypto, authentication and mutated
+input fixtures in release and debug builds. These checks do not establish
+constant-time execution or erase caller-owned secrets. See
+[ADR 0061](adr/0061-authorization.md) for the remaining review work.
+
 ## Performance contract
 
 The goal is no known regression. Exact zero regression on every possible program cannot be proved by finite measurements. A non-regression decision requires stable measurements and declared detection resolution, not an average speedup hiding a slower workload.

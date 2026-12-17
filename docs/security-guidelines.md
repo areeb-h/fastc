@@ -109,8 +109,9 @@ Treat as hostile, and bound in size, depth and count:
   permissions, no untrusted `${{ }}` in scripts, no outside crates,
   installer checks), Clippy, the runtime under ASan and UBSan, the
   ownership, block, region and fusion suites in a debug compiler, the
-  std boundary suites, HTTP parser fuzz and JSON mutation goldens. A new security test
-  joins one of its jobs once it can be public.
+  std boundary suites, HTTP parser fuzz, JSON mutations, cryptographic
+  buffer cleanup, digest comparisons and authentication goldens. A new
+  security test joins one of its jobs once it can be public.
 
 ## 8. Changes that need a security review before merging to `main`
 

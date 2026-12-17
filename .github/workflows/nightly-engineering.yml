@@ -88,6 +88,10 @@ jobs:
         env:
           CC: ${{ matrix.cc }}
         run: bash scripts/test-json-ownership.sh
+      - name: Verify crypto vectors and authentication checks
+        env:
+          CC: ${{ matrix.cc }}
+        run: python3 scripts/test-crypto-diff.py --goldens
       - name: Preserve HTTP cancellation samples
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -291,7 +291,21 @@ Accepted 2026-12-12, after two reviews of slices 1 and 2:
   `scripts/test-crypto-diff.py`, in the gate. Argon2id has no hashlib
   counterpart; its RFC 9106 vector stands.
 
-Recorded, not done here:
+### Temporary data in the C primitives (engineering branch)
+
+The C implementation clears SHA-256 and BLAKE2b contexts and work
+arrays, HMAC key material and intermediate digests, and Argon2id's
+password-derived work buffers after use. It clears the full destination
+if the operating system fails partway through a random draw. GCC and
+Clang use a compiler barrier after clearing to keep the writes observable.
+Other compilers use volatile byte stores.
+
+These checks cover temporary storage owned by the primitives. They do
+not erase caller inputs, successful results, copies made by the language,
+registers, or compiler spills. `Secret[T]` retains the limits below.
+The algorithms, parameters and public error contracts are unchanged.
+
+### Remaining work
 
 - **A viewer type anyone can construct.** A handler taking `Viewer`
   proves a guard ran only if nothing else makes a `Viewer`. Since

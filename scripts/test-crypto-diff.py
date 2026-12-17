@@ -5,8 +5,10 @@ SHA-256, HMAC-SHA256 and BLAKE2b of every length from 0 to 300 bytes,
 across the 64- and 128-byte block boundaries, HMAC keys shorter than,
 equal to and longer than a block, and BLAKE2b output sizes from 1 to 64.
 Argon2id has no hashlib counterpart; the RFC 9106 vector in the crypto
-golden covers it.
+golden covers it. With --goldens, run that fixture and the authentication
+and mutation fixtures under production and debug runtime checks.
 """
+import argparse
 import hashlib
 import hmac
 from pathlib import Path
@@ -69,15 +71,31 @@ def expected():
     return lines
 
 
+def check_goldens(compiler):
+    directory = Path(__file__).resolve().parents[1] / "tests" / "golden"
+    for profile, flags in (("release", []), ("debug", ["--debug"])):
+        for name in ("crypto", "auth", "std_auth_fuzz"):
+            src = directory / (name + ".fc")
+            got = subprocess.check_output([compiler, "run", *flags, str(src)], timeout=120)
+            # Keep authentication values out of failure logs.
+            if got != src.with_suffix(".out").read_bytes():
+                sys.exit(f"{name} ({profile}): output differs from golden")
+            print(f"{name} ({profile}) passed")
+
+
 def main():
-    compiler = str(Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/fastc").resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler", nargs="?", default="target/debug/fastc")
+    parser.add_argument("--goldens", action="store_true")
+    args = parser.parse_args()
+    compiler = str(Path(args.compiler).resolve())
     source = (PROGRAM.replace("LENGTHS", str(LENGTHS))
               .replace("[KEYS]", "[" + ", ".join(map(str, KEYS)) + "]")
               .replace("[SIZES]", "[" + ", ".join(map(str, SIZES)) + "]"))
     with tempfile.TemporaryDirectory() as root:
         path = Path(root) / "diff.fc"
         path.write_text(source)
-        got = subprocess.check_output([compiler, "run", str(path)], text=True).splitlines()
+        got = subprocess.check_output([compiler, "run", str(path)], text=True, timeout=120).splitlines()
     want = expected()
     wrong = [(w, g) for w, g in zip(want, got) if w != g]
     if len(got) != len(want) or wrong:
@@ -85,6 +103,8 @@ def main():
             print(f"expected {w}\n     got {g}")
         sys.exit(f"std.crypto differs from hashlib: {len(wrong)} of {len(want)} lines, {len(got)} printed")
     print(f"std.crypto matches hashlib on {len(want)} cases")
+    if args.goldens:
+        check_goldens(compiler)
 
 
 if __name__ == "__main__":

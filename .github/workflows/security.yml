@@ -81,3 +81,5 @@ jobs:
           grep -qx 'problems 0' fuzz.txt
       - name: JSON array ownership and mutation goldens
         run: bash scripts/test-json-ownership.sh
+      - name: Crypto vectors and authentication checks
+        run: python3 scripts/test-crypto-diff.py --goldens
