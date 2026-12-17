@@ -736,3 +736,13 @@ Local GCC optimized and ASan/UBSan runs passed with local leak detection
 disabled. The public std.http server, source language, compiler, examples,
 editor and agent contracts remain unchanged. These internal tests provide
 no release qualification for keep-alive or production worker pools.
+
+## C2 request tasks in std.http (2026-12-17)
+
+Production C2 integration took a different route from the C exchange
+above: std.http's own Fastc loop parks and resumes request tasks through
+std-internal builtins, so there is one server loop and the C exchange in
+`runtime/include/fastc/task_http_*.h` is not used by std.http. It stays
+research, checked by `scripts/test-generated-scheduler.sh`; whether to
+keep or remove it is open. What was built, measured and left for later is
+ADR 0107's *C2 implementation record, first part*.

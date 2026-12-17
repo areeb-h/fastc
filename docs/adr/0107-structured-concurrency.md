@@ -4,9 +4,10 @@
   the same day (*Revision 1* and *Revision 2* at the end). The owner kept
   the syntax of section 3 (`parallel`, `limit`, `timeout`, `deadline`).
   Slice C1 is implemented (2026-12-15; *C1 implementation record* at the
-  end). [C2 implementation work](../parallel-selfhost-execution.md) is
-  internal to the engineering branch. Production std.http still runs the
-  direct path. No concurrency capability is promoted until its
+  end). Slice C2's request tasks in std.http are implemented on branch
+  `claude/c2-http` (2026-12-17; *C2 implementation record, first part* at
+  the end): a handler that sleeps is parked and its worker serves others.
+  The rest of C2 is open. No concurrency capability is promoted until its
   slice's acceptance gate (sections 11 and *Slices*) passes.
 - **Date:** 2026-12-15
 - **Builds on:**
@@ -958,3 +959,79 @@ suspension inside them; a sleeping function called from C (a std.http
 handler) still blocks its worker, as section 8.1 expects until C2; an
 `__into` writer is not generated for a Resumable function; the experimental
 split translation units keep the direct lowering.
+
+## C2 implementation record, first part (2026-12-17)
+
+Request tasks in std.http are implemented, on branch `claude/c2-http`, with
+no new syntax and no public API. Not yet the whole of slice C2: the parts
+built and measured are below, and the rest is listed at the end.
+
+- **One server loop.** std.http's existing loop (`run_server` in
+  `std/http.fc`) is the scheduler's poller, as section 7 says; there is no
+  second HTTP stack in std.http. The engineering branch's C exchange
+  (`runtime/include/fastc/task_http_*.h`, `scripts/test-generated-scheduler.sh`)
+  is not used by it and stays internal research.
+- **Request tasks.** std.http calls a handler through std-internal builtins
+  (`task_call`, `task_resume`, `task_cancel`, `task_due`, `task_wait_us`,
+  `task_last`, `task_count`; `crates/check/src/task_builtins.rs`, lowered
+  by `crates/emit_c/src/task_call.rs`). A handler that can't suspend is
+  called directly, as before. One that can is started on a stack task
+  record and stepped at once; if it finishes, that was the whole cost. If
+  it suspends, it moves into a bounded per-worker table (`FC_TASK_MAX`,
+  1,024: section 7's `max_in_flight`, not yet a std.http option), takes a
+  reference to each argument (generated `__reparam`), and its connection
+  reads nothing more until it is answered, so answers keep their order.
+  A call through a function value calls the variant's function directly
+  as the task (`crates/check/src/task_dispatch.rs`), with no frame for the
+  dispatch.
+- **Per task:** its cancellation flag, its timer (on the
+  `task_timers.h` heap), the region allocator (O5) and std.log's request
+  context are swapped in while it runs. std.json's scratch stack is
+  balanced at every suspension point (no decoder suspends), so it stays
+  per thread.
+- **Timers.** The loop's wait ends when the earliest task timer is due,
+  to the microsecond (`epoll_pwait2` where the kernel has it, through an
+  internal hook in `std/net.c`; otherwise rounded up to milliseconds).
+- **Admission.** With the table full, a request is answered 503 with
+  `retry-after: 1` at once; nothing is queued.
+- **Cancellation.** A client that closes or half-closes its connection
+  cancels its waiting handler, which unwinds as in C1 (each release once);
+  a handler past the request deadline (`request_ms`, 30 s) is cancelled
+  and its connection closed. A run whose frame unwinds cancels the tasks
+  it parked.
+- **Nothing suspends, nothing linked.** A program with no function that
+  can suspend gets constants for the builtins and no task runtime.
+
+Measured on Linux x86-64 (4 vCPUs of a cloud VM, GCC 13), 2026-12-17. The
+throughput run is `bench/http/results-cloud-4cpu-c2.md`, made at a7de0cd,
+before the dispatch rewrite and the borrowed first step, which only take
+work away from a request:
+
+| C2 target | Result |
+| --- | --- |
+| `/sleep` (100 ms) at 128 connections, 2 workers: at least Fiber v3's throughput, p99 ≤ 106 ms | fastc 1,270 req/s, p99 102.735 ms; Fiber 1,267, p99 102.687; axum 1,259, p99 103.638 (`bench/http/run.sh`, 10 s; one thread: fastc 1,258 p99 103.100, Fiber 1,256 p99 103.530). The ceiling is 1,280 |
+| Every endpoint against Fiber | fastc ahead in requests per second on every endpoint in both layouts, one 10 s run each (`bench/http/run.sh` with `LAYOUTS="1 thread\|0\|1\|2-3;2 threads\|0-1\|2\|2-3"`) |
+| Non-suspending handlers within 2% | Not confirmed. Wall-clock runs on this VM vary by about 20% between runs, in both directions. Counted with callgrind instead, std.http's per-request work in the bench app (whose handler is a task, as it has a `/sleep` route) is 16,240 user-space instructions for `/plaintext` against 15,724 on the compiler before C2 (+3.3%), `/json` 17,585 against 17,041 (+3.2%); kernel time is not counted. A server with no handler that suspends doesn't use tasks |
+| Idle CPU effectively zero | 0.00 s of CPU over 5 idle seconds after a burst |
+| Cancellation of a suspended request under 1 ms p99 | client half-close to server close, 1,000 samples with 64 other connections sleeping: p50 0.148 ms, p99 0.373 ms, max 1.384 ms |
+| Memory per suspended request reported | 1,491 bytes per connection with a request suspended in `/sleep`, against 901 for a connection answered (fresh process, 1,000 connections) |
+| 10,000 connections | 369 bytes per idle keep-alive connection, against 337 before (the three new fields of `Client`) |
+| 4 workers serve about `max_in_flight` × 4 at once | 4,000 connections: 38,700 answers a second at 100 ms each, so about 3,870 at once, and 503s from workers that got more than 1,024 connections (the kernel spreads connections unevenly); 2,048 and 3,000 connections: 20,346 and 29,320 req/s, no 503 |
+| No unbounded queue | the task table is fixed; a full table answers 503 (`crates/cli/tests/std_http_tasks.rs`) |
+| Hello World | 22,568 bytes. `todo_server`, which never sleeps, is 245,424 bytes against 240,872 (the new loop code in std.http) |
+
+Tests: `crates/cli/tests/std_http_tasks.rs` (handlers overlap; a client
+going away cancels its handler with nothing leaked under ASan, UBSan and
+the leak tracker; 503 when full); the goldens; and
+`crates/cli/tests/resumable.rs`, whose forced-lowering cancellation sweep
+covers std.http's loop and found that a run unwinding left its parked
+tasks.
+
+Not done yet in C2: budgets, chain reserves and the worker budget (section
+6); background closes (section 5.4); `max_in_flight` and the request
+budgets as std.http options; the fairness counter (section 7); section 10's
+admission regressions; std.net and std.http I/O suspending inside a
+handler (only `sleep` suspends); an answer (rather than a closed
+connection) when a handler passes the deadline; and a concurrency gate on
+a quieter machine for the 2% target. A half-closed client cancels its
+handler, as it can't be told from one that has gone.

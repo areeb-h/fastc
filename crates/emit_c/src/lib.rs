@@ -28,6 +28,7 @@ mod fallible;
 mod facts;
 mod frame;
 mod frame_c;
+mod task_call;
 mod frame_reservation;
 #[doc(hidden)]
 pub use frame_reservation::finite_order as finite_frame_order;

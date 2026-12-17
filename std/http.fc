@@ -12,6 +12,7 @@ extern "time.h" {
     fn fastc_http_now_ms() -> i64
     fn fastc_http_now_us() -> i64
     fn fastc_http_yield()
+    fn fastc_net_bound_next_wait(us: i64)
     fn fastc_log_request_begin(traceparent: cstr)
     fn fastc_log_request_route(route: cstr)
     fn fastc_log_request_id() -> cstr
@@ -250,7 +251,27 @@ fn unsendable() -> Response {
 # progress, when the request now arriving began, and whether it has sent
 # nothing yet.
 type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: bool, last_ms: int,
-    reading: bool, started_ms: int, fresh: bool)
+    reading: bool, started_ms: int, fresh: bool, task: int = -1, task_head: bool = false, task_close: bool = false)
+
+# Request tasks (ADR 0107, slice C2). A handler that reaches a suspension
+# point (std.time's sleep) runs as a task of its own: when it suspends,
+# its connection waits and the loop serves the others, then resumes it
+# when its timer is due. A handler that never suspends is called as
+# before. The compiler writes these; see `task_builtins.rs`.
+fn task_call[T](value: T) -> T? = builtin
+fn task_last() -> int = builtin
+fn task_resume[T](result: T, id: int) -> T? = builtin
+fn task_cancel(id: int) = builtin
+fn task_due() -> int = builtin
+fn task_wait_us() -> int = builtin
+fn task_count() -> int = builtin
+
+# The answer when `max_in_flight` handlers are already waiting: try again
+# in a second (ADR 0107 section 7).
+fn busy() -> Response {
+    headers = [("content-type", "text/plain; charset=utf-8"), ("retry-after", "1")]
+    Response(status: 503, headers: headers, body: "503 Service Unavailable\n".bytes())
+}
 
 # Bytes asked for in one read.
 fn read_size() -> int = 65536
@@ -369,6 +390,8 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
     p = poller()?
     watch_listener(p, l, 0)?
     mut clients: {int: Client} = {}
+    # The connection each waiting handler answers, by task.
+    mut parked: {int: int} = {}
     mut next_token = 1
     mut answered = 0
     mut last_sweep = fastc_http_now_ms()
@@ -376,7 +399,7 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
     # Connections beyond this are accepted and closed at once, keeping
     # file descriptors for the ones being served.
     most = fastc_http_max_connections().to(int)
-    while limit < 0 or answered < limit or clients.values().any(it.output.count() > 0) {
+    while limit < 0 or answered < limit or clients.values().any(it.output.count() > 0) or task_count() > 0 {
         (events, spinning) = next_events(p, spin)?
         spin = spinning
         now = fastc_http_now_ms()
@@ -400,22 +423,70 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
                 }
             } else if let c = clients.remove(e.token) {
                 budget = if limit < 0 then -1 else limit - answered
-                (after, served) = pump(p, e.token, c, e.readable, budget, now, handler)
+                (after, served, task) = pump(p, e.token, c, e.readable, budget, now, handler)
                 answered += served
-                if let kept = after {
-                    clients[e.token] = kept
+                kept(clients, parked, after, e.token, task)
+            }
+        }
+        # Handlers whose timers are due run on; one that finishes is
+        # answered, and its connection goes on with what it sent next.
+        mut due = task_due()
+        while due >= 0 {
+            if let token = parked.remove(due) {
+                if let c = clients.remove(token) {
+                    if let res = task_resume(Response, due) {
+                        budget = if limit < 0 then -1 else limit - answered
+                        (after, served, task) = pump(p, token, answer(c, res, now), false, budget, now, handler)
+                        answered += served + 1
+                        kept(clients, parked, after, token, task)
+                    } else {
+                        clients[token] = c
+                        parked[due] = token
+                    }
                 }
             }
+            due = task_due()
         }
         if now - last_sweep >= 1000 {
             last_sweep = now
             for (token, c) in clients.pairs() {
                 if stalled(c, now) {
                     clients.remove(token)
+                    # A handler past the request deadline is cancelled.
+                    if c.task >= 0 {
+                        parked.remove(c.task)
+                        task_cancel(c.task)
+                    }
                 }
             }
         }
     }
+}
+
+# What `pump` gave back for connection `token`: the client kept, with the
+# handler it waits for, if any; or, dropped, its waiting handler `task`
+# cancelled (the client has gone).
+fn kept(clients: mut {int: Client}, waiting: mut {int: int}, after: Client?, token: int, task: int) {
+    if let c = after {
+        clients[token] = c
+        if c.task >= 0 {
+            waiting[c.task] = token
+        }
+    } else if task >= 0 {
+        waiting.remove(task)
+        task_cancel(task)
+    }
+}
+
+# `c`, whose waiting handler gave `res`: the answer queued, and its
+# requests read again.
+fn answer(c: Client, res: Response, now: int) -> Client {
+    mut a = c with (output: joined_all(c.output, wire_bytes(res, c.task_head, c.task_close)), task: -1, started_ms: now)
+    if c.task_close {
+        a.closing = true
+        a.input = []
+    }
+    a
 }
 
 # Waits for events. When the last wait for work ended within
@@ -429,7 +500,7 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
 # release). Gives the events and whether the next wait may spin.
 fn next_events(p: Poller, spin: bool) -> ([Event], bool) fails NetError {
     mut events = wait(p, 0)?
-    if events.count() > 0 {
+    if events.count() > 0 or task_wait_us() == 0 {
         return (events, spin)
     }
     # Nothing to do now: the log lines of the requests answered are
@@ -446,7 +517,13 @@ fn next_events(p: Poller, spin: bool) -> ([Event], bool) fails NetError {
             return (events, true)
         }
     }
-    events = wait(p, 1000)?
+    # A waiting handler's timer ends the wait when it is due.
+    # std.net takes the timer's bound to the microsecond.
+    soon = task_wait_us()
+    if soon >= 0 and soon < 1000000 {
+        fastc_net_bound_next_wait(soon)
+    }
+    events = wait(p, if soon < 0 then 1000 else ((soon + 999) // 1000).min(1000))?
     (events, events.count() > 0 and fastc_http_now_us() - started <= spin_us())
 }
 
@@ -462,6 +539,10 @@ fn watched(p: Poller, c: Conn, token: int) -> bool {
 # Whether `c` has gone too long without progress, taken too long over a
 # request, or sent nothing since it connected.
 fn stalled(c: Client, now: int) -> bool {
+    if c.task >= 0 {
+        # A waiting handler has the request's whole deadline.
+        return now - c.started_ms > request_ms()
+    }
     waited = now - c.last_ms
     if c.input.count() > 0 and now - c.started_ms > request_ms() {
         return true
@@ -475,12 +556,12 @@ fn stalled(c: Client, now: int) -> bool {
 # Reads what `c` has sent, answers each complete request while `budget`
 # allows (-1 for no limit), and sends what it can. Gives the client back,
 # or none once it should be closed, and how many requests it answered.
-fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now: int, handler: fn(Request) -> Response) -> (Client?, int) {
+fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now: int, handler: fn(Request) -> Response) -> (Client?, int, int) {
     mut c = client
     if readable and not c.closing and c.output.count() <= output_limit() {
         mut reading = true
         while reading and c.input.count() <= head_limit() + body_limit() {
-            got = read(c.conn, read_size()) catch return (none, 0)
+            got = read(c.conn, read_size()) catch return (none, 0, c.task)
             if let bytes = got {
                 if bytes.count() == 0 {
                     # The peer closed. A partial request is dropped with it.
@@ -503,20 +584,37 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
         }
     }
     mut served = 0
-    mut parsing = not c.closing or c.input.count() > 0
+    # A connection whose handler is waiting answers nothing more until it
+    # has finished, so its answers keep their order.
+    mut parsing = c.task < 0 and (not c.closing or c.input.count() > 0)
     while parsing and (budget < 0 or served < budget) and served < turn_limit() and c.output.count() <= output_limit() {
         (parsed, close) = read_request(c.input)
         match parsed {
             Complete(request, used) => {
-                res = handler(request)
-                c.output = joined_all(c.output, wire_bytes(res, request.method == "HEAD", close))
+                head = request.method == "HEAD"
                 c.input = c.input[used..]
                 c.started_ms = now
-                served += 1
-                if close {
-                    c.closing = true
-                    c.input = []
+                if let res = task_call(handler(request)) {
+                    c.output = joined_all(c.output, wire_bytes(res, head, close))
+                    served += 1
+                    if close {
+                        c.closing = true
+                        c.input = []
+                        parsing = false
+                    }
+                } else if task_last() >= 0 {
+                    c.task = task_last()
+                    c.task_head = head
+                    c.task_close = close
                     parsing = false
+                } else {
+                    c.output = joined_all(c.output, wire_bytes(busy(), head, close))
+                    served += 1
+                    if close {
+                        c.closing = true
+                        c.input = []
+                        parsing = false
+                    }
                 }
             }
             Incomplete => {
@@ -533,7 +631,7 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
     }
     mut sending = c.output.count() > 0
     while sending {
-        sent = write(c.conn, c.output) catch return (none, served)
+        sent = write(c.conn, c.output) catch return (none, served, c.task)
         if sent == 0 {
             sending = false
         } else {
@@ -545,8 +643,10 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
     # Requests already read but left for a later turn by its limits: the
     # peer may have closed its side after sending them, and still reads.
     pending = parsing and c.input.count() > 0
+    # A closed connection whose handler waits has gone: the handler is
+    # cancelled (the peer can't read the answer).
     if c.closing and c.output.count() == 0 and not pending {
-        return (none, served)
+        return (none, served, c.task)
     }
     # Read only while there is room for what reading brings: unsent output
     # under its limit and input under the request limits. Pending requests,
@@ -555,11 +655,11 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
     reads = not c.closing and c.output.count() <= output_limit() and c.input.count() <= head_limit() + body_limit()
     writes = c.output.count() > 0 or pending
     if writes != c.writing or reads != c.reading {
-        watch(p, c.conn, token, writes, read: reads) catch return (none, served)
+        watch(p, c.conn, token, writes, read: reads) catch return (none, served, c.task)
         c.writing = writes
         c.reading = reads
     }
-    (c, served)
+    (c, served, -1)
 }
 
 # Routes as values (ADR 0057). The compiler checks each `get(…)` call

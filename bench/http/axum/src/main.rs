@@ -55,6 +55,11 @@ thread_local! {
     );
 }
 
+async fn sleep() -> &'static str {
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    "Hello, World!"
+}
+
 async fn plaintext() -> &'static str {
     "Hello, World!"
 }
@@ -90,6 +95,7 @@ fn main() {
         .block_on(async {
             let app = Router::new()
                 .route("/plaintext", get(plaintext))
+                .route("/sleep", get(sleep))
                 .route("/json", get(json))
                 .route("/db", get(db))
                 .route("/typed", get(json))
