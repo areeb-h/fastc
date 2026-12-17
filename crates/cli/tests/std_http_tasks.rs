@@ -5,6 +5,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const APP: &str = r#"import std.http.{Request, Response, text, serve, serve_count}
@@ -44,10 +45,22 @@ fn main() {
 }
 "#;
 
+// A boundary probe can run the same generated executable with different
+// environment-supplied limits. Its files survive until all probes have ended.
+struct CompiledApp {
+    dir: std::path::PathBuf,
+}
+
+impl Drop for CompiledApp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 struct Server {
     child: Option<Child>,
     port: u16,
-    dir: std::path::PathBuf,
+    app: Arc<CompiledApp>,
 }
 
 impl Drop for Server {
@@ -56,7 +69,6 @@ impl Drop for Server {
             let _ = c.kill();
             let _ = c.wait();
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -79,9 +91,14 @@ fn start(name: &str, debug: bool, nap_ms: u64, count: i64) -> Server {
 }
 
 fn start_source(name: &str, source: &str, debug: bool, nap_ms: u64, count: i64) -> Server {
+    start_app(&build_source(name, source, debug), nap_ms, count, &[])
+}
+
+fn build_source(name: &str, source: &str, debug: bool) -> Arc<CompiledApp> {
     let dir = std::env::temp_dir().join(format!("fastc-std-http-tasks-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let (src, bin) = (dir.join("app.fc"), dir.join("app"));
+    let app = Arc::new(CompiledApp { dir });
+    let (src, bin) = (app.dir.join("app.fc"), app.dir.join("app"));
     std::fs::write(&src, source).unwrap();
     let mut build = Command::new(env!("CARGO_BIN_EXE_fastc"));
     build.env_remove("FASTC_STRICT").arg("build").arg(&src).arg("-o").arg(&bin);
@@ -90,10 +107,16 @@ fn start_source(name: &str, source: &str, debug: bool, nap_ms: u64, count: i64) 
     }
     let built = build.output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    app
+}
+
+fn start_app(app: &Arc<CompiledApp>, nap_ms: u64, count: i64, extra: &[(&str, &str)]) -> Server {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let child = Command::new(&bin).current_dir(&dir).env("PORT", port.to_string()).env("NAP_MS", nap_ms.to_string())
-        .env("COUNT", count.to_string()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let server = Server { child: Some(child), port, dir };
+    let child = Command::new(app.dir.join("app")).current_dir(&app.dir)
+        .env("PORT", port.to_string()).env("NAP_MS", nap_ms.to_string())
+        .env("COUNT", count.to_string()).envs(extra.iter().copied())
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let server = Server { child: Some(child), port, app: Arc::clone(app) };
     let deadline = Instant::now() + Duration::from_secs(10);
     // Probing with a connection would count as a client of serve_count's
     // server only if it sent a request; it sends none.
@@ -247,6 +270,89 @@ fn frame_limits_reject_before_running_any_user_code() {
     }
 }
 
+// Unlike the finite-reply rejection fixture, these exchanges must deliver
+// their complete response and close normally, not truncate at a read timeout.
+fn checked_answer(mut s: TcpStream) -> String {
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+fn check_busy(got: &str) {
+    assert!(got.starts_with("HTTP/1.1 503") && got.to_ascii_lowercase().contains("retry-after: 1"), "{got}");
+}
+
+fn check_nap(got: &str, path: &str) {
+    assert!(got.starts_with("HTTP/1.1 200") && got.ends_with(&format!("slept at {path}")), "{got}");
+}
+
+#[test]
+fn worker_frame_bytes_are_aggregate_and_recover_on_each_exit() {
+    let source = APP.replace("serve_count(l, count, app)", r#"serve_count(l, count, app, max_in_flight: 8, max_worker_frame_bytes: env("WORKER"), handler_timeout_ms: env("TIMEOUT"))"#)
+        .replace("    label =", "    print(\"started {r.path}\")\n    label =")
+        .replace("    sleep(milliseconds(env(\"NAP_MS\")))", r#"    delay = if r.path == "/cancel" or r.path == "/late" then env("NAP_MS") else if r.path == "/complete" then 1500 else 1
+    sleep(milliseconds(delay))"#);
+
+    for debug in [false, true] {
+        let app = build_source(if debug { "worker-budget-debug" } else { "worker-budget-opt" }, &source, debug);
+        let launch = |worker: u64, timeout: u64, count: i64| {
+            let worker = worker.to_string();
+            let timeout = timeout.to_string();
+            start_app(&app, 15000, count, &[("WORKER", &worker), ("TIMEOUT", &timeout)])
+        };
+        // Do not hard-code a frame size or trust a cost from another C
+        // compiler/profile. Find the minimum byte ceiling at which this
+        // exact generated handler can run, with one request in the worker.
+        let admits = |worker| {
+            let server = launch(worker, 30000, 1);
+            let got = checked_answer(send(server.port, "/probe"));
+            let log = drained(server);
+            if got.starts_with("HTTP/1.1 200") {
+                check_nap(&got, "/probe");
+                assert_eq!(log, "started /probe\nfinished /probe\ndone\n");
+                true
+            } else {
+                check_busy(&got);
+                assert_eq!(log, "done\n", "rejected handler entered");
+                false
+            }
+        };
+        let (mut below, mut exact) = (1, 1_048_576);
+        assert!(!admits(below) && admits(exact));
+        while exact - below > 1 {
+            let mid = below + (exact - below) / 2;
+            if admits(mid) { exact = mid; } else { below = mid; }
+        }
+        assert_eq!(exact % 16, 0, "frame charges are 16-byte rounded");
+        eprintln!("std.http worker frames: debug={debug}, one handler needs {exact} reserved bytes");
+
+        // Eight task slots, but exactly enough bytes for one request.
+        // Both excess requests fit individually; the aggregate budget alone
+        // must refuse them before any handler code runs.
+        let server = launch(exact, 30000, 6);
+        let mut cancelled = parked_at(&server, "/cancel", false);
+        check_busy(&checked_answer(send(server.port, "/excess")));
+        cancelled.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut rest = Vec::new();
+        cancelled.read_to_end(&mut rest).unwrap();
+        assert!(rest.is_empty(), "cancelled handler answered");
+
+        let completed = parked_at(&server, "/complete", false);
+        check_busy(&checked_answer(send(server.port, "/excess")));
+        check_nap(&checked_answer(completed), "/complete");
+        check_nap(&checked_answer(send(server.port, "/recovered")), "/recovered");
+        assert_eq!(drained(server), "started /cancel\nstarted /complete\nfinished /complete\nstarted /recovered\nfinished /recovered\ndone\n");
+
+        // A deadline is a separate terminal path. It must return the same
+        // byte reservation, not only the count of occupied task slots.
+        let server = launch(exact, 500, 2);
+        let late = checked_answer(send(server.port, "/late"));
+        assert!(late.starts_with("HTTP/1.1 504"), "{late}");
+        check_nap(&checked_answer(send(server.port, "/recovered")), "/recovered");
+        assert_eq!(drained(server), "started /late\nstarted /recovered\nfinished /recovered\ndone\n");
+    }
+}
+
 #[test]
 fn serve_count_reserves_the_final_reply_for_a_parked_task() {
     let server = start("one-reply", true, 300, 2);
@@ -260,10 +366,14 @@ fn serve_count_reserves_the_final_reply_for_a_parked_task() {
 /// The first answer is sent after the same pump has dispatched /slow.
 /// Wait for that answer instead of guessing how long admission took.
 fn parked(server: &Server, trailing: bool) -> TcpStream {
+    parked_at(server, "/slow", trailing)
+}
+
+fn parked_at(server: &Server, path: &str, trailing: bool) -> TcpStream {
     let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let last = if trailing { "\r\nGET /now HTTP/1.1\r\nhost: x\r\n" } else { "" };
-    s.write_all(format!("GET /now HTTP/1.1\r\nhost: x\r\n\r\nGET /slow HTTP/1.1\r\nhost: x\r\n{last}connection: close\r\n\r\n").as_bytes()).unwrap();
+    s.write_all(format!("GET /now HTTP/1.1\r\nhost: x\r\n\r\nGET {path} HTTP/1.1\r\nhost: x\r\n{last}connection: close\r\n\r\n").as_bytes()).unwrap();
     let mut prefix = Vec::new();
     while !prefix.ends_with(b"\r\n\r\nnow") {
         let mut byte = [0];
@@ -335,7 +445,7 @@ fn nap(r:"#);
 fn invalid_limits_fail_at_startup_even_when_no_request_is_expected() {
     let source = APP.replace("serve_count(l, count, app)", r#"serve_count(l, count, app, max_in_flight: env("SLOTS"), handler_timeout_ms: env("TIMEOUT"), max_frame_bytes_per_request: env("REQUEST"), max_worker_frame_bytes: env("WORKER"))"#);
     let server = start_source("invalid", &source, false, 1, -1);
-    let run = |key: &str, value: i32| Command::new(server.dir.join("app"))
+    let run = |key: &str, value: i32| Command::new(server.app.dir.join("app"))
         .env("PORT", "0").env("COUNT", "0").env("SLOTS", "1024").env("TIMEOUT", "1")
         .env("REQUEST", "1").env("WORKER", "1").env(key, value.to_string())
         .output().unwrap();

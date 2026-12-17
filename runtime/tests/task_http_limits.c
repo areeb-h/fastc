@@ -56,19 +56,25 @@ static void take(void *p, void *out) {
     drop(p);
 }
 
-static size_t park(size_t cost, size_t tag, int64_t deadline) {
+static size_t park_limited(size_t cost, size_t tag, int64_t deadline, size_t worker) {
     FcTask t;
     FcAlloc allocator = fc_rt_al;
-    assert(fc_http_reserve(cost, FC_TASK_MAX, cost, FC_TASK_MAX * cost));
+    assert(fc_http_reserve(cost, FC_TASK_MAX, cost, worker));
     FcTask *outer = fc_task_begin(&t);
     t.reserve = cost;
     t.deadline = deadline;
     Frame *f = fc_frame_alloc(sizeof *f);
     *f = (Frame){.tag = tag};
-    assert(step(f) == FC_WAIT && t.charged == cost);
+    assert(step(f) == FC_WAIT);
+    assert(t.charged == fc_http_chain_add(sizeof *f, fc_http_chain_add(CHILD, 0)));
+    assert(t.charged <= cost);
     int64_t id = fc_task_park(&t, outer, f, step, take, unparam, drop, allocator);
     assert(id >= 0 && id < FC_TASK_MAX);
     return (size_t)id;
+}
+
+static size_t park(size_t cost, size_t tag, int64_t deadline) {
+    return park_limited(cost, tag, deadline, FC_TASK_MAX * cost);
 }
 
 static void empty(void) {
@@ -118,6 +124,63 @@ static void boundaries(size_t cost) {
     cancelled = released = 0;
 }
 
+/* Model unequal conservative chain bounds, not just equal live charges.
+ * A synchronous first-step completion must also return its entire reserve,
+ * even when a different request remains parked. */
+static void mixed_reservations(size_t base) {
+    enum { MIXED_ROUNDS = 128 };
+    const size_t small = base + 16, large = base + 48, worker = small + large;
+    for (size_t round = 0; round < MIXED_ROUNDS; ++round) {
+        const size_t a = park_limited(small, 1, INT64_MAX, worker);
+        const size_t b = park_limited(large, 2, INT64_MAX, worker);
+        assert(fc_tasks.count == 2 && fc_tasks.reserved == worker);
+        assert(!fc_http_reserve(base, FC_TASK_MAX, base, worker));
+        assert(fc_tasks.reserved == worker);
+
+        fc_task_cancel((int64_t)a);
+        assert(fc_tasks.count == 1 && fc_tasks.reserved == large);
+        assert(!fc_http_reserve(small + 16, FC_TASK_MAX, small + 16, worker));
+        const size_t c = park_limited(small, 3, INT64_MAX, worker);
+        assert(c != b && fc_tasks.reserved == worker);
+
+        while (fc_tasks.count) {
+            int64_t id = fc_task_due();
+            if (id < 0) continue;
+            assert((size_t)id == b || (size_t)id == c);
+            const size_t cost = (size_t)id == b ? large : small;
+            const size_t before = fc_tasks.reserved;
+            size_t result = 0;
+            int code = fc_task_resume(id, &result);
+            if (code == FC_WAIT) {
+                assert(!result && fc_tasks.reserved == before);
+                continue;
+            }
+            assert(code == FC_DONE && result == ((size_t)id == b ? 2u : 3u));
+            assert(fc_tasks.reserved == before - cost);
+
+            /* Fill the exact gap with a task that finishes synchronously
+             * (the generated first-step FC_DONE branch). */
+            const size_t spare = worker - fc_tasks.reserved;
+            assert(!fc_http_reserve(spare + 16, FC_TASK_MAX, spare + 16, worker));
+            assert(fc_http_reserve(spare, FC_TASK_MAX, spare, worker));
+            assert(fc_tasks.reserved == worker);
+            FcTask immediate;
+            FcTask *outer = fc_task_begin(&immediate);
+            immediate.reserve = spare;
+            void *frame = fc_frame_alloc(sizeof(Frame));
+            fc_frame_free(frame, sizeof(Frame));
+            fc_http_release(&immediate);
+            fc_tasks.task = outer;
+            assert(fc_tasks.reserved == worker - spare);
+        }
+        empty();
+    }
+    assert(cancelled == MIXED_ROUNDS && completed == 2 * MIXED_ROUNDS && released == 3 * MIXED_ROUNDS);
+    printf("HTTP mixed frame limits: %d cancellation, %d parked completion and %d immediate completion/refill rounds passed\n",
+           MIXED_ROUNDS, 2 * MIXED_ROUNDS, 2 * MIXED_ROUNDS);
+    completed = cancelled = released = 0;
+}
+
 int main(void) {
     fc_out_init();
     fc_rt_init(false);
@@ -125,6 +188,7 @@ int main(void) {
     size_t cost = fc_http_chain_add(sizeof(Frame), fc_http_chain_add(CHILD, 0));
     assert(cost == ((sizeof(Frame) + 15) / 16) * 16 + 32);
     boundaries(cost);
+    mixed_reservations(cost);
     for (size_t round = 0; round < ROUNDS; ++round) {
         for (size_t i = 0; i < FC_TASK_MAX; ++i) {
             size_t tag = round * FC_TASK_MAX + i + 1;
