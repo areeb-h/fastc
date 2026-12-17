@@ -356,8 +356,8 @@ static inline bool fc_life_deadline(FcLife *s, FcTaskId id, int64_t due) {
         (slot->has_deadline && due > slot->deadline)) return false;
     if (s->indexed_deadlines) {
         if (slot->has_deadline)
-            fc_life_require(fc_timers_cancel(&s->deadlines,id.slot,id.generation));
-        fc_life_require(fc_timers_arm(&s->deadlines,id.slot,id.generation,due));
+            fc_life_require(fc_timers_tighten(&s->deadlines,id.slot,id.generation,due));
+        else fc_life_require(fc_timers_arm(&s->deadlines,id.slot,id.generation,due));
     }
     slot->has_deadline=true;
     slot->deadline=due;
