@@ -19,7 +19,7 @@ struct attempt {
 static const struct attempt *steps;
 static size_t count, consumed;
 static int64_t now;
-static int reads, fail_read;
+static int reads, fail_read, expected_batch;
 
 static void begin(const struct attempt *script, size_t length) {
     steps = script;
@@ -27,6 +27,7 @@ static void begin(const struct attempt *script, size_t length) {
     consumed = 0;
     now = 999500000; /* cross a second boundary on most retries */
     reads = fail_read = 0;
+    expected_batch = 1024;
 }
 
 #define BEGIN(...) do { \
@@ -46,7 +47,7 @@ static int fake_clock(clockid_t clock, struct timespec *ts) {
 }
 
 static int attempt(int fd, struct epoll_event *events, int limit, int64_t timeout, int fine) {
-    assert(fd == 9 && limit > 0 && consumed < count);
+    assert(fd == 9 && limit == expected_batch && consumed < count);
     const struct attempt *s = &steps[consumed++];
     assert(s->timeout == timeout && s->fine == fine);
     now += s->advance_ns;
@@ -83,6 +84,8 @@ static void ready(int ms) {
 int main(void) {
     /* Rounding is only for the syscall. Never accumulate the rounding. */
     BEGIN({10, EINTR, 2250000, 0}, {8, EINTR, 2850000, 0}, {5, 0, 0, 0});
+    expected_batch = 64;
+    fastc_net_bound_next_batch(expected_batch);
     ready(10);
     BEGIN({5, EINTR, 1000000, 0}, {4, EINTR, 4000000, 0});
     assert(fastc_net_wait(9, 5) == 0 && consumed == count);
@@ -115,6 +118,8 @@ int main(void) {
     assert(fastc_net_wait(9, 2) == 0 && consumed == count);
     BEGIN({2500000, ENOSYS, 550000, 1}, {2, EINTR, 1100000, 0}, {1, 0, 0, 0});
     fastc_net_bound_next_wait(2500);
+    expected_batch = 17;
+    fastc_net_bound_next_batch(expected_batch);
     ready(500);
 #endif
     BEGIN({3, EINTR, 1700000, 0}, {1, 0, 0, 0});

@@ -74,6 +74,22 @@ above 1 means slower. Exit 0 on a timed run means every metric passed,
 client, shared host or inconclusive result cannot establish the ADR's
 2% throughput target. The smoke job never qualifies a release.
 
+## Timers during a socket backlog
+
+On Linux the generated scheduler suite runs a real Fastc worker with
+129 established connections. A test-only gate holds a handler until all
+129 requests are queued. The handler then sleeps. A second gate in the
+first queued request lets the timer become due before that request
+returns. The test checks that the timer runs within the first 64 work
+replies, that all 129 complete and that the server exits normally.
+The gates are synchronous test controls. This checks ordering without
+using a shared-runner latency threshold.
+
+Run `CC=gcc bash scripts/test-generated-scheduler.sh` and repeat with
+`CC=clang`. The separate `scripts/test-scheduler-components.sh`
+checks the kernel event counts and the one-shot limit across retries,
+errors, empty polls and the older Linux wait fallback.
+
 ## HTTP cancellation stress
 
 The Linux `std_http_tasks` suite exercises the real, single-worker

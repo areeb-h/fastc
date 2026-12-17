@@ -119,7 +119,7 @@ fn start_app(app: &Arc<CompiledApp>, nap_ms: u64, count: i64, extra: &[(&str, &s
     let child = Command::new(app.dir.join("app")).current_dir(&app.dir)
         .env("PORT", port.to_string()).env("NAP_MS", nap_ms.to_string())
         .env("COUNT", count.to_string()).envs(extra.iter().copied())
-        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let server = Server { child: Some(child), port, app: Arc::clone(app) };
     let deadline = Instant::now() + Duration::from_secs(10);
     // Probing with a connection would count as a client of serve_count's
@@ -378,6 +378,11 @@ fn parked_at(server: &Server, path: &str, trailing: bool) -> TcpStream {
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let last = if trailing { "\r\nGET /now HTTP/1.1\r\nhost: x\r\n" } else { "" };
     s.write_all(format!("GET /now HTTP/1.1\r\nhost: x\r\n\r\nGET {path} HTTP/1.1\r\nhost: x\r\n{last}connection: close\r\n\r\n").as_bytes()).unwrap();
+    read_now(&mut s);
+    s
+}
+
+fn read_now(s: &mut TcpStream) {
     let mut prefix = Vec::new();
     while !prefix.ends_with(b"\r\n\r\nnow") {
         let mut byte = [0];
@@ -386,7 +391,6 @@ fn parked_at(server: &Server, path: &str, trailing: bool) -> TcpStream {
         assert!(prefix.len() < 4096);
     }
     assert!(prefix.starts_with(b"HTTP/1.1 200"));
-    s
 }
 
 #[test]
@@ -485,4 +489,83 @@ fn live_server_drains_more_than_one_turn_of_waiting_handlers() {
     let elapsed = start.elapsed();
     assert_eq!(drained(server).matches("finished /r").count(), N);
     eprintln!("std.http: {N} preconnected requests, 100 ms sleep, 1 worker, all replies checked, {elapsed:.2?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_due_timer_gets_a_turn_between_ready_socket_batches() {
+    const N: usize = 129;
+    // Use synchronous gates only in this fixture. They put all 129 requests
+    // in the kernel before the first poll and let the timer become due while
+    // servicing that poll. No upper bound on shared CI wall time.
+    let source = APP
+        .replace("import std.net.{listen}", "import std.net.{listen}\nimport std.fs.{exists, write_text}")
+        .replace("fn app(r:", r#"extern "stdio.h" {
+    fn getchar() -> c_int
+}
+
+fn gate(marker: str) {
+    if not exists(marker) {
+        write_text(marker, "ready") catch e => panic("marker: {e}")
+        if getchar() != 120 {
+            panic("expected gate release")
+        }
+    }
+}
+
+fn work() -> Response {
+    gate("work-started")
+    print("work")
+    text(200, "work")
+}
+
+fn app(r:"#)
+        .replace("_ => nap(r)", "\"/work\" => work()\n    _ => nap(r)")
+        .replace("    label =", "    gate(\"timer-started\")\n    label =");
+
+    fn wait_for(server: &Server, name: &str) {
+        let path = server.app.dir.join(name);
+        let until = Instant::now() + Duration::from_secs(5);
+        while !path.exists() {
+            assert!(Instant::now() < until, "did not reach {name}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    for debug in [false, true] {
+        let name = if debug { "batch-debug" } else { "batch-opt" };
+        // One keep-alive acknowledgement and one work reply per socket,
+        // plus exactly one timer reply.
+        let mut server = start_source(name, &source, debug, 500, (2 * N + 1) as i64);
+        let mut control = server.child.as_mut().unwrap().stdin.take().unwrap();
+        let mut clients: Vec<_> = (0..N).map(|_| {
+            let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            s.write_all(b"GET /now HTTP/1.1\r\nhost: x\r\n\r\n").unwrap();
+            read_now(&mut s);
+            s
+        }).collect();
+        let timer = send(server.port, "/timer");
+        wait_for(&server, "timer-started");
+        for s in &mut clients {
+            s.write_all(b"GET /work HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
+        }
+        control.write_all(b"x").unwrap();
+        wait_for(&server, "work-started");
+        std::thread::sleep(Duration::from_millis(550));
+        control.write_all(b"x").unwrap();
+        drop(control);
+        check_nap(&checked_answer(timer), "/timer");
+        for s in clients {
+            let got = checked_answer(s);
+            assert!(got.starts_with("HTTP/1.1 200") && got.ends_with("work"), "{got}");
+        }
+        let log = drained(server);
+        let (before, after) = log.split_once("finished /timer\n").expect("timer did not resume");
+        let first = before.lines().count();
+        assert!((1..=64).contains(&first), "timer ran after {first} ready sockets");
+        assert_eq!(before, "work\n".repeat(first));
+        assert_eq!(after, "work\n".repeat(N - first) + "done\n");
+        eprintln!("std.http debug={debug}: timer resumed after {first} of {N} ready sockets");
+    }
 }

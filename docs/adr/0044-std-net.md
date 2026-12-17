@@ -202,7 +202,9 @@ met at `3313d0d`:
 - **Interrupted waits** on Linux (`scripts/test-scheduler-components.sh`):
   [scripted retries](../../runtime/tests/net_wait.c) check remaining time,
   fallback, clock errors and readiness. [Live epoll](../../runtime/tests/net_wait_live.c)
-  checks timer expiry during repeated signals and delivery of a socket event.
+  checks timer expiry during repeated signals, delivery of a socket event,
+  and 129 ready sockets split across HTTP-sized turns. The internal batch
+  limit lasts for one wait, including retries. The public API is unchanged.
 - **Resources** (`crates/cli/tests/std_net.rs`):
   - a thousand connections closed when dropped;
   - `TooManyFiles` past the descriptor limit;

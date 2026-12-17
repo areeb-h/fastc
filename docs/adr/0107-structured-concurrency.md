@@ -1078,8 +1078,13 @@ unwinds the worker's parked requests. A finite server counts each parked
 request against its remaining replies and gives the slot back on cancellation.
 
 Each loop turn processes up to 64 ready timers and up to 64 accepts per
-listener event (one on a shared socket). A due timer keeps the next
-poll nonblocking. The optional 100 µs spin also stops at the next timer.
+listener event (one on a shared socket). If a handler is already parked
+when the worker polls, the kernel returns at most 64 readiness events
+before the next timer check. The kernel retains the remaining readiness.
+A poll that starts with no parked handlers keeps the usual 1,024-event
+limit, even if a handler parks later in that batch. These are event
+counts, not a limit on time in a running handler. A due timer keeps
+the next poll nonblocking. The optional 100 µs spin also stops at the next timer.
 An interrupted [network wait](0044-std-net.md) retries within its original
 time budget. The OS can still deliver a wakeup late. Sockets and timers
 get turns under load. Running code does not yield at arbitrary loop

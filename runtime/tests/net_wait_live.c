@@ -27,6 +27,51 @@ static void timer(int first_us, int interval_us) {
     assert(setitimer(ITIMER_REAL, &it, NULL) == 0);
 }
 
+/* 129 simultaneously readable sockets. Leave data in
+ * place for an unrestricted poll, then drain with the HTTP turn limit.
+ * No userspace truncation or reliance on a particular token order. */
+static void batches(int p) {
+    enum { N = 129, LIMIT = 64 };
+    int pairs[N][2];
+    bool seen[N] = {false};
+    fastc_net_bound_next_batch(1);
+    assert(fastc_net_wait(p, 0) == 0);
+    for (int i = 0; i < N; i++) {
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pairs[i]) == 0);
+        assert(fastc_net_watch(p, pairs[i][0], i, false, true) == 0);
+        assert(write(pairs[i][1], "q", 1) == 1);
+    }
+    /* Empty polls and errors consume their limits, too. */
+    assert(fastc_net_wait(p, 0) == N);
+    fastc_net_bound_next_batch(1);
+    assert(fastc_net_wait(-1, 0) == -1 && fastc_net_error() == EBADF);
+    assert(fastc_net_wait(p, 0) == N);
+    fastc_net_bound_next_batch(INT64_MAX);
+    assert(fastc_net_wait(p, 0) == N);
+    fastc_net_bound_next_batch(0);
+    assert(fastc_net_wait(p, 0) == N);
+    for (int turn = 0; turn < 3; turn++) {
+        fastc_net_bound_next_batch(LIMIT);
+        if (turn == 1) fastc_net_bound_next_wait(500);
+        int n = fastc_net_wait(p, turn == 0 ? 0 : 10);
+        assert(n == (turn < 2 ? LIMIT : 1));
+        for (int j = 0; j < n; j++) {
+            int64_t id = fastc_net_event_token(j);
+            assert(id >= 0 && id < N && !seen[id]);
+            seen[id] = true;
+            assert(fastc_net_event_flags(j) == 1);
+            char b;
+            assert(read(pairs[id][0], &b, 1) == 1 && b == 'q');
+        }
+    }
+    assert(fastc_net_wait(p, 0) == 0);
+    for (int i = 0; i < N; i++) {
+        assert(seen[i]);
+        assert(close(pairs[i][0]) == 0 && close(pairs[i][1]) == 0);
+    }
+    puts("std.net 129 ready sockets delivered once in batches of 64, 64, 1");
+}
+
 int main(void) {
     struct sigaction action = {0};
     action.sa_handler = interrupt;
@@ -34,6 +79,7 @@ int main(void) {
     assert(sigaction(SIGALRM, &action, NULL) == 0);
     int p = fastc_net_poller();
     assert(p >= 0);
+    batches(p);
     int pair[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     assert(fastc_net_watch(p, pair[0], 97, false, true) == 0);

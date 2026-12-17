@@ -13,6 +13,7 @@ extern "time.h" {
     fn fastc_http_now_us() -> i64
     fn fastc_http_yield()
     fn fastc_net_bound_next_wait(us: i64)
+    fn fastc_net_bound_next_batch(limit: i64)
     fn fastc_log_request_begin(traceparent: cstr)
     fn fastc_log_request_route(route: cstr)
     fn fastc_log_request_id() -> cstr
@@ -548,6 +549,16 @@ fn answer(c: Client, res: Response, now: int) -> Client {
     a
 }
 
+# While a handler is parked, check timers between bounded batches of
+# socket events. The kernel retains any remaining readiness. A worker
+# with no parked requests still uses std.net's full batch.
+fn poll_turn(p: Poller, timeout_ms: int) -> [Event] fails NetError {
+    if task_count() > 0 {
+        fastc_net_bound_next_batch(turn_limit())
+    }
+    wait(p, timeout_ms)?
+}
+
 # Waits for events. When the last wait for work ended within
 # `spin_us()`, it first polls without blocking for up to that long: a
 # worker that slept after each answer would need waking for nearly every
@@ -558,7 +569,7 @@ fn answer(c: Client, res: Response, now: int) -> Client {
 # other workers sharing the cores, needed (ADR 0048, amended for the next
 # release). Gives the events and whether the next wait may spin.
 fn next_events(p: Poller, spin: bool) -> ([Event], bool) fails NetError {
-    mut events = wait(p, 0)?
+    mut events = poll_turn(p, 0)?
     if events.count() > 0 or task_wait_us() == 0 {
         return (events, spin)
     }
@@ -574,7 +585,7 @@ fn next_events(p: Poller, spin: bool) -> ([Event], bool) fails NetError {
         until = started + span
         while events.count() == 0 and fastc_http_now_us() < until {
             fastc_http_yield()
-            events = wait(p, 0)?
+            events = poll_turn(p, 0)?
         }
         if events.count() > 0 {
             return (events, true)
@@ -586,7 +597,7 @@ fn next_events(p: Poller, spin: bool) -> ([Event], bool) fails NetError {
     if soon >= 0 and soon < 1000000 {
         fastc_net_bound_next_wait(soon)
     }
-    events = wait(p, if soon < 0 then 1000 else ((soon + 999) // 1000).min(1000))?
+    events = poll_turn(p, if soon < 0 then 1000 else ((soon + 999) // 1000).min(1000))?
     (events, events.count() > 0 and fastc_http_now_us() - started <= spin_us())
 }
 

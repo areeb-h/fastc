@@ -452,11 +452,24 @@ static inline __attribute__((unused)) void fastc_net_bound_next_wait(int64_t us)
     fastc_net_wait_bound_us = us;
 }
 
+/* One worker can ask for a shorter readiness batch when it also has
+ * parked handlers. Let the kernel rotate the rest of its ready list.
+ * This thread's next wait consumes the hint even on an empty poll or
+ * an error. Signal retries and fallback keep the same local limit. */
+static _Thread_local int fastc_net_batch = FASTC_NET_MAX_EVENTS;
+
+static inline __attribute__((unused)) void fastc_net_bound_next_batch(int64_t limit) {
+    fastc_net_batch = limit > 0 && limit <= FASTC_NET_MAX_EVENTS
+        ? (int)limit : FASTC_NET_MAX_EVENTS;
+}
+
 /* Waits for events, at most FASTC_NET_MAX_EVENTS, keeping them for
  * fastc_net_event_token and fastc_net_event_flags: 1 readable,
  * 2 writable, 4 hung up. Returns how many there are. */
 static inline __attribute__((unused)) int fastc_net_wait(int poller, int timeout_ms) {
     int n;
+    const int batch = fastc_net_batch;
+    fastc_net_batch = FASTC_NET_MAX_EVENTS;
     int64_t bound = fastc_net_wait_bound_us;
     fastc_net_wait_bound_us = -1;
     /* The public millisecond timeout fits i32. Clamp the private hint
@@ -482,17 +495,17 @@ static inline __attribute__((unused)) int fastc_net_wait(int poller, int timeout
     for (;;) {
 #ifdef __APPLE__
         struct timespec ts = { (time_t)(left / 1000000000), (long)(left % 1000000000) };
-        n = kevent(poller, NULL, 0, evs, FASTC_NET_MAX_EVENTS, left < 0 ? NULL : &ts);
+        n = kevent(poller, NULL, 0, evs, batch, left < 0 ? NULL : &ts);
 #else
 #ifdef SYS_epoll_pwait2
         if (bound >= 0 && fine) {
             struct timespec ts = { (time_t)(left / 1000000000), (long)(left % 1000000000) };
-            n = (int)syscall(SYS_epoll_pwait2, poller, evs, FASTC_NET_MAX_EVENTS, &ts, NULL, 0);
+            n = (int)syscall(SYS_epoll_pwait2, poller, evs, batch, &ts, NULL, 0);
         } else
 #endif
         {
             int ms = left < 0 ? -1 : (int)((left + 999999) / 1000000);
-            n = epoll_wait(poller, evs, FASTC_NET_MAX_EVENTS, ms);
+            n = epoll_wait(poller, evs, batch, ms);
         }
 #endif
         if (n >= 0) break;
