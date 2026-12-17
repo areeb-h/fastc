@@ -86,6 +86,20 @@ static inline bool fc_timers_arm(FcTimers *q, size_t slot,
     return true;
 }
 
+/* Tighten an existing registration without removing it. Equal deadlines
+ * are a no-op; stale tickets and extensions leave the queue unchanged. */
+static inline bool fc_timers_tighten(FcTimers *q, size_t slot,
+                                     uint64_t ticket, int64_t due) {
+    if (slot >= q->capacity || !ticket) return false;
+    FcTimerSlot *s = &q->slots[slot];
+    if (s->pos == SIZE_MAX || s->ticket != ticket || due > s->due)
+        return false;
+    if (due == s->due) return true;
+    s->due = due;
+    fc_timers_up(q, s->pos, slot);
+    return true;
+}
+
 /* Internal removal, given a live slot. Repair in either direction. */
 static inline void fc_timers_remove(FcTimers *q, size_t slot) {
     const size_t pos = q->slots[slot].pos;
