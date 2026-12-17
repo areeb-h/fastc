@@ -66,7 +66,9 @@ logs=$(mktemp -d target/gate/run.XXXXXXXX)
     if command -v clang >/dev/null 2>&1; then clang --version; fi
 } > "$logs/provenance.log"
 start=$SECONDS
-total=17
+# One outcome per stage, including optional stages that are skipped.
+# Final accounting below refuses a stale count or missing outcome.
+total=25
 done_count=0
 passed=0
 skipped=()
@@ -277,6 +279,11 @@ else
 fi
 
 printf '\n'
+if (( done_count != total || passed + ${#skipped[@]} != done_count )); then
+    printf 'GATE FAILED | inconsistent stage accounting: %d declared, %d completed, %d passed, %d skipped | logs: %s\n' \
+        "$total" "$done_count" "$passed" "${#skipped[@]}" "$logs"
+    exit 1
+fi
 if (( ${#skipped[@]} )); then
     if [[ -n ${CI:-} ]]; then
         printf 'GATE FAILED | CI requires every stage | logs: %s\n' "$logs"
