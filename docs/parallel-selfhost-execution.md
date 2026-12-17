@@ -664,7 +664,7 @@ server, public options, source lowering, editor, examples, agent guidance
 and machine-readable API status are unchanged. It uses the existing
 std.net accept shim and std.http parser in the integration tests.
 It does not yet route production requests, implement keep-alive, track
-background cleanup or qualify multiple workers. The existing audit and
+background cleanup or qualify production worker pools. The existing audit and
 security review requirements still apply.
 
 GCC 14.2 passed the 12 component suites in both local profiles, with the
@@ -691,3 +691,48 @@ On these runners the exchange descriptor took 432 bytes and scheduler
 tables 340 bytes per provisioned slot. These numbers exclude buffers,
 sockets, shared state, application data and allocator overhead. A single
 run on shared CI provides no controlled regression or release evidence.
+
+## C2c shared TCP listener checkpoint
+
+A full worker can accept and reject a connection even when another
+process has free slots on the same listener. In a local standalone C
+probe at 57d397f6, four workers with 16 slots each served 198 out of
+320 requests across five batches of 64. The other 122 received HTTP 503.
+
+The internal Linux listener now supports an optional capacity hint.
+The supervisor passes each process the same nonblocking listening socket
+and a dedicated anonymous read/write file (one memfd per listener group).
+Keep one descriptor for that file in each worker until shutdown. Closing
+any alias in the process drops its POSIX record locks. A worker with room
+holds a nonblocking read lock on byte zero. It withdraws the lock on
+saturation or stop. The kernel releases it on exit. No Fastc values or
+request buffers cross process boundaries.
+
+A full worker checks for another holder before accepting. If a peer has
+room, it leaves the connection queued, sleeps for one millisecond on the
+scheduler and rechecks readiness. After eight deferrals it attempts an
+accept even with a stale hint. This bounds retries, without promising a
+wall-clock limit or perfect balancing. Local admission still enforces all
+budgets. With no spare peer, overload follows the existing 503 path.
+
+Run `CC=gcc bash scripts/test-generated-scheduler.sh --http-bench` on Linux
+with Python 3.9+ for both the preconnected sweep and a four-process run
+using the emitted handler. The latter includes connection setup, checks
+every response and reconciles worker counts. The handler sleeps for 100 ms.
+On the local standalone C fixture the new harness observed the following
+totals over 20 batches per size.
+
+| Requests per batch | HTTP 200 | HTTP 503 | Median batch ms |
+|---:|---:|---:|---:|
+| 48 | 960 | 0 | 105.597 |
+| 64 | 1280 | 0 | 107.056 |
+| 80 | 1280 | 320 | 107.551 |
+
+A repeat served 1279 of 1280 requests at 64 per batch, with one 503.
+Both other response counts were unchanged. The hint can reduce premature
+rejections but cannot guarantee their absence. Separate pipe-synchronized tests
+exercise handoff, worker exit, a stalled peer and shutdown during deferral.
+Local GCC optimized and ASan/UBSan runs passed with local leak detection
+disabled. The public std.http server, source language, compiler, examples,
+editor and agent contracts remain unchanged. These internal tests provide
+no release qualification for keep-alive or production worker pools.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # C2b/C2c integration with compiler-emitted C. Pass --http-bench for
-# the one-worker, preconnected TCP sweep in the optimized profile.
+# the preconnected and four-worker TCP sweeps in the optimized profile.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -92,6 +92,7 @@ for profile in optimized sanitized; do
     # Record the sweep on GitHub too. Shared CI timing is informational.
     if [[ $profile == optimized && ( $# == 1 || ${GITHUB_ACTIONS:-} == true ) ]]; then
         timeout 60s "$out/test" http-bench
+        timeout 60s python3 scripts/bench-http-shared.py "$out/test"
     fi
     rc=0
     timeout 30s "$out/test" underreserve > "$out/negative.out" 2> "$out/negative.err" || rc=$?

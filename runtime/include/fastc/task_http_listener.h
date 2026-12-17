@@ -13,6 +13,7 @@
 #define FASTC_TASK_HTTP_LISTENER_H
 #include "task_http_exchange.h"
 #include <fcntl.h>
+#include <sys/stat.h>
 
 typedef struct {
     FcHttpExchange exchange;
@@ -28,6 +29,11 @@ typedef struct {
     size_t input_cap, reply_cap, frame_limit, max_in_flight;
     FcHttpBinding *bindings;
     size_t count;
+    /* Shared listening socket only. A supervisor creates a dedicated
+     * anonymous read/write file (memfd) before fork. Workers keep its fd open.
+     * One listener per process per file, no duplicate fds in a worker. */
+    bool shared;
+    int capacity_fd;
 } FcHttpListenConfig;
 
 typedef struct {
@@ -37,7 +43,8 @@ typedef struct {
     FcTaskId id;
     FcTaskBudget budget;
     FcPermitBudget lane;
-    bool accepting;
+    bool accepting, published, deferred;
+    unsigned deferrals;
 } FcHttpListener;
 
 typedef struct {
@@ -67,6 +74,16 @@ static inline bool fc_http_listen(FcHttpListener *l, FcPoller *p, FcHttpListenCo
         errno = EINVAL;
         return false;
     }
+    if (c.shared) {
+        struct stat st;
+        if (fstat(c.capacity_fd, &st) < 0) return false;
+        int mode = fcntl(c.capacity_fd, F_GETFL);
+        if (mode < 0) return false;
+        if (!S_ISREG(st.st_mode) || st.st_nlink || (mode & O_ACCMODE) != O_RDWR) {
+            errno = EINVAL;
+            return false;
+        }
+    }
     int flags = fcntl(c.fd, F_GETFL);
     if (flags < 0) return false;
     int listening = 0;
@@ -92,10 +109,39 @@ static inline bool fc_http_listen(FcHttpListener *l, FcPoller *p, FcHttpListenCo
     return true;
 }
 
+static inline bool fc_http_at_capacity(const FcHttpListener *l) {
+    FcLife *life = l->poll->life;
+    FcTaskCost cost;
+    fc_life_require(fc_http_chain_cost(&l->config.handler, &cost));
+    return l->gate.active >= l->gate.limit || life->free_head == SIZE_MAX ||
+           !fc_task_budget_room(&life->worker, cost) ||
+           (life->limited_lanes && life->lanes.used >= life->lanes.limit);
+}
+
+/* Optional process-scoped read locks encode a single bit per worker.
+ * No file contents, waiting locks or shared application data. A worker
+ * publishes only on a change of state. Process exit drops its marker.
+ * F_GETLK asks whether any other process has a marker, never takes a
+ * write lock. A hint is advisory. Local admission always checks budgets. */
+static inline bool fc_http_publish_spare(FcHttpListener *l, bool spare) {
+    if (!l->config.shared || spare == l->published) return true;
+    struct flock lock = {.l_type=spare ? F_RDLCK : F_UNLCK, .l_whence=SEEK_SET, .l_len=1};
+    if (fcntl(l->config.capacity_fd, F_SETLK, &lock) < 0) return false;
+    l->published = spare;
+    return true;
+}
+
+static inline int fc_http_peer_spare(FcHttpListener *l) {
+    struct flock lock = {.l_type=F_WRLCK, .l_whence=SEEK_SET, .l_len=1};
+    if (fcntl(l->config.capacity_fd, F_GETLK, &lock) < 0) return -1;
+    return lock.l_type == F_RDLCK;
+}
+
 /* First stop admission. A later forced stop can also unwind outstanding
  * requests. Drive turns until IDLE before releasing the binding array. */
 static inline bool fc_http_stop(FcHttpListener *l, bool cancel_requests) {
     if (!l || !l->poll || l->poll->life->running != SIZE_MAX) return false;
+    if (!fc_http_publish_spare(l, false)) return false;
     if (l->accepting && fc_poll_cancel(l->poll, l->id) != 1) return false;
     if (cancel_requests) {
         for (size_t i = 0; i < l->config.count; ++i) {
@@ -133,9 +179,8 @@ static inline FcHttpOffer fc_http_offer_client(FcHttpListener *l, int fd) {
  * accepted request. A hard accept/registration error retires admission
  * and reports the error while already accepted requests can still drain.
  * A poisoned poller or clock instead requires worker teardown. */
-static inline FcTurn fc_http_listener_turn(FcHttpListener *l, FcLoopClock clock, void *ctx,
+static inline FcTurn fc_http_listener_step(FcHttpListener *l, FcLoopClock clock, void *ctx,
     struct epoll_event *events, int count, FcHttpEvent *event) {
-    if (!event || !l || !l->poll) { errno = EINVAL; return FC_TURN_ERROR; }
     *event = (FcHttpEvent){0};
     FcPoller *p = l->poll;
     FcTurn turn = fc_loop_turn(p, clock, ctx, events, count);
@@ -157,8 +202,36 @@ static inline FcTurn fc_http_listener_turn(FcHttpListener *l, FcLoopClock clock,
         fc_life_require(fc_life_finish(life, run.id));
         return FC_TURN_READY;
     }
-    int fd = l->config.accept_one(l->config.fd);
-    if (fd < 0) event->accept_error = l->config.accept_error();
+    /* Only defer before accept, while a peer advertises spare capacity.
+     * Drop the EPOLLIN watch for one timer tick. A fresh readiness check
+     * avoids spinning on an empty queue. A stalled peer cannot defer this
+     * worker indefinitely. Count at most eight timer suspensions across
+     * consecutive readiness events, independent of clock jitter. With
+     * no available peer, accept and send the bounded 503 immediately. */
+    bool recheck = false;
+    if (l->config.shared && fc_http_at_capacity(l)) {
+        int peer = fc_http_peer_spare(l);
+        if (peer < 0) {
+            event->accept_error = errno;
+            fc_life_require(fc_life_finish(life, run.id));
+            return FC_TURN_READY;
+        }
+        if (peer && l->deferred) {
+            l->deferred = false;
+            recheck = true;
+        } else if (peer) {
+            const int64_t tick = INT64_C(1000000);
+            if (l->deferrals < 8 && p->last_clock <= INT64_MAX-tick &&
+                fc_life_sleep(life, run.id, p->last_clock + tick)) {
+                l->deferred = true;
+                ++l->deferrals;
+                return FC_TURN_READY;
+            }
+        }
+    }
+    if (!recheck) { l->deferred = false; l->deferrals = 0; }
+    int fd = recheck ? -1 : l->config.accept_one(l->config.fd);
+    if (!recheck && fd < 0) event->accept_error = l->config.accept_error();
     if (!event->accept_error && fc_poll_arm(p, run.id, l->config.fd, EPOLLIN) < 0)
         event->accept_error = errno;
     if (event->accept_error) {
@@ -170,5 +243,18 @@ static inline FcTurn fc_http_listener_turn(FcHttpListener *l, FcLoopClock clock,
         if (event->offer != FC_HTTP_ACCEPTED) fc_http_close_client(fd, event);
     }
     return FC_TURN_READY;
+}
+
+static inline FcTurn fc_http_listener_turn(FcHttpListener *l, FcLoopClock clock, void *ctx,
+    struct epoll_event *events, int count, FcHttpEvent *event) {
+    if (!event || !l || !l->poll) { errno = EINVAL; return FC_TURN_ERROR; }
+    FcTurn turn = fc_http_listener_step(l, clock, ctx, events, count, event);
+    if (l->config.shared) {
+        bool spare = turn != FC_TURN_ERROR && l->accepting &&
+            !l->poll->life->slots[l->id.slot].cancelled && !fc_http_at_capacity(l);
+        if (spare) l->deferrals = 0;
+        if (!fc_http_publish_spare(l, spare)) return FC_TURN_ERROR;
+    }
+    return turn;
 }
 #endif

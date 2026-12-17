@@ -66,6 +66,7 @@ static size_t chain_bytes(void) {
 #include "http_exchange_cases.h"
 #include "http_exchange_bench.h"
 #include "http_listener_cases.h"
+#include "http_worker_bench.h"
 
 static FcAdmission admit_probe(FcLife *life, FcTaskBudget *root, FcPermitBudget *lanes,
                                 FcDrivenTask *task, ProbeArgs *args, FcTaskId *id) {
@@ -523,6 +524,11 @@ static void underreserve(void) {
 
 int main(int argc, char **argv) {
     fc_out_init();
+    if (argc == 4 && !strcmp(argv[1], "http-worker")) {
+        fc_rt_init(false);
+        assert(fc_chain_bounds(bounds, FC_CHAIN_COUNT));
+        return bench_shared_worker(bench_descriptor(argv[2]), bench_descriptor(argv[3]));
+    }
     if (argc == 2 && !strcmp(argv[1], "http-bench")) {
         fc_rt_init(false);
         assert(fc_chain_bounds(bounds, FC_CHAIN_COUNT));

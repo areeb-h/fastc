@@ -166,7 +166,10 @@ static void listener_failure(bool rearm) {
     assert(fc_poll_close(&w.poll) == 0 && close(c.fd) == 0);
 }
 
+#include "http_shared_listener.h"
+
 static void http_listener_cases(void) {
+    http_shared_cases();
     listener_failure(false);
     listener_failure(true);
     for (unsigned i=0; i<16; ++i) listener_round(i % 2 == 0);

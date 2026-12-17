@@ -48,8 +48,13 @@ static void probe_terminal(void *ptr, void *frame, int status) {
 #include "http_exchange_cases.h"
 #include "http_exchange_bench.h"
 #include "http_listener_cases.h"
+#include "http_worker_bench.h"
 int main(int argc, char **argv) {
     fc_out_init();
+    if (argc == 4 && !strcmp(argv[1], "http-worker")) {
+        fc_rt_init(false);
+        return bench_shared_worker(bench_descriptor(argv[2]), bench_descriptor(argv[3]));
+    }
     if (argc == 2 && !strcmp(argv[1], "http-bench")) {
         fc_rt_init(false);
         puts("Standalone C fixture, three sleeps totalling 100 ms");
