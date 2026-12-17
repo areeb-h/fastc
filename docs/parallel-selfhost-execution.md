@@ -556,3 +556,49 @@ its normal sanitizer settings. The generated 503 byte check needs that build.
 This is internal Linux scheduler work. No change to shipped std.http, the
 compiler, public APIs, syntax, diagnostics, tools, examples or self-hosted
 ports. The older checkpoints above describe their individual revisions.
+
+## C2c single-request exchange (2026-12-17)
+
+The internal Linux adapter in runtime/include/fastc/task_http_exchange.h
+composes admission, the C1 driver, indexed deadlines and the existing epoll
+turn. Each accepted socket holds one request slot, including while reading
+a fragmented request or writing a partial reply. The owner passes an absolute
+monotonic deadline at admission, before the lazy first dispatch. The worker
+reserves the rounded wrapper plus the verified handler chain. Unknown bounds
+and configuration errors fail admission. Temporary exhaustion gets one
+nonblocking 503 attempt. A short or blocked send is reported separately.
+The caller closes every rejected fd and every completed connection.
+
+The fixtures bind the scanner to std/http.c. The adapter passes exactly the
+first request to start while the scanner's spans are current. The handler
+must capture per-request data before it yields. Each turn performs at most
+one 64 KiB transfer. Input and reply buffers have separate caller limits and
+must remain valid until completion. The frame charge excludes those buffers,
+the descriptor, scheduler tables, scratch and application allocations.
+Completion returns the descriptor after frame disposal and release of the
+root, worker, gate and lane charges. ERR/HUP on a suspended handler cancels
+its task. A TCP FIN alone can also mean the peer still expects a reply, so
+the deadline still bounds the wait.
+
+Validation on Linux x86-64 with GCC 14.2 ran all 12 component suites in
+scripts/test-scheduler-components.sh at -O3 and under ASan/UBSan at -O1
+with local leak inspection disabled as recorded above. The standalone
+fixture peaked at 32 bytes of charged frames, including the 16-byte wrapper.
+The 32 interleavings each exercise a slow reader, two concurrent handlers,
+overload, distinct response bytes, stale delivery, cancellation and reuse.
+Additional cases cover registration failure, invalid sizes, EOF, malformed
+requests, expiry while queued, reading, sleeping or writing, and a 128 KiB
+body under backpressure. The same cases run with the compiler-emitted
+scheduled_probe in scripts/test-generated-scheduler.sh. Its frame size and
+CI results must be measured separately.
+
+Scope and review. This worker handles one request per fd. It does not run
+a listener, reuse connections, integrate route selection, track background
+closes or replace the production std.http worker. No syntax, public API,
+standard module, diagnostic, editor, agent, compiler or port changes apply.
+The roadmap and status notes now separate internal C2 from C3 syntax.
+Review covered branch changes, the execution plan, ADR 0107, the concurrency
+contract, roadmaps, stability and capability metadata, and available README,
+agent, benchmark, editor, runtime, HTTP and CLI sources. GitHub code search
+returned no indexed results, so a complete checkout audit remains pending
+before promotion along with the security review and release gates.

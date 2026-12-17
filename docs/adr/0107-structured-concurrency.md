@@ -4,7 +4,9 @@
   the same day (*Revision 1* and *Revision 2* at the end). The owner kept
   the syntax of section 3 (`parallel`, `limit`, `timeout`, `deadline`).
   Slice C1 is implemented (2026-12-15; *C1 implementation record* at the
-  end); C2 is next. No concurrency capability is promoted until its
+  end). [C2 implementation work](../parallel-selfhost-execution.md) is
+  internal to the engineering branch. Production std.http still runs the
+  direct path. No concurrency capability is promoted until its
   slice's acceptance gate (sections 11 and *Slices*) passes.
 - **Date:** 2026-12-15
 - **Builds on:**

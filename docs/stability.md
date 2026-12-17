@@ -120,7 +120,7 @@ requirements, none of which the entry has been audited against yet.
 | `c_interop` | In progress | ADR 0042's remaining sections |
 | `sc1_syntax_migration` | In progress | the migration's remaining steps |
 | `package_registry` | Not available | ADR 0053 |
-| `stable_concurrency_api` | Not available | the concurrency contract; design accepted in ADR 0107; slice C1 (functions that can reach std.time's `sleep` lowered to stackless frames, no syntax) implemented 2026-12-15, C2 next; nothing promoted |
+| `stable_concurrency_api` | Not available | the concurrency contract; design accepted in ADR 0107; slice C1 (functions that can reach std.time's `sleep` lowered to stackless frames, no syntax) implemented 2026-12-15. C2 has internal Linux tests only. Public concurrency remains unavailable |
 
 ## Std modules
 

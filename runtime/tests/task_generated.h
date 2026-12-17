@@ -63,6 +63,8 @@ static size_t chain_bytes(void) {
     return bounds[PROBE_INDEX];
 }
 
+#include "http_exchange_cases.h"
+
 static FcAdmission admit_probe(FcLife *life, FcTaskBudget *root, FcPermitBudget *lanes,
                                 FcDrivenTask *task, ProbeArgs *args, FcTaskId *id) {
     /* Compiler-produced bound; the fixture independently checks it
@@ -539,6 +541,7 @@ int main(int argc, char **argv) {
     /* Existing synchronous entry and independent arithmetic oracle. */
     assert(PROBE(11) == 72);
     assert(PROBE(17) == 108);
+    http_exchange_cases();
     for (unsigned i = 0; i < 32; ++i) probe_round(i % 2 != 0);
     for (unsigned i = 0; i < 24; ++i) join_round(i % 3, i % 2 != 0);
     for (unsigned i=0;i<32;++i) wave_round(i%2!=0);

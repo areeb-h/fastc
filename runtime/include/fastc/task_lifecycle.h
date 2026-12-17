@@ -347,10 +347,8 @@ static inline bool fc_life_cancel_tree(FcLife *s, FcTaskId id,
     }
 }
 
-/* Tighten a running scope before it creates children. Descendants
- * inherit the bound; deadlines cannot be extended or cleared. */
-static inline bool fc_life_deadline(FcLife *s, FcTaskId id, int64_t due) {
-    if (!fc_life_running(s,id)) return false;
+/* Caller validates the dispatch or admission state first. */
+static inline bool fc_life_set_deadline(FcLife *s, FcTaskId id, int64_t due) {
     FcLifeSlot *slot=&s->slots[id.slot];
     if (slot->cancelled || slot->child_head != SIZE_MAX ||
         (slot->has_deadline && due > slot->deadline)) return false;
@@ -364,6 +362,21 @@ static inline bool fc_life_deadline(FcLife *s, FcTaskId id, int64_t due) {
     slot->owns_deadline=true;
     slot->deadline=due;
     return true;
+}
+
+/* Tighten a running scope before it creates children. Descendants
+ * inherit the bound. Deadlines cannot be extended or cleared. */
+static inline bool fc_life_deadline(FcLife *s, FcTaskId id, int64_t due) {
+    return fc_life_running(s,id) && fc_life_set_deadline(s,id,due);
+}
+
+/* Include time in the initial ready queue. A newly accepted root can
+ * expire before any frame starts. Never replace an existing deadline. */
+static inline bool fc_life_root_deadline(FcLife *s, FcTaskId id, int64_t due) {
+    if (!fc_life_valid(s,id)) return false;
+    FcLifeSlot *slot = &s->slots[id.slot];
+    return slot->state == FC_LIFE_READY && !slot->parent.generation &&
+           !slot->has_deadline && fc_life_set_deadline(s,id,due);
 }
 
 /* Reference deadline sweep, bounded by physical capacity. The owner

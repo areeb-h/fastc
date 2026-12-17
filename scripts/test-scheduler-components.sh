@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# C2a/C2b isolated scheduler components; no compiler build required.
+# C2a through C2c internal scheduler and socket tests; no compiler build required.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
@@ -17,10 +17,12 @@ for cc in "${CC:-gcc}"; do
     # including decoder ownership and the allocator. Compile all runtime
     # sources, as runtime/Makefile does. Debug frames bypass the free list
     # in the sanitized build.
-    printf '%s / task_context / optimized\n' "$cc"
-    "$cc" -std=gnu11 -Wall -Wextra -Werror -O3 -I runtime/include runtime/tests/task_context.c runtime/src/*.c -lm -o "$out/test"
-    timeout 30s "$out/test"
-    printf '%s / task_context / ASan + UBSan (FC_DEBUG)\n' "$cc"
-    "$cc" -std=gnu11 -Wall -Wextra -Werror -O1 -g -DFC_DEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -I runtime/include runtime/tests/task_context.c runtime/src/*.c -lm -o "$out/test"
-    timeout 30s "$out/test"
+    for suite in task_context task_http_exchange; do
+        printf '%s / %s / optimized\n' "$cc" "$suite"
+        "$cc" -std=gnu11 -Wall -Wextra -Werror -O3 -I runtime/include -I std "runtime/tests/$suite.c" runtime/src/*.c -lm -o "$out/test"
+        timeout 30s "$out/test"
+        printf '%s / %s / ASan + UBSan (FC_DEBUG)\n' "$cc" "$suite"
+        "$cc" -std=gnu11 -Wall -Wextra -Werror -O1 -g -DFC_DEBUG -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -I runtime/include -I std "runtime/tests/$suite.c" runtime/src/*.c -lm -o "$out/test"
+        timeout 30s "$out/test"
+    done
 done
