@@ -17,6 +17,8 @@
 #include <sys/event.h>
 #else
 #include <sys/epoll.h>
+#include <sys/syscall.h>
+#include <time.h>
 /* The listener group's filter (fastc_net_group_listen) needs classic BPF.
  * Toolchains without the kernel headers, such as musl-gcc, lack
  * linux/filter.h, so its few definitions are repeated here; they are
@@ -439,14 +441,32 @@ static inline __attribute__((unused)) int fastc_net_watch_listener(int poller, i
 #endif
 }
 
+/* A finer bound, in microseconds, for the next wait only: std.http sets
+ * it from its earliest task timer (ADR 0107 C2), so a waiting handler is
+ * woken when it is due rather than up to a millisecond late. -1 is none;
+ * it never lengthens a wait. Not part of std.net's API. */
+static int64_t fastc_net_wait_bound_us = -1;
+
+static inline __attribute__((unused)) void fastc_net_bound_next_wait(int64_t us) {
+    fastc_net_wait_bound_us = us;
+}
+
 /* Waits for events, at most FASTC_NET_MAX_EVENTS, keeping them for
  * fastc_net_event_token and fastc_net_event_flags: 1 readable,
  * 2 writable, 4 hung up. Returns how many there are. */
 static inline __attribute__((unused)) int fastc_net_wait(int poller, int timeout_ms) {
     int n;
+    int64_t bound = fastc_net_wait_bound_us;
+    fastc_net_wait_bound_us = -1;
+    if (bound >= 0 && timeout_ms >= 0 && bound >= (int64_t)timeout_ms * 1000) bound = -1;
+    if (bound >= 0 && timeout_ms < 0) timeout_ms = (int)((bound + 999) / 1000);
 #ifdef __APPLE__
     struct kevent evs[FASTC_NET_MAX_EVENTS];
     struct timespec ts = { timeout_ms / 1000, (long)(timeout_ms % 1000) * 1000000L };
+    if (bound >= 0) {
+        ts.tv_sec = (time_t)(bound / 1000000);
+        ts.tv_nsec = (long)(bound % 1000000) * 1000L;
+    }
     while ((n = kevent(poller, NULL, 0, evs, FASTC_NET_MAX_EVENTS, timeout_ms < 0 ? NULL : &ts)) < 0 && errno == EINTR) {}
     if (n < 0) return fastc_net_fail();
     int out = 0;
@@ -464,7 +484,22 @@ static inline __attribute__((unused)) int fastc_net_wait(int poller, int timeout
     return out;
 #else
     struct epoll_event evs[FASTC_NET_MAX_EVENTS];
+#ifdef SYS_epoll_pwait2
+    /* epoll_pwait2 (Linux 5.11) takes the bound to the microsecond; an
+     * older kernel says ENOSYS and the wait rounds up to milliseconds. */
+    static int fine = 1;
+    if (bound >= 0 && fine) {
+        struct timespec ts = { (time_t)(bound / 1000000), (long)(bound % 1000000) * 1000L };
+        while ((n = (int)syscall(SYS_epoll_pwait2, poller, evs, FASTC_NET_MAX_EVENTS, &ts, NULL, 0)) < 0 && errno == EINTR) {}
+        if (n < 0 && errno == ENOSYS) fine = 0;
+        else goto waited;
+    }
+#endif
+    if (bound >= 0) timeout_ms = (int)((bound + 999) / 1000);
     while ((n = epoll_wait(poller, evs, FASTC_NET_MAX_EVENTS, timeout_ms)) < 0 && errno == EINTR) {}
+#ifdef SYS_epoll_pwait2
+waited:
+#endif
     if (n < 0) return fastc_net_fail();
     for (int i = 0; i < n; i++) {
         uint32_t e = evs[i].events;

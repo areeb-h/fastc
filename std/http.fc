@@ -12,6 +12,7 @@ extern "time.h" {
     fn fastc_http_now_ms() -> i64
     fn fastc_http_now_us() -> i64
     fn fastc_http_yield()
+    fn fastc_net_bound_next_wait(us: i64)
     fn fastc_log_request_begin(traceparent: cstr)
     fn fastc_log_request_route(route: cstr)
     fn fastc_log_request_id() -> cstr
@@ -515,7 +516,11 @@ fn next_events(p: Poller, spin: bool) -> ([Event], bool) fails NetError {
         }
     }
     # A waiting handler's timer ends the wait when it is due.
+    # std.net takes the timer's bound to the microsecond.
     soon = task_wait_us()
+    if soon >= 0 and soon < 1000000 {
+        fastc_net_bound_next_wait(soon)
+    }
     events = wait(p, if soon < 0 then 1000 else ((soon + 999) // 1000).min(1000))?
     (events, events.count() > 0 and fastc_http_now_us() - started <= spin_us())
 }

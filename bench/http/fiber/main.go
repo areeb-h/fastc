@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	_ "github.com/mattn/go-sqlite3"
@@ -72,6 +73,10 @@ func main() {
 			t.TotalCents += it.Qty * it.PriceCents
 		}
 		return c.JSON(t)
+	})
+	app.Get("/sleep", func(c fiber.Ctx) error {
+		time.Sleep(100 * time.Millisecond)
+		return c.SendString("Hello, World!")
 	})
 	app.Get("/db", func(c fiber.Ctx) error {
 		id, err := strconv.Atoi(c.Query("id"))

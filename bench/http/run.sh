@@ -15,7 +15,7 @@ layouts=("1 thread|0|1|4-5" "1 core, 2 threads|0-1|2|2-5")
 # LAYOUTS overrides them for another machine, separated by `;`, and OUT
 # names the results file (results.md).
 if [[ -n "${LAYOUTS:-}" ]]; then IFS=';' read -r -a layouts <<< "$LAYOUTS"; fi
-endpoints=(${ENDPOINTS:-plaintext json typed orders db})
+endpoints=(${ENDPOINTS:-plaintext json typed orders db sleep})
 # The order POSTed to /orders, and the total each server must answer.
 order='{"id":7,"customer":"ada","items":[{"sku":"SKU-1","qty":2,"price_cents":1250},{"sku":"SKU-2","qty":1,"price_cents":399},{"sku":"SKU-3","qty":5,"price_cents":75}],"note":null}'
 total='{"id":7,"items":3,"total_cents":3274}'
@@ -62,6 +62,8 @@ check_answers() {
     [[ "$got" == '{"message":"Hello,World!"}' ]] || { echo "$name /typed: $got" >&2; return 1; }
     got=$(curl -fs -H 'content-type: application/json' --data-raw "$order" "http://127.0.0.1:$port/orders" | tr -d ' ')
     [[ "$got" == "$total" ]] || { echo "$name /orders: $got" >&2; return 1; }
+    got=$(curl -fs "http://127.0.0.1:$port/sleep")
+    [[ "$got" == "Hello, World!" ]] || { echo "$name /sleep: $got" >&2; return 1; }
     got=$(curl -fs "http://127.0.0.1:$port/db?id=42" | tr -d ' ')
     [[ "$got" == "$expected_db" ]] || { echo "$name /db: $got, expected $expected_db" >&2; return 1; }
 }

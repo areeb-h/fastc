@@ -422,7 +422,7 @@ static bool fastc_log_queue(void) {
 /* The request a worker is answering (ADR 0063 section 7): set and
  * cleared only by std.http, and written on every line while it runs. A
  * worker runs one request at a time; when requests run as tasks that
- * suspend (ADR 0107 C2), runtime/include/fastc/task.h keeps each task's
+ * suspend (ADR 0107 C2), the task runtime (task.h) keeps each task's
  * copy and swaps it in while the task runs. */
 #define FASTC_LOG_CONTEXT 1
 static struct {

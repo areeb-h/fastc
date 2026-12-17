@@ -76,19 +76,9 @@ fn timing(phase: &str, start: std::time::Instant) {
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The C runtime, embedded so the binary is the whole toolchain.
-const RUNTIME: &[(&str, &str)] = &[
-    ("include/fastc/core.h", include_str!("../../../runtime/include/fastc/core.h")),
-    ("include/fastc/alloc.h", include_str!("../../../runtime/include/fastc/alloc.h")),
-    ("include/fastc/rt.h", include_str!("../../../runtime/include/fastc/rt.h")),
-    ("include/fastc/task.h", include_str!("../../../runtime/include/fastc/task.h")),
-    ("include/fastc/task_timers.h", include_str!("../../../runtime/include/fastc/task_timers.h")),
-    ("src/alloc.c", include_str!("../../../runtime/src/alloc.c")),
-    ("src/rt.c", include_str!("../../../runtime/src/rt.c")),
-    ("src/fmt.c", include_str!("../../../runtime/src/fmt.c")),
-    ("src/out.c", include_str!("../../../runtime/src/out.c")),
-    ("src/str.c", include_str!("../../../runtime/src/str.c")),
-    ("src/map.c", include_str!("../../../runtime/src/map.c")),
-];
+macro_rules! runtime { ($($p:literal),*) => { &[$(($p, include_str!(concat!("../../../runtime/", $p)))),*] } }
+const RUNTIME: &[(&str, &str)] = runtime!("include/fastc/core.h", "include/fastc/alloc.h", "include/fastc/rt.h", "include/fastc/task.h", "include/fastc/task_timers.h",
+    "src/alloc.c", "src/rt.c", "src/fmt.c", "src/out.c", "src/str.c", "src/map.c");
 
 const HELP: &str = "\
 fastc — a readable language that compiles to C
@@ -512,11 +502,8 @@ fn cmd_explain(args: &[String]) -> i32 {
         && env::var("FASTC_RESEARCH_FRAME_BOUNDS").as_deref() == Ok("1");
     let parsed = fastc_syntax::parser::parse_module(&src);
     if has_modules(&parsed) {
-        let result = if frame_bounds {
-            module_cli::automatic_frame_bounds(&path, &src, parsed)
-        } else {
-            module_cli::automatic(&path, &src, parsed)
-        }.expect("module entry");
+        let emit = if frame_bounds { module_cli::automatic_frame_bounds } else { module_cli::automatic };
+        let result = emit(&path, &src, parsed).expect("module entry");
         return match result {
             Ok(c) => { print!("{c}"); 0 }
             Err(code) => code,
@@ -530,11 +517,8 @@ fn cmd_explain(args: &[String]) -> i32 {
         Ok(prog) => {
             let started = std::time::Instant::now();
             let c = if frame_bounds {
-                fastc_emit_c::emit_with_reservation_metadata(&prog, &path, emit_options(),
-                    &std::collections::HashMap::new())
-            } else {
-                fastc_emit_c::emit_with_options(&prog, &path, emit_options())
-            };
+                fastc_emit_c::emit_with_reservation_metadata(&prog, &path, emit_options(), &Default::default())
+            } else { fastc_emit_c::emit_with_options(&prog, &path, emit_options()) };
             timing("emit", started);
             print!("{c}");
             0

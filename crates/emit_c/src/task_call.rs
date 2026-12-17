@@ -67,26 +67,27 @@ impl Gen<'_> {
             callee.locals[p].ty.clone()
         }).collect();
         let vals = self.call_args(*idx, cargs);
+        let (r, id, outer, ft, al, fr, rc) = (self.tmp(), self.tmp(), self.tmp(), self.tmp(), self.tmp(), self.tmp(), self.tmp());
+        let zero = self.zero(ty);
+        self.line(format!("{} {r} = {zero};", self.ctype(ty)));
+        self.line(format!("int64_t {id} = -1;"));
+        // Started only when a slot is free for it, should it suspend.
+        self.line("if (fc_task_room()) {");
+        self.indent += 1;
         // The task owns a reference to each argument: it may outlive the
         // statement that made them.
         let args: Vec<String> = vals.iter().zip(&params)
             .map(|(v, t)| if t.needs_drop() { self.retain(t, &v.c) } else { v.c.clone() }).collect();
-        let (r, id, outer, fr, rc) = (self.tmp(), self.tmp(), self.tmp(), self.tmp(), self.tmp());
-        let zero = self.zero(ty);
-        self.line(format!("{} {r} = {zero};", self.ctype(ty)));
-        self.line(format!("int64_t {id} = fc_task_open();"));
-        self.line(format!("fc_tasks.last = {id};"));
-        self.line(format!("if ({id} >= 0) {{"));
-        self.indent += 1;
-        self.line(format!("FcTask *{outer} = fc_task_enter({id});"));
+        self.line(format!("FcTask {ft}; FcAlloc {al} = fc_rt_al;"));
+        self.line(format!("FcTask *{outer} = fc_task_begin(&{ft});"));
         self.line(format!("void *{fr} = {name}__start({});", args.join(", ")));
         self.line(format!("int {rc} = {name}__step({fr});"));
-        self.line(format!("fc_task_leave({outer});"));
         let some = self.opt_some(ty, &format!("{name}__take({fr})"));
-        self.line(format!("if ({rc} == FC_DONE) {{ {name}__unparam({fr}); {r} = {some}; fc_task_close({id}); fc_tasks.last = -1; }}"));
-        self.line(format!("else fc_task_park({id}, {fr}, {name}__step, {name}__take_into, {name}__unparam, {name}__free);"));
+        self.line(format!("if ({rc} == FC_DONE) {{ fc_tasks.task = {outer}; {name}__unparam({fr}); {r} = {some}; }}"));
+        self.line(format!("else {id} = fc_task_park(&{ft}, {outer}, {fr}, {name}__step, {name}__take_into, {name}__unparam, {name}__free, {al});"));
         self.indent -= 1;
         self.line("}");
+        self.line(format!("fc_tasks.last = {id};"));
         if ty.needs_drop() { self.pend(&r, ty); }
         V { c: r, owned: ty.needs_drop() }
     }
@@ -97,27 +98,11 @@ impl Gen<'_> {
         }
         let Ty::Opt(inner) = ty else { unreachable!("task_resume gives an optional") };
         let id = self.expr(id);
-        let (r, t, outer, rc, v) = (self.tmp(), self.tmp(), self.tmp(), self.tmp(), self.tmp());
+        let (r, v) = (self.tmp(), self.tmp());
         let zero = self.zero(ty);
         self.line(format!("{} {r} = {zero};", self.ctype(ty)));
-        self.line("{");
-        self.indent += 1;
-        self.line(format!("FcTask *{t} = fc_task_at({});", id.c));
-        self.line(format!("FcTask *{outer} = fc_task_enter({});", id.c));
-        self.line(format!("int {rc} = {t}->step({t}->frame);"));
-        self.line(format!("fc_task_leave({outer});"));
-        self.line(format!("if ({rc} == FC_DONE) {{"));
-        self.indent += 1;
-        self.line(format!("{} {v};", self.ctype(inner)));
-        self.line(format!("{t}->unparam({t}->frame);"));
-        self.line(format!("{t}->take({t}->frame, &{v});"));
         let some = self.opt_some(ty, &v);
-        self.line(format!("{r} = {some};"));
-        self.line(format!("fc_task_close({});", id.c));
-        self.indent -= 1;
-        self.line(format!("}} else if ({rc} == FC_WAIT) fc_task_parked({}); else fc_panic(FC_LOC, \"a task unwound without being cancelled (this is a compiler bug)\");", id.c));
-        self.indent -= 1;
-        self.line("}");
+        self.line(format!("{{ {} {v}; if (fc_task_resume({}, &{v}) == FC_DONE) {r} = {some}; }}", self.ctype(inner), id.c));
         if ty.needs_drop() { self.pend(&r, ty); }
         V { c: r, owned: ty.needs_drop() }
     }
