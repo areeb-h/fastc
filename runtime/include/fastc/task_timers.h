@@ -13,6 +13,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef FC_TIMER_ARITY
+#define FC_TIMER_ARITY 2
+#endif
+#if FC_TIMER_ARITY != 2 && FC_TIMER_ARITY != 4
+#error "Unsupported timer heap arity"
+#endif
+
 typedef struct {
     int64_t due;
     uint64_t ticket;
@@ -52,7 +59,7 @@ static inline void fc_timers_place(FcTimers *q, size_t pos, size_t slot) {
 
 static inline void fc_timers_up(FcTimers *q, size_t pos, size_t slot) {
     while (pos) {
-        size_t parent = (pos - 1) / 2;
+        size_t parent = (pos - 1) / FC_TIMER_ARITY;
         if (!fc_timers_less(q, slot, q->heap[parent])) break;
         fc_timers_place(q, pos, q->heap[parent]);
         pos = parent;
@@ -61,11 +68,14 @@ static inline void fc_timers_up(FcTimers *q, size_t pos, size_t slot) {
 }
 
 static inline void fc_timers_down(FcTimers *q, size_t pos, size_t slot) {
-    while (pos < q->len / 2) {
-        size_t child = pos * 2 + 1;
-        if (child + 1 < q->len &&
-            fc_timers_less(q, q->heap[child + 1], q->heap[child]))
-            ++child;
+    while (q->len > 1 && pos <= (q->len - 2) / FC_TIMER_ARITY) {
+        size_t child = pos * FC_TIMER_ARITY + 1;
+        size_t count = q->len - child;
+        if (count > FC_TIMER_ARITY) count = FC_TIMER_ARITY;
+        size_t first = child;
+        for (size_t k = 1; k < count; ++k)
+            if (fc_timers_less(q, q->heap[first + k], q->heap[child]))
+                child = first + k;
         if (!fc_timers_less(q, q->heap[child], slot)) break;
         fc_timers_place(q, pos, q->heap[child]);
         pos = child;
@@ -107,7 +117,7 @@ static inline void fc_timers_remove(FcTimers *q, size_t slot) {
     q->slots[slot].pos = SIZE_MAX;
     q->slots[slot].ticket = 0;
     if (pos == q->len) return;
-    if (pos && fc_timers_less(q, last, q->heap[(pos - 1) / 2]))
+    if (pos && fc_timers_less(q, last, q->heap[(pos - 1) / FC_TIMER_ARITY]))
         fc_timers_up(q, pos, last);
     else
         fc_timers_down(q, pos, last);
