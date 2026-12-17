@@ -3,6 +3,7 @@
  * replacement). Both optimized and FC_DEBUG configurations are tested. */
 #include "fastc/task_driver.h"
 #include "fastc/task_epoll.h"
+#include "fastc/task_http_admission.h"
 #include <sys/socket.h>
 #include <assert.h>
 
@@ -411,6 +412,45 @@ static void io_round(unsigned mode) {
     assert(close(fd[0])==0 && close(fd[1])==0);
 }
 
+static void http_admission_round(void) {
+    FcLife life;
+    FcLifeSlot slots[3];
+    FcReadySlot ready[3];
+    FcTimerSlot timers[3];
+    size_t heap[3],bytes=chain_bytes();
+    fc_life_init(&life,slots,ready,timers,heap,3,(FcTaskCost){3,3*bytes});
+    FcHttpAdmission gate={.limit=2};
+    FcHttpRequest req[3]={0};
+    FcTaskBudget roots[3]={0};
+    ProbeArgs args[3]={{.input=7},{.input=11},{.input=13}};
+    for (size_t i=0;i<3;++i) roots[i].limit=(FcTaskCost){1,bytes};
+    for (size_t i=0;i<3;++i) {
+        FcAdmission rc=fc_http_admit(&gate,&life,&roots[i],NULL,roots[i].limit,
+            sizeof(PROBE_FRAME),&req[i],&args[i],probe_start,PROBE_STEP,probe_terminal);
+        assert(rc==(i<2?FC_ADMIT_OK:FC_ADMIT_WAIT));
+        assert(!args[i].starts);
+    }
+    assert(gate.active==2 && life.live==2 && !roots[2].used.bytes);
+    assert(!fc_http_reap(&req[0]));
+    assert(fc_life_cancel(&life,req[0].id));
+    assert(fc_driver_dispatch(&life));
+    assert(args[0].status==FC_UNWOUND && gate.active==2);
+    assert(fc_http_reap(&req[0]) && !fc_http_reap(&req[0]));
+    assert(gate.active==1);
+    assert(fc_http_admit(&gate,&life,&roots[2],NULL,roots[2].limit,
+        sizeof(PROBE_FRAME),&req[2],&args[2],probe_start,PROBE_STEP,probe_terminal)==FC_ADMIT_OK);
+    for (unsigned turn=0;life.live && turn<32;++turn) {
+        while (fc_life_expire_one(&life,INT64_MAX)) {}
+        while (fc_driver_dispatch(&life)) {}
+    }
+    for (size_t i=1;i<3;++i) {
+        assert(args[i].terminals==1 && args[i].result==6*args[i].input+6);
+        assert(fc_http_reap(&req[i]));
+    }
+    assert(!gate.active && !life.live && !life.worker.used.bytes);
+    for (size_t i=0;i<3;++i) assert(!roots[i].used.bytes && !roots[i].used.tasks);
+}
+
 /* Negative control: root fits exactly but the generated nested start
  * cannot fit. It must panic before allocating the child, never return
  * a successful result. Run in a separate process. */
@@ -467,6 +507,8 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 24; ++i) join_round(i % 3, i % 2 != 0);
     for (unsigned i=0;i<32;++i) wave_round(i%2!=0);
     for (unsigned i=0;i<100;++i) io_round(i%5);
+    for (unsigned i=0;i<128;++i) http_admission_round();
+    puts("HTTP admission: 128 bounded root admission and reuse rounds passed");
     puts("driver socket waits: 100 readiness, cancellation, EOF, deadline and registration failure rounds passed");
     puts("generated joins: 24 successful, cancelled and impossible-admission scopes passed");
     FcScratchState scratch = {0};
