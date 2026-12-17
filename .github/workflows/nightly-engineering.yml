@@ -74,6 +74,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential clang libsqlite3-dev musl-tools
           musl-gcc --version
+      - name: Check ownership diagnostics and generated value semantics
+        env:
+          CC: ${{ matrix.cc }}
+        run: |
+          cargo build --quiet --locked -p fastc --no-default-features
+          timeout 240s python3 scripts/test-ownership-model.py
       - name: Generate and schedule real compiler frames
         env:
           CC: ${{ matrix.cc }}

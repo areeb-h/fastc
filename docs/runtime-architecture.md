@@ -15,6 +15,15 @@ The runtime validates a sum's tag against its descriptor before selecting
 a variant. These checks assume accessible object storage and trusted
 descriptors. They cannot validate an arbitrary foreign pointer.
 
+On a resize or free, a region checks the caller's size against the
+recorded size of each separately allocated block. This covers large
+blocks and all blocks under the tracker. Smaller blocks in release
+builds share chunks without individual headers. The region checks
+alignment and containment within the used bytes of a chunk, which
+cannot establish each block's exact boundaries. Nested regions forward
+requests for outer allocations to their parent. Resizing a separate
+block keeps its old entry until the root allocator succeeds.
+
 Each open JSON array has one element descriptor from the first push
 through the final take, including after a spill. Cancelling a resumable
 decoder releases pending elements in place and drops existing spills.

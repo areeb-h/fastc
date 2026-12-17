@@ -108,8 +108,9 @@ Treat as hostile, and bound in size, depth and count:
   `main`: `scripts/security-lint.py` (actions pinned by SHA, scoped
   permissions, no untrusted `${{ }}` in scripts, no outside crates,
   installer checks), Clippy, the runtime under ASan and UBSan, the
-  ownership, block, region and fusion suites in a debug compiler, the
-  std boundary suites, HTTP parser fuzz, JSON mutations, cryptographic
+  ownership, block, region and fusion suites in a debug compiler,
+  generated ownership comparisons and rejection diagnostics, the std
+  boundary suites, HTTP parser fuzz, JSON mutations, cryptographic
   buffer cleanup, digest comparisons and authentication goldens. A new
   security test joins one of its jobs once it can be public.
 

@@ -340,13 +340,12 @@ static FcTaken *taken_find(const FcRegion *r, const void *p) {
 }
 
 static void taken_put(FcRegion *r, void *p, usize size) {
-    if ((r->taken_used + 1) * 2 > r->taken_cap) {
+    if (r->taken_used >= r->taken_cap / 2) {
         FcTaken *old = r->taken;
         usize cap = r->taken_cap;
-        r->taken_cap = cap ? cap * 2 : 64;
-        r->taken = r->root.fn(r->root.ctx, NULL, 0, r->taken_cap * sizeof(FcTaken));
-        if (!r->taken) fc_panic(FC_LOC, "out of memory growing a region");
-        memset(r->taken, 0, r->taken_cap * sizeof(FcTaken));
+        usize next = cap ? fc_mul_size(cap, 2) : 64;
+        r->taken = fc_alloc(r->root, fc_mul_size(next, sizeof(FcTaken)));
+        r->taken_cap = next;
         r->taken_used = 0;
         for (usize i = 0; i < cap; i++)
             if (old[i].ptr && old[i].ptr != GONE) taken_put(r, old[i].ptr, old[i].size);
@@ -358,10 +357,19 @@ static void taken_put(FcRegion *r, void *p, usize size) {
     r->taken[i] = (FcTaken){ p, size };
 }
 
-static bool in_chunks(const FcRegion *r, const void *p) {
-    for (const FcChunk *c = r->chunks; c; c = c->next)
-        if ((const unsigned char *)p >= (const unsigned char *)c->data &&
-            (const unsigned char *)p < (const unsigned char *)c->data + c->size) return true;
+/* The pointer can belong to a different allocation. Compare addresses
+ * without ordering unrelated C pointers. Chunks have no per-block header,
+ * so only alignment and the extent within the used prefix are known. */
+static bool in_chunks(const FcRegion *r, const void *p, usize size) {
+    uintptr_t addr = (uintptr_t)p;
+    for (const FcChunk *c = r->chunks; c; c = c->next) {
+        uintptr_t base = (uintptr_t)c->data;
+        if (addr < base || addr - base >= c->size) continue;
+        usize offset = addr - base;
+        if (offset % ALIGN || offset >= c->used || size > c->used - offset)
+            fc_panic(FC_LOC, "invalid region chunk range");
+        return true;
+    }
     return false;
 }
 
@@ -391,11 +399,10 @@ static void *bump(FcRegion *r, usize size) {
 }
 
 /* A block of its own from the root, replacing old (the region's) if any. */
-static void *own_block(FcRegion *r, void *old, usize old_size, usize new_size) {
-    FcTaken *t = old ? taken_find(r, old) : NULL;
+static void *own_block(FcRegion *r, FcTaken *t, void *old, usize old_size, usize new_size) {
     void *p;
     if (t) {
-        p = r->root.fn(r->root.ctx, old, old_size, new_size);
+        p = r->root.fn(r->root.ctx, old, t->size, new_size);
         if (p) t->ptr = GONE;
     } else {
         p = r->root.fn(r->root.ctx, NULL, 0, new_size);
@@ -407,10 +414,13 @@ static void *own_block(FcRegion *r, void *old, usize old_size, usize new_size) {
 
 static void *region_fn(void *ctx, void *old, usize old_size, usize new_size) {
     FcRegion *r = ctx;
-    bool taken = old && taken_find(r, old);
-    if (old && !taken && !in_chunks(r, old)) return r->parent.fn(r->parent.ctx, old, old_size, new_size);
+    FcTaken *taken = old ? taken_find(r, old) : NULL;
+    if (taken && taken->size != old_size)
+        fc_panic(FC_LOC, "region block is %zu bytes but was freed or resized as %zu bytes", taken->size, old_size);
+    if (old && !taken && !in_chunks(r, old, old_size))
+        return r->parent.fn(r->parent.ctx, old, old_size, new_size);
     if (new_size == 0) return NULL;
-    if (r->each || taken || new_size > CHUNK_MAX / 4) return own_block(r, old, old_size, new_size);
+    if (r->each || taken || new_size > CHUNK_MAX / 4) return own_block(r, taken, old, old_size, new_size);
     if (old && new_size <= old_size) return old;
     FcChunk *c = r->chunks;
     usize old_need = (old_size + ALIGN - 1) & ~(ALIGN - 1);

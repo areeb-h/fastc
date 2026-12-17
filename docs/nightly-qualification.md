@@ -27,10 +27,20 @@ The internal [ownership tests](../runtime/tests/ownership_guards.h) check
 reference count boundaries, sum tags, consistent decoder element types
 and nested cancellation across a spill. A local tracker measures allocations
 and live blocks across the unwind.
+The [region tests](../runtime/tests/regions.h) cover size and range
+checks, nested routing, table growth and a failed resize followed by a
+successful retry and cleanup.
 
 Build the production compiler with
-`cargo build --locked -p fastc --no-default-features` and run
-`bash scripts/test-json-ownership.sh`. Both release and debug outputs must
+`cargo build --locked -p fastc --no-default-features`. Run
+`python3 scripts/test-ownership-model.py` with each C compiler. The
+script checks seven rejected fixtures against their required diagnostics
+using `check --json-v1`. It runs only the generated legal program.
+Each release and debug run compares 120 array cases and 22 block cases
+against Python values, including every ordering of an indexed write,
+an append and a snapshot. The `--self-test` flag checks the harness alone.
+
+Run `bash scripts/test-json-ownership.sh`. Both release and debug outputs must
 match the nested-array and 3,000-document mutation goldens. Replaying a
 deterministic corpus does not establish coverage of arbitrary documents.
 The [runtime contracts](runtime-architecture.md#ownership-checks-on-the-engineering-branch)
