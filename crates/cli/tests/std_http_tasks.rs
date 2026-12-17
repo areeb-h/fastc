@@ -204,7 +204,9 @@ fn drained(server: Server) -> String {
 
 #[test]
 fn handler_timeout_cancels_and_returns_capacity_before_the_next_request() {
-    let server = limited("deadline", "max_in_flight: 1, handler_timeout_ms: 150", 5000, 2);
+    let source = APP.replace("serve_count(l, count, app)", "serve_count(l, count, app, max_in_flight: 1, handler_timeout_ms: 150)")
+        .replace("    sleep(milliseconds(env(\"NAP_MS\")))", "    sleep(milliseconds(if r.path == \"/late\" then env(\"NAP_MS\") else 1))");
+    let server = start_source("deadline", &source, true, 5000, 3);
     let start = Instant::now();
     let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
@@ -214,7 +216,11 @@ fn handler_timeout_cancels_and_returns_capacity_before_the_next_request() {
     assert_eq!(got.matches("HTTP/1.1").count(), 1);
     assert!(start.elapsed() < Duration::from_secs(2));
     assert!(answer(send(server.port, "/now")).ends_with("now"));
-    assert_eq!(drained(server), "done\n");
+    // A /now response does not remain parked. A sleeping handler must
+    // acquire and hold the sole task slot released by the deadline.
+    let recovered = answer(send(server.port, "/recovered"));
+    assert!(recovered.starts_with("HTTP/1.1 200") && recovered.ends_with("slept at /recovered"), "{recovered}");
+    assert_eq!(drained(server), "finished /recovered\ndone\n");
 }
 
 #[test]
@@ -267,6 +273,34 @@ fn parked(server: &Server, trailing: bool) -> TcpStream {
     }
     assert!(prefix.starts_with(b"HTTP/1.1 200"));
     s
+}
+
+#[test]
+fn disconnect_releases_the_only_task_slot_and_reserved_reply_repeatedly() {
+    const CANCELS: i64 = 3;
+    let source = APP.replace("serve_count(l, count, app)", "serve_count(l, count, app, max_in_flight: 1)")
+        .replace("    sleep(milliseconds(env(\"NAP_MS\")))", "    sleep(milliseconds(if r.path == \"/slow\" then env(\"NAP_MS\") else 1))");
+    // Each /now and each admission refusal consumes a reply; the pipelined
+    // /slow reserves one until disconnect. The last reply is /recovered.
+    let server = start_source("disconnect-slot", &source, true, 15000, 2 * CANCELS + 1);
+    for _ in 0..CANCELS {
+        let mut s = parked(&server, false);
+        // The refusal proves /slow really holds the only slot before we
+        // disconnect; otherwise closing an unstarted request could pass.
+        let busy = answer(send(server.port, "/excess"));
+        assert!(busy.starts_with("HTTP/1.1 503") && busy.to_ascii_lowercase().contains("retry-after: 1"), "{busy}");
+        // Wait for the worker to observe EOF and close its side, rather than
+        // relying on a fixed sleep before testing another admission.
+        s.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut rest = Vec::new();
+        s.read_to_end(&mut rest).unwrap();
+        assert!(rest.is_empty(), "a cancelled handler answered: {:?}", String::from_utf8_lossy(&rest));
+    }
+    let recovered = answer(send(server.port, "/recovered"));
+    assert!(recovered.starts_with("HTTP/1.1 200") && recovered.ends_with("slept at /recovered"), "{recovered}");
+    // The debug process must drain cleanly: no cancelled user body may
+    // continue, and the leak tracker must see all frames released.
+    assert_eq!(drained(server), "finished /recovered\ndone\n");
 }
 
 #[test]
