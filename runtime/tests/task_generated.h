@@ -317,6 +317,7 @@ typedef struct {
     unsigned terminals, steps;
     char value;
     FcPoller *poll;
+    bool deadline;
 } IoArgs;
 typedef struct { IoArgs *args; } IoFrame;
 static void *io_start(void *ptr) {
@@ -346,43 +347,65 @@ static bool io_hook(FcLife *life,FcTaskId id,FcDrivenTask *t,void *context) {
     FcPoller *p=context;
     IoArgs *a=t->args;
     assert(p->life==life && t->step==io_step);
+    if (a->deadline) assert(fc_life_deadline(life,id,100));
     if (fc_poll_arm(p,id,a->fd,EPOLLIN)==0) return true;
     a->error=errno;
     return false;
 }
-static void io_round(bool cancel) {
+static void io_round(unsigned mode) {
     FcLife life;
     FcLifeSlot slots[1];
     FcReadySlot ready[1];
     FcTimerSlot timers[1];
-    size_t heap[1],bytes;
+    size_t heap[1],bytes,deadline_heap[1];
+    FcTimerSlot deadlines[1];
     assert(fc_frame_rounded(sizeof(IoFrame),&bytes));
     FcTaskBudget root={.limit={1,bytes}};
     fc_life_init(&life,slots,ready,timers,heap,1,root.limit);
+    assert(fc_life_init_deadlines(&life,deadlines,deadline_heap));
     FcPoller p;
     FcPollSlot pollslots[1];
     assert(fc_poll_init(&p,&life,pollslots)==0);
     int fd[2];
     assert(socketpair(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0,fd)==0);
-    IoArgs a={.fd=fd[0],.poll=&p};
+    IoArgs a={.fd=fd[0],.poll=&p,.deadline=mode==3};
     FcDrivenTask task={0};
     FcTaskId id;
     assert(fc_driver_admit(&life,&root,root.limit,sizeof(IoFrame),
         &task,&a,io_start,io_step,io_terminal,&id)==FC_ADMIT_OK);
+    if (mode==4) {
+        /* Force ADD failure without invalidating the frame's socket. */
+        assert(close(p.fd)==0);
+        p.fd=-1;
+    }
     assert(fc_driver_dispatch_hooks(&life,NULL,io_hook,&p));
+    if (mode==4) {
+        assert(!p.active && a.error==EINVAL && life.ready.len==1);
+        assert(fc_driver_dispatch_hooks(&life,NULL,io_hook,&p));
+        assert(a.terminals==1 && a.status==FC_DONE && !life.live && !root.used.bytes);
+        assert(close(fd[0])==0 && close(fd[1])==0);
+        return;
+    }
     assert(p.active==1 && slots[id.slot].state==FC_LIFE_EVENT && a.steps==1);
     assert(!fc_driver_dispatch_hooks(&life,NULL,io_hook,&p));
-    if (cancel) assert(fc_poll_cancel(&p,id)==1);
-    else {
-        assert(write(fd[1],"x",1)==1);
+    if (mode==1) assert(fc_poll_cancel(&p,id)==1);
+    else if (mode==3) {
+        assert(fc_life_expire_deadlines(&life,INT64_MAX,fc_poll_before_cancel,&p));
+        /* Deadline is installed by the I/O hook before parking. */
+        assert(!p.active);
+    } else {
+        if (mode==2) assert(shutdown(fd[1],SHUT_WR)==0);
+        else assert(write(fd[1],"x",1)==1);
         struct epoll_event event;
         assert(fc_poll_collect(&p,&event,1,1000)==1);
     }
     assert(!p.active);
     assert(fc_driver_dispatch_hooks(&life,NULL,io_hook,&p));
     assert(a.terminals==1 && a.steps==2 && !a.error);
-    assert(a.status==(cancel?FC_UNWOUND:FC_DONE));
-    if (!cancel) assert(a.value=='x');
+    assert(a.status==((mode==1 || mode==3)?FC_UNWOUND:FC_DONE));
+    if (mode==0) assert(a.value=='x');
+    if (mode==2) assert(a.value==0);
+    assert(!life.deadlines.len);
     assert(!life.live && !root.used.bytes && !root.used.tasks && !task.active);
     assert(fc_poll_close(&p)==0);
     assert(close(fd[0])==0 && close(fd[1])==0);
@@ -443,8 +466,8 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 32; ++i) probe_round(i % 2 != 0);
     for (unsigned i = 0; i < 24; ++i) join_round(i % 3, i % 2 != 0);
     for (unsigned i=0;i<32;++i) wave_round(i%2!=0);
-    for (unsigned i=0;i<64;++i) io_round(i%2!=0);
-    puts("driver socket waits: 64 readiness and cancellation rounds passed");
+    for (unsigned i=0;i<100;++i) io_round(i%5);
+    puts("driver socket waits: 100 readiness, cancellation, EOF, deadline and registration failure rounds passed");
     puts("generated joins: 24 successful, cancelled and impossible-admission scopes passed");
     FcScratchState scratch = {0};
     fc_scratch_exchange(&scratch);
