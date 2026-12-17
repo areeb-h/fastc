@@ -275,8 +275,14 @@ static void deadline_tree(bool indexed) {
         FcTaskId bi=first(&f,ai,&b,20,(FcTaskCost){1,20});
         FcTaskId ci=extra(&f,ai,&c,(FcTaskCost){1,20});
         assert(f.slots[bi.slot].deadline==100 && f.slots[ci.slot].deadline==100);
+        assert(!f.slots[bi.slot].owns_deadline && !f.slots[ci.slot].owns_deadline);
+        if (indexed) assert(f.life.deadlines.len==1);
         dispatch(&f,bi,false);
+        assert(fc_life_deadline(&f.life,bi,100));
+        if (indexed) assert(f.life.deadlines.len==1);
         assert(fc_life_deadline(&f.life,bi,50));
+        assert(f.slots[bi.slot].owns_deadline);
+        if (indexed) assert(f.life.deadlines.len==2);
         assert(fc_life_sleep(&f.life,bi,200));
         dispatch(&f,ci,false);
         assert(fc_life_sleep(&f.life,ci,200));
@@ -284,6 +290,7 @@ static void deadline_tree(bool indexed) {
         assert(!f.life.ready.len);
         assert(fc_life_expire_deadlines(&f.life,50,NULL,NULL));
         dispatch(&f,bi,true); finish(&f,bi);
+        if (indexed) assert(f.life.deadlines.len==1);
         assert(!f.slots[ai.slot].cancelled && !f.slots[ci.slot].cancelled);
         assert(fc_life_expire_deadlines(&f.life,100,NULL,NULL));
         dispatch(&f,ci,true); finish(&f,ci);
