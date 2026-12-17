@@ -50,7 +50,7 @@ pub fn lowering(program: &HProgram, force: bool) -> Vec<Option<Reason>> {
         let mut tasks = std::collections::HashSet::new();
         walk_block(&f.body, &mut |node| {
             if let Node::Expr(HExpr { kind: HExprKind::Builtin(Builtin::TaskCall, args), .. }) = node {
-                for mut a in args {
+                if let Some(mut a) = args.first() {
                     while let HExprKind::Inline { body, .. } = &a.kind {
                         a = body;
                     }

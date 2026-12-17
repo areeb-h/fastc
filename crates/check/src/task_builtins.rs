@@ -2,9 +2,10 @@
 //! declares `= builtin` and calls from its server loop, which runs each
 //! handler as a task of its own. Not exported.
 //!
-//! - `task_call(f(x))`: makes the call; its value when it finished, `none`
+//! - `task_call(f(x), slots, start, timeout, request_bytes, worker_bytes)`
+//!   returns the value when the call finished, `none`
 //!   when it suspended (its task is parked) or couldn't start because
-//!   `max_in_flight` tasks are parked;
+//!   the request or worker limits were reached;
 //! - `task_last()`: the parked task's id, or -1 when none could start;
 //! - `task_resume(T, id)`: runs task `id` on; its value, of type `T`, once
 //!   it has finished;
@@ -29,7 +30,7 @@ impl Checker<'_> {
             return err;
         }
         match (k, given.positional.as_slice()) {
-            (Known::TaskCall, [call]) => {
+            (Known::TaskCall, [call, slots, start, timeout, request, worker]) => {
                 let call = self.expr(cx, call, None);
                 if call.ty.has_error() {
                     return err;
@@ -39,7 +40,16 @@ impl Checker<'_> {
                     return err;
                 }
                 let ty = Ty::Opt(Box::new(call.ty.clone()));
-                (HExprKind::Builtin(Builtin::TaskCall, vec![call]), ty)
+                let mut args = vec![call];
+                for arg in [slots, start, timeout, request, worker] {
+                    let value = self.expr(cx, arg, Some(&Ty::Int));
+                    if value.ty != Ty::Int {
+                        self.err(arg.span, "request task limits and timestamps must be integers", "");
+                        return err;
+                    }
+                    args.push(value);
+                }
+                (HExprKind::Builtin(Builtin::TaskCall, args), ty)
             }
             (Known::TaskResume, [Expr { kind: ast::ExprKind::Name(name), span: tspan }, id]) => {
                 let ty = self.resolve_type(&ast::TypeExpr::Name(name.clone(), *tspan));

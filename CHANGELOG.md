@@ -2,21 +2,21 @@
 
 ## Unreleased
 
-### Added (ADR 0107, slice C2, first part)
+### Bounded HTTP request tasks (experimental, ADR 0107 C2)
 
-- A std.http handler that can reach std.time's `sleep` runs as a request
-  task: while it sleeps it is parked and its worker serves other
-  requests, and it goes on when its timer is due (no new syntax or API;
-  a handler that can't sleep is called as before, and a program where
-  nothing can sleep includes no task runtime). A worker parks at most
-  1,024 handlers; the next request is answered 503 with `retry-after: 1`,
-  never queued. A client that closes its connection cancels its waiting
-  handler, which releases what it holds once, and a handler still
-  waiting at the request deadline (30 s) is cancelled and its connection
-  closed. In `bench/http`'s new `/sleep` route (100 ms), 128
-  connections on two workers get 1,270 requests a second with p99
-  102.7 ms (Fiber v3: 1,267, 102.7 ms). Tests in
-  `crates/cli/tests/std_http_tasks.rs`.
+- A worker can serve other clients while a handler sleeps. Handlers that
+  cannot suspend still run directly. Disconnecting cancels waiting work.
+- Both `serve` overloads, `serve_count`, `serve_workers` and `serve_workers_on`
+  accept `max_in_flight` (1–1024, default 1024), `handler_timeout_ms`
+  (30000), `max_frame_bytes_per_request` (1048576) and
+  `max_worker_frame_bytes` (67108864). Byte limits cover live generated
+  frames. An unbounded recursive suspension chain or insufficient capacity
+  returns 503 with `Retry-After: 1` before the handler starts.
+- A parked handler that reaches its deadline unwinds. The server attempts
+  a 504 response and closes that connection. A running step cannot be
+  preempted. `serve_count` reserves a response for each parked handler.
+- The cloud benchmark in `bench/http/results-cloud-4cpu-c2.md` predates
+  these limits. See ADR 0107 for the conditions and open qualification work.
 
 ## 0.2.9 — 2026-12-16
 

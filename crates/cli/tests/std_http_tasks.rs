@@ -63,18 +63,26 @@ impl Drop for Server {
 impl Server {
     /// Waits for a `serve_count` server to end by itself.
     fn finish(mut self) -> Output {
-        let child = self.child.take().unwrap();
-        child.wait_with_output().unwrap()
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while self.child.as_mut().unwrap().try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "finite server did not drain");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.child.take().unwrap().wait_with_output().unwrap()
     }
 }
 
 /// Builds the app (`--debug` adds ASan, UBSan and the leak tracker) and
 /// runs it; `count` -1 serves until killed.
 fn start(name: &str, debug: bool, nap_ms: u64, count: i64) -> Server {
+    start_source(name, APP, debug, nap_ms, count)
+}
+
+fn start_source(name: &str, source: &str, debug: bool, nap_ms: u64, count: i64) -> Server {
     let dir = std::env::temp_dir().join(format!("fastc-std-http-tasks-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (src, bin) = (dir.join("app.fc"), dir.join("app"));
-    std::fs::write(&src, APP).unwrap();
+    std::fs::write(&src, source).unwrap();
     let mut build = Command::new(env!("CARGO_BIN_EXE_fastc"));
     build.env_remove("FASTC_STRICT").arg("build").arg(&src).arg("-o").arg(&bin);
     if debug {
@@ -179,4 +187,70 @@ fn a_full_task_table_answers_503_and_recovers() {
     // Once the sleepers are answered, slots are free again.
     let again = answer(send(server.port, "/nap-again"));
     assert!(again.starts_with("HTTP/1.1 200"), "{again}");
+}
+
+fn limited(name: &str, options: &str, nap: u64, count: i64) -> Server {
+    let source = APP.replace("serve_count(l, count, app)", &format!("serve_count(l, count, app, {options})"));
+    start_source(name, &source, true, nap, count)
+}
+
+fn drained(server: Server) -> String {
+    let out = server.finish();
+    assert!(out.status.success(), "{:?}: {}", out.status, String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.ends_with("done\n"), "{text}");
+    text
+}
+
+#[test]
+fn handler_timeout_cancels_and_returns_capacity_before_the_next_request() {
+    let server = limited("deadline", "max_in_flight: 1, handler_timeout_ms: 150", 5000, 2);
+    let start = Instant::now();
+    let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    s.write_all(b"GET /late HTTP/1.1\r\nhost: x\r\n\r\nGET /now HTTP/1.1\r\nhost: x\r\n\r\n").unwrap();
+    let got = answer(s);
+    assert!(got.starts_with("HTTP/1.1 504 Gateway Timeout") && got.to_ascii_lowercase().contains("connection: close"), "{got}");
+    assert_eq!(got.matches("HTTP/1.1").count(), 1);
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(answer(send(server.port, "/now")).ends_with("now"));
+    assert_eq!(drained(server), "done\n");
+}
+
+#[test]
+fn one_slot_rejects_a_second_request_then_drains_two_pipelined_replies() {
+    let server = limited("one-slot", "max_in_flight: 1", 450, 3);
+    let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(b"GET /slow HTTP/1.1\r\nhost: x\r\n\r\nGET /now HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
+    std::thread::sleep(Duration::from_millis(60));
+    let busy = answer(send(server.port, "/excess"));
+    assert!(busy.starts_with("HTTP/1.1 503") && busy.to_ascii_lowercase().contains("retry-after: 1"), "{busy}");
+    let got = answer(s);
+    assert_eq!(got.matches("HTTP/1.1 200").count(), 2, "{got}");
+    assert!(got.contains("slept at /slowHTTP/1.1 200") && got.ends_with("now"), "{got}");
+    assert_eq!(drained(server), "finished /slow\ndone\n");
+}
+
+#[test]
+fn frame_limits_reject_before_running_any_user_code() {
+    for (name, option) in [("request-bytes", "max_frame_bytes_per_request: 1"), ("worker-bytes", "max_worker_frame_bytes: 1")] {
+        let source = APP.replace("serve_count(l, count, app)", &format!("serve_count(l, count, app, {option})"))
+            .replace("    label =", "    print(\"started\")\n    label =");
+        let server = start_source(name, &source, true, 10, 1);
+        let busy = answer(send(server.port, "/too-large"));
+        assert!(busy.starts_with("HTTP/1.1 503") && busy.to_ascii_lowercase().contains("retry-after: 1"), "{busy}");
+        assert_eq!(drained(server), "done\n");
+    }
+}
+
+#[test]
+fn serve_count_reserves_the_final_reply_for_a_parked_task() {
+    let server = start("one-reply", true, 300, 1);
+    let slow = send(server.port, "/slow");
+    std::thread::sleep(Duration::from_millis(50));
+    let extra = send(server.port, "/now");
+    assert!(answer(slow).ends_with("slept at /slow"));
+    assert!(answer(extra).is_empty());
+    assert_eq!(drained(server), "finished /slow\ndone\n");
 }

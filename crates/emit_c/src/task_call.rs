@@ -20,7 +20,7 @@ impl Gen<'_> {
         let linked = self.tasks_linked();
         let int = |g: &mut Self, c: &str| g.materialize(&Ty::Int, c.to_string(), false);
         match b {
-            Builtin::TaskCall => self.task_call(&args[0], ty),
+            Builtin::TaskCall => self.task_call(&args[0], &args[1..], ty),
             Builtin::TaskResume => self.task_resume(&args[0], ty),
             Builtin::TaskCancel => {
                 let id = self.expr(&args[0]);
@@ -39,7 +39,7 @@ impl Gen<'_> {
         }
     }
 
-    fn task_call(&mut self, call: &HExpr, ty: &Ty) -> V {
+    fn task_call(&mut self, call: &HExpr, limits: &[HExpr], ty: &Ty) -> V {
         // A call of a function value may come with its arguments bound to
         // locals first.
         if let HExprKind::Inline { binds, body } = &call.kind {
@@ -50,7 +50,7 @@ impl Gen<'_> {
                     self.line(format!("{} {n} = {}; (void){n};", self.ctype(&x.ty), v.c));
                 }
             }
-            return self.task_call(body, ty);
+            return self.task_call(body, limits, ty);
         }
         let HExprKind::Call(idx, cargs) = &call.kind else { unreachable!("function values are calls after defunctionalization") };
         if !self.resumable.get(*idx).copied().unwrap_or(false) {
@@ -59,6 +59,7 @@ impl Gen<'_> {
             let some = self.opt_some(ty, &o);
             return self.materialize(ty, some, true);
         }
+        self.http_roots.insert(*idx);
         self.referenced_functions.insert(*idx);
         let callee = &self.prog.fns[*idx];
         let name = fn_name(callee);
@@ -68,8 +69,10 @@ impl Gen<'_> {
         let zero = self.zero(ty);
         self.line(format!("{} {r} = {zero};", self.ctype(ty)));
         self.line(format!("int64_t {id} = -1;"));
-        // Started only when a slot is free for it, should it suspend.
-        self.line("if (fc_task_room()) {");
+        // These are private std.http arguments (integer locals and fields).
+        let limits: Vec<_> = limits.iter().map(|e| self.expr(e).c).collect();
+        let [slots, start, timeout, request, worker] = limits.as_slice() else { unreachable!() };
+        self.line(format!("if (fc_http_reserve(fc_http_cost_{idx}, {slots}, {request}, {worker})) {{"));
         self.indent += 1;
         // The first step borrows the arguments, as a direct call does; a
         // task that is parked takes a reference to each, as it may outlive
@@ -77,11 +80,12 @@ impl Gen<'_> {
         let args: Vec<String> = vals.iter().map(|v| v.c.clone()).collect();
         self.line(format!("FcTask {ft}; FcAlloc {al} = fc_rt_al;"));
         self.line(format!("FcTask *{outer} = fc_task_begin(&{ft});"));
+        self.line(format!("{ft}.reserve = fc_http_cost_{idx};"));
         self.line(format!("void *{fr} = {name}__start({});", args.join(", ")));
         self.line(format!("int {rc} = {name}__step({fr});"));
         let some = self.opt_some(ty, &format!("{name}__take({fr})"));
-        self.line(format!("if ({rc} == FC_DONE) {{ fc_tasks.task = {outer}; {r} = {some}; }}"));
-        self.line(format!("else {{ {name}__reparam({fr}); {id} = fc_task_park(&{ft}, {outer}, {fr}, {name}__step, {name}__take_into, {name}__unparam, {name}__free, {al}); }}"));
+        self.line(format!("if ({rc} == FC_DONE) {{ {r} = {some}; fc_http_release(&{ft}); fc_tasks.task = {outer}; }}"));
+        self.line(format!("else {{ {ft}.deadline = fc_http_deadline({start}, {timeout}); {name}__reparam({fr}); {id} = fc_task_park(&{ft}, {outer}, {fr}, {name}__step, {name}__take_into, {name}__unparam, {name}__free, {al}); }}"));
         self.indent -= 1;
         self.line("}");
         self.line(format!("fc_tasks.last = {id};"));

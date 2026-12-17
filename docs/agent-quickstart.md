@@ -884,7 +884,16 @@ on the command line and reports the errors.
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
 after n answers. `serve_workers(address, port, workers, setup)` serves from worker processes (0: one per
 core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open databases there, not in main.
-Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns.
+Workers share no application state. SIGTERM or SIGINT stops them and the call returns.
+For request tasks (experimental), use `serve(l, app, max_in_flight: 64, handler_timeout_ms: 2000)`.
+The same options work on route tables, `serve_count`, `serve_workers` and `serve_workers_on`.
+Each worker permits 1–1024 parked handlers (default 1024). The handler timeout defaults to 30000 ms.
+A resumable handler reserves its largest sequential frame chain before entry. Defaults are
+`max_frame_bytes_per_request: 1048576` and `max_worker_frame_bytes: 67108864`.
+Timeouts and byte ceilings must be positive. These limits exclude buffers and application data.
+Insufficient room or an unbounded recursive suspension chain gives 503 with `Retry-After: 1`.
+Expiry while parked cancels the handler and attempts a 504 before closing. Running steps cannot be interrupted.
+A timeout does not undo effects. Never retry a write solely because the client received a timeout.
 A port in use fails with `AddressInUse`, from `listen` or `serve_workers`; no other process can share the port. To bind before serving, for example to learn the port chosen for port 0 or to report a taken port before opening anything, `w = listen_workers(address, port, workers: 0)?` binds the workers' sockets, `port(w)` gives the port, and `serve_workers_on(w, setup)` or `serve(routes: …, state: …, errors: …, listener: w)` serves them; don't probe a port by binding and closing it first, which races another process. `handler: fn(Request) -> Response`, usually a lambda reading your state:
 `serve(l, r => app(db, r))`. `Request(method, path, query, headers: [(str, str)], body: [byte])`, header
 names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /

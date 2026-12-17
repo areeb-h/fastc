@@ -10,8 +10,8 @@
  *
  * C1 has one root task per thread and one suspension point that waits,
  * std.time's sleep: when the root waits, nothing else can run, so the run
- * loop sleeps until the timer is due. The scheduler with timers and epoll
- * that runs many tasks is slice C2.
+ * loop sleeps until the timer is due. In std.http (C2) each parked
+ * request instead shares its worker's timer queue and event loop.
  *
  * This header is included only by programs that contain a function that can
  * suspend, so a program that can't links none of it. Everything here is
@@ -73,7 +73,7 @@ static struct {
 #endif
 } fc_task_state;
 
-#ifdef FC_TASK_FRAME_BUDGET
+#if defined(FC_TASK_FRAME_BUDGET) || defined(FC_HTTP_FRAME_BUDGET)
 /* Exactly the allocation size used by C1: at least 16 bytes, rounded
  * upwards to 16. Do not allow overflow even for hostile size inputs. */
 static inline bool fc_frame_rounded(size_t size, size_t *bytes) {
@@ -87,9 +87,16 @@ static inline bool fc_frame_can_charge(size_t bytes, size_t used, size_t limit) 
 }
 #endif
 
+#ifdef FC_HTTP_FRAME_BUDGET
+static inline void fc_http_frame_account(size_t size, bool allocate);
+#endif
+
 /* Frames: one allocation per call that can suspend, with the frame's exact
  * layout known at compile time. */
 static inline __attribute__((unused)) void *fc_frame_alloc(size_t size) {
+#ifdef FC_HTTP_FRAME_BUDGET
+    fc_http_frame_account(size, true);
+#endif
 #ifdef FC_TASK_FRAME_BUDGET
     if (fc_task_state.budgeted) {
         size_t bytes;
@@ -122,6 +129,9 @@ static inline __attribute__((unused)) void *fc_frame_alloc(size_t size) {
 }
 
 static inline __attribute__((unused)) void fc_frame_free(void *p, size_t size) {
+#ifdef FC_HTTP_FRAME_BUDGET
+    fc_http_frame_account(size, false);
+#endif
 #ifdef FC_TASK_FRAME_BUDGET
     if (fc_task_state.budgeted) {
         size_t bytes;
@@ -167,6 +177,10 @@ typedef struct FcTask {
     void (*unparam)(void *);        /* releases the parameters the task owns */
     void (*free)(void *);           /* frees an unwound frame */
     int64_t due;                    /* when its sleep ends, if `timed` */
+#ifdef FC_HTTP_FRAME_BUDGET
+    size_t reserve, charged;        /* rounded live suspension frames */
+    int64_t deadline;               /* absolute monotonic nanoseconds */
+#endif
     uint64_t ticket;                /* of the task's armed timer, 0 when none */
     unsigned depth;                 /* of the fc_task_run that parked it */
     bool used, cancelled, timed;
@@ -185,6 +199,9 @@ static struct {
     FcTimers timers;
     size_t *free_ids, nfree, count;
     uint64_t tickets;
+#ifdef FC_HTTP_FRAME_BUDGET
+    size_t reserved;                /* sum of request reservations on this worker */
+#endif
     int64_t last;                   /* the id the last task_call parked, or -1 */
 } fc_tasks;
 
@@ -309,6 +326,52 @@ static inline __attribute__((unused)) bool fc_task_room(void) {
     return fc_tasks.count < FC_TASK_MAX;
 }
 
+#ifdef FC_HTTP_FRAME_BUDGET
+/* A worker owns this ledger on its event loop thread. Reserve the full
+ * sequential chain before __start, including requests that finish on
+ * their first step. The compiler emits no ledger for direct-only servers. */
+static inline size_t fc_http_chain_add(size_t frame, size_t child) {
+    size_t own;
+    if (!fc_frame_rounded(frame, &own) || child > SIZE_MAX - own) return SIZE_MAX;
+    return own + child;
+}
+
+static inline bool fc_http_reserve(size_t chain, int64_t slots, int64_t request, int64_t worker) {
+    if (!fc_task_room() || slots <= 0 || fc_tasks.count >= (uint64_t)slots ||
+        !chain || chain == SIZE_MAX || request <= 0 || worker <= 0 ||
+        chain > (uint64_t)request || chain > SIZE_MAX - fc_tasks.reserved ||
+        fc_tasks.reserved + chain > (uint64_t)worker) return false;
+    fc_tasks.reserved += chain;
+    return true;
+}
+
+static inline void fc_http_release(FcTask *t) {
+    if (!t->reserve || t->charged || t->reserve > fc_tasks.reserved)
+        fc_panic(__FILE__, __LINE__, "request frame ledger mismatch");
+    fc_tasks.reserved -= t->reserve;
+    t->reserve = 0;
+}
+
+static inline void fc_http_frame_account(size_t size, bool allocate) {
+    FcTask *t = fc_tasks.task;
+    if (!t) return;
+    size_t bytes;
+    if (!fc_frame_rounded(size, &bytes) ||
+        (allocate ? !fc_frame_can_charge(bytes, t->charged, t->reserve) : bytes > t->charged))
+        fc_panic(__FILE__, __LINE__, "request frame reservation mismatch");
+    t->charged = allocate ? t->charged + bytes : t->charged - bytes;
+}
+
+/* start_ms is the same timestamp the server compares before resuming.
+ * Saturate an unrepresentable far-future deadline instead of wrapping. */
+static inline int64_t fc_http_deadline(int64_t start_ms, int64_t timeout_ms) {
+    const int64_t scale = INT64_C(1000000);
+    if (start_ms < 0 || timeout_ms <= 0) fc_panic(__FILE__, __LINE__, "invalid request timer");
+    if (timeout_ms > INT64_MAX / scale - start_ms) return INT64_MAX;
+    return (start_ms + timeout_ms) * scale;
+}
+#endif
+
 /* A task's first step runs on `t`, on the caller's stack. */
 static inline __attribute__((unused)) FcTask *fc_task_begin(FcTask *t) {
     FcTask *outer = fc_tasks.task;
@@ -328,7 +391,11 @@ static inline __attribute__((unused)) FcTask *fc_task_at(int64_t id) {
 static __attribute__((unused)) void fc_task_arm(int64_t id) {
     FcTask *t = fc_task_at(id);
     t->ticket = ++fc_tasks.tickets;
-    if (!fc_timers_arm(&fc_tasks.timers, (size_t)id, t->ticket, t->timed ? t->due : 0))
+    int64_t due = t->timed ? t->due : 0;
+#ifdef FC_HTTP_FRAME_BUDGET
+    if (due > t->deadline) due = t->deadline;
+#endif
+    if (!fc_timers_arm(&fc_tasks.timers, (size_t)id, t->ticket, due))
         fc_panic(__FILE__, __LINE__, "a task's timer could not be armed (this is a runtime bug)");
     t->timed = false;
 }
@@ -395,6 +462,9 @@ static inline __attribute__((unused)) void fc_task_leave(FcTask *t, FcTask *root
 static __attribute__((unused)) void fc_task_close(int64_t id) {
     FcTask *t = fc_task_at(id);
     if (t->ticket) fc_timers_cancel(&fc_tasks.timers, (size_t)id, t->ticket);
+#ifdef FC_HTTP_FRAME_BUDGET
+    fc_http_release(t);
+#endif
     t->used = false;
     fc_tasks.free_ids[fc_tasks.nfree++] = (size_t)id;
     fc_tasks.count--;
@@ -406,14 +476,15 @@ static __attribute__((unused)) int fc_task_resume(int64_t id, void *out) {
     FcTask root;
     FcTask *t = fc_task_enter(id, &root);
     int rc = t->step(t->frame);
-    fc_task_leave(t, &root);
     if (rc == FC_WAIT) {
+        fc_task_leave(t, &root);
         fc_task_arm(id);
         return FC_WAIT;
     }
     if (rc != FC_DONE) fc_panic(__FILE__, __LINE__, "a task unwound without being cancelled (this is a compiler bug)");
     t->unparam(t->frame);
     t->take(t->frame, out);
+    fc_task_leave(t, &root);
     fc_task_close(id);
     return FC_DONE;
 }
@@ -430,11 +501,11 @@ static __attribute__((unused)) void fc_task_cancel(int64_t id) {
     FcTask root;
     fc_task_enter(id, &root);
     int rc = t->step(t->frame);
-    fc_task_leave(t, &root);
     if (rc != FC_UNWOUND)
         fc_panic(__FILE__, __LINE__, "a cancelled task didn't unwind (this is a compiler bug)");
     t->unparam(t->frame);
     t->free(t->frame);
+    fc_task_leave(t, &root);
     fc_task_close(id);
 }
 
@@ -460,7 +531,7 @@ static __attribute__((unused)) int64_t fc_task_wait_us(void) {
     int64_t due;
     if (!fc_timers_next(&fc_tasks.timers, &due)) return -1;
     int64_t left = due - fc_task_now();
-    return left <= 0 ? 0 : (left + 999) / 1000;
+    return left <= 0 ? 0 : left / 1000 + (left % 1000 != 0);
 }
 
 /* A step suspends at resume point `k`; it continues there when stepped. */

@@ -221,3 +221,7 @@ done
     printf '%s / std.http server and request tasks\n' "$cc"
     CC="$cc" timeout 360s cargo test --locked -p fastc --test std_http --test std_http_tasks -- --test-threads=1
 )
+CC="$cc" cargo test --locked -p fastc --bin fastc std_docs::tests
+target/debug/fastc check examples/recipes/library_api.fc
+CC="$cc" target/debug/fastc test examples/recipes/library_api.fc
+target/debug/fastc fmt --check examples/recipes/library_api.fc

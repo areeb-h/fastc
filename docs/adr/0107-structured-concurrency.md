@@ -4,9 +4,8 @@
   the same day (*Revision 1* and *Revision 2* at the end). The owner kept
   the syntax of section 3 (`parallel`, `limit`, `timeout`, `deadline`).
   Slice C1 is implemented (2026-12-15; *C1 implementation record* at the
-  end). Slice C2's request tasks in std.http are implemented on branch
-  `claude/c2-http` (2026-12-17; *C2 implementation record, first part* at
-  the end): a handler that sleeps is parked and its worker serves others.
+  end). The engineering branch includes C2's request tasks in std.http,
+  admission limits and handler deadlines (see the C2 records below).
   The rest of C2 is open. No concurrency capability is promoted until its
   slice's acceptance gate (sections 11 and *Slices*) passes.
 - **Date:** 2026-12-15
@@ -962,7 +961,7 @@ split translation units keep the direct lowering.
 
 ## C2 implementation record, first part (2026-12-17)
 
-Request tasks in std.http are implemented, on branch `claude/c2-http`, with
+This historical record describes request tasks at `claude/c2-http` 52a0155c, with
 no new syntax and no public API. Not yet the whole of slice C2: the parts
 built and measured are below, and the rest is listed at the end.
 
@@ -1027,7 +1026,7 @@ the leak tracker; 503 when full); the goldens; and
 covers std.http's loop and found that a run unwinding left its parked
 tasks.
 
-Not done yet in C2: budgets, chain reserves and the worker budget (section
+Open at 52a0155c: budgets, chain reserves and the worker budget (section
 6); background closes (section 5.4); `max_in_flight` and the request
 budgets as std.http options; the fairness counter (section 7); section 10's
 admission regressions; std.net and std.http I/O suspending inside a
@@ -1035,3 +1034,48 @@ handler (only `sleep` suspends); an answer (rather than a closed
 connection) when a handler passes the deadline; and a concurrency gate on
 a quieter machine for the 2% target. A half-closed client cancels its
 handler, as it can't be told from one that has gone.
+
+## C2 engineering integration (2026-12-17)
+
+The engineering branch adopted 52a0155c in 5431129d. The existing Fastc
+server loop owns request tasks. The C listener remains an independent
+test fixture. Its shared-socket hints do not balance Linux workers with
+separate listening queues. The first-part measurements above predate this
+integration and cannot qualify it.
+
+Both forms of `serve`, `serve_count`, `serve_workers` and `serve_workers_on`
+accept the following optional trailing arguments. Validation runs before
+the server loop or worker supervisor starts.
+
+| Argument | Default | Meaning |
+|---|---:|---|
+| `max_in_flight` | 1024 | Per-worker request slots, 1 through 1024 |
+| `handler_timeout_ms` | 30000 | Positive cooperative timeout in milliseconds |
+| `max_frame_bytes_per_request` | 1048576 | Positive byte ceiling for a resumable call chain |
+| `max_worker_frame_bytes` | 67108864 | Positive aggregate byte ceiling for those reservations |
+
+The compiler records child frame starts as it emits them. It computes
+the rounded C frame sizes in leaf-first order at program startup and
+keeps one bound per resumable handler. Sibling calls reuse the same
+reservation. An unbounded recursive chain or an over-budget request
+gets 503 with `Retry-After: 1` before the handler runs. A direct handler
+needs no task. Each started task checks its live frame charges against
+its reservation until completion or cancellation. These are bounds on
+generated heap frames, excluding native stacks, allocator caches, socket
+buffers, user allocations and foreign code. Each request has one root.
+Nested parallel scopes and their separate task budgets are still open.
+
+The worker arms one timer for the earlier of the next sleep and the
+original handler deadline. A tie cancels the handler. Later pipelined
+input does not renew that deadline. A timeout attempts a 504, discards
+later requests on that connection and closes after flushing. Running
+code remains cooperative and completed effects are not rolled back.
+The 30 s bound on receiving a whole request is independent. Poll failure
+unwinds the worker's parked requests. A finite server counts each parked
+request against its remaining replies and gives the slot back on cancellation.
+
+Each loop turn processes up to 64 ready timers and up to 64 accepts per
+listener event (one on a shared socket). A due timer keeps the next
+poll nonblocking. This gives sockets and timers turns under load. It
+does not yield at arbitrary loop back-edges. Background closes, suspending
+I/O inside handlers and the controlled performance gate remain open.

@@ -1,7 +1,7 @@
-//! Research-only C1 heap-frame chain bounds. The final C layouts, not
+//! Heap-frame chain bounds for the C1 research probe and C2 request tasks. The final C layouts, not
 //! estimates of HIR types, supply the weights. This is not the structured
 //! scope/permit proof of ADR 0107 C3, and does not bound application memory.
-//! No work is performed on ordinary emission paths.
+//! Only servers with resumable handlers need production cost tables.
 use super::*;
 use fastc_check::visit::by_ref::{walk_block, Node};
 use std::collections::VecDeque;
@@ -39,6 +39,49 @@ pub fn finite_order(edges: &[Vec<usize>], unknown: &[bool]) -> Vec<usize> {
         }
     }
     order
+}
+
+/// For real HTTP admission, use precisely the child allocations emitted by
+/// suspending_call. Direct C calls have no task frame. The research oracle
+/// below has a different contract and also rejects opaque foreign work.
+/// A cycle has no proven finite bound. Refuse it before calling the handler.
+pub(super) fn http(prog: &HProgram, roots: &std::collections::BTreeSet<usize>,
+    starts: &[(usize, usize)], protos: &mut String, out: &mut String) {
+    let n = prog.fns.len();
+    let mut edges = vec![Vec::new(); n];
+    for &(parent, child) in starts {
+        edges[parent].push(child);
+    }
+    let order = finite_order(&edges, &vec![false; n]);
+    let mut known = vec![false; n];
+    for &i in &order { known[i] = true; }
+    let mut needed = vec![false; n];
+    for &root in roots {
+        needed[root] = known[root];
+        let _ = writeln!(protos, "static size_t fc_http_cost_{root};");
+    }
+    for &i in order.iter().rev() {
+        if needed[i] {
+            for &j in &edges[i] { needed[j] = true; }
+        }
+    }
+    // Startup runs once on the main thread before any worker is started.
+    // Only root costs survive. No call-graph traversal on the request path.
+    out.push_str("\nstatic void fc_http_init_costs(void) {\n");
+    for i in order {
+        if !needed[i] { continue; }
+        let _ = writeln!(out, "    size_t cost_{i} = 0;");
+        for &j in &edges[i] {
+            let _ = writeln!(out, "    if (cost_{j} > cost_{i}) cost_{i} = cost_{j};");
+        }
+        let name = fn_name(&prog.fns[i]);
+        let _ = writeln!(out, "    cost_{i} = fc_http_chain_add(sizeof({name}__frame), cost_{i});");
+    }
+    for &i in roots {
+        let cost = if known[i] { format!("cost_{i}") } else { "SIZE_MAX".to_string() };
+        let _ = writeln!(out, "    fc_http_cost_{i} = {cost};");
+    }
+    out.push_str("}\n");
 }
 
 /// The C1 frame lowering holds at most one child call at a time. Thus

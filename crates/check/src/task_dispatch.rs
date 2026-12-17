@@ -25,7 +25,7 @@ pub(crate) fn run(prog: &mut HProgram, first_dispatch: usize) {
         walk_block(&mut body, &mut |n| {
             let NodeMut::Expr(e) = n else { return };
             let HExprKind::Builtin(Builtin::TaskCall, args) = &mut e.kind else { return };
-            if let Some(direct) = split(&prog.fns, first_dispatch, &mut locals, &args[0], &e.ty) {
+            if let Some(direct) = split(&prog.fns, first_dispatch, &mut locals, &args[0], &args[1..], &e.ty) {
                 *e = direct;
             }
         });
@@ -36,10 +36,10 @@ pub(crate) fn run(prog: &mut HProgram, first_dispatch: usize) {
 
 /// `call`'s task call with the dispatch's match moved out, or None when
 /// `call` isn't a call of a dispatch function that can be split.
-fn split(fns: &[HFn], first_dispatch: usize, locals: &mut Vec<Local>, call: &HExpr, ty: &Ty) -> Option<HExpr> {
+fn split(fns: &[HFn], first_dispatch: usize, locals: &mut Vec<Local>, call: &HExpr, limits: &[HExpr], ty: &Ty) -> Option<HExpr> {
     // The checker may bind the arguments first.
     if let HExprKind::Inline { binds, body } = &call.kind {
-        let inner = split(fns, first_dispatch, locals, body, ty)?;
+        let inner = split(fns, first_dispatch, locals, body, limits, ty)?;
         return Some(HExpr { kind: HExprKind::Inline { binds: binds.clone(), body: Box::new(inner) }, ty: ty.clone() });
     }
     let HExprKind::Call(d, args) = &call.kind else { return None };
@@ -57,7 +57,13 @@ fn split(fns: &[HFn], first_dispatch: usize, locals: &mut Vec<Local>, call: &HEx
     let binds: Vec<(LocalId, HExpr)> = dispatch.params.iter().zip(args).map(|(&p, a)| (map(p), a.clone())).collect();
     let param = |p: LocalId| HExpr { kind: HExprKind::Local(map(p)), ty: dispatch.locals[p].ty.clone() };
     let whole = HExpr { kind: HExprKind::Call(*d, dispatch.params.iter().map(|&p| param(p)).collect()), ty: call.ty.clone() };
-    let task = |c: HExpr| HExpr { kind: HExprKind::Builtin(Builtin::TaskCall, vec![c]), ty: ty.clone() };
+    // The limit expressions belong to the caller. Only the chosen arm
+    // evaluates them, after the dispatch arguments have been bound.
+    let task = |c: HExpr| {
+        let mut args = vec![c];
+        args.extend_from_slice(limits);
+        HExpr { kind: HExprKind::Builtin(Builtin::TaskCall, args), ty: ty.clone() }
+    };
     let mut split_arms = Vec::new();
     for arm in arms {
         let HArmBody::Expr(body) = &arm.body else { return None };

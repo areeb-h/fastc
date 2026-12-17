@@ -66,6 +66,7 @@ impl Gen<'_> {
 
     /// A call `e` to resumable function `idx` from a resumable function.
     pub(crate) fn suspending_call(&mut self, e: &HExpr, idx: usize, args: &[HExpr]) -> V {
+        self.frame_edges.push((self.frame_parent, idx));
         let ty = &e.ty;
         let blocks = self.owned_blocks.get(&(e as *const HExpr as usize)).cloned().unwrap_or_default();
         let name = fn_name(&self.prog.fns[idx]);
