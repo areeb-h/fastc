@@ -225,7 +225,8 @@ done
     # full worker suite also needs a host with PID namespace support.
     CC="$cc" timeout 120s cargo test --locked --no-default-features -p fastc \
         --test std_http_workers -- a_listener_bound_first_is_served_by_every_worker \
-        binding_twice_or_naming_a_port_with_a_listener_is_refused --test-threads=1
+        binding_twice_or_naming_a_port_with_a_listener_is_refused \
+        route_task_limit_is_local_to_each_worker_and_recovers --test-threads=1
 )
 CC="$cc" cargo test --locked --no-default-features -p fastc --bin fastc std_docs::tests
 target/debug/fastc check examples/recipes/library_api.fc
@@ -234,11 +235,3 @@ CC="$cc" timeout 240s cargo test --locked --no-default-features -p fastc \
     --test embedded_examples -- embedded_recipes_check_run_and_pass_their_tests
 python3 scripts/check-status.py target/debug/fastc
 target/debug/fastc fmt --check examples/recipes/library_api.fc
-
-# List the tracked references reviewers need to check when limits or
-# entry points change, including docs outside the standard library.
-if [[ ${GITHUB_ACTIONS:-} == true && $cc == gcc ]]; then
-    echo 'HTTP request task documentation inventory'
-    git grep -ilE 'serve_count|serve_workers|max_in_flight|handler_timeout_ms|max_(worker_)?frame_bytes|request tasks|suspending handlers' \
-        -- '*.md' '*.mdx' '*.txt' '*.json' '*.fc' '*.rs' '*.html' '*.ts' '*.tsx' '*.c' '*.h'
-fi

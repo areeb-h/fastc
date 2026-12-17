@@ -448,3 +448,103 @@ fn binding_twice_or_naming_a_port_with_a_listener_is_refused() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("give those to `listen_workers`"), "{stderr}");
 }
+
+/// Keep two connections to each worker. Counting random new connections
+/// would test the kernel's distribution instead of admission per worker.
+#[test]
+#[cfg(target_os = "linux")]
+fn route_task_limit_is_local_to_each_worker_and_recovers() {
+    use std::collections::BTreeMap;
+    use std::io::{BufRead, BufReader};
+
+    const SOURCE: &str = r#"import std.http.{Request, Response, Route, text, get, serve, listen_workers, port}
+import std.time.{sleep, milliseconds}
+
+extern "unistd.h" {
+    fn getpid() -> c_int
+}
+
+fn me(s: int, r: Request, p: [str]) -> Response {
+    if r.path == "/wait" {
+        sleep(milliseconds(600))
+    }
+    text(200, "{s}")
+}
+
+fn routes() -> [Route[int, str]] = [get("/", me), get("/wait", me)]
+
+fn main() {
+    w = listen_workers("127.0.0.1", 0, workers: 4) catch e => panic("listen_workers: {e}")
+    print("{port(w)}")
+    serve(routes: routes(), state: () => getpid().to(int), errors: e => text(500, e), listener: w, max_in_flight: 1, handler_timeout_ms: 3000) catch e => panic("serve: {e}")
+}
+"#;
+    const WHO: &[u8] = b"GET / HTTP/1.1\r\nhost: x\r\n\r\n";
+    const HOLD: &[u8] = b"GET /wait HTTP/1.1\r\nhost: x\r\n\r\n";
+    type Socket = BufReader<TcpStream>;
+
+    fn reply(s: &mut Socket, status: u16) -> String {
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert!(s.read_line(&mut headers).unwrap() > 0 && headers.len() <= 4096, "{headers}");
+        }
+        assert!(headers.starts_with(&format!("HTTP/1.1 {status} ")), "{headers}");
+        let headers = headers.to_ascii_lowercase();
+        if status == 503 {
+            assert!(headers.contains("\r\nretry-after: 1\r\n"), "{headers}");
+        }
+        let len: usize = headers.lines().find_map(|l| l.strip_prefix("content-length: ")).unwrap().parse().unwrap();
+        assert!(len <= 1024);
+        let mut body = vec![0; len];
+        s.read_exact(&mut body).unwrap();
+        String::from_utf8(body).unwrap()
+    }
+
+    struct Supervisor(Option<Child>);
+    impl Drop for Supervisor {
+        fn drop(&mut self) {
+            if let Some(child) = self.0.as_mut() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    let app = build_source("route-limit", SOURCE);
+    let mut parent = Supervisor(Some(Command::new(&app.bin).stdout(Stdio::piped()).spawn().unwrap()));
+    let mut line = String::new();
+    let mut stdout = BufReader::new(parent.0.as_mut().unwrap().stdout.take().unwrap());
+    stdout.read_line(&mut line).unwrap();
+    let port = line.trim().parse::<u16>().unwrap();
+    let mut by_pid: BTreeMap<u32, Vec<Socket>> = BTreeMap::new();
+    for _ in 0..128 {
+        let mut s = BufReader::new(TcpStream::connect(("127.0.0.1", port)).unwrap());
+        s.get_ref().set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.get_mut().write_all(WHO).unwrap();
+        let pid = reply(&mut s, 200).parse::<u32>().unwrap();
+        let pair = by_pid.entry(pid).or_default();
+        if pair.len() < 2 { pair.push(s); }
+        if by_pid.len() == 4 && by_pid.values().all(|p| p.len() == 2) { break; }
+    }
+    assert_eq!(by_pid.len(), 4);
+    assert!(by_pid.values().all(|p| p.len() == 2));
+    // The first reply in each pipeline acknowledges the worker's turn.
+    // One waiting handler must fit independently on all four workers.
+    let pipeline = [WHO, HOLD].concat();
+    for pair in by_pid.values_mut() {
+        pair[0].get_mut().write_all(&pipeline).unwrap();
+    }
+    for (pid, pair) in &mut by_pid {
+        assert_eq!(reply(&mut pair[0], 200), pid.to_string());
+        pair[1].get_mut().write_all(HOLD).unwrap();
+        reply(&mut pair[1], 503);
+    }
+    for (pid, pair) in &mut by_pid {
+        assert_eq!(reply(&mut pair[0], 200), pid.to_string());
+        pair[1].get_mut().write_all(WHO).unwrap();
+        assert_eq!(reply(&mut pair[1], 200), pid.to_string());
+    }
+    drop(by_pid);
+    let child = parent.0.take().unwrap();
+    signal(child.id(), "-TERM");
+    assert!(finish(child).status.success());
+}

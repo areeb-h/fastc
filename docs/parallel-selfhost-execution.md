@@ -766,10 +766,29 @@ server with research controls disabled for the HTTP tests. Repeat both
 commands with `CC=clang`. The preconnected burst verifies response bodies
 and prints elapsed time. It is a concurrency check, not a throughput gate.
 
+At [fb5472c7](https://github.com/areeb-h/fastc/actions/runs/50014078742)
+the two generated-frame jobs passed 11 server tests, 11 request-task
+tests, two worker tests, four documentation tests and the embedded recipe
+check. All 109 status entries agreed. One worker answered 128 preconnected
+requests with a 100 ms sleep each in 102.87 ms on GCC and 103.18 ms on
+Clang, one batch per shared runner. The runtime jobs passed the 102,400
+reservation test in both profiles with both compilers.
+
+The additional route-table test in `crates/cli/tests/std_http_workers.rs`
+keeps two sockets per worker, identified by PID. Four workers can each
+park a request when `max_in_flight` is one. The other socket must get 503
+with a retry hint and then succeed on the same worker when its slot is
+free. This tests per-worker admission independently of how the kernel
+distributes new TCP connections.
+
 The API review covers server and worker declarations, ADRs 0046, 0048
 and 0107, the feature matrix, roadmap, stability guide, quickstart,
 embedded recipe and generated std documentation. The new options use
 existing named integer arguments. Syntax, editor grammar, CLI flags and
 diagnostic schemas stay unchanged. API discovery reads the declarations
-from std.http. Its capability remains experimental. A full release audit,
+from std.http. Its capability remains experimental. The GCC job at
+fb5472c7 listed tracked references to the entry points, limits and
+request tasks across the checkout. Website onboarding files are pinned
+to v0.2.9, and benchmark reports describe earlier runs. Neither describes
+the new options. A full release audit,
 security review and controlled performance checks are still required.
