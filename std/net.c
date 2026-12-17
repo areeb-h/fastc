@@ -401,6 +401,25 @@ static inline __attribute__((unused)) int fastc_net_poller(void) {
 #endif
 }
 
+/* A parked HTTP request already has a registered socket. When later
+ * input arrives, keep the unread bytes in TCP and watch only for a
+ * disconnect. This worker arms the hint for the immediately following
+ * watch of the same positive token. Ordinary read:false is unchanged.
+ * kqueue keeps the original buffered read path. */
+#ifndef __APPLE__
+static _Thread_local int64_t fastc_net_defer_token;
+#endif
+
+static inline __attribute__((unused)) bool fastc_net_defer_next_read(int64_t token) {
+#ifdef __APPLE__
+    (void)token;
+    return false;
+#else
+    fastc_net_defer_token = token > 0 ? token : 0;
+    return fastc_net_defer_token != 0;
+#endif
+}
+
 /* Watches `fd` for reading when `read` is set, and for writing when
  * `write` is; a second call replaces the first. Polling is level-triggered,
  * so a socket its owner has stopped reading is watched without `read`, or
@@ -418,6 +437,15 @@ static inline __attribute__((unused)) int fastc_net_watch(int poller, int fd, in
     if (kevent(poller, &ch[1], 1, NULL, 0, NULL) < 0 && !(errno == ENOENT && !write)) return fastc_net_fail();
     return 0;
 #else
+    if (fastc_net_defer_token) {
+        int64_t deferred = fastc_net_defer_token;
+        fastc_net_defer_token = 0;
+        if (token == deferred && !read && !write) {
+            struct epoll_event only = { .events = EPOLLRDHUP, .data.u64 = (uint64_t)token };
+            if (epoll_ctl(poller, EPOLL_CTL_MOD, fd, &only) < 0) return fastc_net_fail();
+            return 0;
+        }
+    }
     struct epoll_event ev = { .events = (read ? EPOLLIN | EPOLLRDHUP : 0u) | (write ? EPOLLOUT : 0u), .data.u64 = (uint64_t)token };
     if (epoll_ctl(poller, EPOLL_CTL_ADD, fd, &ev) == 0) return 0;
     if (errno == EEXIST && epoll_ctl(poller, EPOLL_CTL_MOD, fd, &ev) == 0) return 0;

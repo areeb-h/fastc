@@ -14,6 +14,7 @@ extern "time.h" {
     fn fastc_http_yield()
     fn fastc_net_bound_next_wait(us: i64)
     fn fastc_net_bound_next_batch(limit: i64)
+    fn fastc_net_defer_next_read(token: i64) -> bool
     fn fastc_log_request_begin(traceparent: cstr)
     fn fastc_log_request_route(route: cstr)
     fn fastc_log_request_id() -> cstr
@@ -464,7 +465,7 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
                 }
             } else if let c = clients.remove(e.token) {
                 budget = if limit < 0 then -1 else limit - answered - parked.count()
-                (after, served, task) = pump(p, e.token, c, e.readable, budget, now, handler, limits)
+                (after, served, task) = pump(p, e.token, c, e.readable, e.hangup, budget, now, handler, limits)
                 answered += served
                 kept(clients, parked, after, e.token, task)
             }
@@ -496,7 +497,7 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
                 answered += 1
                 budget = if limit < 0 then -1 else limit - answered - parked.count()
                 source = if expired then c with (task_close: true) else c
-                (after, served, task) = pump(p, token, answer(source, res, at), false, budget, at, handler, limits)
+                (after, served, task) = pump(p, token, answer(source, res, at), false, false, budget, at, handler, limits)
                 answered += served
                 kept(clients, parked, after, token, task)
             } else {
@@ -630,8 +631,22 @@ fn stalled(c: Client, now: int) -> bool {
 # Reads what `c` has sent, answers each complete request while `budget`
 # allows (-1 for no limit), and sends what it can. Gives the client back,
 # or none once it should be closed, and how many requests it answered.
-fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now: int, handler: fn(Request) -> Response, limits: RequestLimits) -> (Client?, int, int) {
+fn pump(p: Poller, token: int, client: Client, readable: bool, hangup: bool, budget: int, now: int, handler: fn(Request) -> Response, limits: RequestLimits) -> (Client?, int, int) {
     mut c = client
+    # A parked handler owns this connection until its response is ready.
+    # Once earlier output drains, defer any later input in the kernel.
+    # The normal watch update below restores reads after the handler runs.
+    if c.task >= 0 and c.output.count() == 0 {
+        if hangup {
+            return (none, 0, c.task)
+        }
+        if readable and fastc_net_defer_next_read(token) {
+            watch(p, c.conn, token, false, read: false) catch return (none, 0, c.task)
+            c.reading = false
+            c.writing = false
+            return (c, 0, -1)
+        }
+    }
     if readable and not c.closing and c.output.count() <= output_limit() {
         mut reading = true
         while reading and c.input.count() <= head_limit() + body_limit() {

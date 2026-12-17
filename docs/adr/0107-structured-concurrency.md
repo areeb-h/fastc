@@ -1091,6 +1091,22 @@ get turns under load. Running code does not yield at arbitrary loop
 back-edges. Background closes, suspending I/O inside handlers and the
 controlled performance gate remain open.
 
+### Input while a request is suspended
+
+A Linux worker defers new pipeline input when it encounters a readable
+socket with a parked task and no outstanding response bytes. The private
+watch keeps `EPOLLRDHUP` active without repeated read notifications.
+The worker still cancels on a disconnect. Closing a connection with
+unread input may give the client a TCP reset. A handler that completes
+normally restores the usual read and write interests as needed.
+Sockets without later input need no extra registration. The kqueue
+path continues buffering input. This is transport backpressure only.
+General I/O suspension inside a handler remains open.
+
+The [live server regression](../../crates/cli/tests/std_http_tasks/backpressure.rs)
+checks the kernel watch, a fragmented POST in order, overload rejection
+and recovery after a disconnect with one available task slot.
+
 ### Cancellation evidence on the engineering branch
 
 The Linux [disconnect stress test](../../crates/cli/tests/std_http_tasks/cancel.rs)

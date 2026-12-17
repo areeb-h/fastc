@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 #[path = "std_http_tasks/cancel.rs"]
 mod cancel;
 
+#[cfg(target_os = "linux")]
+#[path = "std_http_tasks/backpressure.rs"]
+mod backpressure;
+
 const APP: &str = r#"import std.http.{Request, Response, text, serve, serve_count}
 import std.net.{listen}
 import std.time.{sleep, milliseconds}
