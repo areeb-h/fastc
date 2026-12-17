@@ -77,7 +77,9 @@ Duration`, `later.since(earlier) -> Duration`, `i.plus(d) -> Instant` for a
 deadline, `remaining(deadline) -> Duration` (zero once passed), and
 `sleep(d)`, which waits at least `d` (a signal doesn't shorten it) and not
 at all when `d` isn't positive. It blocks the process; a std.http worker
-serves no one while it sleeps, as the docs say.
+serves no one while it sleeps, as the docs say. (Since ADR 0107's slice C2,
+a std.http handler that sleeps is parked and its worker serves others;
+anywhere else the thread still waits.)
 
 The wall clock: `now() -> Time`; `from_unix_seconds(s)`,
 `from_unix_millis(ms)`; `t.unix_seconds()` and `t.unix_millis()`, rounded

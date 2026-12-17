@@ -143,6 +143,7 @@ impl Gen<'_> {
                  static __attribute__((unused)) {ret} {name}__take(void *fc_p);\n\
                  static __attribute__((unused)) void {name}__free(void *fc_p);\n\
                  static __attribute__((unused)) void {name}__unparam(void *fc_p);\n\
+                 static __attribute__((unused)) void {name}__reparam(void *fc_p);\n\
                  static __attribute__((unused)) void {name}__take_into(void *fc_p, void *fc_out);\n")
     }
 
@@ -214,13 +215,16 @@ impl Gen<'_> {
             let _ = writeln!(out, "static void {name}__take(void *fc_p) {{\n    fc_frame_free(fc_p, sizeof({name}__frame));\n}}");
         }
         let _ = writeln!(out, "static void {name}__free(void *fc_p) {{\n    fc_frame_free(fc_p, sizeof({name}__frame));\n}}");
-        // A task started with `task_call` owns its parameters (C2).
-        let mut drops = String::new();
+        // A task started with `task_call` borrows its parameters while its
+        // first step runs and owns them once it is parked (C2).
+        let (mut drops, mut holds) = (String::new(), String::new());
         for &p in f.params.iter().filter(|&&p| f.locals[p].ty.needs_drop() && !f.locals[p].by_ref) {
             let field = format!("fc_fr->{}", local_name(f, p));
             let _ = write!(drops, " {}", self.release(&f.locals[p].ty, &field));
+            let _ = write!(holds, " {field} = {};", self.retain(&f.locals[p].ty, &field));
         }
         let _ = writeln!(out, "static void {name}__unparam(void *fc_p) {{\n    {name}__frame *fc_fr = fc_p;\n    (void)fc_fr;{drops}\n}}");
+        let _ = writeln!(out, "static void {name}__reparam(void *fc_p) {{\n    {name}__frame *fc_fr = fc_p;\n    (void)fc_fr;{holds}\n}}");
         if has_ret {
             let _ = writeln!(out, "static void {name}__take_into(void *fc_p, void *fc_out) {{\n    *({ret} *)fc_out = {name}__take(fc_p);\n}}");
         } else {

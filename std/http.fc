@@ -268,8 +268,10 @@ fn task_count() -> int = builtin
 
 # The answer when `max_in_flight` handlers are already waiting: try again
 # in a second (ADR 0107 section 7).
-fn busy() -> Response = Response(status: 503, headers: [("content-type", "text/plain; charset=utf-8"), ("retry-after", "1")],
-    body: "503 Service Unavailable\n".bytes())
+fn busy() -> Response {
+    headers = [("content-type", "text/plain; charset=utf-8"), ("retry-after", "1")]
+    Response(status: 503, headers: headers, body: "503 Service Unavailable\n".bytes())
+}
 
 # Bytes asked for in one read.
 fn read_size() -> int = 65536

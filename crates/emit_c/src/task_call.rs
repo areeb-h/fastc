@@ -4,10 +4,10 @@
 //! `task_call(f(x))` on a function that can't suspend is the call itself,
 //! its value wrapped as present: a server whose handlers never suspend
 //! compiles as before. On one that can, the call runs as a task of its own
-//! (runtime/include/fastc/task.h): it owns a reference to each argument,
-//! and is stepped once at once. Finished, its value is the result;
-//! suspended, it is parked in the task table for the loop to resume or
-//! cancel. A program with no function that can suspend has no task table:
+//! (runtime/include/fastc/task.h), stepped once at once, borrowing its
+//! arguments as a direct call does. Finished, its value is the result;
+//! suspended, it takes a reference to each argument and is parked in the
+//! task table for the loop to resume or cancel. A program with no function that can suspend has no task table:
 //! the other builtins are constants there.
 use super::*;
 
@@ -62,10 +62,7 @@ impl Gen<'_> {
         self.referenced_functions.insert(*idx);
         let callee = &self.prog.fns[*idx];
         let name = fn_name(callee);
-        let params: Vec<Ty> = callee.params.iter().filter(|&&p| callee.locals[p].ty != Ty::Unit).map(|&p| {
-            assert!(!callee.locals[p].by_ref, "a task's call takes no `mut` argument");
-            callee.locals[p].ty.clone()
-        }).collect();
+        assert!(callee.params.iter().all(|&p| !callee.locals[p].by_ref), "a task's call takes no `mut` argument");
         let vals = self.call_args(*idx, cargs);
         let (r, id, outer, ft, al, fr, rc) = (self.tmp(), self.tmp(), self.tmp(), self.tmp(), self.tmp(), self.tmp(), self.tmp());
         let zero = self.zero(ty);
@@ -74,17 +71,17 @@ impl Gen<'_> {
         // Started only when a slot is free for it, should it suspend.
         self.line("if (fc_task_room()) {");
         self.indent += 1;
-        // The task owns a reference to each argument: it may outlive the
-        // statement that made them.
-        let args: Vec<String> = vals.iter().zip(&params)
-            .map(|(v, t)| if t.needs_drop() { self.retain(t, &v.c) } else { v.c.clone() }).collect();
+        // The first step borrows the arguments, as a direct call does; a
+        // task that is parked takes a reference to each, as it may outlive
+        // the statement that made them.
+        let args: Vec<String> = vals.iter().map(|v| v.c.clone()).collect();
         self.line(format!("FcTask {ft}; FcAlloc {al} = fc_rt_al;"));
         self.line(format!("FcTask *{outer} = fc_task_begin(&{ft});"));
         self.line(format!("void *{fr} = {name}__start({});", args.join(", ")));
         self.line(format!("int {rc} = {name}__step({fr});"));
         let some = self.opt_some(ty, &format!("{name}__take({fr})"));
-        self.line(format!("if ({rc} == FC_DONE) {{ fc_tasks.task = {outer}; {name}__unparam({fr}); {r} = {some}; }}"));
-        self.line(format!("else {id} = fc_task_park(&{ft}, {outer}, {fr}, {name}__step, {name}__take_into, {name}__unparam, {name}__free, {al});"));
+        self.line(format!("if ({rc} == FC_DONE) {{ fc_tasks.task = {outer}; {r} = {some}; }}"));
+        self.line(format!("else {{ {name}__reparam({fr}); {id} = fc_task_park(&{ft}, {outer}, {fr}, {name}__step, {name}__take_into, {name}__unparam, {name}__free, {al}); }}"));
         self.indent -= 1;
         self.line("}");
         self.line(format!("fc_tasks.last = {id};"));

@@ -691,7 +691,9 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   refused, an `Instant` is sealed and opaque; use `.elapsed()`, `.since()`, `.remaining()`.
 - `parse("2026-12-15 18:43:58")`, `parse("2026-12-15T18:43")` or a timestamp without `Z` or an offset: refused, RFC 3339
   needs `T`, seconds and a zone; write `2026-12-15T18:43:58Z`.
-- `sleep` inside a std.http handler to delay a response: the worker serves no one while it sleeps.
+- `sleep` outside a std.http handler to wait for something else in the same program: only std.http's request
+  handlers run as tasks (ADR 0107 C2); elsewhere the thread waits. In a handler the request is parked and the worker
+  serves others; 1,024 parked requests per worker at most, then 503 with `retry-after: 1`.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
@@ -917,7 +919,7 @@ Use `fastc symbols app.fc --json` for checked declarations, or append `--locals`
 Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.
 
 ## Resource inspection (experimental)
-Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses, for each `for` over an array whether it needs a snapshot and why, for each last use whether it moves and why not, for each pipeline ending in a reduction whether it runs as one loop and why not, and for each `map` or `filter` whether it writes into its source's storage and why not). It explains the C `fastc build` compiles and changes nothing. A function that can reach std.time's `sleep` is compiled to a frame that suspends there (ADR 0107 slice C1, no syntax; until C2 nothing else runs while it waits): the report gives it `execution: resumable`, the calls that reach the sleep and the frame's bytes (`"execution"` in `--json`), and marks the releases that run only if the task is cancelled while suspended. A `sync fn` that can reach `sleep` is refused.
+Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses, for each `for` over an array whether it needs a snapshot and why, for each last use whether it moves and why not, for each pipeline ending in a reduction whether it runs as one loop and why not, and for each `map` or `filter` whether it writes into its source's storage and why not). It explains the C `fastc build` compiles and changes nothing. A function that can reach std.time's `sleep` is compiled to a frame that suspends there (ADR 0107 slice C1, no syntax; in a std.http handler the request is parked and the worker serves others, slice C2): the report gives it `execution: resumable`, the calls that reach the sleep and the frame's bytes (`"execution"` in `--json`), and marks the releases that run only if the task is cancelled while suspended. A `sync fn` that can reach `sleep` is refused.
 
 Loops (ADR 0067 O2, `fastc examples loops`):
 - A loop that only reads its array, a parameter, local or field (`for x in order.lines`), reads it in place: no retain or release. The report shows `no snapshot` and the reason.

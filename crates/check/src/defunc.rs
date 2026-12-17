@@ -133,6 +133,7 @@ pub(crate) fn run(prog: &mut HProgram) -> Result<(), Vec<Refused>> {
             }
         });
     }
+    crate::task_dispatch::run(prog, first_fn);
     let refused = refusals(prog, &types, first_type);
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
