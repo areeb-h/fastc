@@ -81,6 +81,7 @@ const RUNTIME: &[(&str, &str)] = &[
     ("include/fastc/alloc.h", include_str!("../../../runtime/include/fastc/alloc.h")),
     ("include/fastc/rt.h", include_str!("../../../runtime/include/fastc/rt.h")),
     ("include/fastc/task.h", include_str!("../../../runtime/include/fastc/task.h")),
+    ("include/fastc/task_timers.h", include_str!("../../../runtime/include/fastc/task_timers.h")),
     ("src/alloc.c", include_str!("../../../runtime/src/alloc.c")),
     ("src/rt.c", include_str!("../../../runtime/src/rt.c")),
     ("src/fmt.c", include_str!("../../../runtime/src/fmt.c")),

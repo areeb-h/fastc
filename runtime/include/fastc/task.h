@@ -25,6 +25,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "fastc/task_timers.h"
+
 enum { FC_DONE = 0, FC_WAIT = 1, FC_UNWOUND = 2 };
 
 /* Frames up to this many 16-byte units are kept on a free list for reuse
@@ -145,8 +147,51 @@ static inline __attribute__((unused)) void fc_frame_free(void *p, size_t size) {
     free(p);
 }
 
+/* Request tasks (ADR 0107, slice C2): a call std.http starts with
+ * `task_call` runs as a task of its own. When it suspends, its frame is
+ * parked here and the server loop serves other connections; the loop
+ * resumes it when its timer is due, or cancels it. The table is bounded
+ * (FC_TASK_MAX, std.http's `max_in_flight`): a call that finds it full
+ * isn't started. One thread owns the table. */
+#ifndef FC_TASK_MAX
+#define FC_TASK_MAX 1024
+#endif
+
+typedef struct FcTask {
+    void *frame;
+    int (*step)(void *);
+    void (*take)(void *, void *);   /* moves the result out, frees the frame */
+    void (*unparam)(void *);        /* releases the parameters the task owns */
+    void (*free)(void *);           /* frees an unwound frame */
+    uint64_t ticket;                /* of the task's armed timer, 0 when none */
+    bool used, cancelled;
+    /* The allocator: a region the task entered (ADR 0067 O5) is its own. */
+    FcAlloc al;
+#ifdef FASTC_LOG_CONTEXT
+    /* std.log's request context, kept while the task is parked. */
+    __typeof__(fastc_ctx) log;
+    void (*panic_hook)(const char *, int, const char *);
+#endif
+} FcTask;
+
+static struct {
+    FcTask *task;                   /* the task running, NULL for the root */
+    FcTask *tasks;
+    FcTimerSlot *slots;
+    size_t *heap;
+    FcTimers timers;
+    size_t *free_ids, nfree, count;
+    uint64_t tickets;
+    int64_t last;                   /* the id the last task_call parked, or -1 */
+    FcAlloc root_al;
+#ifdef FASTC_LOG_CONTEXT
+    __typeof__(fastc_ctx) root_log; /* the loop's own, while a task runs */
+    void (*root_panic_hook)(const char *, int, const char *);
+#endif
+} fc_tasks;
+
 static inline __attribute__((unused)) bool fc_task_cancelled(void) {
-    return fc_task_state.cancelled;
+    return fc_tasks.task ? fc_tasks.task->cancelled : fc_task_state.cancelled;
 }
 
 static inline int64_t fc_task_now(void) {
@@ -159,7 +204,18 @@ static inline int64_t fc_task_now(void) {
  * caller suspends next. */
 static inline __attribute__((unused)) void fc_task_sleep(int64_t ns) {
     int64_t now = fc_task_now();
-    fc_task_state.wake = ns > INT64_MAX - now ? INT64_MAX : now + ns;
+    int64_t due = ns > INT64_MAX - now ? INT64_MAX : now + ns;
+    FcTask *t = fc_tasks.task;
+    if (t) {
+        /* A request task waits on the server loop's timers. */
+        size_t id = (size_t)(t - fc_tasks.tasks);
+        if (t->ticket) fc_timers_cancel(&fc_tasks.timers, id, t->ticket);
+        t->ticket = ++fc_tasks.tickets;
+        if (!fc_timers_arm(&fc_tasks.timers, id, t->ticket, due))
+            fc_panic(__FILE__, __LINE__, "a task's timer could not be armed (this is a runtime bug)");
+        return;
+    }
+    fc_task_state.wake = due;
     fc_task_state.timer = true;
 }
 
@@ -221,10 +277,15 @@ static void fc_task_wait(void) {
  * cancelled. */
 static __attribute__((unused)) int fc_task_run(int (*step)(void *), void *frame) {
     size_t live = fc_task_state.live;
+    /* A direct caller runs the frame to its end, outside any request task:
+     * its sleeps block, as they did before C1. */
+    FcTask *outer = fc_tasks.task;
+    fc_tasks.task = NULL;
     fc_task_state.depth++;
     int rc;
     while ((rc = step(frame)) == FC_WAIT) fc_task_wait();
     fc_task_state.depth--;
+    fc_tasks.task = outer;
 #ifdef FC_DEBUG
     if (fc_task_state.live != live)
         fc_panic(__FILE__, __LINE__, "a task kept %zu frames after it ended (this is a compiler bug)", fc_task_state.live - live);
@@ -232,6 +293,133 @@ static __attribute__((unused)) int fc_task_run(int (*step)(void *), void *frame)
     (void)live;
 #endif
     return rc;
+}
+
+/* A free id for a new task, or -1 when FC_TASK_MAX are in flight. */
+static __attribute__((unused)) int64_t fc_task_open(void) {
+    if (!fc_tasks.tasks) {
+        fc_tasks.tasks = calloc(FC_TASK_MAX, sizeof *fc_tasks.tasks);
+        fc_tasks.slots = calloc(FC_TASK_MAX, sizeof *fc_tasks.slots);
+        fc_tasks.heap = calloc(FC_TASK_MAX, sizeof *fc_tasks.heap);
+        fc_tasks.free_ids = calloc(FC_TASK_MAX, sizeof *fc_tasks.free_ids);
+        if (!fc_tasks.tasks || !fc_tasks.slots || !fc_tasks.heap || !fc_tasks.free_ids)
+            fc_panic(__FILE__, __LINE__, "out of memory for the task table");
+        fc_timers_init(&fc_tasks.timers, fc_tasks.slots, fc_tasks.heap, FC_TASK_MAX);
+        for (size_t i = 0; i < FC_TASK_MAX; i++) fc_tasks.free_ids[i] = FC_TASK_MAX - 1 - i;
+        fc_tasks.nfree = FC_TASK_MAX;
+    }
+    if (!fc_tasks.nfree) return -1;
+    size_t id = fc_tasks.free_ids[--fc_tasks.nfree];
+    fc_tasks.tasks[id] = (FcTask){ .used = true, .al = fc_rt_al };
+#ifdef FASTC_LOG_CONTEXT
+    /* A task starts outside any request: the loop's context. */
+    fc_tasks.tasks[id].log = fastc_ctx;
+    fc_tasks.tasks[id].panic_hook = fc_panic_hook;
+#endif
+    fc_tasks.count++;
+    return (int64_t)id;
+}
+
+static inline __attribute__((unused)) FcTask *fc_task_at(int64_t id) {
+    if (id < 0 || id >= FC_TASK_MAX || !fc_tasks.tasks || !fc_tasks.tasks[id].used)
+        fc_panic(__FILE__, __LINE__, "no task %lld (this is a runtime bug)", (long long)id);
+    return &fc_tasks.tasks[id];
+}
+
+/* Makes task `id` the one running; gives the one it replaces. */
+static inline __attribute__((unused)) FcTask *fc_task_enter(int64_t id) {
+    FcTask *outer = fc_tasks.task;
+    FcTask *t = fc_task_at(id);
+    if (outer) outer->al = fc_rt_al; else fc_tasks.root_al = fc_rt_al;
+    fc_rt_al = t->al;
+#ifdef FASTC_LOG_CONTEXT
+    if (outer) { outer->log = fastc_ctx; outer->panic_hook = fc_panic_hook; }
+    else { fc_tasks.root_log = fastc_ctx; fc_tasks.root_panic_hook = fc_panic_hook; }
+    fastc_ctx = t->log;
+    fc_panic_hook = t->panic_hook;
+#endif
+    fc_tasks.task = t;
+    return outer;
+}
+
+static inline __attribute__((unused)) void fc_task_leave(FcTask *outer) {
+    fc_tasks.task->al = fc_rt_al;
+    fc_rt_al = outer ? outer->al : fc_tasks.root_al;
+#ifdef FASTC_LOG_CONTEXT
+    FcTask *t = fc_tasks.task;
+    t->log = fastc_ctx;
+    t->panic_hook = fc_panic_hook;
+    if (outer) { fastc_ctx = outer->log; fc_panic_hook = outer->panic_hook; }
+    else { fastc_ctx = fc_tasks.root_log; fc_panic_hook = fc_tasks.root_panic_hook; }
+#endif
+    fc_tasks.task = outer;
+}
+
+static __attribute__((unused)) void fc_task_close(int64_t id) {
+    FcTask *t = fc_task_at(id);
+    if (t->ticket) fc_timers_cancel(&fc_tasks.timers, (size_t)id, t->ticket);
+    *t = (FcTask){0};
+    fc_tasks.free_ids[fc_tasks.nfree++] = (size_t)id;
+    fc_tasks.count--;
+}
+
+/* A task that suspended without arming a timer is run again on the loop's
+ * next turn. */
+static __attribute__((unused)) void fc_task_parked(int64_t id) {
+    FcTask *t = fc_task_at(id);
+    if (t->ticket) return;
+    t->ticket = ++fc_tasks.tickets;
+    if (!fc_timers_arm(&fc_tasks.timers, (size_t)id, t->ticket, 0))
+        fc_panic(__FILE__, __LINE__, "a task's timer could not be armed (this is a runtime bug)");
+}
+
+/* Task `id`, started with `frame`, suspended: keep it for the loop. */
+static __attribute__((unused)) void fc_task_park(int64_t id, void *frame, int (*step)(void *),
+        void (*take)(void *, void *), void (*unparam)(void *), void (*free_frame)(void *)) {
+    FcTask *t = fc_task_at(id);
+    t->frame = frame;
+    t->step = step;
+    t->take = take;
+    t->unparam = unparam;
+    t->free = free_frame;
+    fc_task_parked(id);
+}
+
+/* Cancels task `id`: it unwinds at its resume point, releasing what it
+ * holds exactly once, and its frame and parameters are freed. */
+static __attribute__((unused)) void fc_task_cancel(int64_t id) {
+    FcTask *t = fc_task_at(id);
+    t->cancelled = true;
+    if (t->ticket) {
+        fc_timers_cancel(&fc_tasks.timers, (size_t)id, t->ticket);
+        t->ticket = 0;
+    }
+    FcTask *outer = fc_task_enter(id);
+    int rc = t->step(t->frame);
+    fc_task_leave(outer);
+    if (rc != FC_UNWOUND)
+        fc_panic(__FILE__, __LINE__, "a cancelled task didn't unwind (this is a compiler bug)");
+    t->unparam(t->frame);
+    t->free(t->frame);
+    fc_task_close(id);
+}
+
+/* A task whose timer is due, or -1. */
+static __attribute__((unused)) int64_t fc_task_due(void) {
+    if (!fc_tasks.timers.len) return -1;
+    FcTimerEvent e;
+    if (!fc_timers_pop(&fc_tasks.timers, fc_task_now(), &e)) return -1;
+    fc_tasks.tasks[e.slot].ticket = 0;
+    return (int64_t)e.slot;
+}
+
+/* Microseconds until the next task timer is due, rounded up; -1 when
+ * none is armed. */
+static __attribute__((unused)) int64_t fc_task_wait_us(void) {
+    int64_t due;
+    if (!fc_timers_next(&fc_tasks.timers, &due)) return -1;
+    int64_t left = due - fc_task_now();
+    return left <= 0 ? 0 : (left + 999) / 1000;
 }
 
 /* A step suspends at resume point `k`; it continues there when stepped. */
