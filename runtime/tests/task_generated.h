@@ -4,6 +4,7 @@
 #include "fastc/task_driver.h"
 #include "fastc/task_epoll.h"
 #include "fastc/task_http_admission.h"
+#include "fastc/task_http_io.h"
 #include <sys/socket.h>
 #include <assert.h>
 
@@ -451,6 +452,41 @@ static void http_admission_round(void) {
     for (size_t i=0;i<3;++i) assert(!roots[i].used.bytes && !roots[i].used.tasks);
 }
 
+static void http_io_round(void) {
+    int fd[2],small=4096;
+    assert(socketpair(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0,fd)==0);
+    assert(setsockopt(fd[0],SOL_SOCKET,SO_SNDBUF,&small,sizeof small)==0);
+    unsigned char source[131072],dest[131072];
+    for (size_t i=0;i<sizeof source;++i) source[i]=(unsigned char)(i*37u);
+    FcHttpCursor tx={0},rx={0};
+    assert(fc_http_recv(fd[1],dest,sizeof dest,&rx)==FC_HTTP_IO_WAIT);
+    bool blocked=false;
+    for (unsigned i=0;i<1000 && tx.offset<sizeof source;++i) {
+        FcHttpIo rc=fc_http_send(fd[0],source,sizeof source,&tx);
+        if (rc==FC_HTTP_IO_WAIT) { blocked=true; break; }
+        assert(rc==FC_HTTP_IO_PROGRESS || rc==FC_HTTP_IO_DONE);
+    }
+    assert(blocked && tx.offset>0 && tx.offset<sizeof source);
+    for (unsigned i=0;i<1000 && rx.offset<sizeof dest;++i) {
+        FcHttpIo a=fc_http_recv(fd[1],dest,sizeof dest,&rx);
+        FcHttpIo b=fc_http_send(fd[0],source,sizeof source,&tx);
+        assert(a!=FC_HTTP_IO_ERROR && a!=FC_HTTP_IO_EOF && b!=FC_HTTP_IO_ERROR);
+    }
+    assert(tx.offset==sizeof source && rx.offset==sizeof dest);
+    assert(!memcmp(source,dest,sizeof source));
+    tx=(FcHttpCursor){0}; rx=(FcHttpCursor){0};
+    static const char expected[]="HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    assert(fc_http_send_overload(fd[0],&tx)==FC_HTTP_IO_DONE);
+    assert(fc_http_recv(fd[1],dest,sizeof expected-1,&rx)==FC_HTTP_IO_DONE);
+    assert(!memcmp(dest,expected,sizeof expected-1));
+    assert(shutdown(fd[0],SHUT_WR)==0);
+    rx=(FcHttpCursor){0};
+    assert(fc_http_recv(fd[1],dest,sizeof dest,&rx)==FC_HTTP_IO_EOF);
+    tx=(FcHttpCursor){0};
+    assert(fc_http_send_overload(fd[0],&tx)==FC_HTTP_IO_ERROR && tx.error==EPIPE);
+    assert(close(fd[0])==0 && close(fd[1])==0);
+}
+
 /* Negative control: root fits exactly but the generated nested start
  * cannot fit. It must panic before allocating the child, never return
  * a successful result. Run in a separate process. */
@@ -508,6 +544,8 @@ int main(int argc, char **argv) {
     for (unsigned i=0;i<32;++i) wave_round(i%2!=0);
     for (unsigned i=0;i<100;++i) io_round(i%5);
     for (unsigned i=0;i<128;++i) http_admission_round();
+    for (unsigned i=0;i<32;++i) http_io_round();
+    puts("HTTP transport: 32 partial transfer, backpressure, 503 and EOF rounds passed");
     puts("HTTP admission: 128 bounded root admission and reuse rounds passed");
     puts("driver socket waits: 100 readiness, cancellation, EOF, deadline and registration failure rounds passed");
     puts("generated joins: 24 successful, cancelled and impossible-admission scopes passed");
