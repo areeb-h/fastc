@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# C2b generated-frame integration, using the actual emitted C, not a mock.
+# C2b/C2c integration with compiler-emitted C. Pass --http-bench for
+# the one-worker, preconnected TCP sweep in the optimized profile.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -7,13 +8,19 @@ cc=${CC:-gcc}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
+if (( $# > 1 )) || [[ $# == 1 && $1 != --http-bench ]]; then
+    echo "usage: $0 [--http-bench]" >&2
+    exit 2
+fi
 cargo build --locked -p fastc --quiet
 cat > "$out/probe.fc" <<'FC'
 import std.memory
 import std.time.{sleep, milliseconds}
 
 fn probe_nap(x: int) -> int {
-    sleep(milliseconds(1))
+    # The TCP probe supplies 100, 101 and 102 on successive calls.
+    delay = if x == 100 then 34 else if x > 100 then 33 else 1
+    sleep(milliseconds(delay))
     x * 2
 }
 
@@ -82,6 +89,10 @@ for profile in optimized sanitized; do
     "$cc" -std=gnu11 -DFC_TASK_FRAME_BUDGET "${flags[@]}" -I "$root/runtime/include" -I "$root/std" -I "$root/runtime/tests" \
         "$out/test.c" runtime/src/*.c -lm -o "$out/test"
     timeout 30s "$out/test"
+    # Record the sweep on GitHub too. Shared CI timing is informational.
+    if [[ $profile == optimized && ( $# == 1 || ${GITHUB_ACTIONS:-} == true ) ]]; then
+        timeout 60s "$out/test" http-bench
+    fi
     rc=0
     timeout 30s "$out/test" underreserve > "$out/negative.out" 2> "$out/negative.err" || rc=$?
     if [[ $rc != 101 ]] || ! grep -q 'task frame reservation exceeded' "$out/negative.err" ||

@@ -64,6 +64,7 @@ static size_t chain_bytes(void) {
 }
 
 #include "http_exchange_cases.h"
+#include "http_exchange_bench.h"
 
 static FcAdmission admit_probe(FcLife *life, FcTaskBudget *root, FcPermitBudget *lanes,
                                 FcDrivenTask *task, ProbeArgs *args, FcTaskId *id) {
@@ -521,6 +522,14 @@ static void underreserve(void) {
 
 int main(int argc, char **argv) {
     fc_out_init();
+    if (argc == 2 && !strcmp(argv[1], "http-bench")) {
+        fc_rt_init(false);
+        assert(fc_chain_bounds(bounds, FC_CHAIN_COUNT));
+        assert(chain_bytes() == fixture_chain_bytes());
+        puts("Compiler-emitted Fastc handler, three sleeps totalling 100 ms");
+        http_benchmark();
+        return fc_rt_finish(0);
+    }
     fc_rt_init(true);
     if (argc == 2 && strcmp(argv[1], "underreserve") == 0) {
         underreserve();
@@ -542,6 +551,7 @@ int main(int argc, char **argv) {
     assert(PROBE(11) == 72);
     assert(PROBE(17) == 108);
     http_exchange_cases();
+    http_bench_batch(4, 4);
     for (unsigned i = 0; i < 32; ++i) probe_round(i % 2 != 0);
     for (unsigned i = 0; i < 24; ++i) join_round(i % 3, i % 2 != 0);
     for (unsigned i=0;i<32;++i) wave_round(i%2!=0);

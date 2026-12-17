@@ -602,3 +602,42 @@ contract, roadmaps, stability and capability metadata, and available README,
 agent, benchmark, editor, runtime, HTTP and CLI sources. GitHub code search
 returned no indexed results, so a complete checkout audit remains pending
 before promotion along with the security review and release gates.
+
+## C2c loopback measurement (2026-12-17)
+
+Run `CC=gcc bash scripts/test-generated-scheduler.sh --http-bench`
+or set CC to clang on Linux. The default suites include a four-connection
+TCP check. The flag adds the optimized 64-request sweep, which also runs
+on GitHub Actions. Only correctness is asserted. Each request uses three
+suspensions totalling 100 ms. A single worker accepts a fixed number of
+preconnected loopback requests at a time. The harness checks every byte
+of each response, the arithmetic result, the frame high-water mark and
+that no tasks, registrations, timers, lanes or charges survive.
+
+Wall time covers the entire batch through its last server write. Request
+percentiles use nearest rank from admission through the final server write.
+They exclude time queued before admission. TCP setup, initial client writes
+and final client verification are outside both measurements. CPU time is
+for this one process during the batch. Linux max RSS is cumulative for the
+process. Descriptor and per-slot table sizes are separate from live frames.
+The harness holds 64 preconnected peers even at lower concurrency.
+
+Five local GCC 14.2 -O3 runs of the **standalone C fixture** on Linux x86-64
+gave these medians and observed wall ranges. It uses 32 bytes of charged
+frames. At revision 9dc559dd both compiler-generated CI jobs independently
+reported 224 bytes for the earlier generated fixture in both profiles.
+Measure the current generated fixture separately.
+
+| Active limit | Batch median (ms) | Range (ms) | CPU median (ms) | Median of admitted p99s (ms) |
+|---|---:|---:|---:|---:|
+| 1 | 6431.144 | 6429.115–6458.638 | 15.135 | 102.297 |
+| 8 | 804.412 | 803.876–805.160 | 2.316 | 100.686 |
+| 64 | 101.055 | 100.926–101.476 | 0.799 | 101.047 |
+
+All five runs reached the configured number of simultaneous sleepers.
+Process max RSS ranged from 912 to 940 KiB. The local standalone fixture
+also passed the optimized and sanitized loopback checks with the sandbox
+limitation described above. These results show overlapped waits on one
+worker. They do not measure the production server, direct throughput,
+end-to-end latency, CPU parallelism or a comparison with another release.
+The four-worker and no-regression gates in ADR 0107 remain open.
