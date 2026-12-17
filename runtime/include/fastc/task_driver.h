@@ -190,6 +190,10 @@ static inline FcAdmission fc_driver_join_wave(FcLife *life, FcTaskId parent,
  * A false result means ordinary FIFO yield. No hook runs on timer waits.
  */
 typedef bool (*FcDriverJoinHook)(FcLife *, FcTaskId, FcDrivenTask *, void *);
+/* A boundary adapter may park a frame on a registered I/O wait.
+ * True requires a committed EVENT transition; false leaves it running.
+ * Registration failures must be delivered by the adapter on resume. */
+typedef bool (*FcDriverIoHook)(FcLife *, FcTaskId, FcDrivenTask *, void *);
 
 /* Dispatch one task. The lazy start is run even on cancellation before
  * first dispatch: the generated step must be allowed to unwind any
@@ -197,7 +201,8 @@ typedef bool (*FcDriverJoinHook)(FcLife *, FcTaskId, FcDrivenTask *, void *);
  * Invalid transitions fail closed (not an apparent successful result).
  * The driver owns all slots of the lifecycle passed to this function.
  */
-static inline bool fc_driver_dispatch_with_join(FcLife *life, FcDriverJoinHook hook, void *context) {
+static inline bool fc_driver_dispatch_hooks(FcLife *life, FcDriverJoinHook hook,
+    FcDriverIoHook io, void *context) {
     FcLifeRun run;
     if (!fc_life_dispatch(life, &run)) return false;
     FcDrivenTask *t = run.frame;
@@ -218,6 +223,10 @@ static inline bool fc_driver_dispatch_with_join(FcLife *life, FcDriverJoinHook h
             fc_life_require(fc_life_valid(life, run.id) &&
                             life->slots[run.id.slot].state == FC_LIFE_JOIN &&
                             life->running == SIZE_MAX);
+        } else if (io && !run.cancelled && io(life, run.id, t, context)) {
+            fc_life_require(fc_life_valid(life, run.id) &&
+                            life->slots[run.id.slot].state == FC_LIFE_EVENT &&
+                            life->running == SIZE_MAX);
         } else {
             fc_life_require(fc_life_yield(life, run.id));
         }
@@ -225,6 +234,9 @@ static inline bool fc_driver_dispatch_with_join(FcLife *life, FcDriverJoinHook h
         fc_life_require(fc_life_finish(life, run.id));
     }
     return true;
+}
+static inline bool fc_driver_dispatch_with_join(FcLife *life, FcDriverJoinHook hook, void *context) {
+    return fc_driver_dispatch_hooks(life, hook, NULL, context);
 }
 static inline bool fc_driver_dispatch(FcLife *life) {
     return fc_driver_dispatch_with_join(life, NULL, NULL);
