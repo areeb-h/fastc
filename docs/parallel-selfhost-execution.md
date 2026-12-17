@@ -691,3 +691,13 @@ On these runners the exchange descriptor took 432 bytes and scheduler
 tables 340 bytes per provisioned slot. These numbers exclude buffers,
 sockets, shared state, application data and allocator overhead. A single
 run on shared CI provides no controlled regression or release evidence.
+
+## C2 request tasks in std.http (2026-12-17)
+
+Production C2 integration took a different route from the C exchange
+above: std.http's own Fastc loop parks and resumes request tasks through
+std-internal builtins, so there is one server loop and the C exchange in
+`runtime/include/fastc/task_http_*.h` is not used by std.http. It stays
+research, checked by `scripts/test-generated-scheduler.sh`; whether to
+keep or remove it is open. What was built, measured and left for later is
+ADR 0107's *C2 implementation record, first part*.

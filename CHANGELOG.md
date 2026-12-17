@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added (ADR 0107, slice C2, first part)
+
+- A std.http handler that can reach std.time's `sleep` runs as a request
+  task: while it sleeps it is parked and its worker serves other
+  requests, and it goes on when its timer is due (no new syntax or API;
+  a handler that can't sleep is called as before, and a program where
+  nothing can sleep includes no task runtime). A worker parks at most
+  1,024 handlers; the next request is answered 503 with `retry-after: 1`,
+  never queued. A client that closes its connection cancels its waiting
+  handler, which releases what it holds once, and a handler still
+  waiting at the request deadline (30 s) is cancelled and its connection
+  closed. In `bench/http`'s new `/sleep` route (100 ms), 128
+  connections on two workers get 1,270 requests a second with p99
+  102.7 ms (Fiber v3: 1,267, 102.7 ms). Tests in
+  `crates/cli/tests/std_http_tasks.rs`.
+
 ## 0.2.9 — 2026-12-16
 
 ### Added (ADR 0110 A1)

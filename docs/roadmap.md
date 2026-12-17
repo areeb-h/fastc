@@ -227,13 +227,14 @@ Start with immutable snapshots and source providers; retain existing CLI and
 editor fallback until parity. The application and concurrency roadmap remains
 open; historical priorities below are not the immediate execution order.
 
-## Concurrency status on the engineering branch (2026-12-17)
+## Concurrency status (2026-12-17)
 
 [ADR 0107](adr/0107-structured-concurrency.md) assigns the scheduler to C2,
 PostgreSQL suspension to C4 and language syntax such as `parallel` to C3.
-The [internal Linux adapter](parallel-selfhost-execution.md) exercises
-suspended request handlers over sockets. Production std.http still uses
-the direct path. The ordering here supersedes older release plans below.
+Since 2026-12-17 std.http runs a handler that can suspend as a request
+task in its own loop (ADR 0107's *C2 implementation record*); a handler
+that can't is called as before. The [internal Linux adapter](parallel-selfhost-execution.md)
+is research and std.http doesn't use it. The ordering here supersedes older release plans below.
 
 ## Progress at v0.2.9 (2026-12-16)
 

@@ -7,6 +7,9 @@ The same app three times, with the same endpoints and the same SQLite file:
 | `/plaintext` | `Hello, World!` as text |
 | `/json` | `{"message":"Hello, World!"}` |
 | `/db?id=N` | `{"id":N,"randomNumber":M}`, one row of `world` (10,000 rows) |
+| `/typed` | `/json`'s message, written from a record by each server's JSON library |
+| `POST /orders` | a JSON order read and its total written as JSON |
+| `/sleep` | `Hello, World!` after waiting 100 ms; the other requests are served meanwhile (fastc: ADR 0107 slice C2) |
 
 - `fastc/app.fc` uses `std.http` and `std.sqlite`, one worker process per
   core (`serve_workers`, ADR 0048), each with its own connection. Its JSON
