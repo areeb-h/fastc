@@ -3,6 +3,10 @@
 - **Status:** Accepted 2026-12-12. Implemented; see Implementation status.
 - **Date:** 2026-12-12
 
+The original signatures below predate the per-worker request limits.
+Both `serve_workers` and `serve_workers_on` accept the trailing arguments
+in the [C2 integration record](0107-structured-concurrency.md#c2-engineering-integration-2026-12-17).
+
 ## Context
 
 `std.http` (ADR 0046) serves on one readiness loop in one thread. The

@@ -17,7 +17,7 @@ for cc in "${CC:-gcc}"; do
     # including decoder ownership and the allocator. Compile all runtime
     # sources, as runtime/Makefile does. Debug frames bypass the free list
     # in the sanitized build.
-    for suite in task_context task_http_exchange; do
+    for suite in task_context task_http_exchange task_http_limits; do
         printf '%s / %s / optimized\n' "$cc" "$suite"
         "$cc" -std=gnu11 -Wall -Wextra -Werror -O3 -I runtime/include -I std "runtime/tests/$suite.c" runtime/src/*.c -lm -o "$out/test"
         timeout 30s "$out/test"

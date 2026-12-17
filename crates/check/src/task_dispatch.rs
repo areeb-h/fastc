@@ -1,4 +1,4 @@
-//! `task_call(f(x))` through a function value (ADR 0107 slice C2), after
+//! `task_call(f(x), …)` through a function value (ADR 0107 slice C2), after
 //! defunctionalization has made the call `dispatch(f, x)`.
 //!
 //! Run as a task, the dispatch function would take a frame of its own, and

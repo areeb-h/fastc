@@ -4,6 +4,10 @@
   see Implementation status.
 - **Date:** 2026-12-12
 
+The signatures below describe the original server. For the optional
+request limits on `serve` and `serve_count`, see the
+[C2 integration record](0107-structured-concurrency.md#c2-engineering-integration-2026-12-17).
+
 ## Context
 
 Phase 6's `examples/todo-api` serves CRUD over HTTP. ADR 0004 puts the

@@ -1065,8 +1065,11 @@ generated heap frames, excluding native stacks, allocator caches, socket
 buffers, user allocations and foreign code. Each request has one root.
 Nested parallel scopes and their separate task budgets are still open.
 
-The worker arms one timer for the earlier of the next sleep and the
-original handler deadline. A tie cancels the handler. Later pipelined
+At admission each handler gets its own monotonic timestamp, independent
+of earlier handlers in the same poll batch. The worker arms one timer
+for the earlier of the next sleep and the original handler deadline.
+The worker checks the clock again before resuming a parked handler.
+A tie cancels the handler. Repeated sleeps and later pipelined
 input does not renew that deadline. A timeout attempts a 504, discards
 later requests on that connection and closes after flushing. Running
 code remains cooperative and completed effects are not rolled back.

@@ -258,11 +258,12 @@ type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: b
 # its connection waits and the loop serves the others, then resumes it
 # when its timer is due. A handler that never suspends is called as
 # before. The compiler writes these; see `task_builtins.rs`.
-fn task_call[T](value: T, slots: int, start_ms: int, timeout_ms: int, request_bytes: int, worker_bytes: int) -> T? = builtin
+fn task_call[T](value: T, slots: int, timeout_ms: int, request_bytes: int, worker_bytes: int) -> T? = builtin
 fn task_last() -> int = builtin
 fn task_resume[T](result: T, id: int) -> T? = builtin
 fn task_cancel(id: int) = builtin
 fn task_due() -> int = builtin
+fn task_expired(id: int) -> bool = builtin
 fn task_wait_us() -> int = builtin
 fn task_count() -> int = builtin
 
@@ -482,7 +483,7 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
             c = clients.remove(token) catch panic("missing request connection")
             at = fastc_http_now_ms()
             # The deadline wins a tie with a handler wakeup.
-            expired = at - c.started_ms >= limits.timeout_ms
+            expired = task_expired(due)
             mut response: Response? = none
             if expired {
                 task_cancel(due)
@@ -652,7 +653,7 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
                 head = request.method == "HEAD"
                 c.input = c.input[used..]
                 c.started_ms = now
-                if let res = task_call(handler(request), limits.slots, now, limits.timeout_ms, limits.request_bytes, limits.worker_bytes) {
+                if let res = task_call(handler(request), limits.slots, limits.timeout_ms, limits.request_bytes, limits.worker_bytes) {
                     c.output = joined_all(c.output, wire_bytes(res, head, close))
                     served += 1
                     if close {

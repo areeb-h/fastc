@@ -746,3 +746,30 @@ std-internal builtins, so there is one server loop and the C exchange in
 research, checked by `scripts/test-generated-scheduler.sh`; whether to
 keep or remove it is open. What was built, measured and left for later is
 ADR 0107's *C2 implementation record, first part*.
+
+### Request limits on the engineering branch
+
+The [generated-frame jobs at bc96183b](https://github.com/areeb-h/fastc/actions/runs/50012328099)
+passed the 11 server tests, seven request-task tests, four std documentation
+tests and three library recipe tests with both GCC and Clang. That revision
+shared the admission timestamp across a poll batch. The follow-up reads
+the monotonic clock separately at admission and before each resume.
+See [ADR 0107](adr/0107-structured-concurrency.md#c2-engineering-integration-2026-12-17)
+for the defaults, scope and remaining work.
+
+Run `CC=gcc bash scripts/test-scheduler-components.sh` for the runtime
+checks. In the local optimized and ASan/UBSan runs the request table
+completed 76,800 tasks, cancelled 25,600 and released all 102,400
+reservations per run. Local leak detection was disabled.
+`CC=gcc bash scripts/test-generated-scheduler.sh` exercises the live
+server with research controls disabled for the HTTP tests. Repeat both
+commands with `CC=clang`. The preconnected burst verifies response bodies
+and prints elapsed time. It is a concurrency check, not a throughput gate.
+
+The API review covers server and worker declarations, ADRs 0046, 0048
+and 0107, the feature matrix, roadmap, stability guide, quickstart,
+embedded recipe and generated std documentation. The new options use
+existing named integer arguments. Syntax, editor grammar, CLI flags and
+diagnostic schemas stay unchanged. API discovery reads the declarations
+from std.http. Its capability remains experimental. A full release audit,
+security review and controlled performance checks are still required.

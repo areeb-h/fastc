@@ -168,7 +168,7 @@ impl Gen<'_> {
             }
             HExprKind::Builtin(Builtin::Enumerate, args) => self.enumerate(&args[0], &e.ty),
             HExprKind::Builtin(b @ (Builtin::TaskCall | Builtin::TaskLast | Builtin::TaskResume | Builtin::TaskCancel
-                | Builtin::TaskDue | Builtin::TaskWait | Builtin::TaskCount), args) => self.task_builtin(*b, args, &e.ty),
+                | Builtin::TaskDue | Builtin::TaskExpired | Builtin::TaskWait | Builtin::TaskCount), args) => self.task_builtin(*b, args, &e.ty),
             HExprKind::Builtin(b, args) => {
                 let mark = self.read_in_order(args);
                 let v = self.builtin(*b, args, &e.ty);
@@ -655,7 +655,7 @@ impl Gen<'_> {
             | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) | Builtin::ArrContains | Builtin::Min | Builtin::Max
             | Builtin::ScratchMark | Builtin::ScratchPush | Builtin::ScratchTake
             | Builtin::TaskCall | Builtin::TaskLast | Builtin::TaskResume | Builtin::TaskCancel
-            | Builtin::TaskDue | Builtin::TaskWait | Builtin::TaskCount => unreachable!(),
+            | Builtin::TaskDue | Builtin::TaskExpired | Builtin::TaskWait | Builtin::TaskCount => unreachable!(),
         };
         V::plain(c)
     }

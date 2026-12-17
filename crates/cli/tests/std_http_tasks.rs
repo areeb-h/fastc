@@ -219,11 +219,8 @@ fn handler_timeout_cancels_and_returns_capacity_before_the_next_request() {
 
 #[test]
 fn one_slot_rejects_a_second_request_then_drains_two_pipelined_replies() {
-    let server = limited("one-slot", "max_in_flight: 1", 450, 3);
-    let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    s.write_all(b"GET /slow HTTP/1.1\r\nhost: x\r\n\r\nGET /now HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
-    std::thread::sleep(Duration::from_millis(60));
+    let server = limited("one-slot", "max_in_flight: 1", 450, 4);
+    let s = parked(&server, true);
     let busy = answer(send(server.port, "/excess"));
     assert!(busy.starts_with("HTTP/1.1 503") && busy.to_ascii_lowercase().contains("retry-after: 1"), "{busy}");
     let got = answer(s);
@@ -246,11 +243,98 @@ fn frame_limits_reject_before_running_any_user_code() {
 
 #[test]
 fn serve_count_reserves_the_final_reply_for_a_parked_task() {
-    let server = start("one-reply", true, 300, 1);
-    let slow = send(server.port, "/slow");
-    std::thread::sleep(Duration::from_millis(50));
+    let server = start("one-reply", true, 300, 2);
+    let slow = parked(&server, false);
     let extra = send(server.port, "/now");
     assert!(answer(slow).ends_with("slept at /slow"));
     assert!(answer(extra).is_empty());
     assert_eq!(drained(server), "finished /slow\ndone\n");
+}
+
+/// The first answer is sent after the same pump has dispatched /slow.
+/// Wait for that answer instead of guessing how long admission took.
+fn parked(server: &Server, trailing: bool) -> TcpStream {
+    let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let last = if trailing { "\r\nGET /now HTTP/1.1\r\nhost: x\r\n" } else { "" };
+    s.write_all(format!("GET /now HTTP/1.1\r\nhost: x\r\n\r\nGET /slow HTTP/1.1\r\nhost: x\r\n{last}connection: close\r\n\r\n").as_bytes()).unwrap();
+    let mut prefix = Vec::new();
+    while !prefix.ends_with(b"\r\n\r\nnow") {
+        let mut byte = [0];
+        s.read_exact(&mut byte).unwrap();
+        prefix.push(byte[0]);
+        assert!(prefix.len() < 4096);
+    }
+    assert!(prefix.starts_with(b"HTTP/1.1 200"));
+    s
+}
+
+#[test]
+fn a_second_sleep_does_not_renew_the_original_deadline() {
+    let source = APP.replace("serve_count(l, count, app)", "serve_count(l, count, app, handler_timeout_ms: 300)")
+        .replace("    sleep(milliseconds(env(\"NAP_MS\")))", "    sleep(milliseconds(200))\n    sleep(milliseconds(200))");
+    let server = start_source("rearm", &source, true, 0, 1);
+    let got = answer(send(server.port, "/twice"));
+    assert!(got.starts_with("HTTP/1.1 504"), "{got}");
+    assert_eq!(drained(server), "done\n");
+}
+
+#[test]
+fn unbounded_resumable_recursion_is_rejected_before_entry() {
+    let source = APP.replace("_ => nap(r)", "_ => recurse(r, 2)")
+        .replace("fn nap(r:", r#"fn recurse(r: Request, n: int) -> Response {
+    print("entered")
+    if n == 0 {
+        return nap(r)
+    }
+    recurse(r, n - 1)
+}
+
+fn nap(r:"#);
+    let server = start_source("recursion", &source, true, 10, 1);
+    let got = answer(send(server.port, "/recurse"));
+    assert!(got.starts_with("HTTP/1.1 503"), "{got}");
+    assert_eq!(drained(server), "done\n");
+}
+
+#[test]
+fn invalid_limits_fail_at_startup_even_when_no_request_is_expected() {
+    let source = APP.replace("serve_count(l, count, app)", r#"serve_count(l, count, app, max_in_flight: env("SLOTS"), handler_timeout_ms: env("TIMEOUT"), max_frame_bytes_per_request: env("REQUEST"), max_worker_frame_bytes: env("WORKER"))"#);
+    let server = start_source("invalid", &source, false, 1, -1);
+    let run = |key: &str, value: i32| Command::new(server.dir.join("app"))
+        .env("PORT", "0").env("COUNT", "0").env("SLOTS", "1024").env("TIMEOUT", "1")
+        .env("REQUEST", "1").env("WORKER", "1").env(key, value.to_string())
+        .output().unwrap();
+    assert!(run("SLOTS", 1).status.success());
+    for (key, value, msg) in [
+        ("SLOTS", 0, "max_in_flight"), ("SLOTS", 1025, "max_in_flight"),
+        ("TIMEOUT", 0, "handler_timeout_ms"), ("REQUEST", -1, "max_frame_bytes_per_request"),
+        ("WORKER", 0, "max_worker_frame_bytes"),
+    ] {
+        let out = run(key, value);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && stderr.contains(msg), "{key} {value}: {stderr}");
+    }
+}
+
+#[test]
+fn live_server_drains_more_than_one_turn_of_waiting_handlers() {
+    const N: usize = 128;
+    let server = start("burst", false, 100, N as i64);
+    let mut sockets: Vec<_> = (0..N).map(|_| {
+        let s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s
+    }).collect();
+    let start = Instant::now();
+    for (i, s) in sockets.iter_mut().enumerate() {
+        write!(s, "GET /r{i} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
+    }
+    for (i, s) in sockets.into_iter().enumerate() {
+        let got = answer(s);
+        assert!(got.starts_with("HTTP/1.1 200") && got.ends_with(&format!("slept at /r{i}")), "{got}");
+    }
+    let elapsed = start.elapsed();
+    assert_eq!(drained(server).matches("finished /r").count(), N);
+    eprintln!("std.http: {N} preconnected requests, 100 ms sleep, 1 worker, all replies checked, {elapsed:.2?}");
 }

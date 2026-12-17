@@ -362,13 +362,13 @@ static inline void fc_http_frame_account(size_t size, bool allocate) {
     t->charged = allocate ? t->charged + bytes : t->charged - bytes;
 }
 
-/* start_ms is the same timestamp the server compares before resuming.
- * Saturate an unrepresentable far-future deadline instead of wrapping. */
-static inline int64_t fc_http_deadline(int64_t start_ms, int64_t timeout_ms) {
+/* Measure each admitted task on the sleep clock, independently of
+ * time spent in earlier handlers in the same batch of socket events. */
+static inline int64_t fc_http_deadline(int64_t start_ns, int64_t timeout_ms) {
     const int64_t scale = INT64_C(1000000);
-    if (start_ms < 0 || timeout_ms <= 0) fc_panic(__FILE__, __LINE__, "invalid request timer");
-    if (timeout_ms > INT64_MAX / scale - start_ms) return INT64_MAX;
-    return (start_ms + timeout_ms) * scale;
+    if (start_ns < 0 || timeout_ms <= 0) fc_panic(__FILE__, __LINE__, "invalid request timer");
+    if (timeout_ms > (INT64_MAX - start_ns) / scale) return INT64_MAX;
+    return start_ns + timeout_ms * scale;
 }
 #endif
 
@@ -384,6 +384,17 @@ static inline __attribute__((unused)) FcTask *fc_task_at(int64_t id) {
     if (id < 0 || id >= FC_TASK_MAX || !fc_tasks.tasks || !fc_tasks.tasks[id].used)
         fc_panic(__FILE__, __LINE__, "no task %lld (this is a runtime bug)", (long long)id);
     return &fc_tasks.tasks[id];
+}
+
+/* Checked immediately before resuming a popped task. The timer may
+ * have been due first but the loop may have been busy until expiry. */
+static inline __attribute__((unused)) bool fc_task_expired(int64_t id) {
+#ifdef FC_HTTP_FRAME_BUDGET
+    return fc_task_now() >= fc_task_at(id)->deadline;
+#else
+    (void)id;
+    return false;
+#endif
 }
 
 /* Arms the timer of parked task `id`: when its sleep ends, or at once for

@@ -77,6 +77,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | std.net (Preview, ADR 0044, 0070; Linux) | O | Positive: tests/golden/std_net.fc. Negative: tests/golden/std_net.fc (`Refused`, `BadAddress`, `AddressInUse`), panic_net_read.fc, panic_net_wait.fc. Boundary: crates/cli/tests/std_net.rs (descriptors closed, `TooManyFiles`) |
 | std.fs and std.process (experimental, ADR 0074; paths ADR 0094) | O | std_files.rs; `line-count` in embedded_examples.rs |
 | std.http's server and workers (experimental, ADRs 0046, 0048) | O | std_http.rs, std_http_workers.rs |
+| std.http request tasks (experimental, ADR 0107 C2), per-worker slots, frame budgets and handler deadlines | D/O | crates/cli/tests/std_http_tasks.rs (overlap, cancellation, 503 and 504, pipelining, finite servers), runtime/tests/task_http_limits.c (capacity, timer rearming and reuse) |
 | CLI, formatter, JSON diagnostics | D | token preservation, diagnostics, invocation |
 | Native runtime and sanitizer modes | D | GCC/Clang, ASan/UBSan, tracker |
 | Production/research isolation | D | production_policy integration tests |

@@ -1,7 +1,7 @@
 //! std.http's request tasks (ADR 0107, slice C2): the builtins its server
 //! loop calls (`fastc_check`'s `task_builtins.rs`).
 //!
-//! `task_call(f(x))` on a function that can't suspend is the call itself,
+//! `task_call(f(x), …)` on a function that can't suspend is the call itself,
 //! its value wrapped as present: a server whose handlers never suspend
 //! compiles as before. On one that can, the call runs as a task of its own
 //! (runtime/include/fastc/task.h), stepped once at once, borrowing its
@@ -22,6 +22,11 @@ impl Gen<'_> {
         match b {
             Builtin::TaskCall => self.task_call(&args[0], &args[1..], ty),
             Builtin::TaskResume => self.task_resume(&args[0], ty),
+            Builtin::TaskExpired if linked => {
+                let id = self.expr(&args[0]);
+                self.materialize(&Ty::Bool, format!("fc_task_expired({})", id.c), false)
+            }
+            Builtin::TaskExpired => V::plain("false"),
             Builtin::TaskCancel => {
                 let id = self.expr(&args[0]);
                 if linked {
@@ -71,7 +76,7 @@ impl Gen<'_> {
         self.line(format!("int64_t {id} = -1;"));
         // These are private std.http arguments (integer locals and fields).
         let limits: Vec<_> = limits.iter().map(|e| self.expr(e).c).collect();
-        let [slots, start, timeout, request, worker] = limits.as_slice() else { unreachable!() };
+        let [slots, timeout, request, worker] = limits.as_slice() else { unreachable!() };
         self.line(format!("if (fc_http_reserve(fc_http_cost_{idx}, {slots}, {request}, {worker})) {{"));
         self.indent += 1;
         // The first step borrows the arguments, as a direct call does; a
@@ -81,11 +86,12 @@ impl Gen<'_> {
         self.line(format!("FcTask {ft}; FcAlloc {al} = fc_rt_al;"));
         self.line(format!("FcTask *{outer} = fc_task_begin(&{ft});"));
         self.line(format!("{ft}.reserve = fc_http_cost_{idx};"));
+        self.line(format!("{ft}.deadline = fc_http_deadline(fc_task_now(), {timeout});"));
         self.line(format!("void *{fr} = {name}__start({});", args.join(", ")));
         self.line(format!("int {rc} = {name}__step({fr});"));
         let some = self.opt_some(ty, &format!("{name}__take({fr})"));
         self.line(format!("if ({rc} == FC_DONE) {{ {r} = {some}; fc_http_release(&{ft}); fc_tasks.task = {outer}; }}"));
-        self.line(format!("else {{ {ft}.deadline = fc_http_deadline({start}, {timeout}); {name}__reparam({fr}); {id} = fc_task_park(&{ft}, {outer}, {fr}, {name}__step, {name}__take_into, {name}__unparam, {name}__free, {al}); }}"));
+        self.line(format!("else {{ {name}__reparam({fr}); {id} = fc_task_park(&{ft}, {outer}, {fr}, {name}__step, {name}__take_into, {name}__unparam, {name}__free, {al}); }}"));
         self.indent -= 1;
         self.line("}");
         self.line(format!("fc_tasks.last = {id};"));

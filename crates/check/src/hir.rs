@@ -675,9 +675,9 @@ pub enum Builtin {
     ScratchMark,
     ScratchPush,
     ScratchTake,
-    /// std.http's request tasks (ADR 0107 C2, `task_builtins.rs`): `task_call(f(x))`
+    /// std.http's request tasks (ADR 0107 C2, `task_builtins.rs`): `task_call(f(x), …)`
     /// takes the call, `task_resume(T, id)` and `task_cancel(id)` the id.
-    TaskCall, TaskLast, TaskResume, TaskCancel, TaskDue, TaskWait, TaskCount,
+    TaskCall, TaskLast, TaskResume, TaskCancel, TaskDue, TaskExpired, TaskWait, TaskCount,
     /// `data.read_le(T, at)` on `[byte]` or `Block[byte]` (ADR 0069): a
     /// value of the expression's type from the bytes at `at`.
     ReadBytes(ByteOrder),
