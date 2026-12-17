@@ -1082,3 +1082,14 @@ listener event (one on a shared socket). A due timer keeps the next
 poll nonblocking. This gives sockets and timers turns under load. It
 does not yield at arbitrary loop back-edges. Background closes, suspending
 I/O inside handlers and the controlled performance gate remain open.
+
+### Cancellation evidence on the engineering branch
+
+The Linux [disconnect stress test](../../crates/cli/tests/std_http_tasks/cancel.rs)
+reuses the real Fastc server fixture. It verifies admission, overload,
+clean EOF and capacity recovery for 10,000 cancellations per profile
+with 64 other requests parked. It records half-close latency and
+observes worker CPU ticks after the burst. See the
+[procedure and limitations](../nightly-qualification.md#http-cancellation-stress).
+The historical measurements above apply only to their original build.
+The controlled C2 latency target and C4 database checks remain separate.

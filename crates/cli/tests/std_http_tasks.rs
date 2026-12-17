@@ -8,6 +8,10 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+#[path = "std_http_tasks/cancel.rs"]
+mod cancel;
+
 const APP: &str = r#"import std.http.{Request, Response, text, serve, serve_count}
 import std.net.{listen}
 import std.time.{sleep, milliseconds}

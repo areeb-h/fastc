@@ -72,7 +72,20 @@ jobs:
       - name: Generate and schedule real compiler frames
         env:
           CC: ${{ matrix.cc }}
-        run: bash scripts/test-generated-scheduler.sh
+          FASTC_HTTP_CANCEL_OUTPUT: ${{ github.workspace }}/target/http-cancel
+        run: |
+          mkdir -p "$FASTC_HTTP_CANCEL_OUTPUT"
+          bash scripts/test-generated-scheduler.sh
+          for profile in optimized debug; do
+            test "$(wc -l < "$FASTC_HTTP_CANCEL_OUTPUT/$profile.csv")" -eq 10001
+          done
+      - name: Preserve HTTP cancellation samples
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: http-cancel-${{ matrix.cc }}
+          path: target/http-cancel/
+          if-no-files-found: warn
   selfhost-frame-graph:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

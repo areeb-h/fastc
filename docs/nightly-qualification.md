@@ -74,6 +74,43 @@ above 1 means slower. Exit 0 on a timed run means every metric passed,
 client, shared host or inconclusive result cannot establish the ADR's
 2% throughput target. The smoke job never qualifies a release.
 
+## HTTP cancellation stress
+
+The Linux `std_http_tasks` suite exercises the real, single-worker
+`serve_count` loop with 65 task slots. It holds 64 handlers asleep
+while admitting and cancelling the last slot 10,000 times per build.
+Each iteration requires an independent 503 with Retry-After before
+the half-close and a clean EOF with no additional bytes afterwards.
+The test compares live socket identities every 1,000 cancellations,
+checks that only the original listener remains after cleanup, then
+spends all 65 reserved replies on new sleeping handlers. The worker
+must drain normally without any cancelled handler finishing.
+
+```sh
+mkdir -p target
+for cc in gcc clang; do
+    samples=$(mktemp -d "$PWD/target/http-cancel-$cc.XXXXXXXX") || exit 1
+    CC="$cc" FASTC_HTTP_CANCEL_OUTPUT="$samples" cargo test --locked \
+        --no-default-features -p fastc --test std_http_tasks \
+        cancel::sustained_disconnects_release_sockets_slots_and_finite_replies \
+        -- --exact --nocapture || exit 1
+    test -s "$samples/optimized.csv" && test -s "$samples/debug.csv" || exit 1
+done
+```
+
+Each completed profile writes one CSV in arrival order when given a
+fresh output directory. CI retains these as `http-cancel-gcc` and
+`http-cancel-clang`. Latency runs from the client's write half-close
+through EOF, including TCP and scheduling overhead. Percentiles use
+nearest rank. The optimized build also reports worker user plus system
+ticks over five quiet seconds with the 64 handlers still parked. Use
+`getconf CLK_TCK` on the measuring host for the tick rate. Zero observed
+ticks only bounds CPU use at that resolution.
+
+Shared CI enforces correctness and records timing without deciding the
+controlled C2 p99 target. These are HTTP sockets. ADR 0107's C4 check
+for PostgreSQL connection leaks still requires its own fault tests.
+
 ## WSL verification
 
 Run in a clean separate worktree with Rust 1.97, GCC, Clang, Python, GNU time, Node and the full gate's oha/taskset prerequisites. Avoid competing workloads and Windows updates; use the Linux filesystem. Record available CPUs and runner conditions. Run:
