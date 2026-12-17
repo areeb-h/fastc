@@ -567,7 +567,11 @@ fn next_events(p: Poller, spin: bool) -> ([Event], bool) fails NetError {
     fastc_log_idle()
     started = fastc_http_now_us()
     if spin {
-        until = started + spin_us()
+        # Logging may have consumed some of the time before a handler wakes.
+        # End the spin at the earlier of its timer and the normal spin limit.
+        remaining = task_wait_us()
+        span = if remaining < 0 then spin_us() else remaining.min(spin_us())
+        until = started + span
         while events.count() == 0 and fastc_http_now_us() < until {
             fastc_http_yield()
             events = wait(p, 0)?

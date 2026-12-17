@@ -220,7 +220,11 @@ done
     fi
     printf '%s / std.http server and request tasks (research controls off)\n' "$cc"
     CC="$cc" timeout 360s cargo test --locked --no-default-features -p fastc \
-        --test std_http --test std_http_tasks -- --test-threads=1 --nocapture
+        --test std_http --test std_http_tasks --test std_net -- --test-threads=1 --nocapture
+    # Exercise the public wait path and compare every line of the TCP fixture.
+    CC="$cc" timeout 30s target/debug/fastc run --debug tests/golden/std_net.fc > "$out/std_net.out"
+    diff -u tests/golden/std_net.out "$out/std_net.out"
+    printf '%s / std.net loopback golden passed\n' "$cc"
     # Check the worker entry points and the route-table overload. The
     # full worker suite also needs a host with PID namespace support.
     CC="$cc" timeout 120s cargo test --locked --no-default-features -p fastc \

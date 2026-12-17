@@ -68,7 +68,8 @@ jobs:
           rustup toolchain install 1.97.0 --profile minimal
           rustup override set 1.97.0
           sudo apt-get update
-          sudo apt-get install -y build-essential clang libsqlite3-dev
+          sudo apt-get install -y build-essential clang libsqlite3-dev musl-tools
+          musl-gcc --version
       - name: Generate and schedule real compiler frames
         env:
           CC: ${{ matrix.cc }}

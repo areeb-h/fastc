@@ -1069,8 +1069,8 @@ At admission each handler gets its own monotonic timestamp, independent
 of earlier handlers in the same poll batch. The worker arms one timer
 for the earlier of the next sleep and the original handler deadline.
 The worker checks the clock again before resuming a parked handler.
-A tie cancels the handler. Repeated sleeps and later pipelined
-input does not renew that deadline. A timeout attempts a 504, discards
+A tie cancels the handler. Neither repeated sleeps nor later pipelined
+input renews that deadline. A timeout attempts a 504, discards
 later requests on that connection and closes after flushing. Running
 code remains cooperative and completed effects are not rolled back.
 The 30 s bound on receiving a whole request is independent. Poll failure
@@ -1079,9 +1079,12 @@ request against its remaining replies and gives the slot back on cancellation.
 
 Each loop turn processes up to 64 ready timers and up to 64 accepts per
 listener event (one on a shared socket). A due timer keeps the next
-poll nonblocking. This gives sockets and timers turns under load. It
-does not yield at arbitrary loop back-edges. Background closes, suspending
-I/O inside handlers and the controlled performance gate remain open.
+poll nonblocking. The optional 100 µs spin also stops at the next timer.
+An interrupted [network wait](0044-std-net.md) retries within its original
+time budget. The OS can still deliver a wakeup late. Sockets and timers
+get turns under load. Running code does not yield at arbitrary loop
+back-edges. Background closes, suspending I/O inside handlers and the
+controlled performance gate remain open.
 
 ### Cancellation evidence on the engineering branch
 
