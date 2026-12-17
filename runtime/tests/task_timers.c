@@ -48,7 +48,7 @@ static void verify(const FcTimers *q, const Model *m) {
         assert(q->heap[i] < CAP);
         assert(q->slots[q->heap[i]].pos == i);
         if (i) {
-            size_t parent = q->heap[(i - 1) / 2];
+            size_t parent = q->heap[(i - 1) / FC_TIMER_ARITY];
             size_t child = q->heap[i];
             assert(m[parent].due < m[child].due ||
                    (m[parent].due == m[child].due && parent < child));
