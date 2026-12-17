@@ -113,7 +113,7 @@ static void differential(uint64_t seed) {
         uint64_t r = random_next(&seed);
         size_t slot = (size_t)(r % CAP);
         int64_t due = (int64_t)(random_next(&seed) % 101) - 50;
-        switch ((r >> 8) % 4) {
+        switch ((r >> 8) % 5) {
         case 0: {
             bool ok = fc_timers_arm(&q, slot, ++ticket, due);
             assert(ok == !m[slot].active);
@@ -130,6 +130,13 @@ static void differential(uint64_t seed) {
             assert(!fc_timers_cancel(&q, slot, 0));
             assert(!fc_timers_cancel(&q, slot, ticket + 1));
             break;
+        case 3: {
+            bool ok=m[slot].active && due<=m[slot].due;
+            assert(!fc_timers_tighten(&q,slot,ticket+1,due));
+            assert(fc_timers_tighten(&q,slot,m[slot].ticket,due)==ok);
+            if (ok) m[slot].due=due;
+            break;
+        }
         default: {
             size_t best = minimum(m);
             bool ready = best != CAP && m[best].due <= due;
