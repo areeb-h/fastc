@@ -536,3 +536,23 @@ Prioritize measurable obstacles in self-hosting, JSON, scheduler and
 native backend work. No automatic expansion of nightly release scope,
 no new dependencies or semantics without review, and no performance
 or safety claims without evidence.
+
+## C2c transport checkpoint (2026-12-17)
+
+The engineering branch now supports an independent ERR/HUP watch on a
+sleeping or ready task. The owner retires the watch before resuming it.
+An input half-close wakes reads and leaves a backpressured write asleep.
+A full hangup cancels the task through the poller. The internal overload
+response includes Retry-After with a one-second delay (ADR 0107 section 7).
+
+The previous checkpoint 7af6618f passed all six nightly jobs. On this change,
+GCC 14.2 passed all 11 scheduler component suites in both profiles, including
+the blocked writer, timer cancellation and stale registration cases. The
+runtime suite passed 1,569 regular checks, 1,569 scalar checks and 1,567
+sanitized checks. Local ASan/UBSan used ASAN_OPTIONS=detect_leaks=0 after
+LeakSanitizer failed to inspect sandbox threads. The branch workflow retains
+its normal sanitizer settings. The generated 503 byte check needs that build.
+
+This is internal Linux scheduler work. No change to shipped std.http, the
+compiler, public APIs, syntax, diagnostics, tools, examples or self-hosted
+ports. The older checkpoints above describe their individual revisions.

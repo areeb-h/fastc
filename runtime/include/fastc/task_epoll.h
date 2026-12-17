@@ -18,6 +18,7 @@ typedef struct {
     int fd;
     uint64_t serial; /* retained on retirement; never wraps */
     FcWaitId wait;
+    uint64_t watch_generation; /* disconnect watch, independent of a sleep */
     uint32_t events; /* last delivered readiness, including ERR/HUP */
 } FcPollSlot;
 
@@ -62,32 +63,46 @@ static inline uint64_t fc_poll_token(const FcPoller *p, size_t slot) {
     return (p->slots[slot].serial << p->shift) | (uint64_t)slot;
 }
 
-/* ADD is transactional: if the kernel refuses, the frame is still the
- * running dispatch. EPOLLONESHOT prevents repeated delivery before DEL.
- * Only EPOLLIN/EPOLLOUT are requested; error/hangup are always delivered,
- * and RDHUP is requested to expose a peer half-close. */
-static inline int fc_poll_arm(FcPoller *p, FcTaskId id, int fd, uint32_t interest) {
-    if (p->fd < 0 || p->poisoned || fd < 0 ||
-        !interest || (interest & ~(uint32_t)(EPOLLIN | EPOLLOUT)) ||
-        !fc_life_running(p->life, id) || p->life->slots[id.slot].cancelled) {
+/* Share the same serial space for ordinary waits and disconnect watches.
+ * Request RDHUP only on reads. A client can stop sending while it still
+ * wants a response. A write-only wait would spin on that half-close. */
+static inline int fc_poll_register(FcPoller *p, FcTaskId id, int fd, uint32_t interest,
+                                   bool watch) {
+    if (p->fd < 0 || p->poisoned || fd < 0 || !fc_life_valid(p->life, id) ||
+        p->life->slots[id.slot].cancelled ||
+        (watch ? (interest || (p->life->slots[id.slot].state != FC_LIFE_TIMER &&
+                               p->life->slots[id.slot].state != FC_LIFE_READY))
+               : (!interest || (interest & ~(uint32_t)(EPOLLIN | EPOLLOUT)) ||
+                  !fc_life_running(p->life, id)))) {
         errno = EINVAL;
         return -1;
     }
     FcPollSlot *slot = &p->slots[id.slot];
     if (slot->fd != -1) { errno = EBUSY; return -1; }
     if (slot->serial == (UINT64_MAX >> p->shift) ||
-        p->life->sequence == UINT64_MAX) { errno = EOVERFLOW; return -1; }
+        (!watch && p->life->sequence == UINT64_MAX)) { errno = EOVERFLOW; return -1; }
     uint64_t serial = slot->serial + 1;
     struct epoll_event ev = {
-        .events = interest | EPOLLONESHOT | EPOLLRDHUP,
+        .events = interest | EPOLLONESHOT | ((interest & EPOLLIN) ? EPOLLRDHUP : 0),
         .data.u64 = (serial << p->shift) | (uint64_t)id.slot
     };
     if (fc_poll_ctl(p->fd, EPOLL_CTL_ADD, fd, &ev) < 0) return -1;
-    FcWaitId wait;
-    fc_life_require(fc_life_wait(p->life, id, &wait));
-    *slot = (FcPollSlot){ .fd = fd, .serial = serial, .wait = wait };
+    *slot = (FcPollSlot){ .fd = fd, .serial = serial };
+    if (watch) slot->watch_generation = id.generation;
+    else fc_life_require(fc_life_wait(p->life, id, &slot->wait));
     ++p->active;
     return 0;
+}
+
+/* Transactional ADD. On failure the dispatch is still running. */
+static inline int fc_poll_arm(FcPoller *p, FcTaskId id, int fd, uint32_t interest) {
+    return fc_poll_register(p, id, fd, interest, false);
+}
+
+/* ERR/HUP only. The original wait or ready ticket remains authoritative.
+ * Retire the watch before resuming the task, even if its timer won. */
+static inline int fc_poll_watch_close(FcPoller *p, FcTaskId id, int fd) {
+    return fc_poll_register(p, id, fd, 0, true);
 }
 
 static inline int fc_poll_retire(FcPoller *p, size_t i) {
@@ -97,9 +112,12 @@ static inline int fc_poll_retire(FcPoller *p, size_t i) {
         return -1;
     }
     slot->fd = -1;
+    slot->watch_generation = 0;
     --p->active;
     return 0;
 }
+
+static inline int fc_poll_cancel(FcPoller *p, FcTaskId id);
 
 /* Also used by deterministic stale-event tests. Retire before enqueue;
  * never let a new dispatch inherit a live registration. */
@@ -109,8 +127,11 @@ static inline int fc_poll_deliver(FcPoller *p, uint64_t token, uint32_t events) 
     if (i >= p->life->capacity) return 0;
     FcPollSlot *slot = &p->slots[i];
     if (slot->fd < 0 || fc_poll_token(p, i) != token) return 0;
+    uint64_t watch = slot->watch_generation;
+    if (watch && !(events & (EPOLLHUP | EPOLLERR))) return 0;
     if (fc_poll_retire(p, i) < 0) return -1;
     slot->events = events;
+    if (watch) return fc_poll_cancel(p, (FcTaskId){i, watch});
     fc_life_require(fc_life_wake(p->life, slot->wait));
     return 1;
 }

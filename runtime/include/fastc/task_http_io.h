@@ -55,7 +55,7 @@ static inline FcHttpIo fc_http_recv(int fd,void *data,size_t cap,FcHttpCursor *c
  * Close after completion or failure; never reuse this connection. */
 static inline FcHttpIo fc_http_send_overload(int fd,FcHttpCursor *c) {
     static const char response[]="HTTP/1.1 503 Service Unavailable\r\n"
-        "Content-Length: 0\r\nConnection: close\r\n\r\n";
+        "Retry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     return fc_http_send(fd,response,sizeof response-1,c);
 }
 #endif

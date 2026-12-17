@@ -1,8 +1,8 @@
 /* C2b: opt-in driver for the existing generated C1 frame ABI.
  * A stable caller-owned descriptor is admitted before starting its frame.
- * This slice supports ordinary C1 timer waits and cooperative yields only.
- * An internal join hook can admit structured children between steps.
- * It does not implement language-level join lowering, cleanup waits or I/O.
+ * C1 timer waits and cooperative yields are built in. Boundary hooks
+ * can admit structured children or park a frame on socket readiness.
+ * Language-level join lowering and cleanup waits remain out of scope.
  * A single worker owns all callbacks, contexts and frame allocations.
  */
 #ifndef FASTC_TASK_DRIVER_H

@@ -475,7 +475,7 @@ static void http_io_round(void) {
     assert(tx.offset==sizeof source && rx.offset==sizeof dest);
     assert(!memcmp(source,dest,sizeof source));
     tx=(FcHttpCursor){0}; rx=(FcHttpCursor){0};
-    static const char expected[]="HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    static const char expected[]="HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     assert(fc_http_send_overload(fd[0],&tx)==FC_HTTP_IO_DONE);
     assert(fc_http_recv(fd[1],dest,sizeof expected-1,&rx)==FC_HTTP_IO_DONE);
     assert(!memcmp(dest,expected,sizeof expected-1));

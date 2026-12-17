@@ -188,6 +188,65 @@ static void write_and_hangup(void) {
     teardown(&f);
 }
 
+/* A sleep owns the timer. A disconnect watch must not replace it, wake
+ * it on a request half-close, or outlive cancellation or reuse. */
+static void watch_during_sleep(void) {
+    Fixture f;
+    setup(&f);
+    int fd[2];
+    pair(fd);
+    Frame frame = {0}, next = {0};
+    FcTaskId id = admit(&f, &frame);
+    dispatch(&f, id, false);
+    assert(fc_poll_watch_close(&f.poll, id, fd[0]) == -1 && errno == EINVAL);
+    assert(fc_life_sleep(&f.life, id, 100));
+    assert(fc_poll_watch_close(&f.poll, id, fd[0]) == 0);
+    uint64_t old = fc_poll_token(&f.poll, id.slot);
+    assert(shutdown(fd[1], SHUT_WR) == 0);
+    assert(collect(&f) == 0 && f.life.timers.len == 1);
+    assert(fc_poll_deliver(&f.poll, old, EPOLLRDHUP) == 0);
+    assert(close(fd[1]) == 0);
+    assert(collect(&f) == 1 && !f.poll.active && !f.life.timers.len);
+    assert(fc_poll_deliver(&f.poll, old, EPOLLHUP) == 0);
+    dispatch(&f, id, true);
+    finish(&f, id);
+    assert(close(fd[0]) == 0);
+    pair(fd);
+    FcTaskId second = admit(&f, &next);
+    assert(second.slot == id.slot && second.generation != id.generation);
+    assert(fc_poll_watch_close(&f.poll, second, fd[0]) == 0);
+    assert(fc_poll_deliver(&f.poll, old, EPOLLERR) == 0);
+    assert(fc_poll_cancel(&f.poll, id) == 0 && f.poll.active == 1);
+    assert(fc_poll_cancel(&f.poll, second) == 1 && !f.poll.active);
+    dispatch(&f, second, true);
+    finish(&f, second);
+    assert(close(fd[0]) == 0 && close(fd[1]) == 0);
+    teardown(&f);
+}
+
+static void blocked_writer_half_close(void) {
+    Fixture f;
+    setup(&f);
+    int fd[2];
+    pair(fd);
+    Frame frame = {0};
+    FcTaskId id = admit(&f, &frame);
+    dispatch(&f, id, false);
+    char buf[4096] = {0};
+    while (write(fd[0], buf, sizeof buf) > 0) {}
+    assert(errno == EAGAIN || errno == EWOULDBLOCK);
+    assert(shutdown(fd[1], SHUT_WR) == 0);
+    assert(fc_poll_arm(&f.poll, id, fd[0], EPOLLOUT) == 0);
+    assert(collect(&f) == 0 && f.poll.active == 1 && !f.life.ready.len);
+    while (read(fd[1], buf, sizeof buf) > 0) {}
+    assert(errno == EAGAIN || errno == EWOULDBLOCK);
+    assert(collect(&f) == 1 && (f.poll_slots[id.slot].events & EPOLLOUT));
+    dispatch(&f, id, false);
+    finish(&f, id);
+    assert(close(fd[0]) == 0 && close(fd[1]) == 0);
+    teardown(&f);
+}
+
 static void poisoned_retirement(void) {
     Fixture f;
     setup(&f);
@@ -219,7 +278,9 @@ int main(void) {
     readable_rearm();
     cancel_and_reuse();
     write_and_hangup();
+    watch_during_sleep();
+    blocked_writer_half_close();
     poisoned_retirement();
-    puts("epoll: readiness, rearm, cancellation, stale tokens, hangup and fail-closed retirement passed");
+    puts("epoll: readiness, rearm, cancellation, stale tokens, half-close, disconnect watches and fail-closed retirement passed");
     return 0;
 }
