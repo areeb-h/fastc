@@ -6,7 +6,7 @@ SAN   := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-
 SRC   := $(wildcard src/*.c)
 DEPS  := tests/test_main.c $(wildcard tests/*.h) $(SRC) $(wildcard include/fastc/*.h)
 
-.PHONY: test check metrics clean
+.PHONY: test check check-debug metrics clean
 
 test: build/test build/test-scalar
 	./build/test
@@ -20,11 +20,18 @@ build/test-scalar: $(DEPS) | build
 check: build/test-san
 	./build/test-san
 
+# Also exercise the ownership and layout assertions used by fastc --debug.
+check-debug: build/test-debug-san
+	./build/test-debug-san
+
 build/test: $(DEPS) | build
 	$(CC) -Iinclude $(WARN) -O2 -g tests/test_main.c $(SRC) -lm -o $@
 
 build/test-san: $(DEPS) | build
 	$(CC) -Iinclude $(WARN) -O1 -g $(SAN) tests/test_main.c $(SRC) -lm -o $@
+
+build/test-debug-san: $(DEPS) | build
+	$(CC) -Iinclude $(WARN) -O1 -g -DFC_DEBUG $(SAN) tests/test_main.c $(SRC) -lm -o $@
 
 build:
 	mkdir -p $@

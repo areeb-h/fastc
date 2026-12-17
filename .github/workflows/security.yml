@@ -40,7 +40,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --quiet -- -D warnings
       - name: Runtime under ASan and UBSan
-        run: make -C runtime -s check
+        run: make -C runtime -s check check-debug
       - name: Checker unit tests (ownership, blocks, linear use)
         run: cargo test --quiet -p fastc_check
       # Debug builds of the compiler also assert every ownership fact it
@@ -79,3 +79,5 @@ jobs:
           cargo build --quiet -p fastc --no-default-features
           ROUNDS=50000 target/debug/fastc run --debug tests/golden/std_http_fuzz.fc | tee fuzz.txt
           grep -qx 'problems 0' fuzz.txt
+      - name: JSON array ownership and mutation goldens
+        run: bash scripts/test-json-ownership.sh

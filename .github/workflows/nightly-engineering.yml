@@ -24,6 +24,10 @@ jobs:
         run: python3 scripts/security-lint.py
       - name: Regression gate decision controls
         run: python3 scripts/nightly-regression.py --self-test
+      - name: Runtime ownership, layouts and sanitizer checks
+        env:
+          CC: ${{ matrix.cc }}
+        run: make -C runtime -s -j2 test metrics check check-debug
       - name: Scheduler components under optimized and sanitized builds
         env:
           CC: ${{ matrix.cc }}
@@ -80,6 +84,10 @@ jobs:
           for profile in optimized debug; do
             test "$(wc -l < "$FASTC_HTTP_CANCEL_OUTPUT/$profile.csv")" -eq 10001
           done
+      - name: Verify JSON ownership and mutation goldens
+        env:
+          CC: ${{ matrix.cc }}
+        run: bash scripts/test-json-ownership.sh
       - name: Preserve HTTP cancellation samples
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

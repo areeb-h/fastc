@@ -18,6 +18,25 @@ The baseline is the immutable main revision 9873b0876889016d3ffe4b721f1ea40fd32d
 | Native/FFI | Incorrect alignment/ABI, invalid foreign ownership and callback lifetimes, blocking worker, partial output, untrusted library inputs | C ABI probes, explicit contracts, sanitizer tests, failure injection and scalar fallback |
 | Packaging | Wrong revision/version, incomplete artifacts, accidental latest tag, dependency drift, broken installer, bad hashes | Clean release build, provenance, verified installer, prerelease only and exact SHA |
 
+## Runtime ownership checks
+
+Run `make -C runtime clean` before changing compilers. For each of GCC
+and Clang, set `CC` and run `make -C runtime test metrics check check-debug`.
+The two sanitizer builds cover the ordinary and `FC_DEBUG` paths.
+The internal [ownership tests](../runtime/tests/ownership_guards.h) check
+reference count boundaries, sum tags, consistent decoder element types
+and nested cancellation across a spill. A local tracker measures allocations
+and live blocks across the unwind.
+
+Build the production compiler with
+`cargo build --locked -p fastc --no-default-features` and run
+`bash scripts/test-json-ownership.sh`. Both release and debug outputs must
+match the nested-array and 3,000-document mutation goldens. Replaying a
+deterministic corpus does not establish coverage of arbitrary documents.
+The [runtime contracts](runtime-architecture.md#ownership-checks-on-the-engineering-branch)
+are internal. The language, public APIs, layouts, tools, examples and
+capability levels are unchanged.
+
 ## Performance contract
 
 The goal is no known regression. Exact zero regression on every possible program cannot be proved by finite measurements. A non-regression decision requires stable measurements and declared detection resolution, not an average speedup hiding a slower workload.

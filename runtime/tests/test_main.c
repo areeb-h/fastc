@@ -893,6 +893,7 @@ static void test_resource_metrics(void) {
 #include "regions.h"
 #include "array_kinds.h"
 #include "map_layout.h"
+#include "ownership_guards.h"
 
 /* Integers formatted for output, against snprintf at every digit count's
  * edges and at the ends of the range. */
@@ -952,11 +953,15 @@ int main(void) {
     RUN(test_arrays);
     RUN(test_array_kinds);
     RUN(test_scratch_stack);
+    RUN(test_scratch_contract);
+    RUN(test_scratch_cancel);
     RUN(test_array_slices);
     RUN(test_string_views);
     RUN(test_records);
     RUN(test_sums);
     RUN(test_optionals);
+    RUN(test_reference_counts);
+    RUN(test_variant_tags);
     RUN(test_blocks);
     RUN(test_regions);
     printf("%d checks, %d failures\n", checks, failures);

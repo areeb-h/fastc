@@ -255,6 +255,8 @@ void fc_map_unique_slow(FcMap **slot) {
         *slot = fc_map_new(m->kt, m->vt);
         return;
     }
+    if (m->h.rc == 1) return;
+    if (!m->h.rc) fc_panic(FC_LOC, "invalid reference count on map copy (runtime bug)");
     FcMap *c = fc_map_new(m->kt, m->vt);
     c->cap = m->len < FIRST_CAP ? FIRST_CAP : m->len;
     c->entries = fc_grow(fc_rt_al, NULL, 0, fc_mul_size(c->cap, c->esize));
@@ -270,7 +272,7 @@ void fc_map_unique_slow(FcMap **slot) {
     /* A small copy can use the linear representation; larger copies
      * already contain valid hashes. */
     reindex(c, false);
-    m->h.rc--;
+    fc_rc_release(&m->h); /* shared on entry, so another owner remains */
     *slot = c;
     FC_OWN_COUNT(map_clones);
 }

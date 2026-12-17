@@ -108,6 +108,21 @@ extern const FcType fc_t_i8, fc_t_i16, fc_t_i32, fc_t_byte, fc_t_u16, fc_t_u32, 
 
 typedef struct { i64 rc; } FcObj; /* rc < 0: immortal */
 
+/* Only strings and maps have immortal headers. Their wrappers skip those
+ * before these checks. Zero belongs to finalization, never to a live owner.
+ * Check before arithmetic in both profiles. Ownership remains thread-local. */
+static inline void fc_rc_retain(FcObj *h) {
+    if (__builtin_expect(h->rc <= 0 || h->rc == INT64_MAX, 0))
+        fc_panic(FC_LOC, "invalid reference count on retain (runtime bug)");
+    h->rc++;
+}
+
+static inline bool fc_rc_release(FcObj *h) {
+    if (__builtin_expect(h->rc <= 0, 0))
+        fc_panic(FC_LOC, "invalid reference count on release (runtime bug)");
+    return --h->rc == 0;
+}
+
 /* A string (ADR 0080, L1). Every string is this 24-byte header. A plain
  * string owns exactly len bytes, which follow the header, NUL-terminated:
  * ptr == (const char *)(s + 1). Any other string is an FcStrX, and which
@@ -475,13 +490,13 @@ FcHandle *fc_handle_new(const char *name, void (*close)(FcHandle *));
 void fc_handle_free(FcHandle *h);
 static inline FcHandle *fc_handle_retain(FcHandle *h) {
     FC_OWN_COUNT(retain_calls);
-    h->h.rc++;
+    fc_rc_retain(&h->h);
     return h;
 }
 static inline void fc_handle_release(FcHandle *h) {
     if (!h) { FC_OWN_COUNT(null_release_calls); return; }
     FC_OWN_COUNT(release_calls);
-    if (--h->h.rc == 0) fc_handle_free(h);
+    if (fc_rc_release(&h->h)) fc_handle_free(h);
 }
 
 /* A string borrowed for a C call: NUL-terminated,
@@ -541,13 +556,13 @@ static inline bool fc_str_to_int(const FcStr *s, i64 *out) {
 
 static inline FcStr *fc_str_retain(FcStr *s) {
     FC_OWN_COUNT(retain_calls);
-    if (s->h.rc > 0) s->h.rc++;
+    if (s->h.rc >= 0) fc_rc_retain(&s->h);
     return s;
 }
 static inline void fc_str_release(FcStr *s) {
     if (!s) { FC_OWN_COUNT(null_release_calls); return; }
     FC_OWN_COUNT(release_calls);
-    if (s->h.rc > 0 && --s->h.rc == 0) fc_str_free(s);
+    if (s->h.rc >= 0 && fc_rc_release(&s->h)) fc_str_free(s);
 }
 
 /* ---------------------------------------------------------------- arrays */
@@ -739,13 +754,13 @@ static __attribute__((unused)) void name(T *a, usize n, const char *f, int l) { 
 
 static inline FcArr *fc_arr_retain(FcArr *a) {
     FC_OWN_COUNT(retain_calls);
-    a->h.rc++;
+    fc_rc_retain(&a->h);
     return a;
 }
 static inline void fc_arr_release(FcArr *a) {
     if (!a) { FC_OWN_COUNT(null_release_calls); return; }
     FC_OWN_COUNT(release_calls);
-    if (--a->h.rc == 0) fc_arr_free(a);
+    if (fc_rc_release(&a->h)) fc_arr_free(a);
 }
 
 /* ---------------------------------------------------------------- maps */
@@ -777,13 +792,13 @@ static inline void fc_map_unique(FcMap **slot) {
 }
 static inline FcMap *fc_map_retain(FcMap *m) {
     FC_OWN_COUNT(retain_calls);
-    if (m->h.rc > 0) m->h.rc++;
+    if (m->h.rc >= 0) fc_rc_retain(&m->h);
     return m;
 }
 static inline void fc_map_release(FcMap *m) {
     if (!m) { FC_OWN_COUNT(null_release_calls); return; }
     FC_OWN_COUNT(release_calls);
-    if (m->h.rc > 0 && --m->h.rc == 0) fc_map_free(m);
+    if (m->h.rc >= 0 && fc_rc_release(&m->h)) fc_map_free(m);
 }
 /* `{}` (ADR 0098): one immortal empty map per map type, a static the
  * compiler emits. Only its descriptors are set: an empty map's
@@ -851,7 +866,17 @@ usize fc_type_size(const FcType *t);
 const FcField *fc_fields_of(const FcType *t, const void *slot, usize *n, const char **name);
 /* Which variant the sum at `slot` holds. */
 static inline uint32_t fc_sum_tag(const FcType *t, const void *slot) {
-    return t->niche ? *(void *const *)slot != NULL : *(const uint32_t *)slot;
+    uint32_t tag;
+    if (t->niche) {
+        void *p;
+        memcpy(&p, slot, sizeof p);
+        tag = p != NULL;
+    } else {
+        memcpy(&tag, slot, sizeof tag);
+    }
+    if (__builtin_expect(tag >= t->nvariants, 0))
+        fc_panic(FC_LOC, "invalid variant tag (runtime bug)");
+    return tag;
 }
 /* A present value of a `T?` stored as T's pointer alone: never NULL, which
  * would read as none. Debug builds check it. */
