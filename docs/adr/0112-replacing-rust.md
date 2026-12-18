@@ -236,8 +236,9 @@ their guarantees this way:
 
 ### 7. Order of work
 
-Porting continues in milestone order, R1 first, starting where SH4c
-stands: calls of generic and overloaded functions. The four std ADRs of
+Porting continues in milestone order, R1 first. Its first step, calls
+of generic functions (ADR 0097 §15), is at parity; calls of overloaded
+functions come next. The four std ADRs of
 section 3 are written alongside R1 and R2, so that they are reviewed
 and implemented before R3 needs them.
 

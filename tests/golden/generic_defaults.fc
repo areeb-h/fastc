@@ -1,0 +1,22 @@
+# Defaults of a generic function's parameters (ADR 0055, ADR 0058): a
+# default may have a type that names the function's type parameters,
+# and a call that leaves it out runs the default's copy for the call's
+# type arguments.
+type Tag(name: str)
+
+fn padded[T: Show](xs: [T], fill: [T] = [], sep: str = ",") -> str = "{xs.map(x => "{x}").join(sep)}|{fill.count()}"
+
+fn first_or[T](xs: [T], fallback: T? = none) -> T? = if xs.count() > 0 then xs[0] else fallback
+
+fn main() {
+    print(padded([1, 2]))
+    print(padded(["a", "b"], sep: ";"))
+    print(padded([1.5], [2.5, 3.5]))
+    print(padded[int]([]))
+    empty: [Tag] = []
+    tag = first_or(empty, Tag(name: "default")) catch Tag(name: "none")
+    print(tag.name)
+    n = first_or([7]) catch 0
+    m: int = first_or([]) catch -1
+    print(n, m)
+}

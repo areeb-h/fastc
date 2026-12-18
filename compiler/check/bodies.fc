@@ -2571,7 +2571,7 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
         return call_value(b, t, callee, "`{nm}`", args, n.start, n.end)
     }
     if declared and not builtin {
-        return call_resolved(b, t, b.c.fn_index[nm], nm, -1, args, named, n.start, n.end)
+        return call_resolved(b, t, b.c.fn_index[nm], nm, -1, args, named, n.start, n.end, expected)
     }
     if nm == "panic" {
         if args.count() != 1 {
@@ -2629,12 +2629,21 @@ fn param_default(b: B, idx: int, j: int) -> int {
     b.c.fn_index.get("__default_{f.name}__{j}") catch -1
 }
 
-# args.rs's `call_resolved` for a function without type parameters or
-# an inferred `fails` (slice.fc's `is_plain`), called by name, or
-# by UFCS with the checked receiver `recv` (-1 for none).
-fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [int], named: [NamedArg], start: int, end: int) -> int {
+# args.rs's `call_resolved` for a function taking no open error set
+# and without an inferred `fails` (slice.fc's `is_plain`), called by
+# name, or by UFCS with the checked receiver `recv` (-1 for none). A
+# generic function's type parameters are bound by the receiver, the
+# arguments, then the type the call is `expected` to have; the call
+# runs the copy for them.
+fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [int], named: [NamedArg], start: int, end: int, expected: int) -> int {
     sig = b.col.sigs[idx]
     params = sig.params
+    generic = sig.generics.count() > 0
+    mut binding: [int] = sig.generics.map(_ => -1)
+    if recv >= 0 and params.count() > 0 {
+        unify(t, params[0].ty, ty_of(b, recv), binding)
+    }
+    mut expected_used = not generic
     skip = if recv >= 0 then 1 else 0
     method = recv >= 0
     mut slots: [int] = []
@@ -2716,11 +2725,67 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
         }
         slot_of.push(at)
     }
-    mut checked: [int] = []
-    for k in 0..sources.count() {
+    mut checked: [int] = sources.map(_ => -1)
+    for k in check_order(b, sources, generic) {
         j = slot_of[k]
         what = if k < args.count() then "argument {j + 1} of `{nm}`" else "argument `{params[j].name}` of `{nm}`"
-        checked.push(arg_for(b, t, sources[k], params[j].ty, what))
+        pty = params[j].ty
+        if unbound(t, pty, binding) and not expected_used {
+            # The result's expected type can say what an argument can't.
+            expected_used = true
+            bind_expected(b, t, idx, expected, binding)
+        }
+        if not unbound(t, pty, binding) {
+            want = subst(t, pty, binding)
+            checked[k] = arg_for(b, t, sources[k], want, what)
+            continue
+        }
+        lb = lambda_binding(b, t, sources[k], pty, binding, what)
+        if lb >= 0 {
+            checked[k] = lb
+            continue
+        }
+        sn = node(b, sources[k])
+        v = expr(b, t, sources[k], -1)
+        vt = ty_of(b, v)
+        if not unify(t, pty, vt, binding) {
+            # Said once: the call is refused, so nothing more is checked
+            # against it. The value fits the parameter alone when what it
+            # disagrees with is another argument.
+            mut fresh = binding.map(_ => -1)
+            shared = unify(t, pty, vt, fresh)
+            help = if shared then "the arguments that share a type parameter must have the same type" else ""
+            must = subst(t, pty, binding)
+            report(b, sn.start, sn.end, "{what} is {name(t, vt)}, but it must be {name(t, must)}", help)
+            ok = false
+            checked[k] = v
+            continue
+        }
+        want = subst(t, pty, binding)
+        checked[k] = fit(b, t, v, want, sn.start, sn.end, what)
+    }
+    if not expected_used {
+        bind_expected(b, t, idx, expected, binding)
+    }
+    # Generic code may copy a value of its type parameter, which a block
+    # can't be (ADR 0067 O6).
+    for i in 0..binding.count() {
+        bt = binding[i]
+        if bt >= 0 and holds_block(t, bt) {
+            report(b, start, end, "a block can't be given to `{nm}`'s type parameter `{sig.generics[i].name}`: generic code may copy a `{name(t, bt)}`", "write the function for blocks, taking `Block[…]` or `borrow Block[…]`")
+            return broken(b)
+        }
+    }
+    if not ok {
+        return broken(b)
+    }
+    target = instance_for(b, t, idx, nm, binding, start, end)
+    if target < 0 {
+        return broken(b)
+    }
+    mut ptys: [int] = []
+    for q in params {
+        ptys.push(subst(t, q.ty, binding))
     }
     # Reordered named arguments are bound first, in the order written; a
     # `mut` argument is the caller's variable itself (ADR 0073), and
@@ -2733,10 +2798,10 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
     if reordered {
         for k in 0..checked.count() {
             j = slot_of[k]
-            if sig.muts[j] or kind(t, params[j].ty) == KFn {
+            if sig.muts[j] or kind(t, ptys[j]) == KFn {
                 continue
             }
-            ty = params[j].ty
+            ty = ptys[j]
             sn = node(b, sources[k])
             local = declare(b, "_argument", sn.start, sn.end, ty, 1, false)
             b.locals[local].used = true
@@ -2754,19 +2819,127 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
         if slots[j] >= 0 {
             hargs.push(checked[slots[j]])
         } else {
-            hargs.push(leaf(b, XCall, params[j].ty, param_default(b, idx, j)))
+            # The default of a generic function's parameter takes its
+            # type parameters, all known once the call is.
+            d = param_default(b, idx, j)
+            hargs.push(leaf(b, XCall, ptys[j], if generic then instance(b, d, binding) else d))
         }
     }
     if not mut_args_ok(b, t, idx, nm, hargs, start, end) {
         return broken(b)
     }
-    ty = call_ty(b, t, idx)
-    call = mk(b, XCall, ty, idx, 0, 0, 0, hargs)
+    ty = subst(t, call_ty(b, t, idx), binding)
+    call = mk(b, XCall, ty, target, 0, 0, 0, hargs)
     if binds.count() == 0 {
         return call
     }
     binds.push(call)
     mk(b, XInline, ty, 0, 0, 0, 0, binds)
+}
+
+# args.rs's `lambda_binding`: a function argument whose parameter types
+# are known but whose result mentions an unbound type parameter, as `K`
+# in `key: fn(T) -> K` with `T` known: the lambda's body says what the
+# result is. -1 when that isn't the case, to check it another way.
+fn lambda_binding(b: mut B, t: mut Types, a: int, pty: int, binding: mut [int], what: str) -> int {
+    if not is_specialized_fn(t, pty) {
+        return -1
+    }
+    mut ps: [int] = []
+    for q in fn_params(t, pty) {
+        if unbound(t, q, binding) {
+            return -1
+        }
+        ps.push(subst(t, q, binding))
+    }
+    f = fn_arg(b, t, a, ps, -1, what)
+    if f < 0 {
+        return -1
+    }
+    local = b.nodes[f].kind == XLocal
+    found = if local then b.locals[b.nodes[f].a].ty else fn_of(t, ps, ty_of(b, f))
+    if has_error(t, found) or not unify(t, pty, found, binding) {
+        if not has_error(t, found) {
+            an = node(b, a)
+            must = subst(t, pty, binding)
+            report(b, an.start, an.end, "{what} is {name(t, found)}, but it must be {name(t, must)}", "")
+        }
+        return broken(b)
+    }
+    want = subst(t, pty, binding)
+    if local then leaf(b, XLocal, want, b.nodes[f].a) else mk(b, XLambdaArg, want, 0, 0, 0, 0, [f])
+}
+
+# A block anywhere in `ty` (args.rs's `Ty::Block` or block.rs's
+# `holds_block`).
+fn holds_block(t: Types, ty: int) -> bool = match kind(t, ty) {
+    KBlock => true
+    KArray => holds_block(t, kid(t, ty, 0))
+    KOpt => holds_block(t, kid(t, ty, 0))
+    KMap => holds_block(t, kid(t, ty, 0)) or holds_block(t, kid(t, ty, 1))
+    KTuple => kids(t, ty).any(x => holds_block(t, x))
+    KErrs => kids(t, ty).any(x => holds_block(t, x))
+    KFn => kids(t, ty).any(x => holds_block(t, x))
+    KFail => kids(t, ty).any(x => holds_block(t, x))
+    KRecord => kids(t, ty).any(x => holds_block(t, x))
+    KSum => kids(t, ty).any(x => holds_block(t, x))
+    _ => false
+}
+
+# args.rs's `bind_expected`: binds the type parameters of function
+# `idx`'s result that are still unbound, from the type its call is
+# expected to have. `catch` expects `T?`, since it handles optionals
+# too: a failing call itself gives T.
+fn bind_expected(b: B, t: Types, idx: int, expected: int, binding: mut [int]) {
+    if expected < 0 {
+        return
+    }
+    sig = b.col.sigs[idx]
+    want = if sig.errs.count() > 0 and kind(t, expected) == KOpt then kid(t, expected, 0) else expected
+    mut tried = binding
+    if unify(t, sig.ret, want, tried) {
+        for i in 0..tried.count() {
+            binding[i] = tried[i]
+        }
+    }
+}
+
+# args.rs's `instance_for`: the function a call to `idx` runs, itself or
+# a generic function's copy for these type arguments, once each is
+# known and meets its constraints; -1 after reporting why not.
+fn instance_for(b: mut B, t: mut Types, idx: int, nm: str, binding: [int], start: int, end: int) -> int {
+    gs = b.col.sigs[idx].generics
+    if gs.count() == 0 {
+        return idx
+    }
+    sig = b.col.sigs[idx]
+    for i in 0..gs.count() {
+        g = gs[i]
+        bt = binding[i]
+        if bt < 0 {
+            if sig.params.any(q => mentions(t, q.ty, g.index)) {
+                report(b, start, end, "can't tell what `{g.name}` is in this call to `{nm}`", "give the argument a type first, like `xs: [int] = []`, or name it: `{nm}[int](…)`")
+            } else if mentions(t, sig.ret, g.index) {
+                report(b, start, end, "say what `{nm}` produces", "give the result a type where it goes, like `todo: Todo = {nm}(…)?`, or name it: `{nm}[Todo](…)`")
+            } else {
+                report(b, start, end, "say which type `{g.name}` is in this call to `{nm}`", "`{g.name}` is used by neither its arguments nor its result, so it is written in the call: `{nm}[int](…)`")
+            }
+            return -1
+        }
+        if has_error(t, bt) {
+            return -1
+        }
+        if kind(t, bt) == KErrs and t.nodes[bt].count == 0 {
+            report(b, start, end, "`{g.name}` stands for the errors of what's given to `{nm}`, and none of it can fail", "call the function directly: an empty set of errors isn't supported yet")
+            return -1
+        }
+        missing = missing_bounds(b.c, t, bt, g.bounds)
+        if missing != 0 {
+            report(b, start, end, "`{nm}` needs `{g.name}` to be {bound_names(missing).join(" and ")}, and {name(t, bt)} isn't", bound_help(missing))
+            return -1
+        }
+    }
+    instance(b, idx, binding)
 }
 
 # args.rs's `check_mut_args`: each argument for a `mut` parameter is a
@@ -4539,7 +4712,7 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
     }
     if ufcs >= 0 {
-        return call_resolved(b, t, ufcs, nm, r, args, named, n.start, n.end)
+        return call_resolved(b, t, ufcs, nm, r, args, named, n.start, n.end, expected)
     }
     for a in args {
         expr(b, t, a, -1)
@@ -5443,10 +5616,15 @@ fn call_value(b: mut B, t: mut Types, f: int, what: str, args: [int], start: int
 }
 
 # lambda.rs's `refuse_fn_value` for a function whose calls are checked
-# (declared once, without type parameters): one changing a `mut`
-# parameter isn't a value.
+# (declared once): a generic one, or one changing a `mut` parameter,
+# isn't a value.
 fn refuse_fn_value(b: mut B, nm: str, start: int, end: int) -> bool {
-    if b.col.sigs[b.c.fn_index[nm]].muts.any(m => m) {
+    sig = b.col.sigs[b.c.fn_index[nm]]
+    if sig.generics.count() > 0 {
+        report(b, start, end, "`{nm}` is generic, so it can't be a function value yet", "wrap it in a lambda, which fixes its types: `x => {nm}(x)`")
+        return true
+    }
+    if sig.muts.any(m => m) {
         report(b, start, end, "`{nm}` changes a `mut` parameter, so it can't be a function value", "call `{nm}` directly, with a `mut` variable")
         return true
     }

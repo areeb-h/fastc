@@ -83,6 +83,14 @@ fn inferred(f: &ast::FnDecl) -> bool {
     f.fails.as_ref().is_some_and(|x| x.errs.is_empty())
 }
 
+/// A parameter `fn(…) -> T fails E` with `E` one of the function's type
+/// parameters: each argument adds its errors to the set (SH4d's later
+/// steps).
+fn open_errors(f: &ast::FnDecl) -> bool {
+    f.params.iter().any(|p| matches!(&p.ty, TypeExpr::Fn(_, _, es, _)
+        if es.iter().any(|e| matches!(e, TypeExpr::Name(n, _) if f.generics.iter().any(|g| &g.name == n)))))
+}
+
 
 /// Every name a statement binds, at any depth: a call to one of them
 /// may call a local, which SH4b leaves to SH4c.
@@ -459,7 +467,7 @@ fn names(prog: &Program) -> Names {
     }
     let declared = |n: &str| prog.fns.iter().filter(|f| f.name == n).count();
     let plain = prog.fns.iter()
-        .filter(|f| f.generics.is_empty() && !inferred(f) && declared(&f.name) == 1 && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_)))
+        .filter(|f| !open_errors(f) && !inferred(f) && declared(&f.name) == 1 && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_)))
         .map(|f| f.name.clone()).collect();
     Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, plain, fn_fields }
 }

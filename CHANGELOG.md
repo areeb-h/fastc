@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Fixed
+
+- A default of a generic function's parameter may name the function's
+  type parameters (`fill: [T] = []`); it was refused with "unknown type
+  `T`". A call that leaves the argument out runs the default for the
+  call's type arguments, as a generic type's field defaults already do.
+- An argument that disagrees with a generic function's type parameter
+  is reported once. `twice(5)`, with `twice[T](p: (T, T))`, gave three
+  errors, the second and third repeating the first; the help about
+  arguments that share a type parameter now appears only when the
+  conflict is with another argument.
+
+### Research
+
+- Self-hosting SH4c, sixth step, the first of ADR 0112's R1: calls of
+  generic functions. The checker port now binds type parameters from
+  the receiver, the arguments, a lambda's result and the expected
+  type, runs the copy for them, and makes every refusal Rust makes;
+  only calls of functions taking an open error set, and of overloaded
+  functions, are still skipped.
+
 ### Documentation
 
 - ADR 0112 (proposed): replacing the Rust compiler with Fastc. An

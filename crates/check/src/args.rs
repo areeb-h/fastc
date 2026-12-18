@@ -191,9 +191,15 @@ impl Checker<'_> {
             }
             let v = self.expr(cx, a, None);
             if !generic::unify(pty, &v.ty, &mut binding) {
-                self.err(a.span, format!("{what} is {}, but it must be {}", v.ty.name(), generic::subst(pty, &binding).name()),
-                    "the arguments that share a type parameter must have the same type");
+                // Said once: the call is refused, so nothing more is
+                // checked against it. The value fits the parameter alone
+                // when what it disagrees with is another argument.
+                let shared = generic::unify(pty, &v.ty, &mut vec![None; generics.len()]);
+                let help = if shared { "the arguments that share a type parameter must have the same type" } else { "" };
+                self.err(a.span, format!("{what} is {}, but it must be {}", v.ty.name(), generic::subst(pty, &binding).name()), help);
                 ok = false;
+                checked[k] = Some(v);
+                continue;
             }
             let want = generic::subst(pty, &binding);
             checked[k] = Some(self.fit(v, &want, a.span, || what.clone()));
@@ -213,9 +219,11 @@ impl Checker<'_> {
                 "write the function for blocks, taking `Block[…]` or `borrow Block[…]`");
             return (HExprKind::Int(0), Ty::Error);
         }
-        let target = match self.instance_for(idx, name, &binding, span) {
-            Some(target) if ok => target,
-            _ => return (HExprKind::Int(0), Ty::Error),
+        if !ok {
+            return (HExprKind::Int(0), Ty::Error);
+        }
+        let Some(target) = self.instance_for(idx, name, &binding, span) else {
+            return (HExprKind::Int(0), Ty::Error);
         };
         let params: Vec<(String, Ty)> = params.iter().map(|(n, t)| (n.clone(), generic::subst(t, &binding))).collect();
         // Reordered named arguments are bound first, in the order written.
@@ -244,6 +252,12 @@ impl Checker<'_> {
                 Some(k) => checked[*k].take().expect("each argument used once"),
                 None => {
                     let d = self.param_defaults[&(idx, j)];
+                    // The default of a generic function's parameter takes
+                    // its type parameters, all known once the call is.
+                    let d = if generics.is_empty() { d } else {
+                        let args = binding.iter().map(|t| t.clone().expect("bound once the copy is known")).collect();
+                        self.instances.id(self.sigs.len(), generic::Target::Fn(d), args)
+                    };
                     HExpr { kind: HExprKind::Call(d, Vec::new()), ty: params[j].1.clone() }
                 }
             });

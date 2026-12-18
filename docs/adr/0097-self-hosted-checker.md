@@ -826,6 +826,70 @@ keep the reason `call`, for the next step.
 - Time, the 642 files in one process: Rust 112 ms, Fastc 78 ms,
   measuring different work as the third step explains.
 
+### 15. SH4c, sixth step: calls of generic functions
+
+The first step of ADR 0112's R1. A call of a generic function, by name
+or by UFCS, binds its type parameters as args.rs's `call_resolved`
+does: the receiver first, then the arguments in `check_order`, then
+the type the call is expected to have (`bind_expected`, where `catch`
+expects `T?`), tried once, when an argument can't say what its
+parameter is. `lambda_binding` lets a lambda's body say what a result
+type parameter is (`key: fn(T) -> K`); `instance_for` refuses a type
+parameter nothing says ("can't tell what `T` is in this call to
+`twice`", "say what `empty` produces", "say which type `T` is in this
+call to `unused`") or one missing a constraint, and the call runs the
+copy for its type arguments, printed as `call inst fnD<ARGS>`. A
+generic function's name as a value is refused, as lambda.rs's
+`refuse_fn_value` does.
+
+The skip rule's `is_plain` no longer asks for no type parameters; it
+asks, on both sides, that no parameter takes an open error set
+(`f: fn() -> T fails E` with `E` a type parameter), whose arguments
+add their errors to the set (SH4d's later steps). Overloaded functions
+keep the reason `call`, for the next step.
+
+Two gaps in the Rust checker were found and closed in the same batch:
+
+- A default of a generic function's parameter whose type names a type
+  parameter (`fill: [T] = []`) was refused ("unknown type `T`"):
+  defaults.rs gave a function's hidden default functions no type
+  parameters, though it gave a generic type's field defaults the
+  type's. They now take the function's, and a call that leaves the
+  argument out runs the default's copy for its type arguments, as
+  field defaults do (args.rs, and decls.fc and bodies.fc in the port).
+  `tests/golden/generic_defaults.fc` runs it.
+- An argument that disagreed with its type parameter was reported up
+  to three times (`twice(5)`: "argument 1 of `twice` is int, but it
+  must be (T, T)", then "expected (T, T), found int", then "can't tell
+  what `T` is"). The call is refused at the first, so it is now said
+  once, and its help, "the arguments that share a type parameter must
+  have the same type", is given only when the value fits the parameter
+  alone, so that what it disagrees with is another argument.
+
+One port bug was found by the corpus: `name(t, subst(t, …))` named the
+type with the table as it was before `subst` interned the type it
+returned (the call reads `t` first; value semantics give it the table
+from before), and panicked on an index one past the end. Rust's `subst`
+interns nothing. The port computes the type first.
+
+- The corpus gained `generic_calls.fc`; `lambda_skips.fc`'s generic
+  name is now refused on both sides.
+
+**Evidence (2026-12-18, the same container; informal):**
+
+- Parity: 661 files (294 skipped), 1186 functions checked and 60
+  skipped, 1049 diagnostics, identical; all nine self-host scripts
+  identical.
+- Thirty-eight changes to the port, each made alone: thirty-seven
+  failed the comparison, fifteen of them only once the corpus gained a
+  case (most first had an expected type that bound the parameters
+  before the path changed), and three had first been written so that
+  they didn't apply or compile. One survives and can't be reached yet:
+  the refusal of a block given to a type parameter needs `std.memory`,
+  and both dumps skip files with imports. Two changes to the skip rule,
+  dropping the open error set test on either side, both failed it. All
+  were reverted.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

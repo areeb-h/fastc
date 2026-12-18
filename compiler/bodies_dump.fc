@@ -345,7 +345,7 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     all_names = col.fns.map(f => f.name)
     mut plain: [str] = []
     for f in col.fns {
-        if all_names.filter(n => n == f.name).count() == 1 and is_plain(parsed.p, f.generics, f.fails, f.body) {
+        if all_names.filter(n => n == f.name).count() == 1 and is_plain(source, parsed.p, f.generics, f.params, f.fails, f.body) {
             plain.push(f.name)
         }
     }

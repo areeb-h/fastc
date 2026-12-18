@@ -1,0 +1,169 @@
+# Calls of generic functions, SH4c's sixth step: type parameters bound
+# by the receiver of a method call, by the arguments in check order
+# (`[]`, `{}`, `none` and constructors' names last), by a lambda's body
+# for a result type, and by the type the call is expected to have
+# (`catch` expects `T?`); the call runs the copy for its type
+# arguments, numbered as the Rust checker numbers them; and every
+# refusal: arguments that disagree, a type parameter nothing says, a
+# missing constraint, and a generic function as a value. A default of a
+# generic function's parameter takes its type parameters; leaving one
+# out runs the default's copy.
+type Point(x: int, y: int)
+
+type Box[T](v: T)
+
+type Bad(why: str)
+
+fn ident[T](x: T) -> T = x
+
+fn pair[A, B](a: A, b: B) -> (A, B) = (a, b)
+
+fn same[T: Eq](a: T, b: T) -> bool = a == b
+
+fn biggest[T: Ordered](xs: [T], start: T) -> T {
+    mut best = start
+    for x in xs {
+        if x > best {
+            best = x
+        }
+    }
+    best
+}
+
+fn empty[T]() -> [T] = []
+
+fn nothing[T]() -> T? = none
+
+fn wrap[T](v: T) -> Box[T] = Box(v: v)
+
+fn joined[T](xs: [T], more: [T]) -> [T] {
+    mut out = xs
+    out.append(more)
+    out
+}
+
+fn keyed[K: Hash, V](k: K, v: V) -> {K: V} = {k: v}
+
+fn mapped[T, K](xs: [T], key: fn(T) -> K) -> [K] = xs.map(key)
+
+fn first_or[T](xs: [T], fallback: T) -> T = if xs.count() > 0 then xs[0] else fallback
+
+fn counted[T](xs: [T], extra: int = 1, more: [T] = []) -> int = xs.count() + extra + more.count()
+
+fn shaped[A, B](b: [B], a: A) -> (A, [B]) = (a, b)
+
+fn wrapped_all[T, U](x: T) -> [U] = []
+
+fn pairs_by[T, K](xs: [T], key: fn(T) -> [K]) -> [[K]] = xs.map(key)
+
+fn try_map[T, K](x: T, f: fn(T) -> K fails Bad) -> K fails Bad = f(x)?
+
+fn twice[T](p: (T, T)) -> T = p.0
+
+fn or_else[T](x: T?, d: T) -> T = x catch d
+
+fn zipped[A, B](a: [A], p: (A, B)) -> B = p.1
+
+fn parsed[T](text: str, v: T) -> T fails Bad {
+    if text == "" {
+        fail Bad(why: "empty")
+    }
+    v
+}
+
+fn labelled[T](label: str, value: T) -> (str, T) = (label, value)
+
+fn unused[T](n: int) -> int = n
+
+fn by_arguments() -> int {
+    a = ident(3)
+    s = ident("x")
+    (p, q) = pair(1, "two")
+    print(s, q)
+    if same(a, p) and same(Point(x: 1, y: 2), Point(x: 1, y: 2)) {
+        return biggest([3, 1, 2], 0)
+    }
+    0
+}
+
+fn by_receiver(xs: [int]) -> int = xs.biggest(0)
+
+fn by_order() -> [int] = joined([], [1, 2])
+
+fn by_expected() -> int {
+    xs: [str] = empty()
+    m: int? = nothing()
+    b: Box[[int]] = wrap([])
+    xs.count() + (m catch 0) + b.v.count()
+}
+
+fn by_catch() -> int = parsed("1", 4) catch 0
+
+fn by_lambda(points: [Point]) -> [int] = mapped(points, p => p.x + p.y)
+
+fn by_name(points: [Point]) -> {str: int} {
+    named = labelled(value: points.count(), label: "points")
+    keyed(v: named.1, k: named.0)
+}
+
+fn reuses() -> int = ident(1) + ident(2) + ident("three").count()
+
+fn defaulted(xs: [int]) -> int = first_or(xs, 7) + counted(xs) + counted(extra: 2, xs: ["a"])
+
+fn disagree() -> bool = same(1, "one")
+
+fn disagree_inside() -> int = twice((1, "one"))
+
+fn unknown_arg() -> int = joined([], []).count() + empty().count()
+
+fn unknown_result() -> int {
+    n = nothing()
+    0
+}
+
+fn unwritten() -> int = unused(3)
+
+fn no_order(points: [Point]) -> Point = biggest(points, Point(x: 0, y: 0))
+
+fn no_hash() -> int = keyed(1.5, 2).count()
+
+fn as_value(xs: [int]) -> [int] = xs.map(ident)
+
+fn as_variable() -> int {
+    f = ident
+    0
+}
+
+fn no_expected() -> int {
+    a = joined([], [1, 2])
+    p = twice((1, "one"))
+    q = twice(5)
+    r = zipped([1], ("x", 2))
+    s = or_else(3, 4)
+    a.count() + p + q + r + s
+}
+
+fn optional_expected() -> int {
+    o: int? = ident(3)
+    w: (int, str) = shaped(["s"], 2.5)
+    ys: [str] = 3.wrapped_all()
+    (o catch 0) + ys.count()
+}
+
+fn lambda_cases(xs: [int], f: fn(int) -> str) -> int {
+    named = mapped(xs, f)
+    unbound = mapped([], x => 1)
+    wrong = pairs_by(xs, x => x)
+    failing = try_map(1, x => x)
+    named.count() + unbound.count() + wrong.count()
+}
+
+fn default_unknown() -> int = counted([1]) + counted(["a"], more: ["b"]) + counted([], 2)
+
+# A function taking an open error set is left to SH4d's later steps: its
+# calls are skipped.
+fn attempt[T, E](f: fn() -> T fails E) -> T fails E = f()?
+
+fn one() -> int fails Bad = 1
+
+fn open_set() -> int = attempt(one) catch 0
