@@ -168,7 +168,7 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-15. extern blocks in the repository: 41 (the self-hosting drivers'
+As of 2026-12-18. extern blocks in the repository: 42 (the self-hosting drivers'
 `read`, ADR 0071, was replaced by std.fs; `tests/golden/err_mut_params.fc`'s
 `abs` checks that a C call is untouched by ADR 0073's `mut` arguments;
 `std/fs.fc` and `std/process.fc`, ADR 0074, are the 35th and 36th;
@@ -185,7 +185,8 @@ shim, ADR 0084 PG1, linked with `-lpq` only when imported, the 43rd;
 `std/time.fc`'s two clocks and `sleep`, ADR 0106, the 45th; then
 `std.process.env` (ADR 0074, amended) replaced the `getenv` blocks of the
 two JSON benchmarks, `bench/maps/maps.fc` and
-`examples/applications/todo_server.fc`, leaving 41).
+`examples/applications/todo_server.fc`, leaving 41; `std/property.fc`'s
+seeded generator for property tests, ADR 0101 P1, is the 42nd).
 `gate.sh` counts them and fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name
