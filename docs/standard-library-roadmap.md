@@ -44,7 +44,7 @@ accepted against their exits, without repeating the work.
 ## Detailed backlog
 
 ### SL1 — Math
-Experimental since 2026-12-18 ([ADR 0114](adr/0114-std-math-and-wrapping-arithmetic.md)):
+Experimental since 2026-12-18 ([ADR 0115](adr/0115-std-math-and-wrapping-arithmetic.md)):
 `std.math` (pi, tau, e, inf, nan, is_nan, is_finite, is_inf, sqrt, cbrt,
 exp, exp2, ln for log, log2, log10, pow, hypot, fma, copysign, the
 trigonometric and hyperbolic functions, and the rounding functions) and

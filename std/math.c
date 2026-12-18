@@ -1,4 +1,4 @@
-/* std.math's C (ADR 0114): libm's functions under names of their own,
+/* std.math's C (ADR 0115): libm's functions under names of their own,
  * so std/math.fc can export `sin`, `pow` and the rest under C's names.
  * Each passes its arguments and result through unchanged: a value
  * outside a function's domain gives NaN, and a result too large gives

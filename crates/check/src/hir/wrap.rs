@@ -1,4 +1,4 @@
-/// Wrapping integer arithmetic (ADR 0114): the result modulo 2^bits of
+/// Wrapping integer arithmetic (ADR 0115): the result modulo 2^bits of
 /// the receiver's type, two's complement for the signed ones; it never
 /// panics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

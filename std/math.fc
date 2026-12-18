@@ -1,4 +1,4 @@
-# std.math (ADR 0114): constants and the C library's float functions.
+# std.math (ADR 0115): constants and the C library's float functions.
 # Experimental.
 #
 # Every function takes and gives `float` (IEEE 754 binary64) and follows

@@ -1,4 +1,4 @@
-# Wrapping integer arithmetic (ADR 0114): `wrapping_add`, `wrapping_sub`,
+# Wrapping integer arithmetic (ADR 0115): `wrapping_add`, `wrapping_sub`,
 # `wrapping_mul` and `wrapping_neg` keep the result modulo 2^bits of the
 # receiver's type, two's complement for the signed ones, and never panic;
 # `+`, `-` and `*` still panic on overflow.

@@ -73,7 +73,7 @@ literals take their type from context, so `v: u64 = 0` and `v * 10` need no `.to
 Numbers have `a.min(b)` and `a.max(b)` (experimental, ADR 0092): methods, not functions, so
 `at.max(0).min(n)` clamps; the other value takes the receiver's type, ties give the receiver, NaN panics.
 Integer `+`, `-` and `*` panic on overflow. For hashing and random numbers, `a.wrapping_add(b)`, `a.wrapping_sub(b)`,
-`a.wrapping_mul(b)` and `a.wrapping_neg()` (experimental, ADR 0114) give the result modulo 2^bits of the receiver's type
+`a.wrapping_mul(b)` and `a.wrapping_neg()` (experimental, ADR 0115) give the result modulo 2^bits of the receiver's type
 (two's complement for signed ones) and never panic: `h = (h ^ b.to(u64)).wrapping_mul(1099511628211)` is FNV-1a.
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
@@ -815,7 +815,7 @@ missing seconds, a leap second and more than 9 fraction digits. `t.utc()` gives 
 second, nanosecond)`, `from_utc(fields)?` the reverse (refusing February 30, hour 24, …), `t.weekday()` a `Weekday`;
 `from_unix_seconds`, `from_unix_millis`, `.unix_seconds()`, `.unix_millis()` (rounded toward the past). `sleep(d)`
 blocks the whole process. A `Time` holds 1677-09-21 to 2262-04-11; UTC only, no time zones yet. Recipe `timing`.
-Math (ADR 0114, experimental): `import std.math` (or `import std.math.{sin, cos, pi}`). Free functions under C's names,
+Math (ADR 0115, experimental): `import std.math` (or `import std.math.{sin, cos, pi}`). Free functions under C's names,
 all `float` to `float`: `sqrt`, `cbrt`, `exp`, `exp2`, `ln` (natural; there is no `log`), `log2`, `log10`, `pow(base,
 exponent)`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`, `tanh`, `hypot(x, y)`,
 `fma(a, b, c)` (`a * b + c` rounded once), `copysign(magnitude, sign)`, `abs`, `floor`, `ceil`, `round` (halves away

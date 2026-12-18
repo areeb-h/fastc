@@ -1,4 +1,4 @@
-# Wrapping arithmetic (ADR 0114) takes one value of the receiver's own
+# Wrapping arithmetic (ADR 0115) takes one value of the receiver's own
 # integer type, exists only on integers, and is a method.
 fn main() {
     a = 1

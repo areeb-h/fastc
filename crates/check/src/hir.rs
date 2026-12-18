@@ -649,7 +649,7 @@ pub enum Builtin {
     IntTo,
     /// `x.wrap(T)` between integer types: keeps the low bits.
     IntWrap,
-    /// `a.wrapping_add(b)` and the others on an integer type (ADR 0114).
+    /// `a.wrapping_add(b)` and the others on an integer type (ADR 0115).
     Wrapping(Wrap),
     /// `panic(message)`: stops the program.
     Panic,

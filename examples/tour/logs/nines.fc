@@ -1,5 +1,5 @@
 # C's libm behind a fastc API: callers never see c_double. (std.math,
-# ADR 0114, has `log10` and `floor`; this shows an `extern` block.)
+# ADR 0115, has `log10` and `floor`; this shows an `extern` block.)
 extern "math.h" link "m" {
     fn log10(x: c_double) -> c_double
     fn floor(x: c_double) -> c_double

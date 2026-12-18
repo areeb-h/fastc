@@ -186,7 +186,7 @@ shim, ADR 0084 PG1, linked with `-lpq` only when imported, the 43rd;
 `std.process.env` (ADR 0074, amended) replaced the `getenv` blocks of the
 two JSON benchmarks, `bench/maps/maps.fc` and
 `examples/applications/todo_server.fc`, leaving 41; `std/math.fc`'s
-libm functions, ADR 0114, the 42nd).
+libm functions, ADR 0115, the 42nd).
 `gate.sh` counts them and fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name

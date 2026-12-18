@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Added (ADR 0114)
+### Added (ADR 0115)
 
 - `std.math` (experimental): C's libm float functions under their C
   names (`sqrt`, `cbrt`, `exp`, `exp2`, `ln`, `log2`, `log10`, `pow`,

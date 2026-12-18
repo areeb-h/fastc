@@ -1,4 +1,4 @@
-# std.math (ADR 0114): constants, IEEE 754 results outside each
+# std.math (ADR 0115): constants, IEEE 754 results outside each
 # function's domain (NaN and infinities, never a panic), the exact
 # functions, and identities for the others, checked with a tolerance
 # because the C library may round their last bit either way.

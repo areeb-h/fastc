@@ -567,7 +567,7 @@ impl Gen<'_> {
             return V::plain(format!("({} ? {tb} : {ta})", self.compare(op, ty, &tb, &ta)));
         }
         if let Builtin::Wrapping(op @ (Wrap::Add | Wrap::Sub | Wrap::Mul)) = b {
-            // ADR 0114: in unsigned 64-bit arithmetic, which wraps without
+            // ADR 0115: in unsigned 64-bit arithmetic, which wraps without
             // undefined behavior, then converted back to the type, keeping
             // the low bits (two's complement, as GCC and Clang define it).
             let x = self.expr(&args[0]);

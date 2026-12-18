@@ -1,4 +1,4 @@
-# ADR 0114: std.math, and wrapping integer arithmetic
+# ADR 0115: std.math, and wrapping integer arithmetic
 
 - **Status:** Accepted 2026-12-18; implemented, experimental
 - **Date:** 2026-12-18
