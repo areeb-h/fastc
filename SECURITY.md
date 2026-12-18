@@ -55,4 +55,6 @@ gh attestation verify fastc-linux-x86_64.tar.gz --repo areeb-h/fastc
 ```
 
 `FASTC_VERSION=vX.Y.Z FASTC_VERIFY=attestation sh install.sh` does the
-same check and refuses to install without it.
+same check and refuses to install without it. It needs the GitHub CLI
+2.49.0 or later, signed in; with an older one, which has no
+`gh attestation`, the installer says so and stops.

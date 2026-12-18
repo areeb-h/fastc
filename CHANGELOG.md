@@ -29,6 +29,12 @@
 - `Bad(_)` on an opaque type from another module is refused with help
   naming the pattern that works, `Bad`.
 
+### Changed
+
+- `scripts/install.sh` with `FASTC_VERIFY=attestation` and a GitHub CLI
+  without `gh attestation` (public from 2.49.0) says the CLI is too old
+  and to upgrade it, instead of blaming the archive.
+
 ## 0.2.9 — 2026-12-16
 
 ### Added (ADR 0110 A1)
