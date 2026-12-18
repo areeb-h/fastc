@@ -101,6 +101,25 @@
   module's level from the capabilities file, as `docs/formats.md`
   says (`"supported"` for std.net and std.fs).
 
+### Faster calls through function values with many functions (ADR 0008)
+
+- A function type with five or more functions keeps, in each value, a
+  pointer to that function's entry beside its tag, and a call through the
+  value calls it, instead of a `switch` on the tag. A router through a
+  `[fn(int) -> int]` of 20 handlers ran at 1.18× a plain `match` under
+  Clang and now runs at 1.05× (0.96× under GCC). Types with fewer
+  functions keep the `switch`. Programs without function values compile
+  to the same C.
+- `bench/function_values/run.py` is ADR 0008's exit check, under GCC and
+  Clang; it is met (`docs/performance/2026-12-18-function-values.md`).
+  `function_values` stays experimental until its promotion batch.
+- Hardening: a call through a function value reaching a tag no function
+  has traps in release builds and panics with its location in debug
+  builds (a compiler bug); debug builds also check that a value's stored
+  entry is its function's, and a function type's zero value holds an
+  entry that panics instead of NULL. The exit check is still met
+  (`docs/performance/2026-12-18-function-values.md`).
+
 ### Bounded HTTP request tasks (experimental, ADR 0107 C2)
 
 - A worker can serve other clients while a handler sleeps. Handlers that

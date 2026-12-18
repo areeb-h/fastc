@@ -1,0 +1,93 @@
+# Function types with five or more functions, whose values hold their
+# entry beside their tag (ADR 0008, revision of 2026-12-18): named
+# functions and lambdas reading an int, a string and an array, kept in an
+# array, a map, a record and an optional, reassigned, passed to a function
+# and returned; a type returning nothing; a failing type; and a type with
+# four functions, which keeps its `switch`, called the same ways.
+type ParseError(text: str)
+
+type Route(path: str, handler: fn(int) -> int)
+
+fn inc(x: int) -> int = x + 1
+
+fn dbl(x: int) -> int = x * 2
+
+fn neg(x: int) -> int = -x
+
+fn sq(x: int) -> int = x * x
+
+fn apply(f: fn(int) -> int, x: int) -> int = f(x)
+
+fn offset(n: int) -> fn(int) -> int = x => x + n
+
+fn parse(s: str) -> int fails ParseError = s.to_int() catch fail ParseError(s)
+
+fn shout(s: str) {
+    print("{s}!")
+}
+
+fn main() {
+    k = 100
+    name = "entries"
+    xs = [3, 4, 5]
+    fs: [fn(int) -> int] = [
+        inc,
+        dbl,
+        neg,
+        sq,
+        x => x + k,
+        x => x + name.count(),
+        x => x * xs.count(),
+        offset(7)
+    ]
+    mut outs: [int] = []
+    for f in fs {
+        outs.push(f(6))
+    }
+    print(outs)
+
+    # Through a map, a record field, an optional and a parameter.
+    by_name: {str: fn(int) -> int} = {"inc": inc, "sq": sq, "len": x => x + name.count()}
+    len = by_name["len"]
+    print(len(1), apply(fs[4], 1), apply(sq, 9))
+    r = Route(path: "/n", handler: fs[6])
+    print(r.path, r.handler(2), r)
+    found: (fn(int) -> int)? = fs[5]
+    if let g = found {
+        print(g(0))
+    }
+
+    # Reassigned, dropping what the old value read.
+    mut cur: fn(int) -> int = x => x + xs.count() + k
+    print(cur(1))
+    cur = offset(-1)
+    print(cur(1))
+
+    # Returning nothing.
+    says: [fn(str)] = [
+        shout,
+        s => print("quiet {s}"),
+        s => print(name),
+        s => print(s.count()),
+        s => print("{s}/{k}")
+    ]
+    for say in says {
+        say("hi")
+    }
+
+    # Failing.
+    ps: [fn(str) -> int fails ParseError] = [
+        parse,
+        s => parse(s)? + 1,
+        s => s.count(),
+        s => parse(s)? * k,
+        s => parse("{s}{s}")?
+    ]
+    for p in ps {
+        print(p("12") catch -1, p("x") catch e => e.text.count())
+    }
+
+    # Four functions: a `switch`, called the same ways.
+    four: [fn(int) -> bool] = [x => x > 0, x => x < 0, x => x == k, x => x % 2 == 0]
+    print(four.map(t => t(100)))
+}

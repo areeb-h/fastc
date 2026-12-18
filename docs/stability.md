@@ -66,7 +66,7 @@ requirements, none of which the entry has been audited against yet.
 | `string_views` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `local_modules` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0041, ADR 0113); a std module's import follows that module's level, a package's follows `packages` |
 | `grouped_imports` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0111, ADR 0113) |
-| `function_values` | Experimental | ADR 0008's exit benchmark, which has no script |
+| `function_values` | Experimental | eligible: ADR 0008's exit benchmark met 2026-12-18 (`bench/function_values`); promotion in its own batch |
 | `failing_function_values` | Experimental | function values first (ADR 0054) |
 | `generic_functions` | Experimental | ADR 0058's compile-time measurement of 200 instantiations; explicit type arguments are met (ADR 0058 correction, 2026-12-18) |
 | `generic_types` | Experimental | ADR 0058's compile-time measurement, and a revision recording that constructors refuse type arguments (ADR 0083 DB2) |

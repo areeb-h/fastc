@@ -20,6 +20,7 @@ mod runtime_capability;
 pub use native_export::{emit_classifier_export, ExportError};
 mod bounds;
 mod c;
+mod dispatch;
 mod each;
 mod expr;
 mod extern_call;
@@ -286,6 +287,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         // only whole programs write parts into their caller's buffer.
         g.writers = writer::fused_calls(prog);
         g.writers.retain(|i, _| !g.resumable[*i]);
+        g.entry_types = dispatch::entry_types(prog, &g.resumable, &g.writers);
         for (i, f) in prog.fns.iter().enumerate().filter(|(_, f)| !f.is_generic()) {
             let _ = writeln!(protos, "static __attribute__((unused)) {};", g.signature(f));
             if g.writers.contains_key(&i) {
@@ -310,6 +312,11 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     }
     for (index, f) in definitions {
         g.path = c_path(paths.get(&f.name).map_or(src_path, String::as_str));
+        // An entry's match on its own parameter covers its own variant.
+        g.in_entry = g.entry_types.iter().find(|(_, es)| es.contains(&index)).map(|(&id, _)| id);
+        if g.entry_dispatch(index, f) {
+            continue;
+        }
         if g.resumable.get(index).copied().unwrap_or(false) {
             g.frame_parent = index;
             g.resumable_function(f);
@@ -327,6 +334,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
             None => g.function(f),
         }
     }
+    g.in_entry = None;
     let http_init = if g.http_roots.is_empty() {
         ""
     } else {
@@ -520,6 +528,11 @@ struct Gen<'a> {
     /// owned blocks to free if it is cancelled there.
     owned_blocks: HashMap<usize, Vec<LocalId>>,
     force: ForceResumable,
+    /// Function value types whose values hold their entry function, by
+    /// type: the entries (`dispatch`).
+    entry_types: HashMap<usize, Vec<usize>>,
+    /// The type whose entry the function being emitted is, if it is one.
+    in_entry: Option<usize>,
 }
 
 impl<'a> Gen<'a> {
@@ -582,6 +595,8 @@ impl<'a> Gen<'a> {
             frame_edges: Vec::new(),
             http_roots: std::collections::BTreeSet::new(),
             frame_mode: false,
+            entry_types: HashMap::new(),
+            in_entry: None,
             resumes: 0,
             scratch_unwind: false,
             owned_blocks: HashMap::new(),
@@ -656,6 +671,11 @@ impl Gen<'_> {
     }
 
     fn signature(&self, f: &HFn) -> String {
+        self.signature_named(f, &fn_name(f))
+    }
+
+    /// `f`'s signature under another name.
+    fn signature_named(&self, f: &HFn, name: &str) -> String {
         let params: Vec<String> = f
             .params
             .iter()
@@ -670,7 +690,7 @@ impl Gen<'_> {
             Some(errs) => Ty::Fail(Box::new(f.ret.clone()), errs.clone()),
             None => f.ret.clone(),
         };
-        format!("{} {}({})", self.ctype(&ret), fn_name(f), params)
+        format!("{} {name}({params})", self.ctype(&ret))
     }
 
     // ------------------------------------------------------------ ownership

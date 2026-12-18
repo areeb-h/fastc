@@ -888,6 +888,31 @@ static inline void *fc_some_ptr(void *p, const char *f, int l) {
 #endif
     return p;
 }
+/* A call through a function value (ADR 0008) reaching a tag the lowering
+ * never makes: the default of a dispatch switch naming every function, and
+ * of an entry's match on its own function. Debug builds say where; release
+ * builds trap, which keeps one compare and branch before the jump table. */
+#ifdef FC_DEBUG
+#define FC_FN_TAG_INVALID(f, l, tag) \
+    fc_panic(f, l, "invalid function value tag %u in %s (this is a compiler bug)", (unsigned)(tag), __func__)
+#else
+#define FC_FN_TAG_INVALID(f, l, tag) __builtin_trap()
+#endif
+/* Debug builds: a function value holding its entry holds the entry of its
+ * tag's function, never another's and never NULL. `entries` is the
+ * dispatch's table of them, by tag. */
+static inline void fc_fn_entry_check(uint32_t tag, void (*call)(void), void (*const *entries)(void),
+                                     uint32_t n, const char *fn, const char *f, int l) {
+    if (tag >= n)
+        fc_panic(f, l, "invalid function value tag %u in %s (this is a compiler bug)", (unsigned)tag, fn);
+    if (call == NULL)
+        fc_panic(f, l, "function value with tag %u has no entry in %s (this is a compiler bug)", (unsigned)tag, fn);
+    if (call != entries[tag])
+        fc_panic(f, l, "function value entry does not match its tag %u in %s (this is a compiler bug)", (unsigned)tag, fn);
+}
+/* The entry of a function type's zero value, which is never called. */
+#define FC_FN_ZERO_CALLED(f, l) \
+    fc_panic(f, l, "the zero value of a function type was called in %s (this is a compiler bug)", __func__)
 
 /* ---------------------------------------------------------------- formatting */
 

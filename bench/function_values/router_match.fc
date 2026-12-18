@@ -1,0 +1,75 @@
+# ADR 0008 exit check, router: a plain `match` on the key calling
+# the 20 handlers by name. The baseline.
+# Written by gen_router.py; see bench/function_values/README.md.
+import std.process
+
+fn h0(x: int) -> int = (x ^ 1000) + 1
+fn h1(x: int) -> int = (x * 5) & 1048575
+fn h2(x: int) -> int = (x >> 3) + 1074
+fn h3(x: int) -> int = ((x + 34) * 9) & 524287
+fn h4(x: int) -> int = (x ^ (x >> 5)) + 45
+fn h5(x: int) -> int = (x ^ 1185) + 56
+fn h6(x: int) -> int = (x * 15) & 1048575
+fn h7(x: int) -> int = (x >> 1) + 1259
+fn h8(x: int) -> int = ((x + 89) * 19) & 524287
+fn h9(x: int) -> int = (x ^ (x >> 3)) + 100
+fn h10(x: int) -> int = (x ^ 1370) + 111
+fn h11(x: int) -> int = (x * 25) & 1048575
+fn h12(x: int) -> int = (x >> 6) + 1444
+fn h13(x: int) -> int = ((x + 144) * 29) & 524287
+fn h14(x: int) -> int = (x ^ (x >> 1)) + 155
+fn h15(x: int) -> int = (x ^ 1555) + 166
+fn h16(x: int) -> int = (x * 35) & 1048575
+fn h17(x: int) -> int = (x >> 4) + 1629
+fn h18(x: int) -> int = ((x + 199) * 39) & 524287
+fn h19(x: int) -> int = (x ^ (x >> 6)) + 210
+
+# 4096 keys in 0..20 from a fixed-seed linear congruential generator.
+fn keys() -> [int] {
+    mut s = 20261218
+    mut out: [int] = []
+    for _ in 0..4096 {
+        s = (s * 1103515245 + 12345) % 2147483648
+        out.push((s >> 16) % 20)
+    }
+    out
+}
+
+fn requests() -> int {
+    argv = process.args() catch []
+    if argv.count() > 0 then argv[0].to_int() catch 0 else 100000000
+}
+
+fn route(keys: [int], n: int) -> int {
+    mut acc = 0
+    for i in 0..n {
+        x = i & 65535
+        acc += match keys[i & 4095] {
+            0 => h0(x)
+            1 => h1(x)
+            2 => h2(x)
+            3 => h3(x)
+            4 => h4(x)
+            5 => h5(x)
+            6 => h6(x)
+            7 => h7(x)
+            8 => h8(x)
+            9 => h9(x)
+            10 => h10(x)
+            11 => h11(x)
+            12 => h12(x)
+            13 => h13(x)
+            14 => h14(x)
+            15 => h15(x)
+            16 => h16(x)
+            17 => h17(x)
+            18 => h18(x)
+            _ => h19(x)
+        }
+    }
+    acc
+}
+
+fn main() {
+    print(route(keys(), requests()))
+}
