@@ -271,7 +271,7 @@ fn holds_fn(b: B, t: mut Types, ty: int, seen: mut [int]) -> bool {
     if k == KFn {
         return true
     }
-    if k == KArray or k == KOpt or k == KMap or k == KTuple {
+    if k == KArray or k == KOpt or k == KMap or k == KTuple or k == KErrs {
         for x in kids(t, ty) {
             if holds_fn(b, t, x, seen) {
                 return true

@@ -282,7 +282,7 @@ fn holds(c: C, t: mut Types, id: int, which: int, seen: mut [int]) -> bool {
         KArray => holds(c, t, kid(t, id, 0), which, seen)
         KOpt => holds(c, t, kid(t, id, 0), which, seen)
         KMap => holds(c, t, kid(t, id, 0), which, seen) or holds(c, t, kid(t, id, 1), which, seen)
-        KTuple => {
+        KTuple | KErrs => {
             for x in kids(t, id) {
                 if holds(c, t, x, which, seen) {
                     return true

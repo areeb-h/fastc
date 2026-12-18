@@ -288,7 +288,9 @@ impl Checker<'_> {
         match t {
             Ty::Array(t) | Ty::Opt(t) => self.holds(t, is, seen),
             Ty::Map(k, v) => self.holds(k, is, seen) || self.holds(v, is, seen),
-            Ty::Tuple(ts) => ts.iter().any(|t| self.holds(t, is, seen)),
+            // What `catch e` names when a call fails in several ways: any
+            // of its errors may be the one held.
+            Ty::Tuple(ts) | Ty::Errs(ts) => ts.iter().any(|t| self.holds(t, is, seen)),
             Ty::Record(r) | Ty::Sum(r) if !seen.contains(&r.id) => {
                 seen.push(r.id);
                 self.types.get(r.id).is_some_and(|ty| (0..ty.variants.len()).flat_map(|tag| self.fields_at(r, tag)).any(|(_, t)| self.holds(&t, is, seen)))

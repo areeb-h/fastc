@@ -261,6 +261,12 @@ impl Checker<'_> {
             self.declare_as_error(cx, p);
             return HPat::Wild;
         }
+        if !fields.is_empty() && fields.iter().all(|f| matches!(&f.pat, Some(Pat { kind: PatKind::Wild, .. }))) && self.opaque_here(id) {
+            // `Bad(_)` reads no field, but `Bad` alone says so.
+            self.err(p.span, format!("{name} is opaque, so its fields are matched only in its own module"), format!("match the type alone: `{name}`"));
+            self.declare_as_error(cx, p);
+            return HPat::Wild;
+        }
         if !fields.is_empty() && self.refuse_look(id, "its fields are matched", p.span) {
             self.declare_as_error(cx, p);
             return HPat::Wild;

@@ -520,3 +520,70 @@ fn an_empty_array_in_a_case_takes_its_type_from_the_other_rows() {
     assert!(err.contains("expected int, found str"), "{err}");
     assert!(err.contains("t.fc:1:51"), "{err}");
 }
+
+/// `assert … fails` with errors of another module's opaque types: the type
+/// alone matches one (`Bad(_)` is refused, naming `Bad`); and when the call
+/// fails with another error of a set, the report shows that error, or names
+/// its type when it can't be shown or isn't `Log`, each member on its own.
+#[test]
+fn assert_fails_with_opaque_errors_and_error_sets() {
+    let f = Fixture::new("opaque");
+    f.write("errs.fc", r#"export type Bad(code: int) sealed opaque
+export type Plain(code: int)
+type Unlogged(text: str) without (Log)
+
+export fn check(n: int) -> int fails Bad | Plain | Unlogged {
+    if n < 0 {
+        fail Bad(code: n)
+    }
+    if n == 0 {
+        fail Plain(code: 0)
+    }
+    if n > 100 {
+        fail Unlogged(text: "s3cret")
+    }
+    n
+}
+"#);
+    f.write("errs_test.fc", r#"import errs.{Bad, Plain, check}
+
+test "passes" {
+    assert check(-1) fails Bad
+    assert check(0) fails Plain(0)
+    assert check(101) fails
+}
+
+test "opaque" {
+    assert check(0) fails Bad
+}
+
+test "shown" {
+    assert check(-1) fails Plain(_)
+}
+
+test "unlogged" {
+    assert check(101) fails Bad | Plain(_)
+}
+"#);
+    let (code, out, err) = f.fastc(".", &["test", "."]);
+    assert_eq!(code, 1, "{err}");
+    // A program of several modules names its files by their full paths.
+    let out = out.replace(&format!("{}/", f.0.display()), "");
+    assert_eq!(out, "\
+FAIL errs_test.fc:9 opaque
+  panic at errs_test.fc:10: assert check(0) fails Bad
+    failed with: Plain(code: 0)
+FAIL errs_test.fc:13 shown
+  panic at errs_test.fc:14: assert check(-1) fails Plain(_)
+    failed with: a value of type Bad, which can't be shown
+FAIL errs_test.fc:17 unlogged
+  panic at errs_test.fc:18: assert check(101) fails Bad | Plain(_)
+    failed with: a value of type Unlogged, which can't be shown
+1 passed, 3 failed, in 1 file (…)");
+    assert!(!out.contains("s3cret") && !err.contains("s3cret"), "{out}{err}");
+    f.write("pattern_test.fc", "import errs.{Bad, check}\n\ntest \"fields\" {\n    assert check(-1) fails Bad(_)\n}\n");
+    let (code, _, err) = f.fastc(".", &["check", "pattern_test.fc"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("error: Bad is opaque, so its fields are matched only in its own module"), "{err}");
+    assert!(err.contains("help: match the type alone: `Bad`"), "{err}");
+}

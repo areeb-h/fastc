@@ -21,6 +21,14 @@
   for hashes and random number generators; `+`, `-` and `*` still panic
   on overflow.
 
+### Fixed
+
+- When a call can fail in several ways, `assert … fails` reports the
+  error it failed with by that error's own type: written out when that
+  type is `Show` and `Log`, named otherwise.
+- `Bad(_)` on an opaque type from another module is refused with help
+  naming the pattern that works, `Bad`.
+
 ## 0.2.9 — 2026-12-16
 
 ### Added (ADR 0110 A1)

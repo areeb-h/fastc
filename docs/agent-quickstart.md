@@ -536,7 +536,8 @@ and leak tracker) unless `--release`; `--filter text`, `--timeout seconds` (defa
 its file as `import` finds it: `fastc test geo.shapes` runs geo/shapes.fc. To test that a call
 fails (experimental, ADR 0093): `assert parse_price("1.2.3") fails BadPrice`, `assert reserve(9) fails
 Busy(9)`, or a bare `fails` for any error, with an optional `, message`. The pattern is a `match`
-pattern for the error (bind nothing: write `_`); the call must be one that can fail, with no `?`. The
+pattern for the error (bind nothing: write `_`; for an opaque error type from another module, the type alone, `fails Bad`,
+since `Bad(_)` would match its fields); the call must be one that can fail, with no `?`. The
 report says what happened instead: `returned: 120`, `returned: nothing`, or `failed with: Gone(…)`.
 Cases (experimental, ADR 0093): `test "adds" for (a, b, want) in [(1, 2, 3), (2, 2, 4)] { assert add(a, b)
 == want }` runs each element as a test of its own process, named `adds [2]`, located at its row, its
