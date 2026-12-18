@@ -1,6 +1,7 @@
 # ADR 0111: Grouped module imports, `import std.{http, json}`
 
-- **Status:** Accepted 2026-12-16; implemented, experimental
+- **Status:** Accepted 2026-12-16; implemented; Preview since ADR 0070
+  batch 4 (2026-12-18), with ADR 0113's module contract
 - **Date:** 2026-12-16
 - **Builds on:** ADR 0043 (std modules), ADR 0051 (packages), ADR 0091
   (the module loader and its Fastc port)
@@ -105,3 +106,25 @@ graphs and errors over the repository and its fixtures.
   go-to-definition work on each name.
 - A file read without the loader (the parser dump, `fastc fmt`) shows
   the group as written.
+
+## Exit checks (added 2026-12-18, ADR 0113)
+
+This ADR had none. Written from its decision, each is met:
+
+- Section 1, groups under a namespace: `std` in
+  `tests/golden/imports_grouped.fc`, a project folder with no std module
+  in `imports_grouped_local.fc` (on one line, and over several with a
+  trailing comma), and the loader's unit test
+  `groups_under_a_namespace_list_modules`.
+- Section 2, an export list after a module keeps its meaning:
+  `imports_grouped_local.fc`'s `import modlib.shapes.{Shape}` and the
+  unit test `groups_after_a_module_keep_their_meaning`.
+- Section 3, each expanded name located as its own import:
+  `err_import_group_missing.fc`.
+- Section 4, one level only: `err_import_group_nested.fc` and
+  `err_import_group_root.fc`, each refused where it starts.
+- Section 5, parity: `scripts/self-host-loader.sh`.
+- Formatting keeps a group as written: `crates/syntax/tests/fmt_constructs.rs`
+  `imports_and_exports`.
+
+With these and ADR 0113, `grouped_imports` is Preview. Aliases stay out.

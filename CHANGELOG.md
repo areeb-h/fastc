@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Changed: batch 4 of Preview, the module contract (ADR 0113, ADR 0070)
+
+- ADR 0113 is the module contract audit the language spec asked for,
+  and the spec has a "Modules" section. No compiler behaviour changed;
+  what was unwritten is now decided as the compiler behaves: only the
+  entry's `main` runs and another module's `main` is an ordinary
+  function; importing runs nothing; `extern` declarations stay in their
+  module; `m.f` isn't a value (`x => m.f(x)`); a name both defined and
+  imported, or bound by two imports, is refused, and a local or
+  parameter named like a module hides it in its scope; defaults are
+  evaluated in their own module after the arguments written; a graph
+  holds at most 256 modules, 4096 imports, a depth of 64 and 8 MiB of
+  source, each limit an error, not a crash; links leading outside the
+  project are refused.
+- 5 items are Preview: local modules, grouped imports
+  (`import std.{http, json}`), `sealed` and `opaque` types, `sealed
+  literal` types and methods from a type's module. Named arguments
+  through a module and the export rule of shared function names, parts
+  of Preview items that waited for local modules, are covered too.
+  Parts that act through an experimental item follow its level:
+  importing an experimental std module, JSON for sealed and opaque
+  types (std.json), `Sql` and `trusted` (std.sql), and function values.
+  No migration is needed.
+- `check-modules`, `run-modules`, `explain-modules` and `build-modules`
+  stay experimental with no promotion planned: `check`, `run`, `build`
+  and `test` cover module programs (ADR 0113 section 14).
+- New goldens without std modules for each promoted item, ADR 0058's
+  two-provider error, a formatter test for imports and exports, and
+  `crates/cli/tests/module_contract.rs` (the loader's limits at their
+  boundaries, links, determinism, the module commands' arguments and
+  output).
+
 ### Changed: batch 3 of Preview (ADR 0070, amended 2026-12-18)
 
 - 16 items are Preview:

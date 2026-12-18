@@ -33,11 +33,11 @@ requirements, none of which the entry has been audited against yet.
 | `doctor` | Preview | Stable: a release, a second target |
 | `examples` | Preview | Stable: a release |
 | `test` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
-| `check-modules` | Experimental | the module contract audit (language spec, Compatibility) |
-| `run-modules` | Experimental | the module contract audit |
-| `explain-modules` | Experimental | the module contract audit |
-| `build-modules` | Experimental | the module contract audit |
-| `symbols` | Experimental | Preview checklist; covers standalone files only |
+| `check-modules` | Experimental | none planned: `check` covers module programs; kept for an explicit root and the partitioned-build benchmark (ADR 0113 section 14) |
+| `run-modules` | Experimental | none planned: `run` covers module programs (ADR 0113 section 14) |
+| `explain-modules` | Experimental | none planned: it prints generated C, as `explain-c` does (ADR 0113 section 14) |
+| `build-modules` | Experimental | none planned: `build` covers module programs; `--partitioned` is research (ADR 0104, ADR 0113 section 14) |
+| `symbols` | Experimental | Preview checklist; covers standalone files only, and reading module programs is its own decision (ADR 0113 section 15) |
 | `docs` | Experimental | Preview checklist; signatures cover part of the builtins |
 | `new` | Experimental | packages (ADR 0051, 0053) |
 | `add` | Experimental | packages (ADR 0051, 0053) |
@@ -64,23 +64,23 @@ requirements, none of which the entry has been audited against yet.
 | `positional_records` | Preview | Stable: released at Preview (ADR 0070) |
 | `array_slices` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `string_views` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
-| `local_modules` | Experimental | the module contract audit |
-| `grouped_imports` | Experimental | follows `local_modules` (ADR 0111) |
+| `local_modules` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0041, ADR 0113); a std module's import follows that module's level, a package's follows `packages` |
+| `grouped_imports` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0111, ADR 0113) |
 | `function_values` | Experimental | ADR 0008's exit benchmark, which has no script |
 | `failing_function_values` | Experimental | function values first (ADR 0054) |
 | `generic_functions` | Experimental | ADR 0058's compile-time measurement of 200 instantiations; explicit type arguments are met (ADR 0058 correction, 2026-12-18) |
 | `generic_types` | Experimental | ADR 0058's compile-time measurement, and a revision recording that constructors refuse type arguments (ADR 0083 DB2) |
 | `explicit_type_arguments` | Experimental | Preview checklist (ADR 0058, ADR 0083 DB2); `f[int](…)` and `x.f[int](…)` for generic functions |
-| `interfaces` | Experimental | ADR 0058's two-provider error golden; `generic_functions` first, since constraints act only in generic functions |
-| `shared_function_names` | Preview | Stable: released at Preview (ADR 0070); the export rule follows `local_modules` |
+| `interfaces` | Experimental | `generic_functions` first, since constraints act only in generic functions; the two-provider error golden is met (`err_interface_providers.fc`, ADR 0113) |
+| `shared_function_names` | Preview | Stable: released at Preview (ADR 0070); the export rule since batch 4 (ADR 0113) |
 | `error_set_parameters` | Experimental | generic functions and function values reaching Preview (ADR 0070) |
 | `routes` | Experimental | ADR 0057's remaining slices and its `bench/http` comparison |
 | `views` | Experimental | Preview checklist (ADR 0060) |
 | `guards` | Experimental | Preview checklist (ADR 0061) |
 | `field_rules` | Experimental | Preview checklist (ADR 0061) |
-| `sealed_and_opaque` | Experimental | acts across modules: promotes with the module contract audit (ADR 0070) |
+| `sealed_and_opaque` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0062, ADR 0113); decoding, encoding and `json(check:)` follow std.json |
 | `without_constraints` | Preview | Stable: released at Preview (ADR 0070); `Encode`, `Decode` and `Data` act through generics and std.json, at their levels |
-| `literal_types` | Experimental | a literal type is sealed: promotes with `sealed_and_opaque` (ADR 0070) |
+| `literal_types` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0062, ADR 0113); `Sql` and `trusted` follow std.sql |
 | `borrow_parameters` | Preview | Stable: released at Preview (ADR 0070) |
 | `mut_parameters` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0073) |
 | `match_block_values` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0075); the `std.memory` arm follows `owned_blocks` |
@@ -113,10 +113,10 @@ requirements, none of which the entry has been audited against yet.
 | `tests_and_assert` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `assert_fails` | Preview | Stable: released at Preview (ADR 0070 batch 3): `assert value fails [pattern]` (ADR 0093 T2) |
 | `test_cases` | Preview | Stable: released at Preview (ADR 0070 batch 3): `test "name" for pattern in [ … ]` (ADR 0093 T3); the `cases` key follows `symbols` |
-| `defaults_and_named_arguments` | Preview | Stable: released at Preview (ADR 0070); named arguments through a module follow `local_modules` |
+| `defaults_and_named_arguments` | Preview | Stable: released at Preview (ADR 0070); through a module since batch 4 (ADR 0113) |
 | `record_with` | Preview | Stable: released at Preview (ADR 0070) |
 | `positional_patterns` | Experimental | patterns in `for` and destructuring aren't implemented (ADR 0055 as revised) |
-| `methods_from_type_module` | Experimental | acts across modules: promotes with the module contract audit (ADR 0070) |
+| `methods_from_type_module` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0055, ADR 0113) |
 | `c_interop` | In progress | ADR 0042's remaining sections |
 | `sc1_syntax_migration` | In progress | the migration's remaining steps |
 | `package_registry` | Not available | ADR 0053 |
@@ -142,5 +142,5 @@ requirements, none of which the entry has been audited against yet.
 | `sql` | Experimental | Preview checklist (ADR 0083 Revision 4): `Sql`, `Value`, `SqlError`, `trusted`, `contains` and `retryable`, shared by every engine |
 | `postgres` | Experimental | Preview checklist (ADR 0084 PG1): `connect` over libpq with verify-full TLS and SCRAM only; `exec`, `one`, `maybe`, `all`, `run` in text format; no transactions, pools or `table` records yet |
 | `sqlite` | Experimental | Preview checklist (ADR 0045); Stable: a second target |
-| `time` | Experimental | Preview checklist (ADR 0106): `Time` (the wall clock), `Instant` (the monotonic clock, sealed and opaque), `Duration`, RFC 3339 text both ways, UTC calendar fields, `sleep`; time zones other than UTC not yet; `Instant` is `sealed opaque`, which waits on the module contract audit (ADR 0070); Stable: a second target |
+| `time` | Experimental | Preview checklist (ADR 0106): `Time` (the wall clock), `Instant` (the monotonic clock, sealed and opaque), `Duration`, RFC 3339 text both ways, UTC calendar fields, `sleep`; time zones other than UTC not yet; `Instant` is `sealed opaque`, Preview since ADR 0070 batch 4; Stable: a second target |
 | `uuid` | Experimental | Preview checklist (ADR 0100 U1 to U4): `Uuid`, `nil`, `max`, every version (`v1`, `v3`, `v4`, `v5`, `v6`, `v7`, `v8`), the namespaces, `time_ms`, `time_v1`, `time_v6`, `time_v7`, `parse`, `parse_urn`, `parse_hex`, `from_bytes` and accessors; string literals read as `Uuid` when compiling; SQLite and PostgreSQL columns |

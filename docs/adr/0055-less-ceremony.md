@@ -207,6 +207,24 @@ patterns.
   `err_default_order`; `err_match` now expects `write `_` in its place`
   for an unused positional binding.
 
+**Revised by ADR 0113 (2026-12-18, ADR 0070 batch 4):**
+
+- **Section 4, methods from a type's module, is Preview**
+  (`methods_from_type_module`). Its checks, all met:
+  - methods from an unimported type module through `[Route]`,
+    `Route?` and `(Route, int)`, with a named argument
+    (`methods_from_module.fc`);
+  - steps 3 and 4 finding different functions refused
+    (`err_ceremony_bounds.fc`); a private function of the type's
+    module is no method (`err_methods_from_module.fc`).
+  - The clash between two modules offering `f` for one type, such as
+    `(A, B)`, can't arise while cycles are refused: each module would
+    have to import the other.
+- **Named arguments through a module** (`m.f(x: 1)`), promised above,
+  have goldens: `modules_named_args.fc` (any order, defaults from the
+  declaring module evaluated after the written arguments, a default
+  calling a private function) and `err_modules_named_args.fc`.
+
 ## Rejected alternatives
 
 - **A bare name binding by name when it is a field name** (this ADR's

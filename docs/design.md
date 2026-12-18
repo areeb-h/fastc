@@ -444,6 +444,8 @@ From Helix ADRs 0013, 0019 and 0040, nearly unchanged:
   imported alone (ADR 0041).
 - **Private by default; `export` to expose.**
 - **Modules contain definitions only.** Importing never runs code; only the entry file has side effects.
+- The module contract, with name resolution, another module's `main`, private `extern`s and the
+  loader's limits, is [ADR 0113](adr/0113-module-contract.md); local modules are Preview.
 - `fastc.toml` plus a generated lockfile. Resolution happens at `add`, never at install;
   `sync` and `verify` only fetch and check sha256. Packages are **source only, with no build
   scripts**. The hash, not TLS, is the trust boundary. Implemented, experimental:

@@ -104,8 +104,8 @@ Expected output: 24
 
 ### Defaults, named arguments, `with` and patterns
 
-Defaults, named arguments, `with` and positional construction are Preview (ADR 0070); positional
-patterns and methods from a type's module are experimental.
+Defaults, named arguments, `with`, positional construction and methods from a type's module are
+Preview (ADR 0070, ADR 0113); positional patterns are experimental.
 ```fastc
 type Todo(id: int, title: str, done: bool = false)
 type Cell = Num(v: int) | Text(s: str)
@@ -467,11 +467,13 @@ bool`, refuses the handler's state; outside a route, `decode(text, viewer: v)` f
 `NotWritable(field)`. `json(200, view, only: fields)` with a
 handler parameter `fields: [str] = []` sends only the keys a client names (`?fields=id,title`); a
 name outside the view is a 400, and `encode_only(value, names)` does the same without HTTP.
-Experimentally (ADR 0062), `sealed` and `opaque` go after a type's fields, before `json(…)`:
-outside its module a `sealed` type isn't built, spread into, changed with `with` or field by field,
-or decoded, unless `json(check: valid)` names its module's `fn valid(m: Money) -> str?`, whose
+`sealed` and `opaque` (Preview, ADR 0062) go after a type's fields, before `json(…)`:
+outside its module (its file) a `sealed` type isn't built, spread into, changed with `with` or field by field,
+or decoded (decoding follows std.json's level), unless `json(check: valid)` names its module's `fn valid(m: Money) -> str?`, whose
 reason refuses a decoded one (a 400 for a body); an `opaque` type isn't read, matched on its fields,
-spread from or converted to or from JSON, and prints as `T(…)`. std.secret's `Secret` is
+spread from or converted to or from JSON, and prints as `T(…)`. `type Tag(text: str) sealed literal` (Preview):
+where a Tag is expected, a string literal without `{…}` holes makes one in any module; a `str` value or a
+string with holes is refused, so text built at run time goes through a function of its module. std.secret's `Secret` is
 `opaque without(Data, Eq, Hash, Log)`. Logging with std.log is in section Output and logging. std marks what the compiler knows `builtin fn`, `builtin type` or
 `= builtin`; programs and packages can't, so don't write `builtin`. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.
@@ -699,7 +701,7 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   is the default; measure on the target with the load generator elsewhere before changing it.
 
 ## Boundaries
-Local modules work with run, check and build (experimental, ADR 0065): `import geo.shapes` loads geo/shapes.fc
+Local modules work with run, check, build and test (Preview, ADR 0041, ADR 0113): `import geo.shapes` loads geo/shapes.fc
 from the project's folder (the nearest at or above the file with fastc.toml), else from the entry file's folder, so
 a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
 settings as the project's build does. `fastc check` of a library, a file that exports and has no `main`, checks it
@@ -707,13 +709,20 @@ as the build checks a module; the project's entry (`main.fc` beside fastc.toml, 
 `fastc run` still ask for `main`. Definitions are private unless written `export fn` or `export type`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 Several modules under `std` or a folder that has no file of its name, `import std.{http, json}` or
-`import geo.{shapes, units}`, are imported as if each were on its own line (experimental, ADR 0111);
+`import geo.{shapes, units}`, are imported as if each were on its own line (Preview, ADR 0111);
 after a module, `import geo.shapes.{area}`, braces still name its exports. One level only: no nested
 groups, no `import { … }`, no aliases.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold declarations only (functions, types, interfaces, `extern` blocks, tests, `database` and
 `predicate` lines), never statements or top-level bindings. Cycles, private names, conflicting imports and
-redefining print, eprint or panic are compile errors. The run-modules and check-modules commands are experimental.
+redefining print, eprint or panic are compile errors, and so is a name both defined and imported; a
+local or parameter named like a module hides it in its scope. Named arguments work through a module,
+`geo.area(h: 3, w: 2)`, and a default is evaluated in its own module after the arguments written.
+Importing runs nothing: only the entry's `main` runs, another module's `main` is an ordinary function, and
+a module's `extern` declarations stay private (export a Fastc function calling them). `m.f` isn't a value:
+write `x => m.f(x)`. A graph holds at most 256 modules, 64 deep, 8 MiB of source in all. The
+run-modules, check-modules, explain-modules and build-modules commands are experimental, with no
+promotion planned: use run, check and build.
 `import std.name` is reserved for standard library modules shipped inside the compiler; a project's own
 std folder can't be imported. Shipped (experimental): std.sqlite: `open(path, database: "") -> Db`, `exec(db, script)`,
 `last_id(db)`, `migrate(db)`, `require_schema(db)`. Write queries as `sql { … }` blocks (ADR 0083 DB1): `$name`, `$a.field` and `$(expr)`

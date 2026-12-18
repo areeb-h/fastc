@@ -351,14 +351,19 @@ all five. It is divided here, with each check's state at `3313d0d`:
   - met: a user interface satisfied in the type's module and in the
     interface's module; a missing function and a wrong signature
     (`interfaces.fc`, `interface_module.fc`, `err_interfaces.fc`).
-  - unmet: an error golden for two providers.
+  - unmet: an error golden for two providers. (Met 2026-12-18 by
+    `err_interface_providers.fc`, with `modlib/wheel.fc` and
+    `modlib/surface.fc`, ADR 0113; `interfaces` still waits for
+    `generic_functions`.)
 - **`shared_function_names` (section 4a):**
   - met: functions chosen by the type of the first argument, by
     position or by name, with defaults (`interfaces.fc`'s `describe`);
     two declarations taking the same type first; a type no function
     takes; one used as a function value without a lambda; a call naming
     no first argument; an export of only some of them
-    (`err_overloads.fc`, `err_overload_export.fc`).
+    (`err_overloads.fc`, `err_overload_export.fc`). The export rule
+    across modules, which waited for `local_modules`, is part of the
+    Preview item since ADR 0113 (`shared_names_module.fc`).
 - **`error_set_parameters` (slice 4):**
   - met: a set bound from the functions given, through `retry`;
     sets joined with `|`; a value of a narrower set refused where a
