@@ -5,3 +5,5 @@ help: put the value in a variable first, `mut x = …`, and pass `x`
 error: `xs` is given to `both`'s `mut` parameter `a` and to another of its parameters
 error: a lambda can't change `xs`
 error: `add` changes a `mut` parameter, so it can't be a function value
+error: `later` may suspend, so it can't take a `mut` parameter yet
+help: remove `mut` and return the changed value, or make the function synchronous

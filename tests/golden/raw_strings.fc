@@ -1,0 +1,25 @@
+# Raw strings (ADR 0112): `"""…"""` has no escapes and no `{…}` holes,
+# may span lines and keeps every byte between its quotes, newlines at
+# either end included. The first `"""` closes it.
+fn main() {
+    pattern = """\d+\.\d*"""
+    print(pattern, pattern.count())
+    path = """C:\new\table"""
+    print(path)
+    hole = """{name} and {{braces}}"""
+    print(hole)
+    quotes = """say "hi" and ""twice"" here"""
+    print(quotes)
+    empty = """"""
+    print(empty.count(), empty == "")
+    lines = """first
+  second {
+third"""
+    print(lines)
+    print(lines.split("\n").count())
+    framed = """
+inside
+"""
+    print(framed.count(), framed.starts_with("\n"), framed.ends_with("\n"))
+    print("""a\nb""" == "a\\nb")
+}

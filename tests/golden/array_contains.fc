@@ -8,6 +8,16 @@ fn words() -> [str] {
     return ["fn", "type", "test"]
 }
 
+fn noisy(label: str, xs: [int]) -> [int] {
+    print(label)
+    xs
+}
+
+fn value(label: str, v: int) -> int {
+    print(label)
+    v
+}
+
 fn main() {
     keywords = ["fn", "type", "test"]
     print("fn" in keywords, "let" in keywords, "test" not in keywords)
@@ -19,4 +29,11 @@ fn main() {
     print(has(["a"], "a"), has([7], 8))
     empty = [0].take(0)
     print(3 in empty, empty.contains(0))
+    # Floats compare by IEEE `==`, so `nan` is in no array, not even [nan].
+    zero = 0.0
+    nan = zero / zero
+    print(nan in [nan], [nan].contains(nan), nan not in [1.0, nan])
+    # The array is evaluated, then the value, in both spellings.
+    print(noisy("array", [1, 2]).contains(value("value", 2)))
+    print(value("value", 3) in noisy("array", [1, 2]))
 }

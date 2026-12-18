@@ -1,6 +1,29 @@
 fn bounds() -> (int, int) = (2, 8)
 
+# Tuple assignment to existing `mut` names: every value on the right is
+# worked out before anything is assigned, so each line reads the old
+# `a` and `b`, with no temporary.
+fn gcd(x: int, y: int) -> int {
+    mut (a, b) = (x, y)
+    while b != 0 {
+        (a, b) = (b, a % b)
+    }
+    a
+}
+
+fn fibonacci(n: int) -> int {
+    mut (a, b) = (0, 1)
+    for _ in 0..n {
+        (a, b) = (b, a + b)
+    }
+    a
+}
+
 fn main() {
     (low, high) = bounds()
     print(low, high)
+    print(gcd(48, 18), fibonacci(10))
+    mut xs = [1, 2, 3]
+    (xs[0], xs[2]) = (xs[2], xs[0])
+    print(xs)
 }

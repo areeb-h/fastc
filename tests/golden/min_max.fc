@@ -24,4 +24,6 @@ fn main() {
         total = total.max(v)
     }
     print(total)
+    # Ties give the receiver, which signed zero shows.
+    print(0.0.min(-0.0), (-0.0).min(0.0), 0.0.max(-0.0), (-0.0).max(0.0))
 }

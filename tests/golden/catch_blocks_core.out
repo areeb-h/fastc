@@ -1,0 +1,13 @@
+seat 10
+no seat: busy for 5
+no seat: sold out at 4
+seat 3 | no name
+got 10
+2 busy, wait 5
+got 30
+stop: sold out at 4
+unit result: negative -2
+total 0
+head fallback
+handled in parentheses
+negative
