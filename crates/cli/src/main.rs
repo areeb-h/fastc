@@ -119,6 +119,8 @@ Environment: CC (C compiler, default `cc`), FASTC_CACHE (cache directory),
 FASTC_TIMING_FILE (append PID, phase and microseconds as TSV, check and emit phases included),
 FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
 FASTC_TARGET_CPU (portable default; x86-64-v2/v3/v4 on x86_64),
+FASTC_WASM_CC and FASTC_WASM_LD (`fastc ui`'s wasm32 compiler and linker; default `clang --target=wasm32`, `wasm-ld`),
+NO_COLOR or TERM=dumb (plain headings).
 
 Optimizations are selected automatically. No tuning is required.
 

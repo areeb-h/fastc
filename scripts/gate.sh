@@ -192,9 +192,10 @@ hygiene() {
     python3 scripts/check-status.py target/debug/fastc
     # Public environment variables belong in help; internal optimization controls in the inventory.
     help=$(cargo run --quiet -p fastc -- help)
-    for v in $(grep -rhoE 'env::var(_os)?\("[A-Z_]+"\)' crates | grep -oE '"[A-Z_]+"' | tr -d '"' | sort -u); do
-        case $v in HOME|XDG_CACHE_HOME) continue ;; esac
-        { grep -q "$v" <<<"$help" || grep -Fq "`$v`" docs/optimization-inventory.md || grep -Fq "| $v |" docs/optimization-inventory.md; } || { echo "env var $v is read but not documented in help or optimization inventory"; exit 1; }
+    # Only the shipped compiler's sources: tests and build scripts aren't public.
+    for v in $(grep -rhoE 'env::var(_os)?\("[A-Z_]+"\)' crates/*/src | grep -oE '"[A-Z_]+"' | tr -d '"' | sort -u); do
+        case $v in HOME|XDG_CACHE_HOME|PATH) continue ;; esac
+        { grep -q "$v" <<<"$help" || grep -Fq '`'"$v"'`' docs/optimization-inventory.md || grep -Fq "| $v |" docs/optimization-inventory.md; } || { echo "env var $v is read but not documented in help or optimization inventory"; exit 1; }
     done
     # Calling C is where fastc's guarantees end (ADR 0042), so the number of
     # extern blocks is counted here and the ADR quotes this count.
