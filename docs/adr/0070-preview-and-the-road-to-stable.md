@@ -1,7 +1,7 @@
 # ADR 0070: Preview, item by item, and the road to Stable
 
-- **Status:** Accepted 2026-12-15, amended as below. Implementation in
-  progress.
+- **Status:** Accepted 2026-12-15, amended as below (batch 3,
+  2026-12-18, at the end). Implementation in progress.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0065 (the three levels, promotion), ADR 0043
   section 6 (std modules experimental until the first release), and
@@ -271,7 +271,7 @@ with its own revision.
 | Items | Blocker |
 |---|---|
 | `function_values`, then `failing_function_values` | ADR 0008's exit check: a router of 20 handlers and a kernel calling a stored function, each within 1.2× of direct calls, measured under GCC and Clang on a named machine. The informal 1.28× doesn't meet it. |
-| `generic_functions`, `generic_types`, `interfaces` | Explicit type arguments (`id[int](3)` is refused today). The 200-instantiation compile-time measurement. For `interfaces`, a golden for two providers. |
+| `generic_functions`, `generic_types`, `interfaces` | The 200-instantiation compile-time measurement. For `generic_types`, a revision recording that constructors refuse type arguments (ADR 0083 DB2). For `interfaces`, a golden for two providers. (Explicit type arguments, listed here first, landed in `2829cd4`: `id[int](3)` works; corrected 2026-12-18, ADR 0058.) |
 | `routes`, `views`, `guards`, `field_rules`, `std.http`, `std.json`, `std.auth`, `std.crypto`, `std.secret` | `std.http` and `std.json` are being changed on another branch. ADR 0057's sized path parameters, fuzzing through a table, and the `bench/http` comparison. ADR 0060's OpenAPI validated against the 3.1 schema. The independent review of `std.crypto` (ADR 0061). These promote together with their modules, so no feature is Preview inside an experimental module. |
 | `checked_logging`, `std.log` | ADR 0063's access-log cost target, within 5%, measured on a controlled machine. Three WSL2 runs gave 5.6%, 8.9% and 5.1%, and the gate's stage is often inconclusive. Records written as JSON objects. |
 | `record_layouts`, `byte_order`, `std.memory` (with `size`) | ADR 0069's read benchmark (4.0× against 2×), which needs ADR 0064's work on checked sums or a revision comparing with C that also checks for overflow. A second target, which these require for Preview by their own ADR. A golden for `layout` written twice, and a formatter test. |
@@ -362,3 +362,72 @@ release (marked latest) and a `vX.Y.Z-preview.N` tag as a prerelease,
 as before. Section 6.1's second target is still missing, so nothing
 becomes Stable with this release: Stable still needs both targets, item
 by item, in its own batch.
+
+## Amendment, 2026-12-18: batch 3
+
+Section 5's table, called batch 2, lists items each waiting on a
+measurement, an implementation or a decision; they are still waiting.
+This third batch promotes items added since batch 1 that needed only
+the small fixes two audits of 2026-12-18 listed (at `8b77193`). Each
+was checked again against the code; the read is as strict as batch 1's:
+an item's core uses no experimental feature, and parts that arise only
+with one follow that feature's level.
+
+- **Promoted to Preview: 16 items.**
+  - Syntax: `byte_literals`, `raw_strings`, `catch_blocks`,
+    `match_arm_jumps`, `match_block_values`, `tuple_assignment`,
+    `mut_parameters`, `assert_fails`, `test_cases`.
+  - Methods and builtins: `array_truncate`, `array_contains`,
+    `array_ends`, `array_sort`, `number_min_max`, `stderr_print`.
+  - One module: `std.fs`, on Linux.
+- **Evidence, as section 2 and ADR 0065 section 1 ask:**
+  - each item's ADR has exit checks recorded as met, with the fixtures'
+    paths, or a deviation saying why (ADRs 0073, 0074, 0075, 0081, 0082,
+    0090, 0092, 0093, 0094, 0102, 0108, 0110). Raw strings had no ADR;
+    ADR 0112 records them as implemented, CRLF included;
+  - each has a feature-matrix row naming its positive, negative and
+    boundary fixtures by path, and each item with syntax a formatter
+    test in `crates/syntax/tests/fmt_constructs.rs`;
+  - the language spec states raw strings, `assert … fails`, test cases
+    and an array's ends, and the evaluation order of a method's receiver
+    (before its arguments) and of `x in c` (`c` first), checked by
+    `tests/golden/evaluation_order.fc`;
+  - new boundary fixtures: `nan in [nan]` and the order of `contains`, a
+    NaN in a one-element sort range, `0.0.min(-0.0)`,
+    `panic_tuple_assign.fc`, `err_import_eprint.fc`, `eprint()` with no
+    arguments, `catch_blocks_core.fc` (block handlers with no std module
+    and no `eprint`), `raw_strings.fc` and `err_raw_string.fc`, an
+    `async fn` with a `mut` parameter refused, and std.fs's empty
+    files, NUL paths, folders and descriptors.
+- **`tuple_assignment`'s own condition,** "until it has been used outside
+  the compiler" (ADR 0102), is met by use: `examples/basics/tuples.fc`
+  (`fastc examples tuples`) assigns to existing `mut` names and places.
+- **Dependencies:** each relies on Preview language and on itself.
+  `catch_blocks` and `match_arm_jumps` rest on `match_block_values`'
+  value and leave rules, promoted with them. Parts that follow another
+  item's level: the `std.memory` arm of `match_block_values.fc` (owned
+  blocks), the std.json errors in `catch_blocks.fc`, the generic cases
+  in `array_contains.fc`, `array_sort.fc` and `mut_params.fc`
+  (generics), sorting `Uuid` (std.uuid), and `fastc symbols`' `mut` and
+  `cases` keys (the `symbols` command). std.fs imports no module.
+- **Stay experimental,** with their blockers in `docs/stability.md`:
+  `generic_functions`, `generic_types`, `explicit_type_arguments` and
+  `interfaces` (the 200-instantiation measurement; DB2's constructor
+  decision; a two-provider golden), and every other std module:
+  `std.process` imports std.json and std.secret; `std.time`'s `Instant`
+  is `sealed opaque`, which waits on the module contract audit;
+  `std.json`, `std.secret` and `std.uuid` need generics, sealed and
+  opaque types or builtin declarations; `std.io` has no ADR and
+  error names with a doubled prefix.
+- **Documents corrected in the same batch:** the "a second target"
+  blockers of std modules now say they are for Stable (ADR 0065 asks for
+  one only there; ADR 0069's items are the exception, by their own
+  ADR); `export-classifier` and `lsp` say no promotion is planned
+  (section 4); ADR 0058's record of explicit type arguments and section
+  5 above; the spec's "Experimental" for the Preview `borrow` and
+  `region`; `docs/design.md`'s level for `fastc test`; std modules'
+  "experimental until the first release" comments (ADR 0043 section 6
+  was revised by section 2).
+- **The clean-checkout gate** (ADR 0065 section 1) is recorded in
+  `docs/roadmap.md` once run on a fresh checkout of this batch's last
+  commit, as batch 1's was (`e36d129`).

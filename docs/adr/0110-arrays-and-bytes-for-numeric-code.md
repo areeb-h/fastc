@@ -1,7 +1,8 @@
 # ADR 0110: Arrays and bytes for memory-tight numeric code
 
 - **Status:** Accepted 2026-12-16. Slice A1 (in-place sort) is
-  implemented, experimental. Slices A2 to A4 are decided below and not
+  implemented, Preview since 2026-12-18 (`array_sort`, ADR 0070 batch 3;
+  exit checks at the end). Slices A2 to A4 are decided below and not
   yet implemented; each will amend this ADR with its measurements when it
   lands.
 - **Date:** 2026-12-16
@@ -203,7 +204,8 @@ costing anything, A4 is dropped, and this ADR will say so.
 - FastBio-style code sorts its buckets with one call and no extra
   memory. `sort_by` remains for a stable sort, or for sorting by a key.
 - A program that defined its own `sort` taking an array keeps calling it.
-- `xs.sort()` is experimental (`array_sort` in capabilities), listed in
+- `xs.sort()` was experimental (`array_sort` in capabilities; Preview
+  since ADR 0070 batch 3), listed in
   docs/stability.md and the feature matrix.
 - Tests:
   - tests/golden/array_sort.fc: every element type, ranges, places
@@ -215,3 +217,32 @@ costing anything, A4 is dropped, and this ADR will say so.
     300 sizes of ints, floats and strings with many ties, whole and in
     a range. It also passes under AddressSanitizer, UBSan and the leak
     tracker (`fastc run --debug`).
+
+## Exit checks for A1 (ADR 0070 batch 3, 2026-12-18)
+
+A1 had no exit-check section. Written from its decision and the tests
+listed under Consequences, each is met or recorded:
+
+- Every element type, ranges, places through fields and indexes, large,
+  sorted, reversed and all-equal inputs, and a copy that keeps its order
+  (`tests/golden/array_sort.fc`, debug with the sanitizers and leak
+  tracker, and release); `sort` against `sort_by` for 300 sizes, whole
+  and in a range (`tests/golden/array_sort_random.fc`).
+- **The range checked once, before anything moves:** outside
+  `0 <= a <= b <= count` it panics (`tests/golden/panic_sort_range.fc`);
+  an empty and a one-element range move nothing (`array_sort.fc`).
+- **NaN:** a NaN compared panics (`tests/golden/panic_sort_nan.fc`); a
+  NaN in a one-element range is never compared and doesn't panic
+  (`array_sort.fc`).
+- **Order of evaluation:** a place's index, then `a`, then `b`
+  (`tests/golden/evaluation_order.fc`; the language spec's rule that a
+  receiver comes before its arguments).
+- **Refusals:** the table above (`tests/golden/err_array_sort.fc`).
+- **Performance:** the figures above are wall time on a shared machine
+  with differences under 20% not claimed. That suffices for Preview;
+  Stable needs matched measurements on a named machine (ADR 0065).
+- No formatter test: `xs.sort(1..4)` is a method call with a range
+  argument, syntax the formatter already handles for slices and `for`.
+- **Parts of other items:** sorting `Uuid` values in `array_sort.fc` is
+  std.uuid's part, and the generic `sorted_copy` is generic functions'
+  part; each follows its own level. Slices A2 to A4 are separate.

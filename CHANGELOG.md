@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Changed: batch 3 of Preview (ADR 0070, amended 2026-12-18)
+
+- 16 items are Preview:
+  - byte literals, raw strings (now decided by ADR 0112, behaviour
+    unchanged: no escapes or holes, the first `"""` closes it, every
+    byte kept, a CRLF line end's `\r` included), `catch e { … }` block
+    handlers, jumps in `match` arms, values from `match` block arms,
+    tuple assignment to existing names and places, `mut` parameters,
+    `assert … fails` and test cases;
+  - `xs.truncate(n)`, `xs.contains(x)` and `x in xs`, `xs.first()`,
+    `xs.last()` and `xs.flatten()`, `xs.sort()`, `a.min(b)` and
+    `a.max(b)`, and `eprint`;
+  - `std.fs`, on Linux.
+
+  Preview means a change needs an ADR revision and migration notes (ADR
+  0065). Each names its positive, negative and boundary fixtures in
+  `docs/feature-matrix.md`, and its ADR records its exit checks. The
+  generics family, interfaces and every other std module stay
+  experimental, with their blockers in `docs/stability.md`.
+- The language spec states the evaluation order of a method's receiver
+  (before its arguments) and of `x in c` (`c` before `x`, as
+  `c.contains(x)` has always evaluated it), raw strings, `assert …
+  fails`, test cases and an array's ends.
+- `docs/formats.md` documents `fastc.resources.v1` (`fastc explain
+  resources --json`), now listed under `formats` in the capabilities
+  file.
+- `docs/stability.md`: a second target blocks std modules only for
+  Stable, as ADR 0065 says; `export-classifier` and `lsp` have no
+  promotion planned (ADR 0070 section 4).
+- `fastc examples tuples` is new: tuple assignment in a gcd, a Fibonacci
+  loop and a swap.
+
 ### Bounded HTTP request tasks (experimental, ADR 0107 C2)
 
 - A worker can serve other clients while a handler sleeps. Handlers that

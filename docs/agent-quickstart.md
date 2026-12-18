@@ -57,18 +57,19 @@ Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
 `"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. A raw string `"""…"""` has no
 escapes and no `{…}` holes, so JSON, regexes and paths are written as they are:
-`"""{"title": "Emma"}"""`. It may span lines, keeping their breaks and indentation, and can't end with `"`.
+`"""{"title": "Emma"}"""`. It may span lines, keeping their breaks and indentation (and the `\r` of a CRLF line end), and the
+first `"""` closes it, so it can't hold `"""` or end with `"` (Preview, ADR 0112).
 `print(a, b)` writes its arguments, separated by spaces, as one line to stdout: to a terminal at once; to a file or pipe
 before the program waits (input, a socket, a sleep) or exits, and within 10 ms while it computes. `eprint(…)` writes
-the line to stderr at once (experimental, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.
+the line to stderr at once (Preview, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.
 Strings and arrays slice by offset (Preview): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
-and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (experimental, ADR 0090), as for strings and maps; elements must support `==`, so generic code writes `[T: Eq]`. `xs.first()` and `xs.last()` give `T?`, none when empty (experimental, ADR 0108; refused on `[T?]`: check the count and index instead), and `xs.flatten()` joins `[[T]]` into `[T]`, one level. `xs.sort()` sorts a `mut` array in place by `<` and `xs.sort(a..b)` only the elements at a up to b - 1 (experimental, ADR 0110): no copy, not stable, a NaN panics, a range outside the array panics; `xs.sort_by(key)` gives a stable sorted copy. Recipe `bucket_counts` counts repeats by sorting buckets in place.
-Single quotes make a byte, not a string (experimental, ADR 0082): `'a'` is a `byte`, compared with
+and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (Preview, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (Preview, ADR 0090), as for strings and maps; `nan` is in no array, and the array is evaluated before the value; elements must support `==`, so generic code writes `[T: Eq]`. `xs.first()` and `xs.last()` give `T?`, none when empty (Preview, ADR 0108; refused on `[T?]`: check the count and index instead), and `xs.flatten()` joins `[[T]]` into `[T]`, one level. `xs.sort()` sorts a `mut` array in place by `<` and `xs.sort(a..b)` only the elements at a up to b - 1 (Preview, ADR 0110): no copy, not stable, a NaN panics, a range outside the array panics; `xs.sort_by(key)` gives a stable sorted copy. Recipe `bucket_counts` counts repeats by sorting buckets in place.
+Single quotes make a byte, not a string (Preview, ADR 0082): `'a'` is a `byte`, compared with
 `s.byte_at(i)` or `data[i]` directly (`s.byte_at(i) == '{'`) and matched as a pattern, ranges included
 (`'0'..='9' => (c - '0').to(int)`). Escapes: `\n \t \r \0 \\ \'` and `\xNN`. One ASCII character only:
 `'é'` is two bytes in UTF-8 and refused, `''` and `'ab'` are refused, and there is no `char` type. Integer
 literals take their type from context, so `v: u64 = 0` and `v * 10` need no `.to(u64)`.
-Numbers have `a.min(b)` and `a.max(b)` (experimental, ADR 0092): methods, not functions, so
+Numbers have `a.min(b)` and `a.max(b)` (Preview, ADR 0092): methods, not functions, so
 `at.max(0).min(n)` clamps; the other value takes the receiver's type, ties give the receiver, NaN panics.
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
@@ -135,7 +136,7 @@ hi, ada true
 - A `match` arm is `pattern => value` or `pattern => { statements }`, one
   arm per line. An assignment needs the block: `Nl => { seen = true }`.
   In a `match` used as a value, a block arm gives its last line or
-  leaves with `return`, `fail`, `break` or `continue` (experimental,
+  leaves with `return`, `fail`, `break` or `continue` (Preview,
   ADR 0075, `fastc examples match-values`); a `match` on a line of its
   own ignores its arms' values. A block arm ending in a statement gives
   no value, so binding that `match` is refused. A valued `match`:
@@ -150,8 +151,8 @@ hi, ada true
   }
   ```
   Names unpacked from a tuple take their types from the value:
-  `(a, b) = pair()`, never `(a, b): (int, str) = …`. Experimentally
-  (ADR 0102) the same statement assigns existing `mut` names and places,
+  `(a, b) = pair()`, never `(a, b): (int, str) = …`. The same statement
+  (Preview, ADR 0102, `fastc examples tuples`) assigns existing `mut` names and places,
   every value read before anything changes: `(a, b) = (b, a + b)`,
   `(xs[i], xs[j]) = (xs[j], xs[i])`, `(state, out) = step(state)`; no
   temporary is needed. `mut (a, b) = (0, 1)` declares both mutable.
@@ -529,11 +530,11 @@ works in a test: an error fails it. Each test runs in its own process, in debug 
 and leak tracker) unless `--release`; `--filter text`, `--timeout seconds` (default 10) and `--json`.
 `--verbose` (`-v`) lists every test with its time, then the three slowest. A module name selects
 its file as `import` finds it: `fastc test geo.shapes` runs geo/shapes.fc. To test that a call
-fails (experimental, ADR 0093): `assert parse_price("1.2.3") fails BadPrice`, `assert reserve(9) fails
+fails (Preview, ADR 0093): `assert parse_price("1.2.3") fails BadPrice`, `assert reserve(9) fails
 Busy(9)`, or a bare `fails` for any error, with an optional `, message`. The pattern is a `match`
 pattern for the error (bind nothing: write `_`); the call must be one that can fail, with no `?`. The
 report says what happened instead: `returned: 120`, `returned: nothing`, or `failed with: Gone(…)`.
-Cases (experimental, ADR 0093): `test "adds" for (a, b, want) in [(1, 2, 3), (2, 2, 4)] { assert add(a, b)
+Cases (Preview, ADR 0093): `test "adds" for (a, b, want) in [(1, 2, 3), (2, 2, 4)] { assert add(a, b)
 == want }` runs each element as a test of its own process, named `adds [2]`, located at its row, its
 failure ending with `case: (2, 2, 4)`; `--filter "adds [2]"` runs one. The cases are an array literal
 written there, at least one, bound as a `for` binds (names, `_` and tuples); `panics "text"` may follow.
@@ -710,7 +711,8 @@ Several modules under `std` or a folder that has no file of its name, `import st
 after a module, `import geo.shapes.{area}`, braces still name its exports. One level only: no nested
 groups, no `import { … }`, no aliases.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
-Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
+Modules hold declarations only (functions, types, interfaces, `extern` blocks, tests, `database` and
+`predicate` lines), never statements or top-level bindings. Cycles, private names, conflicting imports and
 redefining print, eprint or panic are compile errors. The run-modules and check-modules commands are experimental.
 `import std.name` is reserved for standard library modules shipped inside the compiler; a project's own
 std folder can't be imported. Shipped (experimental): std.sqlite: `open(path, database: "") -> Db`, `exec(db, script)`,
@@ -869,7 +871,7 @@ and the usage text as `message` (print it on stdout for that option), unless the
 `usage[Options]("app")` is that text, made from the fields (types, defaults, flags, required ones). A record holding
 a `Secret` is refused at compile time: arguments are visible to other users, so secrets come from the environment
 or a file.
-std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
+std.fs (Preview, ADR 0074; Linux): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
 all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, `Denied(path)` EACCES,
 `IsDirectory(path)` EISDIR, `NotUtf8(path)`, `Other(path, code)` any other errno, 22 (EINVAL) for a path holding NUL); `fs.code(e)` is the errno
@@ -963,7 +965,7 @@ Borrowed parameters (ADR 0067 O2b, Preview, `fastc examples borrow`):
 - Refused positions: a record field, a function type (`fn(borrow T)`), a C parameter, an interface's function, and a type that is copied (`borrow int`, a record of scalars).
 - `fastc symbols --json` gives each parameter `"borrow": true|false`; `fastc explain resources` and `--facts` print `param xs: read (borrow)`, and `--json` adds `"borrow"` to each parameter.
 
-`mut` parameters (ADR 0073, experimental, `fastc examples mut-parameters`):
+`mut` parameters (Preview, ADR 0073, `fastc examples mut-parameters`):
 ```fastc
 type Parser(pos: int, nodes: [int])
 
@@ -1033,7 +1035,7 @@ These lower to the existing typed HIR and native ownership machinery. Legacy
 is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
 
 A `catch` handler is a value, a jump (`return …`, `continue`, `break`,
-`fail …`), or a block (experimental, ADR 0082). `catch e { … }` names the error
+`fail …`), or a block (Preview, ADR 0082). `catch e { … }` names the error
 and runs the block when the call fails; the block leaves (`return`, `fail`,
 `break`, `continue`) or ends with the value, as a `{ … }` match arm does. As a statement, whose value
 nothing reads, the block is plain statements: `save(x) catch e { eprint("{e}") }` (ADR 0094).
@@ -1105,7 +1107,7 @@ Check each edited entry point with `fastc check FILE --json-v1` before running
 its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
 lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a last use, RI1 the temporary arrays of proven-safe pipelines ending in a reduction, and O4 the new array of a `map` or `filter` that replaces a dead, unshared array, not arbitrary allocations.
-`borrow` parameters (ADR 0067 O2b) and `region` blocks (O5) are Preview; owned blocks from `std.memory` (O6) and record layouts with the byte-order methods (ADR 0069) are experimental.
+`borrow` parameters (ADR 0067 O2b), `region` blocks (O5) and `mut` parameters (ADR 0073) are Preview; owned blocks from `std.memory` (O6) and record layouts with the byte-order methods (ADR 0069) are experimental.
 
 ## Experimental: declarative views
 

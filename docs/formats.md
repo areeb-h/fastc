@@ -9,7 +9,8 @@ is a new version. Each is listed under `formats` in
 are experimental, as the commands printing them are.
 
 Every document is one JSON object on one line, with a `"schema"` key
-naming its format. Its `"status"` is one of:
+naming its format. Except for `fastc.resources.v1`, which is printed
+only on success, its `"status"` is one of:
 
 - `"ok"`;
 - `"source_error"`, the file didn't check;
@@ -116,3 +117,35 @@ Written by `crates/cli/src/explain_resources/layout.rs` (ADR 0069).
 - Padding isn't listed in JSON: it is the gap between one field's
   `offset + size` and the next field's `offset`, or the record's
   `size`.
+
+## `fastc.resources.v1`: `fastc explain resources FILE --json`
+
+Written by `crates/cli/src/explain_resources.rs` and
+`explain_resources/execution.rs` (ADR 0067; checked by
+`crates/cli/tests/ownership_facts.rs`). It is printed only when the
+file checks, with exit 0; otherwise the diagnostics are printed as
+text, as by `fastc check`, with exit 1, and wrong arguments print the
+usage with exit 2. It has no `status` key.
+
+- `experimental`: `true`, as the command is.
+- `file`: the path as given.
+- `functions`: the program's own functions, in order, each with:
+  - `name` and `line`;
+  - `analysis`: `"complete"`, or `{"pessimistic": REASON}` when the
+    facts gave up, so nothing is marked removable;
+  - `params`: the parameters that hold a value needing release, objects
+    of `name`, `mode` (`"read"` or `"kept"`), `mutated`, `invalidated`,
+    `borrow` and `mut` (booleans);
+  - `operations`: objects of `line`, `kind`, `call` (the generated C
+    call it stands for), `binding` (the name, or `null` for a
+    temporary), `reason` (the text `fastc explain resources` prints)
+    and `removable` (`"O2"`, `"O3"`, `"RI1"`, `"O4"` or `null`).
+    `kind` is one of `"retain"`, `"release"`, `"create"`,
+    `"copy-if-shared"`, `"no snapshot"`, `"move"`, `"fused"`,
+    `"reuse"`, `"stage"`, `"region"`, `"copy"`, `"block alloc"` and
+    `"block free"`;
+  - `execution`, only for a function compiled to a resumable frame
+    (ADR 0107): `class` (`"resumable"`), `chain` (the declared names
+    from the function to the one that sleeps; empty under the research
+    control that lowers every function) and `frame_bytes` (the frame's
+    size in bytes, or `null` when it couldn't be measured).

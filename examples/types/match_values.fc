@@ -1,4 +1,4 @@
-# Values from `match` block arms (ADR 0075; experimental). When a `match`
+# Values from `match` block arms (ADR 0075; Preview). When a `match`
 # is used as a value, a `{ … }` arm gives its last line, worked out in the
 # arm's own scope; an arm may leave with `return`, `fail`, `break` or
 # `continue` instead. `xs.truncate(n)` keeps the first `n` elements of a

@@ -1,5 +1,5 @@
 # Sums the numbers on each line, reading bytes directly (ADR 0082,
-# experimental): byte literals and byte patterns, jumps written in match
+# Preview): byte literals and byte patterns, jumps written in match
 # arms, and a `catch e { … }` block that reports a bad line and skips it.
 
 type BadField(at: int)

@@ -1,6 +1,6 @@
 # std.auth (ADR 0061): random tokens, signed values, password hashes and
-# secrets, built on std.crypto. Experimental until the first release
-# (ADR 0043).
+# secrets, built on std.crypto. Experimental (its level is
+# docs/capabilities-v1.json's, ADR 0070).
 import std.crypto.{random_bytes, same, hmac_sha256, argon2id, CryptoError}
 import std.secret.{Secret, reveal}
 

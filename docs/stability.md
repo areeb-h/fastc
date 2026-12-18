@@ -17,7 +17,7 @@ The level of every command, language feature and std module, as
 evidence (ADR 0065 section 5).
 
 The last full gate from a clean checkout is recorded in
-[the roadmap](roadmap.md) (`9597bc6`, 2026-12-13). Preview entries were
+[the roadmap](roadmap.md) (`e36d129`, 2026-12-15, ADR 0070 batch 1). Preview entries were
 covered by it; "Preview checklist" below means ADR 0065 section 1's
 requirements, none of which the entry has been audited against yet.
 
@@ -46,9 +46,9 @@ requirements, none of which the entry has been audited against yet.
 | `explain-c` | Experimental | none planned: the generated C has no compatibility promise |
 | `explain` | Experimental | One entry for every form: `explain resources` rests on ADR 0067 (O1–O6 implemented), `explain layout` on ADR 0069's record layouts, which wait on its read benchmark and a second target (ADR 0070 section 4); `explain sql` on databases (ADR 0083 DB3) |
 | `db` | Experimental | Preview checklist (ADR 0083 DB3); `schema_policy = "compatible"` (ADR 0088) and migrations on PostgreSQL (ADR 0084 shipped PG1 in v0.2.6; its migrations are refused when compiling) not yet |
-| `export-classifier` | Experimental | Preview checklist (research export) |
+| `export-classifier` | Experimental | none planned: a research export (ADR 0070 section 4) |
 | `check-buffer` | Preview | Stable: released at Preview (ADR 0070); contract in ADR 0070 section 4 |
-| `lsp` | Experimental | Preview checklist: a protocol foundation, not a full server |
+| `lsp` | Experimental | none planned: a protocol foundation, not a full server (ADR 0070 section 4) |
 | `ui` | Experimental | Preview checklist: the view grammar ([ui-grammar.md](ui-grammar.md)) and the client build (ADR 0076) are experimental |
 | `capabilities` | Preview | Stable: released at Preview (ADR 0070) |
 | `version` | Preview | Stable: released at Preview (ADR 0070) |
@@ -68,10 +68,10 @@ requirements, none of which the entry has been audited against yet.
 | `grouped_imports` | Experimental | follows `local_modules` (ADR 0111) |
 | `function_values` | Experimental | ADR 0008's exit benchmark, which has no script |
 | `failing_function_values` | Experimental | function values first (ADR 0054) |
-| `generic_functions` | Experimental | Preview checklist (ADR 0058) |
-| `generic_types` | Experimental | Preview checklist (ADR 0058) |
+| `generic_functions` | Experimental | ADR 0058's compile-time measurement of 200 instantiations; explicit type arguments are met (ADR 0058 correction, 2026-12-18) |
+| `generic_types` | Experimental | ADR 0058's compile-time measurement, and a revision recording that constructors refuse type arguments (ADR 0083 DB2) |
 | `explicit_type_arguments` | Experimental | Preview checklist (ADR 0058, ADR 0083 DB2); `f[int](…)` and `x.f[int](…)` for generic functions |
-| `interfaces` | Experimental | Preview checklist (ADR 0058) |
+| `interfaces` | Experimental | ADR 0058's two-provider error golden; `generic_functions` first, since constraints act only in generic functions |
 | `shared_function_names` | Preview | Stable: released at Preview (ADR 0070); the export rule follows `local_modules` |
 | `error_set_parameters` | Experimental | generic functions and function values reaching Preview (ADR 0070) |
 | `routes` | Experimental | ADR 0057's remaining slices and its `bench/http` comparison |
@@ -82,19 +82,19 @@ requirements, none of which the entry has been audited against yet.
 | `without_constraints` | Preview | Stable: released at Preview (ADR 0070); `Encode`, `Decode` and `Data` act through generics and std.json, at their levels |
 | `literal_types` | Experimental | a literal type is sealed: promotes with `sealed_and_opaque` (ADR 0070) |
 | `borrow_parameters` | Preview | Stable: released at Preview (ADR 0070) |
-| `mut_parameters` | Experimental | Preview checklist (ADR 0073) |
-| `match_block_values` | Experimental | Preview checklist (ADR 0075) |
-| `array_truncate` | Experimental | Preview checklist (ADR 0075) |
-| `array_contains` | Experimental | Preview checklist (ADR 0090) |
-| `array_ends` | Experimental | Preview checklist (ADR 0108): `xs.first()`, `xs.last()` (`T?`, refused on `[T?]`) and `xs.flatten()` on `[[T]]` |
-| `array_sort` | Experimental | Preview checklist (ADR 0110): `xs.sort()` and `xs.sort(a..b)` in place on a `mut` array `<` orders; not stable |
-| `number_min_max` | Experimental | Preview checklist (ADR 0092) |
-| `tuple_assignment` | Experimental | Preview checklist (ADR 0102) |
-| `stderr_print` | Experimental | Preview checklist (ADR 0081) |
-| `raw_strings` | Experimental | Preview checklist (docs/design.md: `"""…"""`, no escapes or interpolation) |
-| `byte_literals` | Experimental | Preview checklist (ADR 0082) |
-| `catch_blocks` | Experimental | Preview checklist (ADR 0082) |
-| `match_arm_jumps` | Experimental | Preview checklist (ADR 0082) |
+| `mut_parameters` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0073) |
+| `match_block_values` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0075); the `std.memory` arm follows `owned_blocks` |
+| `array_truncate` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0075) |
+| `array_contains` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0090); generic code follows `generic_functions` |
+| `array_ends` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0108): `xs.first()`, `xs.last()` (`T?`, refused on `[T?]`) and `xs.flatten()` on `[[T]]` |
+| `array_sort` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0110 A1): `xs.sort()` and `xs.sort(a..b)` in place on a `mut` array `<` orders; not stable |
+| `number_min_max` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0092) |
+| `tuple_assignment` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0102) |
+| `stderr_print` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0081) |
+| `raw_strings` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0112: `"""…"""`, no escapes or interpolation) |
+| `byte_literals` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0082) |
+| `catch_blocks` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0082) |
+| `match_arm_jumps` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0082) |
 | `sql_blocks` | Experimental | Preview checklist (ADR 0083 DB1 and DB2); `sql { … }` with `$` values, typed rows through `one`, `maybe`, `all`, `run` and `for … in rows(…)?`, every column and value checked |
 | `sql_schemas` | Experimental | Preview checklist (ADR 0083 DB3); `[database.NAME]` with migrations, blocks described against their schema when compiling, `database NAME`, `sql NAME { … }`, `open(path, database:)`, `EngineVersion`, `WrongDatabase`, `migrate`, `require_schema` and `SchemaDrift`, `fastc explain sql`, `fastc db` |
 | `sql_predicates` | Experimental | Preview checklist (ADR 0083 DB4); module-local `predicate NAME(params) { condition }` declarations spliced into `sql` blocks with `@{NAME(args)}`: parenthesised, arguments evaluated once in order, columns resolved where spliced |
@@ -111,8 +111,8 @@ requirements, none of which the entry has been audited against yet.
 | `checked_logging` | Experimental | Preview checklist (ADR 0063); the access log's cost measured on a controlled machine |
 | `packages` | Experimental | ADR 0053 (proposed) changes `fastc.lock` |
 | `tests_and_assert` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
-| `assert_fails` | Experimental | `assert value fails [pattern]` (ADR 0093 T2): the Preview checklist |
-| `test_cases` | Experimental | `test "name" for pattern in [ … ]` (ADR 0093 T3): the Preview checklist |
+| `assert_fails` | Preview | Stable: released at Preview (ADR 0070 batch 3): `assert value fails [pattern]` (ADR 0093 T2) |
+| `test_cases` | Preview | Stable: released at Preview (ADR 0070 batch 3): `test "name" for pattern in [ … ]` (ADR 0093 T3); the `cases` key follows `symbols` |
 | `defaults_and_named_arguments` | Preview | Stable: released at Preview (ADR 0070); named arguments through a module follow `local_modules` |
 | `record_with` | Preview | Stable: released at Preview (ADR 0070) |
 | `positional_patterns` | Experimental | patterns in `for` and destructuring aren't implemented (ADR 0055 as revised) |
@@ -127,20 +127,20 @@ requirements, none of which the entry has been audited against yet.
 | Module | Level | Blocks the next level |
 |---|---|---|
 | `action` | Experimental | Preview checklist (ADR 0076 section 6) |
-| `auth` | Experimental | Preview checklist (ADR 0061); a second target |
-| `crypto` | Experimental | Preview checklist (ADR 0061); a second target |
-| `fs` | Experimental | Preview checklist (ADRs 0074, 0094); a second target |
+| `auth` | Experimental | Preview checklist (ADR 0061), with std.crypto and std.secret; Stable: a second target |
+| `crypto` | Experimental | Preview checklist (ADR 0061), and its independent review (ADR 0070 section 5); Stable: a second target |
+| `fs` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3; ADRs 0074, 0094); qualified on Linux |
 | `html` | Experimental | Preview checklist (ADR 0076); region-backed rendering, measured |
-| `http` | Experimental | Preview checklist (ADR 0046, 0048, 0057), bounded request tasks (ADR 0107 C2), a second target |
+| `http` | Experimental | Preview checklist (ADR 0046, 0048, 0057), bounded request tasks (ADR 0107 C2); Stable: a second target |
 | `io` | Experimental | Preview checklist; blocking, one reader |
 | `json` | Experimental | Preview checklist (ADR 0056) |
-| `log` | Experimental | Preview checklist (ADR 0063); a second target |
+| `log` | Experimental | Preview checklist (ADR 0063); Stable: a second target |
 | `memory` | Experimental | Preview checklist (ADR 0067 O6) |
 | `net` | Preview | Stable: released at Preview, then a second target (ADR 0070); the macOS branches have never been compiled |
-| `process` | Experimental | Preview checklist (ADR 0074, amended for `env` and `env_secret`; ADR 0099 for `options`); a second target |
+| `process` | Experimental | imports std.json and std.secret, both experimental; Preview checklist (ADR 0074, amended for `env` and `env_secret`; ADR 0099 for `options`); Stable: a second target |
 | `secret` | Experimental | Preview checklist (ADR 0063) |
 | `sql` | Experimental | Preview checklist (ADR 0083 Revision 4): `Sql`, `Value`, `SqlError`, `trusted`, `contains` and `retryable`, shared by every engine |
 | `postgres` | Experimental | Preview checklist (ADR 0084 PG1): `connect` over libpq with verify-full TLS and SCRAM only; `exec`, `one`, `maybe`, `all`, `run` in text format; no transactions, pools or `table` records yet |
-| `sqlite` | Experimental | Preview checklist (ADR 0045); a second target |
-| `time` | Experimental | Preview checklist (ADR 0106): `Time` (the wall clock), `Instant` (the monotonic clock, sealed and opaque), `Duration`, RFC 3339 text both ways, UTC calendar fields, `sleep`; time zones other than UTC not yet; a second target |
+| `sqlite` | Experimental | Preview checklist (ADR 0045); Stable: a second target |
+| `time` | Experimental | Preview checklist (ADR 0106): `Time` (the wall clock), `Instant` (the monotonic clock, sealed and opaque), `Duration`, RFC 3339 text both ways, UTC calendar fields, `sleep`; time zones other than UTC not yet; `Instant` is `sealed opaque`, which waits on the module contract audit (ADR 0070); Stable: a second target |
 | `uuid` | Experimental | Preview checklist (ADR 0100 U1 to U4): `Uuid`, `nil`, `max`, every version (`v1`, `v3`, `v4`, `v5`, `v6`, `v7`, `v8`), the namespaces, `time_ms`, `time_v1`, `time_v6`, `time_v7`, `parse`, `parse_urn`, `parse_hex`, `from_bytes` and accessors; string literals read as `Uuid` when compiling; SQLite and PostgreSQL columns |

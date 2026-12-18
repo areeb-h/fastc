@@ -1,7 +1,9 @@
 # ADR 0074: std.fs and std.process — files and program arguments
 
-- **Status:** Accepted 2026-12-14; implemented, experimental. Amended
-  2026-12-15: environment variables (`env`, `env_secret`).
+- **Status:** Accepted 2026-12-14; implemented. Amended 2026-12-15:
+  environment variables (`env`, `env_secret`). `std.fs` is Preview since
+  2026-12-18, qualified on Linux (ADR 0070 batch 3; exit checks at the
+  end); `std.process` stays experimental.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0043 (std modules, each with its own ADR), ADR 0042
   (C interop and std shims), ADR 0044 (std.net's shape: a handle type
@@ -144,3 +146,38 @@ benchmarks print the same results as before.
   written without C.
 - Two more extern blocks in the repository, both in std (ADR 0042
   counts them).
+
+## Exit checks for std.fs (ADR 0070 batch 3, 2026-12-18)
+
+This ADR had no exit-check section. Written from its std.fs decision,
+the NUL-path amendment of 2026-12-16 and ADR 0094, each is met for the
+`fs` module; `std.process` is not promoted (it imports std.json and
+std.secret, both experimental, and its exit status is undecided).
+
+- **Whole files, byte for byte:** files written, rewritten shorter and
+  read back by Rust (`crates/cli/tests/std_files.rs`
+  `written_files_hold_exactly_the_bytes_given`); text that isn't UTF-8
+  is `NotUtf8`, a missing file `NotFound`, a folder `IsDirectory`
+  (`line_count_reads_arguments_and_reports_typed_errors`, with
+  `examples/io/line_count.fc`).
+- **Boundaries:** an empty file written and read as bytes and as text,
+  `/dev/null` (no size) read to its end, a folder read and written as a
+  file, and a path holding NUL refused by every function as `Other`
+  with EINVAL (22) before any system call, creating nothing
+  (`empty_files_nul_paths_and_folders_are_boundaries_of_their_own`).
+- **Resources:** the whole file is held in memory, in storage of its
+  size for a regular file. The descriptor is closed on every path,
+  failures included: 2,000 rounds of writes, reads and failed reads
+  under a limit of 64 descriptors
+  (`every_descriptor_is_closed_on_every_path`). Its tests are Rust
+  tests rather than goldens because they need real files and folders.
+- **Errors, one errno each:** ADR 0094's checks below.
+- **Deviation: `Denied`** (EACCES) has no test. The test suite runs as
+  root here, where permission checks pass, and a test that skips as
+  root would prove nothing on this machine. The mapping is one line of
+  `std/fs.c` (`fastc_fs_reason`), shared with the variants that are
+  tested.
+- **Not covered: a second target.** The shims are POSIX and have run
+  on Linux only; ADR 0065 asks for a second target for Stable, not
+  Preview.
+- No formatter test: a std module adds no syntax.

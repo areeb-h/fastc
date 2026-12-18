@@ -1,6 +1,7 @@
 # ADR 0094: std.fs paths — what is at a path, its canonical form, and errors
 
-- **Status:** Accepted 2026-12-15; implemented, experimental
+- **Status:** Accepted 2026-12-15; implemented; Preview since 2026-12-18
+  with std.fs (ADR 0070 batch 3; exit checks at the end)
 - **Date:** 2026-12-15
 - **Builds on:** ADR 0074 (std.fs whole files, which left metadata
   undecided), ADR 0091 section 7 (the self-hosted module loader, which
@@ -89,8 +90,8 @@ export fn describe(e: FsError) -> str
   " (os error N)" after it.
 - **Adding a variant breaks an exhaustive `match`** without `_`;
   `examples/io/line_count.fc` gains its `NotDirectory` arm and prints
-  `Other` with `describe`. std.fs is experimental (ADR 0043), so this is
-  allowed before its first release.
+  `Other` with `describe`. std.fs was experimental then, so this was
+  allowed without a migration note.
 
 ## Found along the way
 
@@ -122,8 +123,8 @@ one on a call that gives nothing; the value is dropped
   file, links to each, a path through a linked folder, a path with `.` and
   `..`, and `/dev/null` give the same entry, link entry and canonical path
   as Rust's `fs::metadata`, `fs::symlink_metadata` and `fs::canonicalize`;
-  a missing path, a path through a file and a dangling link are
-  `NotFound`, and a dangling link is a `SymbolicLink` to `link_entry`
+  a missing path and a dangling link are `NotFound` and a path
+  through a file is `NotDirectory`, and a dangling link is a `SymbolicLink` to `link_entry`
   while `exists` is `false`.
 - `std_files.rs` (`each_error_is_one_errno_with_the_systems_text`): a
   missing path, a path through a file, a folder and a link loop give the
@@ -136,4 +137,31 @@ one on a call that gives nothing; the value is dropped
 - The self-hosted loader (ADR 0091 section 7) is ported on these
   functions, without an `extern` in the compiler's own sources, and
   matches Rust's messages through `fs.code` and `fs.describe`.
-- `std.fs` is still experimental; these four functions may change with it.
+- `std.fs` was experimental when this was written; since ADR 0070 batch
+  3 it is Preview, and these functions change only through an ADR
+  revision.
+
+## Exit checks (ADR 0070 batch 3, 2026-12-18)
+
+This ADR had no exit-check section. Written from its decision and
+Validation section, each is met:
+
+- **`entry`, `link_entry`, `exists` and `canonical` agree with the
+  system:** a folder, a file, links to each, a path through a linked
+  folder, `.` and `..`, and `/dev/null`, against Rust's
+  `fs::metadata`, `fs::symlink_metadata` and `fs::canonicalize`; a
+  dangling link is `SymbolicLink` to `link_entry`, `NotFound` to
+  `entry` and `false` to `exists` (`crates/cli/tests/std_files.rs`
+  `entries_and_canonical_paths_match_the_file_system`).
+- **One errno per variant, and the system's text:** a missing path, a
+  path through a file, a folder and a link loop against Rust's
+  `raw_os_error` and `io::Error` text; `NotUtf8` with code 0
+  (`each_error_is_one_errno_with_the_systems_text`).
+- **A path holding NUL** is `Other` with EINVAL for `entry`,
+  `link_entry` and `canonical`, and `exists` is `false`
+  (`empty_files_nul_paths_and_folders_are_boundaries_of_their_own`).
+- **Deviation:** a canonical path over 4096 bytes (`ENAMETOOLONG`) has
+  no test; making one needs a folder chain deeper than `PATH_MAX`, and
+  `realpath` refuses it before Fastc sees a result. `Denied` is
+  untested, as ADR 0074's exit checks record.
+- The signatures in `fastc docs std.fs --json`.
