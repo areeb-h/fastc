@@ -1,0 +1,21 @@
+# The edges of sealed and opaque across a module (ADR 0062, ADR 0113):
+# a record of this module holding them is spread and rebuilt freely; a
+# `mut` sealed value is replaced whole; opaque values are compared and
+# printed inside other values; a zero amount is a valid one.
+import modlib.seal.{Amount, Badge, amount, plus, badge}
+
+type Holder(item: str, price: Amount, badge: Badge)
+
+fn main() {
+    zero = amount(0) catch return
+    h = Holder(item: "box", price: zero, badge: badge("k"))
+    five = amount(5) catch return
+    more = plus(zero, five)
+    moved = Holder(...h, price: more)
+    print(h)
+    print(moved with (item: "bag"))
+    mut current = zero
+    current = more
+    print(current.minor, [zero, more])
+    print(badge("k") == h.badge, badge("j") == h.badge)
+}

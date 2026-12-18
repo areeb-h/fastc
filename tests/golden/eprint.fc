@@ -14,5 +14,6 @@ fn main() {
     eprint(m, (1, "x"))
     o: int? = none
     eprint(o)
+    eprint()
     print("done")
 }

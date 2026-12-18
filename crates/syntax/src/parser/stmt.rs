@@ -60,7 +60,9 @@ impl Parser {
         let kind = match self.peek().clone() {
             Tok::Kw(Kw::Mut) => {
                 self.bump();
-                if self.is_sym(Sym::LParen) {
+                // `mut (a, b) = …` (ADR 0102) and `mut Point(x, y) = …` (ADR 0055).
+                let record = matches!(self.peek(), Tok::Ident(n) if n.starts_with(|c: char| c.is_ascii_uppercase())) && *self.peek_at(1) == Tok::Sym(Sym::LParen);
+                if self.is_sym(Sym::LParen) || record {
                     return self.mut_unpack(start);
                 }
                 let (name, name_span) = self.ident("a variable name")?;
@@ -168,9 +170,14 @@ impl Parser {
                                 let sym = self.src.get(op_span.start as usize..op_span.end as usize).unwrap_or("op=").to_string();
                                 return self.error(op_span, format!("`{sym}` doesn't unpack tuples"), "write each part out: `(a, b) = (a + x, b + y)`");
                             }
+                            // `Point(x, y) = p`: a record pattern (ADR 0055).
+                            (ExprKind::Call { .. }, None) if record_call(&e) => match destructure_pat(&e) {
+                                Some(pat) => StmtKind::Destructure { pat, value, mutable: false },
+                                None => return self.error(e.span, "can't unpack into this", RECORD_HELP),
+                            },
                             (ExprKind::Name(name), None) => StmtKind::Set { name: name.clone(), name_span: e.span, value },
                             (ExprKind::Name(_), Some(_)) | (ExprKind::Index(..) | ExprKind::Field { .. }, _) => StmtKind::Assign { target: e, op, value },
-                            _ => return self.error(op_span, "can't assign to this", "the left side of `=` must be a variable, `xs[i]` or `p.field`"),
+                            _ => return self.error(op_span, "can't assign to this", ASSIGN_HELP),
                         }
                     }
                 }
@@ -276,6 +283,10 @@ impl Parser {
     }
 }
 
+const ASSIGN_HELP: &str = "the left side of `=` must be a variable, `xs[i]` or `p.field`";
+
+const RECORD_HELP: &str = "a record pattern lists names, `_`, or tuples and records of them: `Point(x, _) = p`; `match` tests a value";
+
 const UNPACK_HELP: &str = "the left side lists names, `_`, `xs[i]`, `m[k]`, `p.field` or tuples of them: `(a, (xs[i], _)) = …`";
 
 impl Parser {
@@ -288,11 +299,14 @@ impl Parser {
             return self.error(span, "names unpacked from a tuple can't be given types", "write `mut (a, b) = …`: each name takes its type from the value");
         }
         let pat = match destructure_pat(&e) {
-            Some(pat) if matches!(pat.kind, PatKind::Tuple(_)) => pat,
+            Some(pat) if matches!(pat.kind, PatKind::Tuple(_) | PatKind::Variant { .. }) => pat,
             _ => {
                 if let Some(place) = first_place(&e) {
                     let text = self.src.get(place.span.start as usize..place.span.end as usize).unwrap_or("").to_string();
                     return self.error(place.span, format!("`mut` declares names; `{text}` isn't one"), "drop `mut` to assign to it");
+                }
+                if record_call(&e) {
+                    return self.error(e.span, "can't unpack into this", RECORD_HELP);
                 }
                 return self.error(e.span, "can't unpack into this", "`mut (…) = …` lists names, `_` or tuples of them: `mut (a, (b, _)) = …`");
             }
@@ -312,21 +326,50 @@ fn assignable(e: &Expr) -> bool {
     }
 }
 
-/// The first `xs[i]` or `p.field` among a tuple's leaves.
+/// The first `xs[i]` or `p.field` among the leaves of a tuple or a
+/// record pattern.
 fn first_place(e: &Expr) -> Option<&Expr> {
     match &e.kind {
         ExprKind::Index(..) | ExprKind::Field { .. } => Some(e),
         ExprKind::Tuple(items) => items.iter().find_map(first_place),
+        ExprKind::Call { args, .. } if record_call(e) => args.iter().find_map(|a| first_place(&a.value)),
         _ => None,
     }
 }
 
-/// The pattern written as the tuple on the left of `(a, b) = value`.
+/// Whether `e` is written as a constructor, `Point(…)`: as the pattern
+/// parser reads a capitalized name.
+fn record_call(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { name, .. } if name.starts_with(|c: char| c.is_ascii_uppercase()))
+}
+
+/// The pattern written on the left of `(a, b) = value` or
+/// `Point(x, y) = value`: names, `_`, tuples and record patterns of them.
 fn destructure_pat(e: &Expr) -> Option<Pat> {
     let kind = match &e.kind {
         ExprKind::Name(n) if n == "_" => PatKind::Wild,
         ExprKind::Name(n) => PatKind::Bind(n.clone()),
         ExprKind::Tuple(items) => PatKind::Tuple(items.iter().map(destructure_pat).collect::<Option<_>>()?),
+        // `Point(x, y)`, `Rect(w: width, h:)` (ADR 0055): the record
+        // pattern the constructor call is written as.
+        ExprKind::Call { name, targs, args, .. } if record_call(e) && targs.is_empty() && !args.is_empty() => {
+            let mut fields = Vec::new();
+            for a in args {
+                if a.spread {
+                    return None;
+                }
+                fields.push(match &a.label {
+                    // `h:` binds the field to its own name.
+                    Some((n, span)) if a.value.span == *span => FieldPat { name: n.clone(), span: *span, pat: None },
+                    Some((n, span)) => FieldPat { name: n.clone(), span: *span, pat: Some(destructure_pat(&a.value)?) },
+                    None => {
+                        let pat = destructure_pat(&a.value)?;
+                        FieldPat { name: String::new(), span: pat.span, pat: Some(pat) }
+                    }
+                });
+            }
+            PatKind::Variant { name: name.clone(), fields }
+        }
         _ => return None,
     };
     Some(Pat { kind, span: e.span })

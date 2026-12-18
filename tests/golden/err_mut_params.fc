@@ -13,6 +13,12 @@ fn both(a: mut [int], b: [int]) {
     a.append(b)
 }
 
+# A function that may suspend can't hold a pointer to its caller's
+# variable across the suspension.
+async fn later(n: mut int) {
+    n += 1
+}
+
 fn main() {
     fixed = [1]
     add(fixed, 2)

@@ -20,6 +20,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("line-count", include_str!("../../../examples/io/line_count.fc")),
     ("rounding", include_str!("../../../examples/numeric/rounding.fc")),
     ("bytes", include_str!("../../../examples/numeric/bytes.fc")),
+    ("tuples", include_str!("../../../examples/basics/tuples.fc")),
 ];
 
 fn lookup(name: &str) -> Option<&'static str> {

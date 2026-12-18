@@ -1,7 +1,7 @@
 # ADR 0073: `mut` parameters
 
-- **Status:** Accepted 2026-12-14; implemented, experimental
-  (`mut_parameters`).
+- **Status:** Accepted 2026-12-14; implemented; Preview since
+  2026-12-18 (`mut_parameters`, ADR 0070 batch 3; exit checks below).
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0067 (the ownership facts; O2b's `borrow`, the other
   parameter mode written after the colon; O5's regions; O6's blocks), ADR
@@ -120,7 +120,8 @@ add(p, 7)
    `"mut": true|false`; `explain resources`, `--facts` and `--json` mark
    the parameter (`param p: read, mutated (mut)`); the agent quickstart
    has a section with an example and the refusals; capabilities and
-   `stability.md` list `mut_parameters` as experimental; `fastc fmt`
+   `stability.md` list `mut_parameters` as experimental (Preview since
+   ADR 0070 batch 3); `fastc fmt`
    keeps the word. `mut` is already a keyword, so the editor grammar
    already highlights it.
 
@@ -155,3 +156,35 @@ add(p, 7)
   without copying its state on every change.
 - One more thing a reader must know: a call may change a `mut` variable
   passed to it. Only `mut` variables can be, and the parameter says so.
+
+## Exit checks (ADR 0070 batch 3, 2026-12-18)
+
+This ADR had no exit-check section. Written from its Validation section
+and decision items 1–7, each is met:
+
+- **Behaviour in debug (sanitizers, leak tracker) and release:**
+  scalars, records, strings, maps, arrays, method syntax, reordered
+  named arguments, passing on, swaps, a failing call whose changes the
+  caller sees, a region and a loop, with copies keeping their values
+  (`tests/golden/mut_params.fc`).
+- **Order (item 3):** arguments and operands read left to right, scalars
+  computed before the call (`tests/golden/mut_params_order.fc`).
+- **Each refusal of item 4 has its message and help:**
+  `tests/golden/err_mut_params.fc` (a literal and a field as the
+  argument, a variable that isn't `mut`, two arguments sharing storage,
+  a lambda's capture, a function value, an `async fn`, the last added
+  in this revision), `err_mut_param_region.fc` (a variable older than
+  the region), `err_mut_param_syntax.fc` (`mut` on a record field, with
+  a default, in an interface's function)
+  and `err_mut_param_block.fc` (a `Block[T]`).
+- **The formatter keeps the word:** `crates/syntax/tests/fmt_constructs.rs`
+  `tuple_assignment_and_mut_parameters` (`p:mut P` → `p: mut P`).
+- **Tooling of item 7:** `examples/ownership/mut_parameters.fc`
+  (`fastc examples mut-parameters`, run by
+  `crates/cli/tests/embedded_examples.rs`).
+- **Dependencies:** none on an experimental feature. The generic
+  `push_both[T]` case in `mut_params.fc` is generics' part, and the
+  `Block[T]` and function-value refusals only refuse; `fastc symbols`'
+  `"mut"` key follows that command's level.
+- **Not covered, as before:** recursion depth ("Stack overflow" above)
+  is older than this ADR and not part of `mut` parameters.

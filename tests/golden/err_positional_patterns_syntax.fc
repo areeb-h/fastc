@@ -1,0 +1,12 @@
+# Record patterns on the left of `=` that don't parse (ADR 0055, revised
+# 2026-12-18).
+type Point(x: int, y: int)
+
+fn main() {
+    mut xs = [Point(1, 2)]
+    Point(a, b) += xs[0]
+    (Point(c, d), xs[0]) = (xs[0], xs[0])
+    Point(0, e) = xs[0]
+    mut Point(xs[0], f) = xs[0]
+    Point(...xs[0]) = xs[0]
+}

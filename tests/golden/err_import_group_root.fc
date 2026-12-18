@@ -1,0 +1,6 @@
+# A group needs a prefix (ADR 0111 section 4): `import { … }` is refused.
+import {shapes, boxes}
+
+fn main() {
+    print(1)
+}

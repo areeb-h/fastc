@@ -1,6 +1,8 @@
 # ADR 0075: Values from `match` block arms, and `xs.truncate(n)`
 
-- **Status:** Accepted 2026-12-14; implemented, experimental
+- **Status:** Accepted 2026-12-14; implemented; Preview since
+  2026-12-18 (`match_block_values` and `array_truncate`, ADR 0070
+  batch 3; exit checks below)
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0067 (ownership facts, O6 blocks), ADR 0072 (SH2b,
   the self-hosted parser, which found both gaps)
@@ -144,3 +146,43 @@ lists it, `count: int` returning nothing, mutable.
 - One more HIR arm kind every analysis walks: the ownership lowering
   and flow, linear blocks, effects through the shared visitor, and the
   runtime capability check.
+
+## Exit checks (ADR 0070 batch 3, 2026-12-18)
+
+This ADR had no exit-check section. Written from its Evidence section,
+each is met.
+
+**`match_block_values`:**
+
+- Valued arms in a function's last line, a binding, a loop with
+  `continue` arms, nested matches, a lambda, a map key, and a statement
+  `match` whose arm values stay unused, the same in debug (sanitizers,
+  leak tracker) and release (`tests/golden/match_block_values.fc`;
+  `examples/types/match_values.fc`, `fastc examples match-values`, run
+  by `crates/cli/tests/embedded_examples.rs`, uses no experimental
+  feature).
+- Refusals: an arm giving no value and arms of two types
+  (`tests/golden/err_match_block_values.fc`).
+- Ownership: the value worked out in the arm's scope before its locals
+  are released, and a map key holding a block arm evaluated before the
+  value (`match_block_values.fc`); the language spec's `catch` block
+  handlers (ADR 0082) lower the same way (`tests/golden/catch_blocks_core.fc`).
+- The formatter indents a valued arm's block:
+  `crates/syntax/tests/fmt_constructs.rs` `valued_match_block_arms_and_jump_arms`.
+- **Part of another item:** the arm that makes and frees a `std.memory`
+  block, in `match_block_values.fc` and `err_match_block_leak.fc`, is
+  owned blocks' part (ADR 0067 O6) and follows `owned_blocks`' level.
+
+**`array_truncate`:**
+
+- Owned elements released, a shared copy left unchanged, a field and an
+  element as places, `truncate(0)` and a count past the end
+  (`tests/golden/array_truncate.fc`).
+- A negative count panics with "truncate() to a negative count", exit
+  101, in both profiles (`array_truncate.fc`'s `.code` and `.stderr`).
+- Refusals: an immutable variable, a value that isn't a variable, an
+  argument that isn't one `int` (`tests/golden/err_array_truncate.fc`).
+- Evaluation order: a place's index, then the count
+  (`tests/golden/evaluation_order.fc`, and the language spec's rule
+  that a receiver comes before its arguments).
+- No formatter test: a method call has no syntax of its own.

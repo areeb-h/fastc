@@ -1,0 +1,18 @@
+error: Amount is sealed, so `Amount(…)` is written only in its own module
+error: Amount is sealed, so `Amount(…)` is written only in its own module
+error: Amount is sealed, so `Amount(…)` is written only in its own module
+error: Amount is sealed, so `Amount(…)` is written only in its own module
+err_sealed_module.fc:13:10
+err_sealed_module.fc:14:10
+err_sealed_module.fc:15:10
+err_sealed_module.fc:16:10
+help: make one with a function that module exports, then use its module's functions, like `.plus()`
+error: Amount is sealed, so `with` makes one only in its own module
+error: Amount is sealed, so its fields are changed only in its own module
+error: Badge is opaque, so its fields are read only in its own module
+help: use its module's functions, like `.code_size()`
+error: Badge is opaque, so its fields are matched only in its own module
+error: Badge is opaque, so spreading one reads its fields, which is done only in its own module
+error: Pass is sealed, so `Pass(…)` is written only in its own module
+help: make one with a function that module exports, then use its module's functions, like `.who()`
+(no other errors)

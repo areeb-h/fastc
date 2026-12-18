@@ -1,0 +1,15 @@
+# A tuple assignment evaluates the places' operands, then every value,
+# then assigns left to right (ADR 0102), so an index out of range panics
+# in the assignments, after both values were evaluated, as `xs[i] = v`
+# does.
+fn n(label: str, v: int) -> int {
+    print(label)
+    v
+}
+
+fn main() {
+    mut a = 0
+    mut xs = [1, 2, 3]
+    (a, xs[n("index", 5)]) = (n("first", 7), n("second", 8))
+    print("not reached {a}")
+}

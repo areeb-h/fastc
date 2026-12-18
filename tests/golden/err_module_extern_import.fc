@@ -1,0 +1,6 @@
+# Nor imported by name (ADR 0113).
+import modlib.clib.{strlen}
+
+fn main() {
+    print(1)
+}

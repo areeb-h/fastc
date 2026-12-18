@@ -1,7 +1,8 @@
 # ADR 0041 — Finishing modules
 
 Status: implemented 2026-12-11; experimental since ADR 0065 (see
-Consequences). Builds on design §10 and roadmap phase 3,
+Consequences); Preview since ADR 0070 batch 4 (2026-12-18), with the
+module contract of ADR 0113. Builds on design §10 and roadmap phase 3,
 which settle the file mapping (`import a.b` is `a/b.fc`), private by default,
 `export` to expose, definitions only, and refused cycles.
 
@@ -70,3 +71,32 @@ them on 2026-12-11 found:
 - Formatting, the VS Code grammar (`import`/`export` were already
   keywords) and snippets (`import`, `export`) cover the syntax; the
   language spec has no module grammar section to update.
+
+## Revision, 2026-12-18: the module contract (ADR 0113, ADR 0070 batch 4)
+
+The module contract audit is ADR 0113, and `local_modules` is Preview.
+This ADR's decisions are unchanged; ADR 0113 writes them into the
+language spec's new "Modules" section with the rules this ADR left
+unwritten (another module's `main`, `extern` privacy, a module's
+function as a value, name resolution, the loader's limits and failures,
+evaluation order).
+
+Exit checks, each met:
+
+- Decision 6, the round trip: `crates/cli/tests/golden_modules.rs`
+  `golden_through_a_module`.
+- Decisions 1 and 2: `tests/golden/modules_qualified.fc` (two `Box`es,
+  qualified types, constructors and variants without fields).
+- Decision 3: `err_import_variant.fc`, and `err_modules.fc`'s
+  constructor out of scope.
+- Decision 4: `err_modules.fc` and `err_import_builtin.fc`.
+- Decision 5: `err_import_missing.fc`, `err_import_cycle.fc`,
+  `err_import_private.fc`, `err_import_conflict.fc`, and the new
+  `err_import_module_twice.fc`, `err_import_local.fc` and
+  `err_import_local_module.fc`.
+
+The Consequences' last point is out of date: the language spec now has
+a module section, and `crates/syntax/tests/fmt_constructs.rs`
+(`imports_and_exports`) tests the formatter on imports and exports.
+The four explicit module commands stay experimental with no promotion
+planned (ADR 0113 section 14).

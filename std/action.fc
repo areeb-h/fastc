@@ -15,7 +15,8 @@
 #   what an action may do.
 #
 # std.sqlite's `transaction` and `claim` make an action's writes all or
-# nothing, and once only. Experimental until the first release (ADR 0043).
+# nothing, and once only. Experimental (its level is
+# docs/capabilities-v1.json's, ADR 0070).
 import std.http.{Request, FormError, form, form_for, form_field, from_other_site}
 import std.html.{Html, hidden_field}
 import std.auth.{sign, unsign}

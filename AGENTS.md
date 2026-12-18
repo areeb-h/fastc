@@ -73,11 +73,11 @@ O2's snapshot elimination, O3's moves at the last use, RI1's pipelines run
 as one loop and O4's reuse in place are automatic, not move, fusion or reuse
 annotations. The Preview `name: borrow T` parameter (O2b) only asks the
 checker to prove a function reads the parameter; it changes no code.
-The experimental `name: mut T` parameter (ADR 0073) is the caller's `mut`
+The Preview `name: mut T` parameter (ADR 0073) is the caller's `mut`
 variable, changed in place; pass a plain `mut` variable name.
-The experimental `std.process` (`args()`) and `std.fs` (`read_text`,
-`write_text` and their byte forms) modules (ADR 0074) give programs their
-arguments and whole files; an `extern` declaration of `read` is no
+The experimental `std.process` (`args()`) and the Preview `std.fs`
+(`read_text`, `write_text` and their byte forms) modules (ADR 0074) give
+programs their arguments and whole files; an `extern` declaration of `read` is no
 longer needed. `fs.entry`, `link_entry`, `exists` and `canonical`
 (ADR 0094) say what is at a path and resolve it.
 The Preview `region name { … }` statement (O5) frees every value
@@ -117,7 +117,7 @@ recipes, including rejection cases and resource evidence where applicable.
 
 ## Current capability discovery
 
-Run `fastc capabilities --json` before selecting APIs. In the v1 schema, `supported` means Preview, not Stable; `experimental` may change, and `in_progress` / `not_available` are not shipped contracts. ADR 0064 numerical foundations is an accepted direction, not permission to generate tensor syntax. Of ADR 0066 systems memory only the features listed above exist (`borrow` parameters and `region`, Preview; `mut` parameters, `std.memory` blocks and record layouts, experimental); do not generate raw pointer or resource-contract syntax. Use `fastc docs --logs --check-index app.fc` and `fastc docs --openapi app.fc` for static inspection. Never reveal credentials merely to satisfy Log; removed log calls are still checked. Operational logs are not durable audit records.
+Run `fastc capabilities --json` before selecting APIs. In the v1 schema, `supported` means Preview, not Stable; `experimental` may change, and `in_progress` / `not_available` are not shipped contracts. ADR 0064 numerical foundations is an accepted direction, not permission to generate tensor syntax. Of ADR 0066 systems memory only the features listed above exist (`borrow` parameters, `region` and `mut` parameters, Preview; `std.memory` blocks and record layouts, experimental); do not generate raw pointer or resource-contract syntax. Use `fastc docs --logs --check-index app.fc` and `fastc docs --openapi app.fc` for static inspection. Never reveal credentials merely to satisfy Log; removed log calls are still checked. Operational logs are not durable audit records.
 
 `fastc agent topics` lists guide sections and `fastc agent topic NAME` retrieves one (experimental); fall back to `fastc agent` on older compilers.
 

@@ -1,0 +1,84 @@
+# Block handlers (ADR 0082) with Preview features only: no std module and
+# no `eprint`. A handler leaves, or ends with the value, as a `{ … }`
+# match arm does; owned values made in it are released when it ends.
+type Busy(wait: int)
+type Gone(why: str)
+
+fn reserve(n: int) -> int fails Busy | Gone {
+    if n == 2 {
+        fail Busy(5)
+    }
+    if n == 4 {
+        fail Gone("sold out at {n}")
+    }
+    n * 10
+}
+
+fn name_of(n: int) -> str fails Gone {
+    if n < 0 {
+        fail Gone("negative {n}")
+    }
+    "seat {n}"
+}
+
+fn describe(n: int) -> str {
+    seat = reserve(n) catch e {
+        text = match e {
+            Busy(w) => "busy for {w}"
+            Gone(why) => why
+        }
+        return "no seat: {text}"
+    }
+    "seat {seat}"
+}
+
+fn label(n: int) -> str {
+    s = name_of(n) catch _ {
+        parts = ["no", "name"]
+        parts.join(" ")
+    }
+    s
+}
+
+fn positive(n: int) -> bool fails Busy | Gone = reserve(n)? > 0
+
+fn count(n: int) fails Gone {
+    _ = name_of(n)?
+}
+
+fn main() {
+    print(describe(1))
+    print(describe(2))
+    print(describe(4))
+    print(label(3), "|", label(-1))
+    for n in 1..6 {
+        seat = reserve(n) catch e {
+            match e {
+                Busy(w) => {
+                    print("{n} busy, wait {w}")
+                    continue
+                }
+                Gone(why) => {
+                    print("stop: {why}")
+                    break
+                }
+            }
+        }
+        print("got {seat}")
+    }
+    count(-2) catch e {
+        print("unit result: {e.why}")
+    }
+    total = reserve(2) catch _ { 0 }
+    print("total {total}")
+    flag = true
+    if positive(3) catch flag {
+        print("head fallback")
+    }
+    if (reserve(4) catch _ {
+        print("handled in parentheses")
+        -1
+    }) < 0 {
+        print("negative")
+    }
+}

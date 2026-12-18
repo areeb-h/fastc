@@ -1,0 +1,10 @@
+# Functions sharing a name are exported together and imported once
+# (ADR 0058 section 4a, ADR 0113): one imported name, or the qualified
+# one, reaches each, chosen by its first argument's type.
+import modlib.circle
+import modlib.circle.{Circle, Ring, area}
+
+fn main() {
+    print(area(Circle(r: 1.0)), area(Ring(outer: 2.0, inner: 1.0)))
+    print(circle.area(circle.Circle(r: 2.0)), Ring(outer: 1.0, inner: 0.0).area())
+}

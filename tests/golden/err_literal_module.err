@@ -1,0 +1,11 @@
+error: a `literal` type is sealed, with a `str` field first and a default for every other field
+error: a `literal` type is sealed, with a `str` field first and a default for every other field
+help: write `type Loose(text: str) sealed literal`, so only its module makes one from text built at run time
+help: write `type Pair(text: str) sealed literal`, so only its module makes one from text built at run time
+error: Tag is text written in the source, and this string has `{…}` holes
+err_literal_module.fc:14:16
+error: expected Tag, found str (argument 1 of `show`)
+help: Tag is text written in the source: write it here as a string literal, or use its module's `tag_of(…)`
+error: Tag is sealed, so `Tag(…)` is written only in its own module
+error: Tag is sealed, so `with` makes one only in its own module
+(no other errors)

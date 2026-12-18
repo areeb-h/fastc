@@ -336,26 +336,34 @@ all five. It is divided here, with each check's state at `3313d0d`:
     using a method its constraints don't give; the copy budget
     (`generics.fc`, `generic_module.fc`, `err_generics.fc`,
     `err_generic_recursion.fc`).
-  - unmet: explicit arguments (`id[int](3)` is refused with "only a
-    name or a field can be called"), and the compile time of 200
-    instantiations against the same program written out by hand.
+  - unmet at `3313d0d`: explicit arguments (`id[int](3)` was refused
+    with "only a name or a field can be called"), and the compile time
+    of 200 instantiations against the same program written out by
+    hand. (Corrected 2026-12-18: explicit arguments landed later the
+    same day, in `2829cd4`; see the correction below.)
 - **`generic_types`:**
   - met: a generic record and a generic recursive sum
     (`generic_types.fc`, `err_generic_types.fc`).
-  - unmet: explicit arguments (`Page[int](…)`), and the compile-time
-    measurement.
+  - unmet at `3313d0d`: explicit arguments (`Page[int](…)`), and the
+    compile-time measurement. (See the correction below: constructors
+    were then decided to refuse type arguments.)
 - **`interfaces`:**
   - met: a user interface satisfied in the type's module and in the
     interface's module; a missing function and a wrong signature
     (`interfaces.fc`, `interface_module.fc`, `err_interfaces.fc`).
-  - unmet: an error golden for two providers.
+  - unmet: an error golden for two providers. (Met 2026-12-18 by
+    `err_interface_providers.fc`, with `modlib/wheel.fc` and
+    `modlib/surface.fc`, ADR 0113; `interfaces` still waits for
+    `generic_functions`.)
 - **`shared_function_names` (section 4a):**
   - met: functions chosen by the type of the first argument, by
     position or by name, with defaults (`interfaces.fc`'s `describe`);
     two declarations taking the same type first; a type no function
     takes; one used as a function value without a lambda; a call naming
     no first argument; an export of only some of them
-    (`err_overloads.fc`, `err_overload_export.fc`).
+    (`err_overloads.fc`, `err_overload_export.fc`). The export rule
+    across modules, which waited for `local_modules`, is part of the
+    Preview item since ADR 0113 (`shared_names_module.fc`).
 - **`error_set_parameters` (slice 4):**
   - met: a set bound from the functions given, through `retry`;
     sets joined with `|`; a value of a narrower set refused where a
@@ -366,6 +374,26 @@ all five. It is divided here, with each check's state at `3313d0d`:
     that can't fail is refused with a message saying to call the
     function directly. Supporting it would change code generation for
     every caller of such a function, and no program has needed it.
+
+### Correction, 2026-12-18 (ADR 0070 batch 3)
+
+The record above was made at `3313d0d`. Explicit type arguments
+landed in `2829cd4` (ADR 0083 DB2), the same day:
+
+- **`generic_functions`' "explicit arguments" is met:** `f[int](…)` and
+  `x.f[int](…)` name a generic function's type parameters
+  (`tests/golden/err_type_args.fc` calls `zero[int]()` and
+  `empty[str]()`, and `sql_decoding.fc` uses them). The compile-time
+  measurement of 200 instantiations is still unmet, so
+  `generic_functions` stays experimental.
+- **`generic_types`' "explicit arguments (`Page[int](…)`)"** was
+  decided the other way by DB2: a constructor refuses type arguments
+  ("`Box` takes no type arguments here", `err_type_args.fc`), and takes
+  its types from its fields or where the value goes. That check needs
+  a revision recording the deviation when `generic_types` is promoted;
+  with the measurement unmet it stays experimental.
+- ADR 0070 section 5 said "`id[int](3)` is refused today"; it is
+  corrected there.
 
 ## Rejected alternatives
 

@@ -127,7 +127,7 @@ any order. Helix ADR 0027 learned that "when does a shadow take effect" splits e
 **Strings:**
 
 - `"hi {name}"`, with format specs `"{x:.2}"` and `"{n:>6}"`, and `{{` for a literal brace.
-- Raw strings `"""…"""` (for regex and paths).
+- Raw strings `"""…"""` (for regex and paths); as implemented, [ADR 0114](adr/0114-raw-strings.md).
 - **No string `+`**: build strings with `push`, interpolation or `join`. That keeps string
   building linear, as in Helix. Positions are byte offsets: `s[a..b]`
   ([ADR 0010](adr/0010-string-api.md)). Slices and pieces of 64 bytes or more share
@@ -229,8 +229,10 @@ destructuring three times in a week (ADR 0046 and 0053).
 (a, b) = pair                    # new names declare; existing `mut` ones and places assign
 (a, b) = (b, a + b)              # every value first, then the assignments (ADR 0102)
 mut (lo, hi) = (0, n)
-Person(name, age: years) = person   # fields by name, with rename
+Person(name, years) = person    # every field by position (ADR 0055)
+Person(age: years) = person      # some fields by name, with rename; never both
 for (i, x) in xs.enumerate() { }
+for Person(name, _) in people { }
 
 fn status(code: int) -> str = match code {
     200..300        => "ok"            # half-open range patterns, so bands tile
@@ -249,7 +251,7 @@ fn status(code: int) -> str = match code {
 - A lowercase name in a pattern always makes a new binding, so it can't reuse a name that's
   already declared; comparing against a variable is a guard: `v if v == limit => …`.
 - Arms go one per line. In a `match` used as a value, a `{ block }` arm gives its last line
-  or leaves (experimental, ADR 0075); a `match` on its own line is a statement.
+  or leaves (Preview, ADR 0075); a `match` on its own line is a statement.
 - Optionals unwrap with `if let u = find(id) { }`, `?`, `catch` or `match`. In a `match` on
   a `T?`, `none` is the absent case and any other pattern (a binding too) matches a present
   value.
@@ -444,6 +446,8 @@ From Helix ADRs 0013, 0019 and 0040, nearly unchanged:
   imported alone (ADR 0041).
 - **Private by default; `export` to expose.**
 - **Modules contain definitions only.** Importing never runs code; only the entry file has side effects.
+- The module contract, with name resolution, another module's `main`, private `extern`s and the
+  loader's limits, is [ADR 0113](adr/0113-module-contract.md); local modules are Preview.
 - `fastc.toml` plus a generated lockfile. Resolution happens at `add`, never at install;
   `sync` and `verify` only fetch and check sha256. Packages are **source only, with no build
   scripts**. The hash, not TLS, is the trust boundary. Implemented, experimental:
@@ -471,7 +475,7 @@ extern "sqlite3.h" link "sqlite3" {
 | `fastc build -o app` | Native binary. `--debug` links `Tracker` and adds ASan/UBSan. |
 | `fastc check [--json]` | The fast front-end loop. JSON from day one, for editors and agents. |
 | `fastc fmt` | **Token-based**: re-emits the source bytes and changes only whitespace. No options, no `fmt: off`. Formats files that don't parse. Property test: `lex(fmt(s)) == lex(s)` (Helix `src/fmt.rs`). |
-| `fastc test` | Runs `test "name" { … }` blocks written beside the code, each in its own process, under the sanitizers by default. `assert` shows both sides of a comparison. Finding no tests fails. Experimental ([ADR 0052](adr/0052-tests.md)); doctests are not planned yet. |
+| `fastc test` | Runs `test "name" { … }` blocks written beside the code, each in its own process, under the sanitizers by default. `assert` shows both sides of a comparison. Finding no tests fails. Preview ([ADR 0052](adr/0052-tests.md), ADR 0070); `assert … fails` and test cases ([ADR 0093](adr/0093-test-failures-cases-output.md)) too. Doctests are not planned yet. |
 | `fastc doc`, `describe`, `search` | Every public name has a signature, one sentence, a CI-executed example, and `notes` for surprises. `search` matches what a function *does* ("repeated header" finds `get_all`). A guard test fails if any builtin lacks an entry. |
 | `fastc effects` | §8. |
 | `fastc new/add/sync/verify` | §10. |

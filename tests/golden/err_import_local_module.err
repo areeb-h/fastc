@@ -1,0 +1,2 @@
+error: `boxes` is imported from modlib.boxes but also defined here
+(no other errors)

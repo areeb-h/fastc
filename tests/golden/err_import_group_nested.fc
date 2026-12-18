@@ -1,0 +1,7 @@
+# A group is one level deep (ADR 0111 section 4): a group inside a
+# group is refused where it starts.
+import modlib.{shapes.{area}, boxes}
+
+fn main() {
+    print(1)
+}

@@ -1,0 +1,11 @@
+# Defaults and named arguments through a module (ADR 0055, ADR 0113): a
+# default is evaluated in this module, after the arguments written, so
+# it may call a function this module doesn't export.
+fn base() -> int {
+    print("default h")
+    40
+}
+
+export fn area(w: int, h: int = base() + 2, scale: int = 1) -> int = w * h * scale
+
+export fn label(text: str, prefix: str = "[", suffix: str = "]") -> str = "{prefix}{text}{suffix}"

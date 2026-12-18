@@ -1,14 +1,18 @@
-//! Patterns that can't fail: `(a, b) = value` and `for (k, v) in …`.
+//! Patterns that can't fail: `(a, b) = value`, `Point(x, y) = value`,
+//! `for (k, v) in …` and `for Point(x, y) in …` (ADR 0055).
 //!
 //! The value is held in a local the program can't name, and each name in
 //! the pattern becomes a `let` reading its part: `a = held.0`, `b = held.1`.
+//! A record pattern reads fields the same way: `x = held.x`.
 
 use super::*;
 use fastc_syntax::ast::{Pat, PatKind};
 use crate::builtins::Known;
+use crate::matching::Entry;
 
-/// The locals a pattern declares, each with the tuple path to its part.
-type Binds = Vec<(LocalId, Vec<usize>)>;
+/// The locals a pattern declares, each with the path to its part: the
+/// tuple index or record field index of each step, with its type.
+type Binds = Vec<(LocalId, Vec<(usize, Ty)>)>;
 
 impl Checker<'_> {
     /// `(a, b) = value`
@@ -223,22 +227,14 @@ impl Checker<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn unpack_into(&mut self, cx: &mut FnCx, pat: &Pat, ty: &Ty, kind: LocalKind, mutable: bool, path: &mut Vec<usize>, out: &mut Binds) {
+    fn unpack_into(&mut self, cx: &mut FnCx, pat: &Pat, ty: &Ty, kind: LocalKind, mutable: bool, path: &mut Vec<(usize, Ty)>, out: &mut Binds) {
         match (&pat.kind, ty) {
             (PatKind::Wild, _) => {}
-            (PatKind::Bind(name), _) => {
-                if self.lookup(cx, name).is_some() {
-                    let help = if mutable { format!("`mut (…) = …` declares new names; drop `mut` to change `{name}`") } else { "use a new name; fastc doesn't shadow bindings".to_string() };
-                    self.err(pat.span, format!("`{name}` is already declared"), help);
-                    return;
-                }
-                let id = self.declare(cx, name, pat.span, ty.clone(), kind, mutable);
-                out.push((id, path.clone()));
-            }
+            (PatKind::Bind(name), _) => self.unpack_bind(cx, name, pat.span, ty, kind, mutable, path, out),
             (_, Ty::Error) => self.declare_as_error(cx, pat),
             (PatKind::Tuple(items), Ty::Tuple(ts)) if items.len() == ts.len() => {
                 for (i, (sub, t)) in items.iter().zip(ts).enumerate() {
-                    path.push(i);
+                    path.push((i, t.clone()));
                     self.unpack_into(cx, sub, t, kind, mutable, path, out);
                     path.pop();
                 }
@@ -247,11 +243,62 @@ impl Checker<'_> {
                 self.err(pat.span, format!("a tuple of {} can't match {}", items.len(), ty.name()), "");
                 self.declare_as_error(cx, pat);
             }
+            // `Point(x, y)`, `Rect(w:, h: height)`: a record always matches
+            // (ADR 0055); a variant of a sum might not.
+            (PatKind::Variant { name, fields }, _) => {
+                if self.refutable_variant(cx, pat, name, ty) {
+                    return;
+                }
+                self.record_entries(cx, pat, name, fields, ty, |c, cx, fi, fty, entry| {
+                    path.push((fi, fty.clone()));
+                    match entry {
+                        Entry::Pat(sub, named) => {
+                            let before = out.len();
+                            c.unpack_into(cx, sub, fty, kind, mutable, path, out);
+                            if let (Some(field), PatKind::Bind(_), true) = (named, &sub.kind, out.len() > before) {
+                                cx.locals[out[before].0].field = Some(field.to_string());
+                            }
+                        }
+                        Entry::Name(field, span) => {
+                            let before = out.len();
+                            c.unpack_bind(cx, field, span, fty, kind, mutable, path, out);
+                            if out.len() > before {
+                                cx.locals[out[before].0].field = Some(field.to_string());
+                            }
+                        }
+                    }
+                    path.pop();
+                });
+            }
             _ => {
-                self.err(pat.span, "this pattern might not match", "only names, `_` and tuples of them can be unpacked here; use `match` to test a value");
+                self.err(pat.span, "this pattern might not match", UNPACK_HELP);
                 self.declare_as_error(cx, pat);
             }
         }
+    }
+
+    /// A name in a pattern that can't fail: a new local reading its part.
+    #[allow(clippy::too_many_arguments)]
+    fn unpack_bind(&mut self, cx: &mut FnCx, name: &str, span: Span, ty: &Ty, kind: LocalKind, mutable: bool, path: &[(usize, Ty)], out: &mut Binds) {
+        if self.lookup(cx, name).is_some() {
+            let help = if mutable { format!("`mut (…) = …` declares new names; drop `mut` to change `{name}`") } else { "use a new name; fastc doesn't shadow bindings".to_string() };
+            self.err(span, format!("`{name}` is already declared"), help);
+            return;
+        }
+        let id = self.declare(cx, name, span, ty.clone(), kind, mutable);
+        out.push((id, path.to_vec()));
+    }
+
+    /// Refuses `Circle(r)` where `ty` is a sum it is a variant of: outside
+    /// `match`, a pattern must always match (ADR 0055). True when refused.
+    pub(crate) fn refutable_variant(&mut self, cx: &mut FnCx, pat: &Pat, name: &str, ty: &Ty) -> bool {
+        let Ty::Sum(r) = ty else { return false };
+        if !self.ctors.get(name).is_some_and(|&(id, _)| id == r.id) {
+            return false;
+        }
+        self.err(pat.span, format!("`{name}` is one variant of {}, so this pattern might not match", ty.name()), "use `match` to test which variant it is");
+        self.declare_as_error(cx, pat);
+        true
     }
 
     /// A local the program can't name: it isn't in any scope.
@@ -271,24 +318,31 @@ fn twice(pat: &Pat, seen: &mut Vec<String>) -> Option<(String, Span)> {
             None
         }
         PatKind::Tuple(items) => items.iter().find_map(|p| twice(p, seen)),
+        PatKind::Variant { fields, .. } => fields.iter().find_map(|f| match &f.pat {
+            Some(p) => twice(p, seen),
+            None if seen.contains(&f.name) => Some((f.name.clone(), f.span)),
+            None => {
+                seen.push(f.name.clone());
+                None
+            }
+        }),
         _ => None,
     }
 }
+
+pub(crate) const UNPACK_HELP: &str = "only names, `_`, tuples and records of them can be unpacked here; use `match` to test a value";
 
 fn local(id: LocalId, ty: Ty) -> HExpr {
     HExpr { kind: HExprKind::Local(id), ty }
 }
 
-/// `name = base.i.j` for each bound name.
+/// `name = base.i.j` for each bound name: a tuple's part or a record's
+/// field at each step.
 fn lets(base: HExpr, binds: &Binds, line: usize) -> Vec<HStmt> {
     binds
         .iter()
         .map(|(id, path)| {
-            let value = path.iter().fold(base.clone(), |e, &i| {
-                let Ty::Tuple(ts) = &e.ty else { unreachable!("unpack only follows tuples") };
-                let ty = ts[i].clone();
-                HExpr { kind: HExprKind::Field(Box::new(e), i), ty }
-            });
+            let value = path.iter().fold(base.clone(), |e, (i, ty)| HExpr { kind: HExprKind::Field(Box::new(e), *i), ty: ty.clone() });
             HStmt { kind: HStmtKind::Let { local: *id, value }, line }
         })
         .collect()

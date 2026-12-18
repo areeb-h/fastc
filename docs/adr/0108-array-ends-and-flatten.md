@@ -1,6 +1,7 @@
 # ADR 0108: An array's ends, `xs.first()` and `xs.last()`, and `xs.flatten()`
 
-- **Status:** Accepted 2026-12-15; implemented, experimental
+- **Status:** Accepted 2026-12-15; implemented; Preview since 2026-12-18
+  (`array_ends`, ADR 0070 batch 3; exit checks below)
 - **Date:** 2026-12-15
 - **Builds on:** ADR 0049 (slices and `xs[-1]`), ADR 0057 (std.http's
   route tables and their `flatten`), ADR 0090 (`contains`, the last
@@ -91,7 +92,8 @@ which `fastc docs` has no receiver for.
 
 ## Consequences
 
-- Three methods on arrays, experimental, in the language spec.
+- Three methods on arrays, in the language spec (experimental at first,
+  Preview since ADR 0070 batch 3).
 - `first` and `last` are written by the checker from existing parts
   (bind, count, index, optional), so ownership and bounds analysis see
   what they already handle. `flatten` adds one runtime function,
@@ -109,3 +111,27 @@ which `fastc docs` has no receiver for.
   precedence.
 - `tests/golden/err_array_ends.fc`: an argument given, `flatten` on a
   flat array, and `first` and `last` on `[int?]`.
+
+## Exit checks (ADR 0070 batch 3, 2026-12-18)
+
+This ADR had no exit-check section. Written from its rules and Tests
+section, each is met or replaced:
+
+- Values, empty arrays, strings (retained elements), records
+  (`tests/golden/array_ends.fc`, debug with the sanitizers and leak
+  tracker, and release).
+- **The receiver evaluated once** (`array_ends.fc`'s `counted()`).
+- **`flatten` copies once:** empty inner arrays, an empty outer array,
+  and three levels flattened one at a time (`array_ends.fc`).
+- **A program's own `first` keeps its meaning** (`array_ends.fc`).
+- **Refusals:** an argument given, `flatten` on a flat array, and
+  `first` and `last` on `[int?]` (`tests/golden/err_array_ends.fc`).
+- **Deviation: the address-space panic of `flatten`** has no fixture.
+  Reaching it needs inner arrays whose counts sum past what can be
+  allocated, which no test machine can build; the check is in
+  `fc_arr_flatten` and stays untested.
+- **Correction:** Consequences said "in the language spec" before the
+  spec said anything; the spec states the three methods since this
+  revision (Collections and ownership).
+- No formatter test: a method call has no syntax of its own. std.http's
+  `flatten` keeping its meaning is std.http's part.

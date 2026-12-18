@@ -1,0 +1,11 @@
+# An interface whose module also gives `area` for wheel.fc's `Wheel`:
+# two providers, refused where `Wheel` must be a Surface (ADR 0058).
+import modlib.wheel.{Wheel}
+
+export interface Surface {
+    fn area(self) -> float
+}
+
+export fn total[T: Surface](xs: [T]) -> float = xs.map(s => s.area()).sum()
+
+export fn area(w: Wheel) -> float = w.r
