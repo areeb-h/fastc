@@ -26,7 +26,8 @@ struct Names {
     /// Sum types' own names, which build nothing.
     sums: HashSet<String>,
     /// Functions whose calls are checked: every function of the name
-    /// takes no open error set and has no inferred `fails`.
+    /// takes no open error set, and one with an inferred `fails` is
+    /// itself checked (`main`'s fixed point).
     plain: HashSet<String>,
     /// Fields of a type parameter, which may hold a function `r.name(…)`
     /// calls (SH4c's later steps, with generics).
@@ -55,9 +56,6 @@ impl Names {
 /// when it is checked.
 fn reasons(f: &ast::FnDecl, names: &Names) -> String {
     let mut why = BTreeSet::new();
-    if inferred(f) {
-        why.insert("fails");
-    }
     let mut bound: HashSet<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
     match &f.body {
         FnBody::Block(b) => {
@@ -426,8 +424,22 @@ fn main() {
             out.push_str(&format!("skip {why}\n"));
             continue;
         }
-        let names = names(&prog);
-        let skipped: Vec<String> = prog.fns.iter().map(|f| reasons(f, &names)).collect();
+        // An inferred error set is the port's only when its function is
+        // checked: its name stops being plain while one of its functions
+        // is skipped, until nothing changes.
+        let mut names = names(&prog);
+        let skipped = loop {
+            let skipped: Vec<String> = prog.fns.iter().map(|f| reasons(f, &names)).collect();
+            let before = names.plain.len();
+            for (f, why) in prog.fns.iter().zip(&skipped) {
+                if inferred(f) && !why.is_empty() {
+                    names.plain.remove(&f.name);
+                }
+            }
+            if names.plain.len() == before {
+                break skipped;
+            }
+        };
         let file = SourceFile::new(path.clone(), src.clone());
         out.push_str(&fastc_check::selfhost::bodies(&prog, &file, &skipped));
     }
@@ -466,7 +478,7 @@ fn names(prog: &Program) -> Names {
         }
     }
     // A name several functions share is plain when each of them is.
-    let ok = |f: &ast::FnDecl| !open_errors(f) && !inferred(f) && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_));
+    let ok = |f: &ast::FnDecl| !open_errors(f) && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_));
     let plain = prog.fns.iter()
         .filter(|f| prog.fns.iter().filter(|g| g.name == f.name).all(ok))
         .map(|f| f.name.clone()).collect();

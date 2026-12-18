@@ -175,7 +175,9 @@ type B(
     # `statement_at`), and the one `_` the usefulness check shares.
     stmt_start: int,
     stmt_end: int,
-    wild: int
+    wild: int,
+    # lib.rs's `grew`: an inferred error set grew in this round.
+    grew: bool
 )
 
 # A lambda's errors (lib.rs's `LambdaErrs`, never open here): `on`
@@ -4511,15 +4513,30 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
 export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, skipped: [str]) -> (Bodies, [Diag]) {
     mut b = B(
         c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [], lambda_errs: [], hoisted: [], instances: [],
-        index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0
+        index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0, grew: false
     )
-    b.wild = leaf(b, PtWild, 0, 0)
+    # lib.rs's `bodies`: rounds until no inferred error set grows, each
+    # from the declarations' diagnostics and a new tree; the copies of
+    # generic functions keep their numbers from round to round.
+    baseline = b.c.diags.count()
     mut fns: [HFn] = []
-    for i in 0..col.fns.count() {
-        if skipped[i] != "" or not checked(b.c, i, col.fns[i].name) {
-            continue
+    while true {
+        b.grew = false
+        b.c.diags.truncate(baseline)
+        b.nodes = []
+        b.hkids = []
+        b.strs = []
+        b.wild = leaf(b, PtWild, 0, 0)
+        fns = []
+        for i in 0..col.fns.count() {
+            if skipped[i] != "" or not checked(b.c, i, col.fns[i].name) {
+                continue
+            }
+            fns.push(function_body(b, t, i))
         }
-        fns.push(function_body(b, t, i))
+        if not b.grew {
+            break
+        }
     }
     (Bodies(fns: fns, nodes: b.nodes, kids: b.hkids, strs: b.strs, base: b.col.sigs.count(), instances: b.instances), b.c.diags)
 }
@@ -5843,8 +5860,9 @@ fn call_ty(b: B, t: mut Types, idx: int) -> int {
 # `Ty::Errs(errs).name()`.
 fn errs_name(t: Types, errs: [int]) -> str = errs.map(e => name(t, e)).join(" | ")
 
-# fail.rs's `allow_error` for a declared set: lets the function fail
-# with `err`, or reports why not. (A lambda's type here never fails.)
+# fail.rs's `allow_error`: lets the function fail with `err`, already
+# declared or added to an inferred set, or reports why not. (A lambda's
+# set here is never open.)
 fn allow_error(b: mut B, t: mut Types, err: int, start: int, end: int) -> bool {
     if failing_lambda(b) {
         errs = b.lambda_errs[b.lambda_errs.count() - 1].errs
@@ -5869,6 +5887,11 @@ fn allow_error(b: mut B, t: mut Types, err: int, start: int, end: int) -> bool {
     }
     mut all = sig.errs
     all.push(err)
+    if sig.infer {
+        b.col.sigs[b.index].errs = canonical_errors(t, all)
+        b.grew = true
+        return true
+    }
     listed = errs_name(t, canonical_errors(t, all))
     report(b, start, end, "`{fname}` can't fail with {name(t, err)}", "add it: `{ok}fails {listed}`, or handle it here with `catch`")
     false

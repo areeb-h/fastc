@@ -693,7 +693,8 @@ as a value is a failing function type over `try`.
 
 An inferred `fails` still skips its function, and a call of it its
 caller (it isn't "plain"): its set grows in rounds over every body, the
-skipped ones included, which the port doesn't check. selfhost.rs
+skipped ones included, which the port doesn't check (until §17).
+selfhost.rs
 prints `try`, `catch VALUE BIND HANDLER` and `member K PAT`.
 
 - The corpus gained `failure.fc`, `failure_skips.fc` and
@@ -949,6 +950,54 @@ both `check` and `build`, so it was not pursued.
   which only shared names reach. Two changes to the skip rule, asking
   again that a name be declared once on either side, both failed it.
   All were reverted.
+
+### 17. SH4d, second step: inferred error sets
+
+A function written with a bare `fails` takes its error set from its
+body. Rust checks the bodies in rounds (lib.rs `bodies`): each
+`fail`, `?` or call that can fail with an error the set lacks adds it
+(`allow_error` on an inferred signature) and marks the round as grown;
+the next round truncates the diagnostics to those from before the
+bodies and checks every body again with the larger sets, until a round
+adds nothing. Instances found in one round are kept for the next. The
+port does the same: `check_bodies` loops while `grew`, resetting the
+diagnostics, the HIR nodes and the strings each round, and
+`allow_error` writes the sorted set (`canonical_errors`) back into the
+signature. So a function calling one declared later, a recursive
+function and two that call each other all reach the sets Rust reaches,
+and a declared `fails Bad` calling a later inferred function is
+refused ("`declared` can't fail with Worse") only once the second
+round has widened that function.
+
+The skip rule no longer skips inferred functions. An inferred function
+that is skipped for another reason has a set the dump can't know, so
+it stops being plain, and so do the functions calling it; both dumps
+recompute the names until no inferred function newly drops out (a
+fixed point, in `bodies_dump.rs`'s `main` and `bodies_dump.fc`).
+
+- The corpus gained `inferred.fc`: a chain of three inferred
+  functions, one declared after its caller, sum variants, recursion,
+  mutual recursion, one that never fails, `catch` and `match` over an
+  inferred set, an inferred function as a `map` argument (its help
+  lists `fails Bad | Worse`), and one skipped for a `region`, which
+  takes its caller with it.
+
+**Evidence (2026-12-18, the same container; informal):**
+
+- Parity: 663 files (294 skipped), 1266 functions checked and 41
+  skipped, 1082 diagnostics, identical; all nine self-host scripts
+  identical.
+- Six changes to the port, each made alone (no inference, an unsorted
+  set, `grew` never set, one round, diagnostics not truncated, the
+  bodies of an earlier round kept): all six failed the comparison,
+  several only once the corpus gained a case. Three changes to the
+  skip rule (no fixed point in either dump, the `fails` reason back in
+  the port's): all three failed it. All were reverted.
+- What still skips a function across the repository: method calls
+  the port doesn't have yet (16), `panic` messages with holes (10),
+  `region` (9), calls of skipped functions or of functions taking an
+  open error set, next (5), explicit type arguments (1) and one
+  constructor (1).
 
 ## Consequences
 

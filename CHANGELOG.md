@@ -34,6 +34,10 @@
   type, by the first parameter's name, or by a method call's receiver,
   and refuses as Rust does; only calls of functions taking an open
   error set are still skipped.
+- Self-hosting SH4d, second step: inferred error sets. The checker
+  port now checks bodies in rounds as Rust does, widening each bare
+  `fails` from its body until nothing grows, so functions with
+  inferred error sets, recursive ones included, are checked at parity.
 
 ### Documentation
 
