@@ -1048,6 +1048,62 @@ compilers dropped it, with the sort `allow_error` already keeps.
   again); three were the code found unreachable above, then removed.
   All were reverted.
 
+### 19. SH4e design: module graphs
+
+A file with an import or an export is checked as `fastc check` checks
+it (`module_cli.rs`): as the root of its module graph, by
+module_check.rs's `check_graph`, with one checker over every module and
+each module's names switched in before its declarations and bodies are
+read. 215 of the repository's files were skipped as `module`, about 70
+of them importing no std module: `examples/modules`, the module
+goldens and `compiler/`'s own sources.
+
+**Loading.** Both dumps load a root's graph as the CLI does: the root is
+the entry's folder (the repository has no `fastc.toml`, so no project
+root or packages), std comes from `std/`, which the Rust compiler
+embeds. The loaders are at parity (SH3c), so a graph that fails to load
+prints `skip load`; its errors are the loader script's to compare.
+
+**Skip rule.** Every module of the graph goes through the file rule
+without its `module` reason; the first module, in graph order, with a
+reason skips the graph with it (`skip builtin` for most std modules,
+until SH4f). Symbol resolution (`module_symbols::resolve`, ported in
+SH3c) and the type-name checks `check_graph` makes before collecting
+stop at the first error, which the dump prints as the graph's only
+diagnostic.
+
+**One collector, two entries.** Rust's graph path collected types with
+`collect_module_types`, which said less than `collect_types` for the
+same errors ("a record needs at least one field" for "`T` has no
+fields", no help for a field written twice, "type contains itself by
+value" for "`T` contains itself, so it would be infinitely large",
+"type `x` must start with an uppercase letter" for "type names start
+with an uppercase letter"). The graph path now says what the single
+file says, so the port's type collector serves both. `check_graph`'s
+collection steps become a function (`collected_graph`) that
+`check_graph` and the dump share, as `collected` is for one file.
+
+**The port's state.** `C` and `B` held one source and one tree. They
+gain one per module and a current module, switched as `check_graph`
+switches its scopes (`fn_index`, `type_ids`, `ctors`, the qualified
+`modules`); `FnDef` and `TypeDef` carry their module, and each
+diagnostic its module, as Rust's `diagnostic_files` does. Function and
+type numbers are the graph's (`ModuleIndices`): the prelude's type
+first, then each module's types and functions in graph order.
+
+**Output.** A graph prints `graph`, a `module I PATH` line per module,
+then the declarations as for one file with graph-wide numbers, a
+signature naming its module (`fn I M NAME …`), and each diagnostic its
+module (`diag M START END …`), sorted by module, then start, as
+`module_diagnostics` sorts them.
+
+**Steps.** SH4e-1: graph-wide declarations (the decls dump). SH4e-2:
+bodies over a graph: switching scopes per module, qualified names
+(qualified.rs's `alias.f(…)`, `alias.Type`, `alias.Ctor`), the
+exported functions a type's methods come from, and the refusals of
+names a module doesn't export. std modules come with SH4f's `builtin`
+marks and `extern` blocks, which nearly all of them use.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust
