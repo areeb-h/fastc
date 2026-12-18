@@ -29,6 +29,7 @@ pub(crate) enum Known {
     SqlBlock, ParamInt, ParamU64, ParamFloat, ParamBool, ParamText, ParamBlob, ParamNull,
     RefusedU64, RefusedFloat, Refused, FromRow, Shape, RowShape, ColumnIndex, ColumnOnly, RowNull, RowInt, RowRanged,
     RowFloat, RowBool, RowStr, RowBytes, SqlOne, SqlMaybe, SqlAll, SqlRows, RowsNext, SqlRun, SqlOpen, TxBegin, TxHandle, TxCommit, SqlKeyChanged,
+    Generate, GenInt, GenFloat, GenBool, GenStr, GenArray, GenOptional, GenMap, GenVariant, GenLeave,
 }
 
 /// A std type the compiler knows.
@@ -52,7 +53,17 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 206] = [
+const FUNCTIONS: [Entry; 216] = [
+    Entry(Known::Generate, "property", "generate", 0, Compiler),
+    Entry(Known::GenInt, "property", "gen_int", 2, Std),
+    Entry(Known::GenFloat, "property", "gen_float", 0, Std),
+    Entry(Known::GenBool, "property", "gen_bool", 0, Std),
+    Entry(Known::GenStr, "property", "gen_str", 0, Std),
+    Entry(Known::GenArray, "property", "gen_array", 0, Std),
+    Entry(Known::GenOptional, "property", "gen_optional", 0, Std),
+    Entry(Known::GenMap, "property", "gen_map", 0, Std),
+    Entry(Known::GenVariant, "property", "gen_variant", 2, Std),
+    Entry(Known::GenLeave, "property", "gen_leave", 1, Std),
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),

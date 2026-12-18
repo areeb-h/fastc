@@ -1,6 +1,6 @@
 # ADR 0101: Property tests: tests with parameters, checked over generated arguments (T4)
 
-- **Status:** Proposed 2026-12-15.
+- **Status:** Accepted 2026-12-18 (proposed 2026-12-15).
 - **Continues:** [ADR 0093](0093-test-failures-cases-output.md), whose
   "Later slices" names this one T4, and
   [ADR 0052](0052-tests.md). Additions only: a test without parameters

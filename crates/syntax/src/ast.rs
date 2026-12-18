@@ -50,6 +50,9 @@ pub struct TestDecl {
     /// `for pattern in [ … ]`: each element is a case run as a test of its
     /// own (ADR 0093 T3).
     pub cases: Option<Cases>,
+    /// `(xs: [int])`: a property, called with generated arguments
+    /// (ADR 0101). Empty for a plain test.
+    pub params: Vec<Param>,
     pub body: Block,
     pub span: Span,
 }

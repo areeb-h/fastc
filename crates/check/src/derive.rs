@@ -7,6 +7,7 @@ use crate::generic::{subst, Instances, Target};
 use crate::hir::*;
 use std::collections::HashMap;
 
+mod generate;
 mod options;
 
 /// What writing the conversions needs from the checker.
@@ -52,7 +53,7 @@ impl crate::Checker<'_> {
 
     /// What writing std.json's conversions needs, when it's imported.
     pub(crate) fn derive(&self) -> Option<Derive> {
-        if self.known(Known::FromNode).is_none() && self.known(Known::FromRow).is_none() {
+        if self.known(Known::FromNode).is_none() && self.known(Known::FromRow).is_none() && self.known(Known::Generate).is_none() {
             return None;
         }
         let fns = self.known_idx.clone();
@@ -68,6 +69,11 @@ impl Derive {
     /// The body of `template`'s copy for `args`, if the compiler writes it.
     pub(crate) fn body(&self, template: usize, args: &[Ty], f: &mut HFn, instances: &mut Instances) -> Option<HBlock> {
         let t = args.first()?;
+        if Some(&template) == self.fns.get(&Known::Generate) {
+            let mut w = Writer { d: self, locals: &mut f.locals, instances, viewer: None, module: None };
+            let value = w.generate(t);
+            return Some(HBlock { stmts: vec![HStmt { kind: HStmtKind::Return(Some(value)), line: f.line }], end_line: f.line });
+        }
         let param = HExpr { kind: HExprKind::Local(*f.params.first()?), ty: f.locals[f.params[0]].ty.clone() };
         let only = f.params.get(1).map(|&id| HExpr { kind: HExprKind::Local(id), ty: Ty::Array(Box::new(Ty::Str)) });
         // Several engines declare `from_row`: the copy decodes with its

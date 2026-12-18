@@ -80,6 +80,7 @@ mod types;
 mod viewer;
 mod unpack;
 mod tuple_assign;
+mod property;
 mod rows;
 mod unread;
 mod uuid_literal;

@@ -15,7 +15,9 @@ use fastc_syntax::SourceFile;
 
 use super::{check_parsed, executable_cache, has_modules, module_cli, read_bounded_source, report, Mode};
 
-const USAGE: &str = "usage: fastc test [file|dir|module]… [--filter text] [--release] [--timeout seconds] [--verbose] [--json]";
+mod property;
+
+const USAGE: &str = "usage: fastc test [file|dir|module]… [--filter text] [--release] [--timeout seconds] [--seed n] [--inputs n] [--verbose] [--json]";
 
 struct Options {
     paths: Vec<String>,
@@ -24,10 +26,13 @@ struct Options {
     timeout: Duration,
     json: bool,
     verbose: bool,
+    /// The seed every property's inputs come from: given, or new each run.
+    seed: u64,
+    inputs: Option<u64>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
-    let mut o = Options { paths: Vec::new(), filter: None, mode: Mode::Debug, timeout: Duration::from_secs(10), json: false, verbose: false };
+    let mut o = Options { paths: Vec::new(), filter: None, mode: Mode::Debug, timeout: Duration::from_secs(10), json: false, verbose: false, seed: property::new_seed(), inputs: None };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -39,6 +44,14 @@ fn options(args: &[String]) -> Result<Options, String> {
                 let s = it.next().ok_or("--timeout needs a number of seconds")?;
                 let secs: u64 = s.parse().ok().filter(|&n| n > 0).ok_or(format!("--timeout needs a whole number of seconds, not `{s}`"))?;
                 o.timeout = Duration::from_secs(secs);
+            }
+            "--seed" => {
+                let s = it.next().ok_or("--seed needs the number a failure printed")?;
+                o.seed = s.parse().ok().filter(|&n| n <= i64::MAX as u64).ok_or(format!("--seed needs a whole number from 0 to {}, not `{s}`", i64::MAX))?;
+            }
+            "--inputs" => {
+                let s = it.next().ok_or("--inputs needs a number of inputs")?;
+                o.inputs = Some(s.parse().ok().filter(|&n| n > 0 && n <= 1_000_000).ok_or(format!("--inputs needs a whole number from 1 to 1000000, not `{s}`"))?);
             }
             flag if flag.starts_with('-') => return Err(format!("unknown option `{flag}`")),
             path => o.paths.push(path.into()),
@@ -56,6 +69,8 @@ struct Case {
     /// Its position among its test's cases, from 1, and its element as
     /// written.
     case: Option<(usize, String)>,
+    /// A test with parameters (ADR 0101).
+    property: bool,
 }
 
 struct TestFile {
@@ -73,6 +88,9 @@ struct Outcome {
     verdict: Verdict,
     output: String,
     time: Duration,
+    /// A property's failing input, as its arguments, and how many inputs
+    /// it took to find.
+    input: Option<(String, u64)>,
 }
 
 pub(super) fn run(args: &[String]) -> i32 {
@@ -116,9 +134,9 @@ pub(super) fn run(args: &[String]) -> i32 {
                     (Some(k), Some(c)) => {
                         let e = &c.items[k];
                         let text = source[e.span.start as usize..e.span.end as usize].split_whitespace().collect::<Vec<_>>().join(" ");
-                        Case { name: format!("{} [{}]", t.name, k + 1), line: line(e.span.start), panics: t.panics.clone(), index, case: Some((k + 1, text)) }
+                        Case { name: format!("{} [{}]", t.name, k + 1), line: line(e.span.start), panics: t.panics.clone(), index, case: Some((k + 1, text)), property: false }
                     }
-                    _ => Case { name: t.name.clone(), line: line(t.name_span.start), panics: t.panics.clone(), index, case: None },
+                    _ => Case { name: t.name.clone(), line: line(t.name_span.start), panics: t.panics.clone(), index, case: None, property: !t.params.is_empty() },
                 }
             })
             .filter(|c| o.filter.as_ref().is_none_or(|f| c.name.contains(f.as_str())))
@@ -152,7 +170,8 @@ pub(super) fn run(args: &[String]) -> i32 {
             s.spawn(|| loop {
                 let j = next.fetch_add(1, Ordering::Relaxed);
                 let Some(&(f, c)) = jobs.get(j) else { break };
-                let outcome = run_case(&bins[f], &tests[f].cases[c], o.timeout);
+                let case = &tests[f].cases[c];
+                let outcome = if case.property { property::run(&bins[f], case, &o) } else { run_case(&bins[f], case, o.timeout, &[]) };
                 *results[j].lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
             });
         }
@@ -161,7 +180,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         .map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()).expect("every test ran")).collect();
     let failed = outcomes.iter().filter(|r| matches!(r.verdict, Verdict::Fail(_))).count();
     if o.json {
-        print_json(&tests, &jobs, &outcomes, failed);
+        print_json(&tests, &jobs, &outcomes, failed, o.seed);
     } else {
         for (&(f, c), r) in jobs.iter().zip(&outcomes) {
             let (t, case) = (&tests[f], &tests[f].cases[c]);
@@ -177,6 +196,11 @@ pub(super) fn run(args: &[String]) -> i32 {
                     }
                     if !why.is_empty() {
                         println!("  {why}");
+                    }
+                    if let Some((input, tried)) = &r.input {
+                        println!("  input: {input}");
+                        let inputs = if *tried == 1 { "1 input".to_string() } else { format!("{tried} inputs") };
+                        println!("  after {inputs}; replay with --seed {}", o.seed);
                     }
                     for line in r.output.lines() {
                         println!("  {line}");
@@ -345,13 +369,13 @@ fn test_c(t: &TestFile) -> Result<String, i32> {
     Ok(fastc_emit_c::emit_with_options(&prog, &t.shown, options))
 }
 
-fn run_case(bin: &Path, case: &Case, timeout: Duration) -> Outcome {
+fn run_case(bin: &Path, case: &Case, timeout: Duration, env: &[(&str, String)]) -> Outcome {
     let started = Instant::now();
-    let child = Command::new(bin).arg(case.index.to_string())
+    let child = Command::new(bin).arg(case.index.to_string()).envs(env.iter().map(|(k, v)| (*k, v.as_str())))
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let mut child = match child {
         Ok(c) => c,
-        Err(e) => return Outcome { verdict: Verdict::Fail(format!("can't start the test: {e}")), output: String::new(), time: Duration::ZERO },
+        Err(e) => return Outcome { verdict: Verdict::Fail(format!("can't start the test: {e}")), output: String::new(), time: Duration::ZERO, input: None },
     };
     let mut out_pipe = child.stdout.take().expect("piped stdout");
     let mut err_pipe = child.stderr.take().expect("piped stderr");
@@ -387,7 +411,7 @@ fn run_case(bin: &Path, case: &Case, timeout: Duration) -> Outcome {
         None => Verdict::Fail(format!("timed out after {} s", timeout.as_secs())),
         Some(status) => judge(status, &stderr, case),
     };
-    Outcome { verdict, output, time }
+    Outcome { verdict, output, time, input: None }
 }
 
 fn judge(status: std::process::ExitStatus, stderr: &str, case: &Case) -> Verdict {
@@ -423,7 +447,7 @@ fn crash(_: std::process::ExitStatus) -> String {
     "crashed".into()
 }
 
-fn print_json(tests: &[TestFile], jobs: &[(usize, usize)], outcomes: &[Outcome], failed: usize) {
+fn print_json(tests: &[TestFile], jobs: &[(usize, usize)], outcomes: &[Outcome], failed: usize, seed: u64) {
     let mut items = Vec::new();
     for (&(f, c), r) in jobs.iter().zip(outcomes) {
         let (t, case) = (&tests[f], &tests[f].cases[c]);
@@ -432,7 +456,13 @@ fn print_json(tests: &[TestFile], jobs: &[(usize, usize)], outcomes: &[Outcome],
             Verdict::Fail(why) if why.is_empty() => ("fail", ",\"reason\":\"panicked\"".to_string()),
             Verdict::Fail(why) => ("fail", format!(",\"reason\":{}", json_str(why))),
         };
-        let position = case.case.as_ref().map_or_else(String::new, |(k, _)| format!(",\"case\":{k}"));
+        let mut position = case.case.as_ref().map_or_else(String::new, |(k, _)| format!(",\"case\":{k}"));
+        if case.property {
+            position.push_str(&format!(",\"seed\":{seed}"));
+        }
+        if let Some((input, _)) = &r.input {
+            position.push_str(&format!(",\"input\":{}", json_str(input)));
+        }
         items.push(format!(
             "{{\"file\":{},\"line\":{},\"name\":{}{position},\"result\":\"{result}\"{why},\"time_ms\":{},\"output\":{}}}",
             json_str(&t.shown), case.line, json_str(&case.name), r.time.as_millis(), json_str(&r.output)

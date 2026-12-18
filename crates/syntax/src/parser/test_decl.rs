@@ -22,8 +22,19 @@ impl Parser {
         if name.trim().is_empty() {
             return self.error(name_span, "a test needs a name", "test \"adds two numbers\" { … }");
         }
+        let params = if self.eat_sym(Sym::LParen) { self.property_params()? } else { Vec::new() };
+        if !params.is_empty() && self.is_kw(Kw::For) {
+            let span = self.span();
+            return self.error(span, "a test takes parameters or cases, not both",
+                "list the cases' values as a test with cases, or let the parameters be generated");
+        }
         let cases = if self.eat_kw(Kw::For) { Some(self.test_cases()?) } else { None };
         let panics = if matches!(self.peek(), Tok::Ident(n) if n == "panics") {
+            if !params.is_empty() {
+                let span = self.span();
+                return self.error(span, "a test with parameters can't expect a panic yet",
+                    "check for the failure in the body: `assert f(x) fails Bad(_)`");
+            }
             self.bump();
             Some(self.plain_string("the text the panic must contain")?.0)
         } else {
@@ -34,7 +45,27 @@ impl Parser {
             return self.error(span, "expected `{` to start the test", "test \"name\" { … } or test \"name\" panics \"text\" { … }");
         }
         let body = self.block()?;
-        Ok(TestDecl { name, name_span, panics, cases, span: start.to(body.span), body })
+        Ok(TestDecl { name, name_span, panics, cases, params, span: start.to(body.span), body })
+    }
+
+    /// A property's parameters (ADR 0101), after its `(`: plain types,
+    /// each argument generated.
+    fn property_params(&mut self) -> PResult<Vec<Param>> {
+        let params = self.params("parameter")?;
+        self.expect_sym(Sym::RParen, "to close the test's parameters")?;
+        for p in &params {
+            let refused = [(p.default.as_ref().map(|d| d.span), "have a default value"), (p.borrow, "be `borrow`"), (p.mutable, "be `mut`")];
+            if let Some((Some(at), what)) = refused.into_iter().find(|(s, _)| s.is_some()) {
+                return self.error(at, format!("a test's parameter can't {what}"),
+                    "give each parameter a plain type; every argument is generated");
+            }
+        }
+        if params.is_empty() {
+            let span = self.prev_span();
+            return self.error(span, "a test's parameters can't be empty",
+                "remove the `()`, or name what is generated: test \"name\" (xs: [int]) { … }");
+        }
+        Ok(params)
     }
 
     /// `for pattern in [ … ]` after a test's name (ADR 0093 T3): an array
