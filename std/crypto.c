@@ -11,12 +11,30 @@
 #include <sys/random.h>
 #endif
 
+/* Erase addressable work buffers before their lifetime ends. The empty
+   assembly statement consumes the address and may read memory, so GCC
+   and Clang must keep the stores even when the buffer goes out of scope.
+   This makes no guarantee about copies in registers or caller storage. */
+static void fastc_crypto_wipe(void *p, size_t n) {
+#if defined(__GNUC__) || defined(__clang__)
+    memset(p, 0, n);
+    __asm__ __volatile__("" : : "r"(p) : "memory");
+#else
+    volatile unsigned char *bytes = p;
+    for (size_t i = 0; i < n; ++i) bytes[i] = 0;
+#endif
+}
+
 /* Fills `buf` from the operating system's cryptographic source. */
 static inline __attribute__((unused)) bool fastc_crypto_random(void *buf, size_t n) {
     unsigned char *p = buf;
+    size_t total = n;
     while (n > 0) {
         size_t chunk = n < 256 ? n : 256;
-        if (getentropy(p, chunk) != 0) return false;
+        if (getentropy(p, chunk) != 0) {
+            fastc_crypto_wipe(buf, total);
+            return false;
+        }
         p += chunk;
         n -= chunk;
     }
@@ -73,6 +91,7 @@ static void fastc_sha256_block(fastc_sha256_t *s, const unsigned char *p) {
     }
     s->h[0] += a; s->h[1] += b; s->h[2] += c; s->h[3] += d;
     s->h[4] += e; s->h[5] += f; s->h[6] += g; s->h[7] += h;
+    fastc_crypto_wipe(w, sizeof w);
 }
 
 static void fastc_sha256_init(fastc_sha256_t *s) {
@@ -113,6 +132,7 @@ static void fastc_sha256_final(fastc_sha256_t *s, unsigned char out[32]) {
         out[4 * i + 2] = (unsigned char)(s->h[i] >> 8);
         out[4 * i + 3] = (unsigned char)s->h[i];
     }
+    fastc_crypto_wipe(s, sizeof *s);
 }
 
 static inline __attribute__((unused)) void fastc_crypto_sha256(const void *data, size_t n, void *out, size_t out_n) {
@@ -139,9 +159,12 @@ static inline __attribute__((unused)) void fastc_crypto_hmac_sha256(const void *
     fastc_sha256_update(&s, data, n);
     fastc_sha256_final(&s, inner);
     for (int i = 0; i < 64; i++) pad[i] = k[i] ^ 0x5c;
+    fastc_crypto_wipe(k, sizeof k);
     fastc_sha256_init(&s);
     fastc_sha256_update(&s, pad, 64);
+    fastc_crypto_wipe(pad, sizeof pad);
     fastc_sha256_update(&s, inner, 32);
+    fastc_crypto_wipe(inner, sizeof inner);
     fastc_sha256_final(&s, out);
 }
 
@@ -218,6 +241,8 @@ static void fastc_blake2b_compress(fastc_blake2b_t *s, bool last) {
         FASTC_B2_G(v[3], v[4], v[9], v[14], m[z[14]], m[z[15]]);
     }
     for (int i = 0; i < 8; i++) s->h[i] ^= v[i] ^ v[i + 8];
+    fastc_crypto_wipe(m, sizeof m);
+    fastc_crypto_wipe(v, sizeof v);
 }
 
 static void fastc_blake2b_init(fastc_blake2b_t *s, size_t out_n) {
@@ -254,6 +279,8 @@ static void fastc_blake2b_final(fastc_blake2b_t *s, unsigned char *out) {
     unsigned char full[64];
     for (int i = 0; i < 8; i++) fastc_store64(full + 8 * i, s->h[i]);
     memcpy(out, full, s->out_n);
+    fastc_crypto_wipe(full, sizeof full);
+    fastc_crypto_wipe(s, sizeof *s);
 }
 
 static inline __attribute__((unused)) void fastc_crypto_blake2b(const void *data, size_t n, void *out, size_t out_n) {
@@ -293,6 +320,8 @@ static void fastc_argon2_hash(unsigned char *out, uint32_t out_n, const unsigned
     unsigned char last[64];
     fastc_crypto_blake2b(v, 64, last, left);
     memcpy(out, last, left);
+    fastc_crypto_wipe(v, sizeof v);
+    fastc_crypto_wipe(last, sizeof last);
 }
 
 /* ---- Argon2id ---- */
@@ -333,6 +362,8 @@ static void fastc_argon2_fill(const fastc_argon2_block *prev, const fastc_argon2
             z[2 * i + 64], z[2 * i + 65], z[2 * i + 80], z[2 * i + 81], z[2 * i + 96], z[2 * i + 97], z[2 * i + 112], z[2 * i + 113]);
     }
     for (int i = 0; i < 128; i++) next->v[i] = keep.v[i] ^ r.v[i];
+    fastc_crypto_wipe(&r, sizeof r);
+    fastc_crypto_wipe(&keep, sizeof keep);
 }
 
 static void fastc_argon2_next_addresses(fastc_argon2_block *address, fastc_argon2_block *input) {
@@ -363,6 +394,8 @@ static inline __attribute__((unused)) bool fastc_crypto_argon2id(const void *pwd
     uint32_t p = (uint32_t)lanes, t = (uint32_t)passes;
     uint32_t blocks = 4 * p * ((uint32_t)m_kib / (4 * p));
     uint32_t lane_length = blocks / p, segment = lane_length / 4;
+    size_t work_bytes;
+    if (__builtin_mul_overflow((size_t)blocks, sizeof(fastc_argon2_block), &work_bytes)) return false;
     fastc_argon2_block *memory = calloc(blocks, sizeof *memory);
     if (!memory) return false;
 
@@ -392,6 +425,8 @@ static inline __attribute__((unused)) bool fastc_crypto_argon2id(const void *pwd
             fastc_argon2_block_load(&memory[l * lane_length + j], bytes);
         }
     }
+    fastc_crypto_wipe(h0, sizeof h0);
+    fastc_crypto_wipe(bytes, sizeof bytes);
 
     for (uint32_t pass = 0; pass < t; pass++) {
         for (uint32_t slice = 0; slice < 4; slice++) {
@@ -448,10 +483,10 @@ static inline __attribute__((unused)) bool fastc_crypto_argon2id(const void *pwd
         for (int i = 0; i < 128; i++) last.v[i] ^= memory[l * lane_length + lane_length - 1].v[i];
     }
     fastc_argon2_block_bytes(bytes, &last);
+    fastc_crypto_wipe(&last, sizeof last);
     fastc_argon2_hash(out, (uint32_t)out_n, bytes, 1024);
-    /* The memory held the password's work: cleared before it's returned. */
-    volatile unsigned char *wipe = (volatile unsigned char *)memory;
-    for (size_t i = 0; i < (size_t)blocks * sizeof *memory; i++) wipe[i] = 0;
+    fastc_crypto_wipe(bytes, sizeof bytes);
+    fastc_crypto_wipe(memory, work_bytes);
     free(memory);
     return true;
 }

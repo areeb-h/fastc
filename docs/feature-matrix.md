@@ -25,7 +25,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Typed JSON body parameters and data-returning handlers (experimental, ADR 0057 R2, ADR 0060 step 4) | O | bodies.fc; err_routes |
 | Sparse fieldsets, `json(status, value, only: fields)` (experimental, ADR 0060 step 3) | O | sparse_fields.fc |
 | OpenAPI 3.1 from served routes, `openapi(routes)` and `fastc docs --openapi`, written when compiled from the compiler's API model without running the program; formats and versions in `capabilities-v1.json` (experimental, ADR 0060 step 5, ADR 0062 slice 5) | O | openapi.fc; err_openapi; std_http docs_openapi test; openapi.rs capabilities test |
-| std.crypto: SHA-256, HMAC-SHA256, BLAKE2b, Argon2id, random bytes, constant-time comparison (experimental, ADR 0061 slice 1) | O | crypto.fc |
+| std.crypto: SHA-256, HMAC-SHA256, BLAKE2b, Argon2id, random bytes, constant-time comparison (experimental, ADR 0061 slice 1) | O | crypto.fc, runtime/tests/crypto_cleanup.c, scripts/test-crypto-diff.py |
 | std.auth: tokens, signed values, Argon2id passwords, `Secret[T]` (experimental, ADR 0061 slice 1); purposes, key rotation, bounded verification, hashlib differential tests (hardening) | O | auth.fc, std_auth_fuzz.fc; err_auth; scripts/test-crypto-diff.py |
 | Guards checked like handlers, `Bearer`, `AuthError` answered 401/403, `allow`, OpenAPI security (experimental, ADR 0061 slice 2) | O | guards.fc; err_guards |
 | Field rules: `visible:` with `viewer:`, `only:` hiding refused fields, data handlers sending with their state, OpenAPI `x-visible` (experimental, ADR 0061 slice 3) | O | visible.fc; err_visible |
@@ -77,6 +77,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | std.net (Preview, ADR 0044, 0070; Linux) | O | Positive: tests/golden/std_net.fc. Negative: tests/golden/std_net.fc (`Refused`, `BadAddress`, `AddressInUse`), panic_net_read.fc, panic_net_wait.fc. Boundary: crates/cli/tests/std_net.rs (descriptors closed, `TooManyFiles`) |
 | std.fs and std.process (experimental, ADR 0074; paths ADR 0094) | O | std_files.rs; `line-count` in embedded_examples.rs |
 | std.http's server and workers (experimental, ADRs 0046, 0048) | O | std_http.rs, std_http_workers.rs |
+| std.http request tasks (experimental, ADR 0107 C2), per-worker slots, frame budgets and handler deadlines | D/O | crates/cli/tests/std_http_tasks.rs (overlap, cancellation, 503 and 504, pipelining, finite servers), runtime/tests/task_http_limits.c (capacity, timer rearming and reuse) |
 | CLI, formatter, JSON diagnostics | D | token preservation, diagnostics, invocation |
 | Native runtime and sanitizer modes | D | GCC/Clang, ASan/UBSan, tracker |
 | Production/research isolation | D | production_policy integration tests |

@@ -12,6 +12,9 @@ extern "time.h" {
     fn fastc_http_now_ms() -> i64
     fn fastc_http_now_us() -> i64
     fn fastc_http_yield()
+    fn fastc_net_bound_next_wait(us: i64)
+    fn fastc_net_bound_next_batch(limit: i64)
+    fn fastc_net_defer_next_read(token: i64) -> bool
     fn fastc_log_request_begin(traceparent: cstr)
     fn fastc_log_request_route(route: cstr)
     fn fastc_log_request_id() -> cstr
@@ -250,7 +253,28 @@ fn unsendable() -> Response {
 # progress, when the request now arriving began, and whether it has sent
 # nothing yet.
 type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: bool, last_ms: int,
-    reading: bool, started_ms: int, fresh: bool)
+    reading: bool, started_ms: int, fresh: bool, task: int = -1, task_head: bool = false, task_close: bool = false)
+
+# Request tasks (ADR 0107, slice C2). A handler that reaches a suspension
+# point (std.time's sleep) runs as a task of its own: when it suspends,
+# its connection waits and the loop serves the others, then resumes it
+# when its timer is due. A handler that never suspends is called as
+# before. The compiler writes these; see `task_builtins.rs`.
+fn task_call[T](value: T, slots: int, timeout_ms: int, request_bytes: int, worker_bytes: int) -> T? = builtin
+fn task_last() -> int = builtin
+fn task_resume[T](result: T, id: int) -> T? = builtin
+fn task_cancel(id: int) = builtin
+fn task_due() -> int = builtin
+fn task_expired(id: int) -> bool = builtin
+fn task_wait_us() -> int = builtin
+fn task_count() -> int = builtin
+
+# The answer when `max_in_flight` handlers are already waiting: try again
+# in a second (ADR 0107 section 7).
+fn busy() -> Response {
+    headers = [("content-type", "text/plain; charset=utf-8"), ("retry-after", "1")]
+    Response(status: 503, headers: headers, body: "503 Service Unavailable\n".bytes())
+}
 
 # Bytes asked for in one read.
 fn read_size() -> int = 65536
@@ -276,18 +300,46 @@ fn output_limit() -> int = 262144
 # connection's pipelined requests don't keep the others waiting.
 fn turn_limit() -> int = 64
 
-# Serves until the process ends.
-export fn serve(l: Listener, handler: fn(Request) -> Response) fails NetError {
-    run_server(l, -1, handler, false)?
+# Validate once before starting any worker. A byte limit is a ceiling,
+# not an allocation. A worker can be smaller than a request's ceiling.
+type RequestLimits(slots: int, timeout_ms: int, request_bytes: int, worker_bytes: int)
+
+fn request_limits(slots: int, timeout_ms: int, request_bytes: int, worker_bytes: int) -> RequestLimits {
+    if slots < 1 or slots > 1024 {
+        panic("max_in_flight must be between 1 and 1024")
+    }
+    if timeout_ms < 1 {
+        panic("handler_timeout_ms must be positive")
+    }
+    if request_bytes < 1 or worker_bytes < 1 {
+        panic("max_frame_bytes_per_request and max_worker_frame_bytes must be positive")
+    }
+    RequestLimits(slots, timeout_ms, request_bytes, worker_bytes)
+}
+
+# Serves until the process ends. A worker admits 1 to 1024 waiting
+# handlers. Frame limits count the longest chain of resumable calls,
+# excluding application data. Rejected requests get 503 and Retry-After.
+# A parked handler at its deadline is cancelled and answered with 504.
+# A running step is cooperative and cannot be interrupted.
+export fn serve(l: Listener, handler: fn(Request) -> Response,
+    max_in_flight: int = 1024, handler_timeout_ms: int = 30000,
+    max_frame_bytes_per_request: int = 1048576, max_worker_frame_bytes: int = 67108864) fails NetError {
+    run_server(l, -1, handler, false, request_limits(max_in_flight, handler_timeout_ms, max_frame_bytes_per_request, max_worker_frame_bytes))?
 }
 
 # Answers `count` requests, sends their responses, and returns. A broken
-# request answered with an error status counts as answered.
-export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response) fails NetError {
+# request answered with an error status counts as answered. Each waiting
+# handler reserves one reply until completion or cancellation. Additional
+# connections can close without a reply when all replies are reserved.
+# Handler limits are the same as for serve.
+export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response,
+    max_in_flight: int = 1024, handler_timeout_ms: int = 30000,
+    max_frame_bytes_per_request: int = 1048576, max_worker_frame_bytes: int = 67108864) fails NetError {
     if count < 0 {
         panic("serve_count needs a count of 0 or more, not {count}")
     }
-    run_server(l, count, handler, false)?
+    run_server(l, count, handler, false, request_limits(max_in_flight, handler_timeout_ms, max_frame_bytes_per_request, max_worker_frame_bytes))?
 }
 
 # Sockets `listen_workers` bound for worker processes; only the workers
@@ -329,19 +381,28 @@ export fn port(w: WorkerListener) -> int = net.port(w.listener)
 # `setup`. A worker that exits is started again. Returns once SIGTERM or
 # SIGINT has stopped them all. `listen_workers` and `serve_workers_on`
 # do the same in two steps.
-export fn serve_workers(address: str, port: int, workers: int, setup: fn() -> fn(Request) -> Response) fails NetError {
-    serve_workers_on(listen_workers(address, port, workers)?, setup)?
+export fn serve_workers(address: str, port: int, workers: int, setup: fn() -> fn(Request) -> Response,
+    max_in_flight: int = 1024, handler_timeout_ms: int = 30000,
+    max_frame_bytes_per_request: int = 1048576, max_worker_frame_bytes: int = 67108864) fails NetError {
+    limits = request_limits(max_in_flight, handler_timeout_ms, max_frame_bytes_per_request, max_worker_frame_bytes)
+    workers_with_limits(listen_workers(address, port, workers)?, setup, limits)?
 }
 
 # Serves from the sockets `listen_workers` bound, as `serve_workers`.
-export fn serve_workers_on(w: WorkerListener, setup: fn() -> fn(Request) -> Response) fails NetError {
+export fn serve_workers_on(w: WorkerListener, setup: fn() -> fn(Request) -> Response,
+    max_in_flight: int = 1024, handler_timeout_ms: int = 30000,
+    max_frame_bytes_per_request: int = 1048576, max_worker_frame_bytes: int = 67108864) fails NetError {
+    workers_with_limits(w, setup, request_limits(max_in_flight, handler_timeout_ms, max_frame_bytes_per_request, max_worker_frame_bytes))?
+}
+
+fn workers_with_limits(w: WorkerListener, setup: fn() -> fn(Request) -> Response, limits: RequestLimits) fails NetError {
     if w.group != fastc_net_group_held().to(int) {
         panic("this worker listener's sockets were closed when another was bound")
     }
     role = fastc_http_supervise(w.workers.to(i32))
     if role == 1 {
         shared = fastc_net_group_join(fastc_http_worker_slot()) == 0
-        run_worker(w.listener, shared, setup)
+        run_worker(w.listener, shared, setup, limits)
         fastc_http_worker_exit(0)
     }
     fastc_net_group_close()
@@ -356,19 +417,21 @@ export fn serve_workers_on(w: WorkerListener, setup: fn() -> fn(Request) -> Resp
 # A worker's life: its own state from `setup`, serving its listener,
 # `shared` when the workers accept from one socket. A failure ends the
 # process, and the parent starts another.
-fn run_worker(l: Listener, shared: bool, setup: fn() -> fn(Request) -> Response) {
+fn run_worker(l: Listener, shared: bool, setup: fn() -> fn(Request) -> Response, limits: RequestLimits) {
     handler = setup()
-    run_server(l, -1, handler, shared) catch e => panic("worker stopped: {e}")
+    run_server(l, -1, handler, shared, limits) catch e => panic("worker stopped: {e}")
 }
 
 # The readiness loop. A `limit` of -1 serves forever. On a listener
 # `shared` with other workers it accepts one connection per wakeup, so
 # a burst of connections is spread over the workers instead of taken by
 # whichever woke first.
-fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared: bool) fails NetError {
+fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared: bool, limits: RequestLimits) fails NetError {
     p = poller()?
     watch_listener(p, l, 0)?
     mut clients: {int: Client} = {}
+    # The connection each waiting handler answers, by task.
+    mut parked: {int: int} = {}
     mut next_token = 1
     mut answered = 0
     mut last_sweep = fastc_http_now_ms()
@@ -376,8 +439,8 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
     # Connections beyond this are accepted and closed at once, keeping
     # file descriptors for the ones being served.
     most = fastc_http_max_connections().to(int)
-    while limit < 0 or answered < limit or clients.values().any(it.output.count() > 0) {
-        (events, spinning) = next_events(p, spin)?
+    while limit < 0 or answered < limit or clients.values().any(it.output.count() > 0) or task_count() > 0 {
+        (events, spinning) = next_events(p, spin) catch e => fail cancel_waiting(parked, e)
         spin = spinning
         now = fastc_http_now_ms()
         for e in events {
@@ -385,7 +448,8 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
                 # Accepting stops at the first error: the listener stays
                 # readable, so the next wait tries again.
                 mut more = true
-                while more {
+                mut accepted = 0
+                while more and accepted < turn_limit() {
                     waiting = accept(l) catch none
                     if let c = waiting {
                         if clients.count() < most and watched(p, c, next_token) {
@@ -393,18 +457,52 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
                                 reading: true, started_ms: now, fresh: true)
                             next_token += 1
                         }
+                        accepted += 1
                         more = not shared
                     } else {
                         more = false
                     }
                 }
             } else if let c = clients.remove(e.token) {
-                budget = if limit < 0 then -1 else limit - answered
-                (after, served) = pump(p, e.token, c, e.readable, budget, now, handler)
+                budget = if limit < 0 then -1 else limit - answered - parked.count()
+                (after, served, task) = pump(p, e.token, c, e.readable, e.hangup, budget, now, handler, limits)
                 answered += served
-                if let kept = after {
-                    clients[e.token] = kept
-                }
+                kept(clients, parked, after, e.token, task)
+            }
+        }
+        # Handlers whose timers are due run on; one that finishes is
+        # answered, and its connection goes on with what it sent next.
+        # Never pop a timer we will not service this turn. A fresh poll
+        # between batches gives sockets a turn even if timers keep firing.
+        mut resumed = 0
+        while resumed < turn_limit() {
+            due = task_due()
+            if due < 0 {
+                break
+            }
+            resumed += 1
+            token = parked.remove(due) catch panic("missing request task")
+            c = clients.remove(token) catch panic("missing request connection")
+            at = fastc_http_now_ms()
+            # The deadline wins a tie with a handler wakeup.
+            expired = task_expired(due)
+            mut response: Response? = none
+            if expired {
+                task_cancel(due)
+                response = text(504, "504 Gateway Timeout\n")
+            } else {
+                response = task_resume(Response, due)
+            }
+            if let res = response {
+                answered += 1
+                budget = if limit < 0 then -1 else limit - answered - parked.count()
+                source = if expired then c with (task_close: true) else c
+                (after, served, task) = pump(p, token, answer(source, res, at), false, false, budget, at, handler, limits)
+                answered += served
+                kept(clients, parked, after, token, task)
+            } else {
+                clients[token] = c
+                parked[due] = token
             }
         }
         if now - last_sweep >= 1000 {
@@ -418,6 +516,57 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
     }
 }
 
+# If polling fails, no future event can release these frames.
+fn cancel_waiting(parked: {int: int}, e: NetError) -> NetError {
+    for (id, _token) in parked.pairs() {
+        task_cancel(id)
+    }
+    e
+}
+
+# What `pump` gave back for connection `token`: the client kept, with the
+# handler it waits for, if any; or, dropped, its waiting handler `task`
+# cancelled (the client has gone).
+fn kept(clients: mut {int: Client}, waiting: mut {int: int}, after: Client?, token: int, task: int) {
+    if let c = after {
+        clients[token] = c
+        if c.task >= 0 {
+            waiting[c.task] = token
+        }
+    } else if task >= 0 {
+        waiting.remove(task)
+        task_cancel(task)
+    }
+}
+
+# `c`, whose waiting handler gave `res`: the answer queued, and its
+# requests read again.
+fn answer(c: Client, res: Response, now: int) -> Client {
+    mut a = c with (output: joined_all(c.output, wire_bytes(res, c.task_head, c.task_close)), task: -1, started_ms: now)
+    if c.task_close {
+        # A deadline or Connection: close discards later requests.
+        # Closing TCP with unread input can reset an otherwise complete
+        # reply. Consume at most one nonblocking chunk of deferred input.
+        # Never wait for a body, parse it or run another handler here.
+        if not c.reading {
+            _discarded = read(c.conn, read_size()) catch none
+        }
+        a.closing = true
+        a.input = []
+    }
+    a
+}
+
+# While a handler is parked, check timers between bounded batches of
+# socket events. The kernel retains any remaining readiness. A worker
+# with no parked requests still uses std.net's full batch.
+fn poll_turn(p: Poller, timeout_ms: int) -> [Event] fails NetError {
+    if task_count() > 0 {
+        fastc_net_bound_next_batch(turn_limit())
+    }
+    wait(p, timeout_ms)?
+}
+
 # Waits for events. When the last wait for work ended within
 # `spin_us()`, it first polls without blocking for up to that long: a
 # worker that slept after each answer would need waking for nearly every
@@ -428,8 +577,8 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
 # other workers sharing the cores, needed (ADR 0048, amended for the next
 # release). Gives the events and whether the next wait may spin.
 fn next_events(p: Poller, spin: bool) -> ([Event], bool) fails NetError {
-    mut events = wait(p, 0)?
-    if events.count() > 0 {
+    mut events = poll_turn(p, 0)?
+    if events.count() > 0 or task_wait_us() == 0 {
         return (events, spin)
     }
     # Nothing to do now: the log lines of the requests answered are
@@ -437,16 +586,26 @@ fn next_events(p: Poller, spin: bool) -> ([Event], bool) fails NetError {
     fastc_log_idle()
     started = fastc_http_now_us()
     if spin {
-        until = started + spin_us()
+        # Logging may have consumed some of the time before a handler wakes.
+        # End the spin at the earlier of its timer and the normal spin limit.
+        remaining = task_wait_us()
+        span = if remaining < 0 then spin_us() else remaining.min(spin_us())
+        until = started + span
         while events.count() == 0 and fastc_http_now_us() < until {
             fastc_http_yield()
-            events = wait(p, 0)?
+            events = poll_turn(p, 0)?
         }
         if events.count() > 0 {
             return (events, true)
         }
     }
-    events = wait(p, 1000)?
+    # A waiting handler's timer ends the wait when it is due.
+    # std.net takes the timer's bound to the microsecond.
+    soon = task_wait_us()
+    if soon >= 0 and soon < 1000000 {
+        fastc_net_bound_next_wait(soon)
+    }
+    events = poll_turn(p, if soon < 0 then 1000 else ((soon + 999) // 1000).min(1000))?
     (events, events.count() > 0 and fastc_http_now_us() - started <= spin_us())
 }
 
@@ -462,6 +621,10 @@ fn watched(p: Poller, c: Conn, token: int) -> bool {
 # Whether `c` has gone too long without progress, taken too long over a
 # request, or sent nothing since it connected.
 fn stalled(c: Client, now: int) -> bool {
+    if c.task >= 0 {
+        # A parked handler's timer already includes its deadline.
+        return false
+    }
     waited = now - c.last_ms
     if c.input.count() > 0 and now - c.started_ms > request_ms() {
         return true
@@ -475,19 +638,33 @@ fn stalled(c: Client, now: int) -> bool {
 # Reads what `c` has sent, answers each complete request while `budget`
 # allows (-1 for no limit), and sends what it can. Gives the client back,
 # or none once it should be closed, and how many requests it answered.
-fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now: int, handler: fn(Request) -> Response) -> (Client?, int) {
+fn pump(p: Poller, token: int, client: Client, readable: bool, hangup: bool, budget: int, now: int, handler: fn(Request) -> Response, limits: RequestLimits) -> (Client?, int, int) {
     mut c = client
+    # A parked handler owns this connection until its response is ready.
+    # Once earlier output drains, defer any later input in the kernel.
+    # The normal watch update below restores reads after the handler runs.
+    if c.task >= 0 and c.output.count() == 0 {
+        if hangup {
+            return (none, 0, c.task)
+        }
+        if readable and fastc_net_defer_next_read(token) {
+            watch(p, c.conn, token, false, read: false) catch return (none, 0, c.task)
+            c.reading = false
+            c.writing = false
+            return (c, 0, -1)
+        }
+    }
     if readable and not c.closing and c.output.count() <= output_limit() {
         mut reading = true
         while reading and c.input.count() <= head_limit() + body_limit() {
-            got = read(c.conn, read_size()) catch return (none, 0)
+            got = read(c.conn, read_size()) catch return (none, 0, c.task)
             if let bytes = got {
                 if bytes.count() == 0 {
                     # The peer closed. A partial request is dropped with it.
                     c.closing = true
                     reading = false
                 } else {
-                    if c.input.count() == 0 {
+                    if c.input.count() == 0 and c.task < 0 {
                         c.started_ms = now
                     }
                     c.fresh = false
@@ -503,20 +680,37 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
         }
     }
     mut served = 0
-    mut parsing = not c.closing or c.input.count() > 0
+    # A connection whose handler is waiting answers nothing more until it
+    # has finished, so its answers keep their order.
+    mut parsing = c.task < 0 and (not c.closing or c.input.count() > 0)
     while parsing and (budget < 0 or served < budget) and served < turn_limit() and c.output.count() <= output_limit() {
         (parsed, close) = read_request(c.input)
         match parsed {
             Complete(request, used) => {
-                res = handler(request)
-                c.output = joined_all(c.output, wire_bytes(res, request.method == "HEAD", close))
+                head = request.method == "HEAD"
                 c.input = c.input[used..]
                 c.started_ms = now
-                served += 1
-                if close {
-                    c.closing = true
-                    c.input = []
+                if let res = task_call(handler(request), limits.slots, limits.timeout_ms, limits.request_bytes, limits.worker_bytes) {
+                    c.output = joined_all(c.output, wire_bytes(res, head, close))
+                    served += 1
+                    if close {
+                        c.closing = true
+                        c.input = []
+                        parsing = false
+                    }
+                } else if task_last() >= 0 {
+                    c.task = task_last()
+                    c.task_head = head
+                    c.task_close = close
                     parsing = false
+                } else {
+                    c.output = joined_all(c.output, wire_bytes(busy(), head, close))
+                    served += 1
+                    if close {
+                        c.closing = true
+                        c.input = []
+                        parsing = false
+                    }
                 }
             }
             Incomplete => {
@@ -531,9 +725,16 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
             }
         }
     }
+    # A finite server cannot admit another request against a reply
+    # reserved by a sleeping handler. Drain any bytes already queued.
+    if budget >= 0 and served >= budget and c.task < 0 {
+        c.closing = true
+        c.input = []
+        parsing = false
+    }
     mut sending = c.output.count() > 0
     while sending {
-        sent = write(c.conn, c.output) catch return (none, served)
+        sent = write(c.conn, c.output) catch return (none, served, c.task)
         if sent == 0 {
             sending = false
         } else {
@@ -545,8 +746,10 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
     # Requests already read but left for a later turn by its limits: the
     # peer may have closed its side after sending them, and still reads.
     pending = parsing and c.input.count() > 0
+    # A closed connection whose handler waits has gone: the handler is
+    # cancelled (the peer can't read the answer).
     if c.closing and c.output.count() == 0 and not pending {
-        return (none, served)
+        return (none, served, c.task)
     }
     # Read only while there is room for what reading brings: unsent output
     # under its limit and input under the request limits. Pending requests,
@@ -555,11 +758,11 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
     reads = not c.closing and c.output.count() <= output_limit() and c.input.count() <= head_limit() + body_limit()
     writes = c.output.count() > 0 or pending
     if writes != c.writing or reads != c.reading {
-        watch(p, c.conn, token, writes, read: reads) catch return (none, served)
+        watch(p, c.conn, token, writes, read: reads) catch return (none, served, c.task)
         c.writing = writes
         c.reading = reads
     }
-    (c, served)
+    (c, served, -1)
 }
 
 # Routes as values (ADR 0057). The compiler checks each `get(…)` call
@@ -847,9 +1050,11 @@ fn listed(items: [str]) -> str = items.reduce("", (all, i) => if all == "" then 
 # Each worker makes its own state with `state`, for example opening its
 # own database, and answers a handler's error with `errors`. Given a
 # `listener` from `listen_workers`, it serves that, which already names
-# the address, port and workers.
+# the address, port and workers. Handler limits apply per worker.
 export builtin fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E, errors: fn(E) -> Response, port: int = 8080,
-    workers: int = 0, address: str = "0.0.0.0", listener: WorkerListener? = none) fails NetError {
+    workers: int = 0, address: str = "0.0.0.0", listener: WorkerListener? = none,
+    max_in_flight: int = 1024, handler_timeout_ms: int = 30000,
+    max_frame_bytes_per_request: int = 1048576, max_worker_frame_bytes: int = 67108864) fails NetError {
     # Browsers send cookies with other sites' requests (ADR 0061 section 6).
     exposed = routes.filter(r => not safe_method(r.method) and r.security.split(",").any(it.starts_with("cookie.")) and not r.specs.split(";").any(it == "o"))
     if exposed.count() > 0 {
@@ -859,10 +1064,10 @@ export builtin fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E, e
         if port != 8080 or workers != 0 or address != "0.0.0.0" {
             panic("serve was given a listener and a port, workers or address: give those to `listen_workers`")
         }
-        serve_workers_on(w, () => worker(routes, state, errors))?
+        serve_workers_on(w, () => worker(routes, state, errors), max_in_flight, handler_timeout_ms, max_frame_bytes_per_request, max_worker_frame_bytes)?
         return
     }
-    serve_workers(address, port, workers, () => worker(routes, state, errors))?
+    serve_workers(address, port, workers, () => worker(routes, state, errors), max_in_flight, handler_timeout_ms, max_frame_bytes_per_request, max_worker_frame_bytes)?
 }
 
 fn worker[S, E](routes: [Route[S, E]], state: fn() -> S fails E, errors: fn(E) -> Response) -> fn(Request) -> Response {

@@ -12,11 +12,13 @@
 #include <stdint.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <sys/event.h>
 #else
 #include <sys/epoll.h>
+#include <sys/syscall.h>
 /* The listener group's filter (fastc_net_group_listen) needs classic BPF.
  * Toolchains without the kernel headers, such as musl-gcc, lack
  * linux/filter.h, so its few definitions are repeated here; they are
@@ -399,6 +401,25 @@ static inline __attribute__((unused)) int fastc_net_poller(void) {
 #endif
 }
 
+/* A parked HTTP request already has a registered socket. When later
+ * input arrives, keep the unread bytes in TCP and watch only for a
+ * disconnect. This worker arms the hint for the immediately following
+ * watch of the same positive token. Ordinary read:false is unchanged.
+ * kqueue keeps the original buffered read path. */
+#ifndef __APPLE__
+static _Thread_local int64_t fastc_net_defer_token;
+#endif
+
+static inline __attribute__((unused)) bool fastc_net_defer_next_read(int64_t token) {
+#ifdef __APPLE__
+    (void)token;
+    return false;
+#else
+    fastc_net_defer_token = token > 0 ? token : 0;
+    return fastc_net_defer_token != 0;
+#endif
+}
+
 /* Watches `fd` for reading when `read` is set, and for writing when
  * `write` is; a second call replaces the first. Polling is level-triggered,
  * so a socket its owner has stopped reading is watched without `read`, or
@@ -416,6 +437,15 @@ static inline __attribute__((unused)) int fastc_net_watch(int poller, int fd, in
     if (kevent(poller, &ch[1], 1, NULL, 0, NULL) < 0 && !(errno == ENOENT && !write)) return fastc_net_fail();
     return 0;
 #else
+    if (fastc_net_defer_token) {
+        int64_t deferred = fastc_net_defer_token;
+        fastc_net_defer_token = 0;
+        if (token == deferred && !read && !write) {
+            struct epoll_event only = { .events = EPOLLRDHUP, .data.u64 = (uint64_t)token };
+            if (epoll_ctl(poller, EPOLL_CTL_MOD, fd, &only) < 0) return fastc_net_fail();
+            return 0;
+        }
+    }
     struct epoll_event ev = { .events = (read ? EPOLLIN | EPOLLRDHUP : 0u) | (write ? EPOLLOUT : 0u), .data.u64 = (uint64_t)token };
     if (epoll_ctl(poller, EPOLL_CTL_ADD, fd, &ev) == 0) return 0;
     if (errno == EEXIST && epoll_ctl(poller, EPOLL_CTL_MOD, fd, &ev) == 0) return 0;
@@ -439,16 +469,93 @@ static inline __attribute__((unused)) int fastc_net_watch_listener(int poller, i
 #endif
 }
 
+/* A finer bound, in microseconds, for the next wait only: std.http sets
+ * it from its earliest task timer (ADR 0107 C2), so a waiting handler is
+ * woken when it is due rather than up to a millisecond late. -1 is none;
+ * it never lengthens a wait. Not part of std.net's API.
+ * Each worker consumes its own bound once, including all retries. */
+static _Thread_local int64_t fastc_net_wait_bound_us = -1;
+
+static inline __attribute__((unused)) void fastc_net_bound_next_wait(int64_t us) {
+    fastc_net_wait_bound_us = us;
+}
+
+/* One worker can ask for a shorter readiness batch when it also has
+ * parked handlers. Let the kernel rotate the rest of its ready list.
+ * This thread's next wait consumes the hint even on an empty poll or
+ * an error. Signal retries and fallback keep the same local limit. */
+static _Thread_local int fastc_net_batch = FASTC_NET_MAX_EVENTS;
+
+static inline __attribute__((unused)) void fastc_net_bound_next_batch(int64_t limit) {
+    fastc_net_batch = limit > 0 && limit <= FASTC_NET_MAX_EVENTS
+        ? (int)limit : FASTC_NET_MAX_EVENTS;
+}
+
 /* Waits for events, at most FASTC_NET_MAX_EVENTS, keeping them for
  * fastc_net_event_token and fastc_net_event_flags: 1 readable,
  * 2 writable, 4 hung up. Returns how many there are. */
 static inline __attribute__((unused)) int fastc_net_wait(int poller, int timeout_ms) {
     int n;
+    const int batch = fastc_net_batch;
+    fastc_net_batch = FASTC_NET_MAX_EVENTS;
+    int64_t bound = fastc_net_wait_bound_us;
+    fastc_net_wait_bound_us = -1;
+    /* The public millisecond timeout fits i32. Clamp the private hint
+     * before converting so the nanosecond budget and ceil both fit. */
+    const int64_t max_us = (int64_t)INT32_MAX * 1000;
+    if (bound > max_us) bound = max_us;
+    if (timeout_ms >= 0 && bound >= (int64_t)timeout_ms * 1000) bound = -1;
+    const int64_t budget = bound >= 0 ? bound * 1000 :
+        (timeout_ms < 0 ? -1 : (int64_t)timeout_ms * 1000000);
+    int64_t left = budget;
+    struct timespec start = {0, 0};
+    /* No clock reads for nonblocking polls or indefinite waits. */
+    if (budget > 0 && clock_gettime(CLOCK_MONOTONIC, &start) < 0) return fastc_net_fail();
 #ifdef __APPLE__
     struct kevent evs[FASTC_NET_MAX_EVENTS];
-    struct timespec ts = { timeout_ms / 1000, (long)(timeout_ms % 1000) * 1000000L };
-    while ((n = kevent(poller, NULL, 0, evs, FASTC_NET_MAX_EVENTS, timeout_ms < 0 ? NULL : &ts)) < 0 && errno == EINTR) {}
-    if (n < 0) return fastc_net_fail();
+#else
+    struct epoll_event evs[FASTC_NET_MAX_EVENTS];
+#ifdef SYS_epoll_pwait2
+    /* A worker remembers when its kernel lacks epoll_pwait2, or a seccomp
+       or LSM policy (a container's default profile) refuses it. */
+    static _Thread_local bool fine = true;
+#endif
+#endif
+    for (;;) {
+#ifdef __APPLE__
+        struct timespec ts = { (time_t)(left / 1000000000), (long)(left % 1000000000) };
+        n = kevent(poller, NULL, 0, evs, batch, left < 0 ? NULL : &ts);
+#else
+#ifdef SYS_epoll_pwait2
+        if (bound >= 0 && fine) {
+            struct timespec ts = { (time_t)(left / 1000000000), (long)(left % 1000000000) };
+            n = (int)syscall(SYS_epoll_pwait2, poller, evs, batch, &ts, NULL, 0);
+        } else
+#endif
+        {
+            int ms = left < 0 ? -1 : (int)((left + 999999) / 1000000);
+            n = epoll_wait(poller, evs, batch, ms);
+        }
+#endif
+        if (n >= 0) break;
+#if !defined(__APPLE__) && defined(SYS_epoll_pwait2)
+        if (bound >= 0 && fine && (errno == ENOSYS || errno == EPERM || errno == EACCES)) {
+            fine = false;
+        } else
+#endif
+        if (errno != EINTR) return fastc_net_fail();
+        if (budget <= 0) continue;
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return fastc_net_fail();
+        /* Recompute from the original start, even after a rounded-up
+         * millisecond fallback. Bound the seconds before multiplying. */
+        int64_t seconds = (int64_t)now.tv_sec - (int64_t)start.tv_sec;
+        if (seconds > budget / 1000000000 + 1) return 0;
+        int64_t elapsed = seconds * 1000000000 + now.tv_nsec - start.tv_nsec;
+        if (elapsed >= budget) return 0;
+        left = budget - elapsed;
+    }
+#ifdef __APPLE__
     int out = 0;
     for (int i = 0; i < n; i++) {
         int64_t token = (int64_t)(intptr_t)evs[i].udata;
@@ -463,9 +570,6 @@ static inline __attribute__((unused)) int fastc_net_wait(int poller, int timeout
     }
     return out;
 #else
-    struct epoll_event evs[FASTC_NET_MAX_EVENTS];
-    while ((n = epoll_wait(poller, evs, FASTC_NET_MAX_EVENTS, timeout_ms)) < 0 && errno == EINTR) {}
-    if (n < 0) return fastc_net_fail();
     for (int i = 0; i < n; i++) {
         uint32_t e = evs[i].events;
         fastc_net_events[i].token = (int64_t)evs[i].data.u64;

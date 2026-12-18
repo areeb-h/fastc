@@ -51,6 +51,12 @@ Each phase has an exit test; the next starts when it passes.
 
 ### Phase 3: stop recurrence
 
+The engineering branch has a bounded [ownership regression suite](../scripts/test-ownership-model.py)
+for borrowed reads, owned block transfers, mutation, slices and copies
+out of regions. It compares generated cases with a Python model and
+checks diagnostics on existing rejected programs. Coverage of arbitrary
+expression positions and the phase exit test remain open.
+
 - A checker soundness fuzzer: generated programs placing owned blocks,
   borrows, `mut` parameters and region values in every expression position,
   with the debug build's ownership checks and AddressSanitizer as the oracle.

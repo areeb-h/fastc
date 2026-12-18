@@ -520,3 +520,38 @@ fn an_empty_array_in_a_case_takes_its_type_from_the_other_rows() {
     assert!(err.contains("expected int, found str"), "{err}");
     assert!(err.contains("t.fc:1:51"), "{err}");
 }
+
+
+/// FastBio-style nested opaque records. A failure assertion must not require
+/// the successful array to be printable or reveal its hidden contents.
+#[test]
+fn assert_fails_with_nested_opaque_records() {
+    let f = Fixture::new("nested-opaque-fails");
+    f.write("dna.fc", r#"export type Dna(bases: str) opaque without(Show, Log)
+export type Record(name: str, sequence: Dna)
+export type InvalidBase(at: int)
+
+export fn records(valid: bool) -> [Record] fails InvalidBase {
+    if not valid {
+        fail InvalidBase(at: 0)
+    }
+    [Record(name: "chr1", sequence: Dna(bases: "hidden-sequence-marker"))]
+}
+"#);
+    f.write("check.fc", r#"import dna.{records, InvalidBase}
+
+test "invalid sequence" {
+    assert records(false) fails InvalidBase(0)
+}
+
+test "unexpected success" {
+    assert records(true) fails
+}
+"#);
+    let (code, out, err) = f.fastc(".", &["test", "check.fc"]);
+    assert_eq!(code, 1, "stdout: {out}\nstderr: {err}");
+    assert!(out.contains("1 passed, 1 failed"), "{out}\n{err}");
+    assert!(out.contains("returned: a value of type"), "{out}");
+    assert!(out.contains("can't be shown"), "{out}");
+    assert!(!out.contains("hidden-sequence-marker"), "{out}");
+}

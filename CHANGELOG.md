@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Bounded HTTP request tasks (experimental, ADR 0107 C2)
+
+- A worker can serve other clients while a handler sleeps. Handlers that
+  cannot suspend still run directly. Disconnecting cancels waiting work.
+- Both `serve` overloads, `serve_count`, `serve_workers` and `serve_workers_on`
+  accept `max_in_flight` (1–1024, default 1024), `handler_timeout_ms`
+  (30000), `max_frame_bytes_per_request` (1048576) and
+  `max_worker_frame_bytes` (67108864). Byte limits cover live generated
+  frames. An unbounded recursive suspension chain or insufficient capacity
+  returns 503 with `Retry-After: 1` before the handler starts.
+- A parked handler that reaches its deadline unwinds. The server attempts
+  a 504 response and closes that connection. A running step cannot be
+  preempted. `serve_count` reserves a response for each parked handler.
+- The cloud benchmark in `bench/http/results-cloud-4cpu-c2.md` predates
+  these limits. See ADR 0107 for the conditions and open qualification work.
+
 ### Fixed
 
 - A default of a generic function's parameter may name the function's

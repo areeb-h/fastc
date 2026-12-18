@@ -87,7 +87,11 @@ error, so the listener doesn't stay readable with nothing able to accept.)
 - **Writing to a closed connection fails with `BrokenPipe`** and never
   kills the process. The shim uses `MSG_NOSIGNAL` on Linux and
   `SO_NOSIGPIPE` on macOS. `EINTR` is retried inside the shim and never
-  reaches fastc.
+  reaches fastc. On the engineering branch a positive wait keeps its
+  original monotonic time budget across interruptions and the Linux
+  fallback from `epoll_pwait2` to `epoll_wait`. Only the latter call
+  rounds its remaining time up to milliseconds. A zero timeout still
+  polls immediately. Neither a poll nor an indefinite wait reads the clock.
 - **Errors map by `errno`:** `EADDRINUSE` gives `AddressInUse`,
   `ECONNREFUSED` gives `Refused`, `ECONNRESET` gives `Reset`, `EPIPE`
   gives `BrokenPipe`, `ETIMEDOUT` gives `TimedOut`, `EACCES` gives
@@ -195,6 +199,12 @@ met at `3313d0d`:
   - level-triggered `wait`, and writability on request;
   - `Refused`, and `BadAddress` for a name and for a port out of range;
   - `AddressInUse` for a second listener on a port in use.
+- **Interrupted waits** on Linux (`scripts/test-scheduler-components.sh`):
+  [scripted retries](../../runtime/tests/net_wait.c) check remaining time,
+  fallback, clock errors and readiness. [Live epoll](../../runtime/tests/net_wait_live.c)
+  checks timer expiry during repeated signals, delivery of a socket event,
+  and 129 ready sockets split across HTTP-sized turns. The internal batch
+  limit lasts for one wait, including retries. The public API is unchanged.
 - **Resources** (`crates/cli/tests/std_net.rs`):
   - a thousand connections closed when dropped;
   - `TooManyFiles` past the descriptor limit;

@@ -572,15 +572,26 @@ FcArr *fc_block_to_array(const FcType *et, FcBlock b) {
  * When the stack empties it keeps up to FC_SCRATCH_KEEP bytes. */
 #define FC_SCRATCH_SPILL ((usize)64 << 10)
 #define FC_SCRATCH_KEEP ((usize)1 << 20)
-/* `et` is the element type of the last push, so a task unwinding after
- * cancellation can close and release the arrays it left open. */
-typedef struct { usize start; FcArr *spill; const FcType *et; } ScratchFrame;
-static _Thread_local struct {
-    char *base;
-    usize used, cap;
-    ScratchFrame *frames;
-    usize depth, room;
-} scratch;
+/* The first push fixes the element descriptor, including how to drop
+ * values during cancellation. Empty frames have no descriptor. */
+struct FcScratchFrame { usize start; FcArr *spill; const FcType *et; };
+typedef FcScratchFrame ScratchFrame;
+static _Thread_local FcScratchState scratch;
+
+/* Transfer the descriptors, not the arrays. The decoder still accesses
+ * its original thread-local storage directly. */
+void fc_scratch_exchange(FcScratchState *state) {
+    FcScratchState old = scratch;
+    scratch = *state;
+    *state = old;
+}
+
+void fc_scratch_dispose(FcScratchState *state) {
+    if (state->depth) fc_panic(FC_LOC, "disposing a live decoder scratch stack");
+    if (state->base) fc_free(fc_heap, state->base, state->cap);
+    if (state->frames) fc_free(fc_heap, state->frames, state->room * sizeof(ScratchFrame));
+    *state = (FcScratchState){0};
+}
 
 static void *scratch_grow(void *p, usize *cap, usize need, usize first, usize size) {
     if (need <= *cap) return p;
@@ -606,13 +617,14 @@ usize fc_scratch_mark(void) {
 void fc_scratch_push(const FcType *et, const void *elem) {
     if (!scratch.depth) fc_panic(FC_LOC, "the decoder's scratch stack is inconsistent (runtime bug)");
     ScratchFrame *f = &scratch.frames[scratch.depth - 1];
+    if (!et || (f->et && f->et != et)) fc_panic(FC_LOC, "inconsistent decoder element type (runtime bug)");
     f->et = et;
     if (f->spill) {
         fc_arr_push(&f->spill, elem);
         return;
     }
     usize size = fc_type_size(et), step = size ? size : 1;
-    if (scratch.used - f->start + step > FC_SCRATCH_SPILL) {
+    if (step > FC_SCRATCH_SPILL - (scratch.used - f->start)) {
         usize n = (scratch.used - f->start) / step;
         FcArr *a = fc_arr_new(et, fc_mul_size(n + 1, 2));
         if (n && size) memcpy(a->data, scratch.base + f->start, n * size);
@@ -628,25 +640,26 @@ void fc_scratch_push(const FcType *et, const void *elem) {
     scratch.used += step;
 }
 
-/* The innermost open array's elements, moved into a new array of exactly
- * their count (inline when they fit, ADR 0080 L2), or its spilled array. */
 usize fc_scratch_depth(void) {
     return scratch.depth;
 }
 
-/* A resumable function unwinding after cancellation (ADR 0107, C1):
- * closes the arrays opened since `depth` and releases their elements. */
-void fc_scratch_unwind(usize depth) {
-    while (scratch.depth > depth) {
-        const FcType *et = scratch.frames[scratch.depth - 1].et;
-        fc_arr_release(fc_scratch_take(et ? et : &fc_t_int, scratch.depth - 1));
+static void scratch_rewind(usize start) {
+    scratch.depth--;
+    scratch.used = start;
+    if (!scratch.depth && scratch.cap > FC_SCRATCH_KEEP) {
+        fc_free(fc_heap, scratch.base, scratch.cap);
+        scratch.base = NULL;
+        scratch.cap = scratch.used = 0;
     }
 }
 
+/* Move into a result of exactly the element count, or return the spill. */
 FcArr *fc_scratch_take(const FcType *et, usize mark) {
     if (!scratch.depth || mark != scratch.depth - 1)
         fc_panic(FC_LOC, "the decoder's scratch stack is inconsistent (runtime bug)");
-    ScratchFrame f = scratch.frames[--scratch.depth];
+    ScratchFrame f = scratch.frames[mark];
+    if (!et || (f.et && f.et != et)) fc_panic(FC_LOC, "inconsistent decoder element type (runtime bug)");
     usize es = fc_type_size(et), step = es ? es : 1;
     FcArr *a = f.spill;
     if (!a) {
@@ -656,13 +669,27 @@ FcArr *fc_scratch_take(const FcType *et, usize mark) {
         if (n && es) memcpy(a->data, scratch.base + f.start, n * es);
         a->len = n;
     }
-    scratch.used = f.start;
-    if (!scratch.depth && scratch.cap > FC_SCRATCH_KEEP) {
-        fc_free(fc_heap, scratch.base, scratch.cap);
-        scratch.base = NULL;
-        scratch.cap = scratch.used = 0;
-    }
+    scratch_rewind(f.start);
     return a;
+}
+
+/* Cancellation (ADR 0107): drop pending elements in place, even when
+ * there is no memory left for a temporary result array. */
+void fc_scratch_unwind(usize depth) {
+    if (depth > scratch.depth) fc_panic(FC_LOC, "invalid decoder unwind depth (runtime bug)");
+    while (scratch.depth > depth) {
+        ScratchFrame f = scratch.frames[scratch.depth - 1];
+        if (f.spill) {
+            fc_arr_release(f.spill);
+        } else if (f.et && fc_type_drops(f.et)) {
+            usize es = fc_type_size(f.et);
+            if (!es || (scratch.used - f.start) % es)
+                fc_panic(FC_LOC, "invalid decoder element size (runtime bug)");
+            for (usize at = f.start; at < scratch.used; at += es)
+                fc_val_release(f.et, scratch.base + at);
+        }
+        scratch_rewind(f.start);
+    }
 }
 
 void fc_block_bounds_panic(FcBlock b, i64 index, const char *f, int l) {

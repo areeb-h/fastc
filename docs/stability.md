@@ -120,7 +120,7 @@ requirements, none of which the entry has been audited against yet.
 | `c_interop` | In progress | ADR 0042's remaining sections |
 | `sc1_syntax_migration` | In progress | the migration's remaining steps |
 | `package_registry` | Not available | ADR 0053 |
-| `stable_concurrency_api` | Not available | the concurrency contract; design accepted in ADR 0107; slice C1 (functions that can reach std.time's `sleep` lowered to stackless frames, no syntax) implemented 2026-12-15, C2 next; nothing promoted |
+| `stable_concurrency_api` | Not available | the concurrency contract; design accepted in ADR 0107; slice C1 (functions that can reach std.time's `sleep` lowered to stackless frames, no syntax) implemented 2026-12-15. C2's request tasks (a sleeping handler parks and its worker serves others, with experimental std.http limits and no new syntax) implemented 2026-12-17. Public concurrency remains unavailable |
 
 ## Std modules
 
@@ -131,7 +131,7 @@ requirements, none of which the entry has been audited against yet.
 | `crypto` | Experimental | Preview checklist (ADR 0061); a second target |
 | `fs` | Experimental | Preview checklist (ADRs 0074, 0094); a second target |
 | `html` | Experimental | Preview checklist (ADR 0076); region-backed rendering, measured |
-| `http` | Experimental | Preview checklist (ADR 0046, 0048, 0057); a second target |
+| `http` | Experimental | Preview checklist (ADR 0046, 0048, 0057), bounded request tasks (ADR 0107 C2), a second target |
 | `io` | Experimental | Preview checklist; blocking, one reader |
 | `json` | Experimental | Preview checklist (ADR 0056) |
 | `log` | Experimental | Preview checklist (ADR 0063); a second target |

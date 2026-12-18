@@ -1,12 +1,15 @@
 # The benchmark app: /plaintext, /json, /db?id=N (one row of `world`),
 # /typed (/json's message written by std.json) and POST /orders (a JSON
-# order read by std.json, its total written by std.json).
+# order read by std.json, its total written by std.json), and /sleep
+# ("Hello, World!" after waiting 100 ms: the worker serves others
+# meanwhile, ADR 0107 C2).
 # Run from the database's folder; PORT overrides 8080, WORKERS sets the
 # worker processes (default 1; 0 for one per core).
 import std.http.{Request, Response, text, json, serve_workers}
 import std.json.{JsonError}
 import std.sqlite.{Db, open, query}
 import std.sql.{Value}
+import std.time.{sleep, milliseconds}
 
 extern "stdlib.h" {
     fn getenv(name: cstr) -> cstr?
@@ -49,7 +52,13 @@ fn app(db: Db, r: Request) -> Response = match r.path {
     "/db" => row(db, r.query)
     "/typed" => json(200, Message(message: "Hello, World!"))
     "/orders" => order(r)
+    "/sleep" => slept()
     _ => text(404, "not found")
+}
+
+fn slept() -> Response {
+    sleep(milliseconds(100))
+    text(200, "Hello, World!")
 }
 
 fn env_int(name: str, default: int) -> int {

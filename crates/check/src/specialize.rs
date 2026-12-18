@@ -36,7 +36,11 @@ const MAX_DEPTH: usize = 64;
 /// The program with every call that passes functions pointed at a copy
 /// made for them. Err names a function whose copies would never end.
 pub(crate) fn run(fns: Vec<HFn>) -> Result<Vec<HFn>, usize> {
-    let mut s = Spec { fns, copies: HashMap::new(), count: HashMap::new(), depth: 0 };
+    let mut prefix = String::from("fctask");
+    while fns.iter().any(|f| f.name.starts_with(&prefix)) {
+        prefix.push('x');
+    }
+    let mut s = Spec { fns, copies: HashMap::new(), count: HashMap::new(), depth: 0, tasks: HashMap::new(), prefix };
     for i in 0..s.fns.len() {
         if !s.fns[i].is_generic() {
             s.compile(i, &Env::new())?;
@@ -79,6 +83,11 @@ struct Spec {
     /// Copies made of each function so far, to number them.
     count: HashMap<usize, usize>,
     depth: usize,
+    /// Functions lifted from lambdas that std.http runs as tasks, by the
+    /// lambda's key.
+    tasks: HashMap<String, usize>,
+    /// A prefix no function's name starts with, for the lifted ones.
+    prefix: String,
 }
 
 impl Spec {
@@ -86,10 +95,18 @@ impl Spec {
     /// parameters.
     fn compile(&mut self, i: usize, env: &Env) -> Result<(), usize> {
         let mut body = std::mem::take(&mut self.fns[i].body);
+        // The calls std.http runs as tasks (`task_call`, ADR 0107 C2).
+        let mut tasks = std::collections::HashSet::new();
+        by_ref::walk_block(&body, &mut |n| {
+            if let by_ref::Node::Expr(HExpr { kind: HExprKind::Builtin(Builtin::TaskCall, args), .. }) = n {
+                tasks.insert(&args[0] as *const HExpr);
+            }
+        });
         let mut failed = None;
         walk_block(&mut body, &mut |n| {
             if let (NodeMut::Expr(e), None) = (n, failed) {
-                if let Err(f) = self.rewrite(i, env, e) {
+                let task = tasks.contains(&(&*e as *const HExpr));
+                if let Err(f) = self.rewrite(i, env, e, task) {
                     failed = Some(f);
                 }
             }
@@ -98,12 +115,20 @@ impl Spec {
         failed.map_or(Ok(()), Err)
     }
 
-    fn rewrite(&mut self, i: usize, env: &Env, e: &mut HExpr) -> Result<(), usize> {
+    /// `task` says `e` is the call a `task_call` runs as a task.
+    fn rewrite(&mut self, i: usize, env: &Env, e: &mut HExpr, task: bool) -> Result<(), usize> {
         match &mut e.kind {
             HExprKind::CallParam(f, args) => {
                 let (b, reads) = &env[f];
                 let args = std::mem::take(args);
-                e.kind = self.inline(i, b, reads, args);
+                e.kind = match task.then(|| self.lift(b)).flatten() {
+                    Some(lifted) => {
+                        let mut all = args;
+                        all.extend(reads.iter().map(|&r| HExpr { kind: HExprKind::Local(r), ty: self.fns[i].locals[r].ty.clone() }));
+                        HExprKind::Call(lifted, all)
+                    }
+                    None => self.inline(i, b, reads, args),
+                };
             }
             HExprKind::Call(callee, args) if self.fns[*callee].is_generic() => {
                 let callee = *callee;
@@ -169,6 +194,39 @@ impl Spec {
         let done = self.compile(c, &env);
         self.depth -= 1;
         done.map(|()| c)
+    }
+
+    /// `b` as a function of its parameters and then what it reads, for a
+    /// `task_call` of it: inlined into the server loop, the calls in its
+    /// body's arguments would run in the loop, not in the task, and a
+    /// sleep among them would stop the loop. None when `b` is one call
+    /// whose arguments call nothing, which runs as the task by itself, or
+    /// when it fails or reads a function parameter, as no task does.
+    fn lift(&mut self, b: &Bound) -> Option<usize> {
+        if crate::task_dispatch::only_calls(&b.lambda.body)
+            || matches!(b.lambda.body.ty, Ty::Fail(..))
+            || b.locals.iter().any(|l| l.ty.is_specialized_fn()) {
+            return None;
+        }
+        if let Some(&f) = self.tasks.get(&b.key) {
+            return Some(f);
+        }
+        let mut locals = b.locals.clone();
+        let params: Vec<LocalId> = b.lambda.params.iter().copied().chain(0..b.reads).collect();
+        for &p in &params {
+            locals[p].kind = LocalKind::Param;
+        }
+        for l in &mut locals[..b.reads] {
+            l.mutable = false;
+        }
+        let body = b.lambda.body.clone();
+        let ret = body.ty.clone();
+        let stmt = if ret == Ty::Unit { HStmtKind::Expr(body) } else { HStmtKind::Return(Some(body)) };
+        let name = format!("{}{}", self.prefix, self.tasks.len());
+        self.fns.push(HFn { site: None, name, instance: 0, params, ret, errs: None, locals,
+            body: HBlock { stmts: vec![HStmt { kind: stmt, line: 0 }], end_line: 0 }, line: 0 });
+        self.tasks.insert(b.key.clone(), self.fns.len() - 1);
+        Some(self.fns.len() - 1)
     }
 
     /// Bound `b`'s body in function `i`, for a call with `args`: its own

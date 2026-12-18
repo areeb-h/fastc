@@ -85,6 +85,13 @@ pub(super) fn automatic(path: &str, source: &str, parsed: ParsedEntry) -> Option
     automatic_frontend(path, source, parsed).map(|result| result.map(|prog| emit(&prog)))
 }
 
+/// Research-only C output for the generated-frame scheduler harness.
+pub(super) fn automatic_frame_bounds(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<String, i32>> {
+    automatic_frontend(path, source, parsed).map(|result| result.map(|prog|
+        fastc_emit_c::emit_with_reservation_metadata(&prog.hir, "<module graph>",
+            super::emit_options(), &prog.paths)))
+}
+
 pub(super) fn automatic_frontend(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<ModuleProgram, i32>> {
     Some(check_graph(automatic_graph(path, source, parsed)?))
 }

@@ -1,0 +1,149 @@
+name: 0.3.0 nightly engineering checks
+on:
+  push:
+    branches: [engineering/parallel-selfhost]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nightly-engineering-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  timer-queue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify workflow policy
+        run: python3 scripts/security-lint.py
+      - name: Regression gate decision controls
+        run: python3 scripts/nightly-regression.py --self-test
+      - name: Runtime ownership, layouts and sanitizer checks
+        env:
+          CC: ${{ matrix.cc }}
+        run: make -C runtime -s -j2 test metrics check check-debug
+      - name: Scheduler components under optimized and sanitized builds
+        env:
+          CC: ${{ matrix.cc }}
+        run: bash scripts/test-scheduler-components.sh
+  compiler-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare pinned toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libsqlite3-dev
+      - name: C1 and nine self-host parity checks
+        run: bash scripts/parallel-selfhost-baseline.sh
+      - name: Upload baseline evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: parallel-selfhost-baseline
+          path: target/parallel-selfhost/
+          if-no-files-found: warn
+      - name: Assertion regression suite
+        run: cargo test --locked -p fastc --test testing
+  generated-frames:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare pinned toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libsqlite3-dev musl-tools
+          musl-gcc --version
+      - name: Check ownership diagnostics and generated value semantics
+        env:
+          CC: ${{ matrix.cc }}
+        run: |
+          cargo build --quiet --locked -p fastc --no-default-features
+          timeout 240s python3 scripts/test-ownership-model.py
+      - name: Generate and schedule real compiler frames
+        env:
+          CC: ${{ matrix.cc }}
+          FASTC_HTTP_CANCEL_OUTPUT: ${{ github.workspace }}/target/http-cancel
+        run: |
+          mkdir -p "$FASTC_HTTP_CANCEL_OUTPUT"
+          bash scripts/test-generated-scheduler.sh
+          for profile in optimized debug; do
+            test "$(wc -l < "$FASTC_HTTP_CANCEL_OUTPUT/$profile.csv")" -eq 10001
+          done
+      - name: Verify JSON ownership and mutation goldens
+        env:
+          CC: ${{ matrix.cc }}
+        run: bash scripts/test-json-ownership.sh
+      - name: Verify crypto vectors and authentication checks
+        env:
+          CC: ${{ matrix.cc }}
+        run: python3 scripts/test-crypto-diff.py --goldens
+      - name: Preserve HTTP cancellation samples
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: http-cancel-${{ matrix.cc }}
+          path: target/http-cancel/
+          if-no-files-found: warn
+  selfhost-frame-graph:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare pinned toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential libsqlite3-dev
+      - name: Compare Fastc and Rust frame dependency closure
+        run: bash scripts/self-host-frame-graph.sh
+  paired-http-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          # The paired runner checks out the immutable nightly baseline.
+          fetch-depth: 0
+      - name: Check HTTP regression decisions
+        run: python3 scripts/test-nightly-http.py
+      - name: Prepare pinned toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          sudo apt-get update
+          sudo apt-get install -y build-essential libsqlite3-dev
+      - name: Verify direct HTTP workloads on both production compilers
+        env:
+          RUSTUP_TOOLCHAIN: 1.97.0
+        run: python3 scripts/nightly-http.py --smoke
+      - name: Preserve paired HTTP smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: paired-http-smoke
+          path: target/nightly-http/
+          if-no-files-found: warn

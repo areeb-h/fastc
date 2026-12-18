@@ -105,6 +105,9 @@ impl Effects {
                 crate::hir::Builtin::Enumerate | crate::hir::Builtin::Take | crate::hir::Builtin::Flatten | crate::hir::Builtin::ArrayRepeat | crate::hir::Builtin::Copy |
                 crate::hir::Builtin::BlockAlloc | crate::hir::Builtin::BlockToArray | crate::hir::Builtin::BlockFree |
                 crate::hir::Builtin::ScratchMark | crate::hir::Builtin::ScratchPush | crate::hir::Builtin::ScratchTake |
+                crate::hir::Builtin::TaskCall | crate::hir::Builtin::TaskLast | crate::hir::Builtin::TaskResume |
+                crate::hir::Builtin::TaskCancel | crate::hir::Builtin::TaskDue | crate::hir::Builtin::TaskWait |
+                crate::hir::Builtin::TaskExpired | crate::hir::Builtin::TaskCount |
                 crate::hir::Builtin::ArraySlice | crate::hir::Builtin::ArraySliceFrom |
                 crate::hir::Builtin::Map(_) | crate::hir::Builtin::Text(_) => {
                     self.may_allocate = true;

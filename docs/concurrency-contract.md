@@ -1,8 +1,8 @@
 # Inherent suspension and structured concurrency — proposed contract
 
-The design that implements this contract is accepted in [ADR 0107](adr/0107-structured-concurrency.md) (2026-12-15, after two owner reviews the same day; slice C1, the production suspending lowering with no new syntax, implemented 2026-12-15, C2 next): structured `parallel`, `parallel for … limit`, `timeout` and `deadline` scopes, budgets shared by nested scopes, and slices C0–C7 built in the order C1, C2, C4, C3, C5, C6, C7.
+The design that implements this contract is accepted in [ADR 0107](adr/0107-structured-concurrency.md) (2026-12-15, after two owner reviews the same day; slice C1, the production suspending lowering with no new syntax, implemented 2026-12-15; C2's request tasks in std.http implemented 2026-12-17, the rest of C2 open): structured `parallel`, `parallel for … limit`, `timeout` and `deadline` scopes, budgets shared by nested scopes, and slices C0–C7 built in the order C1, C2, C4, C3, C5, C6, C7.
 
-Status: execution-effect analysis and source declaration syntax development-validated at d3023e8. Research-only generated frames/scheduler cover repeated suspension, contextual managed ownership and terminal typed errors (M10.41). M10.42 connects an opt-in source sleep binding, sync contracts and bounded call fusion to that scheduler. Since ADR 0107's slice C1 (2026-12-15) production builds lower every function that can reach std.time's `sleep` to a stackless frame with one root task (`crates/emit_c/src/frame.rs`); the scheduler that runs several tasks (C2), stable source primitives and structured concurrency remain unimplemented. Not release-certified.
+Status: execution-effect analysis and source declaration syntax development-validated at d3023e8. Research-only generated frames/scheduler cover repeated suspension, contextual managed ownership and terminal typed errors (M10.41). M10.42 connects an opt-in source sleep binding, sync contracts and bounded call fusion to that scheduler. Since ADR 0107's slice C1 (2026-12-15) production builds lower every function that can reach std.time's `sleep` to a stackless frame with one root task (`crates/emit_c/src/frame.rs`); since C2's first part (2026-12-17, ADR 0107's *C2 implementation record*) a std.http handler that sleeps runs as a request task, parked while it waits so its worker serves others, cancelled when its client goes away or its deadline passes. The engineering branch bounds each worker's parked handlers and reserves each request's sequential frame chain before dispatch. A parked handler reaching its deadline is cancelled and gets a best-effort 504. Nested budgets, background closes, suspending I/O and stable concurrency primitives remain pending.
 
 ## Semantics
 
@@ -113,7 +113,7 @@ Parallel iteration preserves input order. Optional parallel(limit: 32) bounds co
 
 ## Next implementation batch
 
-Superseded by ADR 0107's slices. C1 (done 2026-12-15) is the production lowering with one root task: live owned values preserved across suspension, exactly-once cleanup at every resume point. C2 adds the scheduler with timers and `epoll` and runs several tasks, which is where overlapping timers are first tested; until then a sleeping task makes the thread wait, as before.
+Superseded by ADR 0107's slices. C1 (done 2026-12-15) is the production lowering with one root task: live owned values preserved across suspension, exactly-once cleanup at every resume point. C2 adds the scheduler with timers and `epoll` and runs several tasks: since 2026-12-17 std.http's request handlers are tasks with overlapping timers (`crates/cli/tests/std_http_tasks.rs`); anywhere else a sleeping task still makes the thread wait, as before.
 
 See roadmap M10.27 for milestone exit criteria and CI status.
 

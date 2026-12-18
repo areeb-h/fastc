@@ -45,9 +45,23 @@ pub fn lowering(program: &HProgram, force: bool) -> Vec<Option<Reason>> {
             continue;
         }
         let mut sleeps = false;
+        // A call std.http runs as a task of its own (`task_call`, C2)
+        // suspends that task, not its caller.
+        let mut tasks = std::collections::HashSet::new();
+        walk_block(&f.body, &mut |node| {
+            if let Node::Expr(HExpr { kind: HExprKind::Builtin(Builtin::TaskCall, args), .. }) = node {
+                if let Some(mut a) = args.first() {
+                    while let HExprKind::Inline { body, .. } = &a.kind {
+                        a = body;
+                    }
+                    tasks.insert(a as *const HExpr);
+                }
+            }
+        });
         walk_block(&f.body, &mut |node| {
             if let Node::Expr(e) = node {
                 match &e.kind {
+                    HExprKind::Call(..) if tasks.contains(&(e as *const HExpr)) => {}
                     HExprKind::Call(target, _) if *target < n => callers[*target].push(i),
                     HExprKind::ExternCall(x, _) if Some(*x) == sleep => sleeps = true,
                     _ => {}

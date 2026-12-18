@@ -241,8 +241,14 @@ fn allocator_calls(dir: &Path, n: usize, log: &str) -> (usize, usize) {
     let built = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").env("CC", &cc)
         .arg("build").arg(&src).arg("-o").arg(&bin).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let out = Command::new(&bin).env("FASTC_LOG", log).env("FASTC_LOG_FORMAT", "json").output().unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    // std.log drops a line rather than wait for a slow reader, so the
+    // lines go to a file, which never pushes back, not to a pipe this
+    // process may read late on a loaded machine.
+    let errors = dir.join(format!("counted{n}-{log}.err"));
+    let status = Command::new(&bin).env("FASTC_LOG", log).env("FASTC_LOG_FORMAT", "json")
+        .stdout(std::process::Stdio::null()).stderr(std::fs::File::create(&errors).unwrap()).status().unwrap();
+    assert!(status.success(), "exit {status:?}");
+    let stderr = std::fs::read_to_string(&errors).unwrap();
     let calls = stderr.lines().find_map(|l| l.strip_prefix("alloc_work calls=")).map(|r| r.split(' ').next().unwrap().parse().unwrap())
         .expect("the runtime reports its allocator calls");
     assert!(calls > 0, "the program's own `join` allocates, so the count is live");

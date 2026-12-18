@@ -26,6 +26,7 @@ pub(crate) enum Known {
     ActionReadFor, ReadValue, ReadInt, ReadFloat, ReadBool, ReadStr, ReadOptional, ReadArray, ReadTree,
     ReadOpen, ReadEmpty, ReadKey, ReadNext, ReadSeen, ReadMiss, ReadNeed, ReadChecked, PlainEnd, ReadSkip, SkipStr, SkipOptional, SkipArray, ReadAll, ReadUnseen,
     MemoryAlloc, MemoryFree, MemoryToArray, MemorySize, ScratchMark, ScratchPush, ScratchTake,
+    TaskCall, TaskLast, TaskResume, TaskCancel, TaskDue, TaskExpired, TaskWait, TaskCount,
     SqlBlock, ParamInt, ParamU64, ParamFloat, ParamBool, ParamText, ParamBlob, ParamNull,
     RefusedU64, RefusedFloat, Refused, FromRow, Shape, RowShape, ColumnIndex, ColumnOnly, RowNull, RowInt, RowRanged,
     RowFloat, RowBool, RowStr, RowBytes, SqlOne, SqlMaybe, SqlAll, SqlRows, RowsNext, SqlRun, SqlOpen, TxBegin, TxHandle, TxCommit, SqlKeyChanged,
@@ -52,7 +53,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 206] = [
+const FUNCTIONS: [Entry; 214] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -175,7 +176,7 @@ const FUNCTIONS: [Entry; 206] = [
     Entry(Known::RouteQueryBool, "http", "route_query_bool", 2, Std),
     Entry(Known::RouteQuery, "http", "route_query", 2, Std),
     Entry(Known::OpenApi, "http", "openapi", 3, Compiler),
-    Entry(Known::Serve, "http", "serve", 7, Std),
+    Entry(Known::Serve, "http", "serve", 11, Std),
     Entry(Known::Reveal, "secret", "reveal", 1, Std),
     Entry(Known::SqlBlock, "sql", "sql_block", 4, Std),
     Entry(Known::ParamInt, "sql", "param_int", 1, Std),
@@ -240,6 +241,14 @@ const FUNCTIONS: [Entry; 206] = [
     Entry(Known::ScratchMark, "json", "scratch_mark", 0, Compiler),
     Entry(Known::ScratchPush, "json", "scratch_push", 1, Compiler),
     Entry(Known::ScratchTake, "json", "scratch_take", 2, Compiler),
+    Entry(Known::TaskCall, "http", "task_call", 5, Compiler),
+    Entry(Known::TaskLast, "http", "task_last", 0, Compiler),
+    Entry(Known::TaskResume, "http", "task_resume", 2, Compiler),
+    Entry(Known::TaskCancel, "http", "task_cancel", 1, Compiler),
+    Entry(Known::TaskExpired, "http", "task_expired", 1, Compiler),
+    Entry(Known::TaskDue, "http", "task_due", 0, Compiler),
+    Entry(Known::TaskWait, "http", "task_wait_us", 0, Compiler),
+    Entry(Known::TaskCount, "http", "task_count", 0, Compiler),
     Entry(Known::LogDebug, "log", "debug", 2, Compiler),
     Entry(Known::LogInfo, "log", "info", 2, Compiler),
     Entry(Known::LogWarn, "log", "warn", 2, Compiler),

@@ -62,7 +62,9 @@ FcAlloc fc_tracker_alloc(FcTracker *t);
  * from its chunks and is freed together when it is left. A block it
  * didn't allocate goes back to the parent. Under the leak tracker, each
  * block is the parent's own instead, freed when the region is left, so
- * AddressSanitizer reports any later access. */
+ * AddressSanitizer reports any later access. On free or resize the region
+ * checks the exact size of separate blocks. For chunk allocations it can
+ * only check alignment and containment in the used part of the chunk. */
 typedef struct FcChunk FcChunk;
 typedef struct FcTaken FcTaken;
 

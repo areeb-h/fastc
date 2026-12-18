@@ -4,6 +4,10 @@
   see Implementation status.
 - **Date:** 2026-12-12
 
+The signatures below describe the original server. For the optional
+request limits on `serve` and `serve_count`, see the
+[C2 integration record](0107-structured-concurrency.md#c2-engineering-integration-2026-12-17).
+
 ## Context
 
 Phase 6's `examples/todo-api` serves CRUD over HTTP. ADR 0004 puts the
@@ -220,6 +224,12 @@ and behavior above. Details settled in implementation:
   buffer of its exact size by `fastc_http_take_response`, head then body. Input is read in 64 KiB
   pieces, and reading stops after a short read: the socket is empty and
   the poller says when more arrives.
+- **Pipelining during a parked handler** (Linux engineering branch).
+  Once earlier output has drained, the next read notification while a
+  handler is parked changes the watch to disconnects only. TCP retains
+  the new bytes. The worker restores normal interest when the handler
+  completes, preserving response order. Existing buffered input stays
+  with the client. This does not change public `std.net.watch` semantics.
 - **The loop polls without blocking for up to 100 µs before sleeping.** A
   worker that slept after each answer had to be woken for nearly every
   request; on the benchmark machine (WSL2) the wakeup cost the sending
@@ -247,6 +257,6 @@ Tests:
   exiting there);
 - `bench/http/exit.sh` (ADR 0068, not in the gate): 200,000 mutated
   requests under the sanitizers, and 4,000 slowloris connections while
-  another client is answered. A connection that keeps trickling bytes
-  counts as making progress and is held until it stops; there is no
-  deadline for a whole request head.
+  another client is answered. That historical check measures progress
+  on other connections. The current loop also checks a 30 s limit for
+  receiving a whole request, independent of its 10 s progress timeout.

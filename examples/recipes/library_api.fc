@@ -63,7 +63,7 @@ fn main() {
     }
     prepare(o.db) catch e => panic("database {o.db}: {e}")
     log.info("serving on port {o.port}", event: "app.start")
-    serve(routes: routes(), state: () => open_db(o.db)?, errors: errors, port: o.port, workers: o.workers) catch e => panic("serve: {e}")
+    serve(routes: routes(), state: () => open_db(o.db)?, errors: errors, port: o.port, workers: o.workers, max_in_flight: 128) catch e => panic("serve: {e}")
 }
 
 # One request through the route table, in process: no socket, no server.
