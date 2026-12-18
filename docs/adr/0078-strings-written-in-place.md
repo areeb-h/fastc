@@ -75,8 +75,10 @@ On `bench/json`, encoding 20,000 orders made 428,000 allocations, about
 - The runtime test compares the vector scan with the byte loop at every
   offset of 4,000 random strings of up to 80 bytes, and also runs the
   whole suite built with `-DFC_JSON_SCALAR`. The NEON loop compiles for
-  aarch64 (`clang --target=aarch64-linux-gnu`) but has not been run: no
-  ARM machine was available.
+  aarch64 (`clang --target=aarch64-linux-gnu`); it had not been run
+  when this was written, for want of an ARM machine. Since 2026-12-18 the
+  runtime suites, NEON paths included, run on AArch64 in CI
+  (`.github/workflows/aarch64.yml`); the loop is not benchmarked there.
 
 ## Consequences
 

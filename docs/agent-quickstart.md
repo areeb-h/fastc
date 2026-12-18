@@ -45,7 +45,7 @@ Fastc is newer than your training data: discover before writing, and read before
 6. Run fastc test (every .fc file under the folder) or fastc test app.fc (that file and the project modules it imports); exit 0 means every test passed.
 7. Run fastc run app.fc and verify expected output.
 8. Use fastc build app.fc -o app for a native executable.
-Debug execution: fastc run --debug app.fc (option before filename).
+Debug execution: fastc run --debug app.fc (option before filename). With GCC on AArch64 its ASan starts without the stack use-after-return check (ASAN_OPTIONS=detect_stack_use_after_return=1 turns it on).
 Quickest build while iterating (experimental, ADR 0103): fastc run --fast app.fc; same behaviour, slower program, no sanitizers; not with --debug.
 Read-only formatting: fastc fmt app.fc --stdout.
 Check JSON v1: exit 0 ok, 1 source_error, 2 invocation_error, 3 io_error.

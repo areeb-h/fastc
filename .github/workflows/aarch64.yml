@@ -13,7 +13,9 @@ permissions:
   contents: read
 concurrency:
   group: aarch64-${{ github.ref }}
-  cancel-in-progress: true
+  # Every commit to main keeps its result; a pull request's new push
+  # replaces its last run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   aarch64:
     runs-on: ubuntu-24.04-arm
@@ -42,12 +44,12 @@ jobs:
           CC=gcc bash scripts/test-scheduler-components.sh
           CC=clang bash scripts/test-scheduler-components.sh
       - name: Clippy
-        run: cargo clippy --workspace --quiet -- -D warnings
+        run: cargo clippy --locked --workspace --quiet -- -D warnings
       - name: Compiler crates
-        run: cargo test --quiet --workspace --exclude fastc
+        run: cargo test --locked --quiet --workspace --exclude fastc
       - name: Generated programs, layouts, ownership and blocks
         run: >-
-          cargo test -p fastc --no-fail-fast
+          cargo test --locked -p fastc --no-fail-fast
           --test golden --test golden_modules --test record_layouts --test layout_default
           --test resources --test blocks --test regions --test slice_panics
           --test borrow_parameters --test testing --test embedded_examples

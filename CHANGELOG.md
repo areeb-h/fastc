@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added: a second target, AArch64, in CI
+
+- `.github/workflows/aarch64.yml` builds and tests on GitHub's ARM
+  runners: the runtime with GCC and Clang under ASan and UBSan (NEON
+  string paths included), the scheduler components, Clippy, the
+  compiler crates and the generated-program suites (goldens, record
+  layouts and byte order, ownership, blocks, regions, std.fs, std.net,
+  databases).
+- Debug builds by GCC for AArch64 start with ASan's stack
+  use-after-return check off: there it made a debug program 260 times
+  slower. `ASAN_OPTIONS=detect_stack_use_after_return=1` turns it on.
+
 ### Bounded HTTP request tasks (experimental, ADR 0107 C2)
 
 - A worker can serve other clients while a handler sleeps. Handlers that
