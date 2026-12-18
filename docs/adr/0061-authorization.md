@@ -68,7 +68,8 @@ value = unsign(key, cookie, purpose: "session")  # str?, none if forged, expired
   The byte functions also take a `str`. Parameters an algorithm can't
   work with fail with `CryptoError`. `std.auth` is built on it.
 - `token(bytes: int = 32) -> str`: from the operating system's
-  cryptographic source (`getrandom`), base64url without padding.
+  cryptographic source (`getrandom`), base64url without padding. Fewer
+  than 16 bytes panics.
 - `hash_password(p: str) -> str fails CryptoError` and
   `verify_password(p: str, hash: str) -> bool`: Argon2id (RFC 9106) with
   OWASP's minimum parameters (19 MiB, 2 passes, 1 lane), written as a
@@ -78,7 +79,8 @@ value = unsign(key, cookie, purpose: "session")  # str?, none if forged, expired
   (see Hardening).
 - `sign(key, value, purpose:, lasts:)` and `unsign(key, signed, purpose:)
   -> str?`: HMAC-SHA256 over the purpose, the value and its expiry, for
-  stateless session cookies and links. `unsign` also takes a list of
+  stateless session cookies and links, keyed with a key derived from
+  the caller's for signing alone (see Hardening). `unsign` also takes a list of
   keys, newest first, for rotation. A key is a `Secret[[byte]]`
   (section 5) of at least 32 bytes, checked when it is made.
 - `same(a: str, b: str) -> bool`: comparison in constant time, for
@@ -289,7 +291,31 @@ Accepted 2026-12-12, after two reviews of slices 1 and 2:
   with Python's `hashlib` and `hmac` on every length up to 300 bytes,
   keys around the block size and every BLAKE2b output size listed in
   `scripts/test-crypto-diff.py`, in the gate. Argon2id has no hashlib
-  counterpart; its RFC 9106 vector stands.
+  counterpart: besides RFC 9106's vector, the same script checks 20
+  outputs recorded from the reference libargon2 (phc-winner-argon2,
+  through argon2-cffi-bindings, 2026-12-18), so the gate needs no extra
+  package: lane counts of 1 to 8 including 3, 5 and 7, memory that
+  isn't a multiple of 4 KiB per lane, outputs of 4 to 5000 bytes (H'
+  past 64 bytes), with and without a secret and associated data.
+  `--record` computes the table again where the bindings are installed.
+
+Amended 2026-12-18, after an independent review (below):
+
+- **`sign` derives its own key.** Its MAC is keyed with
+  `hmac_sha256(key, "fastc.auth.sign")`, and std.action's session
+  binding with `hmac_sha256(key, "fastc.action.session")`, so the
+  caller's key itself keys no MAC of these formats, and each format has
+  its own key. Values signed by earlier versions no longer verify (the
+  modules are experimental). A key is still for signing only: an app
+  that MACs other data should make another key with `new_key`.
+- **Sizes have floors and ceilings.** `token(bytes:)` panics under 16
+  bytes, as `sign` panics on a short key, and `random_bytes(n)` panics
+  with its own message for a negative `n`. Argon2id refuses inputs over
+  RFC 9106 section 3.1's limits (2^32 - 1 bytes of password, salt,
+  secret, data or output, KiB or passes): `std/crypto.c` returns false
+  and `argon2id` fails with a `CryptoError` naming the limit, checked
+  from C by `crates/cli/tests/crypto_limits.rs`. A PHC string's salt is
+  8 to 64 bytes, else `verify_password` is false.
 
 Recorded, not done here:
 
@@ -302,11 +328,15 @@ Recorded, not done here:
   it doesn't zero memory, prevent copies or survive a memory dump, and
   a revealed value is ordinary data. A `SecureBytes` with zeroing is a
   later ADR, once the runtime can promise it.
-- **An audited provider.** std.crypto stays self-contained. Until it has
-  an independent review, production deployments holding money or
-  personal data should treat it as unreviewed; a build option linking a
-  reviewed library (libsodium, BoringSSL) behind the same functions is
-  the planned route, in a later ADR.
+- **An audited provider.** std.crypto stays self-contained. An
+  independent review by an agent (vectors, differential tests against
+  hashlib and libargon2, sanitizers, a measurement of the constant-time
+  comparison, 2026-12) is done and awaits the owner's sign-off; it is
+  one reviewer's work, not a formal audit. Until then, production
+  deployments holding money or personal data should treat std.crypto
+  as unreviewed. A build option linking a reviewed library (libsodium,
+  BoringSSL) behind the same functions is still the planned route, in
+  a later ADR.
 - **Sessions that can be revoked, login rate limits, TLS, OAuth and
   MFA** remain an app's, a proxy's or later ADRs'. A server-side session
   is a `token()` stored in the app's database, checked by its guard.
@@ -337,16 +367,19 @@ Slice 1, implemented 2026-12-12, experimental (`std_modules.auth` in
   9106's Argon2id vector with its secret and associated data, in golden
   `crypto`; the same vectors pass under ASan and UBSan in a C harness.
   Since the hardening, `scripts/test-crypto-diff.py` compares 700 cases
-  with Python's hashlib in the gate.
+  with Python's hashlib in the gate, and since 2026-12-18 20 Argon2id
+  cases with outputs recorded from the reference libargon2.
   19 MiB and 2 passes take about 19 ms (WSL2, GCC 13, -O2).
 - `std/auth.fc`: `token`, `new_key`, `key_of` (base64url text
   of at least 32 bytes, else `KeyError`), `key_text`, `sign(key, value,
   purpose:, lasts:)` and `unsign` (base64url value, expiry, HMAC over the
-  purpose too; a key shorter than 32 bytes panics), `hash_password`,
+  purpose too, keyed with a key derived from the caller's since
+  2026-12-18; a key shorter than 32 bytes panics), `hash_password`,
   `verify_password` and `needs_rehash` over PHC strings. Parsing is
   strict, so each value has one spelling: canonical unpadded base64
   only, and the parameters exactly `m=…,t=…,p=…`, within 64 MiB, 8
-  passes and 8 lanes since the hardening (1 GiB, 16 and 16 before).
+  passes and 8 lanes since the hardening (1 GiB, 16 and 16 before),
+  with a salt of 8 to 64 bytes since 2026-12-18.
 - `Secret[T]`: not data (so `encode`, `json` and data routes refuse
   what holds one), refused by `==` and `!=` and by the `Eq` constraint,
   its field read only inside std.auth (`.reveal()` elsewhere), not spread
@@ -434,9 +467,11 @@ Slice 4, implemented 2026-12-12, experimental (`field_rules` in
   password hash, a random source) and tested against vectors, but it is
   security code: its slice gets its own review, fuzzing of `unsign` and
   `verify_password` on hostile input, and a sanitizer run. As of slice 3
-  the vectors, the fuzzing and the sanitizer runs are done; an
-  independent review and a measurement of the constant-time comparison
-  are not, so std.crypto is not yet for production secrets. The
+  the vectors, the fuzzing and the sanitizer runs are done. An
+  independent review by an agent, with a measurement of the
+  constant-time comparison, was done in 2026-12 and awaits the owner's
+  sign-off; until it is accepted std.crypto is not for production
+  secrets. The
   Hardening section adds bounds, purposes, rotation and differential
   tests, and records what remains.
 - Argon2id costs about 19 MiB and tens of milliseconds per login by

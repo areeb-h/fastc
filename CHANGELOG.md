@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Changed (ADR 0061 hardening, experimental std.auth, std.crypto and std.action)
+
+- `sign` derives its own key: its MAC is keyed with HMAC-SHA256 of
+  `"fastc.auth.sign"` under the caller's key, not with the key itself,
+  and std.action's session binding derives another with its own label.
+  Values signed and form tokens made by earlier versions no longer
+  verify: signed-in users sign in again and open forms are reloaded.
+- std.auth `token(bytes:)` refuses fewer than 16 bytes with a panic,
+  as `sign` refuses a short key, and std.crypto `random_bytes(n)` gives
+  its own panic for a negative `n`.
+- Argon2id refuses inputs over RFC 9106's limits (more than 2^32 - 1
+  bytes of password, salt, secret, data or output, KiB or passes): in
+  `std/crypto.c`'s parameter check, and in `argon2id` as a
+  `CryptoError` saying so rather than that the memory couldn't be had.
+- `verify_password` refuses a PHC string whose salt is over 64 bytes
+  (as false), as it refuses one under 8.
+- `scripts/test-crypto-diff.py` also checks Argon2id against 20 outputs
+  recorded from the reference libargon2: odd lane counts, memory that
+  isn't a multiple of 4 KiB per lane, outputs of 4 to 5000 bytes, with
+  and without a secret and associated data. `crates/cli/tests/crypto_limits.rs`
+  drives the C parameter check with lengths of 2^32 bytes and more.
+
 ## 0.2.9 — 2026-12-16
 
 ### Added (ADR 0110 A1)

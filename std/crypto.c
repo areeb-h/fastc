@@ -357,7 +357,8 @@ static void fastc_argon2_block_load(fastc_argon2_block *b, const unsigned char *
 static inline __attribute__((unused)) bool fastc_crypto_argon2id(const void *pwd, size_t pwd_n, const void *salt, size_t salt_n,
     const void *key, size_t key_n, const void *ad, size_t ad_n, int64_t m_kib, int64_t passes, int64_t lanes, void *out, size_t out_n) {
     if (lanes < 1 || lanes > 0xFFFFFF || passes < 1 || passes > 0xFFFFFFFFLL || m_kib < 8 * lanes || m_kib > 0xFFFFFFFFLL
-        || out_n < 4 || out_n > 0xFFFFFFFFULL || salt_n < 8) {
+        || out_n < 4 || out_n > 0xFFFFFFFFULL || salt_n < 8 || pwd_n > 0xFFFFFFFFULL || salt_n > 0xFFFFFFFFULL
+        || key_n > 0xFFFFFFFFULL || ad_n > 0xFFFFFFFFULL) {
         return false;
     }
     uint32_t p = (uint32_t)lanes, t = (uint32_t)passes;

@@ -1,0 +1,64 @@
+# std.auth's limits and key use (ADR 0061): tokens of 16 bytes or more,
+# PHC salts of 8 to 64 bytes, and `sign` and std.action keying their MACs
+# with keys derived from the caller's, never with it directly.
+import std.auth.{token, key_of, sign, unsign, verify_password}
+import std.action
+import std.crypto.{hmac_sha256, argon2id, hex, CryptoError}
+import std.secret.{Secret}
+
+fn b64url(b: [byte]) -> str {
+    letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    mut out = ""
+    mut i = 0
+    while i < b.count() {
+        n = b.count() - i
+        x = b[i].to(int) * 65536 + (if n > 1 then b[i + 1].to(int) * 256 else 0) + (if n > 2 then b[i + 2].to(int) else 0)
+        for k in 0..4 {
+            if k <= n {
+                d = x // [262144, 4096, 64, 1][k] % 64
+                out.push(letters[d..d + 1])
+            }
+        }
+        i += 3
+    }
+    out
+}
+
+fn refused(e: CryptoError) -> [byte] {
+    print(e.message)
+    []
+}
+
+fn main() {
+    print(token(bytes: 16).byte_count(), token(bytes: 17).byte_count())
+
+    # The same password and parameters, with a 64-byte and a 65-byte salt.
+    at64 = "$argon2id$v=19$m=8,t=1,p=1$AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzug$Mtp2lZe4iawxXWF9IenbjwmSuApzXu8yh0ADXkgHh3w"
+    at65 = "$argon2id$v=19$m=8,t=1,p=1$AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzusE$0ANIxxZAEdg+3apOqlx9pUCMGpodFYZ1JsO2cSWSDTU"
+    print(verify_password("pw", at64), verify_password("px", at64), verify_password("pw", at65))
+
+    # The key 0, 1, …, 31.
+    mut raw: [byte] = []
+    for i in 0..32 {
+        raw.push(i.to(byte))
+    }
+    key = key_of("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8") catch e => panic(e.message)
+    signed = sign(key, "user:42", purpose: "session", lasts: 60)
+    parts = signed.split(".")
+    body = "{parts[0]}.{parts[1]}"
+    derived = b64url(hmac_sha256(hmac_sha256(raw, "fastc.auth.sign".bytes()), "7:session.{body}".bytes()))
+    direct = b64url(hmac_sha256(raw, "7:session.{body}".bytes()))
+    print(parts[0], derived == parts[2], direct == parts[2])
+    print(unsign(key, "{body}.{derived}", purpose: "session"), unsign(key, "{body}.{direct}", purpose: "session"))
+
+    # std.action's token signs a MAC of the session under its own derived key.
+    bound = unsign(key, action.token(key, Secret(value: "s-41")), purpose: "fastc.action") catch ""
+    print(bound == hex(hmac_sha256(hmac_sha256(raw, "fastc.action.session".bytes()), "s-41".bytes())),
+        bound == hex(hmac_sha256(raw, "fastc.action.session:s-41".bytes())))
+
+    # Argon2id's limits are refused as limits, not as memory it couldn't get.
+    salt = "saltsalt".bytes()
+    print(argon2id("pw", salt, memory_kib: 4294967296, passes: 1) catch e => refused(e))
+    print(argon2id("pw", salt, memory_kib: 64, passes: 4294967296) catch e => refused(e))
+    print(argon2id("pw", salt, memory_kib: 64, passes: 1, size: 4294967296) catch e => refused(e))
+}
