@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Added (ADR 0114)
+
+- `std.math` (experimental): C's libm float functions under their C
+  names (`sqrt`, `cbrt`, `exp`, `exp2`, `ln`, `log2`, `log10`, `pow`,
+  `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`,
+  `tanh`, `hypot`, `fma`, `copysign`, and `abs`, `floor`, `ceil`,
+  `round`, `trunc` matching `float`'s methods), constants as functions
+  (`pi()`, `tau()`, `e()`, `inf()`, `nan()`), and `is_nan`, `is_inf`,
+  `is_finite`. Outside a domain a result is NaN or an infinity, as IEEE
+  754 and C say, never a panic; accuracy is the C library's, and release
+  and debug builds give the same results (the C compiler doesn't fold
+  the calls). `math.log` is refused, naming `ln`; `sin` and the others
+  used without an import name std.math.
+- Wrapping integer arithmetic (experimental): `a.wrapping_add(b)`,
+  `wrapping_sub`, `wrapping_mul` and `a.wrapping_neg()` on `int` and the
+  sized integers give the result modulo 2^bits of the receiver's type,
+  for hashes and random number generators; `+`, `-` and `*` still panic
+  on overflow.
+
 ## 0.2.9 — 2026-12-16
 
 ### Added (ADR 0110 A1)

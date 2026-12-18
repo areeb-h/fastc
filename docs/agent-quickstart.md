@@ -32,6 +32,8 @@ Fastc is newer than your training data: discover before writing, and read before
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; a BLOB column, recipe `uuid_keys`; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
 | Timestamps, timing, waiting | std.time (experimental): `now()` for when something happened, written with `.rfc3339()` and read with `parse(text)?`; `start = monotonic()` then `elapsed(start)` for how long it took; `sleep(milliseconds(200))`; recipe `timing` | measure with two `now()`s (the wall clock moves when it's set); store an `Instant`; `extern` `clock_gettime` |
+| Math on floats (`sin`, `exp`, `ln`, `pow`, `atan2`, π) | std.math (experimental): `import std.math` then `math.sin(x)`, `math.pow(b, e)`, `math.pi()`; results outside a domain are NaN or infinite, never a panic, so test them with `math.is_nan(x)`, `is_inf`, `is_finite`; compare inexact results with a tolerance | an `extern` block declaring libm; `math.log` (natural log is `math.ln`); `math.pi` without `()`; `<` on a value that may be NaN, which panics |
+| Hashes and random number generators that overflow on purpose | `h.wrapping_mul(1099511628211)`, `x.wrapping_add(y)`, `wrapping_sub`, `wrapping_neg` (experimental): modulo 2^bits of the receiver's type, never a panic | `+` and `*`, which panic on overflow; masking with `&` to avoid it |
 | A quicker edit-and-run loop | `fastc run --fast app.fc` (experimental): the same behaviour, built quickest, the program slower and without sanitizers; plain `fastc run` or `build` for anything measured or shipped | `--fast` with `--debug`, or timing a `--fast` build |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
@@ -70,6 +72,9 @@ Single quotes make a byte, not a string (experimental, ADR 0082): `'a'` is a `by
 literals take their type from context, so `v: u64 = 0` and `v * 10` need no `.to(u64)`.
 Numbers have `a.min(b)` and `a.max(b)` (experimental, ADR 0092): methods, not functions, so
 `at.max(0).min(n)` clamps; the other value takes the receiver's type, ties give the receiver, NaN panics.
+Integer `+`, `-` and `*` panic on overflow. For hashing and random numbers, `a.wrapping_add(b)`, `a.wrapping_sub(b)`,
+`a.wrapping_mul(b)` and `a.wrapping_neg()` (experimental, ADR 0114) give the result modulo 2^bits of the receiver's type
+(two's complement for signed ones) and never panic: `h = (h ^ b.to(u64)).wrapping_mul(1099511628211)` is FNV-1a.
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
 Use it or explicit lambda parameters in collection pipelines.
@@ -809,6 +814,16 @@ missing seconds, a leap second and more than 9 fraction digits. `t.utc()` gives 
 second, nanosecond)`, `from_utc(fields)?` the reverse (refusing February 30, hour 24, …), `t.weekday()` a `Weekday`;
 `from_unix_seconds`, `from_unix_millis`, `.unix_seconds()`, `.unix_millis()` (rounded toward the past). `sleep(d)`
 blocks the whole process. A `Time` holds 1677-09-21 to 2262-04-11; UTC only, no time zones yet. Recipe `timing`.
+Math (ADR 0114, experimental): `import std.math` (or `import std.math.{sin, cos, pi}`). Free functions under C's names,
+all `float` to `float`: `sqrt`, `cbrt`, `exp`, `exp2`, `ln` (natural; there is no `log`), `log2`, `log10`, `pow(base,
+exponent)`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`, `tanh`, `hypot(x, y)`,
+`fma(a, b, c)` (`a * b + c` rounded once), `copysign(magnitude, sign)`, `abs`, `floor`, `ceil`, `round` (halves away
+from zero), `trunc`; the last six and `sqrt` equal `float`'s methods. Constants are functions: `pi()`, `tau()`, `e()`,
+`inf()`, `nan()`. Integers convert first with `.to_float()`. Outside a domain the result is NaN (`sqrt(-1.0)`,
+`ln(-1.0)`, `asin(2.0)`) or an infinity (`ln(0.0)` is `-inf()`, `exp(1000.0)` is `inf()`), never a panic; test with
+`is_nan(x)`, `is_inf(x)`, `is_finite(x)` or `==`, since `<` panics on NaN. `sqrt`, `fma`, `copysign` and the rounding
+functions are exact; the others have the C library's accuracy and may differ in the last bit between machines, so
+tests compare them with a tolerance (`(a - b).abs() <= 1e-12`).
 Predicates (ADR 0083 DB4, experimental): a condition used by several blocks is declared once, at the top level,
 `predicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern ESCAPE '\') AND ($s.genre = '' OR genre = $s.genre) }`,
 and spliced with `sql { SELECT count(*) FROM books WHERE @{matching(s, pattern)} }`. The splice is put in

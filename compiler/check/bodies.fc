@@ -2255,10 +2255,31 @@ fn base_methods(t: Types, ty: int) -> [str] {
         ]
     }
     if ty == t_int() {
-        return ["abs", "max", "min", "to", "to_float", "wrap"]
+        return [
+            "abs",
+            "max",
+            "min",
+            "to",
+            "to_float",
+            "wrap",
+            "wrapping_add",
+            "wrapping_mul",
+            "wrapping_neg",
+            "wrapping_sub"
+        ]
     }
     if k == KFixed {
-        return ["max", "min", "to", "to_float", "wrap"]
+        return [
+            "max",
+            "min",
+            "to",
+            "to_float",
+            "wrap",
+            "wrapping_add",
+            "wrapping_mul",
+            "wrapping_neg",
+            "wrapping_sub"
+        ]
     }
     if ty == t_float() {
         return ["abs", "ceil", "floor", "max", "min", "round", "sqrt", "to_int", "trunc"]
@@ -2834,7 +2855,8 @@ fn unknown_fn_help(b: B, nm: str) -> str {
         "eprintln" | "eprintf" | "stderr" | "print_err" | "printErr" | "warn" => return "use `eprint(…)`, which writes the line to stderr"
         "len" | "length" | "size" | "count" => return "it's a method: `xs.count()`"
         "sum" | "abs" | "sqrt" | "push" | "pop" => return "`{nm}` is a method: `x.{nm}()`"
-        "min" | "max" => return "`{nm}` is a method: `a.{nm}(b)`"
+        "min" | "max" | "wrapping_add" | "wrapping_sub" | "wrapping_mul" => return "`{nm}` is a method: `a.{nm}(b)`"
+        "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "sinh" | "cosh" | "tanh" | "exp" | "exp2" | "ln" | "log2" | "log10" | "pow" | "cbrt" | "hypot" | "fma" | "copysign" | "is_nan" | "is_finite" | "is_inf" => return "`{nm}` is in std.math: `import std.math.{{{nm}}}`"
         "int" | "Int" | "parseInt" => return "convert with `x.to_int()`"
         "float" | "Float" | "parseFloat" => return "convert with `x.to_float()`"
         "str" | "string" | "String" | "toString" | "to_string" => return "use interpolation: \"{{x}}\""
@@ -4283,6 +4305,10 @@ export fn builtin_names() -> [str] = [
     "Max",
     "IntTo",
     "IntWrap",
+    "Wrapping(Add)",
+    "Wrapping(Sub)",
+    "Wrapping(Mul)",
+    "Wrapping(Neg)",
     "Map(Get)",
     "Map(Contains)",
     "Map(Count)",
@@ -4490,6 +4516,19 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
         other = arg_for(b, t, args[0], rty, "argument 1 of `.{nm}()`")
         op = builtin(if nm == "min" then "Min" else "Max")
+        return mk(b, XBuiltin, rty, op, 0, 0, 0, [r, other])
+    }
+    if is_integer(t, rty) and (nm == "wrapping_add" or nm == "wrapping_sub" or nm == "wrapping_mul") {
+        if args.count() != 1 {
+            report(b, n.start, n.end, "`.{nm}()` takes the other value", "like `a.{nm}(b)`")
+            return broken(b)
+        }
+        other = arg_for(b, t, args[0], rty, "argument 1 of `.{nm}()`")
+        op = builtin(match nm {
+            "wrapping_add" => "Wrapping(Add)"
+            "wrapping_sub" => "Wrapping(Sub)"
+            _ => "Wrapping(Mul)"
+        })
         return mk(b, XBuiltin, rty, op, 0, 0, 0, [r, other])
     }
     (op, params, ret) = text_signature(t, rty, nm)
@@ -4954,6 +4993,9 @@ fn simple_method(t: mut Types, rty: int, nm: str) -> (str, int) {
     }
     if rty == t_int() and nm == "abs" {
         return ("IntAbs", t_int())
+    }
+    if nm == "wrapping_neg" and is_integer(t, rty) {
+        return ("Wrapping(Neg)", rty)
     }
     if rty != t_float() {
         return ("", 0)

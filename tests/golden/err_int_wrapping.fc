@@ -1,0 +1,14 @@
+# Wrapping arithmetic (ADR 0114) takes one value of the receiver's own
+# integer type, exists only on integers, and is a method.
+fn main() {
+    a = 1
+    print(a.wrapping_add(1.5))
+    print(a.wrapping_add())
+    print(a.wrapping_neg(2))
+    f = 2.5
+    print(f.wrapping_add(1.0))
+    x: i32 = 5
+    y = 7
+    print(x.wrapping_mul(y))
+    print(wrapping_sub(a, 1))
+}

@@ -1,0 +1,9 @@
+error: expected float, found int (argument 1 of `math.sin`)
+help: convert with `.to_float()`
+error: `math.pow` takes 2 arguments, but 1 was given
+error: `math.pi` can't be a function value yet
+error: module `math` has no exported function `log`
+help: the natural logarithm is `math.ln`; `math.log2` and `math.log10` take bases 2 and 10
+error: `cos` is not a known function
+help: `cos` is in std.math: `import std.math.{cos}`
+(no other errors)

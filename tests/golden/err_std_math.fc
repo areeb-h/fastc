@@ -1,0 +1,11 @@
+# std.math (ADR 0114) takes floats, not ints; its constants are
+# functions; and a libm name used without importing it says where it is.
+import std.math
+
+fn main() {
+    print(math.sin(1))
+    print(math.pow(2.0))
+    print(math.pi / 2.0)
+    print(math.log(10.0))
+    print(cos(0.0))
+}

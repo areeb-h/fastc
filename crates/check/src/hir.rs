@@ -8,6 +8,8 @@ use fastc_syntax::diag::Span;
 
 mod boundary;
 pub use boundary::{CKind, CType, HExtern};
+mod wrap;
+pub use wrap::Wrap;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -647,6 +649,8 @@ pub enum Builtin {
     IntTo,
     /// `x.wrap(T)` between integer types: keeps the low bits.
     IntWrap,
+    /// `a.wrapping_add(b)` and the others on an integer type (ADR 0114).
+    Wrapping(Wrap),
     /// `panic(message)`: stops the program.
     Panic,
     /// `xs.enumerate()`: `[(int, T)]`.

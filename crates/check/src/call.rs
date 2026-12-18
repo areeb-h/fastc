@@ -177,7 +177,9 @@ impl Checker<'_> {
             "eprintln" | "eprintf" | "stderr" | "print_err" | "printErr" | "warn" => "use `eprint(…)`, which writes the line to stderr".to_string(),
             "len" | "length" | "size" | "count" => "it's a method: `xs.count()`".to_string(),
             "sum" | "abs" | "sqrt" | "push" | "pop" => format!("`{name}` is a method: `x.{name}()`"),
-            "min" | "max" => format!("`{name}` is a method: `a.{name}(b)`"),
+            "min" | "max" | "wrapping_add" | "wrapping_sub" | "wrapping_mul" => format!("`{name}` is a method: `a.{name}(b)`"),
+            "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "sinh" | "cosh" | "tanh" | "exp" | "exp2" | "ln" | "log2" | "log10" | "pow" | "cbrt"
+            | "hypot" | "fma" | "copysign" | "is_nan" | "is_finite" | "is_inf" => format!("`{name}` is in std.math: `import std.math.{{{name}}}`"),
             "int" | "Int" | "parseInt" => "convert with `x.to_int()`".to_string(),
             "float" | "Float" | "parseFloat" => "convert with `x.to_float()`".to_string(),
             "str" | "string" | "String" | "toString" | "to_string" => "use interpolation: \"{x}\"".to_string(),
@@ -472,6 +474,19 @@ impl Checker<'_> {
             let b = if name == "min" { Builtin::Min } else { Builtin::Max };
             return (HExprKind::Builtin(b, vec![r, other]), rty);
         }
+        if rty.is_integer() && matches!(name, "wrapping_add" | "wrapping_sub" | "wrapping_mul") {
+            if args.len() != 1 {
+                self.err(span, format!("`.{name}()` takes the other value"), format!("like `a.{name}(b)`"));
+                return err;
+            }
+            let other = self.arg_for(cx, &args[0], &rty, || format!("argument 1 of `.{name}()`"));
+            let b = Builtin::Wrapping(match name {
+                "wrapping_add" => Wrap::Add,
+                "wrapping_sub" => Wrap::Sub,
+                _ => Wrap::Mul,
+            });
+            return (HExprKind::Builtin(b, vec![r, other]), rty);
+        }
         if self.text_method(&rty, name).is_some() {
             return self.text_call(cx, r, name, args, span).expect("a text method");
         }
@@ -683,8 +698,8 @@ fn receiver_methods(t: &Ty) -> Vec<&'static str> {
         Ty::Block(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["count", "enumerate", "read_be", "read_le", "write_be", "write_le"],
         Ty::Block(_) => vec!["count", "enumerate"],
         Ty::Str => text::text_methods(t).to_vec(),
-        Ty::Int => vec!["abs", "max", "min", "to", "to_float", "wrap"],
-        Ty::Fixed(_) => vec!["max", "min", "to", "to_float", "wrap"],
+        Ty::Int => vec!["abs", "max", "min", "to", "to_float", "wrap", "wrapping_add", "wrapping_mul", "wrapping_neg", "wrapping_sub"],
+        Ty::Fixed(_) => vec!["max", "min", "to", "to_float", "wrap", "wrapping_add", "wrapping_mul", "wrapping_neg", "wrapping_sub"],
         Ty::Float => vec!["abs", "ceil", "floor", "max", "min", "round", "sqrt", "to_int", "trunc"],
         _ => vec![],
     }
@@ -701,6 +716,7 @@ fn simple_method(rty: &Ty, name: &str) -> Option<(Builtin, Ty)> {
             (t, "to_float") if t.is_integer() => builtin(Builtin::IntToFloat, Ty::Float),
             (Ty::Float, "to_int") => builtin(Builtin::FloatToInt, Ty::Int),
             (Ty::Int, "abs") => builtin(Builtin::IntAbs, Ty::Int),
+            (t, "wrapping_neg") if t.is_integer() => builtin(Builtin::Wrapping(Wrap::Neg), t.clone()),
             (Ty::Float, "abs") => builtin(Builtin::FloatAbs, Ty::Float),
             (Ty::Float, "sqrt") => builtin(Builtin::Sqrt, Ty::Float),
             (Ty::Float, "trunc") => builtin(Builtin::Trunc, Ty::Float),

@@ -122,6 +122,11 @@ impl Checker<'_> {
         if scope.private.iter().any(|p| p == name) {
             return format!("`{name}` is in {} but isn't exported: write `export` before it in {}", scope.path, scope.file);
         }
+        // C's `log` is the natural logarithm, and so is std.math's `ln`
+        // (ADR 0114); the nearest name, `log2`, would be wrong.
+        if scope.path == "std.math" && name == "log" {
+            return format!("the natural logarithm is `{alias}.ln`; `{alias}.log2` and `{alias}.log10` take bases 2 and 10");
+        }
         let exported = scope.fns.keys().chain(scope.types.keys()).chain(scope.ctors.keys()).map(|s| s.as_str());
         near_match(name, exported).map(|m| format!("did you mean `{alias}.{m}`?")).unwrap_or_default()
     }

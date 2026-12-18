@@ -148,7 +148,7 @@ fn simple_signatures(ty: &Ty) -> String {
         if *name == "copy" {
             return Some(format!(r#"{{"name":"copy","parameters":"","returns":"{}","mutable":false,"example":"x.copy()"}}"#, ty.name()));
         }
-        if matches!(*name, "min" | "max") && (ty.is_integer() || *ty == Ty::Float) {
+        if matches!(*name, "min" | "max") && (ty.is_integer() || *ty == Ty::Float) || matches!(*name, "wrapping_add" | "wrapping_sub" | "wrapping_mul") && ty.is_integer() {
             let n = ty.name();
             return Some(format!(r#"{{"name":"{name}","parameters":"other: {n}","returns":"{n}","mutable":false,"example":"x.{name}(y)"}}"#));
         }

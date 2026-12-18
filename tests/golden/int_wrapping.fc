@@ -1,0 +1,56 @@
+# Wrapping integer arithmetic (ADR 0114): `wrapping_add`, `wrapping_sub`,
+# `wrapping_mul` and `wrapping_neg` keep the result modulo 2^bits of the
+# receiver's type, two's complement for the signed ones, and never panic;
+# `+`, `-` and `*` still panic on overflow.
+
+# FNV-1a, 64 bits: the hash that needs a multiply modulo 2^64.
+fn fnv1a(s: str) -> u64 {
+    mut h: u64 = 14695981039346656037
+    for b in s.bytes() {
+        h = (h ^ b.to(u64)).wrapping_mul(1099511628211)
+    }
+    h
+}
+
+# SplitMix64's output step on a signed int: shifts are arithmetic, so the
+# high bits are masked off after each one.
+fn splitmix(state: int) -> int {
+    z = state.wrapping_add(-7046029254386353131)
+    a = (z ^ ((z >> 30) & 17179869183)).wrapping_mul(-4658895280553007687)
+    b = (a ^ ((a >> 27) & 137438953471)).wrapping_mul(-7723592293110705685)
+    b ^ ((b >> 31) & 8589934591)
+}
+
+fn noisy(label: str, v: int) -> int {
+    print(label)
+    v
+}
+
+fn main() {
+    max = 9223372036854775807
+    min = -9223372036854775807 - 1
+    # int, modulo 2^64: each end wraps to the other.
+    print(max.wrapping_add(1), min.wrapping_sub(1), min.wrapping_mul(-1), min.wrapping_neg())
+    print(max.wrapping_mul(2), max.wrapping_mul(max), min.wrapping_mul(min), max.wrapping_neg())
+    print(3.wrapping_add(4), 3.wrapping_sub(10), 6.wrapping_mul(-7), 5.wrapping_neg(), 0.wrapping_neg())
+    # Sized integers wrap at their own width.
+    b = 250.to(byte)
+    print(b.wrapping_add(10), 0.to(byte).wrapping_sub(1), b.wrapping_mul(b), b.wrapping_neg())
+    i = 127.to(i8)
+    print(i.wrapping_add(1), i.wrapping_mul(2), (-128).to(i8).wrapping_neg(), (-128).to(i8).wrapping_sub(1))
+    s: i16 = 32767
+    w: u16 = 65535
+    print(s.wrapping_add(1), w.wrapping_add(1), w.wrapping_mul(w))
+    n: i32 = 5
+    m: u32 = 4294967295
+    print(n.wrapping_mul(1000000000), m.wrapping_add(2), m.wrapping_mul(m))
+    u: u64 = 0
+    big: u64 = 18446744073709551615
+    print(u.wrapping_sub(1), big.wrapping_add(1), big.wrapping_mul(big), 1.to(u64).wrapping_neg())
+    # Hashing and random numbers.
+    print(fnv1a(""), fnv1a("a"), fnv1a("hello"))
+    print(splitmix(0), splitmix(1))
+    # The receiver is evaluated before the argument.
+    print(noisy("left", 2).wrapping_sub(noisy("right", 5)))
+    print([1, 2, 3].reduce(max, (acc, x) => acc.wrapping_add(x)))
+}
