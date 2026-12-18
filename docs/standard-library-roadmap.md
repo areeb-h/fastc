@@ -44,11 +44,14 @@ accepted against their exits, without repeating the work.
 ## Detailed backlog
 
 ### SL1 — Math
-round, floor, ceil, trunc, pow, cbrt, hypot, fma, min, max, clamp;
-sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh;
-log, log2, log10, log1p, exp, exp2, expm1; gcd, lcm, isqrt;
-is_nan, is_finite, is_infinite; popcount, leading/trailing zeros, rotations;
-pi, tau, e, inf, nan. Specify integer overflow, float domains, rounding,
+Experimental since 2026-12-18 ([ADR 0115](adr/0115-std-math-and-wrapping-arithmetic.md)):
+`std.math` (pi, tau, e, inf, nan, is_nan, is_finite, is_inf, sqrt, cbrt,
+exp, exp2, ln for log, log2, log10, pow, hypot, fma, copysign, the
+trigonometric and hyperbolic functions, and the rounding functions) and
+wrapping `int` arithmetic; `min` and `max` are methods (ADR 0092).
+Still candidates: clamp, log1p, expm1; gcd, lcm, isqrt, an integer pow;
+checked and saturating arithmetic; popcount, leading/trailing zeros,
+rotations. Specify integer overflow, float domains, rounding,
 NaN and signed-zero behavior before optimization. Constant folding and SIMD
 must preserve the accepted numeric contract.
 

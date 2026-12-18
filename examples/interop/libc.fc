@@ -1,4 +1,5 @@
-# Calling C: libc's strlen and atoi, and libm's pow.
+# Calling C: libc's strlen and atoi, and libm's pow. (std.math, ADR
+# 0115, has `pow`; this shows `extern` blocks.)
 extern "string.h" {
     fn strlen(s: cstr) -> size_t
 }

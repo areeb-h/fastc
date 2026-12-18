@@ -521,7 +521,7 @@ pub(crate) fn lacks(t: &Ty, bits: u8) -> bool {
         Ty::Param(p) => p.bounds & bits != bits,
         Ty::Array(x) | Ty::Opt(x) => lacks(x, bits),
         Ty::Map(k, v) => lacks(k, bits) || lacks(v, bits),
-        Ty::Tuple(ts) => ts.iter().any(|t| lacks(t, bits)),
+        Ty::Tuple(ts) | Ty::Errs(ts) => ts.iter().any(|t| lacks(t, bits)),
         Ty::Record(r) | Ty::Sum(r) => r.args.iter().any(|t| lacks(t, bits)),
         _ => false,
     }

@@ -1,0 +1,30 @@
+# A caught error that may be one of several types is written in a log or
+# a panic's message only when every one of them is Log (ADR 0063): here
+# `Unlogged` is declared without it.
+import std.log
+
+type Unlogged(text: str) without (Log)
+type Plain(code: int)
+
+fn issue(n: int) -> int fails Unlogged | Plain {
+    if n > 5 {
+        fail Unlogged(text: "kept out")
+    }
+    if n < 0 {
+        fail Plain(code: n)
+    }
+    n
+}
+
+fn main() {
+    v = issue(9) catch e {
+        log.info("failed: {e}")
+        print("failed: {e}")
+        0
+    }
+    if v == 0 {
+        issue(1) catch e {
+            panic("failed: {e}")
+        }
+    }
+}

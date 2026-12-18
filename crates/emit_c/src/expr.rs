@@ -568,6 +568,23 @@ impl Gen<'_> {
             let op = if b == Builtin::Min { Cmp::Lt } else { Cmp::Gt };
             return V::plain(format!("({} ? {tb} : {ta})", self.compare(op, ty, &tb, &ta)));
         }
+        if let Builtin::Wrapping(op @ (Wrap::Add | Wrap::Sub | Wrap::Mul)) = b {
+            // ADR 0115: in unsigned 64-bit arithmetic, which wraps without
+            // undefined behavior, then converted back to the type, keeping
+            // the low bits (two's complement, as GCC and Clang define it).
+            let x = self.expr(&args[0]);
+            let y = self.expr(&args[1]);
+            let (ta, tb) = (self.tmp(), self.tmp());
+            let ct = self.ctype(ty);
+            self.line(format!("{ct} {ta} = {};", x.c));
+            self.line(format!("{ct} {tb} = {};", y.c));
+            let op = match op {
+                Wrap::Add => '+',
+                Wrap::Sub => '-',
+                _ => '*',
+            };
+            return V::plain(format!("(({ct})((uint64_t){ta} {op} (uint64_t){tb}))"));
+        }
         match b {
             Builtin::ScratchMark => return V::plain("((int64_t)fc_scratch_mark())"),
             Builtin::ScratchPush => {
@@ -641,6 +658,7 @@ impl Gen<'_> {
                 }
             }
             Builtin::IntWrap => format!("(({})({x}))", self.ctype(ty)),
+            Builtin::Wrapping(Wrap::Neg) => format!("(({})(UINT64_C(0) - (uint64_t)({x})))", self.ctype(ty)),
             Builtin::FloatToInt => format!("fc_to_int({x}, FC_LOC)"),
             Builtin::IntAbs if self.int_bound(&args[0]).is_some_and(|b| b.lo > i64::from(i32::MIN) && b.hi <= i64::from(i32::MAX)) => format!("((int64_t)__builtin_abs((int)({x})))"),
             Builtin::IntAbs if self.abs_is_safe(&args[0]) => format!("((int64_t)__builtin_llabs((long long)({x})))"),
@@ -655,7 +673,8 @@ impl Gen<'_> {
             | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) | Builtin::ArrContains | Builtin::Min | Builtin::Max
             | Builtin::ScratchMark | Builtin::ScratchPush | Builtin::ScratchTake
             | Builtin::TaskCall | Builtin::TaskLast | Builtin::TaskResume | Builtin::TaskCancel
-            | Builtin::TaskDue | Builtin::TaskExpired | Builtin::TaskWait | Builtin::TaskCount => unreachable!(),
+            | Builtin::TaskDue | Builtin::TaskExpired | Builtin::TaskWait | Builtin::TaskCount
+            | Builtin::Wrapping(_) => unreachable!(),
         };
         V::plain(c)
     }

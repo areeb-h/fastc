@@ -409,10 +409,27 @@ impl Checker<'_> {
             cx.must_fail = Some(call.span);
         }
         let v = self.expr(cx, value, None);
+        let hidden = |c: &Self, t: &Ty| crate::args::lacks(t, bound::SHOW) || c.gives_up(t, bound::SHOW).is_some() || c.missing_bounds(t, bound::LOG).is_some();
+        if let (Ty::Errs(members), true) = (&v.ty, hidden(self, &v.ty)) {
+            // One of several errors: each is shown, or named by its type,
+            // on its own.
+            let members = members.clone();
+            let mut arms = Vec::new();
+            for (k, member) in members.iter().enumerate() {
+                let id = self.declare(cx, "_shown", value.span, member.clone(), LocalKind::Pattern, false);
+                cx.locals[id].used = true;
+                let body = if hidden(self, member) {
+                    HExprKind::Str(format!("a value of type {}, which can't be shown", member.name()))
+                } else {
+                    HExprKind::Interp(vec![HPiece::Hole(HExpr { kind: HExprKind::Local(id), ty: member.clone() }, None)])
+                };
+                arms.push(HArm { pat: HPat::Member(k, Box::new(HPat::Bind(id))), guard: None, body: HArmBody::Expr(HExpr { kind: body, ty: Ty::Str }) });
+            }
+            return (HExprKind::Match { scrut: Box::new(v), arms }, Ty::Str);
+        }
         let instead = if v.ty == Ty::Unit {
             "nothing".to_string()
-        } else if crate::args::lacks(&v.ty, bound::SHOW) || self.gives_up(&v.ty, bound::SHOW).is_some()
-            || self.missing_bounds(&v.ty, bound::LOG).is_some() {
+        } else if hidden(self, &v.ty) {
             // A panic's report is an operational diagnostic: what isn't
             // `Log` is named by its type, never written out.
             format!("a value of type {}, which can't be shown", v.ty.name())

@@ -198,6 +198,39 @@
   gaps still open, a performance budget, the security review paths and
   when the Fastc compiler becomes authoritative.
 
+### Added (ADR 0115)
+
+- `std.math` (experimental): C's libm float functions under their C
+  names (`sqrt`, `cbrt`, `exp`, `exp2`, `ln`, `log2`, `log10`, `pow`,
+  `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`,
+  `tanh`, `hypot`, `fma`, `copysign`, and `abs`, `floor`, `ceil`,
+  `round`, `trunc` matching `float`'s methods), constants as functions
+  (`pi()`, `tau()`, `e()`, `inf()`, `nan()`), and `is_nan`, `is_inf`,
+  `is_finite`. Outside a domain a result is NaN or an infinity, as IEEE
+  754 and C say, never a panic; accuracy is the C library's, and release
+  and debug builds give the same results (the C compiler doesn't fold
+  the calls). `math.log` is refused, naming `ln`; `sin` and the others
+  used without an import name std.math.
+- Wrapping integer arithmetic (experimental): `a.wrapping_add(b)`,
+  `wrapping_sub`, `wrapping_mul` and `a.wrapping_neg()` on `int` and the
+  sized integers give the result modulo 2^bits of the receiver's type,
+  for hashes and random number generators; `+`, `-` and `*` still panic
+  on overflow.
+
+### Fixed
+
+- When a call can fail in several ways, `assert … fails` reports the
+  error it failed with by that error's own type: written out when that
+  type is `Show` and `Log`, named otherwise.
+- `Bad(_)` on an opaque type from another module is refused with help
+  naming the pattern that works, `Bad`.
+
+### Changed
+
+- `scripts/install.sh` with `FASTC_VERIFY=attestation` and a GitHub CLI
+  without `gh attestation` (public from 2.49.0) says the CLI is too old
+  and to upgrade it, instead of blaming the archive.
+
 ## 0.2.9 — 2026-12-16
 
 ### Added (ADR 0110 A1)

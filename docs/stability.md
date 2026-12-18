@@ -89,6 +89,7 @@ requirements, none of which the entry has been audited against yet.
 | `array_ends` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0108): `xs.first()`, `xs.last()` (`T?`, refused on `[T?]`) and `xs.flatten()` on `[[T]]` |
 | `array_sort` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0110 A1): `xs.sort()` and `xs.sort(a..b)` in place on a `mut` array `<` orders; not stable |
 | `number_min_max` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0092) |
+| `wrapping_arithmetic` | Experimental | Preview checklist (ADR 0115): `wrapping_add`, `wrapping_sub`, `wrapping_mul` and `wrapping_neg` on `int` and the sized integers, modulo 2^bits; no checked or saturating forms yet |
 | `tuple_assignment` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0102) |
 | `stderr_print` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0081) |
 | `raw_strings` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0114: `"""…"""`, no escapes or interpolation) |
@@ -135,6 +136,7 @@ requirements, none of which the entry has been audited against yet.
 | `io` | Experimental | Preview checklist; blocking, one reader |
 | `json` | Experimental | Preview checklist (ADR 0056) |
 | `log` | Experimental | Preview checklist (ADR 0063); Stable: a second target |
+| `math` | Experimental | Preview checklist (ADR 0115): constants as functions (`pi()`, `e()`, `tau()`, `inf()`, `nan()`), libm's float functions with IEEE results outside their domains, `is_nan`, `is_inf`, `is_finite`; accuracy is the C library's; a second target |
 | `memory` | Experimental | Preview checklist (ADR 0067 O6) |
 | `net` | Preview | Stable: released at Preview, then a second target (ADR 0070); the macOS branches have never been compiled |
 | `process` | Experimental | imports std.json and std.secret, both experimental; Preview checklist (ADR 0074, amended for `env` and `env_secret`; ADR 0099 for `options`); Stable: a second target |
