@@ -1,0 +1,16 @@
+# A lone error type declared `without(Log)` that reaches the end of
+# `main` is named by its type in the report, not written out.
+
+type Unlogged(text: str) without (Log)
+
+fn open(name: str) -> int fails Unlogged {
+    if name == "" {
+        fail Unlogged(text: "hidden-text")
+    }
+    name.count()
+}
+
+fn main() fails Unlogged {
+    print(open("a")?)
+    print(open("")?)
+}

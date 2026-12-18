@@ -273,6 +273,12 @@ test "adds" for (a, b, want) in [
   (`fails Bad`); `Bad(_)` is refused, as in any `match`, with help
   naming `Bad`. Test: `assert_fails_with_opaque_errors_and_error_sets`
   in `crates/cli/tests/testing.rs`.
+- A test whose `?` fails it reports the error by the same rule:
+  written out when its type is `Show` and `Log`, otherwise
+  `error: a value of type T, which can't be shown`, each member of a
+  set on its own; so does an error leaving `main` (ADR 0063, revision
+  2026-12-18). Test:
+  `an_error_leaving_a_test_or_main_is_named_when_it_cant_be_shown`.
 
 **T3, implemented 2026-12-15:**
 - `TestDecl` holds its cases (the pattern and the array literal's

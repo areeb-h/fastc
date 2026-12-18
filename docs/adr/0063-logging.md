@@ -109,6 +109,7 @@ print("Dear {customer.name}")               # allowed: program output is `Show`
   | A response or a decoded body | `Encode`, `Decode` | as its type and views allow |
   | A `std.log` hole | `Log` | refused |
   | A `panic` message's holes | `Log` | refused (section 9) |
+  | The report of an error leaving `main` or a test | `Show` and `Log` | named by its type, not written out (revision 2026-12-18) |
 
   An opaque type, `Secret` among them, prints as `Secret(…)` wherever
   it's shown, as now: that comes from `opaque`, not from `Log`. A
@@ -591,3 +592,17 @@ They promote with `without_constraints` (ADR 0062). The rest of this
 ADR (`checked_logging`, `std.log`) stays experimental until section
 12's cost target is measured on a controlled machine.
 
+### The report of an error leaving `main` or a test (2026-12-18)
+
+The report written to stderr when an error reaches the end of `main` or
+of a test is an operational diagnostic, so it follows the rule
+`assert … fails` follows (ADR 0093 T2): an error whose type isn't
+`Show` or `Log` (declared `without(…)`, holding such a type, with
+`visible:` rules, or opaque outside its module) is named by its type,
+`error: a value of type T, which can't be shown`, and each member of a
+set of errors on its own; other errors are written out as before. The
+checker records which (`HProgram::unshown_errors`) and the C backend
+writes the name. Tests: goldens `fail_main_unshown` and
+`fail_main_unlogged`;
+`an_error_leaving_a_test_or_main_is_named_when_it_cant_be_shown` in
+`crates/cli/tests/testing.rs`.

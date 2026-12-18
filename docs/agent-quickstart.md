@@ -548,7 +548,8 @@ Expected output of fastc run: 5. fastc test app.fc prints `2 passed, 0 failed, i
 `test "name" { … }` sits at the top level of any file and sees its private functions; `run` and
 `build` leave tests out, `check` checks the file's tests. `assert cond` or `assert cond, message`
 panics when false; for `==`, `!=`, `<`, `<=`, `>`, `>=` the report shows both sides' values. `?`
-works in a test: an error fails it. Each test runs in its own process, in debug mode (sanitizers
+works in a test: an error fails it, its report naming the error's type instead of writing it out
+when the type isn't `Show` and `Log`, as for an error leaving `main`. Each test runs in its own process, in debug mode (sanitizers
 and leak tracker) unless `--release`; `--filter text`, `--timeout seconds` (default 10) and `--json`.
 `--verbose` (`-v`) lists every test with its time, then the three slowest. A module name selects
 its file as `import` finds it: `fastc test geo.shapes` runs geo/shapes.fc. To test that a call

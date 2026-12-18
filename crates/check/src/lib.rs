@@ -69,6 +69,7 @@ mod builtins;
 pub mod linear;
 mod record;
 mod region;
+mod report;
 mod sealed;
 mod predicate;
 mod sql_block;
@@ -217,6 +218,9 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     c.check_route_tables(&fns);
     let served = c.write_api(&mut fns);
     c.name_overloads(&mut fns);
+    let roots = prog.fns.iter().enumerate()
+        .filter(|&(i, f)| i == main && c.fn_index.contains_key("main") || fastc_syntax::testing::is_test_function(&f.name));
+    let unshown_errors = c.unshown_errors(&fns, roots.map(|(i, _)| (i, 0)).collect::<Vec<_>>());
     let fns = if c.diags.is_empty() {
         let _p = profile::phase("check.generic");
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
@@ -251,7 +255,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     };
     if c.diags.is_empty() {
         c.record_layouts();
-        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements };
+        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors };
         let defunctionalizing = profile::phase("check.defunc");
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());

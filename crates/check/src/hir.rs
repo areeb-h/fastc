@@ -354,6 +354,9 @@ pub struct HProgram {
     /// Every `table` record (ADR 0083 section 10), as `fastc symbols`
     /// lists them.
     pub tables: Vec<HTable>,
+    /// By the name of `main` or a test, the type each of its errors is
+    /// named by in the report of one leaving it, if it isn't written out.
+    pub unshown_errors: std::collections::HashMap<String, Vec<Option<String>>>,
 }
 
 /// A record bound to a table: its type, database, table and key column.

@@ -621,3 +621,89 @@ FAIL errs_test.fc:17 unlogged
     assert!(err.contains("error: Bad is opaque, so its fields are matched only in its own module"), "{err}");
     assert!(err.contains("help: match the type alone: `Bad`"), "{err}");
 }
+
+/// An error leaving a test or `main` is written out in the report only
+/// when its type is Show and Log; otherwise the report names its type,
+/// as `assert … fails` does. Other members of the same set are written
+/// out as before.
+#[test]
+fn an_error_leaving_a_test_or_main_is_named_when_it_cant_be_shown() {
+    let f = Fixture::new("unshown");
+    f.write("errs.fc", r#"export type Bad(code: int) sealed opaque
+export type Plain(code: int)
+export type Unlogged(text: str) without (Log)
+export type Unshown(text: str) without (Show)
+export type Viewer(id: int)
+export type Profile(id: int, email: str) json(visible: [email: owner])
+
+fn owner(v: Viewer, p: Profile) -> bool = v.id == p.id
+
+export fn check(n: int) -> int fails Bad | Plain | Unlogged | Unshown | Profile {
+    if n == 1 { fail Bad(code: n) }
+    if n == 2 { fail Plain(code: 2) }
+    if n == 3 { fail Unlogged(text: "hidden-text") }
+    if n == 4 { fail Unshown(text: "hidden-text") }
+    if n == 5 { fail Profile(id: 5, email: "hidden-text") }
+    n
+}
+"#);
+    f.write("errs_test.fc", r#"import errs.{check}
+
+test "opaque" {
+    check(1)?
+}
+
+test "plain" {
+    check(2)?
+}
+
+test "unlogged" {
+    check(3)?
+}
+
+test "unshown" {
+    check(4)?
+}
+
+test "visible" {
+    check(5)?
+}
+"#);
+    f.write("lone_test.fc", r#"type Unlogged(text: str) without (Log)
+
+fn open(name: str) -> int fails Unlogged {
+    if name == "" {
+        fail Unlogged(text: "hidden-text")
+    }
+    name.count()
+}
+
+test "lone" {
+    open("")?
+}
+"#);
+    let named = |t: &str| format!("error: a value of type {t}, which can't be shown");
+    for mode in [&["test", "."][..], &["test", ".", "--release"]] {
+        let (code, out, err) = f.fastc(".", mode);
+        assert_eq!(code, 1, "{mode:?}: {out}{err}");
+        assert!(out.contains("0 passed, 6 failed, in 2 files"), "{mode:?}: {out}");
+        for t in ["Bad", "Unlogged", "Unshown", "Profile"] {
+            assert!(out.contains(&named(t)), "{mode:?}: {out}");
+        }
+        assert_eq!(out.matches(&named("Unlogged")).count(), 2, "{mode:?}: {out}");
+        assert!(out.contains("error: Plain(code: 2)"), "{mode:?}: {out}");
+        assert!(!out.contains("hidden-text") && !err.contains("hidden-text"), "{mode:?}: {out}{err}");
+    }
+    // `main`, built with the module it imports.
+    for (n, report) in [(1, named("Bad")), (2, "error: Plain(code: 2)".to_string()), (3, named("Unlogged")),
+        (4, named("Unshown")), (5, named("Profile"))] {
+        f.write("main.fc", &format!("import errs.{{check, Bad, Plain, Unlogged, Unshown, Profile}}\n\n\
+            fn main() fails Bad | Plain | Unlogged | Unshown | Profile {{\n    print(check({n})?)\n}}\n"));
+        for mode in [&["run", "main.fc"][..], &["run", "--debug", "main.fc"]] {
+            let (code, out, err) = f.fastc(".", mode);
+            assert_eq!(code, 1, "{mode:?} {n}: {out}{err}");
+            assert_eq!(err.lines().next(), Some(report.as_str()), "{mode:?} {n}: {err}");
+            assert!(!err.contains("hidden-text"), "{mode:?} {n}: {err}");
+        }
+    }
+}
