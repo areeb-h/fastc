@@ -31,6 +31,9 @@ impl Gen<'_> {
                 let id = self.expr(&args[0]);
                 if linked {
                     self.line(format!("fc_task_cancel({});", id.c));
+                } else {
+                    // No task table: the id is still a value the loop made.
+                    self.line(format!("(void)({});", id.c));
                 }
                 V::plain("/* nothing */")
             }

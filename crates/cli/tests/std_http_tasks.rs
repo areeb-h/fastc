@@ -166,6 +166,60 @@ fn sleeping_handlers_overlap_and_others_are_answered_meanwhile() {
     assert!(started.elapsed() < Duration::from_secs(2), "the sleeps took {:?}", started.elapsed());
 }
 
+/// A handler lambda whose call's argument sleeps runs as a task of its own,
+/// not in the server loop: the sleeps overlap, what it captures stays alive
+/// while it is parked, and a cancelled one releases it (a debug build).
+#[test]
+fn a_sleep_in_a_handler_calls_argument_still_overlaps() {
+    let source = APP
+        .replace("fn app(r: Request) -> Response = match r.path {\n    \"/now\" => text(200, \"now\")\n    _ => nap(r)\n}\n",
+            "fn slow(r: Request, tag: str) -> str {\n    sleep(milliseconds(env(\"NAP_MS\")))\n    print(\"finished {r.path}\")\n    \"{tag} {r.path}\"\n}\n")
+        .replace("    count = env(\"COUNT\")\n", "    count = env(\"COUNT\")\n    tag = \"slept at\".repeat(1)\n")
+        .replace("serve(l, app)", "serve(l, r => text(200, slow(r, tag)))")
+        .replace("serve_count(l, count, app)", "serve_count(l, count, r => text(200, slow(r, tag)))");
+    assert!(source.contains("text(200, slow(r, tag))") && source.contains("tag = ") && !source.contains("fn app("));
+    let server = start_source("nested", &source, true, 300, 3);
+    let gone = send(server.port, "/gone");
+    std::thread::sleep(Duration::from_millis(100));
+    drop(gone);
+    let started = Instant::now();
+    let sleepers: Vec<TcpStream> = (0..3).map(|i| send(server.port, &format!("/nap{i}"))).collect();
+    for (i, s) in sleepers.into_iter().enumerate() {
+        let got = answer(s);
+        assert!(got.starts_with("HTTP/1.1 200") && got.ends_with(&format!("slept at /nap{i}")), "{got}");
+    }
+    // One worker: three 300 ms sleeps one after another would take 0.9 s.
+    assert!(started.elapsed() < Duration::from_millis(700), "the sleeps took {:?}", started.elapsed());
+    let out = server.finish();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "exit {:?}\n{stdout}\n{stderr}", out.status);
+    let mut finished: Vec<&str> = stdout.lines().filter(|l| l.starts_with("finished ")).collect();
+    finished.sort();
+    assert_eq!(finished, ["finished /nap0", "finished /nap1", "finished /nap2"], "{stdout}");
+}
+
+/// The same through a function value chosen at run time: the dispatch's
+/// variant that does more than call a function runs as the task.
+#[test]
+fn a_sleep_in_a_chosen_handlers_argument_still_overlaps() {
+    let source = APP
+        .replace("fn app(r: Request) -> Response = match r.path {\n    \"/now\" => text(200, \"now\")\n    _ => nap(r)\n}\n",
+            "fn slow(r: Request) -> str {\n    sleep(milliseconds(env(\"NAP_MS\")))\n    \"slept at {r.path}\"\n}\n\nfn quick(r: Request) -> Response = text(200, \"quick\")\n")
+        .replace("    count = env(\"COUNT\")\n", "    count = env(\"COUNT\")\n    h = if count > 1000 then quick else (r => text(200, slow(r)))\n")
+        .replace("serve(l, app)", "serve(l, h)")
+        .replace("serve_count(l, count, app)", "serve_count(l, count, h)");
+    assert!(source.contains("serve(l, h)") && source.contains("h = if") && !source.contains("fn app("));
+    let server = start_source("chosen", &source, false, 300, -1);
+    let started = Instant::now();
+    let sleepers: Vec<TcpStream> = (0..3).map(|i| send(server.port, &format!("/nap{i}"))).collect();
+    for (i, s) in sleepers.into_iter().enumerate() {
+        let got = answer(s);
+        assert!(got.starts_with("HTTP/1.1 200") && got.ends_with(&format!("slept at /nap{i}")), "{got}");
+    }
+    assert!(started.elapsed() < Duration::from_millis(700), "the sleeps took {:?}", started.elapsed());
+}
+
 #[test]
 fn a_client_that_goes_away_cancels_its_handler_and_nothing_leaks() {
     // A debug build: ASan, UBSan and the leak tracker check the cancelled

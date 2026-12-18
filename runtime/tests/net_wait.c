@@ -70,6 +70,12 @@ static int fine_attempt(long nr, int fd, struct epoll_event *events, int limit,
 #endif
 #define epoll_wait(fd, events, limit, ms) attempt(fd, events, limit, ms, 0)
 #define clock_gettime fake_clock
+/* How the kernel refuses epoll_pwait2: missing (ENOSYS), or refused by a
+   seccomp or LSM policy (net_wait_eperm.c, net_wait_eacces.c). */
+#ifndef WAIT_REFUSAL
+#define WAIT_REFUSAL ENOSYS
+#endif
+
 #include "../../std/net.c"
 #undef clock_gettime
 #undef epoll_wait
@@ -116,7 +122,7 @@ int main(void) {
     BEGIN({550000, EINTR, 560000, 1});
     fastc_net_bound_next_wait(550);
     assert(fastc_net_wait(9, 2) == 0 && consumed == count);
-    BEGIN({2500000, ENOSYS, 550000, 1}, {2, EINTR, 1100000, 0}, {1, 0, 0, 0});
+    BEGIN({2500000, WAIT_REFUSAL, 550000, 1}, {2, EINTR, 1100000, 0}, {1, 0, 0, 0});
     fastc_net_bound_next_wait(2500);
     expected_batch = 17;
     fastc_net_bound_next_batch(expected_batch);

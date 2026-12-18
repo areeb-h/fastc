@@ -146,7 +146,15 @@ fn emit_whole(prog: &HProgram, src_path: &str, options: EmitOptions,
     let proofs = Proofs::of(prog, options);
     drop(proving);
     let _p = fastc_check::profile::phase("emit.functions");
-    emit_partition(prog, src_path, options, paths, None, &views, &proofs, frame_metadata)
+    emit_partition(prog, src_path, options, paths, Unit::Whole { frame_metadata }, &views, &proofs)
+}
+
+/// What one call of `emit_partition` writes: the whole program, with or
+/// without the research frame metadata, or one experimental unit of it.
+#[derive(Clone, Copy)]
+enum Unit<'a> {
+    Whole { frame_metadata: bool },
+    Part { owners: &'a [usize], unit: usize },
 }
 
 /// What the ownership facts, computed once per emission for this program,
@@ -256,12 +264,16 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
     let proofs = Proofs::of(prog, options);
     Some((0..count).map(|unit| emit_partition(prog, src_path, options, paths,
-        Some((owners, unit)), &views, &proofs, false)).collect())
+        Unit::Part { owners, unit }, &views, &proofs)).collect())
 }
 
 fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
-    paths: &HashMap<String, String>, partition: Option<(&[usize], usize)>,
-    views: &[string_match::ViewDecision], proofs: &Proofs, frame_metadata: bool) -> String {
+    paths: &HashMap<String, String>, unit: Unit<'_>,
+    views: &[string_match::ViewDecision], proofs: &Proofs) -> String {
+    let (partition, frame_metadata) = match unit {
+        Unit::Whole { frame_metadata } => (None, frame_metadata),
+        Unit::Part { owners, unit } => (Some((owners, unit)), false),
+    };
     let mut g = Gen::new(prog, src_path, options, partition.is_some(), views);
     g.proofs = proofs.clone();
     let mut protos = String::new();

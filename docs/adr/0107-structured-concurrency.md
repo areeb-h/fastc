@@ -977,12 +977,20 @@ built and measured are below, and the rest is listed at the end.
   called directly, as before. One that can is started on a stack task
   record and stepped at once; if it finishes, that was the whole cost. If
   it suspends, it moves into a bounded per-worker table (`FC_TASK_MAX`,
-  1,024: section 7's `max_in_flight`, not yet a std.http option), takes a
+  1,024; std.http's `max_in_flight` option sets a lower limit), takes a
   reference to each argument (generated `__reparam`), and its connection
   reads nothing more until it is answered, so answers keep their order.
   A call through a function value calls the variant's function directly
   as the task (`crates/check/src/task_dispatch.rs`), with no frame for the
-  dispatch.
+  dispatch, when the variant is one call whose arguments call nothing;
+  otherwise the whole dispatch is the task. A lambda passed straight to
+  `serve` that does more than that is lifted into a function of its own
+  (`crates/check/src/specialize.rs`) rather than inlined into the server
+  loop, so a sleep in, say, `r => text(200, slow(r))` parks the request
+  and never stops the loop.
+- **Refused waits.** Where seccomp or an LSM refuses `epoll_pwait2` (EPERM or
+  EACCES, as container profiles may), a worker falls back to
+  `epoll_wait` as it does when the kernel lacks it (ENOSYS).
 - **Per task:** its cancellation flag, its timer (on the
   `task_timers.h` heap), the region allocator (O5) and std.log's request
   context are swapped in while it runs. std.json's scratch stack is

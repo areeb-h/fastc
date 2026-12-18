@@ -894,6 +894,9 @@ Timeouts and byte ceilings must be positive. These limits exclude buffers and ap
 Insufficient room or an unbounded recursive suspension chain gives 503 with `Retry-After: 1`.
 Expiry while parked cancels the handler and attempts a 504 before closing. Running steps cannot be interrupted.
 A timeout does not undo effects. Never retry a write solely because the client received a timeout.
+Parked slots are shared by every route of a worker: clients that keep 1,024 slow requests parked get
+others 503 until the handler timeout ends them, so a public server sets a short `handler_timeout_ms`
+and limits clients in front of it.
 A port in use fails with `AddressInUse`, from `listen` or `serve_workers`; no other process can share the port. To bind before serving, for example to learn the port chosen for port 0 or to report a taken port before opening anything, `w = listen_workers(address, port, workers: 0)?` binds the workers' sockets, `port(w)` gives the port, and `serve_workers_on(w, setup)` or `serve(routes: …, state: …, errors: …, listener: w)` serves them; don't probe a port by binding and closing it first, which races another process. `handler: fn(Request) -> Response`, usually a lambda reading your state:
 `serve(l, r => app(db, r))`. `Request(method, path, query, headers: [(str, str)], body: [byte])`, header
 names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /

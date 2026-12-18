@@ -516,7 +516,8 @@ static inline __attribute__((unused)) int fastc_net_wait(int poller, int timeout
 #else
     struct epoll_event evs[FASTC_NET_MAX_EVENTS];
 #ifdef SYS_epoll_pwait2
-    /* A worker remembers when its kernel lacks epoll_pwait2. */
+    /* A worker remembers when its kernel lacks epoll_pwait2, or a seccomp
+       or LSM policy (a container's default profile) refuses it. */
     static _Thread_local bool fine = true;
 #endif
 #endif
@@ -538,7 +539,7 @@ static inline __attribute__((unused)) int fastc_net_wait(int poller, int timeout
 #endif
         if (n >= 0) break;
 #if !defined(__APPLE__) && defined(SYS_epoll_pwait2)
-        if (bound >= 0 && fine && errno == ENOSYS) {
+        if (bound >= 0 && fine && (errno == ENOSYS || errno == EPERM || errno == EACCES)) {
             fine = false;
         } else
 #endif

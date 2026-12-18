@@ -7,11 +7,13 @@
 //! each variant that only calls a function gets its own `task_call` of
 //! that function: one that can't suspend is called directly, with no
 //! frame, and one that can is the task. A variant whose body does more
-//! than call a function still runs the whole dispatch as the task.
+//! than call a function, or whose call's arguments call a function, still
+//! runs the whole dispatch as the task.
 
 use crate::hir::*;
 use crate::specialize::remap;
 use crate::visit::by_mut::{walk_block, NodeMut};
+use crate::visit::by_ref::{walk_expr, Node};
 
 /// Rewrites the task calls of every function before `first_dispatch` whose
 /// call is to one of the dispatch functions from there on.
@@ -81,11 +83,25 @@ fn split(fns: &[HFn], first_dispatch: usize, locals: &mut Vec<Local>, call: &HEx
     Some(HExpr { kind: HExprKind::Inline { binds, body: Box::new(matched) }, ty: ty.clone() })
 }
 
-/// Whether `e`, under the binds of its lambda's parameters, is one call.
-fn only_calls(e: &HExpr) -> bool {
+/// Whether `e`, under the binds of its lambda's parameters, is one call
+/// whose arguments and binds call nothing. The arguments and binds are
+/// evaluated by the caller before the task starts, so a call among them
+/// (one that could sleep) must run inside the whole dispatch's task.
+pub(crate) fn only_calls(e: &HExpr) -> bool {
     match &e.kind {
-        HExprKind::Inline { body, .. } => only_calls(body),
-        HExprKind::Call(..) => true,
+        HExprKind::Inline { binds, body } => binds.iter().all(|(_, x)| calls_nothing(x)) && only_calls(body),
+        HExprKind::Call(_, args) => args.iter().all(calls_nothing),
         _ => false,
     }
+}
+
+/// Whether evaluating `e` calls no function, Fastc or external.
+fn calls_nothing(e: &HExpr) -> bool {
+    let mut none = true;
+    walk_expr(e, &mut |n| {
+        if let Node::Expr(HExpr { kind: HExprKind::Call(..) | HExprKind::ExternCall(..), .. }) = n {
+            none = false;
+        }
+    });
+    none
 }
