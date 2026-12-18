@@ -14,6 +14,12 @@
 - `bench/function_values/run.py` is ADR 0008's exit check, under GCC and
   Clang; it is met (`docs/performance/2026-12-18-function-values.md`).
   `function_values` stays experimental until its promotion batch.
+- Hardening: a call through a function value reaching a tag no function
+  has traps in release builds and panics with its location in debug
+  builds (a compiler bug); debug builds also check that a value's stored
+  entry is its function's, and a function type's zero value holds an
+  entry that panics instead of NULL. The exit check is still met
+  (`docs/performance/2026-12-18-function-values.md`).
 
 ### Bounded HTTP request tasks (experimental, ADR 0107 C2)
 

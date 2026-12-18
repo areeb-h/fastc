@@ -223,6 +223,7 @@ on that chain each time. So, extending point 2:
   code in `crates/emit_c` that leaves out a check (the C compiler's range
   check before the jump table), it needs the security review of
   `docs/security-guidelines.md` section 8 before merging to `main`.
+  (Superseded by the hardening below: the default now traps.)
 - Programs without function values get the same C.
 - Tests: `tests/golden/fn_values_entries.fc` (five or more functions of a
   type, capturing, returning nothing and failing, and a four-function
@@ -249,3 +250,57 @@ With the exit check met, `function_values` is eligible for Preview
 (ADR 0070, section 5). Its level in `docs/capabilities-v1.json` and
 `docs/stability.md` doesn't change here: the promotion is its own batch.
 
+### Hardening after the security review, 2026-12-18
+
+The review of `10ec997` found no Fastc program that makes a function value
+with a tag no function has or an entry that isn't its tag's, and
+recommended hardening, which `8ad24e0` does:
+
+- The default of a dispatch `switch` naming every variant, and of an
+  entry's match on its own parameter (only that match, of the entry's
+  own type), is `FC_FN_TAG_INVALID` (`runtime/include/fastc/rt.h`): in
+  debug builds a panic saying an invalid function value tag was reached,
+  a compiler bug, with the location and the C function; in release
+  builds `__builtin_trap()`, which keeps one compare and branch before
+  the jump table instead of leaving the range check out.
+- In debug builds the dispatch of a type holding its entry first checks
+  that the stored entry is its tag's entry (a table of the entries by
+  tag), so a tag out of range, another function's entry and a NULL entry
+  each panic with the location. Release builds call through the entry
+  unchecked, as before: no release cost.
+- A type holding its entry gets an entry for its zero value
+  (`fcfnN_zero_entry`), which panics and is never called; the zero values
+  of the type, and of records, sums (in their first variant) and tuples
+  holding it inline, hold it, and an unwound resumable function returns
+  its type's zero value rather than zeroed bytes. So no value the
+  compiler makes holds a NULL entry.
+- Tests: `crates/cli/tests/function_entries.rs` (generated C changed
+  before compiling, to show each debug panic and the release trap; a
+  dispatch that can suspend keeping its `switch`; a value held across
+  each cancelled resume point; one entry type captured by another),
+  `crates/emit_c/tests/function_dispatch.rs` (the check, the zero values,
+  separate translation units holding no entries).
+
+**The bound still holds with the trap** (`bench/function_values/run.py
+--runs 30`, the same machine, pinned to CPU 3, load average median 8.6,
+at `8ad24e0`; wall time, 5th–95th percentile; CPU time agrees,
+`docs/performance/2026-12-18-function-values.md`):
+
+| | GCC | Clang |
+|---|---|---|
+| kernel | 1.00 (0.94–1.04) met | 1.01 (0.98–1.09) met |
+| router | 0.96 (0.88–1.00) met | 1.05 (0.96–1.10) met |
+
+So the trap is kept; `__builtin_unreachable()` would have been kept only
+if the trap missed the bound and it met it, and it was not measured
+again.
+
+**What remains.** A function value's entry is a code pointer, and it lives
+wherever the value does: in arrays, maps, records and captures on the
+heap. Only the variant's constructor writes it, and no Fastc program
+writes a value's bytes otherwise, so a wrong entry needs memory
+corruption from outside the language (C reached through `extern`, or a
+compiler or runtime bug). A release build calls whatever entry is stored,
+as C calls a function pointer; it has no control-flow integrity check.
+Types with four or fewer functions hold no pointer, and their release
+dispatch traps on any tag it doesn't know.

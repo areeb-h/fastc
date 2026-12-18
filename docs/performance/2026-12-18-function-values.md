@@ -6,7 +6,9 @@ in `bench/function_values/README.md`), before and after commit `10ec997`
 Raw samples, every run with its wall time, CPU time, load average and
 output: `2026-12-18-function-values/before-8b77193.json` (the compiler
 built from `8b77193`, run against the programs of `10ec997` with
-`--fastc`) and `2026-12-18-function-values/after-10ec997.json` (also
+`--fastc`) and `2026-12-18-function-values/after-10ec997.json`. A third
+run, after the hardening of `8ad24e0` (below), is
+`2026-12-18-function-values/after-8ad24e0.json` (also
 `bench/function_values/samples.json`, whose table is
 `bench/function_values/results.md`).
 
@@ -114,6 +116,61 @@ sees which value it is, the call through the entry is direct and inlined
 compilers). The `unreachable` default went in too, for every dispatch
 switch naming every variant; alone, at 20 rounds, it didn't move Clang's
 router (1.178× and 1.197× in two runs, against 1.178× before).
+
+## After the hardening of `8ad24e0`
+
+A security review of `10ec997` found no Fastc program that makes a
+function value with a wrong tag or entry, and recommended hardening,
+which `8ad24e0` ("Harden calls through function values with stored
+entries") does:
+
+- The default of a dispatch `switch` naming every function, and of an
+  entry's match on its own function, is `FC_FN_TAG_INVALID`
+  (`runtime/include/fastc/rt.h`) instead of `__builtin_unreachable()`:
+  a panic naming the location and the C function in debug builds,
+  `__builtin_trap()` in release builds. The C compiler keeps one compare
+  and branch to the trap before its jump table, where `unreachable` let it
+  drop the range check.
+- Debug builds check, in the dispatch, that the stored entry is the
+  entry of the value's tag (which also catches a NULL entry); release
+  builds call through it unchecked, as before.
+- A function type's zero value holds an entry that panics instead of
+  NULL; nothing calls it.
+
+The release dispatch through a stored entry is unchanged by this, so the
+router's measured path is the same; the trap is in the kernel's
+three-function `switch` and in the four-function types. Measured the same
+way, 30 rounds, pinned to CPU 3, one-minute load average median 8.6 (max
+11.6), GCC 13.3.0 and Clang 18.1.3:
+
+| Program | CC | Wall | CPU |
+|---|---|---|---|
+| kernel_value | gcc | 0.997 (0.938–1.044) met | 0.998 (0.985–1.009) met |
+| kernel_value | clang | 1.006 (0.977–1.087) met | 1.000 (0.990–1.018) met |
+| **router_value** | gcc | **0.961 (0.881–0.995) met** | **0.961 (0.943–0.970) met** |
+| **router_value** | clang | **1.054 (0.962–1.099) met** | **1.056 (1.033–1.087) met** |
+| router_table | gcc | 0.786 (0.730–0.845) met | 0.794 (0.776–0.806) met |
+| router_table | clang | 0.943 (0.863–0.994) met | 0.945 (0.924–0.969) met |
+| router_map | gcc | 1.003 (0.931–1.051) met | 1.010 (0.992–1.028) met |
+| router_map | clang | 1.048 (0.962–1.094) met | 1.055 (1.036–1.078) met |
+| router_ints (no function values) | gcc | 1.066 (1.004–1.127) met | 1.066 (1.056–1.087) met |
+| router_ints (no function values) | clang | 1.098 (1.016–1.141) met | 1.102 (1.074–1.127) met |
+
+**Verdict: both checks still met under GCC and Clang** with the trap, in
+wall and CPU time, every 95th percentile at most 1.10. So the trap stays,
+and `__builtin_unreachable()` was not measured again: it would only be
+kept if the trap missed the bound and it met it. (At `10ec997`, removing
+the range check alone didn't move Clang's router, above.)
+
+What the hardening does not change: a value's entry is a code pointer
+kept in heap memory (an array, a map, a record or a captured value holds
+the function value, entry included), and a release build calls whatever
+is stored there. Only the variant's constructor writes it, and no Fastc
+program writes the bytes of a value otherwise, so reaching a wrong entry
+needs memory corruption from outside the language (C reached through
+`extern`, or a compiler or runtime bug). That is the exposure a C
+function pointer has; release builds have no control-flow integrity check
+for it.
 
 ## Not measured
 
