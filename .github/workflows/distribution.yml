@@ -37,13 +37,13 @@ jobs:
           sha256sum fastc-linux-x86_64.tar.gz > fastc-linux-x86_64.tar.gz.sha256
       - run: python3 scripts/release-footprint.py > dist/footprint.json
       - run: cat dist/footprint.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: distribution-diagnostics
           path: dist/
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fastc-linux-x86_64
           path: dist/
