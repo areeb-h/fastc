@@ -47,12 +47,20 @@ impl Checker<'_> {
             for a in &given.named {
                 self.expr(cx, a.value, None);
             }
-            self.err(span, format!("`{name}` needs its first argument by position or by name, to choose which `{name}`"),
-                format!("there's one for {}", self.overload_types(idx, "or")));
+            let types = self.overload_types(idx, "or");
+            if let Some(&i) = by_name.first() {
+                // Several call their first parameter by the name given.
+                let label = &self.sigs[i].params[0].0;
+                self.err(span, format!("`{name}` needs its first argument by position: more than one `{name}` calls it `{label}`"),
+                    format!("there's one for {types}"));
+            } else {
+                self.err(span, format!("`{name}` needs its first argument by position or by name, to choose which `{name}`"),
+                    format!("there's one for {types}"));
+            }
             return err;
         };
         let recv = self.expr(cx, first, None);
-        let given = Args { positional: rest.to_vec(), named: given.named, expected: given.expected, targs: given.targs };
+        let given = Args { positional: rest.to_vec(), named: given.named, expected: given.expected, targs: given.targs, first: true };
         match self.chosen(idx, name, recv, first.span) {
             Some((i, recv)) => self.call_resolved(cx, i, name, Some(recv), &given, span),
             None => {

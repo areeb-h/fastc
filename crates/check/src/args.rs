@@ -20,6 +20,10 @@ pub(crate) struct Args<'e> {
     /// Explicit type arguments, `f[int](…)` (ADR 0058), and where they're
     /// written.
     pub targs: Option<(Vec<Ty>, Span)>,
+    /// The receiver is the call's first argument, written by position,
+    /// as a call of functions sharing a name gives it (ADR 0058), not a
+    /// value before a dot: messages count it as an argument.
+    pub first: bool,
 }
 
 impl Checker<'_> {
@@ -89,10 +93,13 @@ impl Checker<'_> {
         }
         let mut expected_used = generics.is_empty();
         let skip = usize::from(recv.is_some());
+        // What messages count: the receiver too, when it was written as
+        // the first argument.
+        let (shown, method) = (usize::from(given.first), skip == 1 && !given.first);
         let mut slots: Vec<Option<usize>> = vec![None; params.len()];
         let mut ok = true;
         if skip + args.len() > params.len() {
-            self.err(span, count_message(name, params.len() - skip, args.len(), skip == 1), "");
+            self.err(span, count_message(name, params.len() - skip + shown, args.len() + shown, method), "");
             ok = false;
         } else {
             for k in 0..args.len() {
@@ -101,17 +108,17 @@ impl Checker<'_> {
         }
         for (n, a) in named.iter().enumerate() {
             match params.iter().position(|(p, _)| p == a.label) {
-                Some(j) if j < skip => {
+                Some(j) if j < skip && !given.first => {
                     self.err(a.span, format!("`{}` is the value before the dot", a.label), "");
                     ok = false;
                 }
-                Some(j) if slots[j].is_some() => {
+                Some(j) if j < skip || slots[j].is_some() => {
                     self.err(a.span, format!("`{}` is given twice", a.label), "give each argument once");
                     ok = false;
                 }
                 Some(j) => slots[j] = Some(args.len() + n),
                 None => {
-                    let names = params[skip..].iter().map(|(p, _)| p.as_str());
+                    let names = params[skip - shown..].iter().map(|(p, _)| p.as_str());
                     let help = near_match(a.label, names.clone()).map(|m| format!("did you mean `{m}`?"))
                         .unwrap_or_else(|| format!("its parameters are {}", names.map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ")));
                     self.err(a.span, format!("`{name}` has no parameter `{}`", a.label), help);
@@ -124,7 +131,7 @@ impl Checker<'_> {
         if ok && !missing.is_empty() {
             let has_defaults = (0..params.len()).any(|j| self.param_defaults.contains_key(&(idx, j)));
             if named.is_empty() && !has_defaults {
-                self.err(span, count_message(name, params.len() - skip, args.len(), skip == 1), "");
+                self.err(span, count_message(name, params.len() - skip + shown, args.len() + shown, method), "");
             } else {
                 let list = missing.iter().map(|&j| format!("`{}`", params[j].0)).collect::<Vec<_>>().join(", ");
                 let add = missing.iter().map(|&j| format!("{}: …", params[j].0)).collect::<Vec<_>>().join(", ");

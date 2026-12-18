@@ -107,7 +107,7 @@ impl Checker<'_> {
                 return None;
             }
             let v = self.expr(cx, first, None);
-            let alone = Args { positional: Vec::new(), named: Vec::new(), expected: given.expected.clone(), targs: None };
+            let alone = Args { positional: Vec::new(), named: Vec::new(), expected: given.expected.clone(), targs: None, first: false };
             return Some(self.call_resolved(cx, idx, name, Some(v), &alone, span));
         }
         let secret = recv.as_ref()?;

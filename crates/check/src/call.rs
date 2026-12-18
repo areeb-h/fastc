@@ -107,7 +107,7 @@ impl Checker<'_> {
                 }
             }
         }
-        let given = Args { positional, named, expected: expected.cloned(), targs: targs.clone() };
+        let given = Args { positional, named, expected: expected.cloned(), targs: targs.clone(), first: false };
         let (args, named) = (&given.positional, &given.named);
         if !by_position {
             for a in args {
@@ -241,7 +241,7 @@ impl Checker<'_> {
                 if let Some(scope) = self.modules.get(alias) {
                     if let Some(&idx) = scope.fns.get(name) {
                         let targs = self.explicit_targs(written);
-                        let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs };
+                        let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs, first: false };
                         if let Some(method) = self.route_method(idx) {
                             return self.route_call(cx, idx, method, &format!("{alias}.{name}"), &given, span);
                         }
@@ -334,7 +334,7 @@ impl Checker<'_> {
         match (given_targs, ufcs) {
             (true, Some(idx)) => {
                 let targs = self.explicit_targs(written);
-                let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs };
+                let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs, first: false };
                 return self.call_resolved(cx, idx, name, Some(r), &given, span);
             }
             (true, None) => {
@@ -496,7 +496,7 @@ impl Checker<'_> {
         }
         // UFCS: `x.f(a)` calls a free function `f(x, a)` whose first parameter is x's type.
         if let Some(idx) = ufcs {
-            let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs: None };
+            let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs: None, first: false };
             return self.call_resolved(cx, idx, name, Some(r), &given, span);
         }
         for a in args {

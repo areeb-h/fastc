@@ -13,6 +13,13 @@
   errors, the second and third repeating the first; the help about
   arguments that share a type parameter now appears only when the
   conflict is with another argument.
+- A call of a name several functions share counts its first argument
+  as an argument in messages: `area(c, 2.0)` says "`area` takes 1
+  argument, but 2 were given", not "0 arguments after the receiver";
+  `size(3, n: 4)` says "`n` is given twice", not "the value before the
+  dot"; and an unknown label lists every parameter. When the functions
+  call their first parameter by the name given, the call says it needs
+  that argument by position.
 
 ### Research
 
@@ -22,6 +29,11 @@
   type, runs the copy for them, and makes every refusal Rust makes;
   only calls of functions taking an open error set, and of overloaded
   functions, are still skipped.
+- Self-hosting SH4c, seventh step: calls of functions sharing a name.
+  The checker port now chooses among them by the first argument's
+  type, by the first parameter's name, or by a method call's receiver,
+  and refuses as Rust does; only calls of functions taking an open
+  error set are still skipped.
 
 ### Documentation
 

@@ -890,6 +890,66 @@ interns nothing. The port computes the type first.
   dropping the open error set test on either side, both failed it. All
   were reverted.
 
+### 16. SH4c, seventh step: calls of functions sharing a name
+
+R1's second step. A call of a name several functions share (ADR 0058
+section 4a) is checked as overload.rs's `call_overloaded` does: its
+first argument, checked first and with no expected type, chooses the
+function whose first parameter has its kind of type (`pick`, by
+types.fc's `head`), and is made to fit it, or for a generic one must
+unify with it (`chosen`); with every argument by name, the function
+whose first parameter is named is the one called. A method call takes
+the first function of the name that takes its receiver. A shared name
+as a function value is refused ("`area` is a function for each of
+Circle and Square, so it can't be one function value"), and so is a
+type none of them takes ("no `area` takes int").
+
+The skip rule's `plain` no longer asks that a name be declared once:
+on both sides, a name is plain when every function of that name is.
+Only calls of functions taking an open error set are still skipped
+for being calls (SH4d's later steps).
+
+Three misleading Rust messages were found and corrected in both
+compilers. A call of a shared name handed its first argument on as if
+it were a method call's receiver, so `area(c, 2.0)` said "`area` takes
+0 arguments after the receiver, but 1 was given", `size(3, n: 4)` said
+"`n` is the value before the dot", and an unknown label listed the
+parameters without the first. args.rs's `Args` now carries `first`, the
+receiver written as the first argument, and the messages count it:
+"`area` takes 1 argument, but 2 were given", "`n` is given twice",
+"its parameters are `n`, `by`". And when several functions call their
+first parameter by the name given, the call no longer asks for the
+first argument "by position or by name", which it was given: "`half`
+needs its first argument by position: more than one `half` calls it
+`x`". `tests/golden/err_overloads.fc` checks all four.
+
+A port bug the shared names exposed: `param_default` looked a
+default up as `__default_NAME__J`, but defaults.rs numbers the second
+and later functions of a name `__default_NAME__NTH__J`, so a call
+leaving out a later function's argument ran the first one's default.
+It counts the functions of the name before it now; the corpus calls
+such a default, which fails the comparison under the old lookup.
+
+Two errors of the compiler build were printed twice once, while the
+port refused a value read in a `mut` call's other argument; the same
+refusals, made again in a copy of `compiler/`, printed once each with
+both `check` and `build`, so it was not pursued.
+
+- The corpus gained `overloads.fc`.
+
+**Evidence (2026-12-18, the same container; informal):**
+
+- Parity: 662 files (294 skipped), 1231 functions checked and 59
+  skipped, 1078 diagnostics, identical; all nine self-host scripts
+  identical.
+- Twenty-nine changes to the port, each made alone (the last the old
+  default lookup): twenty-eight failed the comparison, nine of them
+  only once the corpus gained a case, and three had first been written so that they didn't compile.
+  One was equivalent and dropped: `pick`'s test for a name not shared,
+  which only shared names reach. Two changes to the skip rule, asking
+  again that a name be declared once on either side, both failed it.
+  All were reverted.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

@@ -16,9 +16,21 @@ fn twice(n: int) -> int = n * 2
 
 fn twice(s: str) -> str = "{s}{s}"
 
+fn scaled(n: int, by: int = 1) -> int = n * by
+
+fn scaled(s: str, by: int = 1) -> int = s.count() * by
+
+fn half(x: int) -> int = x / 2
+
+fn half(x: float) -> float = x / 2.0
+
 fn main() {
     print(twice(1.5))
     f = twice
     print([1].map(twice))
     print(twice())
+    print(twice(1, 2))
+    print(scaled(n: 1, by: 2), scaled(3, n: 4))
+    print(scaled(1, times: 2))
+    print(half(x: 4))
 }

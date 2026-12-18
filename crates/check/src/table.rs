@@ -246,7 +246,7 @@ impl Checker<'_> {
             KeyOperation::Update | KeyOperation::Delete => (Known::SqlKeyChanged, None),
         };
         let idx = self.known(runner)?;
-        let given = Args { positional: vec![&block], named: Vec::new(), expected: expected.cloned(), targs: targ.map(|t| (vec![t], at)) };
+        let given = Args { positional: vec![&block], named: Vec::new(), expected: expected.cloned(), targs: targ.map(|t| (vec![t], at)), first: false };
         let result = self.call_resolved(cx, idx, name, Some(r.clone()), &given, span);
         if let Some(&(i, _)) = self.sql.by_site.get(&site) {
             self.sql.statements[i].cardinality = Some(Cardinality::Key(op));

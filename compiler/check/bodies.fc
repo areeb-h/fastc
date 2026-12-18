@@ -14,7 +14,7 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named, missing_bounds, bound_help}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -2517,8 +2517,8 @@ fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
 
 # call.rs's `call`, for constructors, the builtins, names known to no
 # one, locals holding functions, and the program's functions slice.fc
-# lets through (`is_plain`: no type parameters or inferred `fails`,
-# declared once).
+# lets through (`is_plain`: no open error set or inferred `fails`, for
+# every function of the name).
 fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     nm = text(b, n.a, n.b)
@@ -2571,7 +2571,11 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
         return call_value(b, t, callee, "`{nm}`", args, n.start, n.end)
     }
     if declared and not builtin {
-        return call_resolved(b, t, b.c.fn_index[nm], nm, -1, args, named, n.start, n.end, expected)
+        idx = b.c.fn_index[nm]
+        if b.c.overloads.contains(idx) {
+            return call_overloaded(b, t, idx, nm, args, named, n.start, n.end, expected)
+        }
+        return call_resolved(b, t, idx, nm, -1, args, named, n.start, n.end, expected, false)
     }
     if nm == "panic" {
         if args.count() != 1 {
@@ -2607,6 +2611,113 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     broken(b)
 }
 
+# overload.rs's `call_overloaded`: `name(x, …)` where the name is
+# shared: `x` is checked first, and says which function to call.
+fn call_overloaded(b: mut B, t: mut Types, idx: int, nm: str, args: [int], named: [NamedArg], start: int, end: int, expected: int) -> int {
+    if args.count() == 0 {
+        # All by name: the one whose first parameter is named.
+        mut by_name: [int] = []
+        for i in members(b, idx) {
+            ps = b.col.sigs[i].params
+            if ps.count() > 0 and named.any(a => a.label == ps[0].name) {
+                by_name.push(i)
+            }
+        }
+        if by_name.count() == 1 {
+            return call_resolved(b, t, by_name[0], nm, -1, args, named, start, end, expected, false)
+        }
+        for a in named {
+            expr(b, t, a.value, -1)
+        }
+        types = overload_types(b, t, idx, "or")
+        if by_name.count() > 0 {
+            # Several call their first parameter by the name given.
+            label = b.col.sigs[by_name[0]].params[0].name
+            report(b, start, end, "`{nm}` needs its first argument by position: more than one `{nm}` calls it `{label}`", "there's one for {types}")
+        } else {
+            report(b, start, end, "`{nm}` needs its first argument by position or by name, to choose which `{nm}`", "there's one for {types}")
+        }
+        return broken(b)
+    }
+    fnode = node(b, args[0])
+    recv = expr(b, t, args[0], -1)
+    rest = args[1..]
+    (i, r) = chosen(b, t, idx, nm, recv, fnode.start, fnode.end)
+    if i < 0 {
+        for a in rest {
+            expr(b, t, a, -1)
+        }
+        for a in named {
+            expr(b, t, a.value, -1)
+        }
+        return broken(b)
+    }
+    call_resolved(b, t, i, nm, r, rest, named, start, end, expected, true)
+}
+
+# overload.rs's `chosen`: the function sharing `idx`'s name that takes
+# `recv` first, with `recv` made to fit its first parameter; -1 after
+# reporting none.
+fn chosen(b: mut B, t: mut Types, idx: int, nm: str, recv: int, start: int, end: int) -> (int, int) {
+    rty = ty_of(b, recv)
+    if has_error(t, rty) {
+        return (-1, recv)
+    }
+    i = pick(b, t, idx, rty)
+    if i < 0 {
+        types = overload_types(b, t, idx, "or")
+        report(b, start, end, "no `{nm}` takes {name(t, rty)}", "there's one for {types}")
+        return (-1, recv)
+    }
+    sig = b.col.sigs[i]
+    p = sig.params[0].ty
+    if sig.generics.count() == 0 {
+        return (i, fit(b, t, recv, p, start, end, "argument 1 of `{nm}`"))
+    }
+    mut binding: [int] = sig.generics.map(_ => -1)
+    if not unify(t, p, rty, binding) {
+        report(b, start, end, "argument 1 of `{nm}` is {name(t, rty)}, but it must be {name(t, p)}", "")
+        return (-1, recv)
+    }
+    (i, recv)
+}
+
+# overload.rs's `members`: the functions a name that found `idx` stands
+# for.
+fn members(b: B, idx: int) -> [int] = b.c.overloads.get(idx) catch [idx]
+
+# overload.rs's `pick`: which of the functions sharing `idx`'s name takes
+# a first argument of type `ty` (types.fc's `head`), or -1.
+fn pick(b: B, t: Types, idx: int, ty: int) -> int {
+    if not b.c.overloads.contains(idx) {
+        return idx
+    }
+    h = head(t, ty)
+    if h == "" {
+        return -1
+    }
+    for i in b.c.overloads[idx] {
+        ps = b.col.sigs[i].params
+        if ps.count() > 0 and head(t, ps[0].ty) == h {
+            return i
+        }
+    }
+    -1
+}
+
+# overload.rs's `overload_types`: "Circle or Square", the first
+# parameters' types of the functions sharing `idx`'s name.
+fn overload_types(b: B, t: Types, idx: int, word: str) -> str {
+    mut names: [str] = []
+    for i in members(b, idx) {
+        ps = b.col.sigs[i].params
+        if ps.count() > 0 {
+            names.push(name(t, ps[0].ty))
+        }
+    }
+    names.join(" {word} ")
+}
+
 # An argument given by name: its label, where the label is, its value.
 type NamedArg(label: str, start: int, end: int, value: int)
 
@@ -2619,14 +2730,16 @@ fn count_message(nm: str, want: int, given: int, method: bool) -> str {
 }
 
 # The hidden function giving parameter `j`'s default, or -1 (args.rs's
-# `param_defaults`, named as defaults.rs names it: the function is
-# declared once, so it is the first of its name).
+# `param_defaults`, named as defaults.rs's `default_function` names it:
+# the nth function of a shared name, counted from 0, adds `__nth`).
 fn param_default(b: B, idx: int, j: int) -> int {
     f = b.col.fns[idx]
     if f.params < 0 or node(b, child(b, child(b, f.params, j), 1)).kind == Missing {
         return -1
     }
-    b.c.fn_index.get("__default_{f.name}__{j}") catch -1
+    nth = b.col.fns[..idx].filter(g => g.name == f.name).count()
+    nm = if nth == 0 then "__default_{f.name}__{j}" else "__default_{f.name}__{nth}__{j}"
+    b.c.fn_index.get(nm) catch -1
 }
 
 # args.rs's `call_resolved` for a function taking no open error set
@@ -2635,7 +2748,7 @@ fn param_default(b: B, idx: int, j: int) -> int {
 # generic function's type parameters are bound by the receiver, the
 # arguments, then the type the call is `expected` to have; the call
 # runs the copy for them.
-fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [int], named: [NamedArg], start: int, end: int, expected: int) -> int {
+fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [int], named: [NamedArg], start: int, end: int, expected: int, first: bool) -> int {
     sig = b.col.sigs[idx]
     params = sig.params
     generic = sig.generics.count() > 0
@@ -2645,14 +2758,17 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
     }
     mut expected_used = not generic
     skip = if recv >= 0 then 1 else 0
-    method = recv >= 0
+    # What messages count: the receiver too, when it was written as the
+    # first argument (args.rs's `Args::first`).
+    shown = if first then 1 else 0
+    method = recv >= 0 and not first
     mut slots: [int] = []
     for _ in 0..params.count() {
         slots.push(-1)
     }
     mut ok = true
     if skip + args.count() > params.count() {
-        report(b, start, end, count_message(nm, params.count() - skip, args.count(), method), "")
+        report(b, start, end, count_message(nm, params.count() - skip + shown, args.count() + shown, method), "")
         ok = false
     } else {
         for k in 0..args.count() {
@@ -2667,16 +2783,16 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
                 j = q
             }
         }
-        if j >= 0 and j < skip {
+        if j >= 0 and j < skip and not first {
             report(b, a.start, a.end, "`{a.label}` is the value before the dot", "")
             ok = false
-        } else if j >= 0 and slots[j] >= 0 {
+        } else if j >= 0 and (j < skip or slots[j] >= 0) {
             report(b, a.start, a.end, "`{a.label}` is given twice", "give each argument once")
             ok = false
         } else if j >= 0 {
             slots[j] = args.count() + i
         } else {
-            names = params[skip..].map(q => q.name)
+            names = params[skip - shown..].map(q => q.name)
             help = match near_match(a.label, names) {
                 none => "its parameters are {names.map(q => "`{q}`").join(", ")}"
                 m => "did you mean `{m}`?"
@@ -2696,7 +2812,7 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
     }
     if ok and missing.count() > 0 {
         if named.count() == 0 and not has_defaults {
-            report(b, start, end, count_message(nm, params.count() - skip, args.count(), method), "")
+            report(b, start, end, count_message(nm, params.count() - skip + shown, args.count() + shown, method), "")
         } else {
             list = missing.map(j => "`{params[j].name}`").join(", ")
             add = missing.map(j => "{params[j].name}: …").join(", ")
@@ -4590,9 +4706,15 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         return broken(b)
     }
     rk = kind(t, rty)
-    mut ufcs = b.c.fn_index.get(nm) catch -1
-    if ufcs >= 0 and not takes_receiver(b, t, ufcs, rty, true) {
-        ufcs = -1
+    # A name several functions share stands for each of them (ADR 0058).
+    mut ufcs = -1
+    first_fn = b.c.fn_index.get(nm) catch -1
+    if first_fn >= 0 {
+        for i in members(b, first_fn) {
+            if ufcs < 0 and takes_receiver(b, t, i, rty, true) {
+                ufcs = i
+            }
+        }
     }
     if named.count() > 0 and ufcs < 0 {
         report(b, named[0].start, named[0].end, "`.{nm}()` takes its arguments by position", "names are for functions declared with `fn`")
@@ -4712,7 +4834,7 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
     }
     if ufcs >= 0 {
-        return call_resolved(b, t, ufcs, nm, r, args, named, n.start, n.end, expected)
+        return call_resolved(b, t, ufcs, nm, r, args, named, n.start, n.end, expected, false)
     }
     for a in args {
         expr(b, t, a, -1)
@@ -5615,11 +5737,17 @@ fn call_value(b: mut B, t: mut Types, f: int, what: str, args: [int], start: int
     mk(b, XCallFn, fn_ret(t, ty), 0, 0, 0, 0, parts)
 }
 
-# lambda.rs's `refuse_fn_value` for a function whose calls are checked
-# (declared once): a generic one, or one changing a `mut` parameter,
-# isn't a value.
-fn refuse_fn_value(b: mut B, nm: str, start: int, end: int) -> bool {
-    sig = b.col.sigs[b.c.fn_index[nm]]
+# lambda.rs's `refuse_fn_value` for a function whose calls are checked:
+# a name several functions share, a generic one, or one changing a
+# `mut` parameter, isn't a value.
+fn refuse_fn_value(b: mut B, t: Types, nm: str, start: int, end: int) -> bool {
+    idx = b.c.fn_index[nm]
+    if b.c.overloads.contains(idx) {
+        types = overload_types(b, t, idx, "and")
+        report(b, start, end, "`{nm}` is a function for each of {types}, so it can't be one function value", "wrap it in a lambda, which chooses by the argument: `x => {nm}(x)`")
+        return true
+    }
+    sig = b.col.sigs[idx]
     if sig.generics.count() > 0 {
         report(b, start, end, "`{nm}` is generic, so it can't be a function value yet", "wrap it in a lambda, which fixes its types: `x => {nm}(x)`")
         return true
@@ -5636,7 +5764,7 @@ fn refuse_fn_value(b: mut B, nm: str, start: int, end: int) -> bool {
 # be a failing result (`lambda_result`): its errors are those the
 # function may fail with.
 fn named_fn(b: mut B, t: mut Types, nm: str, start: int, end: int, params: [int], ret: int, what: str) -> int {
-    if refuse_fn_value(b, nm, start, end) {
+    if refuse_fn_value(b, t, nm, start, end) {
         return -1
     }
     idx = b.c.fn_index[nm]
@@ -5686,7 +5814,7 @@ fn named_fn(b: mut B, t: mut Types, nm: str, start: int, end: int, params: [int]
 # lambda.rs's `named_fn_value`: a function of the program used as a
 # value where no function type is expected.
 fn named_fn_value(b: mut B, t: mut Types, nm: str, start: int, end: int) -> int {
-    if refuse_fn_value(b, nm, start, end) {
+    if refuse_fn_value(b, t, nm, start, end) {
         return broken(b)
     }
     sig = b.col.sigs[b.c.fn_index[nm]]

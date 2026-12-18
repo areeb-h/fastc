@@ -25,8 +25,8 @@ struct Names {
     ctors: HashSet<String>,
     /// Sum types' own names, which build nothing.
     sums: HashSet<String>,
-    /// Functions whose calls are checked: declared once, without type
-    /// parameters or an inferred `fails`.
+    /// Functions whose calls are checked: every function of the name
+    /// takes no open error set and has no inferred `fails`.
     plain: HashSet<String>,
     /// Fields of a type parameter, which may hold a function `r.name(…)`
     /// calls (SH4c's later steps, with generics).
@@ -465,9 +465,10 @@ fn names(prog: &Program) -> Names {
             }
         }
     }
-    let declared = |n: &str| prog.fns.iter().filter(|f| f.name == n).count();
+    // A name several functions share is plain when each of them is.
+    let ok = |f: &ast::FnDecl| !open_errors(f) && !inferred(f) && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_));
     let plain = prog.fns.iter()
-        .filter(|f| !open_errors(f) && !inferred(f) && declared(&f.name) == 1 && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_)))
+        .filter(|f| prog.fns.iter().filter(|g| g.name == f.name).all(ok))
         .map(|f| f.name.clone()).collect();
     Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, plain, fn_fields }
 }

@@ -343,12 +343,14 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     (c, col, t0) = collected(source, parsed.p, parsed.root)
     mut t = t0
     all_names = col.fns.map(f => f.name)
-    mut plain: [str] = []
+    # A name several functions share is plain when each of them is.
+    mut not_plain: [str] = []
     for f in col.fns {
-        if all_names.filter(n => n == f.name).count() == 1 and is_plain(source, parsed.p, f.generics, f.params, f.fails, f.body) {
-            plain.push(f.name)
+        if not is_plain(source, parsed.p, f.generics, f.params, f.fails, f.body) {
+            not_plain.push(f.name)
         }
     }
+    plain = all_names.filter(n => not not_plain.contains(n))
     names = names_of(source, parsed, all_names, plain)
     mut skipped: [str] = []
     for f in col.fns {

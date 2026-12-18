@@ -153,7 +153,7 @@ fn open_errors(src: str, p: Parser, generics: int, params: int) -> bool {
 
 # Whether a function's calls are checked so far: it takes no open error
 # set, its `fails` isn't inferred, and its body is written out (the
-# caller also asks that its name is declared once).
+# caller asks it of every function sharing its name).
 export fn is_plain(src: str, p: Parser, generics: int, params: int, fails: int, body: int) -> bool = not (open_errors(src, p, generics, params) or inferred(p, fails) or p.nodes[body].kind == BuiltinBody)
 
 export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names {
