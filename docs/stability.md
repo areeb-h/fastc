@@ -91,7 +91,7 @@ requirements, none of which the entry has been audited against yet.
 | `number_min_max` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0092) |
 | `tuple_assignment` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0102) |
 | `stderr_print` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0081) |
-| `raw_strings` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0112: `"""…"""`, no escapes or interpolation) |
+| `raw_strings` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0114: `"""…"""`, no escapes or interpolation) |
 | `byte_literals` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0082) |
 | `catch_blocks` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0082) |
 | `match_arm_jumps` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0082) |

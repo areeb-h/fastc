@@ -1,4 +1,4 @@
-# A raw string runs to the next `"""` (ADR 0112); without one it is
+# A raw string runs to the next `"""` (ADR 0114); without one it is
 # unterminated, however many lines follow.
 fn main() {
     s = """starts here

@@ -58,7 +58,7 @@ Strings use double quotes. Arrays use [T], maps use {K: V}.
 `"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. A raw string `"""…"""` has no
 escapes and no `{…}` holes, so JSON, regexes and paths are written as they are:
 `"""{"title": "Emma"}"""`. It may span lines, keeping their breaks and indentation (and the `\r` of a CRLF line end), and the
-first `"""` closes it, so it can't hold `"""` or end with `"` (Preview, ADR 0112).
+first `"""` closes it, so it can't hold `"""` or end with `"` (Preview, ADR 0114).
 `print(a, b)` writes its arguments, separated by spaces, as one line to stdout: to a terminal at once; to a file or pipe
 before the program waits (input, a socket, a sleep) or exits, and within 10 ms while it computes. `eprint(…)` writes
 the line to stderr at once (Preview, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.

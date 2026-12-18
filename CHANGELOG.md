@@ -53,7 +53,7 @@
 ### Changed: batch 3 of Preview (ADR 0070, amended 2026-12-18)
 
 - 16 items are Preview:
-  - byte literals, raw strings (now decided by ADR 0112, behaviour
+  - byte literals, raw strings (now decided by ADR 0114, behaviour
     unchanged: no escapes or holes, the first `"""` closes it, every
     byte kept, a CRLF line end's `\r` included), `catch e { … }` block
     handlers, jumps in `match` arms, values from `match` block arms,

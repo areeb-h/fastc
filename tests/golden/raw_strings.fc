@@ -1,4 +1,4 @@
-# Raw strings (ADR 0112): `"""…"""` has no escapes and no `{…}` holes,
+# Raw strings (ADR 0114): `"""…"""` has no escapes and no `{…}` holes,
 # may span lines and keeps every byte between its quotes, newlines at
 # either end included. The first `"""` closes it.
 fn main() {

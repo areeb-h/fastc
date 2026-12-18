@@ -1,4 +1,4 @@
-# ADR 0112: Raw strings, `"""…"""`, as implemented
+# ADR 0114: Raw strings, `"""…"""`, as implemented
 
 - **Status:** Accepted 2026-12-18, recording behaviour implemented since
   the first compiler (`2d98699`, 2026-12-06). Preview since 2026-12-18

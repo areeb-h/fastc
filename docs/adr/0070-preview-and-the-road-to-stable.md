@@ -387,7 +387,7 @@ with one follow that feature's level.
   - each item's ADR has exit checks recorded as met, with the fixtures'
     paths, or a deviation saying why (ADRs 0073, 0074, 0075, 0081, 0082,
     0090, 0092, 0093, 0094, 0102, 0108, 0110). Raw strings had no ADR;
-    ADR 0112 records them as implemented, CRLF included;
+    ADR 0114 records them as implemented, CRLF included;
   - each has a feature-matrix row naming its positive, negative and
     boundary fixtures by path, and each item with syntax a formatter
     test in `crates/syntax/tests/fmt_constructs.rs`;
