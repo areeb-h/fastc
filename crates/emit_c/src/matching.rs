@@ -115,13 +115,14 @@ impl Gen<'_> {
         }
         if switched {
             // A lowered function value only holds a tag the lowering made,
-            // so a dispatch naming every variant needs no range check
-            // before its jump table (ADR 0008's exit benchmark), and an
-            // entry is only called for its own variant (dispatch.rs).
-            // Under the sanitizers, reaching it traps.
+            // so a dispatch naming every variant needs no jump-table range
+            // check, only a compare and branch to a trap (ADR 0008's exit
+            // benchmark), and an entry only matches its own parameter for
+            // its own variant (dispatch.rs). Debug builds say where.
+            let own = |id: usize| self.in_entry == Some(id) && matches!(scrut.kind, HExprKind::Local(0));
             if matches!(&st, Ty::Sum(r) if self.prog.types[r.id].function
-                && (arms.len() == self.prog.types[r.id].variants.len() || self.in_entry)) {
-                self.line("default: __builtin_unreachable();");
+                && (arms.len() == self.prog.types[r.id].variants.len() || own(r.id))) {
+                self.line(format!("default: FC_FN_TAG_INVALID(FC_LOC, {sn}.tag);"));
             }
             self.line("}");
             self.switches -= 1;

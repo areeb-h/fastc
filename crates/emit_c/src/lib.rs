@@ -312,10 +312,11 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     }
     for (index, f) in definitions {
         g.path = c_path(paths.get(&f.name).map_or(src_path, String::as_str));
+        // An entry's match on its own parameter covers its own variant.
+        g.in_entry = g.entry_types.iter().find(|(_, es)| es.contains(&index)).map(|(&id, _)| id);
         if g.entry_dispatch(index, f) {
             continue;
         }
-        g.in_entry = g.entry_types.values().any(|es| es.contains(&index));
         if g.resumable.get(index).copied().unwrap_or(false) {
             g.frame_parent = index;
             g.resumable_function(f);
@@ -333,6 +334,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
             None => g.function(f),
         }
     }
+    g.in_entry = None;
     let http_init = if g.http_roots.is_empty() {
         ""
     } else {
@@ -529,8 +531,8 @@ struct Gen<'a> {
     /// Function value types whose values hold their entry function, by
     /// type: the entries (`dispatch`).
     entry_types: HashMap<usize, Vec<usize>>,
-    /// The function being emitted is one of those entries.
-    in_entry: bool,
+    /// The type whose entry the function being emitted is, if it is one.
+    in_entry: Option<usize>,
 }
 
 impl<'a> Gen<'a> {
@@ -594,7 +596,7 @@ impl<'a> Gen<'a> {
             http_roots: std::collections::BTreeSet::new(),
             frame_mode: false,
             entry_types: HashMap::new(),
-            in_entry: false,
+            in_entry: None,
             resumes: 0,
             scratch_unwind: false,
             owned_blocks: HashMap::new(),
@@ -669,6 +671,11 @@ impl Gen<'_> {
     }
 
     fn signature(&self, f: &HFn) -> String {
+        self.signature_named(f, &fn_name(f))
+    }
+
+    /// `f`'s signature under another name.
+    fn signature_named(&self, f: &HFn, name: &str) -> String {
         let params: Vec<String> = f
             .params
             .iter()
@@ -683,7 +690,7 @@ impl Gen<'_> {
             Some(errs) => Ty::Fail(Box::new(f.ret.clone()), errs.clone()),
             None => f.ret.clone(),
         };
-        format!("{} {}({})", self.ctype(&ret), fn_name(f), params)
+        format!("{} {name}({params})", self.ctype(&ret))
     }
 
     // ------------------------------------------------------------ ownership

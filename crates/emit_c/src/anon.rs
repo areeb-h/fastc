@@ -202,11 +202,20 @@ impl Gen<'_> {
         for n in nodes.collect::<Vec<_>>() {
             self.define(n, &anon, &mut done_user, &mut done_anon, &mut out);
         }
-        for t in &users {
-            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", t.c);
+        // A function value holding its entry holds, in a zero value, an
+        // entry that is never called rather than NULL (dispatch.rs).
+        for &id in &ids {
+            if let Some(p) = self.zero_entry_prototype(id) {
+                let _ = writeln!(out, "{p}");
+            }
+        }
+        for (&id, t) in ids.iter().zip(&users) {
+            let zero = self.zero_init_user(id).unwrap_or_else(|| "{ 0 }".into());
+            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {zero};", t.c);
         }
         for t in anon.iter().filter(|t| !matches!(t, Ty::Fail(..))) {
-            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", self.anon(t));
+            let zero = self.zero_init(t).unwrap_or_else(|| "{ 0 }".into());
+            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {zero};", self.anon(t));
         }
         // Release and retain call each other's, in any order.
         let names = users.iter().map(|t| t.c.clone()).chain(anon.iter().filter(|t| !matches!(t, Ty::Fail(..))).map(|t| self.anon(t)));
