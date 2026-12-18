@@ -66,6 +66,34 @@ fn fastc_with_layout(args: &[&str], strict: bool, symbolic: Option<&str>, predic
     fastc_with_direct_tune(args, strict, symbolic, predicate, simd, wide, modes, (layout, "0"))
 }
 
+/// How long a compiler run may take before it counts as hung.
+const HANG_SECS: u64 = 600;
+
+/// One of the CPUs' worth of compiler runs; given back when dropped.
+struct Slot;
+
+static SLOTS: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+static FREED: std::sync::Condvar = std::sync::Condvar::new();
+
+impl Slot {
+    fn take() -> Slot {
+        let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let mut busy = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+        while *busy >= cpus {
+            busy = FREED.wait(busy).unwrap_or_else(|e| e.into_inner());
+        }
+        *busy += 1;
+        Slot
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        *SLOTS.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        FREED.notify_one();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn fastc_with_direct_tune(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str, simd: &str, wide: &str, modes: (&str, &str, &str, &str), layout_tune: (&str, &str)) -> Output {
     let (max, mask, unroll, narrow) = modes;
@@ -86,6 +114,10 @@ fn fastc_with_direct_tune(args: &[&str], strict: bool, symbolic: Option<&str>, p
         .args(args);
     cmd.env("FASTC_STRICT", if strict { "1" } else { "0" });
     cmd.env("FASTC_SYMBOLIC", symbolic.unwrap_or("0"));
+    // At most one compiler run per CPU across every test of this binary
+    // (the goldens and the oracle run side by side), so the timeout below
+    // measures the run, not its wait for a CPU.
+    let _slot = Slot::take();
     // A hung program fails the test instead of hanging the suite.
     let mut child = cmd
         .stdout(std::process::Stdio::piped())
@@ -103,7 +135,9 @@ fn fastc_with_direct_tune(args: &[&str], strict: bool, symbolic: Option<&str>, p
         std::io::Read::read_to_end(&mut se, &mut b).expect("read fastc stderr");
         b
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    // A hang, not a slow run: a debug build of a large program takes
+    // minutes on a loaded machine or a slower target, as on AArch64.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(HANG_SECS);
     let status = loop {
         if let Some(st) = child.try_wait().unwrap() {
             break st;
@@ -111,7 +145,7 @@ fn fastc_with_direct_tune(args: &[&str], strict: bool, symbolic: Option<&str>, p
         if std::time::Instant::now() > deadline {
             let killed = child.kill();
             let reaped = child.wait();
-            panic!("fastc {} timed out after 60s; kill={killed:?}; wait={reaped:?}; cache={}", args.join(" "), test_cache().display());
+            panic!("fastc {} timed out after {HANG_SECS}s; kill={killed:?}; wait={reaped:?}; cache={}", args.join(" "), test_cache().display());
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
