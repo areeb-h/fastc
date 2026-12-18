@@ -1,0 +1,37 @@
+# ADR 0008 exit check, kernel: the step function stored in a record field
+# and called through it in the inner loop. Which kernel runs is chosen at
+# run time from three (one a lambda reading a local), so the call is a
+# real dispatch, not a value the C compiler can see is constant. Compare
+# kernel_direct.fc.
+import std.process
+
+type Kernel(name: str, step: fn(int) -> int)
+
+fn step(x: int) -> int = ((x ^ 40503) * 9 + (x >> 3)) & 1048575
+
+fn other(x: int) -> int = ((x ^ 7) * 5 + 1) & 1048575
+
+fn run(k: Kernel, n: int) -> int {
+    mut acc = 1
+    for i in 0..n {
+        acc = k.step(acc + (i & 255))
+    }
+    acc
+}
+
+fn main() {
+    argv = process.args() catch []
+    n = if argv.count() > 0 then argv[0].to_int() catch 0 else 200000000
+    name = if argv.count() > 1 then argv[1] else "step"
+    bias = argv.count()
+    kernels = [
+        Kernel(name: "other", step: other),
+        Kernel(name: "step", step: step),
+        Kernel(name: "biased", step: x => (x + bias) & 1048575),
+    ]
+    for k in kernels {
+        if k.name == name {
+            print(run(k, n))
+        }
+    }
+}

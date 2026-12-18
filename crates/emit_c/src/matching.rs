@@ -114,6 +114,15 @@ impl Gen<'_> {
             self.line("}");
         }
         if switched {
+            // A lowered function value only holds a tag the lowering made,
+            // so a dispatch naming every variant needs no range check
+            // before its jump table (ADR 0008's exit benchmark), and an
+            // entry is only called for its own variant (dispatch.rs).
+            // Under the sanitizers, reaching it traps.
+            if matches!(&st, Ty::Sum(r) if self.prog.types[r.id].function
+                && (arms.len() == self.prog.types[r.id].variants.len() || self.in_entry)) {
+                self.line("default: __builtin_unreachable();");
+            }
             self.line("}");
             self.switches -= 1;
         }

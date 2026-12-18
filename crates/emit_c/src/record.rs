@@ -50,12 +50,13 @@ impl Gen<'_> {
         }
         if t.sum {
             for (tag, v) in t.variants.iter().enumerate() {
+                let entry = self.entry_set(id, tag);
                 let params: Vec<String> = v.fields.iter().map(|(f, ty)| format!("{} {}", self.ctype(ty), field_c(f))).collect();
                 let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
                 let sets: String = v.fields.iter().map(|(f, _)| format!(" x.u.{}_v.{f} = {f};", v.c, f = field_c(f))).collect();
                 let _ = writeln!(
                     self.statics,
-                    "static inline __attribute__((unused)) {n}_t {}_new({params}) {{ {n}_t x = {{ 0 }}; x.tag = {tag}u;{sets} return x; }}",
+"static inline __attribute__((unused)) {n}_t {}_new({params}) {{ {n}_t x = {{ 0 }}; x.tag = {tag}u;{entry}{sets} return x; }}",
                     v.c
                 );
             }

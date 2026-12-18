@@ -187,7 +187,7 @@ impl Gen<'_> {
         }
         let anon = self.anon.borrow().list.clone();
 
-        let mut out = String::new();
+        let mut out = self.entry_typedef();
         for t in &users {
             let _ = writeln!(out, "typedef struct {0}_t {0}_t;", t.c);
         }
@@ -298,9 +298,12 @@ impl Gen<'_> {
             return;
         }
         let tag = ("uint32_t".to_string(), "tag".to_string());
+        // A function value's entry, beside its tag (dispatch.rs).
+        let id = self.prog.types.iter().position(|x| x.c == t.c).expect("a program type");
+        let head: Vec<(String, String)> = std::iter::once(tag).chain(self.entry_member(id)).collect();
         let with_fields: Vec<&HVariant> = t.variants.iter().filter(|v| !v.fields.is_empty()).collect();
         if with_fields.is_empty() {
-            padded_struct(out, &format!("{}_t", t.c), &[tag]);
+            padded_struct(out, &format!("{}_t", t.c), &head);
             return;
         }
         let mut members = Vec::new();
@@ -310,7 +313,8 @@ impl Gen<'_> {
             members.push(format!("        struct {vt} {}_v;", v.c));
         }
         let _ = writeln!(out, "union {}_u {{\n{}\n}};", t.c, members.join("\n"));
-        padded_struct(out, &format!("{}_t", t.c), &[tag, (format!("union {}_u", t.c), "u".into())]);
+        let members: Vec<(String, String)> = head.into_iter().chain([(format!("union {}_u", t.c), "u".into())]).collect();
+        padded_struct(out, &format!("{}_t", t.c), &members);
     }
 
     /// The descriptor and helpers of a `T?` or an error union. Both are sum

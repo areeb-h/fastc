@@ -20,6 +20,7 @@ mod runtime_capability;
 pub use native_export::{emit_classifier_export, ExportError};
 mod bounds;
 mod c;
+mod dispatch;
 mod each;
 mod expr;
 mod extern_call;
@@ -286,6 +287,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         // only whole programs write parts into their caller's buffer.
         g.writers = writer::fused_calls(prog);
         g.writers.retain(|i, _| !g.resumable[*i]);
+        g.entry_types = dispatch::entry_types(prog, &g.resumable, &g.writers);
         for (i, f) in prog.fns.iter().enumerate().filter(|(_, f)| !f.is_generic()) {
             let _ = writeln!(protos, "static __attribute__((unused)) {};", g.signature(f));
             if g.writers.contains_key(&i) {
@@ -310,6 +312,10 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     }
     for (index, f) in definitions {
         g.path = c_path(paths.get(&f.name).map_or(src_path, String::as_str));
+        if g.entry_dispatch(index, f) {
+            continue;
+        }
+        g.in_entry = g.entry_types.values().any(|es| es.contains(&index));
         if g.resumable.get(index).copied().unwrap_or(false) {
             g.frame_parent = index;
             g.resumable_function(f);
@@ -520,6 +526,11 @@ struct Gen<'a> {
     /// owned blocks to free if it is cancelled there.
     owned_blocks: HashMap<usize, Vec<LocalId>>,
     force: ForceResumable,
+    /// Function value types whose values hold their entry function, by
+    /// type: the entries (`dispatch`).
+    entry_types: HashMap<usize, Vec<usize>>,
+    /// The function being emitted is one of those entries.
+    in_entry: bool,
 }
 
 impl<'a> Gen<'a> {
@@ -582,6 +593,8 @@ impl<'a> Gen<'a> {
             frame_edges: Vec::new(),
             http_roots: std::collections::BTreeSet::new(),
             frame_mode: false,
+            entry_types: HashMap::new(),
+            in_entry: false,
             resumes: 0,
             scratch_unwind: false,
             owned_blocks: HashMap::new(),
