@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
 import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named, missing_bounds, bound_help}
+import check.decls.{C, Collected, FnDef, Member, err, reported_in, resolve_type, map_key, type_named, missing_bounds, bound_help}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
 # pieces of an interpolation, statements (`HStmtKind`) and blocks.
@@ -193,8 +193,9 @@ fn text(b: B, start: int, end: int) -> str = b.src[start..end]
 
 # decls.fc's `err`, once per span and message.
 fn report(b: mut B, start: int, end: int, message: str, help: str) {
-    if not reported(b.c.diags, start, end, message) {
+    if not reported_in(b.c.diags, b.c.diag_modules, b.c.module, start, end, message) {
         b.c.diags.push(Diag(start: start, end: end, message: message, help: help))
+        b.c.diag_modules.push(b.c.module)
     }
 }
 
@@ -4584,6 +4585,7 @@ export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, 
     while true {
         b.grew = false
         b.c.diags.truncate(baseline)
+        b.c.diag_modules.truncate(baseline)
         b.nodes = []
         b.hkids = []
         b.strs = []

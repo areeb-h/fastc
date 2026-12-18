@@ -2,6 +2,10 @@ error: `print` is a builtin, so it can't be redefined
 help: give yours another name, like `my_print`
 error: module `shapes` has no exported function `secret`
 help: `secret` is in modlib.shapes but isn't exported: write `export` before it in modlib/shapes.fc
+error: module `shapes` has no exported type `area`
+help: `shapes.area` is a function, not a type
+error: module `shapes` has no exported type `Dot`
+help: `shapes.Dot` is a case of `Shape`; use that type
 error: module `shapes` has no exported type `Shap`
 help: did you mean `shapes.Shape`?
 error: `Circle` is not in scope here

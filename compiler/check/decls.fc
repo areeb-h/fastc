@@ -35,22 +35,35 @@ export type Sig(params: [Member], ret: int, fails: bool, errs: [int], infer: boo
 # `FnDecl` has: the `Fn` node's, or a default's expression's.
 export type FnDef(
     name: str, start: int, end: int, generics: int, params: int, ret: int, fails: int, async: bool, first_mut: int,
-    body: int, from: int, to: int
+    body: int, from: int, to: int, module: int
 )
 
 # A type declaration: its name, where, its type parameters, and its body
 # (a `Record`, whose fields are its children, or a `Sum` of `Variant`s).
-export type TypeDef(name: str, start: int, end: int, generics: int, body: int)
+export type TypeDef(name: str, start: int, end: int, generics: int, body: int, module: int)
+
+# What a module imported whole exports, for names written `alias.x`
+# (lib.rs's `ModuleScope`): its import path, its file as messages name
+# it, its exported functions, types and constructors by graph number,
+# and its names it doesn't export.
+export type MScope(path: str, file: str, fns: {str: int}, types: {str: int}, ctors: {str: int}, private: [str])
 
 export type Collected(
-    types: [HType], generics: [[TyParam]], sigs: [Sig], fns: [FnDef], overloads: {int: [int]}, diags: [Diag]
+    types: [HType], generics: [[TyParam]], sigs: [Sig], fns: [FnDef], overloads: {int: [int]}, diags: [Diag], diag_modules: [int]
 )
 
 # The checker's state while collecting; checking bodies (bodies.fc)
 # goes on with it, as Rust's one `Checker` does.
 export type C(
+    # The current module's source and tree, switched in from `srcs` and
+    # `trees` with its scopes (module_check.rs's `enter`).
     src: str,
     p: Parser,
+    srcs: [str],
+    trees: [Parser],
+    module: int,
+    # The qualified names of the current module (lib.rs's `modules`).
+    modules: {str: MScope},
     type_ids: {str: int},
     ctor_type: {str: int},
     type_names: [str],
@@ -62,8 +75,10 @@ export type C(
     overloads: {int: [int]},
     overload_firsts: [int],
     scope: [TyParam],
-    map_keys: [(int, int, int)],
-    diags: [Diag]
+    map_keys: [(int, int, int, int)],
+    diags: [Diag],
+    # Each diagnostic's module (lib.rs's `diagnostic_files`).
+    diag_modules: [int]
 )
 
 fn node(c: C, id: int) -> Node = c.p.nodes[id]
@@ -76,27 +91,40 @@ fn text(c: C, n: Node) -> str = c.src[n.start..n.end]
 # repeats (a pure side of an `assert` shown in its report) is checked
 # once per copy.
 export fn err(c: mut C, start: int, end: int, message: str, help: str) {
-    if not reported(c.diags, start, end, message) {
+    if not reported_in(c.diags, c.diag_modules, c.module, start, end, message) {
         c.diags.push(Diag(start: start, end: end, message: message, help: help))
+        c.diag_modules.push(c.module)
     }
 }
 
-# Whether `diags` already holds an error with this span and message.
-export fn reported(diags: [Diag], start: int, end: int, message: str) -> bool = diags.any(d => d.start == start and d.end == end and d.message == message)
+# `reported`, in module `module`: lib.rs's `err` reports once per module.
+export fn reported_in(diags: [Diag], modules: [int], module: int, start: int, end: int, message: str) -> bool {
+    for i in 0..diags.count() {
+        d = diags[i]
+        if modules[i] == module and d.start == start and d.end == end and d.message == message {
+            return true
+        }
+    }
+    false
+}
 
 # ---------------------------------------------------------- declarations
 
 # The program's types and functions, the hidden default functions after
 # them, as Rust's `Program` holds them.
-fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDef]) {
+export fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDef]) {
     mut types = prelude
     mut fns: [FnDef] = []
     top = node(c, root)
     for i in 0..top.count {
-        d = child(c, root, i)
+        mut d = child(c, root, i)
+        # An exported declaration is the program's like any other.
+        if node(c, d).kind == Export {
+            d = child(c, d, 0)
+        }
         n = node(c, d)
         if n.kind == TypeDecl {
-            types.push(TypeDef(name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(c, d, 0), body: child(c, d, 2)))
+            types.push(TypeDef(name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(c, d, 0), body: child(c, d, 2), module: c.module))
         } else if n.kind == Fn {
             ps = child(c, d, 1)
             mut first_mut = -1
@@ -111,7 +139,7 @@ fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDef]) {
             fns.push(FnDef(
                 name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(c, d, 0), params: ps,
                 ret: if node(c, ret).kind == Missing then -1 else ret, fails: if node(c, fails).kind == Missing then -1 else fails,
-                async: n.value & 2 != 0, first_mut: first_mut, body: child(c, d, 5), from: n.start, to: n.end
+                async: n.value & 2 != 0, first_mut: first_mut, body: child(c, d, 5), from: n.start, to: n.end, module: c.module
             ))
         }
     }
@@ -151,27 +179,68 @@ fn add_defaults(c: C, owner: str, nth: int, holder: int, generics: int, out: mut
         v = node(c, value)
         out.push(FnDef(
             name: nm, start: q.start, end: q.end, generics: generics, params: -1, ret: child(c, f, 0), fails: -1, async: false, first_mut: -1,
-            body: value, from: v.start, to: v.end
+            body: value, from: v.start, to: v.end, module: c.module
         ))
     }
 }
 
 # ----------------------------------------------------------------- types
 
-fn is_upper(name: str) -> bool = name.byte_count() > 0 and name.byte_at(0) >= 'A' and name.byte_at(0) <= 'Z'
+export fn is_upper(name: str) -> bool = name.byte_count() > 0 and name.byte_at(0) >= 'A' and name.byte_at(0) <= 'Z'
 
-# `fresh_name`: uppercase, and not taken.
-fn fresh_name(c: mut C, nm: str, start: int, end: int, what: str) -> bool {
+# `fresh_name`: a type's name, uppercase and not taken.
+fn fresh_name(c: mut C, nm: str, start: int, end: int) -> bool {
     if not is_upper(nm) {
-        fixed = "{nm[..1].upper()}{nm[1..]}"
-        example = if what == "type" then "type {fixed}(…)" else fixed
-        err(c, start, end, "{what} names start with an uppercase letter", "write `{example}`")
+        err(c, start, end, "type names start with an uppercase letter", "write `type {nm[..1].upper()}{nm[1..]}(…)`")
     }
-    if c.type_ids.contains(nm) or c.ctor_type.contains(nm) {
-        err(c, start, end, "`{nm}` is declared twice", "types and variants share one set of names; rename one of them")
-        return false
+    match c.type_ids.get(nm) {
+        none => {
+            return true
+        }
+        id => {
+            # The prelude's type is first.
+            if id == 0 {
+                err(c, start, end, "`{nm}` is already a type every program has", "rename this type")
+            } else {
+                err(c, start, end, "`{nm}` is declared twice", "rename one of them")
+            }
+        }
     }
-    true
+    false
+}
+
+# types.rs's `lowercase_variant`: a case whose name starts lowercase.
+export fn lowercase_variant(variant: str) -> (str, str)? {
+    if is_upper(variant) {
+        return none
+    }
+    ("variant names start with an uppercase letter", "write `{variant[..1].upper()}{variant[1..]}`")
+}
+
+# types.rs's `case_clash`: case `variant` of `owner` named like a type
+# (`type_named`) or like another type's case (`taken`, that type's name,
+# or empty).
+export fn case_clash(variant: str, owner: str, type_named: bool, taken: str) -> (str, str)? {
+    if type_named {
+        return ("case `{variant}` of `{owner}` has the same name as the type `{variant}`", "rename the case or the type")
+    }
+    if taken != "" {
+        return ("`{variant}` is a case of both `{taken}` and `{owner}`", "rename one of the cases")
+    }
+    none
+}
+
+# types.rs's `ctor_function`: a function named like a constructor would
+# never be called.
+fn ctor_function(c: C, nm: str) -> (str, str)? {
+    id = c.ctor_type.get(nm) catch -1
+    if id < 0 {
+        return none
+    }
+    if c.type_sum[id] {
+        return ("`{nm}` is both a case of `{c.type_names[id]}` and a function", "rename the case or the function")
+    }
+    ("`{nm}` is both a type and a function", "rename the type or the function")
 }
 
 # The fields of each variant: (name, start, end, holder of FParams).
@@ -189,7 +258,18 @@ fn variants_of(c: C, t: TypeDef) -> [(str, int, int, int)] {
     out
 }
 
-fn type_id_of(c: C, nm: str) -> int = if nm.contains(".") then -1 else (c.type_ids.get(nm) catch -1)
+# qualified.rs's `type_id_of`: a type in scope, or `module.Type`.
+fn type_id_of(c: C, nm: str) -> int {
+    cut = nm.find(".") catch -1
+    if cut < 0 {
+        return c.type_ids.get(nm) catch -1
+    }
+    alias = nm[..cut]
+    if alias not in c.modules {
+        return -1
+    }
+    c.modules[alias].types.get(nm[cut + 1..]) catch -1
+}
 
 # `drops_syntactically`, on a type as written.
 fn drops_written(c: C, id: int, drop: [bool]) -> bool {
@@ -369,13 +449,26 @@ fn key_problem(c: C, t: mut Types, id: int) -> str {
 
 export fn map_key(c: mut C, t: mut Types, key: int, start: int, end: int) {
     if c.types.count() < c.type_names.count() {
-        c.map_keys.push((key, start, end))
+        c.map_keys.push((key, start, end, c.module))
         return
     }
     why = key_problem(c, t, key)
     if why != "" {
         err(c, start, end, "{name(t, key)} can't be a map key: {why}", "keys are integers, `str`, `bool`, and tuples and records of those")
     }
+}
+
+# `check_map_keys`: the checks `map_key` put off while types were being
+# declared, each in its module.
+fn check_map_keys(c: mut C, t: mut Types) {
+    previous = c.module
+    pending = c.map_keys
+    c.map_keys = []
+    for (key, s, e, module) in pending {
+        c.module = module
+        map_key(c, t, key, s, e)
+    }
+    c.module = previous
 }
 
 # `missing_bounds`: the constraints of `bits` type `ty` doesn't meet.
@@ -433,11 +526,60 @@ fn bare_user_ty(c: mut C, t: mut Types, id: int, start: int, end: int) -> int {
     t_error()
 }
 
-# `qualified_type_error`, in a file without imports: no module is in
-# scope.
+# qualified.rs's `qualified_type_error`: `module.Type` naming no
+# exported type.
 fn qualified_error(c: mut C, nm: str, start: int, end: int) {
-    alias = nm.split(".")[0]
-    err(c, start, end, "`{alias}` is not an imported module", "import it first: `import {alias}`")
+    cut = nm.find(".") catch 0
+    alias = nm[..cut]
+    if alias not in c.modules {
+        err(c, start, end, "`{alias}` is not an imported module", "import it first: `import {alias}`")
+        return
+    }
+    ty = nm[cut + 1..]
+    help = not_exported_help(c, alias, ty, 0)
+    err(c, start, end, "module `{alias}` has no exported type `{ty}`", help)
+}
+
+# qualified.rs's `not_exported_help`: for `module.name` when the module
+# doesn't export `name` as what is `wanted` there (qualified.rs's
+# `Wanted`: 0 a type, 1 a function, 2 a constructor, 3 any): why, or the
+# nearest exported name of that kind.
+export fn not_exported_help(c: C, alias: str, nm: str, wanted: int) -> str {
+    if alias not in c.modules {
+        return ""
+    }
+    scope = c.modules[alias]
+    if nm in scope.private {
+        return "`{nm}` is in {scope.path} but isn't exported: write `export` before it in {scope.file}"
+    }
+    if wanted == 0 {
+        if nm in scope.fns {
+            return "`{alias}.{nm}` is a function, not a type"
+        }
+        if nm in scope.ctors {
+            return "`{alias}.{nm}` is a case of `{c.type_names[scope.ctors[nm]]}`; use that type"
+        }
+    }
+    mut names: [str] = []
+    if wanted == 1 or wanted == 3 {
+        for (k, _) in scope.fns {
+            names.push(k)
+        }
+    }
+    if wanted == 0 or wanted == 3 {
+        for (k, _) in scope.types {
+            names.push(k)
+        }
+    }
+    if wanted == 2 or wanted == 3 {
+        for (k, _) in scope.ctors {
+            names.push(k)
+        }
+    }
+    match near_match(nm, names) {
+        none => ""
+        m => "did you mean `{alias}.{m}`?"
+    }
 }
 
 # `applied_type`: `Page[int]`.
@@ -584,6 +726,10 @@ fn named_type(c: mut C, t: mut Types, n: Node) -> int {
 # `resolve_type` of a `TypeExpr::Name`, as `x.to(i32)` makes one).
 export fn type_named(c: mut C, t: mut Types, nm: str, start: int, end: int) -> int {
     if nm.contains(".") {
+        k = type_id_of(c, nm)
+        if k >= 0 {
+            return bare_user_ty(c, t, k, start, end)
+        }
         qualified_error(c, nm, start, end)
         return t_error()
     }
@@ -629,7 +775,13 @@ fn other_help(c: C, nm: str) -> str {
     }
     mut candidates = ["int", "float", "bool", "str"]
     candidates.append(fixed_names())
-    candidates.append(c.type_names)
+    # Only types in scope: another module's private type would still be
+    # unknown here.
+    for id in 0..c.type_names.count() {
+        if (c.type_ids.get(c.type_names[id]) catch -1) == id {
+            candidates.push(c.type_names[id])
+        }
+    }
     match near_match(nm, candidates) {
         none => ""
         m => "did you mean `{m}`?"
@@ -641,7 +793,7 @@ fn other_help(c: C, nm: str) -> str {
 fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
     mut decls: [TypeDef] = []
     for d in decls_in {
-        if not fresh_name(c, d.name, d.start, d.end, "type") {
+        if not fresh_name(c, d.name, d.start, d.end) {
             continue
         }
         c.type_ids[d.name] = decls.count()
@@ -656,12 +808,54 @@ fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
             for k in 0..b.count {
                 v = node(c, child(c, d.body, k))
                 vn = text(c, v)
-                if fresh_name(c, vn, v.start, v.end, "variant") {
+                if let found = lowercase_variant(vn) {
+                    (message, help) = found
+                    err(c, v.start, v.end, message, help)
+                }
+                taken = if c.ctor_type.contains(vn) then decls[c.ctor_type[vn]].name else ""
+                if let found = case_clash(vn, d.name, c.type_ids.contains(vn), taken) {
+                    (message, help) = found
+                    err(c, v.start, v.end, message, help)
+                } else {
                     c.ctor_type[vn] = id
                 }
             }
         }
     }
+    scopes = [c.type_ids]
+    type_table(c, t, decls, scopes, [{}], false)
+}
+
+# Switches module `m`'s tree and type names in, as collect_module_types
+# does before reading each type (`type_ids`, `modules`).
+fn enter_types(c: mut C, m: int, scopes: [{str: int}], qualified: [{str: MScope}]) {
+    enter_tree(c, m)
+    c.type_ids = scopes[m]
+    c.modules = qualified[m]
+}
+
+# Module `m`'s source and tree, for reading its nodes, and its
+# diagnostics.
+export fn enter_tree(c: mut C, m: int) {
+    c.module = m
+    c.src = c.srcs[m]
+    c.p = c.trees[m]
+}
+
+# The type table of `decls`, each read with its module's names in
+# `scopes` and `qualified`: `collect_types`' and
+# `collect_module_types`' shared part. A graph (`graph`) checks map keys
+# only when nothing else is wrong, after the types that contain
+# themselves, as module_check.rs does.
+fn type_table(c: mut C, t: mut Types, decls: [TypeDef], scopes: [{str: int}], qualified: [{str: MScope}], graph: bool) {
+    c.type_names = decls.map(d => d.name)
+    t.names = c.type_names
+    mut sums: [bool] = []
+    for d in decls {
+        enter_tree(c, d.module)
+        sums.push(d.body >= 0 and node(c, d.body).kind == Sum)
+    }
+    c.type_sum = sums
     # Which types hold reference-counted parts, decided before any field
     # type is built.
     mut drop = decls.map(_ => false)
@@ -672,6 +866,7 @@ fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
             if drop[i] or decls[i].body < 0 {
                 continue
             }
+            enter_types(c, decls[i].module, scopes, qualified)
             mut any = false
             for (_, _, _, holder) in variants_of(c, decls[i]) {
                 for f in 0..node(c, holder).count {
@@ -687,60 +882,73 @@ fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
         }
     }
     t.drops = drop
+    # Each type's parameters in its own module.
     for d in decls {
+        enter_types(c, d.module, scopes, qualified)
         c.generics.push(type_params(c, d.generics))
     }
-    c.type_names = decls.map(d => d.name)
-    t.names = c.type_names
-    c.type_sum = decls.map(d => d.body >= 0 and node(c, d.body).kind == Sum)
     for id in 0..decls.count() {
         d = decls[id]
-        if d.body < 0 {
-            int_field = [Member(name: "at", ty: t_int())]
-            c.types.push(HType(name: d.name, sum: false, variants: [Case(name: d.name, fields: int_field)], drop: false, template: false))
-            continue
-        }
-        if node(c, d.body).kind == Record and node(c, d.body).count == 0 {
-            err(c, d.start, d.end, "`{d.name}` has no fields", "a record needs at least one field")
-        }
-        c.scope = c.generics[id]
-        mut variants: [Case] = []
-        for (vn, _, _, holder) in variants_of(c, d) {
-            mut fields: [Member] = []
-            for f in 0..node(c, holder).count {
-                fp = child(c, holder, f)
-                q = node(c, fp)
-                fname = text(c, q)
-                if fields.any(x => x.name == fname) {
-                    err(c, q.start, q.end, "field `{fname}` appears twice", "remove one of them")
-                }
-                fields.push(Member(name: fname, ty: resolve_type(c, t, child(c, fp, 0))))
-            }
-            variants.push(Case(name: vn, fields: fields))
-        }
-        c.scope = []
-        tp = d.generics
-        for index in 0..c.generics[id].count() {
-            if not variants.any(v => v.fields.any(f => mentions(t, f.ty, index))) {
-                q = node(c, child(c, tp, index))
-                pn = text(c, q)
-                err(c, q.start, q.end, "`{pn}` isn't used by `{d.name}`'s fields", "remove it, or give a field its type")
-            }
-        }
-        c.types.push(HType(name: d.name, sum: c.type_sum[id], variants: variants, drop: drop[id], template: c.generics[id].count() > 0))
+        enter_types(c, d.module, scopes, qualified)
+        c.types.push(type_body(c, t, id, d, drop[id]))
     }
-    pending = c.map_keys
-    c.map_keys = []
-    for (key, s, e) in pending {
-        map_key(c, t, key, s, e)
+    if not graph {
+        check_map_keys(c, t)
     }
     for i in 0..decls.count() {
         mut seen = decls.map(_ => false)
+        c.module = decls[i].module
         if contains_by_value(c, t, i, i, seen) {
             d = decls[i]
             err(c, d.start, d.end, "`{d.name}` contains itself, so it would be infinitely large", "hold it in an array instead, like `items: [{d.name}]`")
         }
     }
+    if graph and c.diags.count() == 0 {
+        check_map_keys(c, t)
+    }
+}
+
+# Type `id`'s variants and fields (the prelude's `InvalidUtf8` has body
+# -1 and one field, `at: int`).
+fn type_body(c: mut C, t: mut Types, id: int, d: TypeDef, drop: bool) -> HType {
+    if d.body < 0 {
+        int_field = [Member(name: "at", ty: t_int())]
+        return HType(name: d.name, sum: false, variants: [Case(name: d.name, fields: int_field)], drop: false, template: false)
+    }
+    if node(c, d.body).kind == Record and node(c, d.body).count == 0 {
+        err(c, d.start, d.end, "`{d.name}` has no fields", "a record needs at least one field")
+    }
+    c.scope = c.generics[id]
+    mut variants: [Case] = []
+    for (vn, _, _, holder) in variants_of(c, d) {
+        mut fields: [Member] = []
+        for f in 0..node(c, holder).count {
+            fp = child(c, holder, f)
+            q = node(c, fp)
+            fname = text(c, q)
+            if fields.any(x => x.name == fname) {
+                err(c, q.start, q.end, "field `{fname}` appears twice", "remove one of them")
+            }
+            fields.push(Member(name: fname, ty: resolve_type(c, t, child(c, fp, 0))))
+        }
+        variants.push(Case(name: vn, fields: fields))
+    }
+    c.scope = []
+    tp = d.generics
+    for index in 0..c.generics[id].count() {
+        if not variants.any(v => v.fields.any(f => mentions(t, f.ty, index))) {
+            q = node(c, child(c, tp, index))
+            pn = text(c, q)
+            err(c, q.start, q.end, "`{pn}` isn't used by `{d.name}`'s fields", "remove it, or give a field its type")
+        }
+    }
+    HType(name: d.name, sum: c.type_sum[id], variants: variants, drop: drop, template: c.generics[id].count() > 0)
+}
+
+# types.rs's `collect_module_types`: a graph's types, `decls` with the
+# prelude's first, each read with its module's names.
+export fn collect_module_types(c: mut C, t: mut Types, decls: [TypeDef], scopes: [{str: int}], qualified: [{str: MScope}]) {
+    type_table(c, t, decls, scopes, qualified, true)
 }
 
 fn contains_by_value(c: C, t: Types, from: int, target: int, seen: mut [bool]) -> bool {
@@ -764,7 +972,7 @@ fn contains_by_value(c: C, t: Types, from: int, target: int, seen: mut [bool]) -
 
 # ------------------------------------------------------------ signatures
 
-fn collect_signature(c: mut C, t: mut Types, f: FnDef) {
+export fn collect_signature(c: mut C, t: mut Types, f: FnDef) {
     if f.name == "print" or f.name == "eprint" or f.name == "panic" {
         err(c, f.start, f.end, "`{f.name}` is a builtin, so it can't be redefined", "give yours another name, like `my_{f.name}`")
     }
@@ -801,11 +1009,12 @@ fn collect_signature(c: mut C, t: mut Types, f: FnDef) {
 }
 
 # `check_overloads`: functions sharing a name need different first types.
-fn check_overloads(c: mut C, t: Types, group: [int], fns: [FnDef]) {
+export fn check_overloads(c: mut C, t: Types, group: [int], fns: [FnDef]) {
     mut taken: [str] = []
     nm = fns[group[0]].name
     for i in group {
         f = fns[i]
+        c.module = f.module
         ps = c.sigs[i].params
         h = if ps.count() == 0 then "" else head(t, ps[0].ty)
         if h != "" and not taken.contains(h) {
@@ -816,6 +1025,7 @@ fn check_overloads(c: mut C, t: Types, group: [int], fns: [FnDef]) {
             err(c, f.start, f.end, "`{nm}` is declared twice", "functions can share a name when each takes a different type first, like `area(c: Circle)` and `area(s: Square)`")
         }
     }
+    c.module = 0
 }
 
 # ---------------------------------------------------------------- entry
@@ -831,8 +1041,8 @@ export fn collect(src: str, p: Parser, root: int) -> (Collected, Types) {
 # `collect`, with the checker's state for checking the bodies.
 export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
     mut t = new_types()
-    mut c = C(src: src, p: p, type_ids: {}, ctor_type: {}, type_names: [], type_sum: [], generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [])
-    prelude = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1)]
+    mut c = new_c([src], [p])
+    prelude = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1, module: 0)]
     (types, fns) = declarations(c, root, prelude)
     collect_types(c, t, types)
     for i in 0..fns.count() {
@@ -841,6 +1051,10 @@ export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
         match c.fn_index.get(f.name) {
             none => {
                 c.fn_index[f.name] = i
+                if let found = ctor_function(c, f.name) {
+                    (message, help) = found
+                    err(c, f.start, f.end, message, help)
+                }
             }
             first => {
                 if not c.overloads.contains(first) {
@@ -850,21 +1064,32 @@ export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
                 c.overloads[first].push(i)
             }
         }
-        mut seen: [str] = []
-        if f.params >= 0 {
-            for k in 0..node(c, f.params).count {
-                q = node(c, child(c, f.params, k))
-                pn = text(c, q)
-                if seen.contains(pn) {
-                    err(c, q.start, q.end, "parameter `{pn}` appears twice", "")
-                }
-                seen.push(pn)
-            }
-        }
+        params_once(c, f)
     }
     for first in c.overload_firsts {
         group = c.overloads[first]
         check_overloads(c, t, group, fns)
     }
-    (c, Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags), t)
+    (c, Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags, diag_modules: c.diag_modules), t)
 }
+
+# A parameter named twice in `f`.
+export fn params_once(c: mut C, f: FnDef) {
+    mut seen: [str] = []
+    if f.params >= 0 {
+        for k in 0..node(c, f.params).count {
+            q = node(c, child(c, f.params, k))
+            pn = text(c, q)
+            if seen.contains(pn) {
+                err(c, q.start, q.end, "parameter `{pn}` appears twice", "")
+            }
+            seen.push(pn)
+        }
+    }
+}
+
+# A checker over modules with these sources and trees, the first current.
+export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
+    src: srcs[0], p: trees[0], srcs: srcs, trees: trees, module: 0, modules: {}, type_ids: {}, ctor_type: {}, type_names: [], type_sum: [],
+    generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: []
+)

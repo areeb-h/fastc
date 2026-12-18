@@ -1104,6 +1104,73 @@ exported functions a type's methods come from, and the refusals of
 names a module doesn't export. std modules come with SH4f's `builtin`
 marks and `extern` blocks, which nearly all of them use.
 
+### 20. SH4e, first step: declarations over module graphs
+
+`compiler/check/graph.fc` is module_check.rs's `collected_graph`, the
+steps up to the bodies: resolving the graph's symbols (SH3c's
+`resolve`, with the loader's imports, groups expanded, in place of the
+file's), numbering functions and types across the graph as
+`ModuleIndices` does, each module's function, type and qualified scopes
+(`visible_indices`, `module_scopes`), the checks of the type names each
+module sees, `collect_module_types`, and the signatures and overload
+groups with each module's scopes switched in. `check.decls` gained the
+graph entry of its type collector (`type_table`, shared with the single
+file's `collect_types`), qualified type names (`colors.Paint`) and
+per-module diagnostics, deduplicated per module as Rust's `err` does.
+`compiler/decls_dump.fc` loads a file with an import or an export as the
+CLI does (`slice.fc`'s `load_graph`, from the entry's folder with the
+CLI's limits) and prints it as section 19 says; it reads the std sources
+from the files given after `--std`, which `self-host-decls.sh` passes
+from `std/`, since Rust's are embedded.
+
+Making the graph path say what one file says, as section 19 planned,
+showed both paths wrong in places, fixed in Rust and the port together:
+
+- A type parameter's error (an unknown constraint) in an imported
+  module was reported in the importing file at an unrelated location:
+  `collect_module_types` read every type's parameters in the last
+  module's scope. Each type's are now read in its own module
+  (`err_module_types`).
+- One file accepted a function named like a constructor, which a call
+  could never reach; a module graph refused it. Both refuse it now,
+  at the function, with the graph's message (`err_ctor_function`). A
+  case named like a type, two types sharing a case and a type named
+  `InvalidUtf8` were "declared twice" in one file and specific in a
+  graph; both now give the specific messages (types.rs's
+  `lowercase_variant`, `case_clash` and `ctor_function`, shared by
+  both paths), reported at the case in a type defined in the module.
+- Two types defined in one module and sharing a case were told to
+  import one of them as a module; that help now applies only when one
+  was imported, and names the module as it is imported
+  (`import modlib.flags`, not `import flags`; `err_module_case_clash`).
+- The "did you mean" for an unknown type suggested every type of the
+  graph, other modules' unimported ones included; it suggests only
+  types in scope. For `alias.name` it suggested functions, types and
+  constructors alike wherever written; it now suggests the kind wanted
+  (qualified.rs's `Wanted`), and a function or case written as a type
+  says so (`err_modules`).
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 692 files (258 skipped), identical
+  types, signatures and 188 diagnostics, 62 module graphs among them:
+  37 of the repository's (`examples/modules`, the module goldens and
+  their `modlib`, and `compiler/` sources that import nothing outside
+  their folder) and 25 of
+  `tests/self-host/decls/graph`, a corpus of qualified and imported
+  types, imported overloads, collection errors inside an imported
+  module, resolve errors and each type-name refusal. 17 graphs print
+  `skip load` on both sides: `compiler/`'s sources, whose imports
+  resolve from `compiler/`, and the goldens of import errors, which
+  the loader script compares.
+- Mutations of `graph.fc`: 17 of 18 caught. The survivor maps an
+  imported module's constructors wrongly; only bodies read them
+  (`alias.Ctor(…)`), and SH4e-2 brings them.
+- The other self-host scripts and the single-file bodies are unchanged
+  at parity.
+- Time, the 692 files in one process, best of 5: Rust 879 ms, Fastc
+  757 ms (informal; both load and resolve each graph per file).
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

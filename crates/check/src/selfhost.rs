@@ -46,6 +46,19 @@ fn esc(s: &str) -> String {
 pub fn declarations(prog: &ast::Program, file: &SourceFile) -> String {
     let files = [file];
     let c = collected(prog, &files);
+    let names: Vec<String> = prog.fns.iter().map(|f| f.name.clone()).collect();
+    let mut out = decl_lines(&c, &names);
+    let mut diags = c.diags.clone();
+    diags.sort_by_key(|d| d.span.start);
+    for d in &diags {
+        out.push_str(&format!("diag {} {} {} | {}\n", d.span.start, d.span.end, esc(&d.message), esc(d.help.as_deref().unwrap_or(""))));
+    }
+    out
+}
+
+/// The type table, the signatures (each named by `names`) and the
+/// overload groups of a collected checker.
+fn decl_lines(c: &Checker<'_>, names: &[String]) -> String {
     let mut out = String::new();
     for (id, t) in c.types.iter().enumerate() {
         let kind = if c.type_iface.get(id).copied().unwrap_or(false) { "interface" } else if t.sum { "sum" } else { "record" };
@@ -67,17 +80,44 @@ pub fn declarations(prog: &ast::Program, file: &SourceFile) -> String {
         };
         let generics = s.generics.iter().map(param).collect::<Vec<_>>().join(" ");
         out.push_str(&format!("fn {i} {} ({params}) -> {} fails {errs}{} [{generics}]\n",
-            prog.fns[i].name, ty(&s.ret), if s.infer { " inferred" } else { "" }));
+            names[i], ty(&s.ret), if s.infer { " inferred" } else { "" }));
     }
     let mut groups: Vec<&Vec<usize>> = c.overloads.values().collect();
     groups.sort();
     for g in groups {
         out.push_str(&format!("overload {}\n", g.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")));
     }
-    let mut diags = c.diags.clone();
-    diags.sort_by_key(|d| d.span.start);
-    for d in &diags {
-        out.push_str(&format!("diag {} {} {} | {}\n", d.span.start, d.span.end, esc(&d.message), esc(d.help.as_deref().unwrap_or(""))));
+    out
+}
+
+/// A graph's diagnostics, each naming its module, sorted by module, then
+/// start, as `module_diagnostics` sorts them.
+fn graph_diag_lines(mut diags: Vec<crate::module_check::ModuleDiagnostic>) -> String {
+    diags.sort_by_key(|d| (d.module, d.diagnostic.span.start));
+    diags.iter().map(|d| format!("diag {} {} {} {} | {}\n", d.module, d.diagnostic.span.start, d.diagnostic.span.end,
+        esc(&d.diagnostic.message), esc(d.diagnostic.help.as_deref().unwrap_or("")))).collect()
+}
+
+/// SH4e: `declarations` for a module graph (ADR 0097 section 19): its
+/// modules, then the graph's types and signatures, a signature naming
+/// its module (`fn I M NAME`), and the diagnostics of collecting, each
+/// naming its module.
+pub fn graph_declarations(graph: &fastc_syntax::module_loader::LoadedGraph) -> String {
+    let mut out = String::from("graph\n");
+    for (i, m) in graph.modules.iter().enumerate() {
+        out.push_str(&format!("module {i} {}\n", esc(&m.path.display().to_string())));
+    }
+    let sources = crate::module_check::graph_files(graph);
+    let files: Vec<_> = sources.iter().collect();
+    match crate::module_check::collected_graph(graph, &files) {
+        Err(diags) => out.push_str(&graph_diag_lines(diags)),
+        Ok((c, g)) => {
+            let names: Vec<String> = g.declarations.iter().map(|(m, f)| format!("{m} {}", f.name)).collect();
+            out.push_str(&decl_lines(&c, &names));
+            let diags = c.diagnostic_files.iter().zip(&c.diags)
+                .map(|(&module, d)| crate::module_check::ModuleDiagnostic { module, diagnostic: d.clone() }).collect();
+            out.push_str(&graph_diag_lines(diags));
+        }
     }
     out
 }

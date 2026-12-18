@@ -250,7 +250,7 @@ impl Checker<'_> {
                         }
                         return self.call_resolved(cx, idx, &format!("{alias}.{name}"), None, &given, span);
                     }
-                    let help = self.not_exported_help(alias, name);
+                    let help = self.not_exported_help(alias, name, crate::qualified::Wanted::Function);
                     self.err(name_span, format!("module `{alias}` has no exported function `{name}`"), help);
                     for a in args {
                         self.expr(cx, a, None);

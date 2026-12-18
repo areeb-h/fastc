@@ -11,7 +11,7 @@ impl Checker<'_> {
         // share one namespace, so `Circle(…)` and `Circle` always mean one thing.
         let mut decls: Vec<&ast::TypeDecl> = Vec::new();
         for t in &prog.types {
-            if !self.fresh_name(&t.name, t.name_span, "type") {
+            if !self.fresh_name(&t.name, t.name_span) {
                 continue;
             }
             self.type_ids.insert(t.name.clone(), decls.len());
@@ -24,7 +24,13 @@ impl Checker<'_> {
                 }
                 ast::TypeBody::Sum(vs) => {
                     for (tag, v) in vs.iter().enumerate() {
-                        if self.fresh_name(&v.name, v.span, "variant") {
+                        if let Some((message, help)) = lowercase_variant(&v.name) {
+                            self.err(v.span, message, help);
+                        }
+                        let taken = self.ctors.get(&v.name).map(|&(other, _)| decls[other].name.as_str());
+                        if let Some((message, help)) = case_clash(&v.name, &t.name, self.type_ids.contains_key(&v.name), taken) {
+                            self.err(v.span, message, help);
+                        } else {
                             self.ctors.insert(v.name.clone(), (id, tag));
                         }
                     }
@@ -106,19 +112,32 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks a new type or variant name: uppercase, and not taken.
-    fn fresh_name(&mut self, name: &str, span: Span, what: &str) -> bool {
+    /// Checks a new type name: uppercase, and not taken.
+    fn fresh_name(&mut self, name: &str, span: Span) -> bool {
         if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
             let mut fixed = name.to_string();
             fixed[..1].make_ascii_uppercase();
-            let example = if what == "type" { format!("type {fixed}(…)") } else { fixed };
-            self.err(span, format!("{what} names start with an uppercase letter"), format!("write `{example}`"));
+            self.err(span, "type names start with an uppercase letter", format!("write `type {fixed}(…)`"));
         }
-        if self.type_ids.contains_key(name) || self.ctors.contains_key(name) {
-            self.err(span, format!("`{name}` is declared twice"), "types and variants share one set of names; rename one of them");
-            return false;
+        match self.type_ids.get(name) {
+            // The prelude's type is first.
+            Some(0) => self.err(span, format!("`{name}` is already a type every program has"), "rename this type"),
+            Some(_) => self.err(span, format!("`{name}` is declared twice"), "rename one of them"),
+            None => return true,
         }
-        true
+        false
+    }
+
+    /// A function named like a constructor would never be called: the
+    /// name is the constructor's (ADR 0097 section 19, the rule a module
+    /// graph follows too).
+    pub(crate) fn ctor_function(&self, name: &str) -> Option<(String, String)> {
+        let &(id, _) = self.ctors.get(name)?;
+        Some(if self.type_sum.get(id).copied().unwrap_or(false) {
+            (format!("`{name}` is both a case of `{}` and a function", self.type_names[id]), "rename the case or the function".into())
+        } else {
+            (format!("`{name}` is both a type and a function"), "rename the type or the function".into())
+        })
     }
 
     fn drops_syntactically(&self, t: &TypeExpr, drop: &[bool]) -> bool {
@@ -327,13 +346,22 @@ impl Checker<'_> {
         self.type_drop = drop;
         self.type_iface = decls.iter().map(|(_, t)| matches!(t.body, ast::TypeBody::Interface(_))).collect();
         self.type_modules = decls.iter().map(|(module, _)| *module).collect();
-        self.declare_type_params(decls.iter().map(|(_, t)| *t));
+        // Each type's parameters in its own module: a constraint names an
+        // interface there, and an error is reported in its file.
+        let mut generics = Vec::with_capacity(decls.len());
+        for &(module, t) in decls {
+            self.current_module = module;
+            self.type_ids.clone_from(&scopes[module]);
+            self.modules.clone_from(&module_scopes[module]);
+            generics.push(self.type_param_list(&t.generics));
+        }
+        self.type_generics = generics;
         for (id, &(module, t)) in decls.iter().enumerate() {
             self.current_module = module;
             self.type_ids.clone_from(&scopes[module]);
             self.modules.clone_from(&module_scopes[module]);
             if matches!(&t.body, ast::TypeBody::Record(fields) if fields.is_empty()) {
-                self.err(t.name_span, "a record needs at least one field", "");
+                self.err(t.name_span, format!("`{}` has no fields", t.name), "a record needs at least one field");
             }
             self.type_params = self.type_generics[id].clone();
             let mut variants = Vec::new();
@@ -341,7 +369,7 @@ impl Checker<'_> {
                 let mut fields: Vec<(String, Ty)> = Vec::new();
                 for f in params {
                     if fields.iter().any(|(n, _)| n == &f.name) {
-                        self.err(f.span, format!("field `{}` appears twice", f.name), "");
+                        self.err(f.span, format!("field `{}` appears twice", f.name), "remove one of them");
                     }
                     let mut ty = self.resolve_type(&f.ty);
                     if matches!(ty, Ty::Block(_)) {
@@ -363,10 +391,33 @@ impl Checker<'_> {
         for (i, &(module, t)) in decls.iter().enumerate() {
             self.current_module = module;
             if self.contains_by_value(i, i, &mut vec![false; decls.len()]) {
-                self.err(t.name_span, "type contains itself by value", "use an array for recursive storage");
+                self.err(t.name_span, format!("`{}` contains itself, so it would be infinitely large", t.name),
+                    format!("hold it in an array instead, like `items: [{}]`", t.name));
             }
         }
         // Invalid recursive records must not reach recursive map-key validation.
         if self.diags.is_empty() { self.check_map_keys(); }
     }
+}
+
+/// A case whose name starts lowercase. A module graph reports it too
+/// (module_check.rs).
+pub(crate) fn lowercase_variant(variant: &str) -> Option<(String, String)> {
+    if variant.starts_with(|c: char| c.is_ascii_uppercase()) {
+        return None;
+    }
+    let mut fixed = variant.to_string();
+    fixed[..1].make_ascii_uppercase();
+    Some(("variant names start with an uppercase letter".into(), format!("write `{fixed}`")))
+}
+
+/// Case `variant` of type `owner` named like a type (`type_named`) or
+/// like another type's case (`taken`, that type's name). A module graph
+/// reports the same, with its own help for two imported types
+/// (module_check.rs).
+pub(crate) fn case_clash(variant: &str, owner: &str, type_named: bool, taken: Option<&str>) -> Option<(String, String)> {
+    if type_named {
+        return Some((format!("case `{variant}` of `{owner}` has the same name as the type `{variant}`"), "rename the case or the type".into()));
+    }
+    taken.map(|first| (format!("`{variant}` is a case of both `{first}` and `{owner}`"), "rename one of the cases".into()))
 }

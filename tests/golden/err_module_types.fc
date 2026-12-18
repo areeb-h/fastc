@@ -1,0 +1,13 @@
+# Errors in the types of a program with modules: each shown in its own
+# file, with the messages a program in one file gets.
+import modlib.things.{Thing, count}
+
+type Box[T: Wat](v: T)
+
+type Pair(a: int, a: int)
+
+type Loop(next: Loop)
+
+fn main() {
+    print(count(Thing(n: 1)))
+}

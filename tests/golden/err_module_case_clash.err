@@ -1,0 +1,4 @@
+error: `Red` is a case of both `Light` and `Flag`, so they can't both be imported by name here
+4 | import modlib.flags.{Flag}
+help: import one of them as a module instead: `import modlib.flags`, then write `flags.Flag` and `flags.Red(…)`
+(no other errors)

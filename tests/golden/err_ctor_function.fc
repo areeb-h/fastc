@@ -1,0 +1,17 @@
+# A function named like a constructor could never be called: the name is
+# the constructor's. A case named like a type, two types sharing a case
+# and the prelude's type are refused too, as a module graph refuses them.
+type Mode = Fast | Slow
+type Tile(n: int)
+type Color = Red | Green
+type Red(n: int)
+type Light = Amber | Green
+type InvalidUtf8(at: int)
+
+fn Fast() -> int = 1
+
+fn Tile() -> int = 2
+
+fn main() {
+    print(1)
+}

@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// What `alias.name` must be where it is written, for the help when the
+/// module exports no such name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    Type,
+    Function,
+    Constructor,
+    Any,
+}
+
 /// A std variant that was renamed: its module and type, the old name, the
 /// new one, the new form, an example and what changed besides the name.
 struct Renamed {
@@ -61,7 +71,7 @@ impl Checker<'_> {
             self.err(span, format!("`{alias}` is not an imported module"), format!("import it first: `import {alias}`"));
             return;
         }
-        let help = self.not_exported_help(alias, ty);
+        let help = self.not_exported_help(alias, ty, Wanted::Type);
         self.err(span, format!("module `{alias}` has no exported type `{ty}`"), help);
     }
 
@@ -78,7 +88,7 @@ impl Checker<'_> {
                 if missing.is_none() {
                     self.err(name_span, format!("`{alias}` is not an imported module"), format!("import it first: `import {alias}`"));
                 } else {
-                    let help = self.not_exported_help(alias, ctor);
+                    let help = self.not_exported_help(alias, ctor, Wanted::Constructor);
                     self.err(name_span, format!("module `{alias}` has no exported constructor `{ctor}`"), help);
                 }
                 (HExprKind::Int(0), Ty::Error)
@@ -111,19 +121,34 @@ impl Checker<'_> {
             self.err(span, format!("`{alias}.{name}` can't be a function value yet"), format!("call it, or wrap it in a lambda: `x => {alias}.{name}(x)`"));
             return Some(err);
         }
-        let help = self.not_exported_help(alias, name);
+        let help = self.not_exported_help(alias, name, Wanted::Any);
         self.err(span, format!("module `{alias}` exports no `{name}`"), help);
         Some(err)
     }
 
     /// Help for `module.name` when the module doesn't export `name`.
-    pub(crate) fn not_exported_help(&self, alias: &str, name: &str) -> String {
+    /// Help for `alias.name` when the module doesn't export `name` as what
+    /// is `wanted` there: why, or the nearest exported name of that kind.
+    pub(crate) fn not_exported_help(&self, alias: &str, name: &str, wanted: Wanted) -> String {
         let Some(scope) = self.modules.get(alias) else { return String::new() };
         if scope.private.iter().any(|p| p == name) {
             return format!("`{name}` is in {} but isn't exported: write `export` before it in {}", scope.path, scope.file);
         }
-        let exported = scope.fns.keys().chain(scope.types.keys()).chain(scope.ctors.keys()).map(|s| s.as_str());
-        near_match(name, exported).map(|m| format!("did you mean `{alias}.{m}`?")).unwrap_or_default()
+        if wanted == Wanted::Type {
+            if scope.fns.contains_key(name) {
+                return format!("`{alias}.{name}` is a function, not a type");
+            }
+            if let Some(&(id, _)) = scope.ctors.get(name) {
+                return format!("`{alias}.{name}` is a case of `{}`; use that type", self.type_names[id]);
+            }
+        }
+        let names: Vec<&str> = match wanted {
+            Wanted::Type => scope.types.keys().map(|s| s.as_str()).collect(),
+            Wanted::Function => scope.fns.keys().map(|s| s.as_str()).collect(),
+            Wanted::Constructor => scope.ctors.keys().map(|s| s.as_str()).collect(),
+            Wanted::Any => scope.fns.keys().chain(scope.types.keys()).chain(scope.ctors.keys()).map(|s| s.as_str()).collect(),
+        };
+        near_match(name, names).map(|m| format!("did you mean `{alias}.{m}`?")).unwrap_or_default()
     }
 
     /// Help for a constructor that isn't in scope but an imported module exports.

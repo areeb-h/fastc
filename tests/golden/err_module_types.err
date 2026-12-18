@@ -1,0 +1,8 @@
+error: unknown constraint `Wat`
+5 | type Box[T: Wat](v: T)
+help: the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data` and the interfaces you declare
+error: field `a` appears twice
+help: remove one of them
+error: `Loop` contains itself, so it would be infinitely large
+help: hold it in an array instead, like `items: [Loop]`
+(no other errors)

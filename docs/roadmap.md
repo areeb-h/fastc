@@ -261,7 +261,9 @@ Next:
 - the rest of ADR 0110 (bytes and numeric arrays);
 - C2 scheduler and HTTP integration, followed by C4 and C3 under ADR 0107;
 - HTTP hardening tests and per-worker output budgets;
-- PG2, DB7, T4 (pending ADR 0101's acceptance), SH4c/SH4d, NB0 builtins.
+- PG2, DB7, T4 (pending ADR 0101's acceptance), NB0 builtins;
+- SH4e's bodies over module graphs, then SH4f (since this release, SH4c,
+  SH4d and SH4e's declarations over module graphs reached parity).
 
 ## Progress at v0.2.8 (2026-12-16)
 

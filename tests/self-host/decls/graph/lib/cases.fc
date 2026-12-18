@@ -1,0 +1,3 @@
+# A case sharing a function's name.
+export type Mode = Fast | slow
+export fn Fast() -> int = 1

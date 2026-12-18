@@ -534,6 +534,9 @@ impl<'a> Checker<'a> {
                 Some(&first) => self.overloads.entry(first).or_insert_with(|| vec![first]).push(i),
                 None => {
                     self.fn_index.insert(f.name.clone(), i);
+                    if let Some((message, help)) = self.ctor_function(&f.name) {
+                        self.err(f.name_span, message, help);
+                    }
                 }
             }
             let mut seen = Vec::new();
@@ -694,7 +697,10 @@ impl<'a> Checker<'a> {
                             let (id, _) = self.ctors[other];
                             format!("`{other}` is a variant of `{}`; use that type", self.type_names[id])
                         }
-                        _ => near_match(other, BUILTIN_TYPES.iter().copied().chain(self.type_names.iter().map(|s| s.as_str())))
+                        // Only types in scope: another module's private type
+                        // would still be unknown here.
+                        _ => near_match(other, BUILTIN_TYPES.iter().copied().chain(self.type_names.iter().enumerate()
+                                .filter(|(id, n)| self.type_ids.get(*n) == Some(id)).map(|(_, s)| s.as_str())))
                             .map(|m| format!("did you mean `{m}`?"))
                             .unwrap_or_default(),
                     };

@@ -1,0 +1,6 @@
+# An imported type whose name starts lowercase.
+import lib.lights.{lamp}
+
+fn main() {
+    print(1)
+}

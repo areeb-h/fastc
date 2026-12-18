@@ -44,10 +44,11 @@ is a gate stage and each was last run identical on this branch.
 | Module paths, graph, std and package names | `module_graph.rs`, `std_library.rs`, `packages.rs` | 419 | `compiler/syntax/modules.fc` | 248 | `self-host-modules.sh`: 644 files | — |
 | Symbol resolution | `module_symbols.rs` | 304 | `compiler/syntax/symbols.fc` | 348 | `self-host-symbols.sh`: 644 files | — |
 | Module loader | `module_loader.rs` | 855 | `compiler/syntax/loader.fc` | 681 | `self-host-loader.sh`: 700 cases | faster |
-| Checker: collection (SH4a) | `check/src/lib.rs` (part), `types.rs`, … | — | `compiler/check/decls.fc`, `types.fc` | 1,423 | `self-host-decls.sh`: 644 files (291 skipped) | faster |
-| Checker: bodies (SH4b, SH4c's first five steps, SH4d's first) | `expr.rs`, `stmt.rs`, `call.rs`, `args.rs`, `builtins.rs`, `text.rs`, `map.rs`, `record.rs`, `matching.rs`, `unpack.rs`, `tuple_assign.rs`, `lambda.rs`, `generic.rs` (part), `fail.rs` (part), … | — | `compiler/check/bodies.fc`, `slice.fc` | 6,416 | `self-host-bodies.sh`: 1,112 functions checked, 64 skipped | not yet comparable |
+| Checker: collection (SH4a) | `check/src/lib.rs` (part), `types.rs`, … | — | `compiler/check/decls.fc`, `types.fc` | 1,633 | `self-host-decls.sh`: 692 files (258 skipped) | faster |
+| Checker: collection over module graphs (SH4e's first step) | `module_check.rs` (part), `module_indices.rs`, `qualified.rs` (part) | — | `compiler/check/graph.fc` | 315 | `self-host-decls.sh`: 62 graphs | faster |
+| Checker: bodies (SH4b, SH4c, SH4d) | `expr.rs`, `stmt.rs`, `call.rs`, `args.rs`, `builtins.rs`, `text.rs`, `map.rs`, `record.rs`, `matching.rs`, `unpack.rs`, `tuple_assign.rs`, `lambda.rs`, `generic.rs`, `overload.rs`, `fail.rs`, … | — | `compiler/check/bodies.fc`, `slice.fc` | 6,946 | `self-host-bodies.sh`: 1,298 functions checked, 37 skipped | not yet comparable |
 
-The ported front end is 15,105 lines of Fastc, plus 2,659 lines of
+The ported front end is 16,271 lines of Fastc, plus 2,788 lines of
 dump and benchmark programs.
 
 **Not ported:**
@@ -56,8 +57,8 @@ dump and benchmark programs.
 |---|---|---|
 | View expansion | `syntax/src/ui/` | 2,444 |
 | Test declarations, misc. | `syntax/src/testing.rs`, `lib.rs`, `ui_surface.rs` | 273 |
-| Checker: the rest of calls (overloaded and generic calls, interfaces) and failure (inferred error sets) | `overload.rs`, `generic.rs`, `interface.rs`, `interface_key.rs`, `sealed.rs`, `fail.rs` | ~1,700 |
-| Checker: modules (SH4e) | `module_check.rs`, `module_indices.rs`, `qualified.rs` | 897 |
+| Checker: interfaces and sealed types | `interface.rs`, `interface_key.rs`, `sealed.rs` | 801 |
+| Checker: bodies over module graphs (SH4e's second step) | `module_check.rs` (part), `qualified.rs` (part) | ~500 |
 | Checker: domain features (SH4f) | `extern_fn.rs`, `route*.rs`, `sql_block.rs`, `table.rs`, `transaction.rs`, `predicate.rs`, `rows.rs`, `log.rs`, `api.rs`, `openapi.rs`, `derive.rs`, `derive/`, `json_options.rs`, `region.rs`, `layout.rs`, `byte_order.rs`, `uuid_literal.rs`, `viewer.rs`, … | ~7,800 |
 | Ownership, region, borrow, block and bounds facts (SH5) | `ownership/`, `linear.rs`, `block.rs`, `unread.rs`, `effects.rs` | 4,431 |
 | Suspension and frames (ADR 0107 C1) | `suspension.rs`, `continuation_plan.rs` | 337 |
@@ -239,7 +240,8 @@ their guarantees this way:
 Porting continues in milestone order, R1 first. Its first four steps,
 calls of generic functions, of functions sharing a name, inferred
 `fails` and open error sets (ADR 0097 §15–§18), are at parity, which
-completes SH4d; modules (SH4e) come next. The four std ADRs of
+completes SH4d. SH4e's first step, declarations over module graphs
+(§20), is at parity; bodies over module graphs come next. The four std ADRs of
 section 3 are written alongside R1 and R2, so that they are reviewed
 and implemented before R3 needs them.
 

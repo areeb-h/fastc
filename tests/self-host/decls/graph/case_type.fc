@@ -1,0 +1,8 @@
+# A case named like a type in scope.
+import lib.colors.{Color}
+
+type Red(n: int)
+
+fn main() {
+    print(1)
+}

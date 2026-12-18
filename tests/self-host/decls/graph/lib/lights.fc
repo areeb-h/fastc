@@ -1,0 +1,4 @@
+# A second module with a case named like one in lib.colors.
+export type Light = Red | Amber
+export type lamp(on: bool)
+export fn bright(l: Light) -> int = 2

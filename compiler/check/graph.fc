@@ -1,0 +1,315 @@
+# The checker's collection over a module graph (ADR 0097 section 19):
+# module_check.rs's `collected_graph` up to the bodies. Each module's
+# names come from the symbol tables (syntax/symbols.fc); functions and
+# types are numbered across the graph as module_indices.rs numbers them,
+# the prelude's type first; the type names each module sees are checked
+# before any type is read, and the first problem stops collection, as
+# Rust's `Err` does.
+
+import syntax.parser.{Parser, N}
+import syntax.loader.{LoadedGraph, Parsed}
+import syntax.modules.{is_std, source_name}
+import syntax.symbols.{ModuleInfo, ImportInfo, Table, DefId, Binding, module_info, resolve}
+import check.types.{Types, new_types}
+import check.decls.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, declarations, collect_module_types, collect_signature, params_once, check_overloads, err, is_upper, lowercase_variant}
+
+# A graph's scopes, as `collected_graph` leaves them for the bodies
+# (module_check.rs's `GraphScopes`): each module's functions, types,
+# constructors and qualified names, by graph number.
+export type Scopes(fns: [{str: int}], types: [{str: int}], ctors: [{str: int}], qualified: [{str: MScope}])
+
+fn upper_first(nm: str) -> str = if nm == "" then "" else "{nm[..1].upper()}{nm[1..]}"
+
+# The name a module import binds: the last segment of its path.
+fn short(label: str) -> str {
+    parts = label.split(".")
+    parts[parts.count() - 1]
+}
+
+fn file_stem(path: str) -> str {
+    cut = path.find_last("/") catch -1
+    name = path[cut + 1..]
+    dot = name.find_last(".") catch -1
+    if dot <= 0 then name else name[..dot]
+}
+
+# `module_label`: how `module` imports `home`, `std.sqlite` or
+# `lib.shapes`; a module it doesn't import is named by its file.
+fn module_label(g: LoadedGraph, module: int, home: int) -> str {
+    m = g.modules[module]
+    for i in 0..m.dependencies.count() {
+        if m.dependencies[i] == home {
+            return m.imports[i].segments.join(".")
+        }
+    }
+    path = g.modules[home].path
+    stem = file_stem(path)
+    if is_std(path) then "std.{stem}" else stem
+}
+
+# The names of `kind` (0 functions, 1 types) a module sees, by graph
+# number (`visible_indices`): its own and those it imports by name.
+fn visible(table: Table, kind: int, base: [[int]]) -> {str: int} {
+    mut out: {str: int} = {}
+    for nm in table.local_names {
+        id = table.local[nm]
+        if id.kind == kind {
+            out[nm] = base[kind][id.module] + id.index
+        }
+    }
+    for nm in table.import_names {
+        match table.imports[nm] {
+            Definition(id) => {
+                if id.kind == kind {
+                    out[nm] = base[kind][id.module] + id.index
+                }
+            }
+            Module(_) => {}
+        }
+    }
+    out
+}
+
+# `type_span`: where type `id` entered `module`: its definition, or the
+# name in the `import` that brought it in.
+fn type_span(g: LoadedGraph, types: [TypeDef], module: int, id: int, nm: str) -> (int, int) {
+    t = types[id]
+    entry_span(g, module, t.module, t.start, t.end, nm)
+}
+
+# `entry_span`: where a definition of module `home` at `start`..`end`,
+# called `nm`, entered `module`: there, or the name in the `import` that
+# brought it in.
+fn entry_span(g: LoadedGraph, module: int, home: int, start: int, end: int, nm: str) -> (int, int) {
+    if home == module {
+        return (start, end)
+    }
+    m = g.modules[module]
+    for imp in m.imports {
+        if not imp.whole {
+            for (n, s, e) in imp.names {
+                if n == nm {
+                    return (s, e)
+                }
+            }
+        }
+    }
+    # Otherwise the import of the definition's module: imports and
+    # dependencies are in the same order.
+    for i in 0..m.dependencies.count() {
+        if m.dependencies[i] == home {
+            return (m.imports[i].start, m.imports[i].end)
+        }
+    }
+    (0, 0)
+}
+
+# `module_scopes`: for each module, what each module it imports whole
+# exports.
+fn module_scopes(g: LoadedGraph, infos: [ModuleInfo], tables: [Table], base: [[int]]) -> [{str: MScope}] {
+    mut paths = g.modules.map(_ => "")
+    for m in g.modules {
+        for i in 0..m.imports.count() {
+            paths[m.dependencies[i]] = m.imports[i].segments.join(".")
+        }
+    }
+    mut out: [{str: MScope}] = []
+    for table in tables {
+        mut aliases: {str: MScope} = {}
+        for alias in table.import_names {
+            match table.imports[alias] {
+                Module(target) => {
+                    tt = tables[target]
+                    mut fns: {str: int} = {}
+                    mut types: {str: int} = {}
+                    mut ctors: {str: int} = {}
+                    for nm in tt.export_names {
+                        id = tt.exports[nm]
+                        idx = base[id.kind][id.module] + id.index
+                        if id.kind == 0 {
+                            fns[nm] = idx
+                        } else {
+                            types[nm] = idx
+                            def = infos[id.module].types[id.index]
+                            if def.sum {
+                                for v in def.variants {
+                                    ctors[v] = idx
+                                }
+                            } else {
+                                ctors[nm] = idx
+                            }
+                        }
+                    }
+                    private = tt.local_names.filter(n => n not in tt.exports)
+                    file = source_name(paths[target], g.modules[target].path)
+                    aliases[alias] = MScope(path: paths[target], file: file, fns: fns, types: types, ctors: ctors, private: private)
+                }
+                Definition(_) => {}
+            }
+        }
+        out.push(aliases)
+    }
+    out
+}
+
+# The first problem with the type names module `module` sees, as
+# `check_graph` finds it: (start, end, message, help), or none. Each
+# case is reported at the case in a type defined here, else where the
+# type was imported.
+fn names_problem(c: C, g: LoadedGraph, types: [TypeDef], fns: [FnDef], module: int, names: {str: int}, fn_names: {str: int}, ctors: mut {str: int}) -> (int, int, str, str)? {
+    mut ordered: [(str, int)] = []
+    for (nm, id) in names {
+        ordered.push((nm, id))
+    }
+    for (nm, id) in ordered.sort_by(x => x.1) {
+        t = types[id]
+        (ts, te) = type_span(g, types, module, id, nm)
+        if not is_upper(nm) {
+            return (ts, te, "type names start with an uppercase letter", "write `type {upper_first(nm)}(…)`")
+        }
+        p = c.trees[t.module]
+        record = t.body < 0 or p.nodes[t.body].kind == Record
+        mut variants: [(str, int, int)] = []
+        if record {
+            variants.push((nm, ts, te))
+        } else {
+            body = p.nodes[t.body]
+            for k in 0..body.count {
+                v = p.nodes[p.kids[body.first + k]]
+                vn = c.srcs[t.module][v.start..v.end]
+                variants.push(if t.module == module then (vn, v.start, v.end) else (vn, ts, te))
+            }
+        }
+        for (variant, s, e) in variants {
+            taken = ctors.get(variant) catch -1
+            both_here = taken >= 0 and t.module == module and types[taken].module == module
+            type_named = variant in names and not (record and variant == nm)
+            if let found = lowercase_variant(variant) {
+                (message, help) = found
+                return (s, e, message, help)
+            }
+            if type_named {
+                return (s, e, "case `{variant}` of `{nm}` has the same name as the type `{variant}`", "rename the case or the type")
+            }
+            if variant in fn_names {
+                f = fns[fn_names[variant]]
+                (fs, fe) = entry_span(g, module, f.module, f.start, f.end, variant)
+                if record {
+                    return (fs, fe, "`{variant}` is both a type and a function", "rename the type or the function")
+                }
+                return (fs, fe, "`{variant}` is both a case of `{nm}` and a function", "rename the case or the function")
+            }
+            if both_here {
+                # Two types defined here: as in a single file.
+                return (s, e, "`{variant}` is a case of both `{types[taken].name}` and `{nm}`", "rename one of the cases")
+            }
+            if taken >= 0 {
+                first = types[taken].name
+                # Suggest qualifying a type that was imported, not one
+                # defined here.
+                mut home = types[taken].module
+                mut ty = first
+                if t.module != module {
+                    home = t.module
+                    ty = nm
+                }
+                qualify = module_label(g, module, home)
+                return (s, e, "`{variant}` is a case of both `{first}` and `{nm}`, so they can't both be imported by name here", "import one of them as a module instead: `import {qualify}`, then write `{short(qualify)}.{ty}` and `{short(qualify)}.{variant}(…)`")
+            }
+            ctors[variant] = id
+        }
+    }
+    none
+}
+
+# Stops collection with one diagnostic, in module `module`.
+fn stop(c: mut C, module: int, start: int, end: int, message: str, help: str) {
+    c.module = module
+    err(c, start, end, message, help)
+}
+
+# `collected_graph`: graph `g`, each module's tree in `parsed`, collected.
+# The result's last value is false when collection stopped at a
+# problem, the checker's diagnostics then being all there is.
+export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Types, Scopes, bool) {
+    mut t = new_types()
+    mut c = new_c(g.modules.map(m => m.source), parsed.map(p => p.p))
+    mut infos: [ModuleInfo] = []
+    for i in 0..g.modules.count() {
+        m = g.modules[i]
+        # The loader's imports, groups expanded, in the order of its
+        # dependencies. A module the symbol pass refuses was skipped
+        # before this (`graph_skip`), so none is missing.
+        imports = m.imports.map(imp => ImportInfo(segments: imp.segments, whole: imp.whole, names: imp.names, start: imp.start, end: imp.end))
+        if let info = module_info(m.source, parsed[i].p, parsed[i].root, m.path) {
+            infos.push(info with (imports: imports, dependencies: m.dependencies))
+        }
+    }
+    empty = Scopes(fns: [], types: [], ctors: [], qualified: [])
+    tables = resolve(infos) catch e {
+        stop(c, e.module, e.start, e.end, e.message, e.help)
+        return (c, Collected(types: [], generics: [], sigs: [], fns: [], overloads: {}, diags: c.diags, diag_modules: c.diag_modules), t, empty, false)
+    }
+    # The graph's declarations, each module's in its tree.
+    mut types = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1, module: 0)]
+    mut fns: [FnDef] = []
+    mut fn_base: [int] = []
+    mut type_base: [int] = []
+    for m in 0..g.modules.count() {
+        enter_tree(c, m)
+        (ts, fs) = declarations(c, parsed[m].root, [])
+        fn_base.push(fns.count())
+        type_base.push(types.count())
+        types.append(ts)
+        fns.append(fs)
+    }
+    base = [fn_base, type_base]
+    fn_scopes = tables.map(table => visible(table, 0, base))
+    qualified = module_scopes(g, infos, tables, base)
+    mut type_scopes: [{str: int}] = []
+    mut ctor_scopes: [{str: int}] = []
+    for module in 0..tables.count() {
+        mut names = visible(tables[module], 1, base)
+        if "InvalidUtf8" in names {
+            user = names["InvalidUtf8"]
+            (s, e) = type_span(g, types, module, user, "InvalidUtf8")
+            stop(c, module, s, e, "`InvalidUtf8` is already a type every program has", "rename this type")
+            return (c, Collected(types: [], generics: [], sigs: [], fns: [], overloads: {}, diags: c.diags, diag_modules: c.diag_modules), t, empty, false)
+        }
+        names["InvalidUtf8"] = 0
+        mut ctors: {str: int} = {}
+        if let found = names_problem(c, g, types, fns, module, names, fn_scopes[module], ctors) {
+            (s, e, message, help) = found
+            stop(c, module, s, e, message, help)
+            return (c, Collected(types: [], generics: [], sigs: [], fns: [], overloads: {}, diags: c.diags, diag_modules: c.diag_modules), t, empty, false)
+        }
+        type_scopes.push(names)
+        ctor_scopes.push(ctors)
+    }
+    collect_module_types(c, t, types, type_scopes, qualified)
+    scopes = Scopes(fns: fn_scopes, types: type_scopes, ctors: ctor_scopes, qualified: qualified)
+    if c.diags.count() > 0 {
+        return (c, Collected(types: c.types, generics: c.generics, sigs: [], fns: fns, overloads: {}, diags: c.diags, diag_modules: c.diag_modules), t, scopes, false)
+    }
+    for f in fns {
+        enter_tree(c, f.module)
+        c.type_ids = type_scopes[f.module]
+        c.ctor_type = ctor_scopes[f.module]
+        c.modules = qualified[f.module]
+        collect_signature(c, t, f)
+        params_once(c, f)
+    }
+    # Functions sharing a name, from the symbol tables.
+    for table in tables {
+        for nm in table.overload_names {
+            members = table.overloads[nm].map(id => base[0][id.module] + id.index)
+            c.overloads[members[0]] = members
+            c.overload_firsts.push(members[0])
+        }
+    }
+    for first in c.overload_firsts {
+        group = c.overloads[first]
+        check_overloads(c, t, group, fns)
+    }
+    (c, Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags, diag_modules: c.diag_modules), t, scopes, true)
+}

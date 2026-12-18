@@ -1,0 +1,7 @@
+# Two imported types with a case of the same name.
+import lib.colors.{Color}
+import lib.lights.{Light}
+
+fn main() {
+    print(1)
+}

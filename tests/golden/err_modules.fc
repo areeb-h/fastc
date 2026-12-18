@@ -2,6 +2,10 @@ import modlib.shapes
 
 fn print(x: int) -> int = x
 
+fn sized(s: shapes.area) -> int = 1
+
+fn dotted(s: shapes.Dot) -> int = 2
+
 fn main() {
     a = shapes.secret()
     b: shapes.Shap = shapes.Dot

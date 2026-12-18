@@ -1,0 +1,9 @@
+# Collection errors inside an imported module.
+export type Bag[T: Wat](v: T)
+export type Twice(a: int, a: str)
+export type Keyed(m: {Shelf: int})
+type Shelf(items: [int])
+export type Ring(next: Ring)
+export fn fill(b: Shelf, n: Colr) -> int = 1
+export fn fill(b: Shelf, n: Colr) -> int = 2
+fn dup(a: int, a: int) -> int = a

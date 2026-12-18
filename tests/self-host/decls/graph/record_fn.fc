@@ -1,0 +1,10 @@
+# A record and a function of the same name, in a module.
+import lib.colors.{Paint}
+
+type Tile(n: int)
+
+fn Tile() -> int = 1
+
+fn main() {
+    print(1)
+}

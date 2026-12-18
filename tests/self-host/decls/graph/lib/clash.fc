@@ -1,0 +1,2 @@
+# A module declaring the prelude's type.
+export type InvalidUtf8(at: int)

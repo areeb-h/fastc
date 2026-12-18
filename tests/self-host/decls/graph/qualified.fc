@@ -1,0 +1,15 @@
+# Qualified types in fields and signatures, an unknown and a private
+# one, and an imported generic type.
+import lib.colors
+import lib.colors.{Pair}
+
+type Box(paint: colors.Paint, pair: Pair[int], tint: colors.Color)
+
+fn first(b: Box) -> colors.Paint = b.paint
+fn bad(h: colors.Hidden) -> int = 1
+fn worse(h: colors.Paintt) -> int = 1
+fn none_such(h: nothing.Paint) -> int = 1
+
+fn main() {
+    print(1)
+}

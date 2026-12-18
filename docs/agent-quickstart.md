@@ -642,6 +642,9 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
 - A string's UTF-8 bytes are `s.bytes()` (`[byte]`); `s.byte_count()` is their number, and
   `s.count()` counts characters.
 - Arrays, strings and maps have `.count()`, not `.len()`.
+- `fn Circle(r: float) -> Shape` beside `type Shape = Circle(r: float) | …`: refused, "`Circle` is both a case of
+  `Shape` and a function"; a function can't share a type's or a case's name. Name it `circle`, or construct
+  `Circle(r: 1.0)` directly.
 - `decode("{{\"id\": 2}}")`: write JSON as a raw string, `decode("""{"id": 2}""")`.
 - Comparing a response body with JSON text: decode it into its record and use `==`, as in recipe `route_tests`.
 - `decode(res.body.to_str())`: `to_str()` can fail (`InvalidUtf8`); write `decode(res.body.to_str()?)?`.

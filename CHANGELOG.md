@@ -45,6 +45,33 @@
   error set (`f: fn(int) -> T fails E`) says "argument 2 of `apply`
   takes a function of 1 parameter, but this one has 2", as for any
   other function parameter, not "can't tell this lambda's type".
+- A function named like a type or a case is refused: "`Fast` is both
+  a case of `Mode` and a function". A call could never reach it, since
+  the name is the constructor's, and a module graph already refused it.
+  A case named like a type ("case `Red` of `Color` has the same name as
+  the type `Red`"), two types sharing a case ("`Red` is a case of both
+  `Color` and `Shade`") and a type named `InvalidUtf8` ("already a
+  type every program has") now get a module graph's messages in one
+  file too, where all three said "`Red` is declared twice".
+- In a module graph, an error in a type's parameters (an unknown
+  constraint) is reported in the type's own file. It was reported in
+  the importing file, at an unrelated location. Graph messages about a
+  record without fields, a field given twice, a type containing itself
+  and lowercase type or case names now read as in one file, a case is
+  reported at the case in a type defined there, and two types defined
+  in one module that share a case are no longer told to import one of
+  them as a module.
+- The help for two imported types sharing a case names the module as
+  it is imported (`import modlib.flags`), not by its file name.
+- The "did you mean" for an unknown type suggests only types in scope;
+  in a module graph it could suggest another module's type that wasn't
+  imported.
+- `shapes.area` or `shapes.Dot` written as a type says "`shapes.area`
+  is a function, not a type" or "`shapes.Dot` is a case of `Shape`; use
+  that type", and the "did you mean" for `alias.name` suggests only
+  names of the kind wanted there: a type for a type, a function for a
+  call, a constructor for a construction. It could suggest a function
+  where a type was needed.
 
 ### Research
 
@@ -68,6 +95,12 @@
   and lambdas given for it, widens values failing with fewer, and makes
   every refusal Rust makes; with it SH4d is at parity and no function
   is skipped for failure.
+- Self-hosting SH4e, first step: declarations over module graphs. The
+  checker port now loads a file with imports or exports as `fastc
+  check` does, resolves its modules, numbers functions and types across
+  the graph, checks the type names each module sees, reads qualified
+  types (`colors.Paint`) and collects every module's types, signatures
+  and overloads, at parity with Rust for each graph the dumps reach.
 
 ### Documentation
 

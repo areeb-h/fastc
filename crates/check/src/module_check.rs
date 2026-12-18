@@ -18,25 +18,36 @@ fn error(module: usize, span: Span, message: impl Into<String>) -> Vec<ModuleDia
 /// `import` that brought it in.
 fn type_span(graph: &LoadedGraph, types: &[(usize, &ast::TypeDecl)], module: usize, id: usize, name: &str) -> Span {
     let (home, t) = types[id];
-    if home == module { return t.name_span; }
+    entry_span(graph, module, home, t.name_span, name)
+}
+
+/// Where a definition of module `home` at `span`, called `name`, entered
+/// `module`: there, or the name in the `import` that brought it in.
+fn entry_span(graph: &LoadedGraph, module: usize, home: usize, span: Span, name: &str) -> Span {
+    if home == module { return span; }
     let m = &graph.modules[module];
     let named = m.declarations.imports.iter().find_map(|import| match &import.selection {
         fastc_syntax::module_decl::ImportSelection::Names(names) =>
             names.iter().find(|n| n.name == name).map(|n| n.span),
         fastc_syntax::module_decl::ImportSelection::Module => None,
     });
-    // Otherwise the import of the type's module: imports and dependencies
-    // are in the same order. A type reaches a module only through one, so
-    // the start of the file is never used.
+    // Otherwise the import of the definition's module: imports and
+    // dependencies are in the same order. A definition reaches a module
+    // only through one, so the start of the file is never used.
     named.or_else(|| m.dependencies.iter().position(|&d| d == home).map(|i| m.declarations.imports[i].span))
         .unwrap_or_default()
 }
 
 fn id_module(types: &[(usize, &ast::TypeDecl)], id: usize) -> usize { types[id].0 }
 
-/// How a module is imported: `std.sqlite`, or a project module's name.
-fn module_label(graph: &LoadedGraph, module: usize) -> String {
-    let path = &graph.modules[module].path;
+/// How `module` imports `home`: `std.sqlite`, `lib.shapes`. A module it
+/// doesn't import is named by its file.
+fn module_label(graph: &LoadedGraph, module: usize, home: usize) -> String {
+    let m = &graph.modules[module];
+    if let Some(i) = m.dependencies.iter().position(|&d| d == home) {
+        return m.declarations.imports[i].path.qualified();
+    }
+    let path = &graph.modules[home].path;
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("module");
     if fastc_syntax::std_library::is_std(path) { format!("std.{stem}") } else { stem.to_string() }
 }
@@ -59,8 +70,40 @@ pub fn validate_modules(graph: &LoadedGraph) -> Result<(), Vec<ModuleDiagnostic>
     check_graph(graph, false).map(|_| ())
 }
 
-fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<ModuleDiagnostic>> {
-    let collecting = crate::profile::phase("check.collect");
+/// A graph's scopes, as `collected_graph` leaves them for checking bodies.
+pub(crate) struct GraphScopes<'a> {
+    pub(crate) declarations: Vec<(usize, &'a ast::FnDecl)>,
+    pub(crate) tables: Vec<module_symbols::ModuleSymbols>,
+    indices: ModuleIndices,
+    pub(crate) scopes: Vec<HashMap<String, usize>>,
+    pub(crate) extern_scopes: Vec<HashMap<String, usize>>,
+    pub(crate) qualified: Vec<HashMap<String, ModuleScope>>,
+    pub(crate) type_scopes: Vec<HashMap<String, usize>>,
+    pub(crate) ctor_scopes: Vec<HashMap<String, (usize, usize)>>,
+}
+
+impl GraphScopes<'_> {
+    /// Switches `module`'s names in, as each function's body needs them.
+    pub(crate) fn enter(&self, c: &mut Checker<'_>, module: usize) {
+        c.current_module = module;
+        c.fn_index.clone_from(&self.scopes[module]);
+        c.extern_index.clone_from(&self.extern_scopes[module]);
+        c.modules.clone_from(&self.qualified[module]);
+        c.type_ids.clone_from(&self.type_scopes[module]);
+        c.ctors.clone_from(&self.ctor_scopes[module]);
+    }
+}
+
+/// The source files of a graph's modules, which a checker reports in.
+pub(crate) fn graph_files(graph: &LoadedGraph) -> Vec<SourceFile> {
+    graph.modules.iter().map(|m| SourceFile::new(m.path.to_string_lossy().into_owned(), m.source.clone())).collect()
+}
+
+/// A checker for a graph with every declaration collected, before any
+/// body is checked: `check_graph` and the self-hosting dump
+/// (`selfhost.rs`) both start here, as `collected` is for one file.
+pub(crate) fn collected_graph<'a>(graph: &'a LoadedGraph, files: &'a [&'a SourceFile])
+    -> Result<(Checker<'a>, GraphScopes<'a>), Vec<ModuleDiagnostic>> {
     if graph.modules.is_empty() {
         return Err(error(0, Span::default(), "empty module graph"));
     }
@@ -80,13 +123,10 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         .chain(graph.modules.iter().enumerate().flat_map(|(m, source)|
             source.program.types.iter().map(move |t| (m, t)))).collect();
     let qualified = module_scopes(graph, &tables, &indices, &types)?;
-    let sources: Vec<_> = graph.modules.iter().map(|m|
-        SourceFile::new(m.path.to_string_lossy().into_owned(), m.source.clone())).collect();
-    let files: Vec<_> = sources.iter().collect();
     let declarations: Vec<_> = graph.modules.iter().enumerate()
         .flat_map(|(m, source)| source.program.fns.iter().map(move |f| (m, f))).collect();
     let mut c = Checker {
-        files: &files, diagnostic_files: Vec::new(), current_module: 0, rows_for: false, through_tables: Vec::new(), sql: Default::default(),
+        files, diagnostic_files: Vec::new(), current_module: 0, rows_for: false, through_tables: Vec::new(), sql: Default::default(),
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
         grew: false, fn_index: HashMap::new(), modules: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
@@ -112,41 +152,53 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         for (name, &id) in ordered {
             let (_, t) = types[id];
             if !name.starts_with(|ch: char| ch.is_ascii_uppercase()) {
-                return Err(vec![ModuleDiagnostic { module, diagnostic: Diagnostic::new(type_span(graph, &types, module, id, name), format!("type `{name}` must start with an uppercase letter")).help(format!("write `{}`", upper_first(name))) }]);
+                return Err(vec![ModuleDiagnostic { module, diagnostic: Diagnostic::new(type_span(graph, &types, module, id, name), "type names start with an uppercase letter").help(format!("write `type {}(…)`", upper_first(name))) }]);
             }
-            let variants: Vec<_> = match &t.body {
-                ast::TypeBody::Record(_) => vec![name.clone()],
-                ast::TypeBody::Sum(vs) => vs.iter().map(|v| v.name.clone()).collect(),
+            // Each case and where to report it: at the case in a type
+            // defined here, else where the type was imported.
+            let variants: Vec<(String, Span)> = match &t.body {
+                ast::TypeBody::Record(_) => vec![(name.clone(), type_span(graph, &types, module, id, name))],
+                ast::TypeBody::Sum(vs) => vs.iter().map(|v| (v.name.clone(),
+                    if id_module(&types, id) == module { v.span } else { type_span(graph, &types, module, id, name) })).collect(),
                 ast::TypeBody::Interface(_) => Vec::new(),
             };
-            for (tag, variant) in variants.into_iter().enumerate() {
-                let record = matches!(&t.body, ast::TypeBody::Record(_));
-                let problem = if !variant.starts_with(|ch: char| ch.is_ascii_uppercase()) {
-                    Some((format!("case `{variant}` of `{name}` must start with an uppercase letter"), String::new()))
-                } else if names.contains_key(&variant) && !(record && variant == *name) {
-                    Some((format!("case `{variant}` of `{name}` has the same name as the type `{variant}`"),
-                        "rename the case or the type".to_string()))
-                } else if scopes[module].contains_key(&variant) {
-                    Some((format!("`{variant}` is both a case of `{name}` and a function"),
-                        "rename the case or the function".to_string()))
-                } else if let Some(&(other, _)) = ctors.get(&variant).map(|x: &(usize, usize)| x) {
+            let record = matches!(&t.body, ast::TypeBody::Record(_));
+            for (tag, (variant, span)) in variants.into_iter().enumerate() {
+                let taken = ctors.get(&variant).map(|&(other, _): &(usize, usize)| other);
+                let both_here = taken.is_some_and(|o| id_module(&types, id) == module && id_module(&types, o) == module);
+                let type_named = names.contains_key(&variant) && !(record && variant == *name);
+                let problem = if let Some(p) = crate::types::lowercase_variant(&variant) {
+                    Some((p, span))
+                } else if type_named {
+                    crate::types::case_clash(&variant, name, true, None).map(|p| (p, span))
+                } else if let Some(&f) = scopes[module].get(&variant) {
+                    let (home, decl) = declarations[f];
+                    let message = if record {
+                        (format!("`{variant}` is both a type and a function"), "rename the type or the function".to_string())
+                    } else {
+                        (format!("`{variant}` is both a case of `{name}` and a function"), "rename the case or the function".to_string())
+                    };
+                    Some((message, entry_span(graph, module, home, decl.name_span, &variant)))
+                } else if both_here {
+                    // Two types defined here: as in a single file.
+                    crate::types::case_clash(&variant, name, false, taken.map(|o| types[o].1.name.as_str())).map(|p| (p, span))
+                } else if let Some(other) = taken {
                     let first: &str = &types[other].1.name;
                     // Suggest qualifying a type that was imported, not one defined here.
                     let (home, ty) = if id_module(&types, id) != module { (id_module(&types, id), name.as_str()) } else { (id_module(&types, other), first) };
-                    let qualify = module_label(graph, home);
-                    Some((format!("`{variant}` is a case of both `{first}` and `{name}`, so they can't both be imported by name here"),
+                    let qualify = module_label(graph, module, home);
+                    Some(((format!("`{variant}` is a case of both `{first}` and `{name}`, so they can't both be imported by name here"),
                         format!("import one of them as a module instead: `import {qualify}`, then write `{}.{ty}` and `{}.{variant}(…)`",
-                            short(&qualify), short(&qualify))))
+                            short(&qualify), short(&qualify))), span))
                 } else {
-                    ctors.insert(variant.clone(), (id, tag));
                     None
                 };
-                if let Some((message, help)) = problem {
-                    let span = type_span(graph, &types, module, id, name);
+                if let Some(((message, help), span)) = problem {
                     let mut diags = error(module, span, message);
                     diags[0].diagnostic = diags[0].diagnostic.clone().help(help);
                     return Err(diags);
                 }
+                ctors.insert(variant.clone(), (id, tag));
             }
         }
         type_scopes.push(names);
@@ -240,6 +292,16 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         c.collect_externs(&m.program, module);
         extern_scopes.push(std::mem::take(&mut c.extern_index));
     }
+    Ok((c, GraphScopes { declarations, tables, indices, scopes, extern_scopes, qualified, type_scopes, ctor_scopes }))
+}
+
+fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<ModuleDiagnostic>> {
+    let collecting = crate::profile::phase("check.collect");
+    let sources = graph_files(graph);
+    let files: Vec<_> = sources.iter().collect();
+    let (mut c, g) = collected_graph(graph, &files)?;
+    let declarations = g.declarations.clone();
+    let (tables, indices) = (&g.tables, &g.indices);
     drop(collecting);
     let baseline = c.diags.len();
     let mut fns = loop {
@@ -250,12 +312,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         let mut fns = Vec::new();
         for (i, &(module, f)) in declarations.iter().enumerate() {
             if c.current_module != module || i == 0 {
-                c.current_module = module;
-                c.fn_index.clone_from(&scopes[module]);
-                c.extern_index.clone_from(&extern_scopes[module]);
-                c.modules.clone_from(&qualified[module]);
-                c.type_ids.clone_from(&type_scopes[module]);
-                c.ctors.clone_from(&ctor_scopes[module]);
+                g.enter(&mut c, module);
             }
             fns.push(c.function(f, i));
         }
