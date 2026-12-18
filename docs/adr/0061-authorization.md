@@ -331,10 +331,10 @@ Recorded, not done here:
 - **An audited provider.** std.crypto stays self-contained. An
   independent review by an agent (vectors, differential tests against
   hashlib and libargon2, sanitizers, a measurement of the constant-time
-  comparison, 2026-12) is done and awaits the owner's sign-off; it is
-  one reviewer's work, not a formal audit. Until then, production
-  deployments holding money or personal data should treat std.crypto
-  as unreviewed. A build option linking a reviewed library (libsodium,
+  comparison, 2026-12) is done and the owner signed it off on
+  2026-12-18; its four low findings are fixed (Amended 2026-12-18,
+  above). It is one reviewer's work, not a formal audit: production
+  deployments holding money or personal data should weigh that. A build option linking a reviewed library (libsodium,
   BoringSSL) behind the same functions is still the planned route, in
   a later ADR.
 - **Sessions that can be revoked, login rate limits, TLS, OAuth and
@@ -469,9 +469,9 @@ Slice 4, implemented 2026-12-12, experimental (`field_rules` in
   `verify_password` on hostile input, and a sanitizer run. As of slice 3
   the vectors, the fuzzing and the sanitizer runs are done. An
   independent review by an agent, with a measurement of the
-  constant-time comparison, was done in 2026-12 and awaits the owner's
-  sign-off; until it is accepted std.crypto is not for production
-  secrets. The
+  constant-time comparison, was done in 2026-12 and signed off by the
+  owner on 2026-12-18; it is one reviewer's work, not a formal audit.
+  The
   Hardening section adds bounds, purposes, rotation and differential
   tests, and records what remains.
 - Argon2id costs about 19 MiB and tens of milliseconds per login by
