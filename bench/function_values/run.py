@@ -173,7 +173,7 @@ def main():
     results["versions"] = versions
     try:
         results["revision"] = sh("git", "rev-parse", "--short", "HEAD", cwd=ROOT)
-        results["dirty"] = bool(sh("git", "status", "--porcelain", "--", "crates", "rt", cwd=ROOT))
+        results["dirty"] = bool(sh("git", "status", "--porcelain", "--", "crates", "runtime", "std", cwd=ROOT))
     except SystemExit:
         results["revision"], results["dirty"] = "unknown", False
     results["machine"] = machine()

@@ -2,7 +2,8 @@
 
 - **Status:** Accepted 2026-12-12, after a revision for the compiler as
   it is now (see "Revised"). Slice 1 implemented (experimental); see
-  "Implementation status".
+  "Implementation status". Exit benchmark met 2026-12-18, slices 2 and 3
+  deferred (see "Revision, 2026-12-18").
 - **Date:** 2026-12-06
 
 ## Context
@@ -157,7 +158,94 @@ long as with direct calls (0.58 s against 0.58 s). A router picking one of
 through `[fn(int) -> int]`, 0.66 s through the same table holding ints
 and a `match` of direct calls (1.14×), and 0.59 s with the `match` and no
 table (1.28×). The exit check still needs its script in `bench/`, with gcc
-and clang.
+and clang. (Superseded: the revision of 2026-12-18 below is the exit
+check, on another machine and with other handlers.)
 
 Next: slice 2 (self-containing function types, point 6), then slice 3
-(exports with interface keys, point 8).
+(exports with interface keys, point 8). (Both deferred by the revision
+of 2026-12-18.)
+
+## Revision, 2026-12-18: the exit benchmark, met
+
+**The check.** `bench/function_values/run.py` (method in its README)
+builds each program with GCC and with Clang through `fastc build`, checks
+that the programs of a group print the same answer, and times 30 rounds,
+pinned to one CPU. A verdict is met when the 95th percentile of the
+per-round ratios is at most 1.20, missed when the 5th is above it, and
+inconclusive otherwise. The kernel is 200M calls of `k.step(…)`, a
+field chosen at run time from three functions, against `step` called by
+name. The router is 100M requests over a fixed-seed 4096-entry key
+sequence, one of 20 handlers each, through a `[fn(int) -> int]` indexed
+by the key, against the plain `match` on the key calling the handlers by
+name. The owner chose that baseline over a table of ints and a `match`,
+which reads memory as the array of values does.
+
+**Results**, on a 4-vCPU Intel Xeon at 2.10 GHz (KVM guest, Linux
+6.18.44, shared: load average 8 to 18), GCC 13.3.0 and Clang 18.1.3, at
+`10ec997`. Median of the round ratios, wall time, with the 5th–95th
+percentile; CPU time agrees (`docs/performance/2026-12-18-function-values.md`,
+raw samples beside it):
+
+| | GCC | Clang |
+|---|---|---|
+| kernel | 0.99 (0.92–1.10) met | 0.99 (0.95–1.04) met |
+| router | 0.96 (0.90–1.06) met | 1.05 (0.99–1.15) met |
+
+Before `10ec997` the router missed under Clang: 1.18 (1.11–1.34) in wall
+time, 1.18 (1.15–1.21) in CPU time, measured the same way. `perf` doesn't
+run on this kernel, so there are no cycle counts.
+
+**What changed to meet it.** The router's `switch` was already a jump
+table inlined into the loop. What it added to the plain `match` was one
+dependent load before the indirect jump: the key, then the value's tag,
+then the table, against the key, then the table. With 20 handlers in a
+random order nearly every jump is mispredicted, and the processor waits
+on that chain each time. So, extending point 2:
+
+- A function type with five or more functions (where GCC and Clang build
+  jump tables, `defunc::ENTRY_VARIANTS`) gets an entry function per
+  function from the checker, running that function's body alone. Its
+  values keep, beside the tag, a pointer to their entry, set by the
+  variant's constructor and nowhere else, and its dispatch function calls
+  through that pointer. The tag stays what the runtime reads to print,
+  copy and release a value.
+- This is not the rejected "function pointer plus environment": the set
+  of functions is still closed and known, a value is still a tag and the
+  values its function reads, and where the C compiler sees which value it
+  is, the call is direct and inlined. A type with four or fewer functions
+  keeps the `switch`, which the C compiler can lift out of a loop (a
+  pointer call measured 1.09× there, informally). A type whose dispatch
+  is compiled as a stackless frame (ADR 0107), or has an `__into`
+  version, keeps the `switch` too.
+- A dispatch `switch` naming every variant, and an entry's match on its
+  own variant, end in `default: __builtin_unreachable();`, since only
+  the lowering makes these values. It traps under the sanitizers. As
+  code in `crates/emit_c` that leaves out a check (the C compiler's range
+  check before the jump table), it needs the security review of
+  `docs/security-guidelines.md` section 8 before merging to `main`.
+- Programs without function values get the same C.
+- Tests: `tests/golden/fn_values_entries.fc` (five or more functions of a
+  type, capturing, returning nothing and failing, and a four-function
+  type beside them), `crates/emit_c/tests/function_dispatch.rs`.
+
+**Slices 2 and 3 are deferred**, not part of the first Preview:
+
+- Slice 2, point 6 (a function type containing itself through a
+  capture) needs a capture held behind a reference count, a new layout
+  for the lowered sum type and its runtime release. No workload measured
+  so far needs it: a router, a callback table and a strategy argument
+  don't. Until it lands, such a lambda is refused with a message naming
+  point 6 (`err_fn_self.fc`).
+- Slice 3, point 8 (exports with interface keys) depends on the module
+  contract, which ADR 0070 leaves experimental pending its own audit.
+  Exported functions already take and return function values, since the
+  program compiles to one C file. What waits is a module's function as a
+  value, refused with a help naming `x => m.f(x)`, and interface keys
+  that encode function types, which nothing verifies yet.
+- Both refusals are settled behaviour: a program that compiles now keeps
+  compiling when they land.
+
+With the exit check met, `function_values` is eligible for Preview
+(ADR 0070, section 5). Its level in `docs/capabilities-v1.json` and
+`docs/stability.md` doesn't change here: the promotion is its own batch.
+

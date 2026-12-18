@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Faster calls through function values with many functions (ADR 0008)
+
+- A function type with five or more functions keeps, in each value, a
+  pointer to that function's entry beside its tag, and a call through the
+  value calls it, instead of a `switch` on the tag. A router through a
+  `[fn(int) -> int]` of 20 handlers ran at 1.18× a plain `match` under
+  Clang and now runs at 1.05× (0.96× under GCC). Types with fewer
+  functions keep the `switch`. Programs without function values compile
+  to the same C.
+- `bench/function_values/run.py` is ADR 0008's exit check, under GCC and
+  Clang; it is met (`docs/performance/2026-12-18-function-values.md`).
+  `function_values` stays experimental until its promotion batch.
+
 ### Bounded HTTP request tasks (experimental, ADR 0107 C2)
 
 - A worker can serve other clients while a handler sleeps. Handlers that

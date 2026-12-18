@@ -66,7 +66,7 @@ requirements, none of which the entry has been audited against yet.
 | `string_views` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `local_modules` | Experimental | the module contract audit |
 | `grouped_imports` | Experimental | follows `local_modules` (ADR 0111) |
-| `function_values` | Experimental | ADR 0008's exit benchmark, which has no script |
+| `function_values` | Experimental | eligible: ADR 0008's exit benchmark met 2026-12-18 (`bench/function_values`); promotion in its own batch |
 | `failing_function_values` | Experimental | function values first (ADR 0054) |
 | `generic_functions` | Experimental | Preview checklist (ADR 0058) |
 | `generic_types` | Experimental | Preview checklist (ADR 0058) |

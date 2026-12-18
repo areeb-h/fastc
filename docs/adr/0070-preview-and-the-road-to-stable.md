@@ -362,3 +362,14 @@ release (marked latest) and a `vX.Y.Z-preview.N` tag as a prerelease,
 as before. Section 6.1's second target is still missing, so nothing
 becomes Stable with this release: Stable still needs both targets, item
 by item, in its own batch.
+
+## Amendment, 2026-12-18: function values' exit check
+
+Section 5's blocker for `function_values` is resolved: ADR 0008's exit
+check, now `bench/function_values/run.py`, is met under GCC 13.3 and
+Clang 18.1 on a named machine (ADR 0008, revision of 2026-12-18;
+`docs/performance/2026-12-18-function-values.md`), with the router
+measured against the plain `match`. The 1.28× above was informal and
+predates the change that met it. `function_values` is eligible for
+Preview and `failing_function_values` follows it; both promote in their
+own batch.
