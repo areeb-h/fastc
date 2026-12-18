@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Documentation
+
+- ADR 0112 (proposed): replacing the Rust compiler with Fastc. An
+  inventory of every Rust component and its port, milestones from the
+  checker to deleting `crates/`, each with its parity gate, the std
+  gaps still open, a performance budget, the security review paths and
+  when the Fastc compiler becomes authoritative.
+
 ## 0.2.9 — 2026-12-16
 
 ### Added (ADR 0110 A1)

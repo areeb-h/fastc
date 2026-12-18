@@ -47,7 +47,7 @@ compiler calls the Fastc code until SH8.
 | SH7 | C generation | `crates/emit_c` | not started |
 | SH8 | A Fastc-written driver compiles itself (stage 1) | `crates/cli` | not started |
 | SH9 | Stage 2 and stage 3 rebuilds compared under pinned toolchains | — | not started |
-| SH10 | Rust leaves the normal build | — | only if SH9 holds and no required workload is faster in Rust |
+| SH10 | Rust leaves the normal build | — | only if SH9 holds and no required workload is faster in Rust; [ADR 0112](0112-replacing-rust.md) (proposed) makes eliminating Rust the goal, with milestones R1–R7 |
 
 The C runtime, the C backend and GCC or Clang stay. Replacing Rust and
 replacing C are separate problems; only the first is in scope.
