@@ -1,0 +1,3 @@
+error: a value of type Unlogged, which can't be shown
+fail_main_unlogged.fc:8
+fail_main_unlogged.fc:15

@@ -348,11 +348,27 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     // An error that reaches the end of `main` is printed with its trace.
     let owns_main = !partition.is_some_and(|(owners, unit)| owners[prog.main] != unit);
     // An error that reaches the end of `main`, or of a test, is printed with its trace.
+    // An error whose type can't be shown is named by its type, as in
+    // `assert … fails`'s report.
     let mut call = |f: &HFn| match &f.errs {
         Some(errs) if !errs.is_empty() => {
             let res = g.ctype(&Ty::Fail(Box::new(f.ret.clone()), errs.clone()));
             let d = g.desc(&error_of(errs));
-            format!("{res} r = {}();\n    if (r.tag != 0u) fc_trace_fail({d}, &r.u.err);", fn_name(f))
+            let unshown = prog.unshown_errors.get(&f.name).map_or(&[][..], Vec::as_slice);
+            let mut named = String::new();
+            for (k, name) in unshown.iter().enumerate() {
+                let Some(name) = name else { continue };
+                let text = g.str_lit(&format!("a value of type {name}, which can't be shown"));
+                let report = format!("fc_trace_fail({}, &(FcStr *){{ {text} }});", g.desc(&Ty::Str));
+                if errs.len() == 1 {
+                    return format!("{res} r = {}();\n    if (r.tag != 0u) {report}", fn_name(f));
+                }
+                let _ = write!(named, "\n        if (r.u.err.tag == {k}u) {report}");
+            }
+            if named.is_empty() {
+                return format!("{res} r = {}();\n    if (r.tag != 0u) fc_trace_fail({d}, &r.u.err);", fn_name(f));
+            }
+            format!("{res} r = {}();\n    if (r.tag != 0u) {{{named}\n        fc_trace_fail({d}, &r.u.err);\n    }}", fn_name(f))
         }
         _ => format!("{}();", fn_name(f)),
     };

@@ -402,6 +402,12 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether a run's report names a value of type `t` by its type
+    /// rather than writing it out: it can't be shown, or isn't `Log`.
+    pub(crate) fn unshown(&self, t: &Ty) -> bool {
+        crate::args::lacks(t, bound::SHOW) || self.gives_up(t, bound::SHOW).is_some() || self.missing_bounds(t, bound::LOG).is_some()
+    }
+
     /// What an `assert … fails` report shows, as a `str` (ADR 0093 T2):
     /// the value, `nothing`, or the name of a type that can't be shown.
     fn shown(&mut self, cx: &mut FnCx, value: &Expr, must_fail: bool) -> (HExprKind, Ty) {
@@ -409,8 +415,7 @@ impl Checker<'_> {
             cx.must_fail = Some(call.span);
         }
         let v = self.expr(cx, value, None);
-        let hidden = |c: &Self, t: &Ty| crate::args::lacks(t, bound::SHOW) || c.gives_up(t, bound::SHOW).is_some() || c.missing_bounds(t, bound::LOG).is_some();
-        if let (Ty::Errs(members), true) = (&v.ty, hidden(self, &v.ty)) {
+        if let (Ty::Errs(members), true) = (&v.ty, self.unshown(&v.ty)) {
             // One of several errors: each is shown, or named by its type,
             // on its own.
             let members = members.clone();
@@ -418,7 +423,7 @@ impl Checker<'_> {
             for (k, member) in members.iter().enumerate() {
                 let id = self.declare(cx, "_shown", value.span, member.clone(), LocalKind::Pattern, false);
                 cx.locals[id].used = true;
-                let body = if hidden(self, member) {
+                let body = if self.unshown(member) {
                     HExprKind::Str(format!("a value of type {}, which can't be shown", member.name()))
                 } else {
                     HExprKind::Interp(vec![HPiece::Hole(HExpr { kind: HExprKind::Local(id), ty: member.clone() }, None)])
@@ -429,7 +434,7 @@ impl Checker<'_> {
         }
         let instead = if v.ty == Ty::Unit {
             "nothing".to_string()
-        } else if hidden(self, &v.ty) {
+        } else if self.unshown(&v.ty) {
             // A panic's report is an operational diagnostic: what isn't
             // `Log` is named by its type, never written out.
             format!("a value of type {}, which can't be shown", v.ty.name())
