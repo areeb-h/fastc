@@ -104,8 +104,8 @@ requirements, none of which the entry has been audited against yet.
 | `sql_table_records` | Experimental | Preview checklist (ADR 0083 DB6); `type T(…) table NAME` checked against the table its migrations make (every field a column, one key column that can't be NULL); `db.get[T](key)`, `require`, `insert[T](field: …)` giving the key, `update[T](key, field: …)` naming the fields it sets, and `delete`, each a statement the compiler writes, listed by `fastc explain sql`; generated, key and empty updates refused |
 | `regions` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `owned_blocks` | Experimental | `std.memory` also exports ADR 0069's `size`; promotes with record layouts or when `size` moves (ADR 0070) |
-| `record_layouts` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |
-| `byte_order` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |
+| `record_layouts` | Experimental | Preview checklist, and AArch64 measured (ADR 0069); its tests pass on AArch64 in CI since 2026-12-18 |
+| `byte_order` | Experimental | Preview checklist, and AArch64 measured (ADR 0069); its tests pass on AArch64 in CI since 2026-12-18 |
 | `std_builtin_declarations` | Experimental | std-only: promotes with the first std module using it (ADR 0070) |
 | `static_api_model` | Experimental | its API is in `std.http` (ADR 0070) |
 | `checked_logging` | Experimental | Preview checklist (ADR 0063); the access log's cost measured on a controlled machine |

@@ -74,7 +74,9 @@ that revision.
   | 10,000 (in cache) | 1.82 M | 1.85 M | +1.5% |
 
   Instructions are the same within 0.2%: unaligned loads on x86-64
-  cost no extra instructions. AArch64 has not been measured.
+  cost no extra instructions. AArch64 has not been measured; since
+  2026-12-18 the layout and byte-order tests run there in CI
+  (`.github/workflows/aarch64.yml`).
 
 ## Decision
 

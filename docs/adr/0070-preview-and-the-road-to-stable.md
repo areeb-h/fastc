@@ -285,7 +285,11 @@ with its own revision.
 ### 6. The road to Stable
 
 1. **A second target: Linux aarch64,** built with a cross GCC and run
-   under `qemu-aarch64` user emulation.
+   under `qemu-aarch64` user emulation. (Done instead on native ARM
+   runners, 2026-12-18: `.github/workflows/aarch64.yml` runs the
+   runtime with GCC and Clang under ASan and UBSan, the scheduler
+   components, Clippy, the compiler crates and the generated-program
+   suites on every pull request and every commit to `main`.)
    - The machine already has qemu and its binfmt registration. It has
      no aarch64 C library or cross compiler. Installing the packages
      `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross` needs root;

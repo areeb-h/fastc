@@ -1,0 +1,56 @@
+name: AArch64
+# The second target (ADR 0065 section 1, ADR 0069, ADR 0070 section 6):
+# the runtime, the compiler and the generated C built and tested on
+# 64-bit ARM, including the NEON string paths (runtime/src/str.c) and
+# record layouts and byte order, which x86-64 never compiles.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: aarch64-${{ github.ref }}
+  # Every commit to main keeps its result; a pull request's new push
+  # replaces its last run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  aarch64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          uname -sm
+          test "$(uname -m)" = aarch64
+          rustup toolchain install 1.97.0 --profile minimal --component clippy
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libsqlite3-dev
+          gcc --version
+          clang --version
+      - name: Runtime under ASan and UBSan, GCC and Clang
+        run: |
+          make -C runtime -s check check-debug CC=gcc
+          make -C runtime -s clean
+          make -C runtime -s check check-debug CC=clang
+      - name: Scheduler and socket components, GCC and Clang
+        run: |
+          CC=gcc bash scripts/test-scheduler-components.sh
+          CC=clang bash scripts/test-scheduler-components.sh
+      - name: Clippy
+        run: cargo clippy --locked --workspace --quiet -- -D warnings
+      - name: Compiler crates
+        run: cargo test --locked --quiet --workspace --exclude fastc
+      - name: Generated programs, layouts, ownership and blocks
+        run: >-
+          cargo test --locked -p fastc --no-fail-fast
+          --test golden --test golden_modules --test record_layouts --test layout_default
+          --test resources --test blocks --test regions --test slice_panics
+          --test borrow_parameters --test testing --test embedded_examples
+          --test std_files --test std_net --test databases
