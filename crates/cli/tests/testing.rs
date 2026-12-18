@@ -521,7 +521,6 @@ fn an_empty_array_in_a_case_takes_its_type_from_the_other_rows() {
     assert!(err.contains("t.fc:1:51"), "{err}");
 }
 
-
 /// FastBio-style nested opaque records. A failure assertion must not require
 /// the successful array to be printable or reveal its hidden contents.
 #[test]
@@ -554,6 +553,8 @@ test "unexpected success" {
     assert!(out.contains("returned: a value of type"), "{out}");
     assert!(out.contains("can't be shown"), "{out}");
     assert!(!out.contains("hidden-sequence-marker"), "{out}");
+}
+
 /// `assert … fails` with errors of another module's opaque types: the type
 /// alone matches one (`Bad(_)` is refused, naming `Bad`); and when the call
 /// fails with another error of a set, the report shows that error, or names
