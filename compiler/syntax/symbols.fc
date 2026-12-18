@@ -94,7 +94,8 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
     # tests call (testing/property.rs), with an empty span at the first
     # such test.
     if first_property >= 0 and not imports.any(i => if i.whole then i.segments.join(".") == "std.property" else i.segments.join(".") == "std" and i.names.any(n => n.0 == "property")) {
-        imports.push(ImportInfo(segments: ["std", "property"], whole: true, names: [], start: first_property, end: first_property))
+        property = ["std", "property"]
+        imports.push(ImportInfo(segments: property, whole: true, names: [], start: first_property, end: first_property))
     }
     mut fns: [Def] = []
     for f in fn_nodes {
