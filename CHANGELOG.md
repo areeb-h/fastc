@@ -34,6 +34,13 @@
 - `fastc examples tuples` is new: tuple assignment in a gcd, a Fibonacci
   loop and a swap.
 
+### Fixed
+
+- `fastc docs std.NAME --json` gave every module `"stability":
+  "experimental"`, std.net's Preview level included. It now gives the
+  module's level from the capabilities file, as `docs/formats.md`
+  says (`"supported"` for std.net and std.fs).
+
 ### Bounded HTTP request tasks (experimental, ADR 0107 C2)
 
 - A worker can serve other clients while a handler sleeps. Handlers that

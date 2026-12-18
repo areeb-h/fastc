@@ -221,7 +221,7 @@ fn agent_reference_embeds_current_examples() {
     assert_eq!(cmd_agent(&["--unknown".into()]), 2);
 }
 
-const CAPABILITIES: &str = include_str!("../../../docs/capabilities-v1.json");
+pub(crate) const CAPABILITIES: &str = include_str!("../../../docs/capabilities-v1.json");
 
 pub(super) fn cmd_capabilities(args: &[String]) -> i32 {
     match args {
