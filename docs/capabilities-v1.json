@@ -259,7 +259,7 @@
     "test_cases": "supported",
     "defaults_and_named_arguments": "supported",
     "record_with": "supported",
-    "positional_patterns": "experimental",
+    "positional_patterns": "supported",
     "methods_from_type_module": "supported",
     "package_registry": "not_available",
     "stable_concurrency_api": "not_available",

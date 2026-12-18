@@ -856,7 +856,7 @@ fn for_kind(b: mut B, t: mut Types, id: int, ln: int) -> int {
         return mk(b, SForArray, 0, var, 0, 0, ln, [a, body])
     }
     held = hidden(b, "item", elem)
-    mut binds: [(int, [int])] = []
+    mut binds: [(int, [(int, int)])] = []
     unpack(b, t, child(b, id, 0), elem, 2, false, [], binds)
     prelude = lets(b, t, held, elem, binds, ln)
     body0 = loop_body(b, t, child(b, id, 2))
@@ -895,7 +895,7 @@ fn for_enumerate(b: mut B, t: mut Types, id: int, arr: int, ln: int) -> int {
     if i < 0 {
         i = hidden(b, "i", t_int())
     }
-    mut binds: [(int, [int])] = []
+    mut binds: [(int, [(int, int)])] = []
     unpack(b, t, child(b, pat, 1), elem, 2, false, [], binds)
     prelude = lets_at(b, t, items, arr_ty, i, binds, ln)
     body0 = loop_body(b, t, child(b, id, 2))
@@ -943,25 +943,39 @@ fn twice(b: B, id: int, seen: mut [str]) -> int {
             }
         }
     }
+    if p.kind == PVariant {
+        for i in 0..p.count {
+            f = child(b, id, i)
+            sub = child(b, f, 0)
+            if node(b, sub).kind == Missing {
+                fnode = node(b, f)
+                nm = text(b, fnode.start, fnode.end)
+                if nm in seen {
+                    return f
+                }
+                seen.push(nm)
+            } else {
+                at = twice(b, sub, seen)
+                if at >= 0 {
+                    return at
+                }
+            }
+        }
+    }
     -1
 }
 
 # Declares the names in pattern `id`, matched against a `ty` it must
-# always match; each name's local and tuple path go to `out`.
-fn unpack(b: mut B, t: Types, id: int, ty: int, k: int, mutable: bool, path: [int], out: mut [(int, [int])]) {
+# always match; each name's local and path (each step's tuple part or
+# record field, with its type) go to `out`.
+fn unpack(b: mut B, t: mut Types, id: int, ty: int, k: int, mutable: bool, path: [(int, int)], out: mut [(int, [(int, int)])]) {
     p = node(b, id)
     if p.kind == PWild {
         return
     }
     if p.kind == PBind {
         nm = text(b, p.a, p.b)
-        if lookup(b, nm) >= 0 {
-            help = if mutable then "`mut (…) = …` declares new names; drop `mut` to change `{nm}`" else "use a new name; fastc doesn't shadow bindings"
-            report(b, p.start, p.end, "`{nm}` is already declared", help)
-            return
-        }
-        local = declare(b, nm, p.start, p.end, ty, k, mutable)
-        out.push((local, path))
+        unpack_bind(b, nm, p.start, p.end, ty, k, mutable, path, out)
         return
     }
     if has_error(t, ty) {
@@ -971,25 +985,117 @@ fn unpack(b: mut B, t: Types, id: int, ty: int, k: int, mutable: bool, path: [in
     if p.kind == PTuple and kind(t, ty) == KTuple and t.nodes[ty].count == p.count {
         for i in 0..p.count {
             mut sub = path
-            sub.push(i)
+            sub.push((i, kid(t, ty, i)))
             unpack(b, t, child(b, id, i), kid(t, ty, i), k, mutable, sub, out)
         }
         return
     }
     if p.kind == PTuple {
         report(b, p.start, p.end, "a tuple of {p.count} can't match {name(t, ty)}", "")
-    } else {
-        report(b, p.start, p.end, "this pattern might not match", "only names, `_` and tuples of them can be unpacked here; use `match` to test a value")
+        declare_as_error(b, id)
+        return
     }
+    if p.kind == PVariant {
+        unpack_record(b, t, id, ty, k, mutable, path, out)
+        return
+    }
+    report(b, p.start, p.end, "this pattern might not match", unpack_help())
     declare_as_error(b, id)
 }
 
-# `name = base.i.j` for each bound name.
-fn lets(b: mut B, t: Types, base: int, base_ty: int, binds: [(int, [int])], ln: int) -> [int] = lets_at(b, t, base, base_ty, -1, binds, ln)
+fn unpack_help() -> str = "only names, `_`, tuples and records of them can be unpacked here; use `match` to test a value"
+
+# unpack.rs's `unpack_bind`: a name in a pattern that can't fail, a new
+# local reading its part.
+fn unpack_bind(b: mut B, nm: str, start: int, end: int, ty: int, k: int, mutable: bool, path: [(int, int)], out: mut [(int, [(int, int)])]) {
+    if lookup(b, nm) >= 0 {
+        help = if mutable then "`mut (…) = …` declares new names; drop `mut` to change `{nm}`" else "use a new name; fastc doesn't shadow bindings"
+        report(b, start, end, "`{nm}` is already declared", help)
+        return
+    }
+    local = declare(b, nm, start, end, ty, k, mutable)
+    out.push((local, path))
+}
+
+# `Point(x, y)`, `Rect(w:, h: height)` in `for` and `=` (ADR 0055): a
+# record always matches; a variant of a sum might not.
+fn unpack_record(b: mut B, t: mut Types, id: int, ty: int, k: int, mutable: bool, path: [(int, int)], out: mut [(int, [(int, int)])]) {
+    if refutable_variant(b, t, id, ty) {
+        return
+    }
+    tag = record_tag(b, t, id, ty)
+    if tag < 0 {
+        return
+    }
+    p = node(b, id)
+    nm = text(b, p.a, p.b)
+    (tid, _) = ctor_of(b, nm)
+    fields = fields_of_tag(b, t, ty, tag)
+    if positional(b, id) {
+        if not positional_ok(b, id, nm, fields) {
+            return
+        }
+        for i in 0..p.count {
+            sub_id = child(b, child(b, id, i), 0)
+            misplaced(b, sub_id, nm, i, fields)
+            mut sub = path
+            sub.push((i, fields[i].ty))
+            unpack(b, t, sub_id, fields[i].ty, k, mutable, sub, out)
+        }
+        return
+    }
+    mut done: [int] = []
+    for i in 0..p.count {
+        fi = named_field(b, id, i, nm, tid, tag, fields, done)
+        if fi < 0 {
+            continue
+        }
+        f = node(b, child(b, id, i))
+        fname = text(b, f.start, f.end)
+        sub_id = child(b, child(b, id, i), 0)
+        sk = node(b, sub_id).kind
+        mut sub = path
+        sub.push((fi, fields[fi].ty))
+        before = out.count()
+        if sk == Missing {
+            unpack_bind(b, fname, f.start, f.end, fields[fi].ty, k, mutable, sub, out)
+        } else {
+            unpack(b, t, sub_id, fields[fi].ty, k, mutable, sub, out)
+        }
+        if out.count() > before and (sk == Missing or sk == PBind) {
+            b.locals[out[before].0].field = fname
+        }
+        done.push(fi)
+    }
+}
+
+# unpack.rs's `refutable_variant`: refuses `Circle(r)` where `ty` is a
+# sum it is a variant of. True when refused.
+fn refutable_variant(b: mut B, t: Types, id: int, ty: int) -> bool {
+    if kind(t, ty) != KSum {
+        return false
+    }
+    p = node(b, id)
+    nm = text(b, p.a, p.b)
+    if not b.c.ctor_type.contains(nm) {
+        return false
+    }
+    (tid, _) = ctor_of(b, nm)
+    if tid != t.nodes[ty].a {
+        return false
+    }
+    report(b, p.start, p.end, "`{nm}` is one variant of {name(t, ty)}, so this pattern might not match", "use `match` to test which variant it is")
+    declare_as_error(b, id)
+    true
+}
+
+# `name = base.i.j` for each bound name: a tuple's part or a record's
+# field at each step.
+fn lets(b: mut B, t: Types, base: int, base_ty: int, binds: [(int, [(int, int)])], ln: int) -> [int] = lets_at(b, t, base, base_ty, -1, binds, ln)
 
 # `lets` of the element `base[at]` of the array in local `base` (`at` a
 # local too), or of `base` itself when `at` is -1.
-fn lets_at(b: mut B, t: Types, base: int, base_ty: int, at: int, binds: [(int, [int])], ln: int) -> [int] {
+fn lets_at(b: mut B, t: Types, base: int, base_ty: int, at: int, binds: [(int, [(int, int)])], ln: int) -> [int] {
     mut out: [int] = []
     for (local, path) in binds {
         mut v = leaf(b, XLocal, base_ty, base)
@@ -999,8 +1105,8 @@ fn lets_at(b: mut B, t: Types, base: int, base_ty: int, at: int, binds: [(int, [
             index = leaf(b, XLocal, t_int(), at)
             v = mk(b, XIndex, ty, 0, 0, 0, 0, [v, index])
         }
-        for i in path {
-            ty = kid(t, ty, i)
+        for (i, fty) in path {
+            ty = fty
             v = mk(b, XField, ty, i, 0, 0, 0, [v])
         }
         out.push(stmt_node(b, SLet, local, 0, ln, [v]))
@@ -1022,6 +1128,20 @@ fn assigns_existing(b: B, id: int) -> bool {
             }
         }
     }
+    if p.kind == PVariant {
+        for i in 0..p.count {
+            f = child(b, id, i)
+            sub = child(b, f, 0)
+            if node(b, sub).kind == Missing {
+                fnode = node(b, f)
+                if lookup(b, text(b, fnode.start, fnode.end)) >= 0 {
+                    return true
+                }
+            } else if assigns_existing(b, sub) {
+                return true
+            }
+        }
+    }
     false
 }
 
@@ -1039,7 +1159,7 @@ fn destructure(b: mut B, t: mut Types, id: int, ln: int) -> int {
     at = twice(b, pat, seen)
     if at >= 0 {
         an = node(b, at)
-        nm = text(b, an.a, an.b)
+        nm = if an.kind == PField then text(b, an.start, an.end) else text(b, an.a, an.b)
         report(b, an.start, an.end, "`{nm}` is assigned twice in one statement", "each name appears once on the left")
         expr(b, t, value, -1)
         declare_as_error(b, pat)
@@ -1052,7 +1172,7 @@ fn destructure(b: mut B, t: mut Types, id: int, ln: int) -> int {
         return -1
     }
     held = hidden(b, "held", ty)
-    mut binds: [(int, [int])] = []
+    mut binds: [(int, [(int, int)])] = []
     unpack(b, t, pat, ty, 1, mutable, [], binds)
     mut stmts = [stmt_node(b, SLet, held, 0, ln, [v])]
     stmts.append(lets(b, t, held, ty, binds, ln))
@@ -1071,6 +1191,7 @@ type Target = TgWild
     | TgLocal(local: int, ty: int)
     | TgPlace(at: int, ty: int)
     | TgTuple(items: [Target], start: int, end: int)
+    | TgRecord(at: int)
     | TgBroken
 
 # The value each target receives, from phase 2.
@@ -1106,6 +1227,20 @@ fn tg_resolve(b: mut B, t: mut Types, id: int, seen: mut [str], stmts: mut [int]
                 items.push(tg_resolve(b, t, child(b, id, i), seen, stmts, ln))
             }
             TgTuple(items: items, start: n.start, end: n.end)
+        }
+        # `Point(x, y)` (ADR 0055): its names are claimed now, and resolved
+        # against the record's fields in phase 3, when its type is known.
+        PVariant => {
+            mut names: [(str, int, int)] = []
+            pattern_binds(b, id, names)
+            for (nm, s, e) in names {
+                if nm in seen {
+                    report(b, s, e, "`{nm}` is assigned twice in one statement", "each name appears once on the left")
+                    return TgBroken
+                }
+                seen.push(nm)
+            }
+            TgRecord(at: id)
         }
         _ => {
             mut steps: [int] = []
@@ -1144,11 +1279,42 @@ fn name_target(b: mut B, t: Types, nm: str, start: int, end: int, seen: mut [str
         return TgBroken
     }
     seen.push(nm)
+    resolve_name(b, t, nm, start, end)
+}
+
+# A name on the left: new, or an existing variable it assigns.
+fn resolve_name(b: mut B, t: Types, nm: str, start: int, end: int) -> Target {
     if lookup(b, nm) < 0 {
         return TgNew(nm: nm, start: start, end: end)
     }
     local = set_target(b, t, nm, start, end)
     if local < 0 then TgBroken else TgLocal(local: local, ty: b.locals[local].ty)
+}
+
+# A target inside a record pattern, in phase 3: its names were claimed
+# in phase 1, and it holds no places.
+fn sub_target(b: mut B, t: Types, id: int) -> Target {
+    n = node(b, id)
+    match n.kind {
+        PWild => TgWild
+        PBind => {
+            nm = text(b, n.a, n.b)
+            resolve_name(b, t, nm, n.start, n.end)
+        }
+        PTuple => {
+            mut items: [Target] = []
+            for i in 0..n.count {
+                items.push(sub_target(b, t, child(b, id, i)))
+            }
+            TgTuple(items: items, start: n.start, end: n.end)
+        }
+        PVariant => TgRecord(at: id)
+        _ => {
+            report(b, n.start, n.end, "this pattern might not match", unpack_help())
+            declare_as_error(b, id)
+            TgBroken
+        }
+    }
 }
 
 # Phase 2: the right side. A tuple written out with the target's shape
@@ -1245,6 +1411,7 @@ fn assign_parts(b: mut B, t: mut Types, target: Target, part: Part?, stmts: mut 
                 false
             }
         }
+        TgRecord(at:) => assign_record(b, t, target, at, part_value(p), stmts, ln)
         TgNew(nm:, start:, end:) => {
             pv = part_value(p)
             local = declare(b, nm, start, end, ty_of(b, pv.0), 1, false)
@@ -1268,6 +1435,53 @@ fn assign_parts(b: mut B, t: mut Types, target: Target, part: Part?, stmts: mut 
     }
 }
 
+# Phase 3 for a record pattern `at`: each entry's target takes its field
+# of the value `pv`.
+fn assign_record(b: mut B, t: mut Types, target: Target, at: int, pv: (int, int, int), stmts: mut [int], ln: int) -> bool {
+    vty = ty_of(b, pv.0)
+    if has_error(t, vty) or refutable_variant(b, t, at, vty) {
+        declare_target_broken(b, target)
+        return false
+    }
+    tag = record_tag(b, t, at, vty)
+    if tag < 0 {
+        return false
+    }
+    p = node(b, at)
+    nm = text(b, p.a, p.b)
+    (tid, _) = ctor_of(b, nm)
+    fields = fields_of_tag(b, t, vty, tag)
+    mut ok = true
+    if positional(b, at) {
+        if not positional_ok(b, at, nm, fields) {
+            return false
+        }
+        for i in 0..p.count {
+            sub_id = child(b, child(b, at, i), 0)
+            misplaced(b, sub_id, nm, i, fields)
+            tg = sub_target(b, t, sub_id)
+            fv = mk(b, XField, fields[i].ty, i, 0, 0, 0, [pv.0])
+            ok = assign_parts(b, t, tg, PartValue(v: fv, start: pv.1, end: pv.2), stmts, ln) and ok
+        }
+        return ok
+    }
+    mut done: [int] = []
+    for i in 0..p.count {
+        fi = named_field(b, at, i, nm, tid, tag, fields, done)
+        if fi < 0 {
+            continue
+        }
+        f = node(b, child(b, at, i))
+        sub_id = child(b, child(b, at, i), 0)
+        fname = text(b, f.start, f.end)
+        tg = if node(b, sub_id).kind == Missing then resolve_name(b, t, fname, f.start, f.end) else sub_target(b, t, sub_id)
+        fv = mk(b, XField, fields[fi].ty, fi, 0, 0, 0, [pv.0])
+        ok = assign_parts(b, t, tg, PartValue(v: fv, start: pv.1, end: pv.2), stmts, ln) and ok
+        done.push(fi)
+    }
+    ok
+}
+
 # `parts` splits a written-out tuple only for a tuple target.
 fn part_value(p: Part) -> (int, int, int) = match p {
     PartValue(v:, start:, end:) => (v, start, end)
@@ -1286,6 +1500,13 @@ fn declare_target_broken(b: mut B, target: Target) {
         TgTuple(items:) => {
             for it in items {
                 declare_target_broken(b, it)
+            }
+        }
+        TgRecord(at:) => {
+            mut names: [(str, int, int)] = []
+            pattern_binds(b, at, names)
+            for (nm, start, end) in names {
+                declare_target_broken(b, TgNew(nm: nm, start: start, end: end))
             }
         }
         _ => {}
@@ -3200,6 +3421,51 @@ fn fields_of_tag(b: B, t: mut Types, ty: int, tag: int) -> [Member] {
 }
 
 fn variant_pattern(b: mut B, t: mut Types, id: int, ty: int) -> int {
+    tag = record_tag(b, t, id, ty)
+    if tag < 0 {
+        return b.wild
+    }
+    p = node(b, id)
+    nm = text(b, p.a, p.b)
+    (tid, _) = ctor_of(b, nm)
+    fields = fields_of_tag(b, t, ty, tag)
+    # An entry without a field name makes the pattern positional (ADR 0055).
+    if positional(b, id) {
+        if not positional_ok(b, id, nm, fields) {
+            return b.wild
+        }
+        mut out: [int] = []
+        for i in 0..p.count {
+            sub_id = child(b, child(b, id, i), 0)
+            misplaced(b, sub_id, nm, i, fields)
+            out.push(field_val(b, i, pattern(b, t, sub_id, fields[i].ty)))
+        }
+        return pat_node(b, PtVariant, tag, 0, 0, out)
+    }
+    mut out: [int] = []
+    mut done: [int] = []
+    for i in 0..p.count {
+        fi = named_field(b, id, i, nm, tid, tag, fields, done)
+        if fi < 0 {
+            continue
+        }
+        f = node(b, child(b, id, i))
+        fname = text(b, f.start, f.end)
+        sub_id = child(b, child(b, id, i), 0)
+        sub = if node(b, sub_id).kind == Missing then bind(b, fname, f.start, f.end, fields[fi].ty) else pattern(b, t, sub_id, fields[fi].ty)
+        if b.nodes[sub].kind == PtBind {
+            b.locals[b.nodes[sub].a].field = fname
+        }
+        out.push(field_val(b, fi, sub))
+        done.push(fi)
+    }
+    pat_node(b, PtVariant, tag, 0, 0, out)
+}
+
+# matching.rs's `record_entries`, before the entries: the tag of the
+# variant or record pattern `id` names, when it is `ty`'s; -1 after an
+# error, its names declared.
+fn record_tag(b: mut B, t: mut Types, id: int, ty: int) -> int {
     p = node(b, id)
     nm = text(b, p.a, p.b)
     tk = kind(t, ty)
@@ -3215,7 +3481,7 @@ fn variant_pattern(b: mut B, t: mut Types, id: int, ty: int) -> int {
         }
         report(b, p.start, p.end, "`{nm}` is not a variant or a record", help)
         declare_as_error(b, id)
-        return b.wild
+        return -1
     }
     (tid, tag) = ctor_of(b, nm)
     if own != tid {
@@ -3224,60 +3490,33 @@ fn variant_pattern(b: mut B, t: mut Types, id: int, ty: int) -> int {
             report(b, p.start, p.end, "`{nm}` is {what}, but this is {name(t, ty)}", "")
         }
         declare_as_error(b, id)
-        return b.wild
+        return -1
     }
-    fields = fields_of_tag(b, t, ty, tag)
-    mut entries: [Node] = []
-    for i in 0..p.count {
-        entries.push(node(b, child(b, id, i)))
-    }
-    # An entry without a field name makes the pattern positional (ADR 0055).
-    if entries.any(f => f.value == 0) {
-        return positional_pattern(b, t, id, nm, tag, fields)
-    }
-    mut out: [int] = []
-    mut done: [int] = []
-    for i in 0..p.count {
-        f = entries[i]
-        fname = text(b, f.start, f.end)
-        mut fi = -1
-        for k in 0..fields.count() {
-            if fi < 0 and fields[k].name == fname {
-                fi = k
-            }
-        }
-        if fi < 0 {
-            help = match near_match(fname, fields.map(x => x.name)) {
-                none => if fields.count() == 0 then "write `{nm}`" else "{nm} has {field_list(b.col.types[tid].variants[tag].fields)}"
-                m => "did you mean `{m}`?"
-            }
-            report(b, f.start, f.end, "{nm} has no field `{fname}`", help)
-            continue
-        }
-        if fi in done {
-            report(b, f.start, f.end, "field `{fname}` is listed twice", "remove one of them")
-            continue
-        }
-        sub_id = child(b, child(b, id, i), 0)
-        sub = if node(b, sub_id).kind == Missing then bind(b, fname, f.start, f.end, fields[fi].ty) else pattern(b, t, sub_id, fields[fi].ty)
-        if b.nodes[sub].kind == PtBind {
-            b.locals[b.nodes[sub].a].field = fname
-        }
-        out.push(field_val(b, fi, sub))
-        done.push(fi)
-    }
-    pat_node(b, PtVariant, tag, 0, 0, out)
+    tag
 }
 
-# `Int(id)`, `Pair(_, Some(x))`: each entry matches the field in its place.
-fn positional_pattern(b: mut B, t: mut Types, id: int, nm: str, tag: int, fields: [Member]) -> int {
+# Whether a variant or record pattern has an entry without a field name.
+fn positional(b: B, id: int) -> bool {
+    p = node(b, id)
+    for i in 0..p.count {
+        if node(b, child(b, id, i)).value == 0 {
+            return true
+        }
+    }
+    false
+}
+
+# matching.rs's `positional_entries`, before the entries: false after
+# reporting entries by name among them, or a count that isn't the
+# variant's, its names declared.
+fn positional_ok(b: mut B, id: int, nm: str, fields: [Member]) -> bool {
     p = node(b, id)
     for i in 0..p.count {
         f = node(b, child(b, id, i))
         if f.value != 0 {
             report(b, f.start, f.end, "fields by name and by position can't be mixed", "name every field, or none: `{nm}(…)`")
             declare_as_error(b, id)
-            return b.wild
+            return false
         }
     }
     if p.count != fields.count() {
@@ -3285,25 +3524,50 @@ fn positional_pattern(b: mut B, t: mut Types, id: int, nm: str, tag: int, fields
         example = if fields.count() > 0 then ": `{nm}({fields[0].name}:)`" else ""
         report(b, p.start, p.end, "`{nm}` has {has}, and a pattern by position lists each one", "write `_` for a field you ignore, or name the ones you want{example}")
         declare_as_error(b, id)
-        return b.wild
+        return false
     }
-    mut out: [int] = []
-    for i in 0..p.count {
-        sub_id = child(b, child(b, id, i), 0)
-        sp = node(b, sub_id)
-        # A name that is another field's would read as that field.
-        if sp.kind == PBind {
-            n2 = text(b, sp.a, sp.b)
-            for j in 0..fields.count() {
-                if j != i and fields[j].name == n2 {
-                    report(b, sp.start, sp.end, "`{n2}` is `{nm}`'s {ordinal(j)} field, not its {ordinal(i)}", "name the fields you want: `{nm}({n2}:)`")
-                    break
-                }
+    true
+}
+
+# A positional entry `Int(id)`, `Pair(_, Some(x))` matches the field in
+# its place: a name that is another field's would read as that field.
+fn misplaced(b: mut B, sub_id: int, nm: str, i: int, fields: [Member]) {
+    sp = node(b, sub_id)
+    if sp.kind == PBind {
+        n2 = text(b, sp.a, sp.b)
+        for j in 0..fields.count() {
+            if j != i and fields[j].name == n2 {
+                report(b, sp.start, sp.end, "`{n2}` is `{nm}`'s {ordinal(j)} field, not its {ordinal(i)}", "name the fields you want: `{nm}({n2}:)`")
+                break
             }
         }
-        out.push(field_val(b, i, pattern(b, t, sub_id, fields[i].ty)))
     }
-    pat_node(b, PtVariant, tag, 0, 0, out)
+}
+
+# The field entry `i` of a pattern by name names: its index, or -1 after
+# reporting a missing field or one listed twice (among `done`).
+fn named_field(b: mut B, id: int, i: int, nm: str, tid: int, tag: int, fields: [Member], done: [int]) -> int {
+    f = node(b, child(b, id, i))
+    fname = text(b, f.start, f.end)
+    mut fi = -1
+    for k in 0..fields.count() {
+        if fi < 0 and fields[k].name == fname {
+            fi = k
+        }
+    }
+    if fi < 0 {
+        help = match near_match(fname, fields.map(x => x.name)) {
+            none => if fields.count() == 0 then "write `{nm}`" else "{nm} has {field_list(b.col.types[tid].variants[tag].fields)}"
+            m => "did you mean `{m}`?"
+        }
+        report(b, f.start, f.end, "{nm} has no field `{fname}`", help)
+        return -1
+    }
+    if fi in done {
+        report(b, f.start, f.end, "field `{fname}` is listed twice", "remove one of them")
+        return -1
+    }
+    fi
 }
 
 fn ordinal(i: int) -> str {

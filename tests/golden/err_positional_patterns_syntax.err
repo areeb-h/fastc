@@ -1,0 +1,12 @@
+error: can't assign to this
+err_positional_patterns_syntax.fc:7:17
+error: can't unpack into this
+err_positional_patterns_syntax.fc:8:5
+error: can't unpack into this
+err_positional_patterns_syntax.fc:9:5
+help: a record pattern lists names, `_`, or tuples and records of them: `Point(x, _) = p`; `match` tests a value
+error: `mut` declares names; `xs[0]` isn't one
+err_positional_patterns_syntax.fc:10:15
+error: can't unpack into this
+err_positional_patterns_syntax.fc:11:5
+(no other errors)

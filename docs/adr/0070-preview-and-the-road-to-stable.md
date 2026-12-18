@@ -445,11 +445,16 @@ limits, links and failures, evaluation order, determinism), and adds
 the fixtures each item lacked, none importing a std module. No compiler
 behaviour changed, so no self-hosted port changed.
 
-- **Promoted to Preview: 5 items.**
+- **Promoted to Preview: 6 items.**
   - `local_modules` (ADR 0041, ADR 0113);
   - `grouped_imports` (ADR 0111, which gains exit checks);
   - `sealed_and_opaque` and `literal_types` (ADR 0062 slices 1 and 3);
-  - `methods_from_type_module` (ADR 0055 section 4).
+  - `methods_from_type_module` (ADR 0055 section 4);
+  - `positional_patterns` (ADR 0055 as revised 2026-12-18), added to
+    the batch once its `for` and `=` positions were implemented: its
+    exit checks are recorded in that revision, its fixtures in the
+    feature matrix, and its formatter test is
+    `record_patterns_in_for_and_assignment`.
 
   The module parts of two Preview items are now covered and no longer
   listed as following `local_modules`: the export rule of

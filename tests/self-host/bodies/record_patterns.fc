@@ -1,0 +1,77 @@
+# Record patterns in `for` and `=` (ADR 0055, revised 2026-12-18; unpack.rs
+# and tuple_assign.rs): by position and by name, nested, in tuples, `mut`,
+# existing variables, and every refusal.
+type Point(x: int, y: int)
+
+type Line(from: Point, to: Point)
+
+type Box[T](value: T)
+
+type Shape = Circle(r: float) | Square(side: float)
+
+fn declares(p: Point, l: Line, b: Box[str]) -> int {
+    Point(a, c) = p
+    Line(from:, to: Point(_, top)) = l
+    (Point(x, y), n) = (p, 3)
+    Box(s) = b
+    mut Point(mx, my) = p
+    mx += my
+    print(s)
+    a + c + from.x + top + x + y + n + mx
+}
+
+fn assigns(p: Point, l: Line) -> int {
+    mut a = 0
+    mut b = 1
+    Point(a, b) = Point(b, a)
+    Point(x: a, y:) = p
+    (Line(Point(a, _), to), b) = (l, 2)
+    a + b + y + to.y
+}
+
+fn loops(ps: [Point], ls: [Line], m: {str: Point}) -> int {
+    mut total = 0
+    for Point(x, y) in ps {
+        total += x * y
+    }
+    for Point(y:) in ps {
+        total += y
+    }
+    for Line(Point(x1, _), Point(x: x2, y: _)) in ls {
+        total += x2 - x1
+    }
+    for (k, Point(x, _)) in m {
+        print(k)
+        total += x
+    }
+    total
+}
+
+fn refusals(p: Point, s: Shape, ps: [Point]) {
+    for Point(x) in ps {
+        print(x)
+    }
+    for Point(y, x) in ps {
+        print(x + y)
+    }
+    for Point(0, y) in ps {
+        print(y)
+    }
+    for Point(x, y: q) in ps {
+        print(x + q)
+    }
+    Circle(r) = s
+    Point(z: w) = p
+    Line(f, t) = p
+    Point(a, a) = p
+    Point(c, d) = 5
+    Nope(e) = p
+    done = 1
+    Point(done, more) = p
+    mut g = 0
+    mut Point(g, h) = p
+    mut k = 0
+    Point(k, k2) = s
+    Point(u:, u:) = p
+    print(done, more, g, h, k, k2)
+}

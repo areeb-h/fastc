@@ -8,6 +8,7 @@
 
 use super::*;
 use fastc_syntax::ast::{Pat, PatKind};
+use crate::matching::{bound_names, Entry};
 
 /// One target, resolved in phase 1.
 enum Target {
@@ -16,6 +17,10 @@ enum Target {
     Local(LocalId, Ty),
     Place(Place, Ty),
     Tuple(Vec<Target>, Span),
+    /// `Point(x, y)` (ADR 0055): its names were claimed in phase 1, and
+    /// are resolved against the record's fields in phase 3, when the
+    /// value's type is known.
+    Record(Pat),
     /// A target with an error already reported.
     Broken,
 }
@@ -40,6 +45,10 @@ impl Checker<'_> {
         match &pat.kind {
             PatKind::Bind(name) => self.lookup(cx, name).is_some(),
             PatKind::Tuple(items) => items.iter().any(|p| self.assigns_existing(cx, p)),
+            PatKind::Variant { fields, .. } => fields.iter().any(|f| match &f.pat {
+                Some(p) => self.assigns_existing(cx, p),
+                None => self.lookup(cx, &f.name).is_some(),
+            }),
             _ => false,
         }
     }
@@ -62,7 +71,19 @@ impl Checker<'_> {
                 PatKind::Wild => Target::Wild,
                 PatKind::Bind(name) => self.name_target(cx, name, p.span, seen),
                 PatKind::Tuple(items) => Target::Tuple(items.iter().map(|i| self.target(cx, &Left::Pat(i), seen, stmts, line)).collect(), p.span),
-                _ => unreachable!("the parser makes only names, `_` and tuples"),
+                PatKind::Variant { .. } => {
+                    let mut names = Vec::new();
+                    bound_names(p, &mut names);
+                    for (name, span) in names {
+                        if seen.contains(&name) {
+                            self.err(span, format!("`{name}` is assigned twice in one statement"), "each name appears once on the left");
+                            return Target::Broken;
+                        }
+                        seen.push(name);
+                    }
+                    Target::Record((*p).clone())
+                }
+                _ => self.sub_target(cx, p),
             },
             Left::Expr(e) => match &e.kind {
                 ExprKind::Name(n) if n == "_" => Target::Wild,
@@ -89,12 +110,33 @@ impl Checker<'_> {
             return Target::Broken;
         }
         seen.push(name.to_string());
+        self.resolve_name(cx, name, span)
+    }
+
+    /// A name on the left: new, or an existing variable it assigns.
+    fn resolve_name(&mut self, cx: &mut FnCx, name: &str, span: Span) -> Target {
         if self.lookup(cx, name).is_none() {
             return Target::New(name.to_string(), span);
         }
         match self.set_target(cx, name, span) {
             Some((id, ty)) => Target::Local(id, ty),
             None => Target::Broken,
+        }
+    }
+
+    /// A target inside a record pattern, in phase 3: its names were
+    /// claimed in phase 1, and it holds no places.
+    fn sub_target(&mut self, cx: &mut FnCx, p: &Pat) -> Target {
+        match &p.kind {
+            PatKind::Wild => Target::Wild,
+            PatKind::Bind(name) => self.resolve_name(cx, name, p.span),
+            PatKind::Tuple(items) => Target::Tuple(items.iter().map(|i| self.sub_target(cx, i)).collect(), p.span),
+            PatKind::Variant { .. } => Target::Record(p.clone()),
+            _ => {
+                self.err(p.span, "this pattern might not match", crate::unpack::UNPACK_HELP);
+                self.declare_as_error(cx, p);
+                Target::Broken
+            }
         }
     }
 
@@ -162,6 +204,23 @@ impl Checker<'_> {
                     false
                 }
             },
+            (Target::Record(pat), Part::Value(v, at)) => {
+                let PatKind::Variant { name, fields } = &pat.kind else { unreachable!("a record target is a record pattern") };
+                if v.ty.has_error() || self.refutable_variant(cx, &pat, name, &v.ty) {
+                    self.declare_target_broken(cx, &Target::Record(pat.clone()));
+                    return false;
+                }
+                let mut ok = true;
+                let checked = self.record_entries(cx, &pat, name, fields, &v.ty, |c, cx, fi, fty, entry| {
+                    let target = match entry {
+                        Entry::Pat(sub, _) => c.sub_target(cx, sub),
+                        Entry::Name(field, span) => c.resolve_name(cx, field, span),
+                    };
+                    let part = Part::Value(HExpr { kind: HExprKind::Field(Box::new(v.clone()), fi), ty: fty.clone() }, at);
+                    ok &= c.assign_parts(cx, target, Some(part), stmts, line);
+                });
+                checked.is_some() && ok
+            }
             (Target::New(name, span), Part::Value(v, _)) => {
                 let id = self.declare(cx, &name, span, v.ty.clone(), LocalKind::Var, false);
                 stmts.push(HStmt { kind: HStmtKind::Let { local: id, value: v }, line });
@@ -194,6 +253,13 @@ impl Checker<'_> {
                 }
             }
             Target::Tuple(ts, _) => ts.iter().for_each(|t| self.declare_target_broken(cx, t)),
+            Target::Record(pat) => {
+                let mut names = Vec::new();
+                bound_names(pat, &mut names);
+                for (name, span) in names {
+                    self.declare_target_broken(cx, &Target::New(name, span));
+                }
+            }
             _ => {}
         }
     }

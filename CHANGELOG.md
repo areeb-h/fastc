@@ -16,9 +16,10 @@
   holds at most 256 modules, 4096 imports, a depth of 64 and 8 MiB of
   source, each limit an error, not a crash; links leading outside the
   project are refused.
-- 5 items are Preview: local modules, grouped imports
+- 6 items are Preview: local modules, grouped imports
   (`import std.{http, json}`), `sealed` and `opaque` types, `sealed
-  literal` types and methods from a type's module. Named arguments
+  literal` types, methods from a type's module and positional
+  patterns in `for` and `=`. Named arguments
   through a module and the export rule of shared function names, parts
   of Preview items that waited for local modules, are covered too.
   Parts that act through an experimental item follow its level:
@@ -33,6 +34,21 @@
   `crates/cli/tests/module_contract.rs` (the loader's limits at their
   boundaries, links, determinism, the module commands' arguments and
   output).
+
+### Added: positional patterns in `for` and `=` (Preview, ADR 0055 revision of 2026-12-18)
+
+- A record pattern unpacks wherever a tuple pattern does:
+  `for Point(x, y) in points`, `for (i, Point(x:)) in points.enumerate()`,
+  `Point(x, y) = p`, `(Point(x, _), n) = …`, `mut Point(x, y) = p`, and
+  test cases. By position or by name, under ADR 0055 section 1's rule;
+  in `=` an existing `mut` name is assigned (ADR 0102), so
+  `Point(a, b) = Point(b, a)` swaps. Each field is shared, not copied.
+- Refused: a variant of a sum (`` `Circle` is one variant of Shape, so
+  this pattern might not match ``), a literal or range inside, and a
+  place inside a record pattern on the left of `=`. The help of "this
+  pattern might not match" now names records.
+- `positional_patterns` is promoted to Preview with batch 4 (ADR 0070,
+  amended 2026-12-18): its exit checks are met.
 
 ### Changed: batch 3 of Preview (ADR 0070, amended 2026-12-18)
 

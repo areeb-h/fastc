@@ -1,0 +1,13 @@
+# Record patterns in a loop and in `=` (ADR 0055, revised 2026-12-18) read
+# each field into its name: an owned field is shared, not copied, and each
+# name is released at the end of its scope.
+type Book(title: str, tags: [str])
+
+fn main() {
+    books = [Book("a".repeat(2), ["x"]), Book("b".repeat(2), [])]
+    for Book(title, tags) in books {
+        print(title, tags.count())
+    }
+    Book(name, _) = books[0]
+    print(name)
+}

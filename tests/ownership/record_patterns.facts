@@ -1,0 +1,14 @@
+fn main
+  books: owned; aliases item, title, tags, held, name; uses 8, 11 last
+  item: owned; aliases books, title, tags, held, name; uses 8, 8 last
+  title: owned; aliases books, item, tags, held, name; uses 9 last
+  tags: owned; aliases books, item, title, held, name; uses 9 last
+  held: owned; aliases books, item, title, tags, name; uses 11 last
+  name: owned; aliases books, item, title, tags, held; uses 12 last
+  loop line 8 over books: no snapshot needed, nothing in the loop writes `books`
+  last use line 8 of item: not moved, `item` isn't a string, array or map of plain values
+  last use line 9 of title: proven, `title` isn't used again
+  last use line 9 of tags: proven, `tags` isn't used again
+  last use line 11 of books: not moved, `books` isn't a string, array or map of plain values
+  last use line 11 of held: not moved, `held` isn't a string, array or map of plain values
+  last use line 12 of name: proven, `name` isn't used again

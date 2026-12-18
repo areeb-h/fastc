@@ -279,7 +279,9 @@ test "adds" for (a, b, want) in [
   the reader edits. A value printed by the case's process would add a
   protocol for a line the source already gives.
 - The pattern is refused where a `for` refuses it: only names, `_` and
-  tuples of them ("this pattern might not match").
+  tuples of them ("this pattern might not match"). (Since ADR 0055's
+  revision of 2026-12-18 a `for` also takes record patterns,
+  `Point(x, y)`, and so do cases.)
 - `fastc symbols --json` gives each test a `cases` count, or `null`
   (`docs/formats.md`).
 - Tests: `each_case_is_a_test_of_its_own` and

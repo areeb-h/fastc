@@ -115,8 +115,8 @@ requirements, none of which the entry has been audited against yet.
 | `test_cases` | Preview | Stable: released at Preview (ADR 0070 batch 3): `test "name" for pattern in [ … ]` (ADR 0093 T3); the `cases` key follows `symbols` |
 | `defaults_and_named_arguments` | Preview | Stable: released at Preview (ADR 0070); through a module since batch 4 (ADR 0113) |
 | `record_with` | Preview | Stable: released at Preview (ADR 0070) |
-| `positional_patterns` | Experimental | patterns in `for` and destructuring aren't implemented (ADR 0055 as revised) |
 | `methods_from_type_module` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0055, ADR 0113) |
+| `positional_patterns` | Preview | Stable: released at Preview (ADR 0070 batch 4); `match`, `for` and `=` (ADR 0055, revised 2026-12-18) |
 | `c_interop` | In progress | ADR 0042's remaining sections |
 | `sc1_syntax_migration` | In progress | the migration's remaining steps |
 | `package_registry` | Not available | ADR 0053 |
