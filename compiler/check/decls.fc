@@ -121,7 +121,8 @@ fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDef]) {
     for f in fns {
         nth = seen.get(f.name) catch 0
         seen[f.name] = nth + 1
-        add_defaults(c, f.name, nth, f.params, -1, hidden)
+        # A generic function's defaults take its type parameters.
+        add_defaults(c, f.name, nth, f.params, f.generics, hidden)
     }
     for t in types[prelude.count()..] {
         b = node(c, t.body)

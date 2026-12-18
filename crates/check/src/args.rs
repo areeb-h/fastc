@@ -20,6 +20,10 @@ pub(crate) struct Args<'e> {
     /// Explicit type arguments, `f[int](…)` (ADR 0058), and where they're
     /// written.
     pub targs: Option<(Vec<Ty>, Span)>,
+    /// The receiver is the call's first argument, written by position,
+    /// as a call of functions sharing a name gives it (ADR 0058), not a
+    /// value before a dot: messages count it as an argument.
+    pub first: bool,
 }
 
 impl Checker<'_> {
@@ -92,10 +96,13 @@ impl Checker<'_> {
         }
         let mut expected_used = generics.is_empty();
         let skip = usize::from(recv.is_some());
+        // What messages count: the receiver too, when it was written as
+        // the first argument.
+        let (shown, method) = (usize::from(given.first), skip == 1 && !given.first);
         let mut slots: Vec<Option<usize>> = vec![None; params.len()];
         let mut ok = true;
         if skip + args.len() > params.len() {
-            self.err(span, count_message(name, params.len() - skip, args.len(), skip == 1), "");
+            self.err(span, count_message(name, params.len() - skip + shown, args.len() + shown, method), "");
             ok = false;
         } else {
             for k in 0..args.len() {
@@ -104,17 +111,17 @@ impl Checker<'_> {
         }
         for (n, a) in named.iter().enumerate() {
             match params.iter().position(|(p, _)| p == a.label) {
-                Some(j) if j < skip => {
+                Some(j) if j < skip && !given.first => {
                     self.err(a.span, format!("`{}` is the value before the dot", a.label), "");
                     ok = false;
                 }
-                Some(j) if slots[j].is_some() => {
+                Some(j) if j < skip || slots[j].is_some() => {
                     self.err(a.span, format!("`{}` is given twice", a.label), "give each argument once");
                     ok = false;
                 }
                 Some(j) => slots[j] = Some(args.len() + n),
                 None => {
-                    let names = params[skip..].iter().map(|(p, _)| p.as_str());
+                    let names = params[skip - shown..].iter().map(|(p, _)| p.as_str());
                     let help = near_match(a.label, names.clone()).map(|m| format!("did you mean `{m}`?"))
                         .unwrap_or_else(|| format!("its parameters are {}", names.map(|p| format!("`{p}`")).collect::<Vec<_>>().join(", ")));
                     self.err(a.span, format!("`{name}` has no parameter `{}`", a.label), help);
@@ -127,7 +134,7 @@ impl Checker<'_> {
         if ok && !missing.is_empty() {
             let has_defaults = (0..params.len()).any(|j| self.param_defaults.contains_key(&(idx, j)));
             if named.is_empty() && !has_defaults {
-                self.err(span, count_message(name, params.len() - skip, args.len(), skip == 1), "");
+                self.err(span, count_message(name, params.len() - skip + shown, args.len() + shown, method), "");
             } else {
                 let list = missing.iter().map(|&j| format!("`{}`", params[j].0)).collect::<Vec<_>>().join(", ");
                 let add = missing.iter().map(|&j| format!("{}: …", params[j].0)).collect::<Vec<_>>().join(", ");
@@ -162,6 +169,17 @@ impl Checker<'_> {
                 _ => false,
             };
             if open {
+                // A lambda of another number of parameters can't be one.
+                if let (ExprKind::Lambda { params: names, .. }, Ty::Fn(ps, _)) = (&a.kind, pty) {
+                    if names.len() != ps.len() {
+                        let n = ps.len();
+                        let s = if n == 1 { "" } else { "s" };
+                        self.err(a.span, format!("{what} takes a function of {n} parameter{s}, but this one has {}", names.len()), "");
+                        ok = false;
+                        checked[k] = Some(HExpr { kind: HExprKind::Int(0), ty: Ty::Error });
+                        continue;
+                    }
+                }
                 let v = match pty {
                     Ty::Fn(ps, _) if lambda => {
                         let ps: Vec<Ty> = ps.iter().map(|p| generic::subst(p, &binding)).collect();
@@ -194,9 +212,15 @@ impl Checker<'_> {
             }
             let v = self.expr(cx, a, None);
             if !generic::unify(pty, &v.ty, &mut binding) {
-                self.err(a.span, format!("{what} is {}, but it must be {}", v.ty.name(), generic::subst(pty, &binding).name()),
-                    "the arguments that share a type parameter must have the same type");
+                // Said once: the call is refused, so nothing more is
+                // checked against it. The value fits the parameter alone
+                // when what it disagrees with is another argument.
+                let shared = generic::unify(pty, &v.ty, &mut vec![None; generics.len()]);
+                let help = if shared { "the arguments that share a type parameter must have the same type" } else { "" };
+                self.err(a.span, format!("{what} is {}, but it must be {}", v.ty.name(), generic::subst(pty, &binding).name()), help);
                 ok = false;
+                checked[k] = Some(v);
+                continue;
             }
             let want = generic::subst(pty, &binding);
             checked[k] = Some(self.fit(v, &want, a.span, || what.clone()));
@@ -216,9 +240,11 @@ impl Checker<'_> {
                 "write the function for blocks, taking `Block[…]` or `borrow Block[…]`");
             return (HExprKind::Int(0), Ty::Error);
         }
-        let target = match self.instance_for(idx, name, &binding, span) {
-            Some(target) if ok => target,
-            _ => return (HExprKind::Int(0), Ty::Error),
+        if !ok {
+            return (HExprKind::Int(0), Ty::Error);
+        }
+        let Some(target) = self.instance_for(idx, name, &binding, span) else {
+            return (HExprKind::Int(0), Ty::Error);
         };
         let params: Vec<(String, Ty)> = params.iter().map(|(n, t)| (n.clone(), generic::subst(t, &binding))).collect();
         // Reordered named arguments are bound first, in the order written.
@@ -247,6 +273,12 @@ impl Checker<'_> {
                 Some(k) => checked[*k].take().expect("each argument used once"),
                 None => {
                     let d = self.param_defaults[&(idx, j)];
+                    // The default of a generic function's parameter takes
+                    // its type parameters, all known once the call is.
+                    let d = if generics.is_empty() { d } else {
+                        let args = binding.iter().map(|t| t.clone().expect("bound once the copy is known")).collect();
+                        self.instances.id(self.sigs.len(), generic::Target::Fn(d), args)
+                    };
                     HExpr { kind: HExprKind::Call(d, Vec::new()), ty: params[j].1.clone() }
                 }
             });
@@ -512,10 +544,11 @@ pub(crate) fn bound_help(missing: u8) -> &'static str {
     }
 }
 
-/// The order to check arguments in: as written, except that values only
-/// the expected type can type, like `[]`, `none` and `Leaf`, wait until
-/// the others have said what the type parameters are. These values are
-/// pure, so checking them later changes nothing when the program runs.
+/// The order to check arguments in: as written, except that lambdas,
+/// whose parameters' types the others may say, come after them, and
+/// values only the expected type can type, like `[]`, `none` and
+/// `Leaf`, come last. These values are pure, so checking them later
+/// changes nothing when the program runs.
 pub(crate) fn check_order(values: &[&Expr], generic: bool) -> Vec<usize> {
     if !generic {
         return (0..values.len()).collect();
@@ -527,8 +560,10 @@ pub(crate) fn check_order(values: &[&Expr], generic: bool) -> Vec<usize> {
         ExprKind::Name(n) => n.starts_with(|c: char| c.is_ascii_uppercase()),
         _ => false,
     };
-    let (late, early): (Vec<usize>, Vec<usize>) = (0..values.len()).partition(|&k| outside(values[k]));
-    early.into_iter().chain(late).collect()
+    let rank = |e: &Expr| if outside(e) { 2 } else if matches!(e.kind, ExprKind::Lambda { .. }) { 1 } else { 0 };
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by_key(|&k| rank(values[k]));
+    order
 }
 
 /// Whether an argument's value may share storage with a variable it

@@ -32,7 +32,9 @@ pub fn is_default_function(name: &str) -> bool {
 pub(crate) fn functions(fns: &[FnDecl], types: &[TypeDecl]) -> Vec<FnDecl> {
     let mut out = Vec::new();
     for (f, nth) in fns.iter().zip(nth_of_name(fns.iter().map(|f| f.name.as_str()))) {
-        add(&mut out, &f.name, nth, &f.params, &[]);
+        // A generic function's defaults take its type parameters: a
+        // call that leaves one out runs the default's copy for its own.
+        add(&mut out, &f.name, nth, &f.params, &f.generics);
     }
     for t in types {
         // A generic type's defaults take its type parameters (ADR 0058).

@@ -25,8 +25,9 @@ struct Names {
     ctors: HashSet<String>,
     /// Sum types' own names, which build nothing.
     sums: HashSet<String>,
-    /// Functions whose calls are checked: declared once, without type
-    /// parameters or an inferred `fails`.
+    /// Functions whose calls are checked: every function of the name
+    /// has a body written out, and one with an inferred `fails` is
+    /// itself checked (`main`'s fixed point).
     plain: HashSet<String>,
     /// Fields of a type parameter, which may hold a function `r.name(…)`
     /// calls (SH4c's later steps, with generics).
@@ -55,9 +56,6 @@ impl Names {
 /// when it is checked.
 fn reasons(f: &ast::FnDecl, names: &Names) -> String {
     let mut why = BTreeSet::new();
-    if inferred(f) {
-        why.insert("fails");
-    }
     let mut bound: HashSet<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
     match &f.body {
         FnBody::Block(b) => {
@@ -77,12 +75,11 @@ fn reasons(f: &ast::FnDecl, names: &Names) -> String {
     why.into_iter().collect::<Vec<_>>().join(",")
 }
 
-/// `-> T fails`: its errors are inferred in rounds over every body,
-/// skipped ones included (SH4d's later steps). A declared list is fixed.
+/// `-> T fails`: its errors are inferred in rounds over every body, so
+/// one skipped leaves its set unknown. A declared list is fixed.
 fn inferred(f: &ast::FnDecl) -> bool {
     f.fails.as_ref().is_some_and(|x| x.errs.is_empty())
 }
-
 
 /// Every name a statement binds, at any depth: a call to one of them
 /// may call a local, which SH4b leaves to SH4c.
@@ -418,8 +415,22 @@ fn main() {
             out.push_str(&format!("skip {why}\n"));
             continue;
         }
-        let names = names(&prog);
-        let skipped: Vec<String> = prog.fns.iter().map(|f| reasons(f, &names)).collect();
+        // An inferred error set is the port's only when its function is
+        // checked: its name stops being plain while one of its functions
+        // is skipped, until nothing changes.
+        let mut names = names(&prog);
+        let skipped = loop {
+            let skipped: Vec<String> = prog.fns.iter().map(|f| reasons(f, &names)).collect();
+            let before = names.plain.len();
+            for (f, why) in prog.fns.iter().zip(&skipped) {
+                if inferred(f) && !why.is_empty() {
+                    names.plain.remove(&f.name);
+                }
+            }
+            if names.plain.len() == before {
+                break skipped;
+            }
+        };
         let file = SourceFile::new(path.clone(), src.clone());
         out.push_str(&fastc_check::selfhost::bodies(&prog, &file, &skipped));
     }
@@ -457,9 +468,10 @@ fn names(prog: &Program) -> Names {
             }
         }
     }
-    let declared = |n: &str| prog.fns.iter().filter(|f| f.name == n).count();
+    // A name several functions share is plain when each of them is.
+    let ok = |f: &ast::FnDecl| matches!(f.body, FnBody::Block(_) | FnBody::Expr(_));
     let plain = prog.fns.iter()
-        .filter(|f| f.generics.is_empty() && !inferred(f) && declared(&f.name) == 1 && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_)))
+        .filter(|f| prog.fns.iter().filter(|g| g.name == f.name).all(ok))
         .map(|f| f.name.clone()).collect();
     Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, plain, fn_fields }
 }

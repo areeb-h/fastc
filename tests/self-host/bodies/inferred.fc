@@ -1,0 +1,111 @@
+# Inferred error sets, SH4d's second step: `-> T fails` collects the
+# errors its body can fail with, by `fail`, a returned error and `?`,
+# in rounds over every body until no set grows, as lib.rs's `bodies`
+# does. A function calling one declared after it, or calling itself,
+# sees the set grow in a later round; a declared set calling an
+# inferred one is refused only once that set has grown, and only the
+# last round's diagnostics stand. A function with an inferred set that
+# the port skips (here, by a region) isn't plain, so its callers are
+# skipped too, on both sides.
+type Bad(code: int)
+
+type Worse(why: str)
+
+type Parse = Empty | Junk(at: int)
+
+fn early(n: int) -> int = inner(n) catch e {
+    match e {
+        Bad(code) => code
+    }
+}
+
+fn outer(n: int) -> int fails = middle(n)? + 1
+
+fn middle(n: int) -> int fails {
+    if n > 100 {
+        fail Worse(why: "big")
+    }
+    inner(n)?
+}
+
+fn inner(n: int) -> int fails {
+    if n < 0 {
+        return Bad(code: n)
+    }
+    n
+}
+
+fn parse(text: str) -> int fails {
+    if text == "" {
+        fail Empty
+    }
+    if text == "x" {
+        fail Junk(at: 0)
+    }
+    text.count()
+}
+
+fn countdown(n: int) -> int fails {
+    if n == 0 {
+        fail Bad(code: 0)
+    }
+    if n == 1 {
+        return 1
+    }
+    countdown(n - 1)?
+}
+
+fn ping(n: int) -> int fails = if n > 0 then pong(n - 1)? else 0
+
+fn pong(n: int) -> int fails {
+    if n == 7 {
+        fail Worse(why: "seven")
+    }
+    ping(n)?
+}
+
+fn never(n: int) -> int fails = n
+
+fn declared(n: int) -> int fails Bad = later(n)?
+
+fn later(n: int) -> int fails {
+    if n > 9 {
+        fail Worse(why: "late")
+    }
+    inner(n)?
+}
+
+fn handled(n: int) -> int = outer(n) catch 0
+
+fn by_error(n: int) -> int {
+    r = parse("{n}") catch e {
+        return -1
+    }
+    r + (never(n) catch 0)
+}
+
+fn lambdas(xs: [int]) -> int fails {
+    ys = xs.map(x => x + 1)
+    ys.count() + parse("a")?
+}
+
+fn regional(n: int) -> int fails {
+    region scratch {
+        xs = [n]
+        if xs.count() > 5 {
+            fail Bad(code: n)
+        }
+    }
+    n
+}
+
+fn calls_regional(n: int) -> int = regional(n) catch 0
+
+fn matched(n: int) -> int = later(n) catch e {
+    match e {
+        Bad(code) => code
+        Worse(_) => -2
+    }
+}
+
+fn as_argument(xs: [int]) -> [int] = xs.map(middle)

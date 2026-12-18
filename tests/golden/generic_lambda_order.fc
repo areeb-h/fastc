@@ -1,0 +1,23 @@
+# A lambda given to a generic function or constructor is checked after
+# the other values, which say its parameters' types, wherever it is
+# written.
+type Busy(tries: int)
+type Rule[T](test: fn(T) -> bool, name: str, sample: T)
+
+fn mapped[T, U](f: fn(T) -> U, xs: [T]) -> [U] = xs.map(x => f(x))
+
+fn later[S, T, E](f: fn(S) -> T fails E, x: S) -> T fails E = f(x)?
+
+fn three(n: int) -> int fails Busy {
+    if n > 9 {
+        fail Busy(n)
+    }
+    n * 3
+}
+
+fn main() {
+    print(mapped(x => x * 2, [1, 2, 3]), mapped(s => s.count(), ["ab", "c"]))
+    print(later(n => three(n)?, 4) catch _ => -1, later(n => three(n)?, 12) catch e => e.tries)
+    r = Rule(test: s => s.count() > 2, name: "long", sample: "word")
+    print(r.name, r.test(r.sample), r.test("no"))
+}

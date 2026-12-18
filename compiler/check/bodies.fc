@@ -14,7 +14,7 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named, missing_bounds, bound_help}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -175,12 +175,15 @@ type B(
     # `statement_at`), and the one `_` the usefulness check shares.
     stmt_start: int,
     stmt_end: int,
-    wild: int
+    wild: int,
+    # lib.rs's `grew`: an inferred error set grew in this round.
+    grew: bool
 )
 
-# A lambda's errors (lib.rs's `LambdaErrs`, never open here): `on`
-# when its function type fails, with these errors.
-type LErrs(on: bool, errs: [int])
+# A lambda's errors (lib.rs's `LambdaErrs`): `on` when its function
+# type fails, with these errors; `open` when they decide a type
+# parameter, so its body may fail with any error and adds it.
+type LErrs(on: bool, errs: [int], open: bool)
 
 fn node(b: B, id: int) -> Node = b.p.nodes[id]
 
@@ -2738,8 +2741,8 @@ fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
 
 # call.rs's `call`, for constructors, the builtins, names known to no
 # one, locals holding functions, and the program's functions slice.fc
-# lets through (`is_plain`: no type parameters or inferred `fails`,
-# declared once).
+# lets through (`is_plain` for every function of the name, and an
+# inferred `fails` known).
 fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     nm = text(b, n.a, n.b)
@@ -2792,7 +2795,11 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
         return call_value(b, t, callee, "`{nm}`", args, n.start, n.end)
     }
     if declared and not builtin {
-        return call_resolved(b, t, b.c.fn_index[nm], nm, -1, args, named, n.start, n.end)
+        idx = b.c.fn_index[nm]
+        if b.c.overloads.contains(idx) {
+            return call_overloaded(b, t, idx, nm, args, named, n.start, n.end, expected)
+        }
+        return call_resolved(b, t, idx, nm, -1, args, named, n.start, n.end, expected, false)
     }
     if nm == "panic" {
         if args.count() != 1 {
@@ -2828,6 +2835,113 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     broken(b)
 }
 
+# overload.rs's `call_overloaded`: `name(x, …)` where the name is
+# shared: `x` is checked first, and says which function to call.
+fn call_overloaded(b: mut B, t: mut Types, idx: int, nm: str, args: [int], named: [NamedArg], start: int, end: int, expected: int) -> int {
+    if args.count() == 0 {
+        # All by name: the one whose first parameter is named.
+        mut by_name: [int] = []
+        for i in members(b, idx) {
+            ps = b.col.sigs[i].params
+            if ps.count() > 0 and named.any(a => a.label == ps[0].name) {
+                by_name.push(i)
+            }
+        }
+        if by_name.count() == 1 {
+            return call_resolved(b, t, by_name[0], nm, -1, args, named, start, end, expected, false)
+        }
+        for a in named {
+            expr(b, t, a.value, -1)
+        }
+        types = overload_types(b, t, idx, "or")
+        if by_name.count() > 0 {
+            # Several call their first parameter by the name given.
+            label = b.col.sigs[by_name[0]].params[0].name
+            report(b, start, end, "`{nm}` needs its first argument by position: more than one `{nm}` calls it `{label}`", "there's one for {types}")
+        } else {
+            report(b, start, end, "`{nm}` needs its first argument by position or by name, to choose which `{nm}`", "there's one for {types}")
+        }
+        return broken(b)
+    }
+    fnode = node(b, args[0])
+    recv = expr(b, t, args[0], -1)
+    rest = args[1..]
+    (i, r) = chosen(b, t, idx, nm, recv, fnode.start, fnode.end)
+    if i < 0 {
+        for a in rest {
+            expr(b, t, a, -1)
+        }
+        for a in named {
+            expr(b, t, a.value, -1)
+        }
+        return broken(b)
+    }
+    call_resolved(b, t, i, nm, r, rest, named, start, end, expected, true)
+}
+
+# overload.rs's `chosen`: the function sharing `idx`'s name that takes
+# `recv` first, with `recv` made to fit its first parameter; -1 after
+# reporting none.
+fn chosen(b: mut B, t: mut Types, idx: int, nm: str, recv: int, start: int, end: int) -> (int, int) {
+    rty = ty_of(b, recv)
+    if has_error(t, rty) {
+        return (-1, recv)
+    }
+    i = pick(b, t, idx, rty)
+    if i < 0 {
+        types = overload_types(b, t, idx, "or")
+        report(b, start, end, "no `{nm}` takes {name(t, rty)}", "there's one for {types}")
+        return (-1, recv)
+    }
+    sig = b.col.sigs[i]
+    p = sig.params[0].ty
+    if sig.generics.count() == 0 {
+        return (i, fit(b, t, recv, p, start, end, "argument 1 of `{nm}`"))
+    }
+    mut binding: [int] = sig.generics.map(_ => -1)
+    if not unify(t, p, rty, binding) {
+        report(b, start, end, "argument 1 of `{nm}` is {name(t, rty)}, but it must be {name(t, p)}", "")
+        return (-1, recv)
+    }
+    (i, recv)
+}
+
+# overload.rs's `members`: the functions a name that found `idx` stands
+# for.
+fn members(b: B, idx: int) -> [int] = b.c.overloads.get(idx) catch [idx]
+
+# overload.rs's `pick`: which of the functions sharing `idx`'s name takes
+# a first argument of type `ty` (types.fc's `head`), or -1.
+fn pick(b: B, t: Types, idx: int, ty: int) -> int {
+    if not b.c.overloads.contains(idx) {
+        return idx
+    }
+    h = head(t, ty)
+    if h == "" {
+        return -1
+    }
+    for i in b.c.overloads[idx] {
+        ps = b.col.sigs[i].params
+        if ps.count() > 0 and head(t, ps[0].ty) == h {
+            return i
+        }
+    }
+    -1
+}
+
+# overload.rs's `overload_types`: "Circle or Square", the first
+# parameters' types of the functions sharing `idx`'s name.
+fn overload_types(b: B, t: Types, idx: int, word: str) -> str {
+    mut names: [str] = []
+    for i in members(b, idx) {
+        ps = b.col.sigs[i].params
+        if ps.count() > 0 {
+            names.push(name(t, ps[0].ty))
+        }
+    }
+    names.join(" {word} ")
+}
+
 # An argument given by name: its label, where the label is, its value.
 type NamedArg(label: str, start: int, end: int, value: int)
 
@@ -2840,31 +2954,44 @@ fn count_message(nm: str, want: int, given: int, method: bool) -> str {
 }
 
 # The hidden function giving parameter `j`'s default, or -1 (args.rs's
-# `param_defaults`, named as defaults.rs names it: the function is
-# declared once, so it is the first of its name).
+# `param_defaults`, named as defaults.rs's `default_function` names it:
+# the nth function of a shared name, counted from 0, adds `__nth`).
 fn param_default(b: B, idx: int, j: int) -> int {
     f = b.col.fns[idx]
     if f.params < 0 or node(b, child(b, child(b, f.params, j), 1)).kind == Missing {
         return -1
     }
-    b.c.fn_index.get("__default_{f.name}__{j}") catch -1
+    nth = b.col.fns[..idx].filter(g => g.name == f.name).count()
+    nm = if nth == 0 then "__default_{f.name}__{j}" else "__default_{f.name}__{nth}__{j}"
+    b.c.fn_index.get(nm) catch -1
 }
 
-# args.rs's `call_resolved` for a function without type parameters or
-# an inferred `fails` (slice.fc's `is_plain`), called by name, or
-# by UFCS with the checked receiver `recv` (-1 for none).
-fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [int], named: [NamedArg], start: int, end: int) -> int {
+# args.rs's `call_resolved` for a function slice.fc lets through
+# (`is_plain`), called by name, or by UFCS with the checked receiver `recv` (-1 for none). A
+# generic function's type parameters are bound by the receiver, the
+# arguments, then the type the call is `expected` to have; the call
+# runs the copy for them.
+fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [int], named: [NamedArg], start: int, end: int, expected: int, first: bool) -> int {
     sig = b.col.sigs[idx]
     params = sig.params
+    generic = sig.generics.count() > 0
+    mut binding: [int] = sig.generics.map(_ => -1)
+    if recv >= 0 and params.count() > 0 {
+        unify(t, params[0].ty, ty_of(b, recv), binding)
+    }
+    mut expected_used = not generic
     skip = if recv >= 0 then 1 else 0
-    method = recv >= 0
+    # What messages count: the receiver too, when it was written as the
+    # first argument (args.rs's `Args::first`).
+    shown = if first then 1 else 0
+    method = recv >= 0 and not first
     mut slots: [int] = []
     for _ in 0..params.count() {
         slots.push(-1)
     }
     mut ok = true
     if skip + args.count() > params.count() {
-        report(b, start, end, count_message(nm, params.count() - skip, args.count(), method), "")
+        report(b, start, end, count_message(nm, params.count() - skip + shown, args.count() + shown, method), "")
         ok = false
     } else {
         for k in 0..args.count() {
@@ -2879,16 +3006,16 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
                 j = q
             }
         }
-        if j >= 0 and j < skip {
+        if j >= 0 and j < skip and not first {
             report(b, a.start, a.end, "`{a.label}` is the value before the dot", "")
             ok = false
-        } else if j >= 0 and slots[j] >= 0 {
+        } else if j >= 0 and (j < skip or slots[j] >= 0) {
             report(b, a.start, a.end, "`{a.label}` is given twice", "give each argument once")
             ok = false
         } else if j >= 0 {
             slots[j] = args.count() + i
         } else {
-            names = params[skip..].map(q => q.name)
+            names = params[skip - shown..].map(q => q.name)
             help = match near_match(a.label, names) {
                 none => "its parameters are {names.map(q => "`{q}`").join(", ")}"
                 m => "did you mean `{m}`?"
@@ -2908,7 +3035,7 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
     }
     if ok and missing.count() > 0 {
         if named.count() == 0 and not has_defaults {
-            report(b, start, end, count_message(nm, params.count() - skip, args.count(), method), "")
+            report(b, start, end, count_message(nm, params.count() - skip + shown, args.count() + shown, method), "")
         } else {
             list = missing.map(j => "`{params[j].name}`").join(", ")
             add = missing.map(j => "{params[j].name}: …").join(", ")
@@ -2937,11 +3064,111 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
         }
         slot_of.push(at)
     }
-    mut checked: [int] = []
-    for k in 0..sources.count() {
+    mut checked: [int] = sources.map(_ => -1)
+    mut widened: [int] = []
+    for k in check_order(b, sources, generic) {
         j = slot_of[k]
         what = if k < args.count() then "argument {j + 1} of `{nm}`" else "argument `{params[j].name}` of `{nm}`"
-        checked.push(arg_for(b, t, sources[k], params[j].ty, what))
+        pty = params[j].ty
+        # A function value adds its errors to the set; a lambda is
+        # checked against what the set already is.
+        is_lambda = node(b, sources[k]).kind == Lambda
+        if takes_error_set(t, pty) and (not is_lambda or not fn_params(t, pty).any(q => unbound(t, q, binding))) {
+            # A lambda of another number of parameters can't be one.
+            sn = node(b, sources[k])
+            c = fn_params(t, pty).count()
+            if is_lambda and sn.count - 1 != c {
+                s = if c == 1 then "" else "s"
+                report(b, sn.start, sn.end, "{what} takes a function of {c} parameter{s}, but this one has {sn.count - 1}", "")
+                ok = false
+                checked[k] = broken(b)
+                continue
+            }
+            mut v = -1
+            if is_lambda {
+                mut ps: [int] = []
+                for q in fn_params(t, pty) {
+                    ps.push(subst(t, q, binding))
+                }
+                v = open_lambda(b, t, sources[k], ps)
+            }
+            if v < 0 {
+                v = expr(b, t, sources[k], -1)
+            }
+            vt = ty_of(b, v)
+            if not unify(t, pty, vt, binding) {
+                must = subst(t, pty, binding)
+                report(b, sn.start, sn.end, "{what} is {name(t, vt)}, but it must be {name(t, must)}", "")
+                ok = false
+            }
+            widened.push(k)
+            checked[k] = v
+            continue
+        }
+        if unbound(t, pty, binding) and not expected_used {
+            # The result's expected type can say what an argument can't.
+            expected_used = true
+            bind_expected(b, t, idx, expected, binding)
+        }
+        if not unbound(t, pty, binding) {
+            want = subst(t, pty, binding)
+            checked[k] = arg_for(b, t, sources[k], want, what)
+            continue
+        }
+        lb = lambda_binding(b, t, sources[k], pty, binding, what)
+        if lb >= 0 {
+            checked[k] = lb
+            continue
+        }
+        sn = node(b, sources[k])
+        v = expr(b, t, sources[k], -1)
+        vt = ty_of(b, v)
+        if not unify(t, pty, vt, binding) {
+            # Said once: the call is refused, so nothing more is checked
+            # against it. The value fits the parameter alone when what it
+            # disagrees with is another argument.
+            mut fresh = binding.map(_ => -1)
+            shared = unify(t, pty, vt, fresh)
+            help = if shared then "the arguments that share a type parameter must have the same type" else ""
+            must = subst(t, pty, binding)
+            report(b, sn.start, sn.end, "{what} is {name(t, vt)}, but it must be {name(t, must)}", help)
+            ok = false
+            checked[k] = v
+            continue
+        }
+        want = subst(t, pty, binding)
+        checked[k] = fit(b, t, v, want, sn.start, sn.end, what)
+    }
+    if not expected_used {
+        bind_expected(b, t, idx, expected, binding)
+    }
+    for k in widened {
+        want = subst(t, params[slot_of[k]].ty, binding)
+        v = checked[k]
+        vt = ty_of(b, v)
+        if vt != want and fn_fits(t, vt, want) {
+            checked[k] = widen_fn(b, t, v, want)
+        }
+    }
+    # Generic code may copy a value of its type parameter, which a block
+    # can't be (ADR 0067 O6).
+    for i in 0..binding.count() {
+        bt = binding[i]
+        if bt >= 0 and holds_block(t, bt) {
+            report(b, start, end, "a block can't be given to `{nm}`'s type parameter `{sig.generics[i].name}`: generic code may copy a `{name(t, bt)}`", "write the function for blocks, taking `Block[…]` or `borrow Block[…]`")
+            return broken(b)
+        }
+    }
+    if not ok {
+        return broken(b)
+    }
+    target = instance_for(b, t, idx, nm, binding, start, end)
+    if target < 0 {
+        return broken(b)
+    }
+    mut ptys: [int] = []
+    for q in params {
+        ptys.push(subst(t, q.ty, binding))
     }
     # Reordered named arguments are bound first, in the order written; a
     # `mut` argument is the caller's variable itself (ADR 0073), and
@@ -2954,10 +3181,10 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
     if reordered {
         for k in 0..checked.count() {
             j = slot_of[k]
-            if sig.muts[j] or kind(t, params[j].ty) == KFn {
+            if sig.muts[j] or kind(t, ptys[j]) == KFn {
                 continue
             }
-            ty = params[j].ty
+            ty = ptys[j]
             sn = node(b, sources[k])
             local = declare(b, "_argument", sn.start, sn.end, ty, 1, false)
             b.locals[local].used = true
@@ -2975,19 +3202,127 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
         if slots[j] >= 0 {
             hargs.push(checked[slots[j]])
         } else {
-            hargs.push(leaf(b, XCall, params[j].ty, param_default(b, idx, j)))
+            # The default of a generic function's parameter takes its
+            # type parameters, all known once the call is.
+            d = param_default(b, idx, j)
+            hargs.push(leaf(b, XCall, ptys[j], if generic then instance(b, d, binding) else d))
         }
     }
     if not mut_args_ok(b, t, idx, nm, hargs, start, end) {
         return broken(b)
     }
-    ty = call_ty(b, t, idx)
-    call = mk(b, XCall, ty, idx, 0, 0, 0, hargs)
+    ty = subst(t, call_ty(b, t, idx), binding)
+    call = mk(b, XCall, ty, target, 0, 0, 0, hargs)
     if binds.count() == 0 {
         return call
     }
     binds.push(call)
     mk(b, XInline, ty, 0, 0, 0, 0, binds)
+}
+
+# args.rs's `lambda_binding`: a function argument whose parameter types
+# are known but whose result mentions an unbound type parameter, as `K`
+# in `key: fn(T) -> K` with `T` known: the lambda's body says what the
+# result is. -1 when that isn't the case, to check it another way.
+fn lambda_binding(b: mut B, t: mut Types, a: int, pty: int, binding: mut [int], what: str) -> int {
+    if not is_specialized_fn(t, pty) {
+        return -1
+    }
+    mut ps: [int] = []
+    for q in fn_params(t, pty) {
+        if unbound(t, q, binding) {
+            return -1
+        }
+        ps.push(subst(t, q, binding))
+    }
+    f = fn_arg(b, t, a, ps, -1, what)
+    if f < 0 {
+        return -1
+    }
+    local = b.nodes[f].kind == XLocal
+    found = if local then b.locals[b.nodes[f].a].ty else fn_of(t, ps, ty_of(b, f))
+    if has_error(t, found) or not unify(t, pty, found, binding) {
+        if not has_error(t, found) {
+            an = node(b, a)
+            must = subst(t, pty, binding)
+            report(b, an.start, an.end, "{what} is {name(t, found)}, but it must be {name(t, must)}", "")
+        }
+        return broken(b)
+    }
+    want = subst(t, pty, binding)
+    if local then leaf(b, XLocal, want, b.nodes[f].a) else mk(b, XLambdaArg, want, 0, 0, 0, 0, [f])
+}
+
+# A block anywhere in `ty` (args.rs's `Ty::Block` or block.rs's
+# `holds_block`).
+fn holds_block(t: Types, ty: int) -> bool = match kind(t, ty) {
+    KBlock => true
+    KArray => holds_block(t, kid(t, ty, 0))
+    KOpt => holds_block(t, kid(t, ty, 0))
+    KMap => holds_block(t, kid(t, ty, 0)) or holds_block(t, kid(t, ty, 1))
+    KTuple => kids(t, ty).any(x => holds_block(t, x))
+    KErrs => kids(t, ty).any(x => holds_block(t, x))
+    KFn => kids(t, ty).any(x => holds_block(t, x))
+    KFail => kids(t, ty).any(x => holds_block(t, x))
+    KRecord => kids(t, ty).any(x => holds_block(t, x))
+    KSum => kids(t, ty).any(x => holds_block(t, x))
+    _ => false
+}
+
+# args.rs's `bind_expected`: binds the type parameters of function
+# `idx`'s result that are still unbound, from the type its call is
+# expected to have. `catch` expects `T?`, since it handles optionals
+# too: a failing call itself gives T.
+fn bind_expected(b: B, t: mut Types, idx: int, expected: int, binding: mut [int]) {
+    if expected < 0 {
+        return
+    }
+    sig = b.col.sigs[idx]
+    want = if sig.errs.count() > 0 and kind(t, expected) == KOpt then kid(t, expected, 0) else expected
+    mut tried = binding
+    if unify(t, sig.ret, want, tried) {
+        for i in 0..tried.count() {
+            binding[i] = tried[i]
+        }
+    }
+}
+
+# args.rs's `instance_for`: the function a call to `idx` runs, itself or
+# a generic function's copy for these type arguments, once each is
+# known and meets its constraints; -1 after reporting why not.
+fn instance_for(b: mut B, t: mut Types, idx: int, nm: str, binding: [int], start: int, end: int) -> int {
+    gs = b.col.sigs[idx].generics
+    if gs.count() == 0 {
+        return idx
+    }
+    sig = b.col.sigs[idx]
+    for i in 0..gs.count() {
+        g = gs[i]
+        bt = binding[i]
+        if bt < 0 {
+            if sig.params.any(q => mentions(t, q.ty, g.index)) {
+                report(b, start, end, "can't tell what `{g.name}` is in this call to `{nm}`", "give the argument a type first, like `xs: [int] = []`, or name it: `{nm}[int](…)`")
+            } else if mentions(t, sig.ret, g.index) {
+                report(b, start, end, "say what `{nm}` produces", "give the result a type where it goes, like `todo: Todo = {nm}(…)?`, or name it: `{nm}[Todo](…)`")
+            } else {
+                report(b, start, end, "say which type `{g.name}` is in this call to `{nm}`", "`{g.name}` is used by neither its arguments nor its result, so it is written in the call: `{nm}[int](…)`")
+            }
+            return -1
+        }
+        if has_error(t, bt) {
+            return -1
+        }
+        if kind(t, bt) == KErrs and t.nodes[bt].count == 0 {
+            report(b, start, end, "`{g.name}` stands for the errors of what's given to `{nm}`, and none of it can fail", "call the function directly: an empty set of errors isn't supported yet")
+            return -1
+        }
+        missing = missing_bounds(b.c, t, bt, g.bounds)
+        if missing != 0 {
+            report(b, start, end, "`{nm}` needs `{g.name}` to be {bound_names(missing).join(" and ")}, and {name(t, bt)} isn't", bound_help(missing))
+            return -1
+        }
+    }
+    instance(b, idx, binding)
 }
 
 # args.rs's `check_mut_args`: each argument for a `mut` parameter is a
@@ -4036,11 +4371,25 @@ fn unbound(t: Types, ty: int, binding: [int]) -> bool {
     false
 }
 
-# The order a generic constructor's values are checked in: `[]`, `{}`,
-# `none` and constructors' names last, once the others have said what
-# the type parameters are (args.rs's `check_order`).
+# generic.rs's `takes_error_set`: whether `ty` is a function type
+# failing with a set that has a type parameter, as `fn() -> T fails E`:
+# arguments for it each add their errors to `E`, and are widened to the
+# whole set once it's known.
+fn takes_error_set(t: Types, ty: int) -> bool {
+    if kind(t, ty) != KFn {
+        return false
+    }
+    r = fn_ret(t, ty)
+    kind(t, r) == KFail and kids(t, r)[1..].any(e => kind(t, e) == KParam)
+}
+
+# The order a generic call's or constructor's values are checked in:
+# lambdas, whose parameters' types the others may say, after them, and
+# `[]`, `{}`, `none` and constructors' names last (args.rs's
+# `check_order`).
 fn check_order(b: B, values: [int], generic: bool) -> [int] {
     mut early: [int] = []
+    mut lambdas: [int] = []
     mut late: [int] = []
     for k in 0..values.count() {
         n = node(b, values[k])
@@ -4053,10 +4402,13 @@ fn check_order(b: B, values: [int], generic: bool) -> [int] {
         }
         if generic and outside {
             late.push(k)
+        } else if generic and n.kind == Lambda {
+            lambdas.push(k)
         } else {
             early.push(k)
         }
     }
+    early.append(lambdas)
     early.append(late)
     early
 }
@@ -4486,15 +4838,30 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
 export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, skipped: [str]) -> (Bodies, [Diag]) {
     mut b = B(
         c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [], lambda_errs: [], hoisted: [], instances: [],
-        index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0
+        index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0, grew: false
     )
-    b.wild = leaf(b, PtWild, 0, 0)
+    # lib.rs's `bodies`: rounds until no inferred error set grows, each
+    # from the declarations' diagnostics and a new tree; the copies of
+    # generic functions keep their numbers from round to round.
+    baseline = b.c.diags.count()
     mut fns: [HFn] = []
-    for i in 0..col.fns.count() {
-        if skipped[i] != "" or not checked(b.c, i, col.fns[i].name) {
-            continue
+    while true {
+        b.grew = false
+        b.c.diags.truncate(baseline)
+        b.nodes = []
+        b.hkids = []
+        b.strs = []
+        b.wild = leaf(b, PtWild, 0, 0)
+        fns = []
+        for i in 0..col.fns.count() {
+            if skipped[i] != "" or not checked(b.c, i, col.fns[i].name) {
+                continue
+            }
+            fns.push(function_body(b, t, i))
         }
-        fns.push(function_body(b, t, i))
+        if not b.grew {
+            break
+        }
     }
     (Bodies(fns: fns, nodes: b.nodes, kids: b.hkids, strs: b.strs, base: b.col.sigs.count(), instances: b.instances), b.c.diags)
 }
@@ -4681,9 +5048,15 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         return broken(b)
     }
     rk = kind(t, rty)
-    mut ufcs = b.c.fn_index.get(nm) catch -1
-    if ufcs >= 0 and not takes_receiver(b, t, ufcs, rty, true) {
-        ufcs = -1
+    # A name several functions share stands for each of them (ADR 0058).
+    mut ufcs = -1
+    first_fn = b.c.fn_index.get(nm) catch -1
+    if first_fn >= 0 {
+        for i in members(b, first_fn) {
+            if ufcs < 0 and takes_receiver(b, t, i, rty, true) {
+                ufcs = i
+            }
+        }
     }
     if named.count() > 0 and ufcs < 0 {
         report(b, named[0].start, named[0].end, "`.{nm}()` takes its arguments by position", "names are for functions declared with `fn`")
@@ -4803,7 +5176,7 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
     }
     if ufcs >= 0 {
-        return call_resolved(b, t, ufcs, nm, r, args, named, n.start, n.end)
+        return call_resolved(b, t, ufcs, nm, r, args, named, n.start, n.end, expected, false)
     }
     for a in args {
         expr(b, t, a, -1)
@@ -4850,7 +5223,7 @@ fn eq_refusal(b: B, t: mut Types, ty: int, op: str) -> (str, str) {
 # Whether function `idx`'s first parameter takes a receiver of type
 # `rty` (generic.rs's `unify`), and, when `same_opt`, both or neither
 # are optional.
-fn takes_receiver(b: B, t: Types, idx: int, rty: int, same_opt: bool) -> bool {
+fn takes_receiver(b: B, t: mut Types, idx: int, rty: int, same_opt: bool) -> bool {
     sig = b.col.sigs[idx]
     if sig.params.count() == 0 {
         return false
@@ -4869,7 +5242,7 @@ fn takes_receiver(b: B, t: Types, idx: int, rty: int, same_opt: bool) -> bool {
 # generic.rs's `unify`: whether `ty` fits `pattern`, binding the type
 # parameters `pattern` mentions in `binding` (-1 while unbound; an error
 # stands for an unknown binding).
-fn unify(t: Types, pattern: int, ty: int, binding: mut [int]) -> bool {
+fn unify(t: mut Types, pattern: int, ty: int, binding: mut [int]) -> bool {
     if has_error(t, ty) {
         # Already reported: what the pattern's parameters stand for is
         # unknown, not missing, so nothing more is said about them.
@@ -4894,10 +5267,13 @@ fn unify(t: Types, pattern: int, ty: int, binding: mut [int]) -> bool {
         return binding[i] == ty
     }
     if (pk == KArray and tk == KArray) or (pk == KBlock and tk == KBlock) or (pk == KOpt and tk == KOpt) {
-        return unify(t, kid(t, pattern, 0), kid(t, ty, 0), binding)
+        inner = kid(t, pattern, 0)
+        given = kid(t, ty, 0)
+        return unify(t, inner, given, binding)
     }
     if pk == KOpt {
-        return unify(t, kid(t, pattern, 0), ty, binding)
+        inner = kid(t, pattern, 0)
+        return unify(t, inner, ty, binding)
     }
     same_user = (pk == KRecord or pk == KSum) and pk == tk and t.nodes[pattern].a == t.nodes[ty].a and t.nodes[pattern].count > 0
     if (pk == tk and (pk == KMap or pk == KTuple or pk == KFn)) or same_user {
@@ -4915,26 +5291,58 @@ fn unify(t: Types, pattern: int, ty: int, binding: mut [int]) -> bool {
     }
     if pk == KFail {
         ps = kids(t, pattern)
-        found = if tk == KFail then kids(t, ty)[1..] else []
-        mut params: [int] = []
-        for e in ps[1..] {
-            if kind(t, e) == KParam {
-                params.push(e)
-            }
+        es = ps[1..]
+        if tk == KFail {
+            found = kids(t, ty)
+            return unify_errs(t, es, found[1..], binding) and unify(t, ps[0], found[0], binding)
         }
-        if tk != KFail and params.count() == 0 {
-            return pattern == ty
+        # A function that can't fail, where one failing with a set is
+        # taken.
+        if es.any(e => kind(t, e) == KParam) {
+            return unify_errs(t, es, [], binding) and unify(t, ps[0], ty, binding)
         }
-        rest = found.filter(e => not ps[1..].any(q => q == e and kind(t, q) != KParam))
-        sets = if params.count() == 0 then rest.count() == 0 else true
-        return sets and unify(t, ps[0], if tk == KFail then kid(t, ty, 0) else ty, binding)
     }
     pattern == ty
 }
 
+# generic.rs's `unify_errs`: binds the type parameter standing for an
+# error set in `pattern`, as `E` in `fails E | NetError`, to the errors
+# of `found` the pattern doesn't list. Already bound, it grows to take
+# them in: function values failing with fewer errors are widened to it.
+# Two parameters in one set can't be told apart, so neither is bound.
+fn unify_errs(t: mut Types, pattern: [int], found: [int], binding: mut [int]) -> bool {
+    mut params: [int] = []
+    for e in pattern {
+        if kind(t, e) == KParam {
+            params.push(param_of(t, e).index)
+        }
+    }
+    # A generic caller's own parameters are errors to bind like any other.
+    mut rest: [int] = []
+    for e in found {
+        if not pattern.any(q => q == e and kind(t, q) != KParam) {
+            rest.push(e)
+        }
+    }
+    if params.count() == 0 {
+        return rest.count() == 0
+    }
+    if params.count() > 1 {
+        return true
+    }
+    i = params[0]
+    mut set: [int] = []
+    if binding[i] >= 0 {
+        set = if kind(t, binding[i]) == KErrs then kids(t, binding[i]) else [binding[i]]
+    }
+    set.append(rest)
+    binding[i] = error_set(t, set)
+    true
+}
+
 # call.rs's `returns_receiver`: whether the function `.nm()` could call
 # on a receiver of type `ty` returns its first parameter's type.
-fn returns_receiver(b: B, t: Types, nm: str, ty: int) -> bool {
+fn returns_receiver(b: B, t: mut Types, nm: str, ty: int) -> bool {
     idx = b.c.fn_index.get(nm) catch -1
     if idx < 0 or not takes_receiver(b, t, idx, ty, false) {
         return false
@@ -5246,7 +5654,7 @@ fn map_help(nm: str) -> str = match nm {
 }
 
 # The help of call.rs's "has no method" error.
-fn no_method_help(b: B, t: Types, rty: int, nm: str) -> str {
+fn no_method_help(b: B, t: mut Types, rty: int, nm: str) -> str {
     mut methods = methods_of(t, rty)
     # Functions that work as methods: those visible here, not generic
     # ones that take any type first.
@@ -5308,8 +5716,6 @@ fn no_method_help(b: B, t: Types, rty: int, nm: str) -> str {
 # program's functions, given for a specialized parameter or to an array
 # method taking one; and function values (ADR 0008, failing ones ADR
 # 0054), made where a function type is expected and called through.
-# lambda.rs's `open_lambda`, whose errors decide a type parameter, comes
-# with generics.
 
 # The parameters and the result of function type `ty`.
 fn fn_params(t: Types, ty: int) -> [int] {
@@ -5350,9 +5756,9 @@ fn failing_lambda(b: B) -> bool = b.lambda_errs.count() > 0 and b.lambda_errs[b.
 # value its body gives and its errors.
 fn lambda_result(t: Types, ret: int) -> (int, LErrs) {
     if ret >= 0 and kind(t, ret) == KFail {
-        return (kid(t, ret, 0), LErrs(on: true, errs: kids(t, ret)[1..]))
+        return (kid(t, ret, 0), LErrs(on: true, errs: kids(t, ret)[1..], open: false))
     }
-    (ret, LErrs(on: false, errs: []))
+    (ret, LErrs(on: false, errs: [], open: false))
 }
 
 # lambda.rs's `passed_on`: a call's result as a failing lambda's body,
@@ -5514,16 +5920,7 @@ fn fn_arg(b: mut B, t: mut Types, arg: int, params: [int], ret: int, what: str) 
 # lambda.rs's `lambda`: its parameters, in a new scope, and its body.
 fn lambda(b: mut B, t: mut Types, arg: int, params: [int], ret: int) -> int {
     start = b.locals.count()
-    push_scope(b)
-    mut ids: [int] = []
-    for i in 0..params.count() {
-        q = node(b, child(b, arg, i))
-        nm = text(b, q.start, q.end)
-        if lookup(b, nm) >= 0 {
-            report(b, q.start, q.end, "`{nm}` is already declared", "use a new name; fastc doesn't shadow bindings")
-        }
-        ids.push(declare(b, nm, q.start, q.end, params[i], 0, false))
-    }
+    ids = lambda_params(b, arg, params)
     body = child(b, arg, params.count())
     bn = node(b, body)
     (ok, errs) = lambda_result(t, ret)
@@ -5540,6 +5937,52 @@ fn lambda(b: mut B, t: mut Types, arg: int, params: [int], ret: int) -> int {
     b.lambda_errs.pop()
     pop_scope(b)
     lambda_node(b, ids, v)
+}
+
+# lambda.rs's `lambda_params`: lambda `arg`'s parameters, declared in a
+# new scope.
+fn lambda_params(b: mut B, arg: int, params: [int]) -> [int] {
+    push_scope(b)
+    mut ids: [int] = []
+    for i in 0..params.count() {
+        q = node(b, child(b, arg, i))
+        nm = text(b, q.start, q.end)
+        if lookup(b, nm) >= 0 {
+            report(b, q.start, q.end, "`{nm}` is already declared", "use a new name; fastc doesn't shadow bindings")
+        }
+        ids.push(declare(b, nm, q.start, q.end, params[i], 0, false))
+    }
+    ids
+}
+
+# lambda.rs's `open_lambda`: a lambda whose errors decide a type
+# parameter, as for `f: fn(int) -> T fails E` in
+# `apply(2, n => three(n)?)`: its body may fail with any error, and its
+# type lists those it does. -1 when `e` isn't a lambda taking `params`.
+fn open_lambda(b: mut B, t: mut Types, e: int, params: [int]) -> int {
+    en = node(b, e)
+    if en.kind != Lambda or en.count - 1 != params.count() {
+        return -1
+    }
+    start = b.locals.count()
+    ids = lambda_params(b, e, params)
+    b.lambdas.push(start)
+    b.lambda_errs.push(LErrs(on: true, errs: [], open: true))
+    loops = b.loops
+    b.loops = 0
+    v = expr(b, t, child(b, e, params.count()), -1)
+    b.loops = loops
+    b.lambdas.pop()
+    # `expr` refuses a failing value, so the body's errors are those its
+    # `?` and `fail` added, kept in order by `allow_error`.
+    errs = b.lambda_errs[b.lambda_errs.count() - 1].errs
+    b.lambda_errs.pop()
+    pop_scope(b)
+    vt = ty_of(b, v)
+    ret = if errs.count() == 0 then vt else fail_of(t, vt, errs)
+    ty = fn_of(t, params, ret)
+    l = lambda_node(b, ids, v)
+    mk(b, XMakeFn, ty, 0, 0, 0, 0, [l])
 }
 
 # lambda.rs's `implicit_it`: `xs.filter(it > 0)`, an argument naming
@@ -5706,11 +6149,22 @@ fn call_value(b: mut B, t: mut Types, f: int, what: str, args: [int], start: int
     mk(b, XCallFn, fn_ret(t, ty), 0, 0, 0, 0, parts)
 }
 
-# lambda.rs's `refuse_fn_value` for a function whose calls are checked
-# (declared once, without type parameters): one changing a `mut`
-# parameter isn't a value.
-fn refuse_fn_value(b: mut B, nm: str, start: int, end: int) -> bool {
-    if b.col.sigs[b.c.fn_index[nm]].muts.any(m => m) {
+# lambda.rs's `refuse_fn_value` for a function whose calls are checked:
+# a name several functions share, a generic one, or one changing a
+# `mut` parameter, isn't a value.
+fn refuse_fn_value(b: mut B, t: Types, nm: str, start: int, end: int) -> bool {
+    idx = b.c.fn_index[nm]
+    if b.c.overloads.contains(idx) {
+        types = overload_types(b, t, idx, "and")
+        report(b, start, end, "`{nm}` is a function for each of {types}, so it can't be one function value", "wrap it in a lambda, which chooses by the argument: `x => {nm}(x)`")
+        return true
+    }
+    sig = b.col.sigs[idx]
+    if sig.generics.count() > 0 {
+        report(b, start, end, "`{nm}` is generic, so it can't be a function value yet", "wrap it in a lambda, which fixes its types: `x => {nm}(x)`")
+        return true
+    }
+    if sig.muts.any(m => m) {
         report(b, start, end, "`{nm}` changes a `mut` parameter, so it can't be a function value", "call `{nm}` directly, with a `mut` variable")
         return true
     }
@@ -5722,7 +6176,7 @@ fn refuse_fn_value(b: mut B, nm: str, start: int, end: int) -> bool {
 # be a failing result (`lambda_result`): its errors are those the
 # function may fail with.
 fn named_fn(b: mut B, t: mut Types, nm: str, start: int, end: int, params: [int], ret: int, what: str) -> int {
-    if refuse_fn_value(b, nm, start, end) {
+    if refuse_fn_value(b, t, nm, start, end) {
         return -1
     }
     idx = b.c.fn_index[nm]
@@ -5772,7 +6226,7 @@ fn named_fn(b: mut B, t: mut Types, nm: str, start: int, end: int, params: [int]
 # lambda.rs's `named_fn_value`: a function of the program used as a
 # value where no function type is expected.
 fn named_fn_value(b: mut B, t: mut Types, nm: str, start: int, end: int) -> int {
-    if refuse_fn_value(b, nm, start, end) {
+    if refuse_fn_value(b, t, nm, start, end) {
         return broken(b)
     }
     sig = b.col.sigs[b.c.fn_index[nm]]
@@ -5801,12 +6255,19 @@ fn call_ty(b: B, t: mut Types, idx: int) -> int {
 # `Ty::Errs(errs).name()`.
 fn errs_name(t: Types, errs: [int]) -> str = errs.map(e => name(t, e)).join(" | ")
 
-# fail.rs's `allow_error` for a declared set: lets the function fail
-# with `err`, or reports why not. (A lambda's type here never fails.)
+# fail.rs's `allow_error`: lets the function fail with `err`, already
+# declared or added to an inferred set, or reports why not.
 fn allow_error(b: mut B, t: mut Types, err: int, start: int, end: int) -> bool {
     if failing_lambda(b) {
-        errs = b.lambda_errs[b.lambda_errs.count() - 1].errs
+        last = b.lambda_errs.count() - 1
+        errs = b.lambda_errs[last].errs
         if err in errs {
+            return true
+        }
+        if b.lambda_errs[last].open {
+            mut grown = errs
+            grown.push(err)
+            b.lambda_errs[last].errs = canonical_errors(t, grown)
             return true
         }
         mut all = errs
@@ -5827,6 +6288,11 @@ fn allow_error(b: mut B, t: mut Types, err: int, start: int, end: int) -> bool {
     }
     mut all = sig.errs
     all.push(err)
+    if sig.infer {
+        b.col.sigs[b.index].errs = canonical_errors(t, all)
+        b.grew = true
+        return true
+    }
     listed = errs_name(t, canonical_errors(t, all))
     report(b, start, end, "`{fname}` can't fail with {name(t, err)}", "add it: `{ok}fails {listed}`, or handle it here with `catch`")
     false

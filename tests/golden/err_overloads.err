@@ -4,6 +4,8 @@ error: `size` is declared twice
 help: functions can share a name when each takes a different type first, like `area(c: Circle)` and `area(s: Square)`
 error: `none_first` is declared twice
 help: functions can share a name when each takes a different type first, like `area(c: Circle)` and `area(s: Square)`
+error: expected int, found float (`half` returns int): `/` always gives a float
+help: for integer division, use `//` (ADR 0009)
 error: no `twice` takes float
 help: there's one for int or str
 error: `twice` is a function for each of int and str, so it can't be one function value
@@ -12,3 +14,10 @@ error: `twice` is a function for each of int and str, so it can't be one functio
 help: wrap it in a lambda, which chooses by the argument: `x => twice(x)`
 error: `twice` needs its first argument by position or by name, to choose which `twice`
 help: there's one for int or str
+error: `twice` takes 1 argument, but 2 were given
+error: `n` is given twice
+help: give each argument once
+error: `scaled` has no parameter `times`
+help: its parameters are `n`, `by`
+error: `half` needs its first argument by position: more than one `half` calls it `x`
+help: there's one for int or float

@@ -119,14 +119,14 @@ fn may_hold_fn(src: str, p: Parser, ty: Node, params: Node) -> bool {
     false
 }
 
-# `-> T fails`: its errors are inferred in rounds over every body,
-# skipped ones included (SH4d's later steps). A declared list is fixed.
-fn inferred(p: Parser, fails: int) -> bool = fails >= 0 and p.nodes[fails].count == 0
+# `-> T fails`: its errors are inferred in rounds over every body. A
+# declared list is fixed.
+export fn inferred(p: Parser, fails: int) -> bool = fails >= 0 and p.nodes[fails].count == 0
 
-# Whether a function's calls are checked so far: it has no type
-# parameters or inferred `fails`, and a body written out (the caller
-# also asks that its name is declared once).
-export fn is_plain(p: Parser, generics: int, fails: int, body: int) -> bool = not ((generics >= 0 and p.nodes[generics].count > 0) or inferred(p, fails) or p.nodes[body].kind == BuiltinBody)
+# Whether a function's calls are checked so far: its body is written
+# out (the caller asks it of every function sharing its name, and that
+# one with an inferred `fails` is checked).
+export fn is_plain(p: Parser, body: int) -> bool = p.nodes[body].kind != BuiltinBody
 
 export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names {
     p = parsed.p
@@ -620,9 +620,6 @@ export fn fn_skip(src: str, p: Parser, names: Names, params: int, ret: int, fail
         block_binders(src, p, body, bound)
     }
     mut w = W(src: src, p: p, names: names, bound: bound, why: [])
-    if inferred(p, fails) {
-        add(w, "fails")
-    }
     b = p.nodes[body]
     if b.kind == Block {
         block(w, body)

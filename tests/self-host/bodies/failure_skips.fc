@@ -1,8 +1,8 @@
-# Failure SH4d's first step leaves to later steps, on both sides: an
-# inferred `fails`, whose set grows in rounds over every body, skipped
-# ones included, and a call of such a function, from `?`, `catch` or
-# `fail`. The error's name and a handler block's names are bound in the
-# handler: a call of one may call a local.
+# Failure checked since SH4d's second step, inferred sets included (the
+# file's name is older): an inferred `fails`, whose set grows in rounds,
+# and calls of such a function, from `?`, `catch` or `fail`. The error's
+# name and a handler block's names are bound in the handler: a call of
+# one may call a local.
 type Bad(code: int)
 
 fn inferred(n: int) -> int fails {

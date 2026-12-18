@@ -100,13 +100,10 @@ impl Checker<'_> {
         let v = self.expr(cx, body, None);
         cx.loops = loops;
         cx.lambdas.pop();
-        let mut errs = cx.lambda_errs.pop().flatten().map(|l| l.errs).unwrap_or_default();
+        // `expr` refuses a failing value, so the body's errors are those
+        // its `?` and `fail` added, kept in order by `allow_error`.
+        let errs = cx.lambda_errs.pop().flatten().map(|l| l.errs).unwrap_or_default();
         self.pop_scope(cx);
-        if let Ty::Fail(_, es) = &v.ty {
-            errs.extend(es.iter().cloned());
-        }
-        generic::canonical_errors(&mut errs);
-        let v = passed_on(v);
         let ret = if errs.is_empty() { v.ty.clone() } else { Ty::Fail(Box::new(v.ty.clone()), errs) };
         let ty = Ty::Fn(params.to_vec(), Box::new(ret));
         let l = HLambda { params: ids, body: v };

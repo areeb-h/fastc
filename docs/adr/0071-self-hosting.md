@@ -41,13 +41,13 @@ compiler calls the Fastc code until SH8.
 | SH1 | Lexer | `crates/syntax/src/lexer.rs` | implemented, parity on 362 files; lexing faster than Rust (section 3) |
 | SH2 | Parser and syntax tree | `crates/syntax/src/parser*`, `ast.rs` | SH2a (types, patterns, expressions), SH2b (statements, blocks) and SH2c (declarations, views, the structural budget) at parity on 20,835 fragments including 508 whole files, gate stage, parsing faster than Rust (informal); view expansion not ported; [ADR 0072](0072-self-hosted-parser.md) |
 | SH3 | Formatter, diagnostics rendering, module loading | `crates/syntax` | SH3a (diagnostics rendering) at parity on 487 files, slower than Rust; SH3b (formatter) at parity on 487 files in five forms, faster than Rust (informal); SH3c's module paths, import graph, symbol resolution and module loader at parity, the loader faster than Rust (informal); gate stages; [ADR 0091](0091-self-hosted-syntax-services.md) |
-| SH4 | Type checking | `crates/check` | designed in [ADR 0097](0097-self-hosted-checker.md) (proposed): sub-slices SH4a–SH4g, types interned; SH4a (declarations) at parity on 546 files and SH4b's first two steps (the core of bodies; arrays, tuples, indexing, fields, places, `if let`) on 244 functions, both faster than Rust (informal), gate stages |
+| SH4 | Type checking | `crates/check` | designed in [ADR 0097](0097-self-hosted-checker.md) (proposed): sub-slices SH4a–SH4g, types interned; SH4a (declarations) at parity, SH4b's six steps (function bodies' constructs), SH4c's seven steps (calls, method calls, lambdas, function types, generics, calls of generic functions, calls of functions sharing a name) and SH4d (declared failure, inferred and open error sets) at parity on 1,295 functions, gate stages; its completion is ADR 0112's R1 |
 | SH5 | Ownership and effect analysis | `crates/check/src/ownership`, `effects.rs`, `linear.rs` | not started |
 | SH6 | Semantic optimizations | `crates/check`, `crates/emit_c` | not started |
 | SH7 | C generation | `crates/emit_c` | not started |
 | SH8 | A Fastc-written driver compiles itself (stage 1) | `crates/cli` | not started |
 | SH9 | Stage 2 and stage 3 rebuilds compared under pinned toolchains | — | not started |
-| SH10 | Rust leaves the normal build | — | only if SH9 holds and no required workload is faster in Rust |
+| SH10 | Rust leaves the normal build | — | only if SH9 holds and no required workload is faster in Rust; [ADR 0112](0112-replacing-rust.md) (proposed) makes eliminating Rust the goal, with milestones R1–R7 |
 
 The C runtime, the C backend and GCC or Clang stay. Replacing Rust and
 replacing C are separate problems; only the first is in scope.

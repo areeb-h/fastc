@@ -198,6 +198,11 @@ Slice 1, implemented 2026-12-12, experimental (`generic_functions` in
   type arguments* below).
   One used only by the result (`decode[T](text: str) -> T`, ADR 0056)
   comes from where the result goes, through `?` and `catch`.
+  Since 2026-12-18 a lambda argument is checked after the others, so
+  `mapped(x => x * 2, xs)` and `later(n => three(n)?, 4)` take its
+  parameters' types from the arguments written after it; before, it
+  was refused ("can't tell this lambda's type"). Golden
+  `generic_lambda_order`.
 - The body is checked once, with each type parameter an opaque type
   that allows only what its constraints do. Errors are reported against
   the declaration. A call checks the type arguments against the

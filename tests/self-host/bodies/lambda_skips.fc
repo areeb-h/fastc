@@ -1,9 +1,9 @@
 # Lambdas SH4c's third step leaves to later steps, on both sides: a
 # lambda anywhere but as an argument of an array method taking a
-# function, a function's name there that isn't checked (generic) or
-# anywhere else, and a call of a lambda's parameter or of `it`, which
-# may call a local. A lambda's parameter named like a constructor is the
-# parameter.
+# function, a function's name anywhere else, and a call of a lambda's
+# parameter or of `it`, which may call a local. A generic function's
+# name there is refused on both sides (SH4c-6). A lambda's parameter
+# named like a constructor is the parameter.
 type Point(x: int, y: int)
 
 fn ident[T](x: T) -> T = x

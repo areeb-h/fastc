@@ -139,6 +139,65 @@
   and without a secret and associated data. `crates/cli/tests/crypto_limits.rs`
   drives the C parameter check with lengths of 2^32 bytes and more.
 
+### Fixed
+
+- A default of a generic function's parameter may name the function's
+  type parameters (`fill: [T] = []`); it was refused with "unknown type
+  `T`". A call that leaves the argument out runs the default for the
+  call's type arguments, as a generic type's field defaults already do.
+- An argument that disagrees with a generic function's type parameter
+  is reported once. `twice(5)`, with `twice[T](p: (T, T))`, gave three
+  errors, the second and third repeating the first; the help about
+  arguments that share a type parameter now appears only when the
+  conflict is with another argument.
+- A call of a name several functions share counts its first argument
+  as an argument in messages: `area(c, 2.0)` says "`area` takes 1
+  argument, but 2 were given", not "0 arguments after the receiver";
+  `size(3, n: 4)` says "`n` is given twice", not "the value before the
+  dot"; and an unknown label lists every parameter. When the functions
+  call their first parameter by the name given, the call says it needs
+  that argument by position.
+- A lambda given to a generic function or constructor is checked after
+  the other arguments, so `mapped(x => x * 2, [1, 2])` and
+  `later(n => three(n)?, 4)` take the lambda's parameter types from
+  the arguments written after it; both were refused with "can't tell
+  this lambda's type".
+- A lambda with the wrong number of parameters given for an open
+  error set (`f: fn(int) -> T fails E`) says "argument 2 of `apply`
+  takes a function of 1 parameter, but this one has 2", as for any
+  other function parameter, not "can't tell this lambda's type".
+
+### Research
+
+- Self-hosting SH4c, sixth step, the first of ADR 0112's R1: calls of
+  generic functions. The checker port now binds type parameters from
+  the receiver, the arguments, a lambda's result and the expected
+  type, runs the copy for them, and makes every refusal Rust makes;
+  only calls of functions taking an open error set, and of overloaded
+  functions, are still skipped.
+- Self-hosting SH4c, seventh step: calls of functions sharing a name.
+  The checker port now chooses among them by the first argument's
+  type, by the first parameter's name, or by a method call's receiver,
+  and refuses as Rust does; only calls of functions taking an open
+  error set are still skipped.
+- Self-hosting SH4d, second step: inferred error sets. The checker
+  port now checks bodies in rounds as Rust does, widening each bare
+  `fails` from its body until nothing grows, so functions with
+  inferred error sets, recursive ones included, are checked at parity.
+- Self-hosting SH4d, third step: open error sets. The checker port now
+  binds a `fails E` type parameter to the errors of the function values
+  and lambdas given for it, widens values failing with fewer, and makes
+  every refusal Rust makes; with it SH4d is at parity and no function
+  is skipped for failure.
+
+### Documentation
+
+- ADR 0112 (proposed): replacing the Rust compiler with Fastc. An
+  inventory of every Rust component and its port, milestones from the
+  checker to deleting `crates/`, each with its parity gate, the std
+  gaps still open, a performance budget, the security review paths and
+  when the Fastc compiler becomes authoritative.
+
 ## 0.2.9 — 2026-12-16
 
 ### Added (ADR 0110 A1)

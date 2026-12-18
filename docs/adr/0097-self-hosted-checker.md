@@ -693,7 +693,8 @@ as a value is a failing function type over `try`.
 
 An inferred `fails` still skips its function, and a call of it its
 caller (it isn't "plain"): its set grows in rounds over every body, the
-skipped ones included, which the port doesn't check. selfhost.rs
+skipped ones included, which the port doesn't check (until §17).
+selfhost.rs
 prints `try`, `catch VALUE BIND HANDLER` and `member K PAT`.
 
 - The corpus gained `failure.fc`, `failure_skips.fc` and
@@ -825,6 +826,227 @@ keep the reason `call`, for the next step.
   the Rust side, both failed it. All were reverted.
 - Time, the 642 files in one process: Rust 112 ms, Fastc 78 ms,
   measuring different work as the third step explains.
+
+### 15. SH4c, sixth step: calls of generic functions
+
+The first step of ADR 0112's R1. A call of a generic function, by name
+or by UFCS, binds its type parameters as args.rs's `call_resolved`
+does: the receiver first, then the arguments in `check_order`, then
+the type the call is expected to have (`bind_expected`, where `catch`
+expects `T?`), tried once, when an argument can't say what its
+parameter is. `lambda_binding` lets a lambda's body say what a result
+type parameter is (`key: fn(T) -> K`); `instance_for` refuses a type
+parameter nothing says ("can't tell what `T` is in this call to
+`twice`", "say what `empty` produces", "say which type `T` is in this
+call to `unused`") or one missing a constraint, and the call runs the
+copy for its type arguments, printed as `call inst fnD<ARGS>`. A
+generic function's name as a value is refused, as lambda.rs's
+`refuse_fn_value` does.
+
+The skip rule's `is_plain` no longer asks for no type parameters; it
+asks, on both sides, that no parameter takes an open error set
+(`f: fn() -> T fails E` with `E` a type parameter), whose arguments
+add their errors to the set (SH4d's later steps). Overloaded functions
+keep the reason `call`, for the next step.
+
+Two gaps in the Rust checker were found and closed in the same batch:
+
+- A default of a generic function's parameter whose type names a type
+  parameter (`fill: [T] = []`) was refused ("unknown type `T`"):
+  defaults.rs gave a function's hidden default functions no type
+  parameters, though it gave a generic type's field defaults the
+  type's. They now take the function's, and a call that leaves the
+  argument out runs the default's copy for its type arguments, as
+  field defaults do (args.rs, and decls.fc and bodies.fc in the port).
+  `tests/golden/generic_defaults.fc` runs it.
+- An argument that disagreed with its type parameter was reported up
+  to three times (`twice(5)`: "argument 1 of `twice` is int, but it
+  must be (T, T)", then "expected (T, T), found int", then "can't tell
+  what `T` is"). The call is refused at the first, so it is now said
+  once, and its help, "the arguments that share a type parameter must
+  have the same type", is given only when the value fits the parameter
+  alone, so that what it disagrees with is another argument.
+
+One port bug was found by the corpus: `name(t, subst(t, …))` named the
+type with the table as it was before `subst` interned the type it
+returned (the call reads `t` first; value semantics give it the table
+from before), and panicked on an index one past the end. Rust's `subst`
+interns nothing. The port computes the type first.
+
+- The corpus gained `generic_calls.fc`; `lambda_skips.fc`'s generic
+  name is now refused on both sides.
+
+**Evidence (2026-12-18, the same container; informal):**
+
+- Parity: 661 files (294 skipped), 1186 functions checked and 60
+  skipped, 1049 diagnostics, identical; all nine self-host scripts
+  identical.
+- Thirty-eight changes to the port, each made alone: thirty-seven
+  failed the comparison, fifteen of them only once the corpus gained a
+  case (most first had an expected type that bound the parameters
+  before the path changed), and three had first been written so that
+  they didn't apply or compile. One survives and can't be reached yet:
+  the refusal of a block given to a type parameter needs `std.memory`,
+  and both dumps skip files with imports. Two changes to the skip rule,
+  dropping the open error set test on either side, both failed it. All
+  were reverted.
+
+### 16. SH4c, seventh step: calls of functions sharing a name
+
+R1's second step. A call of a name several functions share (ADR 0058
+section 4a) is checked as overload.rs's `call_overloaded` does: its
+first argument, checked first and with no expected type, chooses the
+function whose first parameter has its kind of type (`pick`, by
+types.fc's `head`), and is made to fit it, or for a generic one must
+unify with it (`chosen`); with every argument by name, the function
+whose first parameter is named is the one called. A method call takes
+the first function of the name that takes its receiver. A shared name
+as a function value is refused ("`area` is a function for each of
+Circle and Square, so it can't be one function value"), and so is a
+type none of them takes ("no `area` takes int").
+
+The skip rule's `plain` no longer asks that a name be declared once:
+on both sides, a name is plain when every function of that name is.
+Only calls of functions taking an open error set are still skipped
+for being calls (SH4d's later steps).
+
+Three misleading Rust messages were found and corrected in both
+compilers. A call of a shared name handed its first argument on as if
+it were a method call's receiver, so `area(c, 2.0)` said "`area` takes
+0 arguments after the receiver, but 1 was given", `size(3, n: 4)` said
+"`n` is the value before the dot", and an unknown label listed the
+parameters without the first. args.rs's `Args` now carries `first`, the
+receiver written as the first argument, and the messages count it:
+"`area` takes 1 argument, but 2 were given", "`n` is given twice",
+"its parameters are `n`, `by`". And when several functions call their
+first parameter by the name given, the call no longer asks for the
+first argument "by position or by name", which it was given: "`half`
+needs its first argument by position: more than one `half` calls it
+`x`". `tests/golden/err_overloads.fc` checks all four.
+
+A port bug the shared names exposed: `param_default` looked a
+default up as `__default_NAME__J`, but defaults.rs numbers the second
+and later functions of a name `__default_NAME__NTH__J`, so a call
+leaving out a later function's argument ran the first one's default.
+It counts the functions of the name before it now; the corpus calls
+such a default, which fails the comparison under the old lookup.
+
+Two errors of the compiler build were printed twice once, while the
+port refused a value read in a `mut` call's other argument; the same
+refusals, made again in a copy of `compiler/`, printed once each with
+both `check` and `build`, so it was not pursued.
+
+- The corpus gained `overloads.fc`.
+
+**Evidence (2026-12-18, the same container; informal):**
+
+- Parity: 662 files (294 skipped), 1231 functions checked and 59
+  skipped, 1078 diagnostics, identical; all nine self-host scripts
+  identical.
+- Twenty-nine changes to the port, each made alone (the last the old
+  default lookup): twenty-eight failed the comparison, nine of them
+  only once the corpus gained a case, and three had first been written so that they didn't compile.
+  One was equivalent and dropped: `pick`'s test for a name not shared,
+  which only shared names reach. Two changes to the skip rule, asking
+  again that a name be declared once on either side, both failed it.
+  All were reverted.
+
+### 17. SH4d, second step: inferred error sets
+
+A function written with a bare `fails` takes its error set from its
+body. Rust checks the bodies in rounds (lib.rs `bodies`): each
+`fail`, `?` or call that can fail with an error the set lacks adds it
+(`allow_error` on an inferred signature) and marks the round as grown;
+the next round truncates the diagnostics to those from before the
+bodies and checks every body again with the larger sets, until a round
+adds nothing. Instances found in one round are kept for the next. The
+port does the same: `check_bodies` loops while `grew`, resetting the
+diagnostics, the HIR nodes and the strings each round, and
+`allow_error` writes the sorted set (`canonical_errors`) back into the
+signature. So a function calling one declared later, a recursive
+function and two that call each other all reach the sets Rust reaches,
+and a declared `fails Bad` calling a later inferred function is
+refused ("`declared` can't fail with Worse") only once the second
+round has widened that function.
+
+The skip rule no longer skips inferred functions. An inferred function
+that is skipped for another reason has a set the dump can't know, so
+it stops being plain, and so do the functions calling it; both dumps
+recompute the names until no inferred function newly drops out (a
+fixed point, in `bodies_dump.rs`'s `main` and `bodies_dump.fc`).
+
+- The corpus gained `inferred.fc`: a chain of three inferred
+  functions, one declared after its caller, sum variants, recursion,
+  mutual recursion, one that never fails, `catch` and `match` over an
+  inferred set, an inferred function as a `map` argument (its help
+  lists `fails Bad | Worse`), and one skipped for a `region`, which
+  takes its caller with it.
+
+**Evidence (2026-12-18, the same container; informal):**
+
+- Parity: 663 files (294 skipped), 1266 functions checked and 41
+  skipped, 1082 diagnostics, identical; all nine self-host scripts
+  identical.
+- Six changes to the port, each made alone (no inference, an unsorted
+  set, `grew` never set, one round, diagnostics not truncated, the
+  bodies of an earlier round kept): all six failed the comparison,
+  several only once the corpus gained a case. Three changes to the
+  skip rule (no fixed point in either dump, the `fails` reason back in
+  the port's): all three failed it. All were reverted.
+- What still skips a function across the repository: method calls
+  the port doesn't have yet (16), `panic` messages with holes (10),
+  `region` (9), calls of skipped functions or of functions taking an
+  open error set, next (5), explicit type arguments (1) and one
+  constructor (1).
+
+### 18. SH4d, third step: open error sets
+
+A parameter `fn(…) -> T fails E`, `E` a type parameter of the
+function, takes function values that each add their errors to `E`
+(ADR 0058 slice 4). The port follows args.rs: such an argument, unless
+it is a lambda whose parameter types aren't known yet, is checked with
+no expected type, a lambda by `open_lambda`, whose body may fail with
+any error (an `open` lambda set, which `allow_error` grows), and
+unified with the parameter; `unify` now binds an error-set parameter
+as generic.rs's `unify_errs` does, growing a binding already made, so
+it takes `mut Types` to intern the set. Once every argument is
+checked, each of these is widened to the whole set (`widen_fn`). The
+skip rule no longer skips functions taking an open error set, so
+nothing in SH4d is skipped any more.
+
+Two refusals were poor in Rust, and both compilers changed:
+
+- `check_order` checks lambdas after the other arguments (before `[]`,
+  `{}`, `none` and constructor names), so `later(n => three(n)?, 4)`
+  takes `S` from `4`; it was refused with "can't tell this lambda's
+  type", as was `mapped(x => x * 2, xs)`. Golden
+  `generic_lambda_order`.
+- A lambda with the wrong number of parameters for an open error set
+  says "argument 2 of `apply` takes a function of 1 parameter, but this
+  one has 2", as for any function parameter (golden `err_error_sets`).
+
+Rust's `open_lambda` added the errors of a body of failing type and
+passed it on; `expr` refuses such a body first ("this can fail, so its
+result must be handled"), so that code could not run, and both
+compilers dropped it, with the sort `allow_error` already keeps.
+
+- The corpus gained `open_errors.fc`: lambdas deciding the set, with
+  `fail`, nested, written before the argument binding their parameter,
+  or with nothing binding it; function values with fewer errors,
+  none, a fixed member beside the parameter (`fails E | Denied`), two
+  parameters in one set, a closed set in a generic parameter, a generic
+  caller passing its own set on, and each refusal.
+
+**Evidence (2026-12-18, the same container; informal):**
+
+- Parity: 665 files (294 skipped), 1295 functions checked and 37
+  skipped, 1100 diagnostics, identical; all nine self-host scripts
+  identical.
+- Nineteen changes to the port, each made alone: fifteen failed the
+  comparison, two of them only once the corpus gained a case. One was
+  equivalent (sorting the open set as it grows, which the end sorted
+  again); three were the code found unreachable above, then removed.
+  All were reverted.
 
 ## Consequences
 

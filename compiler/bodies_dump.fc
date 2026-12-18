@@ -16,7 +16,7 @@ import syntax.parser.{Parser}
 import syntax.loader.{Parsed, parse_module}
 import check.types.{Types, dump}
 import check.decls.{C, Collected, FnDef, collected}
-import check.slice.{Names, file_skip, names_of, fn_skip, is_plain}
+import check.slice.{Names, file_skip, names_of, fn_skip, is_plain, inferred}
 import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, checked, builtin_names}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
@@ -343,16 +343,32 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     (c, col, t0) = collected(source, parsed.p, parsed.root)
     mut t = t0
     all_names = col.fns.map(f => f.name)
-    mut plain: [str] = []
+    # A name several functions share is plain when each of them is.
+    mut not_plain: [str] = []
     for f in col.fns {
-        if all_names.filter(n => n == f.name).count() == 1 and is_plain(parsed.p, f.generics, f.fails, f.body) {
-            plain.push(f.name)
+        if not is_plain(parsed.p, f.body) {
+            not_plain.push(f.name)
         }
     }
-    names = names_of(source, parsed, all_names, plain)
+    # An inferred error set is the port's only when its function is
+    # checked: its name stops being plain while one of its functions is
+    # skipped, until nothing changes.
+    mut plain = all_names.filter(n => not not_plain.contains(n))
     mut skipped: [str] = []
-    for f in col.fns {
-        skipped.push(fn_skip(source, parsed.p, names, f.params, f.ret, f.fails, f.body))
+    while true {
+        names = names_of(source, parsed, all_names, plain)
+        skipped = col.fns.map(f => fn_skip(source, parsed.p, names, f.params, f.ret, f.fails, f.body))
+        mut unknown: [str] = []
+        for i in 0..col.fns.count() {
+            if inferred(parsed.p, col.fns[i].fails) and skipped[i] != "" {
+                unknown.push(col.fns[i].name)
+            }
+        }
+        kept = plain.filter(n => not unknown.contains(n))
+        if kept.count() == plain.count() {
+            break
+        }
+        plain = kept
     }
     (h, all) = check_bodies(source, parsed.p, c, col, t, skipped)
     mut next = 0

@@ -1,0 +1,89 @@
+# Functions sharing a name, SH4c's seventh step (ADR 0058 section 4a):
+# a call is told apart by its first argument's type, checked first and
+# made to fit; one given every argument by name chooses by the first
+# parameter's name; a method call finds the one taking its receiver; a
+# generic one takes what unifies with its first parameter; and every
+# refusal: no first argument, a type none takes, an argument that
+# doesn't fit a generic one, and a shared name as a function value.
+type Circle(r: float)
+
+type Square(side: float)
+
+type Box[T](v: T)
+
+fn area(c: Circle) -> float = 3.14 * c.r * c.r
+
+fn area(s: Square) -> float = s.side * s.side
+
+fn area(xs: [float]) -> float = xs.reduce(0.0, (a, x) => a + x)
+
+fn area[T](p: (T, T)) -> float = 0.0
+
+fn size(n: int, scale: int = 1) -> int = n * scale
+
+fn size(s: str, scale: int = 2) -> int = s.count() * scale
+
+fn size[T](b: Box[T]) -> int = 1
+
+fn size(p: (int, int)) -> int = p.0 + p.1
+
+fn size(o: int?) -> int = o catch 0
+
+fn shape(item: Circle) -> int = 1
+
+fn shape(item: Square) -> int = 2
+
+# Two that can't share the name (a type parameter first): still called
+# by the first that takes the argument.
+fn any_of[T](x: T) -> int = 0
+
+fn any_of(c: Circle) -> int = 1
+
+fn by_position() -> float = area(Circle(r: 1.0)) + area(Square(side: 2.0)) + area([1.0, 2.0])
+
+fn by_name() -> int = size(n: 3, scale: 2) + size(scale: 3, s: "ab")
+
+fn by_method(c: Circle, s: Square) -> float = c.area() + s.area()
+
+fn with_defaults() -> int = size(4) + size("abc", 2) + size("abc", scale: 5) + size("abc") + "abc".size()
+
+fn generic_member() -> int = size(Box(v: "x")) + size(Box(v: 1)) + Box(v: 2.5).size()
+
+fn fitted() -> int = size((1, 2)) + size(none) + size(7)
+
+fn no_first() -> int = size(scale: 2)
+
+fn none_takes() -> float = area(5)
+
+fn none_takes_method() -> float = 5.area()
+
+fn wrong_count() -> float = area(Circle(r: 1.0), 2.0)
+
+fn wrong_count_named() -> int = size("ab", 2, scale: 3)
+
+fn missing_scale() -> float = area(Square(side: 1.0), side: 2.0)
+
+fn first_twice() -> int = size(3, n: 4)
+
+fn broken_first() -> float = area(missing)
+
+fn as_value(cs: [Circle]) -> [float] = cs.map(area)
+
+fn as_variable() -> int {
+    f = area
+    0
+}
+
+fn both_named() -> int = shape(item: Circle(r: 1.0))
+
+fn broken_named() -> int = size(scale: missing)
+
+fn broken_rest() -> float = area(5, missing)
+
+fn not_fitting() -> float = area([1, 2])
+
+fn through_param[T](x: T) -> int = any_of(x)
+
+fn through_method() -> int = Circle(r: 1.0).any_of()
+
+fn unlike_pair() -> float = area((1, "x")) + area((1, 2))
