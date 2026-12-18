@@ -113,6 +113,7 @@ requirements, none of which the entry has been audited against yet.
 | `tests_and_assert` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `assert_fails` | Experimental | `assert value fails [pattern]` (ADR 0093 T2): the Preview checklist |
 | `test_cases` | Experimental | `test "name" for pattern in [ … ]` (ADR 0093 T3): the Preview checklist |
+| `property_tests` | Experimental | `test "name" (xs: [int])` (ADR 0101): shrinking (P2), then the Preview checklist |
 | `defaults_and_named_arguments` | Preview | Stable: released at Preview (ADR 0070); named arguments through a module follow `local_modules` |
 | `record_with` | Preview | Stable: released at Preview (ADR 0070) |
 | `positional_patterns` | Experimental | patterns in `for` and destructuring aren't implemented (ADR 0055 as revised) |
@@ -138,6 +139,7 @@ requirements, none of which the entry has been audited against yet.
 | `memory` | Experimental | Preview checklist (ADR 0067 O6) |
 | `net` | Preview | Stable: released at Preview, then a second target (ADR 0070); the macOS branches have never been compiled |
 | `process` | Experimental | Preview checklist (ADR 0074, amended for `env` and `env_secret`; ADR 0099 for `options`); a second target |
+| `property` | Experimental | Imported only by property tests, which add it themselves (ADR 0101); an `import std.property` is refused |
 | `secret` | Experimental | Preview checklist (ADR 0063) |
 | `sql` | Experimental | Preview checklist (ADR 0083 Revision 4): `Sql`, `Value`, `SqlError`, `trusted`, `contains` and `retryable`, shared by every engine |
 | `postgres` | Experimental | Preview checklist (ADR 0084 PG1): `connect` over libpq with verify-full TLS and SCRAM only; `exec`, `one`, `maybe`, `all`, `run` in text format; no transactions, pools or `table` records yet |

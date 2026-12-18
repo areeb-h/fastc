@@ -3358,8 +3358,16 @@ fn test_decl(src: str, p: mut Parser) -> int fails Stop {
         return error(p, ns(p, name), ne(p, name), "a test needs a name", "test \"adds two numbers\" {{ … }}")?
     }
     push(p, name)
+    ps = if kind(p) == LParen then property_params(src, p)? else missing(p)
+    property = p.nodes[ps].kind != Missing
+    if property and kind(p) == KwFor {
+        return error(p, cur_start(p), cur_end(p), "a test takes parameters or cases, not both", "list the cases' values as a test with cases, or let the parameters be generated")?
+    }
     cases = if kind(p) == KwFor then test_cases(src, p)? else missing(p)
     if is_word(src, p, "panics") {
+        if property {
+            return error(p, cur_start(p), cur_end(p), "a test with parameters can't expect a panic yet", "check for the failure in the body: `assert f(x) fails Bad(_)`")?
+        }
         bump(p)
         push(p, plain_string(src, p, "the text the panic must contain")?)
     } else {
@@ -3371,7 +3379,38 @@ fn test_decl(src: str, p: mut Parser) -> int fails Stop {
     push(p, cases)
     body = block(src, p)?
     push(p, body)
-    node(p, Test, start.min(ns(p, body)), start.max(ne(p, body)), 4, 0, 0, 0)
+    push(p, ps)
+    node(p, Test, start.min(ns(p, body)), start.max(ne(p, body)), 5, 0, 0, 0)
+}
+
+# A property's parameters (ADR 0101), from its `(`: plain types, each
+# argument generated.
+fn property_params(src: str, p: mut Parser) -> int fails Stop {
+    bump(p)
+    ps = params(src, p, "parameter")?
+    expect(src, p, RParen, "to close the test's parameters")?
+    help = "give each parameter a plain type; every argument is generated"
+    pn = p.nodes[ps]
+    mut i = 0
+    while i < pn.count {
+        f = p.nodes[p.kids[pn.first + i]]
+        d = p.nodes[p.kids[f.first + 1]]
+        if d.kind != Missing {
+            return error(p, d.start, d.end, "a test's parameter can't have a default value", help)?
+        }
+        if f.a >= 0 {
+            return error(p, f.a, f.a + 6, "a test's parameter can't be `borrow`", help)?
+        }
+        if f.b >= 0 {
+            return error(p, f.b, f.b + 3, "a test's parameter can't be `mut`", help)?
+        }
+        i += 1
+    }
+    if pn.count == 0 {
+        close = p.toks[prev(p)]
+        return error(p, close.start, close.end, "a test's parameters can't be empty", "remove the `()`, or name what is generated: test \"name\" (xs: [int]) {{ … }}")?
+    }
+    ps
 }
 
 # A test's cases: the pattern, then each element of the array literal,

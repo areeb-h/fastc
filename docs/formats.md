@@ -37,8 +37,10 @@ checks.
   variant has a `name` and `fields` (objects of `name` and `type`). A
   record is one variant of its own name.
 - `tests`: objects of `name`, `line`, `panics`, the message a
-  `panics` test expects, or `null`, and `cases`, how many cases a test
-  with cases has (ADR 0093 T3), or `null`.
+  `panics` test expects, or `null`, `cases`, how many cases a test
+  with cases has (ADR 0093 T3), or `null`, and `params`, a property's
+  parameters as objects of `name` and `type` (the type as written, ADR
+  0101), or `null`.
 - With `--locals`, each function also has `locals`: objects of:
   - `id`, an index within the function, not stable across edits;
   - `name` and `type`;

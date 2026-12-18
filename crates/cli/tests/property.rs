@@ -102,6 +102,16 @@ fn arguments_are_shown_as_written() {
 }
 
 #[test]
+fn symbols_list_a_propertys_parameters() {
+    let f = Fixture::new("symbols");
+    f.write("rev.fc", REVERSE);
+    let (code, out, err) = f.fastc(".", &["symbols", "rev.fc", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("{\"name\":\"reversing twice gives the array back\",\"line\":11,\"panics\":null,\"cases\":null,\"params\":[{\"name\":\"xs\",\"type\":\"[int]\"}]}"), "{out}");
+    assert!(out.contains("\"name\":\"rev\""), "{out}");
+}
+
+#[test]
 fn inputs_that_dont_apply_are_skipped_but_not_most() {
     let f = Fixture::new("skips");
     f.write("all.fc", "test \"skips\" (n: int) {\n    if n == n {\n        return\n    }\n    assert false\n}\n");
@@ -230,6 +240,7 @@ fn parameters_values_cant_be_made_of_are_refused() {
         ("test \"p\" (x: int) panics \"no\" {\n    assert x == 0\n}\n", "error: a test with parameters can't expect a panic yet"),
         ("test \"e\" () {\n    assert true\n}\n", "error: a test's parameters can't be empty"),
         ("test \"m\" (x: mut int) {\n    assert x == x\n}\n", "error: a test's parameter can't be `mut`"),
+        ("import std.property\n\nfn main() {\n    print(property.generate[int]())\n}\n", "error: `std.property` is for property tests, which import it themselves"),
         ("test \"d\" (x: int = 3) {\n    assert x == x\n}\n", "error: a test's parameter can't have a default value"),
     ];
     for (src, want) in cases {

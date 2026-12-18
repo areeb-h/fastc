@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Added (ADR 0101 P1)
+
+- Property tests (experimental): a test with parameters, `test
+  "reverses" (xs: [int]) { … }`, runs on 100 generated arguments in one
+  process, small values first and edges often (0, -1, each type's ends,
+  `""`, `[]`, `none`, characters of two to four bytes, `-0.0`; never NaN
+  or an infinity). Numbers, `bool`, `str`, arrays, tuples, maps,
+  optionals, records and sums can be generated; functions, handles,
+  memory blocks and sealed or opaque types are refused where they're
+  written. A bare `return` skips an input, and skipping more than 90%
+  fails. A failure shows `input: xs = [3, 1]` and `after 12 inputs;
+  replay with --seed S`; `fastc test` gains `--seed n` and `--inputs n`,
+  `--json` gains `"seed"` and `"input"`, and `fastc symbols` lists a
+  test's `params`. The generator (SplitMix64 seeding xoshiro256**) is
+  checked against the published reference outputs; `std.property`
+  holds it and can't be imported by programs. Shrinking is P2: the
+  input shown is the first that failed. `panics` on a property is
+  refused for now, and a `u64` is generated up to `i64`'s maximum. The
+  self-hosted parser and loader ports read parameters and add the
+  import the same way. New VS Code snippet `testproperty`.
+
 ## 0.2.9 — 2026-12-16
 
 ### Added (ADR 0110 A1)

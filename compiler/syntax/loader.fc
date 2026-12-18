@@ -230,6 +230,7 @@ export fn parse_source(path: str, source: str) -> LoadedModule fails Cause {
     top = p.nodes[root]
     mut imports: [ImportDecl] = []
     mut first_view = -1
+    mut first_property = -1
     for i in 0..top.count {
         mut d = kid(p, top, i)
         if d.kind == Export {
@@ -237,6 +238,9 @@ export fn parse_source(path: str, source: str) -> LoadedModule fails Cause {
         }
         if d.kind == View and first_view < 0 {
             first_view = d.start
+        }
+        if d.kind == Test and first_property < 0 and kid(p, d, 4).kind != Missing {
+            first_property = d.start
         }
         if d.kind == Import {
             mut segments: [str] = []
@@ -258,6 +262,12 @@ export fn parse_source(path: str, source: str) -> LoadedModule fails Cause {
     if first_view >= 0 and not imports.any(i => if i.whole then qualified(i.segments) == "std.html" else qualified(i.segments) == "std" and i.names.any(n => n.0 == "html")) {
         html = ["std", "html"]
         imports.push(ImportDecl(segments: html, whole: true, start: first_view, end: first_view, names: []))
+    }
+    # A test with parameters imports std.property, which the generated
+    # tests call (parser.rs), with an empty span at the first such test.
+    if first_property >= 0 and not imports.any(i => if i.whole then qualified(i.segments) == "std.property" else qualified(i.segments) == "std" and i.names.any(n => n.0 == "property")) {
+        property = ["std", "property"]
+        imports.push(ImportDecl(segments: property, whole: true, start: first_property, end: first_property, names: []))
     }
     LoadedModule(path: path, source: source, imports: imports, dependencies: [], views: first_view >= 0)
 }
@@ -479,6 +489,11 @@ fn target(root: str, limits: LoadLimits, overlays: [Overlay], std: [StdSource], 
     segments = imp.segments
     module = qualified(segments)
     if segments[0] == "std" {
+        # Property tests' generator: the parser imports it, with an empty
+        # span, and nothing else may (ADR 0101).
+        if module == "std.property" and not is_std(modules[index].path) and imp.start != imp.end {
+            fail StdRule(message: "`std.property` is for property tests, which import it themselves", help: "give a test parameters: test \"name\" (xs: [int]) {{ … }}")
+        }
         (path, source) = std_module(root, overlays, std, module, std_name(segments))?
         found = id_of(paths, path)
         if found >= 0 {

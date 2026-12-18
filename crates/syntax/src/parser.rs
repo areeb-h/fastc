@@ -244,7 +244,7 @@ impl Parser {
     fn program(&mut self) -> (Program, ModuleDeclarations) {
         let (mut prog, mut modules) = self.declarations();
         crate::ui::expand(&mut prog, &mut modules, &mut self.diags);
-        property_import(&prog, &mut modules);
+        crate::testing::property_import(&prog, &mut modules);
         let defaults = crate::defaults::functions(&prog.fns, &prog.types);
         prog.fns.extend(defaults);
         (prog, modules)
@@ -996,20 +996,4 @@ fn builtin_marks_a_function_or_type_and_is_a_name_elsewhere() {
     assert!(program.fns[2].builtin.is_none() && matches!(program.fns[2].body, FnBody::Expr(_)));
     let (_, errors) = parse("builtin fn twice() -> int = builtin\n");
     assert_eq!(errors[0].message, "`builtin fn` has a body written in fastc");
-}
-
-/// `import std.property` for a file whose tests have parameters (ADR
-/// 0101): the generated tests call it. An empty span marks the import as
-/// generated, as view expansion's `std.html` is.
-fn property_import(prog: &Program, modules: &mut ModuleDeclarations) {
-    let Some(t) = prog.tests.iter().find(|t| !t.params.is_empty()) else { return };
-    let imported = modules.imports.iter().any(|i| match &i.selection {
-        ImportSelection::Module => i.path.qualified() == "std.property",
-        ImportSelection::Names(names) => i.path.qualified() == "std" && names.iter().any(|n| n.name == "property"),
-    });
-    if !imported {
-        let at = t.span.start as usize;
-        let path = crate::module_path::ModulePath::parse("std.property").expect("valid std path");
-        modules.imports.push(ImportDecl { path, selection: ImportSelection::Module, span: Span::new(at, at) });
-    }
 }

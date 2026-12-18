@@ -117,6 +117,11 @@ tree stdlocal main.fc='import std.net\nfn main() {}\n' std/net.fc='export fn f()
 emit fixture/std-local "$fx/stdlocal" main.fc
 tree stdok main.fc='import std.fs\nimport std.json\nfn main() {}\n'
 emit fixture/std-ok "$fx/stdok" main.fc
+# A test with parameters imports std.property without saying so (ADR 0101).
+tree property main.fc='fn main() {}\n\ntest "holds" (n: int) {\n    assert n == n\n}\n'
+emit fixture/property-import "$fx/property" main.fc
+tree propertyown main.fc='import std.property\n\ntest "holds" (n: int) {\n    assert n == n\n}\n'
+emit fixture/property-imported "$fx/propertyown" main.fc
 tree stdlocal2 main.fc='import std.json\nfn main() {}\n' std/other.fc='\n'
 emit fixture/std-overlay "$fx/stdlocal2" main.fc "overlay std/json.fc $fx/ok/util.fc"
 tree pkg main.fc='import geo\nimport geo.area\nfn main() {}\n' \

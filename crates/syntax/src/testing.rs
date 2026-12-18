@@ -5,7 +5,7 @@
 use crate::ast::{Block, Expr, ExprKind, Fails, FnBody, FnDecl, PatKind, Program, Stmt, StmtKind, TestDecl};
 
 mod property;
-pub use property::{is_property_function, property_function};
+pub use property::{is_property_function, property_function, property_import};
 
 const PREFIX: &str = "__test_";
 
@@ -74,8 +74,13 @@ pub fn include(prog: &mut Program) {
         };
         prog.fns.push(test_fn(test_function(i), t, body));
     }
+    let span = prog.tests[0].name_span;
+    add_main(prog, span);
+}
+
+/// An empty `main`, at `span`, for a file of only tests.
+pub fn add_main(prog: &mut Program, span: crate::diag::Span) {
     if !prog.fns.iter().any(|f| f.name == "main") {
-        let span = prog.tests[0].name_span;
         prog.fns.push(FnDecl {
             generics: Vec::new(),
             synchronous: false,

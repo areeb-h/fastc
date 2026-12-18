@@ -251,7 +251,7 @@ Next:
 - the rest of ADR 0110 (bytes and numeric arrays);
 - C2, `parallel { }` blocks, once the owner gives the go-ahead;
 - HTTP hardening tests and per-worker output budgets;
-- PG2, DB7, T4 (pending ADR 0101's acceptance), SH4c/SH4d, NB0 builtins.
+- PG2, DB7, T4 P2 (property test shrinking, ADR 0101), SH4c/SH4d, NB0 builtins.
 
 ## Progress at v0.2.8 (2026-12-16)
 

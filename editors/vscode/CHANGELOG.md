@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The `testproperty` snippet writes a property test, a test with
+  parameters checked on generated arguments (ADR 0101, experimental).
+
 ## 0.12.0 (with Fastc 0.2.8)
 
 - `npx @vscode/vsce package` (the README's build command) works again with

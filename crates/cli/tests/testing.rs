@@ -433,8 +433,8 @@ FAIL math.fc:13 picks [2]
     let (_, out, _) = f.fastc(".", &["test", "--json", "--filter", "adds"]);
     assert!(out.contains("{\"file\":\"math.fc\",\"line\":8,\"name\":\"adds [3]\",\"case\":3,\"result\":\"pass\""), "{out}");
     let (_, out, _) = f.fastc(".", &["symbols", "math.fc", "--json"]);
-    assert!(out.contains("{\"name\":\"adds\",\"line\":5,\"panics\":null,\"cases\":3}"), "{out}");
-    assert!(out.contains("{\"name\":\"out of range\",\"line\":17,\"panics\":\"out of bounds\",\"cases\":2}"), "{out}");
+    assert!(out.contains("{\"name\":\"adds\",\"line\":5,\"panics\":null,\"cases\":3,\"params\":null}"), "{out}");
+    assert!(out.contains("{\"name\":\"out of range\",\"line\":17,\"panics\":\"out of bounds\",\"cases\":2,\"params\":null}"), "{out}");
     // A test without cases has no "case" key.
     f.write("plain.fc", "test \"plain\" {\n    assert true\n}\n");
     let (_, out, _) = f.fastc(".", &["test", "--json", "plain.fc"]);

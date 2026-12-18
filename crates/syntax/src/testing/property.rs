@@ -4,6 +4,8 @@
 
 use crate::ast::*;
 use crate::diag::Span;
+use crate::module_decl::{ImportDecl, ImportSelection, ModuleDeclarations};
+use crate::module_path::ModulePath;
 
 const PROPERTY: &str = "__property_";
 const COUNT: &str = "__property_count";
@@ -122,4 +124,20 @@ fn arg(value: Expr) -> Arg {
 
 fn if_then(cond: Expr, stmts: Vec<Stmt>, span: Span) -> Stmt {
     Stmt { kind: StmtKind::If { cond, then: Block { stmts, span }, els: None }, span }
+}
+
+/// `import std.property` for a file whose tests have parameters (ADR
+/// 0101): the generated tests call it. An empty span marks the import as
+/// generated, as view expansion's `std.html` is.
+pub fn property_import(prog: &Program, modules: &mut ModuleDeclarations) {
+    let Some(t) = prog.tests.iter().find(|t| !t.params.is_empty()) else { return };
+    let imported = modules.imports.iter().any(|i| match &i.selection {
+        ImportSelection::Module => i.path.qualified() == "std.property",
+        ImportSelection::Names(names) => i.path.qualified() == "std" && names.iter().any(|n| n.name == "property"),
+    });
+    if !imported {
+        let at = t.span.start as usize;
+        let path = ModulePath::parse("std.property").expect("valid std path");
+        modules.imports.push(ImportDecl { path, selection: ImportSelection::Module, span: Span::new(at, at) });
+    }
 }

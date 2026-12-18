@@ -350,10 +350,25 @@ pub fn run(args: &[String]) -> i32 {
     };
     let rev = revision(&src);
     let mut parsed = fastc_syntax::parser::parse_module(&src);
-    let tests = parsed.0.tests.iter().map(|t| format!("{{\"name\":{},\"line\":{},\"panics\":{},\"cases\":{}}}",
+    let params = |t: &fastc_syntax::ast::TestDecl| if t.params.is_empty() { "null".to_string() } else {
+        let each: Vec<String> = t.params.iter().map(|p| {
+            let ty = p.ty.span();
+            format!("{{\"name\":{},\"type\":{}}}", quote(&p.name), quote(&src[ty.start as usize..ty.end as usize]))
+        }).collect();
+        format!("[{}]", each.join(","))
+    };
+    let tests = parsed.0.tests.iter().map(|t| format!("{{\"name\":{},\"line\":{},\"panics\":{},\"cases\":{},\"params\":{}}}",
         quote(&t.name), 1 + src[..t.name_span.start as usize].matches('\n').count(),
         t.panics.as_deref().map_or_else(|| "null".into(), quote),
-        t.cases.as_ref().map_or_else(|| "null".into(), |c| c.items.len().to_string()))).collect::<Vec<_>>().join(",");
+        t.cases.as_ref().map_or_else(|| "null".into(), |c| c.items.len().to_string()), params(t))).collect::<Vec<_>>().join(",");
+    // Properties call std.property, which the parser imports for them
+    // (ADR 0101); they are listed above, and the rest is one file.
+    if let Some(t) = parsed.0.tests.first() {
+        let at = t.name_span;
+        fastc_syntax::testing::add_main(&mut parsed.0, at);
+    }
+    parsed.0.tests.retain(|t| t.params.is_empty());
+    parsed.1.imports.retain(|i| !(i.span.start == i.span.end && i.path.qualified() == "std.property"));
     fastc_syntax::testing::include(&mut parsed.0);
     if super::has_modules(&parsed) {
         failure("invocation_error", "FC_SYMBOLS_MODULES_UNSUPPORTED"); return 2;

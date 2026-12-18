@@ -944,6 +944,11 @@ fn extern_block(src: str, p: Parser, id: int, out: mut [str]) {
 fn test_decl(src: str, p: Parser, id: int, out: mut [str]) {
     t = p.nodes[id]
     out.push("(Test {t.start} {t.end}{plain(p, kid(p, t, 0))}")
+    if p.nodes[kid(p, t, 4)].kind == Missing {
+        out.push(" -")
+    } else {
+        params_list(src, p, kid(p, t, 4), out)
+    }
     panics = p.nodes[kid(p, t, 1)]
     if panics.kind == Missing {
         out.push(" -")
