@@ -15,8 +15,20 @@ rounds="${1:-7}"
 secs="${2:-4}"
 conns="${CONNS:-50}"
 port=18080
-server_cpus="${SERVER_CPUS:-2}"
-oha_cpus="${OHA_CPUS:-4-5}"
+# One CPU for the server and two for oha, apart, from the CPUs this
+# process may use: 2 and 4-5 with six or more, as measured before.
+read -r -a cpus < <(python3 -c 'import os; print(*sorted(os.sched_getaffinity(0)))')
+if (( ${#cpus[@]} >= 6 )); then
+    default_server="${cpus[2]}" default_oha="${cpus[4]},${cpus[5]}"
+elif (( ${#cpus[@]} >= 3 )); then
+    default_server="${cpus[0]}" default_oha="${cpus[1]},${cpus[2]}"
+elif (( ${#cpus[@]} == 2 )); then
+    default_server="${cpus[0]}" default_oha="${cpus[1]}"
+else
+    default_server="${cpus[0]}" default_oha="${cpus[0]}"
+fi
+server_cpus="${SERVER_CPUS:-$default_server}"
+oha_cpus="${OHA_CPUS:-$default_oha}"
 
 cd "$here"
 mkdir -p build
