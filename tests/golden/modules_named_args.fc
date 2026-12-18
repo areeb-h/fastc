@@ -1,0 +1,21 @@
+# Named arguments and defaults through a module (ADR 0055, ADR 0113):
+# qualified and imported calls take names in any order; the arguments
+# written are evaluated left to right, then the defaults, in their own
+# module, where a default may call a function that isn't exported.
+import modlib.geometry
+import modlib.geometry.{label}
+
+fn traced(name: str, v: int) -> int {
+    print(name)
+    v
+}
+
+fn main() {
+    print(geometry.area(2))
+    print(geometry.area(h: 3, w: 2))
+    print(geometry.area(2, scale: 10))
+    print(geometry.area(scale: traced("scale", 2), w: traced("w", 3)))
+    print(geometry.area(w: 1, h: 1, scale: 1))
+    print(label("x"), label("x", suffix: ">"), label(suffix: ")", text: "y", prefix: "("))
+    print(geometry.label(prefix: "<", text: "z"))
+}

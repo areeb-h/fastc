@@ -1,0 +1,11 @@
+# An imported module's `main` (ADR 0113): importing runs no code, so
+# quiet.fc's private `main` never runs and runner.fc's exported one runs
+# only when called. The entry's `main` starts the program.
+import modlib.runner
+import modlib.quiet
+
+fn main() {
+    print("entry's main")
+    print(quiet.value(), runner.ready())
+    runner.main()
+}

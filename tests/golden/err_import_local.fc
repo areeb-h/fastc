@@ -1,0 +1,8 @@
+# A name defined in a module can't also be imported into it (ADR 0113).
+import modlib.shapes.{area}
+
+fn area(n: int) -> int = n
+
+fn main() {
+    print(area(1))
+}

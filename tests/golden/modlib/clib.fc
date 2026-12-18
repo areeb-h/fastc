@@ -1,0 +1,7 @@
+# C declarations stay in their module (ADR 0113): importers call `size`,
+# never `strlen`.
+extern "string.h" {
+    fn strlen(s: cstr) -> size_t
+}
+
+export fn size(s: str) -> int = strlen(s).to(int)

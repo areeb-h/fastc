@@ -1,0 +1,4 @@
+error: Wheel has two functions `area` for `Surface`: one in its own module and one in `Surface`'s
+err_interface_providers.fc:8:11
+help: keep one of them, so the answer doesn't depend on which is imported
+(no other errors)

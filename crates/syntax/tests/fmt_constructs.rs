@@ -134,3 +134,11 @@ fn raw_strings_are_never_rewritten() {
         "fn main() {\n    s = \"\"\"a,b=>c\n  x:y  {z}\n\"\"\"\n    print(s)\n}\n",
     );
 }
+
+#[test]
+fn imports_and_exports() {
+    formats(
+        "import a.b.{X,Y}\nimport std.{json,http}\nimport geo.{\nshapes,\nunits,\n}\nimport std.fs\nexport fn area(s:Shape)->float=0.0\nexport type Box(label:str)\nexport type Kind=Dot | Line(n:int)\n",
+        "import a.b.{X, Y}\nimport std.{json, http}\nimport geo.{\n    shapes,\n    units,\n}\nimport std.fs\nexport fn area(s: Shape) -> float = 0.0\nexport type Box(label: str)\nexport type Kind = Dot | Line(n: int)\n",
+    );
+}

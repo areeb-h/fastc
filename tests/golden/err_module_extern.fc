@@ -1,0 +1,6 @@
+# A module's C declarations can't be reached from outside it (ADR 0113).
+import modlib.clib
+
+fn main() {
+    print(clib.strlen("abcd"))
+}

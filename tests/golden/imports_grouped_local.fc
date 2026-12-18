@@ -1,0 +1,15 @@
+# Groups of modules with no std module (ADR 0111): the folder `modlib`
+# is a namespace, so the braces list modules, each imported whole as if
+# on its own line, in the order written. `modlib.shapes.{Shape}` still
+# names an export: `modlib.shapes` is a module.
+import modlib.{boxes, geometry}
+import modlib.{
+    shapes,
+}
+import modlib.shapes.{Shape}
+
+fn main() {
+    s: Shape = Rect(w: 2.0, h: 3.0)
+    print(shapes.area(s), boxes.label(boxes.Box(count: 2)))
+    print(geometry.area(2, h: 5))
+}

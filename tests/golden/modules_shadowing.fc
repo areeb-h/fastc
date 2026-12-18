@@ -1,0 +1,18 @@
+# A parameter or local named like an imported module hides the module
+# in its scope (ADR 0113): there `boxes` is the value. Elsewhere the
+# module is reached as before. Importing names doesn't bind the module.
+import modlib.boxes
+import modlib.shapes.{area, Shape}
+
+fn twice(boxes: int) -> int = boxes * 2
+
+fn main() {
+    print(twice(4), boxes.label(boxes.Box(count: 1)))
+    if true {
+        boxes = "a local"
+        print(boxes)
+    }
+    print(boxes.Box(count: 5))
+    s: Shape = Dot
+    print(area(s))
+}

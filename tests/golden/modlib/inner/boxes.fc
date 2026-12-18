@@ -1,0 +1,2 @@
+# A module whose name, `boxes`, is also modlib/boxes.fc's.
+export type Crate(n: int)

@@ -1,0 +1,4 @@
+Holder(item: "box", price: Amount(minor: 0), badge: Badge(…))
+Holder(item: "bag", price: Amount(minor: 5), badge: Badge(…))
+5 [Amount(minor: 0), Amount(minor: 5)]
+true false

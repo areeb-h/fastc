@@ -1,0 +1,4 @@
+# A type with its own `area`, for err_interface_providers.fc.
+export type Wheel(r: float)
+
+export fn area(w: Wheel) -> float = 3.0 * w.r * w.r

@@ -1,0 +1,43 @@
+# Sealed and opaque types from a module with no std module (ADR 0062,
+# ADR 0113): outside seal.fc a sealed Amount is read, matched, compared,
+# copied and held in records, but made only by its module's functions;
+# an opaque Badge is held and passed back; a sealed opaque Pass is only
+# proof that `admit` ran.
+import modlib.seal
+import modlib.seal.{Amount, Pass, amount, plus, badge, code_size, admit, who}
+
+type Order(item: str, price: Amount)
+
+fn present(a: Amount?) -> bool {
+    if let _ = a {
+        return true
+    }
+    false
+}
+
+fn admitted(p: Pass?) -> bool {
+    if let _ = p {
+        return true
+    }
+    false
+}
+
+fn main() {
+    a = amount(250) catch return
+    hundred = amount(100) catch return
+    b = plus(a, hundred)
+    print(b.minor, b)
+    match b {
+        Amount(minor:) => print("matched", minor)
+    }
+    again = amount(250) catch return
+    print(a == again, a == b, present(amount(-1)))
+    o = Order(item: "tea", price: b)
+    print(o, o.price.minor)
+    k: seal.Badge = badge("hunter2")
+    print(code_size(k), k)
+    if let p = admit("ada") {
+        print(who(p), p)
+    }
+    print(admitted(admit("eve")))
+}

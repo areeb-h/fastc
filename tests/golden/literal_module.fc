@@ -1,0 +1,23 @@
+# A `sealed literal` type from a module with no std module (ADR 0062
+# slice 3, ADR 0113): where a Tag is expected, a string literal without
+# `{…}` holes makes one in any module, its other fields defaulted; its
+# module also makes one from a value. Boundaries: the empty literal,
+# doubled braces (text, not holes) and a raw string.
+import modlib.seal
+import modlib.seal.{Tag, tag_of, text}
+
+fn show(t: Tag) -> str = "{t.text}/{t.weight}"
+
+fn pick(newest: bool) -> Tag = if newest then "new" else "old"
+
+fn main() {
+    print(show("plain"), show(tag_of("built")))
+    t: seal.Tag = "annotated"
+    print(text(t), t.weight)
+    empty = show("")
+    print("[{empty}]")
+    print(show("a {{b}}"))
+    print(show("""raw "quoted" {not a hole}"""))
+    tags: [Tag] = ["x", "y"]
+    print(tags.count(), tags[1].text, show(pick(true)), show(pick(false)))
+}

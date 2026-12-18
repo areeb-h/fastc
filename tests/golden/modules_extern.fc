@@ -1,0 +1,7 @@
+# A module's C declarations are its own (ADR 0113): the importer calls
+# the function it exports.
+import modlib.clib
+
+fn main() {
+    print(clib.size("abcd"), clib.size(""))
+}
