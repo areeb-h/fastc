@@ -1,0 +1,99 @@
+# Open error sets (ADR 0058): a parameter `fn(…) -> T fails E` takes
+# function values adding their errors to `E`, lambdas deciding it from
+# their bodies, and values failing with fewer, widened to the set.
+type Busy(tries: int)
+type Gone(what: str)
+type Denied(who: str)
+
+fn apply[T, E](x: int, f: fn(int) -> T fails E) -> T fails E = f(x)?
+
+fn later[S, T, E](f: fn(S) -> T fails E, x: S) -> T fails E = f(x)?
+
+fn both[T, E](a: fn() -> T fails E, b: fn() -> T fails E) -> T fails E = a() catch _ => b()?
+
+fn joined[T, E, F](a: fn() -> T fails E | F) -> T fails E | F = a()?
+
+fn fixed[T, E](a: fn() -> T fails E | Denied) -> T fails E | Denied = a()?
+
+fn passed[E](f: fn() -> int fails E) -> int fails E = apply(1, n => f()? + n)?
+
+fn unhandled[E](f: fn() -> int fails E) -> int fails E = apply(1, n => f()? + n)
+
+fn alone[S, T, E](f: fn(S) -> T fails E) -> int = 1
+
+fn closed_set[T](f: fn() -> T fails Busy) -> T fails Busy = f()?
+
+fn busy() -> int fails Busy {
+    fail Busy(1)
+}
+
+fn gone() -> int fails Gone {
+    fail Gone("g")
+}
+
+fn denied() -> int fails Denied {
+    fail Denied("d")
+}
+
+fn calm() -> int = 4
+
+fn three(n: int) -> int fails Busy {
+    if n > 9 {
+        fail Busy(n)
+    }
+    n * 3
+}
+
+fn lambdas() -> int {
+    a = apply(2, n => three(n)?) catch _ => -1
+    b = apply(2, n => n + 1) catch _ => -1
+    c = apply(3, n => if n > 2 then gone()? else three(n)?) catch e => match e {
+        Busy(t) => t
+        Gone(_) => -2
+    }
+    d = apply(1, n => apply(n, m => three(m)?)?) catch _ => -3
+    e = later(n => three(n)?, 4) catch _ => -4
+    f = apply(5, n => three(n)) catch _ => -5
+    g = apply(6, n => three(gone()? + n)) catch e => match e {
+        Busy(t) => t
+        Gone(_) => -6
+    }
+    a + b + c + d + e + f + g
+}
+
+fn values() -> int {
+    a = both(busy, gone) catch e => match e {
+        Busy(_) => 1
+        Gone(_) => 2
+    }
+    b = both(calm, busy) catch _ => 0
+    c = both(calm, calm) catch _ => 0
+    d = fixed(busy) catch e => match e {
+        Busy(_) => 3
+        Denied(_) => 4
+    }
+    f = fixed(denied) catch _ => 5
+    g = joined(busy) catch _ => 6
+    h = passed(gone) catch _ => 7
+    a + b + c + d + f + g + h
+}
+
+fn wrong() -> int {
+    a = apply(1, 5) catch _ => 0
+    b = apply(1, () => three(1)?) catch _ => 0
+    c = both(busy, () => "s") catch _ => 0
+    d = apply(1, (n, m) => n) catch _ => 0
+    f = alone(n => three(n)?)
+    g = closed_set(gone) catch _ => 0
+    h = closed_set(busy) catch _ => 0
+    a + b + c + d + f + g + h
+}
+
+fn closed() -> int fails Busy {
+    v = apply(1, n => if n > 0 then gone()? else n)?
+    v
+}
+
+fn main() {
+    print(lambdas(), values(), wrong(), closed() catch _ => 0)
+}

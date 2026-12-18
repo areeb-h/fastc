@@ -11,8 +11,11 @@ fn fine() -> int = 7
 
 fn double(n: int) -> int fails Busy = n * 2
 
+fn apply[T, E](x: int, f: fn(int) -> T fails E) -> T fails E = f(x)?
+
 fn main() {
     print(either(fine, fine))
+    print(apply(1, (n, m) => double(n)?) catch _ => 0)
     one = Step(name: "a", run: double)
     steps: [Step[int, Busy | Denied]] = [one]
     odd: [Step[int, Busy | int]] = []

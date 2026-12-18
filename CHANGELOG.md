@@ -20,6 +20,15 @@
   dot"; and an unknown label lists every parameter. When the functions
   call their first parameter by the name given, the call says it needs
   that argument by position.
+- A lambda given to a generic function or constructor is checked after
+  the other arguments, so `mapped(x => x * 2, [1, 2])` and
+  `later(n => three(n)?, 4)` take the lambda's parameter types from
+  the arguments written after it; both were refused with "can't tell
+  this lambda's type".
+- A lambda with the wrong number of parameters given for an open
+  error set (`f: fn(int) -> T fails E`) says "argument 2 of `apply`
+  takes a function of 1 parameter, but this one has 2", as for any
+  other function parameter, not "can't tell this lambda's type".
 
 ### Research
 
@@ -38,6 +47,11 @@
   port now checks bodies in rounds as Rust does, widening each bare
   `fails` from its body until nothing grows, so functions with
   inferred error sets, recursive ones included, are checked at parity.
+- Self-hosting SH4d, third step: open error sets. The checker port now
+  binds a `fails E` type parameter to the errors of the function values
+  and lambdas given for it, widens values failing with fewer, and makes
+  every refusal Rust makes; with it SH4d is at parity and no function
+  is skipped for failure.
 
 ### Documentation
 

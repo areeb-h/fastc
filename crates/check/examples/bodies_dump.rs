@@ -26,7 +26,7 @@ struct Names {
     /// Sum types' own names, which build nothing.
     sums: HashSet<String>,
     /// Functions whose calls are checked: every function of the name
-    /// takes no open error set, and one with an inferred `fails` is
+    /// has a body written out, and one with an inferred `fails` is
     /// itself checked (`main`'s fixed point).
     plain: HashSet<String>,
     /// Fields of a type parameter, which may hold a function `r.name(…)`
@@ -75,20 +75,11 @@ fn reasons(f: &ast::FnDecl, names: &Names) -> String {
     why.into_iter().collect::<Vec<_>>().join(",")
 }
 
-/// `-> T fails`: its errors are inferred in rounds over every body,
-/// skipped ones included (SH4d's later steps). A declared list is fixed.
+/// `-> T fails`: its errors are inferred in rounds over every body, so
+/// one skipped leaves its set unknown. A declared list is fixed.
 fn inferred(f: &ast::FnDecl) -> bool {
     f.fails.as_ref().is_some_and(|x| x.errs.is_empty())
 }
-
-/// A parameter `fn(…) -> T fails E` with `E` one of the function's type
-/// parameters: each argument adds its errors to the set (SH4d's later
-/// steps).
-fn open_errors(f: &ast::FnDecl) -> bool {
-    f.params.iter().any(|p| matches!(&p.ty, TypeExpr::Fn(_, _, es, _)
-        if es.iter().any(|e| matches!(e, TypeExpr::Name(n, _) if f.generics.iter().any(|g| &g.name == n)))))
-}
-
 
 /// Every name a statement binds, at any depth: a call to one of them
 /// may call a local, which SH4b leaves to SH4c.
@@ -478,7 +469,7 @@ fn names(prog: &Program) -> Names {
         }
     }
     // A name several functions share is plain when each of them is.
-    let ok = |f: &ast::FnDecl| !open_errors(f) && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_));
+    let ok = |f: &ast::FnDecl| matches!(f.body, FnBody::Block(_) | FnBody::Expr(_));
     let plain = prog.fns.iter()
         .filter(|f| prog.fns.iter().filter(|g| g.name == f.name).all(ok))
         .map(|f| f.name.clone()).collect();

@@ -346,7 +346,7 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     # A name several functions share is plain when each of them is.
     mut not_plain: [str] = []
     for f in col.fns {
-        if not is_plain(source, parsed.p, f.generics, f.params, f.fails, f.body) {
+        if not is_plain(parsed.p, f.body) {
             not_plain.push(f.name)
         }
     }

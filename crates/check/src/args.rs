@@ -166,6 +166,17 @@ impl Checker<'_> {
                 _ => false,
             };
             if open {
+                // A lambda of another number of parameters can't be one.
+                if let (ExprKind::Lambda { params: names, .. }, Ty::Fn(ps, _)) = (&a.kind, pty) {
+                    if names.len() != ps.len() {
+                        let n = ps.len();
+                        let s = if n == 1 { "" } else { "s" };
+                        self.err(a.span, format!("{what} takes a function of {n} parameter{s}, but this one has {}", names.len()), "");
+                        ok = false;
+                        checked[k] = Some(HExpr { kind: HExprKind::Int(0), ty: Ty::Error });
+                        continue;
+                    }
+                }
                 let v = match pty {
                     Ty::Fn(ps, _) if lambda => {
                         let ps: Vec<Ty> = ps.iter().map(|p| generic::subst(p, &binding)).collect();
@@ -530,10 +541,11 @@ pub(crate) fn bound_help(missing: u8) -> &'static str {
     }
 }
 
-/// The order to check arguments in: as written, except that values only
-/// the expected type can type, like `[]`, `none` and `Leaf`, wait until
-/// the others have said what the type parameters are. These values are
-/// pure, so checking them later changes nothing when the program runs.
+/// The order to check arguments in: as written, except that lambdas,
+/// whose parameters' types the others may say, come after them, and
+/// values only the expected type can type, like `[]`, `none` and
+/// `Leaf`, come last. These values are pure, so checking them later
+/// changes nothing when the program runs.
 pub(crate) fn check_order(values: &[&Expr], generic: bool) -> Vec<usize> {
     if !generic {
         return (0..values.len()).collect();
@@ -545,8 +557,10 @@ pub(crate) fn check_order(values: &[&Expr], generic: bool) -> Vec<usize> {
         ExprKind::Name(n) => n.starts_with(|c: char| c.is_ascii_uppercase()),
         _ => false,
     };
-    let (late, early): (Vec<usize>, Vec<usize>) = (0..values.len()).partition(|&k| outside(values[k]));
-    early.into_iter().chain(late).collect()
+    let rank = |e: &Expr| if outside(e) { 2 } else if matches!(e.kind, ExprKind::Lambda { .. }) { 1 } else { 0 };
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by_key(|&k| rank(values[k]));
+    order
 }
 
 /// Whether an argument's value may share storage with a variable it

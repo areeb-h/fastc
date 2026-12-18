@@ -123,38 +123,10 @@ fn may_hold_fn(src: str, p: Parser, ty: Node, params: Node) -> bool {
 # declared list is fixed.
 export fn inferred(p: Parser, fails: int) -> bool = fails >= 0 and p.nodes[fails].count == 0
 
-# A parameter `fn(…) -> T fails E` with `E` one of the function's type
-# parameters: each argument adds its errors to the set (SH4d's later
-# steps).
-fn open_errors(src: str, p: Parser, generics: int, params: int) -> bool {
-    if generics < 0 or params < 0 {
-        return false
-    }
-    gs = p.nodes[generics]
-    mut names: [str] = []
-    for i in 0..gs.count {
-        q = kid(p, gs, i)
-        names.push(src[q.start..q.end])
-    }
-    ps = p.nodes[params]
-    for i in 0..ps.count {
-        ty = kid(p, kid(p, ps, i), 0)
-        if ty.kind == TFn {
-            for j in ty.value.to(int) + 1..ty.count {
-                e = kid(p, ty, j)
-                if e.kind == TName and e.value == 0 and names.contains(src[e.a..e.b]) {
-                    return true
-                }
-            }
-        }
-    }
-    false
-}
-
-# Whether a function's calls are checked so far: it takes no open error
-# set and its body is written out (the caller asks it of every function
-# sharing its name, and that one with an inferred `fails` is checked).
-export fn is_plain(src: str, p: Parser, generics: int, params: int, fails: int, body: int) -> bool = not (open_errors(src, p, generics, params) or p.nodes[body].kind == BuiltinBody)
+# Whether a function's calls are checked so far: its body is written
+# out (the caller asks it of every function sharing its name, and that
+# one with an inferred `fails` is checked).
+export fn is_plain(p: Parser, body: int) -> bool = p.nodes[body].kind != BuiltinBody
 
 export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names {
     p = parsed.p

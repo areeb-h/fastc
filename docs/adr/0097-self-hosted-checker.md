@@ -999,6 +999,55 @@ fixed point, in `bodies_dump.rs`'s `main` and `bodies_dump.fc`).
   open error set, next (5), explicit type arguments (1) and one
   constructor (1).
 
+### 18. SH4d, third step: open error sets
+
+A parameter `fn(…) -> T fails E`, `E` a type parameter of the
+function, takes function values that each add their errors to `E`
+(ADR 0058 slice 4). The port follows args.rs: such an argument, unless
+it is a lambda whose parameter types aren't known yet, is checked with
+no expected type, a lambda by `open_lambda`, whose body may fail with
+any error (an `open` lambda set, which `allow_error` grows), and
+unified with the parameter; `unify` now binds an error-set parameter
+as generic.rs's `unify_errs` does, growing a binding already made, so
+it takes `mut Types` to intern the set. Once every argument is
+checked, each of these is widened to the whole set (`widen_fn`). The
+skip rule no longer skips functions taking an open error set, so
+nothing in SH4d is skipped any more.
+
+Two refusals were poor in Rust, and both compilers changed:
+
+- `check_order` checks lambdas after the other arguments (before `[]`,
+  `{}`, `none` and constructor names), so `later(n => three(n)?, 4)`
+  takes `S` from `4`; it was refused with "can't tell this lambda's
+  type", as was `mapped(x => x * 2, xs)`. Golden
+  `generic_lambda_order`.
+- A lambda with the wrong number of parameters for an open error set
+  says "argument 2 of `apply` takes a function of 1 parameter, but this
+  one has 2", as for any function parameter (golden `err_error_sets`).
+
+Rust's `open_lambda` added the errors of a body of failing type and
+passed it on; `expr` refuses such a body first ("this can fail, so its
+result must be handled"), so that code could not run, and both
+compilers dropped it, with the sort `allow_error` already keeps.
+
+- The corpus gained `open_errors.fc`: lambdas deciding the set, with
+  `fail`, nested, written before the argument binding their parameter,
+  or with nothing binding it; function values with fewer errors,
+  none, a fixed member beside the parameter (`fails E | Denied`), two
+  parameters in one set, a closed set in a generic parameter, a generic
+  caller passing its own set on, and each refusal.
+
+**Evidence (2026-12-18, the same container; informal):**
+
+- Parity: 665 files (294 skipped), 1295 functions checked and 37
+  skipped, 1100 diagnostics, identical; all nine self-host scripts
+  identical.
+- Nineteen changes to the port, each made alone: fifteen failed the
+  comparison, two of them only once the corpus gained a case. One was
+  equivalent (sorting the open set as it grows, which the end sorted
+  again); three were the code found unreachable above, then removed.
+  All were reverted.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

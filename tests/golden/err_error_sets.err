@@ -2,6 +2,7 @@ error: `E` stands for errors, so it can't have constraints
 help: write `E` alone
 error: `E` stands for the errors of what's given to `either`, and none of it can fail
 help: call the function directly: an empty set of errors isn't supported yet
+error: argument 2 of `apply` takes a function of 1 parameter, but this one has 2
 error: expected Step[int, Busy | Denied], found Step[int, Busy] (array element)
 error: an error must be a record or sum type, not int
 help: errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`
