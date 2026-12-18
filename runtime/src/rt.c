@@ -17,6 +17,19 @@ const FcType fc_t_u32 = { .kind = FC_T_FIXED, .size = 4 };
 const FcType fc_t_u64 = { .kind = FC_T_FIXED, .size = 8 };
 
 FcAlloc fc_rt_al;
+
+#if defined(__SANITIZE_ADDRESS__) && defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__)
+/* A debug build by GCC for AArch64 starts with ASan's fake stack off,
+ * so use after return isn't detected there. With GCC 13 on AArch64 the
+ * fake stack fills, and every small function's frame then scans it: a
+ * loop calling one helper ran 1400 times slower, decoded_arrays.fc 260
+ * times (175 s against 0.67 s). Clang's builds and other targets keep
+ * it. ASAN_OPTIONS, read after these defaults, can turn it back on. */
+__attribute__((used, visibility("default"))) const char *__asan_default_options(void);
+__attribute__((used, visibility("default"))) const char *__asan_default_options(void) {
+    return "detect_stack_use_after_return=0";
+}
+#endif
 #ifdef FC_OWNERSHIP_METRICS
 FcOwnershipMetrics fc_ownership_metrics;
 #endif
