@@ -229,8 +229,10 @@ destructuring three times in a week (ADR 0046 and 0053).
 (a, b) = pair                    # new names declare; existing `mut` ones and places assign
 (a, b) = (b, a + b)              # every value first, then the assignments (ADR 0102)
 mut (lo, hi) = (0, n)
-Person(name, age: years) = person   # fields by name, with rename
+Person(name, years) = person    # every field by position (ADR 0055)
+Person(age: years) = person      # some fields by name, with rename; never both
 for (i, x) in xs.enumerate() { }
+for Person(name, _) in people { }
 
 fn status(code: int) -> str = match code {
     200..300        => "ok"            # half-open range patterns, so bands tile

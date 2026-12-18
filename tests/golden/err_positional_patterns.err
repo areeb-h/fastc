@@ -1,0 +1,34 @@
+error: `Point` has 2 fields, and a pattern by position lists each one
+err_positional_patterns.fc:10:9
+help: write `_` for a field you ignore, or name the ones you want: `Point(x:)`
+error: `y` is `Point`'s second field, not its first
+err_positional_patterns.fc:13:15
+error: `x` is `Point`'s first field, not its second
+err_positional_patterns.fc:13:18
+error: this pattern might not match
+err_positional_patterns.fc:16:15
+help: only names, `_`, tuples and records of them can be unpacked here; use `match` to test a value
+error: fields by name and by position can't be mixed
+err_positional_patterns.fc:19:18
+error: `Circle` is one variant of Shape, so this pattern might not match
+err_positional_patterns.fc:22:9
+help: use `match` to test which variant it is
+error: `Square` is one variant of Shape, so this pattern might not match
+err_positional_patterns.fc:25:5
+error: Point has no field `z`
+err_positional_patterns.fc:26:11
+error: `Size` is a record, but this is Point
+err_positional_patterns.fc:27:5
+error: `a` is assigned twice in one statement
+err_positional_patterns.fc:28:14
+error: `Point` is a record, but this is int
+err_positional_patterns.fc:29:5
+error: `done` is immutable
+err_positional_patterns.fc:31:11
+error: `e` is already declared
+err_positional_patterns.fc:34:15
+help: `mut (…) = …` declares new names; drop `mut` to change `e`
+error: `e` is already declared
+err_positional_patterns.fc:36:15
+help: use a new name; fastc doesn't shadow bindings
+(no other errors)

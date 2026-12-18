@@ -30,3 +30,5 @@ error: Ticket is sealed, so `with` makes one only in its own module
 help: make one with a function that module exports, then use the functions its module exports
 error: Key is opaque, so `with` reads its fields, which is done only in its own module
 err_sealed.fc:41:10
+error: Key is opaque, so its fields are matched only in its own module
+err_sealed.fc:42:5

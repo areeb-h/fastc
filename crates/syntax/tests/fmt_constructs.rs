@@ -134,3 +134,15 @@ fn raw_strings_are_never_rewritten() {
         "fn main() {\n    s = \"\"\"a,b=>c\n  x:y  {z}\n\"\"\"\n    print(s)\n}\n",
     );
 }
+
+// ADR 0055, revised 2026-12-18: record patterns in `for` and `=`. The
+// formatter works on tokens, so they are spaced as constructor calls and
+// as patterns in `match` are.
+
+#[test]
+fn record_patterns_in_for_and_assignment() {
+    formats(
+        "fn f(ps:[Point],l:Line)->int {\nmut total=0\nfor Point(x,y) in ps {\ntotal+=x*y\n}\nfor (i,Point(x:,y:_)) in ps.enumerate() {\ntotal+=i+x\n}\nLine(from:,to:Point(_,top))=l\nmut Point(a,b)=ps[0]\nPoint(a,b)=Point(b,a)\ntotal+top+from.x+a\n}\n",
+        "fn f(ps: [Point], l: Line) -> int {\n    mut total = 0\n    for Point(x, y) in ps {\n        total += x*y\n    }\n    for (i, Point(x:, y: _)) in ps.enumerate() {\n        total += i+x\n    }\n    Line(from:, to: Point(_, top)) = l\n    mut Point(a, b) = ps[0]\n    Point(a, b) = Point(b, a)\n    total+top+from.x+a\n}\n",
+    );
+}

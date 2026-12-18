@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added: positional patterns in `for` and `=` (experimental, ADR 0055 revision of 2026-12-18)
+
+- A record pattern unpacks wherever a tuple pattern does:
+  `for Point(x, y) in points`, `for (i, Point(x:)) in points.enumerate()`,
+  `Point(x, y) = p`, `(Point(x, _), n) = …`, `mut Point(x, y) = p`, and
+  test cases. By position or by name, under ADR 0055 section 1's rule;
+  in `=` an existing `mut` name is assigned (ADR 0102), so
+  `Point(a, b) = Point(b, a)` swaps. Each field is shared, not copied.
+- Refused: a variant of a sum (`` `Circle` is one variant of Shape, so
+  this pattern might not match ``), a literal or range inside, and a
+  place inside a record pattern on the left of `=`. The help of "this
+  pattern might not match" now names records.
+- `positional_patterns` stays experimental; its exit checks are met
+  and it is eligible for Preview.
+
 ### Changed: batch 3 of Preview (ADR 0070, amended 2026-12-18)
 
 - 16 items are Preview:

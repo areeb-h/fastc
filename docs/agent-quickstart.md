@@ -119,11 +119,19 @@ fn main() {
         (Num(id), Text(title)) => "{id} {title}"   # bare names match by position
         _ => "?"
     })
+    for Todo(id, title, _) in [t, Todo(2, "eggs")] {   # a record always matches
+        print(id, title)
+    }
+    Todo(title: first, done:) = t     # by name, some fields
+    print(first, done)
 }
 ```
 Expected output:
 hi, ada true
 7 x
+1 milk
+2 eggs
+milk false
 
 - A parameter or field may have `= value`; those come last. A default can't
   read other parameters.
@@ -133,6 +141,13 @@ hi, ada true
 - In a pattern, bare entries match by position and must list every field
   (`_` to ignore one). `Name(field: pat)` or `Name(field:)` matches by name
     and may list some fields. The two don't mix.
+- A record pattern also unpacks in `for` and `=`, as a tuple pattern does
+  (experimental, ADR 0055): `for Point(x, y) in points`,
+  `for (i, Point(x:)) in points.enumerate()`, `Point(x, y) = p`,
+  `mut Point(x, y) = p`; inside, only names, `_`, tuples and records.
+  A variant of a sum or a literal might not match, so it is refused:
+  `Circle(r) = shape` is "`Circle` is one variant of Shape, so this
+  pattern might not match" — use `match`.
 - A `match` arm is `pattern => value` or `pattern => { statements }`, one
   arm per line. An assignment needs the block: `Nl => { seen = true }`.
   In a `match` used as a value, a block arm gives its last line or
@@ -537,7 +552,7 @@ report says what happened instead: `returned: 120`, `returned: nothing`, or `fai
 Cases (Preview, ADR 0093): `test "adds" for (a, b, want) in [(1, 2, 3), (2, 2, 4)] { assert add(a, b)
 == want }` runs each element as a test of its own process, named `adds [2]`, located at its row, its
 failure ending with `case: (2, 2, 4)`; `--filter "adds [2]"` runs one. The cases are an array literal
-written there, at least one, bound as a `for` binds (names, `_` and tuples); `panics "text"` may follow.
+written there, at least one, bound as a `for` binds (names, `_`, tuples and records); `panics "text"` may follow.
 An empty `[]` in one row takes its type from the first row that says it: `[([1], 1), ([], 0)]`, as in
 any array literal; a later row that disagrees is refused where it does.
 Finding no tests is a failure. `assert` is a keyword; `test`, `panics` and `fails` are not.

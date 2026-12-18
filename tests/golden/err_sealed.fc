@@ -39,4 +39,5 @@ fn main() fails JsonError {
     _n: Key? = parse("{{}}")
     _m = ticket(1) with (seat: 2)
     _o = k with (bytes: "x".bytes())
+    Key(bytes: _kb) = k
 }

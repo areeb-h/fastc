@@ -25,7 +25,9 @@ day one.
    fail: names, `_` and tuples of those. Anything else needs `match`.
    (ADR 0102 lets the statement form also assign existing `mut` names
    and places, `(a, b) = (b, a + b)`, and declare mutable names,
-   `mut (a, b) = …`.)
+   `mut (a, b) = …`. ADR 0055's revision of 2026-12-18 adds record
+   patterns, `Point(x, y)`, to `=` and `for`, since a record always
+   matches; lambda parameters are not affected.)
 5. `for (i, x) in xs.enumerate()` walks the array with no tuple array built.
    `xs.enumerate()` elsewhere returns `[(int, T)]`.
 

@@ -11,6 +11,16 @@
 use super::*;
 use fastc_syntax::ast::{ArmBody, Pat, PatKind, StmtKind};
 
+/// One entry of a record or variant pattern, as `record_entries` gives
+/// it.
+pub(crate) enum Entry<'p> {
+    /// A pattern for the field: `field: pattern`, with the field's name,
+    /// or one in the field's place.
+    Pat(&'p Pat, Option<&'p str>),
+    /// `field:`, which binds the field to its own name.
+    Name(&'p str, Span),
+}
+
 /// Whether a block arm leaves on every path, with `return`, `fail`,
 /// `break` or `continue`, so it gives no value.
 pub(crate) fn leaves(b: &ast::Block) -> bool {
@@ -234,6 +244,43 @@ impl Checker<'_> {
     }
 
     fn variant_pattern(&mut self, cx: &mut FnCx, p: &Pat, name: &str, fields: &[ast::FieldPat], ty: &Ty) -> HPat {
+        let checked = self.record_entries(cx, p, name, fields, ty, |c, cx, _, fty, entry| match entry {
+            Entry::Pat(sp, named) => {
+                let sub = c.pattern(cx, sp, fty);
+                if let (Some(field), HPat::Bind(id)) = (named, &sub) {
+                    cx.locals[*id].field = Some(field.to_string());
+                }
+                sub
+            }
+            Entry::Name(field, span) => {
+                let sub = c.bind(cx, field, span, fty);
+                if let HPat::Bind(id) = &sub {
+                    cx.locals[*id].field = Some(field.to_string());
+                }
+                sub
+            }
+        });
+        match checked {
+            Some((tag, fields)) => HPat::Variant { tag, fields },
+            None => HPat::Wild,
+        }
+    }
+
+    /// Resolves the variant or record pattern `p` (`name(fields)`) against
+    /// `ty` and gives each entry, in written order, to `each` with its
+    /// field's index and type: in `match` (ADR 0055 section 1) and in the
+    /// patterns of `for` and `=` (`unpack.rs`). `None` when the pattern as
+    /// a whole is refused, its names declared as errors; an entry naming
+    /// a missing field, or one listed twice, is reported and skipped.
+    pub(crate) fn record_entries<'p, R>(
+        &mut self,
+        cx: &mut FnCx,
+        p: &Pat,
+        name: &str,
+        fields: &'p [ast::FieldPat],
+        ty: &Ty,
+        mut each: impl FnMut(&mut Self, &mut FnCx, usize, &Ty, Entry<'p>) -> R,
+    ) -> Option<(usize, Vec<(usize, R)>)> {
         let own = match ty {
             Ty::Record(r) | Ty::Sum(r) => Some(r.id),
             _ => None,
@@ -242,7 +289,7 @@ impl Checker<'_> {
             if let Some((message, help)) = self.renamed_variant(name, own) {
                 self.err(p.span, message, help);
                 self.declare_as_error(cx, p);
-                return HPat::Wild;
+                return None;
             }
             let help = own
                 .and_then(|id| near_match(name, self.types[id].variants.iter().map(|v| v.name.as_str())))
@@ -251,7 +298,7 @@ impl Checker<'_> {
                 .unwrap_or_default();
             self.err(p.span, format!("`{name}` is not a variant or a record"), help);
             self.declare_as_error(cx, p);
-            return HPat::Wild;
+            return None;
         };
         if own != Some(id) {
             if !ty.has_error() {
@@ -259,11 +306,11 @@ impl Checker<'_> {
                 self.err(p.span, format!("`{name}` is {what}, but this is {}", ty.name()), "");
             }
             self.declare_as_error(cx, p);
-            return HPat::Wild;
+            return None;
         }
         if !fields.is_empty() && self.refuse_look(id, "its fields are matched", p.span) {
             self.declare_as_error(cx, p);
-            return HPat::Wild;
+            return None;
         }
         let mut var = self.types[id].variants[tag].clone();
         if let Ty::Record(r) | Ty::Sum(r) = ty {
@@ -271,9 +318,9 @@ impl Checker<'_> {
         }
         // An entry without a field name makes the pattern positional (ADR 0055).
         if fields.iter().any(|f| f.name.is_empty()) {
-            return self.positional_pattern(cx, p, name, tag, &var.fields, fields);
+            return self.positional_entries(cx, p, name, &var.fields, fields, each).map(|out| (tag, out));
         }
-        let mut out: Vec<(usize, HPat)> = Vec::new();
+        let mut out: Vec<(usize, R)> = Vec::new();
         for f in fields {
             let Some(fi) = var.fields.iter().position(|(n, _)| *n == f.name) else {
                 let help = near_match(&f.name, var.fields.iter().map(|(n, _)| n.as_str()))
@@ -287,24 +334,29 @@ impl Checker<'_> {
                 continue;
             }
             let fty = var.fields[fi].1.clone();
-            let sub = match &f.pat {
-                Some(sp) => self.pattern(cx, sp, &fty),
-                None => self.bind(cx, &f.name, f.span, &fty),
+            let entry = match &f.pat {
+                Some(sp) => Entry::Pat(sp, Some(&f.name)),
+                None => Entry::Name(&f.name, f.span),
             };
-            if let HPat::Bind(id) = sub {
-                cx.locals[id].field = Some(f.name.clone());
-            }
-            out.push((fi, sub));
+            out.push((fi, each(self, cx, fi, &fty, entry)));
         }
-        HPat::Variant { tag, fields: out }
+        Some((tag, out))
     }
 
     /// `Int(id)`, `Pair(_, Some(x))`: each entry matches the field in its place.
-    fn positional_pattern(&mut self, cx: &mut FnCx, p: &Pat, name: &str, tag: usize, vfields: &[(String, Ty)], fields: &[ast::FieldPat]) -> HPat {
+    fn positional_entries<'p, R>(
+        &mut self,
+        cx: &mut FnCx,
+        p: &Pat,
+        name: &str,
+        vfields: &[(String, Ty)],
+        fields: &'p [ast::FieldPat],
+        mut each: impl FnMut(&mut Self, &mut FnCx, usize, &Ty, Entry<'p>) -> R,
+    ) -> Option<Vec<(usize, R)>> {
         if let Some(f) = fields.iter().find(|f| !f.name.is_empty()) {
             self.err(f.span, "fields by name and by position can't be mixed", format!("name every field, or none: `{name}(…)`"));
             self.declare_as_error(cx, p);
-            return HPat::Wild;
+            return None;
         }
         if fields.len() != vfields.len() {
             let has = match vfields.len() {
@@ -315,7 +367,7 @@ impl Checker<'_> {
             self.err(p.span, format!("`{name}` has {has}, and a pattern by position lists each one"),
                 format!("write `_` for a field you ignore, or name the ones you want{example}"));
             self.declare_as_error(cx, p);
-            return HPat::Wild;
+            return None;
         }
         let mut out = Vec::new();
         for (i, (f, (_, fty))) in fields.iter().zip(vfields).enumerate() {
@@ -327,9 +379,9 @@ impl Checker<'_> {
                         format!("name the fields you want: `{name}({n}:)`"));
                 }
             }
-            out.push((i, self.pattern(cx, sp, fty)));
+            out.push((i, each(self, cx, i, fty, Entry::Pat(sp, None))));
         }
-        HPat::Variant { tag, fields: out }
+        Some(out)
     }
 
     /// After an error in a pattern, still declare the names it binds, so
@@ -555,7 +607,7 @@ fn head_ctors(rows: &[Vec<HPat>]) -> Vec<Ctor> {
 }
 
 /// Every name a pattern binds, with where.
-fn bound_names(p: &Pat, out: &mut Vec<(String, Span)>) {
+pub(crate) fn bound_names(p: &Pat, out: &mut Vec<(String, Span)>) {
     match &p.kind {
         PatKind::Bind(n) => out.push((n.clone(), p.span)),
         PatKind::Or(alts) | PatKind::Tuple(alts) => alts.iter().for_each(|a| bound_names(a, out)),

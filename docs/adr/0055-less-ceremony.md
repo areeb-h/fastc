@@ -188,7 +188,8 @@ patterns.
   is refused as one "that might not match", and
   `Todo(id, title, _) = t` isn't accepted as a destructuring.
   `positional_patterns` stays experimental until they are, or until a
-  revision removes them.
+  revision removes them. (Implemented by the revision of 2026-12-18
+  below.)
 
 
 
@@ -206,6 +207,123 @@ patterns.
 - Goldens: `ceremony`, `methods_from_module`, `err_ceremony`,
   `err_default_order`; `err_match` now expects `write `_` in its place`
   for an unused positional binding.
+
+## Revision, 2026-12-18: positional patterns in `for` and `=`
+
+The owner chose to implement the two missing positions rather than
+remove them. Section 1's rule is unchanged; this revision says what a
+record pattern means outside `match`.
+
+```fastc
+for Point(x, y) in points { … }
+for (i, Point(x:)) in points.enumerate() { … }
+for (name, Point(x, _)) in corners { … }        # a map's pairs
+Point(x, y) = p
+Line(from:, to: Point(_, top)) = line
+(Point(x, _), label) = (p, "a")
+mut Point(x, y) = p
+```
+
+- **Where.** A record pattern unpacks wherever a tuple pattern does: a
+  `for` loop's variable (alone, inside `.enumerate()`'s pair or a map's
+  pair), the left of `=`, `mut … =`, and so a test's cases (ADR 0093
+  binds them as a `for` does). It nests in tuples and records, and
+  tuples nest in it. By position or by name, under section 1's rule,
+  with section 1's refusals (a count that isn't the record's, a name
+  that is another field's, the two forms mixed, a field that doesn't
+  exist or is listed twice). Lambda parameters and std.sqlite's `rows`
+  loop, which binds each row to one name, are not changed.
+- **It must always match.** Outside `match`, only a record type's own
+  pattern is accepted, with only names, `_`, tuples and record patterns
+  inside. A variant of a sum is refused, even with one variant: ``error:
+  `Circle` is one variant of Shape, so this pattern might not match``,
+  help "use `match` to test which variant it is". A literal or range
+  inside is "this pattern might not match", whose help now reads "only
+  names, `_`, tuples and records of them can be unpacked here; use
+  `match` to test a value". Another record's pattern, or one against a
+  value that isn't a record, is "`Size` is a record, but this is
+  Point", as in `match`; an opaque record is refused outside its module
+  as in `match` (`tests/golden/err_sealed.fc`).
+- **Syntax.** `for` already parsed any pattern. On the left of `=`, a
+  call of a capitalized name, `Point(…)`, with at least one argument, no
+  type arguments and no spread, whose arguments are names, `_`, tuples
+  and such calls (`field: pattern` and `field:` by name), is read as the
+  pattern it is written as; `mut` followed by such a call declares. A
+  constructor call that isn't one is ``can't unpack into this``, help
+  "a record pattern lists names, `_`, or tuples and records of them:
+  `Point(x, _) = p`; `match` tests a value"; `Point(x, y) += p` is
+  "can't assign to this", as before. A place inside a record pattern is
+  refused: `(Point(a, b), xs[0]) = …` is "can't unpack into this", and
+  `mut Point(xs[0], b) = …` is ``"`mut` declares names; `xs[0]` isn't
+  one"``. No new token or word.
+- **Names.** In `for` every name is new, as for tuples (ADR 0102 section
+  5). In the statement form each name follows ADR 0102's rule: a new
+  name is declared, an existing `mut` name assigned, an immutable one
+  refused (`` `done` is immutable ``); `mut Point(x, y) = …` declares
+  every name mutable and refuses an existing one. A name twice is
+  `` `a` is assigned twice in one statement ``.
+- **Evaluation.** As ADR 0102 section 2: the right side is evaluated
+  once (a written-out tuple part by part, left to right), then the
+  names are bound or assigned left to right, so `Point(a, b) =
+  Point(b, a)` swaps. A `for`'s iterable is evaluated once.
+- **Ownership.** Lowered to existing statements, as tuples are: the
+  value is held in a hidden local and each name is `let name =
+  held.field`, so a field is shared (retained), not copied, and every
+  name and the held value are released at the end of their scopes, on
+  every path out of a loop (`break`, `continue`, `return`). Regions and
+  the O1–O4 facts see ordinary statements; no C emitter or runtime
+  change. `fastc explain resources` shows it
+  (`tests/ownership/record_patterns.fc`: no copies).
+
+### Implementation
+
+- Parser: `crates/syntax/src/parser/stmt.rs` reads the left side as a
+  pattern (`destructure_pat`, `record_call`); the Fastc parser
+  (`compiler/syntax/parser.fc`) does the same, checked by
+  `tests/self-host/parser/positional_patterns.frag`.
+- Checker: `matching.rs`'s `record_entries` resolves a record or
+  variant pattern's entries for `match` and for `unpack.rs`, which
+  binds them in `for` and declaring `=`; `tuple_assign.rs` gains a
+  record target, resolved when the value's type is known, for `=` with
+  existing names. The self-hosted checker (`compiler/check/bodies.fc`)
+  ports both, checked by `scripts/self-host-bodies.sh` over every Fastc
+  source and `tests/self-host/bodies/record_patterns.fc`.
+- Not affected: the formatter works on tokens (checked by
+  `crates/syntax/tests/fmt_constructs.rs`
+  `record_patterns_in_for_and_assignment`); the VS Code grammar (no new
+  token or word); `fastc symbols --locals` lists the names as it lists
+  a tuple's; `fastc docs` (no API); the C emitter and runtime.
+
+### Exit checks, each met
+
+- Positive, in debug and release: `tests/golden/positional_patterns.fc`
+  (`for`, `.enumerate()`, a map's pairs, `=`, nested records, records in
+  tuples, `_`, entries by name, fields with defaults, a generic record,
+  `mut`, an existing `mut` name assigned); `match` as before
+  (`ceremony.fc`).
+- Negative: `tests/golden/err_positional_patterns.fc` (a count that
+  isn't the record's, a swapped name, a literal, the forms mixed, sum
+  variants in `for` and `=`, a missing field, another record, a value
+  that isn't a record, a name twice, an immutable name, `mut` over an
+  existing name, a shadowed loop name) and
+  `err_positional_patterns_syntax.fc` (`+=`, a place, a literal, a
+  place after `mut`, a spread).
+- Boundary: `tests/golden/positional_patterns_bounds.fc` (the value
+  evaluated once, parts left to right, the iterable once; a swap
+  through a record; strings, arrays and maps in records, nested, in
+  loops left by `break`, `continue` and `return`, under the debug
+  build's leak tracker; a region; an empty array; one field; `byte`
+  fields); `tests/ownership/record_patterns.fc` with `.facts` and
+  `.resources`.
+- The documents: `docs/language-spec.md`, `docs/agent-quickstart.md`
+  (an example and the refusal of a sum variant), `docs/design.md` §5,
+  `docs/feature-matrix.md`.
+
+With section 1's `match` goldens and the joint check met by ADR 0070,
+every exit check of this ADR for positional patterns is met, so
+`positional_patterns` is eligible for Preview. Its level in
+`docs/capabilities-v1.json` and `docs/stability.md` is unchanged here;
+promotion is ADR 0065's step.
 
 ## Rejected alternatives
 
