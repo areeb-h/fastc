@@ -31,11 +31,11 @@ export fn token_name() -> str = "fc-token"
 fn default_lasts() -> int = 7200
 
 # A token for forms shown to the visitor whose session is `session`, for
-# `lasts` seconds. It holds no session id: only a MAC of it with `key`, so
-# the page never shows the session. Put it in each action's form with
-# `field`. A visitor without a session can't be the victim of a forged
-# request (it carries nothing to use); for them pass an empty session, and
-# the site check does the work.
+# `lasts` seconds. It holds no session id: only a MAC of it with a key
+# derived from `key`, so the page never shows the session. Put it in each
+# action's form with `field`. A visitor without a session can't be the
+# victim of a forged request (it carries nothing to use); for them pass an
+# empty session, and the site check does the work.
 export fn token(key: Secret[[byte]], session: Secret[str], lasts: int = default_lasts()) -> str =
     sign(key, bound(key, session), "fastc.action", lasts)
 
@@ -74,6 +74,7 @@ export fn allowed(r: Request, key: Secret[[byte]], session: Secret[str]) fails F
     }
 }
 
-# What a token binds: a MAC of the session, so it names no session.
+# What a token binds: a MAC of the session, so it names no session. Its
+# key is derived from `key` for this alone, as `sign` derives its own.
 fn bound(key: Secret[[byte]], session: Secret[str]) -> str =
-    hex(hmac_sha256(key.reveal(), "fastc.action.session:{session.reveal()}".bytes()))
+    hex(hmac_sha256(hmac_sha256(key.reveal(), "fastc.action.session".bytes()), session.reveal().bytes()))

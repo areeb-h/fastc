@@ -18,6 +18,9 @@ export type CryptoError(message: str)
 
 # `n` bytes from the operating system's cryptographic source.
 export fn random_bytes(n: int) -> [byte] {
+    if n < 0 {
+        panic("random_bytes gives 0 or more bytes, not {n}")
+    }
     mut out: [byte] = [0].repeat(n)
     if not fastc_crypto_random(out) {
         panic("the operating system's random source failed")
@@ -69,6 +72,18 @@ export fn argon2id(password: [byte], salt: [byte], memory_kib: int, passes: int,
     data: [byte] = []) -> [byte] fails CryptoError {
     if salt.count() < 8 or lanes < 1 or lanes > 16777215 or passes < 1 or memory_kib < 8 * lanes or size < 4 {
         fail CryptoError(message: "Argon2id takes a salt of 8 bytes or more, 1 or more passes and lanes, 8 KiB per lane, and 4 bytes or more")
+    }
+    # RFC 9106 section 3.1: each of these is at most 2^32 - 1.
+    if [
+        memory_kib,
+        passes,
+        size,
+        password.count(),
+        salt.count(),
+        secret.count(),
+        data.count()
+    ].any(it > 4294967295) {
+        fail CryptoError(message: "Argon2id takes at most 4294967295 KiB, passes and bytes of password, salt, secret and data, and gives at most that many bytes")
     }
     mut out: [byte] = [0].repeat(size)
     if not fastc_crypto_argon2id(password, salt, secret, data, memory_kib, passes, lanes, out) {
