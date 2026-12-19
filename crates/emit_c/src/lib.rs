@@ -730,6 +730,25 @@ impl Gen<'_> {
 }
 
 
+/// Writes `s` with each `FC_LOC` that stands as a whole C token replaced
+/// by `at`; `FC_LOC_0` or `MY_FC_LOC` stays as it is.
+fn push_located(out: &mut String, s: &str, at: &str) {
+    const TOKEN: &str = "FC_LOC";
+    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let bytes = s.as_bytes();
+    let mut done = 0;
+    for (i, _) in s.match_indices(TOKEN) {
+        let end = i + TOKEN.len();
+        let alone = (i == 0 || !ident(bytes[i - 1])) && bytes.get(end).is_none_or(|&b| !ident(b));
+        if alone && i >= done {
+            out.push_str(&s[done..i]);
+            out.push_str(at);
+            done = end;
+        }
+    }
+    out.push_str(&s[done..]);
+}
+
 #[cfg(test)]
 mod partition_tests {
     use super::*;
@@ -783,21 +802,3 @@ mod partition_tests {
     }
 }
 
-/// Writes `s` with each `FC_LOC` that stands as a whole C token replaced
-/// by `at`; `FC_LOC_0` or `MY_FC_LOC` stays as it is.
-fn push_located(out: &mut String, s: &str, at: &str) {
-    const TOKEN: &str = "FC_LOC";
-    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let bytes = s.as_bytes();
-    let mut done = 0;
-    for (i, _) in s.match_indices(TOKEN) {
-        let end = i + TOKEN.len();
-        let alone = (i == 0 || !ident(bytes[i - 1])) && bytes.get(end).is_none_or(|&b| !ident(b));
-        if alone && i >= done {
-            out.push_str(&s[done..i]);
-            out.push_str(at);
-            done = end;
-        }
-    }
-    out.push_str(&s[done..]);
-}
