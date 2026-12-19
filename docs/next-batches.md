@@ -121,7 +121,7 @@ a v0.2.0 or v0.2.1 server that reads a form with a number field.
 | 3.3 | Done 2026-12-19: `editors/vscode/test/version.test.js` (gate's editor stage and the release workflow before packaging) fails unless CHANGELOG.md's newest `## X.Y.Z (with Fastc A.B.C)` names package.json's version and Cargo.toml's workspace version, and the README installs `fastc-language-X.Y.Z.vsix`. The bump stays by hand, checked. Was: the extension version follows each release automatically (bumped to 0.8.0 by hand for 0.2.0). | Workflow or check fails on a stale version |
 | 3.4 | `fastc fmt` wraps lines past about 100 columns: sum types one case per line (`|`), call arguments, parameters, record fields, maps; never after `=` or before an operator; short guards stay on one line. | Idempotent on every example; golden tests |
 | 3.5 | Owner: a Marketplace / Open VSX publisher token as a repository secret, so releases publish the extension and VS Code updates it. | Extension installs from inside VS Code |
-| 3.6 | Note in the extension README that italic or "hand-drawn" code comes from the theme and font, not the grammar (no styles are set). | Note present |
+| 3.6 | Done 2026-12-19: `editors/vscode/README.md` says it, with the `editor.tokenColorCustomizations` override; `editors/vscode/test/styles.test.js` checks the note and that the grammar and both bundled themes set no `fontStyle`. Was: Note in the extension README that italic or "hand-drawn" code comes from the theme and font, not the grammar (no styles are set). | Note present |
 
 ## B4. Projects with folders
 
