@@ -83,6 +83,20 @@ void fc_par_out_flush(void) {
     if (!fc_par_catch) fc_out_flush();
 }
 
+/* The calling thread's notifier while a job runs on the pool, for a stack
+ * overflow in a piece (fastc/par_hooks.h); taken by whichever thread
+ * overflows first. */
+static void (*_Atomic fc_par_job_notify)(void);
+
+void fc_par_overflow_notify(void) {
+    void (*notify)(void) = atomic_exchange(&fc_par_job_notify, NULL);
+    if (!notify && !fc_par_catch) {
+        notify = fc_par_notify;
+        fc_par_notify = NULL;
+    }
+    if (notify) notify();
+}
+
 /* ---------------------------------------------------------------- sizing */
 
 /* `text` for an error message: at most 32 bytes, control and non-ASCII
@@ -109,13 +123,20 @@ static int fc_par_parse_threads(const char *s) {
 }
 
 #ifdef __linux__
-/* The first line of `path`, at most cap - 1 bytes; false if unreadable. */
-static bool fc_par_read_line(const char *path, char *buf, usize cap) {
+/* The first line of `path` that starts with `prefix`, at most cap - 1
+ * bytes; false if unreadable or none does. A longer line is skipped
+ * whole, never read as several. */
+static bool fc_par_read_line(const char *path, const char *prefix, char *buf, usize cap) {
     FILE *f = fopen(path, "re");
     if (!f) return false;
-    bool ok = fgets(buf, (int)cap, f) != NULL;
+    bool found = false, start = true;
+    while (!found && fgets(buf, (int)cap, f)) {
+        bool whole = strchr(buf, '\n') != NULL || feof(f);
+        found = start && whole && strncmp(buf, prefix, strlen(prefix)) == 0;
+        start = whole;
+    }
     fclose(f);
-    return ok;
+    return found;
 }
 
 /* min over the process's cgroup v2 and its ancestors of ceil(quota /
@@ -123,9 +144,8 @@ static bool fc_par_read_line(const char *path, char *buf, usize cap) {
  * (cgroup v1, no /sys/fs/cgroup, another system). */
 static int fc_par_cgroup_cpus(void) {
     char line[4096];
-    if (!fc_par_read_line("/proc/self/cgroup", line, sizeof line)) return 0;
-    /* cgroup v2's entry is "0::/path". */
-    if (strncmp(line, "0::/", 4) != 0) return 0;
+    /* cgroup v2's entry is "0::/path", on hybrid hosts after v1's. */
+    if (!fc_par_read_line("/proc/self/cgroup", "0::/", line, sizeof line)) return 0;
     char *path = line + 3;
     path[strcspn(path, "\n")] = '\0';
     if (strstr(path, "/..")) return 0;
@@ -133,10 +153,10 @@ static int fc_par_cgroup_cpus(void) {
     for (;;) {
         char file[4200], max[128];
         int w = snprintf(file, sizeof file, "/sys/fs/cgroup%s/cpu.max", strcmp(path, "/") == 0 ? "" : path);
-        if (w > 0 && (usize)w < sizeof file && fc_par_read_line(file, max, sizeof max)) {
+        if (w > 0 && (usize)w < sizeof file && fc_par_read_line(file, "", max, sizeof max)) {
             long long quota = 0, period = 0;
             if (strncmp(max, "max", 3) != 0 && sscanf(max, "%lld %lld", &quota, &period) == 2 && quota > 0 && period > 0) {
-                long long cpus = (quota + period - 1) / period;
+                long long cpus = quota / period + (quota % period != 0);
                 if (cpus < 1) cpus = 1;
                 if (cpus > FC_PAR_MAX_THREADS) cpus = FC_PAR_MAX_THREADS;
                 if (best == 0 || cpus < best) best = (int)cpus;
@@ -227,8 +247,13 @@ int fc_par_fork(void) {
     static bool told;
     if (config.given && config.threads > 1 && !told) {
         told = true;
-        fprintf(stderr, "std.par: FASTC_THREADS=%d applies to each forked worker: more than %d workers run more threads than the %d CPUs this process may use\n",
-                config.threads, config.cpus / config.threads, config.cpus);
+        int fit = config.cpus / config.threads;
+        if (fit < 1)
+            fprintf(stderr, "std.par: FASTC_THREADS=%d applies to each forked worker, and is more than the %d CPUs this process may use\n",
+                    config.threads, config.cpus);
+        else
+            fprintf(stderr, "std.par: FASTC_THREADS=%d applies to each forked worker: more than %d worker%s run more threads than the %d CPUs this process may use\n",
+                    config.threads, fit, fit == 1 ? "" : "s", config.cpus);
     }
     pid_t pid = fork();
     if (pid == 0) fc_par_forked_child();
@@ -306,9 +331,34 @@ static void fc_par_work(FcParJob *job) {
 }
 
 /* `arg` is the generation before the job the thread was started for. */
+/* A pool thread's alternate signal stack, for the stack guard: room for
+ * the kernel's signal frame and the handler (runtime/src/stack.c). */
+#define FC_PAR_ALT_STACK (64 * 1024)
+/* Each pool thread's alternate stack, held here as well as by the kernel. */
+static void *fc_par_alt_stacks[FC_PAR_MAX_THREADS];
+static atomic_int fc_par_alt_count;
+
 static void *fc_par_thread(void *arg) {
     /* Every thread rounds to nearest without flush-to-zero (section 4.4). */
     fesetenv(FE_DFL_ENV);
+    /* A stack overflow here is reported as on the main thread: its own
+     * signal stack and stack top, and SIGSEGV and SIGBUS unblocked (every
+     * other signal stays with the program's own threads). Without the
+     * stack, they stay blocked and a fault keeps its default action. The
+     * stack lives as long as the thread, which never ends. */
+    volatile char top = 0;
+    void *alt = malloc(FC_PAR_ALT_STACK);
+    if (alt && fc_stack_guard_thread(alt, FC_PAR_ALT_STACK, &top)) {
+        int k = atomic_fetch_add(&fc_par_alt_count, 1);
+        if (k < FC_PAR_MAX_THREADS) fc_par_alt_stacks[k] = alt;
+        sigset_t faults;
+        sigemptyset(&faults);
+        sigaddset(&faults, SIGSEGV);
+        sigaddset(&faults, SIGBUS);
+        pthread_sigmask(SIG_UNBLOCK, &faults, NULL);
+    } else {
+        free(alt);
+    }
     pthread_mutex_lock(&pool.lock);
     unsigned long seen = (unsigned long)(uintptr_t)arg;
     for (;;) {
@@ -328,10 +378,11 @@ static void *fc_par_thread(void *arg) {
 /* Starts the pool's threads, once, under the lock and before the first
  * job is published: FASTC_THREADS - 1 of them, the calling thread being
  * the last worker. Signals go to the program's own threads: pool threads
- * block them all and install no alternate signal stack, so a fault on one
- * (a stack overflow included) takes the default action, a plain SIGSEGV,
- * and no handler runs there. A pool thread must never install the main
- * thread's stack guard (fc_stack_guard_init) or its signal stack. */
+ * start with them all blocked, then unblock only SIGSEGV and SIGBUS once
+ * they have their own alternate signal stack (fc_par_thread), so a stack
+ * overflow there is reported as on the main thread. A pool thread must
+ * never install the main thread's stack guard (fc_stack_guard_init) or
+ * its signal stack. */
 static void fc_par_start(void) {
     if (pool.started) return;
     sigset_t all, old;
@@ -357,12 +408,17 @@ void fc_par_run(FcParJob *job) {
     job->kind = FC_PAR_OK;
     job->trace_len = 0;
     if (job->units <= 0) return;
+    /* A stack overflow in any piece of the outermost call answers this
+     * thread's request (fc_par_overflow_notify). */
+    bool outermost = !fc_par_catch;
+    if (outermost) atomic_store(&fc_par_job_notify, fc_par_notify);
     bool alone = config.threads == 1 || fc_par_catch || (config.cutoff && job->units < job->cutoff);
     if (alone) {
         /* Every piece in order on this thread: the same pieces' code, so
          * the same results. */
         job->grain = job->units;
         fc_par_work(job);
+        if (outermost) atomic_store(&fc_par_job_notify, NULL);
         return;
     }
     /* About four pieces per thread: enough to even out uneven work, few
@@ -380,6 +436,7 @@ void fc_par_run(FcParJob *job) {
     pool.job = NULL;
     while (pool.busy > 0) pthread_cond_wait(&pool.idle, &pool.lock);
     pthread_mutex_unlock(&pool.lock);
+    atomic_store(&fc_par_job_notify, NULL);
 }
 
 int fc_par_result(FcParJob *job) {

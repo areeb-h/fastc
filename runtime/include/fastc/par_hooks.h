@@ -21,6 +21,9 @@
  * thread's notifier. A panic the call does report is raised again on the
  * calling thread, outside any piece, where the notifier is the request's.
  *
+ * A stack overflow on any thread reports itself as on the main thread
+ * (fc_stack_guard_thread, fc_par_overflow_notify).
+ *
  * fc_panic also flushes the program's output buffer first, which only the
  * calling thread may touch: fastc/rt.c is compiled with
  * -Dfc_out_flush=fc_par_out_flush, which does nothing inside a piece.
@@ -42,5 +45,17 @@ void (*volatile *fc_par_panic_notify_slot(void))(void);
 
 /* fc_out_flush, except inside a piece. */
 void fc_par_out_flush(void);
+
+/* The stack guard's notifier (fastc/rt.h's fc_panic_notify_once), on any
+ * thread: a stack overflow ends the process, so inside a piece, on a pool
+ * thread or the calling one, it answers the calling thread's request
+ * through the notifier fc_par_run saved, at most once. */
+void fc_par_overflow_notify(void);
+
+/* Gives a pool thread the stack guard (runtime/src/stack.c): its own
+ * alternate signal stack `alt` of `size` bytes and its own stack top, an
+ * address in the thread's first frame. False when the alternate stack
+ * can't be set, when faults keep their default action. */
+_Bool fc_stack_guard_thread(void *alt, unsigned long size, const volatile void *top);
 
 #endif

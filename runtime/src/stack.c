@@ -20,9 +20,12 @@
  * The handler calls only async-signal-safe functions: write(2), _exit(2),
  * sigaction(2), raise(3) and fc_panic_notify, which must be (rt.h).
  *
- * Threads: the runtime starts none (std.http's workers are forked, and
- * fork keeps the alternate stack and the handlers). A thread started by C
- * code has no alternate stack, so its overflow still ends in SIGSEGV.
+ * Threads: std.http's workers are forked, and fork keeps the alternate
+ * stack and the handlers. In a program that imports std.par (FC_PAR,
+ * fastc/par_hooks.h), each pool thread calls fc_stack_guard_thread first
+ * and unblocks SIGSEGV and SIGBUS, so its overflow is reported the same
+ * way; the stack top is then per thread. A thread started by C code has
+ * no alternate stack, so its overflow still ends in SIGSEGV.
  * Debug builds leave faults to AddressSanitizer, which names the overflow
  * itself. Targets where the stack pointer isn't known below keep the
  * default action for every fault.
@@ -30,8 +33,8 @@
  * State: alt_stack and stack_top are written once, by
  * fc_stack_guard_init on the main thread before anything else runs; the
  * kernel reads alt_stack and the handler reads stack_top. One alternate
- * stack serves the main thread only: a thread the runtime starts (a
- * future std.par pool) must give itself its own, never call this. */
+ * stack serves the main thread only: a std.par pool thread gives itself
+ * its own through fc_stack_guard_thread, never this. */
 #define _GNU_SOURCE
 #include "fastc/rt.h"
 
@@ -55,7 +58,14 @@ static _Alignas(16) char alt_stack[ALT_STACK_SIZE];
 /* An address in the frame that set the guard up, at the start of the
  * program: the stack grows down from about here, so a fault above it
  * (a wild access past the top of the stack) is never an overflow. */
+#ifdef FC_PAR
+/* Each thread's own: 0 on a thread without the guard, so no fault there
+ * is taken for an overflow. Static TLS in the executable, read without a
+ * call: safe in the handler. */
+static _Thread_local uintptr_t stack_top;
+#else
 static uintptr_t stack_top;
+#endif
 
 static uintptr_t fault_sp(const void *context) {
     const ucontext_t *uc = context;
@@ -92,7 +102,11 @@ static void on_fault(int sig, siginfo_t *info, void *context) {
     if (!user) {
         uintptr_t sp = fault_sp(context), at = (uintptr_t)info->si_addr;
         if (near_stack(at, sp)) {
+#ifdef FC_PAR
+            fc_par_overflow_notify();
+#else
             fc_panic_notify_once();
+#endif
             fc_out_flush_signal();
             SAY("panic: stack overflow: too many nested calls (deep or endless recursion)\n");
             _exit(101);
@@ -126,6 +140,24 @@ void fc_stack_guard_init(void) {
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
 }
+
+#ifdef FC_PAR
+_Bool fc_stack_guard_thread(void *alt, unsigned long size, const volatile void *top) {
+    stack_t ss;
+    memset(&ss, 0, sizeof ss);
+    ss.ss_sp = alt;
+    ss.ss_size = size;
+    if (sigaltstack(&ss, NULL) != 0) return 0;
+    stack_top = (uintptr_t)top;
+    return 1;
+}
+#endif
 #else
 void fc_stack_guard_init(void) {}
+#ifdef FC_PAR
+_Bool fc_stack_guard_thread(void *alt, unsigned long size, const volatile void *top) {
+    (void)alt; (void)size; (void)top;
+    return 0;
+}
+#endif
 #endif

@@ -56,7 +56,9 @@ the most conservative option), and are pending the owner's review.
    min(the CPUs of the affinity mask, ceil(quota / period) of the
    tightest cgroup v2 `cpu.max` among the process's cgroup and its
    ancestors), 1 in a `serve_workers` child; `FASTC_THREADS` overrides
-   both (section 8).
+   both (section 8). The cgroup is `/proc/self/cgroup`'s `0::` line,
+   wherever it is (hybrid v1/v2 hosts list v1's first); the quotient is
+   computed without overflow for any quota.
 6. **A block form with `mut` chunks (by default, pending the owner).**
    The conservative answer: no block form now; `pairs` and `quads` as
    accepted in 1. A block form or `par.groups` needs its own ADR.
@@ -110,23 +112,30 @@ sections:
   unset: a panic in a piece may lose to a lower index's typed error, and
   a pool thread must not touch the request's connection. The panic the
   call reports is raised again on the calling thread, which notifies as
-  before. A stack overflow inside a piece sends no 500 (the process
-  still ends and the connection closes).
-- **Stack overflow on a pool thread** is a plain `SIGSEGV`. Pool threads
-  start with every signal blocked and install no alternate signal stack;
-  a synchronous fault with `SIGSEGV` blocked is delivered by the kernel
-  with its default action, so no handler runs on them. In particular a
-  pool thread never calls the runtime's main-thread stack guard
-  (`fc_stack_guard_init`, from the runtime batch merged beside this one,
-  which has one static alternate stack for the main thread only); the
-  calling thread, which runs pieces too, keeps whatever main installed.
-  A "stack overflow" message on pool threads would need an `mmap`'d
-  alternate stack with a guard page per thread; it is not done in P0 or
-  P1. Checked by hand with both batches merged: an endless recursion in
-  a `par.map` body prints the guard's "stack overflow" panic (exit 101)
-  at `FASTC_THREADS=1`, and at 4 threads ends with that panic when the
-  calling thread overflows first or with a plain `SIGSEGV` (exit 139)
-  when a pool thread does.
+  before. A stack overflow, which ends the process at once, is the
+  exception: inside a piece, on any thread, it answers the request
+  through the notifier the outermost call saved (`fc_par_overflow_notify`,
+  at most once), so the client gets its 500 as without `std.par`.
+- **Stack overflow on a pool thread** is reported as on the main thread:
+  pending stdout, "panic: stack overflow" on stderr, exit status 101.
+  Pool threads start with every signal blocked; each then gives itself a
+  64 KiB alternate signal stack and its own stack top
+  (`fc_stack_guard_thread`, in the runtime's `stack.c` under `FC_PAR`,
+  where the stack top becomes per thread) and unblocks only `SIGSEGV`
+  and `SIGBUS`, which the main thread's guard handles. A pool thread
+  never calls `fc_stack_guard_init` (one static alternate stack, for the
+  main thread). If its alternate stack can't be set, the two signals stay
+  blocked and a fault takes its default action. An overflow ends the
+  program when it happens: unlike a panic or an error, it isn't ordered
+  by index, so at several threads a lower index's failure that hasn't
+  happened yet is never reported. Programs without `std.par` compile
+  `stack.c` as before (`scripts/par-identity.sh`). Checked by
+  `stack_overflow_in_a_piece_is_reported` in `crates/cli/tests/par.rs`
+  at 1, 2, 4 and 8 threads, and through a server at 1 and 4.
+- **Panic messages** carried from a piece to the caller are cut to 2,047
+  bytes (`FC_PAR_MESSAGE`), as the runtime's hooked `fc_panic` formats
+  them; the same at every thread count, where `xs.map` writes a longer
+  message whole.
 - **`fastc explain resources`** doesn't yet list each `par` call
   (section 7.4); P0 and P1 allocate only the caller's result and
   partials, which it reports as for any call.

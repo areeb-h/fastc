@@ -25,6 +25,12 @@
 - `serve_workers` called after a `par` call started threads returns
   `NetError.Other(code: 16)` with a message instead of forking a
   threaded process.
+- A stack overflow inside a piece, on any of the pool's threads, ends the
+  program as on the main thread (pending output, `panic: stack overflow`,
+  exit 101) and a request handler's caller still answers 500. It isn't
+  ordered by index: at several threads it ends the program before a
+  lower index's failure that hasn't happened yet. Panic messages carried
+  out of a piece are cut to 2,047 bytes.
 - Programs that don't import `std.par` compile to the same C and the
   same binaries as before (`scripts/par-identity.sh`); the pool, its
   `pthread` link and its runtime build are used only by those that do.

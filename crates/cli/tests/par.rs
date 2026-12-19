@@ -251,3 +251,98 @@ fn main() {
     let out = parent.wait_with_output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+/// A stack overflow in a piece, on a pool thread or the calling one, is
+/// reported as on the main thread in a release build: the pending output,
+/// "panic: stack overflow" and exit status 101, never a bare SIGSEGV; and a
+/// request handler's caller answers 500 (ADR 0121).
+#[test]
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn stack_overflow_in_a_piece_is_reported() {
+    use std::io::{Read, Write};
+    let dir = temp("overflow");
+    let src = dir.0.join("deep.fc");
+    std::fs::write(&src, r#"import std.par
+
+fn deep(n: int) -> int {
+    if n == 0 {
+        return 0
+    }
+    return 1 + deep(n - 1)
+}
+
+fn work(i: int) -> int {
+    if i == 1900 {
+        return deep(100000000 + i)
+    }
+    return i
+}
+
+fn main() {
+    print("before the call")
+    print(par.tabulate(20000, work).count())
+}
+"#).unwrap();
+    let exe = dir.0.join("deep");
+    build(&dir, src.to_str().unwrap(), &exe, false);
+    for threads in ["1", "2", "4", "8"] {
+        for _ in 0..3 {
+            let out = run(&exe, threads, "0");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(101), "FASTC_THREADS={threads}: {stderr}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "before the call\n", "FASTC_THREADS={threads}");
+            assert!(stderr.contains("panic: stack overflow"), "FASTC_THREADS={threads}: {stderr}");
+        }
+    }
+
+    let src = dir.0.join("app.fc");
+    std::fs::write(&src, r#"import std.par
+import std.http.{Request, Response, text, serve}
+import std.net.{listen}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+fn port() -> int {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+}
+
+fn deep(n: int) -> int {
+    if n == 0 {
+        return 0
+    }
+    return 1 + deep(n - 1)
+}
+
+fn app(r: Request) -> Response = text(200, "{par.tabulate(3, i => deep(100000000 + i)).count()}\n")
+
+fn main() {
+    l = listen("127.0.0.1", port()) catch e => panic("listen: {e}")
+    serve(l, app) catch e => panic("serve: {e}")
+}
+"#).unwrap();
+    let exe = dir.0.join("app");
+    build(&dir, src.to_str().unwrap(), &exe, false);
+    for threads in ["1", "4"] {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let server = Command::new(&exe).env("PORT", port.to_string()).env("FASTC_THREADS", threads).env("FASTC_PAR_CUTOFF", "0")
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let reply = loop {
+            if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", port)) {
+                s.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+                s.write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
+                let mut text = String::new();
+                let _ = s.read_to_string(&mut text);
+                break text;
+            }
+            assert!(std::time::Instant::now() < deadline, "the server didn't listen");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let out = server.wait_with_output().unwrap();
+        assert!(reply.starts_with("HTTP/1.1 500"), "FASTC_THREADS={threads}: {reply:?}");
+        assert_eq!(out.status.code(), Some(101), "FASTC_THREADS={threads}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}

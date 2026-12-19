@@ -326,7 +326,9 @@ fn expr_unsafe(prog: &HProgram, func: &HFn, e: &HExpr, params: &[LocalId], liter
             return refusal(format!("changing `{}`", func.locals[p.local].name), COUNTED, COUNTED_HELP),
         _ => {}
     }
-    if effects || plain(&e.ty) || e.ty == Ty::Error {
+    // A failing value's type counts as plain whatever it holds
+    // (`needs_drop` has no arm for it): its ok type is checked below.
+    if effects || (plain(&e.ty) && !matches!(e.ty, Ty::Fail(..))) || e.ty == Ty::Error {
         return None;
     }
     match &e.kind {
