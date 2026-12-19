@@ -100,6 +100,17 @@ fn decl_lines(c: &Checker<'_>, names: &[String]) -> String {
     if !c.links.is_empty() {
         out.push_str(&format!("links {}\n", c.links.join(",")));
     }
+    // SH4f: the std declarations resolved from `builtin` marks (ADR 0062).
+    let mut known: Vec<_> = c.known_fns.iter().map(|(i, k)| (*i, format!("{k:?}"))).collect();
+    known.sort();
+    for (i, k) in known {
+        out.push_str(&format!("known {i} {k}\n"));
+    }
+    let mut types: Vec<_> = c.known_types.iter().map(|(k, id)| (*id, format!("{k:?}"))).collect();
+    types.sort();
+    for (id, k) in types {
+        out.push_str(&format!("known-type {id} {k}\n"));
+    }
     out
 }
 

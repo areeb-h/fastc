@@ -25,6 +25,7 @@ import std.process
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser}
 import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
+import syntax.modules.{std_path}
 import check.types.{Types, dump}
 import check.decls.{C, Collected, FnDef, collected}
 import check.slice.{Names, file_skip, names_of, fn_skip, is_plain, inferred, load_graph, graph_skip, std_sources}
@@ -502,6 +503,14 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
     # As for one file: a function with an inferred error set that is
     # skipped takes its name out of `plain`, here in every module.
     mut plain = all_names
+    # std.log's level functions, whose calls log.rs checks (SH4f's fifth
+    # step): in a graph holding std.log, a call of one of these names is
+    # left out as `call`. std.json's known functions' calls are ported;
+    # every other std module that marks functions `builtin` is still
+    # skipped whole, for its type clauses.
+    if g.modules.any(m => m.path == std_path("log")) {
+        plain = plain.filter(n => not ["debug", "info", "warn", "error"].contains(n))
+    }
     mut skipped: [str] = []
     while true {
         skipped = []

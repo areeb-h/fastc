@@ -48,6 +48,13 @@ const LATER_METHODS: [&str; 9] = ["copy", "to_str", "through", "read_be", "read_
 /// third step).
 const EACH_METHODS: [&str; 7] = ["all", "any", "filter", "find", "map", "reduce", "sort_by"];
 
+/// std.log's level functions, whose calls log.rs checks (SH4f's fifth
+/// step): in a graph holding std.log, a call of one of these names is
+/// left out as `call`. std.json's known functions' calls are ported;
+/// every other std module that marks functions `builtin` is still
+/// skipped whole, for its type clauses.
+const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
+
 impl Names {
     /// Whether a call of method `name` is checked so far: any receiver's
     /// method of that name, and a function of the program called by it
@@ -73,9 +80,8 @@ fn reasons(f: &ast::FnDecl, names: &Names) -> String {
             }
         }
         FnBody::Expr(e) => Walk { names, bound: &bound }.expr(e, &mut why),
-        FnBody::Builtin(_) => {
-            why.insert("builtin");
-        }
+        // Written by the compiler: its body is a `panic` (lib.rs).
+        FnBody::Builtin(_) => {}
     }
     why.into_iter().collect::<Vec<_>>().join(",")
 }
@@ -414,7 +420,8 @@ impl Walk<'_> {
 
 fn main() {
     let mut out = String::new();
-    for path in std::env::args().skip(1) {
+    let (std, files) = file_skip::std_and_files(std::env::args().skip(1).collect());
+    for path in files {
         out.push_str(&format!("== {path}\n"));
         let Ok(src) = std::fs::read_to_string(&path) else {
             out.push_str("skip unreadable\n");
@@ -423,7 +430,7 @@ fn main() {
         let (prog, decls, diags) = parse_module(&src);
         if diags.is_empty() && prog.views.is_empty() && decls.imports.len() + decls.exports.len() > 0 {
             // A module's graph (ADR 0097 section 21).
-            match file_skip::load_graph(&path) {
+            match file_skip::load_graph(&path, &std) {
                 None => out.push_str("skip load\n"),
                 Some(g) => match file_skip::graph_skip(&g) {
                     Some(why) => out.push_str(&format!("skip {why}\n")),
@@ -546,6 +553,11 @@ fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
         }
         Names { plain: methods.clone(), fns, ctors, fn_fields: fn_fields.clone(), methods: methods.clone(), aliases }
     }).collect();
+    if g.modules.iter().any(|m| fastc_syntax::std_library::is_std(&m.path) && m.path.file_stem().and_then(|s| s.to_str()) == Some("log")) {
+        for m in &mut modules {
+            m.plain.retain(|n| !LOG_LEVELS.contains(&n.as_str()));
+        }
+    }
     let owner: Vec<usize> = g.modules.iter().enumerate().flat_map(|(m, x)| std::iter::repeat_n(m, x.program.fns.len())).collect();
     // As for one file: a function with an inferred error set that is
     // skipped takes its name out of `plain`, here in every module.

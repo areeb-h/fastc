@@ -470,4 +470,29 @@ mod tests {
             assert!(seen.contains(&e.0), "{:?} isn't marked in std.{}", e.0, e.1);
         }
     }
+
+    /// The checker port's copy of the registry (compiler/check/known.fc,
+    /// ADR 0097 section 24) lists the same entries in the same order.
+    #[test]
+    fn the_port_has_the_registry() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../compiler/check/known.fc");
+        let port = std::fs::read_to_string(path).expect("compiler/check/known.fc");
+        let fns: Vec<String> = FUNCTIONS.iter().map(|e| format!(
+            "    KnownFn(known: \"{:?}\", module: \"{}\", name: \"{}\", params: {}, compiler: {}),", e.0, e.1, e.2, e.3, e.4 == Compiler)).collect();
+        let types: Vec<String> = TYPES.iter().map(|(k, m, n)| format!("    KnownType(known: \"{k:?}\", module: \"{m}\", name: \"{n}\"),")).collect();
+        let listed = |prefix: &str| -> Vec<String> {
+            port.lines().filter(|l| l.trim_start().starts_with(prefix)).map(|l| format!("{},", l.trim_end_matches(','))).collect()
+        };
+        assert_eq!(listed("KnownFn("), fns, "compiler/check/known.fc's functions differ from FUNCTIONS");
+        assert_eq!(listed("KnownType("), types, "compiler/check/known.fc's types differ from TYPES");
+    }
+
+    // The port takes the first entry that matches; no entry may shadow another.
+    #[test]
+    fn no_entry_repeats() {
+        let mut seen = std::collections::HashSet::new();
+        for e in &FUNCTIONS { assert!(seen.insert((e.1, e.2, e.3)), "std.{}'s `{}` with {} parameters is registered twice", e.1, e.2, e.3); }
+        let mut seen = std::collections::HashSet::new();
+        for (_, m, n) in &TYPES { assert!(seen.insert((*m, *n)), "std.{m}'s type `{n}` is registered twice"); }
+    }
 }

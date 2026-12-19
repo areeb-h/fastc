@@ -15,7 +15,7 @@ fn kid_id(p: Parser, n: Node, i: int) -> int = p.kids[n.first + i]
 
 # Why a file is outside SH4, checked in this order: a view, an import or
 # export, a syntax error, a database or predicate, an
-# interface, a `builtin` mark, a type clause. Empty when it is in.
+# interface, a type clause. Empty when it is in.
 export fn file_skip(parsed: Parsed) -> str {
     p = parsed.p
     top = p.nodes[parsed.root]
@@ -59,9 +59,6 @@ fn later_skip(p: Parser, decls: [Node]) -> str {
     types = decls.filter(d => d.kind == TypeDecl)
     if types.any(d => kid(p, d, 2).kind == Interface) {
         return "interface"
-    }
-    if decls.any(d => d.kind == Fn and kid(p, d, 4).kind == At) or types.any(d => kid(p, d, 1).kind == At) {
-        return "builtin"
     }
     for d in types {
         access = kid(p, d, 3)
@@ -700,9 +697,7 @@ export fn fn_skip(src: str, p: Parser, names: Names, params: int, ret: int, fail
     b = p.nodes[body]
     if b.kind == Block {
         block(w, body)
-    } else if b.kind == BuiltinBody {
-        add(w, "builtin")
-    } else {
+    } else if b.kind != BuiltinBody {
         expr(w, body)
     }
     w.why.sort_by(x => x).join(",")

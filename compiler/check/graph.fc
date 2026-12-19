@@ -11,7 +11,7 @@ import syntax.loader.{LoadedGraph, Parsed}
 import syntax.modules.{is_std, source_name}
 import syntax.symbols.{ModuleInfo, ImportInfo, Table, DefId, Binding, module_info, resolve}
 import check.types.{Types, new_types}
-import check.decls.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, declarations, collect_handles, collect_externs, collect_module_types, collect_signature, params_once, check_overloads, err, is_upper, lowercase_variant}
+import check.decls.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, declarations, collect_handles, collect_externs, resolve_builtins, collect_module_types, collect_signature, params_once, check_overloads, err, is_upper, lowercase_variant}
 
 # A graph's scopes, as `collected_graph` leaves them for the bodies
 # (module_check.rs's `GraphScopes`): each module's functions, types,
@@ -252,7 +252,7 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
         return (c, Collected(types: [], generics: [], sigs: [], fns: [], overloads: {}, diags: c.diags, diag_modules: c.diag_modules), t, empty, false)
     }
     # The graph's declarations, each module's in its tree.
-    mut types = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1, module: 0)]
+    mut types = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1, module: 0, mark: -1)]
     mut fns: [FnDef] = []
     mut fn_base: [int] = []
     mut type_base: [int] = []
@@ -333,6 +333,24 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
     }
     for id in 0..c.handles.count() {
         c.handle_methods[id] = exported[c.handles[id].module]
+    }
+    # `builtin` marks, each module's with its std name.
+    for m in 0..g.modules.count() {
+        path = g.modules[m].path
+        std = if is_std(path) then file_stem(path) else ""
+        mut which: [int] = []
+        for i in 0..fns.count() {
+            if fns[i].module == m {
+                which.push(i)
+            }
+        }
+        mut marked: [(int, TypeDef)] = []
+        for id in 1..types.count() {
+            if types[id].module == m {
+                marked.push((id, types[id]))
+            }
+        }
+        resolve_builtins(c, m, std, fns, which, marked)
     }
     # Each module's C functions are its own: never exported.
     for m in 0..g.modules.count() {

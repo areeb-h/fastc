@@ -1,0 +1,29 @@
+# A std.log that disagrees with the compiler's registry
+# (crates/check/src/builtins.rs) in each way it refuses, served in place
+# of std's by scripts/self-host-decls.sh's fixture run (ADR 0097
+# section 24).
+
+# Registered as `fn debug(…) = builtin`.
+builtin fn debug(message: str, event: str = "") {}
+
+export fn info(message: str, event: str = "") = builtin
+
+# Registered, but not marked.
+export fn warn(message: str, event: str = "") {}
+
+# Registered with two parameters.
+export fn error(message: str) = builtin
+
+builtin fn enabled(level: int, module: str) -> bool = level > 0 and module != ""
+
+builtin fn skip() {}
+
+# Not registered at all.
+builtin fn louder() {}
+
+builtin type Level(n: int)
+
+# Registered, but in std.secret.
+builtin fn reveal(s: str) -> str = s
+
+builtin type Secret(v: str)

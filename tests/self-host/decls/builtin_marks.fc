@@ -1,0 +1,11 @@
+# `builtin` marks outside the standard library (ADR 0097 section 24).
+
+builtin fn reveal(s: str) -> str = s
+
+fn info(message: str) = builtin
+
+builtin type Secret(v: str)
+
+fn main() {
+    print(reveal("x"))
+}

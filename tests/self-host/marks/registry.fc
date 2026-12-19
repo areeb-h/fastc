@@ -1,0 +1,10 @@
+# A graph of the fixture std (tests/self-host/marks/fixture_std): each way a std
+# module and the compiler's registry can disagree is refused. With the
+# shipped std, it is an ordinary graph.
+import std.log
+import std.secret.{Secret, reveal}
+
+fn main() {
+    s = Secret(value: 3)
+    print(reveal(s))
+}

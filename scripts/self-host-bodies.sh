@@ -66,5 +66,21 @@ if ! cmp -s "$out/rust.txt" "$out/fastc.txt"; then
     printf 'self-hosted bodies: %d of %d files differ\n' "$bad" "$total"
     exit 1
 fi
-printf 'self-hosted bodies: %d files (%d skipped), %d functions checked (%d skipped), identical bodies and %d diagnostics\n' \
-    "$total" "$skipped" "$checked" "$fn_skipped" "$diags"
+# std.json's own refusals (ADR 0097 section 24): the shipped std with
+# tests/self-host/marks/json_calls.fc appended to std.json, served to both.
+fixture=$out/fixture_std
+rm -rf "$fixture"
+mkdir -p "$fixture"
+cp std/*.fc "$fixture"/
+cat tests/self-host/marks/json_calls.fc >> "$fixture/json.fc"
+fixture_std=("$fixture"/*.fc)
+"$rust_dump" --std "${fixture_std[@]}" -- tests/self-host/marks/scratch.fc > "$out/rust-marks.txt"
+"$fastc_dump" --std "${fixture_std[@]}" -- tests/self-host/marks/scratch.fc > "$out/fastc-marks.txt"
+if ! cmp -s "$out/rust-marks.txt" "$out/fastc-marks.txt"; then
+    { diff -a "$out/rust-marks.txt" "$out/fastc-marks.txt" || true; } | head -40 | sed 's/^/    /'
+    printf 'self-hosted bodies: the fixture std of tests/self-host/marks differs\n'
+    exit 1
+fi
+marks=$(grep -c '^diag' "$out/rust-marks.txt" || true)
+printf 'self-hosted bodies: %d files (%d skipped), %d functions checked (%d skipped), identical bodies and %d diagnostics; %d with a fixture std\n' \
+    "$total" "$skipped" "$checked" "$fn_skipped" "$diags" "$marks"

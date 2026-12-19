@@ -293,6 +293,15 @@
   Rust makes, and checks calls into C, lent buffers and handles in
   bodies and module graphs, so no file is skipped for `extern` and the
   std modules io, fs, math, crypto and net are checked.
+- Self-hosting SH4f, second step: `builtin` marks (ADR 0097 §24). The
+  checker port now resolves std's `builtin` marks through a copy of the
+  compiler's registry that a test keeps equal to it, with every refusal
+  Rust makes, writes the `panic` body of a function the compiler
+  writes, and checks std.json's own calls (its scratch stack, its
+  string scan and writers that only fail for a float), so std.json and
+  std.log are checked and no file is skipped for `builtin`. The
+  self-host dumps take a fixture std, to compare a std that disagrees
+  with the registry.
 
 ### Documentation
 

@@ -14,6 +14,7 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N, type_name, plain_text}
 import syntax.diag.{near_match}
+import check.known.{known_fns, known_types}
 import check.types.{Types, TK, TyParam, new_types, intern, param_ty, array_of, opt_of, map_of, tuple_of, fn_of, fail_of, user_of, kind, kid, kids, param_of, needs_drop, name, has_error, ordered, mentions, in_errors, lacks, held_by_value, head, error_set, canonical_errors, subst, bound_named, bound_names, fixed_names, handle_of, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 
 export type Member(name: str, ty: int)
@@ -35,12 +36,13 @@ export type Sig(params: [Member], ret: int, fails: bool, errs: [int], infer: boo
 # `FnDecl` has: the `Fn` node's, or a default's expression's.
 export type FnDef(
     name: str, start: int, end: int, generics: int, params: int, ret: int, fails: int, async: bool, first_mut: int,
-    body: int, from: int, to: int, module: int
+    body: int, from: int, to: int, module: int, mark: int
 )
 
 # A type declaration: its name, where, its type parameters, and its body
 # (a `Record`, whose fields are its children, or a `Sum` of `Variant`s).
-export type TypeDef(name: str, start: int, end: int, generics: int, body: int, module: int)
+# `mark` is a `builtin` mark's `At` node, or -1 (for a function too).
+export type TypeDef(name: str, start: int, end: int, generics: int, body: int, module: int, mark: int)
 
 # What a module imported whole exports, for names written `alias.x`
 # (lib.rs's `ModuleScope`): its import path, its file as messages name
@@ -113,7 +115,14 @@ export type C(
     handles: [HHandle],
     externs: [HExtern],
     extern_index: {str: int},
-    links: [str]
+    links: [str],
+    # What `builtin` marks resolved to (builtins.rs, ADR 0062): each
+    # known function's identity by function number, each known type's
+    # number by identity, and the identities each module marks, as
+    # `IDENTITY MODULE`.
+    known_fns: {int: str},
+    known_types: {str: int},
+    known_in: [str]
 )
 
 fn node(c: C, id: int) -> Node = c.p.nodes[id]
@@ -159,7 +168,9 @@ export fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDe
         }
         n = node(c, d)
         if n.kind == TypeDecl {
-            types.push(TypeDef(name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(c, d, 0), body: child(c, d, 2), module: c.module))
+            m = child(c, d, 1)
+            mark = if node(c, m).kind == At then m else -1
+            types.push(TypeDef(name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(c, d, 0), body: child(c, d, 2), module: c.module, mark: mark))
         } else if n.kind == Fn {
             ps = child(c, d, 1)
             mut first_mut = -1
@@ -171,10 +182,12 @@ export fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDe
             }
             ret = child(c, d, 2)
             fails = child(c, d, 3)
+            m = child(c, d, 4)
+            mark = if node(c, m).kind == At then m else -1
             fns.push(FnDef(
                 name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(c, d, 0), params: ps,
                 ret: if node(c, ret).kind == Missing then -1 else ret, fails: if node(c, fails).kind == Missing then -1 else fails,
-                async: n.value & 2 != 0, first_mut: first_mut, body: child(c, d, 5), from: n.start, to: n.end, module: c.module
+                async: n.value & 2 != 0, first_mut: first_mut, body: child(c, d, 5), from: n.start, to: n.end, module: c.module, mark: mark
             ))
         }
     }
@@ -214,7 +227,7 @@ fn add_defaults(c: C, owner: str, nth: int, holder: int, generics: int, out: mut
         v = node(c, value)
         out.push(FnDef(
             name: nm, start: q.start, end: q.end, generics: generics, params: -1, ret: child(c, f, 0), fails: -1, async: false, first_mut: -1,
-            body: value, from: v.start, to: v.end, module: c.module
+            body: value, from: v.start, to: v.end, module: c.module, mark: -1
         ))
     }
 }
@@ -383,12 +396,14 @@ fn fields_at(c: C, t: mut Types, r: int, tag: int) -> [Member] {
 }
 
 # `extern_fn::holds`, for the predicate `which`: 0 a function, 1 a
-# handle, 2 what isn't data.
+# handle, 2 what isn't data, 3 a float or a type parameter that may be
+# one.
 fn holds(c: C, t: mut Types, id: int, which: int, seen: mut [int]) -> bool {
     k = kind(t, id)
     found = match which {
         0 => k == KFn
         1 => k == KHandle
+        3 => k == KFloat or k == KParam
         _ => k == KFn or k == KHandle or k == KUnit or (k == KMap and kid(t, id, 0) != t_str())
     }
     if found {
@@ -1336,6 +1351,80 @@ fn declare_extern(c: mut C, e: HExtern, start: int, end: int) {
     c.externs.push(e)
 }
 
+# -------------------------------------------------------- builtin marks
+
+# builtins.rs's `resolve_builtins` for module `module`, `std` its std
+# name or "": resolves its marked functions (`which`, numbers into
+# `fns`) and types to the identities the compiler knows, refusing marks
+# outside std, marks the registry lacks or disagrees with, and registry
+# entries a std module doesn't mark.
+export fn resolve_builtins(c: mut C, module: int, std: str, fns: [FnDef], which: [int], types: [(int, TypeDef)]) {
+    saved = c.module
+    c.module = module
+    registry = known_fns()
+    for idx in which {
+        f = fns[idx]
+        if f.mark < 0 {
+            continue
+        }
+        mark = c.trees[module].nodes[f.mark]
+        if std == "" {
+            err(c, mark.start, mark.end, "only the standard library declares `builtin` functions", "remove `builtin`: this is an ordinary function")
+            continue
+        }
+        count = if f.params < 0 then 0 else c.trees[module].nodes[f.params].count
+        mut found = -1
+        for i in 0..registry.count() {
+            e = registry[i]
+            if found < 0 and e.module == std and e.name == f.name and e.params == count {
+                found = i
+            }
+        }
+        if found < 0 {
+            err(c, mark.start, mark.end, "the compiler knows no `{f.name}` with {count} parameters in std.{std}", "add it to crates/check/src/builtins.rs, or remove `builtin`")
+            continue
+        }
+        e = registry[found]
+        if (mark.a == 1) != e.compiler {
+            want = if e.compiler then "fn {f.name}(…) = builtin" else "builtin fn {f.name}(…) {{ … }}"
+            err(c, mark.start, mark.end, "std.{std}'s `{f.name}` is declared `{want}` in the compiler's registry", "make the declaration and crates/check/src/builtins.rs agree")
+            continue
+        }
+        c.known_fns[idx] = e.known
+        c.known_in.push("{e.known} {module}")
+    }
+    kinds = known_types()
+    for (id, d) in types {
+        if d.mark < 0 {
+            continue
+        }
+        mark = c.trees[module].nodes[d.mark]
+        if std == "" {
+            err(c, mark.start, mark.end, "only the standard library declares `builtin` types", "remove `builtin`: this is an ordinary type")
+            continue
+        }
+        match kinds.find(k => k.module == std and k.name == d.name) {
+            none => err(c, mark.start, mark.end, "the compiler knows no type `{d.name}` in std.{std}", "add it to crates/check/src/builtins.rs, or remove `builtin`")
+            k => {
+                c.known_types[k.known] = id
+            }
+        }
+    }
+    if std != "" {
+        for e in registry {
+            if e.module == std and not c.known_in.contains("{e.known} {module}") {
+                err(c, 0, 0, "std.{std}'s `{e.name}` isn't marked `builtin`, which the compiler needs", "mark it, or remove it from crates/check/src/builtins.rs")
+            }
+        }
+        for k in kinds {
+            if k.module == std and k.known not in c.known_types {
+                err(c, 0, 0, "std.{std}'s type `{k.name}` isn't marked `builtin`, which the compiler needs", "{k.known} is in crates/check/src/builtins.rs")
+            }
+        }
+    }
+    c.module = saved
+}
+
 # ---------------------------------------------------------------- entry
 
 # `collected` for one file. The prelude's one type,
@@ -1350,7 +1439,7 @@ export fn collect(src: str, p: Parser, root: int) -> (Collected, Types) {
 export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
     mut t = new_types()
     mut c = new_c([src], [p])
-    prelude = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1, module: 0)]
+    prelude = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1, module: 0, mark: -1)]
     (types, fns) = declarations(c, root, prelude)
     collect_handles(c, t, root, types[1..].map(d => d.name))
     collect_types(c, t, types)
@@ -1380,6 +1469,17 @@ export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
         check_overloads(c, t, group, fns)
     }
     collect_externs(c, t, root)
+    mut marked: [(int, TypeDef)] = []
+    for d in types[1..] {
+        if let id = c.type_ids.get(d.name) {
+            marked.push((id, d))
+        }
+    }
+    mut every: [int] = []
+    for i in 0..fns.count() {
+        every.push(i)
+    }
+    resolve_builtins(c, 0, "", fns, every, marked)
     (c, Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags, diag_modules: c.diag_modules), t)
 }
 
@@ -1402,5 +1502,5 @@ export fn params_once(c: mut C, f: FnDef) {
 export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
     src: srcs[0], p: trees[0], srcs: srcs, trees: trees, module: 0, modules: {}, type_ids: {}, ctor_type: {}, type_names: [], type_modules: [], type_methods: {}, handle_methods: {}, type_sum: [],
     generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: [],
-    handles: [], externs: [], extern_index: {}, links: []
+    handles: [], externs: [], extern_index: {}, links: [], known_fns: {}, known_types: {}, known_in: []
 )

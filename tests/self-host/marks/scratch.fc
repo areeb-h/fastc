@@ -1,0 +1,10 @@
+# A graph of std.json, which scripts/self-host-bodies.sh's fixture run
+# serves with tests/self-host/marks/json_calls.fc appended (ADR 0097
+# section 24).
+import std.json.{encode}
+
+type Point(x: int)
+
+fn main() {
+    print(encode(Point(x: 1)))
+}

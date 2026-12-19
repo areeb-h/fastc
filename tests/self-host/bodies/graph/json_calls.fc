@@ -1,0 +1,26 @@
+# std.json's writers fail only for a float: a value without one can't
+# fail, so the call is caught where it is made; one with a float, or of
+# a type parameter that may be one, still fails.
+import std.json.{encode, encode_only, JsonError}
+
+type Point(x: int, y: int)
+
+type Reading(at: int, value: float)
+
+fn plain(p: Point) -> str = encode(p)
+
+fn listed(ps: [Point]) -> str = encode(ps)
+
+fn floats(r: Reading) -> str fails JsonError = encode(r)?
+
+fn generic[T: Encode](v: T) -> str fails JsonError = encode(v)?
+
+fn chosen(p: Point) -> str = encode_only(p, ["x"])
+
+fn main() {
+    print(plain(Point(x: 1, y: 2)))
+    print(listed([Point(x: 3, y: 4)]))
+    print(floats(Reading(at: 1, value: 2.5)) catch "nan")
+    print(generic(5) catch "no")
+    print(chosen(Point(x: 5, y: 6)))
+}

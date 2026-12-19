@@ -20,9 +20,6 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
     if prog.types.iter().any(|t| matches!(t.body, fastc_syntax::ast::TypeBody::Interface(_))) {
         return Some("interface");
     }
-    if prog.fns.iter().any(|f| f.builtin.is_some()) || prog.types.iter().any(|t| t.builtin.is_some()) {
-        return Some("builtin");
-    }
     let a = |t: &fastc_syntax::ast::TypeDecl| {
         let x = &t.access;
         x.sealed.is_some() || x.opaque.is_some() || x.literal.is_some() || x.without.is_some() || x.layout.is_some() || x.table.is_some() || !t.json.is_empty()
@@ -38,13 +35,30 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
 /// the compiler's std, and the CLI's limits (ADR 0097 section 19). The
 /// repository has no `fastc.toml`, so there are no packages.
 #[allow(dead_code)]
-pub fn load_graph(path: &str) -> Option<fastc_syntax::module_loader::LoadedGraph> {
+pub fn load_graph(path: &str, std: &[fastc_syntax::std_library::StdSource]) -> Option<fastc_syntax::module_loader::LoadedGraph> {
     use fastc_syntax::module_graph::GraphLimits;
-    use fastc_syntax::module_loader::{load, LoadLimits};
+    use fastc_syntax::module_loader::{load_with_std, LoadLimits};
     let limits = LoadLimits { graph: GraphLimits { nodes: 256, edges: 4096, depth: 64 }, source_bytes: 8 * 1024 * 1024 };
     let entry = std::path::Path::new(path);
     let folder = entry.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-    load(folder, std::path::Path::new(entry.file_name()?), limits).ok()
+    load_with_std(folder, std::path::Path::new(entry.file_name()?), limits, std).ok()
+}
+
+/// The std sources the files named after `--std` hold, up to `--`, or
+/// the embedded ones (ADR 0097 section 24: a fixture std reaches the
+/// refusals of a std module that disagrees with the compiler). The
+/// files named after them are returned too.
+#[allow(dead_code)]
+pub fn std_and_files(args: Vec<String>) -> (Vec<fastc_syntax::std_library::StdSource>, Vec<String>) {
+    let Some(end) = args.iter().position(|a| a == "--").filter(|_| args.first().is_some_and(|a| a == "--std")) else {
+        return (fastc_syntax::std_library::STD_SOURCES.to_vec(), args);
+    };
+    let std = args[1..end].iter().map(|path| {
+        let name = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+        let source = std::fs::read_to_string(path).unwrap_or_default();
+        (&*Box::leak(name.into_boxed_str()), &*Box::leak(source.into_boxed_str()))
+    }).collect();
+    (std, args[end + 1..].to_vec())
 }
 
 /// Why a graph is outside SH4 so far: the first module, in graph order,

@@ -154,7 +154,7 @@ A file is skipped for a view, an import or export, a syntax error, an
 mark, or a type clause (`sealed`, `opaque`, `literal`, `without`,
 `layout`, `table`, `json`). Those are later sub-slices' work (imports
 and exports came with SH4e, section 19; `extern` blocks with SH4f's
-first step, section 23).
+first step, section 23; `builtin` marks with its second, section 24).
 
 - `crates/check/examples/decls_dump.rs` prints `fastc_check::selfhost`'s
   declarations: the type table, each signature, the overload groups and
@@ -1379,6 +1379,81 @@ Evidence:
   handles of one name, `out Db?`, a handle or a buffer as a constant's
   type, `[c_int?]`, a handle clashing with a type in a graph, and the
   arguments of a call with the wrong count).
+- The other self-host scripts are unchanged at parity.
+
+### 24. SH4f, second step: `builtin` marks
+
+std declares what the compiler knows by marking it (ADR 0062 section
+4): `builtin fn f(…) { … }` for a function std writes in Fastc,
+`fn f(…) = builtin` for one the compiler writes, `builtin type` for a
+type. builtins.rs resolves each mark to an identity through its
+registry, and the port does the same (`resolve_builtins` in
+`decls.fc`), after the externs in one file and after the overloads in a
+graph, with each refusal: a mark outside std, one the registry doesn't
+list (by std module, name and parameter count) or lists in the other
+form, a type the registry doesn't know, and a registry entry a loaded
+std module leaves unmarked. The registry itself is
+`compiler/check/known.fc`, generated from builtins.rs and kept equal to
+it, entry for entry and in order, by the test
+`the_port_has_the_registry`. A body the compiler writes is a `panic`
+saying so, as lib.rs makes it.
+
+What a call of a known function means is the business of the step that
+ports its domain, but std.json's calls come with this step, since
+std.json is the one module marking functions that no later reason
+skips:
+
+- `scratch_mark()`, `scratch_push(x)` and `scratch_take(T, mark)`, the
+  decoder's scratch stack (scratch.rs), are the builtins `ScratchMark`,
+  `ScratchPush` and `ScratchTake`, with their refusals.
+- `plain_end(s, at)` is the runtime's `Text(JsonPlainEnd)` unless its
+  arguments are reordered.
+- `encode` and the other writers fail only for a float, so a call
+  writing a value that holds no float, nor a type parameter that may be
+  one, is caught where it is made (derive.rs's `only_floats_fail`).
+
+std.log's level functions are checked by log.rs, the fifth step's: in a
+graph holding std.log, a call of `debug`, `info`, `warn` or `error` is
+skipped as `call`. Every other std module marking functions (std.http,
+std.sql and its engines, std.memory, std.secret, std.uuid, std.action,
+std.process through std.secret) is still skipped whole for its type
+clauses, so the step that removes that reason (the third) must keep
+their calls' checks out until it ports them or the step owning them
+does.
+
+The dumps print what marks resolved to, after the externs: `known I
+IDENTITY` for each function and `known-type ID IDENTITY` for each
+type. The registry's refusals only arise in a std module, which a
+corpus can't add, so both dumps now take `--std FILE… --` (the Rust
+one through `load_with_std`): `self-host-decls.sh` also compares
+`tests/self-host/marks/registry.fc` with the fixture std of
+`tests/self-host/marks/fixture_std` (a std.log and a std.secret that
+disagree with the registry in each way it refuses), and
+`self-host-bodies.sh` compares `tests/self-host/marks/scratch.fc` with
+the shipped std, `tests/self-host/marks/json_calls.fc` appended to
+std.json (each wrong call of the scratch stack).
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 781 files (246 skipped), identical
+  types, signatures and 339 diagnostics; 11 more with the fixture std.
+  `self-host-bodies.sh`, 781 files (246 skipped), 3,576 functions
+  checked (104 skipped), identical bodies and 1,447 diagnostics; 9 more
+  with the fixture std. No file is skipped for `builtin` any more:
+  std.json (1,236 lines, 109 of its 110 functions) and std.log are
+  checked, with every file importing only them. The corpus gained
+  `tests/self-host/bodies/graph/json_calls.fc` (writers of values with
+  and without floats, and of a type parameter),
+  `tests/self-host/bodies/graph/logs.fc` (std.log's calls skipped, its
+  functions checked) and `tests/self-host/decls/builtin_marks.fc`
+  (marks outside std, in a file without modules).
+- Mutations: 37 of the port's branches mutated (marks read, the
+  registry match on module, name and count, the form, the unmarked
+  entries, types, the scratch stack, `PlainEnd`, the float-only
+  writers, the `panic` body, the log rule, the dumps' lines); 36
+  caught. The survivor takes the last matching entry instead of the
+  first, which no registry can tell apart while none repeats, so
+  `builtins.rs` now has a test that no entry repeats.
 - The other self-host scripts are unchanged at parity.
 
 ## Consequences

@@ -1,0 +1,17 @@
+# Appended to the shipped std.json by scripts/self-host-bodies.sh's
+# fixture run (ADR 0097 section 24): each wrong call of the decoder's
+# scratch stack, and a reordered call of `plain_end`, which stays a call.
+fn scratch_refusals(xs: [int]) -> int {
+    m = scratch_mark(1)
+    scratch_push()
+    scratch_push(x: 1)
+    7.scratch_push()
+    _a: [int] = scratch_take(int)
+    _b: [int] = scratch_take(xs[0], m)
+    _c: [int] = scratch_take(Missing, m)
+    _d: [int] = scratch_take(int, "m")
+    _e: [int] = scratch_take(int, scratch_mark())
+    _f: [int] = scratch_take(int, missing)
+    scratch_push(1, 2)
+    plain_end(at: 0, s: "text") + plain_end("text", 1)
+}

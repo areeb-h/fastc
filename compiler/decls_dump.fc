@@ -7,7 +7,7 @@
 # A file outside SH4a prints `skip REASON`, decided from its tree by the
 # rule the Rust dump follows on its declarations, in the same order:
 # a view, an import or export, a syntax error, a
-# database or predicate, an interface, a `builtin` mark, a type clause.
+# database or predicate, an interface, a type clause.
 # A file with an import or an export prints its graph's declarations
 # (ADR 0097 section 19): `graph`, its modules, then the graph's types and
 # signatures, each signature naming its module (`fn I M NAME`), and the
@@ -75,6 +75,21 @@ fn declarations(cc: C, c: Collected, t: Types, names: [str], out: mut [str]) {
     }
     if cc.links.count() > 0 {
         out.push("links {cc.links.join(",")}")
+    }
+    # SH4f: the std declarations resolved from `builtin` marks.
+    mut known: [int] = []
+    for (i, _) in cc.known_fns {
+        known.push(i)
+    }
+    for i in known.sort_by(x => x) {
+        out.push("known {i} {cc.known_fns[i]}")
+    }
+    mut types: [(int, str)] = []
+    for (k, id) in cc.known_types {
+        types.push((id, k))
+    }
+    for (id, k) in types.sort_by(x => x) {
+        out.push("known-type {id} {k}")
     }
 }
 

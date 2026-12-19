@@ -44,13 +44,14 @@ is a gate stage and each was last run identical on this branch.
 | Module paths, graph, std and package names | `module_graph.rs`, `std_library.rs`, `packages.rs` | 419 | `compiler/syntax/modules.fc` | 248 | `self-host-modules.sh`: 644 files | — |
 | Symbol resolution | `module_symbols.rs` | 304 | `compiler/syntax/symbols.fc` | 348 | `self-host-symbols.sh`: 644 files | — |
 | Module loader | `module_loader.rs` | 855 | `compiler/syntax/loader.fc` | 681 | `self-host-loader.sh`: 700 cases | faster |
-| Checker: collection (SH4a) | `check/src/lib.rs` (part), `types.rs`, … | — | `compiler/check/decls.fc`, `types.fc` | 1,970 | `self-host-decls.sh`: 772 files (259 skipped) | faster |
-| Checker: collection over module graphs (SH4e's first step) | `module_check.rs` (part), `module_indices.rs`, `qualified.rs` (part) | — | `compiler/check/graph.fc` | 346 | `self-host-decls.sh`: 112 graphs | faster |
-| Checker: bodies (SH4b, SH4c, SH4d) | `expr.rs`, `stmt.rs`, `call.rs`, `args.rs`, `builtins.rs`, `text.rs`, `map.rs`, `record.rs`, `matching.rs`, `unpack.rs`, `tuple_assign.rs`, `lambda.rs`, `generic.rs`, `overload.rs`, `fail.rs`, … | — | `compiler/check/bodies.fc`, `slice.fc` | 7,625 | `self-host-bodies.sh`: 2,068 functions checked, 81 skipped | not yet comparable |
-| Checker: bodies over module graphs and qualified names (SH4e's second and third steps) | `module_check.rs` (part), `qualified.rs`, `call.rs` (part) | — | `compiler/check/bodies.fc` (part), `graph.fc` (part) | — | `self-host-bodies.sh`: 112 graphs | not yet comparable |
+| Checker: collection (SH4a) | `check/src/lib.rs` (part), `types.rs`, … | — | `compiler/check/decls.fc`, `types.fc` | 2,070 | `self-host-decls.sh`: 781 files (246 skipped) | faster |
+| Checker: collection over module graphs (SH4e's first step) | `module_check.rs` (part), `module_indices.rs`, `qualified.rs` (part) | — | `compiler/check/graph.fc` | 364 | `self-host-decls.sh`: 133 graphs | faster |
+| Checker: bodies (SH4b, SH4c, SH4d) | `expr.rs`, `stmt.rs`, `call.rs`, `args.rs`, `builtins.rs`, `text.rs`, `map.rs`, `record.rs`, `matching.rs`, `unpack.rs`, `tuple_assign.rs`, `lambda.rs`, `generic.rs`, `overload.rs`, `fail.rs`, … | — | `compiler/check/bodies.fc`, `slice.fc` | 7,688 | `self-host-bodies.sh`: 3,576 functions checked, 104 skipped | not yet comparable |
+| Checker: bodies over module graphs and qualified names (SH4e's second and third steps) | `module_check.rs` (part), `qualified.rs`, `call.rs` (part) | — | `compiler/check/bodies.fc` (part), `graph.fc` (part) | — | `self-host-bodies.sh`: 133 graphs | not yet comparable |
 | Checker: `extern` blocks (SH4f's first step) | `extern_fn.rs` | 311 | `compiler/check/decls.fc` (part), `bodies.fc` (part) | — | both scripts: no file skipped for `extern` | not yet comparable |
+| Checker: `builtin` marks (SH4f's second step) | `builtins.rs` | 473 | `compiler/check/known.fc`, `decls.fc` (part), `graph.fc` (part), `bodies.fc` (part) | 240 | both scripts, with a fixture std: no file skipped for `builtin` | not yet comparable |
 
-The ported front end is 17,372 lines of Fastc, plus 2,946 lines of
+The ported front end is 17,793 lines of Fastc, plus 2,969 lines of
 dump and benchmark programs.
 
 **Not ported:**
@@ -60,7 +61,7 @@ dump and benchmark programs.
 | View expansion | `syntax/src/ui/` | 2,444 |
 | Test declarations, misc. | `syntax/src/testing.rs`, `lib.rs`, `ui_surface.rs` | 273 |
 | Checker: interfaces and sealed types | `interface.rs`, `interface_key.rs`, `sealed.rs` | 801 |
-| Checker: domain features (SH4f, after its first step) | `route*.rs`, `sql_block.rs`, `table.rs`, `transaction.rs`, `predicate.rs`, `rows.rs`, `log.rs`, `api.rs`, `openapi.rs`, `derive.rs`, `derive/`, `json_options.rs`, `region.rs`, `layout.rs`, `byte_order.rs`, `uuid_literal.rs`, `viewer.rs`, … | ~7,500 |
+| Checker: domain features (SH4f, after its first two steps) | `route*.rs`, `sql_block.rs`, `table.rs`, `transaction.rs`, `predicate.rs`, `rows.rs`, `log.rs`, `api.rs`, `openapi.rs`, `derive.rs`, `derive/`, `json_options.rs`, `region.rs`, `layout.rs`, `byte_order.rs`, `uuid_literal.rs`, `viewer.rs`, … | ~7,500 |
 | Ownership, region, borrow, block and bounds facts (SH5) | `ownership/`, `linear.rs`, `block.rs`, `unread.rs`, `effects.rs` | 4,431 |
 | Suspension and frames (ADR 0107 C1) | `suspension.rs`, `continuation_plan.rs` | 337 |
 | Lowering (SH4g): generic copies, specialization, defunctionalization | `generic.rs` (part), `specialize.rs`, `defunc.rs` | ~900 |

@@ -62,5 +62,16 @@ if ! cmp -s "$out/rust.txt" "$out/fastc.txt"; then
     printf 'self-hosted declarations: %d of %d files differ\n' "$bad" "$total"
     exit 1
 fi
-printf 'self-hosted declarations: %d files (%d skipped), identical types, signatures and %d diagnostics\n' \
-    "$total" "$skipped" "$diags"
+# A std that disagrees with the compiler's registry of `builtin` marks
+# (ADR 0097 section 24), served to both in place of the shipped one.
+fixture_std=(tests/self-host/marks/fixture_std/*.fc)
+"$rust_dump" --std "${fixture_std[@]}" -- tests/self-host/marks/*.fc > "$out/rust-marks.txt"
+"$fastc_dump" --std "${fixture_std[@]}" -- tests/self-host/marks/*.fc > "$out/fastc-marks.txt"
+if ! cmp -s "$out/rust-marks.txt" "$out/fastc-marks.txt"; then
+    { diff -a "$out/rust-marks.txt" "$out/fastc-marks.txt" || true; } | head -40 | sed 's/^/    /'
+    printf 'self-hosted declarations: the fixture std of tests/self-host/marks differs\n'
+    exit 1
+fi
+marks=$(grep -c '^diag' "$out/rust-marks.txt" || true)
+printf 'self-hosted declarations: %d files (%d skipped), identical types, signatures and %d diagnostics; %d with a fixture std\n' \
+    "$total" "$skipped" "$diags" "$marks"

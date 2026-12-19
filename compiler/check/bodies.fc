@@ -3223,6 +3223,10 @@ fn default_fn(b: B, module: int, nm: str) -> int {
 # arguments, then the type the call is `expected` to have; the call
 # runs the copy for them.
 fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [int], named: [NamedArg], start: int, end: int, expected: int, first: bool) -> int {
+    known = b.c.known_fns.get(idx) catch ""
+    if known == "ScratchMark" or known == "ScratchPush" or known == "ScratchTake" {
+        return scratch_call(b, t, known, recv, args, named, start, end)
+    }
     sig = b.col.sigs[idx]
     params = sig.params
     generic = sig.generics.count() > 0
@@ -3462,13 +3466,72 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
     if not mut_args_ok(b, t, idx, nm, hargs, start, end) {
         return broken(b)
     }
+    if binds.count() == 0 and known == "PlainEnd" {
+        # std.json's scan for bytes a string escapes: the runtime's.
+        return mk(b, XBuiltin, t_int(), builtin("Text(JsonPlainEnd)"), 0, 0, 0, hargs)
+    }
     ty = subst(t, call_ty(b, t, idx), binding)
     call = mk(b, XCall, ty, target, 0, 0, 0, hargs)
     if binds.count() == 0 {
-        return call
+        return only_floats_fail(b, t, known, binding, call)
     }
     binds.push(call)
     mk(b, XInline, ty, 0, 0, 0, 0, binds)
+}
+
+# std.json's decoder scratch stack (scratch.rs, ADR 0080): `scratch_mark()`,
+# `scratch_push(x)` and `scratch_take(T, mark)`, std.json's own builtins.
+fn scratch_call(b: mut B, t: mut Types, known: str, recv: int, args: [int], named: [NamedArg], start: int, end: int) -> int {
+    if recv >= 0 or named.count() > 0 {
+        report(b, start, end, "std.json's scratch functions take their arguments by position", "")
+        return broken(b)
+    }
+    if known == "ScratchMark" and args.count() == 0 {
+        return mk(b, XBuiltin, t_int(), builtin("ScratchMark"), 0, 0, 0, [])
+    }
+    if known == "ScratchPush" and args.count() == 1 {
+        x = expr(b, t, args[0], -1)
+        return mk(b, XBuiltin, t_unit(), builtin("ScratchPush"), 0, 0, 0, [x])
+    }
+    if known == "ScratchTake" and args.count() == 2 and node(b, args[0]).kind == Name {
+        tn = node(b, args[0])
+        tname = text(b, tn.a, tn.b)
+        mut c = b.c
+        elem = type_named(c, t, tname, tn.start, tn.end)
+        b.c = c
+        mark = expr(b, t, args[1], t_int())
+        if has_error(t, elem) or has_error(t, ty_of(b, mark)) {
+            return broken(b)
+        }
+        return mk(b, XBuiltin, array_of(t, elem), builtin("ScratchTake"), 0, 0, 0, [mark])
+    }
+    report(b, start, end, "this call to std.json's scratch stack has the wrong arguments", "")
+    broken(b)
+}
+
+# derive.rs's `only_floats_fail`: std.json's writers fail only for a
+# float (NaN or infinite), so a call writing a value without one is
+# caught here, its handler unreachable.
+fn only_floats_fail(b: mut B, t: mut Types, known: str, binding: [int], call: int) -> int {
+    ty = ty_of(b, call)
+    if kind(t, ty) != KFail {
+        return call
+    }
+    writes = [
+        "Encode",
+        "EncodeOnly",
+        "Json",
+        "EncodeFor",
+        "EncodeOnlyFor",
+        "JsonFor"
+    ].contains(known)
+    if not writes or binding.count() == 0 or binding[0] < 0 or holds_any(b.c, t, binding[0], 3) {
+        return call
+    }
+    why = leaf(b, XStr, t_str(), string(b, "a value without a float failed to encode"))
+    panic = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [why])
+    never = stmt_node(b, SExpr, 0, 0, 0, [panic])
+    mk(b, XCatch, kid(t, ty, 0), -1, 1, 0, 0, [call, never])
 }
 
 # args.rs's `lambda_binding`: a function argument whose parameter types
@@ -5062,7 +5125,15 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
     }
     body = node(b, f.body)
     mut out = -1
-    if body.kind != Block {
+    if body.kind == BuiltinBody {
+        # The compiler writes each copy's body (derive.rs); a copy it
+        # doesn't write is never called.
+        ln = line(b, body.start)
+        why = leaf(b, XStr, t_str(), string(b, "`{f.name}` is written by the compiler"))
+        stop = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [why])
+        st = stmt_node(b, SExpr, 0, 0, ln, [stop])
+        out = mk(b, XBlock, 0, ln, 0, 0, 0, [st])
+    } else if body.kind != Block {
         ln = line(b, body.start)
         s = returned(b, t, f.body, true, ln)
         out = mk(b, XBlock, 0, ln, 0, 0, 0, [s])
@@ -5251,7 +5322,11 @@ export fn builtin_names() -> [str] = [
     "Text(ToInt)",
     "Text(ToFloat)",
     "Text(Join)",
-    "Flatten"
+    "Flatten",
+    "ScratchMark",
+    "ScratchPush",
+    "ScratchTake",
+    "Text(JsonPlainEnd)"
 ]
 
 # call.rs's array ends (ADR 0108). `first` and `last` hold the array
