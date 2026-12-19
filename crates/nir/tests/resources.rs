@@ -210,7 +210,7 @@ fn the_verifier_refuses_tuple_errors() {
     g.blocks[b].insts[i].op = Op::TupNew(vec![vals[2], vals[1], vals[0]]);
     refuse(g, "fields of the wrong types", "the tuple's fields");
     // `(left, right, n) = split("abcdef")` in `main`: three takes in a row.
-    let (main, f) = lowered("main");
+    let (_, f) = lowered("main");
     let (b, last) = find(&f, |op| matches!(op, Op::TupGet(_, 2)))[0];
     let i = last - 2;
     let Op::TupGet(t, 0) = f.blocks[b].insts[i].op else { unreachable!() };
@@ -227,6 +227,60 @@ fn the_verifier_refuses_tuple_errors() {
     g.blocks[b].insts.insert(i + 3, fastc_nir::Inst { dst: None, op: Op::Release(t), line: 0 });
     refuse(g, "a tuple released after it is taken apart", "holds no array");
     let mut g = f.clone();
-    fresh(&mut g, NTy::Tup(main as u32));
-    refuse(g, "a tuple of a function returning none", "doesn't return a tuple");
+    fresh(&mut g, NTy::Tup(u32::MAX));
+    refuse(g, "a tuple type never met", "isn't a tuple NIR has");
+}
+
+/// Arrays of tuples: `m.pairs()` gives pairs of the map's key and value
+/// types, `sort_by` sorts an array by keys of a type the C backend
+/// compares, and a tuple's field is one it has. A key array shorter than
+/// what it sorts would have the runtime read past it: the C checks the
+/// counts, so a lowering that pushed one key too few panics.
+#[test]
+fn the_verifier_refuses_pair_and_sort_errors() {
+    use fastc_nir::NTy;
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "pairs").unwrap();
+    let prog = front(&source, "pairs.fc");
+    let lowered = |name: &str| {
+        let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+        let f = lower(&prog, index).unwrap();
+        verify(&f, &prog).unwrap();
+        f
+    };
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+    // `m.pairs().sort_by(p => (-p.1, p.0))`.
+    let f = lowered("ranked");
+    let (b, i) = find(&f, |op| matches!(op, Op::MapPairs(_)))[0];
+    let (sb, si) = find(&f, |op| matches!(op, Op::ArrSortBy(..)))[0];
+    let Op::ArrSortBy(src, keys) = f.blocks[sb].insts[si].op else { unreachable!() };
+    let mut g = f.clone();
+    g.blocks[b].insts[i].dst = Some(keys);
+    refuse(g, "pairs of other types", "pairs of");
+    let mut g = f.clone();
+    let m = fresh(&mut g, NTy::Map(fastc_nir::Scalar::Str, fastc_nir::Scalar::I64));
+    g.blocks[sb].insts[si].op = Op::ArrSortBy(src, m);
+    refuse(g, "keys that aren't an array", "sort_by keys");
+    let mut g = f.clone();
+    g.blocks[sb].insts[si].dst = Some(keys);
+    refuse(g, "a sorted array of the keys' type", "expected");
+    let (fb, fi) = find(&f, |op| matches!(op, Op::Field(..)))[0];
+    let Op::Field(p, _) = f.blocks[fb].insts[fi].op else { unreachable!() };
+    let mut g = f.clone();
+    g.blocks[fb].insts[fi].op = Op::Field(p, 5);
+    refuse(g, "a field past the tuple's", "no field 5");
+    // `words.sort_by(w => w.count())` with the key push left out: the
+    // verifier doesn't count keys, the C does.
+    let index = prog.fns.iter().position(|f| f.name == "by_length").unwrap();
+    let mut g = lowered("by_length");
+    let (pb, pi) = find(&g, |op| matches!(op, Op::ArrPush(..)))[0];
+    g.blocks[pb].insts.remove(pi);
+    verify(&g, &prog).unwrap();
+    let base = fastc_emit_c::emit(&prog, "pairs.fc");
+    let c = splice(&base, &fastc_nir::lower::c_name(&prog.fns[index]), &to_c(&g, &prog)).unwrap();
+    let run = build_and_run(&c, "pairs-short-keys");
+    assert_eq!(run.code, Some(101), "{run:?}");
+    assert!(run.stderr.contains("sort_by: 0 keys for 7 values"), "{}", run.stderr);
 }

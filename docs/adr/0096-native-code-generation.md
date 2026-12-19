@@ -14,7 +14,8 @@
   `all` and `print` of several values, section 15) and the builtins
   slice (section 16) implemented the same way; resource parity with the
   C backend's counters (section 17) checked by a test, and maps (section
-  18) and tuples (section 19) implemented the same way.
+  18), tuples (section 19) and arrays of tuples (section 20)
+  implemented the same way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -868,6 +869,70 @@ hand, once. Reach: **77 of 140**, up from 74. The refusals left are led
 by arrays of types NIR lacks (19, six of them `m.pairs()`'s tuples),
 `print` of an array (6), sum type and `[u32]` parameters (4 each) and
 regions (3).
+
+### 20. NB0 arrays of tuples, `m.pairs()` and `sort_by`
+
+Six functions were refused at `m.pairs()`'s tuples after section 19,
+all of them `pairs().sort_by(…)`. Arrays of tuples need a tuple to have
+a C type of its own, not section 19's "what this function returns", so
+`NTy::Tup` now names a tuple type, by its place in a table of the tuple
+types met (`tup_id`), and its C struct is the one the C backend writes,
+by the name it gives it. The C backend now tells its names
+(`fastc_emit_c::names`: each tuple type's struct and each `sort_by` key
+type's comparison, in the order emission meets them, so the same as the
+C it writes); nothing else in it changed. With that:
+
+- tuple values other than `let` locals are registers of their own: a
+  loop variable or lambda parameter over an array of tuples, an element
+  (`ps[0]`), a tuple parameter (borrowed, as a record is). `Field` reads
+  their fields, lent where section 17's element reads are; taken apart
+  by `(a, b) = ps[0]`, an owned one is moved out as section 19's calls
+  are.
+- arrays of tuples (`NTy::ArrTup`): literals, `push`, indexing and
+  `for (k, v) in …`, with the C backend's descriptor (`tup0_ty`) and its
+  retain and release (`tup0_ret`, `tup0_rel`).
+- `m.pairs()` is `fc_map_pairs` (`MapPairs`).
+- `xs.sort_by(f)` is the C backend's sort: the source read in place, one
+  key per element pushed in order, then `fc_arr_sort_by` with the C
+  backend's comparison for the key type, the keys released
+  (`ArrSortBy`). The runtime reads a key for each element; the C NIR
+  writes checks the counts first and panics if they differ, so that
+  doesn't rest on the lowering. A test drops the key push from a lowered
+  function: the verifier accepts it and the program panics with
+  `sort_by: 0 keys for 7 values`.
+- a call written through its `__into` version in a line (section 16)
+  may now take a borrowed array or tuple too, as the C backend's do.
+
+The verifier's rules for these are in `crates/nir/src/tuples.rs`: pairs
+of the map's key and value types, keys of a type the C backend compares
+(scalars, and tuples of them), the sorted array of the source's type,
+and a field the tuple has. Still refused: loops directly over a map's
+entries (unchanged), optional tuples, comparing tuples, records and
+narrowed `[int]` as keys, and tuples holding maps.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 51 programs (two new: `pairs`,
+and `panic_sort_by`, a NaN key compared during the sort), all lowered
+functions behaving as the C backend alone, in release and debug builds,
+and section 17's parity test passing; in `pairs.fc` all 11 functions
+(allocations, bytes and peak equal; 109 retains and 147 releases against
+132 and 161). Writing `print(top(words))` through `top_fn__into` closed
+the one gap the parity test found, a string allocated that the C
+backend writes straight into the line. A new test corrupts lowered
+code: pairs of the wrong types, keys that aren't an array, a sorted
+array of the keys' type, and a field past the tuple's; each is refused.
+Reach: **83 of 140**, up from 77: the six `main`s of
+`applications/expense_report`, `applications/ledger`,
+`collections/word_frequency`, `playground/03_wordcount`,
+`recipes/inventory` and `recipes/reconciliation`. Each gave the same
+output as the C backend alone in release and debug builds, by hand,
+once. Four allocated the same (and retained less); `word_frequency` and
+`03_wordcount` allocated twice more (104 bytes), because NIR builds the
+array for `for w in text.words()` where the C backend walks the words in
+place. That lowering predates this slice (these functions stopped
+earlier before), and no test program has it; it is the next gap to
+close, as a word loop in place or a refusal. The refusals left are led
+by arrays of types NIR lacks (13), `print` of an array (6), sum type and
+`[u32]` parameters (4 each) and regions (3).
 
 ## Consequences
 

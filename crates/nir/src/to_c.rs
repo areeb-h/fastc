@@ -25,13 +25,11 @@ fn c_ty(prog: &HProgram, t: NTy) -> String {
         NTy::I64 => "int64_t".into(),
         NTy::Bool => "bool".into(),
         NTy::F64 => "double".into(),
-        NTy::ArrI64 | NTy::ArrF64 | NTy::ArrBool | NTy::ArrStr | NTy::ArrRec(_) | NTy::ArrNarrow(_) => "FcArr *".into(),
+        NTy::ArrI64 | NTy::ArrF64 | NTy::ArrBool | NTy::ArrStr | NTy::ArrRec(_) | NTy::ArrTup(_) | NTy::ArrNarrow(_) => "FcArr *".into(),
         NTy::Str => "FcStr *".into(),
         NTy::Rec(id) => format!("{}_t", rec_c(prog, id)),
         NTy::Res(index) => res_c(prog, index as usize),
-        // A failing function's tuple is its result's ok value.
-        NTy::Tup(index) if prog.fns[index as usize].errs.is_some() => format!("__typeof__({}.u.ok)", call_c(prog, index as usize)),
-        NTy::Tup(index) => format!("__typeof__({})", call_c(prog, index as usize)),
+        NTy::Tup(id) => format!("{}_t", tup_c(id)),
         NTy::Opt(t) => format!("struct nir_opt_{}", opt_name(t)),
         NTy::Map(..) => "FcMap *".into(),
     }
@@ -63,11 +61,40 @@ fn call_c(prog: &HProgram, index: usize) -> String {
         .params
         .iter()
         .map(|&p| match crate::lower::param_ty(prog, &f.locals[p].ty).expect("callable") {
-            t @ NTy::Rec(_) => format!("({}){{0}}", c_ty(prog, t)),
+            t @ (NTy::Rec(_) | NTy::Tup(_)) => format!("({}){{0}}", c_ty(prog, t)),
             _ => "0".to_owned(),
         })
         .collect();
     format!("{}({})", c_name(f), zeros.join(", "))
+}
+
+thread_local! {
+    /// The C backend's names for the program [`to_c`] is writing, while
+    /// it writes a function with tuples in it.
+    static NAMES: std::cell::RefCell<Option<fastc_emit_c::Names>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A tuple type's C stem, as the C backend names it (in the order it
+/// meets tuple types): `tup0` for `tup0_t`, `tup0_ret`, `tup0_rel` and
+/// `tup0_ty`.
+fn tup_c(id: u32) -> String {
+    let t = tup_ty(id).expect("verified");
+    NAMES.with(|n| n.borrow().as_ref().and_then(|n| n.anon.get(&t).cloned())).expect("the C backend names every tuple type it meets")
+}
+
+/// The C backend's comparison of `sort_by` keys of type `t`: `kcmp0`
+/// and so on, in the order it meets key types.
+fn key_cmp(t: NTy) -> String {
+    use fastc_check::hir::Ty;
+    let ty = match t {
+        NTy::I64 => Ty::Int,
+        NTy::F64 => Ty::Float,
+        NTy::Bool => Ty::Bool,
+        NTy::Str => Ty::Str,
+        NTy::Tup(id) => tup_ty(id).expect("verified"),
+        _ => unreachable!("verified: a key type"),
+    };
+    NAMES.with(|n| n.borrow().as_ref().and_then(|n| n.key_cmps.get(&ty).cloned())).expect("the C backend compares every key type it sorts by")
 }
 
 /// A record's C stem: `P` for `P_t`, `P_ret`, `P_rel` and `P_ty`.
@@ -88,6 +115,7 @@ fn desc(prog: &HProgram, t: NTy) -> String {
         NTy::Bool => "&fc_t_bool".into(),
         NTy::Str => "&fc_t_str".into(),
         NTy::Rec(id) => format!("&{}_ty", rec_c(prog, id)),
+        NTy::Tup(id) => format!("&{}_ty", tup_c(id)),
         _ => unreachable!("an element type"),
     }
 }
@@ -111,11 +139,7 @@ fn retain(prog: &HProgram, t: NTy, v: &str) -> String {
         NTy::Str => format!("fc_str_retain({v})"),
         NTy::Rec(id) => format!("{}_ret({v})", rec_c(prog, id)),
         NTy::Map(..) => format!("fc_map_retain({v})"),
-        NTy::Tup(index) => {
-            let fields = tup_fields(prog, index).expect("verified");
-            let rets: Vec<String> = fields.iter().enumerate().filter(|(_, t)| t.is_ref()).map(|(k, &t)| format!("c.f{k} = {};", retain(prog, t, &format!("c.f{k}")))).collect();
-            format!("({{ {} c = {v}; {} c; }})", c_ty(prog, t), rets.join(" "))
-        }
+        NTy::Tup(id) => format!("{}_ret({v})", tup_c(id)),
         t if t.is_arr() => format!("fc_arr_retain({v})"),
         _ => v.to_owned(),
     }
@@ -127,11 +151,7 @@ fn release(prog: &HProgram, t: NTy, v: &str) -> String {
         NTy::Str => format!("fc_str_release({v})"),
         NTy::Rec(id) => format!("{}_rel({v})", rec_c(prog, id)),
         NTy::Map(..) => format!("fc_map_release({v})"),
-        NTy::Tup(index) => {
-            let fields = tup_fields(prog, index).expect("verified");
-            let rels: Vec<String> = fields.iter().enumerate().filter(|(_, t)| t.is_ref()).map(|(k, &t)| format!("{};", release(prog, t, &format!("({v}).f{k}")))).collect();
-            if rels.is_empty() { "(void)0".to_owned() } else { format!("{{ {} }}", rels.join(" ")) }
-        }
+        NTy::Tup(id) => format!("{}_rel({v})", tup_c(id)),
         t if t.is_arr() => format!("fc_arr_release({v})"),
         _ => "(void)0".to_owned(),
     }
@@ -209,6 +229,18 @@ fn c_float(v: f64) -> String {
 /// The function's C definition, signature included, under the name the C
 /// backend gives it.
 pub fn to_c(f: &NFn, prog: &HProgram) -> String {
+    let tuples = f.regs.iter().any(|t| matches!(t, NTy::Tup(_) | NTy::ArrTup(_) | NTy::Res(_))) || f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(i.op, Op::ArrSortBy(..)));
+    if tuples {
+        NAMES.with(|n| *n.borrow_mut() = Some(fastc_emit_c::names(prog)));
+    }
+    let s = function(f, prog);
+    if tuples {
+        NAMES.with(|n| *n.borrow_mut() = None);
+    }
+    s
+}
+
+fn function(f: &NFn, prog: &HProgram) -> String {
     let hf = &prog.fns[f.hir];
     let res = f.err.map(|_| res_c(prog, f.hir));
     let ret = match &res {
@@ -483,6 +515,16 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram, lits: &std::collections::HashSet<Re
         Op::MapHas(m, k) => format!("fc_map_contains({m}, &{k})"),
         Op::MapLen(m) => format!("(int64_t){m}->len"),
         Op::MapList(m, values) => format!("fc_map_{}({m})", if *values { "values" } else { "keys" }),
+        Op::MapPairs(m) => {
+            let t = f.ty(inst.dst.expect("MapPairs has a result")).elem().expect("verified");
+            format!("fc_map_pairs({m}, {})", desc(prog, t))
+        }
+        // The runtime reads a key for every element: checked here, so
+        // that rests on no lowering.
+        Op::ArrSortBy(a, keys) => {
+            let cmp = key_cmp(f.ty(*keys).elem().expect("verified"));
+            format!("({{ if ({keys}->len != {a}->len) fc_panic({at}, \"sort_by: %zu keys for %zu values\", (size_t){keys}->len, (size_t){a}->len); fc_arr_sort_by({a}, {keys}, {cmp}, {at}); }})")
+        }
         Op::ArrShare(a) if lits.contains(a) => a.to_string(),
         Op::ArrShare(a) => retain(prog, f.ty(*a), &a.to_string()),
         Op::Move(a) => a.to_string(),
@@ -506,6 +548,11 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram, lits: &std::collections::HashSet<Re
         Op::TupGet(a, k) => {
             // Moved out: the tuple is taken apart whole (verified).
             format!("({a}).f{k}")
+        }
+        Op::Field(a, k) if matches!(f.ty(*a), NTy::Tup(_)) => {
+            let t = f.ty(inst.dst.expect("Field has a result"));
+            let read = format!("({a}).f{k}");
+            if lent(inst) { read } else { retain(prog, t, &read) }
         }
         Op::Field(a, k) => {
             let NTy::Rec(id) = f.ty(*a) else { unreachable!("verified") };

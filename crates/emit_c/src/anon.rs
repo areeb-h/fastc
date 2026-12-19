@@ -34,6 +34,11 @@ impl Anon {
     pub(crate) fn with_canonical(canonical: bool) -> Self {
         Self { canonical, ..Self::default() }
     }
+
+    /// Every unnamed type named so far, in the order named.
+    pub(crate) fn list(&self) -> &[Ty] {
+        &self.list
+    }
 }
 
 // Versioned prefix encoding: sequences carry arity and nominal references

@@ -49,8 +49,8 @@ impl Lower<'_> {
         Ok(r)
     }
 
-    /// `m.get(k)`, `k in m`, `m.count()`, `m.keys()` and `m.values()`.
-    /// (`m.pairs()` gives tuples, which NIR lacks.)
+    /// `m.get(k)`, `k in m`, `m.count()`, `m.keys()`, `m.values()` and
+    /// `m.pairs()`.
     pub(super) fn map_builtin(&mut self, op: MapOp, args: &[HExpr], t: NTy) -> R<Reg> {
         let (m, rest) = args.split_first().ok_or_else(|| Unsupported("a map builtin without its map".into()))?;
         let mv = self.arr_expr(m)?;
@@ -63,6 +63,7 @@ impl Lower<'_> {
             }
             (MapOp::Count, []) => self.def(t, Op::MapLen(mv.reg)),
             (MapOp::Keys | MapOp::Values, []) => self.def(t, Op::MapList(mv.reg, op == MapOp::Values)),
+            (MapOp::Pairs, []) => self.def(t, Op::MapPairs(mv.reg)),
             _ => return no(format!("the map builtin {op:?}")),
         };
         self.done(mv);

@@ -1,8 +1,10 @@
 //! Tuples. A tuple local is held as one register per field, as if each
-//! field were its own local; `(a, b) = pair` reads them. Only where a
-//! tuple crosses a call (a result, or a call giving one) is it a value of
-//! its own ([`NTy::Tup`]), built by [`Op::TupNew`] and taken apart at
-//! once by [`Op::TupGet`]. Tuple parameters, arrays of tuples, optional
+//! field were its own local; `(a, b) = pair` reads them. A tuple crossing
+//! a call (a result, or a call giving one) is a value of its own
+//! ([`NTy::Tup`]), built by [`Op::TupNew`] and taken apart at once by
+//! [`Op::TupGet`]. Other tuple values (loop variables, lambda
+//! parameters, elements of arrays of tuples) are registers of their own,
+//! their fields read with [`Op::Field`], as are tuple parameters. Optional
 //! tuples and comparisons of tuples stay on the C backend.
 
 use super::*;
@@ -25,7 +27,7 @@ impl Lower<'_> {
         }
         match &e.kind {
             HExprKind::Tuple(items) => items.iter().map(|x| self.elem(x)).collect(),
-            HExprKind::Local(id) => {
+            HExprKind::Local(id) if self.tuples.contains_key(id) || !self.locals.contains_key(id) => {
                 let Some(regs) = self.tuples.get(id).cloned() else { return no("a tuple local read before it is set") };
                 Ok(regs
                     .into_iter()
@@ -39,23 +41,49 @@ impl Lower<'_> {
                 if self.prog.fns[*index].errs.is_some() {
                     return no("a tuple from a call that can fail, without `?`");
                 }
-                let t = self.call(e, Some(NTy::Tup(*index as u32)))?.expect("a call with a result");
+                let tt = nir_ty(self.prog, &e.ty).ok_or_else(|| Unsupported(format!("a value of type {:?}", e.ty)))?;
+                let t = self.call(e, Some(tt))?.expect("a call with a result");
                 Ok(self.unpack(t))
             }
             HExprKind::Try(inner) => {
-                let HExprKind::Call(index, _) = &inner.kind else { return no("a `?` on a tuple that isn't a call's") };
-                let t = self.try_value(inner, Some(NTy::Tup(*index as u32)))?.expect("a value");
+                let HExprKind::Call(..) = &inner.kind else { return no("a `?` on a tuple that isn't a call's") };
+                let tt = nir_ty(self.prog, &e.ty).ok_or_else(|| Unsupported(format!("a value of type {:?}", e.ty)))?;
+                let t = self.try_value(inner, Some(tt))?.expect("a value");
                 Ok(self.unpack(t))
             }
-            other => no(format!("tuple expression {}", variant(&format!("{other:?}")))),
+            // A tuple value (a loop variable, an element, …): an owned
+            // one is taken apart, a borrowed one's fields read.
+            _ => {
+                let v = self.arr_expr(e)?;
+                if v.temp {
+                    return Ok(self.unpack(v.reg));
+                }
+                let fields = tup_fields(self.prog, self.tup_id_of(v.reg)?).expect("a tuple NIR has");
+                Ok(fields.into_iter().enumerate().map(|(k, ft)| self.def(ft, Op::Field(v.reg, k))).collect())
+            }
         }
+    }
+
+    /// The tuple type of a register, or a refusal.
+    fn tup_id_of(&self, r: Reg) -> R<u32> {
+        match self.out.ty(r) {
+            NTy::Tup(id) => Ok(id),
+            t => no(format!("a tuple held as {t:?}")),
+        }
+    }
+
+    /// A tuple expression as one owned value ([`NTy::Tup`]) of type `t`,
+    /// for an element or a call's argument.
+    pub(super) fn tuple_value(&mut self, e: &HExpr, t: NTy) -> R<Reg> {
+        let vals = self.tuple(e)?;
+        Ok(self.def(t, Op::TupNew(vals)))
     }
 
     /// Every field of a call's tuple, moved out in order: the tuple ends
     /// with the last.
     fn unpack(&mut self, t: Reg) -> Vec<Reg> {
-        let NTy::Tup(index) = self.out.ty(t) else { unreachable!("a tuple register") };
-        let fields = tup_fields(self.prog, index).expect("callable");
+        let NTy::Tup(id) = self.out.ty(t) else { unreachable!("a tuple register") };
+        let fields = tup_fields(self.prog, id).expect("callable");
         fields.into_iter().enumerate().map(|(k, ft)| self.def(ft, Op::TupGet(t, k))).collect()
     }
 
@@ -65,6 +93,14 @@ impl Lower<'_> {
         if let Some(regs) = self.tuple_local(base) {
             let r = *regs.get(k).ok_or_else(|| Unsupported("a field past a tuple's".into()))?;
             return Ok(self.def(t, if t.is_ref() { Op::ArrShare(r) } else { Op::Copy(r) }));
+        }
+        // A tuple value read in place, as a record's field is.
+        if !matches!(base.kind, HExprKind::Tuple(_) | HExprKind::Call(..) | HExprKind::Try(_)) {
+            let b = self.arr_expr(base)?;
+            self.tup_id_of(b.reg)?;
+            let r = self.def(t, Op::Field(b.reg, k));
+            self.done(b);
+            return Ok(r);
         }
         let regs = self.tuple(base)?;
         let mut out = None;
@@ -115,7 +151,8 @@ impl Lower<'_> {
 
     /// The tuple this function returns, built from `e`.
     pub(super) fn tuple_result(&mut self, e: &HExpr) -> R<Reg> {
+        let t = nir_ty(self.prog, &e.ty).ok_or_else(|| Unsupported(format!("a value of type {:?}", e.ty)))?;
         let vals = self.tuple(e)?;
-        Ok(self.def(NTy::Tup(self.out.hir as u32), Op::TupNew(vals)))
+        Ok(self.def(t, Op::TupNew(vals)))
     }
 }

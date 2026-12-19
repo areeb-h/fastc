@@ -1,0 +1,77 @@
+fn counts(words: [str]) -> {str: int} {
+    mut m: {str: int} = {}
+    for w in words {
+        m[w] = (m.get(w) catch 0) + 1
+    }
+    m
+}
+
+fn ranked(words: [str]) -> [(str, int)] {
+    m = counts(words)
+    m.pairs().sort_by(p => (-p.1, p.0))
+}
+
+fn alphabetical(words: [str]) -> [(str, int)] {
+    counts(words).pairs().sort_by(p => p.0)
+}
+
+fn top(words: [str]) -> str {
+    ps = ranked(words)
+    "{ps[0].0}={ps[0].1}"
+}
+
+fn weights() -> [(int, float)] {
+    mut ws = [(1, 0.5), (2, 1.5)]
+    ws.push((3, 2.5))
+    ws
+}
+
+fn weighted() -> float {
+    mut t = 0.0
+    for (k, w) in weights() {
+        t += k.to_float() * w
+    }
+    t
+}
+
+fn longest(words: [str]) -> int {
+    mut best = 0
+    for p in alphabetical(words) {
+        n = p.0.count() * p.1
+        if n > best {
+            best = n
+        }
+    }
+    best
+}
+
+fn by_length(words: [str]) -> [str] {
+    words.sort_by(w => w.count())
+}
+
+fn label(p: (str, int)) -> str = "{p.0}#{p.1}"
+
+fn first(ps: [(str, int)]) -> (str, int) = ps[0]
+
+fn main() {
+    words = ["b", "a", "cc", "b", "a", "b", "dd"]
+    for (w, n) in ranked(words) {
+        print("{w} {n}")
+    }
+    for p in alphabetical(words) {
+        print("{p.0}:{p.1}")
+    }
+    print(top(words))
+    print(weighted())
+    print(longest(words))
+    for w in by_length(words) {
+        print(w)
+    }
+    t = ("y", 4)
+    print(label(("x", 3)), label(t))
+    for p in ranked(words) {
+        print(label(p))
+    }
+    (w, n) = first(alphabetical(words))
+    print(w, n)
+}

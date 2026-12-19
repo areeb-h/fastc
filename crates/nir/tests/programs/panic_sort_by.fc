@@ -1,0 +1,10 @@
+fn keyed(xs: [(str, float)]) -> [(str, float)] {
+    xs.sort_by(p => (p.1 / p.1, p.0))
+}
+
+fn main() {
+    xs = [("a", 1.0), ("b", 0.0), ("c", 2.0)]
+    for (s, x) in keyed(xs) {
+        print("{s} {x}")
+    }
+}

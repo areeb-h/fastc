@@ -13,7 +13,11 @@ impl Lower<'_> {
         };
         let temp = |reg| ArrVal { reg, temp: true };
         Ok(match &e.kind {
+            // A tuple local set by `let` is a register per field: a value
+            // of it is built from them.
+            HExprKind::Local(_) if self.tuple_local(e).is_some() => temp(self.tuple_value(e, t)?),
             HExprKind::Local(id) => ArrVal { reg: self.local(*id)?, temp: false },
+            HExprKind::Tuple(_) => temp(self.tuple_value(e, t)?),
             HExprKind::Call(..) => temp(self.call(e, Some(t))?.expect("a call with a result")),
             HExprKind::Array(items) => {
                 let r = self.literal(t, items.len());
@@ -96,14 +100,21 @@ impl Lower<'_> {
                         && h.ty == Ty::Str
                         && self.writers.contains(index)
                         && self.prog.fns[*index].errs.is_none()
-                        && args.iter().all(|a| matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str)) =>
+                        && args.iter().all(|a| matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str) || self.is_ref(&a.ty)) =>
                 {
                     if !callable(self.prog, *index) {
                         return no(format!("a call to `{}`, outside the subset", self.prog.fns[*index].name));
                     }
                     let mut regs = vec![];
                     for a in args {
-                        regs.push(self.value(a, held)?);
+                        if self.is_ref(&a.ty) {
+                            // Borrowed for the call.
+                            let v = self.arr_expr(a)?;
+                            held.push(v);
+                            regs.push(v.reg);
+                        } else {
+                            regs.push(self.value(a, held)?);
+                        }
                     }
                     out.push(Piece::Call(*index, regs));
                 }

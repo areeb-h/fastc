@@ -55,7 +55,10 @@
 //! `m.values()` ([`Op::MapEmpty`] to [`Op::MapRemove`]). The tuples slice
 //! adds tuple locals (a register per field), tuple results
 //! ([`NTy::Tup`], [`Op::TupNew`]) and calls giving them, taken apart at
-//! once ([`Op::TupGet`]). Anything else is refused with a reason, and that
+//! once ([`Op::TupGet`]). The arrays of tuples slice adds tuple values
+//! (loop variables, elements, lambda results) read with [`Op::Field`],
+//! arrays of them ([`NTy::ArrTup`]), `m.pairs()` ([`Op::MapPairs`]) and
+//! `sort_by` ([`Op::ArrSortBy`]). Anything else is refused with a reason, and that
 //! function stays on the C backend.
 //!
 //! # Ownership
@@ -135,14 +138,18 @@ pub enum NTy {
     /// map retains its own copy when it inserts one), and values moved
     /// in, as the C backend passes them to the runtime.
     Map(Scalar, Scalar),
-    /// The tuple `HProgram::fns[index]` returns ([`tup_fields`]), as a C
-    /// struct of the C backend's: owned and released like a record (its
-    /// release releases its string, array and record fields). A tuple
-    /// local is held as one register per field instead; this type is
-    /// only for a tuple crossing a call, made by [`Op::TupNew`] to be
-    /// returned or given by the call, and taken apart by [`Op::TupGet`]
-    /// (so it is never released: its fields are).
+    /// A tuple type, by its index in a table of the tuple types met so
+    /// far ([`tup_id`], [`tup_fields`]): a C struct of the C backend's,
+    /// named as it names it (`fastc_emit_c::names`), owned and released
+    /// like a record (its release releases its string, array and record
+    /// fields), read with [`Op::Field`]. A tuple local set by `let` or
+    /// `=` is held as one register per field instead; a value of this
+    /// type is a tuple crossing a call ([`Op::TupNew`], taken apart by
+    /// [`Op::TupGet`]), a loop variable or lambda parameter, or an
+    /// element.
     Tup(u32),
+    /// An array of that tuple.
+    ArrTup(u32),
     /// An `[int]` local stored in fewer bytes, as the C backend stores it
     /// when the checker's `narrow_local_arrays` finds every value pushed
     /// in range and every use an indexed read or a push. Its elements
@@ -245,6 +252,7 @@ impl NTy {
             NTy::ArrBool => Some(NTy::Bool),
             NTy::ArrStr => Some(NTy::Str),
             NTy::ArrRec(id) => Some(NTy::Rec(id)),
+            NTy::ArrTup(id) => Some(NTy::Tup(id)),
             NTy::ArrNarrow(_) => Some(NTy::I64),
             _ => None,
         }
@@ -267,6 +275,7 @@ impl NTy {
             NTy::Bool => Some(NTy::ArrBool),
             NTy::Str => Some(NTy::ArrStr),
             NTy::Rec(id) => Some(NTy::ArrRec(id)),
+            NTy::Tup(id) => Some(NTy::ArrTup(id)),
             _ => None,
         }
     }
@@ -283,6 +292,10 @@ pub fn nir_ty(prog: &fastc_check::hir::HProgram, t: &fastc_check::hir::Ty) -> Op
             Ty::Float => Some(NTy::F64),
             Ty::Bool => Some(NTy::Bool),
             Ty::Str => Some(NTy::Str),
+            Ty::Tuple(ts) => {
+                let ok = ts.iter().all(|t| go(prog, t, seen).is_some_and(|t| !matches!(t, NTy::Map(..))));
+                ok.then(|| NTy::Tup(tup_id(t)))
+            }
             Ty::Map(k, v) => {
                 let key = Scalar::of(go(prog, k, seen)?).filter(|k| matches!(k, Scalar::I64 | Scalar::Str))?;
                 Some(NTy::Map(key, Scalar::of(go(prog, v, seen)?)?))
@@ -311,20 +324,40 @@ pub fn nir_ty(prog: &fastc_check::hir::HProgram, t: &fastc_check::hir::Ty) -> Op
 
 /// What a call to `prog.fns[index]` gives when it succeeds: `Some(None)`
 /// for unit, its NIR type, and for a tuple of NIR types (none of them a
-/// map) [`NTy::Tup`]`(index)`; None if NIR lacks it.
+/// map) [`NTy::Tup`]; None if NIR lacks it.
 pub fn result_ty(prog: &fastc_check::hir::HProgram, index: usize) -> Option<Option<NTy>> {
-    use fastc_check::hir::Ty;
     match &prog.fns[index].ret {
-        Ty::Unit => Some(None),
-        Ty::Tuple(_) => tup_fields(prog, index as u32).map(|_| Some(NTy::Tup(index as u32))),
+        fastc_check::hir::Ty::Unit => Some(None),
         t => nir_ty(prog, t).map(Some),
     }
 }
 
-/// The field types of the tuple `prog.fns[index]` returns; None if it
-/// returns something else, or a field NIR lacks (or a map).
-pub fn tup_fields(prog: &fastc_check::hir::HProgram, index: u32) -> Option<Vec<NTy>> {
-    let fastc_check::hir::Ty::Tuple(ts) = &prog.fns.get(index as usize)?.ret else { return None };
+/// The tuple types met so far, for [`NTy::Tup`]: a type means the same
+/// in every program (its record references are read against the
+/// program at hand), so one table serves them all.
+static TUPLES: std::sync::Mutex<Vec<fastc_check::hir::Ty>> = std::sync::Mutex::new(Vec::new());
+
+/// The index of a tuple type in the table, added if new.
+pub fn tup_id(t: &fastc_check::hir::Ty) -> u32 {
+    let mut ts = TUPLES.lock().unwrap_or_else(|e| e.into_inner());
+    match ts.iter().position(|x| x == t) {
+        Some(i) => i as u32,
+        None => {
+            ts.push(t.clone());
+            ts.len() as u32 - 1
+        }
+    }
+}
+
+/// The tuple type at `id` in the table.
+pub fn tup_ty(id: u32) -> Option<fastc_check::hir::Ty> {
+    TUPLES.lock().unwrap_or_else(|e| e.into_inner()).get(id as usize).cloned()
+}
+
+/// A tuple type's field types; None if `id` isn't one, or a field is a
+/// type NIR lacks (or a map).
+pub fn tup_fields(prog: &fastc_check::hir::HProgram, id: u32) -> Option<Vec<NTy>> {
+    let fastc_check::hir::Ty::Tuple(ts) = tup_ty(id)? else { return None };
     ts.iter().map(|t| nir_ty(prog, t).filter(|t| !matches!(t, NTy::Map(..)))).collect()
 }
 
@@ -634,6 +667,14 @@ pub enum Op {
     /// `m.keys()`, or `m.values()` with the flag: a new owned array, in
     /// insertion order.
     MapList(Reg, bool),
+    /// `m.pairs()`: a new owned array of (key, value) tuples, in
+    /// insertion order.
+    MapPairs(Reg),
+    /// `xs.sort_by(…)`: a new owned array of `xs`'s elements ordered by
+    /// `keys` (one per element, computed by the lambda), stably, compared
+    /// as `<` compares them (the C backend's `fc_arr_sort_by` with its
+    /// comparison for the key type).
+    ArrSortBy(Reg, Reg),
     /// `m.remove(k)` on an owned map: the removed value as an
     /// [`NTy::Opt`].
     MapRemove(Reg, Reg),
@@ -764,6 +805,7 @@ impl fmt::Display for NFn {
             NTy::Opt(_) => "opt",
             NTy::Map(..) => "map",
             NTy::Tup(_) => "tuple",
+            NTy::ArrTup(_) => "[tuple]",
             NTy::ArrNarrow(_) => "[i64 narrow]",
         };
         let params: Vec<String> = self.params.iter().map(|&p| format!("{p}: {}", ty(self.ty(p)))).collect();

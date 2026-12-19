@@ -212,7 +212,7 @@ impl Lower<'_> {
         Ok(())
     }
 
-    /// `xs.map(f)`, `filter`, `reduce`, `any` and `all` with a lambda, as
+    /// `xs.map(f)`, `filter`, `reduce`, `any`, `all` and `sort_by` with a lambda, as
     /// the loop of [`Self::elements`] (the C backend's unfused loop: each
     /// lambda runs on every element in order, and `any` and `all` stop at
     /// the first that decides). A lambda's parameters are locals; its body
@@ -313,6 +313,34 @@ impl Lower<'_> {
                     Ok(())
                 })?;
                 Ok(r)
+            }
+            (Each::SortBy, &[x]) => {
+                // As the C backend sorts: a key per element, computed in
+                // order with the source read in place, then the source's
+                // elements copied out in key order (a new array).
+                // A temporary is nobody else's to change.
+                if matches!(arr.kind, HExprKind::Local(_)) && changes(arr, body) {
+                    return no("a sort_by whose key changes what it sorts");
+                }
+                let kt = nir_ty(self.prog, &body.ty).and_then(|k| k.array_of()).ok_or_else(|| Unsupported(format!("sort_by keys of type {:?}", body.ty)))?;
+                let v0 = self.arr_expr(arr)?;
+                if !self.out.ty(v0.reg).is_arr() || self.out.ty(v0.reg) != t {
+                    return no("a sort_by of something other than its result's array");
+                }
+                let n = self.def(NTy::I64, Op::ArrLen(v0.reg));
+                let keys = self.def(kt, Op::ArrNewCap(n));
+                // Released by a `return` or `?` inside the lambda.
+                self.scopes.push([keys].into_iter().chain(v0.temp.then_some(v0.reg)).collect());
+                self.elements(ArrVal { reg: v0.reg, temp: false }, false, Some(x), &mut |l, _| {
+                    let k = l.elem(body)?;
+                    l.emit(None, Op::ArrPush(keys, k));
+                    Ok(())
+                })?;
+                self.scopes.pop();
+                let out = self.def(t, Op::ArrSortBy(v0.reg, keys));
+                self.emit(None, Op::Release(keys));
+                self.done(v0);
+                Ok(out)
             }
             _ => no(format!("{op:?} with a lambda")),
         }

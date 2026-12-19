@@ -65,6 +65,26 @@ use fastc_syntax::ast::FmtSpec;
 use anon::Anon;
 use c::*;
 
+/// The C names `emit` gives the program's unnamed types (`tup1` for
+/// `tup1_t` and `tup1_ty`, `opt0`, …) and its `sort_by` key comparisons
+/// (`kcmp0`), which it numbers in the order it meets them. For code
+/// spliced into `emit`'s output (`crates/nir`, research): the program is
+/// emitted once, with `emit`'s options, and the names it used recorded.
+pub struct Names {
+    pub anon: HashMap<Ty, String>,
+    pub key_cmps: HashMap<Ty, String>,
+}
+
+thread_local! {
+    static NAMES: RefCell<Option<Names>> = const { RefCell::new(None) };
+}
+
+pub fn names(prog: &HProgram) -> Names {
+    NAMES.with(|n| *n.borrow_mut() = Some(Names { anon: HashMap::new(), key_cmps: HashMap::new() }));
+    let _ = emit(prog, "names");
+    NAMES.with(|n| n.borrow_mut().take()).expect("set above")
+}
+
 /// The functions that get an `__into` version (writer.rs) when the whole
 /// program is emitted at once, as `emit` does: a call to one as an
 /// argument of `print` or a hole of an interpolation writes through it.
@@ -400,6 +420,14 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         for f in required { let _ = writeln!(protos, "extern {};", g.signature(f)); }
     }
     let types = format!("{}{}", extern_call::handle_defs(prog), g.types());
+    // Every name is given by now; `names` asked for them.
+    NAMES.with(|n| {
+        if let Some(n) = n.borrow_mut().as_mut() {
+            let list = g.anon.borrow().list().to_vec();
+            n.anon = list.iter().map(|t| (t.clone(), g.anon(t))).collect();
+            n.key_cmps = g.key_cmps.clone();
+        }
+    });
     if partition.is_some_and(|(owners, unit)| owners[prog.main] != unit) {
         return format!("{}#include \"fastc/rt.h\"\n\n{types}{}\n{protos}\n{}{}", prelude(prog, options), g.statics, g.out, extern_call::extern_checks(prog));
     }

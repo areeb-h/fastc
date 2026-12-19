@@ -356,7 +356,12 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                 | Op::MapLen(_)
                 | Op::MapList(..)
                 | Op::MapRemove(..) => crate::maps::types(f, i).map_err(|e| VerifyError(format!("{at}: {e}")))?,
-                Op::TupNew(_) | Op::TupGet(..) => crate::tuples::types(f, prog, i).map_err(|e| VerifyError(format!("{at}: {e}")))?,
+                Op::TupNew(_) | Op::TupGet(..) | Op::MapPairs(_) | Op::ArrSortBy(..) => crate::tuples::types(f, prog, i).map_err(|e| VerifyError(format!("{at}: {e}")))?,
+                Op::Field(a, k) if matches!(ty(*a), NTy::Tup(_)) => {
+                    let NTy::Tup(id) = ty(*a) else { unreachable!() };
+                    let Some(&t) = tup_fields(prog, id).expect("checked above").get(*k) else { return bad(format!("{at}: no field {k}")) };
+                    want_dst(Some(t))?;
+                }
                 Op::Field(a, k) | Op::SetField(a, k, _) => {
                     let NTy::Rec(id) = ty(*a) else { return bad(format!("{at}: {a} is {:?}, expected a record", ty(*a))) };
                     let Some(&t) = rec_fields(prog, id).expect("checked above").get(*k) else { return bad(format!("{at}: no field {k}")) };
@@ -474,7 +479,8 @@ pub fn used(op: &Op) -> Vec<Reg> {
         Op::MapSet(m, k, v) => vec![*m, *k, *v],
         Op::MapAccumulate(m, k, a, b) => vec![*m, *k, *a, *b],
         Op::MapAt(m, k) | Op::MapKey(m, k) | Op::MapGet(m, k) | Op::MapHas(m, k) | Op::MapRemove(m, k) => vec![*m, *k],
-        Op::MapLen(m) | Op::MapList(m, _) => vec![*m],
+        Op::MapLen(m) | Op::MapList(m, _) | Op::MapPairs(m) => vec![*m],
+        Op::ArrSortBy(a, keys) => vec![*a, *keys],
         Op::Bin(_, a, b, _) | Op::Cmp(_, a, b) => vec![*a, *b],
         Op::Call(_, args) => args.clone(),
         Op::ArrLen(a) => vec![*a],
