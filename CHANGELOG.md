@@ -287,6 +287,12 @@
 - Self-hosting SH4e, third step: qualified names. The checker port now
   checks `module.f(…)`, `module.Circle(…)` and `module.Dot` with every
   refusal Rust makes, so no function is skipped for modules.
+- Self-hosting SH4f, first step: `extern` blocks (ADR 0097 §23, which
+  also orders SH4f's steps). The checker port now collects handles, C
+  functions and constants with their boundary types and every refusal
+  Rust makes, and checks calls into C, lent buffers and handles in
+  bodies and module graphs, so no file is skipped for `extern` and the
+  std modules io, fs, math, crypto and net are checked.
 
 ### Documentation
 

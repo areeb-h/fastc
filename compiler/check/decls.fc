@@ -12,9 +12,9 @@
 # (crates/syntax/src/defaults.rs) after its functions.
 
 import syntax.lexer.{Diag}
-import syntax.parser.{Parser, Node, N, type_name}
+import syntax.parser.{Parser, Node, N, type_name, plain_text}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, TyParam, new_types, intern, param_ty, array_of, opt_of, map_of, tuple_of, fn_of, fail_of, user_of, kind, kid, kids, param_of, needs_drop, name, has_error, ordered, mentions, in_errors, lacks, held_by_value, head, error_set, canonical_errors, subst, bound_named, bound_names, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.types.{Types, TK, TyParam, new_types, intern, param_ty, array_of, opt_of, map_of, tuple_of, fn_of, fail_of, user_of, kind, kid, kids, param_of, needs_drop, name, has_error, ordered, mentions, in_errors, lacks, held_by_value, head, error_set, canonical_errors, subst, bound_named, bound_names, fixed_names, handle_of, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 
 export type Member(name: str, ty: int)
 
@@ -48,6 +48,28 @@ export type TypeDef(name: str, start: int, end: int, generics: int, body: int, m
 # and its names it doesn't export.
 export type MScope(path: str, file: str, fns: {str: int}, types: {str: int}, ctors: {str: int}, private: [str])
 
+# A handle type of an `extern` block (hir.rs's `HHandle`, ADR 0042): its
+# module, what it holds in C, whether that is an integer, and the C
+# function that closes it.
+export type HHandle(name: str, module: int, repr: str, int: bool, drop: str)
+
+# A type at the C boundary (boundary.rs's `CType`): its C spelling, the
+# type Fastc code sees, and how it crosses, a `ck_` number.
+export type CType(c: str, ty: int, kind: int)
+
+# A C function or constant (boundary.rs's `HExtern`); `rets` holds its
+# result, or nothing for `void`.
+export type HExtern(name: str, konst: bool, params: [CType], rets: [CType])
+
+# How a boundary type crosses (boundary.rs's `CKind`), by number.
+export fn ck_scalar() -> int = 0
+export fn ck_cstr() -> int = 1
+export fn ck_bytes() -> int = 2
+export fn ck_bytes_mut() -> int = 3
+export fn ck_handle() -> int = 4
+export fn ck_out() -> int = 5
+export fn ck_names() -> [str] = ["Scalar", "Cstr", "Bytes", "BytesMut", "Handle", "Out"]
+
 export type Collected(
     types: [HType], generics: [[TyParam]], sigs: [Sig], fns: [FnDef], overloads: {int: [int]}, diags: [Diag], diag_modules: [int]
 )
@@ -72,6 +94,8 @@ export type C(
     # The functions each type's module exports, which its values take as
     # methods (lib.rs's `type_methods`); none in one file.
     type_methods: {int: {str: int}},
+    # The same for each handle type (`handle_methods`).
+    handle_methods: {int: {str: int}},
     type_sum: [bool],
     generics: [[TyParam]],
     types: [HType],
@@ -83,7 +107,13 @@ export type C(
     map_keys: [(int, int, int, int)],
     diags: [Diag],
     # Each diagnostic's module (lib.rs's `diagnostic_files`).
-    diag_modules: [int]
+    diag_modules: [int],
+    # `extern` blocks' handles, C functions and libraries (ADR 0042);
+    # `extern_index` names the current module's C functions.
+    handles: [HHandle],
+    externs: [HExtern],
+    extern_index: {str: int},
+    links: [str]
 )
 
 fn node(c: C, id: int) -> Node = c.p.nodes[id]
@@ -293,7 +323,7 @@ fn drops_written(c: C, id: int, drop: [bool]) -> bool {
         TName => {
             nm = type_name(c.src, n)
             k = type_id_of(c, nm)
-            nm == "str" or (k >= 0 and drop[k])
+            nm == "str" or handle_id(c, nm) >= 0 or (k >= 0 and drop[k])
         }
         _ => false
     }
@@ -382,7 +412,7 @@ fn holds(c: C, t: mut Types, id: int, which: int, seen: mut [int]) -> bool {
     }
 }
 
-fn holds_any(c: C, t: mut Types, id: int, which: int) -> bool {
+export fn holds_any(c: C, t: mut Types, id: int, which: int) -> bool {
     mut seen: [int] = []
     holds(c, t, id, which, seen)
 }
@@ -762,6 +792,10 @@ export fn type_named(c: mut C, t: mut Types, nm: str, start: int, end: int) -> i
     if k >= 0 {
         return bare_user_ty(c, t, k, start, end)
     }
+    h = handle_id(c, nm)
+    if h >= 0 {
+        return handle_of(t, h)
+    }
     help = match nm {
         "string" | "String" => "the string type is `str`"
         "number" => "fastc has `int` and `float`"
@@ -1039,6 +1073,269 @@ export fn check_overloads(c: mut C, t: Types, group: [int], fns: [FnDef]) {
     c.module = 0
 }
 
+# --------------------------------------------------------- extern blocks
+
+# The `Extern` blocks among the declarations of the tree at `root`.
+fn extern_blocks(c: C, root: int) -> [int] {
+    mut out: [int] = []
+    top = node(c, root)
+    for i in 0..top.count {
+        d = child(c, root, i)
+        if node(c, d).kind == Extern {
+            out.push(d)
+        }
+    }
+    out
+}
+
+# The handle type `nm` names in the current module, or -1
+# (extern_fn.rs's `handle_id`).
+export fn handle_id(c: C, nm: str) -> int {
+    for i in 0..c.handles.count() {
+        h = c.handles[i]
+        if h.module == c.module and h.name == nm {
+            return i
+        }
+    }
+    -1
+}
+
+# The handle types the current module's `extern` blocks declare, before
+# any type naming one is read; `names` are the module's own types
+# (`collect_handles`).
+export fn collect_handles(c: mut C, t: mut Types, root: int, names: [str]) {
+    for block in extern_blocks(c, root) {
+        hs = child(c, block, 2)
+        for i in 0..node(c, hs).count {
+            hid = child(c, hs, i)
+            h = node(c, hid)
+            nm = c.src[h.a..h.b]
+            if handle_id(c, nm) >= 0 or names.contains(nm) {
+                err(c, h.a, h.b, "`{nm}` is declared twice", "rename one of them")
+                continue
+            }
+            r = child(c, hid, 0)
+            rn = node(c, r)
+            mut repr = ""
+            mut int = false
+            if rn.kind == HPtr {
+                repr = "{c.src[rn.start..rn.end]} *"
+            } else {
+                ty_id = child(c, r, 0)
+                (cname, ty) = scalar(c, ty_id)
+                if cname == "" or not is_integer(ty) {
+                    tn = node(c, ty_id)
+                    written = type_text(c, ty_id)
+                    err(c, tn.start, tn.end, "a handle holds a pointer or an integer, not {written}", "write `type {nm} = ptr name drop close` or `type {nm} = c_int drop close`")
+                    continue
+                }
+                repr = cname
+                int = true
+            }
+            d = node(c, child(c, hid, 1))
+            c.handles.push(HHandle(name: nm, module: c.module, repr: repr, int: int, drop: c.src[d.start..d.end]))
+            t.handle_names.push(nm)
+        }
+    }
+}
+
+fn is_integer(ty: int) -> bool = ty == t_int() or (ty >= t_fixed(0) and ty <= t_fixed(6))
+
+# A C scalar type's C spelling and Fastc type, or "" (`scalar`).
+fn scalar(c: C, id: int) -> (str, int) {
+    n = node(c, id)
+    if n.kind != TName {
+        return ("", t_error())
+    }
+    match type_name(c.src, n) {
+        "i8" => ("int8_t", t_fixed(0))
+        "i16" => ("int16_t", t_fixed(1))
+        "i32" => ("int32_t", t_fixed(2))
+        "i64" => ("int64_t", t_int())
+        "byte" => ("uint8_t", t_fixed(3))
+        "u16" => ("uint16_t", t_fixed(4))
+        "u32" => ("uint32_t", t_fixed(5))
+        "u64" => ("uint64_t", t_fixed(6))
+        "c_int" => ("int", t_fixed(2))
+        "c_uint" => ("unsigned int", t_fixed(5))
+        "c_long" => ("long", t_int())
+        "c_ulong" => ("unsigned long", t_fixed(6))
+        "size_t" => ("size_t", t_fixed(6))
+        "ssize_t" => ("ssize_t", t_int())
+        "c_double" => ("double", t_float())
+        "bool" => ("bool", t_bool())
+        _ => ("", t_error())
+    }
+}
+
+# A type as written, for diagnostics (`type_text`).
+fn type_text(c: C, id: int) -> str {
+    n = node(c, id)
+    match n.kind {
+        TName => type_name(c.src, n)
+        TOpt => "{type_text(c, child(c, id, 0))}?"
+        TArray => "[{type_text(c, child(c, id, 0))}]"
+        _ => "this type"
+    }
+}
+
+# Where a boundary type is: a parameter taken in (0), `mut` (1) or `out`
+# (2), a result (3), or a constant's type (4).
+fn p_in() -> int = 0
+fn p_mut() -> int = 1
+fn p_out() -> int = 2
+fn p_result() -> int = 3
+fn p_const() -> int = 4
+
+# The C type the boundary type at `id` names at `pos`, or an error
+# saying what to write (`c_type`).
+fn c_type(c: mut C, t: mut Types, id: int, pos: int) -> CType? {
+    n = node(c, id)
+    bytes = array_of(t, t_fixed(3))
+    is_bytes = n.kind == TArray and node(c, child(c, id, 0)).kind == TName and type_name(c.src, node(c, child(c, id, 0))) == "byte"
+    optional = n.kind == TOpt
+    inner = if optional then child(c, id, 0) else id
+    nm = if node(c, inner).kind == TName then type_name(c.src, node(c, inner)) else ""
+    h = handle_id(c, nm)
+    if pos == p_mut() {
+        if is_bytes {
+            return CType(c: "void *", ty: bytes, kind: ck_bytes_mut())
+        }
+        err(c, n.start, n.end, "only a byte buffer can be `mut`", "write `buf: mut [byte]`: C may write up to its length")
+        return none
+    }
+    if pos == p_out() {
+        if h >= 0 {
+            return CType(c: "{c.handles[h].repr} *", ty: wrapped(t, handle_of(t, h), optional), kind: ck_out())
+        }
+        err(c, n.start, n.end, "only a handle can be `out`", "declare a handle with `type Db = ptr sqlite3 drop sqlite3_close`")
+        return none
+    }
+    if optional and pos != p_result() {
+        help = if pos == p_const() then "a constant is always there" else "C can't be given `none`; pass a value"
+        written = type_text(c, inner)
+        err(c, n.start, n.end, "{written} can't be optional here", help)
+        return none
+    }
+    if pos == p_in() and is_bytes {
+        return CType(c: "const void *", ty: bytes, kind: ck_bytes())
+    }
+    if pos == p_in() and nm == "cstr" {
+        return CType(c: "const char *", ty: t_str(), kind: ck_cstr())
+    }
+    if pos == p_result() and nm == "cstr" {
+        return CType(c: "const char *", ty: wrapped(t, bytes, optional), kind: ck_cstr())
+    }
+    if pos != p_const() and h >= 0 {
+        return CType(c: c.handles[h].repr, ty: wrapped(t, handle_of(t, h), optional), kind: ck_handle())
+    }
+    if optional {
+        written = type_text(c, inner)
+        err(c, n.start, n.end, "{written} can't be optional", "only a cstr or a handle result can be `?`, for NULL")
+        return none
+    }
+    (cname, ty) = scalar(c, id)
+    if cname != "" {
+        return CType(c: cname, ty: ty, kind: ck_scalar())
+    }
+    (message, help) = refusal(c, id, is_bytes, pos)
+    err(c, n.start, n.end, message, help)
+    none
+}
+
+# Why the boundary type at `id` can't cross into C at `pos`, and what to
+# write instead.
+fn refusal(c: C, id: int, is_bytes: bool, pos: int) -> (str, str) {
+    n = node(c, id)
+    written = if n.kind == TName then type_name(c.src, n) else ""
+    if written == "int" {
+        return ("C's int is 32 bits, but fastc's int is 64", "write c_int for C's int, or i64 for int64_t")
+    }
+    if written == "float" {
+        return ("fastc's float is C's double", "write c_double")
+    }
+    if written == "str" {
+        return ("a string crosses into C as cstr", "write cstr: C gets a NUL-terminated string for the call")
+    }
+    if is_bytes and pos == p_result() {
+        return ("a C function can't return a buffer", "pass one in as `mut [byte]` for C to fill")
+    }
+    if pos == p_const() {
+        return ("a constant is a C scalar, not {type_text(c, id)}", "like c_int or c_double")
+    }
+    ("{type_text(c, id)} can't cross into C", "C functions take C scalars (c_int, size_t, c_double, …), cstr, [byte] and handles")
+}
+
+fn wrapped(t: mut Types, ty: int, optional: bool) -> int = if optional then opt_of(t, ty) else ty
+
+# The C functions and constants the current module's `extern` blocks
+# declare, in its scope `extern_index`, and the libraries they link
+# (`collect_externs`).
+export fn collect_externs(c: mut C, t: mut Types, root: int) {
+    for block in extern_blocks(c, root) {
+        ls = child(c, block, 1)
+        for i in 0..node(c, ls).count {
+            lib = plain_text(c.p, node(c, child(c, ls, i)).a)
+            # Sorted, each once.
+            if not c.links.contains(lib) {
+                c.links.push(lib)
+                c.links.sort()
+            }
+        }
+        ks = child(c, block, 3)
+        for i in 0..node(c, ks).count {
+            kid_id = child(c, ks, i)
+            k = node(c, kid_id)
+            if let ty = c_type(c, t, child(c, kid_id, 0), p_const()) {
+                e = HExtern(name: c.src[k.a..k.b], konst: true, params: [], rets: [ty])
+                declare_extern(c, e, k.a, k.b)
+            }
+        }
+        fs = child(c, block, 4)
+        for i in 0..node(c, fs).count {
+            fid = child(c, fs, i)
+            f = node(c, fid)
+            mut params: [CType] = []
+            for j in 0..f.count - 1 {
+                e = node(c, child(c, fid, j))
+                if let ty = c_type(c, t, child(c, child(c, fid, j), 0), e.a) {
+                    params.push(ty)
+                }
+            }
+            r = child(c, fid, f.count - 1)
+            mut rets: [CType] = []
+            mut ok = true
+            if node(c, r).kind != Missing {
+                match c_type(c, t, r, p_result()) {
+                    none => {
+                        ok = false
+                    }
+                    ty => {
+                        rets.push(ty)
+                    }
+                }
+            }
+            if ok and params.count() == f.count - 1 {
+                e = HExtern(name: c.src[f.a..f.b], konst: false, params: params, rets: rets)
+                declare_extern(c, e, f.a, f.b)
+            }
+        }
+    }
+}
+
+fn declare_extern(c: mut C, e: HExtern, start: int, end: int) {
+    if e.name == "print" or e.name == "eprint" or e.name == "panic" {
+        err(c, start, end, "`{e.name}` is a builtin, so it can't be redefined", "")
+        return
+    }
+    if e.name in c.fn_index or e.name in c.extern_index {
+        err(c, start, end, "`{e.name}` is declared twice", "rename one of them")
+        return
+    }
+    c.extern_index[e.name] = c.externs.count()
+    c.externs.push(e)
+}
+
 # ---------------------------------------------------------------- entry
 
 # `collected` for one file. The prelude's one type,
@@ -1055,6 +1352,7 @@ export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
     mut c = new_c([src], [p])
     prelude = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1, module: 0)]
     (types, fns) = declarations(c, root, prelude)
+    collect_handles(c, t, root, types[1..].map(d => d.name))
     collect_types(c, t, types)
     for i in 0..fns.count() {
         f = fns[i]
@@ -1081,6 +1379,7 @@ export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
         group = c.overloads[first]
         check_overloads(c, t, group, fns)
     }
+    collect_externs(c, t, root)
     (c, Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags, diag_modules: c.diag_modules), t)
 }
 
@@ -1101,6 +1400,7 @@ export fn params_once(c: mut C, f: FnDef) {
 
 # A checker over modules with these sources and trees, the first current.
 export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
-    src: srcs[0], p: trees[0], srcs: srcs, trees: trees, module: 0, modules: {}, type_ids: {}, ctor_type: {}, type_names: [], type_modules: [], type_methods: {}, type_sum: [],
-    generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: []
+    src: srcs[0], p: trees[0], srcs: srcs, trees: trees, module: 0, modules: {}, type_ids: {}, ctor_type: {}, type_names: [], type_modules: [], type_methods: {}, handle_methods: {}, type_sum: [],
+    generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: [],
+    handles: [], externs: [], extern_index: {}, links: []
 )

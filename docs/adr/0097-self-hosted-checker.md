@@ -152,7 +152,9 @@ order:
 A file is skipped for a view, an import or export, a syntax error, an
 `extern` block, a database or predicate, an interface, a `builtin`
 mark, or a type clause (`sealed`, `opaque`, `literal`, `without`,
-`layout`, `table`, `json`). Those are later sub-slices' work.
+`layout`, `table`, `json`). Those are later sub-slices' work (imports
+and exports came with SH4e, section 19; `extern` blocks with SH4f's
+first step, section 23).
 
 - `crates/check/examples/decls_dump.rs` prints `fastc_check::selfhost`'s
   declarations: the type table, each signature, the overload groups and
@@ -1289,6 +1291,94 @@ Evidence:
   survivors can't change output: the fallback of `tag_of`, since a
   record's one case has its type's name, and the sum-type help reached
   by records, since a record's name is its constructor first.
+- The other self-host scripts are unchanged at parity.
+
+### 23. SH4f design, and its first step: `extern` blocks
+
+SH4f ports the domain features: what the skip rule still keeps out of
+the port, whole files at a time. Before it, 293 of the repository's
+767 files were skipped: 119 for an `extern` block, 63 for syntax
+errors (the parser goldens, compared by the parser and diagnostics
+scripts), 45 for a type clause, 35 for a `builtin` mark, 20 that
+don't load, 6 for an interface, 2 views, 2 databases and 1 module the
+symbol pass refuses. Its steps go in the order that unlocks the most
+files, each removing one reason from the skip rule on both sides:
+
+1. `extern` blocks: handles, the C boundary types, C functions and
+   constants, and calls to them (ADR 0042). Five std modules (io,
+   fs, math, crypto, net) have nothing else to skip.
+2. `builtin` marks: the std functions and types the checker knows by
+   name (builtins.rs's `Known`), which the rest of std needs.
+3. Type clauses: `sealed`, `opaque`, `literal`, `without`, `layout`,
+   `table` and `json`.
+4. Interfaces and their conformance.
+5. Logs and the panic holes still skipped per function.
+6. Regions, std.memory blocks and std.bytes methods.
+7. JSON reading and writing, and `derive`.
+8. Routes, guards and the API description.
+9. SQL, databases, transactions and tables.
+10. Views.
+
+The functions still skipped one at a time (`method`, `panic-holes`,
+`region`, `call`, `targs`) go with the step that ports what they use.
+
+The first step ports extern_fn.rs. Collection (`decls.fc`) reads the
+tree's `Extern` blocks: `collect_handles` registers each handle before
+any type naming one is read (refusing a name declared twice, or a
+representation that is neither a pointer nor an integer scalar), and
+`collect_externs`, after the signatures, gives each C function and
+constant its boundary types (`c_type`, with each of Rust's refusals:
+`mut` only for a byte buffer, `out` only for a handle, `?` only on a
+`cstr` or handle result, and Fastc's `int`, `float`, `str` and
+buffers told what to write instead) and the libraries to link, sorted
+and once each. A handle resolves as a type after the program's own
+(`type_named`), drops, and is printed by its own name (`Types`'s
+`handle_names`). In a graph, each module's handles are collected
+before the graph's types and its C functions into a scope of its own
+(`Scopes.externs`, switched in by `enter`): C functions are never
+exported, but a handle's module's exported functions are its methods
+(`handle_methods`, reached by `owning`).
+
+Bodies (`bodies.fc`) check a C constant written as a name and a C
+function called by position (`extern_call`, the new `XExternCall`):
+a constant called, a wrong argument count (not counting `out`
+parameters, whose handles come back after the result, in a tuple when
+there are several), a named argument, and a `mut [byte]` argument that
+isn't a `mut` local (`lent_buffer`). A handle has no equality, so
+comparing values that hold one is refused, by `==` and by
+`.contains()`, and a handle is no map key.
+
+Both dumps print what collection made, after the overload groups:
+`handle I NAME module=M repr=R int=B drop=F`, `extern I NAME[ const]
+(KIND:C:TYPE, …) -> KIND:C:TYPE` (or `-`) and `links a,b`, and a body
+prints a call as `extern-call I ARGS`.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 772 files (259 skipped), identical
+  types, signatures and 231 diagnostics, 112 graphs among them.
+  `self-host-bodies.sh`, 772 files (259 skipped), 2,068 functions
+  checked (81 skipped), identical bodies and 1,312 diagnostics; 112
+  graphs (from 89: graphs importing std.io, std.fs, std.math,
+  std.crypto and std.net now load), 655 of their functions checked
+  (35 skipped) and 102 diagnostics. No file is
+  skipped for `extern` any more; the repository's own files went from
+  1,726 functions checked to 2,054. The corpus gained
+  `tests/self-host/decls/externs.fc` (every boundary type and refusal,
+  handles declared twice or holding a float, a builtin's name, a name
+  declared twice, links repeated and out of order),
+  `tests/self-host/decls/graph/handle_clash.fc` (a handle named like
+  its module's type),
+  `tests/self-host/bodies/externs.fc` (constants, `out` results, lent
+  buffers, handle equality and keys, each call refusal) and
+  `tests/self-host/bodies/graph/handles.fc` with `lib/conn.fc` (a
+  handle's methods through optionals and arrays, two modules' handles
+  of one name, and each module's C names its own).
+- Mutations of `decls.fc`, `graph.fc` and `bodies.fc`: 45 of 45
+  caught, 7 of them after the corpus grew for them (two modules'
+  handles of one name, `out Db?`, a handle or a buffer as a constant's
+  type, `[c_int?]`, a handle clashing with a type in a graph, and the
+  arguments of a call with the wrong count).
 - The other self-host scripts are unchanged at parity.
 
 ## Consequences

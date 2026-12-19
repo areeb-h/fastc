@@ -115,6 +115,7 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             "variant {n.a} {parts.join(" ")}"
         }
         XCall => "call {callee(h, t, n.a)} {list(h, t, n)}"
+        XExternCall => "extern-call {n.a} {list(h, t, n)}"
         XPush => "push {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
         XAppend => "append {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
         XPop => "pop {place_text(h, t, kid(h, n, 0))}"

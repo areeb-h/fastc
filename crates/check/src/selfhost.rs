@@ -87,6 +87,19 @@ fn decl_lines(c: &Checker<'_>, names: &[String]) -> String {
     for g in groups {
         out.push_str(&format!("overload {}\n", g.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")));
     }
+    // SH4f: the handles and C functions of `extern` blocks (ADR 0042).
+    for (i, h) in c.handles.iter().enumerate() {
+        out.push_str(&format!("handle {i} {} module={} repr={} int={} drop={}\n", h.name, h.module, esc(&h.repr), h.int, h.drop));
+    }
+    let boundary = |t: &CType| format!("{:?}:{}:{}", t.kind, esc(&t.c), ty(&t.ty));
+    for (i, e) in c.externs.iter().enumerate() {
+        let params = e.params.iter().map(boundary).collect::<Vec<_>>().join(", ");
+        let ret = e.ret.as_ref().map_or("-".to_string(), boundary);
+        out.push_str(&format!("extern {i} {}{} ({params}) -> {ret}\n", e.name, if e.konst { " const" } else { "" }));
+    }
+    if !c.links.is_empty() {
+        out.push_str(&format!("links {}\n", c.links.join(",")));
+    }
     out
 }
 
@@ -372,6 +385,7 @@ fn expr(e: &HExpr) -> String {
             HHandler::Block(b, None) => format!("{{{}}}", inline_block(b)),
             HHandler::Block(b, Some(v)) => format!("{{{} => {}}}", inline_block(b), expr(v)),
         }),
+        HExprKind::ExternCall(idx, args) => format!("extern-call {idx} {}", list(args)),
         // Later sub-slices' forms: a function using them is skipped.
         other => format!("later {}", format!("{other:?}").split(['(', ' ', '{']).next().unwrap_or("")),
     };

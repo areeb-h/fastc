@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
 import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported_in, resolve_type, map_key, type_named, missing_bounds, bound_help, not_exported_help}
+import check.decls.{C, Collected, FnDef, Member, err, reported_in, resolve_type, map_key, type_named, missing_bounds, bound_help, not_exported_help, holds_any, ck_bytes_mut, ck_out}
 import check.graph.{Scopes}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -100,6 +100,7 @@ export type HK = XInt
     | XTry
     | XCatch
     | SRaise
+    | XExternCall
 
 # One node. `a`, `b` and `c` by kind: an int's value; a float's or a
 # string's entry in `strs`; a bool's 0 or 1; a local's number; the
@@ -130,7 +131,8 @@ export type HK = XInt
 # function value, its lambda; `XLambdaArg` a lambda given for a
 # specialized parameter (hir.rs's `Lambda`). `XCallParam` calls
 # parameter `a` of function type (kids the arguments), and `XCallFn` a
-# function value (kids the value, then the arguments). `line` is a
+# function value (kids the value, then the arguments). `XExternCall`
+# calls C function or constant `a` (ADR 0042), kids its arguments. `line` is a
 # statement's line. Expressions have a type in `ty`.
 export type HN(kind: HK, ty: int, a: int, b: int, c: int, line: int, first: int, count: int)
 
@@ -2594,6 +2596,12 @@ fn name_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     if b.c.ctor_type.contains(nm) {
         return bare_ctor(b, t, nm, n.start, n.end, expected)
     }
+    # A C constant (ADR 0042).
+    ext = b.c.extern_index.get(nm) catch -1
+    if ext >= 0 and b.c.externs[ext].konst {
+        e = b.c.externs[ext]
+        return leaf(b, XExternCall, if e.rets.count() > 0 then e.rets[0].ty else t_error(), ext)
+    }
     if b.c.fn_index.contains(nm) {
         return named_fn_value(b, t, nm, n.start, n.end)
     }
@@ -2759,9 +2767,12 @@ fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
         return broken(b)
     }
     holds = holds_any_fn(b, t, xt)
-    if holds or (not ordering and lacks(t, xt, b_eq())) {
+    handle = holds_any(b.c, t, xt, 1)
+    if holds or handle or (not ordering and lacks(t, xt, b_eq())) {
         if holds {
             report(b, n.start, n.end, "{name(t, xt)} values can't be compared", "two functions have no meaningful equality (ADR 0008)")
+        } else if handle {
+            report(b, n.start, n.end, "{name(t, xt)} values can't be compared", "a handle owns a C resource; two handles have no meaningful equality")
         } else {
             report(b, n.start, n.end, "{name(t, xt)} values can't be compared: a type parameter here has no `Eq`", "add the constraint: `[T: Eq]`")
         }
@@ -2801,10 +2812,12 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
     }
     local = lookup(b, nm)
+    ext = b.c.extern_index.get(nm) catch -1
     # Functions declared with `fn` take arguments by name too (ADR 0055);
     # an unknown name's labels are read, and the error says it's unknown.
-    unknown = local < 0 and not declared and not builtin
-    named_ok = unknown or (local < 0 and declared)
+    # C functions take them by position.
+    unknown = local < 0 and ext < 0 and not declared and not builtin
+    named_ok = unknown or (local < 0 and ext < 0 and declared)
     mut by_position = true
     mut args: [int] = []
     mut named: [NamedArg] = []
@@ -2820,7 +2833,7 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
             report(b, an.start, an.end, "an argument by position can't follow a named one", "put the arguments by position first")
             by_position = false
         } else {
-            why = if spread then "`...` is for building records" else if local >= 0 then "a function value takes its arguments by position" else "built-in functions take their arguments by position"
+            why = if spread then "`...` is for building records" else if local >= 0 then "a function value takes its arguments by position" else if ext >= 0 then "a C function takes its arguments by position" else "built-in functions take their arguments by position"
             (at, to) = if an.a >= 0 then (an.a, an.b) else (an.start, an.end)
             report(b, at, to, "`{nm}` takes its arguments by position", why)
             by_position = false
@@ -2842,6 +2855,9 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
         b.locals[local].used = true
         callee = leaf(b, XLocal, b.locals[local].ty, local)
         return call_value(b, t, callee, "`{nm}`", args, n.start, n.end)
+    }
+    if ext >= 0 and not builtin {
+        return extern_call(b, t, ext, args, n.start, n.end)
     }
     if declared and not builtin {
         idx = b.c.fn_index[nm]
@@ -2881,6 +2897,70 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     }
     help = unknown_fn_help(b, nm)
     report(b, n.a, n.b, "`{nm}` is not a known function", help)
+    broken(b)
+}
+
+# `f(args…)` for C function `idx` (extern_fn.rs's `extern_call`, ADR
+# 0042): arguments by position, each converted to its boundary type.
+# `out` parameters take no argument; they are results after the return
+# value.
+fn extern_call(b: mut B, t: mut Types, idx: int, args: [int], start: int, end: int) -> int {
+    f = b.c.externs[idx]
+    if f.konst {
+        report(b, start, end, "`{f.name}` is a C constant, not a function", "write `{f.name}` without parentheses")
+        return broken(b)
+    }
+    takes = f.params.filter(p => p.kind != ck_out())
+    if args.count() != takes.count() {
+        s = if takes.count() == 1 then "" else "s"
+        was = if args.count() == 1 then "was" else "were"
+        report(b, start, end, "`{f.name}` takes {takes.count()} argument{s}, but {args.count()} {was} given", "")
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
+    mut hargs: [int] = []
+    for i in 0..args.count() {
+        if takes[i].kind == ck_bytes_mut() {
+            hargs.push(lent_buffer(b, t, args[i], f.name))
+        } else {
+            hargs.push(arg_for(b, t, args[i], takes[i].ty, "argument {i + 1} of `{f.name}`"))
+        }
+    }
+    mut results: [int] = f.rets.map(r => r.ty)
+    for p in f.params {
+        if p.kind == ck_out() {
+            results.push(p.ty)
+        }
+    }
+    ty = if results.count() == 0 then t_unit() else if results.count() == 1 then results[0] else tuple_of(t, results)
+    mk(b, XExternCall, ty, idx, 0, 0, 0, hargs)
+}
+
+# The argument for a `mut [byte]` parameter: a `mut` local holding a
+# `[byte]`, which C may write to (`lent_buffer`).
+fn lent_buffer(b: mut B, t: mut Types, a: int, callee: str) -> int {
+    bytes = array_of(t, t_fixed(3))
+    an = node(b, a)
+    if an.kind == Name {
+        nm = text(b, an.a, an.b)
+        id = lookup(b, nm)
+        if id >= 0 {
+            b.locals[id].used = true
+            if b.locals[id].ty == bytes and b.locals[id].mutable {
+                return leaf(b, XLocal, bytes, id)
+            }
+            if b.locals[id].ty == bytes {
+                report(b, an.start, an.end, "`{callee}` writes to `{nm}`, so it must be declared `mut`", "write `mut {nm} = …`")
+                return broken(b)
+            }
+        }
+    }
+    v = expr(b, t, a, bytes)
+    if not has_error(t, ty_of(b, v)) {
+        report(b, an.start, an.end, "`{callee}` writes to this buffer, so it must be a `mut` variable holding a [byte]", "make one with `mut buf = [0].repeat(n)`")
+    }
     broken(b)
 }
 
@@ -5044,6 +5124,7 @@ fn enter(b: mut B, m: int, scopes: Scopes) {
     b.c.type_ids = scopes.types[m]
     b.c.ctor_type = scopes.ctors[m]
     b.c.modules = scopes.qualified[m]
+    b.c.extern_index = scopes.externs[m]
 }
 
 # lib.rs's `bodies`: rounds until no inferred error set grows, each from
@@ -5475,6 +5556,9 @@ fn eq_refusal(b: B, t: mut Types, ty: int, op: str) -> (str, str) {
     if holds_any_fn(b, t, ty) {
         return ("{name(t, ty)} values can't be compared", "two functions have no meaningful equality (ADR 0008)")
     }
+    if holds_any(b.c, t, ty, 1) {
+        return ("{name(t, ty)} values can't be compared", "a handle owns a C resource; two handles have no meaningful equality")
+    }
     if lacks(t, ty, b_eq()) {
         return ("{name(t, ty)} values can't be compared: a type parameter here has no `Eq`", "add the constraint: `[T: Eq]`")
     }
@@ -5636,6 +5720,10 @@ fn owning(b: B, t: Types, ty: int) -> [{str: int}] {
         k = kind(t, x)
         if k == KRecord or k == KSum {
             if let m = b.c.type_methods.get(t.nodes[x].a) {
+                out.push(m)
+            }
+        } else if k == KHandle {
+            if let m = b.c.handle_methods.get(t.nodes[x].a) {
                 out.push(m)
             }
         } else if k == KArray or k == KOpt or k == KMap or k == KTuple {

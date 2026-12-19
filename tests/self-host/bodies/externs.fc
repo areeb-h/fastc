@@ -1,0 +1,56 @@
+# SH4f-1: calls into C (ADR 0042): constants, functions, `out` results,
+# lent buffers and handles, with every refusal.
+extern "stdio.h" {
+    type Db = ptr sqlite3 drop sqlite3_close
+    type Fd = c_int drop close
+    const LIMIT: c_int
+    const PI_C: c_double
+    fn open(path: cstr, db: out Db) -> c_int
+    fn open2(path: cstr, a: out Db, b: out Db)
+    fn connect(path: cstr) -> Db?
+    fn name_of(db: Db) -> cstr?
+    fn fill(db: Db, buf: mut [byte]) -> ssize_t
+    fn send(fd: Fd, data: [byte]) -> ssize_t
+    fn ping()
+    fn add(a: c_int, b: c_int) -> c_int
+}
+
+fn constants() -> int {
+    x = LIMIT
+    y = PI_C * 2.0
+    z = LIMIT()
+    x.to(int) + y.to_int()
+}
+
+fn calls() {
+    (code, db) = open("a.db")
+    (a, b) = open2("b.db")
+    c = connect("c.db")
+    ping()
+    n = add(1, 2)
+    m = add(missing)
+    k = add(a: 1, b: 2)
+    w = add(1, "two")
+    print("{code} {n} {m} {k} {w}")
+}
+
+fn buffers(db: Db, fd: Fd) {
+    mut buf = [0.to(byte)].repeat(16)
+    fill(db, buf)
+    fixed = [0.to(byte)].repeat(16)
+    fill(db, fixed)
+    fill(db, [1.to(byte)])
+    count = 3
+    fill(db, count)
+    send(fd, fixed)
+    if let nm = name_of(db) {
+        print("{nm.count()}")
+    }
+}
+
+fn compare(a: Db, b: Db, fs: [Fd]) -> bool {
+    same = a == b
+    found = fs.contains(fs[0])
+    keyed: {Fd: int} = {}
+    same or found or keyed.count() > 0
+}

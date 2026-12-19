@@ -262,8 +262,8 @@ Next:
 - C2 scheduler and HTTP integration, followed by C4 and C3 under ADR 0107;
 - HTTP hardening tests and per-worker output budgets;
 - PG2, DB7, T4 (pending ADR 0101's acceptance), NB0 builtins;
-- SH4f (since this release, SH4c, SH4d and SH4e, modules, reached
-  parity).
+- SH4f's remaining steps (since this release, SH4c, SH4d and SH4e,
+  modules, reached parity, and SH4f's first step, `extern` blocks).
 
 ## Progress at v0.2.8 (2026-12-16)
 

@@ -1,0 +1,23 @@
+# A handle's methods from its module, through optionals and arrays; the
+# module's C functions and constants aren't in scope here, and this
+# module's own are another scope.
+import lib.conn.{connect}
+
+extern "local.h" {
+    type Conn = c_int drop local_close
+    const LOCAL: c_int
+    fn local_open() -> Conn
+    fn conn_ping(n: c_int) -> c_int
+}
+
+fn mine() -> Conn = local_open()
+
+fn main() {
+    if let c = connect("a") {
+        print(c.ping())
+        print([c].pings())
+    }
+    print(conn_ping(LOCAL))
+    print(conn_open("b"))
+    print(CONN_OK)
+}

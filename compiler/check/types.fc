@@ -39,7 +39,9 @@ export type TyNode(kind: TK, a: int, first: int, count: int)
 # bits) and the interfaces it requires, by type number.
 export type TyParam(index: int, name: str, bounds: int, ifaces: [int])
 
-export type Types(nodes: [TyNode], kids: [int], keys: {str: int}, params: [TyParam], names: [str], drops: [bool])
+# `handle_names` are the `extern` blocks' handle types (ADR 0042), by
+# number, apart from the program's types in `names`.
+export type Types(nodes: [TyNode], kids: [int], keys: {str: int}, params: [TyParam], names: [str], drops: [bool], handle_names: [str])
 
 # The builtin constraints (hir.rs's `bound`).
 export fn b_eq() -> int = 1
@@ -135,7 +137,7 @@ export fn intern(t: mut Types, kind: TK, a: int, parts: [int]) -> int {
 }
 
 export fn new_types() -> Types {
-    mut t = Types(nodes: [], kids: [], keys: {}, params: [], names: [], drops: [])
+    mut t = Types(nodes: [], kids: [], keys: {}, params: [], names: [], drops: [], handle_names: [])
     for k in [KInt, KFloat, KBool, KStr, KUnit, KError] {
         intern(t, k, 0, [])
     }
@@ -159,6 +161,9 @@ export fn param_ty(t: mut Types, p: TyParam) -> int {
 }
 
 export fn array_of(t: mut Types, e: int) -> int = intern(t, KArray, 0, [e])
+
+# Handle type `id` (extern_fn.rs's `handle_ty`).
+export fn handle_of(t: mut Types, id: int) -> int = intern(t, KHandle, id, [])
 
 export fn opt_of(t: mut Types, e: int) -> int = intern(t, KOpt, 0, [e])
 
@@ -233,7 +238,7 @@ export fn name(t: Types, id: int) -> str {
         KMap => "{{{name(t, kid(t, id, 0))}: {name(t, kid(t, id, 1))}}}"
         KRecord => user_name(t, id)
         KSum => user_name(t, id)
-        KHandle => t.names[n.a]
+        KHandle => t.handle_names[n.a]
         KOpt => "{name(t, kid(t, id, 0))}?"
         KTuple => "({joined(t, kids(t, id), ", ")})"
         KErrs => joined(t, kids(t, id), " | ")
@@ -414,6 +419,10 @@ fn debug(t: Types, id: int) -> str {
 
 fn tyref(t: Types, id: int, list: str) -> str {
     n = t.nodes[id]
+    if n.kind == KHandle {
+        hn = t.handle_names[n.a]
+        return "TyRef {{ id: {n.a}, name: \"{hn}\", c: \"FCHandle{n.a}_{hn}\", drop: true, args: [] }}"
+    }
     nm = t.names[n.a]
     "TyRef {{ id: {n.a}, name: \"{nm}\", c: \"{nm}\", drop: {needs_drop(t, id)}, args: [{list}] }}"
 }

@@ -6,7 +6,7 @@
 #
 # A file outside SH4a prints `skip REASON`, decided from its tree by the
 # rule the Rust dump follows on its declarations, in the same order:
-# a view, an import or export, a syntax error, an `extern` block, a
+# a view, an import or export, a syntax error, a
 # database or predicate, an interface, a `builtin` mark, a type clause.
 # A file with an import or an export prints its graph's declarations
 # (ADR 0097 section 19): `graph`, its modules, then the graph's types and
@@ -23,13 +23,13 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import check.types.{Types, dump, dump_param}
-import check.decls.{Collected, collect}
+import check.decls.{C, CType, Collected, collected, ck_names}
 import check.graph.{collected_graph}
 import check.slice.{file_skip, load_graph, graph_skip, std_sources}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
 
-fn declarations(c: Collected, t: Types, names: [str], out: mut [str]) {
+fn declarations(cc: C, c: Collected, t: Types, names: [str], out: mut [str]) {
     for id in 0..c.types.count() {
         h = c.types[id]
         k = if h.sum then "sum" else "record"
@@ -61,7 +61,24 @@ fn declarations(c: Collected, t: Types, names: [str], out: mut [str]) {
         groups.push("overload {c.overloads[first].map(i => "{i}").join(",")}")
     }
     out.append(groups)
+    # SH4f: the handles and C functions of `extern` blocks (ADR 0042).
+    for i in 0..cc.handles.count() {
+        h = cc.handles[i]
+        out.push("handle {i} {h.name} module={h.module} repr={esc(h.repr)} int={h.int} drop={h.drop}")
+    }
+    for i in 0..cc.externs.count() {
+        e = cc.externs[i]
+        ps = e.params.map(p => boundary(t, p)).join(", ")
+        ret = if e.rets.count() > 0 then boundary(t, e.rets[0]) else "-"
+        k = if e.konst then " const" else ""
+        out.push("extern {i} {e.name}{k} ({ps}) -> {ret}")
+    }
+    if cc.links.count() > 0 {
+        out.push("links {cc.links.join(",")}")
+    }
 }
+
+fn boundary(t: Types, p: CType) -> str = "{ck_names()[p.kind]}:{esc(p.c)}:{dump(t, p.ty)}"
 
 # The diagnostics, by start; in a graph, by module and then start, each
 # naming its module.
@@ -99,9 +116,9 @@ fn graph_lines(g: LoadedGraph, out: mut [str]) {
     for i in 0..g.modules.count() {
         out.push("module {i} {esc(g.modules[i].path)}")
     }
-    (_, cd, t, _, ok) = collected_graph(g, parsed)
+    (cc, cd, t, _, ok) = collected_graph(g, parsed)
     if ok {
-        declarations(cd, t, cd.fns.map(f => "{f.module} {f.name}"), out)
+        declarations(cc, cd, t, cd.fns.map(f => "{f.module} {f.name}"), out)
     }
     diag_lines(cd, true, out)
 }
@@ -137,8 +154,8 @@ fn main() {
             out.push("skip {why}")
             continue
         }
-        (c, t) = collect(source, parsed.p, parsed.root)
-        declarations(c, t, c.fns.map(f => f.name), out)
+        (cc, c, t) = collected(source, parsed.p, parsed.root)
+        declarations(cc, c, t, c.fns.map(f => f.name), out)
         diag_lines(c, false, out)
     }
     if out.count() > 0 {

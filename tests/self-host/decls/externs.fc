@@ -1,0 +1,47 @@
+# SH4f-1: `extern` blocks (ADR 0042), every boundary rule and refusal.
+type Store(n: int)
+
+extern "stdio.h" link "z" link "m" link "z" {
+    type Db = ptr sqlite3 drop sqlite3_close
+    type Fd = c_int drop close
+    type Wide = u64 drop close_wide
+    type Db = ptr other drop other_close
+    type Store = c_int drop close
+    type Bad = float drop close_bad
+    type Worse = c_double drop close_worse
+    type Maybe = c_int? drop close_maybe
+    const LIMIT: c_int
+    const RATE: c_double
+    const MAYBE: c_int?
+    const NAME: cstr
+    const WORD: str
+    const HANDLE: Db
+    const BUF: [byte]
+    fn open(path: cstr, db: out Db) -> c_int
+    fn open_maybe(path: cstr) -> Db?
+    fn open_out_maybe(path: cstr, db: out Db?) -> c_int
+    fn name_of(db: Db) -> cstr?
+    fn label(db: Db) -> cstr
+    fn fill(db: Db, buf: mut [byte]) -> ssize_t
+    fn send(fd: Fd, data: [byte]) -> ssize_t
+    fn nothing()
+    fn scalars(a: i8, b: i16, c: i32, d: i64, e: byte, f: u16, g: u32, h: u64, i: c_uint, j: c_long, k: c_ulong, l: size_t, m: bool)
+    fn wrong_mut(n: mut c_int)
+    fn wrong_out(n: out c_int)
+    fn wrong_opt(n: c_int?)
+    fn wrong_result() -> c_int?
+    fn wide_int(n: int) -> float
+    fn wide_str(s: str)
+    fn gives_buffer() -> [byte]
+    fn takes_list(xs: [int])
+    fn takes_record(s: Store)
+    fn takes_opts(xs: [c_int?])
+    fn print(s: cstr)
+    fn twice(n: c_int)
+    fn twice(n: c_int)
+    fn mine(n: c_int)
+}
+
+fn mine(n: int) -> int = n
+
+fn holder(db: Db, fds: [Fd]) -> Db = db

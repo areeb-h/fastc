@@ -14,7 +14,7 @@ fn kid(p: Parser, n: Node, i: int) -> Node = p.nodes[p.kids[n.first + i]]
 fn kid_id(p: Parser, n: Node, i: int) -> int = p.kids[n.first + i]
 
 # Why a file is outside SH4, checked in this order: a view, an import or
-# export, a syntax error, an `extern` block, a database or predicate, an
+# export, a syntax error, a database or predicate, an
 # interface, a `builtin` mark, a type clause. Empty when it is in.
 export fn file_skip(parsed: Parsed) -> str {
     p = parsed.p
@@ -53,9 +53,6 @@ fn module_skip(parsed: Parsed) -> str {
 
 # The rules after a file's syntax errors, from its top-level `decls`.
 fn later_skip(p: Parser, decls: [Node]) -> str {
-    if decls.any(d => d.kind == Extern) {
-        return "extern"
-    }
     if decls.any(d => d.kind == Database or d.kind == Predicate) {
         return "database"
     }

@@ -11,12 +11,13 @@ import syntax.loader.{LoadedGraph, Parsed}
 import syntax.modules.{is_std, source_name}
 import syntax.symbols.{ModuleInfo, ImportInfo, Table, DefId, Binding, module_info, resolve}
 import check.types.{Types, new_types}
-import check.decls.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, declarations, collect_module_types, collect_signature, params_once, check_overloads, err, is_upper, lowercase_variant}
+import check.decls.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, declarations, collect_handles, collect_externs, collect_module_types, collect_signature, params_once, check_overloads, err, is_upper, lowercase_variant}
 
 # A graph's scopes, as `collected_graph` leaves them for the bodies
 # (module_check.rs's `GraphScopes`): each module's functions, types,
 # constructors and qualified names, by graph number.
-export type Scopes(fns: [{str: int}], types: [{str: int}], ctors: [{str: int}], qualified: [{str: MScope}])
+# `externs` are each module's C functions, its own (ADR 0042).
+export type Scopes(fns: [{str: int}], types: [{str: int}], ctors: [{str: int}], qualified: [{str: MScope}], externs: [{str: int}])
 
 fn upper_first(nm: str) -> str = if nm == "" then "" else "{nm[..1].upper()}{nm[1..]}"
 
@@ -245,7 +246,7 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
             infos.push(info with (imports: imports, dependencies: m.dependencies))
         }
     }
-    empty = Scopes(fns: [], types: [], ctors: [], qualified: [])
+    empty = Scopes(fns: [], types: [], ctors: [], qualified: [], externs: [])
     tables = resolve(infos) catch e {
         stop(c, e.module, e.start, e.end, e.message, e.help)
         return (c, Collected(types: [], generics: [], sigs: [], fns: [], overloads: {}, diags: c.diags, diag_modules: c.diag_modules), t, empty, false)
@@ -286,8 +287,12 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
         type_scopes.push(names)
         ctor_scopes.push(ctors)
     }
+    for m in 0..g.modules.count() {
+        enter_tree(c, m)
+        collect_handles(c, t, parsed[m].root, types[1..].filter(d => d.module == m).map(d => d.name))
+    }
     collect_module_types(c, t, types, type_scopes, qualified)
-    scopes = Scopes(fns: fn_scopes, types: type_scopes, ctors: ctor_scopes, qualified: qualified)
+    mut scopes = Scopes(fns: fn_scopes, types: type_scopes, ctors: ctor_scopes, qualified: qualified, externs: [])
     if c.diags.count() > 0 {
         return (c, Collected(types: c.types, generics: c.generics, sigs: [], fns: fns, overloads: {}, diags: c.diags, diag_modules: c.diag_modules), t, scopes, false)
     }
@@ -325,6 +330,17 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
     }
     for id in 1..types.count() {
         c.type_methods[id] = exported[types[id].module]
+    }
+    for id in 0..c.handles.count() {
+        c.handle_methods[id] = exported[c.handles[id].module]
+    }
+    # Each module's C functions are its own: never exported.
+    for m in 0..g.modules.count() {
+        enter_tree(c, m)
+        c.fn_index = fn_scopes[m]
+        c.extern_index = {}
+        collect_externs(c, t, parsed[m].root)
+        scopes.externs.push(c.extern_index)
     }
     (c, Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags, diag_modules: c.diag_modules), t, scopes, true)
 }

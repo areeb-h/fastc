@@ -14,9 +14,6 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
     if diagnostics > 0 {
         return Some("syntax");
     }
-    if !prog.externs.is_empty() {
-        return Some("extern");
-    }
     if prog.database.is_some() || !prog.predicates.is_empty() {
         return Some("database");
     }
