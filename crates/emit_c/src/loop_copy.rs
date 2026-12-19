@@ -59,6 +59,16 @@ impl Gen<'_> {
         }
         self.line(format!("if ({guard}) {{"));
         self.indent += 1;
+        // The counters' scan reads the elements, so it runs before this
+        // copy's `restrict` pointers exist (incr.rs).
+        let counts_test = match hoist.counts.is_empty() {
+            true => None,
+            false => self.counts_guard(&hoist.counts, ts, te, inclusive).map(|test| {
+                let room = self.tmp();
+                self.line(format!("const int64_t {room} = {test};"));
+                room
+            }),
+        };
         let outline = noalias.as_ref().and_then(|n| self.outline_plan(var, body, n, false));
         let restrict = noalias.as_ref().map(|n| self.noalias_open(n, outline.is_none()));
         let redirect = outline.as_ref().map(|_| self.outline_begin());
@@ -68,7 +78,7 @@ impl Gen<'_> {
         self.proven_idx.extend(hoist.affine.iter().map(|p| (p.arr, p.index)));
         self.proven_idx.extend(hoist.masked.iter().map(|m| (m.arr, m.index)));
         self.proven_ops.extend(hoist.affine.iter().flat_map(|p| p.arith.iter().map(|(a, _)| *a)));
-        match (hoist.counts.is_empty(), self.counts_guard(&hoist.counts, ts, te, inclusive)) {
+        match (hoist.counts.is_empty(), counts_test.clone()) {
             (true, _) => self.unchecked_loop(var, body, &hoist, trusted, noalias.as_ref(), &header, v, ts, te, inclusive),
             (false, test) => {
                 // Element counters (incr.rs): their additions go unchecked
@@ -93,7 +103,9 @@ impl Gen<'_> {
         }
         if let (Some(plan), Some(r), Some(mark)) = (&outline, redirect, restrict) {
             let pointers = self.restrict[mark..].to_vec();
-            self.outline_end(plan, r, &pointers, &[ts, te]);
+            let mut bounds = vec![ts, te];
+            bounds.extend(counts_test.as_deref());
+            self.outline_end(plan, r, &pointers, &bounds);
         }
         self.trusted.truncate(trusted);
         self.counted.truncate(counted);

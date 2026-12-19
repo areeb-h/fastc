@@ -191,3 +191,55 @@ fn debug_builds_catch_a_wrong_elision() {
     }
     let _ = std::fs::remove_dir_all(cache);
 }
+
+/// The C compilers present: GCC (`cc`) and Clang where installed.
+fn compilers() -> Vec<&'static str> {
+    ["cc", "clang"].into_iter()
+        .filter(|cc| Command::new(cc).arg("--version").output().is_ok_and(|o| o.status.success()))
+        .collect()
+}
+
+/// An element counter's scan reads the elements before its own copy's
+/// `restrict` pointers exist, and, in a copy nested in one that reaches the
+/// array through such a pointer, through that pointer: in release builds
+/// with either compiler, the counter that overflows is reported.
+#[test]
+fn counter_scans_read_through_the_copys_pointers() {
+    let cache = cache("scan");
+    let dir = cache.join("src");
+    let nested = program(&dir, "nested", "fn f(xs: mut [int], ys: [int], n: int) {\n    for i in 0..n {\n        xs[i] = ys[i]\n        for j in 0..n {\n            xs[(j * 3 + i) & 7] += 1\n        }\n    }\n}\n\nfn main() {\n    mut xs = [0, 0, 0, 0, 0, 0, 0, 0]\n    ys = [9223372036854775806, 1, 2, 3, 4, 5, 6, 7]\n    f(xs, ys, 8)\n    print(xs)\n}\n");
+    let after = program(&dir, "after", "fn f(xs: mut [int], ys: [int], n: int) {\n    for i in 0..n {\n        for j in 0..n {\n            xs[(j * 3 + i) & 7] += 1\n        }\n        xs[i] = ys[i]\n    }\n}\n\nfn main() {\n    mut xs = [0, 0, 0, 0, 0, 0, 0, 0]\n    ys = [9223372036854775806, 1, 2, 3, 4, 5, 6, 7]\n    f(xs, ys, 8)\n    print(xs)\n}\n");
+    for cc in compilers() {
+        for (path, line) in [(&nested, ":5:"), (&after, ":4:")] {
+            let out = fastc(&["run", path], &[("CC", cc)], &cache);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(101), "{cc} {path}: {stderr}");
+            assert!(stderr.contains(&format!("{line} integer overflow: 9223372036854775807 + 1")), "{cc} {path}: {stderr}");
+        }
+    }
+    let c = c_of(&nested, &[], &cache);
+    assert!(c.contains("fc_counts_room_at(t"), "the nested scan reads through the enclosing pointer:\n{c}");
+    // In a copy with its own pointers, the scan comes before them.
+    let c = c_of("tests/golden/histogram_loops.fc", &[], &cache);
+    for f in c.split("\nFC_OUTLINED ").skip(1) {
+        assert!(!f[..f.find("\n}\n").unwrap_or(f.len())].contains("fc_counts_room("), "an outlined copy scans through the array:\n{f}");
+    }
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// A nest whose index is scaled by a binding made in the outer loop: the
+/// nest's test takes the binding's value.
+#[test]
+fn nest_tests_take_bindings_by_value() {
+    let cache = cache("binding");
+    let dir = cache.join("src");
+    let path = program(&dir, "scaled", "fn f(xs: [int], n: int) -> int {\n    mut s = 0\n    for k in 0..n {\n        w = 3\n        for j in 0..n {\n            s += xs[w * j + k]\n        }\n    }\n    return s\n}\n\nfn main() {\n    xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n    print(f(xs, 3))\n}\n");
+    for cc in compilers() {
+        for debug in [false, true] {
+            let args: Vec<&str> = ["run"].into_iter().chain(debug.then_some("--debug")).chain([&path[..]]).collect();
+            let out = fastc(&args, &[("CC", cc)], &cache);
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "45\n", "{cc}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+    let _ = std::fs::remove_dir_all(cache);
+}

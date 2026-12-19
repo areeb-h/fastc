@@ -50,14 +50,18 @@ static inline bool fc_room(i64 x, i64 k, i64 a, i64 b, bool incl) {
  * iteration of a loop from `a0` to `b` (ADR 0124, emit_c's incr.rs): the
  * OR of the elements bounds each nonnegative one and is negative if any
  * is. Scans only when `a` is no longer than the trip count. */
-static inline bool fc_counts_room(const FcArr *a, i64 k, i64 a0, i64 b, bool incl) {
+/* `len` elements at `p`: read through the pointer the caller's block
+   reaches them by, which may be `restrict`. */
+static inline bool fc_counts_room_at(const i64 *p, usize len, i64 k, i64 a0, i64 b, bool incl) {
     if (incl ? a0 > b : a0 >= b) return true;
     u64 n = (u64)b - (u64)a0 + (incl ? 1u : 0u);
-    if (n != 0 && a->len > n) return false;
-    const i64 *p = (const i64 *)a->data;
+    if (n != 0 && len > n) return false;
     u64 acc = 0;
-    for (usize q = 0; q < a->len; q++) acc |= (u64)p[q];
+    for (usize q = 0; q < len; q++) acc |= (u64)p[q];
     return (i64)acc >= 0 && fc_room((i64)acc, k, a0, b, incl);
+}
+static inline bool fc_counts_room(const FcArr *a, i64 k, i64 a0, i64 b, bool incl) {
+    return fc_counts_room_at((const i64 *)a->data, a->len, k, a0, b, incl);
 }
 static inline i64 fc_sub(i64 a, i64 b, const char *f, int l) {
     i64 r;

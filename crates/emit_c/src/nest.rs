@@ -288,7 +288,15 @@ impl Gen<'_> {
                     t
                 };
                 for (arr, _, form, kmin, kmax) in &groups {
-                    let slope = self.sum_c(&form.vterms, form.coeff, &bad, &mut lines);
+                    // The coefficient may be a binding made inside the outer
+                    // loop, which doesn't exist yet here: take its value.
+                    let slope = self.tmp();
+                    lines.push(format!("int64_t {slope} = INT64_C({});", form.coeff));
+                    for (m, term) in &form.vterms {
+                        let x = self.value_at(term, nest, &at, &bad, &mut lines);
+                        let scaled = self.tmp();
+                        lines.push(format!("int64_t {scaled}; if (__builtin_mul_overflow({x}, INT64_C({m}), &{scaled}) || __builtin_add_overflow({slope}, {scaled}, &{slope})) {bad} = true;"));
+                    }
                     let base = self.tmp();
                     lines.push(format!("int64_t {base} = INT64_C(0);"));
                     for (m, term) in &form.terms {

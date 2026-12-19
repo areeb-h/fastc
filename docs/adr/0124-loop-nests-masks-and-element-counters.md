@@ -97,10 +97,22 @@ most `S·T` per element (`S` the sum of its `k`s, `T` the trip count).
 `fc_counts_room` ORs the elements together (a nonnegative element is at
 most the OR; a negative one sets its sign bit) and accepts when the OR is
 nonnegative and at most `INT64_MAX − S·T`; it scans only when the array is
-no longer than `T`, so the pass costs less than the loop. The test sits
-inside the copy without checks and chooses between that copy with these
-additions unchecked (`FC_PROVEN_OP(add, …)`) and with them checked, so a
-failed test costs no other elision.
+no longer than `T`, so the pass costs less than the loop. The test is
+taken inside the copy without checks and chooses between that copy with
+these additions unchecked (`FC_PROVEN_OP(add, …)`) and with them checked,
+so a failed test costs no other elision.
+
+The scan reads elements the copy writes, so it must not read them through
+the array while a `restrict` pointer to them is live (C11 6.7.3.1); a
+compiler may otherwise keep a stale scan, and Clang did, which let an
+addition overflow unreported in a release build. The test is therefore
+taken before the copy's own `restrict` pointers are declared (an outlined
+copy receives its result as a parameter). In a copy nested in one whose
+pointer already reaches the array, the scan reads through that pointer
+(`fc_counts_room_at`), and an array split into several form pointers
+(section 5) keeps its checks. A nest's test (section 1) likewise takes the
+value of a binding made inside the outer loop, which doesn't exist yet
+where the test runs. `loop_shapes.rs` runs both with GCC and Clang.
 
 ### 5. Pointers per index form (`FASTC_FORM_POINTERS`, `noalias.rs`)
 
@@ -141,7 +153,7 @@ shows `all` (no test) caught in debug builds for decisions 1, 3 and 4.
 | `fc_idx` on an inner loop's trusted index | a nest's copy (decision 1) | the index is `c·j + a·k + b` (linear in `k`, coefficient of `j` independent of `k`), extreme at the corners of the iteration rectangle, all evaluated before the nest with checked arithmetic and found in `0..xs.count()`; no array the nest indexes is resized or assigned in it, and no call runs |
 | the overflow checks of an outer-body `let` (`row = k * n`) and of its `+ - *` nodes | the same | each node is linear in `k`, evaluated at both ends of `k` with checked arithmetic |
 | `fc_idx` on `xs[e & m]`, `xs[c]` | the copy without checks | `0 <= m < xs.count()` tested; `c` in bounds on entry and after each assignment, and nothing else changes it (no call; `c` not a `mut` parameter) |
-| `fc_add`'s overflow check on `xs[idx] += k` | the counters' copy | each element at most the OR of all, which is at most `INT64_MAX − S·T`; each element grows by at most `S` per iteration, only through these additions |
+| `fc_add`'s overflow check on `xs[idx] += k` | the counters' copy | each element at most the OR of all, which is at most `INT64_MAX − S·T`; each element grows by at most `S` per iteration, only through these additions; the scan reads the elements before the copy's `restrict` pointers exist, or through the enclosing copy's pointer |
 
 Promised to the C compiler:
 

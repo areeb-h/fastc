@@ -25,9 +25,15 @@
 //! element is at most the OR (its bits are a subset), and a negative one
 //! sets the sign bit, which fails the test. It scans only when the array is
 //! no longer than the trip count, so the pass costs less than the loop.
-//! The test sits inside the copy without checks (bounds.rs), choosing
-//! between that copy with these additions unchecked and with them checked:
-//! a failed test costs no other elision. Debug builds check each such
+//! The test is taken inside the copy without checks (bounds.rs) but before
+//! the copy's `restrict` pointers exist (noalias.rs), and chooses between
+//! that copy with these additions unchecked and with them checked: a failed
+//! test costs no other elision. Reading the elements through the array
+//! inside a block that writes them through a `restrict` pointer would be
+//! undefined behavior, which a compiler may use to reuse a stale scan. In a
+//! nest, an enclosing copy's `restrict` pointer may already reach the array;
+//! the scan then reads through that pointer, and an array split into index
+//! forms (several pointers) keeps its checks. Debug builds check each such
 //! addition with `FC_PROVEN_OP` and report an overflow as a compiler bug;
 //! `all` drops the test, for the sabotage test only.
 
@@ -74,7 +80,8 @@ impl Gen<'_> {
         let mut out: Vec<Counts> = Vec::new();
         for (a, k, op) in adds {
             let int_array = matches!(&self.local_tys[a], Ty::Array(t) if **t == Ty::Int);
-            if a >= var || !int_array || other.contains(&a) || changed.contains(&a) || self.narrow.contains_key(&a) {
+            let split = self.form_ptrs.iter().any(|(x, _, _)| *x == a);
+            if a >= var || !int_array || other.contains(&a) || changed.contains(&a) || self.narrow.contains_key(&a) || split {
                 continue;
             }
             match out.iter_mut().find(|c| c.arr == a) {
@@ -97,8 +104,16 @@ impl Gen<'_> {
         if self.element_counters == FactUse::Unproven {
             return None;
         }
+        // An enclosing copy's `restrict` pointer to the elements is the only
+        // way to read them in its block (see the module comment).
         let conds: Vec<String> = counts.iter()
-            .map(|c| format!("fc_counts_room({}, {}, {ts}, {te}, {inclusive})", self.read_local(c.arr), c.step))
+            .map(|c| {
+                let arr = self.read_local(c.arr);
+                match self.restrict.iter().rev().find(|(x, _)| *x == c.arr) {
+                    Some((_, p)) => format!("fc_counts_room_at({p}, {arr}->len, {}, {ts}, {te}, {inclusive})", c.step),
+                    None => format!("fc_counts_room({arr}, {}, {ts}, {te}, {inclusive})", c.step),
+                }
+            })
             .collect();
         Some(conds.join(" && "))
     }
