@@ -683,6 +683,9 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
 - `s.upper()` and `s.lower()` follow Unicode, with no locale (`"straße".upper()` is `STRASSE`; a
   final `Σ` lowers to `ς`), so the byte count can change. Protocol text (header names, schemes)
   uses `s.ascii_lower()` and `s.ascii_upper()` (experimental, ADR 0120), which change ASCII letters only.
+  Don't compare identities (user names, emails, allowlists) with `upper()`/`lower()`: other
+  letters fold into ASCII (`"admın".upper()` is `ADMIN`, the Kelvin sign lowers to `k`); compare exactly or with
+  `ascii_lower()`.
 - Arrays, strings and maps have `.count()`, not `.len()`.
 - `decode("{{\"id\": 2}}")`: write JSON as a raw string, `decode("""{"id": 2}""")`.
 - Comparing a response body with JSON text: decode it into its record and use `==`, as in recipe `route_tests`.

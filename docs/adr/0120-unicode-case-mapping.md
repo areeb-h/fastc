@@ -122,6 +122,14 @@ and `docs/api-baseline.json` know the two new methods.
   `urn:uuid:` prefix test keeps `lower()`, which gives the same answer
   for that prefix and matches the compiler's own check of UUID literals
   (`crates/check/src/uuid_literal.rs`, Rust's `to_lowercase`).
+- **Identity comparison:** full case mapping folds some letters outside
+  ASCII into ASCII: `ı` uppercases to `I`, `ſ` to `S`, the Kelvin sign
+  U+212A lowercases to `k`, `ß` to `SS`. A program that normalises user
+  names, emails or allowlists with `upper()` or `lower()` would map
+  distinct strings onto one (`"admın".upper() == "ADMIN"`), which ASCII
+  folding didn't. The guide says to compare identities exactly or with
+  `ascii_lower()`; Unicode normalisation and confusable detection are
+  out of scope. (Raised by this change's security review.)
 - Cost, measured with callgrind (instructions per call, allocation
   included, GCC 13 `-O3`, x86-64): `"Content-Type".lower()` 390 before,
   469 after; a 111-byte ASCII sentence 1,089 before, 605 after (the loop
