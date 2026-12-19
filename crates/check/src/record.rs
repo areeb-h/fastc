@@ -221,6 +221,12 @@ impl Checker<'_> {
             return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
         }
         let want = generic::subst(fty, binding);
+        // A function that can't fail, for one failing with `E`, binds `E`
+        // to no errors: `constructed_ty` says so, naming `E`, rather than
+        // a mismatch with an empty `fails`.
+        if fails_with_nothing(&want) {
+            return v;
+        }
         self.fit(v, &want, value.span, what)
     }
 
@@ -252,6 +258,11 @@ impl Checker<'_> {
                 return None;
             };
             if t.has_error() {
+                return None;
+            }
+            if *t == Ty::Errs(Vec::new()) {
+                self.err(span, format!("`{}` stands for the errors of what's given to `{name}`, and none of it can fail", p.name),
+                    format!("give a function that can fail, or say the errors: `x: {}[…] = …`; an empty set of errors isn't supported yet", self.type_names[id]));
                 return None;
             }
             if let Some(missing) = self.missing_bounds(t, p.bounds) {
@@ -464,5 +475,18 @@ impl Checker<'_> {
 
     pub(crate) fn is_place(e: &Expr) -> bool {
         matches!(e.kind, ExprKind::Name(_) | ExprKind::Field { .. } | ExprKind::Index(..))
+    }
+}
+
+/// Whether `t` is, or holds, a result failing with no errors: what a
+/// function type failing with `E` becomes once `E` is bound to none.
+fn fails_with_nothing(t: &Ty) -> bool {
+    match t {
+        Ty::Fail(_, es) => es.is_empty(),
+        Ty::Fn(ps, r) => ps.iter().any(fails_with_nothing) || fails_with_nothing(r),
+        Ty::Array(x) | Ty::Opt(x) => fails_with_nothing(x),
+        Ty::Tuple(xs) => xs.iter().any(fails_with_nothing),
+        Ty::Map(k, v) => fails_with_nothing(k) || fails_with_nothing(v),
+        _ => false,
     }
 }

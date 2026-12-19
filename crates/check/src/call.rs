@@ -126,6 +126,19 @@ impl Checker<'_> {
             let ty = cx.locals[f].ty.clone();
             return self.call_value(cx, HExpr { kind: HExprKind::Local(f), ty }, &format!("`{name}`"), args, span);
         }
+        // A local whose type is unknown after an error reported where it
+        // was made (a pattern over a value that failed to check): its
+        // calls say nothing more.
+        if let Some(f) = self.lookup(cx, name).filter(|&id| cx.locals[id].ty == Ty::Error && !self.fn_index.contains_key(name)) {
+            cx.locals[f].used = true;
+            for a in args {
+                self.expr(cx, a, None);
+            }
+            for a in named {
+                self.expr(cx, a.value, None);
+            }
+            return err;
+        }
         // A function named like a builtin is refused where it's declared;
         // calls still mean the builtin, so nothing more follows from it.
         let builtin = BUILTIN_FNS.contains(&name);

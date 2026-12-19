@@ -1,0 +1,7 @@
+error: `E` stands for the errors of what's given to `Job`, and none of it can fail
+help: give a function that can fail, or say the errors: `x: Job[…] = …`; an empty set of errors isn't supported yet
+error: `E` stands for the errors of what's given to `Job`, and none of it can fail
+help: give a function that can fail, or say the errors: `x: Job[…] = …`; an empty set of errors isn't supported yet
+error: `E` stands for the errors of what's given to `Run`, and none of it can fail
+help: give a function that can fail, or say the errors: `x: Step[…] = …`; an empty set of errors isn't supported yet
+(no other errors)

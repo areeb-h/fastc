@@ -2815,6 +2815,18 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
         callee = leaf(b, XLocal, b.locals[local].ty, local)
         return call_value(b, t, callee, "`{nm}`", args, n.start, n.end)
     }
+    # A local whose type is unknown after an error reported where it was
+    # made: its calls say nothing more.
+    if local >= 0 and kind(t, b.locals[local].ty) == KError and not declared {
+        b.locals[local].used = true
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        for a in named {
+            expr(b, t, a.value, -1)
+        }
+        return broken(b)
+    }
     if declared and not builtin {
         idx = b.c.fn_index[nm]
         if b.c.overloads.contains(idx) {
@@ -4452,7 +4464,25 @@ fn field_value(b: mut B, t: mut Types, value: int, fty: int, binding: mut [int],
         return broken(b)
     }
     want = subst(t, fty, binding)
+    # A function that can't fail, for one failing with `E`, binds `E` to
+    # no errors: `constructed_ty` says so, naming `E`.
+    if fails_with_nothing(t, want) {
+        return v
+    }
     fit(b, t, v, want, vn.start, vn.end, what)
+}
+
+# Whether `ty` is, or holds, a result failing with no errors (record.rs's
+# `fails_with_nothing`).
+fn fails_with_nothing(t: Types, ty: int) -> bool {
+    k = kind(t, ty)
+    if k == KFail {
+        return kids(t, ty).count() == 1
+    }
+    if k == KFn or k == KArray or k == KOpt or k == KTuple or k == KMap {
+        return kids(t, ty).any(x => fails_with_nothing(t, x))
+    }
+    false
 }
 
 # The type a constructor builds, once each type argument is known and
@@ -4468,6 +4498,10 @@ fn constructed_ty(b: mut B, t: mut Types, id: int, nm: str, binding: [int], star
             return -1
         }
         if has_error(t, binding[i]) {
+            return -1
+        }
+        if kind(t, binding[i]) == KErrs and t.nodes[binding[i]].count == 0 {
+            report(b, start, end, "`{gs[i].name}` stands for the errors of what's given to `{nm}`, and none of it can fail", "give a function that can fail, or say the errors: `x: {tname}[…] = …`; an empty set of errors isn't supported yet")
             return -1
         }
         missing = missing_bounds(b.c, t, binding[i], gs[i].bounds)

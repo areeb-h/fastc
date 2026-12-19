@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed: an empty error set given to a generic type
+
+- A generic type whose field is a function failing with `E`, given a
+  function that can't fail (`Job(run: plain)` for
+  `type Job[E](run: fn(int) -> int fails E)`), was refused as
+  "expected fn(int) -> int fails , found fn(int) -> int". It now says
+  what generic functions say: "`E` stands for the errors of what's
+  given to `Job`, and none of it can fail", with help to give a function
+  that can fail or say the errors (`x: Job[Bad] = …`, accepted). A value
+  built so, matched later, no longer reports its function fields as
+  unknown functions. Golden `err_ctor_empty_errors`; the self-hosted
+  checker gives the same diagnostics.
+
 ### Added: exact-width constants (ADR 0116, amended 2026-12-19)
 
 - A constant declared with an exact-width integer type is computed in
