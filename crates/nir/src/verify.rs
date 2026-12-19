@@ -144,6 +144,8 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     }
                     for p in pieces {
                         match p {
+                            // An array is written with the C backend's descriptor.
+                            Piece::Val(r, _) if ty(*r).is_arr() && !matches!(ty(*r), NTy::ArrNarrow(_)) => {}
                             Piece::Val(r, _) if !matches!(ty(*r), NTy::I64 | NTy::F64 | NTy::Bool | NTy::Str) => {
                                 return bad(format!("{at}: interpolating {:?}", ty(*r)));
                             }

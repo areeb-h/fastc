@@ -104,7 +104,7 @@ checker): Fastc ports of compiler components, checked against the Rust ones by `
 `scripts/self-host-decls.sh` and `scripts/self-host-bodies.sh`.
 `crates/nir` holds native-backend research (ADR 0096 NB0): an IR for
 `int`, `bool`, `float`, `str`, records of them, arrays of those, maps of the scalars and `str`, tuples and arrays of them (read-only parameters, owned values),
-functions that fail with one record error type, `map`, `filter`, `reduce`, `any`, `all` and `sort_by` loops, loops over a string's pieces, `m.pairs()`, and
+functions that fail with one record error type, `map`, `filter`, `reduce`, `any`, `all` and `sort_by` loops, loops over a string's pieces, `m.pairs()`, printing arrays, and
 `sum`, `min`, `max`, `abs`, rounding, `contains`, `repeat`, `take` and slices, with
 checked facts (range steps, bounds, every array released once), lowered
 back to C and compared against the C backend, in debug builds too and on

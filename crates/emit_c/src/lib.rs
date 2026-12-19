@@ -67,12 +67,15 @@ use c::*;
 
 /// The C names `emit` gives the program's unnamed types (`tup1` for
 /// `tup1_t` and `tup1_ty`, `opt0`, …) and its `sort_by` key comparisons
-/// (`kcmp0`), which it numbers in the order it meets them. For code
+/// (`kcmp0`) and array descriptors (`ty0`), which it numbers in the
+/// order it meets them. For code
 /// spliced into `emit`'s output (`crates/nir`, research): the program is
 /// emitted once, with `emit`'s options, and the names it used recorded.
 pub struct Names {
     pub anon: HashMap<Ty, String>,
     pub key_cmps: HashMap<Ty, String>,
+    /// Array and map type descriptors (`&ty0`), for `fc_fmt`.
+    pub descs: HashMap<Ty, String>,
 }
 
 thread_local! {
@@ -80,7 +83,7 @@ thread_local! {
 }
 
 pub fn names(prog: &HProgram) -> Names {
-    NAMES.with(|n| *n.borrow_mut() = Some(Names { anon: HashMap::new(), key_cmps: HashMap::new() }));
+    NAMES.with(|n| *n.borrow_mut() = Some(Names { anon: HashMap::new(), key_cmps: HashMap::new(), descs: HashMap::new() }));
     let _ = emit(prog, "names");
     NAMES.with(|n| n.borrow_mut().take()).expect("set above")
 }
@@ -426,6 +429,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
             let list = g.anon.borrow().list().to_vec();
             n.anon = list.iter().map(|t| (t.clone(), g.anon(t))).collect();
             n.key_cmps = g.key_cmps.clone();
+            n.descs = g.ty_descs.clone();
         }
     });
     if partition.is_some_and(|(owners, unit)| owners[prog.main] != unit) {

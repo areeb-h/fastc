@@ -14,8 +14,9 @@
   `all` and `print` of several values, section 15) and the builtins
   slice (section 16) implemented the same way; resource parity with the
   C backend's counters (section 17) checked by a test, and maps (section
-  18), tuples (section 19), arrays of tuples (section 20) and loops
-  over a string's pieces (section 21) implemented the same way.
+  18), tuples (section 19), arrays of tuples (section 20), loops
+  over a string's pieces (section 21) and printing arrays (section 22)
+  implemented the same way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -981,6 +982,44 @@ what the C backend does (12 and 13 allocations, 617 and 714 bytes) and
 retain and release less, in release and debug builds, by hand, once,
 as do the other four examples section 20 reached. Reach is unchanged at
 **83 of 140**: these functions were lowered already.
+
+### 22. NB0 printing arrays
+
+Six functions were refused at `print` of an array after section 21.
+The C backend writes an array in a line, a `print` argument or an
+interpolation hole, with the runtime's formatter,
+`fc_fmt(&buf, &ty0, &xs, NULL)`, where `ty0` is a type descriptor it
+writes for each array type it formats and names in the order it meets
+them, as it names tuple types (section 20). `fastc_emit_c::names` now
+reports those descriptors too, and NIR writes an array piece the same
+way: the array read in place (a temporary released after the line), the
+descriptor of the one HIR array type whose NIR type is the register's.
+Arrays of `int`, `float`, `bool`, `str`, records and tuples all format
+through it.
+
+A width or alignment (`{xs:12}`) goes to `fc_fmt` as the C backend
+passes it. The verifier never allows a narrowed `[int]` in a line,
+whose elements aren't `int`s; lowering refuses it first. Still refused:
+arrays of arrays (not NIR types).
+
+Results (GCC 13.3.0 and Clang 18.1.3): 54 programs (one new,
+`print_arrays`: every element type, an empty array, a temporary, an
+interpolation building a string, an array parameter printed, widths, and
+escapes in strings), all lowered functions behaving as the C backend alone, in
+release and debug builds, and section 17's parity test passing; in
+`print_arrays.fc` 4 of 5 functions (one stops at an array of arrays;
+allocations, bytes and peak equal; 0 retains and 23 releases against 7
+and 23). A new test corrupts lowered code to print a narrowed `[int]`;
+the verifier refuses it. Reach: **88 of 140**, up
+from 83: the `main`s of `basics/tuples`, `ownership/loops`,
+`ownership/moves`, `ownership/reuse` and
+`playground/07_value_semantics`, each giving the same output as the C
+backend alone in release and debug builds, by hand, once, and
+allocating the same (retaining and releasing as much or less). The
+sixth function refused at `print` of an array now stops at an
+expression statement NIR lacks. The refusals left are led by arrays of
+types NIR lacks (13), expression statements other than a call or
+`print` (5), and array and sum type parameters (4 each).
 
 ## Consequences
 

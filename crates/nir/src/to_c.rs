@@ -82,6 +82,18 @@ fn tup_c(id: u32) -> String {
     NAMES.with(|n| n.borrow().as_ref().and_then(|n| n.anon.get(&t).cloned())).expect("the C backend names every tuple type it meets")
 }
 
+/// The C backend's descriptor of an array type, for `fc_fmt`: `&ty0`
+/// and so on, in the order it meets them. Records have one type each,
+/// so at most one HIR type is the NIR type `t`.
+fn arr_desc(prog: &HProgram, t: NTy) -> String {
+    NAMES.with(|n| {
+        let n = n.borrow();
+        let mut found: Vec<&String> = n.as_ref().expect("set by to_c").descs.iter().filter(|(ty, _)| matches!(ty, fastc_check::hir::Ty::Array(_)) && nir_ty(prog, ty) == Some(t)).map(|(_, d)| d).collect();
+        found.sort();
+        found.first().map(|d| d.to_string()).expect("the C backend describes every array type it prints")
+    })
+}
+
 /// The C backend's comparison of `sort_by` keys of type `t`: `kcmp0`
 /// and so on, in the order it meets key types.
 fn key_cmp(t: NTy) -> String {
@@ -183,7 +195,7 @@ fn pieces_into(f: &NFn, prog: &HProgram, buf: &str, pieces: &[Piece]) -> String 
                 let _ = write!(s, "fc_buf_add(&{buf}, {}, {}); ", c_str(text), text.len());
             }
             Piece::Val(r, spec) => {
-                let _ = write!(s, "{} ", fmt_into(buf, *r, f.ty(*r), spec.as_ref()));
+                let _ = write!(s, "{} ", fmt_into(prog, buf, *r, f.ty(*r), spec.as_ref()));
             }
             Piece::Call(index, args) => {
                 let args: Vec<String> = args.iter().map(Reg::to_string).collect();
@@ -194,7 +206,7 @@ fn pieces_into(f: &NFn, prog: &HProgram, buf: &str, pieces: &[Piece]) -> String 
     s
 }
 
-fn fmt_into(buf: &str, r: Reg, t: NTy, spec: Option<&Spec>) -> String {
+fn fmt_into(prog: &HProgram, buf: &str, r: Reg, t: NTy, spec: Option<&Spec>) -> String {
     match (t, spec) {
         (NTy::Str, None) => format!("{{ FcStr *fs = {r}; fc_buf_add(&{buf}, fs->ptr, fs->len); }}"),
         (NTy::I64, None) => format!("fc_buf_int(&{buf}, {r});"),
@@ -212,7 +224,9 @@ fn fmt_into(buf: &str, r: Reg, t: NTy, spec: Option<&Spec>) -> String {
                 NTy::I64 => ("int64_t", "&fc_t_int"),
                 NTy::F64 => ("double", "&fc_t_float"),
                 NTy::Bool => ("bool", "&fc_t_bool"),
-                _ => ("FcStr *", "&fc_t_str"),
+                NTy::Str => ("FcStr *", "&fc_t_str"),
+                // An array, with the C backend's descriptor.
+                _ => return format!("{{ FcArr *fv = {r}; fc_fmt(&{buf}, {}, &fv, {spec}); }}", arr_desc(prog, t)),
             };
             format!("{{ {ct} fv = {r}; fc_fmt(&{buf}, {d}, &fv, {spec}); }}")
         }
@@ -229,7 +243,13 @@ fn c_float(v: f64) -> String {
 /// The function's C definition, signature included, under the name the C
 /// backend gives it.
 pub fn to_c(f: &NFn, prog: &HProgram) -> String {
-    let tuples = f.regs.iter().any(|t| matches!(t, NTy::Tup(_) | NTy::ArrTup(_) | NTy::Res(_))) || f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(i.op, Op::ArrSortBy(..)));
+    let arr_piece = |ps: &[Piece]| ps.iter().any(|p| matches!(p, Piece::Val(r, _) if f.ty(*r).is_arr()));
+    let tuples = f.regs.iter().any(|t| matches!(t, NTy::Tup(_) | NTy::ArrTup(_) | NTy::Res(_)))
+        || f.blocks.iter().flat_map(|b| &b.insts).any(|i| match &i.op {
+            Op::ArrSortBy(..) => true,
+            Op::Interp(ps) | Op::PrintLine(_, ps) => arr_piece(ps),
+            _ => false,
+        });
     if tuples {
         NAMES.with(|n| *n.borrow_mut() = Some(fastc_emit_c::names(prog)));
     }
@@ -378,7 +398,7 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram, lits: &std::collections::HashSet<Re
         Op::ArrSlice(a, lo, None) => format!("fc_arr_slice_from({a}, {lo}, {at})"),
         Op::Print(fd, a) => format!(
             "{{ FcBuf pb = {{0}}; pb.ptr = pb.small; pb.cap = sizeof pb.small; {} fc_out_line(&pb, {fd}); }}",
-            fmt_into("pb", *a, f.ty(*a), None)
+            fmt_into(prog, "pb", *a, f.ty(*a), None)
         ),
         Op::Str(text) => format!(
             "({{ static FcStrX lit = {{ {{ {{ -1 }}, {}, {} }}, 0, NULL }}; &lit.s; }})",

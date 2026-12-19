@@ -141,9 +141,12 @@ impl Lower<'_> {
     /// An int, float, bool or string to format; a string is held in
     /// `held`.
     pub(super) fn value(&mut self, h: &HExpr, held: &mut Vec<ArrVal>) -> R<Reg> {
-        Ok(if h.ty == Ty::Str {
+        Ok(if h.ty == Ty::Str || matches!(h.ty, Ty::Array(_)) {
             let v = self.arr_expr(h)?;
             held.push(v);
+            if matches!(self.out.ty(v.reg), NTy::ArrNarrow(_)) {
+                return no("formatting a narrowed [int]");
+            }
             v.reg
         } else if matches!(h.ty, Ty::Int | Ty::Float | Ty::Bool) {
             self.expr(h)?

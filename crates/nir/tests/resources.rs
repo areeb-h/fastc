@@ -345,3 +345,29 @@ fn the_verifier_refuses_piece_errors() {
     assert_eq!(run.code, Some(0), "{run:?}");
     assert!(run.stdout.starts_with("9  quick none"), "{}", run.stdout);
 }
+
+/// Printing an array: written with the C backend's descriptor, so never
+/// a narrowed `[int]` (whose elements aren't `int`s).
+#[test]
+fn the_verifier_refuses_array_print_errors() {
+    use fastc_nir::{NTy, Narrow, Piece};
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "print_arrays").unwrap();
+    let prog = front(&source, "print_arrays.fc");
+    let index = prog.fns.iter().position(|f| f.name == "main").unwrap();
+    let f = lower(&prog, index).unwrap();
+    verify(&f, &prog).unwrap();
+    let refuse = |g: NFn, what: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains("interpolating"), "{what}: {}", e.0);
+    };
+    let is_arr_val = |p: &Piece| matches!(p, Piece::Val(r, _) if f.ty(*r).is_arr());
+    let (b, i) = find(&f, |op| matches!(op, Op::PrintLine(_, ps) if ps.iter().any(is_arr_val)))[0];
+    let Op::PrintLine(fd, ps) = f.blocks[b].insts[i].op.clone() else { unreachable!() };
+    let k = ps.iter().position(is_arr_val).unwrap();
+    let mut g = f.clone();
+    let narrow = fresh(&mut g, NTy::ArrNarrow(Narrow::I8));
+    let mut small = ps.clone();
+    small[k] = Piece::Val(narrow, None);
+    g.blocks[b].insts[i].op = Op::PrintLine(fd, small);
+    refuse(g, "a narrowed [int]");
+}

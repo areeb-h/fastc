@@ -327,7 +327,7 @@ impl Lower<'_> {
                         }
                         match &a.kind {
                             HExprKind::Interp(ps) => items.extend(Self::items(ps)),
-                            _ if matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str) => items.push((Some(a), "", None)),
+                            _ if matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Array(_)) => items.push((Some(a), "", None)),
                             _ => return no(format!("print of {:?}", a.ty)),
                         }
                     }

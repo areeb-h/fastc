@@ -1,0 +1,31 @@
+type P(x: int, y: float)
+
+fn nums(n: int) -> [int] = [n, n + 1]
+
+fn label(xs: [str]) -> str = "labels {xs}"
+
+fn show(ps: [P]) {
+    print("points:", ps)
+}
+
+fn nested() -> int = [[1], [2, 3]].count()
+
+fn main() {
+    xs = [1, 2, 3]
+    print(xs)
+    print("all", xs, [1.5, 2.0], ["a", "b\n"], [true, false])
+    print(nums(4))
+    print("{xs} and {nums(1)}")
+    print("[{xs:12}] [{["a"]:<8}]")
+    show([P(x: 1, y: 2.0), P(x: -3, y: 0.5)])
+    print([(1, "a"), (2, "q\"")])
+    e: [int] = []
+    print(e)
+    print(label(["x", "y"]))
+    mut grow: [float] = []
+    for i in 0..3 {
+        grow.push(i.to_float() / 3.0)
+        print(grow)
+    }
+    print(nested(), [-0.0, 1e300])
+}
