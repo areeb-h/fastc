@@ -163,7 +163,27 @@ after where speed is claimed.
 | 6.14 | Done 2026-12-14, released in v0.2.3: ADR 0082 byte literals, `catch e { … }` blocks and jumps in `match` arms (experimental), std.json and the self-hosted lexer and parser rewritten with them; fixed `_ if x == n => …` failing to parse | Self-host comparisons identical; goldens; no emitted-C or timing change |
 | 6.5 | Long string literals across lines. For SQL, [ADR 0083](adr/0083-native-data.md)'s `sql { … }` blocks span lines; other long text keeps raw strings | Must not weaken the rule that an expression doesn't continue onto the next line; self-host lexer |
 
+## B7. A better `fastc.toml` (owner decision 2026-12-19)
+
+The manifest stays TOML (ADR 0051's subset, parsed by fastc itself, no
+dependency); a manifest written in Fastc syntax was considered and set
+aside, since TOML keeps outside tooling and familiarity and the tooling
+below gives typed errors, completion and validation. Planned for the
+batch after batch 6; nothing here is implemented yet.
+
+| # | Item | Done when |
+| --- | --- | --- |
+| 7.1 | Typed manifest checks with compiler-quality errors: the parser keeps every key's and value's position; unknown keys get "did you mean" and the table's keys; values name what is allowed (`engine` must be "sqlite" or "postgres"); duplicate databases, a `git` dependency without `rev`, a `rev` that isn't a commit, a `path` outside the project and a missing `entry` are refused | Each refusal has a test with its span and help text |
+| 7.2 | `fastc check` reports manifest diagnostics in the same `--json-v1` format as code, and the language server shows them in `fastc.toml` | `editor_buffer.rs` and extension tests show a squiggle on a bad key |
+| 7.3 | A JSON Schema for `fastc.toml` (`fastc.schema.json`), published with each release and on the site, so Taplo / Even Better TOML give completion, hover docs and validation; `fastc init` writes the `#:schema` line | The schema accepts every example project and refuses the 7.1 cases; a test keeps it in step with the parser |
+| 7.4 | The accepted TOML subset documented in `docs/formats.md`; anything outside it (dates, floats, multi-line strings, dotted keys) is refused with an error saying so, never misread | A test per refused construct |
+| 7.5 | `fastc explain project [--json]`: the entry, each dependency with its pinned commit, the databases and the log defaults the manifest resolves to | Golden output for an example project, text and JSON |
+| 7.6 | `fastc add`, `update` and `init` keep comments, order and spacing and write keys in a canonical order; `fastc fmt fastc.toml` normalizes a manifest | Round-trip tests on commented manifests |
+| 7.7 | `fastc check` reports a dependency in the manifest but not the lockfile, and the reverse | Tests for both directions |
+| 7.8 | A version in the schema (the release's), so future manifest changes give migration messages instead of unknown-key errors | A test with a future key naming the release that adds it |
+
 ## Order
 
 B0 first, then B1 and B2 (the trials' sharpest problems), B3, B4, B5,
-then B6, whose ADRs can be drafted while B1–B5 land.
+then B6, whose ADRs can be drafted while B1–B5 land. B7 comes in the
+batch after batch 6, starting with 7.1, 7.2 and 7.3.
