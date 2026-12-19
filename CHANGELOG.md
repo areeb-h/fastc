@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Performance: loop nests, masked indices, element counters (ADR 0120)
+
+- A two-level loop nest whose inner indices are affine in both loop
+  variables is checked once before the outer loop (`FASTC_LOOP_NEST`);
+  bindings like `row = k * n` at the top of its body lose their overflow
+  checks too, which lets GCC unroll-and-jam.
+- `xs[x & m]` and `xs[c]` with `c` only ever assigned `e & m` lose their
+  bounds checks behind a test of `m` (`FASTC_BOUNDS_MASK`); `xs[i] += 1`
+  histograms add without overflow checks after one pass over the elements
+  shows they have room (`FASTC_ELEMENT_COUNTERS`).
+- Loop copies with `restrict` pointers become helper functions with
+  `restrict` parameters (`FASTC_LOOP_OUTLINE`), rows of one array proven
+  apart get a pointer each (`FASTC_FORM_POINTERS`), integer overflow
+  handlers recover their operands off the hot path
+  (`FASTC_CHECK_RECOVER`), and if-chains of literal assignments get the
+  default branch GCC needs for a lookup table (`FASTC_IF_CHAIN_ELSE`).
+- `bench/loops/` (callgrind instruction counts): k-mer counting 2.1×
+  fewer instructions under GCC (now fewer than C), 1.4× under Clang (level
+  with C); prefix sums 1.29×/1.14×; Givens rotations 1.11× (GCC); the
+  eigensolver loops within 1.5% of C. Debug builds report a wrong elision
+  as a compiler bug; the debug message for elided arithmetic now reads
+  `arithmetic proven not to overflow overflowed`.
+
 ## 0.2.11 — 2026-12-19
 
 ### Security
