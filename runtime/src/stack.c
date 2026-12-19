@@ -18,7 +18,7 @@
  *              always did. A signal sent by kill(2) is re-raised silently.
  *
  * The handler calls only async-signal-safe functions: write(2), _exit(2),
- * sigaction(2) and raise(3).
+ * sigaction(2), raise(3) and fc_panic_notify, which must be (rt.h).
  *
  * Threads: the runtime starts none (std.http's workers are forked, and
  * fork keeps the alternate stack and the handlers). A thread started by C
@@ -85,6 +85,7 @@ static void on_fault(int sig, siginfo_t *info, void *context) {
     if (!user) {
         uintptr_t sp = fault_sp(context), at = (uintptr_t)info->si_addr;
         if (near_stack(at, sp)) {
+            fc_panic_notify_once();
             fc_out_flush_signal();
             SAY("panic: stack overflow: too many nested calls (deep or endless recursion)\n");
             _exit(101);

@@ -279,12 +279,22 @@ static inline __attribute__((unused)) void fastc_net_shed(int fd) {
     errno = saved;
 }
 
+/* The socket the last successful accept gave, or -1: std.http reads it
+ * right after `accept`, to answer that connection if the process panics
+ * (ADR 0121). Written and read by the one thread running Fastc code. */
+static int fastc_net_accepted __attribute__((unused)) = -1;
+
+static inline __attribute__((unused)) int fastc_net_last_accepted(void) {
+    return fastc_net_accepted;
+}
+
 static inline __attribute__((unused)) int fastc_net_accept(int fd) {
     if (fastc_net_reserve < 0) fastc_net_reserve = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    fastc_net_accepted = -1;
     for (;;) {
 #ifdef __linux__
         int c = accept4(fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
-        if (c >= 0) return c;
+        if (c >= 0) return fastc_net_accepted = c;
 #else
         int c = accept(fd, NULL, NULL);
         if (c >= 0) {
@@ -293,7 +303,7 @@ static inline __attribute__((unused)) int fastc_net_accept(int fd) {
             if (setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one) < 0) goto fail;
 #endif
             if (fcntl(c, F_SETFD, FD_CLOEXEC) < 0 || fastc_net_nonblocking(c) < 0) goto fail;
-            return c;
+            return fastc_net_accepted = c;
         fail:
             fastc_net_fail();
             close(c);

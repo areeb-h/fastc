@@ -957,6 +957,9 @@ Timeouts and byte ceilings must be positive. These limits exclude buffers and ap
 Insufficient room or an unbounded recursive suspension chain gives 503 with `Retry-After: 1`.
 Expiry while parked cancels the handler and attempts a 504 before closing. Running steps cannot be interrupted.
 A timeout does not undo effects. Never retry a write solely because the client received a timeout.
+A panic in a handler (and, in release builds, a stack overflow) answers that request 500 and ends its
+process (ADR 0121): `serve(routes: …)` and `serve_workers` start the worker again at once, but its other
+connections are closed; a one-process `serve(l, handler)` or `serve_count` ends. Fail with an error, not a panic, for bad input.
 Parked slots are shared by every route of a worker: clients that keep 1,024 slow requests parked get
 others 503 until the handler timeout ends them, so a public server sets a short `handler_timeout_ms`
 and limits clients in front of it.

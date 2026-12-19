@@ -80,8 +80,10 @@ int fc_rt_finish(int code) {
 }
 
 void (*fc_panic_hook)(const char *file, int line, const char *message);
+void (*volatile fc_panic_notify)(void);
 
 void fc_panic(const char *file, int line, const char *fmt, ...) {
+    fc_panic_notify_once();
     fc_out_flush();
     fflush(stdout);
     va_list ap;

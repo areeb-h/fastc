@@ -131,7 +131,9 @@ implementation:
   parent when it starts reading requests (`fastc_http_scan`); one that
   exits after that is restarted at once and never counts. The panic still
   ends that worker's other connections; answering it with 500 and going
-  on is a separate decision.
+  on is a separate decision. (ADR 0121, 2026-12-19: the panicking
+  request is now answered 500 before the worker ends; recovering in the
+  process is planned there.)
 - **Workers serve under PID 1** (fixed 2026-12-14, ADR 0068). A new
   worker sets its parent-death signal, then exits if its parent already
   changed, in case the parent died before the signal was set. It used to

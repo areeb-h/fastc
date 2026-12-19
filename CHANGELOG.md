@@ -4,6 +4,13 @@
 
 ### Changed
 
+- std.http answers a request whose handler panics (or, in a release
+  build, overflows the stack) with `500 Internal Server Error` and
+  `connection: close` before the process ends, instead of closing the
+  connection unanswered (ADR 0121, slice P1). The panic is reported as
+  before; `serve(routes: …)` and `serve_workers` start the worker again
+  at once, and a one-process `serve(l, handler)` still ends. Recovering
+  in the process is planned in the ADR.
 - `s.upper()` and `s.lower()` follow Unicode 15.1's full case conversion,
   with no locale (ADR 0120): `"straße émile".upper()` is
   `STRASSE ÉMILE`, and a capital sigma ending a word lowers to `ς`.

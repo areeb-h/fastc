@@ -229,6 +229,16 @@ int  fc_rt_finish(int code); /* debug: any leak exits 70 */
  * fault keeps the signal's default action. Debug builds leave faults to
  * AddressSanitizer. At the start of main. */
 void fc_stack_guard_init(void);
+/* Called once, first, by a panic and by a stack overflow, before the
+ * process ends: std.http answers the request being handled with 500
+ * (ADR 0121). It must be async-signal-safe (write(2), send(2) and the
+ * like). Set by the one thread running Fastc code; NULL when unset. */
+extern void (*volatile fc_panic_notify)(void);
+static inline void fc_panic_notify_once(void) {
+    void (*notify)(void) = fc_panic_notify;
+    fc_panic_notify = NULL;
+    if (notify) notify();
+}
 
 /* Optional single-threaded research counters. All translation units must
  * agree on FC_OWNERSHIP_METRICS. Counts saturate rather than wrap.
