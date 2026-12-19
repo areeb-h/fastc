@@ -114,6 +114,9 @@ fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected:
     // Constants (ADR 0116), with their computed values.
     let constants = p.constants.iter().filter(|k| k.module == 0 && selected.is_none_or(|name| k.name == name)).map(|k| {
         let value = match &k.value {
+            // A `u64` past `int`'s range is held as the negative `i64`
+            // of the same bits: shown as written.
+            HExprKind::Int(n) if k.ty == fastc_check::hir::Ty::Fixed(fastc_check::hir::Fixed::U64) => (*n as u64).to_string(),
             HExprKind::Int(n) => n.to_string(),
             HExprKind::Float(f) => format!("{f:?}"),
             HExprKind::Bool(b) => b.to_string(),

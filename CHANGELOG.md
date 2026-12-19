@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added: exact-width constants (ADR 0116, amended 2026-12-19)
+
+- A constant declared with an exact-width integer type is computed in
+  that type: `const K: u64 = 13787848793156543929`, past `int`'s range,
+  for hash multipliers. Its integer literals, and a literal beside an
+  exact-width constant (`A + 1`), take the type; arithmetic is checked
+  within the width, as at run time. An undeclared constant too large for
+  an `int` says to declare its type. `fastc symbols` shows a `u64`
+  constant's value as written. Goldens `constants_exact` and
+  `err_const_exact`.
+
 ## 0.2.10 — 2026-12-19
 
 ### Security

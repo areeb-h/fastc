@@ -82,7 +82,8 @@ Use it or explicit lambda parameters in collection pipelines. A lambda's paramet
 (experimental, ADR 0116): `inc = (i: int) => i + 1`, `(a: int, b: int) => a + b`; all typed or none, no return type.
 A lambda's parameters are names: read a tuple by field, `pairs.map(p => p.0)`.
 Module constants (experimental, ADR 0116): `const QUBITS = 3`, `const TOL: float = 1e-9`, `export const BASES = "ACGT"`
-at the top level; an `int`, `float`, `bool` or `str` computed when compiling from literals, other constants
+at the top level; an `int`, `float`, `bool` or `str`, or with its type written an exact-width integer
+(`const K: u64 = 13787848793156543929`, for hash multipliers past `int`), computed when compiling from literals, other constants
 and operators, used as the value in place. Not assignable, not a pattern (use a guard `x if x == N`), and no local
 may take its name.
 

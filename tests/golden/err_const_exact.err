@@ -1,0 +1,13 @@
+error: integer overflow computing `+` in a u64 constant
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: integer overflow computing `-` in a u32 constant
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: 128 doesn't fit in a i8
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: shift amount 16 is outside 0 to 15 for a u16
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: 13787848793156543929 doesn't fit in an int
+help: an int holds -9223372036854775808 to 9223372036854775807; for more, declare the constant's type, like `const K: u64 = …`
+error: `+` doesn't apply to u64 and int in a constant
+help: a constant's value is computed when compiling, from literals, other constants and operators
+(no other errors)

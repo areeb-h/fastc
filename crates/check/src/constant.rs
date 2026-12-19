@@ -13,6 +13,9 @@ use super::*;
 #[derive(Clone, Debug)]
 enum V {
     Int(i64),
+    /// A constant declared with an exact-width integer type (ADR 0006),
+    /// its value in range.
+    Fixed(i128, Fixed),
     Float(f64),
     Bool(bool),
     Str(String),
@@ -22,6 +25,7 @@ impl V {
     fn ty(&self) -> Ty {
         match self {
             V::Int(_) => Ty::Int,
+            V::Fixed(_, f) => Ty::Fixed(*f),
             V::Float(_) => Ty::Float,
             V::Bool(_) => Ty::Bool,
             V::Str(_) => Ty::Str,
@@ -127,11 +131,18 @@ impl Checker<'_> {
     fn constant(&mut self, g: usize, sites: &[ConstSite<'_>], names: &ConstScopes<'_>, states: &mut [State], failed: bool) -> Option<V> {
         let (module, decl) = sites[g];
         states[g] = State::Computing;
-        let mut eval = Eval { names, states, module };
+        self.current_module = module;
+        let declared = decl.ty.as_ref().map(|t| (t, self.const_type(t)));
+        // An integer literal in a constant declared `u64` (or another
+        // exact width) is of that type, as it would be in a `let`.
+        let hint = match declared {
+            Some((_, Some(Ty::Fixed(f)))) => Some(f),
+            _ => None,
+        };
+        let mut eval = Eval { names, states, module, hint };
         let v = self.eval(&mut eval, &decl.value);
         let v = v.and_then(|v| {
             self.current_module = module;
-            let declared = decl.ty.as_ref().map(|t| (t, self.const_type(t)));
             match declared {
                 Some((_, None)) => None,
                 Some((t, Some(want))) if want != v.ty() => {
@@ -150,12 +161,14 @@ impl Checker<'_> {
         v
     }
 
-    /// A constant's declared type: int, float, bool or str.
+    /// A constant's declared type: int, an exact-width integer, float,
+    /// bool or str.
     fn const_type(&mut self, t: &ast::TypeExpr) -> Option<Ty> {
+        let exact = |n: &str| Fixed::ALL.iter().any(|f| f.name() == n);
         match t {
-            ast::TypeExpr::Name(n, _) if matches!(n.as_str(), "int" | "float" | "bool" | "str") => Some(self.resolve_type(t)),
+            ast::TypeExpr::Name(n, _) if matches!(n.as_str(), "int" | "float" | "bool" | "str") || exact(n) => Some(self.resolve_type(t)),
             _ => {
-                self.err(t.span(), "a constant is an int, float, bool or str", "compute other values in a function");
+                self.err(t.span(), "a constant is an int, an exact-width integer (u64, i32, byte, …), a float, a bool or a str", "compute other values in a function");
                 None
             }
         }
@@ -169,9 +182,17 @@ impl Checker<'_> {
             None
         };
         match &e.kind {
-            ExprKind::Int(v) => match i64::try_from(*v) {
-                Ok(v) => Some(V::Int(v)),
-                Err(_) => refuse(self, format!("{v} doesn't fit in an int")),
+            ExprKind::Int(v) => match ev.hint {
+                Some(f) if f.holds(*v) => Some(V::Fixed(*v, f)),
+                Some(f) => refuse(self, format!("{v} doesn't fit in a {}", f.name())),
+                None => match i64::try_from(*v) {
+                    Ok(v) => Some(V::Int(v)),
+                    Err(_) => {
+                        self.current_module = module;
+                        self.err(e.span, format!("{v} doesn't fit in an int"), "an int holds -9223372036854775808 to 9223372036854775807; for more, declare the constant's type, like `const K: u64 = …`");
+                        None
+                    }
+                },
             },
             ExprKind::Float(v) => Some(V::Float(*v)),
             ExprKind::Bool(b) => Some(V::Bool(*b)),
@@ -200,9 +221,18 @@ impl Checker<'_> {
                     None => refuse(self, "a constant's value can't read a field".into()),
                 }
             }
+            // `-128` for an `i8`: the literal is negated before its range
+            // is checked, as in a `let`.
+            ExprKind::Unary(UnOp::Neg, x) if matches!((&x.kind, ev.hint), (ExprKind::Int(_), Some(f)) if f.signed()) => {
+                let (ExprKind::Int(v), Some(f)) = (&x.kind, ev.hint) else { return None };
+                if f.holds(-v) { Some(V::Fixed(-v, f)) } else { refuse(self, format!("-{v} doesn't fit in a {}", f.name())) }
+            }
             ExprKind::Unary(op, x) => {
                 let v = self.eval(ev, x)?;
                 match (op, v) {
+                    (UnOp::Neg, V::Fixed(a, f)) if f.holds(-a) => Some(V::Fixed(-a, f)),
+                    (UnOp::Neg, V::Fixed(a, f)) => refuse(self, format!("integer overflow: -({a}) in a {}", f.name())),
+                    (UnOp::BitNot, V::Fixed(a, f)) => Some(V::Fixed(wrap(!a, f), f)),
                     (UnOp::Neg, V::Int(a)) => a.checked_neg().map(V::Int).or_else(|| refuse(self, format!("integer overflow: -({a})"))),
                     (UnOp::Neg, V::Float(a)) => Some(V::Float(-a)),
                     (UnOp::Not, V::Bool(a)) => Some(V::Bool(!a)),
@@ -214,8 +244,23 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Binary(op, a, b) => {
-                let l = self.eval(ev, a)?;
-                let r = self.eval(ev, b)?;
+                // A literal takes its type from the other side, as in a
+                // function: `A + 1` for a `u64` constant `A`.
+                let literal = |e: &Expr| match &e.kind {
+                    ExprKind::Int(_) => true,
+                    ExprKind::Unary(UnOp::Neg, x) => matches!(x.kind, ExprKind::Int(_)),
+                    _ => false,
+                };
+                let shift = matches!(op, BinOp::Shl | BinOp::Shr);
+                let (l, r) = if literal(a) && !literal(b) {
+                    let r = self.eval(ev, b)?;
+                    let l = self.eval_as(ev, a, &r, shift)?;
+                    (l, r)
+                } else {
+                    let l = self.eval(ev, a)?;
+                    let r = if literal(b) && !shift { self.eval_as(ev, b, &l, false)? } else { self.eval(ev, b)? };
+                    (l, r)
+                };
                 match binary(*op, &l, &r) {
                     Ok(v) => Some(v),
                     Err(msg) => refuse(self, msg),
@@ -223,6 +268,18 @@ impl Checker<'_> {
             }
             _ => refuse(self, "this can't be computed when compiling".into()),
         }
+    }
+
+    /// Literal `e` with the type of `other` when that is an exact width
+    /// (and `e` isn't the amount of a shift, which keeps its own type).
+    fn eval_as(&mut self, ev: &mut Eval<'_>, e: &Expr, other: &V, keep: bool) -> Option<V> {
+        let saved = ev.hint;
+        if let (V::Fixed(_, f), false) = (other, keep) {
+            ev.hint = Some(*f);
+        }
+        let v = self.eval(ev, e);
+        ev.hint = saved;
+        v
     }
 
     /// A read of constant `g`, computed before this one (`const_order`);
@@ -283,6 +340,9 @@ struct Eval<'s> {
     names: &'s ConstScopes<'s>,
     states: &'s mut [State],
     module: usize,
+    /// The exact-width type the constant is declared with, which its
+    /// integer literals take.
+    hint: Option<Fixed>,
 }
 
 /// A read of a constant by another: which, the name written and where.
@@ -321,6 +381,9 @@ fn reads_of<'a>(e: &'a Expr, module: usize, names: &ConstScopes<'_>, out: &mut V
 fn literal(v: &V) -> HExprKind {
     match v {
         V::Int(n) => HExprKind::Int(*n),
+        // As an integer literal of the type is held: a `u64` past
+        // `int`'s range as the negative `i64` of the same bits.
+        V::Fixed(n, _) => HExprKind::Int(*n as i64),
         V::Float(f) => HExprKind::Float(*f),
         V::Bool(b) => HExprKind::Bool(*b),
         V::Str(s) => HExprKind::Str(s.clone().into()),
@@ -343,6 +406,16 @@ fn binary(op: BinOp, l: &V, r: &V) -> Result<V, String> {
         (IntDiv, V::Int(a), V::Int(b)) => V::Int(a.checked_div_euclid(*b).ok_or_else(overflow)?),
         (Mod, V::Int(_), V::Int(-1)) => V::Int(0),
         (Mod, V::Int(a), V::Int(b)) => V::Int(a.rem_euclid(*b)),
+        (Add | Sub | Mul | IntDiv | Mod | BitAnd | BitOr | BitXor, V::Fixed(a, f), V::Fixed(b, g)) if f == g => V::Fixed(fixed(op, *a, *b, *f)?, *f),
+        (Shl | Shr, V::Fixed(a, f), V::Int(_) | V::Fixed(..)) => {
+            let n = match r { V::Int(n) => *n as i128, V::Fixed(n, _) => *n, _ => 0 };
+            if !(0..f.bits() as i128).contains(&n) {
+                return Err(format!("shift amount {n} is outside 0 to {} for a {}", f.bits() - 1, f.name()));
+            }
+            // `<<` drops the bits shifted out; `>>` on a negative value
+            // copies the sign bit, as the runtime's shifts do.
+            V::Fixed(if op == Shl { wrap(a << n, *f) } else { a >> n }, *f)
+        }
         (Add, V::Float(a), V::Float(b)) => finite(a + b)?,
         (Sub, V::Float(a), V::Float(b)) => finite(a - b)?,
         (Mul, V::Float(a), V::Float(b)) => finite(a * b)?,
@@ -358,6 +431,7 @@ fn binary(op: BinOp, l: &V, r: &V) -> Result<V, String> {
         (Eq | Ne, a, b) if a.ty() == b.ty() => {
             let same = match (a, b) {
                 (V::Int(x), V::Int(y)) => x == y,
+                (V::Fixed(x, _), V::Fixed(y, _)) => x == y,
                 (V::Float(x), V::Float(y)) => x == y,
                 (V::Bool(x), V::Bool(y)) => x == y,
                 (V::Str(x), V::Str(y)) => x == y,
@@ -366,11 +440,43 @@ fn binary(op: BinOp, l: &V, r: &V) -> Result<V, String> {
             V::Bool(same == (op == Eq))
         }
         (Lt | Le | Gt | Ge, V::Int(a), V::Int(b)) => V::Bool(compare(op, a.cmp(b))),
+        (Lt | Le | Gt | Ge, V::Fixed(a, f), V::Fixed(b, g)) if f == g => V::Bool(compare(op, a.cmp(b))),
         (Lt | Le | Gt | Ge, V::Float(a), V::Float(b)) => V::Bool(a.partial_cmp(b).is_some_and(|o| compare(op, o))),
         (_, a, b) if a.ty() != b.ty() && matches!((a, b), (V::Int(_), V::Float(_)) | (V::Float(_), V::Int(_))) =>
             return Err(format!("`{sym}` needs both sides of one type, not {} and {}: write a float literal with a `.`", a.ty().name(), b.ty().name())),
         (_, a, b) => return Err(format!("`{sym}` doesn't apply to {} and {} in a constant", a.ty().name(), b.ty().name())),
     })
+}
+
+/// `a op b` in exact-width type `f`, with its running arithmetic: what
+/// leaves the type's range, or divides by zero, is an error.
+fn fixed(op: BinOp, a: i128, b: i128, f: Fixed) -> Result<i128, String> {
+    use BinOp::*;
+    let sym = op.text();
+    let r = match op {
+        IntDiv | Mod if b == 0 => return Err(format!("integer {} by zero in a constant", if op == IntDiv { "division" } else { "remainder" })),
+        Add => a.checked_add(b),
+        Sub => a.checked_sub(b),
+        Mul => a.checked_mul(b),
+        // Signed widths divide like `int`: the remainder is never negative.
+        IntDiv if f.signed() => a.checked_div_euclid(b),
+        IntDiv => a.checked_div(b),
+        Mod if f.signed() && b == -1 => Some(0),
+        Mod if f.signed() => a.checked_rem_euclid(b),
+        Mod => a.checked_rem(b),
+        BitAnd => Some(a & b),
+        BitOr => Some(a | b),
+        _ => Some(a ^ b),
+    };
+    r.filter(|&r| f.holds(r)).ok_or_else(|| format!("integer overflow computing `{sym}` in a {} constant", f.name()))
+}
+
+/// `v`'s low bits as a value of type `f`: two's complement for a signed
+/// width.
+fn wrap(v: i128, f: Fixed) -> i128 {
+    let bits = f.bits();
+    let low = v & ((1i128 << bits) - 1);
+    if f.signed() && low >= 1i128 << (bits - 1) { low - (1i128 << bits) } else { low }
 }
 
 fn compare(op: BinOp, o: std::cmp::Ordering) -> bool {

@@ -1,0 +1,16 @@
+# Exact-width constants (ADR 0116, amended 2026-12-19): a u64 past int's
+# range, literals of the declared width, and runtime arithmetic on them.
+const K: u64 = 13787848793156543929
+const M: u64 = K ^ (K >> 33)
+const MASK: u64 = (1 << 40) - 1
+const LOW: i8 = -128
+const B: byte = 255
+const H: u32 = 4294967295 // 3
+const BIG = K > M
+
+fn main() {
+    x: u64 = 12345
+    print(K, M, MASK, LOW, B, H, BIG)
+    print(x.wrapping_mul(K))
+    print(K.wrapping_mul(K) ^ M)
+}

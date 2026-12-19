@@ -49,9 +49,17 @@ export const BASES = "ACGT"
   single file's) top level; `export const` makes it visible to other
   modules, as `m.NAME` through a module imported whole or as `NAME`
   through `import m.{NAME}` (or `{NAME as OTHER}`).
-- A constant is an `int`, `float`, `bool` or `str` ("a constant is an
-  int, float, bool or str"). No sized integers, arrays, records or
-  optionals yet.
+- A constant is an `int`, `float`, `bool` or `str`, or, declared with
+  its type, an exact-width integer (`u64`, `u32`, `u16`, `byte`, `i32`,
+  `i16`, `i8`; amended 2026-12-19, from a user's hash multipliers past
+  `int`'s range: `const K: u64 = 13787848793156543929`). Its integer
+  literals take that type, and so does a literal beside an exact-width
+  constant (`A + 1`); arithmetic is checked within the width, `//` and
+  `%` Euclidean for signed widths, `<<` drops the bits shifted out and
+  shift amounts are 0 to width - 1, as at run time. Anything else is
+  refused ("a constant is an int, an exact-width integer (u64, i32,
+  byte, …), a float, a bool or a str"). No arrays, records or optionals
+  yet.
 - Its value is computed when compiling, from literals, other constants
   (of this module or imported) and operators: unary `-`, `not`, `~`;
   `+ - * / // %` with the running program's semantics (checked overflow, Euclidean `//` and `%`, `/` giving a

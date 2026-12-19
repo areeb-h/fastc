@@ -1,0 +1,14 @@
+# Exact-width constants are checked within their width (ADR 0116).
+const OVER: u64 = 18446744073709551615 + 1
+const UNDER: u32 = 0 - 1
+const WIDE: i8 = 128
+const SHIFT: u16 = 1 << 16
+const PLAIN = 13787848793156543929
+const SMALL: u64 = 5
+const MIXED = SMALL + 1
+const COUNT = 3
+const BAD_MIX = SMALL + COUNT
+
+fn main() {
+    eprint("unreachable")
+}
