@@ -1,0 +1,16 @@
+# Inferred error sets across modules: a caller of an imported function
+# the port skips is skipped too; a parameter named like a module alias
+# is a local.
+import lib.regions.{risky, Oops}
+import lib.shapes
+import lib.shapes.{Shape}
+
+fn twice(n: int) -> int fails = risky(n)? * 2
+
+fn width(shapes: Shape) -> int = shapes.w
+
+fn main() {
+    print(twice(2) catch 0)
+    print(width(Shape(w: 2)))
+    print(shapes.area(Shape(w: 1)))
+}

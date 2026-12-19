@@ -1,0 +1,20 @@
+# A type whose module's exported functions are its methods elsewhere,
+# with defaults the importing module's calls and constructions use.
+export type Shape(w: int, h: int = 1)
+export type Mark = Dot | Cross(size: int = 2)
+export fn area(s: Shape) -> int = s.w * s.h
+export fn scaled(s: Shape, by: int = 2) -> Shape = Shape(w: s.w * by, h: s.h * by)
+export fn total(xs: [Shape]) -> int = xs.map(s => s.area()).sum()
+export fn widest(s: Shape?) -> int = (s catch Shape(w: 0)).w
+export fn sort(xs: [Shape]) -> [Shape] = xs
+export fn tidy(xs: [Shape]) -> [Shape] = xs
+export fn grow(s: Shape) -> Shape = s with (w: s.w + 1)
+export type Bad(text: str)
+export fn parse(text: str) -> Shape fails Bad {
+    n = text.to_int() catch fail Bad(text: text)
+    Shape(w: n)
+}
+export fn describe(s: Shape) -> str = "{s.w}x{s.h}"
+export fn describe(m: Mark) -> str = "mark"
+export fn both[T](p: (Shape, T)) -> int = 0
+fn secret(s: Shape) -> int = s.w

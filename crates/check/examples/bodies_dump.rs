@@ -32,6 +32,13 @@ struct Names {
     /// Fields of a type parameter, which may hold a function `r.name(…)`
     /// calls (SH4c's later steps, with generics).
     fn_fields: HashSet<String>,
+    /// Every function a method call may reach by UFCS: in a module graph
+    /// also those of the receiver's type's module, which needn't be in
+    /// scope, so every function of the graph.
+    methods: HashSet<String>,
+    /// The modules imported whole, whose `alias.x` SH4e's third step
+    /// ports (qualified.rs).
+    aliases: HashSet<String>,
 }
 
 /// Methods SH4c leaves to later steps: `copy` (regions), `to_str`
@@ -48,7 +55,7 @@ impl Names {
     /// method of that name, and a function of the program called by it
     /// (UFCS), are ported.
     fn method_ok(&self, name: &str) -> bool {
-        !LATER_METHODS.contains(&name) && !self.fn_fields.contains(name) && (!self.fns.contains(name) || self.plain.contains(name))
+        !LATER_METHODS.contains(&name) && !self.fn_fields.contains(name) && (!self.methods.contains(name) || self.plain.contains(name))
     }
 }
 
@@ -215,6 +222,11 @@ impl Walk<'_> {
         }
     }
 
+    /// Whether `e` names a module imported whole, not a local.
+    fn alias(&self, e: &Expr) -> bool {
+        matches!(&e.kind, ExprKind::Name(n) if self.names.aliases.contains(n) && !self.bound.contains(n.as_str()))
+    }
+
     /// Why a constructor's name is skipped, if it is: a name the
     /// function binds may be a local, and a sum type's own name builds
     /// nothing.
@@ -313,6 +325,7 @@ impl Walk<'_> {
                 self.expr(a, why);
                 return self.expr(b, why);
             }
+            ExprKind::Field { base, .. } if self.alias(base) => "qualified",
             ExprKind::Field { base, .. } => match &base.kind {
                 ExprKind::Name(n) if self.names.ctors.contains(n) && !self.bound.contains(n.as_str()) => "qualified",
                 _ => return self.expr(base, why),
@@ -328,6 +341,7 @@ impl Walk<'_> {
             ExprKind::Lambda { .. } => return self.fn_arg(e, why),
             // Refused without checking its bounds.
             ExprKind::Range { .. } => return,
+            ExprKind::Method { recv, .. } if self.alias(recv) => "qualified",
             ExprKind::Method { recv, name, targs, args, named, .. } if targs.is_empty() && self.names.method_ok(name) => {
                 self.expr(recv, why);
                 let each = EACH_METHODS.contains(&name.as_str());
@@ -411,6 +425,17 @@ fn main() {
             continue;
         };
         let (prog, decls, diags) = parse_module(&src);
+        if diags.is_empty() && prog.views.is_empty() && decls.imports.len() + decls.exports.len() > 0 {
+            // A module's graph (ADR 0097 section 21).
+            match file_skip::load_graph(&path) {
+                None => out.push_str("skip load\n"),
+                Some(g) => match file_skip::graph_skip(&g) {
+                    Some(why) => out.push_str(&format!("skip {why}\n")),
+                    None => out.push_str(&graph(&g)),
+                },
+            }
+            continue;
+        }
         if let Some(why) = file_skip::skip(&prog, decls.imports.len(), decls.exports.len(), diags.len()) {
             out.push_str(&format!("skip {why}\n"));
             continue;
@@ -419,6 +444,7 @@ fn main() {
         // checked: its name stops being plain while one of its functions
         // is skipped, until nothing changes.
         let mut names = names(&prog);
+        names.methods.clone_from(&names.fns);
         let skipped = loop {
             let skipped: Vec<String> = prog.fns.iter().map(|f| reasons(f, &names)).collect();
             let before = names.plain.len();
@@ -473,5 +499,76 @@ fn names(prog: &Program) -> Names {
     let plain = prog.fns.iter()
         .filter(|f| prog.fns.iter().filter(|g| g.name == f.name).all(ok))
         .map(|f| f.name.clone()).collect();
-    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, plain, fn_fields }
+    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, plain, fn_fields, methods: HashSet::new(), aliases: HashSet::new() }
+}
+
+/// The constructor names a type makes: its own, and each variant's.
+fn add_type(t: &ast::TypeDecl, ctors: &mut HashSet<String>, sums: &mut HashSet<String>) {
+    if let TypeBody::Sum(vs) = &t.body {
+        sums.insert(t.name.clone());
+        ctors.extend(vs.iter().map(|v| v.name.clone()));
+    }
+    ctors.insert(t.name.clone());
+}
+
+/// A graph's functions as `graph_bodies` prints them, each skipped by the
+/// file rule with its module's names: the functions and types it
+/// declares or imports by name, the modules it imports whole, and, for
+/// method calls and function fields, every function and type of the
+/// graph. A graph whose symbols don't resolve skips nothing: it has no
+/// functions to print.
+fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
+    use fastc_syntax::module_decl::DefinitionKind;
+    use fastc_syntax::module_symbols::{resolve, Binding};
+    let n = g.modules.iter().map(|m| m.program.fns.len()).sum::<usize>();
+    let Ok(tables) = resolve(g) else {
+        return fastc_check::selfhost::graph_bodies(g, &vec![String::new(); n]);
+    };
+    let all: Vec<&ast::FnDecl> = g.modules.iter().flat_map(|m| m.program.fns.iter()).collect();
+    let mut fn_fields = HashSet::new();
+    for m in &g.modules {
+        fn_fields.extend(names(&m.program).fn_fields);
+    }
+    let methods: HashSet<String> = all.iter().map(|f| f.name.clone()).collect();
+    let mut modules: Vec<Names> = tables.iter().enumerate().map(|(i, table)| {
+        let mut ctors: HashSet<String> = HashSet::from(["InvalidUtf8".to_string()]);
+        let mut sums = HashSet::new();
+        let mut fns = HashSet::new();
+        let mut aliases = HashSet::new();
+        for t in &g.modules[i].program.types {
+            add_type(t, &mut ctors, &mut sums);
+        }
+        for f in &g.modules[i].program.fns {
+            fns.insert(f.name.clone());
+        }
+        for (name, binding) in &table.imports {
+            match binding {
+                Binding::Module(_) => {
+                    aliases.insert(name.clone());
+                }
+                Binding::Definition(id) if id.kind == DefinitionKind::Type => add_type(&g.modules[id.module].program.types[id.index], &mut ctors, &mut sums),
+                Binding::Definition(_) => {
+                    fns.insert(name.clone());
+                }
+            }
+        }
+        Names { plain: methods.clone(), fns, ctors, sums, fn_fields: fn_fields.clone(), methods: methods.clone(), aliases }
+    }).collect();
+    let owner: Vec<usize> = g.modules.iter().enumerate().flat_map(|(m, x)| std::iter::repeat_n(m, x.program.fns.len())).collect();
+    // As for one file: a function with an inferred error set that is
+    // skipped takes its name out of `plain`, here in every module.
+    loop {
+        let skipped: Vec<String> = all.iter().zip(&owner).map(|(f, &m)| reasons(f, &modules[m])).collect();
+        let before: usize = modules.iter().map(|m| m.plain.len()).sum();
+        for (f, why) in all.iter().zip(&skipped) {
+            if inferred(f) && !why.is_empty() {
+                for m in &mut modules {
+                    m.plain.remove(&f.name);
+                }
+            }
+        }
+        if modules.iter().map(|m| m.plain.len()).sum::<usize>() == before {
+            return fastc_check::selfhost::graph_bodies(g, &skipped);
+        }
+    }
 }

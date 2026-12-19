@@ -8,16 +8,28 @@
 # REASONS` for one outside SH4b so far, `fn NAME duplicate` for one
 # already reported), then the diagnostics of collecting and checking the
 # bodies, sorted by start as `check_source` sorts them.
+#
+# A file with an import or an export prints its graph (ADR 0097 section
+# 21): `graph`, its modules, each function with its module first
+# (`fn M NAME …`), and the diagnostics, each naming its module; or `skip
+# load`, or the first module's reason to skip it. Its functions are
+# skipped by the file rule with each module's names: the functions and
+# types in its scope, its modules imported whole, and, for method calls
+# and function fields, every function and type of the graph.
+#
+# usage: bodies_dump [--std DIR/NAME.fc… --] FILE…, the std sources a
+# graph can import (Rust uses its embedded ones).
 
 import std.fs
 import std.process
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser}
-import syntax.loader.{Parsed, parse_module}
+import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import check.types.{Types, dump}
 import check.decls.{C, Collected, FnDef, collected}
-import check.slice.{Names, file_skip, names_of, fn_skip, is_plain, inferred}
-import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, checked, builtin_names}
+import check.slice.{Names, file_skip, names_of, fn_skip, is_plain, inferred, load_graph, graph_skip, std_sources}
+import check.graph.{Scopes, collected_graph}
+import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, check_graph_bodies, checked, builtin_names}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
 
@@ -411,8 +423,130 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     }
 }
 
+# The diagnostics `all`, with their modules, but those inside skipped
+# functions found after collection (`baseline`), by module and start.
+fn graph_diags(col: Collected, all: [Diag], modules: [int], baseline: int, skipped: [str], out: mut [str]) {
+    mut order: [int] = []
+    for k in 0..all.count() {
+        d = all[k]
+        mut inside = false
+        if k >= baseline {
+            for i in 0..col.fns.count() {
+                f = col.fns[i]
+                if skipped[i] != "" and f.module == modules[k] and f.from <= d.start and d.start < f.to {
+                    inside = true
+                }
+            }
+        }
+        if inside {
+            continue
+        }
+        order.push(k)
+        mut j = order.count() - 1
+        while j > 0 and (modules[order[j - 1]] > modules[k] or (modules[order[j - 1]] == modules[k] and all[order[j - 1]].start > d.start)) {
+            order[j] = order[j - 1]
+            j -= 1
+        }
+        order[j] = k
+    }
+    for k in order {
+        d = all[k]
+        out.push("diag {modules[k]} {d.start} {d.end} {esc(d.message)} | {esc(d.help)}")
+    }
+}
+
+fn keys[V](m: {str: V}) -> [str] {
+    mut out: [str] = []
+    for (k, _) in m {
+        out.push(k)
+    }
+    out
+}
+
+fn graph_bodies(g: LoadedGraph, out: mut [str]) {
+    parsed = g.modules.map(m => parse_module(m.source))
+    why = graph_skip(parsed)
+    if why != "" {
+        out.push("skip {why}")
+        return
+    }
+    out.push("graph")
+    for i in 0..g.modules.count() {
+        out.push("module {i} {esc(g.modules[i].path)}")
+    }
+    (c, col, t0, scopes, ok) = collected_graph(g, parsed)
+    mut t = t0
+    if not ok {
+        graph_diags(col, col.diags, col.diag_modules, col.diags.count(), [], out)
+        return
+    }
+    all_names = col.fns.map(f => f.name)
+    mut fn_fields: [str] = []
+    for i in 0..g.modules.count() {
+        fn_fields.append(names_of(g.modules[i].source, parsed[i], [], []).fn_fields)
+    }
+    # Each module's functions, constructors, sum types and aliases.
+    mut base: [Names] = []
+    for m in 0..g.modules.count() {
+        mut ctors: [str] = []
+        mut sums: [str] = []
+        for (nm, id) in scopes.types[m] {
+            h = col.types[id]
+            if h.sum {
+                sums.push(nm)
+                ctors.append(h.variants.map(v => v.name))
+            }
+            ctors.push(nm)
+        }
+        base.push(Names(fns: keys(scopes.fns[m]), ctors: ctors, sums: sums, plain: [], fn_fields: fn_fields, methods: all_names, aliases: keys(scopes.qualified[m])))
+    }
+    # As for one file: a function with an inferred error set that is
+    # skipped takes its name out of `plain`, here in every module.
+    mut plain = all_names
+    mut skipped: [str] = []
+    while true {
+        skipped = []
+        for f in col.fns {
+            names = base[f.module] with (plain: plain)
+            skipped.push(fn_skip(g.modules[f.module].source, parsed[f.module].p, names, f.params, f.ret, f.fails, f.body))
+        }
+        mut unknown: [str] = []
+        for i in 0..col.fns.count() {
+            if inferred(parsed[col.fns[i].module].p, col.fns[i].fails) and skipped[i] != "" {
+                unknown.push(col.fns[i].name)
+            }
+        }
+        kept = plain.filter(n => not unknown.contains(n))
+        if kept.count() == plain.count() {
+            break
+        }
+        plain = kept
+    }
+    (h, all, modules) = check_graph_bodies(c, col, t, scopes, skipped)
+    mut next = 0
+    for i in 0..col.fns.count() {
+        f = col.fns[i]
+        if skipped[i] != "" {
+            out.push("fn {f.module} {f.name} skip {skipped[i]}")
+        } else {
+            function(h, t, h.fns[next], "{f.module} {f.name}", out)
+            next += 1
+        }
+    }
+    graph_diags(col, all, modules, col.diags.count(), skipped, out)
+}
+
 fn main() {
-    args = process.args() catch []
+    mut args = process.args() catch []
+    mut std: [StdSource] = []
+    if args.count() > 0 and args[0] == "--std" {
+        mut end = 1
+        while end < args.count() and args[end] != "--" {
+            end += 1
+        }
+        std = std_sources(args[1..end])
+        args = args[(if end < args.count() then end + 1 else end)..]
+    }
     mut out: [str] = []
     for path in args {
         out.push("== {path}")
@@ -422,6 +556,13 @@ fn main() {
         }
         parsed = parse_module(source)
         why = file_skip(parsed)
+        if why == "module" and parsed.diagnostics.count() == 0 {
+            match load_graph(path, std) {
+                none => out.push("skip load")
+                g => graph_bodies(g, out)
+            }
+            continue
+        }
         if why != "" {
             out.push("skip {why}")
             continue

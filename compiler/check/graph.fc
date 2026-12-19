@@ -311,5 +311,20 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
         group = c.overloads[first]
         check_overloads(c, t, group, fns)
     }
+    # Each type's module's exported functions (module_check.rs).
+    mut exported: [{str: int}] = []
+    for table in tables {
+        mut out: {str: int} = {}
+        for nm in table.export_names {
+            id = table.exports[nm]
+            if id.kind == 0 {
+                out[nm] = base[0][id.module] + id.index
+            }
+        }
+        exported.push(out)
+    }
+    for id in 1..types.count() {
+        c.type_methods[id] = exported[types[id].module]
+    }
     (c, Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags, diag_modules: c.diag_modules), t, scopes, true)
 }

@@ -132,14 +132,7 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
     let mut c = collected(prog, &files);
     let baseline = c.diags.len();
     let fns = c.bodies(prog);
-    // An instance prints as what it copies, not by number: functions the
-    // dump skips reserve numbers too.
-    let base = c.sigs.len();
-    let keys = c.instances.keys.iter().map(|(target, args)| match target {
-        generic::Target::Fn(d) => format!("fn{d}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
-        generic::Target::Method { iface, method } => format!("m{iface}.{method}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
-    }).collect();
-    INSTANCES.with(|i| *i.borrow_mut() = (base, keys));
+    set_instances(&c);
     let mut out = String::new();
     for (i, (f, h)) in prog.fns.iter().zip(&fns).enumerate() {
         if !skipped[i].is_empty() {
@@ -150,19 +143,7 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
             out.push_str(&format!("fn {} duplicate\n", f.name));
             continue;
         }
-        out.push_str(&format!("fn {} line {} params {}\n", f.name, h.line, h.params.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",")));
-        for (id, l) in h.locals.iter().enumerate() {
-            let kind = match l.kind {
-                LocalKind::Param => "param",
-                LocalKind::Var => "var",
-                LocalKind::LoopVar => "loop",
-                LocalKind::Pattern => "pattern",
-                LocalKind::Caught => "caught",
-            };
-            let flags = format!("{}{}{}", if l.mutable { " mut" } else { "" }, if l.borrow.is_some() { " borrow" } else { "" }, if l.by_ref { " ref" } else { "" });
-            out.push_str(&format!("  local {id} {} {} {kind}{flags}\n", l.name, ty(&l.ty)));
-        }
-        block(&mut out, &h.body, 1);
+        fn_lines(&mut out, &f.name, h);
     }
     let in_skipped = |at: u32| prog.fns.iter().enumerate().any(|(i, f)| !skipped[i].is_empty() && f.span.start <= at && at < f.span.end);
     let mut diags: Vec<&Diagnostic> = c.diags.iter().enumerate().filter(|(n, d)| *n < baseline || !in_skipped(d.span.start)).map(|(_, d)| d).collect();
@@ -171,6 +152,74 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
         out.push_str(&format!("diag {} {} {} | {}\n", d.span.start, d.span.end, esc(&d.message), esc(d.help.as_deref().unwrap_or(""))));
     }
     out
+}
+
+/// SH4e: `bodies` for a module graph (ADR 0097 section 21): its modules,
+/// each function as `bodies` prints it with its module first
+/// (`fn M NAME …`), skipped as `skipped` says (one entry a declaration, in
+/// graph order), and the diagnostics, each naming its module. A graph
+/// whose collection stops prints its diagnostics alone.
+pub fn graph_bodies(graph: &fastc_syntax::module_loader::LoadedGraph, skipped: &[String]) -> String {
+    let mut out = String::from("graph\n");
+    for (i, m) in graph.modules.iter().enumerate() {
+        out.push_str(&format!("module {i} {}\n", esc(&m.path.display().to_string())));
+    }
+    let sources = crate::module_check::graph_files(graph);
+    let files: Vec<_> = sources.iter().collect();
+    let (mut c, g) = match crate::module_check::collected_graph(graph, &files) {
+        Err(diags) => {
+            out.push_str(&graph_diag_lines(diags));
+            return out;
+        }
+        Ok(found) => found,
+    };
+    let baseline = c.diags.len();
+    let fns = crate::module_check::graph_bodies(&mut c, &g);
+    set_instances(&c);
+    for (i, (&(m, f), h)) in g.declarations.iter().zip(&fns).enumerate() {
+        if !skipped[i].is_empty() {
+            out.push_str(&format!("fn {m} {} skip {}\n", f.name, skipped[i]));
+            continue;
+        }
+        fn_lines(&mut out, &format!("{m} {}", f.name), h);
+    }
+    let in_skipped = |module: usize, at: u32| g.declarations.iter().enumerate()
+        .any(|(i, &(m, f))| m == module && !skipped[i].is_empty() && f.span.start <= at && at < f.span.end);
+    let diags = c.diagnostic_files.iter().zip(&c.diags).enumerate()
+        .filter(|(n, (&m, d))| *n < baseline || !in_skipped(m, d.span.start))
+        .map(|(_, (&module, d))| crate::module_check::ModuleDiagnostic { module, diagnostic: d.clone() }).collect();
+    out.push_str(&graph_diag_lines(diags));
+    out
+}
+
+/// Names the copies of generic functions for `callee`: an instance prints
+/// as what it copies, not by number, since functions the dump skips
+/// reserve numbers too.
+fn set_instances(c: &Checker<'_>) {
+    let base = c.sigs.len();
+    let keys = c.instances.keys.iter().map(|(target, args)| match target {
+        generic::Target::Fn(d) => format!("fn{d}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
+        generic::Target::Method { iface, method } => format!("m{iface}.{method}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
+    }).collect();
+    INSTANCES.with(|i| *i.borrow_mut() = (base, keys));
+}
+
+/// A checked function: its name as given, line, parameters, locals and
+/// typed body.
+fn fn_lines(out: &mut String, name: &str, h: &HFn) {
+    out.push_str(&format!("fn {name} line {} params {}\n", h.line, h.params.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",")));
+    for (id, l) in h.locals.iter().enumerate() {
+        let kind = match l.kind {
+            LocalKind::Param => "param",
+            LocalKind::Var => "var",
+            LocalKind::LoopVar => "loop",
+            LocalKind::Pattern => "pattern",
+            LocalKind::Caught => "caught",
+        };
+        let flags = format!("{}{}{}", if l.mutable { " mut" } else { "" }, if l.borrow.is_some() { " borrow" } else { "" }, if l.by_ref { " ref" } else { "" });
+        out.push_str(&format!("  local {id} {} {} {kind}{flags}\n", l.name, ty(&l.ty)));
+    }
+    block(out, &h.body, 1);
 }
 
 thread_local! {

@@ -39,8 +39,7 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
 /// The graph a file with an import or an export is checked as, loaded as
 /// `fastc check` loads it (module_cli.rs): from the file's folder, with
 /// the compiler's std, and the CLI's limits (ADR 0097 section 19). The
-/// repository has no `fastc.toml`, so there are no packages. Only
-/// `decls_dump.rs` loads graphs until SH4e-2 brings bodies over them.
+/// repository has no `fastc.toml`, so there are no packages.
 #[allow(dead_code)]
 pub fn load_graph(path: &str) -> Option<fastc_syntax::module_loader::LoadedGraph> {
     use fastc_syntax::module_graph::GraphLimits;

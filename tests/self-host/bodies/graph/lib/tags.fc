@@ -1,0 +1,5 @@
+# A module exporting a function on a tuple holding its type, as other.fc does.
+import lib.other.{Tag}
+
+export type Label(text: str)
+export fn both(p: (Tag, Label)) -> int = 2

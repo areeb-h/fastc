@@ -222,6 +222,12 @@
   the graph, checks the type names each module sees, reads qualified
   types (`colors.Paint`) and collects every module's types, signatures
   and overloads, at parity with Rust for each graph the dumps reach.
+- Self-hosting SH4e, second step: bodies over module graphs. The
+  checker port now checks every function of a module graph in its own
+  module's scopes, takes parameter and field defaults from the module
+  declaring them, and gives a type the exported functions of its
+  module as methods, with Rust's refusals when two modules own a
+  method or an import also names it.
 
 ### Documentation
 

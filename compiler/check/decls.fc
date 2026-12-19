@@ -67,6 +67,11 @@ export type C(
     type_ids: {str: int},
     ctor_type: {str: int},
     type_names: [str],
+    # Each type's module, which holds its hidden default functions.
+    type_modules: [int],
+    # The functions each type's module exports, which its values take as
+    # methods (lib.rs's `type_methods`); none in one file.
+    type_methods: {int: {str: int}},
     type_sum: [bool],
     generics: [[TyParam]],
     types: [HType],
@@ -849,6 +854,7 @@ export fn enter_tree(c: mut C, m: int) {
 # themselves, as module_check.rs does.
 fn type_table(c: mut C, t: mut Types, decls: [TypeDef], scopes: [{str: int}], qualified: [{str: MScope}], graph: bool) {
     c.type_names = decls.map(d => d.name)
+    c.type_modules = decls.map(d => d.module)
     t.names = c.type_names
     mut sums: [bool] = []
     for d in decls {
@@ -1090,6 +1096,6 @@ export fn params_once(c: mut C, f: FnDef) {
 
 # A checker over modules with these sources and trees, the first current.
 export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
-    src: srcs[0], p: trees[0], srcs: srcs, trees: trees, module: 0, modules: {}, type_ids: {}, ctor_type: {}, type_names: [], type_sum: [],
+    src: srcs[0], p: trees[0], srcs: srcs, trees: trees, module: 0, modules: {}, type_ids: {}, ctor_type: {}, type_names: [], type_modules: [], type_methods: {}, type_sum: [],
     generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: []
 )

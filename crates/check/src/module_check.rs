@@ -94,6 +94,27 @@ impl GraphScopes<'_> {
     }
 }
 
+/// Every function's body, checked in rounds until no inferred error set
+/// grows, each module's scopes switched in before its functions, as
+/// `bodies` does for one file.
+pub(crate) fn graph_bodies<'a>(c: &mut Checker<'a>, g: &GraphScopes<'a>) -> Vec<HFn> {
+    let baseline = c.diags.len();
+    loop {
+        let _round = crate::profile::phase("check.bodies");
+        c.grew = false;
+        c.diags.truncate(baseline);
+        c.diagnostic_files.truncate(baseline);
+        let mut fns = Vec::new();
+        for (i, &(module, f)) in g.declarations.iter().enumerate() {
+            if c.current_module != module || i == 0 {
+                g.enter(c, module);
+            }
+            fns.push(c.function(f, i));
+        }
+        if !c.grew { break fns; }
+    }
+}
+
 /// The source files of a graph's modules, which a checker reports in.
 pub(crate) fn graph_files(graph: &LoadedGraph) -> Vec<SourceFile> {
     graph.modules.iter().map(|m| SourceFile::new(m.path.to_string_lossy().into_owned(), m.source.clone())).collect()
@@ -303,21 +324,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     let declarations = g.declarations.clone();
     let (tables, indices) = (&g.tables, &g.indices);
     drop(collecting);
-    let baseline = c.diags.len();
-    let mut fns = loop {
-        let _round = crate::profile::phase("check.bodies");
-        c.grew = false;
-        c.diags.truncate(baseline);
-        c.diagnostic_files.truncate(baseline);
-        let mut fns = Vec::new();
-        for (i, &(module, f)) in declarations.iter().enumerate() {
-            if c.current_module != module || i == 0 {
-                g.enter(&mut c, module);
-            }
-            fns.push(c.function(f, i));
-        }
-        if !c.grew { break fns; }
-    };
+    let mut fns = graph_bodies(&mut c, &g);
     for (i, &(module, f)) in declarations.iter().enumerate() {
         c.current_module = module;
         let sig = &c.sigs[i];

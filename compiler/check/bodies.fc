@@ -16,6 +16,7 @@ import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
 import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 import check.decls.{C, Collected, FnDef, Member, err, reported_in, resolve_type, map_key, type_named, missing_bounds, bound_help}
+import check.graph.{Scopes}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
 # pieces of an interpolation, statements (`HStmtKind`) and blocks.
@@ -2959,12 +2960,25 @@ fn count_message(nm: str, want: int, given: int, method: bool) -> str {
 # the nth function of a shared name, counted from 0, adds `__nth`).
 fn param_default(b: B, idx: int, j: int) -> int {
     f = b.col.fns[idx]
-    if f.params < 0 or node(b, child(b, child(b, f.params, j), 1)).kind == Missing {
+    t = b.c.trees[f.module]
+    if f.params < 0 or t.nodes[t.kids[t.nodes[t.kids[t.nodes[f.params].first + j]].first + 1]].kind == Missing {
         return -1
     }
-    nth = b.col.fns[..idx].filter(g => g.name == f.name).count()
+    nth = b.col.fns[..idx].filter(g => g.name == f.name and g.module == f.module).count()
     nm = if nth == 0 then "__default_{f.name}__{j}" else "__default_{f.name}__{nth}__{j}"
-    b.c.fn_index.get(nm) catch -1
+    default_fn(b, f.module, nm)
+}
+
+# The hidden default function `nm` of module `module`, or -1: defaults
+# are found in the declaring module (args.rs's `link_defaults`).
+fn default_fn(b: B, module: int, nm: str) -> int {
+    for i in 0..b.col.fns.count() {
+        g = b.col.fns[i]
+        if g.module == module and g.name == nm {
+            return i
+        }
+    }
+    -1
 }
 
 # args.rs's `call_resolved` for a function slice.fc lets through
@@ -4327,7 +4341,11 @@ fn own_ty(b: B, t: mut Types, id: int) -> int {
 
 # The hidden function giving field `fi`'s default, or -1 (args.rs's
 # `field_defaults`, named as defaults.rs names it).
-fn field_default(b: B, owner: str, fi: int) -> int = b.c.fn_index.get("__default_{owner}__{fi}") catch -1
+fn field_default(b: B, owner: str, fi: int) -> int {
+    id = b.c.ctor_type.get(owner) catch (b.c.type_ids.get(owner) catch -1)
+    module = if id >= 0 and id < b.c.type_modules.count() then b.c.type_modules[id] else b.c.module
+    default_fn(b, module, "__default_{owner}__{fi}")
+}
 
 # A call of field `fi`'s default, of type `fty`; a generic one calls its
 # copy for the type arguments `targs` (args.rs's `field_default`).
@@ -4837,13 +4855,42 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
 # functions, their bodies' arena, and the diagnostics: collection's,
 # then the bodies'.
 export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, skipped: [str]) -> (Bodies, [Diag]) {
+    (h, after) = rounds(src, p, c, col, t, skipped, none)
+    (h, after.diags)
+}
+
+# `check_bodies` over a module graph (module_check.rs's `graph_bodies`):
+# each module's source, tree and scopes switched in before its
+# functions, every function checked. The diagnostics come with their
+# modules.
+export fn check_graph_bodies(c: C, col: Collected, t: mut Types, scopes: Scopes, skipped: [str]) -> (Bodies, [Diag], [int]) {
+    (h, after) = rounds(c.srcs[0], c.trees[0], c, col, t, skipped, scopes)
+    (h, after.diags, after.diag_modules)
+}
+
+# Switches module `m` in, as module_check.rs's `enter` does.
+fn enter(b: mut B, m: int, scopes: Scopes) {
+    b.c.module = m
+    b.src = b.c.srcs[m]
+    b.p = b.c.trees[m]
+    b.lines = line_starts(b.src)
+    b.c.src = b.src
+    b.c.p = b.p
+    b.c.fn_index = scopes.fns[m]
+    b.c.type_ids = scopes.types[m]
+    b.c.ctor_type = scopes.ctors[m]
+    b.c.modules = scopes.qualified[m]
+}
+
+# lib.rs's `bodies`: rounds until no inferred error set grows, each from
+# the declarations' diagnostics and a new tree; the copies of generic
+# functions keep their numbers from round to round. With `graph`, the
+# functions of a module graph.
+fn rounds(src: str, p: Parser, c: C, col: Collected, t: mut Types, skipped: [str], graph: Scopes?) -> (Bodies, C) {
     mut b = B(
         c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [], lambda_errs: [], hoisted: [], instances: [],
         index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0, grew: false
     )
-    # lib.rs's `bodies`: rounds until no inferred error set grows, each
-    # from the declarations' diagnostics and a new tree; the copies of
-    # generic functions keep their numbers from round to round.
     baseline = b.c.diags.count()
     mut fns: [HFn] = []
     while true {
@@ -4856,7 +4903,15 @@ export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, 
         b.wild = leaf(b, PtWild, 0, 0)
         fns = []
         for i in 0..col.fns.count() {
-            if skipped[i] != "" or not checked(b.c, i, col.fns[i].name) {
+            if let scopes = graph {
+                m = col.fns[i].module
+                if i == 0 or m != b.c.module {
+                    enter(b, m, scopes)
+                }
+                if skipped[i] != "" {
+                    continue
+                }
+            } else if skipped[i] != "" or not checked(b.c, i, col.fns[i].name) {
                 continue
             }
             fns.push(function_body(b, t, i))
@@ -4865,7 +4920,7 @@ export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, 
             break
         }
     }
-    (Bodies(fns: fns, nodes: b.nodes, kids: b.hkids, strs: b.strs, base: b.col.sigs.count(), instances: b.instances), b.c.diags)
+    (Bodies(fns: fns, nodes: b.nodes, kids: b.hkids, strs: b.strs, base: b.col.sigs.count(), instances: b.instances), b.c)
 }
 
 # Whether function `i` is checked: the first of its name, or one of an
@@ -5051,15 +5106,32 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
     }
     rk = kind(t, rty)
     # A name several functions share stands for each of them (ADR 0058).
-    mut ufcs = -1
+    mut visible = -1
     first_fn = b.c.fn_index.get(nm) catch -1
     if first_fn >= 0 {
         for i in members(b, first_fn) {
-            if ufcs < 0 and takes_receiver(b, t, i, rty, true) {
-                ufcs = i
+            if visible < 0 and takes_receiver(b, t, i, rty, true) {
+                visible = i
             }
         }
     }
+    # The receiver's type's module's own, which can't be confused with
+    # another (call.rs's `owning_modules`).
+    mut owned: [int] = []
+    for i in owned_named(b, t, rty, nm) {
+        if takes_receiver(b, t, i, rty, true) and i not in owned {
+            owned.push(i)
+        }
+    }
+    if owned.count() > 1 {
+        report(b, n.a, n.b, "`.{nm}()` is defined for {name(t, rty)} by more than one module", "call the one you mean through its module: `module.{nm}(x, …)`")
+        return broken(b)
+    }
+    if owned.count() == 1 and visible >= 0 and owned[0] != visible {
+        report(b, n.a, n.b, "`.{nm}()` could be {name(t, rty)}'s own `{nm}` or the `{nm}` visible here", "call the one you mean as a function: `{nm}(x, …)`, or through its module")
+        return broken(b)
+    }
+    ufcs = if owned.count() == 1 then owned[0] else visible
     if named.count() > 0 and ufcs < 0 {
         report(b, named[0].start, named[0].end, "`.{nm}()` takes its arguments by position", "names are for functions declared with `fn`")
         for a in args {
@@ -5345,12 +5417,57 @@ fn unify_errs(t: mut Types, pattern: [int], found: [int], binding: mut [int]) ->
 # call.rs's `returns_receiver`: whether the function `.nm()` could call
 # on a receiver of type `ty` returns its first parameter's type.
 fn returns_receiver(b: B, t: mut Types, nm: str, ty: int) -> bool {
-    idx = b.c.fn_index.get(nm) catch -1
-    if idx < 0 or not takes_receiver(b, t, idx, ty, false) {
-        return false
+    first = b.c.fn_index.get(nm) catch -1
+    mut found = if first >= 0 then members(b, first) else []
+    found.append(owned_named(b, t, ty, nm))
+    mut taking: [int] = []
+    for i in found {
+        if takes_receiver(b, t, i, ty, false) {
+            taking.push(i)
+        }
     }
-    sig = b.col.sigs[idx]
-    sig.params[0].ty == sig.ret
+    taking.count() > 0 and taking.all(i => b.col.sigs[i].params[0].ty == b.col.sigs[i].ret)
+}
+
+# Whether any of the functions `fs` takes a receiver of type `ty` first.
+fn any_takes(b: B, t: mut Types, fs: [int], ty: int) -> bool {
+    for i in fs {
+        if takes_receiver(b, t, i, ty, false) {
+            return true
+        }
+    }
+    false
+}
+
+# call.rs's `owning_modules`: the exported functions of every module
+# declaring a type named in `ty`; `[Route]` and `Route?` reach `Route`'s.
+fn owning(b: B, t: Types, ty: int) -> [{str: int}] {
+    mut out: [{str: int}] = []
+    mut stack = [ty]
+    while stack.count() > 0 {
+        x = stack.pop()
+        k = kind(t, x)
+        if k == KRecord or k == KSum {
+            if let m = b.c.type_methods.get(t.nodes[x].a) {
+                out.push(m)
+            }
+        } else if k == KArray or k == KOpt or k == KMap or k == KTuple {
+            stack.append(kids(t, x))
+        }
+    }
+    out
+}
+
+# The functions named `nm` that `ty`'s types' modules export, each
+# standing for the functions sharing its name.
+fn owned_named(b: B, t: Types, ty: int, nm: str) -> [int] {
+    mut out: [int] = []
+    for m in owning(b, t, ty) {
+        if let i = m.get(nm) {
+            out.append(members(b, i))
+        }
+    }
+    out
 }
 
 # call.rs's `push_pop`: `place.push(v)`, `.pop()`, `.append(xs)` and
@@ -5427,8 +5544,10 @@ fn array_sort(b: mut B, t: mut Types, recv: int, args: [int], start: int, end: i
     if kind(t, ty) != KArray {
         return -1
     }
-    own = b.c.fn_index.get("sort") catch -1
-    if own >= 0 and takes_receiver(b, t, own, ty, false) {
+    first = b.c.fn_index.get("sort") catch -1
+    mut named = if first >= 0 then members(b, first) else []
+    named.append(owned_named(b, t, ty, "sort"))
+    if any_takes(b, t, named, ty) {
         return -1
     }
     b.locals[local].used = true
@@ -5658,14 +5777,18 @@ fn map_help(nm: str) -> str = match nm {
 # The help of call.rs's "has no method" error.
 fn no_method_help(b: B, t: mut Types, rty: int, nm: str) -> str {
     mut methods = methods_of(t, rty)
-    # Functions that work as methods: those visible here, not generic
-    # ones that take any type first.
+    # Functions that work as methods: the type's module's, and those
+    # visible here; not generic ones that take any type first.
+    mut tables = owning(b, t, rty)
+    tables.push(b.c.fn_index)
     mut extra: [str] = []
-    for (fname, i) in b.c.fn_index {
-        sig = b.col.sigs[i]
-        any_first = sig.params.count() > 0 and kind(t, sig.params[0].ty) == KParam
-        if not fname.starts_with("__default_") and takes_receiver(b, t, i, rty, true) and not any_first {
-            extra.push(fname)
+    for table in tables {
+        for (fname, i) in table {
+            sig = b.col.sigs[i]
+            any_first = sig.params.count() > 0 and kind(t, sig.params[0].ty) == KParam
+            if not fname.starts_with("__default_") and takes_receiver(b, t, i, rty, true) and not any_first and fname not in extra {
+                extra.push(fname)
+            }
         }
     }
     methods.append(extra.sort_by(x => x))
@@ -5674,7 +5797,9 @@ fn no_method_help(b: B, t: mut Types, rty: int, nm: str) -> str {
     if rk == KArray and kind(t, kid(t, rty, 0)) == KArray {
         inner = kid(t, rty, 0)
         idx = b.c.fn_index.get(nm) catch -1
-        on_flat = methods_of(t, inner).contains(nm) or (idx >= 0 and takes_receiver(b, t, idx, inner, false))
+        mut named = if idx >= 0 then members(b, idx) else []
+        named.append(owned_named(b, t, inner, nm))
+        on_flat = methods_of(t, inner).contains(nm) or any_takes(b, t, named, inner)
     }
     s = rty == t_str()
     if on_flat {

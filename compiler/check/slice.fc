@@ -129,7 +129,12 @@ export fn std_sources(paths: [str]) -> [StdSource] {
 # are checked (see `is_plain`).
 # `fn_fields` are fields of a type parameter, which may hold a function
 # `r.name(…)` calls (SH4c's later steps, with generics).
-export type Names(fns: [str], ctors: [str], sums: [str], plain: [str], fn_fields: [str])
+# The names a body's constructs are judged by: the functions and
+# constructors in scope, sum types' names, the functions whose calls are
+# checked, fields that may hold a function, every function a method call
+# may reach by UFCS (in a module graph, every function of the graph) and
+# the modules imported whole (`alias.x`, SH4e's third step).
+export type Names(fns: [str], ctors: [str], sums: [str], plain: [str], fn_fields: [str], methods: [str], aliases: [str])
 
 # Methods SH4c leaves to later steps: `copy` (regions), `to_str` (which
 # fails), `through` (guards) and std.bytes' reads and writes.
@@ -164,8 +169,11 @@ fn method_ok(w: W, nm: str) -> bool {
     if later_method(nm) or w.names.fn_fields.contains(nm) {
         return false
     }
-    not w.names.fns.contains(nm) or w.names.plain.contains(nm)
+    not w.names.methods.contains(nm) or w.names.plain.contains(nm)
 }
+
+# Whether node `n` names a module imported whole, not a local.
+fn is_alias(w: W, n: Node) -> bool = n.kind == Name and w.names.aliases.contains(w.src[n.a..n.b]) and not w.bound.contains(w.src[n.a..n.b])
 
 fn is_type(k: N) -> bool = k == TName or k == TApplied or k == TArray or k == TOpt or k == TTuple or k == TMap or k == TFn or k == TUnion
 
@@ -200,7 +208,10 @@ export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names 
     mut sums: [str] = []
     mut fn_fields: [str] = []
     for i in 0..top.count {
-        d = kid(p, top, i)
+        mut d = kid(p, top, i)
+        if d.kind == Export {
+            d = kid(p, d, 0)
+        }
         if d.kind == TypeDecl {
             nm = src[d.a..d.b]
             params = kid(p, d, 0)
@@ -232,7 +243,7 @@ export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names 
             }
         }
     }
-    Names(fns: fns, ctors: ctors, sums: sums, plain: plain, fn_fields: fn_fields)
+    Names(fns: fns, ctors: ctors, sums: sums, plain: plain, fn_fields: fn_fields, methods: fns, aliases: [])
 }
 
 # The walk's state: the reasons found, sorted and once each.
@@ -505,7 +516,9 @@ fn expr(w: mut W, id: int) {
         }
         Field => {
             base = kid(p, n, 0)
-            if base.kind == Name and w.names.ctors.contains(w.src[base.a..base.b]) and not w.bound.contains(w.src[base.a..base.b]) {
+            if is_alias(w, base) {
+                add(w, "qualified")
+            } else if base.kind == Name and w.names.ctors.contains(w.src[base.a..base.b]) and not w.bound.contains(w.src[base.a..base.b]) {
                 add(w, "qualified")
             } else {
                 expr(w, kid_id(p, n, 0))
@@ -530,7 +543,9 @@ fn expr(w: mut W, id: int) {
             for i in 1..n.count {
                 targs = targs or is_type(kid(p, n, i).kind)
             }
-            if targs or not method_ok(w, nm) {
+            if is_alias(w, kid(p, n, 0)) {
+                add(w, "qualified")
+            } else if targs or not method_ok(w, nm) {
                 add(w, "method")
             } else {
                 expr(w, kid_id(p, n, 0))

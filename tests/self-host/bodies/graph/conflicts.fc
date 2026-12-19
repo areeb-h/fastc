@@ -1,0 +1,18 @@
+# A method its receiver's type's module and an import both name, one
+# two modules both own, a private one, and an unknown one.
+import lib.shapes.{Shape}
+import lib.other.{area, Tag, Note}
+import lib.tags.{Label}
+
+fn main() {
+    s = Shape(w: 3)
+    print(s.area())
+    print((s, Tag(name: "a")).both())
+    print((Tag(name: "a"), Label(text: "b")).both())
+    print(s.secret())
+    print(s.nothing())
+    print([[s]].total())
+    print(Tag(name: "t").scaled())
+    print(s.scaled().w)
+    print(Note().text)
+}

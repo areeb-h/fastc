@@ -1102,7 +1102,9 @@ bodies over a graph: switching scopes per module, qualified names
 (qualified.rs's `alias.f(…)`, `alias.Type`, `alias.Ctor`), the
 exported functions a type's methods come from, and the refusals of
 names a module doesn't export. std modules come with SH4f's `builtin`
-marks and `extern` blocks, which nearly all of them use.
+marks and `extern` blocks, which nearly all of them use. (SH4e-2 was
+split: qualified names and the refusals of unexported names became a
+third step; section 21.)
 
 ### 20. SH4e, first step: declarations over module graphs
 
@@ -1165,11 +1167,75 @@ Evidence:
   the loader script compares.
 - Mutations of `graph.fc`: 17 of 18 caught. The survivor maps an
   imported module's constructors wrongly; only bodies read them
-  (`alias.Ctor(…)`), and SH4e-2 brings them.
+  (`alias.Ctor(…)`), which SH4e's third step brings.
 - The other self-host scripts and the single-file bodies are unchanged
   at parity.
 - Time, the 692 files in one process, best of 5: Rust 879 ms, Fastc
   757 ms (informal; both load and resolve each graph per file).
+
+### 21. SH4e, second step: bodies over module graphs
+
+`compiler/check/bodies.fc`'s `check_graph_bodies` checks every function
+of a graph that `collected_graph` (section 20) collected, in the
+inferred-set rounds of section 17, switching in each function's module
+as module_check.rs's `check_graph` does: its source, tree and line
+table, and its function, type, constructor and qualified scopes
+(`enter`). The Rust side moved its rounds loop into `graph_bodies`, so
+that `check_graph` and the selfhost dump share it, and
+`fastc_check::selfhost::graph_bodies` prints a graph's bodies in the
+format of section 19: `fn M NAME …` or `fn M NAME skip R`, then the
+diagnostics, with each module's skipped functions' left out.
+
+What one file never needs, a graph does:
+
+- **Defaults are found in the declaring module.** A parameter's or a
+  field's default is a hidden function (`__default_scaled__1`) that
+  args.rs's `link_defaults` looks up in its declaring module, so a
+  call of an imported function or a construction of an imported type
+  takes the default of that module, not a same-named one of the
+  caller's. The port reads the callee's parameters in the callee's
+  tree, counts same-named functions within its module, and looks the
+  hidden function up there; `C.type_modules` gives each type's module.
+- **A type's module gives its methods.** Each type's module's exported
+  functions are its methods everywhere (lib.rs's `type_methods`, ADR
+  0055 section 4), reached through arrays, optionals, maps and tuples
+  (call.rs's `owning_modules`). The port has `C.type_methods` and
+  `owning`, used where Rust uses them: method calls (refusing a method
+  two modules own, and one the type's module and an import both name),
+  the receiver hint of `returns_receiver`, `.sort()` on a place, the
+  "has no method" list and the advice to flatten nested arrays.
+  `returns_receiver` and `.sort()` now consider every function sharing
+  the name, as Rust does, not only the first.
+
+The skip rule (`slice.fc`) gains per-module names: a module's
+functions, constructors and sum types are those in its scopes, and
+`alias.x` (a field, a method or a call through a module imported
+whole, unless a local of the same name hides it) is skipped as
+`qualified`. A function with an inferred error set that is skipped
+takes its name out of the plain names of every module, so its callers
+elsewhere are skipped too. Qualified names (qualified.rs) are the third
+step; std modules stay with SH4f, as section 19 says.
+
+Evidence:
+
+- Parity: `self-host-bodies.sh`, 745 files (279 skipped), 1,663
+  functions checked (64 skipped), identical bodies and 1,195
+  diagnostics. 86 graphs are checked, 338 of their functions
+  (26 skipped, most of them for `qualified`) and 60 diagnostics:
+  the repository's (`examples/modules`, the module goldens, `compiler/`
+  sources importing within their folder) and 5 of
+  `tests/self-host/bodies/graph`, a corpus of methods from a type's
+  module, imported or not, through arrays, optionals and tuples;
+  defaults of imported functions and types, with same-named ones in
+  two modules; overloads, failure and inferred error sets across
+  modules; the two conflict refusals; and a parameter named like a
+  module alias.
+- Mutations of `bodies.fc`, `graph.fc`, `slice.fc` and the dump:
+  23 of 24 caught. The survivor prefers the visible function over the
+  owned one when only one exists or both are the same, which can't
+  differ: any other case is refused first.
+- The declarations dump and the other self-host scripts are unchanged
+  at parity.
 
 ## Consequences
 
