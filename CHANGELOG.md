@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Added: module constants, import aliases and typed lambda parameters (ADR 0116, experimental)
+
+- `const NAME = value` and `const NAME: T = value` at the top level of a
+  module or file, and `export const`: an `int`, `float`, `bool` or `str`
+  computed when compiling from literals, other constants and operators,
+  with the running program's arithmetic, and used as the value in place.
+  Reached as `m.NAME` or through `import m.{NAME}`. Overflow, division by
+  zero, cycles and values that need running are refused at the
+  constant. `fastc symbols --json` lists `constants`.
+- `import a.b as c` and `import a.b.{x as y}` (each member of a group
+  too). A file imports a module whole, or an export, under one name.
+- `(i: int) => i + 1`: every parameter of a lambda may carry a type (all
+  or none), which makes it a function value without an expected type.
+- A pattern names the variants of a sum type whose module is imported
+  whole (`Circle(r)` against `shapes.Shape`), with the exhaustiveness
+  check unchanged.
+- ADR 0005 no longer claims tuple patterns in lambda parameters; they
+  were never implemented.
+
 ### Added: a second target, AArch64, in CI
 
 - `.github/workflows/aarch64.yml` builds and tests on GitHub's ARM

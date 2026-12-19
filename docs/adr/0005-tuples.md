@@ -20,14 +20,18 @@ day one.
    ordered (`int`, the sized integers, `float`, `str`, tuples of these).
    That gives multi-key sorts: `sort_by(p => (-p.1, p.0))`.
 4. A tuple pattern `(p, q)` works in `match`, nested at any depth, and in
-   three binding positions: `(a, b) = pair`, `for (k, v) in pairs`, and
-   lambda parameters. A binding position takes only patterns that can't
-   fail: names, `_` and tuples of those. Anything else needs `match`.
+   two binding positions: `(a, b) = pair` and `for (k, v) in pairs`.
+   A binding position takes only patterns that can't fail: names, `_`
+   and tuples of those. Anything else needs `match`. (This ADR first
+   listed lambda parameters as a third position; that was never
+   implemented. A lambda's parameters are names, typed or not since
+   ADR 0116, and a tuple argument is read by field:
+   `pairs.map(p => p.0 + p.1)` or `(p: (int, int)) => p.0 + p.1`.)
    (ADR 0102 lets the statement form also assign existing `mut` names
    and places, `(a, b) = (b, a + b)`, and declare mutable names,
    `mut (a, b) = …`. ADR 0055's revision of 2026-12-18 adds record
    patterns, `Point(x, y)`, to `=` and `for`, since a record always
-   matches; lambda parameters are not affected.)
+   matches.)
 5. `for (i, x) in xs.enumerate()` walks the array with no tuple array built.
    `xs.enumerate()` elsewhere returns `[(int, T)]`.
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `export const` highlights like `const` (ADR 0116 module constants), and `as`
+  in `import a.b as c` and `import a.b.{x as y}` is a keyword.
+
 ## 0.12.0 (with Fastc 0.2.8)
 
 - `npx @vscode/vsce package` (the README's build command) works again with

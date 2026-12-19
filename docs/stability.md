@@ -90,6 +90,9 @@ requirements, none of which the entry has been audited against yet.
 | `array_sort` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0110 A1): `xs.sort()` and `xs.sort(a..b)` in place on a `mut` array `<` orders; not stable |
 | `number_min_max` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0092) |
 | `wrapping_arithmetic` | Experimental | Preview checklist (ADR 0115): `wrapping_add`, `wrapping_sub`, `wrapping_mul` and `wrapping_neg` on `int` and the sized integers, modulo 2^bits; no checked or saturating forms yet |
+| `module_constants` | Experimental | Preview checklist (ADR 0116): `const NAME = value` and `export const` at a module's top level, an `int`, `float`, `bool` or `str` computed when compiling and used as a literal; `m.NAME` and `import m.{NAME}` from other modules |
+| `import_aliases` | Experimental | Preview checklist (ADR 0116): `import a.b as c` and `import a.b.{x as y}`; one module or export under one name per file |
+| `typed_lambda_parameters` | Experimental | Preview checklist (ADR 0116): `(i: int) => i + 1` and `(a: int, b: int) => a + b`; every parameter typed or none; no return type |
 | `tuple_assignment` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0102) |
 | `stderr_print` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0081) |
 | `raw_strings` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0114: `"""…"""`, no escapes or interpolation) |
