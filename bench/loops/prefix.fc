@@ -1,0 +1,23 @@
+# Prefix sum into a second [int], repeated (loop-performance kernel, ADR 0118).
+
+fn main() {
+    n = 100000
+    reps = 4000
+    mut xs: [int] = []
+    mut ps: [int] = []
+    for j in 0..n {
+        xs.push(j % 7 - 3)
+        ps.push(0)
+    }
+    mut total = 0
+    for r in 0..reps {
+        xs[r % n] += 1
+        mut run = 0
+        for i in 0..xs.count() {
+            run += xs[i]
+            ps[i] = run
+        }
+        total += ps[n - 1]
+    }
+    print(total)
+}

@@ -1,0 +1,20 @@
+# Sum of an [int] by index, repeated (loop-performance kernel, ADR 0118).
+
+fn main() {
+    n = 100000
+    reps = 4000
+    mut xs: [int] = []
+    for j in 0..n {
+        xs.push(j % 1000 - 500)
+    }
+    mut total = 0
+    for r in 0..reps {
+        xs[r % n] += 1
+        mut s = 0
+        for i in 0..xs.count() {
+            s += xs[i]
+        }
+        total += s
+    }
+    print(total)
+}
