@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Every Fastc version, newest first: what was fixed, what is new and what got better, with examples.">
-<meta name="theme-color" content="#0a0b0a">
+<meta name="theme-color" content="#0a0b0a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fafaf7" media="(prefers-color-scheme: light)">
 <meta property="og:title" content="Fastc versions — what changed in each release">
 <meta property="og:description" content="Fixes, new features and improvements in every Fastc release, with code examples.">
 <title>Versions — Fastc</title>
@@ -28,18 +29,19 @@
 
 <header class="site-head" id="top">
   <div class="wrap head-row">
-    <a class="brand" href="/" aria-label="Fastc home">fastc<span>.</span></a>
+    <a class="brand" href="/" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.2.11</span></a>
     <nav class="nav" id="site-nav" aria-label="Site">
+      <a href="/#new">New here?</a>
       <a href="/#language">Language</a>
       <a href="/#agents">AI agents</a>
       <a href="/#performance">Speed</a>
       <a href="/#footprint">Size</a>
-      <a href="/#examples">Examples</a>
+      <a href="/#status">Status</a>
       <a href="/#docs">Docs</a>
       <a class="active" href="versions.html" aria-current="page">Versions</a>
     </nav>
     <div class="head-actions">
-      <a class="gh" href="https://github.com/areeb-h/fastc"><svg width="18" height="18"><use href="#i-github"/></svg><span>GitHub</span></a>
+      <a class="gh" href="https://github.com/areeb-h/fastc"><svg width="18" height="18" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span></a>
       <a class="btn primary small" href="/#start">Install</a>
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu"><span></span></button>
     </div>
@@ -58,59 +60,56 @@
       <span class="kind new">New</span><span class="kind-text">something you couldn’t do before</span>
       <span class="kind better">Better</span><span class="kind-text">clearer messages, faster, smaller</span>
     </div>
+    <p class="vnote">Every complete example below was checked and run with the 0.2.11 release, and prints what is shown. A pane labelled with an older version, such as “0.2.6”, shows what that version printed. Files marked “excerpt” are parts of a program.</p>
   </div>
 
   <nav class="vindex" aria-label="Versions">
     <a href="#v0-2-11">
-      <span class="vnum">0.2.11</span>
-      <span class="pill latest">Latest</span>
+      <span class="vrow"><span class="vnum">0.2.11</span> <span class="pill latest">Latest</span> <span class="vdate">Dec 19, 2026</span></span>
       <span class="vsum">Generics, interfaces and function values are Preview; <code>u64</code> constants; numeric loops level with C</span>
     </a>
     <a href="#v0-2-10">
-      <span class="vnum">0.2.10</span>
-      <span class="pill">Previous</span>
+      <span class="vrow"><span class="vnum">0.2.10</span> <span class="pill">Previous</span> <span class="vdate">Dec 19, 2026</span></span>
       <span class="vsum">Module constants, import aliases, <code>std.math</code>, handlers that sleep without holding a worker</span>
     </a>
     <a href="#v0-2-9">
-      <span class="vnum">0.2.9</span>
-      <span class="pill">Older</span>
+      <span class="vrow"><span class="vnum">0.2.9</span> <span class="vdate">Dec 16, 2026</span></span>
       <span class="vsum">Sorting in place, grouped imports, <code>--help</code>, SQLite locked to its database</span>
     </a>
     <a href="#v0-2-8">
-      <span class="vnum">0.2.8</span>
+      <span class="vrow"><span class="vnum">0.2.8</span> <span class="vdate">Dec 16, 2026</span></span>
       <span class="vsum">PostgreSQL transactions and row locks, a hardened HTTP server, array ends</span>
     </a>
     <a href="#v0-2-7">
-      <span class="vnum">0.2.7</span>
+      <span class="vrow"><span class="vnum">0.2.7</span> <span class="vdate">Dec 15, 2026</span></span>
       <span class="vsum"><code>std.time</code>, large builds on every core, editor and route fixes</span>
     </a>
     <a href="#v0-2-6">
-      <span class="vnum">0.2.6</span>
+      <span class="vrow"><span class="vnum">0.2.6</span> <span class="vdate">Dec 15, 2026</span></span>
       <span class="vsum">UUIDs, PostgreSQL, test cases, command-line options, <code>--fast</code></span>
     </a>
     <a href="#v0-2-5">
-      <span class="vnum">0.2.5</span>
+      <span class="vrow"><span class="vnum">0.2.5</span> <span class="vdate">Dec 15, 2026</span></span>
       <span class="vsum">Transaction blocks, table records, SQL checked against your schema</span>
     </a>
     <a href="#v0-2-4">
-      <span class="vnum">0.2.4</span>
+      <span class="vrow"><span class="vnum">0.2.4</span> <span class="vdate">Dec 14, 2026</span></span>
       <span class="vsum">Transactions that return nothing, static servers again, agent recipes</span>
     </a>
     <a href="#v0-2-3">
-      <span class="vnum">0.2.3</span>
+      <span class="vrow"><span class="vnum">0.2.3</span> <span class="vdate">Dec 14, 2026</span></span>
       <span class="vsum">Your server’s port stays yours; <code>catch</code> blocks, byte literals</span>
     </a>
     <a href="#v0-2-2">
-      <span class="vnum">0.2.2</span>
+      <span class="vrow"><span class="vnum">0.2.2</span> <span class="vdate">Dec 14, 2026</span></span>
       <span class="vsum">Three bug fixes, 2.7× faster output, <code>eprint</code></span>
     </a>
     <a href="#v0-2-1">
-      <span class="vnum">0.2.1</span>
+      <span class="vrow"><span class="vnum">0.2.1</span> <span class="vdate">Dec 14, 2026</span></span>
       <span class="vsum">Fixes a crash in GCC release builds</span>
     </a>
     <a href="#v0-2-0">
-      <span class="vnum">0.2.0</span>
-      <span class="pill">First release</span>
+      <span class="vrow"><span class="vnum">0.2.0</span> <span class="pill">First release</span> <span class="vdate">Dec 14, 2026</span></span>
       <span class="vsum">Linux x86-64; the first Preview features</span>
     </a>
   </nav>
@@ -122,7 +121,7 @@
       <span class="pill latest">Latest</span>
       <p>Released December 19, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.11/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.11/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.11">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> a type parameter standing for a set of errors now takes only error types, as a <code>fails</code> clause does. A std.http route table written <code>[Route[Db, str]]</code> for handlers that can’t fail is refused: name any error record instead (<code>type Gone(id: int)</code>, <code>[Route[Db, Gone]]</code>).</p>
@@ -159,7 +158,7 @@
       </article>
 
       <article class="change">
-        <div class="change-head"><span class="kind new">New</span><h3>Constants past <code>int</code>’s range</h3></div>
+        <div class="change-head"><span class="kind new">New</span><h3>Constants beyond the range of <code>int</code></h3></div>
         <p>A constant declared with an exact-width integer type is computed in that type, so a 64-bit hash multiplier can be written as it is published. Arithmetic is checked within the width, as at run time. Experimental (ADR 0116, amended).</p>
         <div class="window"><div class="window-head"><span class="window-title file">hash.fc</span></div>
 <pre tabindex="0"><code><span class="kw">const</span> K: u64 = <span class="num">13787848793156543929</span>
@@ -176,14 +175,14 @@
 }</code></pre></div>
         <div class="ba">
           <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>9797589953260955151</code></pre></div>
-          <div class="ba-pane before"><span class="ba-label"><code>const K = 13787848793156543929</code>: fastc check</span><pre class="wrapped" tabindex="0"><code>error: 13787848793156543929 doesn't fit in an int
+          <div class="ba-pane before"><span class="ba-label"><code>const K = 13787848793156543929</code>: fastc check (first error)</span><pre class="wrapped" tabindex="0"><code>error: 13787848793156543929 doesn't fit in an int
 help: an int holds -9223372036854775808 to 9223372036854775807; for more, declare the constant's type, like `const K: u64 = …`</code></pre></div>
         </div>
       </article>
 
       <article class="change">
         <div class="change-head"><span class="kind better">Better</span><h3>Numeric loops level with C and Rust</h3></div>
-        <p>In a range loop, reads and writes at an index computed from the loop variable (<code>xs[i - 1]</code>, <code>z[k * n + i]</code>) lose their bounds and overflow checks when one test before the loop proves every index in range. Integer sums are checked once per block, and arrays the loop writes go through C <code>restrict</code> pointers after a test that they don’t overlap. When a test fails, the loop runs with every check and panics where it did before. A symmetric eigensolver (<code>tql2</code>) runs in 0.646 s, against 0.701 s for hand-written C with <code>restrict</code> and 0.715 s for Rust; four Givens rotations per pass run in 0.147 s, against 0.174 s and 0.162 s (GCC, <code>bench/loops/</code>, ADR 0118).</p>
+        <p>In a range loop, reads and writes at an index computed from the loop variable (<code>xs[i - 1]</code>, <code>z[k * n + i]</code>) lose their bounds and overflow checks when one test before the loop proves every index in range. Integer sums are checked once per block, and arrays the loop writes go through C <code>restrict</code> pointers after a test that they don’t overlap. When a test fails, the loop runs with every check and panics where it did before. A symmetric eigensolver (<code>tql2</code>) runs in 0.646 s, against 0.701 s for hand-written C with <code>restrict</code> and 0.715 s for Rust; four Givens rotations per pass run in 0.147 s, against 0.174 s and 0.162 s (GCC, C at <code>-O3</code>; the <code>tql2</code> runs spread 11–20%, so read it as level). Still behind: the row-oriented <code>eigrow</code> by about 4% against C, and an integer sum 1.5–1.8× Rust, because Fastc checks it for overflow (<code>bench/loops/</code>, <a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0118-loop-bounds-and-overflow-blocks.md">ADR 0118</a>).</p>
       </article>
 
       <article class="change">
@@ -207,7 +206,7 @@ help: an int holds -9223372036854775808 to 9223372036854775807; for more, declar
       <span class="pill">Previous</span>
       <p>Released December 19, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.10/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.10/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.10">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change. A program whose error reaches the end of <code>main</code> now reports it as <code>assert … fails</code> does: its fields are written out only when its type is <code>Show</code> and <code>Log</code>.</p>
@@ -283,10 +282,9 @@ panic at wrap.fc:4: integer overflow: 9223372036854775807 + 1</code></pre></div>
   <section class="release" id="v0-2-9" aria-labelledby="v0-2-9-title">
     <div class="release-meta">
       <h2 id="v0-2-9-title">0.2.9</h2>
-      <span class="pill">Previous</span>
       <p>Released December 16, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.9/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.9/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.9">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change. A SQLite connection now refuses <code>ATTACH</code>, <code>DETACH</code> and <code>VACUUM INTO</code>, and a database name starting with <code>file:</code> opens as that file, not as a URI.</p>
@@ -331,6 +329,12 @@ help: declare it with `mut scores = …`</code></pre></div>
     print(json.encode([<span class="num">1</span>, <span class="num">2</span>, <span class="num">3</span>]))
     print((process.args() <span class="kw">catch</span> []).count())
 }</code></pre></div>
+        <div class="files">
+          <div class="window"><div class="window-head"><span class="window-title file">geo/shapes.fc</span></div>
+<pre tabindex="0"><code><span class="kw">export</span> <span class="kw">fn</span> area(w: float, h: float) -&gt; float = w * h</code></pre></div>
+          <div class="window"><div class="window-head"><span class="window-title file">geo/units.fc</span></div>
+<pre tabindex="0"><code><span class="kw">export</span> <span class="kw">fn</span> metres(cm: <span class="ty">int</span>) -&gt; float = cm.to_float() / <span class="num">100.0</span></code></pre></div>
+        </div>
         <div class="ba">
           <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>3.0
 [1,2,3]
@@ -369,10 +373,9 @@ options:
   <section class="release" id="v0-2-8" aria-labelledby="v0-2-8-title">
     <div class="release-meta">
       <h2 id="v0-2-8-title">0.2.8</h2>
-      <span class="pill">Older</span>
       <p>Released December 16, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.8/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.8/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.8">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change. A route value that decodes to <code>..</code>, starts with <code>/</code> or holds <code>\</code> or a control character is now answered 404 before your handler runs.</p>
@@ -422,7 +425,7 @@ options:
 <pre tabindex="0"><code><span class="kw">import</span> std.postgres.{<span class="ty">Db</span>}
 <span class="kw">import</span> std.sql.{<span class="ty">SqlError</span>}
 
-<span class="kw">fn</span> take(db: <span class="ty">Db</span>) -&gt; <span class="ty">int</span> <span class="kw">fails</span> <span class="ty">SqlError</span> {
+<span class="kw">export</span> <span class="kw">fn</span> take(db: <span class="ty">Db</span>) -&gt; <span class="ty">int</span> <span class="kw">fails</span> <span class="ty">SqlError</span> {
     <span class="kw">transaction</span> db <span class="kw">as</span> tx lock_timeout <span class="num">2s</span> {
         id: <span class="ty">int</span> = tx.one(<span class="kw">sql</span> { SELECT id FROM jobs WHERE done = false ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED })?
         tx.run(<span class="kw">sql</span> { UPDATE jobs SET done = true WHERE id = $id })?
@@ -430,16 +433,18 @@ options:
     }
 }
 
-<span class="kw">fn</span> peek(db: <span class="ty">Db</span>) -&gt; <span class="ty">int</span> <span class="kw">fails</span> <span class="ty">SqlError</span> = db.one(<span class="kw">sql</span> { SELECT id FROM jobs LIMIT 1 FOR UPDATE })?</code></pre></div>
+<span class="kw">export</span> <span class="kw">fn</span> peek(db: <span class="ty">Db</span>) -&gt; <span class="ty">int</span> <span class="kw">fails</span> <span class="ty">SqlError</span> = db.one(<span class="kw">sql</span> { SELECT id FROM jobs LIMIT 1 FOR UPDATE })?</code></pre></div>
         <div class="ba">
           <div class="ba-pane before"><span class="ba-label">fastc check jobs.fc</span><pre class="wrapped" tabindex="0"><code>error: `FOR UPDATE` outside a `transaction` block would release its lock as soon as the statement ends
 help: run it in a `transaction` block on this connection, where the lock lasts until the block ends (sql.row_lock)</code></pre></div>
-          <div class="ba-pane after"><span class="ba-label">without peek: fastc explain sql jobs.fc (excerpt)</span><pre class="wrapped" tabindex="0"><code>main #1 (line 6), run as one
+          <div class="ba-pane after"><span class="ba-label">without peek, with a <code>main</code>: fastc explain sql (excerpt)</span><pre class="wrapped" tabindex="0"><code>main #1 (line 6), run as one
   SELECT id FROM jobs WHERE done = false ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
+  checked: not described
   in a `transaction` block, begun with BEGIN ISOLATION LEVEL READ COMMITTED
   limits: lock_timeout 2000ms (until the block ends)
   locks rows: FOR UPDATE SKIP LOCKED (of every table it reads, until the block ends)</code></pre></div>
         </div>
+        <p class="note">Checked in a project whose <code>fastc.toml</code> declares <code>[database.main]</code> with <code>engine = "postgres"</code>.</p>
       </article>
 
       <article class="change">
@@ -481,7 +486,7 @@ help: run it in a `transaction` block on this connection, where the lock lasts u
       <h2 id="v0-2-7-title">0.2.7</h2>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.7/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.7/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.7">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change.</p>
@@ -523,10 +528,12 @@ refused: Format(at: 10, message: "expected `T` between the date and the time")</
 <pre tabindex="0"><code><span class="kw">import</span> prices.{with_tax}
 
 <span class="kw">export</span> <span class="kw">fn</span> total(items: [<span class="ty">int</span>]) -&gt; <span class="ty">int</span> = with_tax(items.reduce(<span class="num">0</span>, (a, b) =&gt; a + b))</code></pre></div>
+        <div class="window"><div class="window-head"><span class="window-title file">prices.fc, at the project’s root beside fastc.toml</span></div>
+<pre tabindex="0"><code><span class="kw">export</span> <span class="kw">fn</span> with_tax(n: <span class="ty">int</span>) -&gt; <span class="ty">int</span> = n * <span class="num">11</span> // <span class="num">10</span></code></pre></div>
         <div class="ba">
           <div class="ba-pane before"><span class="ba-label">0.2.6, in cart/: fastc check total.fc</span><pre class="wrapped" tabindex="0"><code>error: no module `prices`: there is no prices.fc
 help: module paths start from the entry file's folder; check the spelling, or create the file</code></pre></div>
-          <div class="ba-pane after"><span class="ba-label">0.2.7</span><pre class="wrapped" tabindex="0"><code>(no errors; exit 0)</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.2.7 and later</span><pre class="wrapped" tabindex="0"><code>(no errors; exit 0)</code></pre></div>
         </div>
       </article>
 
@@ -554,7 +561,7 @@ help: module paths start from the entry file's folder; check the spelling, or cr
         <div class="ba">
           <div class="ba-pane before"><span class="ba-label">0.2.6</span><pre class="wrapped" tabindex="0"><code>error: `list` can't fail, so its route's errors aren't known
 help: give the table a type, like `-&gt; [Route[Db, SqlError]]`</code></pre></div>
-          <div class="ba-pane after"><span class="ba-label">0.2.7: fastc docs --openapi notes.fc</span><pre class="wrapped" tabindex="0"><code>/notes: get, post</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.2.7 and later: fastc docs --openapi notes.fc (paths only)</span><pre class="wrapped" tabindex="0"><code>/notes: get, post</code></pre></div>
         </div>
       </article>
 
@@ -568,7 +575,7 @@ help: give the table a type, like `-&gt; [Route[Db, SqlError]]`</code></pre></di
     <span class="kw">assert</span> total(xs) == want
 }</code></pre></div>
         <div class="ba">
-          <div class="ba-pane after"><span class="ba-label">fastc test total.fc</span><pre class="wrapped" tabindex="0"><code>3 passed, 0 failed, in 1 file</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">fastc test total.fc</span><pre class="wrapped" tabindex="0"><code>3 passed, 0 failed, in 1 file (1.46 s)</code></pre></div>
           <div class="ba-pane "><span class="ba-label">match e { Other(code: c) =&gt; … }</span><pre class="wrapped" tabindex="0"><code>error: `Other` was renamed: std.sql's SqlError has `Engine(code: str, message: str)`
 help: write `Engine(code: c, message: m)`; `code` is now the engine's own code as text (SQLite's number, PostgreSQL's SQLSTATE)</code></pre></div>
         </div>
@@ -591,10 +598,10 @@ help: write `Engine(code: c, message: m)`; `code` is now the engine's own code a
       <h2 id="v0-2-6-title">0.2.6</h2>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.6/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.6/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.6">Release notes</a>
       </div>
-      <p class="upgrade"><b>Upgrading:</b> <code>Sql</code>, <code>Value</code>, <code>SqlError</code>, <code>trusted</code>, <code>contains</code> and <code>retryable</code> moved to the new module std.sql, shared by every database engine: write <code>import std.sql.{SqlError}</code> beside <code>import std.sqlite.{Db, open}</code> (the old import is refused with that help). <code>SqlError</code>’s <code>Other(code: int, …)</code> is now <code>Engine(code: str, …)</code>. Nothing else in your code needs to change.</p>
+      <p class="upgrade"><b>Upgrading:</b> <code>Sql</code>, <code>Value</code>, <code>SqlError</code>, <code>trusted</code>, <code>contains</code> and <code>retryable</code> moved to the new module std.sql, shared by every database engine: write <code>import std.sql.{SqlError}</code> beside <code>import std.sqlite.{Db, open}</code> (the old import is refused with that help). The <code>SqlError</code> variant <code>Other(code: int, …)</code> is now <code>Engine(code: str, …)</code>. Nothing else in your code needs to change.</p>
       <p class="upgrade">The download is 3.69 MB (was 3.55 MB); a stripped web server is 127,200 bytes, and 163,424 built with <code>musl-gcc -static</code>.</p>
     </div>
     <div class="changes">
@@ -656,7 +663,7 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
     c: <span class="ty">Count</span> = one(db, <span class="kw">sql</span> { SELECT count(*)::<span class="ty">int</span> AS n FROM books WHERE stock &gt;= $min })?
     print(<span class="str">"{c.n} books in stock"</span>)
 }</code></pre></div>
-        <p>Checked with <code>fastc check</code>; running it needs a PostgreSQL server and libpq.</p>
+        <p>Checked with <code>fastc check</code> in a project whose <code>fastc.toml</code> declares <code>[database.main]</code> with <code>engine = "postgres"</code>; running it needs a PostgreSQL server and libpq.</p>
       </article>
 
       <article class="change">
@@ -669,7 +676,7 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
     <span class="kw">assert</span> add(a, b) == want
 }</code></pre></div>
         <div class="ba">
-          <div class="ba-pane after"><span class="ba-label">fastc test adds.fc</span><pre class="wrapped" tabindex="0"><code>3 passed, 0 failed, in 1 file</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">fastc test adds.fc</span><pre class="wrapped" tabindex="0"><code>3 passed, 0 failed, in 1 file (1.64 s)</code></pre></div>
         </div>
       </article>
 
@@ -687,7 +694,7 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
 }</code></pre></div>
         <div class="ba">
           <div class="ba-pane after"><span class="ba-label">./serve --port=9000 --verbose a.txt b.txt</span><pre class="wrapped" tabindex="0"><code>port 9000, verbose true, files ["a.txt", "b.txt"]</code></pre></div>
-          <div class="ba-pane "><span class="ba-label">./serve --prot 1</span><pre class="wrapped" tabindex="0"><code>error: OptionError(option: "--prot", message: "unknown option `--prot`")</code></pre></div>
+          <div class="ba-pane "><span class="ba-label">./serve --prot 1 (first line; a trace follows)</span><pre class="wrapped" tabindex="0"><code>error: OptionError(option: "--prot", message: "unknown option `--prot`")</code></pre></div>
         </div>
       </article>
 
@@ -714,7 +721,7 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
       <h2 id="v0-2-5-title">0.2.5</h2>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.5/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.5/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.5">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.4 builds with 0.2.5; std.sqlite’s <code>query</code>, <code>run</code> and <code>transaction</code> work as before. <code>fastc version</code> given arguments now exits 2 instead of ignoring them. The download is larger (3.55 MB, was 2.84 MB), mostly because the compiler now carries its own SQLite to check your queries against your migrations.</p>
@@ -754,7 +761,7 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
           <div class="ba-pane after"><span class="ba-label">Output</span><pre tabindex="0"><code>refused: Short(have: 70)
 [70, 35]</code></pre></div>
           <div class="ba-pane"><span class="ba-label"><code>run(db, …)</code> inside the block</span><pre class="wrapped" tabindex="0"><code><span class="err">error: `db` is used inside a `transaction` block begun on it: the block's handle is the connection's only user</span>
-help: use the block's handle instead</code></pre></div>
+help: use the block's handle instead (transaction.outer_handle)</code></pre></div>
         </div>
         <p>The refused move had already added 500 to account 2; the rollback took it back. Also refused when compiling: <code>return</code> or <code>break</code> leaving the block, the handle escaping it, and a write in a <code>read</code> block.</p>
       </article>
@@ -787,7 +794,7 @@ help: use the block's handle instead</code></pre></div>
           <div class="ba-pane after"><span class="ba-label">Output</span><pre tabindex="0"><code>Book(id: 1, title: "Emma", author: "Austen", stock: 3)
 true none</code></pre></div>
           <div class="ba-pane"><span class="ba-label"><code>insert[Book](title: "Emma")</code></span><pre class="wrapped" tabindex="0"><code><span class="err">error: `insert[Book]` doesn't give `author`</span>
-help: add `author:`; only generated columns, the rowid key and columns with a DEFAULT may be left out</code></pre></div>
+help: add `author:`; only generated columns, the rowid key and columns with a DEFAULT may be left out (sql.missing_column)</code></pre></div>
         </div>
         <p>The project’s <code>fastc.toml</code> names the database: <code>[database.main]</code> with <code>migrations = "migrations/main"</code>.</p>
       </article>
@@ -797,7 +804,7 @@ help: add `author:`; only generated columns, the rowid key and columns with a DE
         <p>A <code>sql { … }</code> block binds <code>$name</code> and <code>$(expression)</code> as values, never as spliced text, and is read with <code>one</code>, <code>maybe</code>, <code>all</code> or <code>run</code> into records whose fields must match the result’s columns exactly. With migrations in <code>fastc.toml</code>, the compiler runs them in its own closed-off SQLite and checks every block against the schema they make. All experimental (ADR 0083).</p>
         <div class="ba">
           <div class="ba-pane"><span class="ba-label"><code>sql { SELECT titel AS title FROM books }</code></span><pre class="wrapped" tabindex="0"><code><span class="err">error: no such column: titel: the migrations of database `main` make no `titel`</span>
-help: check the name, or add a migration that makes it</code></pre></div>
+help: check the name, or add a migration that makes it (sql.unknown_column)</code></pre></div>
         </div>
         <ul class="ticks">
           <li><code>for b in db.rows[Book](sql { … })? { … }</code> reads one row at a time.</li>
@@ -851,7 +858,7 @@ true true</code></pre></div>
       <h2 id="v0-2-4-title">0.2.4</h2>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.4/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.4/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.4">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.3 builds with 0.2.4. A transaction that returned a value it didn’t need, only so it would compile, can now return nothing.</p>
@@ -893,9 +900,8 @@ true true</code></pre></div>
         <div class="change-head"><span class="kind fixed">Fixed</span><h3>A <code>Secret</code> where its value is wanted points to <code>.reveal()</code></h3></div>
         <p>The help suggested interpolation, which writes <code>Secret(…)</code>, not the value.</p>
         <div class="ba">
-          <div class="ba-pane after"><span class="ba-label">0.2.4</span><pre tabindex="0"><code><span class="err">error: expected str, found Secret[str] (argument 1 of `show`)</span>
-help: take the value out with `.reveal()` where it must be used;
-interpolating a `Secret` writes `Secret(…)`</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.2.4 and later</span><pre class="wrapped" tabindex="0"><code><span class="err">error: expected str, found Secret[str] (argument 1 of `show`)</span>
+help: take the value out with `.reveal()` where it must be used; interpolating a `Secret` writes `Secret(…)`</code></pre></div>
         </div>
       </article>
 
@@ -918,7 +924,7 @@ interpolating a `Secret` writes `Secret(…)`</code></pre></div>
       <h2 id="v0-2-3-title">0.2.3</h2>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.3/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.3/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.3">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.2 builds with 0.2.3. Starting a server on a port that is already taken now fails with <code>AddressInUse</code>, as it should have before.</p>
@@ -929,7 +935,9 @@ interpolating a `Secret` writes `Secret(…)`</code></pre></div>
         <div class="change-head"><span class="kind fixed">Fixed</span><h3>No other program can take your server’s port</h3></div>
         <p>Starting a second server on a port already in use, such as an old copy left running, used to succeed silently, and the system then split your connections between the two. Now the second one fails with <code>AddressInUse</code>. <code>serve_workers</code> holds its port while workers restart, and on Linux it hands connections only to its own workers, even if another program asks to share the port. Affects 0.2.0 to 0.2.2.</p>
         <div class="window"><div class="window-head"><span class="window-title file">server.fc</span></div>
-<pre tabindex="0"><code><span class="kw">fn</span> main() {
+<pre tabindex="0"><code><span class="kw">import</span> std.http.{serve_workers, text}
+
+<span class="kw">fn</span> main() {
     serve_workers(<span class="str">"127.0.0.1"</span>, <span class="num">8080</span>, <span class="num">4</span>, () =&gt; r =&gt; text(<span class="num">200</span>, <span class="str">"hello"</span>)) <span class="kw">catch</span> e {
         eprint(<span class="str">"can't start: {e}"</span>)
         <span class="kw">return</span>
@@ -1014,7 +1022,7 @@ seat 4: Gone(why: "sold out")</code></pre></div>
       <h2 id="v0-2-2-title">0.2.2</h2>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.2/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.2/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.2">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.1 builds with 0.2.2. A <code>break</code> inside a <code>match</code> now stops its loop, as written.</p>
@@ -1150,7 +1158,7 @@ total: 42</code></pre></div>
       
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.1/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.1/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.1">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> no changes to your code. Rebuild release binaries made with GCC.</p>
@@ -1181,6 +1189,7 @@ total: 42</code></pre></div>
       <span class="pill">First release</span>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.0/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.0">Release notes</a>
       </div>
       <p class="upgrade"><b>From the preview:</b> programs that compiled with v0.1.0-preview.1 still compile.</p>
@@ -1188,7 +1197,7 @@ total: 42</code></pre></div>
     <div class="changes">
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>The first release, for Linux x86-64</h3></div>
-        <p>A 2.78 MB download with the compiler, formatter, test runner and a guide that AI agents read from the compiler itself. These are <b>Preview</b>: they change only with a published decision and migration notes.</p>
+        <p>A 2.77 MB download with the compiler, formatter, test runner and a guide that AI agents read from the compiler itself. These are <b>Preview</b>: they change only with a published decision and migration notes.</p>
         <ul class="ticks">
           <li>Commands: <code>check</code>, <code>fmt</code>, <code>run</code>, <code>build</code>, <code>agent</code>, <code>doctor</code>, <code>examples</code>.</li>
           <li>Named records, collection pipelines and typed errors with <code>fail</code>.</li>
@@ -1233,14 +1242,14 @@ total: 42</code></pre></div>
     </div>
   </section>
 
-  <p class="aside vfoot"><svg><use href="#i-info"/></svg><span>Before 0.2.0 there was one preview, v0.1.0-preview.1. Its history is in <a href="https://github.com/areeb-h/fastc/blob/main/docs/implementation-history.md">the implementation history ↗</a>.</span></p>
+  <p class="aside vfoot"><svg aria-hidden="true"><use href="#i-info"/></svg><span>Before 0.2.0 there was one preview, v0.1.0-preview.1. Its history is in <a href="https://github.com/areeb-h/fastc/blob/main/docs/implementation-history.md">the implementation history ↗</a>.</span></p>
 
 </div>
 </main>
 
 <footer>
   <div class="wrap foot">
-    <div><a class="brand" href="/">fastc<span>.</span></a><p>A programming language that’s easy to write, fast to run, and easy for AI to learn.</p></div>
+    <div><a class="brand" href="/">fastc<span>.</span></a><p>An experimental programming language that’s easy to write, compiles to small native programs, and is easy for AI assistants to learn.</p><p class="ver">Latest: 0.2.11 · December 19, 2026</p></div>
     <div><h4>Learn</h4><ul>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/docs/agent-quickstart.md">Language guide</a></li>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/README.md">Installation guide</a></li>
@@ -1257,6 +1266,8 @@ total: 42</code></pre></div>
       <li><a href="versions.html">Versions</a></li>
       <li><a href="https://github.com/areeb-h/fastc/releases">Releases</a></li>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/CHANGELOG.md">Changelog</a></li>
+      <li><a href="https://github.com/areeb-h/fastc/blob/main/SECURITY.md">Security policy</a></li>
+      <li><a href="https://github.com/areeb-h/fastc/blob/main/LICENSE">License</a></li>
     </ul></div>
   </div>
   <div class="wrap legal"><span>Fastc is experimental. Things may change. Apache 2.0 licensed — <a href="https://github.com/areeb-h/fastc/blob/main/LICENSE">your programs are yours</a>.</span><span>Benchmark results are from our own tests, not guarantees.</span></div>
