@@ -2815,15 +2815,11 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
         callee = leaf(b, XLocal, b.locals[local].ty, local)
         return call_value(b, t, callee, "`{nm}`", args, n.start, n.end)
     }
-    # A local whose type is unknown after an error reported where it was
-    # made: its calls say nothing more.
-    if local >= 0 and kind(t, b.locals[local].ty) == KError and not declared {
+    # A local whose value was refused: what was wrong is reported.
+    if local >= 0 and b.locals[local].ty == t_error() {
         b.locals[local].used = true
         for a in args {
             expr(b, t, a, -1)
-        }
-        for a in named {
-            expr(b, t, a.value, -1)
         }
         return broken(b)
     }

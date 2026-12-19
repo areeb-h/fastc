@@ -2629,6 +2629,36 @@ whose diagnostic now lists `std.memory`; neither produces C.
     rule for blocks;
   - the embedded example and `examples/check.sh`.
 
+### Amendment 2026-12-19: function values taking or giving a block
+
+Typed lambda parameters (ADR 0116) let a lambda's type come from what is
+written in it rather than from an expected function type, which "Refused
+at type resolution" checks. So `(b: Block[byte]) => 1` reached the linear
+check, which refused the generated dispatch function's parameter `arg`
+at "line 0", and a named function taking a block used as a value
+(`g = size`) was refused the same way at 1:1. A lambda giving a block
+(`(n: int) => memory.alloc(byte, n)`) was accepted, though the function
+type it has, written out, is refused.
+
+The rule is unchanged: a function type can't hold a block. It is now
+applied to function values as well as written types, once, where the
+value is written:
+
+- a lambda's written `Block[T]` parameter: "a lambda can't take a block"
+  at the type (`check/src/lambda.rs`, `lambda_param_type`);
+- a typed lambda whose result is a block: "a lambda can't give a block"
+  at the lambda;
+- a named function taking or giving a block used as a value: "`size`
+  takes a block, so it can't be a function value" at the name
+  (`refuse_fn_value`).
+
+Each says why: a block has one owner, which the compiler follows through
+bindings and calls only, not through function values. Calling a local
+whose value was refused no longer adds "is not a known function" (also
+in the self-hosted checker, `compiler/check/bodies.fc`). Golden
+`err_block_fn_value` (ending in `(no other errors)`) covers these with a
+written function type and a capture.
+
 ## Not decided here
 
 - An owned-parameter calling convention, where a caller passing a value

@@ -79,6 +79,46 @@
   constant's value as written. Goldens `constants_exact` and
   `err_const_exact`.
 
+### Testing
+
+- Every golden program is also built in release mode with its C and the
+  runtime compiled by GCC with AddressSanitizer, and must meet the same
+  expectations (`golden_release_asan` in `crates/cli/tests/golden.rs`,
+  ignored by default; the security workflow's new `release-asan` job runs
+  it on every pull request and on `main`). Only `union_padding` was built
+  that way before. The guide's Workflow now says to run
+  `fastc test --release` before shipping.
+
+### Editor and install
+
+- The release workflow builds the VS Code extension, `fastc-language.vsix`,
+  with vsce 3.9.2 and its npm dependencies from
+  `editors/vscode/packaging/package-lock.json` (integrity hashes, no install
+  scripts, a fixed Node), and attaches it with its `.sha256` and a build
+  attestation to the release.
+- The extension's `auto` compiler search tries `~/.local/bin/fastc`, where
+  the installer puts it, when no `fastc` is on PATH.
+- With VS Code's `code` on PATH, `scripts/install.sh` prints the commands
+  that download the extension, check it against its digest and install it;
+  it installs nothing itself.
+- `editors/vscode/test/version.test.js` fails when Cargo.toml's version has
+  no extension release naming it (the newest `## X.Y.Z (with Fastc A.B.C)`
+  section of the extension's changelog, X.Y.Z being package.json's version).
+
+### Fixed
+
+- A lambda taking a `std.memory` block (`(b: Block[byte]) => 1`) was
+  refused with a message about a generated parameter `arg` "at line 0",
+  and a function taking a block used as a value (`g = size`) the same at
+  1:1. Each is now one error where it is written: a lambda can't take or
+  give a block, and a function that takes or gives one can't be a
+  function value, because a block's one owner is followed through
+  bindings and calls only (ADR 0067 O6, amended). A lambda giving a
+  block (`(n: int) => memory.alloc(byte, n)`), which was accepted
+  though its written function type is refused, is refused too. Calling
+  a local whose value was refused no longer adds "`f` is not a known
+  function". Golden `err_block_fn_value`.
+
 ## 0.2.10 — 2026-12-19
 
 ### Security
