@@ -1,12 +1,12 @@
 # Fastc release onboarding
 
-Release: v0.2.10. Source revision: fb1f774f2434d7ad3ccb4ad950a6b48e9846576a.
+Release: v0.2.11. Source revision: 3d625e9449ae3f16cbb02ddc5d0034b29a4ecfe1.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.10/scripts/install.sh
-FASTC_VERSION=v0.2.10 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.11/scripts/install.sh
+FASTC_VERSION=v0.2.11 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
@@ -27,7 +27,7 @@ The following reference is copied from the release tag. Compiler diagnostics are
 # Fastc agent quick reference (v1)
 
 Use the installed compiler as the authority. Do not assume Rust, Go or Python syntax.
-Run `fastc capabilities --json` first: `supported` means Preview, not Stable (ADR 0065); `experimental` can change; `in_progress` and `not_available` are not complete features. ADR 0064 is a roadmap with no tensor API yet; of ADR 0066 only the experimental memory features described in this guide exist (`borrow` and `mut` parameters, `region`, `std.memory` blocks, record layouts).
+Run `fastc capabilities --json` first: `supported` means Preview, not Stable (ADR 0065); `experimental` can change; `in_progress` and `not_available` are not complete features. ADR 0064 is a roadmap with no tensor API yet; of ADR 0066 only the memory features described in this guide exist (`borrow` and `mut` parameters and `region`, Preview; `std.memory` blocks and record layouts, experimental).
 Start with a standalone .fc file. No network or package installation is needed for these examples.
 
 ## Start here
@@ -71,6 +71,7 @@ Fastc is newer than your training data: discover before writing, and read before
 4. Fix diagnostics, repeat until status is ok.
 5. Run fastc fmt app.fc.
 6. Run fastc test (every .fc file under the folder) or fastc test app.fc (that file and the project modules it imports); exit 0 means every test passed.
+   Tests run in debug builds (sanitizers, leak tracker); before shipping, also run `fastc test --release`, which builds them as `fastc run` and `fastc build` do (optimized, no sanitizers), so a fault only an optimized build shows fails a test.
 7. Run fastc run app.fc and verify expected output.
 8. Use fastc build app.fc -o app for a native executable.
 Debug execution: fastc run --debug app.fc (option before filename). With GCC on AArch64 its ASan starts without the stack use-after-return check (ASAN_OPTIONS=detect_stack_use_after_return=1 turns it on).
@@ -108,7 +109,8 @@ Use it or explicit lambda parameters in collection pipelines. A lambda's paramet
 (experimental, ADR 0116): `inc = (i: int) => i + 1`, `(a: int, b: int) => a + b`; all typed or none, no return type.
 A lambda's parameters are names: read a tuple by field, `pairs.map(p => p.0)`.
 Module constants (experimental, ADR 0116): `const QUBITS = 3`, `const TOL: float = 1e-9`, `export const BASES = "ACGT"`
-at the top level; an `int`, `float`, `bool` or `str` computed when compiling from literals, other constants
+at the top level; an `int`, `float`, `bool` or `str`, or with its type written an exact-width integer
+(`const K: u64 = 13787848793156543929`, for hash multipliers past `int`), computed when compiling from literals, other constants
 and operators, used as the value in place. Not assignable, not a pattern (use a guard `x if x == N`), and no local
 may take its name.
 
@@ -214,7 +216,7 @@ milk false
   declaring `x`'s type, or a type inside it (`[Route]`, `Route?`), without
   importing them. Builtin methods come first; two candidates are an error.
 
-### Generic functions (experimental)
+### Generic functions (Preview)
 ```fastc
 fn largest[T: Ordered](xs: [T]) -> T? {
     mut best = xs.first()?
@@ -236,19 +238,19 @@ Expected output: 9 pear
 
 Type parameters come in brackets after the name and are inferred from the arguments (what a lambda
 argument returns counts), or from the expected result type. Or name them in the call, the bracket touching
-the name (experimental, ADR 0058): `first[int]([])`, `xs.first[int]()`, `decode[Todo](text)?`. One used by
+the name (Preview, ADR 0058): `first[int]([])`, `xs.first[int]()`, `decode[Todo](text)?`. One used by
 neither the parameters nor the result must be named: `fn zero[T]() -> int`, called `zero[int]()`. Constructors,
 extern functions, function values and built-in methods take none (`Page[int](…)` is refused: annotate,
 `p: Page[int] = Page(items: [])`). Constraints: `Eq` (`==`), `Ordered` (`<`,
-implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), `Encode` (written as
-JSON), `Decode` (read from JSON) and `Data` (both), and `Log` (operational diagnostics, independently of Show), joined with `+`. A type gives some up after its
+implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), and interfaces; `Encode` (written as
+JSON), `Decode` (read from JSON) and `Data` (both) act through std.json and `Log` (operational diagnostics, independently of Show) through std.log, at those modules' levels; joined with `+`. A type gives some up after its
 fields: `type Hash(text: str) without(Encode, Eq)` can be decoded but not sent or compared, and a type
-holding one, `[Hash]` or a record with a `Hash` field, gives them up too (ADR 0062, experimental).
-A generic body may only do what its constraints allow; each call is compiled as a copy for its types.
-Not yet: a generic function as a value (wrap it:
-`x => first(x)`).
+holding one, `[Hash]` or a record with a `Hash` field, gives them up too (ADR 0062, Preview).
+A generic body may only do what its constraints allow, and its errors are reported once, at the
+declaration; each set of type arguments is compiled as one copy, at most 1000 per function. A generic
+function isn't a function value (wrap it: `x => first(x)`).
 
-### Generic types (experimental)
+### Generic types (Preview)
 ```fastc
 type Page[T](items: [T] = [], next: int? = none)
 
@@ -276,7 +278,7 @@ itself directly: put recursive parts in an array.
 
 ### Interfaces and shared function names
 
-Interfaces are experimental; shared function names are Preview (ADR 0070).
+Interfaces and shared function names are Preview (ADR 0058; ADR 0070, ADR 0119).
 ```fastc
 interface Shape {
     fn area(self) -> float
@@ -300,9 +302,10 @@ Functions in one module can share a name when their first parameters have differ
 choose by the first argument. A type satisfies an interface when functions with its names take the
 type first, in the type's module (exported) or the interface's module; there is no `impl`. An
 interface is only a constraint: `x: Shape` is an error, so use a sum type for a mix of shapes. A
-shared name isn't a function value: wrap it, `s => area(s)`.
+shared name isn't a function value: wrap it, `s => area(s)`. Both modules providing one function is an
+error, and a satisfying function can't be generic.
 
-### Error sets as type parameters (experimental)
+### Error sets as type parameters (Preview)
 ```fastc
 type Busy(tries: int)
 
@@ -324,8 +327,9 @@ fn main() {
 Expected output: 1
 
 A type parameter in `fails` stands for the errors of the functions given for it; `E | F` joins two
-sets, also as a type argument (`Step[S, E | F]`) or a parameter's type (`e: Busy | Gone`). It can't be
-empty yet: pass something that can fail.
+sets, also as a type argument (`Step[S, E | F]`, `retry[int, Busy | Gone](…)`) or a parameter's type
+(`e: Busy | Gone`); only records and sums are errors (`Step[int, int]` is refused). It can't be empty
+yet: pass something that can fail.
 
 ### Routes (experimental)
 ```fastc
@@ -530,7 +534,7 @@ string with holes is refused, so text built at run time goes through a function 
 `= builtin`; programs and packages can't, so don't write `builtin`. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.
 
-### Function values (experimental)
+### Function values (Preview)
 ```fastc
 type Route(path: str, handler: fn(str) -> str)
 
@@ -549,9 +553,12 @@ Expected output:
 
 `fn(A) -> R` types work in locals, fields, arrays, maps, optionals (`(fn(int) -> int)?`) and returns.
 A lambda or a function's name becomes a value where that type is expected; `f = double` also works.
-Lambdas read the variables around them. Call a value through a name or a field: `f(x)`, `r.handler(x)`;
-bind anything else first. Function values print as their type and can't be compared or used as map
-keys. A function type can fail: `fn(str) -> int fails ParseError` (experimental, ADR 0054). Failing
+Lambdas read the variables around them, copied when the value is made (a `mut` parameter's value
+too), and can't change them. Call a value through a name or a field: `f(x)`, `r.handler(x)`; bind
+anything else first. The arguments are evaluated left to right, then the function runs. Function values
+print as their type and can't be compared, copied with `.copy()` or used as map keys; what they capture
+is released with them (`fastc examples handlers`). A function type can fail:
+`fn(str) -> int fails ParseError` (Preview, ADR 0054). Failing
 functions fit it, and so do functions failing with fewer errors or none; a lambda made for it may use `?`
 and `fail`. Calls through it need `?` or `catch`, like direct calls. Refused for now: a module's function
 as a value (`x => m.f(x)` instead), and a function holding another of its own type, like
@@ -1004,7 +1011,7 @@ Generated programs can have side effects; inspect source before running.
 Run `fastc examples` to list names. Run `fastc examples expense-report` to print source, or redirect it into a new file and check it. Examples are embedded from the repository at build time.
 
 ## Semantic inspection (experimental)
-Use `fastc symbols app.fc --json` for checked declarations, or append `--locals` for inferred local types, mutability, binding kinds and `"region"`, the innermost region a local is declared in, or `null`. Standalone valid files only. Local IDs are function-local HIR indices, not stable across edits; the output is not a lexical scope map and may include compiler-generated bindings. On failure use `fastc check app.fc --json-v1` for structured diagnostics.
+Use `fastc symbols app.fc --json` for checked declarations, or append `--locals` for inferred local types, mutability, binding kinds and `"region"`, the innermost region a local is declared in, or `null`. A generic function is listed as declared, with `"type_parameters"` (each `name` and its `bounds`) and parameter types like `[T]`; a generic type is listed once. Standalone valid files only. Local IDs are function-local HIR indices, not stable across edits; the output is not a lexical scope map and may include compiler-generated bindings. On failure use `fastc check app.fc --json-v1` for structured diagnostics.
 
 Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.
 
@@ -1016,6 +1023,12 @@ Loops (ADR 0067 O2, `fastc examples loops`):
 - A loop that changes the array it walks (push, append, pop, assignment, writing the record it comes from) walks a snapshot: it sees the array as it was when it began. So does a loop that calls C or a function that may, and a loop over a temporary.
 - Aliases share storage; changing one copies first (copy-on-write), so the other keeps its value. Writing an alias inside the loop doesn't change the array being read.
 - To compare, run the report as is and with `FASTC_OWNERSHIP_BORROW=0`, which keeps every snapshot and marks those O2 removes `[removable: O2]`. `--debug` builds check that a loop without a snapshot never sees its array freed or changed in place; a failure there is a compiler bug.
+
+Index loops (ADR 0118; no syntax, nothing in the report):
+- Write numeric loops as `for i in a..b` over arrays declared before the loop, indexing with the loop variable, literals, ints declared before it that the loop doesn't assign, and immutable ints bound in the body (`xs[i]`, `xs[i - 1]`, `xs[n - 1 - i]`, `xs[2 * i + 1]`, `z[k * n + i]`, `i = y * w + x` then `g[i + w]`). One test before such a loop proves every such index in bounds, and the `+ - *` written in the index free of overflow, and the loop runs without those checks; when the test fails it runs with every check, so it panics where it always would.
+- A loop whose body is only `s += xs[i]` (int sums) adds in blocks and checks each block once; results and overflow panics (message, line, addition) are unchanged.
+- A loop writing arrays of numbers while reading others (`out[i] = a[i] + b[i]`) is told to the C compiler as free of aliasing after one overlap test before it, so many arrays in one loop still vectorize; keep such loops free of calls and index arrays directly by local name (not `r.xs[i]` or `m[i][j]`) to get it.
+- Kept checked: an index read from data (`xs[idx[i]]`), changed in the loop, the square of the loop variable, a multiplier the loop assigns or reads from data (`xs[i * idx[0]]`), arithmetic in a name bound in the body, an array the loop resizes or reassigns, and any loop calling a function of the program. `--debug` builds verify each check left out; a failure there is a compiler bug. `FASTC_BOUNDS_AFFINE=0`, `FASTC_OVERFLOW_BLOCKS=0` and `FASTC_NOALIAS=0` turn them off to compare.
 
 Moves (ADR 0067 O3, `fastc examples moves`):
 - Write ordinary code; there is no move syntax and no move semantics. A program means what it meant, and every binding can still be read until its last use. Only the counts change.
@@ -1075,7 +1088,7 @@ Owned blocks (ADR 0067 O6, experimental, `fastc examples blocks`):
 - `import std.memory` and `import std.memory.{Block}`. `memory.alloc(byte, 4096)` gives a `Block[byte]` of 4,096 zeroed elements; the element type is the first argument, an integer type of any width, `byte`, `float` or `bool`. A negative count panics; exhausting memory is fatal. `memory.free(b)` frees it. `b[i]`, `b[-1]` and `b[i] = v` (on a `mut` binding) are bounds-checked; `b.count()`, `for x in b`, `for (i, x) in b.enumerate()` (on a binding) and `memory.to_array(b)` (a new array; the block stays owned) read it. There is no count of references and no copying. `fastc docs std.memory --json` lists the module; `fastc docs Block --json` lists a block's methods.
 - Every path must use each block up exactly once: `memory.free(b)`, `return b`, assigning it to another binding (`mut c = b`, a move), or passing it to a parameter of type `Block[T]`. A `borrow Block[T]` parameter reads without taking it. A block can't be a `mut` parameter (ADR 0073): write `mut out = b` to change elements of a block you were given, then return `out`.
 - Refused when compiling, naming the binding and the lines: a block still held when the function ends, returns, fails, `?` passes an error on, a loop is left, or its scope ends (`` `b` still holds a block when the function returns, at line 6: it would never be freed ``); held on some paths only (`` `b` may still hold a block … it is freed at line 6 on some paths only ``); using or freeing it again (`` `b` is used at line 6 after it was freed at line 5 ``); using it up inside a loop without giving it a new block before the loop repeats; assigning over a held block; freeing, moving or returning a borrowed one; a block made and dropped (`memory.alloc(byte, 4).count()`); a block chosen by `if`, `match` or `catch`; printing one or passing it to C.
-- Also refused: a block inside a record field, array, map, tuple, optional or function type; captured by a lambda; given to a generic function's type parameter; `.copy()`; elements other than integers, `float` or `bool`.
+- Also refused: a block inside a record field, array, map, tuple, optional or function type; captured by a lambda; a function value that would take or give one: a lambda with a `Block[T]` parameter (`(b: Block[byte]) => …`) or giving a block, and a function taking or giving one used as a value (`g = size`), since a block's one owner is followed through bindings and calls only (call a named function directly instead); given to a generic function's type parameter; `.copy()`; elements other than integers, `float` or `bool`.
 - Blocks come from the heap, never a region, so a block made in a `region` may leave it.
 - Debug builds track live blocks: freeing one twice panics with "ownership fact violated (compiler bug)", the tracker reports a leak and AddressSanitizer a use after free, should the check ever be wrong.
 - `fastc explain resources` prints a `block alloc` and `block free` line for each, and a `move` line for each block assigned, returned or handed on; `--facts` adds each block's state at every way out of each function.
@@ -1498,14 +1511,14 @@ fastc symbols app.fc --json --locals --name reconcile --related-types --calls --
     "positional_records": "supported",
     "named_records": "supported",
     "collection_pipelines": "supported",
-    "function_values": "experimental",
-    "failing_function_values": "experimental",
-    "generic_functions": "experimental",
-    "generic_types": "experimental",
-    "explicit_type_arguments": "experimental",
-    "interfaces": "experimental",
+    "function_values": "supported",
+    "failing_function_values": "supported",
+    "generic_functions": "supported",
+    "generic_types": "supported",
+    "explicit_type_arguments": "supported",
+    "interfaces": "supported",
     "shared_function_names": "supported",
-    "error_set_parameters": "experimental",
+    "error_set_parameters": "supported",
     "routes": "experimental",
     "views": "experimental",
     "guards": "experimental",

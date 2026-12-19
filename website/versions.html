@@ -61,19 +61,23 @@
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-2-11">
+      <span class="vnum">0.2.11</span>
+      <span class="pill latest">Latest</span>
+      <span class="vsum">Generics, interfaces and function values are Preview; <code>u64</code> constants; numeric loops level with C</span>
+    </a>
     <a href="#v0-2-10">
       <span class="vnum">0.2.10</span>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <span class="vsum">Module constants, import aliases, <code>std.math</code>, handlers that sleep without holding a worker</span>
     </a>
     <a href="#v0-2-9">
       <span class="vnum">0.2.9</span>
-      <span class="pill">Previous</span>
+      <span class="pill">Older</span>
       <span class="vsum">Sorting in place, grouped imports, <code>--help</code>, SQLite locked to its database</span>
     </a>
     <a href="#v0-2-8">
       <span class="vnum">0.2.8</span>
-      <span class="pill">Older</span>
       <span class="vsum">PostgreSQL transactions and row locks, a hardened HTTP server, array ends</span>
     </a>
     <a href="#v0-2-7">
@@ -111,11 +115,96 @@
     </a>
   </nav>
 
+  <!-- 0.2.11 -->
+  <section class="release" id="v0-2-11" aria-labelledby="v0-2-11-title">
+    <div class="release-meta">
+      <h2 id="v0-2-11-title">0.2.11</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 19, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.11/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.11">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> a type parameter standing for a set of errors now takes only error types, as a <code>fails</code> clause does. A std.http route table written <code>[Route[Db, str]]</code> for handlers that can’t fail is refused: name any error record instead (<code>type Gone(id: int)</code>, <code>[Route[Db, Gone]]</code>).</p>
+      <p class="upgrade">The download is 4.07 MB (was 3.98 MB). Web servers are the same size as in 0.2.10: 135,592 bytes stripped and 175,904 with <code>musl-gcc -static</code>.</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind better">Better</span><h3>Generics, interfaces and function values are Preview</h3></div>
+        <p>Generic functions and types, explicit type arguments (<code>f[int](…)</code>), interfaces, sets of errors as type parameters, and function values, failing or not, move from experimental to Preview: a change to them now needs an ADR revision and migration notes. A program using 800 generic copies checks faster than the same program written out by hand and builds in the same time (ADR 0119).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">shapes.fc</span></div>
+<pre tabindex="0"><code><span class="kw">interface</span> Shape {
+    <span class="kw">fn</span> area(self) -&gt; float
+}
+
+<span class="kw">type</span> Circle(r: float)
+<span class="kw">type</span> Square(side: float)
+
+<span class="kw">fn</span> area(self: Circle) -&gt; float = <span class="num">3.14159</span> * self.r * self.r
+<span class="kw">fn</span> area(self: Square) -&gt; float = self.side * self.side
+
+<span class="kw">fn</span> total[T: Shape](items: [T]) -&gt; float = items.map((s) =&gt; s.area()).sum()
+
+<span class="kw">fn</span> main() {
+    print(total([Square(<span class="num">2.0</span>), Square(<span class="num">3.0</span>)]))
+    scale = (x: float) =&gt; x * <span class="num">10.0</span>
+    steps: [fn(float) -&gt; float] = [scale, (x: float) =&gt; x + <span class="num">1.0</span>]
+    print(steps.map((f) =&gt; f(total([Circle(<span class="num">1.0</span>)]))))
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>13.0
+[31.4159, 4.14159]</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Constants past <code>int</code>’s range</h3></div>
+        <p>A constant declared with an exact-width integer type is computed in that type, so a 64-bit hash multiplier can be written as it is published. Arithmetic is checked within the width, as at run time. Experimental (ADR 0116, amended).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">hash.fc</span></div>
+<pre tabindex="0"><code><span class="kw">const</span> K: u64 = <span class="num">13787848793156543929</span>
+<span class="kw">const</span> SEED: u64 = K ^ <span class="num">0x9E3779B97F4A7C15</span>
+
+<span class="kw">fn</span> mix(h: u64, x: u64) -&gt; u64 = (h ^ x).wrapping_mul(K)
+
+<span class="kw">fn</span> main() {
+    <span class="kw">mut</span> h = SEED
+    <span class="kw">for</span> b <span class="kw">in</span> <span class="str">"fastc"</span>.bytes() {
+        h = mix(h, b.to(u64))
+    }
+    print(h)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>9797589953260955151</code></pre></div>
+          <div class="ba-pane before"><span class="ba-label"><code>const K = 13787848793156543929</code>: fastc check</span><pre class="wrapped" tabindex="0"><code>error: 13787848793156543929 doesn't fit in an int
+help: an int holds -9223372036854775808 to 9223372036854775807; for more, declare the constant's type, like `const K: u64 = …`</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind better">Better</span><h3>Numeric loops level with C and Rust</h3></div>
+        <p>In a range loop, reads and writes at an index computed from the loop variable (<code>xs[i - 1]</code>, <code>z[k * n + i]</code>) lose their bounds and overflow checks when one test before the loop proves every index in range. Integer sums are checked once per block, and arrays the loop writes go through C <code>restrict</code> pointers after a test that they don’t overlap. When a test fails, the loop runs with every check and panics where it did before. A symmetric eigensolver (<code>tql2</code>) runs in 0.646 s, against 0.701 s for hand-written C with <code>restrict</code> and 0.715 s for Rust; four Givens rotations per pass run in 0.147 s, against 0.174 s and 0.162 s (GCC, <code>bench/loops/</code>, ADR 0118).</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><span class="kind better">Better</span><h3>Also in 0.2.11</h3></div>
+        <ul class="ticks">
+          <li>A function value made from a lambda that reads a <code>mut</code> parameter could, once stored or returned past the call that made it, read memory that no longer held the parameter. It now holds its own copy. Affects 0.2.10 and earlier.</li>
+          <li><code>fastc symbols</code> lists a generic function once, as declared, with its type parameters, instead of an empty entry and its compiled copies.</li>
+          <li>A generic type given a function that can’t fail where it expects errors says so, instead of “expected fn(int) -&gt; int fails , found …”.</li>
+          <li>A handler lambda reading <code>mut</code> parameters given straight to <code>serve</code> no longer stops the compiler.</li>
+          <li>The VS Code extension, 0.14.0, is attached to each release with its digest, and finds a compiler the installer put in <code>~/.local/bin</code>. Every golden program is also built in release mode under AddressSanitizer in CI.</li>
+        </ul>
+      </article>
+
+    </div>
+  </section>
+
   <!-- 0.2.10 -->
   <section class="release" id="v0-2-10" aria-labelledby="v0-2-10-title">
     <div class="release-meta">
       <h2 id="v0-2-10-title">0.2.10</h2>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <p>Released December 19, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.10/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>

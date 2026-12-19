@@ -10,9 +10,9 @@
 # Usage: website/agent-resources.sh [--check]
 #   --check  regenerate into a temporary folder and fail if the committed
 #            files differ (run in CI or before a release bump).
-# Environment: FASTC_VERSION (default v0.2.10).
+# Environment: FASTC_VERSION (default v0.2.11).
 set -Eeuo pipefail
-version="${FASTC_VERSION:-v0.2.10}"
+version="${FASTC_VERSION:-v0.2.11}"
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="areeb-h/fastc"
 work="$(mktemp -d)"
