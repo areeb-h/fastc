@@ -41,7 +41,7 @@ export type TyParam(index: int, name: str, bounds: int, ifaces: [int])
 
 # `handle_names` are the `extern` blocks' handle types (ADR 0042), by
 # number, apart from the program's types in `names`.
-export type Types(nodes: [TyNode], kids: [int], keys: {str: int}, params: [TyParam], names: [str], drops: [bool], handle_names: [str])
+export type Types(nodes: [TyNode], kids: [int], keys: {str: int}, params: [TyParam], names: [str], drops: [bool], handle_names: [str], ordered_users: [int])
 
 # The builtin constraints (hir.rs's `bound`).
 export fn b_eq() -> int = 1
@@ -137,7 +137,7 @@ export fn intern(t: mut Types, kind: TK, a: int, parts: [int]) -> int {
 }
 
 export fn new_types() -> Types {
-    mut t = Types(nodes: [], kids: [], keys: {}, params: [], names: [], drops: [], handle_names: [])
+    mut t = Types(nodes: [], kids: [], keys: {}, params: [], names: [], drops: [], handle_names: [], ordered_users: [])
     for k in [KInt, KFloat, KBool, KStr, KUnit, KError] {
         intern(t, k, 0, [])
     }
@@ -287,6 +287,19 @@ export fn has_error(t: Types, id: int) -> bool = match t.nodes[id].kind {
 }
 
 # `Ty::ordered`.
+# `Ty::ordered`: numbers, strings, and tuples of them, without the
+# records the compiler orders (the methods an array has, call.rs).
+export fn plainly_ordered(t: Types, id: int) -> bool = match t.nodes[id].kind {
+    KInt => true
+    KFixed => true
+    KFloat => true
+    KStr => true
+    KTuple => kids(t, id).all(x => plainly_ordered(t, x))
+    KParam => param_of(t, id).bounds & 2 != 0
+    _ => false
+}
+
+# `Ty::ordered_in`: `plainly_ordered`, and the records the compiler orders.
 export fn ordered(t: Types, id: int) -> bool = match t.nodes[id].kind {
     KInt => true
     KFixed => true
@@ -294,6 +307,8 @@ export fn ordered(t: Types, id: int) -> bool = match t.nodes[id].kind {
     KStr => true
     KTuple => kids(t, id).all(x => ordered(t, x))
     KParam => param_of(t, id).bounds & 2 != 0
+    # std.uuid's `Uuid` (builtins.rs): records the compiler orders.
+    KRecord => t.ordered_users.contains(t.nodes[id].a)
     _ => false
 }
 

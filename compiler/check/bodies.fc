@@ -14,8 +14,8 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported_in, resolve_type, map_key, type_named, missing_bounds, bound_help, not_exported_help, holds_any, ck_bytes_mut, ck_out}
+import check.types.{Types, TK, plainly_ordered, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.decls.{C, Collected, FnDef, Member, err, reported_in, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out}
 import check.graph.{Scopes}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -202,6 +202,218 @@ fn report(b: mut B, start: int, end: int, message: str, help: str) {
     }
 }
 
+# ------------------------------------------------- viewers (viewer.rs)
+
+# A field with a rule, found in a type being sent (viewer.rs's `Ruled`).
+type Ruled(owner: str, field: str, rule: str, viewer: int)
+
+# The functions writing JSON and the copies taking a viewer that
+# `viewer:` calls instead; then reading it.
+fn writers() -> [(str, str)] = [
+    ("Encode", "EncodeFor"),
+    ("EncodeOnly", "EncodeOnlyFor"),
+    ("JsonKeys", "JsonKeysFor"),
+    ("Json", "JsonFor")
+]
+
+# Every function reading a type from outside, the copy taking its
+# viewer, and what to write instead when a viewer is needed.
+fn readers() -> [(str, str, str)] = [
+    ("Decode", "DecodeFor", "decode(text, viewer: v)"),
+    ("DecodeForm", "DecodeFormFor", "decode_form_for(fields, v)"),
+    ("ReadForm", "ReadFormFor", "form_for(r, v)"),
+    ("ActionRead", "ActionReadFor", "action.read_for(r, key, session, v)")
+]
+
+# viewer.rs's `viewer_copy`: the copy taking a viewer that a call of the
+# function known as `known` naming `viewer:` goes to, or -1.
+fn viewer_copy(b: B, known: str) -> int {
+    mut pairs = writers()
+    pairs.push(("Decode", "DecodeFor"))
+    for (plain, copy) in pairs {
+        if plain == known {
+            return known_fn(b, copy)
+        }
+    }
+    -1
+}
+
+# viewer.rs's `check_viewer`: a call writing JSON for `binding`'s first
+# type is refused when the type has fields with rules and no viewer is
+# given, or the viewer isn't the type the rules take.
+fn check_viewer(b: mut B, t: mut Types, known: str, binding: [int], start: int, end: int) {
+    if binding.count() == 0 or binding[0] < 0 {
+        return
+    }
+    ty = binding[0]
+    check_reader(b, t, known, ty, if binding.count() > 1 then binding[1] else -1, start, end)
+    plain = ["Encode", "JsonText", "EncodeOnly", "Json"].contains(known)
+    seen = writers().any(w => w.1 == known)
+    if not plain and not seen {
+        return
+    }
+    ruled = collected_rules(b, t, ty, true)
+    if ruled.count() == 0 {
+        return
+    }
+    first = ruled[0]
+    if plain {
+        report(b, start, end, "{name(t, ty)} can't be sent without its viewer: `{first.owner}.{first.field}` is shown by `{first.rule}`", "pass the {name(t, first.viewer)} who asks: `json(200, value, viewer: v)` or `encode(value, viewer: v)`")
+        return
+    }
+    if binding.count() < 2 or binding[1] < 0 {
+        return
+    }
+    viewer = binding[1]
+    if kind(t, viewer) == KParam or has_error(t, viewer) {
+        return
+    }
+    if let r = ruled.find(x => x.viewer != viewer) {
+        report(b, start, end, "`{r.owner}.{r.field}`'s rule `{r.rule}` takes {name(t, r.viewer)}, and the viewer here is {name(t, viewer)}", "pass a {name(t, r.viewer)}")
+    }
+}
+
+# viewer.rs's `check_reader`: a call decoding `ty` is refused when `ty`
+# has fields with `writable:` rules and no viewer is given, or a viewer
+# of another type (-1 for none), and when a type it holds has them.
+fn check_reader(b: mut B, t: mut Types, known: str, ty: int, viewer: int, start: int, end: int) {
+    plain = readers().any(r => r.0 == known) or known == "ReadJson"
+    seen = readers().any(r => r.1 == known)
+    instead = match readers().find(r => r.0 == known) {
+        none => readers()[0].2
+        r => r.2
+    }
+    if not plain and not seen {
+        return
+    }
+    all = collected_rules(b, t, ty, false)
+    k = kind(t, ty)
+    own_name = if k == KRecord or k == KSum then b.col.types[t.nodes[ty].a].name else ""
+    own = all.filter(r => r.owner == own_name)
+    inner = all.filter(r => r.owner != own_name)
+    if inner.count() > 0 {
+        r = inner[0]
+        report(b, start, end, "`{r.owner}.{r.field}`'s `writable:` rule is checked where {r.owner} is the body, and here it's inside {name(t, ty)}", "decode {r.owner} itself, or give {name(t, ty)}'s field the rule")
+        return
+    }
+    if own.count() == 0 {
+        return
+    }
+    first = own[0]
+    if plain {
+        report(b, start, end, "{name(t, ty)} can't be decoded without its viewer: `{first.owner}.{first.field}` is set only by `{first.rule}`", "pass the {name(t, first.viewer)} who sends it: `{instead}`")
+        return
+    }
+    if viewer >= 0 and kind(t, viewer) != KParam and not has_error(t, viewer) and viewer != first.viewer {
+        report(b, start, end, "`{first.owner}.{first.field}`'s rule `{first.rule}` takes {name(t, first.viewer)}, and the viewer here is {name(t, viewer)}", "pass a {name(t, first.viewer)}")
+    }
+}
+
+# viewer.rs's `collected`: the fields with `visible:` (`shown`) or
+# `writable:` rules in `ty` and the types it holds.
+fn collected_rules(b: B, t: mut Types, ty: int, shown: bool) -> [Ruled] {
+    mut out: [Ruled] = []
+    mut seen: [int] = []
+    collect_ruled(b, t, ty, shown, seen, out)
+    out
+}
+
+fn collect_ruled(b: B, t: mut Types, ty: int, shown: bool, seen: mut [int], out: mut [Ruled]) {
+    k = kind(t, ty)
+    if k == KArray or k == KOpt {
+        collect_ruled(b, t, kid(t, ty, 0), shown, seen, out)
+        return
+    }
+    if k == KMap {
+        collect_ruled(b, t, kid(t, ty, 1), shown, seen, out)
+        return
+    }
+    if k == KTuple {
+        for x in kids(t, ty) {
+            collect_ruled(b, t, x, shown, seen, out)
+        }
+        return
+    }
+    if k != KRecord and k != KSum {
+        return
+    }
+    if seen.contains(ty) {
+        return
+    }
+    seen.push(ty)
+    id = t.nodes[ty].a
+    args = kids(t, ty)
+    owner = b.col.types[id].name
+    variants = b.col.types[id].variants
+    for tag in 0..variants.count() {
+        fields = variants[tag].fields
+        for fi in 0..fields.count() {
+            if let sh = b.c.json_shapes.get(id) {
+                rules = if shown then sh.visible else sh.writable
+                if tag < rules.count() {
+                    if let rule = rules[tag][fi] {
+                        if not out.any(o => o.owner == owner and o.field == fields[fi].name) {
+                            out.push(Ruled(owner: owner, field: fields[fi].name, rule: rule.name, viewer: rule.viewer))
+                        }
+                    }
+                }
+            }
+            collect_ruled(b, t, subst(t, fields[fi].ty, args), shown, seen, out)
+        }
+    }
+}
+
+# sealed.rs's `refuse_build`: building sealed type `id` here, with `how`
+# (`` `T(…)` is written ``), is refused.
+fn refuse_build(b: mut B, t: Types, id: int, how: str, start: int, end: int) -> bool {
+    if not sealed_here(b.c, id) {
+        return false
+    }
+    nm = b.c.type_names[id]
+    help = "make one with a function that module exports, then use {instead(b.c, t, id)}"
+    report(b, start, end, "{nm} is sealed, so {how} only in its own module", help)
+    true
+}
+
+# sealed.rs's `refuse_look`: looking inside opaque type `id` here, with
+# `how`, is refused.
+fn refuse_look(b: mut B, t: Types, id: int, how: str, start: int, end: int) -> bool {
+    if not opaque_here(b.c, id) {
+        return false
+    }
+    nm = b.c.type_names[id]
+    help = "use {instead(b.c, t, id)}"
+    report(b, start, end, "{nm} is opaque, so {how} only in its own module", help)
+    true
+}
+
+# qualified.rs's `renamed_variant`: the error and help for `nm` when it
+# is a std variant's old name: of type `id` when known (not -1), else of
+# any std type loaded here that has the new variant.
+fn renamed_variant(b: B, nm: str, id: int) -> (str, str)? {
+    if nm != "Other" {
+        return none
+    }
+    mut found = false
+    for i in 0..b.c.types.count() {
+        if (id < 0 or i == id) and renamed_std(b, i) {
+            found = true
+        }
+    }
+    if not found {
+        return none
+    }
+    (
+        "`Other` was renamed: std.sql's SqlError has `Engine(code: str, message: str)`",
+        "write `Engine(code: c, message: m)`; `code` is now the engine's own code as text (SQLite's number, PostgreSQL's SQLSTATE)"
+    )
+}
+
+fn renamed_std(b: B, i: int) -> bool {
+    m = if i < b.c.type_modules.count() then b.c.type_modules[i] else -1
+    b.c.types[i].name == "SqlError" and b.c.types[i].variants.any(v => v.name == "Engine") and m >= 0 and m < b.c.std_modules.count() and b.c.std_modules[m]
+}
+
 # `SourceFile::line_of`: the 1-based line holding byte `pos`.
 fn line(b: B, pos: int) -> int {
     mut lo = 0
@@ -331,7 +543,13 @@ fn expect_ty(b: mut B, t: Types, found: int, expected: int, start: int, end: int
     if found == expected or has_error(t, found) or has_error(t, expected) {
         return
     }
-    help = conversion_help(t, found, expected)
+    mut help = literal_help(b, t, found, expected)
+    if help == "" {
+        help = secret_help(b, t, found, expected)
+    }
+    if help == "" {
+        help = conversion_help(t, found, expected)
+    }
     report(b, start, end, "expected {name(t, expected)}, found {name(t, found)} ({ctx})", help)
 }
 
@@ -445,7 +663,8 @@ fn stmt(b: mut B, t: mut Types, id: int) -> int {
                 els = block(b, t, child(b, id, 2))
                 return stmt_node(b, SIf, 0, 0, ln, [c, th, els])
             }
-            if e.kind == If {
+            # `else if …` and `else if let …` (stmt.rs's `Else::If`).
+            if e.kind == If or e.kind == IfLet {
                 inner = stmt(b, t, child(b, id, 2))
                 parts = if inner >= 0 then [inner] else []
                 els = mk(b, XBlock, 0, ln, 0, 0, 0, parts)
@@ -631,6 +850,9 @@ fn place(b: mut B, t: mut Types, id: int, steps: mut [int]) -> (int, int) {
             return (-1, t_error())
         }
         fname = text(b, n.a, n.b)
+        if kind(t, ty) == KRecord and refuse_build(b, t, t.nodes[ty].a, "its fields are changed", n.a, n.b) {
+            return (-1, t_error())
+        }
         (i, fty) = field_of(b, t, ty, fname, n.a, n.b)
         if i < 0 {
             return (-1, t_error())
@@ -1833,7 +2055,7 @@ fn expr_plain(b: mut B, t: mut Types, id: int, expected: int) -> int {
             leaf(b, XFloat, t_float(), entry)
         }
         BoolLit => leaf(b, XBool, t_bool(), n.value.to(int))
-        StrLit => string_expr(b, t, id)
+        StrLit => string_expr(b, t, id, expected)
         Name => name_expr(b, t, id, expected)
         Lambda => lambda_value(b, t, id, expected)
         Try => {
@@ -2297,6 +2519,9 @@ fn field_of(b: mut B, t: mut Types, ty: int, nm: str, start: int, end: int) -> (
         id = t.nodes[ty].a
         args = kids(t, ty)
         fields = b.col.types[id].variants[0].fields
+        if refuse_look(b, t, id, "its fields are read", start, end) {
+            return (-1, t_error())
+        }
         for i in 0..fields.count() {
             if fields[i].name == nm {
                 return (i, subst(t, fields[i].ty, args))
@@ -2353,7 +2578,7 @@ fn methods_of(t: Types, ty: int) -> [str] {
     if kind(t, e) == KArray {
         extra.push("flatten")
     }
-    if ordered(t, e) {
+    if plainly_ordered(t, e) {
         extra.push("sort")
     }
     extra.sort()
@@ -2535,8 +2760,14 @@ fn float_bits(lit: str) -> str {
     "{bytes.read_le(u64, 0)}"
 }
 
-fn string_expr(b: mut B, t: mut Types, id: int) -> int {
+fn string_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
+    if expected >= 0 and is_known_type(b, t, expected, "Uuid") {
+        return uuid_literal(b, t, id, expected)
+    }
+    if expected >= 0 and kind(t, expected) == KRecord and b.c.type_literal[t.nodes[expected].a] {
+        return literal_text(b, t, id, expected)
+    }
     if n.count == 1 and node(b, child(b, id, 0)).kind == Lit {
         lit = b.p.pieces[node(b, child(b, id, 0)).a].text
         entry = string(b, lit)
@@ -2570,12 +2801,275 @@ fn string_expr(b: mut B, t: mut Types, id: int) -> int {
     mk(b, XInterp, t_str(), 0, 0, 0, 0, pieces)
 }
 
-fn printable(b: mut B, t: Types, v: int, start: int, end: int) {
+# Whether `ty` is the type known as `k` (builtins.rs's `is_known_type`).
+fn is_known_type(b: B, t: Types, ty: int, k: str) -> bool {
+    kk = kind(t, ty)
+    (kk == KRecord or kk == KSum) and (b.c.known_types.get(k) catch -1) == t.nodes[ty].a
+}
+
+# The function known as `k`, or -1.
+fn known_fn(b: B, k: str) -> int {
+    for (i, known) in b.c.known_fns {
+        if known == k {
+            return i
+        }
+    }
+    -1
+}
+
+# sealed.rs's `literal_text`: string `id` where `literal` type `expected`
+# is: one without holes becomes a value of it; one with holes is refused.
+fn literal_text(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    tid = t.nodes[expected].a
+    mut text = ""
+    for i in 0..n.count {
+        pn = node(b, child(b, id, i))
+        if pn.kind != Lit {
+            for k in 0..n.count {
+                part = child(b, id, k)
+                if node(b, part).kind != Lit {
+                    expr(b, t, child(b, part, 0), -1)
+                }
+            }
+            nm = b.c.type_names[tid]
+            mut help = "pass the values separately, or use {makers(b, t, tid)}"
+            if is_sql(b, t, tid) {
+                help = "write a `sql {{ … }}` block, with `$name` or `$(expression)` for each value: `sql {{ SELECT * FROM t WHERE id = $id }}` binds it, never splicing its text"
+            }
+            report(b, n.start, n.end, "{nm} is text written in the source, and this string has `{{…}}` holes", help)
+            return broken(b)
+        }
+        text = "{text}{b.p.pieces[pn.a].text}"
+    }
+    entry = string(b, text)
+    mut fields = [field_val(b, 0, leaf(b, XStr, t_str(), entry))]
+    fs = b.col.types[tid].variants[0].fields
+    for fi in 1..fs.count() {
+        d = field_default(b, tid, b.col.types[tid].variants[0].name, fi)
+        if d < 0 {
+            return string_expr(b, t, id, -1)
+        }
+        fields.push(field_val(b, fi, leaf(b, XCall, fs[fi].ty, d)))
+    }
+    mk(b, XRecord, expected, 0, 0, 0, 0, fields)
+}
+
+# Whether type `id` is std.sqlite's `Sql`, which `sql {{ … }}` makes.
+fn is_sql(b: B, t: Types, id: int) -> bool {
+    f = known_fn(b, "SqlBlock")
+    if f < 0 {
+        return false
+    }
+    r = b.col.sigs[f].ret
+    kind(t, r) == KRecord and t.nodes[r].a == id
+}
+
+# sealed.rs's `makers`: the functions of type `id`'s module that make one
+# from a `str`, like std.sqlite's `trusted`, for messages.
+fn makers(b: B, t: Types, id: int) -> str {
+    mut names: [str] = []
+    if let methods = b.c.type_methods.get(id) {
+        for (nm, f) in methods {
+            sig = b.col.sigs[f]
+            if kind(t, sig.ret) == KRecord and t.nodes[sig.ret].a == id and sig.params.count() > 0 and sig.params[0].ty == t_str() {
+                names.push("`{nm}(…)`")
+            }
+        }
+    }
+    names.sort()
+    if names.count() == 0 then "a function of its module" else "its module's {names.join(", ")}, which says why the text is trusted"
+}
+
+# sealed.rs's `literal_help`: help for a `str` where a `literal` type, or
+# std.uuid's `Uuid`, is expected; "" for none.
+fn literal_help(b: B, t: Types, found: int, expected: int) -> str {
+    if kind(t, expected) != KRecord or found != t_str() {
+        return ""
+    }
+    if is_known_type(b, t, expected, "Uuid") {
+        return "only a string literal is read as a `Uuid` when compiling: read other text with std.uuid's `parse(text)?`, which can fail"
+    }
+    id = t.nodes[expected].a
+    if not b.c.type_literal[id] {
+        return ""
+    }
+    how = if is_sql(b, t, id) then "a `sql {{ … }}` block or a string literal" else "a string literal"
+    "{b.c.type_names[id]} is text written in the source: write it here as {how}, or use {makers(b, t, id)}"
+}
+
+# expr.rs's `secret_help`: help for std.secret's `Secret` where something
+# else is expected; "" for none.
+fn secret_help(b: B, t: Types, found: int, expected: int) -> str {
+    if not is_known_type(b, t, found, "Secret") {
+        return ""
+    }
+    args = kids(t, found)
+    if args.count() > 0 and args[0] == expected {
+        return "take the value out with `.reveal()` where it must be used; interpolating a `Secret` writes `Secret(…)`"
+    }
+    "a `Secret` holds its value until `.reveal()` takes it out; interpolating it writes `Secret(…)`"
+}
+
+# uuid_literal.rs's `parse`: the two halves of canonical UUID text, or
+# the refusal std.uuid's `parse` gives (`at` is a bad byte's offset, -1
+# when the refusal is `why` alone).
+fn uuid_parse(text: str) -> (int, int, int, str) {
+    n = text.byte_count()
+    if n == 36 {
+        mut hi = 0
+        mut lo = 0
+        mut k = 0
+        for i in 0..36 {
+            c = text.byte_at(i)
+            if i == 8 or i == 13 or i == 18 or i == 23 {
+                if c != '-' {
+                    return (0, 0, i, "")
+                }
+                continue
+            }
+            d = hex_digit(c)
+            if d < 0 {
+                return (0, 0, i, "")
+            }
+            if k < 16 {
+                hi = hi << 4 | d
+            } else {
+                lo = lo << 4 | d
+            }
+            k += 1
+        }
+        return (hi, lo, -1, "")
+    }
+    if n == 38 and text.starts_with("{{") and text.ends_with("}}") {
+        return (0, 0, -1, "this UUID is in braces, which `parse` doesn't read: take them off with `text[1..37]`")
+    }
+    if text.lower().starts_with("urn:uuid:") {
+        return (0, 0, -1, "this is a UUID's URN, which `parse` doesn't read: read it with `parse_urn`")
+    }
+    if n == 32 and text.bytes().all(c => hex_digit(c) >= 0) {
+        return (0, 0, -1, "this UUID has no hyphens, which `parse` doesn't read: read it with `parse_hex`")
+    }
+    (0, 0, -1, "a UUID is 36 characters, `8-4-4-4-12` hexadecimal digits, not {n}")
+}
+
+# `n` in lowercase hexadecimal.
+fn hex_text(n: int) -> str {
+    digits = "0123456789abcdef"
+    mut out = ""
+    mut v = n
+    while true {
+        out = "{digits[v % 16..v % 16 + 1]}{out}"
+        v = v // 16
+        if v == 0 {
+            break
+        }
+    }
+    out
+}
+
+fn hex_digit(c: byte) -> int {
+    if c >= '0' and c <= '9' {
+        return (c - '0').to(int)
+    }
+    if c >= 'a' and c <= 'f' {
+        return (c - 'a').to(int) + 10
+    }
+    if c >= 'A' and c <= 'F' {
+        return (c - 'A').to(int) + 10
+    }
+    -1
+}
+
+# Rust's `char::escape_default` of the character at byte `at` of `text`.
+fn escaped_char(text: str, at: int) -> str {
+    c = text.byte_at(at)
+    if c == '\'' {
+        return "\\'"
+    }
+    if c == '"' {
+        return "\\\""
+    }
+    if c == '\\' {
+        return "\\\\"
+    }
+    if c == '\t' {
+        return "\\t"
+    }
+    if c == '\n' {
+        return "\\n"
+    }
+    if c == '\r' {
+        return "\\r"
+    }
+    if c >= 0x20 and c < 0x7f {
+        return text[at..at + 1]
+    }
+    # A character of several bytes (or a control byte): its code point.
+    mut cp = c.to(int)
+    mut more = 0
+    if c >= 0xf0 {
+        cp = c.to(int) & 7
+        more = 3
+    } else if c >= 0xe0 {
+        cp = c.to(int) & 15
+        more = 2
+    } else if c >= 0xc0 {
+        cp = c.to(int) & 31
+        more = 1
+    }
+    for k in 1..more + 1 {
+        cp = cp << 6 | (text.byte_at(at + k).to(int) & 63)
+    }
+    "\\u{{{hex_text(cp)}}}"
+}
+
+# uuid_literal.rs's `uuid_literal`: string `id` where std.uuid's `Uuid`
+# is expected, read when compiling, as `parse` reads text.
+fn uuid_literal(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    mut text = ""
+    for i in 0..n.count {
+        part = child(b, id, i)
+        pn = node(b, part)
+        if pn.kind != Lit {
+            expr(b, t, child(b, part, 0), -1)
+            report(b, n.start, n.end, "a `Uuid` written as a string is read when compiling, and this one has `{{…}}` holes", "make the text first and read it with `parse(text)?`, which can fail")
+            return broken(b)
+        }
+        text = "{text}{b.p.pieces[pn.a].text}"
+    }
+    (hi, lo, at, why) = uuid_parse(text)
+    if at < 0 and why == "" {
+        u64 = t_fixed(6)
+        h = leaf(b, XInt, u64, hi)
+        l = leaf(b, XInt, u64, lo)
+        fh = field_val(b, 0, h)
+        fl = field_val(b, 1, l)
+        return mk(b, XRecord, expected, 0, 0, 0, 0, [fh, fl])
+    }
+    canonical = "write the canonical text, as `\"6ba7b810-9dad-11d1-80b4-00c04fd430c8\"`"
+    mut message = why
+    mut help = "a literal is read as `parse` reads text: write the canonical `8-4-4-4-12` form"
+    if at >= 0 {
+        message = "the character at byte {at} isn't where a UUID has it: hexadecimal digits with hyphens after the 8th, 12th, 16th and 20th"
+        help = "byte {at} is `{escaped_char(text, at)}`; {canonical}"
+    } else if why.starts_with("a UUID is 36") {
+        help = canonical
+    }
+    report(b, n.start, n.end, "this string isn't a UUID: {message}", help)
+    broken(b)
+}
+
+fn printable(b: mut B, t: mut Types, v: int, start: int, end: int) {
     ty = ty_of(b, v)
     if ty == t_unit() {
         report(b, start, end, "this returns nothing, so there is nothing to show", "")
     } else if lacks(t, ty, b_show()) {
         report(b, start, end, "{name(t, ty)} can't be shown: a type parameter here has no `Show`", "add the constraint: `[T: Show]`")
+    } else if gives_up(b.c, t, ty, b_show()) >= 0 {
+        help = missing_help(b.c, t, ty, b_show())
+        report(b, start, end, "{name(t, ty)} can't be shown", help)
     }
 }
 
@@ -2766,16 +3260,9 @@ fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
         report(b, n.start, n.end, "can't compare nothing", "")
         return broken(b)
     }
-    holds = holds_any_fn(b, t, xt)
-    handle = holds_any(b.c, t, xt, 1)
-    if holds or handle or (not ordering and lacks(t, xt, b_eq())) {
-        if holds {
-            report(b, n.start, n.end, "{name(t, xt)} values can't be compared", "two functions have no meaningful equality (ADR 0008)")
-        } else if handle {
-            report(b, n.start, n.end, "{name(t, xt)} values can't be compared", "a handle owns a C resource; two handles have no meaningful equality")
-        } else {
-            report(b, n.start, n.end, "{name(t, xt)} values can't be compared: a type parameter here has no `Eq`", "add the constraint: `[T: Eq]`")
-        }
+    (refused, why) = eq_refusal(b, t, xt, if cmp == 0 then "==" else "!=")
+    if holds_any_fn(b, t, xt) or holds_any(b.c, t, xt, 1) or (not ordering and refused != "") {
+        report(b, n.start, n.end, refused, why)
         return broken(b)
     }
     if ordering and lacks(t, xt, b_ordered()) {
@@ -2817,6 +3304,16 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     # an unknown name's labels are read, and the error says it's unknown.
     # C functions take them by position.
     unknown = local < 0 and ext < 0 and not declared and not builtin
+    if unknown {
+        if let found = renamed_variant(b, nm, -1) {
+            (message, help) = found
+            for i in 0..n.count {
+                expr(b, t, child(b, child(b, id, i), 0), -1)
+            }
+            report(b, n.a, n.b, message, help)
+            return broken(b)
+        }
+    }
     named_ok = unknown or (local < 0 and ext < 0 and declared)
     mut by_position = true
     mut args: [int] = []
@@ -3222,10 +3719,98 @@ fn default_fn(b: B, module: int, nm: str) -> int {
 # generic function's type parameters are bound by the receiver, the
 # arguments, then the type the call is `expected` to have; the call
 # runs the copy for them.
+# route.rs's `check_http_literals`, its cookie half: what browsers
+# refuse, checked when written out. `method` says the call is `x.f(…)`,
+# so the positional arguments start at the second parameter.
+fn check_cookie(b: mut B, idx: int, method: bool, args: [int], named: [NamedArg], start: int, end: int) {
+    name = written_text(b, http_param(b, idx, method, args, named, "name")) catch ""
+    secure_off = bool_written(b, http_param(b, idx, method, args, named, "secure"), false)
+    if name.starts_with("__Host-") {
+        mut moved = http_param(b, idx, method, args, named, "domain") >= 0
+        if let p = written_text(b, http_param(b, idx, method, args, named, "path")) {
+            moved = moved or p != "/"
+        }
+        if moved or secure_off {
+            report(b, start, end, "`{name}` is a `__Host-` cookie, so it has no `domain`, its path is `/` and it's `secure`", "browsers ignore one set otherwise: remove those arguments")
+        }
+    }
+    if bool_written(b, http_param(b, idx, method, args, named, "partitioned"), true) and secure_off {
+        report(b, start, end, "a partitioned cookie must be `secure`", "browsers ignore it otherwise: remove `secure: false`")
+    }
+}
+
+# The argument for parameter `label`, by its label or its place; -1 for
+# none.
+fn http_param(b: B, idx: int, method: bool, args: [int], named: [NamedArg], label: str) -> int {
+    for a in named {
+        if a.label == label {
+            return a.value
+        }
+    }
+    params = b.col.sigs[idx].params
+    skip = if method then 1 else 0
+    for i in 0..params.count() {
+        if params[i].name == label {
+            at = i - skip
+            if at >= 0 and at < args.count() {
+                return args[at]
+            }
+            return -1
+        }
+    }
+    -1
+}
+
+# route.rs's `literal`: a string written without holes.
+fn written_text(b: B, id: int) -> str? {
+    if id < 0 or node(b, id).kind != StrLit {
+        return none
+    }
+    mut text = ""
+    for i in 0..node(b, id).count {
+        pn = node(b, child(b, id, i))
+        if pn.kind != Lit {
+            return none
+        }
+        text = "{text}{b.p.pieces[pn.a].text}"
+    }
+    text
+}
+
+fn bool_written(b: B, id: int, v: bool) -> bool {
+    id >= 0 and node(b, id).kind == BoolLit and node(b, id).value.to(int) == (if v then 1 else 0)
+}
+
 fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [int], named: [NamedArg], start: int, end: int, expected: int, first: bool) -> int {
     known = b.c.known_fns.get(idx) catch ""
+    if known.starts_with("Task") {
+        return task_call(b, t, known, recv, args, named, start, end)
+    }
     if known == "ScratchMark" or known == "ScratchPush" or known == "ScratchTake" {
         return scratch_call(b, t, known, recv, args, named, start, end)
+    }
+    # std.secret's `reveal` (log.rs's `reveal_call`): `reveal(s)` is
+    # `s.reveal()`, which reads the secret's value.
+    if known == "Reveal" and recv < 0 and args.count() == 1 and named.count() == 0 {
+        v = expr(b, t, args[0], -1)
+        return call_resolved(b, t, idx, nm, v, [], [], start, end, expected, false)
+    }
+    if known == "Reveal" and recv >= 0 and args.count() == 0 and named.count() == 0 and is_known_type(b, t, ty_of(b, recv), "Secret") {
+        fields = fields_at(b, t, ty_of(b, recv))
+        for i in 0..fields.count() {
+            if fields[i].name == "value" {
+                return mk(b, XField, fields[i].ty, i, 0, 0, 0, [recv])
+            }
+        }
+    }
+    if named.any(a => a.label == "viewer") {
+        copy = viewer_copy(b, known)
+        if copy >= 0 {
+            return call_resolved(b, t, copy, nm, recv, args, named, start, end, expected, first)
+        }
+    }
+    if known == "Cookie" {
+        check_cookie(b, idx, recv >= 0, args, named, start, end)
     }
     sig = b.col.sigs[idx]
     params = sig.params
@@ -3466,6 +4051,7 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
     if not mut_args_ok(b, t, idx, nm, hargs, start, end) {
         return broken(b)
     }
+    check_viewer(b, t, known, binding, start, end)
     if binds.count() == 0 and known == "PlainEnd" {
         # std.json's scan for bytes a string escapes: the runtime's.
         return mk(b, XBuiltin, t_int(), builtin("Text(JsonPlainEnd)"), 0, 0, 0, hargs)
@@ -3506,6 +4092,60 @@ fn scratch_call(b: mut B, t: mut Types, known: str, recv: int, args: [int], name
         return mk(b, XBuiltin, array_of(t, elem), builtin("ScratchTake"), 0, 0, 0, [mark])
     }
     report(b, start, end, "this call to std.json's scratch stack has the wrong arguments", "")
+    broken(b)
+}
+
+# task_builtins.rs's `task_call`: std.http's request tasks (ADR 0107,
+# slice C2), eight functions std.http declares `= builtin` and calls from
+# its server loop, which runs each handler as a task of its own.
+fn task_call(b: mut B, t: mut Types, known: str, recv: int, args: [int], named: [NamedArg], start: int, end: int) -> int {
+    if recv >= 0 or named.count() > 0 {
+        report(b, start, end, "std.http's task functions take their arguments by position", "")
+        return broken(b)
+    }
+    if known == "TaskCall" and args.count() == 5 {
+        call = expr(b, t, args[0], -1)
+        cty = ty_of(b, call)
+        if has_error(t, cty) {
+            return broken(b)
+        }
+        ck = b.nodes[call].kind
+        if (ck != XCall and ck != XCallFn and ck != XCallParam) or cty == t_unit() {
+            report(b, start, end, "std.http's `task_call` takes a call of a function giving a value", "")
+            return broken(b)
+        }
+        mut out = [call]
+        for i in 1..5 {
+            v = expr(b, t, args[i], t_int())
+            if ty_of(b, v) != t_int() {
+                an = node(b, args[i])
+                report(b, an.start, an.end, "request task limits must be integers", "")
+                return broken(b)
+            }
+            out.push(v)
+        }
+        return mk(b, XBuiltin, opt_of(t, cty), builtin("TaskCall"), 0, 0, 0, out)
+    }
+    if known == "TaskResume" and args.count() == 2 and node(b, args[0]).kind == Name {
+        tn = node(b, args[0])
+        tname = text(b, tn.a, tn.b)
+        mut c = b.c
+        ty = type_named(c, t, tname, tn.start, tn.end)
+        b.c = c
+        id = expr(b, t, args[1], t_int())
+        if has_error(t, ty) or has_error(t, ty_of(b, id)) {
+            return broken(b)
+        }
+        return mk(b, XBuiltin, opt_of(t, ty), builtin("TaskResume"), 0, 0, 0, [id])
+    }
+    if (known == "TaskExpired" or known == "TaskCancel") and args.count() == 1 {
+        id = expr(b, t, args[0], t_int())
+        return mk(b, XBuiltin, if known == "TaskExpired" then t_bool() else t_unit(), builtin(known), 0, 0, 0, [id])
+    }
+    if ["TaskLast", "TaskDue", "TaskWait", "TaskCount"].contains(known) and args.count() == 0 {
+        return mk(b, XBuiltin, t_int(), builtin(known), 0, 0, 0, [])
+    }
+    report(b, start, end, "this call to std.http's task functions has the wrong arguments", "")
     broken(b)
 }
 
@@ -3632,7 +4272,8 @@ fn instance_for(b: mut B, t: mut Types, idx: int, nm: str, binding: [int], start
         }
         missing = missing_bounds(b.c, t, bt, g.bounds)
         if missing != 0 {
-            report(b, start, end, "`{nm}` needs `{g.name}` to be {bound_names(missing).join(" and ")}, and {name(t, bt)} isn't", bound_help(missing))
+            help = missing_help(b.c, t, bt, missing)
+            report(b, start, end, "`{nm}` needs `{g.name}` to be {bound_names(missing).join(" and ")}, and {name(t, bt)} isn't", help)
             return -1
         }
     }
@@ -4121,6 +4762,12 @@ fn record_tag(b: mut B, t: mut Types, id: int, ty: int) -> int {
     tk = kind(t, ty)
     own = if tk == KRecord or tk == KSum then t.nodes[ty].a else -1
     if not b.c.ctor_type.contains(nm) {
+        if let found = renamed_variant(b, nm, own) {
+            (message, help) = found
+            report(b, p.start, p.end, message, help)
+            declare_as_error(b, id)
+            return -1
+        }
         mut help = ""
         if own >= 0 {
             vs = b.col.types[own].variants
@@ -4141,6 +4788,25 @@ fn record_tag(b: mut B, t: mut Types, id: int, ty: int) -> int {
         }
         declare_as_error(b, id)
         return -1
+    }
+    if p.count > 0 {
+        mut wild = true
+        for i in 0..p.count {
+            sub = child(b, child(b, id, i), 0)
+            if node(b, sub).kind != PWild {
+                wild = false
+            }
+        }
+        if wild and opaque_here(b.c, tid) {
+            # `Bad(_)` reads no field, but `Bad` alone says so.
+            report(b, p.start, p.end, "{nm} is opaque, so its fields are matched only in its own module", "match the type alone: `{nm}`")
+            declare_as_error(b, id)
+            return -1
+        }
+        if refuse_look(b, t, tid, "its fields are matched", p.start, p.end) {
+            declare_as_error(b, id)
+            return -1
+        }
     }
     tag
 }
@@ -4769,7 +5435,8 @@ fn constructed_ty(b: mut B, t: mut Types, id: int, nm: str, binding: [int], star
         }
         missing = missing_bounds(b.c, t, binding[i], gs[i].bounds)
         if missing != 0 {
-            report(b, start, end, "`{tname}` needs `{gs[i].name}` to be {bound_names(missing).join(" and ")}, and {name(t, binding[i])} isn't", bound_help(missing))
+            help = missing_help(b.c, t, binding[i], missing)
+            report(b, start, end, "`{tname}` needs `{gs[i].name}` to be {bound_names(missing).join(" and ")}, and {name(t, binding[i])} isn't", help)
             return -1
         }
     }
@@ -4832,6 +5499,12 @@ fn construct_of(b: mut B, t: mut Types, id: int, tid: int, tag: int, first: int,
         report(b, n.start, n.end, "`{nm}` has no fields", "write `{nm}` without parentheses")
         return broken(b)
     }
+    if refuse_build(b, t, tid, "`{nm}(…)` is written", n.start, n.end) {
+        for a in args {
+            expr(b, t, arg_value(b, a), -1)
+        }
+        return broken(b)
+    }
     mut binding = expected_args(b, t, tid, expected)
     values = args.map(a => arg_value(b, a))
     order = check_order(b, values, binding.count() > 0)
@@ -4890,6 +5563,10 @@ fn construct_of(b: mut B, t: mut Types, id: int, tid: int, tag: int, first: int,
                 ok = false
             }
             vt = ty_of(b, v)
+            if kind(t, vt) == KRecord and refuse_look(b, t, t.nodes[vt].a, "spreading one reads its fields, which is done", vn.start, vn.end) {
+                ok = false
+                continue
+            }
             if kind(t, vt) == KRecord and t.nodes[vt].a != tid {
                 from = fields_at(b, t, vt)
                 source = v
@@ -5051,6 +5728,12 @@ fn with_fields(b: mut B, t: mut Types, id: int, expected: int) -> int {
         return broken(b)
     }
     tid = t.nodes[bt].a
+    if refuse_build(b, t, tid, "`with` makes one", bn.start, bn.end) or refuse_look(b, t, tid, "`with` reads its fields, which is done", bn.start, bn.end) {
+        for a in args {
+            expr(b, t, b.p.kids[a.first], -1)
+        }
+        return broken(b)
+    }
     var = b.col.types[tid].variants[0]
     fields = fields_at(b, t, bt)
     mut out: [int] = []
@@ -5326,7 +6009,15 @@ export fn builtin_names() -> [str] = [
     "ScratchMark",
     "ScratchPush",
     "ScratchTake",
-    "Text(JsonPlainEnd)"
+    "Text(JsonPlainEnd)",
+    "TaskCall",
+    "TaskLast",
+    "TaskResume",
+    "TaskCancel",
+    "TaskDue",
+    "TaskExpired",
+    "TaskWait",
+    "TaskCount"
 ]
 
 # call.rs's array ends (ADR 0108). `first` and `last` hold the array
@@ -5633,6 +6324,9 @@ fn eq_refusal(b: B, t: mut Types, ty: int, op: str) -> (str, str) {
     }
     if holds_any(b.c, t, ty, 1) {
         return ("{name(t, ty)} values can't be compared", "a handle owns a C resource; two handles have no meaningful equality")
+    }
+    if gives_up(b.c, t, ty, b_eq()) >= 0 {
+        return ("{name(t, ty)} values can't be compared with `{op}`", missing_help(b.c, t, ty, b_eq()))
     }
     if lacks(t, ty, b_eq()) {
         return ("{name(t, ty)} values can't be compared: a type parameter here has no `Eq`", "add the constraint: `[T: Eq]`")

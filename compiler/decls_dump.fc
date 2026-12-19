@@ -23,7 +23,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import check.types.{Types, dump, dump_param}
-import check.decls.{C, CType, Collected, collected, ck_names}
+import check.decls.{C, CType, Collected, FieldRule, collected, ck_names}
 import check.graph.{collected_graph}
 import check.slice.{file_skip, load_graph, graph_skip, std_sources}
 
@@ -91,6 +91,41 @@ fn declarations(cc: C, c: Collected, t: Types, names: [str], out: mut [str]) {
     for (id, k) in types.sort_by(x => x) {
         out.push("known-type {id} {k}")
     }
+    # SH4f: type clauses (ADR 0062) and `json(…)` shapes (ADR 0060).
+    for id in 0..cc.type_sealed.count() {
+        literal = cc.type_literal[id]
+        without = cc.type_without[id]
+        if cc.type_sealed[id] or cc.type_opaque[id] or literal or without != 0 {
+            sealed = if cc.type_sealed[id] then " sealed" else ""
+            opaque = if cc.type_opaque[id] then " opaque" else ""
+            lit = if literal then " literal" else ""
+            out.push("clauses {id}{sealed}{opaque}{lit} without={without}")
+        }
+    }
+    mut shaped: [int] = []
+    for (id, _) in cc.json_shapes {
+        shaped.push(id)
+    }
+    for id in shaped.sort_by(x => x) {
+        sh = cc.json_shapes[id]
+        keys = sh.keys.map(v => v.map(k => key_text(k)).join(",")).join(";")
+        check = if sh.check < 0 then "-" else "{sh.check}"
+        out.push("json {id} keys={keys} omit_none={sh.omit_none} deny_unknown={sh.deny_unknown} check={check} visible={rules(t, sh.visible)} writable={rules(t, sh.writable)}")
+    }
+}
+
+fn key_text(k: str?) -> str = match k {
+    none => "-"
+    key => "\"{esc_str(key)}\""
+}
+
+fn esc_str(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n").replace("\"", "\\\"").replace("\t", "\\t").replace("\r", "\\r")
+
+fn rules(t: Types, rs: [[FieldRule?]]) -> str = rs.map(v => v.map(r => rule_text(t, r)).join(",")).join(";")
+
+fn rule_text(t: Types, r: FieldRule?) -> str = match r {
+    none => "-"
+    x => "{x.func}:{x.name}:{x.with_value}:{dump(t, x.viewer)}"
 }
 
 fn boundary(t: Types, p: CType) -> str = "{ck_names()[p.kind]}:{esc(p.c)}:{dump(t, p.ty)}"
@@ -122,7 +157,7 @@ fn later(c: Collected, a: int, b: int) -> bool {
 
 fn graph_lines(g: LoadedGraph, out: mut [str]) {
     parsed = g.modules.map(m => parse_module(m.source))
-    why = graph_skip(parsed)
+    why = graph_skip(g.modules.map(m => m.path), parsed)
     if why != "" {
         out.push("skip {why}")
         return

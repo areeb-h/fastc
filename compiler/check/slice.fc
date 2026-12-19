@@ -6,7 +6,7 @@
 
 import std.fs
 import syntax.parser.{Parser, Node, N}
-import syntax.modules.{GraphLimits}
+import syntax.modules.{GraphLimits, std_path}
 import syntax.loader.{Parsed, LoadedGraph, LoadLimits, StdSource, Packages, load}
 
 fn kid(p: Parser, n: Node, i: int) -> Node = p.nodes[p.kids[n.first + i]]
@@ -62,13 +62,10 @@ fn later_skip(p: Parser, decls: [Node]) -> str {
     }
     for d in types {
         access = kid(p, d, 3)
-        for i in 0..access.count {
+        for i in 4..access.count {
             if kid(p, access, i).kind != Missing {
                 return "clause"
             }
-        }
-        if kid(p, d, 4).count > 0 {
-            return "clause"
         }
     }
     ""
@@ -90,11 +87,15 @@ export fn load_graph(path: str, std: [StdSource]) -> LoadedGraph? {
 }
 
 # Why a graph is outside SH4 so far: the first module, in graph order,
-# that the file rule skips for a reason other than being a module.
-# Empty when it is in.
-export fn graph_skip(parsed: [Parsed]) -> str {
-    for m in parsed {
-        why = module_skip(m)
+# that is std.memory (whose blocks wait for SH4f's sixth step, ADR 0097
+# section 25) or that the file rule skips for a reason other than being
+# a module. `paths` are the modules'. Empty when it is in.
+export fn graph_skip(paths: [str], parsed: [Parsed]) -> str {
+    for i in 0..parsed.count() {
+        if paths[i] == std_path("memory") {
+            return "memory"
+        }
+        why = module_skip(parsed[i])
         if why != "" {
             return why
         }

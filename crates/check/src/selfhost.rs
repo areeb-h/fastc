@@ -111,6 +111,25 @@ fn decl_lines(c: &Checker<'_>, names: &[String]) -> String {
     for (id, k) in types {
         out.push_str(&format!("known-type {id} {k}\n"));
     }
+    // SH4f: type clauses (ADR 0062) and `json(…)` shapes (ADR 0060).
+    for (id, a) in c.type_access.iter().enumerate() {
+        let (literal, without) = (c.type_literal.contains(&id), c.type_without.get(id).copied().unwrap_or(0));
+        if a.sealed.is_some() || a.opaque.is_some() || literal || without != 0 {
+            out.push_str(&format!("clauses {id}{}{}{} without={without}\n", if a.sealed.is_some() { " sealed" } else { "" },
+                if a.opaque.is_some() { " opaque" } else { "" }, if literal { " literal" } else { "" }));
+        }
+    }
+    let mut shapes: Vec<_> = c.json_shapes.iter().collect();
+    shapes.sort_by_key(|(id, _)| **id);
+    let rules = |rs: &Vec<Vec<Option<crate::json_options::Rule>>>| rs.iter().map(|v| v.iter().map(|r| match r {
+        None => "-".to_string(),
+        Some(r) => format!("{}:{}:{}:{}", r.func, r.name, r.with_value, ty(&r.viewer)),
+    }).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(";");
+    for (id, sh) in shapes {
+        let keys = sh.keys.iter().map(|v| v.iter().map(|k| k.as_ref().map_or("-".to_string(), |k| format!("\"{}\"", esc_str(k)))).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(";");
+        let check = sh.check.map_or("-".to_string(), |f| f.to_string());
+        out.push_str(&format!("json {id} keys={keys} omit_none={} deny_unknown={} check={check} visible={} writable={}\n", sh.omit_none, sh.deny_unknown, rules(&sh.visible), rules(&sh.writable)));
+    }
     out
 }
 

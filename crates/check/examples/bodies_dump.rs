@@ -55,6 +55,11 @@ const EACH_METHODS: [&str; 7] = ["all", "any", "filter", "find", "map", "reduce"
 /// skipped whole, for its type clauses.
 const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 
+/// std.http's route builders and the calls that read route tables wait
+/// for SH4f's routes step (ADR 0097 section 25): with std.http in the
+/// graph, a function calling one is left out as `call`.
+const ROUTE_CALLS: [&str; 14] = ["get", "post", "put", "patch", "delete", "query", "files", "cors", "same_origin", "through", "flatten", "mount", "openapi", "serve"];
+
 impl Names {
     /// Whether a call of method `name` is checked so far: any receiver's
     /// method of that name, and a function of the program called by it
@@ -556,6 +561,11 @@ fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
     if g.modules.iter().any(|m| fastc_syntax::std_library::is_std(&m.path) && m.path.file_stem().and_then(|s| s.to_str()) == Some("log")) {
         for m in &mut modules {
             m.plain.retain(|n| !LOG_LEVELS.contains(&n.as_str()));
+        }
+    }
+    if g.modules.iter().any(|m| fastc_syntax::std_library::is_std(&m.path) && m.path.file_stem().and_then(|s| s.to_str()) == Some("http")) {
+        for m in &mut modules {
+            m.plain.retain(|n| !ROUTE_CALLS.contains(&n.as_str()));
         }
     }
     let owner: Vec<usize> = g.modules.iter().enumerate().flat_map(|(m, x)| std::iter::repeat_n(m, x.program.fns.len())).collect();
