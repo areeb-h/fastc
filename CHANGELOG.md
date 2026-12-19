@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.2.10 — 2026-12-19
+
+### Security
+
+- An error reaching the end of `main`, or of a test through `?`, was
+  reported with its fields written out whatever its type, so a type
+  declared `without(Show)` or `without(Log)`, holding a `Secret`, with
+  `visible:` rules, or opaque outside its module could have its fields
+  printed on stderr. It is now reported as `assert … fails` reports it
+  (ADR 0093 T2): written out when its type is `Show` and `Log`, named
+  by its type otherwise, "a value of type T, which can't be shown",
+  each member of a set of errors on its own (ADR 0063).
+
 ### Changed: points the checker proved unreachable stop the program
 
 - The end of a function whose every path returns, and the default of a
@@ -279,8 +292,14 @@
 ### Changed
 
 - `scripts/install.sh` with `FASTC_VERIFY=attestation` and a GitHub CLI
-  without `gh attestation` (public from 2.49.0) says the CLI is too old
-  and to upgrade it, instead of blaming the archive.
+  that can't run `gh attestation` (public from 2.49.0) says so and to
+  upgrade an older gh, instead of blaming the archive.
+- The gate's check that every environment variable the compiler reads
+  is documented never ran (a quoting mistake made it pass). It runs
+  now; `fastc help` documents `FASTC_WASM_CC`, `FASTC_WASM_LD` and
+  `NO_COLOR` or `TERM=dumb`, and the optimization inventory the
+  research controls `FASTC_LTO`, `FASTC_PARTITION_GROUP` and
+  `FASTC_RESEARCH_FRAME_BOUNDS`.
 
 ## 0.2.9 — 2026-12-16
 
