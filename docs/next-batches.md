@@ -135,7 +135,7 @@ a v0.2.0 or v0.2.1 server that reads a form with a number field.
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 5.1 | A "small app path" at the top of the guide (HTTP, JSON, SQLite, modules, tests); ownership, regions and layouts marked as skippable for apps. | A trial agent reads the path, not the whole guide |
+| 5.1 | Done 2026-12-19: the guide's first section (`fastc agent topic start`) opens with the small app path: recipe `library_api`, then the `syntax`, `tests`, `mistakes`, `logging` and `boundaries` topics, modules, std docs and `fastc symbols . --json`, and what apps can skip (`borrow`/`mut` parameters, `region`, `std.memory`, layouts, `explain resources`, `extern`). Checked by `the_small_app_path_opens_the_guide_and_names_what_exists` (`crates/cli/src/info_cli.rs`): every topic, recipe and std module it names exists. Whether a trial agent reads only the path needs the next trial. Was: A "small app path" at the top of the guide (HTTP, JSON, SQLite, modules, tests); ownership, regions and layouts marked as skippable for apps. | A trial agent reads the path, not the whole guide |
 | 5.2 | Done 2026-12-15. `library_api` and `cli_options` read `--port` with `process.options()` (default 8080); `todo_server` reads `--port`, else `PORT`, else 8080, and refuses a port that isn't a number instead of falling back to 8080; the guide's `serve` examples take `o.port`. | Examples and guide updated |
 | 5.3 | Website "agent trials" facts: add trials 2 and 3 (model and time from the owner). | Facts on the site with their dates |
 

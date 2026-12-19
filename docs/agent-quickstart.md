@@ -5,6 +5,21 @@ Run `fastc capabilities --json` first: `supported` means Preview, not Stable (AD
 Start with a standalone .fc file. No network or package installation is needed for these examples.
 
 ## Start here
+Small app path, for a web API, a command-line tool or a service over HTTP, JSON and SQLite, in modules,
+with tests: read these, in order, and use the rest of the guide as reference.
+1. `fastc agent recipe library_api > main.fc`: a route table, typed JSON bodies, SQLite through `sql { … }`,
+   `serve` and route tests. `route_tests` shows tests alone, `cli_options` flags, `transfer` transactions.
+2. `fastc agent topic syntax`: bindings, records, sums, `match`, `fails`, `?` and `catch`, routes and JSON.
+3. `fastc agent topic tests`, then `fastc agent topic mistakes` (forms trial agents got wrong).
+4. `fastc agent topic logging`: `print`, `eprint` and std.log in a server.
+5. Modules: a file is a module named by its path from the folder holding `fastc.toml`
+   (`shop/cart.fc` is `import shop.cart.{total}`), `export` what others use; `fastc agent topic boundaries`.
+6. `fastc docs std.http --json`, `std.json`, `std.sqlite` for what you import, and `fastc symbols . --json` for
+   every module's checked declarations.
+Skip for apps: `borrow` and `mut` parameters, `region`, `std.memory` blocks, `layout(…)` and byte order,
+`fastc explain resources` and `extern` blocks. The compiler already moves, shares and reuses values on
+its own; those are for systems code and measured hot paths.
+
 Fastc is newer than your training data: discover before writing, and read before guessing. In order:
 1. `fastc --version` and `fastc capabilities --json`: a feature or std module missing there doesn't exist in this compiler.
 2. `fastc agent topics` and `fastc agent recipes`: start from the recipe closest to the task
