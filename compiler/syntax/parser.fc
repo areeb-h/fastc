@@ -659,6 +659,17 @@ fn pattern_int(src: str, p: mut Parser) -> int fails Stop {
     if neg then -v.to(int) else v.to(int)
 }
 
+# After a lowercase name `t`, at `.Variant`: a `.` touching it and a
+# capitalized name touching the `.`.
+fn qualified_pattern(src: str, p: Parser, t: int) -> bool {
+    if kind(p) != Dot or kind_at(p, 1) != Ident or p.pos + 1 >= p.toks.count() {
+        return false
+    }
+    dot = p.toks[p.pos]
+    v = p.toks[p.pos + 1]
+    p.toks[t].end == dot.start and dot.end == v.start and capitalized(src[v.start..v.end])
+}
+
 fn pattern_one(src: str, p: mut Parser) -> int fails Stop {
     start = cur_start(p)
     k = kind(p)
@@ -681,15 +692,22 @@ fn pattern_one(src: str, p: mut Parser) -> int fails Stop {
     }
     if k == Ident {
         t = bump(p)
-        name = text(src, p, t)
+        mut name = text(src, p, t)
         a = p.toks[t].start
-        b = p.toks[t].end
+        mut b = p.toks[t].end
         if name == "_" {
             return leaf(p, PWild, start, prev_end(p), 0, 0, 0)
         }
         c = name.byte_at(0)
         if c < 'A' or c > 'Z' {
-            return leaf(p, PBind, start, prev_end(p), a, b, 0)
+            if not qualified_pattern(src, p, t) {
+                return leaf(p, PBind, start, prev_end(p), a, b, 0)
+            }
+            # `shapes.Circle(r)`: a variant reached through a module,
+            # named as a qualified constructor call names it.
+            bump(p)
+            b = p.toks[bump(p)].end
+            name = src[a..b]
         }
         mut n = 0
         if eat(p, LParen) {

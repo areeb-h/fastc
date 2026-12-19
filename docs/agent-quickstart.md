@@ -750,7 +750,8 @@ after a module, `import geo.shapes.{area}`, braces still name its exports. One l
 groups, no `import { … }`. Aliases (experimental, ADR 0116): `import geo.shapes as g`,
 `import geo.shapes.{area as shape_area}`, `import std.{math as m}`; one module or export under one name per file.
 Constants: `units.STATES` or `import geo.units.{STATES}`. Match an imported sum type's variants by their bare names,
-`Circle(r) => …` against `shapes.Shape`.
+`Circle(r) => …` against `shapes.Shape`, or qualified as they are built, `shapes.Circle(r) => …`
+(experimental), which tells apart two errors with one case name: `net.Denied => …`, `fs.Denied(path:) => …`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold declarations only (functions, types, interfaces, constants, `extern` blocks, tests, `database` and
 `predicate` lines), never statements or variables. Cycles, private names, conflicting imports and
