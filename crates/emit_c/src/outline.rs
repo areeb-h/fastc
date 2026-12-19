@@ -1,4 +1,4 @@
-//! A range loop's copy without checks as a function of its own (ADR 0120,
+//! A range loop's copy without checks as a function of its own (ADR 0124,
 //! `FASTC_LOOP_OUTLINE`).
 //!
 //! GCC honours `restrict` only on function parameters: the block-scope

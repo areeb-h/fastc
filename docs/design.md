@@ -665,7 +665,7 @@ values at the loop's two ends the guard checks, along with the arithmetic
 written in them, which that copy then computes unchecked; in that copy, a body of only `s += xs[i]`
 checks its overflow once per block of additions, and arrays a loop writes
 are tested once for overlap with the others it names, then accessed through
-`restrict` pointers (ADR 0118). Since ADR 0120 a two-level nest of such
+`restrict` pointers (ADR 0118). Since ADR 0124 a two-level nest of such
 loops is tested once before the outer loop, indices masked into range
 (`counts[code & mask]`) and literal increments of array elements (after one
 pass over the elements) lose their checks, and the copies with `restrict`

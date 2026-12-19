@@ -1,4 +1,4 @@
-//! Element counters (ADR 0120, `FASTC_ELEMENT_COUNTERS`).
+//! Element counters (ADR 0124, `FASTC_ELEMENT_COUNTERS`).
 //!
 //! A histogram loop adds a positive literal to array elements:
 //! `counts[code] += 1`. Each addition is checked for overflow, though no

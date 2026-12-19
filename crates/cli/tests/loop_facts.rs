@@ -111,7 +111,7 @@ fn checks_go_only_where_the_loop_test_proves_them() {
     let _ = std::fs::remove_dir_all(cache);
 }
 
-/// Loop copies stay in their function here (ADR 0120's outlining moves
+/// Loop copies stay in their function here (ADR 0124's outlining moves
 /// them, with their pointers, into helpers; loop_shapes.rs checks that).
 const INLINE: &[(&str, &str)] = &[("FASTC_LOOP_OUTLINE", "0")];
 

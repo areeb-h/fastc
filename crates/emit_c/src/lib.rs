@@ -112,20 +112,20 @@ pub struct EmitOptions {
     /// Integer sums in range loops checked once per block (ADR 0118).
     pub overflow_blocks: FactUse,
     /// A loop copy with `restrict` pointers as a function taking them as
-    /// parameters (ADR 0120).
+    /// parameters (ADR 0124).
     pub loop_outline: bool,
     /// One `restrict` pointer per row of a matrix whose rows a loop
-    /// writes, behind the test that they are apart (ADR 0120).
+    /// writes, behind the test that they are apart (ADR 0124).
     pub form_pointers: bool,
-    /// Two-level loop nests copied whole behind one test (ADR 0120).
+    /// Two-level loop nests copied whole behind one test (ADR 0124).
     pub loop_nest: FactUse,
     /// Indices `x & m` (or held in a variable only ever so assigned)
-    /// trusted behind a test of `m` (ADR 0120).
+    /// trusted behind a test of `m` (ADR 0124).
     pub bounds_mask: FactUse,
     /// Additions of literals to array elements, unchecked behind a pass
-    /// over the elements (ADR 0120).
+    /// over the elements (ADR 0124).
     pub element_counters: FactUse,
-    /// A default `else` for if-chains of literal assignments (ADR 0120).
+    /// A default `else` for if-chains of literal assignments (ADR 0124).
     pub if_chain_else: bool,
     /// Restricted literal string classifiers and non-escaping substring views.
     pub string_match: bool,

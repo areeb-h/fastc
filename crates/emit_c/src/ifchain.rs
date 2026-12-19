@@ -1,4 +1,4 @@
-//! A default branch for if-chains of assignments (ADR 0120,
+//! A default branch for if-chains of assignments (ADR 0124,
 //! `FASTC_IF_CHAIN_ELSE`).
 //!
 //! `if b == 67 { v = 1 } else if b == 71 { v = 2 } else if b == 84 { v = 3 }`

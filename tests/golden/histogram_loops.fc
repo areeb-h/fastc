@@ -1,4 +1,4 @@
-# Element counters and masked indices (ADR 0120): a k-mer count, a
+# Element counters and masked indices (ADR 0124): a k-mer count, a
 # histogram whose elements start near the top of the int range (the
 # pass over the elements fails, so the additions stay checked), and an
 # array longer than the loop (no pass; checked additions).

@@ -29,7 +29,7 @@ target/release/fastc --before-env FASTC_NOALIAS=0` measures one switch.
 FASTC_BOUNDS_AFFINE=0, to measure a build without that optimization).
 --callgrind counts each binary's instructions once under
 `valgrind --tool=callgrind` instead of timing rounds: independent of the
-machine's load (ADR 0120 reports these), blind to branch mispredictions
+machine's load (ADR 0124 reports these), blind to branch mispredictions
 and cache misses.
 """
 import argparse

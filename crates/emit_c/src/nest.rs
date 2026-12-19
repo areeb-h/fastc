@@ -1,4 +1,4 @@
-//! A two-level loop nest copied as a whole (ADR 0120, `FASTC_LOOP_NEST`).
+//! A two-level loop nest copied as a whole (ADR 0124, `FASTC_LOOP_NEST`).
 //!
 //! bounds.rs and affine.rs copy only the innermost loop: each entry into
 //! it evaluates the guard, and the outer loop's body is the guard and both

@@ -1,4 +1,4 @@
-//! ADR 0120: loop nests checked once (`FASTC_LOOP_NEST`), masked indices
+//! ADR 0124: loop nests checked once (`FASTC_LOOP_NEST`), masked indices
 //! (`FASTC_BOUNDS_MASK`), element counters (`FASTC_ELEMENT_COUNTERS`),
 //! loop copies outlined with `restrict` parameters (`FASTC_LOOP_OUTLINE`,
 //! `FASTC_FORM_POINTERS`), if-chain defaults (`FASTC_IF_CHAIN_ELSE`) and

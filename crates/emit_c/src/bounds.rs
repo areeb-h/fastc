@@ -31,9 +31,9 @@ pub(crate) struct Hoist {
     pub(crate) counters: Vec<(LocalId, i64)>,
     /// Affine indices (affine.rs, ADR 0118).
     pub(crate) affine: Vec<affine::Proven>,
-    /// Masked indices (mask.rs, ADR 0120).
+    /// Masked indices (mask.rs, ADR 0124).
     pub(crate) masked: Vec<mask::Masked>,
-    /// Arrays whose elements only grow by literals (incr.rs, ADR 0120).
+    /// Arrays whose elements only grow by literals (incr.rs, ADR 0124).
     pub(crate) counts: Vec<incr::Counts>,
 }
 

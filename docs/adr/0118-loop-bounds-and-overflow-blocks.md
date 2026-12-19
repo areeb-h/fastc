@@ -215,7 +215,7 @@ the ends of the range, take the checked path and stay correct.
 - Every index operation computed without its overflow check goes
   through `FC_PROVEN_OP`: in a `--debug` build it checks and panics with
   `overflow fact violated (compiler bug): arithmetic proven not to
-  overflow overflowed` (worded "index arithmetic" until ADR 0120 used
+  overflow overflowed` (worded "index arithmetic" until ADR 0124 used
   the same check for element counters).
 - In a `--debug` build the first pass of each block also adds with
   checks into a shadow of each sum; a block that is kept although an

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Performance: loop nests, masked indices, element counters (ADR 0120)
+### Performance: loop nests, masked indices, element counters (ADR 0124)
 
 - A two-level loop nest whose inner indices are affine in both loop
   variables is checked once before the outer loop (`FASTC_LOOP_NEST`);

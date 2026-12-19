@@ -5,7 +5,7 @@
 
 /* ---------------------------------------------------------------- checked math */
 
-/* FC_CHECK_RECOVER (ADR 0120): the overflow path gets the wrapped result
+/* FC_CHECK_RECOVER (ADR 0124): the overflow path gets the wrapped result
  * and the second operand and recovers the first (`r - b` for a sum, `r + b`
  * for a difference, in wrapping arithmetic, which inverts the wrapped
  * operation exactly), so the fast path needn't keep the first operand alive
@@ -38,7 +38,7 @@ static inline bool fc_room(i64 x, i64 k, i64 a, i64 b, bool incl) {
     return !__builtin_mul_overflow((u64)k, n, &total) && total <= room;
 }
 /* The default branch emit_c gives an if-chain of literal assignments
- * (ADR 0120, ifchain.rs): GCC turns the chain into a table only when its
+ * (ADR 0124, ifchain.rs): GCC turns the chain into a table only when its
  * last `if` has an `else` assigning too. Clang needs no such branch (and
  * warns about the self-assignment). */
 #if defined(__GNUC__) && !defined(__clang__)
@@ -47,7 +47,7 @@ static inline bool fc_room(i64 x, i64 k, i64 a, i64 b, bool incl) {
 #define FC_CHAIN_DEFAULT(x) ((void)0)
 #endif
 /* Whether every element of int array `a` has room to grow by `k` per
- * iteration of a loop from `a0` to `b` (ADR 0120, emit_c's incr.rs): the
+ * iteration of a loop from `a0` to `b` (ADR 0124, emit_c's incr.rs): the
  * OR of the elements bounds each nonnegative one and is negative if any
  * is. Scans only when `a` is no longer than the trip count. */
 static inline bool fc_counts_room(const FcArr *a, i64 k, i64 a0, i64 b, bool incl) {

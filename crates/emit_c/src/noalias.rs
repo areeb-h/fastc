@@ -352,7 +352,7 @@ impl Gen<'_> {
     }
 
     /// One `restrict` pointer per index form of each written array whose
-    /// forms the test before this loop found apart (ADR 0120,
+    /// forms the test before this loop found apart (ADR 0124,
     /// `FASTC_FORM_POINTERS`): every pointer holds the array's data
     /// pointer, and each element the loop touches is reached through the
     /// pointer of the one form whose range holds it, so no element is

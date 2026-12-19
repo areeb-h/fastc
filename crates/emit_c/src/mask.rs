@@ -1,4 +1,4 @@
-//! Indices masked into bounds (ADR 0120, `FASTC_BOUNDS_MASK`).
+//! Indices masked into bounds (ADR 0124, `FASTC_BOUNDS_MASK`).
 //!
 //! `x & m` with `m >= 0` lies in `0..=m` whatever `x` is (two's
 //! complement: the result's bits are a subset of `m`'s). A k-mer counter

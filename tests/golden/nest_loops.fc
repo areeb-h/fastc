@@ -1,4 +1,4 @@
-# Two-level loop nests checked once (ADR 0120, `FASTC_LOOP_NEST`): row
+# Two-level loop nests checked once (ADR 0124, `FASTC_LOOP_NEST`): row
 # updates whose indices are affine in both loop variables, a nest whose
 # inner range leaves the array on its last outer iteration (the nest test
 # fails and the checked loops panic there), and loop copies outlined into

@@ -10,7 +10,7 @@
 //! (all three ADR 0118), and `FASTC_LOOP_NEST`, two-level loop nests
 //! checked once, `FASTC_BOUNDS_MASK`, indices masked into bounds, and
 //! `FASTC_ELEMENT_COUNTERS`, array elements growing by literals checked
-//! by one pass (all three ADR 0120). `1` or unset: where the facts prove it safe,
+//! by one pass (all three ADR 0124). `1` or unset: where the facts prove it safe,
 //! except under the canonical profile; `0`: off; `all`: wherever the form
 //! allows, with no proof, which is unsound and exists only for the tests
 //! showing a wrong fact is caught, and is refused under the canonical

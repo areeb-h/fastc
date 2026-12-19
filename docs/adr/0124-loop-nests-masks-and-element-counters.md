@@ -1,4 +1,4 @@
-# ADR 0120: Loop nests, masked indices, element counters and outlined loop copies
+# ADR 0124: Loop nests, masked indices, element counters and outlined loop copies
 
 - Status: Accepted (research switches, on by default)
 - Date: 2026-12-19
