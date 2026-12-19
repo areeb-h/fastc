@@ -110,10 +110,12 @@ the constraint and a rule for which side's module provides the function.
 
 ### 3. `+=` and the other compound assignments
 
-`x += y` on a record, sum or type parameter is `x = x + y`: `x` read,
-then `y` evaluated... more precisely, `y` is evaluated, then the
-function is called on the current `x` and `y` and the result stored. The
-target is a variable or a path of fields (`p.pos += p.vel`); an indexed
+`x += y` on a record, sum or type parameter evaluates `y`, then calls
+the function on the current `x` and that value and stores the result in
+`x`, the order compound assignment has on numbers (so `x += f(x)` with
+`f` changing its `mut` parameter reads `x` after `f`, while `x = x +
+f(x)` reads it before, as for ints). The target is a variable or a path
+of fields (`p.pos += p.vel`); an indexed
 or keyed target (`xs[i] += v`, `m[k] += v`) is refused for now, with help
 to write it out, because the index would be evaluated twice. A failing
 operator can't be used in a compound assignment ("write it out:
