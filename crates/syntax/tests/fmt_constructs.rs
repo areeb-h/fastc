@@ -164,3 +164,11 @@ fn constants_aliases_and_typed_lambdas() {
         "import a.b as c\nimport a.b.{x as y, z}\nconst N: int = 4\nexport const RATE = 0.5\nfn main() {\n    f = (i: int, j: float) => i\n}\n",
     );
 }
+
+#[test]
+fn generic_types_type_arguments_and_error_sets() {
+    formats(
+        "type Step[S,E](name:str,run:fn(S)->int fails E)\ntype Tree[T] = Leaf | Node(children:[Tree[T]],value:T)\nfn g[S,E,F](s:Step[S,E])->Step[S,E | F]=s\nfn main() {\nx=pick[int]( [1] )\ny=[2].pick[str,Box[int]]()\nr=attempt[int,Busy | Gone](f)\n}\n",
+        "type Step[S, E](name: str, run: fn(S) -> int fails E)\ntype Tree[T] = Leaf | Node(children: [Tree[T]], value: T)\nfn g[S, E, F](s: Step[S, E]) -> Step[S, E | F] = s\nfn main() {\n    x = pick[int]([1])\n    y = [2].pick[str, Box[int]]()\n    r = attempt[int, Busy | Gone](f)\n}\n",
+    );
+}

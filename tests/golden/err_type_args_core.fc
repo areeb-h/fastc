@@ -1,0 +1,43 @@
+# Explicit type arguments (ADR 0058, ADR 0083 DB2), with no std module:
+# the wrong number, on a constructor, a function value, a built-in
+# method and an extern function, a parameter left undecided, arguments
+# disagreeing with the type written, a constraint the type doesn't meet,
+# type arguments that aren't types a value can have, and a type that
+# isn't an error given for a parameter standing for a set of errors.
+extern "stdlib.h" {
+    fn labs(x: i64) -> i64
+}
+
+interface Shape {
+    fn area(self) -> float
+}
+
+type Box[T](value: T)
+type Busy(n: int)
+
+fn pick[T](xs: [T]) -> T = xs[0]
+fn zero[T]() -> int = 0
+fn empty[T]() -> [T] = []
+fn largest[T: Ordered](xs: [T]) -> T = xs[0]
+fn attempt[T, E](f: fn() -> T fails E) -> T fails E = f()?
+
+fn ready() -> int fails Busy {
+    1
+}
+
+fn main() {
+    _a = pick[int, str]([1])
+    _b = Box[int](value: 1)
+    f: fn(int) -> int = x => x + 1
+    _c = f[int](1)
+    xs = [1, 2]
+    _d = xs.count[int]()
+    _e = labs[int](3)
+    _g = zero()
+    _h = pick[str]([1])
+    _i = largest[Box[int]]([Box(value: 1)])
+    _j = empty[Nope]()
+    _k = empty[Box]()
+    _l = empty[Shape]()
+    _m = attempt[int, int](ready) catch _ => 0
+}
