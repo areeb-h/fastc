@@ -21,6 +21,29 @@
   as one written on the fields, both inlined.
 - The help of "unknown constraint" lists the operator constraints.
 
+### Changed
+
+- std.http answers a request whose handler panics (or, in a release
+  build, overflows the stack) with `500 Internal Server Error` and
+  `connection: close` before the process ends, instead of closing the
+  connection unanswered (ADR 0121, slice P1). The panic is reported as
+  before; `serve(routes: …)` and `serve_workers` start the worker again
+  at once, and a one-process `serve(l, handler)` still ends. Recovering
+  in the process is planned in the ADR.
+- `s.upper()` and `s.lower()` follow Unicode 15.1's full case conversion,
+  with no locale (ADR 0120): `"straße émile".upper()` is
+  `STRASSE ÉMILE`, and a capital sigma ending a word lowers to `ς`.
+  Byte counts can change. The new `s.ascii_upper()` and
+  `s.ascii_lower()` (experimental) change ASCII letters only, for
+  protocol text; std.http uses them, so its header, media type and
+  `Bearer` handling is unchanged. ASCII text maps in one vectorized loop.
+- A stack overflow in a release or `--fast` build ends with
+  `panic: stack overflow` on stderr and exit status 101, after the lines
+  already printed, instead of a bare SIGSEGV (next-batches 6.8,
+  runtime/src/stack.c). Any other memory fault prints a line and keeps
+  the signal's default action. `fastc test` names the overflow in debug
+  builds too, where AddressSanitizer reports it.
+
 ## 0.2.11 — 2026-12-19
 
 ### Security

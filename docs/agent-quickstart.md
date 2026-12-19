@@ -75,7 +75,8 @@ Single quotes make a byte, not a string (Preview, ADR 0082): `'a'` is a `byte`, 
 literals take their type from context, so `v: u64 = 0` and `v * 10` need no `.to(u64)`.
 Numbers have `a.min(b)` and `a.max(b)` (Preview, ADR 0092): methods, not functions, so
 `at.max(0).min(n)` clamps; the other value takes the receiver's type, ties give the receiver, NaN panics.
-Integer `+`, `-` and `*` panic on overflow. For hashing and random numbers, `a.wrapping_add(b)`, `a.wrapping_sub(b)`,
+Recursion too deep ends the program: release and `--fast` builds print `panic: stack overflow` and exit 101, debug builds
+print AddressSanitizer's `stack-overflow` report, and `fastc test` names it in both. Integer `+`, `-` and `*` panic on overflow. For hashing and random numbers, `a.wrapping_add(b)`, `a.wrapping_sub(b)`,
 `a.wrapping_mul(b)` and `a.wrapping_neg()` (experimental, ADR 0115) give the result modulo 2^bits of the receiver's type
 (two's complement for signed ones) and never panic: `h = (h ^ b.to(u64)).wrapping_mul(1099511628211)` is FNV-1a.
 Use named or positional record constructors. Do not mix them.
@@ -720,6 +721,12 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   (`JsonError`) only for a type holding a float, which can be NaN or infinite.
 - A string's UTF-8 bytes are `s.bytes()` (`[byte]`); `s.byte_count()` is their number, and
   `s.count()` counts characters.
+- `s.upper()` and `s.lower()` follow Unicode, with no locale (`"straße".upper()` is `STRASSE`; a
+  final `Σ` lowers to `ς`), so the byte count can change. Protocol text (header names, schemes)
+  uses `s.ascii_lower()` and `s.ascii_upper()` (experimental, ADR 0120), which change ASCII letters only.
+  Don't compare identities (user names, emails, allowlists) with `upper()`/`lower()`: other
+  letters fold into ASCII (`"admın".upper()` is `ADMIN`, the Kelvin sign lowers to `k`); compare exactly or with
+  `ascii_lower()`.
 - Arrays, strings and maps have `.count()`, not `.len()`.
 - `decode("{{\"id\": 2}}")`: write JSON as a raw string, `decode("""{"id": 2}""")`.
 - Comparing a response body with JSON text: decode it into its record and use `==`, as in recipe `route_tests`.
@@ -994,6 +1001,9 @@ Timeouts and byte ceilings must be positive. These limits exclude buffers and ap
 Insufficient room or an unbounded recursive suspension chain gives 503 with `Retry-After: 1`.
 Expiry while parked cancels the handler and attempts a 504 before closing. Running steps cannot be interrupted.
 A timeout does not undo effects. Never retry a write solely because the client received a timeout.
+A panic in a handler (and, in release builds, a stack overflow) answers that request 500 and ends its
+process (ADR 0121): `serve(routes: …)` and `serve_workers` start the worker again at once, but its other
+connections are closed; a one-process `serve(l, handler)` or `serve_count` ends. Fail with an error, not a panic, for bad input.
 Parked slots are shared by every route of a worker: clients that keep 1,024 slow requests parked get
 others 503 until the handler timeout ends them, so a public server sets a short `handler_timeout_ms`
 and limits clients in front of it.

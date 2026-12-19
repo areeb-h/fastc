@@ -382,7 +382,9 @@ shares buffers needs an ADR and a reachability guard.
 
 - **Iterative free.** Drop code uses a worklist, never recursion, so freeing a million-deep
   list can't overflow the stack. Helix hit this (`src/deep.rs`).
-- Stack overflow becomes a clean panic (guard page plus handler), not a segfault.
+- Stack overflow becomes a clean panic (guard page plus handler), not a segfault. Done for
+  release and `--fast` builds on Linux and macOS, x86-64 and AArch64 (runtime/src/stack.c,
+  next-batches 6.8, 2026-12-19); debug builds report it through AddressSanitizer.
 - Collection growth is checked against a size cap and panics cleanly instead of aborting.
 - Printing, equality and hashing over shared sub-values are linear, not exponential, in DAG
   sharing.

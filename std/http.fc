@@ -15,6 +15,9 @@ extern "time.h" {
     fn fastc_net_bound_next_wait(us: i64)
     fn fastc_net_bound_next_batch(limit: i64)
     fn fastc_net_defer_next_read(token: i64) -> bool
+    fn fastc_net_last_accepted() -> c_int
+    fn fastc_http_panic_arm(fd: c_int, head: bool)
+    fn fastc_http_panic_disarm()
     fn fastc_log_request_begin(traceparent: cstr)
     fn fastc_log_request_route(route: cstr)
     fn fastc_log_request_id() -> cstr
@@ -65,8 +68,8 @@ export type Parsed = Complete(request: Request, used: int) | Incomplete | Invali
 fn head_limit() -> int = FASTC_HTTP_HEAD_LIMIT.to(int)
 fn body_limit() -> int = FASTC_HTTP_BODY_LIMIT.to(int)
 
-# The first header called `name`, ignoring case.
-export fn header(r: Request, name: str) -> str? = (r.headers.find(it.0 == name.lower()) catch return none).1
+# The first header called `name`, ignoring ASCII case (ADR 0120).
+export fn header(r: Request, name: str) -> str? = (r.headers.find(it.0 == name.ascii_lower()) catch return none).1
 
 export fn text(status: int, body: str) -> Response = Response(status: status, headers: [("content-type", "text/plain; charset=utf-8")], body: body.bytes())
 
@@ -135,7 +138,7 @@ export builtin fn form_for[T: Data, V](r: Request, viewer: V) -> T fails FormErr
 # decoded, without std.action's fields. The body's size is already
 # bounded (`FASTC_HTTP_BODY_LIMIT`); std.json bounds the number of fields.
 export fn form_fields(r: Request) -> [(str, str)] fails FormError {
-    kind = (r.header("content-type") catch "").split(";")[0].trim().lower()
+    kind = (r.header("content-type") catch "").split(";")[0].trim().ascii_lower()
     if kind != "application/x-www-form-urlencoded" {
         fail FormError(field: "", message: "send an HTML form (application/x-www-form-urlencoded)")
     }
@@ -157,7 +160,7 @@ export fn form_fields(r: Request) -> [(str, str)] fails FormError {
 # The text of form field `name`, decoded, when the body is a form holding
 # it: what std.action reads its own fields with.
 export fn form_field(r: Request, name: str) -> str? {
-    kind = (r.header("content-type") catch "").split(";")[0].trim().lower()
+    kind = (r.header("content-type") catch "").split(";")[0].trim().ascii_lower()
     if kind != "application/x-www-form-urlencoded" {
         return none
     }
@@ -251,9 +254,10 @@ fn unsendable() -> Response {
 # A connection being served: input not yet parsed, output not yet sent,
 # whether it is watched for reading and writing, when it last made
 # progress, when the request now arriving began, and whether it has sent
-# nothing yet.
+# nothing yet; `fd` is its socket's number, answered with 500 if the
+# process panics while one of its requests is handled (ADR 0121).
 type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: bool, last_ms: int,
-    reading: bool, started_ms: int, fresh: bool, task: int = -1, task_head: bool = false, task_close: bool = false)
+    reading: bool, started_ms: int, fresh: bool, task: int = -1, task_head: bool = false, task_close: bool = false, fd: int = -1)
 
 # Request tasks (ADR 0107, slice C2). A handler that reaches a suspension
 # point (std.time's sleep) runs as a task of its own: when it suspends,
@@ -454,7 +458,7 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
                     if let c = waiting {
                         if clients.count() < most and watched(p, c, next_token) {
                             clients[next_token] = Client(conn: c, input: [], output: [], closing: false, writing: false, last_ms: now,
-                                reading: true, started_ms: now, fresh: true)
+                                reading: true, started_ms: now, fresh: true, fd: fastc_net_last_accepted().to(int))
                             next_token += 1
                         }
                         accepted += 1
@@ -487,6 +491,7 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
             # The deadline wins a tie with a handler wakeup.
             expired = task_expired(due)
             mut response: Response? = none
+            fastc_http_panic_arm(if c.output.count() == 0 then c.fd.to(i32) else -1, c.task_head)
             if expired {
                 task_cancel(due)
                 response = text(504, "504 Gateway Timeout\n")
@@ -497,10 +502,13 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
                 answered += 1
                 budget = if limit < 0 then -1 else limit - answered - parked.count()
                 source = if expired then c with (task_close: true) else c
-                (after, served, task) = pump(p, token, answer(source, res, at), false, false, budget, at, handler, limits)
+                queued = answer(source, res, at)
+                fastc_http_panic_disarm()
+                (after, served, task) = pump(p, token, queued, false, false, budget, at, handler, limits)
                 answered += served
                 kept(clients, parked, after, token, task)
             } else {
+                fastc_http_panic_disarm()
                 clients[token] = c
                 parked[due] = token
             }
@@ -690,6 +698,9 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, hangup: bool, bud
                 head = request.method == "HEAD"
                 c.input = c.input[used..]
                 c.started_ms = now
+                # A panic from here until the answer is queued answers 500,
+                # unless earlier answers still wait to be sent (ADR 0121).
+                fastc_http_panic_arm(if c.output.count() == 0 then c.fd.to(i32) else -1, head)
                 if let res = task_call(handler(request), limits.slots, limits.timeout_ms, limits.request_bytes, limits.worker_bytes) {
                     c.output = joined_all(c.output, wire_bytes(res, head, close))
                     served += 1
@@ -712,6 +723,7 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, hangup: bool, bud
                         parsing = false
                     }
                 }
+                fastc_http_panic_disarm()
             }
             Incomplete => {
                 parsing = false
@@ -825,7 +837,7 @@ builtin type Body[T] = Good(value: T) | Bad(response: Response)
 # with the decoder's message when it doesn't decode, and 403 naming a key
 # a `writable:` rule (ADR 0061 section 5) refuses the handler's state.
 builtin fn route_body[T: Data, V](r: Request, method: str, viewer: V) -> Body[T] {
-    kind = (r.header("content-type") catch "").split(";")[0].trim().lower()
+    kind = (r.header("content-type") catch "").split(";")[0].trim().ascii_lower()
     if kind != "application/json" {
         accept = if method == "PATCH" then "accept-patch" else if method == "QUERY" then "accept-query" else "accept-post"
         refused = problem(415, "Unsupported Media Type", detail: "send application/json").header(accept, "application/json")
@@ -856,9 +868,9 @@ builtin fn route_json_for[T: Data, V](value: T, viewer: V) -> Response = no_stor
 # cache, and varying on the credential `scheme` reads, unless the handler
 # said otherwise.
 fn no_store(res: Response, scheme: str) -> Response {
-    kept = if res.headers.any(it.0.lower() == "cache-control") then res else res.header("cache-control", "no-store")
+    kept = if res.headers.any(it.0.ascii_lower() == "cache-control") then res else res.header("cache-control", "no-store")
     vary = if scheme.starts_with("Cookie") then "cookie" else if scheme.starts_with("Header") then scheme.split("\"")[1] else if scheme == "" then "" else "authorization"
-    if vary == "" or kept.headers.any(it.0.lower() == "vary") then kept else kept.header("vary", vary)
+    if vary == "" or kept.headers.any(it.0.ascii_lower() == "vary") then kept else kept.header("vary", vary)
 }
 
 builtin fn route_done() -> Response = Response(status: 204)
@@ -1229,7 +1241,7 @@ builtin fn route_cookie(r: Request, name: str) -> Cookie? = Cookie(value: Secret
 # The token of `Authorization: Bearer …`, the scheme in any case.
 builtin fn route_bearer(r: Request, name: str) -> Bearer? {
     pair = (r.header(name) catch "").trim().split_once(" ") catch return none
-    if pair.0.lower() == "bearer" and pair.1.trim() != "" then Bearer(token: Secret(value: pair.1.trim())) else none
+    if pair.0.ascii_lower() == "bearer" and pair.1.trim() != "" then Bearer(token: Secret(value: pair.1.trim())) else none
 }
 
 builtin fn route_no_bearer() -> Bearer = Bearer(token: Secret(value: ""))
@@ -1403,7 +1415,7 @@ export fn redirect(location: str, status: int = 303) -> Response = Response(stat
 # `res` with one more header.
 export fn header(res: Response, name: str, value: str) -> Response {
     mut hs = res.headers
-    hs.push((name.lower(), value))
+    hs.push((name.ascii_lower(), value))
     res with (headers: hs)
 }
 

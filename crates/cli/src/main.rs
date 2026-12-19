@@ -78,7 +78,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The C runtime, embedded so the binary is the whole toolchain.
 macro_rules! runtime { ($($p:literal),*) => { &[$(($p, include_str!(concat!("../../../runtime/", $p)))),*] } }
 const RUNTIME: &[(&str, &str)] = runtime!("include/fastc/core.h", "include/fastc/alloc.h", "include/fastc/rt.h", "include/fastc/task.h", "include/fastc/task_timers.h",
-    "src/alloc.c", "src/rt.c", "src/fmt.c", "src/out.c", "src/str.c", "src/map.c");
+    "src/alloc.c", "src/rt.c", "src/fmt.c", "src/out.c", "src/str.c", "src/map.c", "src/stack.c", "src/case_data.h");
 
 const HELP: &str = "\
 fastc — a readable language that compiles to C

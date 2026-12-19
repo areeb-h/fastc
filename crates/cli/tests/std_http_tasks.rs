@@ -680,3 +680,20 @@ fn a_handler_reading_mut_parameters_gets_copies() {
     assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(stdout, "[\"n=1 x=w1 /one\\n\"]\n[\"n=1 x=w1 /two\\n\"]\n100 after\n");
 }
+
+/// A handler that panics after it was parked and resumed is answered 500
+/// before the process ends (ADR 0121), in debug and release builds.
+#[test]
+fn a_handler_panicking_after_a_sleep_is_answered_500() {
+    let source = APP.replace("    print(\"finished {r.path}\")\n", "    if r.path == \"/late\" {\n        panic(\"late failure\")\n    }\n    print(\"finished {r.path}\")\n");
+    assert_ne!(source, APP);
+    for debug in [false, true] {
+        let server = start_source(if debug { "late-debug" } else { "late" }, &source, debug, 50, -1);
+        let got = answer(send(server.port, "/late"));
+        assert!(got.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && got.ends_with("\r\n\r\n500 Internal Server Error\n"), "{got:?}");
+        let out = server.finish();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(101), "{stderr}");
+        assert!(stderr.contains("late failure"), "{stderr}");
+    }
+}

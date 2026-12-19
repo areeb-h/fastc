@@ -462,6 +462,16 @@
     }
   },
   "str": {
+    "ascii_lower": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "str"
+    },
+    "ascii_upper": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "str"
+    },
     "byte_at": {
       "mutable": false,
       "parameters": "index: int",

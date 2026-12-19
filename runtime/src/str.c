@@ -202,20 +202,223 @@ FcStr *fc_str_replace(const FcStr *s, const FcStr *old, const FcStr *new, const 
     return r;
 }
 
-static FcStr *mapped(const FcStr *s, char lo, char hi, int shift) {
+/* ---------------------------------------------------------------- case */
+
+/* Shifts the ASCII letters lo..lo+25 in d[0..n) by shift; gives every
+ * byte ORed together. Inlined with constants, so it vectorizes. */
+static inline __attribute__((always_inline)) unsigned char ascii_cased(char *d, usize n, char lo, char shift) {
+    unsigned char any = 0;
+    for (usize i = 0; i < n; i++) {
+        any |= (unsigned char)d[i];
+        d[i] = (char)(d[i] + ((unsigned char)(d[i] - lo) < 26 ? shift : 0));
+    }
+    return any;
+}
+
+/* Protocol text (header names, schemes): ASCII letters only, whatever
+ * else the string holds (ADR 0120). */
+FcStr *fc_str_ascii_lower(const FcStr *s) {
+    FcStr *r = fc_str_new(s->ptr, s->len);
+    ascii_cased(str_data(r), r->len, 'A', 'a' - 'A');
+    return r;
+}
+
+FcStr *fc_str_ascii_upper(const FcStr *s) {
+    FcStr *r = fc_str_new(s->ptr, s->len);
+    ascii_cased(str_data(r), r->len, 'a', 'A' - 'a');
+    return r;
+}
+
+/* Unicode's full default case conversion (ADR 0120): tables generated
+ * from the pinned Unicode version, no locale, Final_Sigma for lower().
+ * ASCII text takes the loop above. Bytes that aren't UTF-8 are kept. */
+#include "case_data.h"
+
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+/* The code point at p[0..n), n > 0, and its length; 0 when the bytes
+ * there aren't one well-formed UTF-8 sequence (then one byte is kept). */
+static usize utf8_at(const unsigned char *p, usize n, uint32_t *cp) {
+    unsigned char b = p[0];
+    usize len = b < 0x80 ? 1 : b >= 0xC2 && b <= 0xDF ? 2 : b >= 0xE0 && b <= 0xEF ? 3 : b >= 0xF0 && b <= 0xF4 ? 4 : 0;
+    if (len == 0 || len > n) return 0;
+    uint32_t c = len == 1 ? b : b & (0x7F >> len);
+    for (usize i = 1; i < len; i++) {
+        if ((p[i] & 0xC0) != 0x80) return 0;
+        c = c << 6 | (p[i] & 0x3F);
+    }
+    if ((len == 3 && (c < 0x800 || (c >= 0xD800 && c <= 0xDFFF))) || (len == 4 && (c < 0x10000 || c > 0x10FFFF))) return 0;
+    *cp = c;
+    return len;
+}
+
+/* The code point ending just before p[end], and where it starts; false
+ * at the start or at bytes that aren't UTF-8. */
+static bool utf8_before(const unsigned char *p, usize end, uint32_t *cp, usize *start) {
+    usize i = end;
+    while (i > 0 && end - i < 4) {
+        i--;
+        if ((p[i] & 0xC0) == 0x80) continue;
+        if (utf8_at(p + i, end - i, cp) != end - i) return false;
+        *start = i;
+        return true;
+    }
+    return false;
+}
+
+static usize utf8_len(uint32_t cp) {
+    return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+}
+
+static char *utf8_put(char *d, uint32_t cp) {
+    if (cp < 0x80) {
+        *d++ = (char)cp;
+    } else if (cp < 0x800) {
+        *d++ = (char)(0xC0 | cp >> 6);
+        *d++ = (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        *d++ = (char)(0xE0 | cp >> 12);
+        *d++ = (char)(0x80 | (cp >> 6 & 0x3F));
+        *d++ = (char)(0x80 | (cp & 0x3F));
+    } else {
+        *d++ = (char)(0xF0 | cp >> 18);
+        *d++ = (char)(0x80 | (cp >> 12 & 0x3F));
+        *d++ = (char)(0x80 | (cp >> 6 & 0x3F));
+        *d++ = (char)(0x80 | (cp & 0x3F));
+    }
+    return d;
+}
+
+/* The index of the last entry whose first code point (the low 21 bits)
+ * is at most cp, or n when there is none. */
+static usize last_at_most(const uint32_t *t, usize n, uint32_t cp) {
+    usize lo = 0, hi = n;
+    while (lo < hi) {
+        usize mid = lo + (hi - lo) / 2;
+        if ((t[mid] & 0x1FFFFF) <= cp) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo == 0 ? n : lo - 1;
+}
+
+static bool in_ranges(const uint32_t *t, usize n, uint32_t cp) {
+    usize i = last_at_most(t, n, cp);
+    return i < n && cp - (t[i] & 0x1FFFFF) <= t[i] >> 21;
+}
+
+/* What cp becomes: up to three code points in out, and how many. */
+static usize case_of(uint32_t cp, bool upper, uint32_t out[3]) {
+    const uint16_t (*multi)[4] = upper ? case_upper_multi : case_lower_multi;
+    usize nmulti = upper ? COUNT(case_upper_multi) : COUNT(case_lower_multi);
+    usize lo = 0, hi = nmulti;
+    while (cp < 0x10000 && lo < hi) {
+        usize mid = lo + (hi - lo) / 2;
+        if (multi[mid][0] == cp) {
+            usize k = 0;
+            while (k < 3 && multi[mid][k + 1]) out[k] = multi[mid][k + 1], k++;
+            return k;
+        }
+        if (multi[mid][0] < cp) lo = mid + 1;
+        else hi = mid;
+    }
+    const uint32_t *runs = upper ? case_upper_runs : case_lower_runs;
+    const int32_t *delta = upper ? case_upper_delta : case_lower_delta;
+    usize n = upper ? COUNT(case_upper_runs) : COUNT(case_lower_runs);
+    usize i = last_at_most(runs, n, cp);
+    out[0] = cp;
+    if (i < n) {
+        uint32_t start = runs[i] & 0x1FFFFF, count = (runs[i] >> 21 & 0x7F) + 1, stride = (runs[i] >> 28 & 1) + 1;
+        uint32_t k = cp - start;
+        if (k % stride == 0 && k / stride < count) out[0] = (uint32_t)((int32_t)cp + delta[i]);
+    }
+    return 1;
+}
+
+/* Unicode's Final_Sigma: a capital sigma at p[at] after a cased letter
+ * and before none, case-ignorable characters between. Each scan stops at
+ * the first character that isn't case-ignorable, so a string's sigmas
+ * read each character at most twice between them. */
+static bool final_sigma(const unsigned char *p, usize n, usize at) {
+    usize i = at, start;
+    uint32_t c;
+    bool cased = false;
+    while (utf8_before(p, i, &c, &start)) {
+        if (!in_ranges(case_ignorable, COUNT(case_ignorable), c)) {
+            cased = in_ranges(case_cased, COUNT(case_cased), c);
+            break;
+        }
+        i = start;
+    }
+    if (!cased) return false;
+    for (i = at + 2; i < n;) {
+        usize len = utf8_at(p + i, n - i, &c);
+        if (len == 0) return true;
+        if (!in_ranges(case_ignorable, COUNT(case_ignorable), c)) return !in_ranges(case_cased, COUNT(case_cased), c);
+        i += len;
+    }
+    return true;
+}
+
+/* Maps s->ptr[from..] into d, or only measures it when d is NULL; the
+ * bytes before `from` are ASCII. Gives the length of the mapped part, or
+ * SIZE_MAX when that doesn't fit (up to 3 bytes out per byte in: U+0390
+ * is 2 bytes, its capital 6). */
+static usize case_map(const FcStr *s, usize from, bool upper, char *d) {
+    const unsigned char *p = (const unsigned char *)s->ptr;
+    usize n = s->len, total = 0;
+    for (usize i = from; i < n;) {
+        uint32_t cp, out[3];
+        usize len = utf8_at(p + i, n - i, &cp), k;
+        if (len == 0) {
+            if (d) *d++ = (char)p[i];
+            if (__builtin_add_overflow(total, 1, &total)) return SIZE_MAX;
+            i++;
+            continue;
+        }
+        if (cp < 0x80) {
+            out[0] = upper ? (cp >= 'a' && cp <= 'z' ? cp - 32 : cp) : (cp >= 'A' && cp <= 'Z' ? cp + 32 : cp);
+            k = 1;
+        } else if (!upper && cp == 0x3A3) {
+            out[0] = final_sigma(p, n, i) ? 0x3C2 : 0x3C3;
+            k = 1;
+        } else {
+            k = case_of(cp, upper, out);
+        }
+        for (usize j = 0; j < k; j++) {
+            if (d) d = utf8_put(d, out[j]);
+            if (__builtin_add_overflow(total, utf8_len(out[j]), &total)) return SIZE_MAX;
+        }
+        i += len;
+    }
+    return total;
+}
+
+static FcStr *cased(const FcStr *s, bool upper) {
+    /* Most text is ASCII: mapped as ASCII, and kept unless a byte had
+     * its top bit set (one loop, which vectorizes). */
     FcStr *r = fc_str_new(s->ptr, s->len);
     char *d = str_data(r);
-    for (usize i = 0; i < r->len; i++)
-        if (d[i] >= lo && d[i] <= hi) d[i] = (char)(d[i] + shift);
+    if ((upper ? ascii_cased(d, r->len, 'a', 'A' - 'a') : ascii_cased(d, r->len, 'A', 'a' - 'A')) < 0x80) return r;
+    fc_str_release(r);
+    usize ascii = 0;
+    while ((unsigned char)s->ptr[ascii] < 0x80) ascii++;
+    usize rest = case_map(s, ascii, upper, NULL);
+    if (rest > STR_MAX - ascii) fc_panic(FC_LOC, "string too large: %zu + %zu bytes", ascii, rest);
+    r = str_alloc(ascii + rest);
+    d = str_data(r);
+    memcpy(d, s->ptr, ascii);
+    if (upper) ascii_cased(d, ascii, 'a', 'A' - 'a');
+    else ascii_cased(d, ascii, 'A', 'a' - 'A');
+    case_map(s, ascii, upper, d + ascii);
     return r;
 }
 
 FcStr *fc_str_lower(const FcStr *s) {
-    return mapped(s, 'A', 'Z', 'a' - 'A');
+    return cased(s, false);
 }
 
 FcStr *fc_str_upper(const FcStr *s) {
-    return mapped(s, 'a', 'z', 'A' - 'a');
+    return cased(s, true);
 }
 
 static FcStr *trimmed(const FcStr *s, bool start, bool end) {
