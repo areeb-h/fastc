@@ -260,8 +260,12 @@ address ranges, compared as integers), and the copy reads and writes
 those arrays through `T *restrict` pointers loaded once before the
 loop. Every access to a written array in the copy goes through its
 pointer, and no array the loop names overlaps one it writes, which is
-all C11 6.7.3.1 asks. When the test fails the copy with every check
-runs.
+all C11 6.7.3.1 asks. A loop inside a copy that already has pointers
+gets none of its own and uses the outer ones (a second `restrict`
+pointer to the same elements, live beside the first, would be undefined
+in C); a security review of this ADR found the inner loop declared its
+own, which GCC 13 and Clang compiled correctly. When the test fails the
+copy with every check runs.
 
 GCC ignores `restrict` on pointers declared in a block (checked with
 GCC 13: the loops stayed versioned), Clang honours them. For GCC the
@@ -269,7 +273,9 @@ copy's loop also gets `#pragma GCC ivdep` (through `FC_IVDEP`, empty for
 other compilers) when, besides the above, every index of a written array
 is affine with a nonzero literal step (so one index never names the same
 element on two iterations), the loop changes no `mut` parameter (memory
-the caller owns) and holds no inner loop. A written array accessed at
+the caller owns), writes no record field, nested array or `mut` record
+(whose elements aren't followed), resizes nothing, and holds no inner
+loop. A written array accessed at
 more than one index (structurally distinct expressions: the rows `lo +
 k` and `hi + k` of a matrix) also needs the ranges those indices cover
 over the loop to be pairwise apart; the guard machinery computes each
@@ -283,8 +289,10 @@ Debug builds repeat the disjointness test at the top of the copy and
 panic with `noalias fact violated (compiler bug): arrays proven not to
 overlap overlap`. Overlap never happens in a correct build (the
 copy-on-write keeps written arrays apart), so the sabotage mode `all`
-leaves out both the test and the copy-on-write before loops, which
-makes an alias of a written array overlap it.
+leaves out both the test and the copy-on-write before every loop (not
+only those with pointers), which makes an alias of a written array
+overlap it and can let an alias see a loop's writes; it is for that
+test alone.
 
 ### 5. Switches
 
@@ -292,7 +300,8 @@ makes an alias of a written array overlap it.
 `docs/optimization-inventory.md`'s rules: unset or `1` on, `0` off, off
 in the canonical profile, anything else exits 2, and in research builds
 `all` applies the transformation without its proof, for the sabotage
-tests only (production builds ignore the variables). All three are part
+tests only, and is refused under the canonical profile as `1` is
+(production builds ignore the variables). All three are part
 of the generated-C cache identity.
 
 ## What is omitted, and why it is safe
@@ -312,7 +321,7 @@ would be undefined behaviour):
 | Promise | Where | Proof |
 |---|---|---|
 | `T *restrict` element pointers for the arrays of a loop that writes arrays | the copy without checks | the guard tested, before the loop, that each written array's elements overlap no other array the loop names; the written arrays are accessed in the copy only through their pointers; their data pointers can't change in the loop (made unique before it, never resized, assigned or passed anywhere); debug builds re-test at the top of the copy (decision 4) |
-| `#pragma GCC ivdep` | the same, GCC only | the above, plus: every index of a written array is affine with a nonzero literal step, and a written array's distinct indices cover ranges a run-time test found apart; no `mut` parameter is changed and there is no inner loop; so no memory location is touched by two iterations unless only read |
+| `#pragma GCC ivdep` | the same, GCC only | the above, plus: every index of a written array is affine with a nonzero literal step, and a written array's distinct indices cover ranges a run-time test found apart; no `mut` parameter is changed, no record field, nested array or `mut` record is written, nothing is resized and there is no inner loop; so no memory location is touched by two iterations unless only read |
 
 Not omitted: overflow checks on arithmetic outside the index
 expression (the value of a name bound in the body, other statements),

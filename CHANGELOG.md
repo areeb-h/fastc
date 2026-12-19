@@ -42,6 +42,13 @@
   overlap test of a loop with `restrict` pointers,
   and report a failure as a compiler bug. `FASTC_BOUNDS_AFFINE=0` and
   `FASTC_OVERFLOW_BLOCKS=0` (research controls) turn the two off.
+- A loop inside a loop reaching arrays through `restrict` pointers uses
+  those pointers instead of declaring its own to the same elements, and
+  `#pragma GCC ivdep` is left off a loop that writes a record field, a
+  nested array or a `mut` record, or resizes an array, as a review of
+  this change asked; GCC 13 and Clang compiled both correctly before.
+  The research controls' sabotage value `all` is refused under
+  `FASTC_OPT_PROFILE=canonical`, as `1` is.
 
 ## 0.2.10 — 2026-12-19
 
