@@ -18,6 +18,19 @@ pub struct Program {
     pub database: Option<DatabaseDecl>,
     /// `predicate name(…) { … }` declarations (ADR 0083 section 9).
     pub predicates: Vec<PredicateDecl>,
+    /// `const NAME = value` declarations (ADR 0116).
+    pub consts: Vec<ConstDecl>,
+}
+
+/// `const NAME = value` or `const NAME: T = value` at the top level of a
+/// module (ADR 0116): a named value computed when compiling.
+#[derive(Clone, Debug)]
+pub struct ConstDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub ty: Option<TypeExpr>,
+    pub value: Expr,
+    pub span: Span,
 }
 
 /// `database NAME` at the top level of a module.

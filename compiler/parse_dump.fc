@@ -1141,7 +1141,7 @@ fn file_dump(src: str, p: Parser, root: int) -> str {
         d = p.nodes[kid(p, f, i)]
         if d.kind == Export {
             inner = p.nodes[kid(p, d, 0)]
-            word = if d.a == 0 then "fn" else "type"
+            word = if d.a == 0 then "fn" else if d.a == 1 then "type" else "const"
             out.push("\n(Export {d.start} {d.end} {word} {q(src[inner.a..inner.b])})")
         }
         i += 1
@@ -1187,6 +1187,23 @@ fn file_dump(src: str, p: Parser, root: int) -> str {
                 sql_part(src, p, kid(p, d, j), out)
                 j += 1
             }
+            out.push(")")
+        }
+        i += 1
+    }
+    # Its constants (ADR 0116), in source order.
+    i = 0
+    while i < f.count {
+        mut id = kid(p, f, i)
+        if p.nodes[id].kind == Export {
+            id = kid(p, p.nodes[id], 0)
+        }
+        d = p.nodes[id]
+        if d.kind == TopConst {
+            out.push("\n(ConstDecl {d.start} {d.end}{named(src[d.a..d.b], d.a, d.b)}")
+            opt(src, p, kid(p, d, 0), out)
+            out.push(" ")
+            dump(src, p, kid(p, d, 1), out)
             out.push(")")
         }
         i += 1

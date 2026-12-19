@@ -19,7 +19,7 @@ use fastc_syntax::parser::parse_module;
 use std::path::{Path, PathBuf};
 
 fn kind_code(k: DefinitionKind) -> usize {
-    match k { DefinitionKind::Function => 0, DefinitionKind::Type => 1 }
+    match k { DefinitionKind::Function => 0, DefinitionKind::Type => 1, DefinitionKind::Constant => 2 }
 }
 
 fn id(d: &DefinitionId) -> String {

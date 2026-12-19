@@ -179,6 +179,9 @@ impl Checker<'_> {
                     (HExprKind::Local(id), cx.locals[id].ty.clone())
                 }
                 None => {
+                    if let Some(&g) = self.const_index.get(name.as_str()) {
+                        return self.const_expr(g);
+                    }
                     if let Some(found) = self.bare_ctor(name, e.span, expected) {
                         return HExpr { kind: found.0, ty: found.1 };
                     }

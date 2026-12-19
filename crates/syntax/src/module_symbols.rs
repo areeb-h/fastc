@@ -48,7 +48,9 @@ pub fn resolve(graph: &LoadedGraph) -> Result<Vec<ModuleSymbols>, ResolveError> 
         let definitions = m.program.fns.iter().enumerate()
             .map(|(index, f)| (&f.name, f.name_span, DefinitionKind::Function, index))
             .chain(m.program.types.iter().enumerate()
-                .map(|(index, t)| (&t.name, t.name_span, DefinitionKind::Type, index)));
+                .map(|(index, t)| (&t.name, t.name_span, DefinitionKind::Type, index)))
+            .chain(m.program.consts.iter().enumerate()
+                .map(|(index, c)| (&c.name, c.name_span, DefinitionKind::Constant, index)));
         for (name, span, kind, index) in definitions {
             let id = DefinitionId { module, kind, index };
             match table.local.get(name) {
@@ -235,6 +237,7 @@ pub fn stable_definition_key(
     let name = match id.kind {
         DefinitionKind::Function => &module.program.fns.get(id.index)?.name,
         DefinitionKind::Type => &module.program.types.get(id.index)?.name,
+        DefinitionKind::Constant => &module.program.consts.get(id.index)?.name,
     };
     Some(StableDefinitionKey {
         module: relative.to_path_buf(),

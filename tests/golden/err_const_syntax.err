@@ -1,0 +1,3 @@
+error: expected `=` and the constant's value
+help: like `const LIMIT = 64` or `const RATE: float = 0.5`
+(no other errors)

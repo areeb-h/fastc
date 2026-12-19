@@ -103,6 +103,7 @@ export type N = IntLit
     | Import
     | Database
     | Predicate
+    | TopConst
     | Export
     | Fn
     | TParams
@@ -2657,11 +2658,17 @@ fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mu
             kind_of = 1
         } else if is_word(src, p, "extern") {
             return error(p, start.min(cur_start(p)), start.max(cur_end(p)), "nothing in an extern block can be exported", "export a fastc function that calls the C one")?
+        } else if is_word(src, p, "const") and kind_at(p, 1) == Ident {
+            d = const_decl(src, p)?
+            kind_of = 2
         } else {
-            return error(p, cur_start(p), cur_end(p), "expected fn or type after export", "")?
+            return error(p, cur_start(p), cur_end(p), "expected fn, type or const after export", "")?
         }
         push(p, d)
         return node(p, Export, start.min(ns(p, d)), start.max(ne(p, d)), 1, kind_of, 0, 0)
+    }
+    if is_word(src, p, "const") and kind_at(p, 1) == Ident {
+        return const_decl(src, p)?
     }
     if at_builtin_decl(src, p) {
         return builtin_decl(src, p)?
@@ -2682,7 +2689,31 @@ fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mu
     if w == "function" or w == "def" or w == "func" or w == "fun" {
         return error(p, cur_start(p), cur_end(p), "`{w}` is not a keyword in fastc", "functions are declared with `fn`")?
     }
-    error(p, cur_start(p), cur_end(p), "only `fn`, `type`, `view`, `test`, `import` and `database` declarations are allowed at the top level", "put statements inside `fn main() {{ … }}`")?
+    error(p, cur_start(p), cur_end(p), "only `fn`, `type`, `const`, `view`, `test`, `import` and `database` declarations are allowed at the top level", "put statements inside `fn main() {{ … }}`")?
+}
+
+# `const NAME = value` or `const NAME: T = value` (ADR 0116), alone on
+# its line: a `TopConst` whose `a` and `b` span its name and whose children
+# are its type (or `Missing`) and its value.
+fn const_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    t = ident(src, p, "the constant's name")?
+    if eat(p, Colon) {
+        push(p, type_expr(src, p)?)
+    } else {
+        push(p, missing(p))
+    }
+    if kind(p) != Eq {
+        return error(p, cur_start(p), cur_end(p), "expected `=` and the constant's value", "like `const LIMIT = 64` or `const RATE: float = 0.5`")?
+    }
+    bump(p)
+    v = expr(src, p)?
+    push(p, v)
+    if kind(p) != Newline and kind(p) != Eof {
+        return error(p, cur_start(p), cur_end(p), "expected the end of the line after the constant's value", "")?
+    }
+    node(p, TopConst, start.min(ns(p, v)), start.max(ne(p, v)), 2, p.toks[t].start, p.toks[t].end, 0)
 }
 
 # `database NAME`, alone on its line (ADR 0083 section 2): a `Database`

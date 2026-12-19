@@ -8,6 +8,7 @@ use crate::lexer::{lex, Kw, SqlPiece, StrPiece, Sym, Tok, Token};
 use crate::module_decl::*;
 
 mod module;
+use module::Declared;
 mod expr;
 mod pat;
 mod stmt;
@@ -259,6 +260,7 @@ impl Parser {
         let mut views: Vec<crate::ui::ast::ViewDecl> = Vec::new();
         let mut database: Option<DatabaseDecl> = None;
         let mut predicates: Vec<PredicateDecl> = Vec::new();
+        let mut consts: Vec<ConstDecl> = Vec::new();
         loop {
             self.skip_newlines();
             match self.peek() {
@@ -307,69 +309,13 @@ impl Parser {
                 }
                 Tok::Ident(n) if n == "export" => {
                     let start = self.bump().span;
-                    match self.peek() {
-                        Tok::Ident(n) if n == "predicate" && matches!(self.peek_at(1), Tok::Ident(_)) => {
-                            if let Ok(d) = self.predicate_decl() {
-                                let _: PResult<()> = self.error(start.to(d.name_span), "a predicate is used only in its own module",
-                                    "remove `export`; a module that needs the condition declares its own predicate");
-                                predicates.push(d);
-                            } else {
-                                self.synchronize_top();
-                            }
-                        }
-                        _ if self.at_builtin_decl() => match self.builtin_decl() {
-                            Ok(Ok(f)) => {
-                                modules.exports.push(ExportDecl { kind: DefinitionKind::Function, name: f.name.clone(), span: start.to(f.span) });
-                                fns.push(f);
-                            }
-                            Ok(Err(t)) => {
-                                modules.exports.push(ExportDecl { kind: DefinitionKind::Type, name: t.name.clone(), span: start.to(t.span) });
-                                types.push(t);
-                            }
-                            Err(()) => self.synchronize_top(),
-                        },
-                        _ if self.at_view_decl() => match self.view_decl() {
-                            Ok(v) => {
-                                modules.exports.push(ExportDecl { kind: DefinitionKind::Function, name: v.name.clone(), span: start.to(v.span) });
-                                views.push(v);
-                            }
-                            Err(()) => self.synchronize_top(),
-                        },
-                        _ if self.at_function_decl() => match self.fn_decl() {
-                            Ok(f) => {
-                                modules.exports.push(ExportDecl { kind: DefinitionKind::Function,
-                                    name: f.name.clone(), span: start.to(f.span) });
-                                fns.push(f);
-                            }
-                            Err(()) => self.synchronize_top(),
-                        },
-                        Tok::Kw(Kw::Type) => match self.type_decl() {
-                            Ok(t) => {
-                                modules.exports.push(ExportDecl { kind: DefinitionKind::Type,
-                                    name: t.name.clone(), span: start.to(t.span) });
-                                types.push(t);
-                            }
-                            Err(()) => self.synchronize_top(),
-                        },
-                        _ if self.at_interface_decl() => match self.interface_decl() {
-                            Ok(t) => {
-                                modules.exports.push(ExportDecl { kind: DefinitionKind::Type,
-                                    name: t.name.clone(), span: start.to(t.span) });
-                                types.push(t);
-                            }
-                            Err(()) => self.synchronize_top(),
-                        },
-                        Tok::Ident(n) if n == "extern" => {
-                            let _: PResult<()> = self.error(start.to(self.span()), "nothing in an extern block can be exported",
-                                "export a fastc function that calls the C one");
-                            self.synchronize_top();
-                        }
-                        _ => {
-                            let _: PResult<()> = self.error(self.span(), "expected fn or type after export", "");
-                            self.synchronize_top();
-                        }
-                    }
+                    let mut out = Declared { fns: &mut fns, types: &mut types, views: &mut views, predicates: &mut predicates, consts: &mut consts };
+                    self.export_decl(start, &mut out, &mut modules);
                 }
+                Tok::Ident(n) if n == "const" && matches!(self.peek_at(1), Tok::Ident(_)) => match self.const_decl() {
+                    Ok(c) => consts.push(c),
+                    Err(()) => self.synchronize_top(),
+                },
                 _ if self.at_builtin_decl() => match self.builtin_decl() {
                     Ok(Ok(f)) => fns.push(f),
                     Ok(Err(t)) => types.push(t),
@@ -401,14 +347,14 @@ impl Parser {
                     let span = self.span();
                     let _: PResult<()> = self.error(
                         span,
-                        "only `fn`, `type`, `view`, `test`, `import` and `database` declarations are allowed at the top level",
+                        "only `fn`, `type`, `const`, `view`, `test`, `import` and `database` declarations are allowed at the top level",
                         "put statements inside `fn main() { … }`",
                     );
                     self.synchronize_top();
                 }
             }
         }
-        (Program { fns, types, externs, tests, views, database, predicates }, modules)
+        (Program { fns, types, externs, tests, views, database, predicates, consts }, modules)
     }
 
     fn synchronize_top(&mut self) {

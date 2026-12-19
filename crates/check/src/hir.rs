@@ -359,6 +359,8 @@ pub struct HProgram {
     /// By the name of `main` or a test, the type each of its errors is
     /// named by in the report of one leaving it, if it isn't written out.
     pub unshown_errors: std::collections::HashMap<String, Vec<Option<String>>>,
+    /// The program's constants (ADR 0116), for `fastc symbols`.
+    pub constants: Vec<HConst>,
 }
 
 /// A record bound to a table: its type, database, table and key column.
@@ -368,6 +370,17 @@ pub struct HTable {
     pub database: String,
     pub table: String,
     pub key: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct HConst {
+    /// `const NAME = value` (ADR 0116), computed: its module, line, type
+    /// and value, a literal. Uses hold the value; this is for tools.
+    pub name: String,
+    pub module: usize,
+    pub line: usize,
+    pub ty: Ty,
+    pub value: HExprKind,
 }
 
 /// A declared predicate. It isn't a value, so nothing else in the

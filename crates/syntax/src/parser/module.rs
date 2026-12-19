@@ -108,4 +108,106 @@ impl Parser {
         self.bump();
         Ok(Some(self.ident("the import's alias")?))
     }
+
+    /// After `export`: the declaration exported, recorded in `modules`.
+    pub(super) fn export_decl(&mut self, start: Span, out: &mut Declared<'_>, modules: &mut ModuleDeclarations) {
+        match self.peek() {
+            Tok::Ident(n) if n == "predicate" && matches!(self.peek_at(1), Tok::Ident(_)) => {
+                if let Ok(d) = self.predicate_decl() {
+                    let _: PResult<()> = self.error(start.to(d.name_span), "a predicate is used only in its own module",
+                        "remove `export`; a module that needs the condition declares its own predicate");
+                    out.predicates.push(d);
+                } else {
+                    self.synchronize_top();
+                }
+            }
+            _ if self.at_builtin_decl() => match self.builtin_decl() {
+                Ok(Ok(f)) => {
+                    modules.exports.push(ExportDecl { kind: DefinitionKind::Function, name: f.name.clone(), span: start.to(f.span) });
+                    out.fns.push(f);
+                }
+                Ok(Err(t)) => {
+                    modules.exports.push(ExportDecl { kind: DefinitionKind::Type, name: t.name.clone(), span: start.to(t.span) });
+                    out.types.push(t);
+                }
+                Err(()) => self.synchronize_top(),
+            },
+            _ if self.at_view_decl() => match self.view_decl() {
+                Ok(v) => {
+                    modules.exports.push(ExportDecl { kind: DefinitionKind::Function, name: v.name.clone(), span: start.to(v.span) });
+                    out.views.push(v);
+                }
+                Err(()) => self.synchronize_top(),
+            },
+            _ if self.at_function_decl() => match self.fn_decl() {
+                Ok(f) => {
+                    modules.exports.push(ExportDecl { kind: DefinitionKind::Function,
+                        name: f.name.clone(), span: start.to(f.span) });
+                    out.fns.push(f);
+                }
+                Err(()) => self.synchronize_top(),
+            },
+            Tok::Kw(Kw::Type) => match self.type_decl() {
+                Ok(t) => {
+                    modules.exports.push(ExportDecl { kind: DefinitionKind::Type,
+                        name: t.name.clone(), span: start.to(t.span) });
+                    out.types.push(t);
+                }
+                Err(()) => self.synchronize_top(),
+            },
+            _ if self.at_interface_decl() => match self.interface_decl() {
+                Ok(t) => {
+                    modules.exports.push(ExportDecl { kind: DefinitionKind::Type,
+                        name: t.name.clone(), span: start.to(t.span) });
+                    out.types.push(t);
+                }
+                Err(()) => self.synchronize_top(),
+            },
+            Tok::Ident(n) if n == "extern" => {
+                let _: PResult<()> = self.error(start.to(self.span()), "nothing in an extern block can be exported",
+                    "export a fastc function that calls the C one");
+                self.synchronize_top();
+            }
+            Tok::Ident(n) if n == "const" && matches!(self.peek_at(1), Tok::Ident(_)) => match self.const_decl() {
+                Ok(c) => {
+                    modules.exports.push(ExportDecl { kind: DefinitionKind::Constant, name: c.name.clone(), span: start.to(c.span) });
+                    out.consts.push(c);
+                }
+                Err(()) => self.synchronize_top(),
+            },
+            _ => {
+                let _: PResult<()> = self.error(self.span(), "expected fn, type or const after export", "");
+                self.synchronize_top();
+            }
+        }
+    }
+
+    /// `const NAME = value` or `const NAME: T = value` (ADR 0116), alone
+    /// on its line.
+    pub(super) fn const_decl(&mut self) -> PResult<ConstDecl> {
+        let start = self.bump().span;
+        let (name, name_span) = self.ident("the constant's name")?;
+        let ty = if self.eat_sym(Sym::Colon) { Some(self.type_expr()?) } else { None };
+        if !self.is_sym(Sym::Eq) {
+            let at = self.span();
+            return self.error(at, "expected `=` and the constant's value", "like `const LIMIT = 64` or `const RATE: float = 0.5`");
+        }
+        self.bump();
+        let value = self.expr()?;
+        if !matches!(self.peek(), Tok::Newline | Tok::Eof) {
+            return self.error(self.span(), "expected the end of the line after the constant's value", "");
+        }
+        let span = start.to(value.span);
+        Ok(ConstDecl { name, name_span, ty, value, span })
+    }
+}
+
+/// Where the declarations of a file are collected, for those `export`
+/// may precede.
+pub(super) struct Declared<'a> {
+    pub fns: &'a mut Vec<FnDecl>,
+    pub types: &'a mut Vec<TypeDecl>,
+    pub views: &'a mut Vec<crate::ui::ast::ViewDecl>,
+    pub predicates: &'a mut Vec<PredicateDecl>,
+    pub consts: &'a mut Vec<ConstDecl>,
 }

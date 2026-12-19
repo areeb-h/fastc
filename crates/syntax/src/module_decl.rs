@@ -55,6 +55,8 @@ impl ImportDecl {
 pub enum DefinitionKind {
     Function,
     Type,
+    /// `const NAME = value` (ADR 0116).
+    Constant,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

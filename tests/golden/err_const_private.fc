@@ -1,0 +1,6 @@
+# A constant another module doesn't export can't be read (ADR 0116).
+import modlib.units
+
+fn main() {
+    print(units.SECRET)
+}

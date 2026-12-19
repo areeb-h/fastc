@@ -22,13 +22,14 @@ export type Def(name: str, start: int, end: int, sum: bool, variants: [str])
 # a whole module's `as` name, "" for none (ADR 0116).
 export type ImportInfo(segments: [str], whole: bool, names: [(str, int, int)], start: int, end: int, bound: [(str, int, int)], alias: (str, int, int))
 
-# `export fn …` (kind 0) or `export type …` (kind 1), spanning the whole
-# declaration.
+# `export fn …` (kind 0), `export type …` (kind 1) or `export const …`
+# (kind 2), spanning the whole declaration.
 export type ExportInfo(kind: int, name: str, start: int, end: int)
 
 # What resolution reads of a module. `dependencies` holds one module per
 # import, in source order.
-export type ModuleInfo(path: str, fns: [Def], types: [Def], imports: [ImportInfo], exports: [ExportInfo], dependencies: [int])
+# `consts` are its `const` declarations (ADR 0116), definitions of kind 2.
+export type ModuleInfo(path: str, fns: [Def], types: [Def], imports: [ImportInfo], exports: [ExportInfo], dependencies: [int], consts: [Def])
 
 # The hidden function for the default of parameter or field `index` of
 # `owner`; `nth` tells apart the functions of one module sharing a name.
@@ -55,6 +56,7 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
     root = p.nodes[file]
     mut fn_nodes: [Node] = []
     mut type_nodes: [Node] = []
+    mut consts: [Def] = []
     mut imports: [ImportInfo] = []
     mut exports: [ExportInfo] = []
     for i in 0..root.count {
@@ -70,6 +72,7 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
         match d.kind {
             Fn => fn_nodes.push(d)
             TypeDecl => type_nodes.push(d)
+            TopConst => consts.push(Def(name: src[d.a..d.b], start: d.a, end: d.b, sum: false, variants: []))
             View => return none
             Import => {
                 mut segments: [str] = []
@@ -131,11 +134,11 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
         }
     }
     fns.append(defaults)
-    ModuleInfo(path: path, fns: fns, types: types, imports: imports, exports: exports, dependencies: [])
+    ModuleInfo(path: path, fns: fns, types: types, imports: imports, exports: exports, dependencies: [], consts: consts)
 }
 
-# A definition in a graph: its module, kind (0 function, 1 type) and
-# index among that module's functions or types.
+# A definition in a graph: its module, kind (0 function, 1 type, 2
+# constant) and index among that module's functions, types or constants.
 export type DefId(module: int, kind: int, index: int)
 
 export type Binding = Definition(id: DefId) | Module(target: int)
@@ -170,6 +173,9 @@ export fn resolve(modules: [ModuleInfo]) -> [Table] fails ResolveError {
         }
         for index in 0..m.types.count() {
             defs.push((m.types[index], 1, index))
+        }
+        for index in 0..m.consts.count() {
+            defs.push((m.consts[index], 2, index))
         }
         for (d, kind, index) in defs {
             id = DefId(module: module, kind: kind, index: index)
@@ -374,7 +380,7 @@ export fn stable_key(root: str, modules: [ModuleInfo], id: DefId) -> StableKey? 
     match relative {
         none => none
         r => {
-            defs = if id.kind == 0 then m.fns else m.types
+            defs = if id.kind == 0 then m.fns else if id.kind == 1 then m.types else m.consts
             if id.index < 0 or id.index >= defs.count() {
                 return none
             }

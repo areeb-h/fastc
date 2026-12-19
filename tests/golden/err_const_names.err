@@ -1,0 +1,9 @@
+error: `area` is defined twice
+help: rename one of them
+error: `LIMIT` is a constant, so a local or parameter can't take its name
+help: choose another name
+error: `LIMIT` is a constant, so it can't change
+help: copy it into a variable: `mut x = …`
+error: `LIMIT` is a constant, so a local or parameter can't take its name
+help: choose another name
+(no other errors)

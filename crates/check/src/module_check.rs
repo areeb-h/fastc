@@ -88,7 +88,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     let mut c = Checker {
         files: &files, diagnostic_files: Vec::new(), current_module: 0, rows_for: false, through_tables: Vec::new(), sql: Default::default(),
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
-        grew: false, fn_index: HashMap::new(), modules: HashMap::new(),
+        grew: false, fn_index: HashMap::new(), modules: HashMap::new(), consts: Vec::new(), const_index: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
         type_sum: Vec::new(), type_access: Vec::new(), type_without: Vec::new(), type_literal: Default::default(), known_fns: HashMap::new(), known_idx: HashMap::new(), known_in: HashMap::new(), known_std: HashMap::new(), known_types: HashMap::new(), operations: HashMap::new(), api_docs: Vec::new(), log_events: HashMap::new(), log_sites: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(), unit_calls: Vec::new(),
@@ -240,6 +240,14 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         c.collect_externs(&m.program, module);
         extern_scopes.push(std::mem::take(&mut c.extern_index));
     }
+    // Constants (ADR 0116), computed before any body reads one.
+    let mut const_scopes = Vec::new();
+    for (module, table) in tables.iter().enumerate() {
+        const_scopes.push(visible_indices(&indices, table, DefinitionKind::Constant)
+            .ok_or_else(|| error(module, Span::default(), "invalid constant scope"))?);
+    }
+    let sites: Vec<_> = graph.modules.iter().enumerate().flat_map(|(m, source)| source.program.consts.iter().map(move |k| (m, k))).collect();
+    c.fold_constants(&sites, &crate::constant::ConstScopes { scopes: &const_scopes, qualified: &qualified });
     drop(collecting);
     let baseline = c.diags.len();
     let mut fns = loop {
@@ -252,6 +260,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             if c.current_module != module || i == 0 {
                 c.current_module = module;
                 c.fn_index.clone_from(&scopes[module]);
+                c.const_index.clone_from(&const_scopes[module]);
                 c.extern_index.clone_from(&extern_scopes[module]);
                 c.modules.clone_from(&qualified[module]);
                 c.type_ids.clone_from(&type_scopes[module]);
@@ -334,8 +343,9 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             Ok(result) => {
                 drop(specializing);
                 c.record_layouts();
+                let constants = c.hir_constants(&sites);
                 let mut program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
-                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors };
+                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors, constants };
                 let defunctionalizing = crate::profile::phase("check.defunc");
                 if let Err(refused) = defunc::run(&mut program) {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {
@@ -406,6 +416,7 @@ fn module_scopes(graph: &LoadedGraph, tables: &[module_symbols::ModuleSymbols], 
                     error(module, Span::default(), "invalid exported definition identity"))?;
                 match id.kind {
                     DefinitionKind::Function => { scope.fns.insert(name.clone(), idx); }
+                    DefinitionKind::Constant => { scope.consts.insert(name.clone(), idx); }
                     DefinitionKind::Type => {
                         scope.types.insert(name.clone(), idx);
                         match &types[idx].1.body {

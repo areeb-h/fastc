@@ -1,0 +1,49 @@
+# Module constants (ADR 0116): named values computed when compiling, from
+# literals, other constants and operators, with a running program's
+# arithmetic. A use is the value in place.
+
+const QUBITS = 3
+const STATES = 1 << QUBITS
+const HALF = STATES // 2
+const AMPLITUDE: float = 0.7071067811865476
+const PROBABILITY = AMPLITUDE * AMPLITUDE
+const RATIO = HALF / STATES
+const BASES = "ACGT"
+const GAP: str = "-"
+const VERBOSE = false
+const CHECKED = STATES > 4 and not VERBOSE
+const OFFSET = -STATES % 3
+const MASK = (1 << 20) - 1 & ~0xFF
+
+fn complement(b: str) -> str = match b {
+    "A" => "T"
+    "C" => "G"
+    "G" => "C"
+    "T" => "A"
+    _ => GAP
+}
+
+fn basis(n: int = QUBITS) -> [str] {
+    mut out: [str] = []
+    for i in 0..(1 << n) {
+        mut s = ""
+        for q in 0..n {
+            s = "{s}{(i >> (n - 1 - q)) & 1}"
+        }
+        out.push(s)
+    }
+    out
+}
+
+fn main() {
+    print(QUBITS, STATES, HALF, RATIO, OFFSET, MASK)
+    print(AMPLITUDE, PROBABILITY)
+    print(BASES, BASES.byte_count(), complement("G"), complement("N"))
+    print(VERBOSE, CHECKED)
+    print(basis())
+    amplitudes = [AMPLITUDE].repeat(2)
+    print(amplitudes.map(a => a * a).reduce(0.0, (s, p) => s + p) > 0.99)
+    if CHECKED {
+        print("checked: {STATES} states of {QUBITS} qubits")
+    }
+}
