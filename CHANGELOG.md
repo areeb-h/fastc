@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.12 — 2026-12-19
+
 ### Added: `std.par`, slices P0 and P1 (ADR 0117, experimental)
 
 - `import std.par` gives `par.map`, `par.map_indexed`, `par.tabulate`,
@@ -125,6 +127,12 @@
   as a compiler bug; the debug message for elided arithmetic now reads
   `arithmetic proven not to overflow overflowed`.
 
+### Fixed: interface constraints on types named in bodies
+
+- A generic type whose parameter needs an interface, named with its type
+  arguments inside a function (`held: [Holder[Circle]] = []`), now has
+  its arguments checked against the interface, as in declarations.
+
 ## 0.2.11 — 2026-12-19
 
 ### Security
@@ -171,12 +179,6 @@
   a formatter test for generic types, type arguments and sets of errors.
 - Constructors taking no type arguments (`Page[int](…)` refused since ADR
   0083 DB2) is recorded as a deviation in ADR 0058; no behaviour changes.
-
-### Fixed: interface constraints on types named in bodies
-
-- A generic type whose parameter needs an interface, named with its type
-  arguments inside a function (`held: [Holder[Circle]] = []`), now has
-  its arguments checked against the interface, as in declarations.
 
 ### Fixed: a handler lambda reading `mut` parameters
 

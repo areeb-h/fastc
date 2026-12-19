@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+## 0.15.0 (with Fastc 0.2.12)
+
 - The README says italic or "hand-drawn" code comes from the color theme and
   font: the grammar and the two bundled themes set no font styles, checked by
   `test/styles.test.js`.
+- Packaged with Fastc 0.2.12, whose language server no longer reports a
+  missing `main` in a project's module files.
 
 ## 0.14.0 (with Fastc 0.2.11)
 
