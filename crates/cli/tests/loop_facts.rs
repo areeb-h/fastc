@@ -231,5 +231,15 @@ fn debug_builds_catch_a_wrong_elision() {
     let stderr = String::from_utf8_lossy(&wrong.stderr);
     assert_eq!(wrong.status.code(), Some(101), "{stderr}");
     assert!(stderr.contains(":4: noalias fact violated (compiler bug): arrays proven not to overlap overlap"), "{stderr}");
+    // Two indices of one written array whose ranges meet: the proven
+    // build runs the loop without `ivdep`; `all` gives it the pragma
+    // without the test, which the debug build reports.
+    let meet = program(&dir, "meet", "fn main() {\n    mut xs = [1, 0, 0, 0]\n    for i in 0..3 {\n        xs[i + 1] = xs[i] * 2\n    }\n    print(xs)\n}\n");
+    let proven = fastc(&["run", "--debug", &meet], &[], &cache);
+    assert_eq!(String::from_utf8_lossy(&proven.stdout), "[1, 2, 4, 8]\n");
+    let wrong = fastc(&["run", "--debug", &meet], &[("FASTC_NOALIAS", "all")], &cache);
+    let stderr = String::from_utf8_lossy(&wrong.stderr);
+    assert_eq!(wrong.status.code(), Some(101), "{stderr}");
+    assert!(stderr.contains(":3: noalias fact violated (compiler bug)"), "{stderr}");
     let _ = std::fs::remove_dir_all(cache);
 }

@@ -28,6 +28,15 @@
 //! loop reads overlaps one it writes, which is what C requires of
 //! `restrict`. When the test fails, the copy with every check runs.
 //!
+//! For GCC, which ignores `restrict` on block-scope pointers, the copy's
+//! loop also gets `#pragma GCC ivdep` when no memory location is touched
+//! by two iterations unless only read: each written array is accessed at
+//! indices with nonzero literal steps, the loop changes no `mut` parameter
+//! and holds no inner loop. A written array accessed at several indices
+//! (the rows of a matrix) needs their ranges over the loop apart; that is
+//! tested before the loop, which is emitted twice, with and without the
+//! pragma.
+//!
 //! Debug builds check the same disjointness at the top of the copy and
 //! report a violation as a compiler bug; `all` (research builds) leaves
 //! the test out of the guard, for the sabotage test only.
@@ -48,9 +57,10 @@ pub(crate) struct NoAlias {
     named: Vec<LocalId>,
     /// Whether GCC may also be told the loop has no memory dependence
     /// between iterations (`#pragma GCC ivdep`): each written array is
-    /// read and written at one index whose step per iteration is a nonzero
-    /// literal, so no two iterations touch the same element of it, and the
-    /// loop changes no other memory (no inner loop, no `mut` parameter).
+    /// read and written at indices whose steps per iteration are nonzero
+    /// literals (so one index never meets itself on two iterations; `apart`
+    /// covers two indices), and the loop changes no other memory (no inner
+    /// loop, no `mut` parameter).
     ivdep: bool,
     /// The distinct indices of each written array accessed at more than
     /// one: `ivdep` holds only if their ranges over the loop are apart,

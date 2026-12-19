@@ -40,7 +40,7 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KERNELS = ["sum_int", "sum_float", "dot", "prefix", "stencil", "kmer", "mix4", "givens4", "tql2"]
+KERNELS = ["sum_int", "sum_float", "dot", "prefix", "stencil", "kmer", "mix4", "givens4", "tql2", "eigrow"]
 
 
 def run(cmd, env=None):
@@ -84,11 +84,11 @@ def main():
                 for cc in ("gcc", "clang") if os.path.exists(src + ".c") else ():
                     b = os.path.join(out, f"{k}-c-{cc}")
                     run([cc, "-O2", "-ffp-contract=off", *a.cflag, src + ".c", "-o", b, "-lm"])
-                    bins[(k, f"C {cc} -O2")] = b
+                    bins[(k, f"C {cc} " + (" ".join(a.cflag) or "-O2"))] = b
                 if shutil.which("rustc"):
                     b = os.path.join(out, f"{k}-rs")
                     run(["rustc", "-O", *a.rustc_flag, src + ".rs", "-o", b])
-                    bins[(k, "Rust -O")] = b
+                    bins[(k, " ".join(["Rust -O", *a.rustc_flag]))] = b
             compilers = [("Fastc", a.fastc)] + ([("before", a.before)] if a.before else [])
             for label, compiler in compilers:
                 for cc in ("gcc", "clang"):
