@@ -34,3 +34,5 @@ static inline __attribute__((unused)) double fastc_math_tanh(double x) { FASTC_M
 static inline __attribute__((unused)) double fastc_math_hypot(double x, double y) { FASTC_MATH_RUNTIME(x); FASTC_MATH_RUNTIME(y); return hypot(x, y); }
 static inline __attribute__((unused)) double fastc_math_fma(double a, double b, double c) { return fma(a, b, c); }
 static inline __attribute__((unused)) double fastc_math_copysign(double x, double y) { return copysign(x, y); }
+
+#undef FASTC_MATH_RUNTIME
