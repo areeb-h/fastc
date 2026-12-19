@@ -67,7 +67,7 @@ impl Gen<'_> {
                     if !(root && self.unique.contains(&place.local)) {
                         self.line(format!("fc_arr_unique(&({lv}));"));
                     }
-                    lv = match self.restrict_ptr(place.local).filter(|_| root) {
+                    lv = match self.restrict_ptr(place.local, index).filter(|_| root) {
                         Some(elems) => format!("{elems}[{p}]"),
                         None => format!("(({} *)({lv})->data)[{p}]", self.ctype(&et)),
                     };
@@ -203,7 +203,14 @@ impl Gen<'_> {
         let t = self.tmp();
         self.line(format!("{} {t} = {};", self.ctype(&value.ty), v.c));
         let (lv, slot) = self.place_walk(place, &idx);
-        let e = arith(op, &slot, &value.ty, &lv, &t);
+        // An element counter's addition, proven not to overflow (incr.rs).
+        let e = match self.proven_ops.contains(&(value as *const HExpr as usize)) {
+            true if op == Arith::IntAdd && slot == Ty::Int => {
+                self.proven_helpers();
+                format!("FC_PROVEN_OP(add, {lv}, {t}, FC_LOC)")
+            }
+            _ => arith(op, &slot, &value.ty, &lv, &t),
+        };
         self.line(format!("{lv} = {e};"));
         self.end_frame();
     }

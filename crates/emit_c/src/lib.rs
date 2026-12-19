@@ -20,6 +20,11 @@ mod runtime_capability;
 pub use native_export::{emit_classifier_export, ExportError};
 mod affine;
 mod noalias;
+mod outline;
+mod nest;
+mod mask;
+mod incr;
+mod ifchain;
 mod bounds;
 mod c;
 mod dispatch;
@@ -106,6 +111,22 @@ pub struct EmitOptions {
     pub noalias: FactUse,
     /// Integer sums in range loops checked once per block (ADR 0118).
     pub overflow_blocks: FactUse,
+    /// A loop copy with `restrict` pointers as a function taking them as
+    /// parameters (ADR 0120).
+    pub loop_outline: bool,
+    /// One `restrict` pointer per row of a matrix whose rows a loop
+    /// writes, behind the test that they are apart (ADR 0120).
+    pub form_pointers: bool,
+    /// Two-level loop nests copied whole behind one test (ADR 0120).
+    pub loop_nest: FactUse,
+    /// Indices `x & m` (or held in a variable only ever so assigned)
+    /// trusted behind a test of `m` (ADR 0120).
+    pub bounds_mask: FactUse,
+    /// Additions of literals to array elements, unchecked behind a pass
+    /// over the elements (ADR 0120).
+    pub element_counters: FactUse,
+    /// A default `else` for if-chains of literal assignments (ADR 0120).
+    pub if_chain_else: bool,
     /// Restricted literal string classifiers and non-escaping substring views.
     pub string_match: bool,
     /// `main` runs the test function its first argument names (ADR 0052).
@@ -461,6 +482,27 @@ struct Gen<'a> {
     in_resumable: bool,
     /// Arrays read and written through `restrict` pointers in the current copy.
     restrict: Vec<(LocalId, String)>,
+    /// Copies with `restrict` pointers become functions (outline.rs).
+    loop_outline: bool,
+    /// Functions made of loop copies so far.
+    outlined: usize,
+    /// A copy's C text is going to its function (outline.rs).
+    outlining: bool,
+    /// `restrict` pointers declared inside an outlined copy that its
+    /// function takes as parameters instead: each with its array.
+    outline_extra: Vec<(LocalId, String)>,
+    /// One `restrict` pointer per index form of arrays whose forms are
+    /// apart (noalias.rs): the array, the form's key and the pointer.
+    form_ptrs: Vec<(LocalId, String, String)>,
+    form_pointers: bool,
+    loop_nest: FactUse,
+    bounds_mask: FactUse,
+    element_counters: FactUse,
+    if_chain_else: bool,
+    /// The last `if` of the chain being emitted, and the local it assigns.
+    chain_tail: Option<(usize, LocalId)>,
+    /// Bodies of the loops inside a nest's copy, by address (nest.rs).
+    nest_ready: Vec<usize>,
     overflow_blocks: FactUse,
     proofs: Proofs,
     /// The current function's locals that may be moved: each has a debug
@@ -593,6 +635,18 @@ impl<'a> Gen<'a> {
             noalias_helper: false,
             in_resumable: false,
             restrict: Vec::new(),
+            loop_outline: options.loop_outline,
+            outlined: 0,
+            outlining: false,
+            outline_extra: Vec::new(),
+            form_ptrs: Vec::new(),
+            form_pointers: options.form_pointers,
+            loop_nest: options.loop_nest,
+            bounds_mask: options.bounds_mask,
+            element_counters: options.element_counters,
+            if_chain_else: options.if_chain_else,
+            chain_tail: None,
+            nest_ready: Vec::new(),
             overflow_blocks: options.overflow_blocks,
             proofs: Proofs::default(),
             moved: HashSet::new(),

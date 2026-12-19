@@ -77,7 +77,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The C runtime, embedded so the binary is the whole toolchain.
 macro_rules! runtime { ($($p:literal),*) => { &[$(($p, include_str!(concat!("../../../runtime/", $p)))),*] } }
-const RUNTIME: &[(&str, &str)] = runtime!("include/fastc/core.h", "include/fastc/alloc.h", "include/fastc/rt.h", "include/fastc/task.h", "include/fastc/task_timers.h",
+const RUNTIME: &[(&str, &str)] = runtime!("include/fastc/core.h", "include/fastc/alloc.h", "include/fastc/rt.h", "include/fastc/checked.h", "include/fastc/task.h", "include/fastc/task_timers.h",
     "src/alloc.c", "src/rt.c", "src/fmt.c", "src/out.c", "src/str.c", "src/map.c");
 
 const HELP: &str = "\
@@ -797,41 +797,7 @@ fn optimization_policy_matrix() {
     }
 }
 
-fn emit_options() -> fastc_emit_c::EmitOptions {
-    fastc_emit_c::EmitOptions {
-        pipeline_layout: optimization_flag("FASTC_PIPELINE_LAYOUT", true),
-        ownership_borrow: fact_use::mode("FASTC_OWNERSHIP_BORROW"),
-        ownership_move: fact_use::mode("FASTC_OWNERSHIP_MOVE"),
-        pipeline_fusion: fact_use::mode("FASTC_PIPELINE_FUSION"),
-        ownership_reuse: fact_use::mode("FASTC_OWNERSHIP_REUSE"),
-        bounds_affine: fact_use::mode("FASTC_BOUNDS_AFFINE"), overflow_blocks: fact_use::mode("FASTC_OVERFLOW_BLOCKS"), noalias: fact_use::mode("FASTC_NOALIAS"),
-        string_match: optimization_flag("FASTC_STRING_MATCH", true),
-        tests: false,
-        log_floor: log_build::floor(),
-        log_defaults: log_build::defaults(),
-        explain: false,
-        force_resumable: force_resumable(),
-    }
-}
-
-/// `FASTC_FORCE_RESUMABLE` (research controls only): `1` lowers every
-/// function with a stackless frame, `yield` also suspends once at every
-/// call (ADR 0107 section 10, the differential oracle for slice C1).
-fn force_resumable() -> fastc_emit_c::ForceResumable {
-    use fastc_emit_c::ForceResumable::*;
-    if !cfg!(feature = "research-controls") {
-        return Off;
-    }
-    match env::var("FASTC_FORCE_RESUMABLE").as_deref() {
-        Err(_) | Ok("" | "0") => Off,
-        Ok("1") => Lower,
-        Ok("yield") => Yield,
-        Ok(other) => {
-            eprintln!("error: FASTC_FORCE_RESUMABLE is `{other}`; it must be 0, 1 or yield");
-            exit(2);
-        }
-    }
-}
+use fact_use::emit_options;
 
 /// `--fast`'s optimization level (ADR 0103).
 const FAST_LEVEL: &str = "-O0";
@@ -874,6 +840,7 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
     if optimization_flag("FASTC_SIMD_UNROLL", true) { f.push("-DFC_SIMD_UNROLL"); }
     if optimization_flag("FASTC_SIMD_NARROW", false) { f.push("-DFC_SIMD_NARROW"); }
     if optimization_flag("FASTC_SIMD_DIRECT_TUNE", true) { f.push("-DFC_SIMD_DIRECT_TUNE"); }
+    if optimization_flag("FASTC_CHECK_RECOVER", true) { f.push("-DFC_CHECK_RECOVER"); }
     if strict() {
         f.extend(["-Wall", "-Wextra", "-Werror"]);
     }

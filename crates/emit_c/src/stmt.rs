@@ -601,6 +601,7 @@ impl Gen<'_> {
                 self.end_frame();
             }
             HStmtKind::If { cond, then, els } => {
+                self.note_chain(s);
                 let (then_facts, else_facts) = self.facts(cond);
                 let c = self.cond_value(cond);
                 self.line(format!("if ({}) {{", bare(&c)));
@@ -619,7 +620,10 @@ impl Gen<'_> {
                         self.nonneg.truncate(mark);
                         self.line("}");
                     }
-                    None => self.line("}"),
+                    None => {
+                        let end = self.chain_default(s).unwrap_or_else(|| "}".into());
+                        self.line(end);
+                    }
                 }
             }
             HStmtKind::While { cond, body } => {

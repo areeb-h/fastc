@@ -42,10 +42,10 @@ use fastc_check::visit::by_ref::{walk_block, Node};
 /// `(coeff + Σ vm * vterm) * var + Σ mult * term + k`.
 #[derive(Clone)]
 pub(crate) struct Affine {
-    coeff: i64,
-    vterms: Vec<(i64, HExpr)>,
-    terms: Vec<(i64, HExpr)>,
-    k: i64,
+    pub(crate) coeff: i64,
+    pub(crate) vterms: Vec<(i64, HExpr)>,
+    pub(crate) terms: Vec<(i64, HExpr)>,
+    pub(crate) k: i64,
 }
 
 fn product(a: &HExpr, b: &HExpr) -> HExpr {
@@ -53,7 +53,7 @@ fn product(a: &HExpr, b: &HExpr) -> HExpr {
 }
 
 impl Affine {
-    fn constant(k: i64) -> Self {
+    pub(crate) fn constant(k: i64) -> Self {
         Affine { coeff: 0, vterms: Vec::new(), terms: Vec::new(), k }
     }
 
@@ -88,7 +88,7 @@ impl Affine {
     }
 
     /// Structural key of everything but `k` (printed HIR is structural).
-    fn key(&self) -> String {
+    pub(crate) fn key(&self) -> String {
         format!("{} {:?} {:?}", self.coeff, self.vterms, self.terms)
     }
 }
@@ -98,7 +98,7 @@ pub(crate) struct Proven {
     pub(crate) arr: LocalId,
     /// The index expression's address: the emitter recognises it by that.
     pub(crate) index: usize,
-    form: Affine,
+    pub(crate) form: Affine,
     /// The arithmetic nodes written in the index, by address, with their
     /// forms; empty if any of them isn't affine.
     pub(crate) arith: Vec<(usize, Affine)>,
@@ -292,7 +292,7 @@ impl Gen<'_> {
     }
 
     /// C for an invariant term, with checked arithmetic setting `bad`.
-    fn term_c(&mut self, e: &HExpr, bad: &str, lines: &mut Vec<String>) -> String {
+    pub(crate) fn term_c(&mut self, e: &HExpr, bad: &str, lines: &mut Vec<String>) -> String {
         match &e.kind {
             HExprKind::Int(k) if *k == i64::MIN => "INT64_MIN".into(),
             HExprKind::Int(k) => format!("INT64_C({k})"),
@@ -314,7 +314,7 @@ impl Gen<'_> {
     }
 
     /// `Σ m * t` over `terms`, checked; the temporary holding it.
-    fn sum_c(&mut self, terms: &[(i64, HExpr)], start: i64, bad: &str, lines: &mut Vec<String>) -> String {
+    pub(crate) fn sum_c(&mut self, terms: &[(i64, HExpr)], start: i64, bad: &str, lines: &mut Vec<String>) -> String {
         let sum = self.tmp();
         lines.push(format!("int64_t {sum} = INT64_C({start});"));
         for (m, term) in terms {
@@ -430,7 +430,7 @@ impl Gen<'_> {
         }
     }
 
-    fn proven_helpers(&mut self) {
+    pub(crate) fn proven_helpers(&mut self) {
         if self.proven_helper {
             return;
         }
@@ -442,7 +442,7 @@ impl Gen<'_> {
             "    return (usize)i;\n",
             "}\n",
             "static inline __attribute__((unused)) int64_t fc_proven_arith(bool over, int64_t r, const char *f, int l) {\n",
-            "    if (over) fc_panic(f, l, \"overflow fact violated (compiler bug): index arithmetic proven not to overflow overflowed\");\n",
+            "    if (over) fc_panic(f, l, \"overflow fact violated (compiler bug): arithmetic proven not to overflow overflowed\");\n",
             "    return r;\n",
             "}\n",
             "#define FC_PROVEN(a, i, f, l) fc_proven_idx((a), (i), (f), (l))\n",
