@@ -175,3 +175,60 @@ fn check_of_a_library_file_needs_no_main() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     std::fs::remove_dir_all(alone).unwrap();
 }
+
+/// Frames LSP messages for `fastc lsp`'s stdin.
+fn lsp_frames(messages: &[String]) -> Vec<u8> {
+    messages.iter().flat_map(|m| format!("Content-Length: {}\r\n\r\n{m}", m.len()).into_bytes()).collect()
+}
+
+/// The `publishDiagnostics` bodies `fastc lsp` wrote, in order.
+fn lsp_published(stdout: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(stdout);
+    text.split("Content-Length: ").filter_map(|frame| frame.split_once("\r\n\r\n").map(|(_, body)| body.to_string()))
+        .filter(|body| body.contains("textDocument/publishDiagnostics")).collect()
+}
+
+/// B3.1: the language server checks every open file of a project as part
+/// of its module graph. A module file (exports, no `main`) gets no false
+/// "no `fn main()`" at 1:1, and its own real error is reported on it,
+/// at its span, not on the entry that imports it.
+#[test]
+fn language_server_reports_module_files_without_a_false_main_error() {
+    let dir = shop_project();
+    let uri = |p: &str| format!("file://{}", dir.join(p).display());
+    let open = |p: &str, text: &str| format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","languageId":"fastc","version":1,"text":{}}}}}}}"#,
+        uri(p), format!("{text:?}"));
+    let session = |cart: &str| {
+        let input = lsp_frames(&[
+            format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"rootUri":"file://{}","capabilities":{{}}}}}}"#, dir.display()),
+            r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#.into(),
+            open("shop/cart.fc", cart),
+            open("main.fc", &std::fs::read_to_string(dir.join("main.fc")).unwrap()),
+            r#"{"jsonrpc":"2.0","id":2,"method":"shutdown"}"#.into(),
+            r#"{"jsonrpc":"2.0","method":"exit"}"#.into(),
+        ]);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(&dir).arg("lsp")
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(&input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        lsp_published(&out.stdout)
+    };
+    let cart = std::fs::read_to_string(dir.join("shop/cart.fc")).unwrap();
+    let published = session(&cart);
+    assert!(!published.is_empty());
+    for body in &published {
+        assert!(body.contains(r#""diagnostics":[]"#), "{body}");
+        assert!(!body.contains("fn main()"), "{body}");
+    }
+    let broken = cart.replace("double(x)", "doubled(x)");
+    let published = session(&broken);
+    let on_cart: Vec<_> = published.iter().filter(|b| b.contains("shop/cart.fc")).collect();
+    let on_main: Vec<_> = published.iter().filter(|b| b.contains("/main.fc")).collect();
+    assert!(on_cart.iter().all(|b| b.contains("`doubled` is not a known function") && b.contains(r#""line":2"#)), "{on_cart:?}");
+    assert!(!on_cart.is_empty() && !on_main.is_empty());
+    assert!(on_main.iter().all(|b| b.contains(r#""diagnostics":[]"#)), "{on_main:?}");
+    assert!(published.iter().all(|b| !b.contains("fn main()")), "{published:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
