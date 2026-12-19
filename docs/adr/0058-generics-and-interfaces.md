@@ -1,6 +1,8 @@
 # ADR 0058 — Generics and interfaces
 
 - **Status:** Accepted 2026-12-12; sections 4a and 4b amended and accepted 2026-12-12.
+  Implemented; Preview since 2026-12-19 (ADR 0119, ADR 0070 batch 5; see the
+  revision of that date).
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0007 and 0008 (lambdas, function values; functions
   are already specialized per function argument), ADR 0054 (failing
@@ -399,6 +401,70 @@ landed in `2829cd4` (ADR 0083 DB2), the same day:
   with the measurement unmet it stays experimental.
 - ADR 0070 section 5 said "`id[int](3)` is refused today"; it is
   corrected there.
+
+### Revision, 2026-12-19: the exit checks met (ADR 0119, batch 5)
+
+**The compile-time measurement.** The check above names no bound, and a
+measurement without one decides nothing. ADR 0119 fixed the bound before
+measuring: the generic program takes at most 1.5× the time of the same
+program written out by hand, met when the 95th percentile of the
+per-round ratios is at most 1.5. `bench/generics` writes 200 record
+types, each used with `Box[T]`, `boxed`, `count_of` (`Eq`) and `total`
+(an interface whose function 200 types share by name), so 800 copies,
+and the same program with each copy written out. Measured at `6568562`
+over 15 rounds on a shared 4-vCPU Xeon KVM guest, GCC 13.3 and Clang 18.1
+(`docs/performance/2026-12-19-generic-instantiations.md`):
+
+| Measure | Ratio, median (5th–95th) | Verdict |
+|---|---|---|
+| `fastc check` | 0.682 (0.473–1.474) | met |
+| `fastc explain-c` | 0.850 (0.669–1.094) | met |
+| `fastc build`, GCC | 1.013 (0.830–1.378) | met |
+| `fastc build`, Clang | 1.014 (0.808–1.243) | met |
+
+**`generic_types`' "explicit arguments (`Page[int](…)`)"** is replaced
+by a deviation, as the correction of 2026-12-18 anticipated: a
+constructor takes no type arguments ("`Box` takes no type arguments
+here", `tests/golden/err_type_args_core.fc`, with no std module), and
+takes its types from its fields or from where the value goes
+(`p: Page[int] = Page(items: [])`). One spelling for a value's type
+arguments, in its type, keeps `Name[…](…)` meaning a call of a generic
+function only.
+
+**Explicit type arguments** now have positive and negative goldens that
+import no std module: `tests/golden/type_args.fc` (a parameter only a
+call can decide, the method form, generic types, arrays, function types
+and sets of errors as arguments, arguments agreeing with inference) and
+`err_type_args_core.fc` (the wrong number, constructors, function values,
+built-in methods, extern functions, a parameter left undecided, arguments
+disagreeing, a constraint not met, an unknown type, a generic type
+without arguments, an interface).
+
+**Type arguments for a set of errors** (slice 4) take records, sums and
+sets only, as a `fails` clause does: `Step[int, int]` in a type, through
+another generic type, in a type named before the fields that decide it,
+and `run_all[int, float](…)` in a call are refused with "an error must
+be a record or sum type, not int" (`5f1d077`,
+`tests/golden/err_error_set_args.fc`). They were accepted before; no
+value of such a set could be raised.
+
+**The exit checks by feature, now:**
+
+- `generic_functions`: all met, the measurement above included.
+- `generic_types`: met, with the constructor deviation above.
+- `interfaces`: met (the two-provider golden since ADR 0113).
+- `shared_function_names`: met (Preview since ADR 0070).
+- `error_set_parameters`: met, with the empty set a deviation as recorded
+  above.
+- `explicit_type_arguments` (ADR 0083 DB2's part of this ADR): met.
+
+The language spec states these sections in "Generics, interfaces and
+function values". `generic_functions`, `generic_types`,
+`explicit_type_arguments`, `interfaces` and `error_set_parameters` are
+Preview (ADR 0119). Parts acting through experimental items follow them:
+`Data`, `Encode` and `Decode` (std.json), `Log` (std.log), section 5's
+`Route[S, E]`, `mount` and `through` (std.http), and std.sqlite's
+`rows[T]` and `transaction`.
 
 ## Rejected alternatives
 

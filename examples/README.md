@@ -11,7 +11,7 @@ bash examples/check.sh
 | --- | --- |
 | Collections | collections/word_frequency.fc, collections/pipelines.fc, collections/slices.fc (array slices and `append`) |
 | Types and ownership | types/ownership.fc, types/shapes.fc |
-| Function values (experimental) | types/handlers.fc (a route table of stored handlers, ADR 0008) |
+| Function values (Preview) | types/handlers.fc (a route table of stored handlers, ADR 0008; `fastc examples handlers`) |
 | Typed errors | errors/validation.fc |
 | Tests | testing/prices.fc (`test` blocks and `assert` beside the code; `fastc test examples/testing/prices.fc`) |
 | Text parsing | text/request_line.fc |

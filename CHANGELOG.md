@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Changed: batch 5 of Preview, generics, interfaces and function values (ADR 0119, ADR 0070)
+
+- 7 items are Preview: generic functions, generic types, explicit type
+  arguments (`f[int](…)`, `x.f[int](…)`), interfaces, sets of errors as
+  type parameters, function values and failing function values. Preview
+  means a change needs an ADR revision and migration notes (ADR 0065).
+  Parts acting through an experimental item follow its level: `Data`,
+  `Encode` and `Decode` (std.json), `Log` (std.log), std.http's routes,
+  std.sqlite's `rows[T]`, and typed lambda parameters (ADR 0116).
+- ADR 0119 audits the 62 experimental entries against ADR 0070's bar and
+  records, for each of the other 55, what it still lacks.
+- ADR 0058's compile-time check is met: `bench/generics` builds 200
+  types, each used with a generic type and three generic functions (800
+  copies), against the same program written out by hand; within a bound
+  of 1.5× fixed before measuring, the generic program checks in 0.68× the
+  time and builds in 1.01× under GCC and Clang
+  (`docs/performance/2026-12-19-generic-instantiations.md`).
+- A type parameter standing for a set of errors takes only records, sums
+  and sets as a type argument written out, as a `fails` clause does:
+  `Step[int, int]` and `run_all[int, float](…)` are now refused with "an
+  error must be a record or sum type, not int". Migration: give the
+  error types the functions fail with, or let the arguments decide them.
+- The language spec gains a section "Generics, interfaces and function
+  values", and its evaluation order covers calls through function values:
+  the arguments left to right, then the function.
+- `fastc examples handlers`: a route table of stored function values.
+- New goldens with no std module: `type_args.fc`, `err_type_args_core.fc`,
+  `err_error_set_args.fc`, `fn_values_captures.fc`, `fn_values_order.fc`;
+  a formatter test for generic types, type arguments and sets of errors.
+- Constructors taking no type arguments (`Page[int](…)` refused since ADR
+  0083 DB2) is recorded as a deviation in ADR 0058; no behaviour changes.
+
 ## 0.2.10 — 2026-12-19
 
 ### Security

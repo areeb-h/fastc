@@ -21,6 +21,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("rounding", include_str!("../../../examples/numeric/rounding.fc")),
     ("bytes", include_str!("../../../examples/numeric/bytes.fc")),
     ("tuples", include_str!("../../../examples/basics/tuples.fc")),
+    ("handlers", include_str!("../../../examples/types/handlers.fc")),
 ];
 
 fn lookup(name: &str) -> Option<&'static str> {

@@ -165,6 +165,7 @@ program), and refusing it would break nothing while gaining nothing.
 imported by name belongs to the importing module's scope and is a value
 as a function declared there is. Function values themselves are
 experimental (`function_values`), so that part follows their level.
+(Preview since 2026-12-19, ADR 0119.)
 
 ### 8. Sealed, opaque and literal types across modules
 

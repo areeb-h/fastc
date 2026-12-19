@@ -32,6 +32,7 @@ fn embedded_examples_execute() {
         ("rounding", "3 -3\n2 -3\n3 -2\n2 -2\n"),
         ("bytes", "hi\n15\n"),
         ("tuples", "2 8\n6 55\n[3, 2, 1]\n"),
+        ("handlers", "ok\nhello, ada\ntrunc\n404 GET /missing\n"),
     ];
     let list = Command::new(compiler).arg("examples").output().unwrap();
     assert!(list.status.success());
