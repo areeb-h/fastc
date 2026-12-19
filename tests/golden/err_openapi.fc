@@ -2,9 +2,11 @@
 # compiler can follow, and the title and version strings written out.
 import std.http.{get, openapi, text, Response, Route}
 
+type Gone(id: int)
+
 fn hi(_s: int) -> Response = text(200, "hi")
 
-fn app() -> [Route[int, str]] = [get("/hi", hi)]
+fn app() -> [Route[int, Gone]] = [get("/hi", hi)]
 
 fn main() {
     named = "Tasks"

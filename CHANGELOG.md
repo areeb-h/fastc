@@ -22,8 +22,12 @@
 - A type parameter standing for a set of errors takes only records, sums
   and sets as a type argument written out, as a `fails` clause does:
   `Step[int, int]` and `run_all[int, float](…)` are now refused with "an
-  error must be a record or sum type, not int". Migration: give the
-  error types the functions fail with, or let the arguments decide them.
+  error must be a record or sum type, not int". This includes the
+  experimental `std.http` route tables: `[Route[Db, str]]`, written for
+  handlers that can't fail, is refused too. Migration: give the error
+  types the functions fail with, or let the arguments decide them; for a
+  table whose handlers can't fail, name any error record
+  (`type Gone(id: int)`, `[Route[Db, Gone]]`).
 - The language spec gains a section "Generics, interfaces and function
   values", and its evaluation order covers calls through function values:
   the arguments left to right, then the function.

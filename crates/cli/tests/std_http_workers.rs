@@ -392,9 +392,11 @@ fn mode() -> int {
     (raw.to_str() catch "").to_int() catch panic("MODE isn't a number")
 }
 
+type Gone(id: int)
+
 fn me(s: int, r: Request, p: [str]) -> Response = text(200, "{s}")
 
-fn routes() -> [Route[int, str]] = [get("/", me)]
+fn routes() -> [Route[int, Gone]] = [get("/", me)]
 
 fn main() {
     w = listen_workers("127.0.0.1", 0, workers: 3) catch e => panic("listen_workers: {e}")
@@ -464,6 +466,8 @@ extern "unistd.h" {
     fn getpid() -> c_int
 }
 
+type Gone(id: int)
+
 fn me(s: int, r: Request, p: [str]) -> Response {
     if r.path == "/wait" {
         sleep(milliseconds(600))
@@ -471,7 +475,7 @@ fn me(s: int, r: Request, p: [str]) -> Response {
     text(200, "{s}")
 }
 
-fn routes() -> [Route[int, str]] = [get("/", me), get("/wait", me)]
+fn routes() -> [Route[int, Gone]] = [get("/", me), get("/wait", me)]
 
 fn main() {
     w = listen_workers("127.0.0.1", 0, workers: 4) catch e => panic("listen_workers: {e}")

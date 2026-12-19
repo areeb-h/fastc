@@ -446,7 +446,11 @@ another generic type, in a type named before the fields that decide it,
 and `run_all[int, float](…)` in a call are refused with "an error must
 be a record or sum type, not int" (`5f1d077`,
 `tests/golden/err_error_set_args.fc`). They were accepted before; no
-value of such a set could be raised.
+value of such a set could be raised. The one place programs wrote one
+was the experimental `std.http` route table of handlers that can't
+fail, `[Route[Db, str]]`; three fixtures did, and now name an error
+record instead (`tests/golden/openapi_bounds.fc`,
+`tests/golden/err_openapi.fc`, `crates/cli/tests/std_http_workers.rs`).
 
 **The exit checks by feature, now:**
 

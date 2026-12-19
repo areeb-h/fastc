@@ -91,7 +91,9 @@ an expected type.
   refuses one; now it takes records, sums and sets only, in types,
   through other generic types and in calls (`5f1d077`,
   `tests/golden/err_error_set_args.fc`; the self-hosted declarations
-  port changed with it).
+  port changed with it). It breaks experimental `std.http` route tables
+  written `[Route[S, str]]` for handlers that can't fail; three
+  fixtures did and now name an error record.
 
 With both fixed, no soundness issue is known in the seven items.
 
