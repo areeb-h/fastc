@@ -25,6 +25,9 @@ impl Lower<'_> {
         let e = self.reg(NTy::I64);
         self.emit(Some(v), Op::Copy(a));
         self.emit(Some(e), Op::Copy(e0));
+        if self.construction(var, v, e, inclusive, body)? {
+            return Ok(());
+        }
         if let Some(id) = var {
             // The loop variable is immutable in the body; reads of it read `v`.
             if self.f.locals[id].ty != Ty::Int {
@@ -76,6 +79,54 @@ impl Lower<'_> {
         Ok(())
     }
 
+    /// The C backend's two shortcuts for a range loop that only builds
+    /// arrays (`fastc_emit_c`'s `ForRange`), taken the same way so the
+    /// arrays grow the same way: a body that is only `xs.push(false)` on a
+    /// `[bool]` local becomes one append, and true is returned (the loop
+    /// is done); a body of pushes of a constant, the loop variable or
+    /// `var % k` (k > 0), each onto a different `[int]` local, reserves
+    /// room in each before the loop.
+    fn construction(&mut self, var: Option<LocalId>, v: Reg, e: Reg, inclusive: bool, body: &HBlock) -> R<bool> {
+        fn push(s: &HStmt) -> Option<(LocalId, &HExpr)> {
+            match &s.kind {
+                HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) if p.path.is_empty() => Some((p.local, &**x)),
+                _ => None,
+            }
+        }
+        if let [s] = body.stmts.as_slice() {
+            if let Some((id, HExpr { kind: HExprKind::Bool(false), .. })) = push(s) {
+                if matches!(&self.f.locals[id].ty, Ty::Array(t) if **t == Ty::Bool) {
+                    let a = self.local(id)?;
+                    self.emit(None, Op::ArrAppendFalse(a, v, e, inclusive));
+                    return Ok(true);
+                }
+            }
+        }
+        let is_var = |x: &HExpr| matches!(x.kind, HExprKind::Local(id) if Some(id) == var);
+        let mut targets: Vec<LocalId> = vec![];
+        for s in &body.stmts {
+            let Some((id, x)) = push(s) else { return Ok(false) };
+            let pure = x.ty == Ty::Int
+                && match &x.kind {
+                    HExprKind::Int(_) => true,
+                    HExprKind::Local(_) => is_var(x),
+                    HExprKind::Arith(Arith::IntMod, a, b) => is_var(a) && matches!(b.kind, HExprKind::Int(k) if k > 0),
+                    _ => false,
+                };
+            if !pure || targets.contains(&id) {
+                return Ok(false);
+            }
+            targets.push(id);
+        }
+        for id in targets {
+            if matches!(&self.f.locals[id].ty, Ty::Array(t) if **t == Ty::Int) {
+                let a = self.local(id)?;
+                self.emit(None, Op::ArrReserve(a, v, e, inclusive));
+            }
+        }
+        Ok(false)
+    }
+
     /// `for x in arr`: a counted loop whose read carries [`Rule::InBounds`]
     /// and whose step carries [`Rule::RangeStep`]. A parameter is read in
     /// place; an owned local is shared first, so the loop sees the
@@ -89,7 +140,8 @@ impl Lower<'_> {
     /// latch:  v = v + 1 [proven]       jump head
     /// ```
     pub(super) fn for_array(&mut self, var: Option<LocalId>, arr: &HExpr, body: &HBlock) -> R<()> {
-        self.elements(arr, var, &mut |l, lp| {
+        let v0 = self.arr_expr(arr)?;
+        self.elements(v0, true, var, &mut |l, lp| {
             l.loops.push(lp);
             l.block(body)?;
             l.loops.pop();
@@ -97,14 +149,16 @@ impl Lower<'_> {
         })
     }
 
-    /// The loop of [`Self::for_array`] with `body` lowering each turn: it
-    /// gets where `continue` and `break` go and the scopes they release.
-    pub(super) fn elements(&mut self, arr: &HExpr, var: Option<LocalId>, body: &mut dyn FnMut(&mut Self, Loop) -> R<()>) -> R<()> {
-        let v0 = self.arr_expr(arr)?;
+    /// The loop of [`Self::for_array`] over the evaluated array `v0`, with
+    /// `body` lowering each turn: it gets where `continue` and `break` go
+    /// and the scopes they release. An owned local is shared first only
+    /// when `keep` says the body may change it; otherwise it is read in
+    /// place, as a parameter is.
+    pub(super) fn elements(&mut self, v0: ArrVal, keep: bool, var: Option<LocalId>, body: &mut dyn FnMut(&mut Self, Loop) -> R<()>) -> R<()> {
         if !self.out.ty(v0.reg).is_arr() {
             return no("a loop over a string");
         }
-        let own = !self.is_param(v0.reg);
+        let own = !self.is_param(v0.reg) && (v0.temp || keep);
         let a = if own { self.owned(v0) } else { v0.reg };
         if own {
             self.scopes.push(vec![a]);
@@ -172,10 +226,20 @@ impl Lower<'_> {
                 if !t.is_arr() {
                     return no("a map or filter that doesn't give an array");
                 }
-                let out = self.def(t, Op::ArrNew);
+                // The source first, then the result: sized to the source
+                // for `map`, empty for `filter`, as the C backend makes
+                // them.
+                let v0 = self.arr_expr(arr)?;
+                let out = if op == Each::Map && self.out.ty(v0.reg).is_arr() {
+                    let n = self.def(NTy::I64, Op::ArrLen(v0.reg));
+                    self.def(t, Op::ArrNewCap(n))
+                } else {
+                    self.def(t, Op::ArrNew)
+                };
                 // Released by a `return` or `?` inside the lambda.
                 self.scopes.push(vec![out]);
-                self.elements(arr, Some(x), &mut |l, _| {
+                let keep = changes(arr, body);
+                self.elements(v0, keep, Some(x), &mut |l, _| {
                     let xr = l.locals[&x];
                     if op == Each::Map {
                         let v = l.elem(body)?;
@@ -204,7 +268,8 @@ impl Lower<'_> {
                 }
                 self.emit(Some(a), if t.is_ref() { Op::Move(v) } else { Op::Copy(v) });
                 self.scopes.push(vec![a].into_iter().filter(|_| t.is_ref()).collect());
-                self.elements(arr, Some(x), &mut |l, _| {
+                let v0 = self.arr_expr(arr)?;
+                self.elements(v0, changes(arr, body), Some(x), &mut |l, _| {
                     let v = l.elem(body)?;
                     if t.is_ref() {
                         l.emit(None, Op::Release(a));
@@ -229,7 +294,8 @@ impl Lower<'_> {
                 let r = self.reg(NTy::Bool);
                 let start = self.def(NTy::Bool, Op::Bool(!any));
                 self.emit(Some(r), Op::Copy(start));
-                self.elements(arr, Some(x), &mut |l, lp| {
+                let v0 = self.arr_expr(arr)?;
+                self.elements(v0, changes(arr, body), Some(x), &mut |l, lp| {
                     let c = l.expr(body)?;
                     let (decided, go_on) = (l.new_block(), l.new_block());
                     l.term(if any { Term::Branch(c, decided, go_on) } else { Term::Branch(c, go_on, decided) });
@@ -246,6 +312,27 @@ impl Lower<'_> {
             _ => no(format!("{op:?} with a lambda")),
         }
     }
+}
+
+/// Whether a lambda's `body` may change the local array `arr` names, so
+/// a loop over it must share it first: when `body` changes that local in
+/// place (`push` and the others) or assigns it. A call can't: NIR calls
+/// only functions without `mut` parameters. True for anything but a
+/// local.
+fn changes(arr: &HExpr, body: &HExpr) -> bool {
+    use fastc_check::visit::by_ref::{walk_expr, Node};
+    let HExprKind::Local(id) = arr.kind else { return true };
+    let mut found = false;
+    walk_expr(body, &mut |n| match n {
+        Node::Expr(HExpr {
+            kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::Sort(p, _) | HExprKind::Remove(p, _),
+            ..
+        }) => found |= p.local == id,
+        Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. } | HStmtKind::Compound { local, .. }, .. }) => found |= *local == id,
+        Node::Stmt(HStmt { kind: HStmtKind::PlaceSet { place, .. } | HStmtKind::PlaceCompound { place, .. }, .. }) => found |= place.local == id,
+        _ => {}
+    });
+    found
 }
 
 /// Whether `body` assigns the local `id` (a new array in it).

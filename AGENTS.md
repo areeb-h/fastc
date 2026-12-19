@@ -107,7 +107,8 @@ checker): Fastc ports of compiler components, checked against the Rust ones by `
 functions that fail with one record error type, `map`, `filter`, `reduce`, `any` and `all` loops, and
 `sum`, `min`, `max`, `abs`, rounding, `contains`, `repeat`, `take` and slices, with
 checked facts (range steps, bounds, every array released once), lowered
-back to C and compared against the C backend, in debug builds too, by
+back to C and compared against the C backend, in debug builds too and on
+the runtime's resource counters (never more), by
 `cargo test -p fastc_nir`; nothing in the shipped compiler uses it.
 The Rust compiler in `crates/` is authoritative; a change to a ported Rust
 component's output must change its Fastc port in the same batch.

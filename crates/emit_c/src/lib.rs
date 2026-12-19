@@ -65,6 +65,16 @@ use fastc_syntax::ast::FmtSpec;
 use anon::Anon;
 use c::*;
 
+/// The functions that get an `__into` version (writer.rs) when the whole
+/// program is emitted at once, as `emit` does: a call to one as an
+/// argument of `print` or a hole of an interpolation writes through it.
+/// For code spliced into this output (`crates/nir`, research), so it
+/// calls the same versions.
+pub fn writer_functions(prog: &HProgram) -> std::collections::HashSet<usize> {
+    let resumable: Vec<bool> = fastc_check::suspension::lowering(prog, false).iter().map(Option::is_some).collect();
+    writer::fused_calls(prog).into_keys().filter(|&i| !resumable[i]).collect()
+}
+
 pub fn emit(prog: &HProgram, src_path: &str) -> String {
     emit_with_layout(prog, src_path, false)
 }

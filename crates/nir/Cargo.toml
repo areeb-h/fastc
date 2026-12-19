@@ -9,7 +9,9 @@ publish = false
 
 [dependencies]
 fastc_check = { path = "../check" }
+# NIR's functions are spliced into the C backend's output and call what
+# it emits (`__into` writers); `writer_functions` says which exist.
+fastc_emit_c = { path = "../emit_c" }
 
 [dev-dependencies]
 fastc_syntax = { path = "../syntax" }
-fastc_emit_c = { path = "../emit_c" }

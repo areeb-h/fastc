@@ -66,6 +66,7 @@
 //! ([`Op::ArrPush`], [`Op::ArrSet`]) copies it first if it is shared, as
 //! the C backend does.
 
+pub mod lend;
 pub mod lower;
 pub mod to_c;
 pub mod verify;
@@ -117,6 +118,66 @@ pub enum NTy {
     /// What `s.to_int()` gives: an int or nothing; [`Op::TakeOk`] takes
     /// the int after a [`Term::Split`].
     OptI64,
+    /// An `[int]` local stored in fewer bytes, as the C backend stores it
+    /// when the checker's `narrow_local_arrays` finds every value pushed
+    /// in range and every use an indexed read or a push. Its elements
+    /// read as ints. [`verify`] re-proves each push's range and refuses
+    /// any use that would read it as 64-bit (a call, a return, `sum`, a
+    /// loop over it, a store).
+    ArrNarrow(Narrow),
+}
+
+/// The storage of an [`NTy::ArrNarrow`]: the checker's `IntStorage`
+/// without `I64`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Narrow {
+    U8,
+    I8,
+    U16,
+    I16,
+    U32,
+    I32,
+}
+
+impl Narrow {
+    /// The storage for the checker's choice; None for 64 bits.
+    pub fn of(s: fastc_check::analysis::IntStorage) -> Option<Narrow> {
+        use fastc_check::analysis::IntStorage as S;
+        Some(match s {
+            S::U8 => Narrow::U8,
+            S::I8 => Narrow::I8,
+            S::U16 => Narrow::U16,
+            S::I16 => Narrow::I16,
+            S::U32 => Narrow::U32,
+            S::I32 => Narrow::I32,
+            S::I64 => return None,
+        })
+    }
+
+    /// The C element type and the runtime's descriptor, as the C backend
+    /// writes them.
+    pub fn c(self) -> (&'static str, &'static str) {
+        match self {
+            Narrow::U8 => ("uint8_t", "&fc_t_byte"),
+            Narrow::I8 => ("int8_t", "&fc_t_i8"),
+            Narrow::U16 => ("uint16_t", "&fc_t_u16"),
+            Narrow::I16 => ("int16_t", "&fc_t_i16"),
+            Narrow::U32 => ("uint32_t", "&fc_t_u32"),
+            Narrow::I32 => ("int32_t", "&fc_t_i32"),
+        }
+    }
+
+    /// The smallest and largest value it holds.
+    pub fn range(self) -> (i64, i64) {
+        match self {
+            Narrow::U8 => (0, u8::MAX.into()),
+            Narrow::I8 => (i8::MIN.into(), i8::MAX.into()),
+            Narrow::U16 => (0, u16::MAX.into()),
+            Narrow::I16 => (i16::MIN.into(), i16::MAX.into()),
+            Narrow::U32 => (0, u32::MAX.into()),
+            Narrow::I32 => (i32::MIN.into(), i32::MAX.into()),
+        }
+    }
 }
 
 impl NTy {
@@ -128,6 +189,7 @@ impl NTy {
             NTy::ArrBool => Some(NTy::Bool),
             NTy::ArrStr => Some(NTy::Str),
             NTy::ArrRec(id) => Some(NTy::Rec(id)),
+            NTy::ArrNarrow(_) => Some(NTy::I64),
             _ => None,
         }
     }
@@ -210,6 +272,11 @@ pub enum Piece {
     Lit(String),
     /// An int, float, bool or str register, with its spec.
     Val(Reg, Option<Spec>),
+    /// A call to `HProgram::fns[index]`, a function returning a string
+    /// that can't fail, written through the C backend's `__into` version
+    /// of it straight into the buffer, as the C backend writes it (no
+    /// string is made). The call runs when the pieces are formatted.
+    Call(usize, Vec<Reg>),
 }
 
 pub use fastc_check::hir::TextOp;
@@ -390,6 +457,9 @@ pub enum Op {
     /// `print(x)` of one float, bool or str, formatted as the C backend
     /// does.
     Print(u8, Reg),
+    /// `print(…)` of these pieces as one line, formatted in a buffer on
+    /// the stack as the C backend formats it (no string is made).
+    PrintLine(u8, Vec<Piece>),
     /// An array's count.
     ArrLen(Reg),
     /// `arr[i]`, or `arr[-i]` counted from the end when the flag is set;
@@ -397,6 +467,17 @@ pub enum Op {
     ArrGet(Reg, Reg, bool, Check),
     /// A new, empty, owned array of the result register's type.
     ArrNew,
+    /// The same, with room for n elements: `map`'s result, sized to its
+    /// source as the C backend sizes it.
+    ArrNewCap(Reg),
+    /// Makes room in an owned array for the pushes of a range loop
+    /// `start..end` (`..=` with the flag): the C backend's
+    /// `fc_arr_reserve_range`, before a loop of plain pushes.
+    ArrReserve(Reg, Reg, Reg, bool),
+    /// Appends `false` once per value of the range to an owned `[bool]`:
+    /// the C backend's `fc_arr_append_false`, for a loop whose body is
+    /// only that push.
+    ArrAppendFalse(Reg, Reg, Reg, bool),
     /// Appends an element to an owned array (copying it first if shared);
     /// a string element is moved in.
     ArrPush(Reg, Reg),
@@ -404,6 +485,12 @@ pub enum Op {
     /// like [`Op::ArrGet`], then the array is copied first if shared. A
     /// string is moved in, and the one it replaces released.
     ArrSet(Reg, Reg, Reg, bool, Check),
+    /// `arr[i].f = v` on an owned array of records, by field index: checked
+    /// like [`Op::ArrSet`], the array copied first if shared, then the
+    /// field stored in place, as the C backend stores it (no element read
+    /// and written back). A string, array or record is moved in, and the
+    /// one it replaces released.
+    ArrSetField(Reg, Reg, usize, Reg, bool, Check),
     /// A new owned reference to an array or string (borrowed or owned):
     /// the C backend's retain.
     ArrShare(Reg),
@@ -480,6 +567,9 @@ pub struct NFn {
     /// The error type of a function that can fail: one record.
     pub err: Option<NTy>,
     pub blocks: Vec<BlockData>,
+    /// Registers read in place, without a retain or a release in the C
+    /// ([`lend`]); re-proved by [`verify`].
+    pub lent: Vec<Reg>,
 }
 
 impl NFn {
@@ -512,7 +602,7 @@ impl NFn {
                 Op::Text(t, _) if t.c().1 => &Check::Checked,
                 Op::Cmp(op, a, _) if self.ty(*a) == NTy::F64 && !matches!(op, CmpOp::Eq | CmpOp::Ne) => &Check::Checked,
                 Op::Bin(op, _, _, c) if op.can_panic() => c,
-                Op::Neg(_, c) | Op::ArrGet(_, _, _, c) | Op::ArrSet(_, _, _, _, c) => c,
+                Op::Neg(_, c) | Op::ArrGet(_, _, _, c) | Op::ArrSet(_, _, _, _, c) | Op::ArrSetField(_, _, _, _, _, c) => c,
                 _ => continue,
             };
             match c {
@@ -552,6 +642,7 @@ impl fmt::Display for NFn {
             NTy::ArrRec(_) => "[rec]",
             NTy::Res(_) => "result",
             NTy::OptI64 => "i64?",
+            NTy::ArrNarrow(_) => "[i64 narrow]",
         };
         let params: Vec<String> = self.params.iter().map(|&p| format!("{p}: {}", ty(self.ty(p)))).collect();
         let ret = self.ret.map_or("unit", ty);

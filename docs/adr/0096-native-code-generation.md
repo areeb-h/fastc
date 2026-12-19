@@ -12,7 +12,8 @@
   12) and slice 6 (records, section 13) and slice 7 (functions that can
   fail, section 14) and slice 8 (`map`, `filter`, `reduce`, `any`,
   `all` and `print` of several values, section 15) and the builtins
-  slice (section 16) implemented the same way.
+  slice (section 16) implemented the same way; resource parity with the
+  C backend's counters (section 17) checked by a test.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -712,7 +713,71 @@ The retains are the share section 15 adds before a lambda loop over an
 owned array; the bytes come from array growth, not yet traced. Under
 [ADR 0109](0109-resource-aware-computing.md)'s proposed parity rule
 (section 2 above) NIR doesn't pass, and matching output alone didn't
-show it. Closing the gap is its own slice, before maps.
+show it. Closed in section 17.
+
+### 17. NB0 resource parity: the counters, not only the output
+
+Section 16's gap is closed, and a test keeps it closed:
+`nir_uses_no_more_resources_than_the_c_backend` (in
+`crates/nir/tests/resources.rs`) builds the runtime with
+`-DFC_RESOURCE_METRICS` and, for every test program that ends without a
+panic, fails if the program with its NIR functions allocates, frees,
+allocates bytes, holds bytes at once, retains or releases more than the
+C backend alone. It is the counter part of
+[ADR 0109](0109-resource-aware-computing.md) section 7, and so the
+start of its RA8; the rest of section 7 (refusals, fusion and reuse
+engaging, time) is not checked yet. Tracing section 16's excess found
+the C backend's own savings, which NIR now makes the same way:
+
+- **Sized arrays.** `map`'s result is created with room for its source
+  and an array literal with room for its elements (`ArrNewCap`), as the
+  C backend's `fc_arr_new(desc, n)`; that was the bytes in `remap` and
+  `record_pipeline`.
+- **Narrowed `[int]` locals.** The C backend stores an `[int]` local in
+  8, 16 or 32 bits when every push is a small constant or `x % k`
+  (`narrow_local_arrays`); NIR asks the checker for the same choice and
+  gives the array the type `ArrNarrow`. The verifier re-proves each push
+  in range (a constant, or a remainder by a constant `k` with `k − 1`
+  in range) and refuses any other use of the array than creating,
+  pushing, reading, counting, reserving, moving and releasing it. That
+  was `k4_allpairs`' 4×.
+- **Reads in place.** A lambda loop over a local the body doesn't change
+  reads it without a share, and an element or field read (`ArrGet`,
+  `Field`) is *lent*, read without a retain or release, when nothing can
+  end or change what it reads while it is held (`crates/nir/src/lend.rs`;
+  the verifier re-proves every lent register). String literals are never
+  counted. `xs[i].f = v` and `xs[i].f += v` store the field in place
+  (`ArrSetField`), not by reading the element out and storing it back.
+  That was the retains.
+- **The C backend's loop and print shortcuts.** A range loop whose body
+  only pushes `false` becomes `fc_arr_append_false` (`ArrAppendFalse`),
+  one of plain int pushes reserves first (`ArrReserve`), and `print`
+  writes its pieces into one stack buffer (`PrintLine`), calling the C
+  backend's `__into` writer for a function returning one interpolation
+  (`Piece::Call`; `fastc_emit_c::writer_functions` says which, the one
+  addition outside `crates/nir`).
+
+Results (GCC 13.3.0 and Clang 18.1.3): 43 programs (three new:
+`narrow`, `pipeline` and `remap`), all lowered functions behaving as the
+C backend alone, in release and debug builds, and the parity test
+passing: allocations, frees, bytes and peak equal on every program, and
+retains and releases equal or fewer (on `records`, 18 retains and 30
+releases against 30 and 36). New tests corrupt lowered code: a push out
+of a narrowed array's range, an unproven push, a narrowed array summed,
+a register named lent that is moved out, and a field store naming a
+missing field or a value of the wrong type; each is refused. The three
+programs of section 16's table, every function in NIR, by hand, once:
+
+| Program | Allocations C / NIR | Bytes allocated C / NIR | Peak bytes C / NIR | Retains C / NIR |
+|---|---|---|---|---|
+| `bench/resources/record_pipeline.fc` | 82 / 82 | 54,708,392 / 54,708,392 | 4,727,752 / 4,727,752 | 0 / 0 |
+| `bench/resources/remap.fc` | 2,003 / 2,003 | 8,008,040,096 / 8,008,040,096 | 16,000,080 / 16,000,080 | 0 / 0 |
+| `bench/k4_allpairs.fc` | 2 / 2 | 32,808 / 32,808 | 32,808 / 32,808 | 0 / 0 |
+
+Reach is unchanged at **71 of 140**: this slice lowered nothing new.
+NIR still has neither RI1 fusion nor O4 reuse in place, so where those
+engage (the canonical-to-auto drops of ADR 0109's context) the C
+backend's program does less, and time is not compared.
 
 ## Consequences
 

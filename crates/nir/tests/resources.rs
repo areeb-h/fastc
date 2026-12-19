@@ -1,0 +1,141 @@
+//! Resource checks for NIR (ADR 0096 section 17, ADR 0109 RA8's start):
+//! the runtime's counters against the C backend's, narrowed arrays, lent
+//! registers and in-place field stores.
+
+mod common;
+use common::*;
+
+/// ADR 0109 section 7 (proposed), resource parity: with the runtime's
+/// counters, no program's NIR functions allocate more, allocate more
+/// bytes, hold more at once, or retain or release more than the C
+/// backend's. Output alone missed this: before `map` was sized to its
+/// source, `[int]` locals stored narrowed and lambda loops read locals in
+/// place, NIR allocated up to 4× the bytes.
+#[test]
+fn nir_uses_no_more_resources_than_the_c_backend() {
+    const KEYS: [&str; 6] = ["allocations", "frees", "bytes_allocated", "peak_live_bytes", "retains", "releases"];
+    let flags: &[&str] = &["-std=gnu11", "-ffp-contract=off", "-O1", "-w", "-DFC_RESOURCE_METRICS"];
+    let rt = runtime_with(flags, "rt-metrics");
+    // None for a program that ends in a panic, which reports nothing.
+    let counters = |run: &Run| -> Option<Vec<u64>> {
+        let line = run.stderr.lines().find_map(|l| l.strip_prefix("fastc_resources "))?.to_owned();
+        Some(KEYS.iter().map(|k| {
+            let at = line.find(&format!("\"{k}\":")).unwrap() + k.len() + 3;
+            line[at..].split([',', '}']).next().unwrap().parse().unwrap()
+        }).collect())
+    };
+    let (mut report, mut over) = (vec![], vec![]);
+    for (name, source) in programs().into_iter().filter(|(n, _)| !n.starts_with("panic_")) {
+        let file = format!("{name}.fc");
+        let prog = front(&source, &file);
+        let base = fastc_emit_c::emit(&prog, &file);
+        let lowered = mixed(&prog, &base, &mut |_| {});
+        let (c, n) = (build_and_run_with(&base, &format!("{name}-c-m"), flags, &rt), build_and_run_with(&lowered.c, &format!("{name}-nir-m"), flags, &rt));
+        assert_eq!(n.stdout, c.stdout, "{name}");
+        let (Some(c), Some(n)) = (counters(&c), counters(&n)) else {
+            assert_eq!((c.code, n.code), (Some(101), Some(101)), "{name}: counters missing");
+            continue;
+        };
+        for (k, (a, b)) in KEYS.iter().zip(c.iter().zip(&n)) {
+            if b > a {
+                over.push(format!("{name}: NIR's {k} is {b}, the C backend's {a}"));
+            }
+        }
+        report.push(format!("{name}: C {c:?}, NIR {n:?}"));
+    }
+    eprintln!("{}\n({})", report.join("\n"), KEYS.join(", "));
+    assert!(over.is_empty(), "{}", over.join("\n"));
+}
+
+/// The narrowing engages: every `[int]` local the C backend narrows in
+/// `narrow.fc` is narrowed in NIR, and a push the verifier can't prove in
+/// range is refused.
+#[test]
+fn narrowed_arrays_are_checked() {
+    use fastc_nir::{NTy, Narrow};
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "narrow").unwrap();
+    let prog = front(&source, "narrow.fc");
+    let lowered = |name: &str| {
+        let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+        let f = lower(&prog, index).unwrap();
+        verify(&f, &prog).unwrap();
+        f
+    };
+    for (name, want) in [("pairs", Narrow::U16), ("small", Narrow::I8), ("bytes", Narrow::U8), ("wide", Narrow::U32)] {
+        let f = lowered(name);
+        assert!(f.regs.contains(&NTy::ArrNarrow(want)), "{name}: no {want:?} array in\n{f}");
+    }
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+    let f = lowered("bytes");
+    let (b, i) = find(&f, |op| matches!(op, Op::ArrPush(..)))[0];
+    let Op::ArrPush(a, _) = f.blocks[b].insts[i].op else { unreachable!() };
+    // A pushed value one past the range: `% 257` into bytes.
+    let mut g = f.clone();
+    let Op::ArrPush(_, v) = g.blocks[b].insts[i].op else { unreachable!() };
+    let k = find(&g, |op| matches!(op, Op::Bin(BinOp::Mod, ..))).into_iter().find_map(|(bb, ii)| match g.blocks[bb].insts[ii] {
+        fastc_nir::Inst { dst: Some(d), op: Op::Bin(_, _, k, _), .. } if d == v => Some(k),
+        _ => None,
+    }).unwrap();
+    for inst in g.blocks.iter_mut().flat_map(|b| &mut b.insts) {
+        if inst.dst == Some(k) {
+            inst.op = Op::Const(257);
+        }
+    }
+    refuse(g, "a remainder out of range", "isn't proven in its range");
+    // A value that isn't a constant or a remainder: the loop counter.
+    let mut g = f.clone();
+    let counter = find(&g, |op| matches!(op, Op::Bin(BinOp::Mod, ..))).into_iter().find_map(|(bb, ii)| match g.blocks[bb].insts[ii].op {
+        Op::Bin(_, x, _, _) => Some(x),
+        _ => None,
+    }).unwrap();
+    g.blocks[b].insts[i].op = Op::ArrPush(a, counter);
+    refuse(g, "an unproven value", "isn't proven in its range");
+    // The narrowed array read as 64-bit, by `sum`.
+    let mut g = f.clone();
+    let r = fresh(&mut g, NTy::I64);
+    g.blocks[b].insts.insert(i + 1, inst(r, Op::ArrSum(a)));
+    refuse(g, "a narrowed array summed", "the narrowed array");
+}
+
+/// Lent registers and in-place field stores are re-proved: a register the
+/// IR moves out can't be read in place, and a field store names a field
+/// of the element type with a value of the field's type.
+#[test]
+fn the_verifier_refuses_lent_and_field_store_errors() {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "records").unwrap();
+    let prog = front(&source, "records.fc");
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+    let fns: Vec<NFn> = (0..prog.fns.len()).filter_map(|i| lower(&prog, i).ok()).collect();
+    for f in &fns {
+        verify(f, &prog).unwrap();
+    }
+    // An element read whose value is moved out (stored or returned): not
+    // lent, and naming it lent is refused.
+    let (f, x) = fns.iter().find_map(|f| {
+        let x = f.blocks.iter().flat_map(|b| &b.insts).find_map(|i| match (i.dst, &i.op) {
+            (Some(d), Op::ArrGet(..) | Op::Field(..)) if f.ty(d).is_ref() && !f.lent.contains(&d) => Some(d),
+            _ => None,
+        })?;
+        Some((f, x))
+    }).expect("a read that isn't lent");
+    let mut g = f.clone();
+    g.lent.push(x);
+    refuse(g, "a register named lent that isn't", "lent");
+    // `items[0].qty = 10` stored in place: a field past the record's, and
+    // a value of another type.
+    let f = fns.iter().find(|f| !find(f, |op| matches!(op, Op::ArrSetField(..))).is_empty()).expect("an in-place field store");
+    let (b, i) = find(f, |op| matches!(op, Op::ArrSetField(..)))[0];
+    let Op::ArrSetField(a, x, k, v, from_end, c) = f.blocks[b].insts[i].op.clone() else { unreachable!() };
+    let mut g = f.clone();
+    g.blocks[b].insts[i].op = Op::ArrSetField(a, x, 99, v, from_end, c);
+    refuse(g, "a field that isn't there", "no field");
+    let mut g = f.clone();
+    g.blocks[b].insts[i].op = Op::ArrSetField(a, x, k, a, from_end, c);
+    refuse(g, "a value of the wrong type", "expected");
+}

@@ -1,7 +1,9 @@
 # ADR 0109: Resource-aware computing: one model for streams, budgets and allocation
 
-- **Status:** Proposed 2026-12-19. Design only: nothing here is
-  implemented, and no syntax is proposed (section 9).
+- **Status:** Proposed 2026-12-19. Design only, and no syntax is
+  proposed (section 9). The one piece begun: section 7's counter checks
+  run for NIR in `cargo test -p fastc_nir` (ADR 0096 section 17), the
+  start of RA8; its other checks are not.
 - **Date:** 2026-12-19
 - **Numbering:** 0109 was left free on every branch for this ADR (ADR
   0115's numbering note); main's highest ADR is 0115.

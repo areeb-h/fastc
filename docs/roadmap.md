@@ -273,7 +273,8 @@ Next:
 - C2 scheduler and HTTP integration, followed by C4 and C3 under ADR 0107;
 - HTTP hardening tests and per-worker output budgets;
 - PG2, DB7, T4 (pending ADR 0101's acceptance), SH4c/SH4d, NB0 builtins
-  (done on a branch, 2026-12-19: ADR 0096 section 16).
+  (done on a branch, 2026-12-19: ADR 0096 section 16) and NB0 resource
+  parity (done on a branch, 2026-12-19: section 17).
 
 ## Progress at v0.2.8 (2026-12-16)
 
@@ -462,9 +463,15 @@ loops and `print` of several values; 61 of 128. Without the C backend's
 fusion and reuse in place, NIR's loops ran up to about 1.5× slower where
 those apply (informal). The builtins slice (section 16) adds rounding,
 `abs`, `min`, `max`, `sum`, `contains`, `repeat`, `take` and slices; 71 of
-140 (the examples grew). Output matches, but resource counts don't yet:
+140 (the examples grew). Output matched, but resource counts didn't:
 more bytes allocated and retains than the C backend on the resource
-benchmarks, which ADR 0109's proposed parity rule would refuse.
+benchmarks, which ADR 0109's proposed parity rule would refuse. Section 17
+closes that gap with the C backend's own savings (sized arrays, narrowed
+`[int]` locals, reads and field stores in place, its print and loop
+shortcuts): on every test program allocations, bytes and peak are equal
+and retains and releases equal or fewer, checked by a test, and the three
+resource benchmarks match on every counter. Fusion, reuse in place and time
+are not yet compared.
 NB-B ([ADR 0104](adr/0104-parallel-release-builds.md)) measured splitting a
 program's C into parallel units (3.2 s at four units, but its programs ran
 5–8% slower) against GCC's own parallel link-time optimization (2.65 s, no

@@ -1,0 +1,13 @@
+# ADR 0067 O4's example, smaller: an array remapped again and again.
+fn main() {
+    mut xs = [1.0].repeat(100000)
+    for _ in 0..20 {
+        xs = xs.map(x => x * 0.5 + 1.0)
+    }
+    print(xs[0], xs.count())
+    mut names = ["a", "b"]
+    for _ in 0..3 {
+        names = names.map(s => "{s}{s}")
+    }
+    print(names[1])
+}

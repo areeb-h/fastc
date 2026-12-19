@@ -112,6 +112,10 @@ struct Lower<'a> {
     /// The owned arrays each enclosing block releases when it ends.
     scopes: Vec<Vec<Reg>>,
     line: u32,
+    /// `[int]` locals stored narrowed ([`NTy::ArrNarrow`]).
+    narrow: HashMap<LocalId, Narrow>,
+    /// The functions the C backend gives an `__into` version.
+    writers: std::collections::HashSet<usize>,
 }
 
 /// Lower `prog.fns[index]`, or say why it is outside the subset.
@@ -130,13 +134,20 @@ pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
     let mut l = Lower {
         prog,
         f,
-        out: NFn { hir: index, name: f.name.clone(), regs: vec![], params: vec![], param_names: vec![], ret, err, blocks: vec![] },
+        out: NFn { hir: index, name: f.name.clone(), regs: vec![], params: vec![], param_names: vec![], ret, err, blocks: vec![], lent: vec![] },
         locals: HashMap::new(),
         cur: None,
         loops: vec![],
         ranges: vec![],
         scopes: vec![],
         line: f.line as u32,
+        // The C backend's narrowed `[int]` locals, from the same checker
+        // analysis with the same inputs (`fastc_emit_c`'s `stmt.rs`).
+        writers: fastc_emit_c::writer_functions(prog),
+        narrow: {
+            let local_mut: Vec<bool> = f.locals.iter().map(|l| l.mutable).collect();
+            fastc_check::analysis::narrow_local_arrays(f, &local_mut).into_iter().filter_map(|(id, s)| Some((id, Narrow::of(s)?))).collect()
+        },
     };
     for &p in &f.params {
         let local = &f.locals[p];
@@ -155,6 +166,7 @@ pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
     if l.cur.is_some() {
         l.term(if ret.is_none() { Term::Ret(None) } else { Term::Unreachable });
     }
+    l.out.lent = crate::lend::lent(&l.out);
     Ok(l.out)
 }
 
@@ -207,6 +219,7 @@ impl Lower<'_> {
         }
         let local = &self.f.locals[id];
         let Some(t) = ret_ty(self.prog, &local.ty) else { return no(format!("local `{}` of type {:?}", local.name, local.ty)) };
+        let t = self.narrow.get(&id).map_or(t, |&n| NTy::ArrNarrow(n));
         let r = self.reg(t);
         self.locals.insert(id, r);
         Ok(r)
@@ -250,7 +263,18 @@ impl Lower<'_> {
             HStmtKind::Let { local, value } | HStmtKind::Assign { local, value } if self.is_ref(&self.f.locals[*local].ty) => {
                 // The new value is owned before the old one is released:
                 // `xs = xs` shares, then releases, then moves.
-                let v = self.arr_expr(value)?;
+                let v = match (&value.kind, self.narrow.get(local)) {
+                    // A narrowed local's literal is built narrowed.
+                    (HExprKind::Array(items), Some(&n)) => {
+                        let r = self.literal(NTy::ArrNarrow(n), items.len());
+                        for item in items {
+                            let x = self.elem(item)?;
+                            self.emit(None, Op::ArrPush(r, x));
+                        }
+                        ArrVal { reg: r, temp: true }
+                    }
+                    _ => self.arr_expr(value)?,
+                };
                 let src = self.owned(v);
                 let r = self.local(*local)?;
                 if matches!(s.kind, HStmtKind::Assign { .. }) {
@@ -276,45 +300,36 @@ impl Lower<'_> {
             HStmtKind::Expr(e) => match &e.kind {
                 HExprKind::Builtin(Builtin::Print(out), args) => {
                     let fd = match out { Out::Stdout => 1, Out::Stderr => 2 };
-                    if args.len() > 1 {
-                        // The C backend's line: each value as `print` writes
-                        // it, separated by spaces.
-                        let mut pieces = vec![];
-                        let mut held = vec![];
-                        for (k, a) in args.iter().enumerate() {
-                            if k > 0 {
-                                pieces.push(Piece::Lit(" ".into()));
-                            }
-                            let r = if a.ty == Ty::Str {
-                                let v = self.arr_expr(a)?;
-                                held.push(v);
-                                v.reg
-                            } else if matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool) {
-                                self.expr(a)?
-                            } else {
-                                return no(format!("print of {:?}", a.ty));
-                            };
-                            pieces.push(Piece::Val(r, None));
+                    // One int is written as it is; anything else is
+                    // formatted into one line on the stack, an interpolated
+                    // argument's pieces straight into it, as the C backend
+                    // does: no string is made for the line.
+                    if let [a] = args.as_slice() {
+                        if a.ty == Ty::Int {
+                            let v = self.expr(a)?;
+                            self.emit(None, Op::PrintInt(fd, v));
+                            return Ok(());
                         }
-                        let line = self.def(NTy::Str, Op::Interp(pieces));
-                        for v in held {
-                            self.done(v);
-                        }
-                        self.emit(None, Op::Print(fd, line));
-                        self.emit(None, Op::Release(line));
-                        return Ok(());
                     }
-                    let [a] = args.as_slice() else { return no("print of nothing") };
-                    if a.ty == Ty::Str {
-                        let v = self.arr_expr(a)?;
-                        self.emit(None, Op::Print(fd, v.reg));
-                        self.done(v);
-                    } else {
-                        if !matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool) {
-                            return no(format!("print of {:?}", a.ty));
+                    if args.is_empty() {
+                        return no("print of nothing");
+                    }
+                    let mut items = vec![];
+                    for (k, a) in args.iter().enumerate() {
+                        if k > 0 {
+                            items.push((None, " ", None));
                         }
-                        let v = self.expr(a)?;
-                        self.emit(None, if a.ty == Ty::Int { Op::PrintInt(fd, v) } else { Op::Print(fd, v) });
+                        match &a.kind {
+                            HExprKind::Interp(ps) => items.extend(Self::items(ps)),
+                            _ if matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str) => items.push((Some(a), "", None)),
+                            _ => return no(format!("print of {:?}", a.ty)),
+                        }
+                    }
+                    let mut held = vec![];
+                    let pieces = self.line(&items, &mut held)?;
+                    self.emit(None, Op::PrintLine(fd, pieces));
+                    for v in held {
+                        self.done(v);
                     }
                 }
                 HExprKind::Call(..) if self.is_ref(&e.ty) => {

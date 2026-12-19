@@ -16,7 +16,7 @@ impl Lower<'_> {
             HExprKind::Local(id) => ArrVal { reg: self.local(*id)?, temp: false },
             HExprKind::Call(..) => temp(self.call(e, Some(t))?.expect("a call with a result")),
             HExprKind::Array(items) => {
-                let r = self.def(t, Op::ArrNew);
+                let r = self.literal(t, items.len());
                 for item in items {
                     let v = self.elem(item)?;
                     self.emit(None, Op::ArrPush(r, v));
@@ -25,26 +25,8 @@ impl Lower<'_> {
             }
             HExprKind::Str(text) => temp(self.def(NTy::Str, Op::Str(text.clone()))),
             HExprKind::Interp(pieces) => {
-                let mut out = vec![];
                 let mut held = vec![];
-                for p in pieces {
-                    match p {
-                        HPiece::Lit(text) => out.push(Piece::Lit(text.clone())),
-                        HPiece::Hole(h, spec) => {
-                            let spec = spec.map(|s| Spec { align: s.align, width: s.width, prec: s.prec });
-                            let r = if h.ty == Ty::Str {
-                                let v = self.arr_expr(h)?;
-                                held.push(v);
-                                v.reg
-                            } else if matches!(h.ty, Ty::Int | Ty::Float | Ty::Bool) {
-                                self.expr(h)?
-                            } else {
-                                return no(format!("interpolating a {:?}", h.ty));
-                            };
-                            out.push(Piece::Val(r, spec));
-                        }
-                    }
-                }
+                let out = self.line(&Self::items(pieces), &mut held)?;
                 let r = self.def(NTy::Str, Op::Interp(out));
                 for v in held {
                     self.done(v);
@@ -73,6 +55,84 @@ impl Lower<'_> {
                 None => return no(format!("the array builtin {b:?}")),
             },
             other => return no(format!("array expression {}", variant(&format!("{other:?}")))),
+        })
+    }
+
+    /// A new array for a literal of `n` elements, sized for them as the
+    /// C backend sizes it.
+    pub(super) fn literal(&mut self, t: NTy, n: usize) -> Reg {
+        if n == 0 {
+            return self.def(t, Op::ArrNew);
+        }
+        let n = self.def(NTy::I64, Op::Const(n as i64));
+        self.def(t, Op::ArrNewCap(n))
+    }
+
+    /// The pieces of one line or string, in order: holes are evaluated in
+    /// order, a string hole held in `held` until the caller is done with
+    /// the pieces. A hole that calls a function with an `__into` version
+    /// is written through it ([`Piece::Call`]), as the C backend writes
+    /// it, when no later hole could do anything (each is a literal or a
+    /// local): the call runs when the pieces are formatted, after the
+    /// holes before it were evaluated, as in the C backend.
+    pub(super) fn line(&mut self, items: &[(Option<&HExpr>, &str, Option<Spec>)], held: &mut Vec<ArrVal>) -> R<Vec<Piece>> {
+        let quiet = |e: &HExpr| matches!(e.kind, HExprKind::Local(_) | HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_));
+        let mut out = vec![];
+        for (k, (hole, text, spec)) in items.iter().enumerate() {
+            let Some(h) = hole else {
+                out.push(Piece::Lit((*text).to_owned()));
+                continue;
+            };
+            let later_quiet = items[k + 1..].iter().all(|(h, ..)| h.is_none_or(quiet));
+            match &h.kind {
+                HExprKind::Call(index, args)
+                    if spec.is_none()
+                        && later_quiet
+                        && h.ty == Ty::Str
+                        && self.writers.contains(index)
+                        && self.prog.fns[*index].errs.is_none()
+                        && args.iter().all(|a| matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str)) =>
+                {
+                    if !callable(self.prog, &self.prog.fns[*index]) {
+                        return no(format!("a call to `{}`, outside the subset", self.prog.fns[*index].name));
+                    }
+                    let mut regs = vec![];
+                    for a in args {
+                        regs.push(self.value(a, held)?);
+                    }
+                    out.push(Piece::Call(*index, regs));
+                }
+                _ => {
+                    let r = self.value(h, held)?;
+                    out.push(Piece::Val(r, *spec));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// An interpolation's pieces as [`Self::line`]'s items.
+    pub(super) fn items(pieces: &[HPiece]) -> Vec<(Option<&HExpr>, &str, Option<Spec>)> {
+        pieces
+            .iter()
+            .map(|p| match p {
+                HPiece::Lit(text) => (None, text.as_str(), None),
+                HPiece::Hole(h, spec) => (Some(h), "", spec.map(|s| Spec { align: s.align, width: s.width, prec: s.prec })),
+            })
+            .collect()
+    }
+
+    /// An int, float, bool or string to format; a string is held in
+    /// `held`.
+    pub(super) fn value(&mut self, h: &HExpr, held: &mut Vec<ArrVal>) -> R<Reg> {
+        Ok(if h.ty == Ty::Str {
+            let v = self.arr_expr(h)?;
+            held.push(v);
+            v.reg
+        } else if matches!(h.ty, Ty::Int | Ty::Float | Ty::Bool) {
+            self.expr(h)?
+        } else {
+            return no(format!("formatting a {:?}", h.ty));
         })
     }
 
@@ -225,13 +285,15 @@ impl Lower<'_> {
                 self.emit(None, Op::SetField(target, k, v));
             }
             (Some((i, check)), Some(k)) => {
-                let elt = self.def(whole, Op::ArrGet(target, i, from_end, check));
+                // Stored in place, as the C backend stores it; a compound
+                // store reads the old field through the element, lent.
                 if let Some(op) = op {
+                    let elt = self.def(whole, Op::ArrGet(target, i, from_end, check));
                     let old = self.def(et, Op::Field(elt, k));
+                    self.emit(None, Op::Release(elt));
                     v = self.arith(op, old, v, &value.ty)?;
                 }
-                self.emit(None, Op::SetField(elt, k, v));
-                self.emit(None, Op::ArrSet(target, i, elt, from_end, check));
+                self.emit(None, Op::ArrSetField(target, i, k, v, from_end, check));
             }
             (None, None) => unreachable!("a path has a step"),
         }

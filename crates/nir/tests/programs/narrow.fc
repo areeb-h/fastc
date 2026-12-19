@@ -1,0 +1,46 @@
+# `[int]` locals the C backend stores narrowed: NIR stores them the same
+# way, and re-proves each push's range.
+
+fn pairs(n: int) -> int {
+    mut pts: [int] = []
+    for i in 0..n {
+        pts.push(i * 2654435761 % 1000)
+    }
+    mut total = 0
+    for i in 0..n {
+        for j in i + 1..n {
+            total += (pts[i] - pts[j]).abs()
+        }
+    }
+    return total
+}
+
+fn small() -> int {
+    mut a = [3, -7, 100]
+    a.push(-128)
+    a.push(127)
+    return a[0] + a[1] + a[2] + a[3] + a[-1]
+}
+
+fn bytes(n: int) -> int {
+    mut b: [int] = []
+    for i in 0..n {
+        b.push(i % 256)
+    }
+    return b[n - 1] + b[0]
+}
+
+fn wide(n: int) -> int {
+    mut w: [int] = []
+    for i in 0..n {
+        w.push(i * 7919 % 100000)
+    }
+    return w[n - 1]
+}
+
+fn main() {
+    print(pairs(2000))
+    print(small())
+    print(bytes(1000))
+    print(wide(500))
+}

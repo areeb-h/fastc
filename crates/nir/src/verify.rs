@@ -135,15 +135,36 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     want_dst(Some(NTy::I64))?;
                 }
                 Op::Str(_) => want_dst(Some(NTy::Str))?,
-                Op::Interp(pieces) => {
-                    for p in pieces {
-                        if let Piece::Val(r, _) = p {
-                            if !matches!(ty(*r), NTy::I64 | NTy::F64 | NTy::Bool | NTy::Str) {
-                                return bad(format!("{at}: interpolating {:?}", ty(*r)));
-                            }
+                Op::Interp(pieces) | Op::PrintLine(_, pieces) => {
+                    if let Op::PrintLine(fd, _) = &i.op {
+                        if !matches!(fd, 1 | 2) {
+                            return bad(format!("{at}: print to fd {fd}"));
                         }
                     }
-                    want_dst(Some(NTy::Str))?;
+                    for p in pieces {
+                        match p {
+                            Piece::Val(r, _) if !matches!(ty(*r), NTy::I64 | NTy::F64 | NTy::Bool | NTy::Str) => {
+                                return bad(format!("{at}: interpolating {:?}", ty(*r)));
+                            }
+                            Piece::Call(index, args) => {
+                                let Some(callee) = prog.fns.get(*index) else { return bad(format!("{at}: no function {index}")) };
+                                let writes = crate::lower::callable(prog, callee)
+                                    && callee.errs.is_none()
+                                    && callee.ret == fastc_check::hir::Ty::Str
+                                    && fastc_emit_c::writer_functions(prog).contains(index);
+                                if !writes {
+                                    return bad(format!("{at}: `{}` has no `__into` version to write through", callee.name));
+                                }
+                                let params: Vec<NTy> = callee.params.iter().map(|&p| crate::lower::param_ty(prog, &callee.locals[p].ty).unwrap()).collect();
+                                let got: Vec<NTy> = args.iter().map(|&a| ty(a)).collect();
+                                if params != got {
+                                    return bad(format!("{at}: `{}` takes {params:?}, given {got:?}", callee.name));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    want_dst(if matches!(i.op, Op::PrintLine(..)) { None } else { Some(NTy::Str) })?;
                 }
                 Op::Text(t, args) => {
                     let Some((params, result)) = text_sig(*t) else { return bad(format!("{at}: string method {t:?} isn't in NIR")) };
@@ -247,6 +268,20 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                         return bad(format!("{at}: a new array not stored in an array register"));
                     }
                 }
+                Op::ArrNewCap(n) => {
+                    all(&[*n], NTy::I64)?;
+                    if !i.dst.is_some_and(|d| ty(d).is_arr()) {
+                        return bad(format!("{at}: a new array not stored in an array register"));
+                    }
+                }
+                Op::ArrReserve(a, s, e, _) | Op::ArrAppendFalse(a, s, e, _) => {
+                    let el = arr(*a)?;
+                    all(&[*s, *e], NTy::I64)?;
+                    want_dst(None)?;
+                    if matches!(i.op, Op::ArrAppendFalse(..)) && el != NTy::Bool {
+                        return bad(format!("{at}: appending false to an array of {el:?}"));
+                    }
+                }
                 Op::ArrPush(a, v) => {
                     let e = arr(*a)?;
                     all(&[*v], e)?;
@@ -256,6 +291,16 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     let e = arr(*a)?;
                     all(&[*x], NTy::I64)?;
                     all(&[*v], e)?;
+                    want_dst(None)?;
+                    if *from_end && *c != Check::Checked {
+                        return bad(format!("{at}: no rule proves an index from the end"));
+                    }
+                }
+                Op::ArrSetField(a, x, k, v, from_end, c) => {
+                    let NTy::Rec(id) = arr(*a)? else { return bad(format!("{at}: {a} holds no records")) };
+                    let Some(&t) = rec_fields(prog, id).expect("checked above").get(*k) else { return bad(format!("{at}: no field {k}")) };
+                    all(&[*x], NTy::I64)?;
+                    all(&[*v], t)?;
                     want_dst(None)?;
                     if *from_end && *c != Check::Checked {
                         return bad(format!("{at}: no rule proves an index from the end"));
@@ -356,14 +401,21 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
     takes(f, &cfg)?;
     definite_assignment(f, &cfg)?;
     ownership(f, &cfg)?;
+    narrowed(f)?;
+    crate::lend::check(f).map_err(|e| VerifyError(format!("lent: {e}")))?;
     for (bi, b) in f.blocks.iter().enumerate() {
         for (ii, i) in b.insts.iter().enumerate() {
             let proved = match &i.op {
                 Op::Bin(_, _, _, Check::Proven(rule @ Rule::RangeStep { .. })) => prove(f, &cfg, Block(bi as u32), ii, rule),
-                Op::ArrGet(_, _, _, Check::Proven(rule @ Rule::InBounds { .. })) | Op::ArrSet(_, _, _, _, Check::Proven(rule @ Rule::InBounds { .. })) => {
+                Op::ArrGet(_, _, _, Check::Proven(rule @ Rule::InBounds { .. }))
+                | Op::ArrSet(_, _, _, _, Check::Proven(rule @ Rule::InBounds { .. }))
+                | Op::ArrSetField(_, _, _, _, _, Check::Proven(rule @ Rule::InBounds { .. })) => {
                     in_bounds(f, &cfg, Block(bi as u32), ii, rule)
                 }
-                Op::Bin(_, _, _, Check::Proven(_)) | Op::ArrGet(_, _, _, Check::Proven(_)) | Op::ArrSet(_, _, _, _, Check::Proven(_)) => {
+                Op::Bin(_, _, _, Check::Proven(_))
+                | Op::ArrGet(_, _, _, Check::Proven(_))
+                | Op::ArrSet(_, _, _, _, Check::Proven(_))
+                | Op::ArrSetField(_, _, _, _, _, Check::Proven(_)) => {
                     bad("the rule doesn't apply to this operation")
                 }
                 _ => Ok(()),
@@ -378,7 +430,15 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
 pub fn used(op: &Op) -> Vec<Reg> {
     match op {
         Op::Const(_) | Op::Bool(_) | Op::Float(_) | Op::ArrNew | Op::Str(_) => vec![],
-        Op::Interp(pieces) => pieces.iter().filter_map(|p| match p { Piece::Val(r, _) => Some(*r), Piece::Lit(_) => None }).collect(),
+        Op::ArrNewCap(n) => vec![*n],
+        Op::Interp(pieces) | Op::PrintLine(_, pieces) => pieces
+            .iter()
+            .flat_map(|p| match p {
+                Piece::Val(r, _) => vec![*r],
+                Piece::Call(_, args) => args.clone(),
+                Piece::Lit(_) => vec![],
+            })
+            .collect(),
         Op::Text(_, args) => args.clone(),
         Op::Copy(a) | Op::Neg(a, _) | Op::BitNot(a) | Op::Not(a) | Op::PrintInt(_, a) | Op::Print(_, a) => vec![*a],
         Op::FNeg(a) | Op::FAbs(a) | Op::FSqrt(a) | Op::IntToFloat(a) | Op::FloatToInt(a) => vec![*a],
@@ -388,11 +448,13 @@ pub fn used(op: &Op) -> Vec<Reg> {
         Op::ArrSlice(a, lo, hi) => [Some(*a), Some(*lo), *hi].into_iter().flatten().collect(),
         Op::ArrShare(a) | Op::Move(a) | Op::Release(a) => vec![*a],
         Op::ArrPush(a, v) => vec![*a, *v],
+        Op::ArrReserve(a, s, e, _) | Op::ArrAppendFalse(a, s, e, _) => vec![*a, *s, *e],
         Op::ArrSet(a, i, v, _, _) => vec![*a, *i, *v],
         Op::RecNew(vals) => vals.clone(),
         Op::ToInt(a) | Op::TakeOk(a) | Op::TakeErr(a) => vec![*a],
         Op::Field(a, _) => vec![*a],
         Op::SetField(a, _, v) => vec![*a, *v],
+        Op::ArrSetField(a, i, _, v, _, _) => vec![*a, *i, *v],
         Op::Bin(_, a, b, _) | Op::Cmp(_, a, b) => vec![*a, *b],
         Op::Call(_, args) => args.clone(),
         Op::ArrLen(a) => vec![*a],
@@ -538,7 +600,7 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
             };
             match &i.op {
                 // A string, array or record pushed or stored is moved in.
-                Op::ArrPush(a, v) | Op::ArrSet(a, _, v, ..) | Op::SetField(a, _, v) => {
+                Op::ArrPush(a, v) | Op::ArrSet(a, _, v, ..) | Op::ArrSetField(a, _, _, v, ..) | Op::SetField(a, _, v) => {
                     owned(*a, &live, "changes")?;
                     if f.ty(*v).is_ref() {
                         owned(*v, &live, "moves into an array")?;
@@ -547,6 +609,7 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
                         need(*v, &live)?;
                     }
                 }
+                Op::ArrReserve(a, ..) | Op::ArrAppendFalse(a, ..) => owned(*a, &live, "changes")?,
                 Op::Release(a) => {
                     owned(*a, &live, "releases")?;
                     live.remove(a);
@@ -624,6 +687,58 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
         }
     }
     debug_assert!((0..n).all(|b| !cfg.reachable[b] || done[b]));
+    Ok(())
+}
+
+/// A narrowed `[int]` ([`NTy::ArrNarrow`]) holds smaller integers than
+/// an `[int]`, so nothing may read it as one: it is used only by a push,
+/// an indexed read, its count, a move and its release, and a parameter
+/// or a result type can't be narrowed (so calls and returns are out).
+/// Every value pushed into it is in its range, by its only definition: a
+/// constant in the range, or `x % k` for a constant `k >= 1` whose
+/// `k - 1` is in the range (the runtime's remainder is in `0..k`).
+fn narrowed(f: &NFn) -> R {
+    let narrow = |r: Reg| match f.ty(r) {
+        NTy::ArrNarrow(n) => Some(n),
+        _ => None,
+    };
+    // The only instruction that sets `r`, if there is exactly one.
+    let only_def = |r: Reg| -> Option<&Op> {
+        let mut defs = f.blocks.iter().flat_map(|b| &b.insts).filter(|i| i.dst == Some(r));
+        let one = defs.next()?;
+        defs.next().is_none().then_some(&one.op)
+    };
+    let constant = |r: Reg| match (f.params.contains(&r), only_def(r)) {
+        (false, Some(Op::Const(c))) => Some(*c),
+        _ => None,
+    };
+    for (bi, b) in f.blocks.iter().enumerate() {
+        for (ii, i) in b.insts.iter().enumerate() {
+            let at = format!("b{bi}[{ii}]");
+            match &i.op {
+                Op::ArrPush(a, v) => {
+                    let Some(n) = narrow(*a) else { continue };
+                    let (lo, hi) = n.range();
+                    let fits = !f.params.contains(v)
+                        && match only_def(*v) {
+                            Some(Op::Const(c)) => (lo..=hi).contains(c),
+                            Some(Op::Bin(BinOp::Mod, _, k, _)) => constant(*k).is_some_and(|k| k >= 1 && lo <= 0 && k - 1 <= hi),
+                            _ => false,
+                        };
+                    if !fits {
+                        return bad(format!("{at}: a value pushed into a {n:?} array isn't proven in its range"));
+                    }
+                }
+                Op::ArrNew | Op::ArrNewCap(_) | Op::ArrGet(..) | Op::ArrLen(_) | Op::Release(_) | Op::ArrReserve(..) => {}
+                Op::Move(a) if i.dst.is_some_and(|d| narrow(d) == narrow(*a)) => {}
+                op => {
+                    if let Some(r) = used(op).into_iter().chain(i.dst).find(|&r| narrow(r).is_some()) {
+                        return bad(format!("{at}: the narrowed array {r} used by {op:?}"));
+                    }
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -748,7 +863,7 @@ fn source_at(f: &NFn, cfg: &Cfg, mut r: Reg) -> Option<(Block, usize)> {
 fn in_bounds(f: &NFn, cfg: &Cfg, at: Block, index: usize, rule: &Rule) -> R {
     let Rule::InBounds { bound: e, guard, body } = *rule else { return bad("not an index rule") };
     let (arr, v) = match f.block(at).insts[index].op {
-        Op::ArrGet(arr, v, false, _) | Op::ArrSet(arr, v, _, false, _) => (arr, v),
+        Op::ArrGet(arr, v, false, _) | Op::ArrSet(arr, v, _, false, _) | Op::ArrSetField(arr, v, _, _, false, _) => (arr, v),
         _ => return bad("not an index from the start"),
     };
     if (guard.0 as usize) >= f.blocks.len() || (body.0 as usize) >= f.blocks.len() {

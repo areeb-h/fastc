@@ -1,0 +1,17 @@
+# ADR 0059's RI1 example, smaller: filter, map and sum over records.
+type Tx(amount: int, approved: bool)
+
+fn main() {
+    n = 20000
+    mut txs: [Tx] = []
+    for i in 0..n {
+        txs.push(Tx(amount: i % 1000, approved: i % 3 != 0))
+    }
+    mut total = 0
+    for pass in 0..5 {
+        total += txs.filter(t => t.approved).map(t => t.amount).sum() + pass
+    }
+    print(total)
+    print(txs.any(t => t.amount == 999), txs.all(t => t.amount < 1000))
+    print(txs.reduce(0, (acc, t) => acc + t.amount))
+}
