@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- A stack overflow in a release or `--fast` build ends with
+  `panic: stack overflow` on stderr and exit status 101, after the lines
+  already printed, instead of a bare SIGSEGV (next-batches 6.8,
+  runtime/src/stack.c). Any other memory fault prints a line and keeps
+  the signal's default action. `fastc test` names the overflow in debug
+  builds too, where AddressSanitizer reports it.
+
 ## 0.2.11 — 2026-12-19
 
 ### Security

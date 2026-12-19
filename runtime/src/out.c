@@ -93,6 +93,7 @@ usize fc_fmt_i64(char out[21], i64 v) {
 /* The browser build's host reads a run's output when it returns. */
 void fc_out_init(void) {}
 void fc_out_flush(void) {}
+void fc_out_flush_signal(void) {}
 static void out_line(int fd, const char *p, usize n) {
     FILE *f = fd == 1 ? stdout : stderr;
     fwrite(p, 1, n, f);
@@ -195,6 +196,16 @@ void fc_out_flush(void) {
     FENCE();
     out_busy = 0;
     out_due = 0;
+}
+
+/* The pending lines, from a signal handler that ends the program (a
+ * stack overflow, stack.c): only when the program wasn't changing the
+ * buffer, so a line half copied is never written. */
+void fc_out_flush_signal(void) {
+    if (out_busy) return;
+    int saved = errno;
+    out_drain();
+    errno = saved;
 }
 
 /* C's stdout writes through, so text a C function prints is never held

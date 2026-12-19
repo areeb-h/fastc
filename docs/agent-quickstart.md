@@ -74,7 +74,8 @@ Single quotes make a byte, not a string (Preview, ADR 0082): `'a'` is a `byte`, 
 literals take their type from context, so `v: u64 = 0` and `v * 10` need no `.to(u64)`.
 Numbers have `a.min(b)` and `a.max(b)` (Preview, ADR 0092): methods, not functions, so
 `at.max(0).min(n)` clamps; the other value takes the receiver's type, ties give the receiver, NaN panics.
-Integer `+`, `-` and `*` panic on overflow. For hashing and random numbers, `a.wrapping_add(b)`, `a.wrapping_sub(b)`,
+Recursion too deep ends the program: release and `--fast` builds print `panic: stack overflow` and exit 101, debug builds
+print AddressSanitizer's `stack-overflow` report, and `fastc test` names it in both. Integer `+`, `-` and `*` panic on overflow. For hashing and random numbers, `a.wrapping_add(b)`, `a.wrapping_sub(b)`,
 `a.wrapping_mul(b)` and `a.wrapping_neg()` (experimental, ADR 0115) give the result modulo 2^bits of the receiver's type
 (two's complement for signed ones) and never panic: `h = (h ^ b.to(u64)).wrapping_mul(1099511628211)` is FNV-1a.
 Use named or positional record constructors. Do not mix them.

@@ -224,6 +224,11 @@ void fc_rt_init_release(void);
 int fc_rt_finish_release(int code);
 void fc_rt_init(bool debug); /* debug: all memory goes through a leak tracker */
 int  fc_rt_finish(int code); /* debug: any leak exits 70 */
+/* Release and --fast builds (stack.c): a stack overflow ends the program
+ * with a message and exit status 101, as a panic does; any other memory
+ * fault keeps the signal's default action. Debug builds leave faults to
+ * AddressSanitizer. At the start of main. */
+void fc_stack_guard_init(void);
 
 /* Optional single-threaded research counters. All translation units must
  * agree on FC_OWNERSHIP_METRICS. Counts saturate rather than wrap.
@@ -965,6 +970,7 @@ void   fc_buf_drop(FcBuf *b);
 extern usize fc_out_pending;
 void   fc_out_init(void);   /* at the start of main */
 void   fc_out_flush(void);
+void   fc_out_flush_signal(void); /* from a fault handler: write(2) only */
 static inline void fc_out_sync(void) { if (fc_out_pending) fc_out_flush(); }
 void   fc_out_line(FcBuf *b, int fd);   /* b and a newline; consumes b */
 void   fc_out_int_line(i64 v, int fd);  /* `print(n)` for an int */

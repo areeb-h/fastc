@@ -894,6 +894,7 @@ static void test_resource_metrics(void) {
 #include "array_kinds.h"
 #include "map_layout.h"
 #include "ownership_guards.h"
+#include "stack_guard.h"
 
 /* Integers formatted for output, against snprintf at every digit count's
  * edges and at the ends of the range. */
@@ -932,6 +933,7 @@ int main(void) {
     RUN(test_string_kinds);
     RUN(test_string_slice_views);
     RUN(test_panic);
+    RUN(test_stack_guard);
     RUN(test_room);
     RUN(test_tracker);
     RUN(test_alloc_failure);
