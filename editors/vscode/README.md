@@ -21,7 +21,6 @@ packaging/node_modules/.bin/vsce package
 code --install-extension fastc-language-0.13.0.vsix
 ```
 
-`npx --yes @vscode/vsce package` works too, with whichever vsce is current.
 If fastc is in none of the places `auto` searches (below), set
 fastc.compilerPath to the compiler's path.
 
