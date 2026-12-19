@@ -48,7 +48,12 @@ fn main() {
                 2
         ]}),
         Order(id: 2, items: [], notes: none, totals: {}),
-        Order(id: 3, items: [Item(sku: "c", qty: 9, tags: ["z"])], notes: no_notes, totals: {"p": [], "r": [3]})
+        Order(
+            id: 3,
+            items: [Item(sku: "c", qty: 9, tags: ["z"])],
+            notes: no_notes,
+            totals: {"p": [], "r": [3]}
+        )
     ]
     json = encode(orders)
     decoded: [Order] = decode(json) catch []

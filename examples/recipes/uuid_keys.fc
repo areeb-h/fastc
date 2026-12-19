@@ -25,7 +25,10 @@ fn add(db: Db, item: str) -> Uuid fails SqlError {
     id
 }
 
-fn find(db: Db, id: Uuid) -> Order? fails SqlError = maybe(db, sql { SELECT id, item FROM orders WHERE id = $id })?
+fn find(
+    db: Db,
+    id: Uuid
+) -> Order? fails SqlError = maybe(db, sql { SELECT id, item FROM orders WHERE id = $id })?
 
 # An order named by text from a request: refused unless it is a UUID's
 # canonical text.
@@ -46,7 +49,11 @@ fn main() fails SqlError {
     add(db, "bread")?
     orders: [Order] = all(db, sql { SELECT id, item FROM orders ORDER BY id })?
     print(orders.map(it.item).join(" "), orders[0].id == first)
-    print(lookup(db, first.to_str())?, lookup(db, "nope")?, lookup(db, "00000000-0000-7000-8000-000000000000")?)
+    print(
+        lookup(db, first.to_str())?,
+        lookup(db, "nope")?,
+        lookup(db, "00000000-0000-7000-8000-000000000000")?
+    )
     print(json.encode(orders[0]) == "{{\"id\":\"{first}\",\"item\":\"milk\"}}")
 }
 

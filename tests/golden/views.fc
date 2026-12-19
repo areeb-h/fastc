@@ -6,7 +6,14 @@ type UserView(id: int, email: str, created: int, admin: bool?, role: str = "memb
 
 type Task(id: int, title: str, created_at: str, owner: User, internal_note: str)
 
-type TaskView(id: int, title: str, created_at: str, url: str, owner: UserView, internal_note: str = "") json(case: camel, skip: [internal_note], rename: [title: "name"])
+type TaskView(
+    id: int,
+    title: str,
+    created_at: str,
+    url: str,
+    owner: UserView,
+    internal_note: str = ""
+) json(case: camel, skip: [internal_note], rename: [title: "name"])
 
 type NewTask(title: str, due_on: str?) json(deny_unknown, case: kebab)
 
@@ -14,7 +21,10 @@ type Event = Opened(by_user: str) | Closed(at_time: int, reason: str?) json(case
 
 fn view(u: User, me: User) -> UserView = UserView(...u, admin: if me.admin then u.admin else none)
 
-fn task_view(t: Task, me: User) -> TaskView = TaskView(...t, url: "/tasks/{t.id}", owner: view(t.owner, me))
+fn task_view(
+    t: Task,
+    me: User
+) -> TaskView = TaskView(...t, url: "/tasks/{t.id}", owner: view(t.owner, me))
 
 fn input(text: str) -> str {
     n: NewTask = decode(text) catch e => return "error at {e.at}: {e.message}"

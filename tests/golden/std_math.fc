@@ -21,30 +21,118 @@ fn main() {
     # The constants are the floats nearest the real numbers.
     print(pi(), tau(), e(), inf(), -inf(), nan())
     print(tau() == 2.0 * pi(), nan() == nan(), nan() != nan(), inf() == inf())
-    print(kind(1.5), kind(-0.0), kind(inf()), kind(-inf()), kind(nan()), kind(1e308 * 10.0), kind(inf() - inf()))
+    print(
+        kind(1.5),
+        kind(-0.0),
+        kind(inf()),
+        kind(-inf()),
+        kind(nan()),
+        kind(1e308 * 10.0),
+        kind(inf() - inf())
+    )
 
     # Outside a function's domain: NaN, or an infinity, as C's Annex F says.
-    print(sqrt(-1.0), math.ln(0.0), math.ln(-1.0), math.log2(0.0), math.log10(-0.0), math.asin(2.0), math.acos(-1.5))
-    print(math.pow(0.0, -1.0), math.pow(-8.0, 1.0 / 3.0), math.pow(1.0, nan()), math.pow(nan(), 0.0), math.exp(1000.0), math.exp(-1000.0))
-    print(math.hypot(inf(), nan()), math.cbrt(-0.0), math.cbrt(-inf()), math.exp(-inf()), math.ln(inf()), math.exp2(-inf()), math.tanh(inf()), math.tanh(-inf()))
-    print(sin(0.0), cos(0.0), math.tan(0.0), math.sinh(0.0), math.cosh(0.0), math.exp(0.0), math.ln(1.0), math.log2(1.0), math.log10(1.0), math.atan(0.0))
+    print(
+        sqrt(-1.0),
+        math.ln(0.0),
+        math.ln(-1.0),
+        math.log2(0.0),
+        math.log10(-0.0),
+        math.asin(2.0),
+        math.acos(-1.5)
+    )
+    print(
+        math.pow(0.0, -1.0),
+        math.pow(-8.0, 1.0 / 3.0),
+        math.pow(1.0, nan()),
+        math.pow(nan(), 0.0),
+        math.exp(1000.0),
+        math.exp(-1000.0)
+    )
+    print(
+        math.hypot(inf(), nan()),
+        math.cbrt(-0.0),
+        math.cbrt(-inf()),
+        math.exp(-inf()),
+        math.ln(inf()),
+        math.exp2(-inf()),
+        math.tanh(inf()),
+        math.tanh(-inf())
+    )
+    print(
+        sin(0.0),
+        cos(0.0),
+        math.tan(0.0),
+        math.sinh(0.0),
+        math.cosh(0.0),
+        math.exp(0.0),
+        math.ln(1.0),
+        math.log2(1.0),
+        math.log10(1.0),
+        math.atan(0.0)
+    )
     print(sin(nan()), cos(inf()), math.atan2(nan(), 1.0), math.sqrt(-0.0), math.sqrt(inf()))
 
     # Exact: rounded once.
-    print(sqrt(2.0), sqrt(144.0), math.copysign(3.0, -0.0), math.copysign(-2.0, 1.0), math.copysign(0.0, -1.0), math.abs(-0.0), math.abs(-7.25))
+    print(
+        sqrt(2.0),
+        sqrt(144.0),
+        math.copysign(3.0, -0.0),
+        math.copysign(-2.0, 1.0),
+        math.copysign(0.0, -1.0),
+        math.abs(-0.0),
+        math.abs(-7.25)
+    )
     x = "1.000000000931322574615478515625".to_float() catch 0.0
     y = "1.00000000186264514923095703125".to_float() catch 0.0
     print(math.fma(2.0, 3.0, 4.0), math.fma(x, x, -y), x * x - y)
-    print(math.floor(-2.5), math.ceil(-2.5), math.round(2.5), math.round(-2.5), math.round(-0.4), math.trunc(-2.7), math.trunc(-0.5))
-    print(math.floor(2.5) == 2.5.floor(), math.round(0.5) == 0.5.round(), sqrt(3.0) == 3.0.sqrt(), math.trunc(9.99) == 9.99.trunc())
+    print(
+        math.floor(-2.5),
+        math.ceil(-2.5),
+        math.round(2.5),
+        math.round(-2.5),
+        math.round(-0.4),
+        math.trunc(-2.7),
+        math.trunc(-0.5)
+    )
+    print(
+        math.floor(2.5) == 2.5.floor(),
+        math.round(0.5) == 0.5.round(),
+        sqrt(3.0) == 3.0.sqrt(),
+        math.trunc(9.99) == 9.99.trunc()
+    )
 
     # Identities, within 1e-12.
     print(near(sin(pi() / 6.0), 0.5), near(cos(pi() / 3.0), 0.5), near(math.tan(pi() / 4.0), 1.0))
     print([0.1, 1.0, 2.5, -3.0, 100.0].all(t => near(sin(t) * sin(t) + cos(t) * cos(t), 1.0)))
     print([0.5, 1.0, 2.0, 1e10, 1e-10].all(t => near(math.exp(math.ln(t)), t)))
-    print(near(math.log2(8.0), 3.0), near(math.log10(1000.0), 3.0), near(math.cbrt(27.0), 3.0), near(math.cbrt(-8.0), -2.0))
-    print(near(math.pow(2.0, 0.5), sqrt(2.0)), near(math.pow(2.0, 10.0), 1024.0), near(math.exp2(0.5), sqrt(2.0)), near(math.exp(1.0), e()))
-    print(near(math.atan2(1.0, 1.0) * 4.0, pi()), near(math.atan2(1.0, -1.0), 3.0 * pi() / 4.0), near(math.asin(1.0) * 2.0, pi()), near(math.acos(-1.0), pi()), near(math.atan(1.0) * 4.0, pi()))
-    print(near(math.sinh(1.0), (e() - 1.0 / e()) / 2.0), near(math.cosh(1.0), (e() + 1.0 / e()) / 2.0), near(math.tanh(0.5), math.sinh(0.5) / math.cosh(0.5)))
-    print(near(math.hypot(3.0, 4.0), 5.0), near(math.hypot(1e200, 1e200) / 1e200, sqrt(2.0)), is_finite(math.hypot(1e200, 1e200)))
+    print(
+        near(math.log2(8.0), 3.0),
+        near(math.log10(1000.0), 3.0),
+        near(math.cbrt(27.0), 3.0),
+        near(math.cbrt(-8.0), -2.0)
+    )
+    print(
+        near(math.pow(2.0, 0.5), sqrt(2.0)),
+        near(math.pow(2.0, 10.0), 1024.0),
+        near(math.exp2(0.5), sqrt(2.0)),
+        near(math.exp(1.0), e())
+    )
+    print(
+        near(math.atan2(1.0, 1.0) * 4.0, pi()),
+        near(math.atan2(1.0, -1.0), 3.0 * pi() / 4.0),
+        near(math.asin(1.0) * 2.0, pi()),
+        near(math.acos(-1.0), pi()),
+        near(math.atan(1.0) * 4.0, pi())
+    )
+    print(
+        near(math.sinh(1.0), (e() - 1.0 / e()) / 2.0),
+        near(math.cosh(1.0), (e() + 1.0 / e()) / 2.0),
+        near(math.tanh(0.5), math.sinh(0.5) / math.cosh(0.5))
+    )
+    print(
+        near(math.hypot(3.0, 4.0), 5.0),
+        near(math.hypot(1e200, 1e200) / 1e200, sqrt(2.0)),
+        is_finite(math.hypot(1e200, 1e200))
+    )
 }

@@ -52,10 +52,18 @@ fn main() {
     print(show(b))
     print(a)
     print(b)
-    print(a == a, a == b, b == Contact(name: "bob", phone: none, tags: none, scores: none, age: none))
+    print(
+        a == a,
+        a == b,
+        b == Contact(name: "bob", phone: none, tags: none, scores: none, age: none)
+    )
     no_tags: [str] = []
     no_scores: {str: int} = {}
-    print(area(a), area(b), area(Contact(name: "c", phone: "12", tags: no_tags, scores: no_scores, age: 1)))
+    print(
+        area(a),
+        area(b),
+        area(Contact(name: "c", phone: "12", tags: no_tags, scores: no_scores, age: 1))
+    )
     print(label(none), label("vip"), label("x"))
 
     phones: [str?] = ["1", none, "3", none]

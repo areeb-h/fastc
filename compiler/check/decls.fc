@@ -25,7 +25,15 @@ export type HType(name: str, sum: bool, variants: [Case], drop: bool, template: 
 
 # A function's signature (lib.rs's `Sig`); `fails` says whether it can
 # fail at all, `errs` with what.
-export type Sig(params: [Member], ret: int, fails: bool, errs: [int], infer: bool, generics: [TyParam], muts: [bool])
+export type Sig(
+    params: [Member],
+    ret: int,
+    fails: bool,
+    errs: [int],
+    infer: bool,
+    generics: [TyParam],
+    muts: [bool]
+)
 
 # A function as collection sees it, written or hidden: its name, where
 # the name is, its type parameters (a `TParams` node, or -1), parameters
@@ -84,7 +92,12 @@ export fn err(c: mut C, start: int, end: int, message: str, help: str) {
 }
 
 # Whether `diags` already holds an error with this span and message.
-export fn reported(diags: [Diag], start: int, end: int, message: str) -> bool = diags.any(d => d.start == start and d.end == end and d.message == message)
+export fn reported(
+    diags: [Diag],
+    start: int,
+    end: int,
+    message: str
+) -> bool = diags.any(d => d.start == start and d.end == end and d.message == message)
 
 # ---------------------------------------------------------- declarations
 
@@ -98,7 +111,13 @@ fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDef]) {
         d = child(c, root, i)
         n = node(c, d)
         if n.kind == TypeDecl {
-            types.push(TypeDef(name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(c, d, 0), body: child(c, d, 2)))
+            types.push(TypeDef(
+                name: c.src[n.a..n.b],
+                start: n.a,
+                end: n.b,
+                generics: child(c, d, 0),
+                body: child(c, d, 2)
+            ))
         } else if n.kind == Fn {
             ps = child(c, d, 1)
             mut first_mut = -1
@@ -112,8 +131,18 @@ fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDef]) {
             fails = child(c, d, 3)
             fns.push(FnDef(
                 name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(c, d, 0), params: ps,
-                ret: if node(c, ret).kind == Missing then -1 else ret, fails: if node(c, fails).kind == Missing then -1 else fails,
-                async: n.value & 2 != 0, first_mut: first_mut, body: child(c, d, 5), from: n.start, to: n.end
+                ret: if node(
+                    c,
+                    ret
+                ).kind == Missing then -1 else ret, fails: if node(
+                    c,
+                    fails
+                ).kind == Missing then -1 else fails,
+                async: n.value & 2 != 0, first_mut: first_mut, body: child(
+                    c,
+                    d,
+                    5
+                ), from: n.start, to: n.end
             ))
         }
     }
@@ -152,7 +181,11 @@ fn add_defaults(c: C, owner: str, nth: int, holder: int, generics: int, out: mut
         value = child(c, f, 1)
         v = node(c, value)
         out.push(FnDef(
-            name: nm, start: q.start, end: q.end, generics: generics, params: -1, ret: child(c, f, 0), fails: -1, async: false, first_mut: -1,
+            name: nm, start: q.start, end: q.end, generics: generics, params: -1, ret: child(
+                c,
+                f,
+                0
+            ), fails: -1, async: false, first_mut: -1,
             body: value, from: v.start, to: v.end
         ))
     }
@@ -170,7 +203,13 @@ fn fresh_name(c: mut C, nm: str, start: int, end: int, what: str) -> bool {
         err(c, start, end, "{what} names start with an uppercase letter", "write `{example}`")
     }
     if c.type_ids.contains(nm) or c.ctor_type.contains(nm) {
-        err(c, start, end, "`{nm}` is declared twice", "types and variants share one set of names; rename one of them")
+        err(
+            c,
+            start,
+            end,
+            "`{nm}` is declared twice",
+            "types and variants share one set of names; rename one of them"
+        )
         return false
     }
     true
@@ -242,7 +281,13 @@ fn type_params(c: mut C, list: int) -> [TyParam] {
             if bits != 0 {
                 bounds = bounds | bits
             } else {
-                err(c, b.start, b.end, "unknown constraint `{bn}`", "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data`, the operators `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`, and the interfaces you declare")
+                err(
+                    c,
+                    b.start,
+                    b.end,
+                    "unknown constraint `{bn}`",
+                    "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data`, the operators `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`, and the interfaces you declare"
+                )
             }
         }
         if bounds & 6 != 0 {
@@ -376,7 +421,13 @@ export fn map_key(c: mut C, t: mut Types, key: int, start: int, end: int) {
     }
     why = key_problem(c, t, key)
     if why != "" {
-        err(c, start, end, "{name(t, key)} can't be a map key: {why}", "keys are integers, `str`, `bool`, and tuples and records of those")
+        err(
+            c,
+            start,
+            end,
+            "{name(t, key)} can't be a map key: {why}",
+            "keys are integers, `str`, `bool`, and tuples and records of those"
+        )
     }
 }
 
@@ -384,7 +435,11 @@ export fn map_key(c: mut C, t: mut Types, key: int, start: int, end: int) {
 export fn missing_bounds(c: C, t: mut Types, ty: int, bits: int) -> int {
     mut missing = 0
     unit = ty == t_unit()
-    if bits & 1 != 0 and (unit or holds_any(c, t, ty, 0) or holds_any(c, t, ty, 1) or lacks(t, ty, 1)) {
+    if bits & 1 != 0 and (unit or holds_any(c, t, ty, 0) or holds_any(c, t, ty, 1) or lacks(
+        t,
+        ty,
+        1
+    )) {
         missing = missing | 1
     }
     if bits & 2 != 0 and not ordered(t, ty) {
@@ -431,7 +486,13 @@ fn bare_user_ty(c: mut C, t: mut Types, id: int, start: int, end: int) -> int {
     }
     nm = c.type_names[id]
     example = gs.map(_ => "int").join(", ")
-    err(c, start, end, "`{nm}` is generic, so it needs type arguments", "write them in brackets, like `{nm}[{example}]`")
+    err(
+        c,
+        start,
+        end,
+        "`{nm}` is generic, so it needs type arguments",
+        "write them in brackets, like `{nm}[{example}]`"
+    )
     t_error()
 }
 
@@ -462,7 +523,13 @@ fn applied_type(c: mut C, t: mut Types, id: int) -> int {
     }
     if gs.count() != tys.count() {
         want = if gs.count() == 0 then "no type arguments" else "{gs.count()} type argument{if gs.count() == 1 then "" else "s"}"
-        err(c, n.start, n.end, "`{nm}` takes {want}, but {tys.count()} {if tys.count() == 1 then "is" else "are"} given", "")
+        err(
+            c,
+            n.start,
+            n.end,
+            "`{nm}` takes {want}, but {tys.count()} {if tys.count() == 1 then "is" else "are"} given",
+            ""
+        )
         return t_error()
     }
     if tys.any(x => has_error(t, x)) {
@@ -472,7 +539,13 @@ fn applied_type(c: mut C, t: mut Types, id: int) -> int {
         missing = missing_bounds(c, t, tys[i], gs[i].bounds)
         if missing != 0 {
             a = node(c, child(c, id, i))
-            err(c, a.start, a.end, "`{nm}` needs `{gs[i].name}` to be {bound_names(missing).join(" and ")}, and {name(t, tys[i])} isn't", bound_help(missing))
+            err(
+                c,
+                a.start,
+                a.end,
+                "`{nm}` needs `{gs[i].name}` to be {bound_names(missing).join(" and ")}, and {name(t, tys[i])} isn't",
+                bound_help(missing)
+            )
             return t_error()
         }
     }
@@ -505,7 +578,11 @@ fn not_an_error(c: mut C, t: Types, ty: int, start: int, end: int) {
     err(c, start, end, "an error must be a record or sum type, not {name(t, ty)}", help)
 }
 
-fn names_param(t: Types, ty: int, index: int) -> bool = kind(t, ty) == KParam and param_of(t, ty).index == index
+fn names_param(
+    t: Types,
+    ty: int,
+    index: int
+) -> bool = kind(t, ty) == KParam and param_of(t, ty).index == index
 
 # types.rs's `errors_param`: whether type parameter `index` stands for a
 # set of errors in type `ty` (ADR 0058 slice 4).
@@ -532,7 +609,11 @@ fn errors_param(c: C, t: Types, ty: int, index: int) -> bool {
             if errors_param(c, t, parts[j], index) {
                 return true
             }
-            if names_param(t, parts[j], index) and id < c.error_params.count() and j < c.error_params[id].count() and c.error_params[id][j] {
+            if names_param(
+                t,
+                parts[j],
+                index
+            ) and id < c.error_params.count() and j < c.error_params[id].count() and c.error_params[id][j] {
                 return true
             }
         }
@@ -595,7 +676,13 @@ fn error_list(c: mut C, t: mut Types, holder: int, from: int, ok: int) -> [int] 
         }
         if k == KRecord or k == KSum {
             if ty == ok {
-                err(c, en.start, en.end, "{name(t, ty)} is the ok value, so it can't also be an error", "declare a separate type for the error")
+                err(
+                    c,
+                    en.start,
+                    en.end,
+                    "{name(t, ty)} is the ok value, so it can't also be an error",
+                    "declare a separate type for the error"
+                )
             } else if set.contains(ty) {
                 err(c, en.start, en.end, "{name(t, ty)} is listed twice", "remove one")
             } else {
@@ -609,7 +696,13 @@ fn error_list(c: mut C, t: mut Types, holder: int, from: int, ok: int) -> [int] 
             }
         } else {
             help = "errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`"
-            err(c, en.start, en.end, "an error must be a record or sum type, not {name(t, ty)}", help)
+            err(
+                c,
+                en.start,
+                en.end,
+                "an error must be a record or sum type, not {name(t, ty)}",
+                help
+            )
         }
     }
     canonical_errors(t, set)
@@ -653,7 +746,13 @@ export fn resolve_type(c: mut C, t: mut Types, id: int) -> int {
         TOpt => {
             inner = resolve_type(c, t, child(c, id, 0))
             if kind(t, inner) == KOpt {
-                err(c, n.start, n.end, "an optional can't be optional", "`T?` already has `none`; use a sum type to tell two kinds of absence apart")
+                err(
+                    c,
+                    n.start,
+                    n.end,
+                    "an optional can't be optional",
+                    "`T?` already has `none`; use a sum type to tell two kinds of absence apart"
+                )
                 return t_error()
             }
             opt_of(t, inner)
@@ -801,7 +900,13 @@ fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
         d = decls[id]
         if d.body < 0 {
             int_field = [Member(name: "at", ty: t_int())]
-            c.types.push(HType(name: d.name, sum: false, variants: [Case(name: d.name, fields: int_field)], drop: false, template: false))
+            c.types.push(HType(
+                name: d.name,
+                sum: false,
+                variants: [Case(name: d.name, fields: int_field)],
+                drop: false,
+                template: false
+            ))
             continue
         }
         if node(c, d.body).kind == Record and node(c, d.body).count == 0 {
@@ -828,10 +933,22 @@ fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
             if not variants.any(v => v.fields.any(f => mentions(t, f.ty, index))) {
                 q = node(c, child(c, tp, index))
                 pn = text(c, q)
-                err(c, q.start, q.end, "`{pn}` isn't used by `{d.name}`'s fields", "remove it, or give a field its type")
+                err(
+                    c,
+                    q.start,
+                    q.end,
+                    "`{pn}` isn't used by `{d.name}`'s fields",
+                    "remove it, or give a field its type"
+                )
             }
         }
-        c.types.push(HType(name: d.name, sum: c.type_sum[id], variants: variants, drop: drop[id], template: c.generics[id].count() > 0))
+        c.types.push(HType(
+            name: d.name,
+            sum: c.type_sum[id],
+            variants: variants,
+            drop: drop[id],
+            template: c.generics[id].count() > 0
+        ))
     }
     settle_error_params(c, t)
     pending = c.map_keys
@@ -843,7 +960,13 @@ fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
         mut seen = decls.map(_ => false)
         if contains_by_value(c, t, i, i, seen) {
             d = decls[i]
-            err(c, d.start, d.end, "`{d.name}` contains itself, so it would be infinitely large", "hold it in an array instead, like `items: [{d.name}]`")
+            err(
+                c,
+                d.start,
+                d.end,
+                "`{d.name}` contains itself, so it would be infinitely large",
+                "hold it in an array instead, like `items: [{d.name}]`"
+            )
         }
     }
 }
@@ -871,7 +994,13 @@ fn contains_by_value(c: C, t: Types, from: int, target: int, seen: mut [bool]) -
 
 fn collect_signature(c: mut C, t: mut Types, f: FnDef) {
     if f.name == "print" or f.name == "eprint" or f.name == "panic" {
-        err(c, f.start, f.end, "`{f.name}` is a builtin, so it can't be redefined", "give yours another name, like `my_{f.name}`")
+        err(
+            c,
+            f.start,
+            f.end,
+            "`{f.name}` is a builtin, so it can't be redefined",
+            "give yours another name, like `my_{f.name}`"
+        )
     }
     generics = type_params(c, f.generics)
     c.scope = generics
@@ -894,15 +1023,39 @@ fn collect_signature(c: mut C, t: mut Types, f: FnDef) {
     }
     c.scope = []
     for g in generics {
-        if g.bounds != 0 and (params.any(x => in_errors(t, x.ty, g.index)) or errs.any(e => in_errors(t, e, g.index))) {
+        if g.bounds != 0 and (params.any(x => in_errors(t, x.ty, g.index)) or errs.any(e => in_errors(
+            t,
+            e,
+            g.index
+        ))) {
             q = node(c, child(c, f.generics, g.index))
-            err(c, q.start, q.end, "`{g.name}` stands for errors, so it can't have constraints", "write `{g.name}` alone")
+            err(
+                c,
+                q.start,
+                q.end,
+                "`{g.name}` stands for errors, so it can't have constraints",
+                "write `{g.name}` alone"
+            )
         }
     }
     if f.async and f.first_mut >= 0 {
-        err(c, f.first_mut, f.first_mut + 3, "`{f.name}` may suspend, so it can't take a `mut` parameter yet", "remove `mut` and return the changed value, or make the function synchronous")
+        err(
+            c,
+            f.first_mut,
+            f.first_mut + 3,
+            "`{f.name}` may suspend, so it can't take a `mut` parameter yet",
+            "remove `mut` and return the changed value, or make the function synchronous"
+        )
     }
-    c.sigs.push(Sig(params: params, ret: ret, fails: f.fails >= 0, errs: errs, infer: infer, generics: generics, muts: muts))
+    c.sigs.push(Sig(
+        params: params,
+        ret: ret,
+        fails: f.fails >= 0,
+        errs: errs,
+        infer: infer,
+        generics: generics,
+        muts: muts
+    ))
 }
 
 # `check_overloads`: functions sharing a name need different first types.
@@ -916,9 +1069,21 @@ fn check_overloads(c: mut C, t: Types, group: [int], fns: [FnDef]) {
         if h != "" and not taken.contains(h) {
             taken.push(h)
         } else if h != "" {
-            err(c, f.start, f.end, "`{nm}` is declared twice", "functions can share a name when their first parameters have different types, and two of these take {name(t, ps[0].ty)}")
+            err(
+                c,
+                f.start,
+                f.end,
+                "`{nm}` is declared twice",
+                "functions can share a name when their first parameters have different types, and two of these take {name(t, ps[0].ty)}"
+            )
         } else {
-            err(c, f.start, f.end, "`{nm}` is declared twice", "functions can share a name when each takes a different type first, like `area(c: Circle)` and `area(s: Square)`")
+            err(
+                c,
+                f.start,
+                f.end,
+                "`{nm}` is declared twice",
+                "functions can share a name when each takes a different type first, like `area(c: Circle)` and `area(s: Square)`"
+            )
         }
     }
 }
@@ -936,7 +1101,25 @@ export fn collect(src: str, p: Parser, root: int) -> (Collected, Types) {
 # `collect`, with the checker's state for checking the bodies.
 export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
     mut t = new_types()
-    mut c = C(src: src, p: p, type_ids: {}, ctor_type: {}, type_names: [], type_sum: [], generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], error_params: [], pending_error_args: [], diags: [])
+    mut c = C(
+        src: src,
+        p: p,
+        type_ids: {},
+        ctor_type: {},
+        type_names: [],
+        type_sum: [],
+        generics: [],
+        types: [],
+        sigs: [],
+        fn_index: {},
+        overloads: {},
+        overload_firsts: [],
+        scope: [],
+        map_keys: [],
+        error_params: [],
+        pending_error_args: [],
+        diags: []
+    )
     prelude = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1)]
     (types, fns) = declarations(c, root, prelude)
     collect_types(c, t, types)
@@ -971,5 +1154,16 @@ export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
         group = c.overloads[first]
         check_overloads(c, t, group, fns)
     }
-    (c, Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags), t)
+    (
+        c,
+        Collected(
+            types: c.types,
+            generics: c.generics,
+            sigs: c.sigs,
+            fns: fns,
+            overloads: c.overloads,
+            diags: c.diags
+        ),
+        t
+    )
 }

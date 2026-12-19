@@ -283,6 +283,12 @@ ADR 0070 section 4 tied `symbols`' promotion to "module support
 untested, standalone files only); reading module programs is its own
 decision.
 
+Update 2026-12-19 (docs/next-batches.md 6.9): `symbols` now reads a
+module file (its own declarations, checked with its imports) and a whole
+project (a folder or its `fastc.toml`, every module); only `--calls` and
+`--related-types` still answer `FC_SYMBOLS_MODULES_UNSUPPORTED`. It stays
+experimental.
+
 ## Exit checks
 
 Each is met, with its fixtures. Goldens are in `tests/golden/` and run

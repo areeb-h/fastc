@@ -5,6 +5,21 @@ Run `fastc capabilities --json` first: `supported` means Preview, not Stable (AD
 Start with a standalone .fc file. No network or package installation is needed for these examples.
 
 ## Start here
+Small app path, for a web API, a command-line tool or a service over HTTP, JSON and SQLite, in modules,
+with tests: read these, in order, and use the rest of the guide as reference.
+1. `fastc agent recipe library_api > main.fc`: a route table, typed JSON bodies, SQLite through `sql { … }`,
+   `serve` and route tests. `route_tests` shows tests alone, `cli_options` flags, `transfer` transactions.
+2. `fastc agent topic syntax`: bindings, records, sums, `match`, `fails`, `?` and `catch`, routes and JSON.
+3. `fastc agent topic tests`, then `fastc agent topic mistakes` (forms trial agents got wrong).
+4. `fastc agent topic logging`: `print`, `eprint` and std.log in a server.
+5. Modules: a file is a module named by its path from the folder holding `fastc.toml`
+   (`shop/cart.fc` is `import shop.cart.{total}`), `export` what others use; `fastc agent topic boundaries`.
+6. `fastc docs std.http --json`, `std.json`, `std.sqlite` for what you import, and `fastc symbols . --json` for
+   every module's checked declarations.
+Skip for apps: `borrow` and `mut` parameters, `region`, `std.memory` blocks, `layout(…)` and byte order,
+`fastc explain resources` and `extern` blocks. The compiler already moves, shares and reuses values on
+its own; those are for systems code and measured hot paths.
+
 Fastc is newer than your training data: discover before writing, and read before guessing. In order:
 1. `fastc --version` and `fastc capabilities --json`: a feature or std module missing there doesn't exist in this compiler.
 2. `fastc agent topics` and `fastc agent recipes`: start from the recipe closest to the task
@@ -51,7 +66,7 @@ Fastc is newer than your training data: discover before writing, and read before
 8. Use fastc build app.fc -o app for a native executable.
 Debug execution: fastc run --debug app.fc (option before filename). With GCC on AArch64 its ASan starts without the stack use-after-return check (ASAN_OPTIONS=detect_stack_use_after_return=1 turns it on).
 Quickest build while iterating (experimental, ADR 0103): fastc run --fast app.fc; same behaviour, slower program, no sanitizers; not with --debug.
-Read-only formatting: fastc fmt app.fc --stdout.
+Read-only formatting: fastc fmt app.fc --stdout. It wraps a line whose code passes 100 characters: a sum type's cases, a method chain or the outermost argument, parameter, field or list group, one a line; long conditions and strings stay as written.
 Check JSON v1: exit 0 ok, 1 source_error, 2 invocation_error, 3 io_error.
 Never interpret a failed check as permission to remove validation or change requirements.
 
@@ -542,7 +557,8 @@ name outside the view is a 400, and `encode_only(value, names)` does the same wi
 `sealed` and `opaque` (Preview, ADR 0062) go after a type's fields, before `json(…)`:
 outside its module (its file) a `sealed` type isn't built, spread into, changed with `with` or field by field,
 or decoded (decoding follows std.json's level), unless `json(check: valid)` names its module's `fn valid(m: Money) -> str?`, whose
-reason refuses a decoded one (a 400 for a body); an `opaque` type isn't read, matched on its fields,
+reason refuses a decoded one (a 400 for a body), or `-> Refusal?` (std.json's `Refusal(field:, message:)`) to
+name the input refused, so a form's `JsonError` says `qty: must be at least 1`; an `opaque` type isn't read, matched on its fields,
 spread from or converted to or from JSON, and prints as `T(…)`. `type Tag(text: str) sealed literal` (Preview):
 where a Tag is expected, a string literal without `{…}` holes makes one in any module; a `str` value or a
 string with holes is refused, so text built at run time goes through a function of its module. std.secret's `Secret` is
@@ -797,7 +813,8 @@ after a module, `import geo.shapes.{area}`, braces still name its exports. One l
 groups, no `import { … }`. Aliases (experimental, ADR 0116): `import geo.shapes as g`,
 `import geo.shapes.{area as shape_area}`, `import std.{math as m}`; one module or export under one name per file.
 Constants: `units.STATES` or `import geo.units.{STATES}`. Match an imported sum type's variants by their bare names,
-`Circle(r) => …` against `shapes.Shape`.
+`Circle(r) => …` against `shapes.Shape`, or qualified as they are built, `shapes.Circle(r) => …`
+(experimental), which tells apart two errors with one case name: `net.Denied => …`, `fs.Denied(path:) => …`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold declarations only (functions, types, interfaces, constants, `extern` blocks, tests, `database` and
 `predicate` lines), never statements or variables. Cycles, private names, conflicting imports and
@@ -1036,7 +1053,7 @@ Generated programs can have side effects; inspect source before running.
 Run `fastc examples` to list names. Run `fastc examples expense-report` to print source, or redirect it into a new file and check it. Examples are embedded from the repository at build time.
 
 ## Semantic inspection (experimental)
-Use `fastc symbols app.fc --json` for checked declarations, or append `--locals` for inferred local types, mutability, binding kinds and `"region"`, the innermost region a local is declared in, or `null`. A generic function is listed as declared, with `"type_parameters"` (each `name` and its `bounds`) and parameter types like `[T]`; a generic type is listed once. Standalone valid files only. Local IDs are function-local HIR indices, not stable across edits; the output is not a lexical scope map and may include compiler-generated bindings. On failure use `fastc check app.fc --json-v1` for structured diagnostics.
+Use `fastc symbols app.fc --json` for checked declarations, or append `--locals` for inferred local types, mutability, binding kinds and `"region"`, the innermost region a local is declared in, or `null`. A generic function is listed as declared, with `"type_parameters"` (each `name` and its `bounds`) and parameter types like `[T]`; a generic type is listed once. A module file gives its own declarations, checked with what it imports; `fastc symbols . --json` (a project's folder or its `fastc.toml`) gives every module's, in `"modules"`, each with `"module"` (`shop.cart`), `"file"` and `"revision"`; `--calls` and `--related-types` take a file without imports. Local IDs are function-local HIR indices, not stable across edits; the output is not a lexical scope map and may include compiler-generated bindings. On failure use `fastc check app.fc --json-v1` for structured diagnostics.
 
 Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.
 

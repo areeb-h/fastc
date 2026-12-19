@@ -140,6 +140,32 @@ xs.map((x: int) => x * x)
   being refused outside their module, through a module alias or a
   renamed export too (tests/golden/err_patterns_module.fc).
 
+### 4a. Qualified patterns (amendment, 2026-12-19)
+
+- A pattern may name a variant or record through its module, as a
+  construction does: `shapes.Circle(r) => …`, `f.Missing(name:) => …`
+  through an alias, `shapes.Dot` without fields
+  (docs/next-batches.md 6.6). The `.` touches both names, as in
+  `shapes.Circle(…)`; `shapes . Dot` is not a pattern. The name after
+  the `.` is looked up only among what that module exports, whatever is
+  in scope, so in an error set it picks the member: in
+  `fails net.NetError | fs.FsError`, `net.Denied` and
+  `fs.Denied(path:)` are two arms, where a bare `Denied` takes the first
+  member that has it.
+- Refused: a qualifier that isn't an imported module or alias, a name
+  the module doesn't export (the help lists the matched type's
+  variants), a variant of another type than the matched one and an
+  error the value can't be. Exhaustiveness is unchanged.
+- The statement form `geo.Point(x, y) = p` is not added: a record
+  pattern on the left of `=` stays a bare name.
+- Surfaces: the Rust parser and its Fastc port (one name, `shapes.Circle`,
+  in the tree as for a qualified call; tests/self-host/parser/
+  qualified_patterns.frag), the checker (`pattern_ctor`), the guide; the
+  formatter (token-based) and the VS Code grammar (no pattern rules) are
+  unchanged and checked by `fastc fmt --check` on the goldens and
+  `scripts/self-host-fmt.sh`. The C emitter sees the same variants.
+- Tests: tests/golden/patterns_qualified.fc, err_patterns_qualified.fc.
+
 ## Surfaces
 
 - Parser, AST, checker (constant fold in `crates/check/src/constant.rs`),

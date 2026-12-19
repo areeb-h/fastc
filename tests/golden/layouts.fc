@@ -10,7 +10,13 @@ type Shape(at: Point, live: bool, scale: float) layout(packed)
 type Framed(tag: byte, shape: Shape, crc: u32) layout(c)
 
 fn main() {
-    print(memory.size(Header), memory.size(Packed), memory.size(Point), memory.size(Shape), memory.size(Framed))
+    print(
+        memory.size(Header),
+        memory.size(Packed),
+        memory.size(Point),
+        memory.size(Shape),
+        memory.size(Framed)
+    )
 
     h = Header(magic: 0x46415354, version: 1, flags: 0x0203, size: 4096, kind: 9)
     mut out: [byte] = []
@@ -23,7 +29,11 @@ fn main() {
     print(p)
     print(p.read_le(Packed, 0).size, memory.size(Packed) == p.count())
 
-    f = Framed(tag: 7, shape: Shape(at: Point(x: -1, y: 258), live: true, scale: 0.5), crc: 0xDEADBEEF)
+    f = Framed(
+        tag: 7,
+        shape: Shape(at: Point(x: -1, y: 258), live: true, scale: 0.5),
+        crc: 0xDEADBEEF
+    )
     mut fb: [byte] = []
     fb.push_le(f)
     print(fb)
@@ -52,7 +62,13 @@ fn main() {
     s.push_be(2.5)
     print(s.count())
     print(s)
-    print(s.read_le(u16, 0), s.read_be(u16, 2), s.read_le(i16, 4), s.read_be(u32, 6), s.read_le(i32, 10))
+    print(
+        s.read_le(u16, 0),
+        s.read_be(u16, 2),
+        s.read_le(i16, 4),
+        s.read_be(u32, 6),
+        s.read_le(i32, 10)
+    )
     print(s.read_be(u64, 14), s.read_le(int, 22), s.read_be(float, 30))
     print(s.read_be(u16, 0), s.read_le(u32, 6))
 

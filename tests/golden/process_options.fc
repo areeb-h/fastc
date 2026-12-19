@@ -2,10 +2,20 @@
 # line gives, and how each wrong one is refused.
 import std.process.{options_from, OptionError}
 
-type Options(port: int = 8080, db: str = "library.db", verbose: bool = false, max_workers: int = 4, tag: [str] = [], args: [str] = [])
+type Options(
+    port: int = 8080,
+    db: str = "library.db",
+    verbose: bool = false,
+    max_workers: int = 4,
+    tag: [str] = [],
+    args: [str] = []
+)
 type Login(user: str, token: str, retries: int = 3)
 type Bare(dry_run: bool = true, level: float = 1.5)
-type Keyed(internal: int = 7, type_name: str = "a") json(skip: [internal], rename: [type_name: "kind"])
+type Keyed(
+    internal: int = 7,
+    type_name: str = "a"
+) json(skip: [internal], rename: [type_name: "kind"])
 
 fn show(argv: [str]) {
     o: Options = options_from(argv) catch e {

@@ -46,10 +46,16 @@ fn main() {
     signed = sign(key, "user:42", purpose: "session", lasts: 60)
     parts = signed.split(".")
     body = "{parts[0]}.{parts[1]}"
-    derived = b64url(hmac_sha256(hmac_sha256(raw, "fastc.auth.sign".bytes()), "7:session.{body}".bytes()))
+    derived = b64url(hmac_sha256(
+        hmac_sha256(raw, "fastc.auth.sign".bytes()),
+        "7:session.{body}".bytes()
+    ))
     direct = b64url(hmac_sha256(raw, "7:session.{body}".bytes()))
     print(parts[0], derived == parts[2], direct == parts[2])
-    print(unsign(key, "{body}.{derived}", purpose: "session"), unsign(key, "{body}.{direct}", purpose: "session"))
+    print(
+        unsign(key, "{body}.{derived}", purpose: "session"),
+        unsign(key, "{body}.{direct}", purpose: "session")
+    )
 
     # std.action's token signs a MAC of the session under its own derived key.
     bound = unsign(key, action.token(key, Secret(value: "s-41")), purpose: "fastc.action") catch ""

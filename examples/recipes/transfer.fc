@@ -22,7 +22,10 @@ fn transfer(db: Db, t: Transfer) -> bool fails TransferError | SqlError {
         fresh = claim(tx, t.key)?
         if fresh {
             balance(tx, t.to)?
-            taken = run(tx, sql { UPDATE accounts SET balance = balance - $t.amount WHERE id = $t.from AND balance >= $t.amount })?
+            taken = run(
+                tx,
+                sql { UPDATE accounts SET balance = balance - $t.amount WHERE id = $t.from AND balance >= $t.amount }
+            )?
             if taken != 1 {
                 fail InsufficientFunds(have: balance(tx, t.from)?)
             }

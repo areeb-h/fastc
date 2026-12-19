@@ -2,7 +2,7 @@
 #
 # A port of crates/syntax/src/fmt.rs that must give the same text:
 # token-gap spacing, indentation by the lines of open brackets, wrapping
-# of an over-long list, all accepted only if relexing the result gives
+# of over-long lines, all accepted only if relexing the result gives
 # the same token spellings. scripts/self-host-fmt.sh compares the two.
 
 import syntax.lexer.{lex, K, Token}
@@ -251,79 +251,266 @@ fn char_count(s: str) -> int {
     count
 }
 
-# Wrap only single-line square-bracket groups with multiple elements,
-# one element a line, when their line is over 100 characters. When
-# nested lists are both too long, the outermost wraps and the inner ones
-# stay on their lines; comments and raw strings are never rewritten.
-# Brackets attached to a name, as type arguments (`Route[Db, E]`) and
-# type parameters (`fn f[T, U]`) are, never wrap.
-fn wrap_lists(src: str) -> str {
+# The longest line the formatter leaves alone, in characters.
+fn width() -> int = 100
+
+# The gap after token `j`, as `(start, end)`, or `(-1, -1)` when it holds
+# more than spaces and tabs.
+fn gap(src: str, toks: [Token], j: int) -> (int, int) {
+    a = toks[j].end
+    b = toks[j + 1].start
+    if blank(src, a, b) then (a, b) else (-1, -1)
+}
+
+# Where line `line` ends, before its line feed.
+fn line_end(src: str, starts: [int], line: int) -> int =
+    if line + 1 < starts.count() then starts[line + 1] - 1 else src.byte_count()
+
+# Where each line's code ends: its last token's end, so a comment after
+# the code doesn't count towards the width.
+fn code_ends(src: str, toks: [Token], starts: [int]) -> [int] {
+    mut ends: [int] = []
+    for _ in starts {
+        ends.push(0)
+    }
+    for t in toks {
+        if t.kind != Newline and t.kind != Eof {
+            l = line_of(starts, t.start)
+            e = t.end.min(line_end(src, starts, l))
+            if e > ends[l] {
+                ends[l] = e
+            }
+        }
+    }
+    ends
+}
+
+# Whether line `line`'s code is past `width()` characters.
+fn long(src: str, starts: [int], ends: [int], line: int) -> bool {
+    start = starts[line]
+    ends[line] > start and char_count(src[start..ends[line]]) > width()
+}
+
+# Breaks over-long lines (docs/next-batches.md B3.4), one place a line a
+# pass; `format` repeats passes until nothing changes. On a line whose
+# code (up to its last token, so not a comment after it) is past
+# `width()` characters, the first of these that it has:
+#
+# 1. A sum type's declaration: each case after the first goes on a line
+#    of its own, starting with `|`.
+# 2. A chain of two or more method calls at the line's own bracket depth:
+#    each call after the first goes on a line of its own, starting with `.`.
+# 3. The leftmost outermost group in `(…)` or `[…]` with a comma: each
+#    element goes on a line of its own.
+# 4. A chain of method calls deeper in the line, the leftmost shallowest.
+#
+# Never wrapped: brackets attached to a name, braces, a group directly
+# before `=>`, a group holding a comment or a line end, a group whose
+# closer is followed by more than the closers of brackets opened before it
+# on its line, and a line with none of these.
+fn wrap(src: str) -> str {
     lexed = lex(src)
     if lexed.diags.count() > 0 {
         return src
     }
     toks = lexed.tokens
     len = src.byte_count()
-    # The open brackets: their kind (an attached `[` counts as `(`), their
-    # token, and where their commas start in `commas`.
+    starts = line_starts(src)
+    ends = code_ends(src, toks, starts)
+    # Each opening bracket's closing one.
+    mut partner: {int: int} = {}
+    mut open_at: [int] = []
+    for i in 0..toks.count() {
+        if opener(toks[i].kind) {
+            open_at.push(i)
+        } else if closer(toks[i].kind) and open_at.count() > 0 {
+            partner[open_at.pop()] = i
+        }
+    }
+    # Places to break: (line, rank, depth, first token, id); the gaps of
+    # each are in `gaps` by id. A line takes the place of lowest rank,
+    # then depth, then first token.
+    mut places: [(int, int, int, int, int)] = []
+    mut gaps: [(int, int, int)] = []
+    mut next_id = 0
+    # The open brackets: whether each wraps (its kind, or `LBrace` when it
+    # doesn't), its token, where its commas start in `commas`, and the
+    # chain whose call it opens, or -1.
     mut kinds: [K] = []
     mut firsts: [int] = []
     mut marks: [int] = []
+    mut calls: [int] = []
     mut commas: [int] = []
-    # Each gap that becomes a newline, with the start of its list. A list
-    # closes after the lists inside it, so one that qualifies replaces
-    # those already chosen within it.
-    mut chosen: [(int, int, int)] = []
-    for i in 0..toks.count() {
+    # Method chains: each one's first `.`, depth, and its `.`s in `dots`.
+    mut heads: [int] = []
+    mut depths: [int] = []
+    mut dots: [(int, int)] = []
+    mut chain_of: {int: int} = {}
+    mut closes: {int: int} = {}
+    mut bases: {int: int} = {}
+    # Sum types.
+    mut in_sum = false
+    mut equals = false
+    mut bars: [int] = []
+    mut line = -1
+    mut line_first = 0
+    for i in 0..toks.count() + 1 {
+        # One step past the end closes the last line.
+        here = if i < toks.count() then line_of(starts, toks[i].start) else -2
+        if i < toks.count() and (toks[i].kind == Newline or toks[i].kind == Eof) {
+            continue
+        }
+        if here != line {
+            if line >= 0 and bars.count() > 0 and long(src, starts, ends, line) {
+                for j in bars {
+                    g = gap(src, toks, j - 1)
+                    if g.0 >= 0 {
+                        gaps.push((next_id, g.0, g.1))
+                    }
+                }
+                places.push((line, 0, 0, bars[0], next_id))
+                next_id += 1
+            }
+            bars = []
+            if i == toks.count() {
+                break
+            }
+            line = here
+            line_first = i
+            bases[here] = kinds.count()
+            if kinds.count() == 0 {
+                k = toks[i].kind
+                export_type = k == Ident and src[toks[i].start..toks[i].end] == "export" and i + 1 < toks.count() and toks[i + 1].kind == KwType
+                if k == KwType or export_type {
+                    in_sum = true
+                    equals = false
+                } else if k != Bar {
+                    in_sum = false
+                }
+            }
+        }
         t = toks[i]
-        if opener(t.kind) {
-            attached = t.kind == LBracket and i > 0 and toks[i - 1].kind == Ident and toks[i - 1].end == t.start
-            kinds.push(if attached then LParen else t.kind)
+        k = t.kind
+        if k == Eq and kinds.count() == 0 {
+            equals = true
+        } else if k == Bar and kinds.count() == 0 and in_sum and equals and i != line_first {
+            bars.push(i)
+        } else if k == Dot and i > 0 and i + 2 < toks.count() and toks[i + 1].kind == Ident and toks[i + 2].kind == LParen {
+            mut j = i - 1
+            while j > 0 and toks[j].kind == Question {
+                j -= 1
+            }
+            c = closes.get(j) catch -1
+            if c >= 0 and line_of(starts, toks[heads[c]].start) == here {
+                dots.push((c, i))
+                chain_of[i] = c
+            } else {
+                chain_of[i] = heads.count()
+                dots.push((heads.count(), i))
+                heads.push(i)
+                depths.push(kinds.count())
+            }
+        } else if opener(k) {
+            attached = k == LBracket and i > 0 and toks[i - 1].kind == Ident and toks[i - 1].end == t.start
+            kinds.push(if k == LBrace or attached then LBrace else k)
             firsts.push(i)
             marks.push(commas.count())
-        } else if t.kind == Comma {
-            if kinds.count() > 0 and kinds[kinds.count() - 1] == LBracket {
+            calls.push(if k == LParen and i >= 2 then chain_of.get(i - 2) catch -1 else -1)
+        } else if k == Comma {
+            if kinds.count() > 0 and kinds[kinds.count() - 1] != LBrace {
                 commas.push(i)
             }
-        } else if closer(t.kind) and kinds.count() > 0 {
-            kind = kinds.pop()
+        } else if closer(k) and kinds.count() > 0 {
+            open = kinds.pop()
             first = firsts.pop()
             mark = marks.pop()
+            call = calls.pop()
             own = commas[mark..]
             commas.truncate(mark)
-            if kind != LBracket or t.kind != RBracket or own.count() == 0 {
+            if call >= 0 {
+                closes[i] = call
+            }
+            if open == LBrace {
+                continue
+            }
+            pair = (open == LParen and k == RParen) or (open == LBracket and k == RBracket)
+            arrow = i + 1 < toks.count() and toks[i + 1].kind == FatArrow
+            if not pair or own.count() == 0 or arrow {
                 continue
             }
             start = toks[first].start
-            end = t.end
-            group = src[start..end]
-            if group.contains("\n") or group.contains("#") {
+            group = src[start..t.end]
+            short = not long(src, starts, ends, line_of(starts, start))
+            if group.contains("\n") or group.contains("#") or short {
                 continue
             }
-            line_start = (src[..start].find_last("\n") catch -1) + 1
-            next = src[end..].find("\n") catch -1
-            line_end = if next < 0 then len else end + next
-            if char_count(src[line_start..line_end]) <= 100 {
+            # The brackets opened before it on its line must close straight
+            # after it, so the line it ends on starts with all of their
+            # closers and sits level with the line it opens.
+            opened = line_of(starts, start)
+            mut after = i
+            mut clean = true
+            mut s = firsts.count() - 1
+            while s >= 0 and line_of(starts, toks[firsts[s]].start) == opened {
+                after += 1
+                if (partner.get(firsts[s]) catch -1) != after {
+                    clean = false
+                    break
+                }
+                s -= 1
+            }
+            if not clean {
                 continue
             }
-            chosen = chosen.filter(c => c.0 < start)
-            mut gaps = [first]
-            gaps.append(own)
-            for j in gaps {
-                a = toks[j].end
-                b = toks[j + 1].start
-                if blank(src, a, b) {
-                    chosen.push((start, a, b))
+            # An outer group replaces the groups inside it.
+            places = places.filter(p => p.1 != 2 or toks[p.3].start <= start)
+            mut at = [first]
+            at.append(own)
+            at.push(i - 1)
+            for j in at {
+                g = gap(src, toks, j)
+                if g.0 >= 0 {
+                    gaps.push((next_id, g.0, g.1))
                 }
             }
-            a = toks[i - 1].end
-            b = t.start
-            if blank(src, a, b) {
-                chosen.push((start, a, b))
-            }
+            places.push((line_of(starts, start), 2, kinds.count(), first, next_id))
+            next_id += 1
         }
     }
-    edits = chosen.sort_by(c => c.1 * (len + 1) + c.2)
+    # Each chain's `.`s, together and in order.
+    by_chain = dots.sort_by(d => (d.0, d.1))
+    mut d = 0
+    while d < by_chain.count() {
+        c = by_chain[d].0
+        mut e = d
+        while e < by_chain.count() and by_chain[e].0 == c {
+            e += 1
+        }
+        l = line_of(starts, toks[heads[c]].start)
+        if e - d >= 2 and long(src, starts, ends, l) {
+            rank = if (bases.get(l) catch -1) == depths[c] then 1 else 3
+            for x in by_chain[d + 1..e] {
+                g = gap(src, toks, x.1 - 1)
+                if g.0 >= 0 {
+                    gaps.push((next_id, g.0, g.1))
+                }
+            }
+            places.push((l, rank, depths[c], heads[c], next_id))
+            next_id += 1
+        }
+        d = e
+    }
+    # One place a line.
+    sorted = places.sort_by(p => (p.0, p.1, p.2, p.3))
+    mut kept: {int: bool} = {}
+    mut prev_line = -1
+    for p in sorted {
+        if p.0 != prev_line {
+            kept[p.4] = true
+            prev_line = p.0
+        }
+    }
+    edits = gaps.filter(g => kept.contains(g.0)).sort_by(g => g.1 * (len + 1) + g.2)
     mut out: [str] = []
     mut cursor = 0
     mut last = (-1, -1)
@@ -390,7 +577,16 @@ export fn format(src: str) -> str {
         }
     }
     out.push(src[cursor..])
-    candidate = indent(wrap_lists(indent(out.join(""))))
+    # Each pass breaks one place on each over-long line; a pass that
+    # changes nothing is the result, so formatting it again is too.
+    mut candidate = indent(out.join(""))
+    for _ in 0..32 {
+        next = indent(wrap(candidate))
+        if next == candidate {
+            break
+        }
+        candidate = next
+    }
     after = lex(candidate)
     if after.diags.count() == 0 and spellings(src, toks) == spellings(candidate, after.tokens) {
         return candidate

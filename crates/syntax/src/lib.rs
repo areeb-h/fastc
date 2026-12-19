@@ -24,10 +24,11 @@ pub use parser::parse;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lexer::{lex, StrPiece, Tok};
+    use crate::lexer::{lex, SqlPiece, StrPiece, Tok};
 
-    /// Tokens without positions: interpolation holes record where they
-    /// start, which moves when indentation changes.
+    /// Tokens without positions: interpolation holes and a `sql` block's
+    /// pieces record where they start, which moves when indentation
+    /// changes or a long line is wrapped above them.
     fn toks(src: &str) -> Vec<Tok> {
         lex(src, 0)
             .0
@@ -42,6 +43,12 @@ mod tests {
                         })
                         .collect(),
                 ),
+                Tok::Sql(name, pieces) => Tok::Sql(name, pieces.into_iter().map(|p| match p {
+                    SqlPiece::Text { text, .. } => SqlPiece::Text { text, offset: 0 },
+                    SqlPiece::Path { names, .. } => SqlPiece::Path { names, offset: 0 },
+                    SqlPiece::Hole { src, .. } => SqlPiece::Hole { src, offset: 0 },
+                    SqlPiece::Splice { src, .. } => SqlPiece::Splice { src, offset: 0 },
+                }).collect()),
                 other => other,
             })
             .collect()

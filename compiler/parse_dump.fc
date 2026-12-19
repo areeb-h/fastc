@@ -615,7 +615,12 @@ fn fragment(index: int, kind: str, src: str) {
     if kind == "file" and all.count() == 0 {
         (s, e) = verify(p, root)
         if s >= 0 {
-            all.push(Diag(start: s, end: e, message: "syntax tree structural budget exceeded", help: ""))
+            all.push(Diag(
+                start: s,
+                end: e,
+                message: "syntax tree structural budget exceeded",
+                help: ""
+            ))
         }
     }
     for d in sorted(all) {

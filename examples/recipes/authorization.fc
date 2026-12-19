@@ -21,7 +21,18 @@ fn respond(e: NotFound) -> Response = problem(404, "No {e.id}")
 
 fn main() {
     for token in ["", "Bearer t2", "Bearer t1"] {
-        res = handle(routes(), Db(name: "app"), respond, Request(method: "GET", path: "/me", query: "", headers: [("authorization", token)], body: []))
+        res = handle(
+            routes(),
+            Db(name: "app"),
+            respond,
+            Request(
+                method: "GET",
+                path: "/me",
+                query: "",
+                headers: [("authorization", token)],
+                body: []
+            )
+        )
         print(res.status)
     }
 }

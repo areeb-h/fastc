@@ -44,7 +44,10 @@ fn shape(n: int) -> Shape fails ApiError | SqlError {
     if n < 0 {
         fail Invalid(field: "shape", reason: "negative")
     }
-    if n == 0 then Dot else if n == 1 then Box(wide: true, label: "box") else Pair(a: 7, b: "pair", c: -3)
+    if n == 0 then Dot else if n == 1 then Box(
+        wide: true,
+        label: "box"
+    ) else Pair(a: 7, b: "pair", c: -3)
 }
 
 fn shape_twice(n: int) -> (Shape, bool) fails ApiError | SqlError = (shape(n)?, n > 1)

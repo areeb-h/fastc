@@ -126,7 +126,7 @@ pub(super) fn project_imports(path: &str, source: &str, parsed: ParsedEntry) -> 
 
 pub(super) type ParsedEntry = (fastc_syntax::ast::Program, fastc_syntax::module_decl::ModuleDeclarations, Vec<fastc_syntax::Diagnostic>);
 
-fn automatic_graph(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<LoadedGraph, LoadError>> {
+pub(super) fn automatic_graph(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<LoadedGraph, LoadError>> {
     let (program, declarations, diagnostics) = parsed;
     if declarations.imports.is_empty() && declarations.exports.is_empty() {
         return None;

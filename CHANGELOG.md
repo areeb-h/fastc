@@ -44,6 +44,27 @@
   the signal's default action. `fastc test` names the overflow in debug
   builds too, where AddressSanitizer reports it.
 
+### Added: tooling batch B3, B5 and B6 (docs/next-batches.md)
+
+- `fastc fmt` wraps a line whose code passes 100 characters: a sum
+  type's cases one a line, a method chain one call a line, or the
+  outermost argument, parameter, field, tuple or list group one element
+  a line, repeating until nothing changes. Conditions, strings and maps
+  stay on one line. The self-hosted formatter does the same (B3.4).
+- `fastc symbols DIR --json` and `fastc symbols fastc.toml --json`
+  (experimental) list every module of a project with its own
+  declarations (B6.9).
+- Qualified patterns (experimental, ADR 0116): `geo.Circle(r)` matches
+  another module's variant, and one error set can join `net.Denied` and
+  `fs.Denied(path:)` (B6.6).
+- A `json(check:)` function may return `json.Refusal?` to name the field
+  it refuses; the `JsonError` then names that field (B6.11, std.json).
+- The agent guide's Start here opens with a six-step small-app path (B5.1).
+- The VS Code extension's README says how to turn off italics a theme
+  adds; the grammar sets no font style (B3.6).
+- Tests: the language server checks module files of a project without
+  asking them for `main` (B3.1).
+
 ## 0.2.11 — 2026-12-19
 
 ### Security

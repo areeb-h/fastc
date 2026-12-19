@@ -81,7 +81,7 @@
     },
     "symbols": {
       "args": [
-        "file",
+        "file, or a project folder or its fastc.toml (experimental: every module's symbols)",
         "--json",
         "--locals (optional)",
         "--name exact (experimental, optional; after --locals if present)",
