@@ -29,7 +29,18 @@ fn c_ty(prog: &HProgram, t: NTy) -> String {
         NTy::Str => "FcStr *".into(),
         NTy::Rec(id) => format!("{}_t", rec_c(prog, id)),
         NTy::Res(index) => res_c(prog, index as usize),
-        NTy::OptI64 => "struct nir_opt_i64".into(),
+        NTy::Opt(t) => format!("struct nir_opt_{}", opt_name(t)),
+        NTy::Map(..) => "FcMap *".into(),
+    }
+}
+
+/// The stem of an optional's C struct, `struct nir_opt_i64` and so on.
+fn opt_name(t: Scalar) -> &'static str {
+    match t {
+        Scalar::I64 => "i64",
+        Scalar::F64 => "f64",
+        Scalar::Bool => "bool",
+        Scalar::Str => unreachable!("verified: no optional string"),
     }
 }
 
@@ -90,6 +101,7 @@ fn retain(prog: &HProgram, t: NTy, v: &str) -> String {
     match t {
         NTy::Str => format!("fc_str_retain({v})"),
         NTy::Rec(id) => format!("{}_ret({v})", rec_c(prog, id)),
+        NTy::Map(..) => format!("fc_map_retain({v})"),
         t if t.is_arr() => format!("fc_arr_retain({v})"),
         _ => v.to_owned(),
     }
@@ -100,6 +112,7 @@ fn release(prog: &HProgram, t: NTy, v: &str) -> String {
     match t {
         NTy::Str => format!("fc_str_release({v})"),
         NTy::Rec(id) => format!("{}_rel({v})", rec_c(prog, id)),
+        NTy::Map(..) => format!("fc_map_release({v})"),
         t if t.is_arr() => format!("fc_arr_release({v})"),
         _ => "(void)0".to_owned(),
     }
@@ -187,13 +200,15 @@ pub fn to_c(f: &NFn, prog: &HProgram) -> String {
     let params = if params.is_empty() { "void".to_owned() } else { params.join(", ") };
     let mut s = String::new();
     let _ = writeln!(s, "{ret} {}({params}) {{", c_name(hf));
-    if f.regs.contains(&NTy::OptI64) {
-        s.push_str("    struct nir_opt_i64 { bool some; int64_t v; };\n");
+    for t in [Scalar::I64, Scalar::F64, Scalar::Bool] {
+        if f.regs.contains(&NTy::Opt(t)) {
+            let _ = writeln!(s, "    struct nir_opt_{} {{ bool some; {} v; }};", opt_name(t), c_ty(prog, t.ty()));
+        }
     }
     // Every register starts at zero: the verifier proves each is assigned
     // before it is read, and this keeps a lowering bug from reading garbage.
     for (i, &t) in f.regs.iter().enumerate() {
-        let zero = if matches!(t, NTy::Rec(_) | NTy::Res(_) | NTy::OptI64) { "{0}" } else { "0" };
+        let zero = if matches!(t, NTy::Rec(_) | NTy::Res(_) | NTy::Opt(_)) { "{0}" } else { "0" };
         let _ = writeln!(s, "    {} r{i} = {zero};", c_ty(prog, t));
     }
     for (&p, n) in f.params.iter().zip(&f.param_names) {
@@ -221,7 +236,7 @@ pub fn to_c(f: &NFn, prog: &HProgram) -> String {
                 None => "return;".to_owned(),
             },
             Term::Unreachable => "__builtin_trap();".to_owned(),
-            Term::Split(x, t, e) if f.ty(*x) == NTy::OptI64 => format!("if ({x}.some) goto {t}; else goto {e};"),
+            Term::Split(x, t, e) if matches!(f.ty(*x), NTy::Opt(_)) => format!("if ({x}.some) goto {t}; else goto {e};"),
             Term::Split(x, t, e) => format!("if ({x}.tag == 0u) goto {t}; else goto {e};"),
             Term::Fail(r, start, line) => format!(
                 "fc_trace_{}(__FILE__, {line}); return ({}){{ .tag = 1u, .u.err = {r} }};",
@@ -268,6 +283,10 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram, lits: &std::collections::HashSet<Re
     // The element type of an array register, and its C name.
     let el = |a: &Reg| f.ty(*a).elem().expect("an array");
     let et = |a: &Reg| stored(prog, f.ty(*a)).0;
+    let map_val = |m: Reg| match f.ty(m) {
+        NTy::Map(_, v) => v.ty(),
+        _ => unreachable!("verified: a map"),
+    };
     // Read in place: no new reference ([`crate::lend`]).
     let lent = |i: &Inst| i.dst.is_some_and(|d| f.lent.contains(&d));
     match op {
@@ -418,6 +437,33 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram, lits: &std::collections::HashSet<Re
             };
             format!("{{ usize p = {p}; fc_arr_unique(&{a}); {t} *sd = ({t} *){a}->data; {store} }}")
         }
+        Op::MapEmpty | Op::MapNew => {
+            let NTy::Map(k, v) = f.ty(inst.dst.expect("a map")) else { unreachable!("verified") };
+            let (kd, vd) = (desc(prog, k.ty()), desc(prog, v.ty()));
+            match &inst.op {
+                Op::MapEmpty => format!("({{ static FcMap e = FC_MAP_EMPTY({kd}, {vd}); &e; }})"),
+                _ => format!("fc_map_new({kd}, {vd})"),
+            }
+        }
+        Op::MapSet(m, k, v) => format!("fc_map_set(&{m}, &{k}, &{v}, {at})"),
+        Op::MapAt(m, k) => format!("(*({} *)fc_map_at(&{m}, &{k}, {at}))", c_ty(prog, map_val(*m))),
+        Op::MapAccumulate(m, k, a, b) => format!("fc_map_accumulate_int(&{m}, &{k}, {a}, {b}, {at})"),
+        Op::MapKey(m, k) => {
+            let t = map_val(*m);
+            let read = format!("(*({} const *)fc_map_get_or_panic({m}, &{k}, {at}))", c_ty(prog, t));
+            if lent(inst) { read } else { retain(prog, t, &read) }
+        }
+        Op::MapGet(m, k) | Op::MapRemove(m, k) => {
+            let t = Scalar::of(map_val(*m)).expect("verified");
+            let call = match &inst.op {
+                Op::MapGet(..) => format!("fc_map_get({m}, &{k}, &o.v)"),
+                _ => format!("fc_map_remove(&{m}, &{k}, &o.v)"),
+            };
+            format!("({{ struct nir_opt_{} o = {{0}}; o.some = {call}; o; }})", opt_name(t))
+        }
+        Op::MapHas(m, k) => format!("fc_map_contains({m}, &{k})"),
+        Op::MapLen(m) => format!("(int64_t){m}->len"),
+        Op::MapList(m, values) => format!("fc_map_{}({m})", if *values { "values" } else { "keys" }),
         Op::ArrShare(a) if lits.contains(a) => a.to_string(),
         Op::ArrShare(a) => retain(prog, f.ty(*a), &a.to_string()),
         Op::Move(a) => a.to_string(),
@@ -425,7 +471,7 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram, lits: &std::collections::HashSet<Re
         Op::Release(a) => release(prog, f.ty(*a), &a.to_string()),
         Op::ToInt(a) => format!("({{ struct nir_opt_i64 o = {{0}}; o.some = fc_str_to_int({a}, &o.v); o; }})"),
         Op::TakeOk(x) if inst.dst.is_none() => format!("(void){x}"),
-        Op::TakeOk(x) if f.ty(*x) == NTy::OptI64 => format!("{x}.v"),
+        Op::TakeOk(x) if matches!(f.ty(*x), NTy::Opt(_)) => format!("{x}.v"),
         Op::TakeOk(x) => format!("{x}.u.ok"),
         Op::TakeErr(x) => format!("{x}.u.err"),
         Op::RecNew(vals) => {

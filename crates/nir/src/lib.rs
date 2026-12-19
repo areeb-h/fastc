@@ -48,12 +48,16 @@
 //! `reduce`, `any` and `all` with a lambda, as checked loops, and `print`
 //! of several values. The builtins slice adds rounding, `abs`, `min`,
 //! `max`, `sum`, `contains`, `repeat`, `take` and array slices
-//! ([`Op::FRound`] to [`Op::ArrSlice`]). Anything else is refused with a reason, and that
+//! ([`Op::FRound`] to [`Op::ArrSlice`]). The maps slice adds maps from
+//! `int` or `str` keys to `int`, `float`, `bool` or `str` values
+//! ([`NTy::Map`]): `{}` and literals, `m[k] = v`, `m[k] op= v`, `m[k]`,
+//! `m.get(k)`, `m.remove(k)`, `k in m`, `m.count()`, `m.keys()` and
+//! `m.values()` ([`Op::MapEmpty`] to [`Op::MapRemove`]). Anything else is refused with a reason, and that
 //! function stays on the C backend.
 //!
 //! # Ownership
 //!
-//! Arrays, strings and records are *references* ([`NTy::is_ref`]). A reference
+//! Arrays, strings, records and maps are *references* ([`NTy::is_ref`]). A reference
 //! parameter is borrowed: the caller keeps it alive, and the function
 //! never changes, releases or assigns it. Every other reference register
 //! owns one reference while it is *live*: from the instruction that
@@ -67,6 +71,7 @@
 //! the C backend does.
 
 pub mod lend;
+mod maps;
 pub mod lower;
 pub mod to_c;
 pub mod verify;
@@ -115,9 +120,17 @@ pub enum NTy {
     /// fail: an owned ok value or error, taken out by [`Op::TakeOk`] or
     /// [`Op::TakeErr`] after a [`Term::Split`] on it.
     Res(u32),
-    /// What `s.to_int()` gives: an int or nothing; [`Op::TakeOk`] takes
-    /// the int after a [`Term::Split`].
-    OptI64,
+    /// A scalar or nothing: what `s.to_int()`, `m.get(k)` and
+    /// `m.remove(k)` give. [`Op::TakeOk`] takes the value after a
+    /// [`Term::Split`]. Never a string ([`verify`] refuses one), so it
+    /// owns nothing.
+    Opt(Scalar),
+    /// A map from keys of the first type (`int` or `str`) to values of
+    /// the second, owned and released like an array, a parameter
+    /// borrowed. Keys are borrowed by the operations that take them (the
+    /// map retains its own copy when it inserts one), and values moved
+    /// in, as the C backend passes them to the runtime.
+    Map(Scalar, Scalar),
     /// An `[int]` local stored in fewer bytes, as the C backend stores it
     /// when the checker's `narrow_local_arrays` finds every value pushed
     /// in range and every use an indexed read or a push. Its elements
@@ -125,6 +138,37 @@ pub enum NTy {
     /// any use that would read it as 64-bit (a call, a return, `sum`, a
     /// loop over it, a store).
     ArrNarrow(Narrow),
+}
+
+/// A map's key or value type, or an optional's: `int`, `float`, `bool`
+/// or `str`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scalar {
+    I64,
+    F64,
+    Bool,
+    Str,
+}
+
+impl Scalar {
+    pub fn ty(self) -> NTy {
+        match self {
+            Scalar::I64 => NTy::I64,
+            Scalar::F64 => NTy::F64,
+            Scalar::Bool => NTy::Bool,
+            Scalar::Str => NTy::Str,
+        }
+    }
+
+    pub fn of(t: NTy) -> Option<Scalar> {
+        Some(match t {
+            NTy::I64 => Scalar::I64,
+            NTy::F64 => Scalar::F64,
+            NTy::Bool => Scalar::Bool,
+            NTy::Str => Scalar::Str,
+            _ => return None,
+        })
+    }
 }
 
 /// The storage of an [`NTy::ArrNarrow`]: the checker's `IntStorage`
@@ -200,7 +244,7 @@ impl NTy {
 
     /// An owned value: an array, a string, a record or a call's result.
     pub fn is_ref(self) -> bool {
-        self.is_arr() || matches!(self, NTy::Str | NTy::Rec(_) | NTy::Res(_))
+        self.is_arr() || matches!(self, NTy::Str | NTy::Rec(_) | NTy::Res(_) | NTy::Map(..))
     }
 
     /// The array of a scalar type.
@@ -227,6 +271,10 @@ pub fn nir_ty(prog: &fastc_check::hir::HProgram, t: &fastc_check::hir::Ty) -> Op
             Ty::Float => Some(NTy::F64),
             Ty::Bool => Some(NTy::Bool),
             Ty::Str => Some(NTy::Str),
+            Ty::Map(k, v) => {
+                let key = Scalar::of(go(prog, k, seen)?).filter(|k| matches!(k, Scalar::I64 | Scalar::Str))?;
+                Some(NTy::Map(key, Scalar::of(go(prog, v, seen)?)?))
+            }
             Ty::Array(e) => match go(prog, e, seen)? {
                 e if e.is_arr() => None,
                 e => e.array_of(),
@@ -237,7 +285,9 @@ pub fn nir_ty(prog: &fastc_check::hir::HProgram, t: &fastc_check::hir::Ty) -> Op
                     return None;
                 }
                 seen.push(r.id);
-                let ok = def.fields().iter().all(|(_, f)| go(prog, f, seen).is_some());
+                // No map fields: a record's copy and release would have to
+                // count them, which NIR doesn't model.
+                let ok = def.fields().iter().all(|(_, f)| go(prog, f, seen).is_some_and(|t| !matches!(t, NTy::Map(..))));
                 seen.pop();
                 ok.then_some(NTy::Rec(r.id as u32))
             }
@@ -508,15 +558,46 @@ pub enum Op {
     /// Sets an owned record's field; a string, array or record value is
     /// moved in, and the one it replaces released.
     SetField(Reg, usize, Reg),
-    /// `s.to_int()`: an [`NTy::OptI64`].
+    /// `s.to_int()`: an [`NTy::Opt`] of an int.
     ToInt(Reg),
     /// The ok value of a result ([`NTy::Res`], moved out; no register
-    /// for a unit result) or the int of an [`NTy::OptI64`]. Only as the
+    /// for a unit result) or the value of an [`NTy::Opt`]. Only as the
     /// first instruction of the ok successor of a [`Term::Split`] on it.
     TakeOk(Reg),
     /// The error of a result, moved out. Only as the first instruction of
     /// the error successor of a [`Term::Split`] on it.
     TakeErr(Reg),
+    /// `{}`: the map type's shared empty map, an immortal static the
+    /// first change copies (the C backend's `FC_MAP_EMPTY`); owned, and
+    /// its release does nothing.
+    MapEmpty,
+    /// A new empty map with storage of its own (`fc_map_new`): a map
+    /// literal's, before its entries are set.
+    MapNew,
+    /// `m[k] = v` on an owned map (copied first if shared): `k` borrowed,
+    /// `v` moved in, replacing (and releasing) a value already there.
+    MapSet(Reg, Reg, Reg),
+    /// The value at `k` in an owned map, which is copied first if shared;
+    /// panics if `k` is absent (`fc_map_at`): the read of `m[k] op= v`.
+    MapAt(Reg, Reg),
+    /// `m[k] = (m.get(k) catch a) + b` with constant ints `a` and `b`, as
+    /// the C backend writes it: `fc_map_accumulate_int`.
+    MapAccumulate(Reg, Reg, Reg, Reg),
+    /// `m[k]` as a value: panics if `k` is absent; a string value is a new
+    /// owned reference.
+    MapKey(Reg, Reg),
+    /// `m.get(k)`: an [`NTy::Opt`] of the value.
+    MapGet(Reg, Reg),
+    /// `k in m`.
+    MapHas(Reg, Reg),
+    /// `m.count()`.
+    MapLen(Reg),
+    /// `m.keys()`, or `m.values()` with the flag: a new owned array, in
+    /// insertion order.
+    MapList(Reg, bool),
+    /// `m.remove(k)` on an owned map: the removed value as an
+    /// [`NTy::Opt`].
+    MapRemove(Reg, Reg),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -641,7 +722,8 @@ impl fmt::Display for NFn {
             NTy::Rec(_) => "rec",
             NTy::ArrRec(_) => "[rec]",
             NTy::Res(_) => "result",
-            NTy::OptI64 => "i64?",
+            NTy::Opt(_) => "opt",
+            NTy::Map(..) => "map",
             NTy::ArrNarrow(_) => "[i64 narrow]",
         };
         let params: Vec<String> = self.params.iter().map(|&p| format!("{p}: {}", ty(self.ty(p)))).collect();

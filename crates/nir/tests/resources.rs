@@ -139,3 +139,46 @@ fn the_verifier_refuses_lent_and_field_store_errors() {
     g.blocks[b].insts[i].op = Op::ArrSetField(a, x, k, a, from_end, c);
     refuse(g, "a value of the wrong type", "expected");
 }
+
+/// The maps slice's rules are re-proved: a key or value of the wrong
+/// type, a map changed after its release, a map left unreleased, an
+/// optional string and a map with float keys are each refused.
+#[test]
+fn the_verifier_refuses_map_errors() {
+    use fastc_nir::{NTy, Scalar};
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "maps").unwrap();
+    let prog = front(&source, "maps.fc");
+    let index = prog.fns.iter().position(|f| f.name == "main").unwrap();
+    let f = lower(&prog, index).unwrap();
+    verify(&f, &prog).unwrap();
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+    // `copy["pen"] = 1`: a str key and an int value, into a local.
+    let (b, i) = find(&f, |op| matches!(op, Op::MapSet(..)))
+        .into_iter()
+        .rfind(|&(b, i)| matches!(f.blocks[b].insts[i].op, Op::MapSet(m, k, _) if f.ty(m) == NTy::Map(Scalar::Str, Scalar::I64) && f.ty(k) == NTy::Str))
+        .expect("a store into a map local");
+    let Op::MapSet(m, k, v) = f.blocks[b].insts[i].op.clone() else { unreachable!() };
+    let mut g = f.clone();
+    g.blocks[b].insts[i].op = Op::MapSet(m, k, k);
+    refuse(g, "a value of the wrong type", "the map's values");
+    let mut g = f.clone();
+    g.blocks[b].insts[i].op = Op::MapSet(m, v, v);
+    refuse(g, "a key of the wrong type", "the map's keys");
+    let mut g = f.clone();
+    g.blocks[b].insts.insert(i, fastc_nir::Inst { dst: None, op: Op::Release(m), line: 0 });
+    refuse(g, "a map changed after its release", "changes");
+    let mut g = f.clone();
+    let releases = find(&g, |op| matches!(op, Op::Release(r) if *r == m));
+    let (rb, ri) = *releases.last().expect("the map is released");
+    g.blocks[rb].insts.remove(ri);
+    assert!(verify(&g, &prog).is_err(), "a map never released");
+    let mut g = f.clone();
+    fresh(&mut g, NTy::Opt(Scalar::Str));
+    refuse(g, "an optional string", "optional string");
+    let mut g = f.clone();
+    fresh(&mut g, NTy::Map(Scalar::F64, Scalar::I64));
+    refuse(g, "a map with float keys", "F64 keys");
+}

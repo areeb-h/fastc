@@ -36,6 +36,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                 return bad(format!("r{r}: type {id} isn't a record NIR has"));
             }
         }
+        crate::maps::ty_ok(*t).map_err(|e| VerifyError(format!("r{r}: {e}")))?;
         if let NTy::Res(index) = *t {
             let ok = prog.fns.get(index as usize).is_some_and(|c| crate::lower::callable(prog, c) && c.errs.is_some());
             if !ok {
@@ -218,8 +219,8 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     if ty(*a) == NTy::Bool && !matches!(op, CmpOp::Eq | CmpOp::Ne) {
                         return bad(format!("{at}: ordering bools"));
                     }
-                    if ty(*a).is_arr() || matches!(ty(*a), NTy::Rec(_) | NTy::Res(_) | NTy::OptI64) {
-                        return bad(format!("{at}: comparing arrays or records"));
+                    if ty(*a).is_arr() || matches!(ty(*a), NTy::Rec(_) | NTy::Res(_) | NTy::Opt(_) | NTy::Map(..)) {
+                        return bad(format!("{at}: comparing arrays, records or maps"));
                     }
                     // Strings compare with every operator, by bytes.
                     want_dst(Some(NTy::Bool))?;
@@ -331,11 +332,11 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                 }
                 Op::ToInt(a) => {
                     all(&[*a], NTy::Str)?;
-                    want_dst(Some(NTy::OptI64))?;
+                    want_dst(Some(NTy::Opt(Scalar::I64)))?;
                 }
                 Op::TakeOk(x) | Op::TakeErr(x) => {
                     let want = match (ty(*x), &i.op) {
-                        (NTy::OptI64, Op::TakeOk(_)) => Some(NTy::I64),
+                        (NTy::Opt(t), Op::TakeOk(_)) => Some(t.ty()),
                         (NTy::Res(index), Op::TakeOk(_)) => {
                             let c = &prog.fns[index as usize];
                             if c.ret == fastc_check::hir::Ty::Unit { None } else { nir_ty(prog, &c.ret) }
@@ -345,6 +346,17 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     };
                     want_dst(want)?;
                 }
+                Op::MapEmpty
+                | Op::MapNew
+                | Op::MapSet(..)
+                | Op::MapAt(..)
+                | Op::MapAccumulate(..)
+                | Op::MapKey(..)
+                | Op::MapGet(..)
+                | Op::MapHas(..)
+                | Op::MapLen(_)
+                | Op::MapList(..)
+                | Op::MapRemove(..) => crate::maps::types(f, i).map_err(|e| VerifyError(format!("{at}: {e}")))?,
                 Op::Field(a, k) | Op::SetField(a, k, _) => {
                     let NTy::Rec(id) = ty(*a) else { return bad(format!("{at}: {a} is {:?}, expected a record", ty(*a))) };
                     let Some(&t) = rec_fields(prog, id).expect("checked above").get(*k) else { return bad(format!("{at}: no field {k}")) };
@@ -375,7 +387,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                 if !block_ok(*t) || !block_ok(*e) || t == e {
                     return bad(format!("b{bi}: a split to a missing block, or to one block twice"));
                 }
-                if !reg_ok(*x) || !matches!(f.ty(*x), NTy::Res(_) | NTy::OptI64) {
+                if !reg_ok(*x) || !matches!(f.ty(*x), NTy::Res(_) | NTy::Opt(_)) {
                     return bad(format!("b{bi}: a split on something other than a result"));
                 }
             }
@@ -455,6 +467,11 @@ pub fn used(op: &Op) -> Vec<Reg> {
         Op::Field(a, _) => vec![*a],
         Op::SetField(a, _, v) => vec![*a, *v],
         Op::ArrSetField(a, i, _, v, _, _) => vec![*a, *i, *v],
+        Op::MapEmpty | Op::MapNew => vec![],
+        Op::MapSet(m, k, v) => vec![*m, *k, *v],
+        Op::MapAccumulate(m, k, a, b) => vec![*m, *k, *a, *b],
+        Op::MapAt(m, k) | Op::MapKey(m, k) | Op::MapGet(m, k) | Op::MapHas(m, k) | Op::MapRemove(m, k) => vec![*m, *k],
+        Op::MapLen(m) | Op::MapList(m, _) => vec![*m],
         Op::Bin(_, a, b, _) | Op::Cmp(_, a, b) => vec![*a, *b],
         Op::Call(_, args) => args.clone(),
         Op::ArrLen(a) => vec![*a],
@@ -600,7 +617,7 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
             };
             match &i.op {
                 // A string, array or record pushed or stored is moved in.
-                Op::ArrPush(a, v) | Op::ArrSet(a, _, v, ..) | Op::ArrSetField(a, _, _, v, ..) | Op::SetField(a, _, v) => {
+                Op::ArrPush(a, v) | Op::ArrSet(a, _, v, ..) | Op::ArrSetField(a, _, _, v, ..) | Op::SetField(a, _, v) | Op::MapSet(a, _, v) => {
                     owned(*a, &live, "changes")?;
                     if f.ty(*v).is_ref() {
                         owned(*v, &live, "moves into an array")?;
@@ -609,7 +626,12 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
                         need(*v, &live)?;
                     }
                 }
-                Op::ArrReserve(a, ..) | Op::ArrAppendFalse(a, ..) => owned(*a, &live, "changes")?,
+                Op::ArrReserve(a, ..) | Op::ArrAppendFalse(a, ..) | Op::MapAt(a, _) | Op::MapAccumulate(a, ..) | Op::MapRemove(a, _) => {
+                    owned(*a, &live, "changes")?;
+                    for r in used(&i.op).into_iter().skip(1) {
+                        need(r, &live)?;
+                    }
+                }
                 Op::Release(a) => {
                     owned(*a, &live, "releases")?;
                     live.remove(a);

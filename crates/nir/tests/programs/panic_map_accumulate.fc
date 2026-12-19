@@ -1,0 +1,8 @@
+fn main() {
+    mut counts: {str: int} = {}
+    key = "x"
+    counts[key] = (counts.get(key) catch 9223372036854775806) + 1
+    print(counts[key])
+    counts[key] = (counts.get(key) catch 0) + 1
+    print(counts[key])
+}

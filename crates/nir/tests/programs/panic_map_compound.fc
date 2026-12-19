@@ -1,0 +1,6 @@
+fn main() {
+    mut stock: {str: int} = {"pen": 10}
+    stock["pen"] += 1
+    stock["ink"] += 1
+    print(stock["pen"])
+}

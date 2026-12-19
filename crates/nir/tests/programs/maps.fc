@@ -1,0 +1,64 @@
+fn total(stock: {str: int}) -> int {
+    return (stock.get("pen") catch 0) + (stock.get("book") catch 0) + stock.count()
+}
+
+fn tally(words: [str]) -> {str: int} {
+    mut counts: {str: int} = {}
+    for w in words {
+        key = w.lower()
+        counts[key] = (counts.get(key) catch 0) + 1
+    }
+    return counts
+}
+
+fn squares(n: int) -> {int: int} {
+    mut m: {int: int} = {}
+    for i in 0..n {
+        m[i] = i * i
+    }
+    return m
+}
+
+fn names() -> {int: str} {
+    mut m: {int: str} = {1: "one", 2: "two"}
+    tail = "ee"
+    m[3] = "thr{tail}"
+    m[1] = "uno"
+    return m
+}
+
+fn main() {
+    mut stock: {str: int} = {"pen": 10, "book": 5}
+    stock["pen"] += 2
+    stock["book"] -= 1
+    stock["ink"] = 7
+    print(stock["pen"], stock["book"], stock["ink"], total(stock))
+    print("pen" in stock, "pencil" not in stock, stock.count())
+    gone = stock.remove("ink") catch -1
+    again = stock.remove("ink") catch -1
+    print(gone, again, stock.count())
+    stock.remove("book")
+    print(stock.count(), stock.keys().count(), stock.values()[0])
+    t = tally(["a", "B", "b", "c", "b"])
+    print(t["b"], t["a"], t.count())
+    print(t.keys()[2], t.values()[2])
+    sq = squares(6)
+    print(sq[5], sq.get(9) catch -1, sq.values().count())
+    n = names()
+    print(n[1], n[2], n[3], n.count())
+    word = n[3]
+    print(word, n.values()[0])
+    mut prices: {str: float} = {"tea": 1.5}
+    prices["tea"] *= 2.0
+    prices["cake"] = 3.25
+    print(prices["tea"], prices.get("cake") catch 0.0, prices.get("pie") catch 0.0)
+    mut seen: {int: bool} = {}
+    seen[4] = true
+    print(seen.get(4) catch false, seen.get(5) catch false, 4 in seen)
+    # A copy shares until one side changes: the change copies it first.
+    mut copy = stock
+    copy["pen"] = 1
+    print(stock["pen"], copy["pen"])
+    empty: {str: int} = {}
+    print(empty.count(), "x" in empty)
+}

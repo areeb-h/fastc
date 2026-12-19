@@ -13,7 +13,8 @@
   fail, section 14) and slice 8 (`map`, `filter`, `reduce`, `any`,
   `all` and `print` of several values, section 15) and the builtins
   slice (section 16) implemented the same way; resource parity with the
-  C backend's counters (section 17) checked by a test.
+  C backend's counters (section 17) checked by a test, and maps (section
+  18) implemented the same way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -778,6 +779,53 @@ Reach is unchanged at **71 of 140**: this slice lowered nothing new.
 NIR still has neither RI1 fusion nor O4 reuse in place, so where those
 engage (the canonical-to-auto drops of ADR 0109's context) the C
 backend's program does less, and time is not compared.
+
+### 18. NB0 maps
+
+Eleven functions were refused at a map after section 16 (its count of
+10 left out one refused at a map result). This slice adds maps from
+`int` or `str` keys to `int`, `float`, `bool` or `str` values
+(`NTy::Map`), owned and released like arrays and borrowed as parameters,
+as the C backend's canonical profile writes them:
+
+- `{}` is the type's shared empty map, an immortal static that
+  allocates nothing (`MapEmpty`, `FC_MAP_EMPTY`); a literal is
+  `fc_map_new` and one `fc_map_set` per entry, in source order (`MapNew`,
+  `MapSet`).
+- `m[k] = v` is `fc_map_set` with the key borrowed; `m[k] op= v` reads
+  the old value through `fc_map_at`, which panics on a missing key
+  (`MapAt`); `m[k] = (m.get(k) catch a) + b` with int literals is the C
+  backend's `fc_map_accumulate_int` (`MapAccumulate`).
+- `m[k]` (`MapKey`, a string value lent as section 17's element reads
+  are), `m.get(k)` and `m.remove(k)` as optionals for `catch` (`MapGet`,
+  `MapRemove`; `NTy::Opt` generalizes section 14's optional int, and
+  never holds a string, so it owns nothing), `k in m` (`MapHas`),
+  `m.count()` (`MapLen`), `m.keys()` and `m.values()` (`MapList`).
+
+The verifier's type rules for these are in `crates/nir/src/maps.rs`;
+its ownership rule treats a changed map as it does a changed array, and
+a string value set is moved in. Still refused: `m.pairs()` (tuples),
+loops over a map's entries (the C backend walks them in place, and
+building the array would allocate what it doesn't), maps inside records
+or arrays, other key and value types, and optional strings.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 47 programs (four new: `maps`
+and three `panic_` programs, a missing key read, a missing key changed
+and an overflowing accumulation), all lowered functions behaving as the
+C backend alone, in release and debug builds, and section 17's parity
+test passing on all of them; in `maps.fc` all 5 functions (allocations,
+bytes and peak equal to the C backend's; 20 retains and 48 releases
+against 35 and 55). A new test corrupts lowered code: a key or value of
+the wrong type, a map changed after its release, a map never released,
+an optional string and a map with float keys; each is refused. The three
+repository examples with a function now lowered (`collections/inventory`,
+`collections/membership`, `ownership/moves`) gave the same output in
+release and debug builds and allocated the same, by hand, once. Reach:
+**74 of 140**, up from 71. The other eight functions refused at a map
+before now stop at tuples (six, all `m.pairs()`), a map of arrays (one)
+and a loop over a map's entries (one). The refusals left are led by
+arrays of types NIR lacks (19), tuples (8), `print` of an array (5),
+sum type parameters (4) and regions (3).
 
 ## Consequences
 

@@ -35,6 +35,9 @@ impl Lower<'_> {
             }
             HExprKind::Builtin(Builtin::Text(op), args) => temp(self.text(*op, args, t)?),
             HExprKind::Index { .. } => temp(self.index(e, t)?),
+            HExprKind::Map(entries) => temp(self.map_value(entries, t)?),
+            HExprKind::Key { map, key } => temp(self.key_read(map, key, t)?),
+            HExprKind::Builtin(Builtin::Map(op), args) => temp(self.map_builtin(*op, args, t)?),
             HExprKind::Field(base, k) => temp(self.field(base, *k, t)?),
             HExprKind::Try(inner) => temp(self.try_value(inner, Some(t))?.expect("a value")),
             HExprKind::Catch { value, bind, handler } => temp(self.catch_value(value, *bind, handler, t)?),
@@ -233,6 +236,9 @@ impl Lower<'_> {
         let target = self.local(place.local)?;
         if self.is_param(target) {
             return no("a store into a parameter");
+        }
+        if let [Step::Key(key)] = place.path.as_slice() {
+            return self.map_store(target, key, op, value);
         }
         let (index, from_end, field) = match place.path.as_slice() {
             [Step::Index { index, from_end }] => (Some(index), *from_end, None),

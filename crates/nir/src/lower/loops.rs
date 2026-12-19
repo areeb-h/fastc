@@ -140,6 +140,11 @@ impl Lower<'_> {
     /// latch:  v = v + 1 [proven]       jump head
     /// ```
     pub(super) fn for_array(&mut self, var: Option<LocalId>, arr: &HExpr, body: &HBlock) -> R<()> {
+        // The C backend walks a map's entries in place; building the array
+        // would allocate what it doesn't.
+        if matches!(arr.kind, HExprKind::Builtin(Builtin::Map(_), _)) {
+            return no("a loop over a map's entries");
+        }
         let v0 = self.arr_expr(arr)?;
         self.elements(v0, true, var, &mut |l, lp| {
             l.loops.push(lp);

@@ -11,9 +11,13 @@ impl Lower<'_> {
             HExprKind::Builtin(Builtin::Text(TextOp::ToInt), args) => {
                 let [s] = args.as_slice() else { return no("to_int with several arguments") };
                 let sv = self.arr_expr(s)?;
-                let r = self.def(NTy::OptI64, Op::ToInt(sv.reg));
+                let r = self.def(NTy::Opt(Scalar::I64), Op::ToInt(sv.reg));
                 self.done(sv);
                 Ok((r, Some(NTy::I64), None))
+            }
+            HExprKind::Builtin(Builtin::Map(fastc_check::hir::MapOp::Get), _) | HExprKind::Remove(..) => {
+                let (r, v) = self.map_optional(value)?;
+                Ok((r, Some(v), None))
             }
             HExprKind::Call(index, _) => {
                 let callee = &self.prog.fns[*index];

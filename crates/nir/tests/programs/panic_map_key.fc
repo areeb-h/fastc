@@ -1,0 +1,5 @@
+fn main() {
+    stock = {"pen": 10}
+    print(stock["pen"])
+    print(stock["pencil"])
+}

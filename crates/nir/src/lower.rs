@@ -7,6 +7,7 @@ use std::collections::HashMap;
 mod builtins;
 mod failure;
 mod loops;
+mod maps;
 mod values;
 
 /// Why a function stays on the C backend.
@@ -350,6 +351,11 @@ impl Lower<'_> {
                 HExprKind::Try(_) | HExprKind::Catch { .. } => {
                     self.expr(e)?;
                 }
+                HExprKind::Remove(..) => {
+                    // The value removed is dropped; an int, float or bool
+                    // owns nothing.
+                    self.map_optional(e)?;
+                }
                 HExprKind::Push(place, v) => {
                     if !place.path.is_empty() || !nir_ty(self.prog, &self.f.locals[place.local].ty).is_some_and(NTy::is_arr) {
                         return no("a push other than onto an array local");
@@ -541,6 +547,8 @@ impl Lower<'_> {
             }
             HExprKind::Index { .. } => self.index(e, t)?,
             HExprKind::Field(base, k) => self.field(base, *k, t)?,
+            HExprKind::Key { map, key } => self.key_read(map, key, t)?,
+            HExprKind::Builtin(Builtin::Map(op), args) => self.map_builtin(*op, args, t)?,
             HExprKind::Try(inner) => self.try_value(inner, Some(t))?.expect("a value"),
             HExprKind::Catch { value, bind, handler } => self.catch_value(value, *bind, handler, t)?,
             HExprKind::Each { op, arr, init, lambda } => self.each_value(*op, arr, init.as_deref(), lambda, t)?,

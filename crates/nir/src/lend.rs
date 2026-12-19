@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 /// The register an `ArrGet` or `Field` reads from.
 fn source(op: &Op) -> Option<Reg> {
     match op {
-        Op::ArrGet(a, ..) | Op::Field(a, _) => Some(*a),
+        Op::ArrGet(a, ..) | Op::Field(a, _) | Op::MapKey(a, _) => Some(*a),
         _ => None,
     }
 }
@@ -39,7 +39,8 @@ fn source(op: &Op) -> Option<Reg> {
 fn taken_or_changed(op: &Op) -> Vec<Reg> {
     match op {
         Op::Move(a) | Op::TakeOk(a) | Op::TakeErr(a) => vec![*a],
-        Op::ArrPush(a, v) | Op::ArrSet(a, _, v, ..) | Op::ArrSetField(a, _, _, v, ..) | Op::SetField(a, _, v) => vec![*a, *v],
+        Op::ArrPush(a, v) | Op::ArrSet(a, _, v, ..) | Op::ArrSetField(a, _, _, v, ..) | Op::SetField(a, _, v) | Op::MapSet(a, _, v) => vec![*a, *v],
+        Op::MapAt(a, _) | Op::MapAccumulate(a, ..) | Op::MapRemove(a, _) => vec![*a],
         Op::ArrReserve(a, ..) | Op::ArrAppendFalse(a, ..) => vec![*a],
         Op::RecNew(vals) => vals.clone(),
         _ => vec![],
