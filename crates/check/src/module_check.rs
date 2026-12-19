@@ -22,7 +22,7 @@ fn type_span(graph: &LoadedGraph, types: &[(usize, &ast::TypeDecl)], module: usi
     let m = &graph.modules[module];
     let named = m.declarations.imports.iter().find_map(|import| match &import.selection {
         fastc_syntax::module_decl::ImportSelection::Names(names) =>
-            names.iter().find(|n| n.name == name).map(|n| n.span),
+            names.iter().find(|n| n.bound() == name).map(|n| n.bound_span()),
         fastc_syntax::module_decl::ImportSelection::Module => None,
     });
     // Otherwise the import of the type's module: imports and dependencies

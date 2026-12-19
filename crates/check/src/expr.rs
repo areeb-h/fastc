@@ -468,6 +468,11 @@ impl Checker<'_> {
         if let Some(p) = self.sql.splicing.last() {
             return format!("predicate `{p}` sees only its parameters: add `{name}` to them and pass it at the `@{{…}}`");
         }
+        // A module imported under another name (ADR 0116).
+        let renamed = self.modules.iter().filter(|(a, m)| a.as_str() != name && m.path.rsplit('.').next() == Some(name)).min_by_key(|(a, _)| a.as_str());
+        if let Some((alias, m)) = renamed {
+            return format!("{} is imported as `{alias}` here: write `{alias}`", m.path);
+        }
         let names: Vec<&str> = cx.scopes.iter().flatten().map(|&id| cx.locals[id].name.as_str()).collect();
         near_match(name, names).map(|m| format!("did you mean `{m}`?")).unwrap_or_default()
     }

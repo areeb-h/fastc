@@ -832,8 +832,12 @@ impl Dump<'_> {
             self.word(&q(&d.path.qualified()));
             match &d.selection {
                 ImportSelection::Module => self.out.push_str(" -"),
-                ImportSelection::Names(ns) => for n in ns { self.name(&n.name, n.span); },
+                ImportSelection::Names(ns) => for n in ns {
+                    self.name(&n.name, n.span);
+                    if let Some((a, s)) = &n.alias { self.out.push_str(" as"); self.name(a, *s); }
+                },
             }
+            if let Some((a, s)) = &d.alias { self.out.push_str(" as"); self.name(a, *s); }
             self.close();
         }
         for d in &modules.exports {

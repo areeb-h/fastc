@@ -1121,7 +1121,15 @@ fn file_dump(src: str, p: Parser, root: int) -> str {
                 out.push(" -")
             }
             while j < d.count {
+                if d.b == 1 {
+                    out.push(" as")
+                }
                 out.push(nmd(src, p, kid(p, d, j)))
+                name = p.nodes[kid(p, d, j)]
+                if name.count == 1 {
+                    out.push(" as")
+                    out.push(nmd(src, p, kid(p, name, 0)))
+                }
                 j += 1
             }
             out.push(")")

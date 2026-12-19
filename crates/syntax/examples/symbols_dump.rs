@@ -114,8 +114,11 @@ fn main() {
         for (i, m) in modules.iter().enumerate() {
             let deps: Vec<String> = m.dependencies.iter().map(|d| d.to_string()).collect();
             let selections: Vec<String> = m.declarations.imports.iter().map(|d| match &d.selection {
-                ImportSelection::Module => "whole".to_owned(),
-                ImportSelection::Names(ns) => ns.iter().map(|n| n.name.clone()).collect::<Vec<_>>().join(","),
+                ImportSelection::Module => d.alias.as_ref().map_or("whole".to_owned(), |(a, _)| format!("whole:{a}")),
+                ImportSelection::Names(ns) => ns.iter().map(|n| match &n.alias {
+                    Some((a, _)) => format!("{}:{a}", n.name),
+                    None => n.name.clone(),
+                }).collect::<Vec<_>>().join(","),
             }).collect();
             out.push_str(&format!("module {i} {} deps [{}] imports [{}] fns {} types {}\n", m.path.display(),
                 deps.join(" "), selections.join(" "), m.program.fns.len(), m.program.types.len()));

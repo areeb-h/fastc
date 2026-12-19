@@ -1,0 +1,7 @@
+# Two imports binding one name are refused, aliases included (ADR 0116).
+import modlib.shapes as geo
+import modlib.geometry as geo
+
+fn main() {
+    print(1)
+}

@@ -55,7 +55,8 @@ impl Parser {
                 let mut names = Vec::new();
                 loop {
                     let (name, span) = self.ident("an imported name")?;
-                    names.push(ImportedName { name, span });
+                    let alias = self.import_alias()?;
+                    names.push(ImportedName { name, span, alias });
                     self.skip_newlines();
                     if !self.eat_sym(Sym::Comma) {
                         break;
@@ -66,6 +67,10 @@ impl Parser {
                     }
                 }
                 self.expect_sym(Sym::RBrace, "to close the import list")?;
+                if self.at_word("as") {
+                    return self.error(self.span(), "an import list has no alias of its own",
+                        "give each name its alias inside the braces: `import a.b.{x as y}`");
+                }
                 selection = ImportSelection::Names(names);
                 break;
             }
@@ -76,13 +81,31 @@ impl Parser {
                 return self.error(start.to(self.prev_span()), "module path is too long", "");
             }
         }
-        let span = start.to(self.prev_span());
+        let path_end = self.prev_span();
+        let alias = match selection {
+            ImportSelection::Module => self.import_alias()?,
+            ImportSelection::Names(_) => None,
+        };
+        let span = start.to(path_end);
         let Ok(path) = ModulePath::parse(&name) else {
             return self.error(span, "invalid module path", "");
         };
         if !matches!(self.peek(), Tok::Newline | Tok::Eof) {
             return self.error(self.span(), "expected end of import declaration", "");
         }
-        Ok(ImportDecl { path, selection, span })
+        Ok(ImportDecl { path, selection, span, alias })
+    }
+
+    fn at_word(&self, w: &str) -> bool {
+        matches!(self.peek(), Tok::Ident(n) if n == w)
+    }
+
+    /// `as NAME` after an imported module or name (ADR 0116), or nothing.
+    fn import_alias(&mut self) -> PResult<Option<(String, Span)>> {
+        if !self.at_word("as") {
+            return Ok(None);
+        }
+        self.bump();
+        Ok(Some(self.ident("the import's alias")?))
     }
 }

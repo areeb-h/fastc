@@ -1,0 +1,3 @@
+error: modlib.shapes is already imported whole, as `shapes`
+help: import a module whole once, under one name
+(no other errors)

@@ -1,0 +1,6 @@
+# An alias can't hide a builtin function (ADR 0116).
+import modlib.shapes.{area as print}
+
+fn main() {
+    eprint("unreachable")
+}

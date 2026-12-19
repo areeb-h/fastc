@@ -1,0 +1,4 @@
+import lib.{value as main}
+fn main() {
+    print(1)
+}

@@ -3520,9 +3520,22 @@ fn segment_ok(s: str) -> bool {
     true
 }
 
+# `as NAME` after an imported module or name (ADR 0116): its `Nm`
+# pushed, and true; false, pushing nothing, without one.
+fn import_alias(src: str, p: mut Parser) -> bool fails Stop {
+    if not is_word(src, p, "as") {
+        return false
+    }
+    bump(p)
+    push(p, nm(p, ident(src, p, "the import's alias")?))
+    true
+}
+
 # `import a.b.c` or `import a.b.{x, y}`: an `Import` whose first `a`
 # children are the path's segments and the rest the imported names
-# (`value` 1 when names are listed).
+# (`value` 1 when names are listed). An imported name with an alias
+# (ADR 0116) is an `Nm` whose one child is the alias; a whole module's
+# alias is the last child, and `b` is 1.
 fn import_decl(src: str, p: mut Parser) -> int fails Stop {
     start = cur_start(p)
     bump(p)
@@ -3537,7 +3550,12 @@ fn import_decl(src: str, p: mut Parser) -> int fails Stop {
         if eat(p, LBrace) {
             skip_newlines(p)
             while true {
-                push(p, nm(p, ident(src, p, "an imported name")?))
+                t = ident(src, p, "an imported name")?
+                if import_alias(src, p)? {
+                    push(p, node(p, Nm, p.toks[t].start, p.toks[t].end, 1, 0, 0, 0))
+                } else {
+                    push(p, nm(p, t))
+                }
                 names += 1
                 skip_newlines(p)
                 if not eat(p, Comma) {
@@ -3549,6 +3567,9 @@ fn import_decl(src: str, p: mut Parser) -> int fails Stop {
                 }
             }
             expect(src, p, RBrace, "to close the import list")?
+            if is_word(src, p, "as") {
+                return error(p, cur_start(p), cur_end(p), "an import list has no alias of its own", "give each name its alias inside the braces: `import a.b.{{x as y}}`")?
+            }
             listed = 1
             break
         }
@@ -3563,13 +3584,17 @@ fn import_decl(src: str, p: mut Parser) -> int fails Stop {
     }
     s = start.min(p.toks[prev(p)].start)
     e = start.max(p.toks[prev(p)].end)
+    mut aliased = 0
+    if listed == 0 and import_alias(src, p)? {
+        aliased = 1
+    }
     if not ok or segments > 64 {
         return error(p, s, e, "invalid module path", "")?
     }
     if kind(p) != Newline and kind(p) != Eof {
         return error(p, cur_start(p), cur_end(p), "expected end of import declaration", "")?
     }
-    node(p, Import, s, e, segments + names, segments, 0, listed)
+    node(p, Import, s, e, segments + names + aliased, segments, aliased, listed)
 }
 
 # --------------------------------------------------------------- views
