@@ -237,6 +237,17 @@ that can't is called as before. The engineering branch adds per-worker
 admission limits, frame reservations and deadline responses. The [internal Linux adapter](parallel-selfhost-execution.md)
 is research and std.http doesn't use it. The ordering here supersedes older release plans below.
 
+## Resource-aware computing (proposed, 2026-12-19)
+
+[ADR 0109](adr/0109-resource-aware-computing.md) (proposed, design only)
+puts streams, memory budgets and allocation planning on the ownership,
+region and budget work that exists (ADRs 0059, 0066, 0067, 0107). Streams
+follow `db.rows`: std functions only a `for` loop takes, bounded, closed
+on every way out. File streams are ADR 0110's A3. Budgets add heap bytes
+to ADR 0107's kinds. Backends must match the C backend's resource counts,
+not only its output. No syntax is proposed. Slices RA0 (measurement) to
+RA8 (parity gate); none is implemented.
+
 ## Progress at v0.2.9 (2026-12-16)
 
 Released in v0.2.9 (all experimental):

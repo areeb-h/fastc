@@ -104,6 +104,12 @@ The same rules as ADR 0071's slices, plus run time:
   (`-ffp-contract=off`, numerical-semantics.md), overflow checks,
   bounds checks, the runtime's ABI and C interop (ADR 0042) behave
   exactly as on the C backend.
+- **Resource parity** (added 2026-12-19, from [ADR 0109](0109-resource-aware-computing.md)
+  section 7, proposed): on the resource suite, no more allocations,
+  bytes, peak live bytes, retains or releases than the C backend at the
+  same profile; fusion and reuse engaging on the same fixtures; the same
+  region, block and borrow refusals. Matching output alone missed NB0
+  slice 8's unfused remap, 2.8–3.2 s against the C backend's 1.9 s.
 
 ### 3. What stays out of scope
 

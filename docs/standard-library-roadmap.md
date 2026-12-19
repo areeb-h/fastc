@@ -121,7 +121,7 @@ already has:
 | std.db | std.sqlite: `Sql` literals (no injection by construction), prepared-statement cache | extend: `transaction`, `claim` (done); PostgreSQL stays a package. Proposed 2026-12-14: [ADR 0083](adr/0083-native-data.md) `sql { … }` blocks, typed rows and schema checking, with PostgreSQL as the production target in [ADR 0084](adr/0084-postgresql.md) (the official `postgres` package) |
 | std.html | escaped builder, view runtime, `LocalUrl` | extend: `hidden_field` (done); region-backed rendering next, measured |
 | std.router | std.http's route table | none: routing is std.http's |
-| std.cache, std.stream, std.ws, std.assets, std.compress, std.image | none (`fastc ui assets` hashes and lists assets) | later, each with its own ADR and measurements; image processing stays a package |
+| std.cache, std.stream, std.ws, std.assets, std.compress, std.image | none (`fastc ui assets` hashes and lists assets) | later, each with its own ADR and measurements; image processing stays a package. [ADR 0109](adr/0109-resource-aware-computing.md) (proposed) gives streams one contract, std functions taken by `for`, before any std.stream module |
 
 Order from here: measure std.http and std.json against the current
 benchmarks (performance claims only with measurements); region-backed

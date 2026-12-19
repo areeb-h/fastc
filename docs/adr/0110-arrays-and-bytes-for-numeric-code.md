@@ -190,7 +190,10 @@ of bounded size, so a FASTA file needn't be held whole. The slice:
   merge.
 
 The exact form (lines, chunks or both, and the line-length limit) is
-decided in that amendment.
+decided in that amendment. [ADR 0109](0109-resource-aware-computing.md) (proposed)
+proposes one: `fs.lines(path, max_line)` and `fs.chunks(path, size)`,
+taken only by a `for` loop like `db.rows`, with a typed failure at the
+line-length limit and no buffer growth.
 
 ### A4: appending part of a `[byte]` without a temporary (optional)
 
