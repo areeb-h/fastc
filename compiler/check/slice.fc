@@ -14,8 +14,8 @@ fn kid(p: Parser, n: Node, i: int) -> Node = p.nodes[p.kids[n.first + i]]
 fn kid_id(p: Parser, n: Node, i: int) -> int = p.kids[n.first + i]
 
 # Why a file is outside SH4, checked in this order: a view, an import or
-# export, a syntax error, a database or predicate, an
-# interface, a type clause. Empty when it is in.
+# export, a syntax error, a database or predicate, a constant, an
+# interface, a `layout` or `table` clause. Empty when it is in.
 export fn file_skip(parsed: Parsed) -> str {
     p = parsed.p
     top = p.nodes[parsed.root]
@@ -55,6 +55,10 @@ fn module_skip(parsed: Parsed) -> str {
 fn later_skip(p: Parser, decls: [Node]) -> str {
     if decls.any(d => d.kind == Database or d.kind == Predicate) {
         return "database"
+    }
+    # Constants (ADR 0116) are outside SH4 so far.
+    if decls.any(d => d.kind == TopConst) {
+        return "constant"
     }
     types = decls.filter(d => d.kind == TypeDecl)
     if types.any(d => kid(p, d, 2).kind == Interface) {
@@ -443,6 +447,10 @@ fn fn_arg(w: mut W, id: int) {
         for i in 0..n.count - 1 {
             q = kid(p, n, i)
             more.push(w.src[q.start..q.end])
+            # Typed parameters (ADR 0116) are outside SH4 so far.
+            if q.count > 0 {
+                add(w, "typed_lambda")
+            }
         }
         body = kid_id(p, n, n.count - 1)
     } else {

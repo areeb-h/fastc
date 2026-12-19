@@ -19,7 +19,7 @@ impl Gen<'_> {
             HExprKind::Bool(b) => V::plain(if *b { "true" } else { "false" }),
             HExprKind::ApiDoc(_) => unreachable!("the checker writes every OpenAPI document before emission"),
             HExprKind::Str(s) => {
-                let l = self.str_lit(s);
+                let l = self.shared_lit(s);
                 V::plain(l)
             }
             HExprKind::Local(_) if e.ty == Ty::Unit => V::plain("/* nothing */"),

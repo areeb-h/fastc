@@ -61,19 +61,23 @@
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-2-10">
+      <span class="vnum">0.2.10</span>
+      <span class="pill latest">Latest</span>
+      <span class="vsum">Module constants, import aliases, <code>std.math</code>, handlers that sleep without holding a worker</span>
+    </a>
     <a href="#v0-2-9">
       <span class="vnum">0.2.9</span>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <span class="vsum">Sorting in place, grouped imports, <code>--help</code>, SQLite locked to its database</span>
     </a>
     <a href="#v0-2-8">
       <span class="vnum">0.2.8</span>
-      <span class="pill">Previous</span>
+      <span class="pill">Older</span>
       <span class="vsum">PostgreSQL transactions and row locks, a hardened HTTP server, array ends</span>
     </a>
     <a href="#v0-2-7">
       <span class="vnum">0.2.7</span>
-      <span class="pill">Older</span>
       <span class="vsum"><code>std.time</code>, large builds on every core, editor and route fixes</span>
     </a>
     <a href="#v0-2-6">
@@ -107,11 +111,90 @@
     </a>
   </nav>
 
+  <!-- 0.2.10 -->
+  <section class="release" id="v0-2-10" aria-labelledby="v0-2-10-title">
+    <div class="release-meta">
+      <h2 id="v0-2-10-title">0.2.10</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 19, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.10/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.10">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change. A program whose error reaches the end of <code>main</code> now reports it as <code>assert … fails</code> does: its fields are written out only when its type is <code>Show</code> and <code>Log</code>.</p>
+      <p class="upgrade">The download is 3.98 MB (was 3.83 MB). Web servers are 135,592 bytes stripped (was 131,360) and 175,904 with <code>musl-gcc -static</code> (was 167,584).</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Constants, import aliases and typed lambdas</h3></div>
+        <p><code>const NAME = value</code> at the top of a module names a value computed when compiling, from literals, other constants and operators; <code>export const</code> shares it, read as <code>m.NAME</code> or imported. <code>import std.math as m</code> and <code>import a.b.{x as y}</code> rename on import, and every parameter of a lambda may carry a type: <code>(i: int) =&gt; i * 2</code>. Experimental (ADR 0116).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">consts.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.math <span class="kw">as</span> m
+
+<span class="kw">const</span> LIMIT = <span class="num">3</span>
+<span class="kw">const</span> GREETING: str = <span class="str">"hello"</span>
+<span class="kw">const</span> AREA_ROUND = <span class="num">100.0</span>
+
+<span class="kw">fn</span> main() {
+    double = (i: int) =&gt; i * <span class="num">2</span>
+    print(GREETING, LIMIT, double(LIMIT))
+    area = m.pi() * <span class="num">2.0</span> * <span class="num">2.0</span>
+    print(m.round(area * AREA_ROUND) / AREA_ROUND, m.sqrt(<span class="num">16.0</span>))
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>hello 3 6
+12.57 4.0</code></pre></div>
+          <div class="ba-pane before"><span class="ba-label"><code>const TAU = 2.0 * m.pi()</code>: fastc check</span><pre class="wrapped" tabindex="0"><code>error: this can't be computed when compiling
+help: a constant's value is computed when compiling, from literals, other constants and operators</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3><code>std.math</code> and wrapping arithmetic</h3></div>
+        <p><code>std.math</code> gives C’s float functions under their C names (<code>sqrt</code>, <code>sin</code>, <code>exp</code>, <code>floor</code>, <code>round</code> and the rest, with <code>pi()</code> and <code>e()</code>). <code>a.wrapping_add(b)</code>, <code>wrapping_sub</code> and <code>wrapping_mul</code> wrap around where <code>+</code> stops the program, for hashes and checksums. Experimental (ADR 0115).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">wrap.fc</span></div>
+<pre tabindex="0"><code><span class="kw">fn</span> main() {
+    big = <span class="num">9223372036854775807</span>
+    print(big.wrapping_add(<span class="num">1</span>))
+    print(big + <span class="num">1</span>)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>-9223372036854775808
+panic at wrap.fc:4: integer overflow: 9223372036854775807 + 1</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind better">Better</span><h3>A sleeping handler no longer holds its worker</h3></div>
+        <p>An HTTP handler that reaches std.time’s <code>sleep</code> is compiled to a frame that suspends there, so the worker serves other clients meanwhile. <code>serve</code> takes <code>max_in_flight</code> (1024 by default) and <code>handler_timeout_ms</code> (30000); a parked handler that reaches its deadline unwinds, and a request past the limits gets 503 before its handler starts. No new syntax: every other function compiles as before. Experimental (ADR 0107).</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind better">Better</span><h3>More of the language is Preview</h3></div>
+        <p>Batches 3 and 4 promote 22 items from experimental to Preview, among them local modules, grouped imports and positional patterns in <code>for</code> and <code>=</code> (<code>for Point(x, y) in points</code>). <code>fastc capabilities --json</code> lists each item’s level.</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><span class="kind better">Better</span><h3>Also in 0.2.10</h3></div>
+        <ul class="ticks">
+          <li>An error reaching the end of <code>main</code>, or of a test through <code>?</code>, could have its fields printed whatever its type, a <code>Secret</code> or a <code>without(Show)</code> type included. It is now named by its type unless it is <code>Show</code> and <code>Log</code>. Affects 0.2.9 and earlier.</li>
+          <li>Checking a very large route table ends promptly: past 4096 routes, or too much copying through mounts, it is refused with one error, and each clashing route is reported once.</li>
+          <li>Points the checker proved unreachable stop the program instead of running on, and the smallest <code>int</code> compiles under every C compiler.</li>
+          <li>A call through a function value of a type with five or more functions jumps straight to it instead of switching on a tag: a 20-handler router went from 1.18× to 1.05× a plain <code>match</code> under Clang (ADR 0008).</li>
+          <li>std.auth, std.crypto and std.action hardening: derived signing keys, minimum token sizes and Argon2id input limits.</li>
+          <li>CI builds and tests on AArch64 too. VS Code extension 0.13.0 highlights <code>export const</code> and import aliases.</li>
+        </ul>
+      </article>
+
+    </div>
+  </section>
+
   <!-- 0.2.9 -->
   <section class="release" id="v0-2-9" aria-labelledby="v0-2-9-title">
     <div class="release-meta">
       <h2 id="v0-2-9-title">0.2.9</h2>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <p>Released December 16, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.9/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
@@ -197,7 +280,7 @@ options:
   <section class="release" id="v0-2-8" aria-labelledby="v0-2-8-title">
     <div class="release-meta">
       <h2 id="v0-2-8-title">0.2.8</h2>
-      <span class="pill">Previous</span>
+      <span class="pill">Older</span>
       <p>Released December 16, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.8/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
@@ -307,7 +390,6 @@ help: run it in a `transaction` block on this connection, where the lock lasts u
   <section class="release" id="v0-2-7" aria-labelledby="v0-2-7-title">
     <div class="release-meta">
       <h2 id="v0-2-7-title">0.2.7</h2>
-      <span class="pill">Older</span>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.7/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>

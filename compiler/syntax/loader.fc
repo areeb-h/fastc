@@ -28,8 +28,10 @@ export type Overlay(path: str, source: str)
 export type StdSource(name: str, source: str)
 
 # An import as written: its segments, the span of the declaration, and
-# the names in its braces with their spans (empty for a whole module).
-export type ImportDecl(segments: [str], whole: bool, start: int, end: int, names: [(str, int, int)])
+# the names in its braces with their spans (empty for a whole module);
+# `alias` is a whole module's `as` name and `aliases` each name's, with
+# their spans, ("", 0, 0) for none (ADR 0116).
+export type ImportDecl(segments: [str], whole: bool, start: int, end: int, names: [(str, int, int)], alias: (str, int, int), aliases: [(str, int, int)])
 
 export type LoadedModule(path: str, source: str, imports: [ImportDecl], dependencies: [int], views: bool)
 
@@ -245,11 +247,14 @@ export fn parse_source(path: str, source: str) -> LoadedModule fails Cause {
                 segments.push(source[k.start..k.end])
             }
             mut names: [(str, int, int)] = []
-            for s in d.a..d.count {
+            mut aliases: [(str, int, int)] = []
+            for s in d.a..d.count - d.b {
                 k = kid(p, d, s)
                 names.push((source[k.start..k.end], k.start, k.end))
+                aliases.push(if k.count == 1 then alias_at(source, p, k) else ("", 0, 0))
             }
-            imports.push(ImportDecl(segments: segments, whole: d.value == 0, start: d.start, end: d.end, names: names))
+            alias = if d.b == 1 then alias_at(source, p, kid(p, d, d.count - 1)) else ("", 0, 0)
+            imports.push(ImportDecl(segments: segments, whole: d.value == 0, start: d.start, end: d.end, names: names, alias: alias, aliases: aliases))
         }
     }
     # View expansion imports std.html for the markup it writes (ui/mod.rs),
@@ -257,7 +262,7 @@ export fn parse_source(path: str, source: str) -> LoadedModule fails Cause {
     # `std.html` in a group, `import std.{html, …}`, counts (ADR 0111).
     if first_view >= 0 and not imports.any(i => if i.whole then qualified(i.segments) == "std.html" else qualified(i.segments) == "std" and i.names.any(n => n.0 == "html")) {
         html = ["std", "html"]
-        imports.push(ImportDecl(segments: html, whole: true, start: first_view, end: first_view, names: []))
+        imports.push(ImportDecl(segments: html, whole: true, start: first_view, end: first_view, names: [], alias: ("", 0, 0), aliases: []))
     }
     LoadedModule(path: path, source: source, imports: imports, dependencies: [], views: first_view >= 0)
 }
@@ -449,6 +454,14 @@ fn is_namespace(root: str, packages: Packages, overlays: [Overlay], from: str, s
     not exists(file) and not overlays.any(o => o.path == file) and is_dir(folder)
 }
 
+# An imported name's or module's alias: the text of `as NAME`'s name
+# node, `k` itself for an imported name (its one child), or the alias
+# node, with its span.
+fn alias_at(source: str, p: Parser, k: Node) -> (str, int, int) {
+    n = if k.count == 1 then p.nodes[p.kids[k.first]] else k
+    (source[n.start..n.end], n.start, n.end)
+}
+
 # Writes each group of modules (ADR 0111) out as one whole-module import
 # per name, spanning the name, in the order written. Every other import
 # is left as it is.
@@ -462,13 +475,15 @@ fn expand_groups(root: str, packages: Packages, overlays: [Overlay], m: mut Load
             out.push(imp)
             continue
         }
-        for (name, start, end) in imp.names {
+        for k in 0..imp.names.count() {
+            (name, start, end) = imp.names[k]
             mut segments = imp.segments
             segments.push(name)
             if qualified(segments).byte_count() > 4096 or segments.count() > 64 {
                 fail Syntax(path: m.path, source: m.source, diagnostics: [Diag(start: start, end: end, message: "module path is too long", help: "")])
             }
-            out.push(ImportDecl(segments: segments, whole: true, start: start, end: end, names: []))
+            # `std.{json as j}` imports std.json as `j` (ADR 0116).
+            out.push(ImportDecl(segments: segments, whole: true, start: start, end: end, names: [], alias: imp.aliases[k], aliases: []))
         }
     }
     m.imports = out

@@ -1,0 +1,3 @@
+error: this import would hide the builtin `print`
+help: choose another name after `as`
+(no other errors)

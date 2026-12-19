@@ -505,9 +505,8 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
     mut plain = all_names
     # std.log's level functions, whose calls log.rs checks (SH4f's fifth
     # step): in a graph holding std.log, a call of one of these names is
-    # left out as `call`. std.json's known functions' calls are ported;
-    # every other std module that marks functions `builtin` is still
-    # skipped whole, for its type clauses.
+    # left out as `call`. The other std modules' known calls are ported
+    # with the steps owning them, or left out the same way.
     if g.modules.any(m => m.path == std_path("log")) {
         plain = plain.filter(n => not ["debug", "info", "warn", "error"].contains(n))
     }

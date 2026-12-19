@@ -1456,6 +1456,111 @@ Evidence:
   `builtins.rs` now has a test that no entry repeats.
 - The other self-host scripts are unchanged at parity.
 
+### 25. SH4f, third step: type clauses
+
+A type's clauses say what it gives up and what only its module may do
+(ADR 0063, ADR 0068, ADR 0080 and ADR 0089). The port now reads them as
+sealed.rs and json_options.rs do, with their messages and in their
+order, in `decls.fc` (`declare_clauses`, after the builtin marks, in one
+file and in a graph):
+
+- `sealed` and `opaque` only on a record; the names `without(…)` lists;
+  a `literal` type sealed, with a `str` field first and a default for
+  every other field, and no type parameters.
+- `json(…)`'s options: `omit_none`, `deny_unknown`, `case:`, `skip:`,
+  `rename:`, `check:` (a function of the type's module, `fn f(value:
+  T) -> str?`) and the field rules `visible:` and `writable:`, each
+  naming a function of the module with its viewer type. Each field's
+  key is worked out once (renamed, recased or skipped), as the JSON
+  steps will read it.
+- What a type gives up (`given_up`): its `without` bits; `Encode`,
+  `Decode` and `Log` for an opaque type outside its module, unless std
+  shows it; `Log` for a type with `visible:` rules; `Decode` for a sealed
+  type without a `check:` outside its module. A bound a type parameter
+  needs and a held type gives up gets sealed.rs's help naming the type
+  and why (`missing_help`), for `Eq`, `Show`, the JSON halves and map
+  keys.
+
+In bodies (`bodies.fc`): building a sealed type, or looking into an
+opaque one, outside its module (a constructor, `...`, `with`, a field
+read or changed, a pattern with entries); std.sql's renamed `Other`
+variant; a `Uuid` written as a string literal, read when compiling with
+uuid_literal.rs's refusals; a `literal` type's text, refused with holes;
+literal and `Secret` help where another type is expected; the viewer
+checks of viewer.rs (a writer of a type with `visible:` rules needs its
+viewer, of the type the rules take, and goes to the copy taking it; a
+reader of one with `writable:` rules, likewise, and only for the body
+itself); std.secret's `reveal`; std.http's task calls (task.rs); and
+the literal checks of std.http's `cookie` (a `__Host-` cookie,
+`partitioned` without `secure`). std's `Uuid` is shown and ordered, as
+builtins.rs makes it, which SH4f's second step had missed.
+
+`layout` and `table` stay skipped as `clause`: a record's bytes are the
+sixth step's (with regions and std.memory), tables the ninth's. A graph
+holding std.memory is skipped as `memory` until the sixth step, since
+its `Block[T]` is a type of its own. std.http now loads, so functions
+calling its route builders (`get` through `files`, `cors`,
+`same_origin`, `through`, `flatten`, `mount`, `openapi` and `serve`) are
+skipped as `call` in a graph holding std.http, as std.log's level
+functions are, until the eighth step ports route.rs.
+
+Porting it found a gap in the port's statements: an `if` whose `else`
+is `if let` dropped that branch unchecked, since only an `If` node was
+followed. It is followed now, with a corpus file
+(`tests/self-host/bodies/else_if_let.fc`).
+
+Merging ADR 0116 (constants, import aliases, typed lambda parameters
+and patterns across modules) from main kept the port at parity: the
+loader port's imports carry their aliases' spans, as module_decl.rs's
+do, so the checker port binds an aliased name where Rust does; a
+variant pattern falls back to the matched type's variants
+(matching.rs's `pattern_ctor`); and an unknown name that is an imported
+module's last segment gets the "imported as" help. Files declaring
+constants are skipped as `constant`, and functions with typed lambda
+parameters as `typed_lambda`, until the port reads them.
+
+The dumps print what the clauses resolved to: `clauses ID` with
+`sealed`, `opaque`, `literal` and the `without` bits for each type that
+has one, and `json ID` with each field's key, the options and the
+rules.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 816 files (122 skipped: 66 syntax
+  errors, 21 that don't load, 12 holding std.memory, 8 constants, 6
+  interfaces, 3 views, 3 layouts, 2 databases, 1 module the symbol pass
+  refuses), identical types, signatures and 507 diagnostics; 11 more
+  with the fixture std. `self-host-bodies.sh`, 816 files (122 skipped),
+  28,195 functions checked (2,322 skipped, for methods, calls, panic
+  holes, type arguments, function values, SQL, transactions and
+  regions), identical bodies and 1,747 diagnostics; 25 more with the
+  fixture std, whose std.http now has `tests/self-host/marks/http_tasks.fc`
+  appended (each wrong call of the task functions, which std.http keeps
+  private), read through `tests/self-host/marks/http_graph.fc`. No file
+  is skipped for `sealed`, `opaque`, `literal`, `without` or `json`, and
+  every std module is checked, std.http, std.sql and its engines,
+  std.uuid, std.secret and std.action among them. The corpus gained
+  `tests/self-host/bodies/graph/clauses.fc` (with `lib/clauses.fc`:
+  `Log` and `Decode` given up by opaque, ruled and held types, std's
+  shown `Uuid`, `Other` matched on a type of the program),
+  `tests/self-host/bodies/graph/uuid_secret.fc` (each refusal of a
+  `Uuid` literal, a `Secret` where its value is expected),
+  `tests/self-host/bodies/else_if_let.fc` and
+  `tests/self-host/decls/literal_generic.fc`.
+- Mutations: 50 of the port's branches mutated (what a type gives up
+  and why, the traversal finding the type that gives it up, the
+  clauses' refusals, the JSON options and keys, `Uuid` shown and
+  ordered, building and looking refused, the renamed variant, the
+  `else if let` fix, the viewer and reader checks, the task calls, the
+  literal, `Uuid` and `Secret` help, `Uuid` text, `pattern_ctor`, the
+  cookie checks, the "imported as" help, the route rule, the `json`
+  skip and the dumps' lines). 16 survived the first run; each led to
+  the corpus files above, and all 50 are caught. The mutation script
+  now leaves `compiler/` out of what it compares: the dumps read the
+  port's own sources too, so before, a mutation changed its own file's
+  dump and counted as caught whatever it did.
+- The other self-host scripts are unchanged at parity.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

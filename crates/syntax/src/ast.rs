@@ -18,6 +18,19 @@ pub struct Program {
     pub database: Option<DatabaseDecl>,
     /// `predicate name(…) { … }` declarations (ADR 0083 section 9).
     pub predicates: Vec<PredicateDecl>,
+    /// `const NAME = value` declarations (ADR 0116).
+    pub consts: Vec<ConstDecl>,
+}
+
+/// `const NAME = value` or `const NAME: T = value` at the top level of a
+/// module (ADR 0116): a named value computed when compiling.
+#[derive(Clone, Debug)]
+pub struct ConstDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub ty: Option<TypeExpr>,
+    pub value: Expr,
+    pub span: Span,
 }
 
 /// `database NAME` at the top level of a module.
@@ -408,8 +421,10 @@ pub enum ExprKind {
     Map(Vec<(Expr, Expr)>),
     /// `(a, b)`: two or more values.
     Tuple(Vec<Expr>),
-    /// `x => body` or `(a, b) => body`.
-    Lambda { params: Vec<(String, Span)>, body: Box<Expr> },
+    /// `x => body` or `(a, b) => body`; `types` has one entry per
+    /// parameter, each `Some` for `(a: int, b: int) => body` (ADR 0116)
+    /// and every one `None` otherwise.
+    Lambda { params: Vec<(String, Span)>, types: Vec<Option<TypeExpr>>, body: Box<Expr> },
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Range { start: Box<Expr>, end: Box<Expr>, inclusive: bool },

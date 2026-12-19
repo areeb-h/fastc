@@ -1,0 +1,4 @@
+# A `literal` type with type parameters is refused (sealed.rs).
+type Tagged[T](text: str, tag: T? = none) sealed literal
+
+fn main() {}

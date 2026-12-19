@@ -1,3 +1,3 @@
 error: `area` is imported from modlib.shapes but also defined here
-help: rename the definition, or import the module whole and write the qualified name
+help: rename the definition, import it under another name with `as`, or import the module whole and write the qualified name
 (no other errors)

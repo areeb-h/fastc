@@ -1,0 +1,55 @@
+# Typed lambda parameters (ADR 0116): a lambda whose parameters all have
+# types is a function value without a declared type, and its types must
+# agree with a function type that is expected.
+
+type Bad(code: int)
+
+fn half(n: int) -> int fails Bad {
+    if n % 2 != 0 {
+        fail Bad(code: n)
+    }
+    return n // 2
+}
+
+fn apply[T](x: T, f: fn(T) -> T) -> T = f(x)
+
+fn twice(f: fn(int) -> int, x: int) -> int = f(f(x))
+
+fn main() {
+    inc = (i: int) => i + 1
+    area = (w: float, h: float) => w * h
+    label = (name: str, n: int) => "{name}#{n}"
+    print(inc(41))
+    print(area(2.0, 3.5))
+    print(label("qubit", 3))
+
+    # Captures read the variables around them.
+    scale = 3
+    scaled = (x: int) => x * scale
+    print(scaled(7))
+
+    # As arguments, where the parameter's type is known too.
+    xs = [1, 2, 3, 4]
+    print(xs.map((x: int) => x * x))
+    print(xs.reduce(0, (acc: int, x: int) => acc + x))
+    print(xs.filter((x: int) => x % 2 == 0))
+    print(apply(5, (n: int) => n * 10))
+    print(twice((n: int) => n + 100, 1))
+
+    # A tuple parameter is named whole and read by position.
+    pairs = [("A", 0.5), ("C", 0.25)]
+    print(pairs.map((p: (str, float)) => "{p.0}={p.1}"))
+
+    # A function type and the parameters' types agree.
+    k: fn(int) -> float = (n: int) => n.to_float() / 4.0
+    print(k(3))
+
+    # A body that fails gives a failing function value (ADR 0054).
+    halve = (n: int) => half(n)?
+    print(halve(8) catch _ => -1)
+    print(halve(7) catch e => -e.code)
+
+    # A body giving nothing is a function value too.
+    show = (s: str) => print("> {s}")
+    show("done")
+}

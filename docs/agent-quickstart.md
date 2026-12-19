@@ -78,7 +78,13 @@ Integer `+`, `-` and `*` panic on overflow. For hashing and random numbers, `a.w
 (two's complement for signed ones) and never panic: `h = (h ^ b.to(u64)).wrapping_mul(1099511628211)` is FNV-1a.
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
-Use it or explicit lambda parameters in collection pipelines.
+Use it or explicit lambda parameters in collection pipelines. A lambda's parameters may all carry types
+(experimental, ADR 0116): `inc = (i: int) => i + 1`, `(a: int, b: int) => a + b`; all typed or none, no return type.
+A lambda's parameters are names: read a tuple by field, `pairs.map(p => p.0)`.
+Module constants (experimental, ADR 0116): `const QUBITS = 3`, `const TOL: float = 1e-9`, `export const BASES = "ACGT"`
+at the top level; an `int`, `float`, `bool` or `str` computed when compiling from literals, other constants
+and operators, used as the value in place. Not assignable, not a pattern (use a guard `x if x == N`), and no local
+may take its name.
 
 ### Records, maps and loops
 ```fastc
@@ -731,15 +737,18 @@ from the project's folder (the nearest at or above the file with fastc.toml), el
 a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
 settings as the project's build does. `fastc check` of a library, a file that exports and has no `main`, checks it
 as the build checks a module; the project's entry (`main.fc` beside fastc.toml, or the file `[package] entry = "src/main.fc"` names; `run`, `build` and `check` given no file use it), a file that exports nothing and
-`fastc run` still ask for `main`. Definitions are private unless written `export fn` or `export type`.
+`fastc run` still ask for `main`. Definitions are private unless written `export fn`, `export type` or `export const`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 Several modules under `std` or a folder that has no file of its name, `import std.{http, json}` or
 `import geo.{shapes, units}`, are imported as if each were on its own line (Preview, ADR 0111);
 after a module, `import geo.shapes.{area}`, braces still name its exports. One level only: no nested
-groups, no `import { … }`, no aliases.
+groups, no `import { … }`. Aliases (experimental, ADR 0116): `import geo.shapes as g`,
+`import geo.shapes.{area as shape_area}`, `import std.{math as m}`; one module or export under one name per file.
+Constants: `units.STATES` or `import geo.units.{STATES}`. Match an imported sum type's variants by their bare names,
+`Circle(r) => …` against `shapes.Shape`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
-Modules hold declarations only (functions, types, interfaces, `extern` blocks, tests, `database` and
-`predicate` lines), never statements or top-level bindings. Cycles, private names, conflicting imports and
+Modules hold declarations only (functions, types, interfaces, constants, `extern` blocks, tests, `database` and
+`predicate` lines), never statements or variables. Cycles, private names, conflicting imports and
 redefining print, eprint or panic are compile errors, and so is a name both defined and imported; a
 local or parameter named like a module hides it in its scope. Named arguments work through a module,
 `geo.area(h: 3, w: 2)`, and a default is evaluated in its own module after the arguments written.

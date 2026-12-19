@@ -1,0 +1,21 @@
+error: constant `A` depends on itself
+help: compute it from literals and other constants
+error: this can't be computed when compiling
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: integer overflow computing `+` in a constant
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: integer division by zero in a constant
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: a constant string has no `{…}` holes
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: `+` needs both sides of one type, not int and float: write a float literal with a `.`
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: `/` gives inf here; a constant float is finite
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: shift amount 64 is outside 0 to 63
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: `missing` is not a constant
+help: a constant's value is computed when compiling, from literals, other constants and operators
+error: a constant can't be named like the builtin `print`
+help: rename the constant
+(no other errors)

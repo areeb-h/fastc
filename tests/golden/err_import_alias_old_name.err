@@ -1,0 +1,3 @@
+error: `shapes` is not defined
+help: modlib.shapes is imported as `geo` here: write `geo`
+(no other errors)

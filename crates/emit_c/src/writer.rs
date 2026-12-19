@@ -300,6 +300,11 @@ impl Gen<'_> {
         self.begin_frame();
         match &value.kind {
             HExprKind::Interp(pieces) => self.pieces_into(OUT, pieces),
+            // A long text is written once, as a static all its uses share.
+            HExprKind::Str(s) if s.len() > LONG_TEXT => {
+                let lit = self.shared_lit(s);
+                self.line(format!("fc_buf_add(&{OUT}, {lit}->ptr, {lit}->len);"));
+            }
             HExprKind::Str(s) => {
                 let lit = c_str(s);
                 self.line(format!("fc_buf_add(&{OUT}, {lit}, {});", s.len()));
@@ -309,3 +314,6 @@ impl Gen<'_> {
         self.end_frame();
     }
 }
+
+/// Text longer than this is written as a shared static, not in place.
+pub(crate) const LONG_TEXT: usize = 64;

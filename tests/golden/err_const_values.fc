@@ -1,0 +1,18 @@
+# What a constant's value can't be (ADR 0116): each is a compile error.
+const A = B + 1
+const B = A * 2
+const CALL = twice(4)
+const WIDE = 9223372036854775807 + 1
+const ZERO = 10 // 0
+const HOLE = "n={WIDE}"
+const MIXED = 1 + 2.0
+const INFINITE = 1.0 / 0.0
+const SHIFT = 1 << 64
+const UNKNOWN = missing
+const print = 1
+
+fn twice(n: int) -> int = n * 2
+
+fn main() {
+    eprint("unreachable")
+}

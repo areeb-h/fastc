@@ -157,6 +157,9 @@ fn emit_task(f: &HFn, timer: usize, support: Option<&values::Support>) -> Option
                 }
                 let value = match &value.kind {
                     HExprKind::Local(id) if int_array(&value.ty) && initialized.contains(id) && f.locals.get(*id)?.ty == value.ty => format!("fc_arr_retain({})", slot(*id)),
+                    // A long text (a constant's, used many times) is left to
+                    // the general lowering, which writes it once as a static.
+                    HExprKind::Str(s) if value.ty == Ty::Str && s.len() > crate::writer::LONG_TEXT => return None,
                     HExprKind::Str(s) if value.ty == Ty::Str => {
                         let bytes = s.as_bytes().iter().map(|b| format!("\\{:03o}", b)).collect::<String>();
                         format!("fc_str_new(\"{bytes}\", {})", s.len())

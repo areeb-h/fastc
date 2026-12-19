@@ -1,0 +1,10 @@
+# A program's own `FC_LOC` (the C backend's name for a source location)
+# stays its own, in names and in text.
+type P(FC_LOC: int, register: int)
+
+fn main() {
+    FC_LOC = 3
+    p = P(FC_LOC: 4, register: 5)
+    print("FC_LOC is {FC_LOC} {p.FC_LOC} {p.register}")
+    print("FC_LOC")
+}

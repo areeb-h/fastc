@@ -1,0 +1,10 @@
+# A graph of std.http, which scripts/self-host-bodies.sh's fixture run
+# serves with tests/self-host/marks/http_tasks.fc appended (ADR 0097
+# section 25).
+import std.http.{Response, text}
+
+fn ok() -> Response = text(200, "ok")
+
+fn main() {
+    print(ok().status)
+}

@@ -102,6 +102,15 @@ fn encode_interface(graph: &LoadedGraph, program: &HProgram, module: usize,
         e.tag(u8::from(f.execution.may_suspend));
         e.tag(u8::from(f.execution.may_block));
     }
+    // Every constant of the module, exported or not (a use holds its
+    // value, so changing it changes the modules that read it).
+    let consts: Vec<_> = program.constants.iter().filter(|k| k.module == module).collect();
+    e.number(consts.len());
+    for k in consts {
+        e.blob(k.name.as_bytes());
+        e.ty(&k.ty)?;
+        e.blob(format!("{:?}", k.value).as_bytes());
+    }
     Some(e.bytes)
 }
 

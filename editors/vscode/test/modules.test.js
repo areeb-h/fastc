@@ -29,3 +29,21 @@ test('extern blocks highlight and have a snippet', () => {
     assert.equal(new RegExp(handle.match).test('type Point(x: int)'), false);
     assert.equal(capabilities.features.c_interop, 'in_progress');
 });
+test('import aliases and module constants highlight (ADR 0116)', () => {
+    const patterns = grammar.repository.code.patterns;
+    const whole = new RegExp(patterns.find(p => p.comment && p.comment.startsWith('Import aliases (ADR 0116)')).match);
+    const list = new RegExp(patterns.find(p => p.comment && p.comment.startsWith('`as` inside an import list')).match);
+    const m = whole.exec('import modlib.inner.boxes as inner');
+    assert.equal(m[1], 'import');
+    assert.equal(m[2], 'as');
+    assert.equal(whole.test('import modlib.boxes'), false);
+    assert.equal(list.exec('import geo.shapes.{area as shape_area, Shape}')[1], 'as');
+    assert.equal(list.exec('import std.{json, math as m}')[1], 'as');
+    assert.equal(list.test('transaction db as tx {'), false);
+    const constant = new RegExp(patterns.find(p => p.match && p.match.includes('(?<=: )out')).match);
+    for (const line of ['const LIMIT = 64', 'export const BASES = "ACGT"']) assert.ok(constant.test(line));
+    assert.equal(constant.test('constant = 3'), false);
+    for (const name of ['module_constants', 'import_aliases', 'typed_lambda_parameters']) {
+        assert.equal(capabilities.features[name], 'experimental');
+    }
+});

@@ -25,6 +25,18 @@ _Noreturn void fc_panic(const char *file, int line, const char *fmt, ...)
  * 0063 section 9), instead of the plain line; set and cleared by std.log. */
 extern void (*fc_panic_hook)(const char *file, int line, const char *message);
 
+/* A point the checker proved unreachable: the default of a switch over an
+ * error set's tags, or the end of a function whose every path returns.
+ * Debug builds say where; release builds trap rather than leave the C
+ * compiler free to assume the point is never reached. */
+#define FC_UNREACHABLE(...) FC_UNREACHABLE_(__VA_ARGS__) /* expands FC_LOC */
+#ifdef FC_DEBUG
+#define FC_UNREACHABLE_(f, l, what) \
+    fc_panic(f, l, "reached %s in %s (this is a compiler bug)", what, __func__)
+#else
+#define FC_UNREACHABLE_(f, l, what) __builtin_trap()
+#endif
+
 /* a * b for sizes; panics instead of wrapping. */
 static inline usize fc_mul_size(usize a, usize b) {
     usize r;

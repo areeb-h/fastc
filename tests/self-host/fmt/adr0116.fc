@@ -1,0 +1,7 @@
+const   A:int=1+2
+export const B  =  "x"
+import a.b   as   c
+import a.b.{x   as y}
+fn main() {
+    f = ( i:int ,j : float)=>i
+}

@@ -1,0 +1,52 @@
+# Patterns on a type whose module is imported whole (ADR 0116): a variant
+# name not in scope is looked up in the matched type, so `Circle(r)`
+# matches a `shapes.Shape` without importing `Shape` by name, `match`
+# still requires every variant, and a caught error's variants match the
+# same way. Sealed and opaque rules are unchanged.
+import modlib.shapes
+import modlib.faults as f
+
+fn describe(s: shapes.Shape) -> str = match s {
+    Circle(r) => "circle {r}"
+    Rect(w:, h:) => "rect {w}x{h}"
+    Dot => "dot"
+}
+
+fn lookup(key: str) -> str {
+    n = f.find(key) catch e => match e {
+        Missing(name:) => return "missing {name}"
+        Broken => return "broken"
+    }
+    "found {n}"
+}
+
+type Empty(at: int)
+
+fn either(key: str) -> int fails f.Fault | Empty {
+    if key == "?" {
+        fail Empty(at: 0)
+    }
+    return f.find(key)?
+}
+
+fn which(key: str) -> str {
+    n = either(key) catch e => match e {
+        Missing(name:) => return "missing {name}"
+        Broken => return "broken"
+        Empty(at:) => return "empty at {at}"
+    }
+    "found {n}"
+}
+
+fn main() {
+    for s in [shapes.Circle(r: 1.0), shapes.Rect(w: 2.0, h: 3.0), shapes.Dot] {
+        print(describe(s))
+    }
+    print(lookup("h"), lookup("x"), lookup(""))
+    print(which("h"), which("x"), which(""), which("?"))
+    g = f.gate()
+    open = match g {
+        Gate(open:) => open
+    }
+    print(open)
+}

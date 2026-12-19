@@ -1,5 +1,5 @@
 //! Read-only semantic projection from checked HIR, not source heuristics.
-use fastc_check::hir::{HProgram, Ty};
+use fastc_check::hir::{HExprKind, HProgram, Ty};
 use std::collections::BTreeSet;
 
 pub(crate) fn quote(s: &str) -> String {
@@ -111,7 +111,18 @@ fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected:
         let database = d.database.as_deref().map_or_else(|| "null".to_string(), quote);
         format!("{{\"name\":{},\"line\":{},\"parameters\":[{params}],\"database\":{database}}}", quote(&d.name), d.line)
     }).collect::<Vec<_>>().join(",");
-    format!("{{\"schema\":\"fastc.symbols.v1\",\"functions\":[{functions}],\"types\":[{types}],\"predicates\":[{predicates}],\"tests\":[{tests}]}}")
+    // Constants (ADR 0116), with their computed values.
+    let constants = p.constants.iter().filter(|k| k.module == 0 && selected.is_none_or(|name| k.name == name)).map(|k| {
+        let value = match &k.value {
+            HExprKind::Int(n) => n.to_string(),
+            HExprKind::Float(f) => format!("{f:?}"),
+            HExprKind::Bool(b) => b.to_string(),
+            HExprKind::Str(s) => quote(s),
+            _ => "null".into(),
+        };
+        format!("{{\"name\":{},\"line\":{},\"type\":{},\"value\":{value}}}", quote(&k.name), k.line, quote(&k.ty.name()))
+    }).collect::<Vec<_>>().join(",");
+    format!("{{\"schema\":\"fastc.symbols.v1\",\"functions\":[{functions}],\"types\":[{types}],\"constants\":[{constants}],\"predicates\":[{predicates}],\"tests\":[{tests}]}}")
 }
 
 #[cfg(test)]

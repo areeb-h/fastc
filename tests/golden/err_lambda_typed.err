@@ -1,0 +1,7 @@
+error: the lambda's parameter `x` is declared str, but `.map()` gives it int
+help: declare it `x: int`, or leave the type out
+error: the lambda's parameter `n` is declared float, but fn(int) -> int gives it int
+help: declare it `n: int`, or leave the type out
+error: the lambda's parameter `x` is declared bool, but `.reduce()` gives it int
+help: declare it `x: int`, or leave the type out
+(no other errors)

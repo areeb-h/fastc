@@ -7,7 +7,7 @@
 # Rust's `Err` does.
 
 import syntax.parser.{Parser, N}
-import syntax.loader.{LoadedGraph, Parsed}
+import syntax.loader.{LoadedGraph, Parsed, ImportDecl}
 import syntax.modules.{is_std, source_name}
 import syntax.symbols.{ModuleInfo, ImportInfo, Table, DefId, Binding, module_info, resolve}
 import check.types.{Types, new_types}
@@ -232,6 +232,16 @@ fn stop(c: mut C, module: int, start: int, end: int, message: str, help: str) {
 # `collected_graph`: graph `g`, each module's tree in `parsed`, collected.
 # The result's last value is false when collection stopped at a
 # problem, the checker's diagnostics then being all there is.
+# The loader's import as the symbol pass reads it: each name bound
+# under its alias, if it has one (module_decl.rs's `bound`).
+fn import_info(imp: ImportDecl) -> ImportInfo {
+    mut bound: [(str, int, int)] = []
+    for i in 0..imp.names.count() {
+        bound.push(if imp.aliases[i].0 == "" then imp.names[i] else imp.aliases[i])
+    }
+    ImportInfo(segments: imp.segments, whole: imp.whole, names: imp.names, start: imp.start, end: imp.end, bound: bound, alias: imp.alias)
+}
+
 export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Types, Scopes, bool) {
     mut t = new_types()
     mut c = new_c(g.modules.map(m => m.source), parsed.map(p => p.p))
@@ -242,7 +252,7 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
         # The loader's imports, groups expanded, in the order of its
         # dependencies. A module the symbol pass refuses was skipped
         # before this (`graph_skip`), so none is missing.
-        imports = m.imports.map(imp => ImportInfo(segments: imp.segments, whole: imp.whole, names: imp.names, start: imp.start, end: imp.end))
+        imports = m.imports.map(imp => import_info(imp))
         if let info = module_info(m.source, parsed[i].p, parsed[i].root, m.path) {
             infos.push(info with (imports: imports, dependencies: m.dependencies))
         }

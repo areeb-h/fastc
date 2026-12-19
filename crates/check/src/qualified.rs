@@ -112,6 +112,10 @@ impl Checker<'_> {
             return None;
         }
         let scope = self.modules.get(alias)?;
+        if let Some(&g) = scope.consts.get(name) {
+            let v = self.const_expr(g);
+            return Some((v.kind, v.ty));
+        }
         let err = (HExprKind::Int(0), Ty::Error);
         if let Some(&(id, tag)) = scope.ctors.get(name) {
             let var = &self.types[id].variants[tag];
@@ -159,7 +163,7 @@ impl Checker<'_> {
             Wanted::Type => scope.types.keys().map(|s| s.as_str()).collect(),
             Wanted::Function => scope.fns.keys().map(|s| s.as_str()).collect(),
             Wanted::Constructor => scope.ctors.keys().map(|s| s.as_str()).collect(),
-            Wanted::Any => scope.fns.keys().chain(scope.types.keys()).chain(scope.ctors.keys()).map(|s| s.as_str()).collect(),
+            Wanted::Any => scope.fns.keys().chain(scope.types.keys()).chain(scope.ctors.keys()).chain(scope.consts.keys()).map(|s| s.as_str()).collect(),
         };
         near_match(name, names).map(|m| format!("did you mean `{alias}.{m}`?")).unwrap_or_default()
     }

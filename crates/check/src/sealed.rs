@@ -126,7 +126,7 @@ impl Checker<'_> {
                 }
             }
         }
-        let field = HExpr { kind: HExprKind::Str(text), ty: Ty::Str };
+        let field = HExpr { kind: HExprKind::Str(text.into()), ty: Ty::Str };
         // Any other field has a default: std.sqlite's `Sql` holds no values
         // and refuses none.
         let mut fields = vec![(0, field)];

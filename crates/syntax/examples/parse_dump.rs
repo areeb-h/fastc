@@ -197,10 +197,13 @@ impl Dump<'_> {
                 for (k, v) in entries { self.out.push_str(" (Entry "); self.expr(k); self.out.push(' '); self.expr(v); self.out.push(')'); }
             }
             ExprKind::Tuple(items) => { self.open("Tuple", s); for x in items { self.out.push(' '); self.expr(x); } }
-            ExprKind::Lambda { params, body } => {
+            ExprKind::Lambda { params, types, body } => {
                 self.open("Lambda", s);
                 self.out.push_str(" (Params");
-                for (n, sp) in params { self.name(n, *sp); }
+                for ((n, sp), t) in params.iter().zip(types) {
+                    self.name(n, *sp);
+                    if let Some(t) = t { self.out.push(' '); self.ty(t); }
+                }
                 self.out.push_str(") ");
                 self.expr(body);
             }
@@ -510,6 +513,10 @@ impl Harvest<'_> {
             }
         }
         for t in &p.tests { self.put("block", t.body.span); self.block(&t.body); }
+        for k in &p.consts {
+            if let Some(t) = &k.ty { self.ty(t); }
+            self.expr(&k.value);
+        }
     }
 }
 
@@ -829,14 +836,18 @@ impl Dump<'_> {
             self.word(&q(&d.path.qualified()));
             match &d.selection {
                 ImportSelection::Module => self.out.push_str(" -"),
-                ImportSelection::Names(ns) => for n in ns { self.name(&n.name, n.span); },
+                ImportSelection::Names(ns) => for n in ns {
+                    self.name(&n.name, n.span);
+                    if let Some((a, s)) = &n.alias { self.out.push_str(" as"); self.name(a, *s); }
+                },
             }
+            if let Some((a, s)) = &d.alias { self.out.push_str(" as"); self.name(a, *s); }
             self.close();
         }
         for d in &modules.exports {
             self.out.push('\n');
             self.open("Export", d.span);
-            self.word(if d.kind == DefinitionKind::Function { "fn" } else { "type" });
+            self.word(match d.kind { DefinitionKind::Function => "fn", DefinitionKind::Type => "type", DefinitionKind::Constant => "const" });
             self.word(&q(&d.name));
             self.close();
         }
@@ -857,6 +868,15 @@ impl Dump<'_> {
             self.name(&d.name, d.name_span);
             self.params_list(&d.params);
             for p in &d.body { self.sql_part(p); }
+            self.close();
+        }
+        for k in &prog.consts {
+            self.out.push('\n');
+            self.open("ConstDecl", k.span);
+            self.name(&k.name, k.name_span);
+            self.opt_ty(k.ty.as_ref());
+            self.out.push(' ');
+            self.expr(&k.value);
             self.close();
         }
         self.out.push_str("\n)");

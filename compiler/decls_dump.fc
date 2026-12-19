@@ -7,7 +7,8 @@
 # A file outside SH4a prints `skip REASON`, decided from its tree by the
 # rule the Rust dump follows on its declarations, in the same order:
 # a view, an import or export, a syntax error, a
-# database or predicate, an interface, a type clause.
+# database or predicate, a constant, an interface, a `layout` or
+# `table` clause.
 # A file with an import or an export prints its graph's declarations
 # (ADR 0097 section 19): `graph`, its modules, then the graph's types and
 # signatures, each signature naming its module (`fn I M NAME`), and the

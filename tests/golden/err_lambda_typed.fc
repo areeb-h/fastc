@@ -1,0 +1,7 @@
+fn main() {
+    xs = [1, 2, 3]
+    print(xs.map((x: str) => x))
+    k: fn(int) -> int = (n: float) => 1
+    print(k(1))
+    print(xs.reduce(0, (acc: int, x: bool) => acc))
+}

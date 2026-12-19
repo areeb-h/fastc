@@ -1258,7 +1258,7 @@ fn unpack_record(b: mut B, t: mut Types, id: int, ty: int, k: int, mutable: bool
     }
     p = node(b, id)
     nm = text(b, p.a, p.b)
-    (tid, _) = ctor_of(b, nm)
+    tid = t.nodes[ty].a
     fields = fields_of_tag(b, t, ty, tag)
     if positional(b, id) {
         if not positional_ok(b, id, nm, fields) {
@@ -1306,11 +1306,7 @@ fn refutable_variant(b: mut B, t: Types, id: int, ty: int) -> bool {
     }
     p = node(b, id)
     nm = text(b, p.a, p.b)
-    if not b.c.ctor_type.contains(nm) {
-        return false
-    }
-    (tid, _) = ctor_of(b, nm)
-    if tid != t.nodes[ty].a {
+    if pattern_ctor(b, nm, t.nodes[ty].a).0 != t.nodes[ty].a {
         return false
     }
     report(b, p.start, p.end, "`{nm}` is one variant of {name(t, ty)}, so this pattern might not match", "use `match` to test which variant it is")
@@ -1678,7 +1674,7 @@ fn assign_record(b: mut B, t: mut Types, target: Target, at: int, pv: (int, int,
     }
     p = node(b, at)
     nm = text(b, p.a, p.b)
-    (tid, _) = ctor_of(b, nm)
+    tid = t.nodes[vty].a
     fields = fields_of_tag(b, t, vty, tag)
     mut ok = true
     if positional(b, at) {
@@ -3118,6 +3114,17 @@ fn unknown_name_help(b: B, nm: str) -> str {
         if b.c.type_sum[id] and vs.count() > 0 {
             return "`{nm}` is a type: write one of its cases on its own, like `{vs[0].name}`"
         }
+    }
+    # A module imported under another name (ADR 0116).
+    mut renamed = ""
+    for alias in b.c.modules.keys() {
+        parts = b.c.modules[alias].path.split(".")
+        if alias != nm and parts[parts.count() - 1] == nm and (renamed == "" or alias < renamed) {
+            renamed = alias
+        }
+    }
+    if renamed != "" {
+        return "{b.c.modules[renamed].path} is imported as `{renamed}` here: write `{renamed}`"
     }
     mut names: [str] = []
     for scope in b.scopes {
@@ -4718,7 +4725,7 @@ fn variant_pattern(b: mut B, t: mut Types, id: int, ty: int) -> int {
     }
     p = node(b, id)
     nm = text(b, p.a, p.b)
-    (tid, _) = ctor_of(b, nm)
+    tid = t.nodes[ty].a
     fields = fields_of_tag(b, t, ty, tag)
     # An entry without a field name makes the pattern positional (ADR 0055).
     if positional(b, id) {
@@ -4761,7 +4768,8 @@ fn record_tag(b: mut B, t: mut Types, id: int, ty: int) -> int {
     nm = text(b, p.a, p.b)
     tk = kind(t, ty)
     own = if tk == KRecord or tk == KSum then t.nodes[ty].a else -1
-    if not b.c.ctor_type.contains(nm) {
+    (tid, tag) = pattern_ctor(b, nm, own)
+    if tid < 0 {
         if let found = renamed_variant(b, nm, own) {
             (message, help) = found
             report(b, p.start, p.end, message, help)
@@ -4780,7 +4788,6 @@ fn record_tag(b: mut B, t: mut Types, id: int, ty: int) -> int {
         declare_as_error(b, id)
         return -1
     }
-    (tid, tag) = ctor_of(b, nm)
     if own != tid {
         if not has_error(t, ty) {
             what = if b.col.types[tid].sum then "a variant of {b.col.types[tid].name}" else "a record"
@@ -5265,11 +5272,11 @@ fn member_pattern(b: mut B, t: mut Types, id: int, ty: int) -> int {
     nm = text(b, p.a, p.b)
     members = kids(t, ty)
     mut k = -1
-    if b.c.ctor_type.contains(nm) {
-        (tid, _) = ctor_of(b, nm)
-        for i in 0..members.count() {
-            mk_ = kind(t, members[i])
-            if k < 0 and (mk_ == KRecord or mk_ == KSum) and t.nodes[members[i]].a == tid {
+    for i in 0..members.count() {
+        mk_ = kind(t, members[i])
+        if k < 0 and (mk_ == KRecord or mk_ == KSum) {
+            mid = t.nodes[members[i]].a
+            if pattern_ctor(b, nm, mid).0 == mid {
                 k = i
             }
         }
@@ -5284,6 +5291,24 @@ fn member_pattern(b: mut B, t: mut Types, id: int, ty: int) -> int {
 }
 
 # The type a constructor names and its variant's number.
+# matching.rs's `pattern_ctor`: the constructor a pattern names, one in
+# scope, else a variant of the matched type `own` (ADR 0116), as when
+# that type's module is imported whole; (-1, -1) for none.
+fn pattern_ctor(b: B, nm: str, own: int) -> (int, int) {
+    if b.c.ctor_type.contains(nm) {
+        return ctor_of(b, nm)
+    }
+    if own >= 0 {
+        vs = b.col.types[own].variants
+        for i in 0..vs.count() {
+            if vs[i].name == nm {
+                return (own, i)
+            }
+        }
+    }
+    (-1, -1)
+}
+
 fn ctor_of(b: B, nm: str) -> (int, int) {
     id = b.c.ctor_type[nm]
     vs = b.col.types[id].variants

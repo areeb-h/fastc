@@ -1,0 +1,6 @@
+# An import list has no alias; each name in it may have one (ADR 0116).
+import modlib.shapes.{area, Shape} as geo
+
+fn main() {
+    print(1)
+}

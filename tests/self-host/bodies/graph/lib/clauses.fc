@@ -1,0 +1,13 @@
+# Types with clauses, imported by tests/self-host/bodies/graph/clauses.fc:
+# an opaque one, one with a `visible:` rule and a sealed one with a check.
+export type Hidden(n: int) opaque
+export type Viewer(id: int)
+export type Ruled(id: int, email: str) json(visible: [email: owner])
+export type Kept(n: int) sealed json(check: kept_ok)
+
+fn owner(v: Viewer, r: Ruled) -> bool = v.id == r.id
+fn kept_ok(k: Kept) -> str? = if k.n < 0 then "negative" else none
+
+export fn hidden(n: int) -> Hidden = Hidden(n: n)
+export fn ruled(id: int) -> Ruled = Ruled(id: id, email: "")
+export fn kept(n: int) -> Kept = Kept(n: n)

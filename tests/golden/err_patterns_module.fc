@@ -1,0 +1,28 @@
+# Patterns on a type whose module is imported whole (ADR 0116): `match`
+# still requires every variant, a misspelt variant is still refused, a
+# constant is no pattern, and a sealed type is still made only in its
+# own module, through an alias too.
+import modlib.shapes
+import modlib.faults as f
+
+const LIMIT = 3
+
+fn describe(s: shapes.Shape) -> str = match s {
+    Circle(r) => "circle {r}"
+    Rect(w:, h:) => "rect {w}x{h}"
+}
+
+fn spelt(s: shapes.Shape) -> str = match s {
+    Circel(r) => "circle {r}"
+    _ => "other"
+}
+
+fn small(n: int) -> bool = match n {
+    LIMIT => true
+    _ => false
+}
+
+fn main() {
+    print(describe(shapes.Dot), spelt(shapes.Dot), small(3))
+    print(f.Gate(open: false))
+}

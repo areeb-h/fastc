@@ -28,7 +28,7 @@ fn entry_span(graph: &LoadedGraph, module: usize, home: usize, span: Span, name:
     let m = &graph.modules[module];
     let named = m.declarations.imports.iter().find_map(|import| match &import.selection {
         fastc_syntax::module_decl::ImportSelection::Names(names) =>
-            names.iter().find(|n| n.name == name).map(|n| n.span),
+            names.iter().find(|n| n.bound() == name).map(|n| n.bound_span()),
         fastc_syntax::module_decl::ImportSelection::Module => None,
     });
     // Otherwise the import of the definition's module: imports and
@@ -76,6 +76,8 @@ pub(crate) struct GraphScopes<'a> {
     pub(crate) tables: Vec<module_symbols::ModuleSymbols>,
     indices: ModuleIndices,
     pub(crate) scopes: Vec<HashMap<String, usize>>,
+    pub(crate) const_scopes: Vec<HashMap<String, usize>>,
+    pub(crate) sites: Vec<crate::constant::ConstSite<'a>>,
     pub(crate) extern_scopes: Vec<HashMap<String, usize>>,
     pub(crate) qualified: Vec<HashMap<String, ModuleScope>>,
     pub(crate) type_scopes: Vec<HashMap<String, usize>>,
@@ -87,6 +89,7 @@ impl GraphScopes<'_> {
     pub(crate) fn enter(&self, c: &mut Checker<'_>, module: usize) {
         c.current_module = module;
         c.fn_index.clone_from(&self.scopes[module]);
+        c.const_index.clone_from(&self.const_scopes[module]);
         c.extern_index.clone_from(&self.extern_scopes[module]);
         c.modules.clone_from(&self.qualified[module]);
         c.type_ids.clone_from(&self.type_scopes[module]);
@@ -149,7 +152,7 @@ pub(crate) fn collected_graph<'a>(graph: &'a LoadedGraph, files: &'a [&'a Source
     let mut c = Checker {
         files, diagnostic_files: Vec::new(), current_module: 0, rows_for: false, through_tables: Vec::new(), sql: Default::default(),
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
-        grew: false, fn_index: HashMap::new(), modules: HashMap::new(),
+        grew: false, fn_index: HashMap::new(), modules: HashMap::new(), consts: Vec::new(), const_index: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
         type_sum: Vec::new(), type_access: Vec::new(), type_without: Vec::new(), type_literal: Default::default(), known_fns: HashMap::new(), known_idx: HashMap::new(), known_in: HashMap::new(), known_std: HashMap::new(), known_types: HashMap::new(), operations: HashMap::new(), api_docs: Vec::new(), log_events: HashMap::new(), log_sites: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(), unit_calls: Vec::new(),
@@ -168,6 +171,8 @@ pub(crate) fn collected_graph<'a>(graph: &'a LoadedGraph, files: &'a [&'a Source
             return Err(vec![ModuleDiagnostic { module, diagnostic: Diagnostic::new(span, "`InvalidUtf8` is already a type every program has").help("rename this type") }]);
         }
         let mut ctors = HashMap::new();
+        // A constant named like a case would hide it in expressions.
+        let consts = visible_indices(&indices, table, DefinitionKind::Constant).unwrap_or_default();
         let mut ordered: Vec<_> = names.iter().collect();
         ordered.sort_by_key(|(_, id)| **id);
         for (name, &id) in ordered {
@@ -200,6 +205,9 @@ pub(crate) fn collected_graph<'a>(graph: &'a LoadedGraph, files: &'a [&'a Source
                         (format!("`{variant}` is both a case of `{name}` and a function"), "rename the case or the function".to_string())
                     };
                     Some((message, entry_span(graph, module, home, decl.name_span, &variant)))
+                } else if consts.contains_key(&variant) {
+                    Some(((format!("`{variant}` is both a case of `{name}` and a constant"),
+                        "rename the case or the constant".to_string()), span))
                 } else if both_here {
                     // Two types defined here: as in a single file.
                     crate::types::case_clash(&variant, name, false, taken.map(|o| types[o].1.name.as_str())).map(|p| (p, span))
@@ -313,7 +321,15 @@ pub(crate) fn collected_graph<'a>(graph: &'a LoadedGraph, files: &'a [&'a Source
         c.collect_externs(&m.program, module);
         extern_scopes.push(std::mem::take(&mut c.extern_index));
     }
-    Ok((c, GraphScopes { declarations, tables, indices, scopes, extern_scopes, qualified, type_scopes, ctor_scopes }))
+    // Constants (ADR 0116), computed before any body reads one.
+    let mut const_scopes = Vec::new();
+    for (module, table) in tables.iter().enumerate() {
+        const_scopes.push(visible_indices(&indices, table, DefinitionKind::Constant)
+            .ok_or_else(|| error(module, Span::default(), "invalid constant scope"))?);
+    }
+    let sites: Vec<_> = graph.modules.iter().enumerate().flat_map(|(m, source)| source.program.consts.iter().map(move |k| (m, k))).collect();
+    c.fold_constants(&sites, &crate::constant::ConstScopes { scopes: &const_scopes, qualified: &qualified });
+    Ok((c, GraphScopes { declarations, tables, indices, scopes, const_scopes, sites, extern_scopes, qualified, type_scopes, ctor_scopes }))
 }
 
 fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<ModuleDiagnostic>> {
@@ -322,6 +338,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     let files: Vec<_> = sources.iter().collect();
     let (mut c, g) = collected_graph(graph, &files)?;
     let declarations = g.declarations.clone();
+    let sites = g.sites.clone();
     let (tables, indices) = (&g.tables, &g.indices);
     drop(collecting);
     let mut fns = graph_bodies(&mut c, &g);
@@ -398,8 +415,9 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             Ok(result) => {
                 drop(specializing);
                 c.record_layouts();
+                let constants = c.hir_constants(&sites);
                 let mut program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
-                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors };
+                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors, constants };
                 let defunctionalizing = crate::profile::phase("check.defunc");
                 if let Err(refused) = defunc::run(&mut program) {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {
@@ -470,6 +488,7 @@ fn module_scopes(graph: &LoadedGraph, tables: &[module_symbols::ModuleSymbols], 
                     error(module, Span::default(), "invalid exported definition identity"))?;
                 match id.kind {
                     DefinitionKind::Function => { scope.fns.insert(name.clone(), idx); }
+                    DefinitionKind::Constant => { scope.consts.insert(name.clone(), idx); }
                     DefinitionKind::Type => {
                         scope.types.insert(name.clone(), idx);
                         match &types[idx].1.body {

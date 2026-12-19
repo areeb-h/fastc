@@ -7,29 +7,37 @@ use fastc_syntax::{module_decl::DefinitionKind, module_loader::LoadedGraph,
 pub(crate) struct ModuleIndices {
     functions: Vec<(usize, usize)>,
     types: Vec<(usize, usize)>,
+    /// Constants (ADR 0116), numbered across modules from 0.
+    constants: Vec<(usize, usize)>,
 }
 
 impl ModuleIndices {
     pub(crate) fn new(graph: &LoadedGraph, prelude_types: usize) -> Option<Self> {
         let mut functions = Vec::with_capacity(graph.modules.len());
         let mut types = Vec::with_capacity(graph.modules.len());
+        let mut constants = Vec::with_capacity(graph.modules.len());
         let mut f = 0usize;
         let mut t = prelude_types;
+        let mut k = 0usize;
         for module in &graph.modules {
             let nf = module.program.fns.len();
             let nt = module.program.types.len();
+            let nk = module.program.consts.len();
             functions.push((f, nf));
             types.push((t, nt));
+            constants.push((k, nk));
             f = f.checked_add(nf)?;
             t = t.checked_add(nt)?;
+            k = k.checked_add(nk)?;
         }
-        Some(Self { functions, types })
+        Some(Self { functions, types, constants })
     }
 
     pub(crate) fn index(&self, id: DefinitionId) -> Option<usize> {
         let ranges = match id.kind {
             DefinitionKind::Function => &self.functions,
             DefinitionKind::Type => &self.types,
+            DefinitionKind::Constant => &self.constants,
         };
         let &(base, count) = ranges.get(id.module)?;
         if id.index >= count {
@@ -48,6 +56,7 @@ mod tests {
         let indices = ModuleIndices {
             functions: vec![(0, 2), (2, 1)],
             types: vec![(1, 1), (2, 2)],
+            constants: vec![(0, 0), (0, 0)],
         };
         let id = |module, kind, index| DefinitionId { module, kind, index };
         assert_eq!(indices.index(id(0, DefinitionKind::Function, 0)), Some(0));
@@ -85,7 +94,7 @@ pub(crate) fn visible_indices(
 #[test]
 fn visible_indices_do_not_include_module_names_or_other_kinds() {
     use fastc_syntax::module_symbols::{Binding, ModuleSymbols};
-    let indices = ModuleIndices { functions: vec![(0, 1), (1, 1)], types: vec![(1, 1), (2, 0)] };
+    let indices = ModuleIndices { functions: vec![(0, 1), (1, 1)], types: vec![(1, 1), (2, 0)], constants: vec![(0, 0), (0, 0)] };
     let mut scope = ModuleSymbols::default();
     scope.local.insert("local".into(), DefinitionId { module: 0, kind: DefinitionKind::Function, index: 0 });
     scope.local.insert("Record".into(), DefinitionId { module: 0, kind: DefinitionKind::Type, index: 0 });

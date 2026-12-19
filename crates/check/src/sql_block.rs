@@ -121,13 +121,13 @@ impl Checker<'_> {
             self.describe_block(db, text.trim(), &values, span, &spliced, (cx.transaction_kind(), cx.transaction_limits()));
         }
         let refused = match refusals.len() {
-            0 => HExpr { kind: HExprKind::Str(String::new()), ty: Ty::Str },
+            0 => HExpr { kind: HExprKind::Str(String::new().into()), ty: Ty::Str },
             1 => refusals.pop().expect("one"),
             _ => self.known_call(Known::Refused, vec![HExpr { kind: HExprKind::Array(refusals), ty: Ty::Array(Box::new(Ty::Str)) }], Ty::Str),
         };
         let sql_ty = self.sigs[block].ret.clone();
         let args = vec![
-            HExpr { kind: HExprKind::Str(text.trim().to_string()), ty: Ty::Str },
+            HExpr { kind: HExprKind::Str(text.trim().to_string().into()), ty: Ty::Str },
             HExpr { kind: HExprKind::Array(params), ty: Ty::Array(Box::new(value_ty)) },
             refused,
             HExpr { kind: HExprKind::Int(databases.index(&db.name).unwrap_or(0) as i64), ty: Ty::Int },
@@ -181,7 +181,7 @@ impl Checker<'_> {
     fn bound(&mut self, cx: &mut FnCx, engine: &'static dyn Engine, at: HExpr, (name, span): (&str, Span), value_ty: &Ty)
         -> Option<(HExpr, Option<HExpr>)> {
         let call = |c: &Self, k: Known, args: Vec<HExpr>, ty: &Ty| c.known_call(k, args, ty.clone());
-        let label = HExpr { kind: HExprKind::Str(name.to_string()), ty: Ty::Str };
+        let label = HExpr { kind: HExprKind::Str(name.to_string().into()), ty: Ty::Str };
         Some(match at.ty.clone() {
             Ty::Int => (call(self, Known::ParamInt, vec![at], value_ty), None),
             Ty::Fixed(Fixed::U64) => {
@@ -224,7 +224,7 @@ impl Checker<'_> {
                     ] },
                     ty,
                 };
-                let check = check.map(|c| opt(HExpr { kind: HExprKind::Str(String::new()), ty: Ty::Str }, c, Ty::Str));
+                let check = check.map(|c| opt(HExpr { kind: HExprKind::Str(String::new().into()), ty: Ty::Str }, c, Ty::Str));
                 (opt(null, param, value_ty.clone()), check)
             }
             other => {

@@ -467,6 +467,10 @@ struct Gen<'a> {
     path: String,
     statics: String,
     str_lits: HashMap<String, String>,
+    /// The same, found by the address of a text the program shares (a
+    /// constant's uses, ADR 0116), so a use costs no hashing of its
+    /// bytes; each entry holds its text, so the address can't be reused.
+    shared_lits: HashMap<usize, (std::sync::Arc<str>, String)>,
     ty_descs: HashMap<Ty, String>,
     /// `{}` of each map type: an immortal static (ADR 0098).
     empty_maps: HashMap<Ty, String>,
@@ -573,6 +577,7 @@ impl<'a> Gen<'a> {
             path: c_path(src_path),
             statics: String::new(),
             str_lits: HashMap::new(),
+            shared_lits: HashMap::new(),
             ty_descs: HashMap::new(),
             empty_maps: HashMap::new(),
             key_cmps: HashMap::new(),
@@ -628,8 +633,10 @@ impl Gen<'_> {
         }
         // A statement may span several C lines, so checks carry their
         // statement's .fc line explicitly instead of relying on #line.
+        // Only the whole token: a user's names always carry a suffix in C
+        // (`FC_LOC_`, `FC_LOC_0`) and `c_str` never writes the token.
         let at = format!("__FILE__, {}", self.cur_line);
-        self.out.push_str(&s.as_ref().replace("FC_LOC", &at));
+        push_located(&mut self.out, s.as_ref(), &at);
         self.out.push('\n');
     }
 
@@ -671,6 +678,17 @@ impl Gen<'_> {
             }
             _ => unreachable!(),
         }
+    }
+
+    /// `str_lit` for a text of the checked program, found by its address.
+    fn shared_lit(&mut self, s: &std::sync::Arc<str>) -> String {
+        let at = s.as_ptr() as usize;
+        if let Some((_, name)) = self.shared_lits.get(&at) {
+            return name.clone();
+        }
+        let name = self.str_lit(s);
+        self.shared_lits.insert(at, (s.clone(), name.clone()));
+        name
     }
 
     fn str_lit(&mut self, s: &str) -> String {
@@ -728,6 +746,25 @@ impl Gen<'_> {
 }
 
 
+/// Writes `s` with each `FC_LOC` that stands as a whole C token replaced
+/// by `at`; `FC_LOC_0` or `MY_FC_LOC` stays as it is.
+fn push_located(out: &mut String, s: &str, at: &str) {
+    const TOKEN: &str = "FC_LOC";
+    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let bytes = s.as_bytes();
+    let mut done = 0;
+    for (i, _) in s.match_indices(TOKEN) {
+        let end = i + TOKEN.len();
+        let alone = (i == 0 || !ident(bytes[i - 1])) && bytes.get(end).is_none_or(|&b| !ident(b));
+        if alone && i >= done {
+            out.push_str(&s[done..i]);
+            out.push_str(at);
+            done = end;
+        }
+    }
+    out.push_str(&s[done..]);
+}
+
 #[cfg(test)]
 mod partition_tests {
     use super::*;
@@ -780,3 +817,4 @@ mod partition_tests {
             &HashMap::new(), &[0, 2], 2).is_none());
     }
 }
+

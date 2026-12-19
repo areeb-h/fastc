@@ -2,6 +2,143 @@
 
 ## Unreleased
 
+### Fixed
+
+- `module.Dot(1)`, a fieldless case written with parentheses, is told
+  to write `module.Dot`, not a bare `Dot` that may not be in scope.
+- A sum type's name used as a value (`Mark.Dot`) now has help: `Mark`
+  is a type, and its cases are written on their own, like `Dot`.
+- A function named like a type or a case is refused: "`Fast` is both
+  a case of `Mode` and a function". A call could never reach it, since
+  the name is the constructor's, and a module graph already refused it.
+  A case named like a type ("case `Red` of `Color` has the same name as
+  the type `Red`"), two types sharing a case ("`Red` is a case of both
+  `Color` and `Shade`") and a type named `InvalidUtf8` ("already a
+  type every program has") now get a module graph's messages in one
+  file too, where all three said "`Red` is declared twice".
+- In a module graph, an error in a type's parameters (an unknown
+  constraint) is reported in the type's own file. It was reported in
+  the importing file, at an unrelated location. Graph messages about a
+  record without fields, a field given twice, a type containing itself
+  and lowercase type or case names now read as in one file, a case is
+  reported at the case in a type defined there, and two types defined
+  in one module that share a case are no longer told to import one of
+  them as a module.
+- The help for two imported types sharing a case names the module as
+  it is imported (`import modlib.flags`), not by its file name.
+- The "did you mean" for an unknown type suggests only types in scope;
+  in a module graph it could suggest another module's type that wasn't
+  imported.
+- `shapes.area` or `shapes.Dot` written as a type says "`shapes.area`
+  is a function, not a type" or "`shapes.Dot` is a case of `Shape`; use
+  that type", and the "did you mean" for `alias.name` suggests only
+  names of the kind wanted there: a type for a type, a function for a
+  call, a constructor for a construction. It could suggest a function
+  where a type was needed.
+
+### Research
+
+- Self-hosting SH4e, first step: declarations over module graphs. The
+  checker port now loads a file with imports or exports as `fastc
+  check` does, resolves its modules, numbers functions and types across
+  the graph, checks the type names each module sees, reads qualified
+  types (`colors.Paint`) and collects every module's types, signatures
+  and overloads, at parity with Rust for each graph the dumps reach.
+- Self-hosting SH4e, second step: bodies over module graphs. The
+  checker port now checks every function of a module graph in its own
+  module's scopes, takes parameter and field defaults from the module
+  declaring them, and gives a type the exported functions of its
+  module as methods, with Rust's refusals when two modules own a
+  method or an import also names it.
+- Self-hosting SH4e, third step: qualified names. The checker port now
+  checks `module.f(…)`, `module.Circle(…)` and `module.Dot` with every
+  refusal Rust makes, so no function is skipped for modules.
+- Self-hosting SH4f, first step: `extern` blocks (ADR 0097 §23, which
+  also orders SH4f's steps). The checker port now collects handles, C
+  functions and constants with their boundary types and every refusal
+  Rust makes, and checks calls into C, lent buffers and handles in
+  bodies and module graphs, so no file is skipped for `extern` and the
+  std modules io, fs, math, crypto and net are checked.
+- Self-hosting SH4f, second step: `builtin` marks (ADR 0097 §24). The
+  checker port now resolves std's `builtin` marks through a copy of the
+  compiler's registry that a test keeps equal to it, with every refusal
+  Rust makes, writes the `panic` body of a function the compiler
+  writes, and checks std.json's own calls (its scratch stack, its
+  string scan and writers that only fail for a float), so std.json and
+  std.log are checked and no file is skipped for `builtin`. The
+  self-host dumps take a fixture std, to compare a std that disagrees
+  with the registry.
+- Self-hosting SH4f, third step: type clauses (ADR 0097 §25). The
+  checker port now checks `sealed`, `opaque`, `literal`, `without` and
+  `json` with every refusal Rust makes: where a sealed type is built or
+  an opaque one looked into, what a type gives up and why a bound is
+  missing, the JSON options and field rules with their viewers, `Uuid`
+  and `literal` text written in the source, std.http's task calls and
+  std.sql's renamed variant. `layout` and `table` wait for their own
+  steps, a graph holding std.memory for the sixth and calls of std.http's
+  route builders for the eighth. Porting it found and fixed a gap in the
+  port: an `else if let` branch was dropped.
+
+## 0.2.10 — 2026-12-19
+
+### Security
+
+- An error reaching the end of `main`, or of a test through `?`, was
+  reported with its fields written out whatever its type, so a type
+  declared `without(Show)` or `without(Log)`, holding a `Secret`, with
+  `visible:` rules, or opaque outside its module could have its fields
+  printed on stderr. It is now reported as `assert … fails` reports it
+  (ADR 0093 T2): written out when its type is `Show` and `Log`, named
+  by its type otherwise, "a value of type T, which can't be shown",
+  each member of a set of errors on its own (ADR 0063).
+
+- The route clash check follows a table for a bounded amount of work:
+  a table of more than 4096 routes, or one whose routes are copied too
+  many times by mounts and locals, is refused with one error at its
+  first route (ADR 0057, amended), as is a program whose tables
+  together need too much work, so checking it ends promptly. Each
+  clashing route is reported once, against the first it clashes with,
+  and past 32 in a table the rest are counted in one error.
+
+### Changed: points the checker proved unreachable stop the program
+
+- The end of a function whose every path returns, and the default of a
+  switch converting one error set's tags to another's, were marked
+  unreachable for the C compiler. They now go through `FC_UNREACHABLE`
+  (`runtime/include/fastc/core.h`): a debug build panics with the
+  function's name, a release build traps, so a mistake in the proof
+  stops the program instead of leaving its behaviour undefined.
+- A program's own name or text spelled `FC_LOC` was rewritten in the
+  generated C, where that word marks a source location: a field or
+  local of that name failed to compile and `print("FC_LOC is {n}")`
+  printed other text. Only the backend's own marker is replaced now.
+- The int -9223372036854775808 was written in the generated C as a
+  literal C has no signed type for, which Clang read as unsigned:
+  comparisons with it gave wrong answers, and `FASTC_STRICT=1` refused
+  the C. It is written `INT64_MIN` now.
+
+### Added: module constants, import aliases and typed lambda parameters (ADR 0116, experimental)
+
+- `const NAME = value` and `const NAME: T = value` at the top level of a
+  module or file, and `export const`: an `int`, `float`, `bool` or `str`
+  computed when compiling from literals, other constants and operators,
+  with the running program's arithmetic, and used as the value in place.
+  Reached as `m.NAME` or through `import m.{NAME}`. Overflow, division by
+  zero, cycles and values that need running are refused at the
+  constant. A chain of constants is computed in either order written,
+  with no deeper stack; a text constant's uses share one copy of it,
+  in the checker and the C; a constant can't be named like a case of a type
+  visible in its module. `fastc symbols --json` lists `constants`.
+- `import a.b as c` and `import a.b.{x as y}` (each member of a group
+  too). A file imports a module whole, or an export, under one name.
+- `(i: int) => i + 1`: every parameter of a lambda may carry a type (all
+  or none), which makes it a function value without an expected type.
+- A pattern names the variants of a sum type whose module is imported
+  whole (`Circle(r)` against `shapes.Shape`), with the exhaustiveness
+  check unchanged.
+- ADR 0005 no longer claims tuple patterns in lambda parameters; they
+  were never implemented.
+
 ### Added: a second target, AArch64, in CI
 
 - `.github/workflows/aarch64.yml` builds and tests on GitHub's ARM
@@ -158,6 +295,65 @@
   and without a secret and associated data. `crates/cli/tests/crypto_limits.rs`
   drives the C parameter check with lengths of 2^32 bytes and more.
 
+### Fixed
+
+- A default of a generic function's parameter may name the function's
+  type parameters (`fill: [T] = []`); it was refused with "unknown type
+  `T`". A call that leaves the argument out runs the default for the
+  call's type arguments, as a generic type's field defaults already do.
+- An argument that disagrees with a generic function's type parameter
+  is reported once. `twice(5)`, with `twice[T](p: (T, T))`, gave three
+  errors, the second and third repeating the first; the help about
+  arguments that share a type parameter now appears only when the
+  conflict is with another argument.
+- A call of a name several functions share counts its first argument
+  as an argument in messages: `area(c, 2.0)` says "`area` takes 1
+  argument, but 2 were given", not "0 arguments after the receiver";
+  `size(3, n: 4)` says "`n` is given twice", not "the value before the
+  dot"; and an unknown label lists every parameter. When the functions
+  call their first parameter by the name given, the call says it needs
+  that argument by position.
+- A lambda given to a generic function or constructor is checked after
+  the other arguments, so `mapped(x => x * 2, [1, 2])` and
+  `later(n => three(n)?, 4)` take the lambda's parameter types from
+  the arguments written after it; both were refused with "can't tell
+  this lambda's type".
+- A lambda with the wrong number of parameters given for an open
+  error set (`f: fn(int) -> T fails E`) says "argument 2 of `apply`
+  takes a function of 1 parameter, but this one has 2", as for any
+  other function parameter, not "can't tell this lambda's type".
+
+### Research
+
+- Self-hosting SH4c, sixth step, the first of ADR 0112's R1: calls of
+  generic functions. The checker port now binds type parameters from
+  the receiver, the arguments, a lambda's result and the expected
+  type, runs the copy for them, and makes every refusal Rust makes;
+  only calls of functions taking an open error set, and of overloaded
+  functions, are still skipped.
+- Self-hosting SH4c, seventh step: calls of functions sharing a name.
+  The checker port now chooses among them by the first argument's
+  type, by the first parameter's name, or by a method call's receiver,
+  and refuses as Rust does; only calls of functions taking an open
+  error set are still skipped.
+- Self-hosting SH4d, second step: inferred error sets. The checker
+  port now checks bodies in rounds as Rust does, widening each bare
+  `fails` from its body until nothing grows, so functions with
+  inferred error sets, recursive ones included, are checked at parity.
+- Self-hosting SH4d, third step: open error sets. The checker port now
+  binds a `fails E` type parameter to the errors of the function values
+  and lambdas given for it, widens values failing with fewer, and makes
+  every refusal Rust makes; with it SH4d is at parity and no function
+  is skipped for failure.
+
+### Documentation
+
+- ADR 0112 (proposed): replacing the Rust compiler with Fastc. An
+  inventory of every Rust component and its port, milestones from the
+  checker to deleting `crates/`, each with its parity gate, the std
+  gaps still open, a performance budget, the security review paths and
+  when the Fastc compiler becomes authoritative.
+
 ### Added (ADR 0115)
 
 - `std.math` (experimental): C's libm float functions under their C
@@ -188,128 +384,14 @@
 ### Changed
 
 - `scripts/install.sh` with `FASTC_VERIFY=attestation` and a GitHub CLI
-  without `gh attestation` (public from 2.49.0) says the CLI is too old
-  and to upgrade it, instead of blaming the archive.
-
-### Fixed
-
-- `module.Dot(1)`, a fieldless case written with parentheses, is told
-  to write `module.Dot`, not a bare `Dot` that may not be in scope.
-- A sum type's name used as a value (`Mark.Dot`) now has help: `Mark`
-  is a type, and its cases are written on their own, like `Dot`.
-- A default of a generic function's parameter may name the function's
-  type parameters (`fill: [T] = []`); it was refused with "unknown type
-  `T`". A call that leaves the argument out runs the default for the
-  call's type arguments, as a generic type's field defaults already do.
-- An argument that disagrees with a generic function's type parameter
-  is reported once. `twice(5)`, with `twice[T](p: (T, T))`, gave three
-  errors, the second and third repeating the first; the help about
-  arguments that share a type parameter now appears only when the
-  conflict is with another argument.
-- A call of a name several functions share counts its first argument
-  as an argument in messages: `area(c, 2.0)` says "`area` takes 1
-  argument, but 2 were given", not "0 arguments after the receiver";
-  `size(3, n: 4)` says "`n` is given twice", not "the value before the
-  dot"; and an unknown label lists every parameter. When the functions
-  call their first parameter by the name given, the call says it needs
-  that argument by position.
-- A lambda given to a generic function or constructor is checked after
-  the other arguments, so `mapped(x => x * 2, [1, 2])` and
-  `later(n => three(n)?, 4)` take the lambda's parameter types from
-  the arguments written after it; both were refused with "can't tell
-  this lambda's type".
-- A lambda with the wrong number of parameters given for an open
-  error set (`f: fn(int) -> T fails E`) says "argument 2 of `apply`
-  takes a function of 1 parameter, but this one has 2", as for any
-  other function parameter, not "can't tell this lambda's type".
-- A function named like a type or a case is refused: "`Fast` is both
-  a case of `Mode` and a function". A call could never reach it, since
-  the name is the constructor's, and a module graph already refused it.
-  A case named like a type ("case `Red` of `Color` has the same name as
-  the type `Red`"), two types sharing a case ("`Red` is a case of both
-  `Color` and `Shade`") and a type named `InvalidUtf8` ("already a
-  type every program has") now get a module graph's messages in one
-  file too, where all three said "`Red` is declared twice".
-- In a module graph, an error in a type's parameters (an unknown
-  constraint) is reported in the type's own file. It was reported in
-  the importing file, at an unrelated location. Graph messages about a
-  record without fields, a field given twice, a type containing itself
-  and lowercase type or case names now read as in one file, a case is
-  reported at the case in a type defined there, and two types defined
-  in one module that share a case are no longer told to import one of
-  them as a module.
-- The help for two imported types sharing a case names the module as
-  it is imported (`import modlib.flags`), not by its file name.
-- The "did you mean" for an unknown type suggests only types in scope;
-  in a module graph it could suggest another module's type that wasn't
-  imported.
-- `shapes.area` or `shapes.Dot` written as a type says "`shapes.area`
-  is a function, not a type" or "`shapes.Dot` is a case of `Shape`; use
-  that type", and the "did you mean" for `alias.name` suggests only
-  names of the kind wanted there: a type for a type, a function for a
-  call, a constructor for a construction. It could suggest a function
-  where a type was needed.
-
-### Research
-
-- Self-hosting SH4c, sixth step, the first of ADR 0112's R1: calls of
-  generic functions. The checker port now binds type parameters from
-  the receiver, the arguments, a lambda's result and the expected
-  type, runs the copy for them, and makes every refusal Rust makes;
-  only calls of functions taking an open error set, and of overloaded
-  functions, are still skipped.
-- Self-hosting SH4c, seventh step: calls of functions sharing a name.
-  The checker port now chooses among them by the first argument's
-  type, by the first parameter's name, or by a method call's receiver,
-  and refuses as Rust does; only calls of functions taking an open
-  error set are still skipped.
-- Self-hosting SH4d, second step: inferred error sets. The checker
-  port now checks bodies in rounds as Rust does, widening each bare
-  `fails` from its body until nothing grows, so functions with
-  inferred error sets, recursive ones included, are checked at parity.
-- Self-hosting SH4d, third step: open error sets. The checker port now
-  binds a `fails E` type parameter to the errors of the function values
-  and lambdas given for it, widens values failing with fewer, and makes
-  every refusal Rust makes; with it SH4d is at parity and no function
-  is skipped for failure.
-- Self-hosting SH4e, first step: declarations over module graphs. The
-  checker port now loads a file with imports or exports as `fastc
-  check` does, resolves its modules, numbers functions and types across
-  the graph, checks the type names each module sees, reads qualified
-  types (`colors.Paint`) and collects every module's types, signatures
-  and overloads, at parity with Rust for each graph the dumps reach.
-- Self-hosting SH4e, second step: bodies over module graphs. The
-  checker port now checks every function of a module graph in its own
-  module's scopes, takes parameter and field defaults from the module
-  declaring them, and gives a type the exported functions of its
-  module as methods, with Rust's refusals when two modules own a
-  method or an import also names it.
-- Self-hosting SH4e, third step: qualified names. The checker port now
-  checks `module.f(…)`, `module.Circle(…)` and `module.Dot` with every
-  refusal Rust makes, so no function is skipped for modules.
-- Self-hosting SH4f, first step: `extern` blocks (ADR 0097 §23, which
-  also orders SH4f's steps). The checker port now collects handles, C
-  functions and constants with their boundary types and every refusal
-  Rust makes, and checks calls into C, lent buffers and handles in
-  bodies and module graphs, so no file is skipped for `extern` and the
-  std modules io, fs, math, crypto and net are checked.
-- Self-hosting SH4f, second step: `builtin` marks (ADR 0097 §24). The
-  checker port now resolves std's `builtin` marks through a copy of the
-  compiler's registry that a test keeps equal to it, with every refusal
-  Rust makes, writes the `panic` body of a function the compiler
-  writes, and checks std.json's own calls (its scratch stack, its
-  string scan and writers that only fail for a float), so std.json and
-  std.log are checked and no file is skipped for `builtin`. The
-  self-host dumps take a fixture std, to compare a std that disagrees
-  with the registry.
-
-### Documentation
-
-- ADR 0112 (proposed): replacing the Rust compiler with Fastc. An
-  inventory of every Rust component and its port, milestones from the
-  checker to deleting `crates/`, each with its parity gate, the std
-  gaps still open, a performance budget, the security review paths and
-  when the Fastc compiler becomes authoritative.
+  that can't run `gh attestation` (public from 2.49.0) says so and to
+  upgrade an older gh, instead of blaming the archive.
+- The gate's check that every environment variable the compiler reads
+  is documented never ran (a quoting mistake made it pass). It runs
+  now; `fastc help` documents `FASTC_WASM_CC`, `FASTC_WASM_LD` and
+  `NO_COLOR` or `TERM=dumb`, and the optimization inventory the
+  research controls `FASTC_LTO`, `FASTC_PARTITION_GROUP` and
+  `FASTC_RESEARCH_FRAME_BOUNDS`.
 
 ## 0.2.9 — 2026-12-16
 

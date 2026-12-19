@@ -51,10 +51,23 @@ pub(crate) fn expand(prog: &mut Program, modules: &mut ModuleDeclarations, diags
         ImportSelection::Module => i.path.qualified() == "std.html",
         ImportSelection::Names(names) => i.path.qualified() == "std" && names.iter().any(|n| n.name == "html"),
     });
+    // Views reach std.html as `html`, so a file with views keeps that
+    // name (ADR 0116).
+    let renamed = modules.imports.iter().find_map(|i| match &i.selection {
+        ImportSelection::Module if i.path.qualified() == "std.html" => i.alias.as_ref().map(|(_, s)| *s),
+        ImportSelection::Names(names) if i.path.qualified() == "std" =>
+            names.iter().find(|n| n.name == "html").and_then(|n| n.alias.as_ref().map(|(_, s)| *s)),
+        _ => None,
+    });
+    if let Some(at) = renamed {
+        diags.push(Diagnostic::new(at, "a file with views can't import `std.html` under another name")
+            .help("remove the alias: views use the module as `html`"));
+        return;
+    }
     if !imported {
         let at = prog.views[0].span.start as usize;
         // An empty span marks the import as generated.
         let path = ModulePath::parse("std.html").expect("valid std path");
-        modules.imports.push(ImportDecl { path, selection: ImportSelection::Module, span: Span::new(at, at) });
+        modules.imports.push(ImportDecl { path, selection: ImportSelection::Module, span: Span::new(at, at), alias: None });
     }
 }

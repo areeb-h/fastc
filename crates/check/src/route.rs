@@ -142,7 +142,7 @@ impl Checker<'_> {
         let first = HExpr { kind: HExprKind::Int(0), ty: Ty::Int };
         let rest = self.known_call(Known::RoutePath, vec![HExpr { kind: HExprKind::Local(ids[2]), ty: words.clone() }, first], Ty::Str);
         let response = self.known(Known::FileUnder).map(|i| self.sigs[i].ret.clone()).unwrap_or(Ty::Error);
-        let body = self.known_call(Known::FileUnder, vec![HExpr { kind: HExprKind::Str(dir.clone()), ty: Ty::Str }, rest], response.clone());
+        let body = self.known_call(Known::FileUnder, vec![HExpr { kind: HExprKind::Str(dir.clone().into()), ty: Ty::Str }, rest], response.clone());
         self.pop_scope(cx);
         let ty = Ty::Fn(vec![state, request, words], Box::new(Ty::Fail(Box::new(response), errs)));
         let adapter = HExpr { kind: HExprKind::MakeFn(Box::new(HLambda { params: ids, body }), FnSite { span, module: self.current_module }), ty };
@@ -426,7 +426,7 @@ impl Checker<'_> {
         let mut body: Option<(HExpr, LocalId)> = None;
         for (j, source) in sources.iter().enumerate() {
             let (pname, pty) = &params[j];
-            let text = |t: &str| HExpr { kind: HExprKind::Str(t.to_string()), ty: Ty::Str };
+            let text = |t: &str| HExpr { kind: HExprKind::Str(t.to_string().into()), ty: Ty::Str };
             let arg = match source {
                 Source::State => local(s, &params[0].1),
                 Source::Raw => local(r, &request),
@@ -564,7 +564,7 @@ impl Checker<'_> {
             Ty::Int => HExprKind::Int(0),
             Ty::Float => HExprKind::Float(0.0),
             Ty::Bool => HExprKind::Bool(false),
-            Ty::Str => HExprKind::Str(String::new()),
+            Ty::Str => HExprKind::Str(String::new().into()),
             t if self.is_known_type(t, KnownType::Cookie) => return self.known_call(Known::RouteNoCookie, Vec::new(), t.clone()),
             t if self.is_known_type(t, KnownType::Bearer) => return self.known_call(Known::RouteNoBearer, Vec::new(), t.clone()),
             t => return self.known_call(Known::RouteNoHeader, Vec::new(), t.clone()),

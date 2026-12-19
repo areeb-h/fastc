@@ -133,7 +133,7 @@ impl Checker<'_> {
             // Any other pattern on a `T?` matches a present value.
             (_, Ty::Opt(inner)) => return HPat::Some(Box::new(self.pattern(cx, p, inner))),
             (PatKind::Variant { name, fields }, Ty::Errs(members)) => {
-                let k = self.ctors.get(name).and_then(|&(id, _)| members.iter().position(|m| matches!(m, Ty::Record(r) | Ty::Sum(r) if r.id == id)));
+                let k = members.iter().position(|m| matches!(m, Ty::Record(r) | Ty::Sum(r) if self.pattern_ctor(name, Some(r.id)).is_some_and(|(id, _)| id == r.id)));
                 let Some(k) = k else {
                     let help = format!("the errors here are {}", ty.name());
                     self.err(p.span, format!("`{name}` isn't one of these errors"), help);
@@ -243,6 +243,16 @@ impl Checker<'_> {
         }
     }
 
+    /// The constructor a pattern names: one in scope, else a variant of
+    /// the matched type `own` (ADR 0116), as when that type's module is
+    /// imported whole and its variants aren't in scope.
+    pub(crate) fn pattern_ctor(&self, name: &str, own: Option<usize>) -> Option<(usize, usize)> {
+        self.ctors.get(name).copied().or_else(|| {
+            let id = own?;
+            self.types[id].variants.iter().position(|v| v.name == name).map(|tag| (id, tag))
+        })
+    }
+
     fn variant_pattern(&mut self, cx: &mut FnCx, p: &Pat, name: &str, fields: &[ast::FieldPat], ty: &Ty) -> HPat {
         let checked = self.record_entries(cx, p, name, fields, ty, |c, cx, _, fty, entry| match entry {
             Entry::Pat(sp, named) => {
@@ -285,15 +295,16 @@ impl Checker<'_> {
             Ty::Record(r) | Ty::Sum(r) => Some(r.id),
             _ => None,
         };
-        let Some(&(id, tag)) = self.ctors.get(name) else {
+        let Some((id, tag)) = self.pattern_ctor(name, own) else {
             if let Some((message, help)) = self.renamed_variant(name, own) {
                 self.err(p.span, message, help);
                 self.declare_as_error(cx, p);
                 return None;
             }
-            let help = own
+            let constant = self.const_index.contains_key(name).then(|| format!("`{name}` is a constant: compare with a guard, `x if x == {name} => …`"));
+            let help = constant.or_else(|| own
                 .and_then(|id| near_match(name, self.types[id].variants.iter().map(|v| v.name.as_str())))
-                .map(|m| format!("did you mean `{m}`?"))
+                .map(|m| format!("did you mean `{m}`?")))
                 .or_else(|| own.filter(|&id| self.types[id].sum).map(|id| format!("{} is one of {}", ty.name(), self.variant_list(id))))
                 .unwrap_or_default();
             self.err(p.span, format!("`{name}` is not a variant or a record"), help);

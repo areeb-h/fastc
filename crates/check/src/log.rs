@@ -89,7 +89,7 @@ impl Checker<'_> {
         if !self.log_sites.contains(&listed) {
             self.log_sites.push(listed);
         }
-        let args = vec![HExpr { kind: HExprKind::Int(level), ty: Ty::Int }, HExpr { kind: HExprKind::Str(module.clone()), ty: Ty::Str }];
+        let args = vec![HExpr { kind: HExprKind::Int(level), ty: Ty::Int }, HExpr { kind: HExprKind::Str(module.clone().into()), ty: Ty::Str }];
         let cond = HExpr { kind: HExprKind::Call(enabled, args), ty: Ty::Bool };
         let write = LogWrite { level, event, module, at, message: pieces, fields };
         let then = HExpr { kind: HExprKind::LogWrite(Box::new(write)), ty: Ty::Unit };

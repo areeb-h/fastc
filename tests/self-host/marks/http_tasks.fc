@@ -1,0 +1,17 @@
+# Appended to the shipped std.http by scripts/self-host-bodies.sh's
+# fixture run (ADR 0097 section 25): each wrong call of the request
+# task functions (task.rs).
+fn task_refusals() -> int {
+    _a = task_call(answer(), slots: 1, timeout_ms: 2, request_bytes: 3, worker_bytes: 4)
+    _b = task_call(nothing(), 1, 2, 3, 4)
+    _c = task_call(answer(), 1, "2", 3, 4)
+    _d = task_call(7, 1, 2, 3, 4)
+    _e = task_resume(Missing, 1)
+    _f = task_expired("id")
+    task_cancel()
+    task_count()
+}
+
+fn answer() -> int = 42
+
+fn nothing() {}

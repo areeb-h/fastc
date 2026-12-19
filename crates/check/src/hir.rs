@@ -359,6 +359,8 @@ pub struct HProgram {
     /// By the name of `main` or a test, the type each of its errors is
     /// named by in the report of one leaving it, if it isn't written out.
     pub unshown_errors: std::collections::HashMap<String, Vec<Option<String>>>,
+    /// The program's constants (ADR 0116), for `fastc symbols`.
+    pub constants: Vec<HConst>,
 }
 
 /// A record bound to a table: its type, database, table and key column.
@@ -368,6 +370,17 @@ pub struct HTable {
     pub database: String,
     pub table: String,
     pub key: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct HConst {
+    /// `const NAME = value` (ADR 0116), computed: its module, line, type
+    /// and value, a literal. Uses hold the value; this is for tools.
+    pub name: String,
+    pub module: usize,
+    pub line: usize,
+    pub ty: Ty,
+    pub value: HExprKind,
 }
 
 /// A declared predicate. It isn't a value, so nothing else in the
@@ -695,7 +708,9 @@ pub enum HExprKind {
     Int(i64),
     Float(f64),
     Bool(bool),
-    Str(String),
+    /// Text, shared: a constant's uses and a generic function's copies
+    /// hold one copy of it (ADR 0116).
+    Str(std::sync::Arc<str>),
     /// An OpenAPI document `openapi(…)` asks for, numbered in the order
     /// checked: replaced by its text once every route table is known.
     ApiDoc(usize),
