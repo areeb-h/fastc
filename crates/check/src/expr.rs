@@ -463,6 +463,10 @@ impl Checker<'_> {
         if let Some(p) = self.sql.splicing.last() {
             return format!("predicate `{p}` sees only its parameters: add `{name}` to them and pass it at the `@{{…}}`");
         }
+        // A sum type's name builds nothing; its cases are written alone.
+        if let Some(t) = self.type_ids.get(name).map(|&id| &self.types[id]).filter(|t| t.sum && !t.variants.is_empty()) {
+            return format!("`{name}` is a type: write one of its cases on its own, like `{}`", t.variants[0].name);
+        }
         let names: Vec<&str> = cx.scopes.iter().flatten().map(|&id| cx.locals[id].name.as_str()).collect();
         near_match(name, names).map(|m| format!("did you mean `{m}`?")).unwrap_or_default()
     }

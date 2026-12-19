@@ -1237,6 +1237,60 @@ Evidence:
 - The declarations dump and the other self-host scripts are unchanged
   at parity.
 
+### 22. SH4e, third step: qualified names
+
+`bodies.fc` now checks the names a body reaches through a module
+imported whole, as qualified.rs and call.rs do, whenever no local of
+the alias's name hides it: `m.f(…)` calls the module's exported
+function (`qualified_call`, through `call_overloaded` for a shared
+name, shown as `m.f` in messages), `m.Circle(…)` builds one of its
+types (`qualified_construct`, through `construct_of`, the single
+file's `construct` given the type and case, so that two modules'
+`Box`es stay apart and defaults come from the type's module), and
+`m.Dot` is a fieldless case (`qualified_value`). Each refusal is
+Rust's: a function, constructor or name the module doesn't export, with
+the help of section 20's `not_exported_help` for the kind wanted, an
+alias that isn't a module, a case that needs its fields, a function
+used as a value, and a constructor written bare that only a module
+imported whole exports (`ctor_elsewhere_help`).
+
+The skip rule (`slice.fc` and `bodies_dump.rs`) no longer skips
+`qualified` or `ctor`. `alias.f(…)` is skipped only as any call is:
+`targs`, or `call` when `f` has an inferred error set the port skips.
+The `ctor` reason, for a name bound like a constructor and a sum type's
+name used as a value, turned out to be stale: both checkers resolve a
+local before a constructor and refuse a sum type's name alike, so
+dropping it changed no output, and the `sums` names went with it.
+
+Two diagnostics were wrong for what qualified names reach, fixed in
+Rust and the port together:
+
+- `m.Dot(1)` was told to "write `Dot` without parentheses", though a
+  bare `Dot` may not be in scope where `m.Dot` is written; it is now
+  told to write `m.Dot` (`err_modules`).
+- A sum type's name used as a value (`Mark.Dot`) said only "`Mark` is
+  not defined"; its help now says that `Mark` is a type and names one of
+  its cases (`err_case_type_value`).
+
+Evidence:
+
+- Parity: `self-host-bodies.sh`, 767 files (293 skipped), 1,726
+  functions checked (47 skipped), identical bodies and 1,237
+  diagnostics; 89 graphs, 383 of their functions checked (10 skipped,
+  none for qualified names) and 91 diagnostics. No function in the
+  repository is skipped as `qualified` or `ctor` any more; 47 remain,
+  for `method` (std.bytes, `copy`, `to_str`, `through`), `panic-holes`,
+  `region`, `call` and `targs`. The corpus gained
+  `tests/self-host/bodies/graph/qualified.fc` (calls with overloads,
+  names, defaults, generic and inferred-failing functions; two modules'
+  types of one name; a local named like a module; every refusal) and
+  `tests/self-host/bodies/ctor_fields.fc`.
+- Mutations of `bodies.fc` and `slice.fc`: 23 of 25 caught. The two
+  survivors can't change output: the fallback of `tag_of`, since a
+  record's one case has its type's name, and the sum-type help reached
+  by records, since a record's name is its constructor first.
+- The other self-host scripts are unchanged at parity.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

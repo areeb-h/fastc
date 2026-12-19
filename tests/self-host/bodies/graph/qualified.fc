@@ -1,0 +1,52 @@
+# Qualified names: calls of a module's functions (overloads, names,
+# defaults, generic and inferred-failing ones), its constructors and
+# fieldless cases, two modules' types of one name, a local named like a
+# module, and each refusal.
+import lib.kinds
+import lib.boxes
+
+fn sizes(xs: [kinds.Box]) -> int = xs.map(x => kinds.area(x)).sum()
+
+fn checked(n: int) -> int fails = kinds.check(n)? + 1
+
+fn pair_first() -> int {
+    p: kinds.Pair[int] = kinds.Pair(a: 1, b: 2)
+    kinds.first(p)
+}
+
+fn shadow(kinds: boxes.Box) -> str = boxes.label(kinds)
+
+fn shadow_method(kinds: boxes.Box) -> str = kinds.label()
+
+# An argument the port skips skips the construction.
+fn copied() -> kinds.Box = kinds.Box(label: "a".copy())
+
+fn main() {
+    b = kinds.Box(label: "a")
+    c = kinds.make("c")
+    d = kinds.make(label: "d", size: 4)
+    marks = [kinds.Dot, kinds.Cross(), kinds.Ring(r: 3)]
+    print(kinds.area(b), kinds.area(marks[0]), sizes([b, c, d]))
+    print(boxes.label(boxes.Box(count: 2)), b.label)
+    print(checked(2) catch 0, pair_first())
+    m: kinds.Mark = kinds.Dot
+    print(kinds.area(m))
+}
+
+fn refusals() {
+    print(kinds.hidden(kinds.Box(label: "x")))
+    print(kinds.aera(kinds.Box(label: "x")))
+    print(kinds.Bx(label: "x"))
+    print(kinds.Fault2(code: 1))
+    print(nowhere.Box(label: "x"))
+    print(kinds.Cross)
+    f = kinds.area
+    print(kinds.nothing)
+    print(Ring(r: 1))
+    print(kinds.Dot(1))
+    print(kinds.Box(label: 1))
+    print(kinds.box(1))
+    print(kinds.Make(label: "x"))
+    print(kinds.nope(missing_one))
+    print(Ring(r: missing_two))
+}

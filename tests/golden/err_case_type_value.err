@@ -1,0 +1,3 @@
+error: `Mark` is not defined
+help: `Mark` is a type: write one of its cases on its own, like `Dot`
+(no other errors)

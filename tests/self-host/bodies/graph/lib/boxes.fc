@@ -1,0 +1,3 @@
+# A second module with a type named like kinds.fc's.
+export type Box(count: int)
+export fn label(b: Box) -> str = "{b.count}"

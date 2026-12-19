@@ -485,20 +485,18 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
     for i in 0..g.modules.count() {
         fn_fields.append(names_of(g.modules[i].source, parsed[i], [], []).fn_fields)
     }
-    # Each module's functions, constructors, sum types and aliases.
+    # Each module's functions, constructors and aliases.
     mut base: [Names] = []
     for m in 0..g.modules.count() {
         mut ctors: [str] = []
-        mut sums: [str] = []
         for (nm, id) in scopes.types[m] {
             h = col.types[id]
             if h.sum {
-                sums.push(nm)
                 ctors.append(h.variants.map(v => v.name))
             }
             ctors.push(nm)
         }
-        base.push(Names(fns: keys(scopes.fns[m]), ctors: ctors, sums: sums, plain: [], fn_fields: fn_fields, methods: all_names, aliases: keys(scopes.qualified[m])))
+        base.push(Names(fns: keys(scopes.fns[m]), ctors: ctors, plain: [], fn_fields: fn_fields, methods: all_names, aliases: keys(scopes.qualified[m])))
     }
     # As for one file: a function with an inferred error set that is
     # skipped takes its name out of `plain`, here in every module.

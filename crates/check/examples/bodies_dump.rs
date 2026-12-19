@@ -23,8 +23,6 @@ use fastc_syntax::SourceFile;
 struct Names {
     fns: HashSet<String>,
     ctors: HashSet<String>,
-    /// Sum types' own names, which build nothing.
-    sums: HashSet<String>,
     /// Functions whose calls are checked: every function of the name
     /// has a body written out, and one with an inferred `fails` is
     /// itself checked (`main`'s fixed point).
@@ -36,8 +34,8 @@ struct Names {
     /// also those of the receiver's type's module, which needn't be in
     /// scope, so every function of the graph.
     methods: HashSet<String>,
-    /// The modules imported whole, whose `alias.x` SH4e's third step
-    /// ports (qualified.rs).
+    /// The modules imported whole, whose `alias.x` is checked as
+    /// qualified.rs does, unless a local hides the name.
     aliases: HashSet<String>,
 }
 
@@ -230,10 +228,6 @@ impl Walk<'_> {
     /// Why a constructor's name is skipped, if it is: a name the
     /// function binds may be a local, and a sum type's own name builds
     /// nothing.
-    fn ctor_reason(&self, name: &str) -> Option<&'static str> {
-        (self.bound.contains(name) || self.names.sums.contains(name)).then_some("ctor")
-    }
-
     /// A lambda, whose parameters its body binds, or an argument of a
     /// method taking a function: also the name of a function whose calls
     /// are checked, or anything else, which may read `it`.
@@ -265,10 +259,6 @@ impl Walk<'_> {
                 return;
             }
             ExprKind::Name(n) if self.names.fns.contains(n) && !self.names.plain.contains(n) => "fn-value",
-            ExprKind::Name(n) if self.names.ctors.contains(n) => match self.ctor_reason(n) {
-                Some(why) => why,
-                None => return,
-            },
             ExprKind::Name(_) => return,
             // Only `assert … fails` makes one (ADR 0093 T2), inside a
             // `panic` report with holes, which is not walked.
@@ -289,16 +279,16 @@ impl Walk<'_> {
                 if !targs.is_empty() {
                     "targs"
                 } else if name.contains('.') {
-                    "qualified"
-                } else if self.names.ctors.contains(name) {
-                    if let Some(why) = self.ctor_reason(name) {
-                        why
-                    } else {
-                        for a in args {
-                            self.expr(&a.value, why);
-                        }
-                        return;
+                    // `m.Circle(…)` (qualified.rs's `qualified_construct`).
+                    for a in args {
+                        self.expr(&a.value, why);
                     }
+                    return;
+                } else if self.names.ctors.contains(name) {
+                    for a in args {
+                        self.expr(&a.value, why);
+                    }
+                    return;
                 } else if name == "panic" && args.iter().any(|a| matches!(&a.value.kind, ExprKind::Str(ps) if ps.iter().any(|p| matches!(p, StrPart::Hole(..))))) {
                     "panic-holes"
                 } else if name == "print" || name == "eprint" || name == "panic" {
@@ -325,11 +315,9 @@ impl Walk<'_> {
                 self.expr(a, why);
                 return self.expr(b, why);
             }
-            ExprKind::Field { base, .. } if self.alias(base) => "qualified",
-            ExprKind::Field { base, .. } => match &base.kind {
-                ExprKind::Name(n) if self.names.ctors.contains(n) && !self.bound.contains(n.as_str()) => "qualified",
-                _ => return self.expr(base, why),
-            },
+            // `m.Dot` (qualified.rs's `qualified_value`).
+            ExprKind::Field { base, .. } if self.alias(base) => return,
+            ExprKind::Field { base, .. } => return self.expr(base, why),
             ExprKind::None => return,
             ExprKind::Map(entries) => {
                 for (k, v) in entries {
@@ -341,7 +329,15 @@ impl Walk<'_> {
             ExprKind::Lambda { .. } => return self.fn_arg(e, why),
             // Refused without checking its bounds.
             ExprKind::Range { .. } => return,
-            ExprKind::Method { recv, .. } if self.alias(recv) => "qualified",
+            // `m.f(…)`: a call of module `m`'s function (call.rs's `method`).
+            ExprKind::Method { recv, targs, .. } if self.alias(recv) && !targs.is_empty() => "targs",
+            ExprKind::Method { recv, name, .. } if self.alias(recv) && self.names.methods.contains(name) && !self.names.plain.contains(name) => "call",
+            ExprKind::Method { recv, args, named, .. } if self.alias(recv) => {
+                for a in args.iter().chain(named.iter().map(|(_, _, v)| v)) {
+                    self.expr(a, why);
+                }
+                return;
+            }
             ExprKind::Method { recv, name, targs, args, named, .. } if targs.is_empty() && self.names.method_ok(name) => {
                 self.expr(recv, why);
                 let each = EACH_METHODS.contains(&name.as_str());
@@ -467,13 +463,11 @@ fn main() {
 /// variants', and the prelude's `InvalidUtf8`.
 fn names(prog: &Program) -> Names {
     let mut ctors: HashSet<String> = HashSet::from(["InvalidUtf8".to_string()]);
-    let mut sums = HashSet::new();
     for t in &prog.types {
         let mut add = |n: &str| {
             ctors.insert(n.to_string());
         };
         if let TypeBody::Sum(vs) = &t.body {
-            sums.insert(t.name.clone());
             for v in vs {
                 add(&v.name);
             }
@@ -499,13 +493,12 @@ fn names(prog: &Program) -> Names {
     let plain = prog.fns.iter()
         .filter(|f| prog.fns.iter().filter(|g| g.name == f.name).all(ok))
         .map(|f| f.name.clone()).collect();
-    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, plain, fn_fields, methods: HashSet::new(), aliases: HashSet::new() }
+    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, plain, fn_fields, methods: HashSet::new(), aliases: HashSet::new() }
 }
 
 /// The constructor names a type makes: its own, and each variant's.
-fn add_type(t: &ast::TypeDecl, ctors: &mut HashSet<String>, sums: &mut HashSet<String>) {
+fn add_type(t: &ast::TypeDecl, ctors: &mut HashSet<String>) {
     if let TypeBody::Sum(vs) = &t.body {
-        sums.insert(t.name.clone());
         ctors.extend(vs.iter().map(|v| v.name.clone()));
     }
     ctors.insert(t.name.clone());
@@ -532,11 +525,10 @@ fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
     let methods: HashSet<String> = all.iter().map(|f| f.name.clone()).collect();
     let mut modules: Vec<Names> = tables.iter().enumerate().map(|(i, table)| {
         let mut ctors: HashSet<String> = HashSet::from(["InvalidUtf8".to_string()]);
-        let mut sums = HashSet::new();
         let mut fns = HashSet::new();
         let mut aliases = HashSet::new();
         for t in &g.modules[i].program.types {
-            add_type(t, &mut ctors, &mut sums);
+            add_type(t, &mut ctors);
         }
         for f in &g.modules[i].program.fns {
             fns.insert(f.name.clone());
@@ -546,13 +538,13 @@ fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
                 Binding::Module(_) => {
                     aliases.insert(name.clone());
                 }
-                Binding::Definition(id) if id.kind == DefinitionKind::Type => add_type(&g.modules[id.module].program.types[id.index], &mut ctors, &mut sums),
+                Binding::Definition(id) if id.kind == DefinitionKind::Type => add_type(&g.modules[id.module].program.types[id.index], &mut ctors),
                 Binding::Definition(_) => {
                     fns.insert(name.clone());
                 }
             }
         }
-        Names { plain: methods.clone(), fns, ctors, sums, fn_fields: fn_fields.clone(), methods: methods.clone(), aliases }
+        Names { plain: methods.clone(), fns, ctors, fn_fields: fn_fields.clone(), methods: methods.clone(), aliases }
     }).collect();
     let owner: Vec<usize> = g.modules.iter().enumerate().flat_map(|(m, x)| std::iter::repeat_n(m, x.program.fns.len())).collect();
     // As for one file: a function with an inferred error set that is

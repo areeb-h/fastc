@@ -12,5 +12,6 @@ fn main() {
     c = Circle(r: 1.0)
     d = shapes.Circle
     e = nowhere.Thing(x: 1)
-    print(a, b, c, d, e)
+    f = shapes.Dot(1)
+    print(a, b, c, d, e, f)
 }

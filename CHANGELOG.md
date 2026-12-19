@@ -193,6 +193,10 @@
 
 ### Fixed
 
+- `module.Dot(1)`, a fieldless case written with parentheses, is told
+  to write `module.Dot`, not a bare `Dot` that may not be in scope.
+- A sum type's name used as a value (`Mark.Dot`) now has help: `Mark`
+  is a type, and its cases are written on their own, like `Dot`.
 - A default of a generic function's parameter may name the function's
   type parameters (`fill: [T] = []`); it was refused with "unknown type
   `T`". A call that leaves the argument out runs the default for the
@@ -280,6 +284,9 @@
   declaring them, and gives a type the exported functions of its
   module as methods, with Rust's refusals when two modules own a
   method or an import also names it.
+- Self-hosting SH4e, third step: qualified names. The checker port now
+  checks `module.f(…)`, `module.Circle(…)` and `module.Dot` with every
+  refusal Rust makes, so no function is skipped for modules.
 
 ### Documentation
 

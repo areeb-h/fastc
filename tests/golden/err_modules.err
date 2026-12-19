@@ -14,3 +14,5 @@ error: `shapes.Circle` needs its fields
 help: write `shapes.Circle(r: …)`
 error: `nowhere` is not an imported module
 help: import it first: `import nowhere`
+error: `shapes.Dot` has no fields
+help: write `shapes.Dot` without parentheses

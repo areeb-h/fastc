@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
 import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported_in, resolve_type, map_key, type_named, missing_bounds, bound_help}
+import check.decls.{C, Collected, FnDef, Member, err, reported_in, resolve_type, map_key, type_named, missing_bounds, bound_help, not_exported_help}
 import check.graph.{Scopes}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -1845,6 +1845,7 @@ fn expr_plain(b: mut B, t: mut Types, id: int, expected: int) -> int {
         Unary => unary(b, t, id, expected)
         Binary => binary(b, t, id, expected)
         Call => call(b, t, id, expected)
+        CallQualified => qualified_construct(b, t, id, expected)
         Method => method(b, t, id, expected)
         Array => array(b, t, id, expected)
         Tuple => tuple(b, t, id, expected)
@@ -1859,6 +1860,14 @@ fn expr_plain(b: mut B, t: mut Types, id: int, expected: int) -> int {
             broken(b)
         }
         Field => {
+            bn = node(b, child(b, id, 0))
+            if bn.kind == Name {
+                alias = text(b, bn.a, bn.b)
+                if lookup(b, alias) < 0 and alias in b.c.modules {
+                    fname = text(b, n.a, n.b)
+                    return qualified_value(b, t, alias, fname, bn.start, n.b, expected)
+                }
+            }
             base = expr(b, t, child(b, id, 0), -1)
             (bt, fname) = (ty_of(b, base), text(b, n.a, n.b))
             (i, ty) = field_of(b, t, bt, fname, n.a, n.b)
@@ -2601,6 +2610,13 @@ fn unknown_name_help(b: B, nm: str) -> str {
         "self" | "this" => return "fastc has no `self`; pass the value as a parameter"
         _ => {}
     }
+    # A sum type's name builds nothing; its cases are written alone.
+    if let id = b.c.type_ids.get(nm) {
+        vs = b.col.types[id].variants
+        if b.c.type_sum[id] and vs.count() > 0 {
+            return "`{nm}` is a type: write one of its cases on its own, like `{vs[0].name}`"
+        }
+    }
     mut names: [str] = []
     for scope in b.scopes {
         for id in scope {
@@ -2774,6 +2790,16 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     }
     builtin = nm == "print" or nm == "eprint" or nm == "panic"
     declared = b.c.fn_index.contains(nm)
+    if not declared {
+        help = ctor_elsewhere_help(b, nm)
+        if help != "" {
+            for i in 0..n.count {
+                expr(b, t, child(b, child(b, id, i), 0), -1)
+            }
+            report(b, n.a, n.b, "`{nm}` is not in scope here", help)
+            return broken(b)
+        }
+    }
     local = lookup(b, nm)
     # Functions declared with `fn` take arguments by name too (ADR 0055);
     # an unknown name's labels are read, and the error says it's unknown.
@@ -2856,6 +2882,115 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     help = unknown_fn_help(b, nm)
     report(b, n.a, n.b, "`{nm}` is not a known function", help)
     broken(b)
+}
+
+# Names reached through a module imported whole (qualified.rs, ADR
+# 0041): `shapes.area(s)`, `shapes.Circle(r: 1.0)` and `shapes.Dot`.
+
+# `m.f(…)`: an exported function of module `alias` (call.rs's `method`).
+fn qualified_call(b: mut B, t: mut Types, alias: str, nm: str, args: [int], named: [NamedArg], n: Node, expected: int) -> int {
+    scope = b.c.modules[alias]
+    if nm in scope.fns {
+        idx = scope.fns[nm]
+        if b.c.overloads.contains(idx) {
+            return call_overloaded(b, t, idx, "{alias}.{nm}", args, named, n.start, n.end, expected)
+        }
+        return call_resolved(b, t, idx, "{alias}.{nm}", -1, args, named, n.start, n.end, expected, false)
+    }
+    help = not_exported_help(b.c, alias, nm, 1)
+    report(b, n.a, n.b, "module `{alias}` has no exported function `{nm}`", help)
+    for a in args {
+        expr(b, t, a, -1)
+    }
+    broken(b)
+}
+
+# `m.Circle(…)`: a constructor of a type module `m` exports
+# (qualified.rs's `qualified_construct`).
+fn qualified_construct(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    an = node(b, child(b, id, 0))
+    alias = text(b, an.a, an.b)
+    nm = text(b, n.a, n.b)
+    if alias in b.c.modules and nm in b.c.modules[alias].ctors {
+        tid = b.c.modules[alias].ctors[nm]
+        tag = tag_of(b, tid, nm)
+        if b.c.type_sum[tid] and b.col.types[tid].variants[tag].fields.count() == 0 {
+            # Told to drop the parentheses as written: a bare `Dot` may
+            # not be in scope.
+            for i in 1..n.count {
+                expr(b, t, child(b, child(b, id, i), 0), -1)
+            }
+            report(b, n.start, n.end, "`{alias}.{nm}` has no fields", "write `{alias}.{nm}` without parentheses")
+            return broken(b)
+        }
+        return construct_of(b, t, id, tid, tag, 1, expected)
+    }
+    for i in 1..n.count {
+        expr(b, t, child(b, child(b, id, i), 0), -1)
+    }
+    if alias not in b.c.modules {
+        report(b, n.a, n.b, "`{alias}` is not an imported module", "import it first: `import {alias}`")
+    } else {
+        help = not_exported_help(b.c, alias, nm, 2)
+        report(b, n.a, n.b, "module `{alias}` has no exported constructor `{nm}`", help)
+    }
+    broken(b)
+}
+
+# `m.x` as a value: a case without fields, like `shapes.Dot`
+# (qualified.rs's `qualified_value`).
+fn qualified_value(b: mut B, t: mut Types, alias: str, nm: str, start: int, end: int, expected: int) -> int {
+    scope = b.c.modules[alias]
+    if nm in scope.ctors {
+        tid = scope.ctors[nm]
+        tag = tag_of(b, tid, nm)
+        fields = b.col.types[tid].variants[tag].fields
+        if b.c.type_sum[tid] and fields.count() == 0 {
+            binding = expected_args(b, t, tid, expected)
+            ty = constructed_ty(b, t, tid, nm, binding, start, end)
+            return if ty < 0 then broken(b) else mk(b, XVariant, ty, tag, 0, 0, 0, [])
+        }
+        example = fields.map(f => "{f.name}: …").join(", ")
+        report(b, start, end, "`{alias}.{nm}` needs its fields", "write `{alias}.{nm}({example})`")
+        return broken(b)
+    }
+    if nm in scope.fns {
+        report(b, start, end, "`{alias}.{nm}` can't be a function value yet", "call it, or wrap it in a lambda: `x => {alias}.{nm}(x)`")
+        return broken(b)
+    }
+    help = not_exported_help(b.c, alias, nm, 3)
+    report(b, start, end, "module `{alias}` exports no `{nm}`", help)
+    broken(b)
+}
+
+# The case of type `tid` named `nm` (a record's one case has its name).
+fn tag_of(b: B, tid: int, nm: str) -> int {
+    vs = b.col.types[tid].variants
+    for i in 0..vs.count() {
+        if vs[i].name == nm {
+            return i
+        }
+    }
+    0
+}
+
+# Help for a constructor not in scope that a module imported whole
+# exports (qualified.rs's `ctor_elsewhere_help`); "" for none.
+fn ctor_elsewhere_help(b: B, nm: str) -> str {
+    mut aliases: [str] = []
+    for (alias, scope) in b.c.modules {
+        if nm in scope.ctors {
+            aliases.push(alias)
+        }
+    }
+    if aliases.count() == 0 {
+        return ""
+    }
+    alias = aliases.sort_by(a => a)[0]
+    scope = b.c.modules[alias]
+    ty = b.col.types[scope.ctors[nm]].name
+    "write `{alias}.{nm}(…)`, or import its type: `import {scope.path}.{{{ty}}}`"
 }
 
 # overload.rs's `call_overloaded`: `name(x, …)` where the name is
@@ -4363,16 +4498,16 @@ fn own_ty(b: B, t: mut Types, id: int) -> int {
 
 # The hidden function giving field `fi`'s default, or -1 (args.rs's
 # `field_defaults`, named as defaults.rs names it).
-fn field_default(b: B, owner: str, fi: int) -> int {
-    id = b.c.ctor_type.get(owner) catch (b.c.type_ids.get(owner) catch -1)
-    module = if id >= 0 and id < b.c.type_modules.count() then b.c.type_modules[id] else b.c.module
+# `owner` is a case or record of type `tid`, whose module holds it.
+fn field_default(b: B, tid: int, owner: str, fi: int) -> int {
+    module = if tid < b.c.type_modules.count() then b.c.type_modules[tid] else b.c.module
     default_fn(b, module, "__default_{owner}__{fi}")
 }
 
 # A call of field `fi`'s default, of type `fty`; a generic one calls its
 # copy for the type arguments `targs` (args.rs's `field_default`).
-fn default_call(b: mut B, owner: str, fi: int, fty: int, targs: [int]) -> int {
-    d = field_default(b, owner, fi)
+fn default_call(b: mut B, tid: int, owner: str, fi: int, fty: int, targs: [int]) -> int {
+    d = field_default(b, tid, owner, fi)
     target = if b.col.sigs[d].generics.count() > 0 then instance(b, d, targs) else d
     leaf(b, XCall, fty, target)
 }
@@ -4532,12 +4667,19 @@ fn bare_ctor(b: mut B, t: mut Types, nm: str, start: int, end: int, expected: in
 # `Point(x: 1.0, y: 2.0)`, `Point(1.0, 2.0)`, `Point(...p, y: 5.0)` or a
 # variant (record.rs's `construct`).
 fn construct(b: mut B, t: mut Types, id: int, nm: str, expected: int) -> int {
-    n = node(b, id)
     (tid, tag) = ctor_of(b, nm)
+    construct_of(b, t, id, tid, tag, 0, expected)
+}
+
+# `construct` of case `tag` of type `tid`, from the arguments of node `id`
+# from child `first` on: a qualified `m.Circle(…)`'s follow its module.
+fn construct_of(b: mut B, t: mut Types, id: int, tid: int, tag: int, first: int, expected: int) -> int {
+    n = node(b, id)
+    nm = b.col.types[tid].variants[tag].name
     sum = b.c.type_sum[tid]
     fields = b.col.types[tid].variants[tag].fields
     mut args: [Node] = []
-    for i in 0..n.count {
+    for i in first..n.count {
         args.push(node(b, child(b, id, i)))
     }
     if sum and fields.count() == 0 {
@@ -4557,7 +4699,7 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str, expected: int) -> int {
         }
         mut defaulted = true
         for fi in args.count()..fields.count() {
-            if field_default(b, nm, fi) < 0 {
+            if field_default(b, tid, nm, fi) < 0 {
                 defaulted = false
             }
         }
@@ -4576,7 +4718,7 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str, expected: int) -> int {
         mut out = slots
         for fi in args.count()..fields.count() {
             fty = subst(t, fields[fi].ty, binding)
-            out.push(field_val(b, fi, default_call(b, nm, fi, fty, binding)))
+            out.push(field_val(b, fi, default_call(b, tid, nm, fi, fty, binding)))
         }
         return mk(b, if sum then XVariant else XRecord, ty, if sum then tag else 0, 0, 0, 0, out)
     }
@@ -4684,7 +4826,7 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str, expected: int) -> int {
             } else if j >= 0 {
                 report(b, sn.start, sn.end, "`{fname}` of {name(t, st)} is {name(t, from[j].ty)}, but {nm}'s is {name(t, want)}", "convert it: `{nm}(...{shown}, {fname}: …)`")
                 ok = false
-            } else if field_default(b, nm, fi) < 0 {
+            } else if field_default(b, tid, nm, fi) < 0 {
                 report(b, sn.start, sn.end, "{name(t, st)} has no field `{fname}` for {nm}", "give it: `{nm}(...{shown}, {fname}: …)`")
                 ok = false
             }
@@ -4693,7 +4835,7 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str, expected: int) -> int {
     }
     mut missing: [str] = []
     for fi in 0..fields.count() {
-        if not given[fi] and spread < 0 and field_default(b, nm, fi) < 0 {
+        if not given[fi] and spread < 0 and field_default(b, tid, nm, fi) < 0 {
             missing.push(fields[fi].name)
         }
     }
@@ -4715,7 +4857,7 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str, expected: int) -> int {
         for fi in 0..fields.count() {
             if not given[fi] {
                 fty = subst(t, fields[fi].ty, binding)
-                out.push(field_val(b, fi, default_call(b, nm, fi, fty, binding)))
+                out.push(field_val(b, fi, default_call(b, tid, nm, fi, fty, binding)))
             }
         }
     }
@@ -5098,6 +5240,12 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
             named.push(NamedArg(label: text(b, k.a, k.b), start: k.a, end: k.b, value: child(b, child(b, id, i), 0)))
         } else {
             args.push(child(b, id, i))
+        }
+    }
+    if rn.kind == Name {
+        alias = text(b, rn.a, rn.b)
+        if lookup(b, alias) < 0 and alias in b.c.modules {
+            return qualified_call(b, t, alias, nm, args, named, n, expected)
         }
     }
     place_like = rn.kind == Name or rn.kind == Field or rn.kind == Index

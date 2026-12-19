@@ -2,10 +2,13 @@
 # the port skips is skipped too; a parameter named like a module alias
 # is a local.
 import lib.regions.{risky, Oops}
+import lib.regions
 import lib.shapes
 import lib.shapes.{Shape}
 
 fn twice(n: int) -> int fails = risky(n)? * 2
+
+fn via(n: int) -> int = regions.risky(n) catch 0
 
 fn width(shapes: Shape) -> int = shapes.w
 

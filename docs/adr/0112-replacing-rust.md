@@ -46,10 +46,10 @@ is a gate stage and each was last run identical on this branch.
 | Module loader | `module_loader.rs` | 855 | `compiler/syntax/loader.fc` | 681 | `self-host-loader.sh`: 700 cases | faster |
 | Checker: collection (SH4a) | `check/src/lib.rs` (part), `types.rs`, … | — | `compiler/check/decls.fc`, `types.fc` | 1,655 | `self-host-decls.sh`: 762 files (293 skipped) | faster |
 | Checker: collection over module graphs (SH4e's first step) | `module_check.rs` (part), `module_indices.rs`, `qualified.rs` (part) | — | `compiler/check/graph.fc` | 330 | `self-host-decls.sh`: 62 graphs | faster |
-| Checker: bodies (SH4b, SH4c, SH4d) | `expr.rs`, `stmt.rs`, `call.rs`, `args.rs`, `builtins.rs`, `text.rs`, `map.rs`, `record.rs`, `matching.rs`, `unpack.rs`, `tuple_assign.rs`, `lambda.rs`, `generic.rs`, `overload.rs`, `fail.rs`, … | — | `compiler/check/bodies.fc`, `slice.fc` | 7,350 | `self-host-bodies.sh`: 1,677 functions checked, 64 skipped | not yet comparable |
-| Checker: bodies over module graphs (SH4e's second step) | `module_check.rs` (part), `call.rs` (part) | — | `compiler/check/bodies.fc` (part), `graph.fc` (part) | — | `self-host-bodies.sh`: 86 graphs | not yet comparable |
+| Checker: bodies (SH4b, SH4c, SH4d) | `expr.rs`, `stmt.rs`, `call.rs`, `args.rs`, `builtins.rs`, `text.rs`, `map.rs`, `record.rs`, `matching.rs`, `unpack.rs`, `tuple_assign.rs`, `lambda.rs`, `generic.rs`, `overload.rs`, `fail.rs`, … | — | `compiler/check/bodies.fc`, `slice.fc` | 7,540 | `self-host-bodies.sh`: 1,726 functions checked, 47 skipped | not yet comparable |
+| Checker: bodies over module graphs and qualified names (SH4e's second and third steps) | `module_check.rs` (part), `qualified.rs`, `call.rs` (part) | — | `compiler/check/bodies.fc` (part), `graph.fc` (part) | — | `self-host-bodies.sh`: 89 graphs | not yet comparable |
 
-The ported front end is 16,766 lines of Fastc, plus 2,929 lines of
+The ported front end is 16,962 lines of Fastc, plus 2,927 lines of
 dump and benchmark programs.
 
 **Not ported:**
@@ -59,7 +59,6 @@ dump and benchmark programs.
 | View expansion | `syntax/src/ui/` | 2,444 |
 | Test declarations, misc. | `syntax/src/testing.rs`, `lib.rs`, `ui_surface.rs` | 273 |
 | Checker: interfaces and sealed types | `interface.rs`, `interface_key.rs`, `sealed.rs` | 801 |
-| Checker: qualified names (SH4e's third step) | `qualified.rs` (part), `call.rs` (part) | ~250 |
 | Checker: domain features (SH4f) | `extern_fn.rs`, `route*.rs`, `sql_block.rs`, `table.rs`, `transaction.rs`, `predicate.rs`, `rows.rs`, `log.rs`, `api.rs`, `openapi.rs`, `derive.rs`, `derive/`, `json_options.rs`, `region.rs`, `layout.rs`, `byte_order.rs`, `uuid_literal.rs`, `viewer.rs`, … | ~7,800 |
 | Ownership, region, borrow, block and bounds facts (SH5) | `ownership/`, `linear.rs`, `block.rs`, `unread.rs`, `effects.rs` | 4,431 |
 | Suspension and frames (ADR 0107 C1) | `suspension.rs`, `continuation_plan.rs` | 337 |
@@ -241,9 +240,9 @@ their guarantees this way:
 Porting continues in milestone order, R1 first. Its first four steps,
 calls of generic functions, of functions sharing a name, inferred
 `fails` and open error sets (ADR 0097 §15–§18), are at parity, which
-completes SH4d. SH4e's first two steps, declarations and bodies over module graphs
-(§20, §21), are at parity; qualified names (`alias.f(…)`, `alias.Type`)
-come next. The four std ADRs of
+completes SH4d. SH4e's three steps, declarations and bodies over module graphs and
+qualified names (§20–§22), are at parity, so no function is skipped
+for modules; std modules come with SH4f, next. The four std ADRs of
 section 3 are written alongside R1 and R2, so that they are reviewed
 and implemented before R3 needs them.
 

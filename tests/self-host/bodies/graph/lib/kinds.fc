@@ -1,0 +1,16 @@
+# Types and functions reached through a module imported whole.
+export type Box(label: str, size: int = 1)
+export type Mark = Dot | Cross(size: int = 2) | Ring(r: int)
+export type Pair[T](a: T, b: T)
+export type Fault(code: int)
+export fn area(b: Box) -> int = b.size
+export fn area(m: Mark) -> int = 0
+export fn make(label: str, size: int = 3) -> Box = Box(label: label, size: size)
+export fn first[T](p: Pair[T]) -> T = p.a
+export fn check(n: int) -> int fails {
+    if n < 0 {
+        fail Fault(code: n)
+    }
+    n
+}
+fn hidden(b: Box) -> int = 0

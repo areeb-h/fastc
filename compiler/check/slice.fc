@@ -130,11 +130,11 @@ export fn std_sources(paths: [str]) -> [StdSource] {
 # `fn_fields` are fields of a type parameter, which may hold a function
 # `r.name(…)` calls (SH4c's later steps, with generics).
 # The names a body's constructs are judged by: the functions and
-# constructors in scope, sum types' names, the functions whose calls are
+# constructors in scope, the functions whose calls are
 # checked, fields that may hold a function, every function a method call
 # may reach by UFCS (in a module graph, every function of the graph) and
-# the modules imported whole (`alias.x`, SH4e's third step).
-export type Names(fns: [str], ctors: [str], sums: [str], plain: [str], fn_fields: [str], methods: [str], aliases: [str])
+# the modules imported whole (`alias.x`).
+export type Names(fns: [str], ctors: [str], plain: [str], fn_fields: [str], methods: [str], aliases: [str])
 
 # Methods SH4c leaves to later steps: `copy` (regions), `to_str` (which
 # fails), `through` (guards) and std.bytes' reads and writes.
@@ -205,7 +205,6 @@ export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names 
     p = parsed.p
     top = p.nodes[parsed.root]
     mut ctors = ["InvalidUtf8"]
-    mut sums: [str] = []
     mut fn_fields: [str] = []
     for i in 0..top.count {
         mut d = kid(p, top, i)
@@ -218,7 +217,6 @@ export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names 
             mut own = [nm]
             body = kid(p, d, 2)
             if body.kind == Sum {
-                sums.push(nm)
                 for k in 0..body.count {
                     v = kid(p, body, k)
                     own.push(src[v.start..v.end])
@@ -243,7 +241,7 @@ export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names 
             }
         }
     }
-    Names(fns: fns, ctors: ctors, sums: sums, plain: plain, fn_fields: fn_fields, methods: fns, aliases: [])
+    Names(fns: fns, ctors: ctors, plain: plain, fn_fields: fn_fields, methods: fns, aliases: [])
 }
 
 # The walk's state: the reasons found, sorted and once each.
@@ -477,11 +475,6 @@ fn expr(w: mut W, id: int) {
             nm = w.src[n.a..n.b]
             if w.names.fns.contains(nm) and not w.names.plain.contains(nm) {
                 add(w, "fn-value")
-            } else if w.names.ctors.contains(nm) {
-                why = ctor_reason(w, nm)
-                if why != "" {
-                    add(w, why)
-                }
             }
         }
         Unary => expr(w, kid_id(p, n, 0))
@@ -495,7 +488,8 @@ fn expr(w: mut W, id: int) {
             expr(w, kid_id(p, n, 2))
         }
         Call => call(w, n)
-        # `m.Circle(…)`: Rust's call named `m.Circle`.
+        # `m.Circle(…)`: Rust's call named `m.Circle` (qualified.rs's
+        # `qualified_construct`).
         CallQualified => {
             mut targs = false
             for i in 1..n.count {
@@ -503,7 +497,13 @@ fn expr(w: mut W, id: int) {
                     targs = true
                 }
             }
-            add(w, if targs then "targs" else "qualified")
+            if targs {
+                add(w, "targs")
+            } else {
+                for i in 1..n.count {
+                    expr(w, p.kids[kid(p, n, i).first])
+                }
+            }
         }
         Array | Tuple => {
             for i in 0..n.count {
@@ -517,9 +517,7 @@ fn expr(w: mut W, id: int) {
         Field => {
             base = kid(p, n, 0)
             if is_alias(w, base) {
-                add(w, "qualified")
-            } else if base.kind == Name and w.names.ctors.contains(w.src[base.a..base.b]) and not w.bound.contains(w.src[base.a..base.b]) {
-                add(w, "qualified")
+                # `m.Dot` (qualified.rs's `qualified_value`).
             } else {
                 expr(w, kid_id(p, n, 0))
             }
@@ -544,7 +542,17 @@ fn expr(w: mut W, id: int) {
                 targs = targs or is_type(kid(p, n, i).kind)
             }
             if is_alias(w, kid(p, n, 0)) {
-                add(w, "qualified")
+                # `m.f(…)`: a call of module `m`'s function.
+                if targs {
+                    add(w, "targs")
+                } else if w.names.methods.contains(nm) and not w.names.plain.contains(nm) {
+                    add(w, "call")
+                } else {
+                    for i in 1..n.count {
+                        k = kid(p, n, i)
+                        expr(w, if k.kind == Named then kid_id(p, k, 0) else kid_id(p, n, i))
+                    }
+                }
             } else if targs or not method_ok(w, nm) {
                 add(w, "method")
             } else {
@@ -632,10 +640,6 @@ fn expr(w: mut W, id: int) {
     }
 }
 
-# Why a constructor's name is skipped, if it is: a name the function
-# binds may be a local, and a sum type's own name builds nothing.
-fn ctor_reason(w: W, nm: str) -> str = if w.bound.contains(nm) or w.names.sums.contains(nm) then "ctor" else ""
-
 # The reason a call is skipped, "" when it is checked, and "args" when
 # only its arguments are walked.
 fn call_reason(w: W, nm: str, args: [Node], targs: bool) -> str {
@@ -644,12 +648,8 @@ fn call_reason(w: W, nm: str, args: [Node], targs: bool) -> str {
     if targs {
         return "targs"
     }
-    if nm.contains(".") {
-        return "qualified"
-    }
     if w.names.ctors.contains(nm) {
-        why = ctor_reason(w, nm)
-        return if why == "" then "args" else why
+        return "args"
     }
     if nm == "panic" and args.any(a => has_holes(p, kid(p, a, 0))) {
         return "panic-holes"

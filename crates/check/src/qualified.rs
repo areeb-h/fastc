@@ -80,6 +80,15 @@ impl Checker<'_> {
         let (alias, ctor) = name.split_once('.').expect("a qualified name");
         let found = self.modules.get(alias).map(|scope| scope.ctors.get(ctor).copied());
         match found {
+            // `m.Dot(…)` is told to drop the parentheses as written, since
+            // a bare `Dot` may not be in scope.
+            Some(Some((id, tag))) if self.types[id].sum && self.types[id].variants[tag].fields.is_empty() => {
+                for a in args {
+                    self.expr(cx, &a.value, None);
+                }
+                self.err(span, format!("`{name}` has no fields"), format!("write `{name}` without parentheses"));
+                (HExprKind::Int(0), Ty::Error)
+            }
             Some(Some((id, tag))) => self.construct(cx, id, tag, args, span, expected),
             missing => {
                 for a in args {

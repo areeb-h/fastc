@@ -1,0 +1,7 @@
+# A sum type's name is not a value: its cases are written on their own.
+type Mark = Dot | Cross(size: int)
+
+fn main() {
+    m = Mark.Dot
+    print(m)
+}
