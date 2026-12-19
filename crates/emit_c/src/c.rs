@@ -231,6 +231,9 @@ pub(crate) fn int_lit(v: i64, t: &Ty) -> String {
         // unsigned, so C never sees a constant too large for its type.
         Ty::Fixed(Fixed::U64) => format!("UINT64_C({})", v as u64),
         Ty::Fixed(f) => format!("(({})INT64_C({v}))", fixed_c(*f)),
+        // -9223372036854775808 isn't a C literal: its digits have no
+        // signed type, so a compiler may read them as unsigned.
+        _ if v == i64::MIN => "INT64_MIN".into(),
         _ => format!("INT64_C({v})"),
     }
 }

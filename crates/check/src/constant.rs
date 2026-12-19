@@ -29,8 +29,10 @@ impl V {
     }
 }
 
-/// How far constants may refer to constants that refer to constants.
-const DEPTH: usize = 256;
+/// The most text constants may write in place, over all their uses: a
+/// use copies its value, so a long text read many times is refused rather
+/// than copied without end.
+const TEXT_IN_PLACE: usize = 16 << 20;
 
 /// One constant to compute: its module and declaration.
 pub(crate) type ConstSite<'a> = (usize, &'a ast::ConstDecl);
@@ -52,17 +54,26 @@ pub(crate) struct ConstScopes<'a> {
 
 impl Checker<'_> {
     /// Computes every constant of `sites`, numbered as listed, into
-    /// `self.consts`, reporting each that can't be.
+    /// `self.consts`, reporting each that can't be. Each is computed after
+    /// the constants it reads, in an order found without recursion, so a
+    /// long chain of constants needs no deeper stack than one of them.
     pub(crate) fn fold_constants(&mut self, sites: &[ConstSite<'_>], names: &ConstScopes<'_>) {
-        let mut states = vec![State::Waiting; sites.len()];
         let saved = self.current_module;
-        for g in 0..sites.len() {
-            let (module, decl) = sites[g];
+        for &(module, decl) in sites {
             if fastc_syntax::module_symbols::BUILTIN_FUNCTIONS.contains(&decl.name.as_str()) {
                 self.current_module = module;
                 self.err(decl.name_span, format!("a constant can't be named like the builtin `{}`", decl.name), "rename the constant");
             }
-            self.constant(g, sites, names, &mut states, 0);
+        }
+        let reads: Vec<Vec<Read<'_>>> = sites.iter().map(|&(module, decl)| {
+            let mut out = Vec::new();
+            reads_of(&decl.value, module, names, &mut out);
+            out
+        }).collect();
+        let mut states = vec![State::Waiting; sites.len()];
+        let mut failed = vec![false; sites.len()];
+        for g in self.const_order(sites, &reads, &mut failed) {
+            self.constant(g, sites, names, &mut states, failed[g]);
         }
         self.current_module = saved;
         self.consts = states.into_iter().map(|s| match s {
@@ -71,21 +82,57 @@ impl Checker<'_> {
         }).collect();
     }
 
-    fn constant(&mut self, g: usize, sites: &[ConstSite<'_>], names: &ConstScopes<'_>, states: &mut [State], depth: usize) -> Option<V> {
-        match &states[g] {
-            State::Done(v) => return v.clone(),
-            State::Computing => return None,
-            State::Waiting => {}
+    /// The order to compute constants in: each after those it reads,
+    /// found depth first with a stack of its own. A constant that reads
+    /// itself, through others or not, is reported once and fails with
+    /// every constant on the way.
+    fn const_order(&mut self, sites: &[ConstSite<'_>], reads: &[Vec<Read<'_>>], failed: &mut [bool]) -> Vec<usize> {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Mark { New, Open, Closed }
+        let mut mark = vec![Mark::New; sites.len()];
+        let mut order = Vec::with_capacity(sites.len());
+        for root in 0..sites.len() {
+            if mark[root] != Mark::New {
+                continue;
+            }
+            mark[root] = Mark::Open;
+            // Each open constant, with the next of its reads to follow.
+            let mut stack = vec![(root, 0usize)];
+            while let Some(top) = stack.last_mut() {
+                let (g, next) = *top;
+                let Some(read) = reads[g].get(next) else {
+                    mark[g] = Mark::Closed;
+                    order.push(g);
+                    stack.pop();
+                    continue;
+                };
+                top.1 += 1;
+                match mark[read.target] {
+                    Mark::New => {
+                        mark[read.target] = Mark::Open;
+                        stack.push((read.target, 0));
+                    }
+                    Mark::Open => {
+                        self.current_module = sites[g].0;
+                        self.err(read.span, format!("constant `{}` depends on itself", read.name), "compute it from literals and other constants");
+                        let from = stack.iter().position(|&(x, _)| x == read.target).unwrap_or(0);
+                        for &(x, _) in &stack[from..] {
+                            failed[x] = true;
+                        }
+                    }
+                    Mark::Closed => {}
+                }
+            }
         }
+        order
+    }
+
+    /// Computes constant `g`, whose reads are computed; one that `failed`
+    /// is checked for its own errors and has no value.
+    fn constant(&mut self, g: usize, sites: &[ConstSite<'_>], names: &ConstScopes<'_>, states: &mut [State], failed: bool) -> Option<V> {
         let (module, decl) = sites[g];
-        if depth > DEPTH {
-            self.current_module = module;
-            self.err(decl.name_span, format!("constants refer to constants too deeply to compute `{}`", decl.name), "write the value out");
-            states[g] = State::Done(None);
-            return None;
-        }
         states[g] = State::Computing;
-        let mut eval = Eval { sites, names, states, depth, module };
+        let mut eval = Eval { names, states, module };
         let v = self.eval(&mut eval, &decl.value);
         let v = v.and_then(|v| {
             self.current_module = module;
@@ -103,6 +150,7 @@ impl Checker<'_> {
                 _ => Some(v),
             }
         });
+        let v = v.filter(|_| !failed);
         states[g] = State::Done(v.clone());
         v
     }
@@ -118,7 +166,7 @@ impl Checker<'_> {
         }
     }
 
-    fn eval(&mut self, ev: &mut Eval<'_, '_>, e: &Expr) -> Option<V> {
+    fn eval(&mut self, ev: &mut Eval<'_>, e: &Expr) -> Option<V> {
         let module = ev.module;
         let refuse = |c: &mut Self, msg: String| {
             c.current_module = module;
@@ -143,7 +191,7 @@ impl Checker<'_> {
                 Some(V::Str(s))
             }
             ExprKind::Name(n) => match ev.names.scopes.get(module).and_then(|s| s.get(n)) {
-                Some(&g) => self.reference(ev, g, n, e.span),
+                Some(&g) => self.reference(ev, g),
                 None => refuse(self, format!("`{n}` is not a constant")),
             },
             ExprKind::Field { base, name, .. } => {
@@ -152,7 +200,7 @@ impl Checker<'_> {
                     _ => None,
                 };
                 match found {
-                    Some(Some(g)) => self.reference(ev, g, name, e.span),
+                    Some(Some(g)) => self.reference(ev, g),
                     Some(None) => refuse(self, format!("`{}` is not a constant its module exports", name)),
                     None => refuse(self, "a constant's value can't read a field".into()),
                 }
@@ -182,13 +230,14 @@ impl Checker<'_> {
         }
     }
 
-    fn reference(&mut self, ev: &mut Eval<'_, '_>, g: usize, name: &str, span: Span) -> Option<V> {
-        if matches!(ev.states[g], State::Computing) {
-            self.current_module = ev.module;
-            self.err(span, format!("constant `{name}` depends on itself"), "compute it from literals and other constants");
-            return None;
+    /// A read of constant `g`, computed before this one (`const_order`);
+    /// one that failed, or reads itself, has no value and is reported
+    /// where it is.
+    fn reference(&self, ev: &Eval<'_>, g: usize) -> Option<V> {
+        match &ev.states[g] {
+            State::Done(v) => v.clone(),
+            State::Waiting | State::Computing => None,
         }
-        self.constant(g, ev.sites, ev.names, ev.states, ev.depth + 1)
     }
 
     /// The computed constants of `sites`, for tools (`fastc symbols`).
@@ -205,8 +254,24 @@ impl Checker<'_> {
         out
     }
 
-    /// A use of constant `g`: its value in place.
-    pub(crate) fn const_expr(&mut self, g: usize) -> HExpr {
+    /// A use of constant `g` at `span`: its value in place. Text is
+    /// counted toward `TEXT_IN_PLACE`.
+    pub(crate) fn const_expr(&mut self, g: usize, span: Span) -> HExpr {
+        let text = match self.consts.get(g) {
+            Some(Some((HExprKind::Str(s), _))) => s.len(),
+            _ => 0,
+        };
+        if text > 0 {
+            self.const_text = self.const_text.saturating_add(text);
+            if self.const_text > TEXT_IN_PLACE {
+                // Reported once: the uses after it are refused quietly.
+                if self.const_text - text <= TEXT_IN_PLACE {
+                    self.err(span, format!("constants write more than {} MiB of text in place by here", TEXT_IN_PLACE >> 20),
+                        "return a long text from a function, whose callers share it");
+                }
+                return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+            }
+        }
         match self.consts.get(g).cloned().flatten() {
             Some((kind, ty)) => HExpr { kind, ty },
             None => HExpr { kind: HExprKind::Int(0), ty: Ty::Error },
@@ -232,14 +297,44 @@ impl Checker<'_> {
     }
 }
 
-/// Where a computation is: the constants, their names and states, how
-/// deep in references, and the module whose names it reads.
-struct Eval<'s, 'a> {
-    sites: &'s [ConstSite<'a>],
+/// Where a computation is: the names constants see, their states, and
+/// the module whose names it reads.
+struct Eval<'s> {
     names: &'s ConstScopes<'s>,
     states: &'s mut [State],
-    depth: usize,
     module: usize,
+}
+
+/// A read of a constant by another: which, the name written and where.
+struct Read<'a> {
+    target: usize,
+    name: &'a str,
+    span: Span,
+}
+
+/// The constants `e` reads, in the order written, found as `eval` finds
+/// them; a name that isn't a constant is `eval`'s to report.
+fn reads_of<'a>(e: &'a Expr, module: usize, names: &ConstScopes<'_>, out: &mut Vec<Read<'a>>) {
+    match &e.kind {
+        ExprKind::Name(n) => {
+            if let Some(&g) = names.scopes.get(module).and_then(|s| s.get(n)) {
+                out.push(Read { target: g, name: n, span: e.span });
+            }
+        }
+        ExprKind::Field { base, name, .. } => {
+            if let ExprKind::Name(alias) = &base.kind {
+                if let Some(&g) = names.qualified.get(module).and_then(|q| q.get(alias)).and_then(|m| m.consts.get(name)) {
+                    out.push(Read { target: g, name, span: e.span });
+                }
+            }
+        }
+        ExprKind::Unary(_, x) => reads_of(x, module, names, out),
+        ExprKind::Binary(_, a, b) => {
+            reads_of(a, module, names, out);
+            reads_of(b, module, names, out);
+        }
+        _ => {}
+    }
 }
 
 /// A computed value as the literal the checker gives a use.

@@ -27,6 +27,10 @@
   generated C, where that word marks a source location: a field or
   local of that name failed to compile and `print("FC_LOC is {n}")`
   printed other text. Only the backend's own marker is replaced now.
+- The int -9223372036854775808 was written in the generated C as a
+  literal C has no signed type for, which Clang read as unsigned:
+  comparisons with it gave wrong answers, and `FASTC_STRICT=1` refused
+  the C. It is written `INT64_MIN` now.
 
 ### Added: module constants, import aliases and typed lambda parameters (ADR 0116, experimental)
 
@@ -36,7 +40,10 @@
   with the running program's arithmetic, and used as the value in place.
   Reached as `m.NAME` or through `import m.{NAME}`. Overflow, division by
   zero, cycles and values that need running are refused at the
-  constant. `fastc symbols --json` lists `constants`.
+  constant. A chain of constants is computed in either order written,
+  with no deeper stack; text constants write at most 16 MiB in place
+  over all their uses; a constant can't be named like a case of a type
+  visible in its module. `fastc symbols --json` lists `constants`.
 - `import a.b as c` and `import a.b.{x as y}` (each member of a group
   too). A file imports a module whole, or an export, under one name.
 - `(i: int) => i + 1`: every parameter of a lambda may carry a type (all

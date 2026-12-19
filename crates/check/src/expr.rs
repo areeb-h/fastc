@@ -180,7 +180,7 @@ impl Checker<'_> {
                 }
                 None => {
                     if let Some(&g) = self.const_index.get(name.as_str()) {
-                        return self.const_expr(g);
+                        return self.const_expr(g, e.span);
                     }
                     if let Some(found) = self.bare_ctor(name, e.span, expected) {
                         return HExpr { kind: found.0, ty: found.1 };

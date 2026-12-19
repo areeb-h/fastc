@@ -88,7 +88,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     let mut c = Checker {
         files: &files, diagnostic_files: Vec::new(), current_module: 0, rows_for: false, through_tables: Vec::new(), sql: Default::default(),
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
-        grew: false, fn_index: HashMap::new(), modules: HashMap::new(), consts: Vec::new(), const_index: HashMap::new(),
+        grew: false, fn_index: HashMap::new(), modules: HashMap::new(), consts: Vec::new(), const_text: 0, const_index: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
         type_sum: Vec::new(), type_access: Vec::new(), type_without: Vec::new(), type_literal: Default::default(), known_fns: HashMap::new(), known_idx: HashMap::new(), known_in: HashMap::new(), known_std: HashMap::new(), known_types: HashMap::new(), operations: HashMap::new(), api_docs: Vec::new(), log_events: HashMap::new(), log_sites: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(), unit_calls: Vec::new(),
@@ -107,6 +107,8 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             return Err(vec![ModuleDiagnostic { module, diagnostic: Diagnostic::new(span, "`InvalidUtf8` is already a type every program has").help("rename this type") }]);
         }
         let mut ctors = HashMap::new();
+        // A constant named like a case would hide it in expressions.
+        let consts = visible_indices(&indices, table, DefinitionKind::Constant).unwrap_or_default();
         let mut ordered: Vec<_> = names.iter().collect();
         ordered.sort_by_key(|(_, id)| **id);
         for (name, &id) in ordered {
@@ -129,6 +131,9 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 } else if scopes[module].contains_key(&variant) {
                     Some((format!("`{variant}` is both a case of `{name}` and a function"),
                         "rename the case or the function".to_string()))
+                } else if consts.contains_key(&variant) {
+                    Some((format!("`{variant}` is both a case of `{name}` and a constant"),
+                        "rename the case or the constant".to_string()))
                 } else if let Some(&(other, _)) = ctors.get(&variant).map(|x: &(usize, usize)| x) {
                     let first: &str = &types[other].1.name;
                     // Suggest qualifying a type that was imported, not one defined here.

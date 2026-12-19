@@ -60,14 +60,22 @@ export const BASES = "ACGT"
   division by zero, an infinite or NaN float, a cycle ("constant `A`
   depends on itself") and anything else ("this can't be computed when
   compiling") are refused at the constant. `int` and `float` don't mix,
-  as everywhere.
+  as everywhere. Each constant is computed after those it reads, in an
+  order found without recursion (amended 2026-12-19, after review), so
+  a chain of any length is computed with the stack one constant needs,
+  in either order written; a cycle of any length is reported once.
 - A use is the value in place: the emitter sees a literal, so a constant
   costs nothing at run time and needs no initialization order.
 - A constant is not a place: assigning to it is refused ("`N` is a
   constant, so it can't change"), and a local or parameter can't take
   its name. A constant is not a pattern: a `match` arm naming one is
   refused, with help pointing at a guard (`x if x == N => …`). A
-  constant can't be named like a builtin.
+  constant can't be named like a builtin, or like a case of a type
+  visible in its module ("`Red` is both a case of `C` and a constant").
+- Text constants write at most 16 MiB of text in place over all their
+  uses ("constants write more than 16 MiB of text in place by here"):
+  a use copies its value into the checked program, so a long text read
+  many times belongs in a function, whose callers share it.
 - `fastc symbols --json` lists `constants` (name, line, type, value) in
   `fastc.symbols.v1`; `fastc docs` lists exported constants of std and
   local modules with kind `const`.
