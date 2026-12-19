@@ -1,0 +1,3 @@
+error: the variable `ys` ([int]) can't run in a `par` worker (`par.map`, through `first`): workers allocate nothing and touch no reference count until a later slice (ADR 0117 P4)
+help: compute plain values (numbers, booleans, records of them) in the worker; build strings and arrays after the call
+(no other errors)

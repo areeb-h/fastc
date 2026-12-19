@@ -65,6 +65,8 @@ mod matching;
 mod block;
 mod scratch;
 mod task_builtins;
+mod par;
+pub mod par_lift;
 mod task_dispatch;
 mod byte_order;
 pub mod layout;
@@ -275,6 +277,9 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         let generics = c.hir_generics(&decls);
         let declared = c.sigs.len();
         let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors, constants, generics, declared };
+        if let Err(refused) = par_lift::run(&mut program) {
+            return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
+        }
         let defunctionalizing = profile::phase("check.defunc");
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
@@ -496,6 +501,8 @@ struct FnCx {
     /// Beside `lambdas`: the errors each may fail with, when it was made
     /// for a failing function type (ADR 0054).
     lambda_errs: Vec<Option<LambdaErrs>>,
+    /// The first local of each std.par work function being checked.
+    par_lambdas: Vec<LocalId>,
     /// Function values computed once before the expression being checked,
     /// for the calls through them passed to a function parameter.
     hoisted: Vec<(LocalId, HExpr)>,
@@ -820,7 +827,7 @@ impl<'a> Checker<'a> {
     fn function_body(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         let ret = self.sigs[index].ret.clone();
         let fails = self.sigs[index].errs.is_some();
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new(), statement_at: None, transactions: Vec::new(), unrelated: Vec::new(), must_fail: None };
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), par_lambdas: Vec::new(), hoisted: Vec::new(), statement_at: None, transactions: Vec::new(), unrelated: Vec::new(), must_fail: None };
         let mut params = Vec::new();
         let mut borrowed = Vec::new();
         let mut by_ref = Vec::new();

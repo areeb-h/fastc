@@ -1,9 +1,13 @@
 # ADR 0117: std.par: data parallelism with results identical at any thread count
 
-- **Status:** Proposed 2026-12-19, for the owner's approval. A design
-  only: nothing in it is implemented. No compiler, runtime, std module,
-  capability or command changes with this ADR. Every Fastc example below
-  is proposed syntax that no compiler accepts today.
+- **Status:** Accepted 2026-12-19 for slices P0–P2, with the owner's
+  decisions below (*Owner decisions*); P3–P5 stay proposed. Slices P0
+  and P1 are implemented (experimental, `std_par`): `par.map`,
+  `par.map_indexed`, `par.tabulate`, `par.sum`, `par.reduce` and
+  `par.map_reduce` over plain values. P2 and later are not implemented,
+  and their examples below (section 2.1's buckets, section 2.2's
+  butterflies, section 2.3's rows) are still proposed syntax that no
+  compiler accepts. Proposed 2026-12-19.
 - **Date:** 2026-12-19
 - **Builds on:**
   - ADR 0064 section 7 (`std.par`, NC7), which this ADR refines if it is
@@ -26,6 +30,106 @@
     item: "Numerical NC7 must reuse this mechanism").
 - **Numbering:** 0116 is the highest number on `main` at 947ddd3; 0109 is
   unused.
+
+## Owner decisions (2026-12-19)
+
+The owner answered the open questions on 2026-12-19. Answers 1, 2, 4 and
+5 are the owner's; 3, 6, 7, 8 and 9 were decided by default, as the
+owner asked (the ADR's own recommendation where it states one, otherwise
+the most conservative option), and are pending the owner's review.
+
+1. **API (owner).** Section 2's API as proposed: `par.pairs` and
+   `par.quads` as named butterfly forms, `Buckets[T]` a record,
+   `par.tabulate` instead of `par.for`.
+2. **Start before ADR 0064 slice 5 (owner).** `par.sum`'s order is
+   defined here (section 3.3) and implemented in P1's runtime
+   (`runtime/src/par.c`); `tensor.sum` reuses it when std.tensor lands.
+   ADR 0064 section 7 is amended accordingly (*Amendments*).
+3. **One pool (by default, pending the owner).** The ADR's
+   recommendation: `std.par`'s pool is the first piece of ADR 0107 C6's
+   mechanism, and C6 (and C5's blocking bridge, if it needs threads)
+   reuses it rather than building a second one.
+4. **A `par` call in a request task (owner).** Not a suspension point
+   for now: it runs to completion on the calling worker (section 6.3).
+   Revisit with C6.
+5. **Container quotas (owner).** The default thread count is
+   min(the CPUs of the affinity mask, ceil(quota / period) of the
+   tightest cgroup v2 `cpu.max` among the process's cgroup and its
+   ancestors), 1 in a `serve_workers` child; `FASTC_THREADS` overrides
+   both (section 8).
+6. **A block form with `mut` chunks (by default, pending the owner).**
+   The conservative answer: no block form now; `pairs` and `quads` as
+   accepted in 1. A block form or `par.groups` needs its own ADR.
+7. **Ordered output (by default, pending the owner).** The ADR's
+   recommendation: refused through P5; workers can't print.
+8. **Default chunk count (by default, pending the owner).** The ADR's
+   proposal as written: a fixed maximum of 4,096 leaves, `c = max(1,
+   ceil(n / 4096))`, so `par.reduce` and `par.sum` don't share leaves
+   (`par.sum`'s blocks are 4,096 elements).
+9. **`FASTC_THREADS` in `serve_workers` children (by default, pending
+   the owner).** The ADR's proposal: per child, so W workers may run
+   W × T threads; it is said once on stderr (below).
+
+What P0 and P1 implement differs from the text above in these points,
+each the conservative choice, recorded here rather than by editing the
+sections:
+
+- **Nested calls are refused** (section 6.4 allows them): a nested call
+  allocates its result or its partial sums, and workers allocate nothing
+  until P4. The refusal says so; P4 lifts it.
+- **The fork check** is `fork()` itself in a program that imports
+  `std.par` (`runtime/include/fastc/par.h` defines it as `fc_par_fork`),
+  which covers `serve_workers` (`std/http.c`) and any other fork:
+  once the pool has started it fails with errno `EBUSY`, so
+  `serve_workers` fails with `NetError.Other(code: 16)`, and the cause is
+  printed on stderr ("std.par started 3 threads before serve_workers;
+  call serve_workers first or set FASTC_THREADS=1"). `NetError` gets no
+  new variant, so the C of programs that don't import `std.par` is
+  unchanged. Because the parent doesn't pass the worker count to `fork`,
+  the W × T notice is printed once, at the first fork, when
+  `FASTC_THREADS` is set above 1: it names how many workers fit the
+  CPUs rather than W × T.
+- **The cutoff** is the same for every P0 and P1 call: fewer than
+  8,192 elements (2 × 4,096; for `par.sum`, two blocks) run on the
+  calling thread. For reductions this replaces "fewer than two leaves":
+  below 4,096 elements the default leaves hold one element each.
+  `FASTC_PAR_CUTOFF` accepts `0` (off) and `1` (the default); any other
+  value exits with 2, as an invalid `FASTC_THREADS` does.
+- **Panics in workers** use `fc_panic`'s existing hook, made per thread
+  in programs that import `std.par` (`runtime/include/fastc/par_hooks.h`),
+  rather than a change to `fc_panic` itself: the runtime's sources, and
+  so every other program's binary, stay byte-identical.
+- **Debug borrows.** A worker's loops over captured arrays read them
+  without a snapshot and register no debug borrow (the list is per
+  thread and a panic leaves the piece in the middle of a loop); the
+  checker's rules (no array changes in a worker, the caller blocked) are
+  what make that safe.
+- **ADR 0121's panic notifier** (`fc_panic_notify`, std.http's 500 for
+  the request being handled) is per thread in programs that import
+  `std.par`, through the same header, and inside a piece it reads as
+  unset: a panic in a piece may lose to a lower index's typed error, and
+  a pool thread must not touch the request's connection. The panic the
+  call reports is raised again on the calling thread, which notifies as
+  before. A stack overflow inside a piece sends no 500 (the process
+  still ends and the connection closes).
+- **Stack overflow on a pool thread** is a plain `SIGSEGV`. Pool threads
+  start with every signal blocked and install no alternate signal stack;
+  a synchronous fault with `SIGSEGV` blocked is delivered by the kernel
+  with its default action, so no handler runs on them. In particular a
+  pool thread never calls the runtime's main-thread stack guard
+  (`fc_stack_guard_init`, from the runtime batch merged beside this one,
+  which has one static alternate stack for the main thread only); the
+  calling thread, which runs pieces too, keeps whatever main installed.
+  A "stack overflow" message on pool threads would need an `mmap`'d
+  alternate stack with a guard page per thread; it is not done in P0 or
+  P1. Checked by hand with both batches merged: an endless recursion in
+  a `par.map` body prints the guard's "stack overflow" panic (exit 101)
+  at `FASTC_THREADS=1`, and at 4 threads ends with that panic when the
+  calling thread overflows first or with a plain `SIGSEGV` (exit 139)
+  when a pool thread does.
+- **`fastc explain resources`** doesn't yet list each `par` call
+  (section 7.4); P0 and P1 allocate only the caller's result and
+  partials, which it reports as for any call.
 
 ## Context
 
@@ -132,7 +236,7 @@ decided, and proposes to start without slice 5 (section 3.3).
    generates the same C, links the same runtime and has the same binary
    size as today.
 
-### 2. API surface (proposed)
+### 2. API surface (proposed; P0 and P1 implemented)
 
 Every function takes its work function as a lambda or a function name
 whose body the checker can see (section 4.1), and is generic over plain
@@ -907,6 +1011,9 @@ report says so rather than hiding them.
 
 ## Open questions for the owner
 
+Answered 2026-12-19: see *Owner decisions* at the top. The questions as
+they were asked:
+
 1. **Accept the API of section 2**, in particular `par.pairs` and
    `par.quads` as named butterfly forms for state vectors, `Buckets[T]`
    as a record, and `par.tabulate` in place of `par.for`?
@@ -936,7 +1043,12 @@ report says so rather than hiding them.
 9. **`FASTC_THREADS` in `serve_workers` children**: per child, as
    proposed, or divided by the worker count automatically?
 
-## Amendments to existing documents (if accepted)
+## Amendments to existing documents
+
+Made 2026-12-19: ADR 0064 section 7 carries an *Amendment (ADR 0117)*;
+ADR 0107 notes question 3's answer, decided by default; the roadmap,
+NC7 and the concurrency contract say that P0 and P1 are implemented.
+`design.md` is unchanged until the slices it would describe land.
 
 - **ADR 0064 section 7.** "Work is split into chunks by the data's size
   alone" applies to reductions; shape-preserving operations may split by
@@ -969,5 +1081,7 @@ report says so rather than hiding them.
   the documentation states the order.
 - `serve_workers` children keep one thread unless told otherwise, and a
   started pool forbids forking.
-- Nothing here is implemented; `capabilities-v1.json`, `stability.md`,
-  the guide and `fastc --help` don't mention `std.par` until P0 lands.
+- P0 and P1 are implemented (experimental): `capabilities-v1.json`
+  and `stability.md` list the std module `par` as experimental,
+  `fastc --help` names `FASTC_THREADS` and `FASTC_PAR_CUTOFF`, and the
+  agent guide has a `par` topic.

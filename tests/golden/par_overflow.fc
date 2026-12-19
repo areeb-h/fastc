@@ -1,0 +1,12 @@
+import std.par
+
+# par.sum adds integers exactly (ADR 0117 section 3.3): partial sums can't
+# overflow, and a total that doesn't fit its type panics.
+
+fn main() {
+    xs = par.tabulate(20000, i => if i % 2 == 0 then 9223372036854775807 else -9223372036854775807)
+    print(par.sum(xs))
+    small = par.tabulate(300, i => (i % 128).to(i8))
+    print(par.sum(par.tabulate(3, i => (i * 40).to(i8))))
+    print(par.sum(small))
+}

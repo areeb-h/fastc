@@ -1,0 +1,3 @@
+error: `region scratch` can't run in a `par` worker (`par.map`, through `kept`): workers allocate nothing and touch no reference count until a later slice (ADR 0117 P4)
+help: allocate in the region before or after the `par` call
+(no other errors)

@@ -120,7 +120,7 @@ FASTC_TIMING_FILE (append PID, phase and microseconds as TSV, check and emit pha
 FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
 FASTC_TARGET_CPU (portable default; x86-64-v2/v3/v4 on x86_64),
 FASTC_WASM_CC and FASTC_WASM_LD (`fastc ui`'s wasm32 compiler and linker; default `clang --target=wasm32`, `wasm-ld`),
-NO_COLOR or TERM=dumb (plain headings).
+NO_COLOR or TERM=dumb (plain headings).\nA program importing std.par (experimental) reads FASTC_THREADS (threads per call, 1 to 1024; default: its CPUs, 1 in a serve_workers child) and FASTC_PAR_CUTOFF=0 (no small-input cutoff, for tests).
 
 Optimizations are selected automatically. No tuning is required.
 
@@ -628,7 +628,7 @@ fn compile(path: &str, src: &str, mode: Mode, out: &Path) -> Result<(), i32> {
 
 fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
     let started = std::time::Instant::now();
-    let objs = runtime_objects(mode).map_err(|e| {
+    let (objs, runtime_include) = runtime_build::runtime_for(c, mode).map_err(|e| {
         eprintln!("error: building the runtime failed:\n{e}");
         1
     })?;
@@ -653,7 +653,7 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
             cmd.arg("-flto=auto");
         }
         cmd.arg("-I")
-            .arg(runtime_dir().join("include"))
+            .arg(&runtime_include)
             .args(&include)
             .arg(&c_path);
         if matches!(mode, Mode::Release) && cfg!(target_os = "linux") {

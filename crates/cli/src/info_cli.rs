@@ -48,6 +48,7 @@ const TOPICS: &[(&str, &str)] = &[
     ("syntax", "Syntax examples"),
     ("tests", "Tests (Preview)"),
     ("logging", "Output and logging (experimental)"),
+    ("par", "Data parallelism: std.par (experimental)"),
     ("mistakes", "Common mistakes"),
     ("boundaries", "Boundaries"),
     ("examples", "Offline examples"),

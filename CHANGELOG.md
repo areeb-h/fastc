@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Added: `std.par`, slices P0 and P1 (ADR 0117, experimental)
+
+- `import std.par` gives `par.map`, `par.map_indexed`, `par.tabulate`,
+  `par.sum`, `par.reduce` (with `chunk:`) and `par.map_reduce` over
+  arrays of plain values, run on a pool of OS threads. Results, float
+  sums bit for bit, and the failure reported (the lowest index's error or
+  panic) are the same at every thread count: reductions split by the
+  input's size alone (at most 4096 leaves of `ceil(n / 4096)` elements,
+  or leaves of `chunk:`) and combine in one fixed pairwise tree; float sums use eight accumulators per
+  block (ADR 0117 section 3.3), checked against a Python oracle.
+- The checker refuses a work function that prints, logs, reads the
+  clock, calls `extern` code, takes or returns a counted value (a
+  string, array or handle), captures a function value, a `mut` variable
+  or a region, mutates a capture, or calls `par` itself; each refusal
+  has an error golden (`err_par_*`).
+- `FASTC_THREADS` (1 to 1024) sets the threads per call; the default is
+  the CPUs the process may use, capped by a cgroup v2 `cpu.max` quota,
+  and 1 in a `serve_workers` child. An invalid value stops the program
+  before `main` with exit 2. Inputs under 8192 elements run on the
+  calling thread; `FASTC_PAR_CUTOFF=0` turns that off for tests.
+- `serve_workers` called after a `par` call started threads returns
+  `NetError.Other(code: 16)` with a message instead of forking a
+  threaded process.
+- Programs that don't import `std.par` compile to the same C and the
+  same binaries as before (`scripts/par-identity.sh`); the pool, its
+  `pthread` link and its runtime build are used only by those that do.
+- `scripts/par-tsan.sh` runs every par golden under ThreadSanitizer at
+  1, 2, 3 and 8 threads; `make par-check par-tsan` in `runtime/` tests
+  the pool alone under ASan, UBSan and TSan. `bench/par` compares K3
+  (sums) and K4 (maps) with OpenMP and pthreads C.
+
 ### Added: operators for user types (ADR 0120, experimental)
 
 - `a + b`, `a - b`, `a * b`, `a / b`, `a % b` and `-a` on a record or

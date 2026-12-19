@@ -665,6 +665,11 @@ pub enum Builtin {
     /// `data.read_le(T, at)` on `[byte]` or `Block[byte]` (ADR 0069): a
     /// value of the expression's type from the bytes at `at`.
     ReadBytes(ByteOrder),
+    /// A std.par call (ADR 0117, `par.rs`): its inputs, then each work
+    /// function, a lambda (`MakeFn`) until `par_lift` makes it a call of
+    /// the function lifted from it, `Call(f, captures)` without the
+    /// arguments the pool supplies; `chunk:` is an `int?`.
+    Par(ParOp),
     /// `xs.repeat(n)`: xs's elements n times over, as for a buffer
     /// `[0].repeat(n)` that C fills (ADR 0042).
     ArrayRepeat,
@@ -688,6 +693,34 @@ pub enum MapOp {
     Keys,
     Values,
     Pairs,
+}
+
+/// Which std.par function a `Builtin::Par` is (ADR 0117). Its arguments:
+/// `Map` and `MapIndexed` `[xs, f]`, `Tabulate` `[n, f]`, `Sum` `[xs]`,
+/// `Reduce` `[xs, identity, combine, chunk]`, `MapReduce` `[xs, identity,
+/// f, combine, chunk]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ParOp {
+    Map,
+    MapIndexed,
+    Tabulate,
+    Sum,
+    Reduce,
+    MapReduce,
+}
+
+impl ParOp {
+    /// The function's name, `par.map`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ParOp::Map => "par.map",
+            ParOp::MapIndexed => "par.map_indexed",
+            ParOp::Tabulate => "par.tabulate",
+            ParOp::Sum => "par.sum",
+            ParOp::Reduce => "par.reduce",
+            ParOp::MapReduce => "par.map_reduce",
+        }
+    }
 }
 
 /// A builtin that runs a lambda on each element of an array.

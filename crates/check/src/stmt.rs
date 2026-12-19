@@ -169,7 +169,7 @@ impl Checker<'_> {
     pub(crate) fn set_target(&mut self, cx: &mut FnCx, name: &str, span: Span) -> Option<(LocalId, Ty)> {
         let id = self.lookup(cx, name)?;
         if self.captured(cx, id) {
-            self.captured_err(span, name);
+            self.captured_err(cx, id, span, name);
             return None;
         }
         let l = &cx.locals[id];
@@ -196,7 +196,7 @@ impl Checker<'_> {
         let name = cx.locals[id].name.clone();
         if self.captured(cx, id) {
             let root = if place.path.is_empty() { target.span } else { root_span(target) };
-            self.captured_err(root, &name);
+            self.captured_err(cx, id, root, &name);
             return None;
         }
         if !cx.locals[id].mutable {

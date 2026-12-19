@@ -1,0 +1,10 @@
+import std.par
+
+# A reduction's `chunk:` must be 1 or more: 0 panics where the call is.
+
+fn main() {
+    xs = [1, 2, 3]
+    print(par.reduce(xs, 0, (a, b) => a + b, chunk: 3))
+    n = xs.count() - 3
+    print(par.reduce(xs, 0, (a, b) => a + b, chunk: n))
+}

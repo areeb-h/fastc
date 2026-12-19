@@ -12,6 +12,30 @@ pub(crate) fn runtime_dir() -> PathBuf {
     cache_dir().join(format!("rt-{:016x}", runtime_hash()))
 }
 
+/// std.par's pool (ADR 0117), kept out of RUNTIME so that every other
+/// program's runtime directory, objects and binary are what they were.
+const PAR_RUNTIME: &[(&str, &str)] = &[
+    ("include/fastc/par.h", include_str!("../../../runtime/include/fastc/par.h")),
+    ("include/fastc/par_hooks.h", include_str!("../../../runtime/include/fastc/par_hooks.h")),
+    ("src/par.c", include_str!("../../../runtime/src/par.c")),
+];
+
+/// A program that imports std.par says so in its C's first lines.
+fn wants_par(c: &str) -> bool {
+    c.lines().take_while(|l| l.starts_with("// fastc-")).any(|l| l == "// fastc-runtime: par")
+}
+
+/// The runtime objects and include directory for the generated C `c`:
+/// with std.par's pool, built in a directory of its own, when it asks.
+pub(crate) fn runtime_for(c: &str, mode: Mode) -> Result<(Vec<PathBuf>, PathBuf), String> {
+    if !wants_par(c) {
+        return Ok((runtime_objects(mode)?, runtime_dir().join("include")));
+    }
+    let dir = cache_dir().join(format!("rt-par-{:016x}", hash_of(&(RUNTIME, PAR_RUNTIME))));
+    let objs = objects_in(&dir, &[RUNTIME, PAR_RUNTIME], mode, true)?;
+    Ok((objs, dir.join("include")))
+}
+
 /// Unpack the embedded runtime once and compile it once per mode.
 // Only generated-code feature defines are excluded. Keep every other flag,
 // including sanitizers, debug, strict warnings and future unknown flags.
@@ -28,9 +52,16 @@ pub(crate) fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
     // A `--fast` program links the release runtime (ADR 0103): the runtime
     // is compiled once and cached, so optimizing it costs nothing per build,
     // and a release build's objects are reused.
+    objects_in(&runtime_dir(), &[RUNTIME], mode, false)
+}
+
+/// Unpacks `sources` into `dir` once, checking cached copies, and compiles
+/// their C files once per mode. `par`: as for a program that imports
+/// std.par (fastc/par_hooks.h first in every file; fastc/par_hooks.h says
+/// why rt.c's fc_out_flush is renamed).
+fn objects_in(dir: &Path, sources: &[&[(&'static str, &'static str)]], mode: Mode, par: bool) -> Result<Vec<PathBuf>, String> {
     let mode = if mode == Mode::Fast { Mode::Release } else { mode };
-    let dir = runtime_dir();
-    for (rel, text) in RUNTIME {
+    for (rel, text) in sources.iter().copied().flatten() {
         let p = dir.join(rel);
         validate_path(&p, false).map_err(|e| e.to_string())?;
         match fs::symlink_metadata(&p) {
@@ -55,13 +86,16 @@ pub(crate) fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
             Err(e) => return Err(e.to_string()),
         }
     }
-    let flags = runtime_cflags(mode);
+    let mut flags = runtime_cflags(mode);
+    if par {
+        flags.extend(["-pthread", "-include", "fastc/par_hooks.h"]);
+    }
     let identity = executable_cache::runtime_identity(mode)
         .map_err(|_| "cannot identify native toolchain".to_owned())?;
     let obj_dir = dir.join(format!("obj-v2-{:016x}", hash_of(&(flags.clone(), identity))));
     let mut objs = Vec::new();
     let mut misses = Vec::new();
-    for (rel, _) in RUNTIME.iter().filter(|(r, _)| r.ends_with(".c")) {
+    for (rel, _) in sources.iter().copied().flatten().filter(|(r, _)| r.ends_with(".c")) {
         let name = Path::new(rel).file_stem().unwrap().to_string_lossy();
         let obj = obj_dir.join(format!("{name}.o"));
         if !validate_path(&obj, false).map_err(|e| e.to_string())? {
@@ -74,7 +108,7 @@ pub(crate) fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
     let count = queue.lock().map_err(|_| "runtime queue poisoned")?.len().min(workers);
     std::thread::scope(|scope| -> Result<(), String> {
         let handles: Vec<_> = (0..count).map(|_| {
-            let (queue, dir, obj_dir, flags) = (&queue, &dir, &obj_dir, &flags);
+            let (queue, obj_dir, flags) = (&queue, &obj_dir, &flags);
             scope.spawn(move || -> Result<(), String> {
                 loop {
                     let next = queue.lock().map_err(|_| "runtime queue poisoned")?.next();
@@ -83,7 +117,8 @@ pub(crate) fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
                     if validate_path(&obj, false).map_err(|e| e.to_string())? { continue; }
                     let stage = NativeStage::new(obj_dir).map_err(|e| e.to_string())?;
                     let tmp = stage.path.join("object.o");
-                    let out = Command::new(cc()).args(flags)
+                    let rename = (par && rel == "src/rt.c").then_some("-Dfc_out_flush=fc_par_out_flush");
+                    let out = Command::new(cc()).args(flags).args(rename)
                         .arg("-I").arg(dir.join("include"))
                         .arg("-c").arg(dir.join(rel)).arg("-o").arg(&tmp)
                         .output().map_err(|e| format!("can't run `{}`: {e}", cc()))?;

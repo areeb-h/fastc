@@ -1,0 +1,3 @@
+error: a `par` worker can't change `ys`: workers run at once
+help: return the values and combine them with `par.reduce`
+(no other errors)

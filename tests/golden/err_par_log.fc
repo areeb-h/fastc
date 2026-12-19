@@ -1,0 +1,12 @@
+import std.par
+
+import std.log
+
+fn noted(x: int) -> int {
+    log.info("item {x}")
+    return x
+}
+
+fn main() {
+    print(par.map([1, 2, 3], x => noted(x)))
+}

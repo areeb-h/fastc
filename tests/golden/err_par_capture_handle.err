@@ -1,0 +1,3 @@
+error: `log`, which holds a handle (a database connection, a socket or another C resource), can't run in a `par` worker (`par.map`): a handle belongs to its thread
+help: read what you need from it before the `par` call
+(no other errors)

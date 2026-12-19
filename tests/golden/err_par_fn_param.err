@@ -1,0 +1,3 @@
+error: `g`, a function value, can't run in a `par` worker (`par.map`, through `apply`): the checker can't see what it does on other threads
+help: call a function declared with `fn` by its name
+(no other errors)

@@ -1,0 +1,9 @@
+20000 1 20000
+collatz true 111 30
+weighted true 8 60007
+points Point(x: 1.5, y: 0.0) Point(x: 3.0, y: 1.0) 10001.0
+areas [0, 0, 6, 0, 20, 0]
+halves none 1 50005000
+[1, 4, 9] [-10, -19] []
+0 0
+255 0 510

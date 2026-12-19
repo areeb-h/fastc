@@ -1,0 +1,6 @@
+import std.par
+
+fn main() {
+    name = "abc"
+    print(par.map([1, 2, 3], x => name.count() + x))
+}

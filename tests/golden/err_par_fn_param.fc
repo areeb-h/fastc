@@ -1,0 +1,7 @@
+import std.par
+
+fn apply(g: fn(int) -> int, x: int) -> int = g(x)
+
+fn main() {
+    print(par.map([1, 2, 3], x => apply(y => y + 1, x)))
+}

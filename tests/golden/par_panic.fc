@@ -1,0 +1,17 @@
+import std.par
+
+# A panic in a worker (ADR 0117 section 5) stops the program as the
+# sequential loop's would: the panic of the lowest index that panics, at
+# any FASTC_THREADS, whichever thread meets one first. Output printed
+# before the call comes out first.
+
+fn pick(xs: [int], i: int) -> int = xs[i]
+
+fn main() {
+    small = [1, 2, 3]
+    xs = par.tabulate(40000, i => i)
+    print("before")
+    # Index 3 out of bounds first at element 5000; index 4 from 9000.
+    ys = par.map(xs, x => pick(small, (x - 5000) // 4000 + 3))
+    print(ys.count())
+}

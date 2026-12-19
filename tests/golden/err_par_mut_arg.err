@@ -1,0 +1,3 @@
+error: `k` is passed as `mut` inside a `par` worker: workers run at once and can't change the variables around them
+help: return the values from the worker and combine them after the call
+(no other errors)

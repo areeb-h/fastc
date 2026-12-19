@@ -1,0 +1,14 @@
+import std.par
+
+fn nothing(x: int) {
+}
+
+fn main() {
+    xs = [1, 2, 3]
+    print(par.map(xs, nothing))
+    print(par.sum(["a"]))
+    print(par.reduce(xs, 0, (a, b) => a > b))
+    print(par.map(xs, x => x, chunk: 2))
+    print(par.sum(xs, xs))
+    print(par.map(7, x => x))
+}

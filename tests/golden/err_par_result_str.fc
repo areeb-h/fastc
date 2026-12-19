@@ -1,0 +1,5 @@
+import std.par
+
+fn main() {
+    print(par.map([1, 2, 3], x => "item"))
+}

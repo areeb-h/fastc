@@ -1,0 +1,6 @@
+import std.par
+
+fn main() {
+    f = (x: int) => x + 1
+    print(par.map([1, 2, 3], f))
+}
