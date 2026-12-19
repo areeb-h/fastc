@@ -38,6 +38,13 @@
 - Constructors taking no type arguments (`Page[int](…)` refused since ADR
   0083 DB2) is recorded as a deviation in ADR 0058; no behaviour changes.
 
+### Fixed: a handler lambda reading `mut` parameters
+
+- A lambda given straight to `serve` or `serve_count` that reads a `mut`
+  parameter and does more than call a function stopped the compiler
+  ("a task's call takes no mut argument"). Its task now gets a copy of
+  each value it reads, as a stored function value does.
+
 ### Fixed: generic functions in `fastc symbols`
 
 - `fastc symbols FILE --json` lists a generic function as declared, with

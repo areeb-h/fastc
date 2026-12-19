@@ -627,3 +627,56 @@ fn app(r:"#)
         eprintln!("std.http debug={debug}: timer resumed after {first} of {N} ready sockets");
     }
 }
+
+/// A handler lambda that reads `mut` parameters and does more than call
+/// is lifted into a task function: it gets copies of what it reads, as a
+/// stored function value does, since a parked task can outlive the
+/// caller's variables. It used to stop the compiler.
+const MUT_CAPTURES: &str = r#"import std.http.{Request, Response, text, serve_count}
+import std.net.{Conn, listen, port, connect, read, write}
+import std.time.{sleep, milliseconds}
+
+fn client(port: int, request: str) -> Conn {
+    c = connect("127.0.0.1", port) catch e => panic("connect: {e}")
+    write(c, request.bytes()) catch e => panic("write: {e}")
+    c
+}
+
+fn slow(r: Request, n: int, xs: [str]) -> Response {
+    sleep(milliseconds(5))
+    text(200, "n={n} x={xs[0]} {r.path}\n")
+}
+
+fn run(n: mut int, xs: mut [str]) {
+    l = listen("127.0.0.1", 0) catch e => panic("listen: {e}")
+    at = port(l)
+    a = client(at, "GET /one HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    b = client(at, "GET /two HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    serve_count(l, 2, r => if n > 0 then slow(r, n, xs) else text(500, "{xs[0]}")) catch e => panic("serve: {e}")
+    n = 100
+    xs = ["after"]
+    for c in [a, b] {
+        got = read(c, 65536) catch none
+        if let bytes = got {
+            s = bytes.to_str() catch "?"
+            print(s.split("\r\n").filter(it.starts_with("n=")))
+        }
+    }
+}
+
+fn main() {
+    mut k = 1
+    mut w = ["w{k}"]
+    run(k, w)
+    print(k, w[0])
+}
+"#;
+
+#[test]
+fn a_handler_reading_mut_parameters_gets_copies() {
+    let app = build_source("mut-captures", MUT_CAPTURES, true);
+    let out = Command::new(app.dir.join("app")).current_dir(&app.dir).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(stdout, "[\"n=1 x=w1 /one\\n\"]\n[\"n=1 x=w1 /two\\n\"]\n100 after\n");
+}
