@@ -68,7 +68,7 @@ export type Parsed = Complete(request: Request, used: int) | Incomplete | Invali
 fn head_limit() -> int = FASTC_HTTP_HEAD_LIMIT.to(int)
 fn body_limit() -> int = FASTC_HTTP_BODY_LIMIT.to(int)
 
-# The first header called `name`, ignoring ASCII case (ADR 0120).
+# The first header called `name`, ignoring ASCII case (ADR 0122).
 export fn header(r: Request, name: str) -> str? = (r.headers.find(it.0 == name.ascii_lower()) catch return none).1
 
 export fn text(status: int, body: str) -> Response = Response(status: status, headers: [("content-type", "text/plain; charset=utf-8")], body: body.bytes())

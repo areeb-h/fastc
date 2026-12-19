@@ -176,7 +176,7 @@ fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a
         ifaces: HashMap::new(),
         impls: HashMap::new(),
         module_fns: Vec::new(),
-        pending_conformance: Vec::new(),
+        pending_conformance: Some(Vec::new()),
         type_error_params: Vec::new(),
         pending_error_args: Vec::new(),
         handle_methods: HashMap::new(),
@@ -439,7 +439,8 @@ struct Checker<'a> {
     module_fns: Vec<HashMap<String, usize>>,
     /// Types named in declarations that must satisfy interfaces, checked
     /// once every function is known: (type, parameter, owner, where, module).
-    pending_conformance: Vec<(Ty, TyParam, String, Span, usize)>,
+    /// `None` once they are, when a type named in a body is checked at once.
+    pending_conformance: Option<Vec<(Ty, TyParam, String, Span, usize)>>,
     /// For each type, which of its type parameters stand for a set of
     /// errors (ADR 0058 slice 4), known once its fields are.
     type_error_params: Vec<Vec<bool>>,

@@ -216,7 +216,7 @@ static inline __attribute__((always_inline)) unsigned char ascii_cased(char *d, 
 }
 
 /* Protocol text (header names, schemes): ASCII letters only, whatever
- * else the string holds (ADR 0120). */
+ * else the string holds (ADR 0122). */
 FcStr *fc_str_ascii_lower(const FcStr *s) {
     FcStr *r = fc_str_new(s->ptr, s->len);
     ascii_cased(str_data(r), r->len, 'A', 'a' - 'A');
@@ -229,7 +229,7 @@ FcStr *fc_str_ascii_upper(const FcStr *s) {
     return r;
 }
 
-/* Unicode's full default case conversion (ADR 0120): tables generated
+/* Unicode's full default case conversion (ADR 0122): tables generated
  * from the pinned Unicode version, no locale, Final_Sigma for lower().
  * ASCII text takes the loop above. Bytes that aren't UTF-8 are kept. */
 #include "case_data.h"

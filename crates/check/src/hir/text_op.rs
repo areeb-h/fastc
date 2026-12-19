@@ -25,10 +25,10 @@ pub enum TextOp {
     Trim,
     TrimStart,
     TrimEnd,
-    /// Unicode's full case conversion (ADR 0120).
+    /// Unicode's full case conversion (ADR 0122).
     Lower,
     Upper,
-    /// ASCII letters only (ADR 0120), for protocol text.
+    /// ASCII letters only (ADR 0122), for protocol text.
     AsciiLower,
     AsciiUpper,
     Replace,

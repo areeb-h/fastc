@@ -1,5 +1,5 @@
 # upper() and lower() follow Unicode 15.1's full case conversion, with no
-# locale (ADR 0120); ascii_upper() and ascii_lower() change ASCII letters
+# locale (ADR 0122); ascii_upper() and ascii_lower() change ASCII letters
 # only, as protocol text needs.
 fn main() {
     s = "straße émile"

@@ -245,9 +245,17 @@ impl Checker<'_> {
                     self.missing_help(t, missing));
                 return Ty::Error;
             }
-            // Functions may be declared after the type is named.
+            // Functions may be declared after a type named in a declaration;
+            // in a body, every function is known.
             if !p.ifaces.is_empty() {
-                self.pending_conformance.push((t.clone(), p.clone(), name.to_string(), a.span(), self.current_module));
+                match &mut self.pending_conformance {
+                    Some(pending) => pending.push((t.clone(), p.clone(), name.to_string(), a.span(), self.current_module)),
+                    None => {
+                        if !self.satisfies_all(t, p, name, a.span()) {
+                            return Ty::Error;
+                        }
+                    }
+                }
             }
         }
         for (k, (t, a)) in tys.iter().zip(args).enumerate().filter(|(_, (t, _))| !is_error_set(t)) {

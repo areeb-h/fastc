@@ -31,7 +31,7 @@
   at once, and a one-process `serve(l, handler)` still ends. Recovering
   in the process is planned in the ADR.
 - `s.upper()` and `s.lower()` follow Unicode 15.1's full case conversion,
-  with no locale (ADR 0120): `"straße émile".upper()` is
+  with no locale (ADR 0122): `"straße émile".upper()` is
   `STRASSE ÉMILE`, and a capital sigma ending a word lowers to `ς`.
   Byte counts can change. The new `s.ascii_upper()` and
   `s.ascii_lower()` (experimental) change ASCII letters only, for
@@ -111,6 +111,12 @@
   a formatter test for generic types, type arguments and sets of errors.
 - Constructors taking no type arguments (`Page[int](…)` refused since ADR
   0083 DB2) is recorded as a deviation in ADR 0058; no behaviour changes.
+
+### Fixed: interface constraints on types named in bodies
+
+- A generic type whose parameter needs an interface, named with its type
+  arguments inside a function (`held: [Holder[Circle]] = []`), now has
+  its arguments checked against the interface, as in declarations.
 
 ### Fixed: a handler lambda reading `mut` parameters
 

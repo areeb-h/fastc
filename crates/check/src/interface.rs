@@ -205,9 +205,10 @@ impl Checker<'_> {
     }
 
     /// Checks the conformance that types named in declarations needed,
-    /// now that every function is known.
+    /// now that every function is known; types named later, in bodies,
+    /// are checked where they are named.
     pub(crate) fn check_pending_conformance(&mut self) {
-        for (t, p, owner, span, module) in std::mem::take(&mut self.pending_conformance) {
+        for (t, p, owner, span, module) in self.pending_conformance.take().unwrap_or_default() {
             self.current_module = module;
             self.satisfies_all(&t, &p, &owner, span);
         }

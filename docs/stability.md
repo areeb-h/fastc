@@ -64,7 +64,7 @@ requirements, none of which the entry has been audited against yet.
 | `positional_records` | Preview | Stable: released at Preview (ADR 0070) |
 | `array_slices` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `string_views` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
-| `unicode_case` | Experimental | One release of use and a decision on case folding (ADR 0120): `upper()` and `lower()` with Unicode 15.1's full case conversion, Final_Sigma and no locale; `ascii_upper()` and `ascii_lower()` |
+| `unicode_case` | Experimental | One release of use and a decision on case folding (ADR 0122): `upper()` and `lower()` with Unicode 15.1's full case conversion, Final_Sigma and no locale; `ascii_upper()` and `ascii_lower()` |
 | `local_modules` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0041, ADR 0113); a std module's import follows that module's level, a package's follows `packages` |
 | `grouped_imports` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0111, ADR 0113) |
 | `function_values` | Preview | Stable: released at Preview (ADR 0070 batch 5, ADR 0119) (ADR 0008); a module's function as a value and self-containing function types stay refused (ADR 0008 revision of 2026-12-18) |

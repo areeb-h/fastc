@@ -1,4 +1,4 @@
-# ADR 0120: Unicode case mapping for `upper()` and `lower()`, and `ascii_upper()` and `ascii_lower()`
+# ADR 0122: Unicode case mapping for `upper()` and `lower()`, and `ascii_upper()` and `ascii_lower()`
 
 - **Status:** Accepted 2026-12-19; implemented; `unicode_case` is
   experimental

@@ -31,7 +31,7 @@ Do not assume a repository URL grants shell access or installs the compiler.
 For application work, use the application's own workspace, not this checkout.
 Check the compiler version and capabilities before using any proposed feature.
 Use `fastc docs <receiver> --json --signatures` for builtin API discovery,
-`fastc symbols app.fc --json --locals` for checked standalone declarations,
+`fastc symbols app.fc --json --locals` for checked declarations (a file, a folder or `fastc.toml`),
 and `fastc check app.fc --json-v1` for validation. Resource observations
 are available through `fastc explain resources app.fc --json` on saved source.
 Do not fetch dependencies, execute project code or apply edits merely to
@@ -67,7 +67,7 @@ repository-wide documentation integrity section of the language change contract.
 Discover the installed compiler with `fastc capabilities --json`,
 `fastc --help`, and `fastc examples`. Use `fastc docs RECEIVER --json`
 for available APIs and `fastc symbols FILE --json --locals` for checked
-standalone source. Do not assume proposed commands or ADR syntax exist.
+source, a file's or each module's of a project. Do not assume proposed commands or ADR syntax exist.
 Use `fastc explain resources FILE --facts` for ownership observations;
 O2's snapshot elimination, O3's moves at the last use, RI1's pipelines run
 as one loop and O4's reuse in place are automatic, not move, fusion or reuse

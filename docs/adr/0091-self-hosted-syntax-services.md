@@ -85,7 +85,7 @@ edit, for names longer than one byte).
 **Narrowed in Rust:** `edit_distance` compared `char`s lowercased with
 Unicode rules. Its inputs are identifiers and module paths, which the
 lexer keeps ASCII, and Fastc's `str.lower()` is ASCII only (Unicode since
-ADR 0120; `ascii_lower()` keeps the old mapping). It now
+ADR 0122; `ascii_lower()` keeps the old mapping). It now
 compares bytes lowercased as ASCII, which gives the same distance for
 every name the compiler can suggest.
 

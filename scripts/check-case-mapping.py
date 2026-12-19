@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares the runtime's str.upper() and str.lower() (ADR 0120) with
+"""Compares the runtime's str.upper() and str.lower() (ADR 0122) with
 Python's, whose Unicode version gen-case-tables.py pins: every code point
 alone, between letters and before a capital sigma, random strings of
 letters, marks and sigmas, and bytes that aren't UTF-8 (kept as they are).
@@ -58,7 +58,7 @@ def cases():
 def main():
     cc = sys.argv[1:] or ["cc"]
     if unicodedata.unidata_version != "15.1.0":
-        sys.exit(f"Unicode {unicodedata.unidata_version}: ADR 0120 pins 15.1.0 (Python 3.13)")
+        sys.exit(f"Unicode {unicodedata.unidata_version}: ADR 0122 pins 15.1.0 (Python 3.13)")
     with tempfile.TemporaryDirectory() as tmp:
         src, exe = Path(tmp) / "case.c", Path(tmp) / "case"
         src.write_text(HARNESS)

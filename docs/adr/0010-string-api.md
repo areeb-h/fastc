@@ -46,7 +46,7 @@ string being read, m of the argument, r of the result.
 | `s.lines()` | `[str]` | O(n) | — ; splits on `\n`, drops a `\r` before it, and a final `\n` adds no empty line |
 | `s.words()` | `[str]` | O(n) | — ; splits on runs of ASCII whitespace, never gives an empty word |
 | `s.trim()`, `s.trim_start()`, `s.trim_end()` | `str` | O(n) | — ; ASCII whitespace |
-| `s.lower()`, `s.upper()` | `str` | O(n) | — ; ASCII letters only; other characters are kept as they are (amended by ADR 0120, 2026-12-19: Unicode's full case conversion, no locale; `s.ascii_lower()` and `s.ascii_upper()` change ASCII letters only) |
+| `s.lower()`, `s.upper()` | `str` | O(n) | — ; ASCII letters only; other characters are kept as they are (amended by ADR 0122, 2026-12-19: Unicode's full case conversion, no locale; `s.ascii_lower()` and `s.ascii_upper()` change ASCII letters only) |
 | `s.replace(old, new)` | `str`, every occurrence replaced | O(n + r) | an empty `old` panics |
 | `s.repeat(k)` | `str` | O(r) | a negative `k` panics |
 | `parts.join(sep)` on `[str]` | `str` | O(r) | — |
@@ -110,7 +110,7 @@ for w in text.words() {
 - **Unicode case mapping and whitespace now.** Correct `lower()` needs
   tables (about 30 KB) and changes byte lengths. ASCII is exact and enough
   for protocols; Unicode case is its own ADR, with its size measured.
-  (Done by ADR 0120, 2026-12-19: 6.2 KB of tables, and `ascii_lower()`
+  (Done by ADR 0122, 2026-12-19: 6.2 KB of tables, and `ascii_lower()`
   and `ascii_upper()` keep ASCII mapping for protocols.)
 - **`s[i]` giving a byte or a character.** Either reading is a surprise to
   someone; a named method is not.

@@ -114,7 +114,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         param_defaults: HashMap::new(), field_defaults: HashMap::new(), type_methods: HashMap::new(), handle_methods: HashMap::new(),
         type_params: Vec::new(), instances: Default::default(), type_generics: Vec::new(), overloads: HashMap::new(), type_iface: Vec::new(), type_modules: Vec::new(), json_shapes: HashMap::new(), ifaces: HashMap::new(),
         std_modules: graph.modules.iter().map(|m| fastc_syntax::std_library::is_std(&m.path)).collect(),
-        impls: HashMap::new(), module_fns: Vec::new(), pending_conformance: Vec::new(),
+        impls: HashMap::new(), module_fns: Vec::new(), pending_conformance: Some(Vec::new()),
         type_error_params: Vec::new(), pending_error_args: Vec::new(),
     };
     let mut type_scopes = Vec::new();

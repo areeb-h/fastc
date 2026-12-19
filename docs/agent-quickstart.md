@@ -739,7 +739,7 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   `s.count()` counts characters.
 - `s.upper()` and `s.lower()` follow Unicode, with no locale (`"straße".upper()` is `STRASSE`; a
   final `Σ` lowers to `ς`), so the byte count can change. Protocol text (header names, schemes)
-  uses `s.ascii_lower()` and `s.ascii_upper()` (experimental, ADR 0120), which change ASCII letters only.
+  uses `s.ascii_lower()` and `s.ascii_upper()` (experimental, ADR 0122), which change ASCII letters only.
   Don't compare identities (user names, emails, allowlists) with `upper()`/`lower()`: other
   letters fold into ASCII (`"admın".upper()` is `ADMIN`, the Kelvin sign lowers to `k`); compare exactly or with
   `ascii_lower()`.
@@ -1002,7 +1002,7 @@ all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, 
 `entry(path) -> Entry` (`RegularFile`, `Directory`, `SymbolicLink`, `Special`) follows links, so a link to
 nothing is `NotFound`; `link_entry(path)` gives `SymbolicLink` for the link itself; `exists(path) -> bool`
 is false on any failure; `canonical(path) -> str` is `realpath` (absolute, links, `.` and `..` resolved; the
-path must exist). POSIX only; no listing or making folders, metadata, streaming, environment or exit status yet. `fastc examples line-count` reads each file named
+path must exist). POSIX only; no listing or making folders, metadata, streaming or exit status yet (the environment is `std.process.env`). `fastc examples line-count` reads each file named
 on the command line and reports the errors.
 
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
