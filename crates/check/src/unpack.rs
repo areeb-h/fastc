@@ -293,7 +293,7 @@ impl Checker<'_> {
     /// `match`, a pattern must always match (ADR 0055). True when refused.
     pub(crate) fn refutable_variant(&mut self, cx: &mut FnCx, pat: &Pat, name: &str, ty: &Ty) -> bool {
         let Ty::Sum(r) = ty else { return false };
-        if !self.ctors.get(name).is_some_and(|&(id, _)| id == r.id) {
+        if !self.pattern_ctor(name, Some(r.id)).is_some_and(|(id, _)| id == r.id) {
             return false;
         }
         self.err(pat.span, format!("`{name}` is one variant of {}, so this pattern might not match", ty.name()), "use `match` to test which variant it is");

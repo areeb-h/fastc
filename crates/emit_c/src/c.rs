@@ -141,7 +141,10 @@ pub(crate) fn field_c(name: &str) -> String {
 pub(crate) fn c_str(s: &str) -> String {
     let mut out = String::from("\"");
     for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b" ,.:;!#$%&'()*+-/<=>@[]^_`{|}~".contains(&b) {
+        // `FC_LOC` stands for a source location in a generated line
+        // (`Gen::line`), so the text never holds it: its `L` is escaped.
+        let token = b == b'L' && out.ends_with("FC_");
+        if !token && (b.is_ascii_alphanumeric() || b" ,.:;!#$%&'()*+-/<=>@[]^_`{|}~".contains(&b)) {
             out.push(b as char);
         } else {
             let _ = write!(out, "\\{:03o}", b);
@@ -157,6 +160,8 @@ pub(crate) fn c_path(p: &str) -> String {
         match ch {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
+            // A newline would end the `#line` directive holding the path.
+            c if c.is_ascii_control() => { let _ = write!(out, "\\{:03o}", c as u32); }
             c => out.push(c),
         }
     }
@@ -226,6 +231,9 @@ pub(crate) fn int_lit(v: i64, t: &Ty) -> String {
         // unsigned, so C never sees a constant too large for its type.
         Ty::Fixed(Fixed::U64) => format!("UINT64_C({})", v as u64),
         Ty::Fixed(f) => format!("(({})INT64_C({v}))", fixed_c(*f)),
+        // -9223372036854775808 isn't a C literal: its digits have no
+        // signed type, so a compiler may read them as unsigned.
+        _ if v == i64::MIN => "INT64_MIN".into(),
         _ => format!("INT64_C({v})"),
     }
 }

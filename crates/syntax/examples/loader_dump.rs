@@ -51,7 +51,12 @@ fn graph_lines(g: &LoadedGraph, out: &mut Vec<String>) {
         out.push(format!("module {i} {} bytes={}", esc(&m.path.display().to_string()), m.source.len()));
         for (k, imp) in m.declarations.imports.iter().enumerate() {
             let whole = if matches!(imp.selection, ImportSelection::Module) { "whole" } else { "names" };
-            out.push(format!("  import {} {whole} {} {} -> {}", imp.path.qualified(), imp.span.start, imp.span.end, m.dependencies[k]));
+            let alias = imp.alias.as_ref().map(|(a, _)| format!(" as {a}")).unwrap_or_default();
+            let names: String = match &imp.selection {
+                ImportSelection::Names(ns) => ns.iter().filter_map(|n| n.alias.as_ref().map(|(a, _)| format!(" {}={a}", n.name))).collect(),
+                ImportSelection::Module => String::new(),
+            };
+            out.push(format!("  import {} {whole}{alias}{names} {} {} -> {}", imp.path.qualified(), imp.span.start, imp.span.end, m.dependencies[k]));
         }
     }
     let order: Vec<String> = g.order.iter().map(|o| o.to_string()).collect();

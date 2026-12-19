@@ -5,7 +5,7 @@ case "$(uname -s):$(uname -m)" in
  *) echo "No qualified binary for this platform yet." >&2; exit 1 ;;
 esac
 version=${FASTC_VERSION:-}
-case "$version" in v[0-9]*) ;; *) echo "Set FASTC_VERSION to a published release tag (v0.2.9, for example)." >&2; exit 1 ;; esac
+case "$version" in v[0-9]*) ;; *) echo "Set FASTC_VERSION to a published release tag (v0.2.10, for example)." >&2; exit 1 ;; esac
 case "$version" in *[!a-zA-Z0-9.-]*) exit 1 ;; esac
 base="https://github.com/areeb-h/fastc/releases/download/$version"
 asset="fastc-$platform.tar.gz"
@@ -27,9 +27,9 @@ case "${FASTC_VERIFY:-}" in
  "") ;;
  attestation)
   command -v gh >/dev/null 2>&1 || { echo "FASTC_VERIFY=attestation needs the GitHub CLI (gh)." >&2; exit 1; }
-  # `gh attestation` is public from GitHub CLI 2.49.0; an older gh lacking it
+  # `gh attestation` is public from GitHub CLI 2.49.0; a gh that can't run it
   # is reported as such, not as an archive without a valid attestation.
-  gh attestation verify --help >/dev/null 2>&1 || { echo "FASTC_VERIFY=attestation needs \`gh attestation\`, which this GitHub CLI ($(gh --version 2>/dev/null | head -n 1)) is too old to have: upgrade gh to 2.49.0 or later." >&2; exit 1; }
+  gh attestation verify --help >/dev/null 2>&1 || { echo "FASTC_VERIFY=attestation needs \`gh attestation\`, which this GitHub CLI ($(gh --version 2>/dev/null | head -n 1)) couldn't run: \`gh attestation\` arrived in 2.49.0, so upgrade an older gh." >&2; exit 1; }
   gh attestation verify "$asset" --repo areeb-h/fastc >/dev/null || { echo "$asset has no valid attestation from areeb-h/fastc." >&2; exit 1; }
   echo "Verified the attestation of $asset" ;;
  *) echo "FASTC_VERIFY is empty or \`attestation\`." >&2; exit 1 ;;

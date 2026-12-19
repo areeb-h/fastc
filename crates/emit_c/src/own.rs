@@ -57,7 +57,7 @@ impl Gen<'_> {
     pub(crate) fn read_local(&self, id: LocalId) -> String {
         let n = &self.names[id];
         if self.moved.contains(&id) {
-            format!("FC_LIVE({n}, {n}_mv, \"{}\")", self.source_name(id))
+            format!("FC_LIVE({n}, {n}_mv, {})", c_str(&self.source_name(id)))
         } else {
             n.clone()
         }
@@ -84,7 +84,7 @@ impl Gen<'_> {
             _ => unreachable!("only strings, arrays and maps move"),
         };
         let n = &self.names[id];
-        format!("FC_MOVE({take}, {n}, {n}_mv, \"{}\")", self.source_name(id))
+        format!("FC_MOVE({take}, {n}, {n}_mv, {})", c_str(&self.source_name(id)))
     }
 
     pub(crate) fn take(&mut self, v: V, t: &Ty) -> String {

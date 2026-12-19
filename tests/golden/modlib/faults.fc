@@ -1,0 +1,17 @@
+# Errors and a sealed sum's module for the module golden tests (ADR 0116).
+
+export type Fault = Missing(name: str) | Broken
+
+export type Gate(open: bool) sealed
+
+export fn find(name: str) -> int fails Fault {
+    if name == "" {
+        fail Broken
+    }
+    if name != "h" {
+        fail Missing(name:)
+    }
+    return 1
+}
+
+export fn gate() -> Gate = Gate(open: true)

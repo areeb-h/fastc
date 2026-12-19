@@ -103,6 +103,7 @@ export type N = IntLit
     | Import
     | Database
     | Predicate
+    | TopConst
     | Export
     | Fn
     | TParams
@@ -1377,6 +1378,10 @@ fn primary(src: str, p: mut Parser) -> int fails Stop {
             bump(p)
             return lambda(src, p, 0, start)?
         }
+        # `(a: int, b: int) => …`: typed parameters (ADR 0116).
+        if kind(p) == Ident and kind_at(p, 1) == Colon {
+            return typed_lambda(src, p, start)?
+        }
         base = p.stack.count()
         push(p, expr(src, p)?)
         mut n = 1
@@ -1488,6 +1493,30 @@ fn map_entries(src: str, p: mut Parser) -> int fails Stop {
     }
     expect(src, p, RBrace, "to close the map")?
     n
+}
+
+# `(a: int, b: str) => body`, after its `(` (ADR 0116): each `Param`
+# has its type as its one child.
+fn typed_lambda(src: str, p: mut Parser, start: int) -> int fails Stop {
+    mut n = 0
+    while true {
+        t = ident(src, p, "a parameter name")?
+        if kind(p) != Colon {
+            return error(p, cur_start(p), cur_end(p), "expected `:` and a type: a lambda gives every parameter a type, or none", "like `(a: int, b: int) => a + b`, or `(a, b) => a + b`")?
+        }
+        bump(p)
+        push(p, type_expr(src, p)?)
+        push(p, node(p, Param, p.toks[t].start, p.toks[t].end, 1, 0, 0, 0))
+        n += 1
+        if not eat(p, Comma) or kind(p) == RParen {
+            break
+        }
+    }
+    expect(src, p, RParen, "to close the lambda's parameters")?
+    if not lambda_arrow(p) {
+        return error(p, cur_start(p), cur_end(p), "expected `=>` and the lambda's body after its typed parameters", "like `(i: int) => i + 1`")?
+    }
+    lambda(src, p, n, start)?
 }
 
 # The rest of a lambda, at its `=>`; its `n` parameters are on the stack.
@@ -2629,11 +2658,17 @@ fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mu
             kind_of = 1
         } else if is_word(src, p, "extern") {
             return error(p, start.min(cur_start(p)), start.max(cur_end(p)), "nothing in an extern block can be exported", "export a fastc function that calls the C one")?
+        } else if is_word(src, p, "const") and kind_at(p, 1) == Ident {
+            d = const_decl(src, p)?
+            kind_of = 2
         } else {
-            return error(p, cur_start(p), cur_end(p), "expected fn or type after export", "")?
+            return error(p, cur_start(p), cur_end(p), "expected fn, type or const after export", "")?
         }
         push(p, d)
         return node(p, Export, start.min(ns(p, d)), start.max(ne(p, d)), 1, kind_of, 0, 0)
+    }
+    if is_word(src, p, "const") and kind_at(p, 1) == Ident {
+        return const_decl(src, p)?
     }
     if at_builtin_decl(src, p) {
         return builtin_decl(src, p)?
@@ -2654,7 +2689,31 @@ fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mu
     if w == "function" or w == "def" or w == "func" or w == "fun" {
         return error(p, cur_start(p), cur_end(p), "`{w}` is not a keyword in fastc", "functions are declared with `fn`")?
     }
-    error(p, cur_start(p), cur_end(p), "only `fn`, `type`, `view`, `test`, `import` and `database` declarations are allowed at the top level", "put statements inside `fn main() {{ … }}`")?
+    error(p, cur_start(p), cur_end(p), "only `fn`, `type`, `const`, `view`, `test`, `import` and `database` declarations are allowed at the top level", "put statements inside `fn main() {{ … }}`")?
+}
+
+# `const NAME = value` or `const NAME: T = value` (ADR 0116), alone on
+# its line: a `TopConst` whose `a` and `b` span its name and whose children
+# are its type (or `Missing`) and its value.
+fn const_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    t = ident(src, p, "the constant's name")?
+    if eat(p, Colon) {
+        push(p, type_expr(src, p)?)
+    } else {
+        push(p, missing(p))
+    }
+    if kind(p) != Eq {
+        return error(p, cur_start(p), cur_end(p), "expected `=` and the constant's value", "like `const LIMIT = 64` or `const RATE: float = 0.5`")?
+    }
+    bump(p)
+    v = expr(src, p)?
+    push(p, v)
+    if kind(p) != Newline and kind(p) != Eof {
+        return error(p, cur_start(p), cur_end(p), "expected the end of the line after the constant's value", "")?
+    }
+    node(p, TopConst, start.min(ns(p, v)), start.max(ne(p, v)), 2, p.toks[t].start, p.toks[t].end, 0)
 }
 
 # `database NAME`, alone on its line (ADR 0083 section 2): a `Database`
@@ -3492,9 +3551,22 @@ fn segment_ok(s: str) -> bool {
     true
 }
 
+# `as NAME` after an imported module or name (ADR 0116): its `Nm`
+# pushed, and true; false, pushing nothing, without one.
+fn import_alias(src: str, p: mut Parser) -> bool fails Stop {
+    if not is_word(src, p, "as") {
+        return false
+    }
+    bump(p)
+    push(p, nm(p, ident(src, p, "the import's alias")?))
+    true
+}
+
 # `import a.b.c` or `import a.b.{x, y}`: an `Import` whose first `a`
 # children are the path's segments and the rest the imported names
-# (`value` 1 when names are listed).
+# (`value` 1 when names are listed). An imported name with an alias
+# (ADR 0116) is an `Nm` whose one child is the alias; a whole module's
+# alias is the last child, and `b` is 1.
 fn import_decl(src: str, p: mut Parser) -> int fails Stop {
     start = cur_start(p)
     bump(p)
@@ -3509,7 +3581,12 @@ fn import_decl(src: str, p: mut Parser) -> int fails Stop {
         if eat(p, LBrace) {
             skip_newlines(p)
             while true {
-                push(p, nm(p, ident(src, p, "an imported name")?))
+                t = ident(src, p, "an imported name")?
+                if import_alias(src, p)? {
+                    push(p, node(p, Nm, p.toks[t].start, p.toks[t].end, 1, 0, 0, 0))
+                } else {
+                    push(p, nm(p, t))
+                }
                 names += 1
                 skip_newlines(p)
                 if not eat(p, Comma) {
@@ -3521,6 +3598,9 @@ fn import_decl(src: str, p: mut Parser) -> int fails Stop {
                 }
             }
             expect(src, p, RBrace, "to close the import list")?
+            if is_word(src, p, "as") {
+                return error(p, cur_start(p), cur_end(p), "an import list has no alias of its own", "give each name its alias inside the braces: `import a.b.{{x as y}}`")?
+            }
             listed = 1
             break
         }
@@ -3535,13 +3615,17 @@ fn import_decl(src: str, p: mut Parser) -> int fails Stop {
     }
     s = start.min(p.toks[prev(p)].start)
     e = start.max(p.toks[prev(p)].end)
+    mut aliased = 0
+    if listed == 0 and import_alias(src, p)? {
+        aliased = 1
+    }
     if not ok or segments > 64 {
         return error(p, s, e, "invalid module path", "")?
     }
     if kind(p) != Newline and kind(p) != Eof {
         return error(p, cur_start(p), cur_end(p), "expected end of import declaration", "")?
     }
-    node(p, Import, s, e, segments + names, segments, 0, listed)
+    node(p, Import, s, e, segments + names + aliased, segments, aliased, listed)
 }
 
 # --------------------------------------------------------------- views

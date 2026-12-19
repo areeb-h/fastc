@@ -136,7 +136,15 @@ fn dump(entry: str, out: mut [str]) {
         m = modules[i]
         mut selections: [str] = []
         for imp in m.imports {
-            selections.push(if imp.whole then "whole" else imp.names.map(n => n.0).join(","))
+            if imp.whole {
+                selections.push(if imp.alias.0 == "" then "whole" else "whole:{imp.alias.0}")
+            } else {
+                mut shown: [str] = []
+                for k in 0..imp.names.count() {
+                    shown.push(if imp.bound[k].1 == imp.names[k].1 then imp.names[k].0 else "{imp.names[k].0}:{imp.bound[k].0}")
+                }
+                selections.push(shown.join(","))
+            }
         }
         out.push("module {i} {m.path} deps [{m.dependencies.map(d => "{d}").join(" ")}] imports [{selections.join(" ")}] fns {m.fns.count()} types {m.types.count()}\n")
     }

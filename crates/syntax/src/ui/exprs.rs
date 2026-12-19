@@ -58,7 +58,7 @@ pub fn reads(e: &Expr, out: &mut BTreeSet<String>) {
                     work.push(v);
                 }
             }
-            ExprKind::Lambda { params, body } => {
+            ExprKind::Lambda { params, body, .. } => {
                 let mut inner = BTreeSet::new();
                 reads(body, &mut inner);
                 for (p, _) in params {

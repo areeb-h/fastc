@@ -902,7 +902,7 @@ fn json_quote(s: &str) -> String {
 }
 
 fn text(s: &str) -> HExpr {
-    HExpr { kind: HExprKind::Str(s.to_string()), ty: Ty::Str }
+    HExpr { kind: HExprKind::Str(s.to_string().into()), ty: Ty::Str }
 }
 
 fn int(n: usize) -> HExpr {
@@ -945,7 +945,7 @@ fn zero(t: &Ty) -> Option<HExpr> {
         Ty::Int => HExprKind::Int(0),
         Ty::Float => HExprKind::Float(0.0),
         Ty::Bool => HExprKind::Bool(false),
-        Ty::Str => HExprKind::Str(String::new()),
+        Ty::Str => HExprKind::Str(String::new().into()),
         Ty::Opt(_) => HExprKind::None,
         Ty::Array(_) => HExprKind::Array(Vec::new()),
         _ => return None,

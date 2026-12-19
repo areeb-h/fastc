@@ -74,7 +74,8 @@ their reasons.
   project's own `std/NAME.fc` can't be imported.
 - A module holds declarations only: functions, types, interfaces,
   `extern` blocks, tests, views, and `database` and `predicate` lines.
-  Top-level statements and bindings are refused.
+  Top-level statements and bindings are refused. (ADR 0116 adds
+  constants, computed when compiling, experimentally.)
 
 ### 2. What a module exports
 
@@ -103,7 +104,8 @@ their reasons.
   `P.fc` that names no dependency), is the imports `import P.a` and
   `import P.b`, in order (ADR 0111). A group is one level deep: a group
   inside a group, and `import { … }`, are refused where they start.
-- Aliases don't exist.
+- Aliases don't exist. (ADR 0116 adds `import a.b as c` and
+  `import a.b.{x as y}`, experimentally.)
 
 ### 4. Qualified calls, named arguments and defaults
 
@@ -216,7 +218,8 @@ first (ADR 0041, decision 5). Cycles are never broken or allowed.
 ### 12. Evaluation, initialization and failure
 
 - There is no module initialization. A module has no top-level
-  statements and no global values, so importing runs nothing, and
+  statements and no global values (ADR 0116's constants are computed
+  when compiling and used as literals), so importing runs nothing, and
   import order can't change what a program does. The program starts at
   the entry's `main`. A default argument is evaluated at each call that
   needs it (section 4), never at import.

@@ -154,3 +154,13 @@ fn record_patterns_in_for_and_assignment() {
         "fn f(ps: [Point], l: Line) -> int {\n    mut total = 0\n    for Point(x, y) in ps {\n        total += x*y\n    }\n    for (i, Point(x:, y: _)) in ps.enumerate() {\n        total += i+x\n    }\n    Line(from:, to: Point(_, top)) = l\n    mut Point(a, b) = ps[0]\n    Point(a, b) = Point(b, a)\n    total+top+from.x+a\n}\n",
     );
 }
+
+#[test]
+fn constants_aliases_and_typed_lambdas() {
+    // ADR 0116: `const` declarations, import aliases and typed lambda
+    // parameters follow the same gaps; `as` keeps the gaps written.
+    formats(
+        "import a.b as c\nimport a.b.{x as y,z}\nconst N:int=4\nexport const RATE=0.5\nfn main() {\nf=(i:int,j:float)=>i\n}\n",
+        "import a.b as c\nimport a.b.{x as y, z}\nconst N: int = 4\nexport const RATE = 0.5\nfn main() {\n    f = (i: int, j: float) => i\n}\n",
+    );
+}

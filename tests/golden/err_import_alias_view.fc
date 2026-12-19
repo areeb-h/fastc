@@ -1,0 +1,11 @@
+# Views reach std.html as `html`, so a file with views keeps that name
+# (ADR 0116).
+import std.html as h
+
+view Hello(name: str) {
+    p { "hello {name}" }
+}
+
+fn main() {
+    print(1)
+}

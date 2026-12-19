@@ -348,6 +348,18 @@ impl Checker<'_> {
     /// when that isn't the case, to check the argument another way.
     fn lambda_binding(&mut self, cx: &mut FnCx, a: &Expr, pty: &Ty, binding: &mut [Option<Ty>], what: &str) -> Option<HExpr> {
         let Ty::Fn(ps, _) = pty else { return None };
+        // A lambda's typed parameters (ADR 0116) bind the type parameters
+        // they stand for; one that disagrees is reported by `fn_arg`.
+        if let ExprKind::Lambda { types, .. } = &a.kind {
+            if pty.is_specialized_fn() && types.len() == ps.len() {
+                for (p, t) in ps.iter().zip(self.lambda_types(types)) {
+                    let mut tried = binding.to_vec();
+                    if t.is_some_and(|t| !t.has_error() && generic::unify(p, &t, &mut tried)) {
+                        binding.clone_from_slice(&tried);
+                    }
+                }
+            }
+        }
         if !pty.is_specialized_fn() || ps.iter().any(|p| generic::unbound(p, binding)) {
             return None;
         }

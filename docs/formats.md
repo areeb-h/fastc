@@ -37,6 +37,9 @@ checks.
 - `types`: objects of `name`, `sum` (boolean) and `variants`. Each
   variant has a `name` and `fields` (objects of `name` and `type`). A
   record is one variant of its own name.
+- `constants` (experimental, ADR 0116): objects of `name`, `line`,
+  `type` (`int`, `float`, `bool` or `str`) and `value`, the value
+  computed when compiling as a JSON number, boolean or string.
 - `tests`: objects of `name`, `line`, `panics`, the message a
   `panics` test expects, or `null`, and `cases`, how many cases a test
   with cases has (ADR 0093 T3), or `null`.

@@ -407,7 +407,7 @@ impl Parser {
             Tok::Ident(name) => {
                 self.bump();
                 if self.lambda_arrow() {
-                    return self.lambda(vec![(name, start)], start);
+                    return self.lambda(vec![(name, start)], Vec::new(), start);
                 }
                 let targs = self.type_args();
                 if self.is_sym(Sym::LParen) {
@@ -422,7 +422,11 @@ impl Parser {
                 // `() => x`: a lambda without parameters.
                 if self.is_sym(Sym::RParen) && matches!(self.peek_at(1), Tok::Sym(Sym::FatArrow)) && self.guard_level != Some(self.levels[self.pos + 1]) {
                     self.bump();
-                    return self.lambda(Vec::new(), start);
+                    return self.lambda(Vec::new(), Vec::new(), start);
+                }
+                // `(a: int, b: int) => …`: typed parameters (ADR 0116).
+                if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Sym(Sym::Colon)) {
+                    return self.typed_lambda(start);
                 }
                 let mut items = vec![self.expr()?];
                 while self.eat_sym(Sym::Comma) && !self.is_sym(Sym::RParen) {
@@ -437,7 +441,7 @@ impl Parser {
                             _ => return self.error(it.span, "a lambda's parameters are names", "like `(a, b) => a + b`"),
                         }
                     }
-                    return self.lambda(params, start);
+                    return self.lambda(params, Vec::new(), start);
                 }
                 let kind = if items.len() == 1 { items.pop().unwrap().kind } else { ExprKind::Tuple(items) };
                 return Ok(Expr { kind, span: start.to(end) });
@@ -527,8 +531,37 @@ impl Parser {
         Ok(entries)
     }
 
+    /// `(a: int, b: str) => body`, after its `(` (ADR 0116): every
+    /// parameter has a type.
+    fn typed_lambda(&mut self, start: Span) -> PResult<Expr> {
+        let mut params = Vec::new();
+        let mut types = Vec::new();
+        loop {
+            let (name, span) = self.ident("a parameter name")?;
+            if !self.is_sym(Sym::Colon) {
+                let at = self.span();
+                return self.error(at, "expected `:` and a type: a lambda gives every parameter a type, or none",
+                    "like `(a: int, b: int) => a + b`, or `(a, b) => a + b`");
+            }
+            self.bump();
+            types.push(Some(self.type_expr()?));
+            params.push((name, span));
+            if !self.eat_sym(Sym::Comma) || self.is_sym(Sym::RParen) {
+                break;
+            }
+        }
+        self.expect_sym(Sym::RParen, "to close the lambda's parameters")?;
+        if !self.lambda_arrow() {
+            let at = self.span();
+            return self.error(at, "expected `=>` and the lambda's body after its typed parameters", "like `(i: int) => i + 1`");
+        }
+        self.lambda(params, types, start)
+    }
+
     /// The rest of a lambda, at its `=>`: one expression is its body.
-    fn lambda(&mut self, params: Vec<(String, Span)>, start: Span) -> PResult<Expr> {
+    /// `types` is empty for a lambda whose parameters have none.
+    fn lambda(&mut self, params: Vec<(String, Span)>, types: Vec<Option<TypeExpr>>, start: Span) -> PResult<Expr> {
+        let types = if types.is_empty() { vec![None; params.len()] } else { types };
         self.bump(); // =>
         if self.is_sym(Sym::LBrace) {
             let span = self.span();
@@ -536,7 +569,7 @@ impl Parser {
         }
         let body = self.expr()?;
         let span = start.to(body.span);
-        Ok(Expr { kind: ExprKind::Lambda { params, body: Box::new(body) }, span })
+        Ok(Expr { kind: ExprKind::Lambda { params, types, body: Box::new(body) }, span })
     }
 
     /// A `sql` block's pieces: text kept, `$a.b` as a name and fields, and

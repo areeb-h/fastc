@@ -1,0 +1,14 @@
+# A constant's name stays the constant's (ADR 0116): no local or
+# parameter takes it, it can't change, and no definition shares it.
+const LIMIT = 3
+const area = 1
+
+fn area(r: float) -> float = r * r
+
+fn clamp(LIMIT: int) -> int = LIMIT
+
+fn main() {
+    LIMIT += 1
+    mut LIMIT = 4
+    print(LIMIT, clamp(1))
+}

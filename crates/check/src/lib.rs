@@ -57,6 +57,7 @@ mod map;
 mod sort;
 mod extern_fn;
 mod qualified;
+mod constant;
 pub use map::map_signature;
 mod matching;
 mod block;
@@ -126,6 +127,8 @@ fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a
         grew: false,
         fn_index: HashMap::new(),
         modules: HashMap::new(),
+        consts: Vec::new(),
+        const_index: HashMap::new(),
         externs: Vec::new(),
         extern_index: HashMap::new(),
         handles: Vec::new(),
@@ -172,11 +175,12 @@ fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a
     let (prelude, _) = fastc_syntax::parse(PRELUDE);
     let types = prelude.types.into_iter().chain(prog.types.iter().cloned()).collect();
     c.collect_handles(prog, 0);
-    c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new(), tests: Vec::new(), views: Vec::new(), database: None, predicates: Vec::new() });
+    c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new(), tests: Vec::new(), views: Vec::new(), database: None, predicates: Vec::new(), consts: Vec::new() });
     c.database_default(0, &prog.database);
     c.collect(prog);
     c.collect_externs(prog, 0);
     c.collect_predicates(0, &prog.predicates);
+    c.file_constants(prog);
     let index = c.fn_index.clone();
     let type_ids = c.type_ids.clone();
     c.module_fns = vec![c.fn_index.clone()];
@@ -255,7 +259,9 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     };
     if c.diags.is_empty() {
         c.record_layouts();
-        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors };
+        let sites: Vec<constant::ConstSite<'_>> = prog.consts.iter().map(|k| (0, k)).collect();
+        let constants = c.hir_constants(&sites);
+        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors, constants };
         let defunctionalizing = profile::phase("check.defunc");
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
@@ -343,6 +349,11 @@ struct Checker<'a> {
     /// Imported modules by the name they're reached through (`shapes` for
     /// `import geo.shapes`): what `shapes.x` can name.
     modules: HashMap<String, ModuleScope>,
+    /// Every module's constants, computed (ADR 0116): a use's literal and
+    /// type, None for one that couldn't be computed.
+    consts: Vec<Option<(HExprKind, Ty)>>,
+    /// The constants visible here by a bare name -> index into `consts`.
+    const_index: HashMap<String, usize>,
     /// Type name -> index into `types`.
     type_ids: HashMap<String, usize>,
     /// Constructor name (a record's name, or a variant's) -> (type, tag).
@@ -433,6 +444,8 @@ pub(crate) struct ModuleScope {
     pub(crate) ctors: HashMap<String, (usize, usize)>,
     /// Its definitions that aren't exported, for "exists but isn't exported".
     pub(crate) private: Vec<String>,
+    /// Its exported constants (ADR 0116), into `Checker::consts`.
+    pub(crate) consts: HashMap<String, usize>,
 }
 
 struct LocalInfo {
@@ -804,7 +817,7 @@ impl<'a> Checker<'a> {
             // copy it doesn't write is never called.
             FnBody::Builtin(span) => {
                 let line = self.line(*span);
-                let why = HExpr { kind: HExprKind::Str(format!("`{}` is written by the compiler", f.name)), ty: Ty::Str };
+                let why = HExpr { kind: HExprKind::Str(format!("`{}` is written by the compiler", f.name).into()), ty: Ty::Str };
                 let stop = HExpr { kind: HExprKind::Builtin(Builtin::Panic, vec![why]), ty: Ty::Unit };
                 HBlock { stmts: vec![HStmt { kind: HStmtKind::Expr(stop), line }], end_line: line }
             }
@@ -869,6 +882,10 @@ impl<'a> Checker<'a> {
         if mutable && self.known_type(builtins::KnownType::Route).is_some() && !self.declares(builtins::KnownType::Route) && self.is_table(&ty) {
             self.err(span, format!("`{name}` is a route table that can change, so its routes can't be checked when compiled"),
                 "build it from `get(…)`, `[…]`, `.mount`, `.through` and `.flatten()` (ADR 0057)");
+        }
+        // A constant's name stays the constant's (ADR 0116).
+        if name != "it" && self.const_index.contains_key(name) {
+            self.err(span, format!("`{name}` is a constant, so a local or parameter can't take its name"), "choose another name");
         }
         let id = cx.locals.len();
         cx.locals.push(LocalInfo { name: name.to_string(), ty, kind, mutable, used: false, span, field: None });

@@ -228,7 +228,11 @@ impl Walk<'_> {
     fn fn_arg(&self, e: &Expr, why: &mut BTreeSet<&'static str>) {
         let mut bound: HashSet<&str> = self.bound.iter().copied().collect();
         let body = match &e.kind {
-            ExprKind::Lambda { params, body } => {
+            ExprKind::Lambda { params, types, body } => {
+                // Typed parameters (ADR 0116) are outside SH4 so far.
+                if types.iter().any(Option::is_some) {
+                    why.insert("typed_lambda");
+                }
                 bound.extend(params.iter().map(|(n, _)| n.as_str()));
                 body
             }

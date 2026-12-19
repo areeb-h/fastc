@@ -22,9 +22,12 @@ impl Checker<'_> {
         let n = params.len();
         let s = if n == 1 { "" } else { "s" };
         match &arg.kind {
-            ExprKind::Lambda { params: names, body } => {
+            ExprKind::Lambda { params: names, types, body } => {
                 if names.len() != n {
                     self.err(arg.span, format!("{what} takes a function of {n} parameter{s}, but this one has {}", names.len()), "");
+                    return None;
+                }
+                if !self.lambda_types_fit(names, types, params, what) {
                     return None;
                 }
                 Some(FnArg::Lambda(self.lambda(cx, names, params, body, ret)))
@@ -88,9 +91,12 @@ impl Checker<'_> {
     /// may fail with any error, and its type lists those it does. None
     /// when `e` isn't a lambda taking `params`.
     pub(crate) fn open_lambda(&mut self, cx: &mut FnCx, e: &Expr, params: &[Ty]) -> Option<HExpr> {
-        let ExprKind::Lambda { params: names, body } = &e.kind else { return None };
+        let ExprKind::Lambda { params: names, types, body } = &e.kind else { return None };
         if names.len() != params.len() {
             return None;
+        }
+        if !self.lambda_types_fit(names, types, params, "this call") {
+            return Some(HExpr { kind: HExprKind::Int(0), ty: Ty::Error });
         }
         let start = cx.locals.len();
         let ids = self.lambda_params(cx, names, params);
@@ -108,6 +114,51 @@ impl Checker<'_> {
         let ty = Ty::Fn(params.to_vec(), Box::new(ret));
         let l = HLambda { params: ids, body: v };
         Some(HExpr { kind: HExprKind::MakeFn(Box::new(l), FnSite { span: e.span, module: self.current_module }), ty })
+    }
+
+    /// A lambda's typed parameters (ADR 0116), resolved: one entry per
+    /// parameter, None where it has no type.
+    pub(crate) fn lambda_types(&mut self, types: &[Option<ast::TypeExpr>]) -> Vec<Option<Ty>> {
+        types.iter().map(|t| t.as_ref().map(|t| self.resolve_type(t))).collect()
+    }
+
+    /// Does each typed parameter of a lambda have the type `params` gives
+    /// it? Reports each that doesn't.
+    fn lambda_types_fit(&mut self, names: &[(String, Span)], types: &[Option<ast::TypeExpr>], params: &[Ty], what: &str) -> bool {
+        let mut ok = true;
+        for (((name, _), t), want) in names.iter().zip(types).zip(params) {
+            let Some(t) = t else { continue };
+            let got = self.resolve_type(t);
+            if got.has_error() || want.has_error() {
+                ok &= !got.has_error();
+                continue;
+            }
+            if got != *want {
+                self.err(t.span(), format!("the lambda's parameter `{name}` is declared {}, but {what} gives it {}", got.name(), want.name()),
+                    format!("declare it `{name}: {}`, or leave the type out", want.name()));
+                ok = false;
+            }
+        }
+        ok
+    }
+
+    /// `(i: int, j: int) => body` where no function type is expected
+    /// (ADR 0116): its parameters' types are written, and its result is
+    /// its body's. None when some parameter has no type.
+    pub(crate) fn typed_lambda_value(&mut self, cx: &mut FnCx, e: &Expr) -> Option<HExpr> {
+        let ExprKind::Lambda { types, .. } = &e.kind else { return None };
+        if types.is_empty() || types.iter().any(Option::is_none) {
+            return None;
+        }
+        let params: Vec<Ty> = self.lambda_types(types).into_iter().map(|t| t.expect("typed")).collect();
+        if params.iter().any(Ty::has_error) {
+            return Some(HExpr { kind: HExprKind::Int(0), ty: Ty::Error });
+        }
+        let v = self.open_lambda(cx, e, &params)?;
+        if matches!(&v.ty, Ty::Fn(_, r) if r.has_error()) {
+            return Some(HExpr { kind: HExprKind::Int(0), ty: Ty::Error });
+        }
+        Some(v)
     }
 
     /// `xs.filter(it > 0)`: an argument that names `it` is a function of it.

@@ -89,7 +89,8 @@ Nested groups, `std.{json.{encode, decode}, time}`, and a root group,
 - What it saves is a line per module: `import std.json.{encode,
   decode}` already exists.
 
-Aliases are out of this batch.
+Aliases are out of this batch. (ADR 0116 adds them, experimentally:
+`import std.{math as m, json}` gives each member its own alias.)
 
 ### 5. Parity
 

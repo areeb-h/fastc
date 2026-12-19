@@ -413,6 +413,10 @@ impl Checker<'_> {
         match &e.kind {
             ExprKind::Name(n) => match self.lookup(cx, n) {
                 Some(id) => Some((Place { local: id, path: Vec::new() }, cx.locals[id].ty.clone())),
+                None if self.const_index.contains_key(n.as_str()) => {
+                    self.err(e.span, format!("`{n}` is a constant, so it can't change"), "copy it into a variable: `mut x = …`");
+                    None
+                }
                 None => {
                     self.err(e.span, format!("`{n}` is not defined"), format!("declare it first: `mut {n} = …`"));
                     None

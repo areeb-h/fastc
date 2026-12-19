@@ -1,0 +1,6 @@
+# Aliases (ADR 0116): a module and names bound under other names.
+import lib as geometry
+import lib.{Shape as Form, area as measure, Point}
+fn main() {
+    print(geometry.value(), measure(3))
+}

@@ -23,7 +23,7 @@ impl Lower<'_> {
                 }
                 temp(r)
             }
-            HExprKind::Str(text) => temp(self.def(NTy::Str, Op::Str(text.clone()))),
+            HExprKind::Str(text) => temp(self.def(NTy::Str, Op::Str(text.to_string()))),
             HExprKind::Interp(pieces) => {
                 let mut held = vec![];
                 let out = self.line(&Self::items(pieces), &mut held)?;

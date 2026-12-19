@@ -892,11 +892,12 @@ static inline void *fc_some_ptr(void *p, const char *f, int l) {
  * never makes: the default of a dispatch switch naming every function, and
  * of an entry's match on its own function. Debug builds say where; release
  * builds trap, which keeps one compare and branch before the jump table. */
+#define FC_FN_TAG_INVALID(...) FC_FN_TAG_INVALID_(__VA_ARGS__) /* expands FC_LOC */
 #ifdef FC_DEBUG
-#define FC_FN_TAG_INVALID(f, l, tag) \
+#define FC_FN_TAG_INVALID_(f, l, tag) \
     fc_panic(f, l, "invalid function value tag %u in %s (this is a compiler bug)", (unsigned)(tag), __func__)
 #else
-#define FC_FN_TAG_INVALID(f, l, tag) __builtin_trap()
+#define FC_FN_TAG_INVALID_(f, l, tag) __builtin_trap()
 #endif
 /* Debug builds: a function value holding its entry holds the entry of its
  * tag's function, never another's and never NULL. `entries` is the

@@ -2,6 +2,66 @@
 
 ## Unreleased
 
+## 0.2.10 — 2026-12-19
+
+### Security
+
+- An error reaching the end of `main`, or of a test through `?`, was
+  reported with its fields written out whatever its type, so a type
+  declared `without(Show)` or `without(Log)`, holding a `Secret`, with
+  `visible:` rules, or opaque outside its module could have its fields
+  printed on stderr. It is now reported as `assert … fails` reports it
+  (ADR 0093 T2): written out when its type is `Show` and `Log`, named
+  by its type otherwise, "a value of type T, which can't be shown",
+  each member of a set of errors on its own (ADR 0063).
+
+- The route clash check follows a table for a bounded amount of work:
+  a table of more than 4096 routes, or one whose routes are copied too
+  many times by mounts and locals, is refused with one error at its
+  first route (ADR 0057, amended), as is a program whose tables
+  together need too much work, so checking it ends promptly. Each
+  clashing route is reported once, against the first it clashes with,
+  and past 32 in a table the rest are counted in one error.
+
+### Changed: points the checker proved unreachable stop the program
+
+- The end of a function whose every path returns, and the default of a
+  switch converting one error set's tags to another's, were marked
+  unreachable for the C compiler. They now go through `FC_UNREACHABLE`
+  (`runtime/include/fastc/core.h`): a debug build panics with the
+  function's name, a release build traps, so a mistake in the proof
+  stops the program instead of leaving its behaviour undefined.
+- A program's own name or text spelled `FC_LOC` was rewritten in the
+  generated C, where that word marks a source location: a field or
+  local of that name failed to compile and `print("FC_LOC is {n}")`
+  printed other text. Only the backend's own marker is replaced now.
+- The int -9223372036854775808 was written in the generated C as a
+  literal C has no signed type for, which Clang read as unsigned:
+  comparisons with it gave wrong answers, and `FASTC_STRICT=1` refused
+  the C. It is written `INT64_MIN` now.
+
+### Added: module constants, import aliases and typed lambda parameters (ADR 0116, experimental)
+
+- `const NAME = value` and `const NAME: T = value` at the top level of a
+  module or file, and `export const`: an `int`, `float`, `bool` or `str`
+  computed when compiling from literals, other constants and operators,
+  with the running program's arithmetic, and used as the value in place.
+  Reached as `m.NAME` or through `import m.{NAME}`. Overflow, division by
+  zero, cycles and values that need running are refused at the
+  constant. A chain of constants is computed in either order written,
+  with no deeper stack; a text constant's uses share one copy of it,
+  in the checker and the C; a constant can't be named like a case of a type
+  visible in its module. `fastc symbols --json` lists `constants`.
+- `import a.b as c` and `import a.b.{x as y}` (each member of a group
+  too). A file imports a module whole, or an export, under one name.
+- `(i: int) => i + 1`: every parameter of a lambda may carry a type (all
+  or none), which makes it a function value without an expected type.
+- A pattern names the variants of a sum type whose module is imported
+  whole (`Circle(r)` against `shapes.Shape`), with the exhaustiveness
+  check unchanged.
+- ADR 0005 no longer claims tuple patterns in lambda parameters; they
+  were never implemented.
+
 ### Added: a second target, AArch64, in CI
 
 - `.github/workflows/aarch64.yml` builds and tests on GitHub's ARM
@@ -247,8 +307,14 @@
 ### Changed
 
 - `scripts/install.sh` with `FASTC_VERIFY=attestation` and a GitHub CLI
-  without `gh attestation` (public from 2.49.0) says the CLI is too old
-  and to upgrade it, instead of blaming the archive.
+  that can't run `gh attestation` (public from 2.49.0) says so and to
+  upgrade an older gh, instead of blaming the archive.
+- The gate's check that every environment variable the compiler reads
+  is documented never ran (a quoting mistake made it pass). It runs
+  now; `fastc help` documents `FASTC_WASM_CC`, `FASTC_WASM_LD` and
+  `NO_COLOR` or `TERM=dumb`, and the optimization inventory the
+  research controls `FASTC_LTO`, `FASTC_PARTITION_GROUP` and
+  `FASTC_RESEARCH_FRAME_BOUNDS`.
 
 ## 0.2.9 — 2026-12-16
 

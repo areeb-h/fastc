@@ -20,6 +20,10 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
     if prog.database.is_some() || !prog.predicates.is_empty() {
         return Some("database");
     }
+    // Constants (ADR 0116) are outside SH4 so far.
+    if !prog.consts.is_empty() {
+        return Some("constant");
+    }
     if prog.types.iter().any(|t| matches!(t.body, fastc_syntax::ast::TypeBody::Interface(_))) {
         return Some("interface");
     }

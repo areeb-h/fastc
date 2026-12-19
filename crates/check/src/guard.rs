@@ -79,7 +79,7 @@ impl Checker<'_> {
         let idx = self.known(Known::RouteThrough)?;
         let target = self.instances.id(self.sigs.len(), generic::Target::Fn(idx), vec![state.clone(), inner, outer_errs, errs_ty.clone()]);
         let route = self.known_ty_with(KnownType::Route, vec![state, errs_ty])?;
-        let text = |t: String| HExpr { kind: HExprKind::Str(t), ty: Ty::Str };
+        let text = |t: String| HExpr { kind: HExprKind::Str(t.into()), ty: Ty::Str };
         let args = vec![routes, adapter, text(specs), text(scheme), text(security)];
         Some((HExprKind::Call(target, args), Ty::Array(Box::new(route))))
     }
@@ -210,7 +210,7 @@ impl Checker<'_> {
         };
         let caught = own(self, cx, "route_error", error_of(&errs));
         let deny = |c: &Self, id: LocalId, ty: &Ty| {
-            let scheme = HExpr { kind: HExprKind::Str(scheme.to_string()), ty: Ty::Str };
+            let scheme = HExpr { kind: HExprKind::Str(scheme.to_string().into()), ty: Ty::Str };
             let answer = c.known_call(Known::Denied, vec![HExpr { kind: HExprKind::Local(id), ty: ty.clone() }, scheme], response.clone());
             HStmt { kind: HStmtKind::Return(Some(answer)), line }
         };
