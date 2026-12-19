@@ -19,7 +19,11 @@ fn shift(out: mut [float], src: [float]) {
 
 fn main() {
     mut out = [0.0, 0.0, 0.0, 0.0]
-    mix(out, [1.0, 2.0, 3.0, 4.0], [4.0, 3.0, 2.0, 1.0], [8.0, 8.0, 8.0, 8.0], [16.0, 0.0, 16.0, 0.0])
+    a = [1.0, 2.0, 3.0, 4.0]
+    b = [4.0, 3.0, 2.0, 1.0]
+    c = [8.0, 8.0, 8.0, 8.0]
+    d = [16.0, 0.0, 16.0, 0.0]
+    mix(out, a, b, c, d)
     print(out)
 
     # An alias of the written array keeps its elements.
