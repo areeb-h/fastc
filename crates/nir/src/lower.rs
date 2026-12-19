@@ -4,6 +4,7 @@ use crate::*;
 use fastc_check::hir::{Arith, Builtin, Cmp, Each, HBlock, HExpr, HExprKind, HFn, HHandler, HLambda, HPiece, HProgram, HStmt, HStmtKind, LocalId, Out, Step, Ty};
 use std::collections::HashMap;
 
+mod builtins;
 mod failure;
 mod loops;
 mod values;
@@ -528,6 +529,10 @@ impl Lower<'_> {
             HExprKind::Try(inner) => self.try_value(inner, Some(t))?.expect("a value"),
             HExprKind::Catch { value, bind, handler } => self.catch_value(value, *bind, handler, t)?,
             HExprKind::Each { op, arr, init, lambda } => self.each_value(*op, arr, init.as_deref(), lambda, t)?,
+            HExprKind::Builtin(b, args) => match self.scalar_builtin(*b, args, t)? {
+                Some(r) => r,
+                None => return no(format!("the builtin {b:?}")),
+            },
             other => return no(format!("expression {}", variant(&format!("{other:?}")))),
         })
     }

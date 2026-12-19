@@ -1,0 +1,6 @@
+fn size(n: int) -> int = n.abs()
+
+fn main() {
+    print(size(-5))
+    print(size(-9223372036854775807 - 1))
+}

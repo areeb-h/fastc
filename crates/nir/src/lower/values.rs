@@ -68,6 +68,10 @@ impl Lower<'_> {
                 let Some(regs) = regs else { return no("a record value without every field") };
                 temp(self.def(t, Op::RecNew(regs)))
             }
+            HExprKind::Builtin(b, args) => match self.array_builtin(*b, args, t)? {
+                Some(r) => temp(r),
+                None => return no(format!("the array builtin {b:?}")),
+            },
             other => return no(format!("array expression {}", variant(&format!("{other:?}")))),
         })
     }

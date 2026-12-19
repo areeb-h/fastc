@@ -11,8 +11,8 @@
   arrays of floats and bools, section 11) and slice 5 (strings, section
   12) and slice 6 (records, section 13) and slice 7 (functions that can
   fail, section 14) and slice 8 (`map`, `filter`, `reduce`, `any`,
-  `all` and `print` of several values, section 15) implemented the same
-  way.
+  `all` and `print` of several values, section 15) and the builtins
+  slice (section 16) implemented the same way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -660,6 +660,59 @@ in all. Reach: **61 of 128**, up from 47. The refusals left are led by
 maps (10), builtins not yet lowered (13: `repeat`, `sum`, `sort` and
 others), arrays of types NIR lacks (6), sum type parameters (4),
 `print` of an array (4), tuples (3) and regions (3).
+
+### 16. NB0 builtins: rounding, `abs`, `min`, `max`, `sum`, `contains`, `repeat`, `take` and slices
+
+Section 15 left 13 functions refused at a builtin. This slice lowers, as
+the C backend writes them and with its panic messages:
+
+- **Scalar results:** `trunc`, `ceil`, `floor` and `round` on floats
+  (`FRound`); `abs` on ints, panicking on `i64::MIN` (`IAbs`);
+  `min` and `max` on two ints or two floats, `a` when equal, floats
+  compared as `<` is, so NaN panics (`MinMax`); `sum` of `[int]`, each
+  add checked, and of `[float]`, by the runtime's compensated sum
+  (`ArrSum`); `contains` and `in` on arrays of ints, floats, bools and
+  strings (`ArrHas`).
+- **Array results**, new owned arrays of the argument's type, any
+  element type: `repeat`, `take`, `xs[a..b]` and `xs[a..]` (`ArrRepeat`,
+  `ArrTake`, `ArrSlice`). A slice may share its array's elements (ADR
+  0049); a later store or push copies it first, through the runtime's
+  existing copy-on-write, as in the C backend.
+
+Each operand is borrowed and each result owned, so the verifier's
+ownership rule needed no change; its type rules refuse the sum of a
+non-numeric array, `contains` given a value of another type, and `min`
+or `max` of anything but ints or floats (a new test corrupts lowered
+code each way, and leaks a repeated array). Integer `wrap` stays
+refused: its one use in the examples is on a C `extern` result.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 40 programs (six new:
+`builtins` and five `panic_` programs, one per new panic message), all
+lowered functions behaving as the C backend alone, in release and debug
+builds; in `builtins.fc` all 12 functions. The 7 repository examples
+with a lowered function using these (10 functions, examples with
+`extern` left out) gave the same output both ways, release and debug
+builds with sanitizers and the leak tracker (by hand, once). Reach:
+**71 of 140**, up from 61 of 140 on the same main (the examples grew
+from 128 functions since section 15). The refusals left are led by
+arrays of types NIR lacks (13, mostly `[byte]`), maps (10), tuples (8),
+`print` of an array (5), sum type parameters (4) and regions (3).
+
+**Same output, not the same resources.** With the RI0 counters
+(`-DFC_RESOURCE_METRICS`, GCC `-O1`, the C backend's default profile),
+programs whose functions are now all in NIR, by hand, once:
+
+| Program | Allocations C / NIR | Bytes allocated C / NIR | Retains C / NIR |
+|---|---|---|---|
+| `bench/resources/record_pipeline.fc` | 82 / 82 | 54,708,392 / 65,013,352 | 0 / 20 |
+| `bench/resources/remap.fc` | 2,003 / 2,005 | 8,008,040,096 / 8,396,648,148 | 0 / 1,000 |
+| `bench/k4_allpairs.fc` | 2 / 2 | 32,808 / 131,112 | 0 / 0 |
+
+The retains are the share section 15 adds before a lambda loop over an
+owned array; the bytes come from array growth, not yet traced. Under
+[ADR 0109](0109-resource-aware-computing.md)'s proposed parity rule
+(section 2 above) NIR doesn't pass, and matching output alone didn't
+show it. Closing the gap is its own slice, before maps.
 
 ## Consequences
 

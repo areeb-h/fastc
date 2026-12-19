@@ -85,6 +85,47 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     all(&[*a], NTy::F64)?;
                     want_dst(Some(NTy::F64))?;
                 }
+                Op::FRound(_, a) => {
+                    all(&[*a], NTy::F64)?;
+                    want_dst(Some(NTy::F64))?;
+                }
+                Op::IAbs(a) => {
+                    all(&[*a], NTy::I64)?;
+                    want_dst(Some(NTy::I64))?;
+                }
+                Op::MinMax(_, a, b) => {
+                    if !matches!(ty(*a), NTy::I64 | NTy::F64) {
+                        return bad(format!("{at}: min or max of {:?}", ty(*a)));
+                    }
+                    all(&[*b], ty(*a))?;
+                    want_dst(Some(ty(*a)))?;
+                }
+                Op::ArrSum(a) => {
+                    let e = arr(*a)?;
+                    if !matches!(e, NTy::I64 | NTy::F64) {
+                        return bad(format!("{at}: the sum of an array of {e:?}"));
+                    }
+                    want_dst(Some(e))?;
+                }
+                Op::ArrHas(a, x) => {
+                    let e = arr(*a)?;
+                    if !matches!(e, NTy::I64 | NTy::F64 | NTy::Bool | NTy::Str) {
+                        return bad(format!("{at}: contains on an array of {e:?}"));
+                    }
+                    all(&[*x], e)?;
+                    want_dst(Some(NTy::Bool))?;
+                }
+                Op::ArrRepeat(a, n) | Op::ArrTake(a, n) => {
+                    arr(*a)?;
+                    all(&[*n], NTy::I64)?;
+                    want_dst(Some(ty(*a)))?;
+                }
+                Op::ArrSlice(a, lo, hi) => {
+                    arr(*a)?;
+                    all(&[*lo], NTy::I64)?;
+                    all(&hi.iter().copied().collect::<Vec<_>>(), NTy::I64)?;
+                    want_dst(Some(ty(*a)))?;
+                }
                 Op::IntToFloat(a) => {
                     all(&[*a], NTy::I64)?;
                     want_dst(Some(NTy::F64))?;
@@ -342,6 +383,9 @@ pub fn used(op: &Op) -> Vec<Reg> {
         Op::Copy(a) | Op::Neg(a, _) | Op::BitNot(a) | Op::Not(a) | Op::PrintInt(_, a) | Op::Print(_, a) => vec![*a],
         Op::FNeg(a) | Op::FAbs(a) | Op::FSqrt(a) | Op::IntToFloat(a) | Op::FloatToInt(a) => vec![*a],
         Op::FBin(_, a, b) => vec![*a, *b],
+        Op::FRound(_, a) | Op::IAbs(a) | Op::ArrSum(a) => vec![*a],
+        Op::MinMax(_, a, b) | Op::ArrHas(a, b) | Op::ArrRepeat(a, b) | Op::ArrTake(a, b) => vec![*a, *b],
+        Op::ArrSlice(a, lo, hi) => [Some(*a), Some(*lo), *hi].into_iter().flatten().collect(),
         Op::ArrShare(a) | Op::Move(a) | Op::Release(a) => vec![*a],
         Op::ArrPush(a, v) => vec![*a, *v],
         Op::ArrSet(a, i, v, _, _) => vec![*a, *i, *v],

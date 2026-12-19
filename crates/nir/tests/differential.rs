@@ -885,3 +885,54 @@ fn the_verifier_refuses_an_early_exit_that_leaks() {
     let e = verify(&g, &prog).expect_err("an element leaked by `any`");
     assert!(e.0.contains("holding"), "{}", e.0);
 }
+
+/// The builtins' types and ownership are checked: each corruption below
+/// is refused.
+#[test]
+fn the_verifier_refuses_builtin_errors() {
+    use fastc_nir::NTy;
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "builtins").unwrap();
+    let prog = front(&source, "builtins.fc");
+    let lowered = |name: &str| {
+        let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+        let f = lower(&prog, index).unwrap();
+        verify(&f, &prog).unwrap();
+        f
+    };
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+
+    // A repeated array never released.
+    let f = lowered("grow");
+    let mut g = f.clone();
+    let r = fresh(&mut g, NTy::ArrI64);
+    let (b, i) = find(&g, |op| matches!(op, Op::ArrRepeat(..)))[0];
+    let Op::ArrRepeat(a, n) = g.blocks[b].insts[i].op else { unreachable!() };
+    g.blocks[b].insts.insert(i, inst(r, Op::ArrRepeat(a, n)));
+    refuse(g, "a repeated array leaked", "leak");
+
+    // A slice whose result type isn't its array's.
+    let f = lowered("middle");
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| matches!(op, Op::ArrSlice(..)))[0];
+    let r = fresh(&mut g, NTy::ArrF64);
+    g.blocks[b].insts[i].dst = Some(r);
+    refuse(g, "a slice of another type", "result");
+
+    let f = lowered("has");
+    let (xs, ss, name) = (f.params[0], f.params[3], f.params[4]);
+    // The sum of strings; contains with a value of another type; the
+    // min of two strings.
+    for (op, dst, what, says) in [
+        (Op::ArrSum(ss), NTy::I64, "a sum of strings", "the sum of an array of Str"),
+        (Op::ArrHas(ss, xs), NTy::Bool, "contains given an array", "expected Str"),
+        (Op::MinMax(false, name, name), NTy::Str, "the min of strings", "min or max of Str"),
+    ] {
+        let mut g = f.clone();
+        let r = fresh(&mut g, dst);
+        g.blocks[0].insts.insert(0, inst(r, op));
+        refuse(g, what, says);
+    }
+}

@@ -1,0 +1,6 @@
+fn total(xs: [int]) -> int = xs.sum()
+
+fn main() {
+    print(total([1, 2]))
+    print(total([9223372036854775807, 1]))
+}

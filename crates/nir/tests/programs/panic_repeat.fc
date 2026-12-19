@@ -1,0 +1,6 @@
+fn grow(xs: [int], n: int) -> [int] = xs.repeat(n)
+
+fn main() {
+    print(grow([1], 2).count())
+    print(grow([1], -1).count())
+}

@@ -46,7 +46,9 @@
 //! jump or a block, on those calls and on `s.to_int()` ([`Term::Split`],
 //! [`Op::TakeOk`], [`Op::TakeErr`]). Slice 8 adds `map`, `filter`,
 //! `reduce`, `any` and `all` with a lambda, as checked loops, and `print`
-//! of several values. Anything else is refused with a reason, and that
+//! of several values. The builtins slice adds rounding, `abs`, `min`,
+//! `max`, `sum`, `contains`, `repeat`, `take` and array slices
+//! ([`Op::FRound`] to [`Op::ArrSlice`]). Anything else is refused with a reason, and that
 //! function stays on the C backend.
 //!
 //! # Ownership
@@ -277,6 +279,27 @@ pub enum CmpOp {
     Ge,
 }
 
+/// The float rounding functions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rounding {
+    Trunc,
+    Ceil,
+    Floor,
+    Round,
+}
+
+impl Rounding {
+    /// The C function.
+    pub fn c(self) -> &'static str {
+        match self {
+            Rounding::Trunc => "trunc",
+            Rounding::Ceil => "ceil",
+            Rounding::Floor => "floor",
+            Rounding::Round => "round",
+        }
+    }
+}
+
 /// Whether an operation that can panic still needs its runtime check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Check {
@@ -326,6 +349,26 @@ pub enum Op {
     FloatToInt(Reg),
     FAbs(Reg),
     FSqrt(Reg),
+    /// `x.trunc()`, `ceil`, `floor` or `round`: C's function of that name.
+    FRound(Rounding, Reg),
+    /// `n.abs()`: panics on `i64::MIN`, with the C backend's message.
+    IAbs(Reg),
+    /// `a.min(b)` (false) or `a.max(b)` (true) on two ints or two floats:
+    /// `a` when they are equal; floats compare as `<` does, so NaN panics.
+    MinMax(bool, Reg, Reg),
+    /// `xs.sum()` of an `[int]` (each add checked) or a `[float]` (the
+    /// runtime's compensated sum, as the C backend's).
+    ArrSum(Reg),
+    /// `xs.contains(x)` and `x in xs`: true when an element `==` x. Ints,
+    /// floats, bools and strings only.
+    ArrHas(Reg, Reg),
+    /// `xs.repeat(n)`: a new owned array of the same type.
+    ArrRepeat(Reg, Reg),
+    /// `xs.take(n)`: the first n elements, or all; a new owned array.
+    ArrTake(Reg, Reg),
+    /// `xs[a..b]`, or `xs[a..]` without the end: an owned array that may
+    /// share xs's elements (ADR 0049); a later store copies it first.
+    ArrSlice(Reg, Reg, Option<Reg>),
     /// A string literal: an owned reference to a string that is never
     /// freed (releasing it does nothing).
     Str(String),

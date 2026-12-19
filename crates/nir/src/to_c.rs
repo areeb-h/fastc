@@ -219,6 +219,31 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram) -> String {
         Op::FloatToInt(a) => format!("fc_to_int({a}, {at})"),
         Op::FAbs(a) => format!("fabs({a})"),
         Op::FSqrt(a) => format!("sqrt({a})"),
+        Op::FRound(r, a) => format!("{}({a})", r.c()),
+        Op::IAbs(a) => format!("fc_iabs({a}, {at})"),
+        // Each side once (they are registers), `a` when equal, as the C
+        // backend's `min` and `max`.
+        Op::MinMax(max, a, b) => {
+            let take_b = match (f.ty(*a), max) {
+                (NTy::F64, false) => format!("fc_flt({b}, {a}, {at})"),
+                (NTy::F64, true) => format!("fc_fgt({b}, {a}, {at})"),
+                (_, false) => format!("{b} < {a}"),
+                (_, true) => format!("{b} > {a}"),
+            };
+            format!("({take_b} ? {b} : {a})")
+        }
+        Op::ArrSum(a) if el(a) == NTy::F64 => format!("fc_arr_sum_float({a})"),
+        Op::ArrSum(a) => format!("fc_arr_sum_int({a}, {at})"),
+        Op::ArrHas(a, x) => {
+            let t = et(a);
+            let e = format!("(({t} *){a}->data)[hi]");
+            let eq = if el(a) == NTy::Str { format!("fc_str_eq({e}, {x})") } else { format!("{e} == {x}") };
+            format!("({{ bool has = false; for (size_t hi = 0; hi < {a}->len; hi++) if ({eq}) {{ has = true; break; }} has; }})")
+        }
+        Op::ArrRepeat(a, n) => format!("fc_arr_repeat({a}, {n}, {at})"),
+        Op::ArrTake(a, n) => format!("fc_arr_take({a}, {n}, {at})"),
+        Op::ArrSlice(a, lo, Some(hi)) => format!("fc_arr_slice({a}, {lo}, {hi}, {at})"),
+        Op::ArrSlice(a, lo, None) => format!("fc_arr_slice_from({a}, {lo}, {at})"),
         Op::Print(fd, a) => format!(
             "{{ FcBuf pb = {{0}}; pb.ptr = pb.small; pb.cap = sizeof pb.small; {} fc_out_line(&pb, {fd}); }}",
             fmt_into("pb", *a, f.ty(*a), None)

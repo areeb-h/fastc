@@ -1,0 +1,100 @@
+# Builtins: rounding, abs, min and max, sum, contains, repeat, take and
+# slices, over ints, floats, bools, strings and records.
+
+type P(x: int, name: str)
+
+fn rounded(v: float) -> float {
+    return v.round() + v.floor() * 10.0 + v.ceil() * 100.0 + v.trunc() * 1000.0
+}
+
+fn spread(a: int, b: int) -> int {
+    return (a - b).abs() + a.min(b) * 100 + a.max(b) * 10000
+}
+
+fn fspread(a: float, b: float) -> float {
+    return a.min(b) - a.max(b)
+}
+
+fn totals(xs: [int], ys: [float]) -> float {
+    return xs.sum().to_float() + ys.sum()
+}
+
+fn has(xs: [int], fs: [float], bs: [bool], ss: [str], name: str) -> int {
+    mut n = 0
+    if xs.contains(3) {
+        n = n + 1
+    }
+    if 2.5 in fs {
+        n = n + 10
+    }
+    if bs.contains(false) {
+        n = n + 100
+    }
+    if ss.contains(name) {
+        n = n + 1000
+    }
+    if ss.contains("x{name}") {
+        n = n + 10000
+    }
+    return n
+}
+
+fn grow(xs: [int], n: int) -> [int] {
+    return xs.repeat(n)
+}
+
+fn names(ps: [P], n: int) -> [str] {
+    mut out: [str] = []
+    for p in ps.take(n) {
+        out.push(p.name)
+    }
+    return out
+}
+
+fn middle(xs: [int]) -> [int] {
+    return xs[1..xs.count() - 1]
+}
+
+fn changed(xs: [int]) -> int {
+    # A store into a slice copies it first: xs is unchanged.
+    mut s = xs[2..]
+    s[0] = 100
+    return s[0] + xs[2]
+}
+
+fn long_slice(n: int) -> int {
+    # Large enough that the runtime shares the elements, not copies them.
+    big = [7].repeat(n)
+    mut s = big[3..n - 3]
+    s[0] = 1
+    s.push(2)
+    return s.count() + s[0] + s[s.count() - 1] + big[3]
+}
+
+fn words(ss: [str]) -> [str] = ss[1..].repeat(2)
+
+fn main() {
+    print(rounded(2.5))
+    print(rounded(-2.5))
+    print(spread(3, 9))
+    print(spread(-4, -4))
+    print(fspread(1.5, -0.25))
+    print(totals([1, 2, 3], [0.1, 0.2, 0.3]))
+    print(totals([], []))
+    print(has([1, 3], [2.5], [true], ["a", "xa"], "a"))
+    print(has([], [], [], [], "a"))
+    print(grow([1, 2], 3).count())
+    print(grow([1, 2], 0).count())
+    print(grow([], 5).count())
+    ps = [P(x: 1, name: "one"), P(x: 2, name: "two"), P(x: 3, name: "three")]
+    for s in names(ps, 2) {
+        print(s)
+    }
+    print(names(ps, 10).count())
+    print(middle([1, 2, 3, 4, 5]).sum())
+    print(changed([1, 2, 3, 4]))
+    print(long_slice(100))
+    for w in words(["a", "b", "c"]) {
+        print(w)
+    }
+}

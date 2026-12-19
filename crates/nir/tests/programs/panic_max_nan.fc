@@ -1,0 +1,7 @@
+fn top(a: float, b: float) -> float = a.max(b)
+
+fn main() {
+    print(top(1.0, 2.0))
+    zero = 0.0
+    print(top(1.0, zero / zero))
+}

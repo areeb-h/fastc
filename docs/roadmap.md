@@ -272,7 +272,8 @@ Next:
 - the rest of ADR 0110 (bytes and numeric arrays);
 - C2 scheduler and HTTP integration, followed by C4 and C3 under ADR 0107;
 - HTTP hardening tests and per-worker output budgets;
-- PG2, DB7, T4 (pending ADR 0101's acceptance), SH4c/SH4d, NB0 builtins.
+- PG2, DB7, T4 (pending ADR 0101's acceptance), SH4c/SH4d, NB0 builtins
+  (done on a branch, 2026-12-19: ADR 0096 section 16).
 
 ## Progress at v0.2.8 (2026-12-16)
 
@@ -459,7 +460,11 @@ program left the count when it began importing a module). The eighth
 (section 15) adds `map`, `filter`, `reduce`, `any` and `all` as checked
 loops and `print` of several values; 61 of 128. Without the C backend's
 fusion and reuse in place, NIR's loops ran up to about 1.5× slower where
-those apply (informal).
+those apply (informal). The builtins slice (section 16) adds rounding,
+`abs`, `min`, `max`, `sum`, `contains`, `repeat`, `take` and slices; 71 of
+140 (the examples grew). Output matches, but resource counts don't yet:
+more bytes allocated and retains than the C backend on the resource
+benchmarks, which ADR 0109's proposed parity rule would refuse.
 NB-B ([ADR 0104](adr/0104-parallel-release-builds.md)) measured splitting a
 program's C into parallel units (3.2 s at four units, but its programs ran
 5–8% slower) against GCC's own parallel link-time optimization (2.65 s, no
