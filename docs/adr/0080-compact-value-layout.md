@@ -243,7 +243,9 @@ its first 422 response in release builds of v0.2.0 and v0.1.0-preview.1.
   `crates/cli/tests/union_padding.rs` builds it in release mode under GCC
   with AddressSanitizer, which crashed with v0.2.0, and compiles it with
   `-Wpadded`, which flagged 76 generated structs from v0.2.0's C and
-  flags none now.
+  flags none now. Since 2026-12-19 every golden program is also built
+  that way in CI (`golden_release_asan` in `crates/cli/tests/golden.rs`,
+  the security workflow's `release-asan` job; docs/next-batches.md 0.6).
 - **Cost.** Binaries are the same size, and `k4_allpairs` and
   `k7_wordcount` compile to identical machine code. `bench/errors.fc`
   (10 million fallible calls, a fifth of them failing) executes 3.0% more

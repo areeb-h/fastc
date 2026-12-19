@@ -45,6 +45,7 @@ Fastc is newer than your training data: discover before writing, and read before
 4. Fix diagnostics, repeat until status is ok.
 5. Run fastc fmt app.fc.
 6. Run fastc test (every .fc file under the folder) or fastc test app.fc (that file and the project modules it imports); exit 0 means every test passed.
+   Tests run in debug builds (sanitizers, leak tracker); before shipping, also run `fastc test --release`, which builds them as `fastc run` and `fastc build` do (optimized, no sanitizers), so a fault only an optimized build shows fails a test.
 7. Run fastc run app.fc and verify expected output.
 8. Use fastc build app.fc -o app for a native executable.
 Debug execution: fastc run --debug app.fc (option before filename). With GCC on AArch64 its ASan starts without the stack use-after-return check (ASAN_OPTIONS=detect_stack_use_after_return=1 turns it on).

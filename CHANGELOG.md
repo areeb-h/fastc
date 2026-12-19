@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Testing
+
+- Every golden program is also built in release mode with its C and the
+  runtime compiled by GCC with AddressSanitizer, and must meet the same
+  expectations (`golden_release_asan` in `crates/cli/tests/golden.rs`,
+  ignored by default; the security workflow's new `release-asan` job runs
+  it on every pull request and on `main`). Only `union_padding` was built
+  that way before. The guide's Workflow now says to run
+  `fastc test --release` before shipping.
+
 ### Editor and install
 
 - The release workflow builds the VS Code extension, `fastc-language.vsix`,

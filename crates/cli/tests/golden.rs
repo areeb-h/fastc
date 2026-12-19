@@ -10,7 +10,9 @@
 //!
 //! Each program runs twice: a debug build (AddressSanitizer + UBSan + leak
 //! tracker, generated C compiled with -Wall -Wextra -Werror) and a release
-//! build at -O3. Both must match the same expectations.
+//! build at -O3. Both must match the same expectations. `golden_release_asan`
+//! (ignored by default; CI runs it on its own) runs each once more as a
+//! release build compiled by GCC with AddressSanitizer.
 
 #[path = "support/session.rs"]
 mod session;
@@ -66,6 +68,11 @@ fn fastc_with_layout(args: &[&str], strict: bool, symbolic: Option<&str>, predic
     fastc_with_direct_tune(args, strict, symbolic, predicate, simd, wide, modes, (layout, "0"))
 }
 
+/// `fastc(args, true)` with `env` set too.
+fn fastc_env(args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
+    fastc_with_env(args, true, None, "0", "0", "0", ("0", "0", "0", "0"), ("0", "0"), env)
+}
+
 /// How long a compiler run may take before it counts as hung.
 const HANG_SECS: u64 = 600;
 
@@ -96,6 +103,11 @@ impl Drop for Slot {
 
 #[allow(clippy::too_many_arguments)]
 fn fastc_with_direct_tune(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str, simd: &str, wide: &str, modes: (&str, &str, &str, &str), layout_tune: (&str, &str)) -> Output {
+    fastc_with_env(args, strict, symbolic, predicate, simd, wide, modes, layout_tune, &[])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fastc_with_env(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str, simd: &str, wide: &str, modes: (&str, &str, &str, &str), layout_tune: (&str, &str), env: &[(&str, &std::ffi::OsStr)]) -> Output {
     let (max, mask, unroll, narrow) = modes;
     let (layout, tune) = layout_tune;
     let root = root();
@@ -114,6 +126,7 @@ fn fastc_with_direct_tune(args: &[&str], strict: bool, symbolic: Option<&str>, p
         .args(args);
     cmd.env("FASTC_STRICT", if strict { "1" } else { "0" });
     cmd.env("FASTC_SYMBOLIC", symbolic.unwrap_or("0"));
+    cmd.envs(env.iter().copied());
     // At most one compiler run per CPU across every test of this binary
     // (the goldens and the oracle run side by side), so the timeout below
     // measures the run, not its wait for a CPU.
@@ -160,8 +173,45 @@ fn read(p: &Path) -> Option<String> {
     std::fs::read_to_string(p).ok()
 }
 
+/// How the golden programs are built and run.
+#[derive(Clone, Copy)]
+enum Suite<'a> {
+    /// A debug build and a release build; `.err` programs are checked.
+    Both,
+    /// Only a release build, its C and the runtime compiled by this `CC`
+    /// (GCC with AddressSanitizer), and its own cache.
+    ReleaseAsan { cc: &'a Path, cache: &'a Path },
+}
+
 #[test]
 fn golden() {
+    run_goldens(Suite::Both);
+}
+
+/// docs/next-batches.md 0.6: a fault only GCC's optimizer exposes, as the
+/// error union v0.2.0's release builds corrupted (ADR 0080 amendment), is
+/// missed by the debug build and is silent in a plain release build. Every
+/// golden program is built as `fastc run` builds it, its C and the runtime
+/// compiled with `gcc -fsanitize=address`, and must meet the same
+/// expectations. Leaks are the debug build's check. As long again as the
+/// suite's release half, so CI runs it as a job of its own:
+/// `cargo test --release -p fastc --test golden -- --ignored golden_release_asan`.
+#[test]
+#[cfg(unix)]
+#[ignore = "a CI job of its own: release builds under GCC and AddressSanitizer"]
+fn golden_release_asan() {
+    use std::os::unix::fs::PermissionsExt;
+    let gcc = Command::new("gcc").arg("--version").output().is_ok_and(|o| o.status.success());
+    assert!(gcc, "gcc is needed: the faults this looks for are GCC's");
+    let dir = test_cache().join("release-asan");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cc = dir.join("cc");
+    std::fs::write(&cc, "#!/bin/sh\nexec gcc -fsanitize=address -fno-omit-frame-pointer \"$@\"\n").unwrap();
+    std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    run_goldens(Suite::ReleaseAsan { cc: &cc, cache: &dir.join("cache") });
+}
+
+fn run_goldens(suite: Suite) {
     let dir = root().join("tests/golden");
     let mut names: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
@@ -193,7 +243,7 @@ fn golden() {
             loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(name) = names.get(i) else { break done };
-                done.push((i, golden_case(&dir, name)));
+                done.push((i, golden_case(&dir, name, suite)));
             }
         })).collect();
         handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
@@ -205,12 +255,16 @@ fn golden() {
 }
 
 /// The failures of one golden program, checked against its expectations.
-fn golden_case(dir: &Path, name: &str) -> Vec<String> {
+fn golden_case(dir: &Path, name: &str, suite: Suite) -> Vec<String> {
     let mut failures = Vec::new();
     let rel = format!("tests/golden/{name}.fc");
     let file = |ext: &str| dir.join(format!("{name}.{ext}"));
 
     if let Some(expected) = read(&file("err")) {
+        // A compile error doesn't depend on the C compiler.
+        if let Suite::ReleaseAsan { .. } = suite {
+            return failures;
+        }
         let out = fastc(&["check", &rel], false);
         let stderr = String::from_utf8_lossy(&out.stderr);
         if expected.lines().all(|l| l.is_empty()) {
@@ -245,11 +299,19 @@ fn golden_case(dir: &Path, name: &str) -> Vec<String> {
         .map(|s| s.trim().parse().unwrap())
         .unwrap_or(0);
     let want_err = read(&file("stderr"));
-    for (mode, args) in [
-        ("debug", vec!["run", "--debug", &rel]),
-        ("release", vec!["run", &rel]),
-    ] {
-        let out = fastc(&args, true);
+    let modes = match suite {
+        Suite::Both => vec![("debug", vec!["run", "--debug", rel.as_str()]), ("release", vec!["run", rel.as_str()])],
+        Suite::ReleaseAsan { .. } => vec![("release, GCC and ASan", vec!["run", rel.as_str()])],
+    };
+    for (mode, args) in modes {
+        let out = match suite {
+            Suite::Both => fastc(&args, true),
+            Suite::ReleaseAsan { cc, cache } => fastc_env(&args, &[
+                ("CC", cc.as_os_str()),
+                ("FASTC_CACHE", cache.as_os_str()),
+                ("ASAN_OPTIONS", "detect_leaks=0".as_ref()),
+            ]),
+        };
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         if stdout != want_out {

@@ -113,7 +113,8 @@ Treat as hostile, and bound in size, depth and count:
 - `.github/workflows/security.yml` runs on every pull request and on
   `main`: `scripts/security-lint.py` (actions pinned by SHA, scoped
   permissions, no untrusted `${{ }}` in scripts, no outside crates,
-  installer checks), Clippy, the runtime under ASan and UBSan, the
+  installer checks), Clippy, the runtime under ASan and UBSan, every
+  golden program as a release build compiled by GCC with ASan, the
   ownership, block, region and fusion suites in a debug compiler,
   generated ownership comparisons and rejection diagnostics, the std
   boundary suites, HTTP parser fuzz, JSON mutations, cryptographic
