@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.2.11 — 2026-12-19
+
+### Security
+
+- A function value made from a lambda that reads a `mut` parameter
+  (ADR 0073) read the parameter through the caller's variable instead of
+  the copy taken when the value was made (ADR 0008 point 4), so a value
+  stored, returned or kept in an array or map past the call that made it
+  could read memory that no longer held the parameter. It now holds its
+  copy, as for any other variable. Golden `fn_values_captures`.
+
 ### Changed: batch 5 of Preview, generics, interfaces and function values (ADR 0119, ADR 0070)
 
 - 7 items are Preview: generic functions, generic types, explicit type

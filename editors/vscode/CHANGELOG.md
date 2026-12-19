@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.14.0 (with Fastc 0.2.11)
+
 - `auto` compiler search also tries `~/.local/bin/fastc`, where
   `scripts/install.sh` puts the compiler, when no `fastc` is on PATH (VS Code
   started from a desktop menu often has a PATH without `~/.local/bin`).
