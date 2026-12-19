@@ -500,7 +500,8 @@ name outside the view is a 400, and `encode_only(value, names)` does the same wi
 `sealed` and `opaque` (Preview, ADR 0062) go after a type's fields, before `json(…)`:
 outside its module (its file) a `sealed` type isn't built, spread into, changed with `with` or field by field,
 or decoded (decoding follows std.json's level), unless `json(check: valid)` names its module's `fn valid(m: Money) -> str?`, whose
-reason refuses a decoded one (a 400 for a body); an `opaque` type isn't read, matched on its fields,
+reason refuses a decoded one (a 400 for a body), or `-> Refusal?` (std.json's `Refusal(field:, message:)`) to
+name the input refused, so a form's `JsonError` says `qty: must be at least 1`; an `opaque` type isn't read, matched on its fields,
 spread from or converted to or from JSON, and prints as `T(…)`. `type Tag(text: str) sealed literal` (Preview):
 where a Tag is expected, a string literal without `{…}` holes makes one in any module; a `str` value or a
 string with holes is refused, so text built at run time goes through a function of its module. std.secret's `Secret` is

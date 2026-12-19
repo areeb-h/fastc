@@ -437,10 +437,11 @@ impl Writer<'_> {
                 let (id, fields) = self.object(&node, r, 0);
                 let values = self.field_values(r, 0, id, &fields.ty, &node);
                 let value = inline(id, fields, HExpr { kind: HExprKind::Record { spread: None, fields: values }, ty: ty.clone() });
-                let Some(check) = self.d.shapes.get(&r.id).and_then(|s| s.check) else { return value };
+                let Some((check, gives)) = self.d.shapes.get(&r.id).and_then(|s| Some((s.check?, s.check_gives.clone()?))) else { return value };
                 let v = self.local("checked", &ty);
-                let reason = HExpr { kind: HExprKind::Call(check, vec![local(v, &ty)]), ty: Ty::Opt(Box::new(Ty::Str)) };
-                let checked = self.helper(Known::NodeChecked, vec![local(v, &ty), reason, node], vec![ty.clone()]);
+                let known = if gives == Ty::Opt(Box::new(Ty::Str)) { Known::NodeChecked } else { Known::NodeRefused };
+                let reason = HExpr { kind: HExprKind::Call(check, vec![local(v, &ty)]), ty: gives };
+                let checked = self.helper(known, vec![local(v, &ty), reason, node], vec![ty.clone()]);
                 inline(v, value, checked)
             }
             Ty::Sum(r) => {
@@ -596,9 +597,10 @@ impl Writer<'_> {
         let rec = self.local("record", t);
         out.push(stmt(HStmtKind::Let { local: rec, value: HExpr { kind: HExprKind::Record { spread: None, fields: values }, ty: t.clone() } }));
         let mut result = l(rec, t);
-        if let Some(check) = shape.as_ref().and_then(|sh| sh.check) {
-            let reason = HExpr { kind: HExprKind::Call(check, vec![l(rec, t)]), ty: Ty::Opt(Box::new(Ty::Str)) };
-            result = self.helper(Known::ReadChecked, vec![l(rec, t), reason, at.clone()], vec![t.clone()]);
+        if let Some((check, gives)) = shape.as_ref().and_then(|sh| Some((sh.check?, sh.check_gives.clone()?))) {
+            let known = if gives == Ty::Opt(Box::new(Ty::Str)) { Known::ReadChecked } else { Known::ReadRefused };
+            let reason = HExpr { kind: HExprKind::Call(check, vec![l(rec, t)]), ty: gives };
+            result = self.helper(known, vec![l(rec, t), reason, at.clone()], vec![t.clone()]);
         }
         out.push(stmt(HStmtKind::Return(Some(HExpr { kind: HExprKind::Tuple(vec![result, l(i, &int_ty)]), ty: Ty::Tuple(vec![t.clone(), int_ty]) }))));
         out

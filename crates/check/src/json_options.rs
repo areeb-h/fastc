@@ -18,6 +18,9 @@ pub(crate) struct JsonShape {
     /// `check: f`, called on each decoded value, refusing it with the
     /// reason it gives (ADR 0062 section 1).
     pub check: Option<usize>,
+    /// What `check` gives: `str?`, or std.json's `Refusal?`, which names
+    /// the field it refuses.
+    pub check_gives: Option<Ty>,
 }
 
 /// A function deciding whether a viewer is sent a field, or may set it.
@@ -62,7 +65,10 @@ impl Checker<'_> {
                         self.err(*span, format!("`{w}` isn't a case"), "the cases are `snake`, `camel`, `pascal` and `kebab`");
                     }
                 }
-                ("check", ast::JsonValue::Word(w, span)) => shape.check = self.json_check(id, t, module, w, *span, lookup),
+                ("check", ast::JsonValue::Word(w, span)) => {
+                    shape.check = self.json_check(id, t, module, w, *span, lookup);
+                    shape.check_gives = shape.check.map(|f| self.sigs[f].ret.clone());
+                }
                 ("skip", ast::JsonValue::Names(names)) => skip.extend(names.iter().cloned()),
                 ("rename", ast::JsonValue::Renames(pairs)) => rename.extend(pairs.iter().cloned()),
                 ("visible", ast::JsonValue::Rules(rules)) => visible.extend(rules.iter().cloned()),
@@ -117,9 +123,10 @@ impl Checker<'_> {
 
 impl Checker<'_> {
     /// `check: name`: a function of the type's module taking one and
-    /// giving the reason it's refused, or `none`.
+    /// giving the reason it's refused, or `none`: a `str`, or std.json's
+    /// `Refusal`, which names the field.
     fn json_check(&mut self, id: usize, t: &ast::TypeDecl, module: usize, name: &str, span: Span, lookup: &dyn Fn(usize, &str) -> Option<usize>) -> Option<usize> {
-        let shape = format!("write `fn {name}(value: {}) -> str?`, giving the reason a decoded one is refused", t.name);
+        let shape = format!("write `fn {name}(value: {}) -> str?`, giving the reason a decoded one is refused, or `-> json.Refusal?` to name the field it refuses", t.name);
         if !t.generics.is_empty() || matches!(t.body, ast::TypeBody::Sum(_)) {
             self.err(span, "`check` is for records without type parameters", "check the fields' own types instead");
             return None;
@@ -130,7 +137,8 @@ impl Checker<'_> {
         };
         let sig = &self.sigs[func];
         let takes = matches!(sig.params.as_slice(), [(_, Ty::Record(r))] if r.id == id);
-        if !takes || sig.ret != Ty::Opt(Box::new(Ty::Str)) || sig.errs.is_some() {
+        let refusal = matches!(&sig.ret, Ty::Opt(r) if self.is_known_type(r, crate::builtins::KnownType::Refusal));
+        if !takes || (sig.ret != Ty::Opt(Box::new(Ty::Str)) && !refusal) || sig.errs.is_some() {
             self.err(span, format!("`{name}` doesn't check a decoded {}", t.name), shape);
             return None;
         }

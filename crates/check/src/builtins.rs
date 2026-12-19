@@ -12,7 +12,7 @@ pub(crate) enum Known {
     Encode, EncodeFor, EncodeOnly, EncodeOnlyFor, JsonText, JsonKeys, JsonKeysFor, RefusedKeys, OptionFields, OptionHelp,
     FromNode, Decode, DecodeFor, FloatJson, Quote, BytesJson, ItemsJson, Wanted, ShownKeys, NodeInt,
     NodeFloat, NodeBool, NodeStr, NodeBytes, NodeArray, NodeOptional, NodeMap, NodeItems,
-    NodeChecked, NodeTag, NodeVariant, NodeKnownFields, NodeFields, NodeFieldOrNull, NodeField,
+    NodeChecked, NodeRefused, NodeTag, NodeVariant, NodeKnownFields, NodeFields, NodeFieldOrNull, NodeField,
     NodeHas, ArrayJson, OptionalJson, MapJson, PresentJson, ArrayJsonFor, OptionalJsonFor,
     MapJsonFor, PresentJsonFor, ArrayOnlyJson, OptionalOnlyJson, ArrayOnlyJsonFor,
     OptionalOnlyJsonFor, PresentMembersJson, MembersJson, NodeI8, NodeI16, NodeI32, NodeByte,
@@ -24,7 +24,7 @@ pub(crate) enum Known {
     Delete, Query, Files, OpenApi, Serve, LogDebug, LogInfo, LogWarn, LogError,
     LogEnabled, LogSkip, Reveal, DecodeForm, DecodeFormFor, ReadForm, ReadFormFor, ActionRead,
     ActionReadFor, ReadValue, ReadInt, ReadFloat, ReadBool, ReadStr, ReadOptional, ReadArray, ReadTree,
-    ReadOpen, ReadEmpty, ReadKey, ReadNext, ReadSeen, ReadMiss, ReadNeed, ReadChecked, PlainEnd, ReadSkip, SkipStr, SkipOptional, SkipArray, ReadAll, ReadUnseen,
+    ReadOpen, ReadEmpty, ReadKey, ReadNext, ReadSeen, ReadMiss, ReadNeed, ReadChecked, ReadRefused, PlainEnd, ReadSkip, SkipStr, SkipOptional, SkipArray, ReadAll, ReadUnseen,
     MemoryAlloc, MemoryFree, MemoryToArray, MemorySize, ScratchMark, ScratchPush, ScratchTake,
     TaskCall, TaskLast, TaskResume, TaskCancel, TaskDue, TaskExpired, TaskWait, TaskCount,
     SqlBlock, ParamInt, ParamU64, ParamFloat, ParamBool, ParamText, ParamBlob, ParamNull,
@@ -35,7 +35,7 @@ pub(crate) enum Known {
 /// A std type the compiler knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum KnownType {
-    Response, Request, Route, Cookie, Header, Bearer, AuthError, Body, Secret, Block, Uuid,
+    Response, Request, Route, Cookie, Header, Bearer, AuthError, Body, Secret, Block, Uuid, Refusal,
 }
 
 /// Who writes a known function's body.
@@ -53,7 +53,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 214] = [
+const FUNCTIONS: [Entry; 216] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -81,6 +81,7 @@ const FUNCTIONS: [Entry; 214] = [
     Entry(Known::ReadMiss, "json", "read_miss", 1, Std),
     Entry(Known::ReadNeed, "json", "read_need", 2, Std),
     Entry(Known::ReadChecked, "json", "read_checked", 3, Std),
+    Entry(Known::ReadRefused, "json", "read_refused", 3, Std),
     Entry(Known::PlainEnd, "json", "plain_end", 2, Compiler),
     Entry(Known::ReadSkip, "json", "read_skip", 4, Compiler),
     Entry(Known::SkipStr, "json", "skip_str", 3, Std),
@@ -108,6 +109,7 @@ const FUNCTIONS: [Entry; 214] = [
     Entry(Known::NodeMap, "json", "node_map", 1, Std),
     Entry(Known::NodeItems, "json", "node_items", 2, Std),
     Entry(Known::NodeChecked, "json", "node_checked", 3, Std),
+    Entry(Known::NodeRefused, "json", "node_refused", 3, Std),
     Entry(Known::NodeTag, "json", "node_tag", 1, Std),
     Entry(Known::NodeVariant, "json", "node_variant", 2, Std),
     Entry(Known::NodeKnownFields, "json", "node_known_fields", 2, Std),
@@ -270,7 +272,7 @@ const FUNCTIONS: [Entry; 214] = [
     Entry(Known::UuidFromRow, "uuid", "row_value", 1, Std),
 ];
 
-const TYPES: [(KnownType, &str, &str); 11] = [
+const TYPES: [(KnownType, &str, &str); 12] = [
     (KnownType::Response, "http", "Response"),
     (KnownType::Request, "http", "Request"),
     (KnownType::Route, "http", "Route"),
@@ -282,6 +284,7 @@ const TYPES: [(KnownType, &str, &str); 11] = [
     (KnownType::AuthError, "http", "AuthError"),
     (KnownType::Body, "http", "Body"),
     (KnownType::Uuid, "uuid", "Uuid"),
+    (KnownType::Refusal, "json", "Refusal"),
 ];
 
 /// The method a route function stands for.

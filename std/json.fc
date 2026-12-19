@@ -11,6 +11,12 @@ export type JsonError(at: int, message: str, field: str = "")
 # its viewer: std.http answers it with 403.
 export type NotWritable(field: str)
 
+# What a `json(check: f)` function may give instead of a `str` reason:
+# the refusal names the field it refuses, as the client sent it (its key),
+# so a form or a JSON body's error says which input was wrong. The error
+# is a `JsonError` with that `field` and `message`.
+export builtin type Refusal(field: str, message: str)
+
 # A value parsed from JSON text, and where it starts.
 type Node(at: int, value: Json)
 
@@ -882,6 +888,15 @@ builtin fn read_checked[T](v: T, reason: str?, at: int) -> T fails Miss {
     v
 }
 
+# A record passing a `check` that gives a `Refusal`, or the general
+# path's error.
+builtin fn read_refused[T](v: T, refusal: Refusal?, at: int) -> T fails Miss {
+    if let _why = refusal {
+        fail Miss(at: at)
+    }
+    v
+}
+
 # The direct path checking a value nothing reads (ADR 0079): the offset
 # after it, accepted exactly when `read_value` would accept it, but not
 # built. The compiler writes it for each type; `_want` names the type.
@@ -1223,6 +1238,20 @@ builtin fn node_tag(n: Node) -> str fails JsonError {
 builtin fn node_checked[T](value: T, reason: str?, n: Node) -> T fails JsonError {
     if let why = reason {
         fail bad(n, why)
+    }
+    value
+}
+
+# A record refused by a `check` giving a `Refusal`: the error names the
+# field, at the value sent for it when there is one.
+builtin fn node_refused[T](value: T, refusal: Refusal?, n: Node) -> T fails JsonError {
+    if let why = refusal {
+        at = match n.value {
+            Object(fields) => (fields.find(it.0 == why.field) catch ("", n)).1.at
+            Form(fields) => (fields.find(it.0 == why.field) catch ("", n)).1.at
+            _ => n.at
+        }
+        fail JsonError(at: at, message: why.message, field: why.field)
     }
     value
 }

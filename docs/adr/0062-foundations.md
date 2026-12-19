@@ -76,6 +76,8 @@ it". Neither costs anything at run time: they are checks.
   `json(check: valid)` with `fn valid(m: Money) -> str?`, giving the
   reason one is refused. Decoding calls it on every value, nested ones
   too, and its reason is the decoder's `JsonError`, so a body's 400.
+  (Amended 2026-12-19, below: it may give std.json's `Refusal` instead,
+  naming the field.)
 - `opaque` hides the representation: fields, patterns, printing, and
   JSON both ways: outside its module an opaque type isn't data, so a
   generic `[T: Data]` function refuses it too.
@@ -411,6 +413,27 @@ nothing, and the checks are met again with it:
   `err_literal.fc`).
 
 "Its own module" is the file declaring the type (ADR 0113 section 8).
+
+## Amendment (2026-12-19): a check names the field it refuses
+
+A `str` reason refuses the whole value, so its `JsonError` had `field`
+empty and a form couldn't say which input was wrong (trial finding,
+docs/next-batches.md 6.11). A check may now be `fn f(value: T) ->
+Refusal?`, std.json's `export builtin type Refusal(field: str, message:
+str)`. Its error is a `JsonError` with that `field` (the key as sent)
+and `message`, at the value sent for that key when the body or form
+has one, else at the record. `-> str?` is unchanged. The direct path
+reruns on a refusal, as before, so both paths give the same error.
+
+- Rejected: field-level checks (`json(check: [qty: positive])`). They
+  can't express a rule across fields (an end after a start), and a
+  second form of `check:` with its own signatures adds more than one
+  std type does.
+- Rejected: reading a field name off the front of a `str` reason. A
+  message's wording would change its meaning.
+- Tests: tests/golden/json_check_field.fc (form through `handle`, JSON
+  and `decode_form`, and a `str` check beside it), err_sealed.err (the
+  help names both forms).
 
 ## Order of implementation
 

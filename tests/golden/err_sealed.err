@@ -1,7 +1,7 @@
 error: `absent` isn't a function here
-help: write `fn absent(value: Checked) -> str?`, giving the reason a decoded one is refused
+help: write `fn absent(value: Checked) -> str?`, giving the reason a decoded one is refused, or `-> json.Refusal?` to name the field it refuses
 error: `wrong` doesn't check a decoded Wrong
-help: write `fn wrong(value: Wrong) -> str?`, giving the reason a decoded one is refused
+help: write `fn wrong(value: Wrong) -> str?`, giving the reason a decoded one is refused, or `-> json.Refusal?` to name the field it refuses
 error: `take`'s body `body` is Ticket, which isn't read from JSON here
 help: Ticket is sealed, so decoding one needs its check: its module adds `json(check: f)`, with `fn f(value: Ticket) -> str?` giving the reason a decoded one is refused
 error: `give` returns Key, which isn't sent as JSON here
