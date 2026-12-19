@@ -10,6 +10,10 @@
   (`runtime/include/fastc/core.h`): a debug build panics with the
   function's name, a release build traps, so a mistake in the proof
   stops the program instead of leaving its behaviour undefined.
+- A program's own name or text spelled `FC_LOC` was rewritten in the
+  generated C, where that word marks a source location: a field or
+  local of that name failed to compile and `print("FC_LOC is {n}")`
+  printed other text. Only the backend's own marker is replaced now.
 
 ### Added: a second target, AArch64, in CI
 

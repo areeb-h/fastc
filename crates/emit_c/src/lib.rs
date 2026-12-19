@@ -628,8 +628,10 @@ impl Gen<'_> {
         }
         // A statement may span several C lines, so checks carry their
         // statement's .fc line explicitly instead of relying on #line.
+        // Only the whole token: a user's names always carry a suffix in C
+        // (`FC_LOC_`, `FC_LOC_0`) and `c_str` never writes the token.
         let at = format!("__FILE__, {}", self.cur_line);
-        self.out.push_str(&s.as_ref().replace("FC_LOC", &at));
+        push_located(&mut self.out, s.as_ref(), &at);
         self.out.push('\n');
     }
 
@@ -779,4 +781,23 @@ mod partition_tests {
         assert!(emit_partitions(&p, "test.fc", EmitOptions::default(),
             &HashMap::new(), &[0, 2], 2).is_none());
     }
+}
+
+/// Writes `s` with each `FC_LOC` that stands as a whole C token replaced
+/// by `at`; `FC_LOC_0` or `MY_FC_LOC` stays as it is.
+fn push_located(out: &mut String, s: &str, at: &str) {
+    const TOKEN: &str = "FC_LOC";
+    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let bytes = s.as_bytes();
+    let mut done = 0;
+    for (i, _) in s.match_indices(TOKEN) {
+        let end = i + TOKEN.len();
+        let alone = (i == 0 || !ident(bytes[i - 1])) && bytes.get(end).is_none_or(|&b| !ident(b));
+        if alone && i >= done {
+            out.push_str(&s[done..i]);
+            out.push_str(at);
+            done = end;
+        }
+    }
+    out.push_str(&s[done..]);
 }
