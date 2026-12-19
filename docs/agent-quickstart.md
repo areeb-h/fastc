@@ -608,6 +608,59 @@ and `FASTC_LOG_BUFFER` (65536) set the limits in bytes. A project's `fastc.toml`
 checking them. `fastc docs --logs app.fc` lists every event with its fields' types, without running;
 add `--check-index` to fail when a key is written as two JSON kinds.
 
+## Data parallelism: std.par (experimental)
+`import std.par` (ADR 0117, slices P0 and P1) runs pure work on several threads with the same
+result, output and failure at every thread count. `par.map(xs, f)`, `par.map_indexed(xs, (i, x) => …)`
+and `par.tabulate(n, i => …)` give `xs.map(f)`'s array; `par.sum(xs)` adds `[float]` in a fixed
+order (blocks of 4,096, eight accumulators, a pairwise tree: not `xs.sum()`'s bits) and integers
+exactly (a panic only if the total doesn't fit); `par.reduce(xs, identity, (a, b) => …)` and
+`par.map_reduce(xs, identity, x => …, (a, b) => …)` combine leaves of `chunk:` elements (default
+`max(1, ceil(n / 4096))`) in a pairwise tree, so a float result can differ in its last bits from
+`xs.reduce(…)` but never between runs.
+
+```fastc
+import std.par
+
+type Stats(count: int, total: int)
+
+fn steps(n: int) -> int {
+    mut k = n
+    mut s = 0
+    while k > 1 {
+        k = if k % 2 == 0 then k // 2 else 3 * k + 1
+        s += 1
+    }
+    return s
+}
+
+fn main() {
+    xs = par.tabulate(10000, i => i + 1)
+    lengths = par.map(xs, steps)
+    print(lengths[26], par.sum(lengths), lengths == xs.map(steps))
+    limit = 100
+    stats = par.map_reduce(lengths, Stats(count: 0, total: 0), s => Stats(count: if s > limit then 1 else 0, total: s), (a, b) => Stats(count: a.count + b.count, total: a.total + b.total))
+    print(stats)
+}
+```
+
+Expected output:
+111 849666 true
+Stats(count: 3748, total: 849666)
+
+The work function is a lambda or a function's name, never a function value. Workers (it and every
+function it calls) may only compute plain values (numbers, `bool`, `byte`, records, tuples,
+optionals and sum types of them), read captured values and arrays of plain values, call std.math,
+panic and fail; the checker refuses, naming the call chain, `print`, std.log, C calls (std.time's
+clocks, files, sockets), strings, arrays or interpolation built in a worker, a captured `str` or
+handle, changing a captured variable or passing it as `mut`, `region` and a nested `par` call.
+A failing worker (`x => parse(x)?`) makes the call fail; `?` or `catch` it. The failure reported is
+the lowest index's, a panic with the sequential program's message, whichever thread met it first.
+`FASTC_THREADS` (1 to 1024; anything else exits 2 before `main`) sets the threads; the default is
+the CPUs the process may use (affinity and cgroup v2 `cpu.max`), 1 in a `serve_workers` child.
+Under 8,192 elements a call runs on the calling thread, same result. A call in a request handler
+runs on that worker; `serve_workers` refuses to fork once a call has started threads (serve first,
+or `FASTC_THREADS=1`). Not yet: in-place forms, `buckets`, counted elements (P2 to P4).
+
 ## Common mistakes
 
 These are forms that agents wrote in trials, each shown correctly in one checked program:

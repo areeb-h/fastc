@@ -47,6 +47,9 @@ impl Checker<'_> {
         if let Some(k) = self.task_fn(idx) {
             return self.task_call(cx, k, recv, given, span);
         }
+        if let Some(k) = self.par_fn(idx) {
+            return self.par_call(cx, k, recv, given, span);
+        }
         let mut recv = recv;
         if self.is_known(idx, Known::Reveal) {
             if let Some(read) = self.reveal_call(cx, idx, name, &mut recv, given, span) {
@@ -347,8 +350,12 @@ impl Checker<'_> {
                 self.err(span, format!("`{name}` changes `{var}`, but `{var}` isn't `mut`"),
                     format!("declare it `mut {var} = …`"));
                 ok = false;
+            } else if self.captured(cx, id) && cx.par_lambdas.iter().any(|&s| id < s) {
+                self.err(span, format!("`{var}` is passed as `mut` inside a `par` worker: workers run at once and can't change the variables around them"),
+                    "return the values from the worker and combine them after the call");
+                ok = false;
             } else if self.captured(cx, id) {
-                self.captured_err(span, &var);
+                self.captured_err(cx, id, span, &var);
                 ok = false;
             } else if hargs.iter().enumerate().any(|(k, other)| k != j && may_share(other) && mentions_local(other, id)) {
                 self.err(span, format!("`{var}` is given to `{name}`'s `mut` parameter `{pname}` and to another of its parameters"),

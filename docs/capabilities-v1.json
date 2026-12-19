@@ -284,6 +284,7 @@
     "math": "experimental",
     "memory": "experimental",
         "net": "supported",
+    "par": "experimental",
     "process": "experimental",
     "secret": "experimental",
     "postgres": "experimental",

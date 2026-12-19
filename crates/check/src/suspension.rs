@@ -34,7 +34,9 @@ pub enum Reason {
 pub fn lowering(program: &HProgram, force: bool) -> Vec<Option<Reason>> {
     let n = program.fns.len();
     if force {
-        return program.fns.iter().map(|f| (!f.is_generic()).then_some(Reason::Forced)).collect();
+        // A std.par worker runs on pool threads, with no frame to suspend.
+        let workers = crate::par_lift::worker_functions(program);
+        return program.fns.iter().enumerate().map(|(i, f)| (!f.is_generic() && !workers[i]).then_some(Reason::Forced)).collect();
     }
     let sleep = program.externs.iter().position(|e| e.name == SLEEP_SHIM && !e.konst);
     let mut reasons = vec![None; n];

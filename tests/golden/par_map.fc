@@ -1,0 +1,62 @@
+import std.par
+import std.math
+
+# std.par's shape-preserving calls (ADR 0117 P0): the same results as the
+# sequential `map`, at any FASTC_THREADS, above and below the cutoff.
+
+type Point(x: float, y: float)
+type Shape = Dot(at: Point) | Box(w: int, h: int)
+
+fn collatz(n: int) -> int {
+    mut steps = 0
+    mut k = n
+    while k > 1 {
+        k = if k % 2 == 0 then k // 2 else 3 * k + 1
+        steps += 1
+    }
+    return steps
+}
+
+fn weight(table: [int], i: int) -> int = table[i % table.count()]
+
+fn area(s: Shape) -> int = match s {
+    Dot(_) => 0
+    Box(w, h) => w * h
+}
+
+fn half(x: int) -> int? {
+    if x % 2 == 0 {
+        return x // 2
+    }
+    return none
+}
+
+fn main() {
+    n = 20000
+    xs = par.tabulate(n, i => i + 1)
+    print(xs.count(), xs[0], xs[n - 1])
+    # Captured values: an int, a float, a record and an array, read in place.
+    k = 3
+    scale = 0.5
+    origin = Point(x: 1.0, y: -1.0)
+    table = [5, 7, 11]
+    steps = par.map(xs, collatz)
+    same = steps == xs.map(collatz)
+    print("collatz", same, steps[26], steps[n - 1])
+    weighted = par.map_indexed(xs, (i, x) => x * k + weight(table, i))
+    print("weighted", weighted == xs.map(x => x * k + weight(table, x - 1)), weighted[0], weighted[n - 1])
+    points = par.map(xs, x => Point(x: origin.x + x.to_float() * scale, y: math.sqrt(x.to_float()) + origin.y))
+    print("points", points[0], points[3], points[n - 1].x)
+    shapes = par.tabulate(6, i => if i % 2 == 0 then Box(w: i, h: i + 1) else Dot(at: origin))
+    print("areas", par.map(shapes, area))
+    halves = par.map(xs, half)
+    print("halves", halves[0], halves[1], halves.map(h => h catch 0).reduce(0, (a, b) => a + b))
+    # Small inputs run on the calling thread, with the same results.
+    three = [1, 2, 3]
+    two = [10, 20]
+    print(par.map(three, x => x * x), par.map_indexed(two, (i, x) => i - x), par.tabulate(0, i => i))
+    empty: [int] = []
+    print(par.map(empty, x => x + 1).count(), par.map_indexed(empty, (i, x) => i + x).count())
+    bytes = par.tabulate(300, i => (i % 256).to(byte))
+    print(bytes[255], bytes[256], par.map(bytes, b => b.to(int) * 2)[255])
+}

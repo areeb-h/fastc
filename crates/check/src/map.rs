@@ -127,7 +127,7 @@ impl Checker<'_> {
         if self.captured(cx, local) {
             cx.locals[local].used = true;
             let n = cx.locals[local].name.clone();
-            self.captured_err(span, &n);
+            self.captured_err(cx, local, span, &n);
             return false;
         }
         if !cx.locals[local].mutable {

@@ -1,0 +1,61 @@
+import std.par
+
+# A worker's typed error (ADR 0117 section 5): the call fails with the
+# error of the lowest index that fails, as the sequential loop would, at
+# any FASTC_THREADS; `?` and `catch` handle it as for a direct call.
+
+type Bad(at: int)
+type TooBig(value: int)
+
+fn check(x: int) -> int fails Bad {
+    if x % 7000 == 6999 {
+        fail Bad(x)
+    }
+    return x
+}
+
+fn capped(a: int, b: int) -> int fails TooBig {
+    if a + b > 1000000000 {
+        fail TooBig(a + b)
+    }
+    return a + b
+}
+
+fn checked_all(xs: [int]) -> [int] fails Bad {
+    ys = par.map(xs, x => check(x)?)?
+    return ys
+}
+
+fn total(xs: [int]) -> int fails Bad | TooBig {
+    t = par.map_reduce(xs, 0, x => check(x)?, (a, b) => capped(a, b)?)?
+    return t
+}
+
+fn describe(xs: [int]) -> str {
+    v = total(xs) catch e {
+        text = match e {
+            Bad(at) => "bad at {at}"
+            TooBig(value) => "too big: {value}"
+        }
+        return text
+    }
+    return "total {v}"
+}
+
+fn main() {
+    xs = par.tabulate(30000, i => i)
+    ys = checked_all(xs) catch e {
+        print("map failed at {e.at}")
+        []
+    }
+    print(ys.count())
+    print(checked_all(par.tabulate(100, i => i)) catch e => [e.at])
+    # The first failure, not the first to happen: index 3499 (2 * 3499 + 1
+    # = 6999) fails before 6999 (13999), 10499 and 13999 in sequential order.
+    print(par.map_indexed(xs, (i, x) => check(i + x + 1)?) catch e => [e.at])
+    print(describe(xs))
+    print(describe(par.tabulate(6999, i => i)))
+    # A combine fails in the tree, after every leaf succeeded.
+    print(describe(par.tabulate(6000, i => i * 1000)))
+    print(par.tabulate(5, i => check(i * 3500 + 3499)?) catch e => [-e.at])
+}

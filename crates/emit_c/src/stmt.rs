@@ -784,6 +784,13 @@ impl Gen<'_> {
                 let a = self.expr(arr);
                 let ta = self.tmp();
                 match borrowed {
+                    // A worker's loop registers no debug borrow: the list is
+                    // per thread, and a panic leaves the piece mid-loop.
+                    Some(name) if !a.owned && self.in_worker => {
+                        self.line(format!("FcArr *{ta} = {}; /* borrowed: a par worker writes no array, `{name}` included */", a.c));
+                        self.end_frame();
+                        self.scopes.push(Vec::new());
+                    }
                     Some(name) if !a.owned => {
                         self.line(format!("FcArr *{ta} = {}; /* borrowed: nothing in the loop writes `{name}` */", a.c));
                         self.line("#ifdef FC_DEBUG");

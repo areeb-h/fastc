@@ -25,7 +25,7 @@ pub(crate) enum Known {
     LogEnabled, LogSkip, Reveal, DecodeForm, DecodeFormFor, ReadForm, ReadFormFor, ActionRead,
     ActionReadFor, ReadValue, ReadInt, ReadFloat, ReadBool, ReadStr, ReadOptional, ReadArray, ReadTree,
     ReadOpen, ReadEmpty, ReadKey, ReadNext, ReadSeen, ReadMiss, ReadNeed, ReadChecked, PlainEnd, ReadSkip, SkipStr, SkipOptional, SkipArray, ReadAll, ReadUnseen,
-    MemoryAlloc, MemoryFree, MemoryToArray, MemorySize, ScratchMark, ScratchPush, ScratchTake,
+    MemoryAlloc, MemoryFree, MemoryToArray, MemorySize, ParMap, ParMapIndexed, ParTabulate, ParSum, ParReduce, ParMapReduce, ScratchMark, ScratchPush, ScratchTake,
     TaskCall, TaskLast, TaskResume, TaskCancel, TaskDue, TaskExpired, TaskWait, TaskCount,
     SqlBlock, ParamInt, ParamU64, ParamFloat, ParamBool, ParamText, ParamBlob, ParamNull,
     RefusedU64, RefusedFloat, Refused, FromRow, Shape, RowShape, ColumnIndex, ColumnOnly, RowNull, RowInt, RowRanged,
@@ -53,7 +53,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 214] = [
+const FUNCTIONS: [Entry; 220] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -238,6 +238,12 @@ const FUNCTIONS: [Entry; 214] = [
     Entry(Known::MemoryFree, "memory", "free", 1, Compiler),
     Entry(Known::MemoryToArray, "memory", "to_array", 1, Compiler),
     Entry(Known::MemorySize, "memory", "size", 1, Compiler),
+    Entry(Known::ParMap, "par", "map", 2, Compiler),
+    Entry(Known::ParMapIndexed, "par", "map_indexed", 2, Compiler),
+    Entry(Known::ParTabulate, "par", "tabulate", 2, Compiler),
+    Entry(Known::ParSum, "par", "sum", 1, Compiler),
+    Entry(Known::ParReduce, "par", "reduce", 4, Compiler),
+    Entry(Known::ParMapReduce, "par", "map_reduce", 5, Compiler),
     Entry(Known::ScratchMark, "json", "scratch_mark", 0, Compiler),
     Entry(Known::ScratchPush, "json", "scratch_push", 1, Compiler),
     Entry(Known::ScratchTake, "json", "scratch_take", 2, Compiler),

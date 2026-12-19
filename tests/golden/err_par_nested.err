@@ -1,0 +1,3 @@
+error: a nested `par.sum` call can't run in a `par` worker (`par.map`): it allocates its result, and workers allocate nothing until a later slice (ADR 0117 P4)
+help: call `par` from the caller, before or after this call
+(no other errors)

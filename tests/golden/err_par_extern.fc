@@ -1,0 +1,9 @@
+import std.par
+
+extern "stdlib.h" {
+    fn rand() -> c_int
+}
+
+fn main() {
+    print(par.tabulate(3, i => rand().to(int) + i))
+}

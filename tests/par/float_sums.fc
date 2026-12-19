@@ -1,0 +1,34 @@
+import std.par
+
+# What tests/par/float_oracle.py prints, computed by std.par: par.sum's
+# order and par.reduce's tree on floats (ADR 0117 sections 3.2 and 3.3).
+# crates/cli/tests/par.rs runs it at several FASTC_THREADS values and
+# compares each line, bit for bit, with the oracle's.
+
+fn inputs(n: int, seed: int) -> [float] {
+    mut s = seed
+    mut xs: [float] = []
+    for i in 0..n {
+        s = (s * 1103515245 + 12345) % 2147483648
+        mut x = (s.to_float() / 2147483648.0 - 0.5) * 1000000.0
+        if i % 1000 == 7 {
+            x = x * 10000000000.0
+        }
+        xs.push(x)
+    }
+    return xs
+}
+
+fn main() {
+    for n in [0, 1, 7, 8, 9, 4095, 4096, 4097, 8192, 12293, 100003] {
+        xs = inputs(n, n + 1)
+        print(par.sum(xs))
+        print(par.reduce(xs, 0.0, (a, b) => a + b))
+        print(par.reduce(xs, 0.0, (a, b) => a + b, chunk: 5))
+        print(par.reduce(xs, 1.0, (a, b) => a * 0.5 + b, chunk: 3))
+        print(par.map_reduce(xs, 0.0, x => x * x, (a, b) => a + b))
+    }
+    tenths = par.tabulate(10000, i => 0.1)
+    print(par.sum(tenths))
+    print(par.reduce(tenths, 0.0, (a, b) => a + b))
+}

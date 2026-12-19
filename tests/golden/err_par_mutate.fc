@@ -1,0 +1,7 @@
+import std.par
+
+fn main() {
+    mut ys = [0]
+    print(par.map([1, 2, 3], x => ys.push(x)))
+    print(ys)
+}

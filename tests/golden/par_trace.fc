@@ -1,0 +1,18 @@
+import std.par
+
+# A worker's error that reaches the end of `main` is printed with its
+# trace: where the worker raised it, then each `?` that passed it on.
+
+type Bad(at: int)
+
+fn check(x: int) -> int fails Bad {
+    if x >= 12345 {
+        fail Bad(x)
+    }
+    return x
+}
+
+fn main() fails Bad {
+    xs = par.tabulate(50000, i => i)
+    print(par.sum(par.map(xs, x => check(x)?)?))
+}

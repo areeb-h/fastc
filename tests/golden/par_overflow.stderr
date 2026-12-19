@@ -1,0 +1,1 @@
+par_overflow.fc:11: integer overflow: par.sum's exact total doesn't fit in i8

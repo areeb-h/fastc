@@ -1,0 +1,11 @@
+import std.par
+
+fn bump(n: mut int) -> int {
+    n += 1
+    return n
+}
+
+fn main() {
+    mut k = 0
+    print(par.map([1, 2, 3], x => bump(k) + x))
+}

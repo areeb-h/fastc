@@ -1,0 +1,3 @@
+error: `par.map` needs a lambda or a function name here: `f` is a function value, and the checker must see what the function does on other threads
+help: write the lambda in the call, `x => …`, or pass a function declared with `fn` by its name
+(no other errors)

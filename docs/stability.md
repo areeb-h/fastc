@@ -142,6 +142,7 @@ requirements, none of which the entry has been audited against yet.
 | `math` | Experimental | Preview checklist (ADR 0115): constants as functions (`pi()`, `e()`, `tau()`, `inf()`, `nan()`), libm's float functions with IEEE results outside their domains, `is_nan`, `is_inf`, `is_finite`; accuracy is the C library's; a second target |
 | `memory` | Experimental | Preview checklist (ADR 0067 O6) |
 | `net` | Preview | Stable: released at Preview, then a second target (ADR 0070); the macOS branches have never been compiled |
+| `par` | Experimental | ADR 0117 slices P0 and P1 only (`map`, `map_indexed`, `tabulate`, `sum`, `reduce`, `map_reduce`, over plain values): P2–P4 (in-place forms, buckets, counted values), the benchmark targets met on a controlled machine and the TSan gate stage (P5); Linux only so far |
 | `process` | Experimental | imports std.json and std.secret, both experimental; Preview checklist (ADR 0074, amended for `env` and `env_secret`; ADR 0099 for `options`); Stable: a second target |
 | `secret` | Experimental | Preview checklist (ADR 0063) |
 | `sql` | Experimental | Preview checklist (ADR 0083 Revision 4): `Sql`, `Value`, `SqlError`, `trusted`, `contains` and `retryable`, shared by every engine |

@@ -172,6 +172,7 @@ impl Gen<'_> {
             HExprKind::Builtin(Builtin::Enumerate, args) => self.enumerate(&args[0], &e.ty),
             HExprKind::Builtin(b @ (Builtin::TaskCall | Builtin::TaskLast | Builtin::TaskResume | Builtin::TaskCancel
                 | Builtin::TaskDue | Builtin::TaskExpired | Builtin::TaskWait | Builtin::TaskCount), args) => self.task_builtin(*b, args, &e.ty),
+            HExprKind::Builtin(Builtin::Par(op), args) => self.par_call(*op, args, &e.ty),
             HExprKind::Builtin(b, args) => {
                 let mark = self.read_in_order(args);
                 let v = self.builtin(*b, args, &e.ty);
@@ -684,7 +685,7 @@ impl Gen<'_> {
             | Builtin::ScratchMark | Builtin::ScratchPush | Builtin::ScratchTake
             | Builtin::TaskCall | Builtin::TaskLast | Builtin::TaskResume | Builtin::TaskCancel
             | Builtin::TaskDue | Builtin::TaskExpired | Builtin::TaskWait | Builtin::TaskCount
-            | Builtin::Wrapping(_) => unreachable!(),
+            | Builtin::Wrapping(_) | Builtin::Par(_) => unreachable!(),
         };
         V::plain(c)
     }

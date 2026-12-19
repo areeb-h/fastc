@@ -1,0 +1,15 @@
+import std.par
+
+extern "stdio.h" {
+    type File = ptr FILE drop fclose
+    fn tmpfile() -> File?
+}
+
+type Log(file: File, lines: int)
+
+fn main() {
+    if let f = tmpfile() {
+        log = Log(file: f, lines: 3)
+        print(par.map([1, 2, 3], x => x + log.lines))
+    }
+}

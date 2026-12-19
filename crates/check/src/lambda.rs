@@ -443,7 +443,13 @@ impl Checker<'_> {
         cx.lambdas.last().is_some_and(|&start| id < start)
     }
 
-    pub(crate) fn captured_err(&mut self, span: Span, name: &str) {
+    pub(crate) fn captured_err(&mut self, cx: &FnCx, id: LocalId, span: Span, name: &str) {
+        // A std.par worker's captures (ADR 0117 section 4.2).
+        if cx.par_lambdas.iter().any(|&s| id < s) {
+            self.err(span, format!("a `par` worker can't change `{name}`: workers run at once"),
+                "return the values and combine them with `par.reduce`");
+            return;
+        }
         self.err(span, format!("a lambda can't change `{name}`"), "a lambda only reads the variables around it; use a loop to change one");
     }
 

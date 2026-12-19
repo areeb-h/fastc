@@ -1,0 +1,84 @@
+# std.par (ADR 0117, slices P0 and P1): data parallelism whose results,
+# output and failures are the same at every thread count. Experimental
+# (its level is docs/capabilities-v1.json's, ADR 0070).
+#
+# Every function runs its work function `f` on many threads and gives
+# what one thread gives:
+#
+# - `map`, `map_indexed` and `tabulate` equal `xs.map(f)`,
+#   `xs.enumerate().map(…)` and `[f(0), …, f(n - 1)]`, element for element;
+# - `sum`, `reduce` and `map_reduce` combine in one documented order that
+#   depends only on the input's count (and `chunk:`), never on the thread
+#   count, the machine or timing;
+# - if `f` (or `combine`) panics or fails for several elements, the call
+#   raises the failure the sequential program meets first: the lowest
+#   index, with the same message, file and line.
+#
+# The work function is a lambda or a function's name, whose body the
+# checker sees: a function value in a variable is refused. It runs on
+# other threads, so it may only compute (ADR 0117 section 4): it reads
+# its arguments and the plain values it captures, and gives a plain
+# value. It can't print, log, read the clock, do I/O, call C (std.math's
+# functions excepted), change a variable, allocate (no strings, arrays,
+# maps or interpolation), read a counted value (strings, arrays of
+# arrays, maps) or call `par` again. The checker names the operation and
+# the call chain when it refuses one. Plain types are `int`, `float`,
+# `bool`, the fixed-width integers and `byte`, and records, tuples,
+# optionals and sum types of them; a captured array of a plain type may
+# be read (`xs[i]`, `xs.count()`, `for x in xs`).
+#
+# `f` may fail (`x => parse(x)?`): the call then fails with its errors,
+# and needs `?` or `catch`, as a direct call to `f` does. The errors are
+# plain values too.
+#
+# Threads: `FASTC_THREADS` (1 to 1024) sets how many threads a call may
+# use, the calling thread included; any other value stops the program
+# before `main` with exit code 2. The default is the CPUs the process may
+# run on (its affinity mask, lowered by a cgroup v2 `cpu.max` quota), and
+# 1 in a `serve_workers` child. Fewer than 8,192 elements (two leaves of
+# a reduction) run on the calling thread, with the same result. A call
+# made while serving a request runs on that worker and isn't a
+# suspension point. `serve_workers` refuses to start once a call has
+# started threads (set `FASTC_THREADS=1`, or serve first).
+
+extern "stddef.h" link "pthread" {
+    fn fastc_par_threads() -> c_int
+}
+
+# `[f(x) for each x in xs]`, in order: `xs.map(f)`, computed on many
+# threads. `f: fn(T) -> R`, or `fn(T) -> R fails E` (then the call fails
+# with E, the lowest index's).
+export fn map[T, R](xs: [T], f: fn(T) -> R) -> [R] = builtin
+
+# `[f(i, xs[i]) for each i]`: `f: fn(int, T) -> R`.
+export fn map_indexed[T, R](xs: [T], f: fn(int, T) -> R) -> [R] = builtin
+
+# `[f(0), f(1), …, f(n - 1)]`: the parallel loop over `0..n`. `n` below 0
+# panics.
+export fn tabulate[R](n: int, f: fn(int) -> R) -> [R] = builtin
+
+# The sum of `xs`, over `[float]` or an integer type. Floats are added in
+# ADR 0064 section 5's order: within blocks of 4,096 elements, eight
+# accumulators starting at 0.0 (element i to accumulator i mod 8)
+# combined as ((a0 + a1) + (a2 + a3)) + ((a4 + a5) + (a6 + a7)), and the
+# block sums combined pairwise, level by level (an odd last value moves
+# up). The bits are the same at any thread count, and generally differ in
+# the last places from `xs.sum()`, which adds left to right. Integers are
+# summed exactly and panic only when the total doesn't fit the type,
+# whatever the order (`xs.sum()` panics at the first prefix that
+# overflows).
+export fn sum[T](xs: [T]) -> T = builtin
+
+# `xs` combined in a fixed tree: leaves of `chunk` elements (by default
+# `max(1, ceil(n / 4096))`), each the left fold
+# `acc = identity; for x in leaf { acc = combine(acc, x) }`, then the leaf
+# values combined pairwise, level by level, an odd last value moving up;
+# `identity` for an empty `xs`. For an associative `combine` with a true
+# identity (integer `+`, `max`, tuples of them) this is `xs.reduce(…)`;
+# for float `+` it is the tree's value, the same at every thread count.
+# `chunk` below 1 panics.
+export fn reduce[T](xs: [T], identity: T, combine: fn(T, T) -> T, chunk: int? = none) -> T = builtin
+
+# `reduce` over `f(x)` for each `x`, without the array of `f(x)`:
+# `f: fn(T) -> A`, `combine: fn(A, A) -> A`.
+export fn map_reduce[T, A](xs: [T], identity: A, f: fn(T) -> A, combine: fn(A, A) -> A, chunk: int? = none) -> A = builtin
