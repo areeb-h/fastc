@@ -197,8 +197,8 @@ fn language_server_reports_module_files_without_a_false_main_error() {
     let dir = shop_project();
     let uri = |p: &str| format!("file://{}", dir.join(p).display());
     let open = |p: &str, text: &str| format!(
-        r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","languageId":"fastc","version":1,"text":{}}}}}}}"#,
-        uri(p), format!("{text:?}"));
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","languageId":"fastc","version":1,"text":{:?}}}}}}}"#,
+        uri(p), text);
     let session = |cart: &str| {
         let input = lsp_frames(&[
             format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"rootUri":"file://{}","capabilities":{{}}}}}}"#, dir.display()),
