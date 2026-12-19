@@ -1,12 +1,12 @@
 # Fastc release onboarding
 
-Release: v0.2.9. Source revision: b4fd1244f7a1132675b1a45bcbbdd30cc45b67f3.
+Release: v0.2.10. Source revision: fb1f774f2434d7ad3ccb4ad950a6b48e9846576a.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.9/scripts/install.sh
-FASTC_VERSION=v0.2.9 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.10/scripts/install.sh
+FASTC_VERSION=v0.2.10 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
@@ -58,6 +58,8 @@ Fastc is newer than your training data: discover before writing, and read before
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; a BLOB column, recipe `uuid_keys`; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
 | Timestamps, timing, waiting | std.time (experimental): `now()` for when something happened, written with `.rfc3339()` and read with `parse(text)?`; `start = monotonic()` then `elapsed(start)` for how long it took; `sleep(milliseconds(200))`; recipe `timing` | measure with two `now()`s (the wall clock moves when it's set); store an `Instant`; `extern` `clock_gettime` |
+| Math on floats (`sin`, `exp`, `ln`, `pow`, `atan2`, π) | std.math (experimental): `import std.math` then `math.sin(x)`, `math.pow(b, e)`, `math.pi()`; results outside a domain are NaN or infinite, never a panic, so test them with `math.is_nan(x)`, `is_inf`, `is_finite`; compare inexact results with a tolerance | an `extern` block declaring libm; `math.log` (natural log is `math.ln`); `math.pi` without `()`; `<` on a value that may be NaN, which panics |
+| Hashes and random number generators that overflow on purpose | `h.wrapping_mul(1099511628211)`, `x.wrapping_add(y)`, `wrapping_sub`, `wrapping_neg` (experimental): modulo 2^bits of the receiver's type, never a panic | `+` and `*`, which panic on overflow; masking with `&` to avoid it |
 | A quicker edit-and-run loop | `fastc run --fast app.fc` (experimental): the same behaviour, built quickest, the program slower and without sanitizers; plain `fastc run` or `build` for anything measured or shipped | `--fast` with `--debug`, or timing a `--fast` build |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
@@ -71,7 +73,7 @@ Fastc is newer than your training data: discover before writing, and read before
 6. Run fastc test (every .fc file under the folder) or fastc test app.fc (that file and the project modules it imports); exit 0 means every test passed.
 7. Run fastc run app.fc and verify expected output.
 8. Use fastc build app.fc -o app for a native executable.
-Debug execution: fastc run --debug app.fc (option before filename).
+Debug execution: fastc run --debug app.fc (option before filename). With GCC on AArch64 its ASan starts without the stack use-after-return check (ASAN_OPTIONS=detect_stack_use_after_return=1 turns it on).
 Quickest build while iterating (experimental, ADR 0103): fastc run --fast app.fc; same behaviour, slower program, no sanitizers; not with --debug.
 Read-only formatting: fastc fmt app.fc --stdout.
 Check JSON v1: exit 0 ok, 1 source_error, 2 invocation_error, 3 io_error.
@@ -83,22 +85,32 @@ Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
 `"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. A raw string `"""…"""` has no
 escapes and no `{…}` holes, so JSON, regexes and paths are written as they are:
-`"""{"title": "Emma"}"""`. It may span lines, keeping their breaks and indentation, and can't end with `"`.
+`"""{"title": "Emma"}"""`. It may span lines, keeping their breaks and indentation (and the `\r` of a CRLF line end), and the
+first `"""` closes it, so it can't hold `"""` or end with `"` (Preview, ADR 0114).
 `print(a, b)` writes its arguments, separated by spaces, as one line to stdout: to a terminal at once; to a file or pipe
 before the program waits (input, a socket, a sleep) or exits, and within 10 ms while it computes. `eprint(…)` writes
-the line to stderr at once (experimental, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.
+the line to stderr at once (Preview, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.
 Strings and arrays slice by offset (Preview): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
-and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (experimental, ADR 0090), as for strings and maps; elements must support `==`, so generic code writes `[T: Eq]`. `xs.first()` and `xs.last()` give `T?`, none when empty (experimental, ADR 0108; refused on `[T?]`: check the count and index instead), and `xs.flatten()` joins `[[T]]` into `[T]`, one level. `xs.sort()` sorts a `mut` array in place by `<` and `xs.sort(a..b)` only the elements at a up to b - 1 (experimental, ADR 0110): no copy, not stable, a NaN panics, a range outside the array panics; `xs.sort_by(key)` gives a stable sorted copy. Recipe `bucket_counts` counts repeats by sorting buckets in place.
-Single quotes make a byte, not a string (experimental, ADR 0082): `'a'` is a `byte`, compared with
+and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (Preview, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (Preview, ADR 0090), as for strings and maps; `nan` is in no array, and the array is evaluated before the value; elements must support `==`, so generic code writes `[T: Eq]`. `xs.first()` and `xs.last()` give `T?`, none when empty (Preview, ADR 0108; refused on `[T?]`: check the count and index instead), and `xs.flatten()` joins `[[T]]` into `[T]`, one level. `xs.sort()` sorts a `mut` array in place by `<` and `xs.sort(a..b)` only the elements at a up to b - 1 (Preview, ADR 0110): no copy, not stable, a NaN panics, a range outside the array panics; `xs.sort_by(key)` gives a stable sorted copy. Recipe `bucket_counts` counts repeats by sorting buckets in place.
+Single quotes make a byte, not a string (Preview, ADR 0082): `'a'` is a `byte`, compared with
 `s.byte_at(i)` or `data[i]` directly (`s.byte_at(i) == '{'`) and matched as a pattern, ranges included
 (`'0'..='9' => (c - '0').to(int)`). Escapes: `\n \t \r \0 \\ \'` and `\xNN`. One ASCII character only:
 `'é'` is two bytes in UTF-8 and refused, `''` and `'ab'` are refused, and there is no `char` type. Integer
 literals take their type from context, so `v: u64 = 0` and `v * 10` need no `.to(u64)`.
-Numbers have `a.min(b)` and `a.max(b)` (experimental, ADR 0092): methods, not functions, so
+Numbers have `a.min(b)` and `a.max(b)` (Preview, ADR 0092): methods, not functions, so
 `at.max(0).min(n)` clamps; the other value takes the receiver's type, ties give the receiver, NaN panics.
+Integer `+`, `-` and `*` panic on overflow. For hashing and random numbers, `a.wrapping_add(b)`, `a.wrapping_sub(b)`,
+`a.wrapping_mul(b)` and `a.wrapping_neg()` (experimental, ADR 0115) give the result modulo 2^bits of the receiver's type
+(two's complement for signed ones) and never panic: `h = (h ^ b.to(u64)).wrapping_mul(1099511628211)` is FNV-1a.
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
-Use it or explicit lambda parameters in collection pipelines.
+Use it or explicit lambda parameters in collection pipelines. A lambda's parameters may all carry types
+(experimental, ADR 0116): `inc = (i: int) => i + 1`, `(a: int, b: int) => a + b`; all typed or none, no return type.
+A lambda's parameters are names: read a tuple by field, `pairs.map(p => p.0)`.
+Module constants (experimental, ADR 0116): `const QUBITS = 3`, `const TOL: float = 1e-9`, `export const BASES = "ACGT"`
+at the top level; an `int`, `float`, `bool` or `str` computed when compiling from literals, other constants
+and operators, used as the value in place. Not assignable, not a pattern (use a guard `x if x == N`), and no local
+may take its name.
 
 ### Records, maps and loops
 ```fastc
@@ -129,8 +141,8 @@ Expected output: 24
 
 ### Defaults, named arguments, `with` and patterns
 
-Defaults, named arguments, `with` and positional construction are Preview (ADR 0070); positional
-patterns and methods from a type's module are experimental.
+Defaults, named arguments, `with`, positional construction, methods from a type's module and
+positional patterns are Preview (ADR 0070, ADR 0113).
 ```fastc
 type Todo(id: int, title: str, done: bool = false)
 type Cell = Num(v: int) | Text(s: str)
@@ -144,11 +156,19 @@ fn main() {
         (Num(id), Text(title)) => "{id} {title}"   # bare names match by position
         _ => "?"
     })
+    for Todo(id, title, _) in [t, Todo(2, "eggs")] {   # a record always matches
+        print(id, title)
+    }
+    Todo(title: first, done:) = t     # by name, some fields
+    print(first, done)
 }
 ```
 Expected output:
 hi, ada true
 7 x
+1 milk
+2 eggs
+milk false
 
 - A parameter or field may have `= value`; those come last. A default can't
   read other parameters.
@@ -158,10 +178,17 @@ hi, ada true
 - In a pattern, bare entries match by position and must list every field
   (`_` to ignore one). `Name(field: pat)` or `Name(field:)` matches by name
     and may list some fields. The two don't mix.
+- A record pattern also unpacks in `for` and `=`, as a tuple pattern does
+  (experimental, ADR 0055): `for Point(x, y) in points`,
+  `for (i, Point(x:)) in points.enumerate()`, `Point(x, y) = p`,
+  `mut Point(x, y) = p`; inside, only names, `_`, tuples and records.
+  A variant of a sum or a literal might not match, so it is refused:
+  `Circle(r) = shape` is "`Circle` is one variant of Shape, so this
+  pattern might not match" — use `match`.
 - A `match` arm is `pattern => value` or `pattern => { statements }`, one
   arm per line. An assignment needs the block: `Nl => { seen = true }`.
   In a `match` used as a value, a block arm gives its last line or
-  leaves with `return`, `fail`, `break` or `continue` (experimental,
+  leaves with `return`, `fail`, `break` or `continue` (Preview,
   ADR 0075, `fastc examples match-values`); a `match` on a line of its
   own ignores its arms' values. A block arm ending in a statement gives
   no value, so binding that `match` is refused. A valued `match`:
@@ -176,8 +203,8 @@ hi, ada true
   }
   ```
   Names unpacked from a tuple take their types from the value:
-  `(a, b) = pair()`, never `(a, b): (int, str) = …`. Experimentally
-  (ADR 0102) the same statement assigns existing `mut` names and places,
+  `(a, b) = pair()`, never `(a, b): (int, str) = …`. The same statement
+  (Preview, ADR 0102, `fastc examples tuples`) assigns existing `mut` names and places,
   every value read before anything changes: `(a, b) = (b, a + b)`,
   `(xs[i], xs[j]) = (xs[j], xs[i])`, `(state, out) = step(state)`; no
   temporary is needed. `mut (a, b) = (0, 1)` declares both mutable.
@@ -426,12 +453,12 @@ fn main() fails CryptoError {
 ```
 Expected output: `true User(id: 1, password_hash: Secret(…))`, then `user:1`
 
-std.auth (ADR 0061): `token()` (random, base64url), `hash_password(p)?` (fails with `CryptoError` without
-memory)/`verify_password` (false for a hash over 64 MiB, 8 passes or 8 lanes)/`needs_rehash` (Argon2id,
-PHC strings), `sign(key, value, purpose: "session", lasts: seconds)`/`unsign(key, s, purpose:) -> str?`
-(HMAC-SHA256 over the purpose too; `unsign([new, old], …)` for rotated keys; `new_key()`, `key_of(text)`,
-`key_text(key)`). std.crypto: `same(a, b)` (constant time: compare secrets
-with it), `sha256(x)`, `hmac_sha256(key, data)`, `blake2b(x, size: 64)`, `argon2id(password, salt,
+std.auth (ADR 0061): `token()` (32 random bytes, base64url; `bytes:` at least 16), `hash_password(p)?`
+(fails with `CryptoError` without memory)/`verify_password` (false for a hash over 64 MiB, 8 passes or
+8 lanes)/`needs_rehash` (Argon2id, PHC strings), `sign(key, value, purpose: "session", lasts: seconds)`/
+`unsign(key, s, purpose:) -> str?` (HMAC-SHA256 over the purpose too, under a key derived from `key`;
+`unsign([new, old], …)` for rotated keys; `new_key()`, `key_of(text)`, `key_text(key)`). std.crypto:
+`same(a, b)` (constant time: compare secrets with it), `sha256(x)`, `hmac_sha256(key, data)`, `blake2b(x, size: 64)`, `argon2id(password, salt,
 memory_kib:, passes:, lanes: 1, size: 32)`, `random_bytes(n)`, `hex(b)`, `unhex(s) -> [byte]?`; `x` is
 `[byte]` or `str`; bad parameters fail with `CryptoError`. `Secret[T]` isn't data, so a record holding one can't be
 encoded or sent; `==` on it is an error; print shows `Secret(…)`; read it with `.reveal()`.
@@ -492,11 +519,13 @@ bool`, refuses the handler's state; outside a route, `decode(text, viewer: v)` f
 `NotWritable(field)`. `json(200, view, only: fields)` with a
 handler parameter `fields: [str] = []` sends only the keys a client names (`?fields=id,title`); a
 name outside the view is a 400, and `encode_only(value, names)` does the same without HTTP.
-Experimentally (ADR 0062), `sealed` and `opaque` go after a type's fields, before `json(…)`:
-outside its module a `sealed` type isn't built, spread into, changed with `with` or field by field,
-or decoded, unless `json(check: valid)` names its module's `fn valid(m: Money) -> str?`, whose
+`sealed` and `opaque` (Preview, ADR 0062) go after a type's fields, before `json(…)`:
+outside its module (its file) a `sealed` type isn't built, spread into, changed with `with` or field by field,
+or decoded (decoding follows std.json's level), unless `json(check: valid)` names its module's `fn valid(m: Money) -> str?`, whose
 reason refuses a decoded one (a 400 for a body); an `opaque` type isn't read, matched on its fields,
-spread from or converted to or from JSON, and prints as `T(…)`. std.secret's `Secret` is
+spread from or converted to or from JSON, and prints as `T(…)`. `type Tag(text: str) sealed literal` (Preview):
+where a Tag is expected, a string literal without `{…}` holes makes one in any module; a `str` value or a
+string with holes is refused, so text built at run time goes through a function of its module. std.secret's `Secret` is
 `opaque without(Data, Eq, Hash, Log)`. Logging with std.log is in section Output and logging. std marks what the compiler knows `builtin fn`, `builtin type` or
 `= builtin`; programs and packages can't, so don't write `builtin`. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.
@@ -551,18 +580,20 @@ Expected output of fastc run: 5. fastc test app.fc prints `2 passed, 0 failed, i
 `test "name" { … }` sits at the top level of any file and sees its private functions; `run` and
 `build` leave tests out, `check` checks the file's tests. `assert cond` or `assert cond, message`
 panics when false; for `==`, `!=`, `<`, `<=`, `>`, `>=` the report shows both sides' values. `?`
-works in a test: an error fails it. Each test runs in its own process, in debug mode (sanitizers
+works in a test: an error fails it, its report naming the error's type instead of writing it out
+when the type isn't `Show` and `Log`, as for an error leaving `main`. Each test runs in its own process, in debug mode (sanitizers
 and leak tracker) unless `--release`; `--filter text`, `--timeout seconds` (default 10) and `--json`.
 `--verbose` (`-v`) lists every test with its time, then the three slowest. A module name selects
 its file as `import` finds it: `fastc test geo.shapes` runs geo/shapes.fc. To test that a call
-fails (experimental, ADR 0093): `assert parse_price("1.2.3") fails BadPrice`, `assert reserve(9) fails
+fails (Preview, ADR 0093): `assert parse_price("1.2.3") fails BadPrice`, `assert reserve(9) fails
 Busy(9)`, or a bare `fails` for any error, with an optional `, message`. The pattern is a `match`
-pattern for the error (bind nothing: write `_`); the call must be one that can fail, with no `?`. The
+pattern for the error (bind nothing: write `_`; for an opaque error type from another module, the type alone, `fails Bad`,
+since `Bad(_)` would match its fields); the call must be one that can fail, with no `?`. The
 report says what happened instead: `returned: 120`, `returned: nothing`, or `failed with: Gone(…)`.
-Cases (experimental, ADR 0093): `test "adds" for (a, b, want) in [(1, 2, 3), (2, 2, 4)] { assert add(a, b)
+Cases (Preview, ADR 0093): `test "adds" for (a, b, want) in [(1, 2, 3), (2, 2, 4)] { assert add(a, b)
 == want }` runs each element as a test of its own process, named `adds [2]`, located at its row, its
 failure ending with `case: (2, 2, 4)`; `--filter "adds [2]"` runs one. The cases are an array literal
-written there, at least one, bound as a `for` binds (names, `_` and tuples); `panics "text"` may follow.
+written there, at least one, bound as a `for` binds (names, `_`, tuples and records); `panics "text"` may follow.
 An empty `[]` in one row takes its type from the first row that says it: `[([1], 1), ([], 0)]`, as in
 any array literal; a later row that disagrees is refused where it does.
 Finding no tests is a failure. `assert` is a keyword; `test`, `panics` and `fails` are not.
@@ -717,25 +748,38 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   refused, an `Instant` is sealed and opaque; use `.elapsed()`, `.since()`, `.remaining()`.
 - `parse("2026-12-15 18:43:58")`, `parse("2026-12-15T18:43")` or a timestamp without `Z` or an offset: refused, RFC 3339
   needs `T`, seconds and a zone; write `2026-12-15T18:43:58Z`.
-- `sleep` inside a std.http handler to delay a response: the worker serves no one while it sleeps.
+- `sleep` outside a std.http handler to wait for something else in the same program: only std.http's request
+  handlers run as tasks (ADR 0107 C2); elsewhere the thread waits. In a handler the request is parked and the worker
+  serves others; 1,024 parked requests per worker at most, then 503 with `retry-after: 1`.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
 ## Boundaries
-Local modules work with run, check and build (experimental, ADR 0065): `import geo.shapes` loads geo/shapes.fc
+Local modules work with run, check, build and test (Preview, ADR 0041, ADR 0113): `import geo.shapes` loads geo/shapes.fc
 from the project's folder (the nearest at or above the file with fastc.toml), else from the entry file's folder, so
 a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
 settings as the project's build does. `fastc check` of a library, a file that exports and has no `main`, checks it
 as the build checks a module; the project's entry (`main.fc` beside fastc.toml, or the file `[package] entry = "src/main.fc"` names; `run`, `build` and `check` given no file use it), a file that exports nothing and
-`fastc run` still ask for `main`. Definitions are private unless written `export fn` or `export type`.
+`fastc run` still ask for `main`. Definitions are private unless written `export fn`, `export type` or `export const`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 Several modules under `std` or a folder that has no file of its name, `import std.{http, json}` or
-`import geo.{shapes, units}`, are imported as if each were on its own line (experimental, ADR 0111);
+`import geo.{shapes, units}`, are imported as if each were on its own line (Preview, ADR 0111);
 after a module, `import geo.shapes.{area}`, braces still name its exports. One level only: no nested
-groups, no `import { … }`, no aliases.
+groups, no `import { … }`. Aliases (experimental, ADR 0116): `import geo.shapes as g`,
+`import geo.shapes.{area as shape_area}`, `import std.{math as m}`; one module or export under one name per file.
+Constants: `units.STATES` or `import geo.units.{STATES}`. Match an imported sum type's variants by their bare names,
+`Circle(r) => …` against `shapes.Shape`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
-Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
-redefining print, eprint or panic are compile errors. The run-modules and check-modules commands are experimental.
+Modules hold declarations only (functions, types, interfaces, constants, `extern` blocks, tests, `database` and
+`predicate` lines), never statements or variables. Cycles, private names, conflicting imports and
+redefining print, eprint or panic are compile errors, and so is a name both defined and imported; a
+local or parameter named like a module hides it in its scope. Named arguments work through a module,
+`geo.area(h: 3, w: 2)`, and a default is evaluated in its own module after the arguments written.
+Importing runs nothing: only the entry's `main` runs, another module's `main` is an ordinary function, and
+a module's `extern` declarations stay private (export a Fastc function calling them). `m.f` isn't a value:
+write `x => m.f(x)`. A graph holds at most 256 modules, 64 deep, 8 MiB of source in all. The
+run-modules, check-modules, explain-modules and build-modules commands are experimental, with no
+promotion planned: use run, check and build.
 `import std.name` is reserved for standard library modules shipped inside the compiler; a project's own
 std folder can't be imported. Shipped (experimental): std.sqlite: `open(path, database: "") -> Db`, `exec(db, script)`,
 `last_id(db)`, `migrate(db)`, `require_schema(db)`. Write queries as `sql { … }` blocks (ADR 0083 DB1): `$name`, `$a.field` and `$(expr)`
@@ -835,6 +879,16 @@ missing seconds, a leap second and more than 9 fraction digits. `t.utc()` gives 
 second, nanosecond)`, `from_utc(fields)?` the reverse (refusing February 30, hour 24, …), `t.weekday()` a `Weekday`;
 `from_unix_seconds`, `from_unix_millis`, `.unix_seconds()`, `.unix_millis()` (rounded toward the past). `sleep(d)`
 blocks the whole process. A `Time` holds 1677-09-21 to 2262-04-11; UTC only, no time zones yet. Recipe `timing`.
+Math (ADR 0115, experimental): `import std.math` (or `import std.math.{sin, cos, pi}`). Free functions under C's names,
+all `float` to `float`: `sqrt`, `cbrt`, `exp`, `exp2`, `ln` (natural; there is no `log`), `log2`, `log10`, `pow(base,
+exponent)`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`, `tanh`, `hypot(x, y)`,
+`fma(a, b, c)` (`a * b + c` rounded once), `copysign(magnitude, sign)`, `abs`, `floor`, `ceil`, `round` (halves away
+from zero), `trunc`; the last six and `sqrt` equal `float`'s methods. Constants are functions: `pi()`, `tau()`, `e()`,
+`inf()`, `nan()`. Integers convert first with `.to_float()`. Outside a domain the result is NaN (`sqrt(-1.0)`,
+`ln(-1.0)`, `asin(2.0)`) or an infinity (`ln(0.0)` is `-inf()`, `exp(1000.0)` is `inf()`), never a panic; test with
+`is_nan(x)`, `is_inf(x)`, `is_finite(x)` or `==`, since `<` panics on NaN. `sqrt`, `fma`, `copysign` and the rounding
+functions are exact; the others have the C library's accuracy and may differ in the last bit between machines, so
+tests compare them with a tolerance (`(a - b).abs() <= 1e-12`).
 Predicates (ADR 0083 DB4, experimental): a condition used by several blocks is declared once, at the top level,
 `predicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern ESCAPE '\') AND ($s.genre = '' OR genre = $s.genre) }`,
 and spliced with `sql { SELECT count(*) FROM books WHERE @{matching(s, pattern)} }`. The splice is put in
@@ -893,7 +947,7 @@ and the usage text as `message` (print it on stdout for that option), unless the
 `usage[Options]("app")` is that text, made from the fields (types, defaults, flags, required ones). A record holding
 a `Secret` is refused at compile time: arguments are visible to other users, so secrets come from the environment
 or a file.
-std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
+std.fs (Preview, ADR 0074; Linux): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
 all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, `Denied(path)` EACCES,
 `IsDirectory(path)` EISDIR, `NotUtf8(path)`, `Other(path, code)` any other errno, 22 (EINVAL) for a path holding NUL); `fs.code(e)` is the errno
@@ -908,7 +962,19 @@ on the command line and reports the errors.
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
 after n answers. `serve_workers(address, port, workers, setup)` serves from worker processes (0: one per
 core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open databases there, not in main.
-Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns.
+Workers share no application state. SIGTERM or SIGINT stops them and the call returns.
+For request tasks (experimental), use `serve(l, app, max_in_flight: 64, handler_timeout_ms: 2000)`.
+The same options work on route tables, `serve_count`, `serve_workers` and `serve_workers_on`.
+Each worker permits 1–1024 parked handlers (default 1024). The handler timeout defaults to 30000 ms.
+A resumable handler reserves its largest sequential frame chain before entry. Defaults are
+`max_frame_bytes_per_request: 1048576` and `max_worker_frame_bytes: 67108864`.
+Timeouts and byte ceilings must be positive. These limits exclude buffers and application data.
+Insufficient room or an unbounded recursive suspension chain gives 503 with `Retry-After: 1`.
+Expiry while parked cancels the handler and attempts a 504 before closing. Running steps cannot be interrupted.
+A timeout does not undo effects. Never retry a write solely because the client received a timeout.
+Parked slots are shared by every route of a worker: clients that keep 1,024 slow requests parked get
+others 503 until the handler timeout ends them, so a public server sets a short `handler_timeout_ms`
+and limits clients in front of it.
 A port in use fails with `AddressInUse`, from `listen` or `serve_workers`; no other process can share the port. To bind before serving, for example to learn the port chosen for port 0 or to report a taken port before opening anything, `w = listen_workers(address, port, workers: 0)?` binds the workers' sockets, `port(w)` gives the port, and `serve_workers_on(w, setup)` or `serve(routes: …, state: …, errors: …, listener: w)` serves them; don't probe a port by binding and closing it first, which races another process. `handler: fn(Request) -> Response`, usually a lambda reading your state:
 `serve(l, r => app(db, r))`. `Request(method, path, query, headers: [(str, str)], body: [byte])`, header
 names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /
@@ -943,7 +1009,7 @@ Use `fastc symbols app.fc --json` for checked declarations, or append `--locals`
 Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.
 
 ## Resource inspection (experimental)
-Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses, for each `for` over an array whether it needs a snapshot and why, for each last use whether it moves and why not, for each pipeline ending in a reduction whether it runs as one loop and why not, and for each `map` or `filter` whether it writes into its source's storage and why not). It explains the C `fastc build` compiles and changes nothing. A function that can reach std.time's `sleep` is compiled to a frame that suspends there (ADR 0107 slice C1, no syntax; until C2 nothing else runs while it waits): the report gives it `execution: resumable`, the calls that reach the sleep and the frame's bytes (`"execution"` in `--json`), and marks the releases that run only if the task is cancelled while suspended. A `sync fn` that can reach `sleep` is refused.
+Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses, for each `for` over an array whether it needs a snapshot and why, for each last use whether it moves and why not, for each pipeline ending in a reduction whether it runs as one loop and why not, and for each `map` or `filter` whether it writes into its source's storage and why not). It explains the C `fastc build` compiles and changes nothing. A function that can reach std.time's `sleep` is compiled to a frame that suspends there (ADR 0107 slice C1, no syntax; in a std.http handler the request is parked and the worker serves others, slice C2): the report gives it `execution: resumable`, the calls that reach the sleep and the frame's bytes (`"execution"` in `--json`), and marks the releases that run only if the task is cancelled while suspended. A `sync fn` that can reach `sleep` is refused.
 
 Loops (ADR 0067 O2, `fastc examples loops`):
 - A loop that only reads its array, a parameter, local or field (`for x in order.lines`), reads it in place: no retain or release. The report shows `no snapshot` and the reason.
@@ -975,7 +1041,7 @@ Borrowed parameters (ADR 0067 O2b, Preview, `fastc examples borrow`):
 - Refused positions: a record field, a function type (`fn(borrow T)`), a C parameter, an interface's function, and a type that is copied (`borrow int`, a record of scalars).
 - `fastc symbols --json` gives each parameter `"borrow": true|false`; `fastc explain resources` and `--facts` print `param xs: read (borrow)`, and `--json` adds `"borrow"` to each parameter.
 
-`mut` parameters (ADR 0073, experimental, `fastc examples mut-parameters`):
+`mut` parameters (Preview, ADR 0073, `fastc examples mut-parameters`):
 ```fastc
 type Parser(pos: int, nodes: [int])
 
@@ -1045,7 +1111,7 @@ These lower to the existing typed HIR and native ownership machinery. Legacy
 is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
 
 A `catch` handler is a value, a jump (`return …`, `continue`, `break`,
-`fail …`), or a block (experimental, ADR 0082). `catch e { … }` names the error
+`fail …`), or a block (Preview, ADR 0082). `catch e { … }` names the error
 and runs the block when the call fails; the block leaves (`return`, `fail`,
 `break`, `continue`) or ends with the value, as a `{ … }` match arm does. As a statement, whose value
 nothing reads, the block is plain statements: `save(x) catch e { eprint("{e}") }` (ADR 0094).
@@ -1117,7 +1183,7 @@ Check each edited entry point with `fastc check FILE --json-v1` before running
 its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
 lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a last use, RI1 the temporary arrays of proven-safe pipelines ending in a reduction, and O4 the new array of a `map` or `filter` that replaces a dead, unshared array, not arbitrary allocations.
-`borrow` parameters (ADR 0067 O2b) and `region` blocks (O5) are Preview; owned blocks from `std.memory` (O6) and record layouts with the byte-order methods (ADR 0069) are experimental.
+`borrow` parameters (ADR 0067 O2b), `region` blocks (O5) and `mut` parameters (ADR 0073) are Preview; owned blocks from `std.memory` (O6) and record layouts with the byte-order methods (ADR 0069) are experimental.
 
 ## Experimental: declarative views
 
