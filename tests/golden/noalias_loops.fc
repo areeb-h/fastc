@@ -1,0 +1,64 @@
+# Loops that write one array while reading others get `restrict` element
+# pointers behind a test that the written array's elements overlap no
+# other array's (ADR 0118, FASTC_NOALIAS). Copy-on-write keeps a written
+# array apart from its aliases and from slices of it, so the results are
+# those of the language: an alias keeps its old elements, a slice is read
+# as it was, and a loop reading what it wrote stays in order.
+
+fn mix(out: mut [float], a: [float], b: [float], c: [float], d: [float]) {
+    for i in 0..out.count() {
+        out[i] = a[i] * 1.5 + b[i] * 0.5 - c[i] * 0.25 + d[i] * 0.125
+    }
+}
+
+fn shift(out: mut [float], src: [float]) {
+    for i in 0..src.count() {
+        out[i + 1] = src[i] * 2.0
+    }
+}
+
+fn main() {
+    mut out = [0.0, 0.0, 0.0, 0.0]
+    mix(out, [1.0, 2.0, 3.0, 4.0], [4.0, 3.0, 2.0, 1.0], [8.0, 8.0, 8.0, 8.0], [16.0, 0.0, 16.0, 0.0])
+    print(out)
+
+    # An alias of the written array keeps its elements.
+    mut xs = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    ys = xs
+    for i in 0..xs.count() - 1 {
+        xs[i + 1] = ys[i] * 2.0
+    }
+    print(xs)
+    print(ys)
+
+    # A slice of 64 bytes or more shares its root's elements until the
+    # root is written.
+    mut big: [float] = []
+    for j in 0..20 {
+        big.push(j.to_float())
+    }
+    view = big[4..20]
+    shift(big, view)
+    print(big)
+    print(view)
+
+    # Reading what the loop wrote: each element doubles the one before.
+    mut run = [1, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..run.count() - 1 {
+        run[i + 1] = run[i] * 2
+    }
+    print(run)
+
+    # Every iteration adds into one element.
+    mut acc = [0, 0]
+    zs = [1, 2, 3, 4, 5]
+    for i in 0..zs.count() {
+        acc[1] += zs[i]
+    }
+    print(acc)
+
+    # A write past the end panics as without the pointers.
+    mut short = [1.0, 2.0, 3.0]
+    shift(short, [9.0, 9.0, 9.0])
+    print(short)
+}

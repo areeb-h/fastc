@@ -57,16 +57,20 @@ impl Gen<'_> {
                     let p = self.tmp();
                     // In a range loop's copy without checks, the guard has
                     // already shown this index in bounds (see bounds.rs).
-                    let proven = root && !*from_end && matches!(index.kind, HExprKind::Local(x) if self.trusted.contains(&(place.local, x)));
+                    let proven = root && !*from_end && self.index_proven(place.local, index);
                     if proven {
-                        self.line(format!("usize {p} = (usize){i};"));
+                        let at = self.proven_position(&lv, i);
+                        self.line(format!("usize {p} = {at};"));
                     } else {
                         self.line(format!("usize {p} = fc_idx({lv}, {i}, {from_end}, FC_LOC);"));
                     }
                     if !(root && self.unique.contains(&place.local)) {
                         self.line(format!("fc_arr_unique(&({lv}));"));
                     }
-                    lv = format!("(({} *)({lv})->data)[{p}]", self.ctype(&et));
+                    lv = match self.restrict_ptr(place.local).filter(|_| root) {
+                        Some(elems) => format!("{elems}[{p}]"),
+                        None => format!("(({} *)({lv})->data)[{p}]", self.ctype(&et)),
+                    };
                     ty = et;
                 }
                 (Step::Index { from_end, .. }, Ty::Block(et)) => {

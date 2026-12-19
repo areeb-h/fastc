@@ -93,6 +93,9 @@ impl Gen<'_> {
                     }
                     return V::plain(format!("(({}) {symbol} ({}))", x.c, y.c));
                 }
+                if let Some(c) = self.proven_arith(e, *op, &x.c, &y.c) {
+                    return V::plain(c);
+                }
                 if *op == Arith::IntSub && a.ty == Ty::Int && self.is_nonneg(a) && matches!(b.kind, HExprKind::Int(c) if c >= 0) {
                     return V::plain(format!("(({}) - ({}))", x.c, y.c));
                 }
@@ -237,13 +240,20 @@ impl Gen<'_> {
                     HExprKind::Local(id) => self.narrow_type(*id).map(|(ct, _)| ct.to_owned()).unwrap_or_else(|| self.ctype(&e.ty)),
                     _ => self.ctype(&e.ty),
                 };
-                if let (HExprKind::Local(x), HExprKind::Local(y), false) = (&arr.kind, &index.kind, from_end) {
-                    if self.trusted.contains(&(*x, *y)) {
-                        return self.materialize(&e.ty, format!("(({ct} *){a}->data)[{}]", i.c, a = a.c), false);
+                // Elements through the copy's `restrict` pointer (noalias.rs).
+                let elems = match &arr.kind {
+                    HExprKind::Local(x) => self.restrict_ptr(*x),
+                    _ => None,
+                }
+                .unwrap_or_else(|| format!("(({ct} *){a}->data)", a = a.c));
+                if let (HExprKind::Local(x), false) = (&arr.kind, from_end) {
+                    if self.index_proven(*x, index) {
+                        let at = self.proven_position(&a.c, &i.c);
+                        return self.materialize(&e.ty, format!("{elems}[{at}]"), false);
                     }
                 }
                 // Borrowed from the array, which stays alive for the statement.
-                self.materialize(&e.ty, format!("(({ct} *){a}->data)[fc_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c), false)
+                self.materialize(&e.ty, format!("{elems}[fc_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c), false)
             }
         }
     }

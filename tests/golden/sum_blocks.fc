@@ -1,0 +1,53 @@
+# Integer sums in range loops are checked once per block of additions
+# where every element read is small enough (ADR 0118). The results are
+# the exact sums, and an overflow panics at the same addition, with the
+# same operands, as when every addition is checked.
+
+fn total(xs: [int]) -> int {
+    mut s = 0
+    for i in 0..xs.count() {
+        s += xs[i]
+    }
+    return s
+}
+
+# Two sums, one with two additions per iteration.
+fn two_sums(ys: [int], zs: [int]) {
+    mut p = 0
+    mut q = 0
+    for i in 0..ys.count() {
+        p += ys[i]
+        q += zs[i]
+        p += zs[i]
+    }
+    print(p)
+    print(q)
+}
+
+fn main() {
+    mut small: [int] = []
+    for j in 0..3000 {
+        small.push(j % 7 - 3)
+    }
+    print(total(small))
+    # Elements of 2^52 and beyond take the checked path; no overflow.
+    big = [9000000000000000000, -9000000000000000000, 5, 4611686018427387904, -4611686018427387904]
+    print(total(big))
+    two_sums([10, 20, 30, 40, 50], [1, 2, 3, 4, 5])
+    # 4096 elements of 2^51: the first 4095 sum to 2^63 - 2^51, and the
+    # 4096th addition overflows, in the fourth block of 1024.
+    mut xs: [int] = []
+    for _j in 0..5000 {
+        xs.push(2251799813685248)
+    }
+    mut s = 0
+    for i in 0..4095 {
+        s += xs[i]
+    }
+    print(s)
+    mut t = 0
+    for i in 0..xs.count() {
+        t += xs[i]
+    }
+    print(t)
+}
