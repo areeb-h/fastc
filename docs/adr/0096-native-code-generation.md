@@ -14,8 +14,8 @@
   `all` and `print` of several values, section 15) and the builtins
   slice (section 16) implemented the same way; resource parity with the
   C backend's counters (section 17) checked by a test, and maps (section
-  18), tuples (section 19) and arrays of tuples (section 20)
-  implemented the same way.
+  18), tuples (section 19), arrays of tuples (section 20) and loops
+  over a string's pieces (section 21) implemented the same way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -930,9 +930,57 @@ once. Four allocated the same (and retained less); `word_frequency` and
 array for `for w in text.words()` where the C backend walks the words in
 place. That lowering predates this slice (these functions stopped
 earlier before), and no test program has it; it is the next gap to
-close, as a word loop in place or a refusal. The refusals left are led
+close, as a word loop in place or a refusal (closed in section 21, in
+place). The refusals left are led
 by arrays of types NIR lacks (13), `print` of an array (6), sum type and
 `[u32]` parameters (4 each) and regions (3).
+
+### 21. NB0 loops over a string's pieces
+
+Section 20 left one gap: NIR built the array for `for w in s.words()`
+(and `lines`, `chars`, `split`) where the C backend walks the string
+piece by piece with the runtime's `fc_str_next_words` and the others,
+so two examples allocated the array and its growth (104 bytes) more.
+NIR now walks it the same way, with three operations:
+
+- `StrNone`: the piece, C's `NULL`, before the first;
+- `StrNext(op, s, at, piece)`: the runtime's call, which releases the
+  old piece, gives the next and moves `at` past it, or returns false
+  with the piece none at the end. It changes `at` and `piece` in place,
+  so the verifier counts it as setting both wherever it asks what sets a
+  register (definitions, the facts' "nothing changes the bound"), and
+  its ownership rule needs the piece owned and live, and keeps it so;
+- `StrPiece(piece)`: the loop variable, lent (section 17) while the
+  piece is unchanged, so no retain or release, as the C backend's
+  `FcStr *w = piece`.
+
+A read of a none piece would crash, so the verifier proves there is
+none (`crates/nir/src/pieces.rs`): the piece is set by nothing but
+`StrNone` and `StrNext`, and each `StrPiece` is in a block entered only
+from the true edge of a branch on the piece's last `StrNext`, with
+nothing touching the piece before the read. The position needs no
+proof: `fc_str_next_words` would read past the string from a position
+beyond it (the other three stop there), so the C clamps that one; a
+wrong position gives wrong pieces, never a read outside. The string is
+read in place unless it is a temporary or the body assigns it, when the
+loop holds a reference, as the C backend's does.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 53 programs (two new: `pieces`,
+with `break`, `continue`, `return` and an assignment to the string
+inside the loop, and `panic_split`, an empty separator), all lowered
+functions behaving as the C backend alone, in release and debug builds,
+and section 17's parity test passing; in `pieces.fc` all 10 functions
+(allocations, bytes and peak equal; 19 retains and 85 releases against
+32 and 92). A new test corrupts lowered code: a piece read before it is
+given, on the false edge, from a block with another way in, set by a
+literal, with a float position, and with a method that gives no pieces;
+each is refused. It also starts the words 2^40 bytes past the end: the
+verifier accepts that, and under the sanitizers the loop finds no words.
+`collections/word_frequency` and `playground/03_wordcount` now allocate
+what the C backend does (12 and 13 allocations, 617 and 714 bytes) and
+retain and release less, in release and debug builds, by hand, once,
+as do the other four examples section 20 reached. Reach is unchanged at
+**83 of 140**: these functions were lowered already.
 
 ## Consequences
 

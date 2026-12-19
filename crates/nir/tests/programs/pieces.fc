@@ -1,0 +1,96 @@
+fn count_words(text: str) -> int {
+    mut n = 0
+    for _ in text.words() {
+        n += 1
+    }
+    n
+}
+
+fn longest(text: str) -> str {
+    mut best = ""
+    for w in text.words() {
+        if w.count() > best.count() {
+            best = w
+        }
+    }
+    best
+}
+
+fn first_long(text: str, at_least: int) -> str {
+    for w in text.words() {
+        if w.count() >= at_least {
+            return w
+        }
+    }
+    "none"
+}
+
+fn until_stop(text: str) -> [str] {
+    mut out: [str] = []
+    for w in text.words() {
+        if w == "skip" {
+            continue
+        }
+        if w == "stop" {
+            break
+        }
+        out.push(w)
+    }
+    out
+}
+
+fn fields(line: str) -> int {
+    mut total = 0
+    for f in line.split(",") {
+        total += f.count()
+    }
+    total
+}
+
+fn rows(text: str) -> int {
+    mut n = 0
+    for l in text.lines() {
+        if l != "" {
+            n += 1
+        }
+    }
+    n
+}
+
+fn vowels(s: str) -> int {
+    mut n = 0
+    for c in s.chars() {
+        if "aeiou".contains(c) {
+            n += 1
+        }
+    }
+    n
+}
+
+fn shrinking(start: str) -> int {
+    mut s = start
+    mut n = 0
+    for w in s.words() {
+        s = "x"
+        n += w.count()
+    }
+    n + s.count()
+}
+
+fn made(k: int) -> int {
+    mut n = 0
+    for w in "a {k} b {k + 1}".words() {
+        n += w.count()
+    }
+    n
+}
+
+fn main() {
+    text = "  the quick  brown fox\tjumps over the lazy dog  "
+    print(count_words(text), longest(text), first_long(text, 5), first_long(text, 9))
+    for w in until_stop("a skip b c stop d") {
+        print(w)
+    }
+    print(fields("ab,,cde,f"), fields(""), rows("one\n\ntwo\r\nthree"), vowels("education"))
+    print(shrinking("aa bbb c"), made(41), count_words(""), longest("   "))
+}

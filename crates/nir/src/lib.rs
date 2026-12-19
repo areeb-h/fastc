@@ -78,7 +78,9 @@
 
 pub mod lend;
 mod maps;
+mod pieces;
 mod tuples;
+mod uses;
 pub mod lower;
 pub mod to_c;
 pub mod verify;
@@ -557,6 +559,19 @@ pub enum Op {
     Interp(Vec<Piece>),
     /// A string method ([`text_sig`]); a string or array result is owned.
     Text(TextOp, Vec<Reg>),
+    /// No piece yet: the register a loop over a string's pieces
+    /// ([`Op::StrNext`]) starts from, C's `NULL`. Never read but by
+    /// `StrNext` and `Release` ([`crate::pieces`]).
+    StrNone,
+    /// `for w in s.words()` and the other piece methods, as the C backend
+    /// walks them (`fc_str_next_words` and so on): from position `at` in
+    /// the string arguments, the next piece into `piece` (the old one
+    /// released), `at` moved past it; false, with `piece` none, at the
+    /// end. It changes `at` and `piece` in place.
+    StrNext(TextOp, Vec<Reg>, Reg, Reg),
+    /// The piece the last [`Op::StrNext`] gave, which returned true: a new
+    /// reference, or lent while the piece is unchanged.
+    StrPiece(Reg),
     Copy(Reg),
     Bin(BinOp, Reg, Reg, Check),
     /// `-x`; checked for `i64::MIN`.

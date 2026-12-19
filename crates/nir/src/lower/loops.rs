@@ -1,7 +1,9 @@
-//! Loops: `for` over a range or an array, and the lambda loops (`map`,
-//! `filter`, `reduce`, `any`, `all`).
+//! Loops: `for` over a range, an array or a string's pieces (`words`,
+//! `lines`, `chars`, `split`), and the lambda loops (`map`, `filter`,
+//! `reduce`, `any`, `all`, `sort_by`).
 
 use super::*;
+use fastc_check::visit::by_ref::{walk_block, Node};
 
 impl Lower<'_> {
     /// `for v in a..b` (or `a..=b`): `a` and `b` are evaluated once, in that
@@ -145,6 +147,11 @@ impl Lower<'_> {
         if matches!(arr.kind, HExprKind::Builtin(Builtin::Map(_), _)) {
             return no("a loop over a map's entries");
         }
+        if let HExprKind::Builtin(Builtin::Text(op), args) = &arr.kind {
+            if op.next_piece().is_some() {
+                return self.for_pieces(var, *op, args, body);
+            }
+        }
         let v0 = self.arr_expr(arr)?;
         self.elements(v0, true, var, &mut |l, lp| {
             l.loops.push(lp);
@@ -152,6 +159,75 @@ impl Lower<'_> {
             l.loops.pop();
             Ok(())
         })
+    }
+
+    /// `for w in s.words()` and the other piece methods, as the C backend
+    /// walks them: piece by piece, never building the array.
+    ///
+    /// ```text
+    ///   at = 0; piece = none; jump head
+    /// head:   c = next(s, at, piece)   branch c body exit
+    /// body:   w = piece  ...           jump head
+    /// exit:   release piece
+    /// ```
+    ///
+    /// The string is read in place unless it is a temporary or the body
+    /// assigns it, when the loop holds its own reference, as the C
+    /// backend's does; `w` is lent while the piece is unchanged.
+    fn for_pieces(&mut self, var: Option<LocalId>, op: TextOp, args: &[HExpr], body: &HBlock) -> R<()> {
+        let mut regs = vec![];
+        let mut held = vec![];
+        for a in args {
+            let v = self.arr_expr(a)?;
+            if self.out.ty(v.reg) != NTy::Str {
+                return no("pieces of something other than a string");
+            }
+            let assigned = matches!(a.kind, HExprKind::Local(_)) && changed(a, &mut |f| walk_block(body, f));
+            if !self.is_param(v.reg) && (v.temp || assigned) {
+                let r = self.owned(v);
+                held.push(r);
+                regs.push(r);
+            } else {
+                regs.push(v.reg);
+            }
+        }
+        let zero = self.def(NTy::I64, Op::Const(0));
+        let at = self.reg(NTy::I64);
+        self.emit(Some(at), Op::Copy(zero));
+        let piece = self.def(NTy::Str, Op::StrNone);
+        self.scopes.push(held.iter().copied().chain([piece]).collect());
+        let x = match var {
+            Some(id) => Some(self.local(id)?),
+            None => None,
+        };
+        let (head, b, exit) = (self.new_block(), self.new_block(), self.new_block());
+        self.term(Term::Jump(head));
+        self.start(head);
+        let c = self.def(NTy::Bool, Op::StrNext(op, regs, at, piece));
+        self.term(Term::Branch(c, b, exit));
+        self.start(b);
+        let depth = self.scopes.len();
+        if let Some(x) = x {
+            self.emit(Some(x), Op::StrPiece(piece));
+            self.scopes.push(vec![x]);
+        }
+        self.loops.push(Loop { next: head, exit, depth });
+        self.block(body)?;
+        self.loops.pop();
+        if let Some(x) = x {
+            self.scopes.pop();
+            if self.cur.is_some() {
+                self.emit(None, Op::Release(x));
+            }
+        }
+        self.term(Term::Jump(head));
+        self.start(exit);
+        self.scopes.pop();
+        self.emit(None, Op::Release(piece));
+        for r in held.into_iter().rev() {
+            self.emit(None, Op::Release(r));
+        }
+        Ok(())
     }
 
     /// The loop of [`Self::for_array`] over the evaluated array `v0`, with
@@ -353,10 +429,18 @@ impl Lower<'_> {
 /// only functions without `mut` parameters. True for anything but a
 /// local.
 fn changes(arr: &HExpr, body: &HExpr) -> bool {
-    use fastc_check::visit::by_ref::{walk_expr, Node};
+    changed(arr, &mut |f| fastc_check::visit::by_ref::walk_expr(body, f))
+}
+
+/// A walk over some HIR, calling its argument on each node.
+type Walk<'a> = &'a mut dyn FnMut(&mut dyn FnMut(Node<'_>));
+
+/// Whether what `walk` visits changes the local `arr` names (true for
+/// anything but a local), as [`changes`] says.
+fn changed(arr: &HExpr, walk: Walk<'_>) -> bool {
     let HExprKind::Local(id) = arr.kind else { return true };
     let mut found = false;
-    walk_expr(body, &mut |n| match n {
+    walk(&mut |n| match n {
         Node::Expr(HExpr {
             kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::Sort(p, _) | HExprKind::Remove(p, _),
             ..

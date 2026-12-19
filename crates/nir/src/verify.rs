@@ -356,6 +356,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                 | Op::MapLen(_)
                 | Op::MapList(..)
                 | Op::MapRemove(..) => crate::maps::types(f, i).map_err(|e| VerifyError(format!("{at}: {e}")))?,
+                Op::StrNone | Op::StrNext(..) | Op::StrPiece(_) => crate::pieces::types(f, i).map_err(|e| VerifyError(format!("{at}: {e}")))?,
                 Op::TupNew(_) | Op::TupGet(..) | Op::MapPairs(_) | Op::ArrSortBy(..) => crate::tuples::types(f, prog, i).map_err(|e| VerifyError(format!("{at}: {e}")))?,
                 Op::Field(a, k) if matches!(ty(*a), NTy::Tup(_)) => {
                     let NTy::Tup(id) = ty(*a) else { unreachable!() };
@@ -419,6 +420,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
     definite_assignment(f, &cfg)?;
     // Before ownership, whose rule for taking a tuple apart relies on it.
     crate::tuples::whole(f, prog).map_err(VerifyError)?;
+    crate::pieces::guarded(f).map_err(VerifyError)?;
     ownership(f, &cfg)?;
     narrowed(f)?;
     crate::lend::check(f).map_err(|e| VerifyError(format!("lent: {e}")))?;
@@ -445,48 +447,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
     Ok(())
 }
 
-/// Registers an operation reads.
-pub fn used(op: &Op) -> Vec<Reg> {
-    match op {
-        Op::Const(_) | Op::Bool(_) | Op::Float(_) | Op::ArrNew | Op::Str(_) => vec![],
-        Op::ArrNewCap(n) => vec![*n],
-        Op::Interp(pieces) | Op::PrintLine(_, pieces) => pieces
-            .iter()
-            .flat_map(|p| match p {
-                Piece::Val(r, _) => vec![*r],
-                Piece::Call(_, args) => args.clone(),
-                Piece::Lit(_) => vec![],
-            })
-            .collect(),
-        Op::Text(_, args) => args.clone(),
-        Op::Copy(a) | Op::Neg(a, _) | Op::BitNot(a) | Op::Not(a) | Op::PrintInt(_, a) | Op::Print(_, a) => vec![*a],
-        Op::FNeg(a) | Op::FAbs(a) | Op::FSqrt(a) | Op::IntToFloat(a) | Op::FloatToInt(a) => vec![*a],
-        Op::FBin(_, a, b) => vec![*a, *b],
-        Op::FRound(_, a) | Op::IAbs(a) | Op::ArrSum(a) => vec![*a],
-        Op::MinMax(_, a, b) | Op::ArrHas(a, b) | Op::ArrRepeat(a, b) | Op::ArrTake(a, b) => vec![*a, *b],
-        Op::ArrSlice(a, lo, hi) => [Some(*a), Some(*lo), *hi].into_iter().flatten().collect(),
-        Op::ArrShare(a) | Op::Move(a) | Op::Release(a) => vec![*a],
-        Op::ArrPush(a, v) => vec![*a, *v],
-        Op::ArrReserve(a, s, e, _) | Op::ArrAppendFalse(a, s, e, _) => vec![*a, *s, *e],
-        Op::ArrSet(a, i, v, _, _) => vec![*a, *i, *v],
-        Op::RecNew(vals) | Op::TupNew(vals) => vals.clone(),
-        Op::TupGet(a, _) => vec![*a],
-        Op::ToInt(a) | Op::TakeOk(a) | Op::TakeErr(a) => vec![*a],
-        Op::Field(a, _) => vec![*a],
-        Op::SetField(a, _, v) => vec![*a, *v],
-        Op::ArrSetField(a, i, _, v, _, _) => vec![*a, *i, *v],
-        Op::MapEmpty | Op::MapNew => vec![],
-        Op::MapSet(m, k, v) => vec![*m, *k, *v],
-        Op::MapAccumulate(m, k, a, b) => vec![*m, *k, *a, *b],
-        Op::MapAt(m, k) | Op::MapKey(m, k) | Op::MapGet(m, k) | Op::MapHas(m, k) | Op::MapRemove(m, k) => vec![*m, *k],
-        Op::MapLen(m) | Op::MapList(m, _) | Op::MapPairs(m) => vec![*m],
-        Op::ArrSortBy(a, keys) => vec![*a, *keys],
-        Op::Bin(_, a, b, _) | Op::Cmp(_, a, b) => vec![*a, *b],
-        Op::Call(_, args) => args.clone(),
-        Op::ArrLen(a) => vec![*a],
-        Op::ArrGet(a, i, _, _) => vec![*a, *i],
-    }
-}
+pub use crate::uses::used;
 
 /// Reachability, predecessors and dominators over blocks reachable from
 /// the entry. Unreachable blocks (code after a `return`) never run, so
@@ -665,6 +626,13 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
                         live.remove(v);
                     }
                 }
+                // The piece is changed in place, and stays owned.
+                Op::StrNext(_, args, at, piece) => {
+                    owned(*piece, &live, "changes")?;
+                    for r in args.iter().chain([at]) {
+                        need(*r, &live)?;
+                    }
+                }
                 Op::Move(a) => {
                     owned(*a, &live, "moves")?;
                     live.remove(a);
@@ -744,7 +712,7 @@ fn narrowed(f: &NFn) -> R {
     };
     // The only instruction that sets `r`, if there is exactly one.
     let only_def = |r: Reg| -> Option<&Op> {
-        let mut defs = f.blocks.iter().flat_map(|b| &b.insts).filter(|i| i.dst == Some(r));
+        let mut defs = f.blocks.iter().flat_map(|b| &b.insts).filter(|i| sets(i, r));
         let one = defs.next()?;
         defs.next().is_none().then_some(&one.op)
     };
@@ -808,12 +776,18 @@ fn takes(f: &NFn, cfg: &Cfg) -> R {
     Ok(())
 }
 
+/// Whether `i` sets `r`: its result, or what `StrNext` changes in place.
+pub(crate) fn sets(i: &Inst, r: Reg) -> bool {
+    i.dst == Some(r) || matches!(i.op, Op::StrNext(_, _, at, p) if at == r || p == r)
+}
+
 /// Reachable definitions of `r`: (block, index).
 fn defs(f: &NFn, cfg: &Cfg, r: Reg) -> Vec<(Block, usize)> {
     let mut out = vec![];
     for (bi, b) in f.blocks.iter().enumerate().filter(|(bi, _)| cfg.reachable[*bi]) {
         for (ii, i) in b.insts.iter().enumerate() {
-            if i.dst == Some(r) {
+            // `StrNext` sets its position and piece too.
+            if sets(i, r) {
                 out.push((Block(bi as u32), ii));
             }
         }
@@ -850,7 +824,7 @@ fn prove(f: &NFn, cfg: &Cfg, at: Block, index: usize, rule: &Rule) -> R {
     if gi[ci].op != Op::Cmp(CmpOp::Lt, v, e) {
         return bad("the guard's condition isn't `v < bound`");
     }
-    if gi[ci + 1..].iter().any(|i| i.dst.is_some_and(|d| d == v || d == e || d == c)) {
+    if gi[ci + 1..].iter().any(|i| sets(i, v) || sets(i, e) || sets(i, c)) {
         return bad("the guard changes v, bound or the condition after comparing");
     }
     // 3. `body` dominates the step, so every path to it passed the guard's
@@ -961,7 +935,7 @@ fn in_bounds(f: &NFn, cfg: &Cfg, at: Block, index: usize, rule: &Rule) -> R {
     if gi[ci].op != Op::Cmp(CmpOp::Lt, v, e) {
         return bad("the guard's condition isn't `index < bound`");
     }
-    if gi[ci + 1..].iter().any(|i| i.dst.is_some_and(|d| d == v || d == e || d == c)) {
+    if gi[ci + 1..].iter().any(|i| sets(i, v) || sets(i, e) || sets(i, c)) {
         return bad("the guard changes the index, bound or condition after comparing");
     }
     // 4. No path reaches the read without entering `body` since the start

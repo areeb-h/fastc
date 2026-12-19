@@ -284,3 +284,64 @@ fn the_verifier_refuses_pair_and_sort_errors() {
     assert_eq!(run.code, Some(101), "{run:?}");
     assert!(run.stderr.contains("sort_by: 0 keys for 7 values"), "{}", run.stderr);
 }
+
+/// Loops over a string's pieces: a piece is read only on the true edge
+/// of its `StrNext`, so never as none, and set by nothing but `StrNone`
+/// and `StrNext`. A wrong position is safe: the C clamps the one the
+/// runtime would read past the string with, so a lowering that started
+/// the words far past the end gives no words, under the sanitizers too.
+#[test]
+fn the_verifier_refuses_piece_errors() {
+    use fastc_nir::{NTy, Term};
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "pieces").unwrap();
+    let prog = front(&source, "pieces.fc");
+    let index = prog.fns.iter().position(|f| f.name == "longest").unwrap();
+    let f = lower(&prog, index).unwrap();
+    verify(&f, &prog).unwrap();
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+    let (nb, ni) = find(&f, |op| matches!(op, Op::StrNext(..)))[0];
+    let (pb, pi) = find(&f, |op| matches!(op, Op::StrPiece(_)))[0];
+    let Op::StrNext(_, ref args, at, piece) = f.blocks[nb].insts[ni].op else { unreachable!() };
+    let text = args[0];
+    // The read moved before the first `StrNext`, to where the piece is none.
+    let mut g = f.clone();
+    let read = g.blocks[pb].insts.remove(pi);
+    g.blocks[nb].insts.insert(ni, read);
+    refuse(g, "a piece read before it is given", "piece");
+    // The read in a block entered other than from the true edge.
+    let mut g = f.clone();
+    let Term::Branch(c, yes, no) = g.blocks[nb].term else { unreachable!() };
+    g.blocks[nb].term = Term::Branch(c, no, yes);
+    refuse(g, "a piece read on the false edge", "true edge");
+    // The loop's back edge sent to the read, past the `StrNext`.
+    let mut g = f.clone();
+    let back = (0..g.blocks.len()).find(|&b| b != nb && g.blocks[b].term == Term::Jump(fastc_nir::Block(nb as u32)) && b >= pb).unwrap();
+    g.blocks[back].term = Term::Jump(fastc_nir::Block(pb as u32));
+    refuse(g, "a piece read from a block with two ways in", "other ways in");
+    // The piece set some other way.
+    let mut g = f.clone();
+    let def = find(&g, |op| matches!(op, Op::StrNone))[0];
+    g.blocks[def.0].insts[def.1].op = Op::Str("x".into());
+    refuse(g, "a piece set by a literal", "StrNone");
+    let mut g = f.clone();
+    let wrong = fresh(&mut g, NTy::F64);
+    g.blocks[nb].insts[ni].op = Op::StrNext(fastc_check::hir::TextOp::Words, vec![text], wrong, piece);
+    refuse(g, "a float position", "position");
+    let mut g = f.clone();
+    g.blocks[nb].insts[ni].op = Op::StrNext(fastc_check::hir::TextOp::Upper, vec![text], at, piece);
+    refuse(g, "a method that gives no pieces", "gives no pieces");
+    // The words started far past the end: accepted, and safe.
+    let mut g = f.clone();
+    let big = fresh(&mut g, NTy::I64);
+    g.blocks[nb].insts.insert(ni, inst(big, Op::Const(1 << 40)));
+    g.blocks[nb].insts.insert(ni + 1, inst(at, Op::Copy(big)));
+    verify(&g, &prog).unwrap();
+    let base = fastc_emit_c::emit(&prog, "pieces.fc");
+    let c = splice(&base, &fastc_nir::lower::c_name(&prog.fns[index]), &to_c(&g, &prog)).unwrap();
+    let run = build_and_run_with(&c, "pieces-far", debug_flags(), debug_runtime());
+    assert_eq!(run.code, Some(0), "{run:?}");
+    assert!(run.stdout.starts_with("9  quick none"), "{}", run.stdout);
+}

@@ -515,6 +515,19 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram, lits: &std::collections::HashSet<Re
         Op::MapHas(m, k) => format!("fc_map_contains({m}, &{k})"),
         Op::MapLen(m) => format!("(int64_t){m}->len"),
         Op::MapList(m, values) => format!("fc_map_{}({m})", if *values { "values" } else { "keys" }),
+        Op::StrNone => "NULL".to_owned(),
+        // `fc_str_next_words` reads past the string from a position
+        // beyond it (the others stop there), so it is clamped: a wrong
+        // position gives wrong pieces, never a read outside.
+        Op::StrNext(text, args, pos, piece) => {
+            let call = text.next_piece().expect("verified");
+            let clamp = if *text == TextOp::Words { format!(" if (p > {0}->len) p = {0}->len;", args[0]) } else { String::new() };
+            let loc = if *text == TextOp::Split { format!(", {at}") } else { String::new() };
+            let args: Vec<String> = args.iter().map(Reg::to_string).collect();
+            format!("({{ usize p = (usize){pos};{clamp} bool more = {call}({}, &p, &{piece}{loc}); {pos} = (int64_t)p; more; }})", args.join(", "))
+        }
+        Op::StrPiece(p) if lent(inst) => p.to_string(),
+        Op::StrPiece(p) => format!("fc_str_retain({p})"),
         Op::MapPairs(m) => {
             let t = f.ty(inst.dst.expect("MapPairs has a result")).elem().expect("verified");
             format!("fc_map_pairs({m}, {})", desc(prog, t))

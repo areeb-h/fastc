@@ -1,0 +1,12 @@
+fn parts(s: str, sep: str) -> int {
+    mut n = 0
+    for p in s.split(sep) {
+        n += p.count()
+    }
+    n
+}
+
+fn main() {
+    print(parts("a,b", ","))
+    print(parts("a,b", ""))
+}

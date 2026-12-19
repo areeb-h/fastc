@@ -1,7 +1,8 @@
 //! Lent registers: strings, arrays and records read in place.
 //!
-//! [`Op::ArrGet`] and [`Op::Field`] give a new owned reference: the C
-//! takes one (a retain) and the register's [`Op::Release`] ends it. The C
+//! [`Op::ArrGet`], [`Op::Field`], [`Op::MapKey`] and [`Op::StrPiece`]
+//! give a new owned reference: the C takes one (a retain) and the
+//! register's [`Op::Release`] ends it. The C
 //! backend reads in place instead, with neither, wherever nothing could
 //! end the reference read from while the value is held. So does this, for
 //! the registers [`lent`] chooses and [`check`] re-proves (called by
@@ -11,8 +12,8 @@
 //!
 //! A register `x` is lent when:
 //!
-//! - every definition of `x` is an `ArrGet` or `Field` of one source
-//!   register `s`, the same each time;
+//! - every definition of `x` is an `ArrGet`, `Field`, `MapKey` or
+//!   `StrPiece` of one source register `s`, the same each time;
 //! - `x` is only read: never moved, stored into an array or record,
 //!   returned, failed with, or changed (the C would change the source's
 //!   value in place, since no count says it is shared);
@@ -27,10 +28,10 @@ use crate::verify::used;
 use crate::*;
 use std::collections::BTreeSet;
 
-/// The register an `ArrGet` or `Field` reads from.
+/// The register an `ArrGet`, `Field`, `MapKey` or `StrPiece` reads from.
 fn source(op: &Op) -> Option<Reg> {
     match op {
-        Op::ArrGet(a, ..) | Op::Field(a, _) | Op::MapKey(a, _) => Some(*a),
+        Op::ArrGet(a, ..) | Op::Field(a, _) | Op::MapKey(a, _) | Op::StrPiece(a) => Some(*a),
         _ => None,
     }
 }
@@ -43,6 +44,7 @@ fn taken_or_changed(op: &Op) -> Vec<Reg> {
         Op::MapAt(a, _) | Op::MapAccumulate(a, ..) | Op::MapRemove(a, _) => vec![*a],
         Op::ArrReserve(a, ..) | Op::ArrAppendFalse(a, ..) => vec![*a],
         Op::RecNew(vals) | Op::TupNew(vals) => vals.clone(),
+        Op::StrNext(_, _, _, piece) => vec![*piece],
         _ => vec![],
     }
 }
