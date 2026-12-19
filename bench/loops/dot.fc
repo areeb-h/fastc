@@ -1,0 +1,22 @@
+# Dot product of two [float] by index, repeated (loop-performance kernel, ADR 0118).
+
+fn main() {
+    n = 100000
+    reps = 4000
+    mut a: [float] = []
+    mut b: [float] = []
+    for j in 0..n {
+        a.push((j % 97).to_float() * 0.01)
+        b.push((j % 89).to_float() * 0.02)
+    }
+    mut total = 0.0
+    for r in 0..reps {
+        a[r % n] += 0.5
+        mut s = 0.0
+        for i in 0..a.count() {
+            s += a[i] * b[i]
+        }
+        total += s
+    }
+    print("{total:.6}")
+}

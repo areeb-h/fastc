@@ -659,8 +659,15 @@ k7 (word count, phase 2) runs at 1.49×: building each word and two map
 lookups per word, with C's 2.2 MB peak (`bench/hashing.md`).
 Bounds checks are hoisted by emitting the innermost qualifying range loop
 twice behind one guard, for an array's reads and its stores
-(`xs[i] = v`, ADR 0096 section 9); loops that call functions are left alone, since
-the copy cost gcc's inlining more than the checks (30% on errors).
+(`xs[i] = v`, ADR 0096 section 9), and since ADR 0118 for indices affine
+in the loop variable (`xs[i - 1]`, `g[y * w + x + w]`, `z[k * n + i]`), whose
+values at the loop's two ends the guard checks, along with the arithmetic
+written in them, which that copy then computes unchecked; in that copy, a body of only `s += xs[i]`
+checks its overflow once per block of additions, and arrays a loop writes
+are tested once for overlap with the others it names, then accessed through
+`restrict` pointers (ADR 0118). Loops that call
+functions are left alone, since the copy cost gcc's inlining more than the
+checks (30% on errors).
 Copy-on-write checks are hoisted for arrays a loop can't share. On Linux,
 blocks of 2 MiB and more are huge-page mappings that grow by `mremap` to a
 2 MiB-aligned address, so their huge pages move whole; k1's lead over C is

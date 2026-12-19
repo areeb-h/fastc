@@ -1,0 +1,66 @@
+# Givens rotations over the rows of a dense row-major [float] matrix,
+# four rotations per pass over a row (loop-performance kernel, ADR 0118):
+# the shape of the QL eigensolver's eigenvector update when the matrix is
+# stored with eigenvectors as rows. n = 1024 (the user's 10 qubits), 400 sweeps from the bottom up.
+
+fn sweep(z: mut [float], n: int, t: int) {
+    mut i = n - 2
+    while i >= 3 {
+        a = (i + t).to_float() * 0.001
+        c0 = 1.0 / (1.0 + a * a).sqrt()
+        s0 = a * c0
+        c1 = 1.0 / (1.0 + (a + 0.1) * (a + 0.1)).sqrt()
+        s1 = (a + 0.1) * c1
+        c2 = 1.0 / (1.0 + (a + 0.2) * (a + 0.2)).sqrt()
+        s2 = (a + 0.2) * c2
+        c3 = 1.0 / (1.0 + (a + 0.3) * (a + 0.3)).sqrt()
+        s3 = (a + 0.3) * c3
+        r0 = (i + 1) * n
+        r1 = i * n
+        r2 = (i - 1) * n
+        r3 = (i - 2) * n
+        r4 = (i - 3) * n
+        for k in 0..n {
+            f0 = z[r0 + k]
+            g0 = z[r1 + k]
+            z[r0 + k] = s0 * g0 + c0 * f0
+            f1 = c0 * g0 - s0 * f0
+            g1 = z[r2 + k]
+            z[r1 + k] = s1 * g1 + c1 * f1
+            f2 = c1 * g1 - s1 * f1
+            g2 = z[r3 + k]
+            z[r2 + k] = s2 * g2 + c2 * f2
+            f3 = c2 * g2 - s2 * f2
+            g3 = z[r4 + k]
+            z[r3 + k] = s3 * g3 + c3 * f3
+            z[r4 + k] = c3 * g3 - s3 * f3
+        }
+        i -= 4
+    }
+}
+
+fn main() {
+    n = 1024
+    mut z: [float] = []
+    for r in 0..n {
+        for c in 0..n {
+            if r == c {
+                z.push(1.0)
+            } else {
+                z.push(0.0)
+            }
+        }
+    }
+    for t in 0..400 {
+        sweep(z, n, t)
+    }
+    mut trace = 0.0
+    mut norm = 0.0
+    for r in 0..n {
+        trace += z[r * n + r]
+        for c in 0..n {
+            norm += z[r * n + c] * z[r * n + c]
+        }
+    }
+    print("trace {trace:.6} norm {norm:.6}")
+}

@@ -1,0 +1,25 @@
+# Five-point stencil over a flat 2-D [float] grid, repeated (loop-performance kernel, ADR 0118).
+
+fn main() {
+    w = 512
+    h = 512
+    reps = 400
+    mut g: [float] = []
+    mut o: [float] = []
+    for j in 0..w * h {
+        g.push((j % 13).to_float() * 0.1)
+        o.push(0.0)
+    }
+    mut total = 0.0
+    for r in 0..reps {
+        g[r % (w * h)] += 1.0
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                i = y * w + x
+                o[i] = g[i - 1] + g[i + 1] + g[i - w] + g[i + w] - 4.0 * g[i]
+            }
+        }
+        total += o[w + 1] + o[(h - 2) * w + (w - 2)]
+    }
+    print("{total:.6}")
+}

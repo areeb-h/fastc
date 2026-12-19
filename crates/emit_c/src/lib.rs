@@ -18,6 +18,8 @@ pub mod continuation;
 mod native_export;
 mod runtime_capability;
 pub use native_export::{emit_classifier_export, ExportError};
+mod affine;
+mod noalias;
 mod bounds;
 mod c;
 mod dispatch;
@@ -41,6 +43,7 @@ pub fn c_function_name(f: &HFn) -> String {
 }
 mod fuse;
 mod interval;
+mod loop_copy;
 mod map;
 mod matching;
 mod own;
@@ -97,6 +100,12 @@ pub struct EmitOptions {
     pub pipeline_fusion: FactUse,
     /// A `map` or `filter` writing into its dead source's storage (O4).
     pub ownership_reuse: FactUse,
+    /// Affine indices in range loops without bounds checks (ADR 0118).
+    pub bounds_affine: FactUse,
+    /// `restrict` element pointers behind a disjointness test (ADR 0118).
+    pub noalias: FactUse,
+    /// Integer sums in range loops checked once per block (ADR 0118).
+    pub overflow_blocks: FactUse,
     /// Restricted literal string classifiers and non-escaping substring views.
     pub string_match: bool,
     /// `main` runs the test function its first argument names (ADR 0052).
@@ -319,7 +328,9 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         }
         if g.resumable.get(index).copied().unwrap_or(false) {
             g.frame_parent = index;
+            g.in_resumable = true;
             g.resumable_function(f);
+            g.in_resumable = false;
             continue;
         }
         match g.writers.get(&index) {
@@ -443,6 +454,14 @@ struct Gen<'a> {
     pipeline_layout: bool,
     ownership_borrow: FactUse,
     ownership_move: FactUse,
+    bounds_affine: FactUse,
+    noalias: FactUse,
+    noalias_helper: bool,
+    /// Inside a function lowered as resumable (frame.rs), which gets no `restrict`.
+    in_resumable: bool,
+    /// Arrays read and written through `restrict` pointers in the current copy.
+    restrict: Vec<(LocalId, String)>,
+    overflow_blocks: FactUse,
     proofs: Proofs,
     /// The current function's locals that may be moved: each has a debug
     /// flag, checked on every read.
@@ -503,6 +522,13 @@ struct Gen<'a> {
     counted: Vec<LocalId>,
     /// Indexes known to be in bounds here (see `bounds`).
     trusted: Vec<bounds::Trusted>,
+    /// The same for affine indices, by the index expression's address
+    /// (see `affine`).
+    proven_idx: Vec<(LocalId, usize)>,
+    /// Index arithmetic the guard proved can't overflow, by address.
+    proven_ops: Vec<usize>,
+    /// `FC_PROVEN`'s definition is in `statics`.
+    proven_helper: bool,
     /// Arrays made unique before the enclosing loop (see `bounds`).
     unique: Vec<LocalId>,
     /// Owned heap values to release when each scope ends.
@@ -562,6 +588,12 @@ impl<'a> Gen<'a> {
             pipeline_layout: options.pipeline_layout,
             ownership_borrow: options.ownership_borrow,
             ownership_move: options.ownership_move,
+            bounds_affine: options.bounds_affine,
+            noalias: options.noalias,
+            noalias_helper: false,
+            in_resumable: false,
+            restrict: Vec::new(),
+            overflow_blocks: options.overflow_blocks,
             proofs: Proofs::default(),
             moved: HashSet::new(),
             pending_moves: HashMap::new(),
@@ -598,6 +630,9 @@ impl<'a> Gen<'a> {
             narrow: HashMap::new(),
             counted: Vec::new(),
             trusted: Vec::new(),
+            proven_idx: Vec::new(),
+            proven_ops: Vec::new(),
+            proven_helper: false,
             unique: Vec::new(),
             scopes: Vec::new(),
             frames: Vec::new(),

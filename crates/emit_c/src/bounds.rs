@@ -29,11 +29,13 @@ pub(crate) struct Hoist {
     pub(crate) trusted: Vec<Trusted>,
     /// Counters, each with the most it grows per iteration.
     pub(crate) counters: Vec<(LocalId, i64)>,
+    /// Affine indices (affine.rs, ADR 0118).
+    pub(crate) affine: Vec<affine::Proven>,
 }
 
 impl Hoist {
     pub(crate) fn is_empty(&self) -> bool {
-        self.trusted.is_empty() && self.counters.is_empty()
+        self.trusted.is_empty() && self.counters.is_empty() && self.affine.is_empty()
     }
 }
 
@@ -51,9 +53,9 @@ impl Gen<'_> {
         if calls {
             return Hoist::default();
         }
-        let trusted = var.map(|v| self.trusted(v, body)).unwrap_or_default();
+        let (trusted, affine) = var.map(|v| self.trusted(v, body)).unwrap_or_default();
         let counters = if inner_loop { Vec::new() } else { counters(body, &self.local_tys, &self.local_mut, |value| self.counter_step(var, value)) };
-        Hoist { trusted, counters }
+        Hoist { trusted, counters, affine }
     }
 
     // Restrict nonliteral steps to facts available before the loop body.
@@ -77,26 +79,30 @@ impl Gen<'_> {
         self.nonnegative_upper(value)
     }
 
-    fn trusted(&self, var: LocalId, body: &HBlock) -> Vec<Trusted> {
-        let found = self.trusted_here(var, body);
-        if found.is_empty() {
-            return found;
+    fn trusted(&self, var: LocalId, body: &HBlock) -> (Vec<Trusted>, Vec<affine::Proven>) {
+        let (found, changed) = self.trusted_here(var, body);
+        let affine = self.affine_indices(var, body, &found, &changed);
+        if found.is_empty() && affine.is_empty() {
+            return (found, affine);
         }
         // Leave it to an inner loop that qualifies.
         let mut inner = false;
         walk_block(body, &mut |n| {
             if let Node::Stmt(HStmt { kind: HStmtKind::ForRange { var: Some(v), body, .. }, .. }) = n {
-                inner |= !self.trusted_here(*v, body).is_empty();
+                let (plain, changed) = self.trusted_here(*v, body);
+                inner |= !plain.is_empty() || !self.affine_indices(*v, body, &plain, &changed).is_empty();
             }
         });
         if inner {
-            Vec::new()
+            (Vec::new(), Vec::new())
         } else {
-            found
+            (found, affine)
         }
     }
 
-    fn trusted_here(&self, var: LocalId, body: &HBlock) -> Vec<Trusted> {
+    /// The plain trusted indices of a loop over `var`, and the locals the
+    /// loop may resize or reassign.
+    fn trusted_here(&self, var: LocalId, body: &HBlock) -> (Vec<Trusted>, Vec<LocalId>) {
         let mut found: Vec<Trusted> = Vec::new();
         let mut changed: Vec<LocalId> = Vec::new();
         // Locals are numbered in order of declaration, so ones below the
@@ -127,12 +133,12 @@ impl Gen<'_> {
             _ => {}
         });
         found.retain(|(a, _)| !changed.contains(a));
-        found
+        (found, changed)
     }
 
     /// The C test that makes every trusted index in bounds and keeps every
     /// counter from overflowing, for a loop over `var` from `ts` to `te`.
-    pub(crate) fn guard(&self, h: &Hoist, var: Option<LocalId>, ts: &str, te: &str, inclusive: bool) -> String {
+    pub(crate) fn guard(&mut self, h: &Hoist, var: Option<LocalId>, ts: &str, te: &str, inclusive: bool) -> String {
         let mut conds = Vec::new();
         if !h.trusted.is_empty() {
             conds.push(format!("{ts} >= 0"));
@@ -151,6 +157,11 @@ impl Gen<'_> {
             conds.push(format!("fc_room({}, {k}, {ts}, {te}, {inclusive})", self.names[c]));
         }
         conds.dedup();
+        conds.extend(self.affine_guard(&h.affine, ts, te, inclusive));
+        if conds.is_empty() {
+            // Only unproven affine indices (`FASTC_BOUNDS_AFFINE=all`).
+            return "1".into();
+        }
         conds.join(" && ")
     }
 }

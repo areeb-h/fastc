@@ -25,6 +25,8 @@ impl Gen<'_> {
         self.narrow = fastc_check::analysis::narrow_local_arrays_with_pipelines(f, &self.local_mut, self.pipeline_layout);
         self.counted.clear();
         self.trusted.clear();
+        self.proven_idx.clear();
+        self.proven_ops.clear();
         self.unique.clear();
         self.ret = f.ret.clone();
         self.errs = f.errs.clone();
@@ -450,7 +452,9 @@ impl Gen<'_> {
             HStmtKind::While { body, .. } | HStmtKind::ForRange { body, .. } | HStmtKind::ForArray { body, .. } => self.kept_unique(&head, body),
             _ => Vec::new(),
         };
-        for &a in &hoisted {
+        // `FASTC_NOALIAS=all` (sabotage only) skips this, so aliases overlap.
+        let sabotage = self.noalias == FactUse::Unproven;
+        for &a in hoisted.iter().filter(|_| !sabotage) {
             let n = self.read_local(a);
             self.line(format!("fc_arr_unique(&({n})); /* nothing in the loop can share it */"));
         }
@@ -751,80 +755,7 @@ impl Gen<'_> {
                     self.line("} else {");
                     self.indent += 1;
                 }
-                let hoist = self.hoist(*var, body);
-                if hoist.is_empty() {
-                    self.line(header);
-                    self.block(body, true);
-                    self.line("}");
-                } else {
-                    let guard = self.guard(&hoist, *var, &ts, &te, *inclusive);
-                    self.line(format!("if ({guard}) {{"));
-                    self.indent += 1;
-                    let (trusted, counted) = (self.trusted.len(), self.counted.len());
-                    self.trusted.extend(hoist.trusted);
-                    self.counted.extend(hoist.counters.iter().map(|&(c, _)| c));
-                    // A single pure, nonnegative reduction can accumulate
-                    // in bounded blocks, then widen each partial sum.
-                    let reduction = match body.stmts.as_slice() {
-                        [HStmt { kind: HStmtKind::Compound { local, op: Arith::IntAdd, value }, .. }] if !inclusive && self.trusted.len() > trusted => {
-                            let mut pure = true;
-                            fastc_check::visit::by_ref::walk_expr(value, &mut |node| {
-                                use fastc_check::visit::by_ref::Node;
-                                if let Node::Expr(e) = node {
-                                    pure &= match &e.kind {
-                                        HExprKind::Int(_) => true,
-                                        HExprKind::Local(id) => *id != *local && (!self.local_mut[*id] || self.array_bounds.contains_key(id)),
-                                        HExprKind::Index { arr, index, from_end: false } =>
-                                            matches!((&arr.kind, &index.kind), (HExprKind::Local(a), HExprKind::Local(i)) if self.trusted.contains(&(*a, *i))),
-                                        HExprKind::Arith(Arith::IntAdd | Arith::IntSub | Arith::IntMul, _, _) => self.int_bound(e).is_some(),
-                                        HExprKind::Builtin(Builtin::IntAbs, args) => self.abs_is_safe(&args[0]),
-                                        _ => false,
-                                    };
-                                }
-                            });
-                            hoist.counters.iter().find(|(id, k)| *id == *local && *k > 0 && *k <= i64::from(i32::MAX) / 256)
-                                .filter(|_| pure)
-                                .map(|(_, k)| (*local, value, (i64::from(i32::MAX) / k).min(65536)))
-                        }
-                        _ => None,
-                    };
-                    if let Some((local, value, block)) = reduction {
-                        let base = self.tmp();
-                        let stop = self.tmp();
-                        let part = self.tmp();
-                        let total = self.names[local].clone();
-                        self.line(format!("for (int64_t {base} = {ts}; {base} < {te};) {{"));
-                        self.indent += 1;
-                        self.line(format!("int64_t {stop} = {te} - {base} < {block} ? {te} : {base} + {block};"));
-                        self.line(format!("int32_t {part} = 0;"));
-                        self.line(format!("for (int64_t {v} = {base}; {v} < {stop}; {v}++) {{"));
-                        self.indent += 1;
-                        self.begin_frame();
-                        let x = self.expr(value);
-                        self.line(format!("{part} += (int32_t)({});", x.c));
-                        self.end_frame();
-                        self.indent -= 1;
-                        self.line("}");
-                        self.line(format!("{total} += (int64_t){part};"));
-                        self.line(format!("{base} = {stop};"));
-                        self.indent -= 1;
-                        self.line("}");
-                    } else {
-                        self.line(header.clone());
-                        self.block(body, true);
-                        self.line("}");
-                    }
-                    self.trusted.truncate(trusted);
-                    self.counted.truncate(counted);
-                    self.indent -= 1;
-                    self.line("} else {");
-                    self.indent += 1;
-                    self.line(header);
-                    self.block(body, true);
-                    self.line("}");
-                    self.indent -= 1;
-                    self.line("}");
-                }
+                self.range_copies(*var, body, header, &v, &ts, &te, *inclusive);
                 if direct {
                     self.indent -= 1;
                     self.line("}");

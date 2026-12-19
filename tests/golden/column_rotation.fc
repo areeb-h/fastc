@@ -1,0 +1,47 @@
+# A Givens rotation of two columns of a row-major matrix, as in the QL
+# eigensolver (bench/loops/tql2.fc): `z[k * n + i]` is affine in `k` with
+# the variable stride `n`, and `i` is a `mut` variable the loop does not
+# assign. The loop's test proves every index in bounds and its arithmetic
+# free of overflow (ADR 0118); a matrix shorter than `n * n` fails the test
+# and the copy with every check panics at the same index.
+
+fn rotate(z: mut [float], n: int, i: int, c: float, s: float) {
+    for k in 0..n {
+        f = z[k * n + i + 1]
+        z[k * n + i + 1] = s * z[k * n + i] + c * f
+        z[k * n + i] = c * z[k * n + i] - s * f
+    }
+}
+
+fn sweep(z: mut [float], n: int) {
+    mut i = n - 1
+    while i > 0 {
+        i -= 1
+        for k in 0..n {
+            f = z[k * n + i + 1]
+            z[k * n + i + 1] = 0.6 * z[k * n + i] + 0.8 * f
+            z[k * n + i] = 0.8 * z[k * n + i] - 0.6 * f
+        }
+    }
+}
+
+fn main() {
+    n = 3
+    mut z: [float] = []
+    for r in 0..n {
+        for c in 0..n {
+            if r == c {
+                z.push(1.0)
+            } else {
+                z.push(0.0)
+            }
+        }
+    }
+    rotate(z, n, 0, 0.6, 0.8)
+    print(z)
+    sweep(z, n)
+    print(z)
+    mut short: [float] = [1.0, 2.0, 3.0, 4.0, 5.0]
+    rotate(short, n, 1, 0.0, 1.0)
+    print(short)
+}

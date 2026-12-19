@@ -469,6 +469,13 @@ emitting less C would not make it much faster.
 NB-D (ADR 0096 section 9) found `restrict` changes nothing, but that stores in
 range loops kept a bounds check their reads had lost; the C backend now drops
 it the same way, and a vector kernel runs 1.9× faster.
+ADR 0118 (2026-12-19, after a report that numeric loops were slower than Rust)
+extends that copy to indices affine in the loop variable (`g[y * w + x - 1]`,
+`z[k * n + i]`) and their arithmetic, and checks `s += xs[i]` sums once per
+block: a grid stencil now runs as fast as C and Rust, an int sum 1.6–1.9×
+faster, and a dense eigensolver retires 2.2× fewer instructions, level with
+Rust in time; loops writing arrays get `restrict` pointers behind one overlap
+test, so GCC vectorizes loops touching many arrays (`bench/loops/`).
 
 ## Where we were (2026-12-09)
 

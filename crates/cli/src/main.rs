@@ -804,6 +804,7 @@ fn emit_options() -> fastc_emit_c::EmitOptions {
         ownership_move: fact_use::mode("FASTC_OWNERSHIP_MOVE"),
         pipeline_fusion: fact_use::mode("FASTC_PIPELINE_FUSION"),
         ownership_reuse: fact_use::mode("FASTC_OWNERSHIP_REUSE"),
+        bounds_affine: fact_use::mode("FASTC_BOUNDS_AFFINE"), overflow_blocks: fact_use::mode("FASTC_OVERFLOW_BLOCKS"), noalias: fact_use::mode("FASTC_NOALIAS"),
         string_match: optimization_flag("FASTC_STRING_MATCH", true),
         tests: false,
         log_floor: log_build::floor(),
