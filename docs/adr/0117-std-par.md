@@ -104,6 +104,14 @@ sections:
   thread and a panic leaves the piece in the middle of a loop); the
   checker's rules (no array changes in a worker, the caller blocked) are
   what make that safe.
+- **ADR 0121's panic notifier** (`fc_panic_notify`, std.http's 500 for
+  the request being handled) is per thread in programs that import
+  `std.par`, through the same header, and inside a piece it reads as
+  unset: a panic in a piece may lose to a lower index's typed error, and
+  a pool thread must not touch the request's connection. The panic the
+  call reports is raised again on the calling thread, which notifies as
+  before. A stack overflow inside a piece sends no 500 (the process
+  still ends and the connection closes).
 - **Stack overflow on a pool thread** is a plain `SIGSEGV`. Pool threads
   start with every signal blocked and install no alternate signal stack;
   a synchronous fault with `SIGSEGV` blocked is delivered by the kernel

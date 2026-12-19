@@ -65,6 +65,10 @@ static void run_failing(Failing f, i64 n, i64 cutoff, int want_kind, i64 want_at
     }
 }
 
+/* std.http's panic notifier (ADR 0121), set on the calling thread. */
+static int notified;
+static void count_notify(void) { notified++; }
+
 /* A reference of par.sum's float order, written separately. */
 static f64 reference_sum(const f64 *x, i64 n) {
     if (n <= 0) return 0.0;
@@ -116,6 +120,16 @@ int main(void) {
     run_failing((Failing){ 50000, -1, 2000, 2000, out }, 100000, 0, FC_PAR_ERROR, 2000);
     run_failing((Failing){ 2000, -1, 50000, 2000, out }, 100000, 0, FC_PAR_PANIC, 2000);
     run_failing((Failing){ 70, -1, 30, -1, out }, 100, FC_PAR_MAP_CUTOFF, FC_PAR_ERROR, 30);
+
+    /* A panic in a piece neither calls nor clears the calling thread's
+     * notifier, whether the call reports it or a lower error wins: only
+     * the panic raised again on the calling thread may. */
+    fc_panic_notify = count_notify;
+    run_failing((Failing){ 50000, -1, 2000, 2000, out }, 100000, 0, FC_PAR_ERROR, 2000);
+    run_failing((Failing){ 90000, 10000, -1, 10000, out }, 100000, 0, FC_PAR_PANIC, 10000);
+    run_failing((Failing){ 70, -1, 30, -1, out }, 100, FC_PAR_MAP_CUTOFF, FC_PAR_ERROR, 30);
+    CHECK(notified == 0 && fc_panic_notify == count_notify);
+    fc_panic_notify = NULL;
     free(out);
 
     /* Many short calls: wake-up and join. */

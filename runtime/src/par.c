@@ -12,7 +12,8 @@
  *   - `told` in fc_par_fork: the calling thread only (pool threads never
  *     fork);
  *   - `pool`: the threads and the current job, guarded by `pool.lock`;
- *   - `fc_par_catch` and `fc_par_hook`: per thread.
+ *   - `fc_par_catch`, `fc_par_hook`, `fc_par_notify` and
+ *     `fc_par_no_notify`: per thread.
  */
 #ifdef FC_PAR
 
@@ -64,6 +65,18 @@ static _Thread_local void (*fc_par_hook)(const char *file, int line, const char 
 
 void (**fc_par_panic_hook_slot(void))(const char *file, int line, const char *message) {
     return &fc_par_hook;
+}
+
+/* fc_panic_notify, per thread; inside a piece an empty slot, so a panic
+ * there neither calls nor clears the calling thread's notifier
+ * (fastc/par_hooks.h). Pool threads never set theirs. */
+static _Thread_local void (*volatile fc_par_notify)(void);
+static _Thread_local void (*volatile fc_par_no_notify)(void);
+
+void (*volatile *fc_par_panic_notify_slot(void))(void) {
+    if (!fc_par_catch) return &fc_par_notify;
+    fc_par_no_notify = NULL;
+    return &fc_par_no_notify;
 }
 
 void fc_par_out_flush(void) {
