@@ -1,0 +1,51 @@
+# Two-level loop nests checked once (ADR 0120, `FASTC_LOOP_NEST`): row
+# updates whose indices are affine in both loop variables, a nest whose
+# inner range leaves the array on its last outer iteration (the nest test
+# fails and the checked loops panic there), and loop copies outlined into
+# helpers with `restrict` pointers (`FASTC_LOOP_OUTLINE`,
+# `FASTC_FORM_POINTERS`).
+
+fn back_rows(z: mut [float], n: int, s: float) {
+    for k in 0..n - 1 {
+        row = k * n
+        for j in 0..n {
+            z[row + j] = z[row + j] + s * z[row + n + j]
+        }
+    }
+}
+
+fn rotate(z: mut [float], n: int, i: int, c: float, s: float) {
+    r0 = i * n
+    r1 = (i + 1) * n
+    for k in 0..n {
+        f = z[r1 + k]
+        g = z[r0 + k]
+        z[r1 + k] = s * g + c * f
+        z[r0 + k] = c * g - s * f
+    }
+}
+
+fn shifted(xs: [int], n: int) -> int {
+    mut s = 0
+    for k in 0..n {
+        for j in 0..n {
+            s += xs[k * n + j + k]
+        }
+    }
+    return s
+}
+
+fn main() {
+    n = 4
+    mut z: [float] = []
+    for i in 0..n * n {
+        z.push(i.to_float() * 0.5)
+    }
+    back_rows(z, n, 0.25)
+    print(z)
+    rotate(z, n, 1, 0.6, 0.8)
+    print(z)
+    xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    print(shifted(xs, 4))
+    print(shifted(xs, 5))
+}

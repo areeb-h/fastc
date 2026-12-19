@@ -1,0 +1,85 @@
+# Element counters and masked indices (ADR 0120): a k-mer count, a
+# histogram whose elements start near the top of the int range (the
+# pass over the elements fails, so the additions stay checked), and an
+# array longer than the loop (no pass; checked additions).
+
+fn kmers(seq: [byte], k: int, mask: int) -> [int] {
+    mut counts: [int] = []
+    for _j in 0..mask + 1 {
+        counts.push(0)
+    }
+    mut code = 0
+    for i in 0..seq.count() {
+        b = seq[i].to(int)
+        mut v = 0
+        if b == 67 {
+            v = 1
+        } else if b == 71 {
+            v = 2
+        } else if b == 84 {
+            v = 3
+        }
+        code = ((code << 2) | v) & mask
+        if i >= k - 1 {
+            counts[code] += 1
+        }
+    }
+    return counts
+}
+
+# The same count into the caller's array: the loop's copy is a helper
+# that takes `code` by pointer.
+fn kmers_into(seq: [byte], counts: mut [int], mask: int) -> int {
+    mut code = 0
+    for i in 0..seq.count() {
+        b = seq[i].to(int)
+        mut v = 0
+        if b == 67 {
+            v = 1
+        } else if b == 71 {
+            v = 2
+        } else if b == 84 {
+            v = 3
+        }
+        code = ((code << 2) | v) & mask
+        counts[code] += 1
+    }
+    return code
+}
+
+fn spread(xs: [int], buckets: mut [int]) {
+    for i in 0..xs.count() {
+        buckets[xs[i] & 7] += 2
+        buckets[(xs[i] + 1) & 7] += 1
+    }
+}
+
+fn main() {
+    seq = "ACGTTGCAACGTAAGGCCTT".bytes()
+    counts = kmers(seq, 3, 63)
+    mut best = 0
+    for c in 0..counts.count() {
+        if counts[c] > counts[best] {
+            best = c
+        }
+    }
+    print("{best} {counts[best]} {counts.sum()}")
+    mut into = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    last = kmers_into(seq, into, 15)
+    print("{last} {into}")
+    mut buckets = [0, 0, 0, 0, 0, 0, 0, 0]
+    xs = [3, -5, 12, 7, 0, 9, -1, 4, 4, 4]
+    spread(xs, buckets)
+    print(buckets)
+    # Longer than the loop: no pass, checked additions.
+    mut wide: [int] = []
+    for _j in 0..100 {
+        wide.push(0)
+    }
+    spread(xs, wide)
+    print(wide.sum())
+    # Near the top: the pass fails, and the checked copy panics.
+    mut full = [9223372036854775806, 0, 0, 0, 0, 0, 0, 0]
+    spread([8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8], full)
+    print(full)
+}
