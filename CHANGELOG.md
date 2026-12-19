@@ -15,6 +15,11 @@
   by its type otherwise, "a value of type T, which can't be shown",
   each member of a set of errors on its own (ADR 0063).
 
+- The route clash check follows a table for a bounded amount of work:
+  a table of more than 4096 routes, or one whose routes are copied too
+  many times by mounts and locals, is refused with one error at its
+  first route (ADR 0057, amended), so checking it ends promptly.
+
 ### Changed: points the checker proved unreachable stop the program
 
 - The end of a function whose every path returns, and the default of a

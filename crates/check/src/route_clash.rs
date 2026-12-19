@@ -21,10 +21,44 @@ pub(crate) struct Entry {
 /// Each function's body as a table, when it is one.
 pub(crate) type Tables = HashMap<usize, Option<Vec<Entry>>>;
 
-/// What a table's locals are bound to where it's followed.
+/// What a table's locals are bound to where it's followed, and the work
+/// following it may still do.
 struct Scope<'a> {
     lets: &'a HashMap<LocalId, HExpr>,
     params: &'a HashMap<LocalId, Vec<Entry>>,
+    budget: &'a Budget,
+}
+
+/// The most work following one table may do, counted in routes and path
+/// segments made or copied: a table that names a local twice, mounts a
+/// long prefix or is built by doubling is followed until then, not
+/// without end.
+const TABLE_WORK: usize = 1 << 20;
+/// The most routes one table may hold to be checked for clashes, which
+/// compares every pair.
+const TABLE_ROUTES: usize = 4096;
+
+/// Work done following a table, and the first route found, to say where
+/// one that is too large is.
+#[derive(Default)]
+pub(crate) struct Budget {
+    work: std::cell::Cell<usize>,
+    over: std::cell::Cell<bool>,
+    first: std::cell::Cell<Option<FnSite>>,
+}
+
+impl Budget {
+    /// Counts the routes and segments of `entries`; None once over.
+    fn charge(&self, entries: &[Entry]) -> Option<()> {
+        let segments: usize = entries.iter().map(|e| e.segments.len() + e.security.len()).sum();
+        let work = self.work.get().saturating_add(entries.len()).saturating_add(segments);
+        self.work.set(work);
+        if work > TABLE_WORK || entries.len() > TABLE_ROUTES {
+            self.over.set(true);
+            return None;
+        }
+        Some(())
+    }
 }
 
 impl Checker<'_> {
@@ -47,8 +81,16 @@ impl Checker<'_> {
                 }
             });
             for t in tables {
-                if let Some(entries) = self.table_of(fns, &lets, &t, &mut known) {
+                let budget = Budget::default();
+                if let Some(entries) = self.table_with(fns, &lets, &t, &mut known, &budget) {
                     self.report_clashes(&entries, &mut reported);
+                } else if let (true, Some(site)) = (budget.over.get(), budget.first.get()) {
+                    if reported.insert((site.module, site.span.start, usize::MAX, 0)) {
+                        let module = std::mem::replace(&mut self.current_module, site.module);
+                        self.err(site.span, format!("the route table holding this route is too large to check for clashes (more than {TABLE_ROUTES} routes, or routes copied too many times)"),
+                            "build it from fewer routes, mounting each table fewer times");
+                        self.current_module = module;
+                    }
                 }
             }
         }
@@ -73,7 +115,12 @@ impl Checker<'_> {
     /// The routes table expression `e` holds, its locals bound by `lets`. None when
     /// it isn't one.
     pub(crate) fn table_of(&self, fns: &[HFn], lets: &HashMap<LocalId, HExpr>, e: &HExpr, known: &mut Tables) -> Option<Vec<Entry>> {
-        self.table_in(fns, &Scope { lets, params: &HashMap::new() }, e, known, &mut Vec::new())
+        self.table_with(fns, lets, e, known, &Budget::default())
+    }
+
+    /// `table_of`, counting its work in `budget`: None once it is spent.
+    fn table_with(&self, fns: &[HFn], lets: &HashMap<LocalId, HExpr>, e: &HExpr, known: &mut Tables, budget: &Budget) -> Option<Vec<Entry>> {
+        self.table_in(fns, &Scope { lets, params: &HashMap::new(), budget }, e, known, &mut Vec::new())
     }
 
     /// `table_of` where `scope` binds the locals: a `let`'s expression, or a
@@ -81,6 +128,19 @@ impl Checker<'_> {
     /// the functions being followed with their table arguments, so a
     /// recursive one is given up on.
     fn table_in(&self, fns: &[HFn], scope: &Scope, e: &HExpr, known: &mut Tables, calls: &mut Vec<usize>) -> Option<Vec<Entry>> {
+        if scope.budget.over.get() {
+            return None;
+        }
+        let entries = self.table_step(fns, scope, e, known, calls)?;
+        if let (None, Some(entry)) = (scope.budget.first.get(), entries.first()) {
+            scope.budget.first.set(Some(entry.site));
+        }
+        scope.budget.charge(&entries)?;
+        Some(entries)
+    }
+
+    /// One step of `table_in`, whose result it counts.
+    fn table_step(&self, fns: &[HFn], scope: &Scope, e: &HExpr, known: &mut Tables, calls: &mut Vec<usize>) -> Option<Vec<Entry>> {
         match &e.kind {
             HExprKind::Array(items) => {
                 let mut all = Vec::new();
@@ -104,8 +164,17 @@ impl Checker<'_> {
                 if self.is_known(target, Known::Mount) {
                     let HExprKind::Str(prefix) = &args.get(1)?.kind else { return None };
                     let mut entries = self.table_in(fns, scope, args.first()?, known, calls)?;
+                    // Counted before the prefix is copied into each route.
+                    let prefix_segments = segments(prefix);
+                    let copies = prefix_segments.len().saturating_mul(entries.len());
+                    let work = scope.budget.work.get().saturating_add(copies);
+                    scope.budget.work.set(work);
+                    if work > TABLE_WORK {
+                        scope.budget.over.set(true);
+                        return None;
+                    }
                     for entry in &mut entries {
-                        let mut segs = segments(prefix);
+                        let mut segs = prefix_segments.clone();
                         segs.append(&mut entry.segments);
                         entry.segments = segs;
                     }
@@ -156,7 +225,7 @@ impl Checker<'_> {
         calls.push(g);
         let found = match body.body.stmts.as_slice() {
             [.., HStmt { kind: HStmtKind::Return(Some(e)) | HStmtKind::Expr(e), .. }] if self.is_table(&e.ty) =>
-                self.table_in(fns, &Scope { lets: &lets_of(&body.body), params: &params }, e, known, calls),
+                self.table_in(fns, &Scope { lets: &lets_of(&body.body), params: &params, budget: scope.budget }, e, known, calls),
             _ => None,
         };
         calls.pop();

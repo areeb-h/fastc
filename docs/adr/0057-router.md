@@ -308,6 +308,12 @@ route in every table. At each table expression, and again at each
   `/tasks/new` and `/tasks/{id}` are both allowed, and the literal wins
   (section 5);
 - `mount` producing a path that clashes with one already in the table.
+- a table too large to check: more than 4096 routes, or more work
+  following it (routes and path segments made or copied, counting every
+  mount and every use of a local) than about a million steps. It is
+  reported once, at its first route, so a table built by mounting the
+  same table many times or under a very long prefix is refused, not
+  followed without end (amended 2026-12-19).
 
 A library's table is checked when the library is compiled, so a package
 can't ship a table with duplicates. Nothing is checked at startup.
