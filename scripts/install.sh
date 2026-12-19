@@ -80,3 +80,19 @@ if ! command -v cc >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1 && ! comm
  echo ""
  echo "No C compiler found. fastc needs GCC or Clang to build programs: sudo apt install gcc"
 fi
+# The VS Code extension is attached to the same release (releases after v0.2.10).
+# Nothing is fetched or installed for it here: the commands are printed for
+# the user to run, checking the download against its digest as above.
+if command -v code >/dev/null 2>&1; then
+ echo ""
+ echo "VS Code is installed. To add the Fastc extension from this release, run:"
+ echo ""
+ cat <<EOF
+  curl -fLsS --proto '=https' -O $base/fastc-language.vsix -O $base/fastc-language.vsix.sha256
+  [ "\$(sha256sum fastc-language.vsix | cut -d' ' -f1)" = "\$(cut -d' ' -f1 fastc-language.vsix.sha256)" ] && code --install-extension fastc-language.vsix
+EOF
+ if grep -qi microsoft /proc/version 2>/dev/null; then
+  echo ""
+  echo "From WSL, \`code\` installs it on VS Code's WSL side, where it finds $dest/fastc."
+ fi
+fi

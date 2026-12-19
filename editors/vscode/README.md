@@ -4,15 +4,31 @@ Open .fc files with native syntax highlighting, bracket matching, comments,
 indentation, and Run / Check commands. The extension uses your installed
 compiler, not a bundled executable.
 
-Install locally from this directory:
+Releases after Fastc v0.2.10 attach the packaged extension,
+`fastc-language.vsix`, with its `.sha256` (and a GitHub build attestation).
+When VS Code's `code` command is on PATH, `scripts/install.sh` prints the
+two commands that download it, check it against its digest and install it;
+it installs nothing itself. From WSL, `code --install-extension` installs it
+on VS Code's WSL side, where the Linux compiler is.
+
+To package it yourself from this directory, with the pinned vsce 3.9 and its
+dependencies from `packaging/package-lock.json` (each checked against its
+integrity hash, no install scripts run), as the release workflow does:
 
 ```sh
-npx --yes @vscode/vsce package
+npm ci --prefix packaging --ignore-scripts --omit=optional
+packaging/node_modules/.bin/vsce package
 code --install-extension fastc-language-0.13.0.vsix
 ```
 
-For WSL, install in the remote WSL extension host and set fastc.compilerPath
-to the Linux compiler path if fastc is not on PATH.
+`npx --yes @vscode/vsce package` works too, with whichever vsce is current.
+If fastc is in none of the places `auto` searches (below), set
+fastc.compilerPath to the compiler's path.
+
+The extension's version follows Fastc's: each Fastc release ships with an
+extension version of its own, and `test/version.test.js` fails when
+Cargo.toml's version has no `## X.Y.Z (with Fastc A.B.C)` section at the
+top of CHANGELOG.md for package.json's version.
 
 Use the editor Run button or the command palette (Fastc: Run Current File,
 Fastc: Check Current File). Diagnostics appear in the task terminal.
@@ -22,7 +38,7 @@ Fastc provides light and dark language file icons. File icon themes may override
 
 Compiler diagnostics appear on open and save for the checked file, using the v1 JSON interface. Unsaved edits clear stale diagnostics. Enable `fastc.liveDiagnostics` for debounced checks of unsaved entry buffers (requires a compiler with `check-buffer`). Imported modules are read from disk, from the project's folder (the nearest with `fastc.toml`), so a file in a subfolder resolves its imports as the project's build does; diagnostics in other files are not published. Live checking is opt-in pending validation. Set `fastc.checkOnSave` to false to disable automatic checks. Snippets: `fn`, `type`, `for`, `main`, `fail`, `fnfails`, `fordo`, `ifthen`, `fnexpr`, `iflet`, `forpair`, `test`, `testpanics` (tests are experimental, ADR 0052; `assert` is highlighted).
 
-Compiler selection defaults to `auto`: workspace debug build, release build, then PATH. Explicit compiler paths override discovery. Click Fastc in the status bar to inspect the selected executable. Rebuild the workspace compiler after pulling compiler changes; discovery does not verify binary freshness.
+Compiler selection defaults to `auto`: workspace debug build, release build, then `fastc` on PATH, then `~/.local/bin/fastc` (where the installer puts it; VS Code started from a desktop menu often has a PATH without it). Explicit compiler paths override discovery. Click Fastc in the status bar to inspect the selected executable. Rebuild the workspace compiler after pulling compiler changes; discovery does not verify binary freshness.
 
 Consolidated syntax: `then` and `do` are highlighted; typed failure keywords `fail` / `fails` are highlighted and have snippets.
 Named constructor shorthand `name:` uses the existing punctuation/name grammar;

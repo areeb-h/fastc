@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Editor and install
+
+- The release workflow builds the VS Code extension, `fastc-language.vsix`,
+  with vsce 3.9.2 and its npm dependencies from
+  `editors/vscode/packaging/package-lock.json` (integrity hashes, no install
+  scripts, a fixed Node), and attaches it with its `.sha256` and a build
+  attestation to the release.
+- The extension's `auto` compiler search tries `~/.local/bin/fastc`, where
+  the installer puts it, when no `fastc` is on PATH.
+- With VS Code's `code` on PATH, `scripts/install.sh` prints the commands
+  that download the extension, check it against its digest and install it;
+  it installs nothing itself.
+- `editors/vscode/test/version.test.js` fails when Cargo.toml's version has
+  no extension release naming it (the newest `## X.Y.Z (with Fastc A.B.C)`
+  section of the extension's changelog, X.Y.Z being package.json's version).
+
 ### Fixed
 
 - A lambda taking a `std.memory` block (`(b: Block[byte]) => 1`) was

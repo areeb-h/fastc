@@ -91,8 +91,14 @@ Treat as hostile, and bound in size, depth and count:
   `permissions:`, and `${{ github.event.* }}` values never appear inside
   `run:` scripts. No `pull_request_target` that checks out pull request
   code.
+- Build tools fetched by a workflow come from a lockfile with integrity
+  hashes, installed without their install scripts (the VS Code extension's
+  `npm ci --ignore-scripts` from `editors/vscode/packaging/`), with a fixed
+  toolchain version.
 - Changes to `scripts/install.sh` and the release workflow get a security
-  review. The installer must not run binaries it did not verify.
+  review. The installer must not run binaries it did not verify, and
+  installs nothing but the compiler: for the VS Code extension it only
+  prints the commands for the user to run.
 - Never commit credentials, tokens or private keys; local configuration
   with secrets stays untracked.
 

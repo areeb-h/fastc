@@ -35,6 +35,7 @@ What Fastc ships and what it takes from the system:
 | SQLite in programs (`std.sqlite`) | The system's libsqlite3; each connection refuses `ATTACH`, `DETACH` and `VACUUM INTO`, loads no extensions and doesn't trust the schema |
 | PostgreSQL client | The system's libpq, with its TLS library |
 | C compiler and libc | The system's |
+| VS Code extension (`fastc-language.vsix`) | No runtime dependencies; packaged in the release workflow by vsce 3.9 and its npm dependencies, pinned with integrity hashes in `editors/vscode/packaging/package-lock.json` (build-time only, not shipped in the extension) |
 
 Vulnerabilities in libpq, the TLS library, the C compiler or libc belong to
 those projects; report them there. Tell us too if Fastc's use of them makes
