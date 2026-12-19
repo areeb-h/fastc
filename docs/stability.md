@@ -37,7 +37,7 @@ requirements, none of which the entry has been audited against yet.
 | `run-modules` | Experimental | none planned: `run` covers module programs (ADR 0113 section 14) |
 | `explain-modules` | Experimental | none planned: it prints generated C, as `explain-c` does (ADR 0113 section 14) |
 | `build-modules` | Experimental | none planned: `build` covers module programs; `--partitioned` is research (ADR 0104, ADR 0113 section 14) |
-| `symbols` | Experimental | Preview checklist; covers standalone files only, and reading module programs is its own decision (ADR 0113 section 15) |
+| `symbols` | Experimental | Preview checklist; covers standalone files only, and reading module programs is its own decision (ADR 0113 section 15); generic functions are listed without their parameters and result, and their copies as functions (ADR 0119) |
 | `docs` | Experimental | Preview checklist; signatures cover part of the builtins |
 | `new` | Experimental | packages (ADR 0051, 0053) |
 | `add` | Experimental | packages (ADR 0051, 0053) |
