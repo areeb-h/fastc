@@ -83,7 +83,7 @@ breaking the thing it guards before we trust it.
 | Small output | Hello world < 50 KB stripped. |
 
 **Not goals for v1:** classes and inheritance, exceptions, macros, `async`/`await`, implicit
-conversions, operator overloading, `null`, a garbage collector, a REPL, auto-parallelism,
+conversions, operator overloading (narrowed by ADR 0120, experimental: a record or sum type's own module may give it `+ - * / %` and unary `-` through functions named `add`, `sub` and so on; no new operator symbols, no redefined `==`, no implicit conversions), `null`, a garbage collector, a REPL, auto-parallelism,
 `-ffast-math`.
 
 ## 2. Syntax

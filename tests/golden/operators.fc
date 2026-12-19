@@ -1,0 +1,126 @@
+# Operators for user types (ADR 0120, experimental): `a + b` on a record
+# or sum type calls the `add` its module declares, and the constraints
+# `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` let generic code use them,
+# on numbers too.
+
+type Complex(re: float, im: float)
+
+fn add(a: Complex, b: Complex) -> Complex = Complex(a.re + b.re, a.im + b.im)
+fn sub(a: Complex, b: Complex) -> Complex = Complex(a.re - b.re, a.im - b.im)
+fn mul(a: Complex, b: Complex) -> Complex = Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
+fn neg(a: Complex) -> Complex = Complex(-a.re, -a.im)
+
+# Integers modulo 7, with a division that fails on zero.
+type Mod7(v: int)
+type DivideByZero(at: int)
+
+fn add(a: Mod7, b: Mod7) -> Mod7 = Mod7((a.v + b.v) % 7)
+fn mul(a: Mod7, b: Mod7) -> Mod7 = Mod7(a.v * b.v % 7)
+fn rem(a: Mod7, b: Mod7) -> Mod7 = Mod7(a.v % b.v)
+fn div(a: Mod7, b: Mod7) -> Mod7 fails DivideByZero {
+    if b.v == 0 {
+        fail DivideByZero(a.v)
+    }
+    for k in 1..7 {
+        if b.v * k % 7 == 1 {
+            return Mod7(a.v * k % 7)
+        }
+    }
+    Mod7(0)
+}
+
+# A sum type's operator, and an operator with side effects: each operand
+# is evaluated once, left to right.
+type Amount = Cents(n: int) | Unknown
+
+fn add(a: Amount, b: Amount) -> Amount {
+    match (a, b) {
+        (Cents(x), Cents(y)) => Cents(x + y)
+        _ => Unknown
+    }
+}
+
+# Changes its argument in place (ADR 0073): `x += scaled(x)` evaluates
+# the right side first, then reads `x`, as for numbers.
+fn scaled(c: mut Complex) -> Complex {
+    c = c * Complex(10.0, 0.0)
+    Complex(1.0, 0.0)
+}
+
+fn noisy(label: str, x: Complex) -> Complex {
+    print("eval {label}")
+    x
+}
+
+# A generic type's copy with its type arguments.
+type Pair[T](a: T, b: T)
+
+fn add(x: Pair[int], y: Pair[int]) -> Pair[int] = Pair(a: x.a + y.a, b: x.b + y.b)
+
+type Particle(pos: Complex, vel: Complex)
+
+# Generic code: numbers use the machine's operators, records their functions.
+fn sum[T: Add](xs: [T], zero: T) -> T {
+    mut acc = zero
+    for x in xs {
+        acc += x
+    }
+    acc
+}
+
+fn power[T: Mul](x: T, n: int, one: T) -> T {
+    mut out = one
+    for _ in 0..n {
+        out *= x
+    }
+    out
+}
+
+fn mirrored[T: Add + Neg](x: T) -> T = -(x + x)
+
+fn diff[T: Sub](a: T, b: T) -> T = a - b
+
+fn halves[T: Div](xs: [T], two: T) -> [T] = xs.map(x => x / two)
+
+fn remainders[T: Rem](xs: [T], m: T) -> [T] = xs.map(x => x % m)
+
+# The method form the constraint gives too.
+fn twice[T: Add](x: T) -> T = x.add(x)
+
+fn main() {
+    a = Complex(1.0, 2.0)
+    b = Complex(3.0, -1.0)
+    print(a + b, a - b)
+    print(a * b, -a, -(-a))
+    print(a + b * b == a + (b * b), a + b == b + a)
+    mut c = a
+    c += b
+    c -= a
+    c *= Complex(0.0, 1.0)
+    print(c)
+    mut p = Particle(pos: a, vel: b)
+    p.pos += p.vel
+    p.vel *= Complex(2.0, 0.0)
+    print(p.pos, p.vel)
+    print(noisy("left", a) + noisy("right", b))
+    mut e = Complex(2.0, 0.0)
+    e += scaled(e)
+    mut n = 2.0
+    n += n
+    print(e, n)
+
+    print(Mod7(3) + Mod7(5), Mod7(3) * Mod7(5), Mod7(6) % Mod7(4))
+    print((Mod7(3) / Mod7(5)) catch e => Mod7(-e.at))
+    print((Mod7(3) / Mod7(0)) catch e => Mod7(-e.at))
+    print(Cents(5) + Cents(7), Cents(1) + Unknown)
+    print(Pair(a: 1, b: 2) + Pair(a: 10, b: 20))
+
+    print(sum([a, b, c], Complex(0.0, 0.0)), sum([1, 2, 3], 0), sum([1.5, 2.25], 0.0))
+    print(sum([Mod7(4), Mod7(5)], Mod7(0)), sum([Cents(1), Cents(2)], Cents(0)))
+    x: i32 = 2
+    squared = power(Complex(0.0, 1.0), 2, Complex(1.0, 0.0))
+    print(sum([x, x], x), squared, power(3, 4, 1), power(Mod7(3), 6, Mod7(1)))
+    print(mirrored(a), mirrored(3), mirrored(1.5), diff(a, b), diff(10, 4))
+    print(halves([3.0, 5.0], 2.0), remainders([7, -7, 9], 4), remainders([Mod7(6)], Mod7(4)))
+    print(twice(a), twice(21))
+}

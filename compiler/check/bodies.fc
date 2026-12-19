@@ -721,6 +721,9 @@ fn assign(b: mut B, t: mut Types, id: int, ln: int) -> int {
         return stmt_node(b, SPlaceSet, 0, 0, ln, [at, fitted])
     }
     op = (n.value - 1).to(int)
+    if is_operator(op) and takes_operator(t, slot) and not has_error(t, ty_of(b, v)) {
+        return compound_operator(b, t, op, target, local, slot, steps, v, value, ln)
+    }
     arith = arith_op(b, t, op, slot, ty_of(b, v), tn.start, tn.end, vn.start, vn.end)
     if arith < 0 {
         return -1
@@ -734,6 +737,42 @@ fn assign(b: mut B, t: mut Types, id: int, ln: int) -> int {
     }
     at = mk(b, XPlace, 0, local, 0, 0, 0, steps)
     mk(b, SPlaceCompound, 0, 0, arith, 0, ln, [at, v])
+}
+
+# stmt.rs's `x op= y` on a record, sum or type parameter: `x = x op y`,
+# the operator a function (ADR 0120).
+fn compound_operator(b: mut B, t: mut Types, op: int, target: int, local: int, slot: int, steps: [int], v: int, value: int, ln: int) -> int {
+    tn = node(b, target)
+    sym = op_symbol(op)
+    if steps.any(s => b.nodes[s].kind != StepField) {
+        report(b, tn.start, tn.end, "`{sym}=` on {name(t, slot)} changes a variable or a field", "write it out: `x = x {sym} y`")
+        return -1
+    }
+    # As for numbers, the value first, then the target read.
+    vn = node(b, value)
+    vt = ty_of(b, v)
+    held = declare(b, "_operand", vn.start, vn.end, vt, 1, false)
+    b.locals[held].used = true
+    last = b.scopes.count() - 1
+    b.scopes[last] = b.scopes[last].filter(l => l != held)
+    operand = leaf(b, XLocal, vt, held)
+    read = if steps.count() == 0 then leaf(b, XLocal, slot, local) else expr(b, t, target, -1)
+    call0 = operator_call(b, t, op, [read, operand], tn.start, vn.end)
+    ty = ty_of(b, call0)
+    if has_error(t, ty) {
+        return -1
+    }
+    if ty != slot {
+        report(b, tn.start, vn.end, "`{sym}=` can't pass on a failure: {name(t, slot)}'s `{op_fn(op)}` can fail", "write it out: `x = (x {sym} y)?`")
+        return -1
+    }
+    bound = mk(b, XBind, vt, held, 0, 0, 0, [v])
+    call = mk(b, XInline, ty, 0, 0, 0, 0, [bound, call0])
+    if steps.count() == 0 {
+        return stmt_node(b, SAssign, local, 0, ln, [call])
+    }
+    at = mk(b, XPlace, 0, local, 0, 0, 0, steps)
+    stmt_node(b, SPlaceSet, 0, 0, ln, [at, call])
 }
 
 fn cond(b: mut B, t: mut Types, id: int) -> int {
@@ -1712,6 +1751,115 @@ fn arith_op(b: mut B, t: Types, op: int, l: int, r: int, ls: int, le: int, rs: i
     -1
 }
 
+# ------------------------------------------------- operators (ADR 0120)
+
+# operator.rs's `Op` by the parser's operator numbers, 19 being `-x`:
+# the function a user type declares for it, its constraint, as written.
+fn op_fn(op: int) -> str = if op == 19 then "neg" else ["add", "sub", "mul", "div", "", "rem"][op]
+
+fn op_constraint(op: int) -> str = if op == 19 then "Neg" else ["Add", "Sub", "Mul", "Div", "", "Rem"][op]
+
+fn op_symbol(op: int) -> str = if op == 19 then "-" else op_text(op)
+
+fn op_arity(op: int) -> int = if op == 19 then 1 else 2
+
+# `Op::of_binary`: `+ - * / %`.
+fn is_operator(op: int) -> bool = op <= 3 or op == 5
+
+# `takes_operator`: a record, a sum or a type parameter.
+fn takes_operator(t: Types, ty: int) -> bool {
+    k = kind(t, ty)
+    k == KRecord or k == KSum or k == KParam
+}
+
+# operator.rs's `find_operator`, in one module: the function giving `ty`
+# operator `op`; -1 when no function of its name takes `ty` first, and
+# `-2 - i` when function `i` does but isn't `fn add(T, T) -> T`.
+fn find_operator(b: B, t: mut Types, ty: int, op: int) -> int {
+    k = kind(t, ty)
+    if k != KRecord and k != KSum {
+        return -1
+    }
+    idx = b.c.fn_index.get(op_fn(op)) catch -1
+    if idx < 0 {
+        return -1
+    }
+    mut found = -1
+    for i in members(b, idx) {
+        sig = b.col.sigs[i]
+        if found < 0 and sig.params.count() > 0 {
+            mut binding: [int] = sig.generics.map(_ => -1)
+            if sig.params[0].ty == ty or unify(t, sig.params[0].ty, ty, binding) {
+                found = i
+            }
+        }
+    }
+    if found < 0 {
+        return -1
+    }
+    sig = b.col.sigs[found]
+    plain = sig.generics.count() == 0 and not sig.muts.any(m => m)
+    shaped = plain and sig.params.count() == op_arity(op) and sig.params.all(q => q.ty == ty) and sig.ret == ty
+    if shaped then found else -2 - found
+}
+
+# interface.rs's `signature_text`: `fn area(Circle) -> int`.
+fn signature_text(b: B, t: mut Types, i: int, nm: str) -> str {
+    ps = b.col.sigs[i].params.map(q => name(t, q.ty)).join(", ")
+    ct = call_ty(b, t, i)
+    mut ret = " -> {name(t, ct)}"
+    if ct == t_unit() {
+        ret = ""
+    } else if kind(t, ct) == KFail and kid(t, ct, 0) == t_unit() {
+        ret = " fails {errs_name(t, kids(t, ct)[1..])}"
+    }
+    "fn {nm}({ps}){ret}"
+}
+
+# operator.rs's `operator_call`: `a + b` or `-a` on a record, sum or
+# type parameter, a call of the type's function.
+fn operator_call(b: mut B, t: mut Types, op: int, args: [int], start: int, end: int) -> int {
+    ty = ty_of(b, args[0])
+    sym = op_symbol(op)
+    if args.count() > 1 and ty_of(b, args[1]) != ty {
+        other = ty_of(b, args[1])
+        (own, them) = if takes_operator(t, ty) then (ty, other) else (other, ty)
+        f = "{op_fn(op)}_by"
+        help = "an operator takes two values of one type: write a function for this one, like `fn {f}(a: {name(t, own)}, b: {name(t, them)}) -> {name(t, own)}`, called `a.{f}(b)`"
+        report(b, start, end, "can't mix {name(t, ty)} and {name(t, other)} in `{sym}`", help)
+        return broken(b)
+    }
+    if kind(t, ty) == KParam {
+        pn = param_of(t, ty).name
+        report(b, start, end, "{pn} has no `{sym}`: a type parameter here has no `{op_constraint(op)}`", "add the constraint: `[{pn}: {op_constraint(op)}]`")
+        return broken(b)
+    }
+    i = find_operator(b, t, ty, op)
+    if i >= 0 {
+        return mk(b, XCall, call_ty(b, t, i), i, 0, 0, 0, args)
+    }
+    fname = op_fn(op)
+    tn = name(t, ty)
+    ps = if op_arity(op) == 1 then "a: {tn}" else "a: {tn}, b: {tn}"
+    wanted = "fn {fname}({ps}) -> {tn}"
+    if i == -1 {
+        ts = if op_arity(op) == 1 then tn else "{tn}, {tn}"
+        report(b, start, end, "{tn} has no `{sym}`: there's no `fn {fname}({ts}) -> {tn}`", "declare `{wanted}`")
+        return broken(b)
+    }
+    j = -2 - i
+    sig = b.col.sigs[j]
+    mut help = "an operator takes and gives values of one type: write `{wanted}`, and give this function another name"
+    if sig.generics.count() > 0 {
+        help = "an operator's function can't be generic: write `{wanted}`"
+    } else if sig.muts.any(m => m) {
+        help = "an operator's function can't take `mut` parameters: write `{wanted}`"
+    }
+    shown = signature_text(b, t, j, fname)
+    report(b, start, end, "{tn} has no `{sym}`: its `{fname}` is `{shown}`", help)
+    broken(b)
+}
+
 fn u64_text(neg: bool, mag: u64) -> str = if neg and mag != 0 then "-{mag}" else "{mag}"
 
 # The smallest and largest value of fixed integer `i`, as text.
@@ -2635,6 +2783,9 @@ fn unary(b: mut B, t: mut Types, id: int, expected: int) -> int {
         if ty == t_float() {
             return mk(b, XFloatNeg, ty, 0, 0, 0, 0, [v])
         }
+        if takes_operator(t, ty) {
+            return operator_call(b, t, 19, [v], n.start, n.end)
+        }
         report(b, n.start, n.end, "can't negate {name(t, ty)}", "")
         return broken(b)
     }
@@ -2699,7 +2850,11 @@ fn binary(b: mut B, t: mut Types, id: int, expected: int) -> int {
         (x, y) = operands(b, t, l, r, hint)
     }
     xt = ty_of(b, x)
-    arith = arith_op(b, t, op, xt, ty_of(b, y), ln.start, ln.end, rn.start, rn.end)
+    yt = ty_of(b, y)
+    if is_operator(op) and (takes_operator(t, xt) or takes_operator(t, yt)) and not has_error(t, xt) and not has_error(t, yt) {
+        return operator_call(b, t, op, [x, y], n.start, n.end)
+    }
+    arith = arith_op(b, t, op, xt, yt, ln.start, ln.end, rn.start, rn.end)
     if (arith == 4 or arith == 5) and is_int_lit(b, y, 0) {
         report(b, rn.start, rn.end, "`{op_text(op)}` by zero always panics", "")
         return broken(b)

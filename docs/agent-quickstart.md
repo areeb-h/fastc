@@ -33,6 +33,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; a BLOB column, recipe `uuid_keys`; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
 | Timestamps, timing, waiting | std.time (experimental): `now()` for when something happened, written with `.rfc3339()` and read with `parse(text)?`; `start = monotonic()` then `elapsed(start)` for how long it took; `sleep(milliseconds(200))`; recipe `timing` | measure with two `now()`s (the wall clock moves when it's set); store an `Instant`; `extern` `clock_gettime` |
 | Math on floats (`sin`, `exp`, `ln`, `pow`, `atan2`, π) | std.math (experimental): `import std.math` then `math.sin(x)`, `math.pow(b, e)`, `math.pi()`; results outside a domain are NaN or infinite, never a panic, so test them with `math.is_nan(x)`, `is_inf`, `is_finite`; compare inexact results with a tolerance | an `extern` block declaring libm; `math.log` (natural log is `math.ln`); `math.pi` without `()`; `<` on a value that may be NaN, which panics |
+| Arithmetic on your own types (complex numbers, vectors, numbers modulo p) | `fn add(a: Complex, b: Complex) -> Complex` (and `sub`, `mul`, `div`, `rem`, `neg`) in the type's module gives `a + b`, `a - b`, `-a`, `x += y` (experimental); `fn sum[T: Add](…)` for generic code; section Operators for your types | `add(mul(z, z), c)` everywhere, a hand-expanded formula on the fields, or `v * 2.0` (both operands have one type: write `v.scale(2.0)`) |
 | Hashes and random number generators that overflow on purpose | `h.wrapping_mul(1099511628211)`, `x.wrapping_add(y)`, `wrapping_sub`, `wrapping_neg` (experimental): modulo 2^bits of the receiver's type, never a panic | `+` and `*`, which panic on overflow; masking with `&` to avoid it |
 | A quicker edit-and-run loop | `fastc run --fast app.fc` (experimental): the same behaviour, built quickest, the program slower and without sanitizers; plain `fastc run` or `build` for anything measured or shipped | `--fast` with `--debug`, or timing a `--fast` build |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
@@ -278,6 +279,46 @@ type first, in the type's module (exported) or the interface's module; there is 
 interface is only a constraint: `x: Shape` is an error, so use a sum type for a mix of shapes. A
 shared name isn't a function value: wrap it, `s => area(s)`. Both modules providing one function is an
 error, and a satisfying function can't be generic.
+
+### Operators for your types (experimental)
+```fastc
+type Complex(re: float, im: float)
+
+fn add(a: Complex, b: Complex) -> Complex = Complex(a.re + b.re, a.im + b.im)
+fn mul(a: Complex, b: Complex) -> Complex = Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
+fn neg(a: Complex) -> Complex = Complex(-a.re, -a.im)
+
+fn sum[T: Add](xs: [T], zero: T) -> T {
+    mut total = zero
+    for x in xs {
+        total += x
+    }
+    total
+}
+
+fn main() {
+    i = Complex(0.0, 1.0)
+    mut z = Complex(1.0, 1.0)
+    z = z * z + i
+    print(z, -(z + Complex(1.0, 0.0)), i * i == Complex(-1.0, 0.0))
+    print(sum([z, i], Complex(0.0, 0.0)), sum([1, 2, 3], 0))
+}
+```
+Expected output:
+Complex(re: 0.0, im: 3.0) Complex(re: -1.0, im: -3.0) true
+Complex(re: 0.0, im: 4.0) 6
+
+Experimental (ADR 0120). `a + b`, `a - b`, `a * b`, `a / b`, `a % b` and `-a` on a record or sum type call
+`add`, `sub`, `mul`, `div`, `rem` and `neg`: functions of the type's own module (exported for other
+modules) taking and giving values of the type, not generic and without `mut` parameters. They compile
+to direct calls the C compiler inlines, as fast as arithmetic written on the fields. One may fail
+(`fn div(a: Ratio, b: Ratio) -> Ratio fails DivideByZero`): write `(a / b)?` or `catch`. `x += y` works on a
+variable or a field (`p.pos += p.vel`), not on `xs[i]` (write `xs[i] = xs[i] + v`). Both operands have one
+type: `v * 2.0` is refused, so name a function (`fn scale(v: Vec2, k: float) -> Vec2`, `v.scale(2.0)`).
+`==` and `!=` already compare records field by field and can't be redefined; records have no `<`.
+`Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` are constraints: numbers satisfy them where the operator keeps
+their type (ints have no `Div`, since `/` on ints gives a float; floats have no `Rem`), records with
+their functions, if those can't fail.
 
 ### Error sets as type parameters (Preview)
 ```fastc

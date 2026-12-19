@@ -1,0 +1,20 @@
+Complex(re: 4.0, im: 1.0) Complex(re: -2.0, im: 3.0)
+Complex(re: 5.0, im: 5.0) Complex(re: -1.0, im: -2.0) Complex(re: 1.0, im: 2.0)
+true true
+Complex(re: 1.0, im: 3.0)
+Complex(re: 4.0, im: 1.0) Complex(re: 6.0, im: -2.0)
+eval left
+eval right
+Complex(re: 4.0, im: 1.0)
+Complex(re: 21.0, im: 0.0) 4.0
+Mod7(v: 1) Mod7(v: 1) Mod7(v: 2)
+Mod7(v: 2)
+Mod7(v: -3)
+Cents(n: 12) Unknown
+Pair(a: 11, b: 22)
+Complex(re: 5.0, im: 4.0) 6 3.75
+Mod7(v: 2) Cents(n: 3)
+6 Complex(re: -1.0, im: 0.0) 81 Mod7(v: 1)
+Complex(re: -2.0, im: -4.0) -6 -3.0 Complex(re: -2.0, im: 3.0) 6
+[1.5, 2.5] [3, 1, 1] [Mod7(v: 2)]
+Complex(re: 2.0, im: 4.0) 42

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Added: operators for user types (ADR 0120, experimental)
+
+- `a + b`, `a - b`, `a * b`, `a / b`, `a % b` and `-a` on a record or
+  sum type call `add`, `sub`, `mul`, `div`, `rem` or `neg`, declared in
+  the type's module (exported to be used outside it), taking and giving
+  values of the type: `fn add(a: Complex, b: Complex) -> Complex`. An
+  operator function may fail; `(a / b)?` then passes the error on.
+  `x += y` and the other compound assignments work on variables and
+  fields. Both operands have one type (`v * 2.0` is refused, with help
+  naming a function to write); builtin numbers keep their operators,
+  `==` stays fieldwise and records stay unordered.
+- The constraints `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` give a type
+  parameter the operator: `fn sum[T: Add](xs: [T], zero: T) -> T` adds
+  ints, floats and complex numbers alike. Each copy calls the type's
+  function directly or, for numbers, uses the machine operation: a
+  complex kernel written with operators compiles to the same arithmetic
+  as one written on the fields, both inlined.
+- The help of "unknown constraint" lists the operator constraints.
+
 ## 0.2.11 — 2026-12-19
 
 ### Security

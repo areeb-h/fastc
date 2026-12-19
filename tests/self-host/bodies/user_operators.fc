@@ -1,0 +1,55 @@
+# Operators on records and sums (ADR 0120): calls of the functions the
+# file declares, and what each refuses.
+type Complex(re: float, im: float)
+type Vec2(x: float, y: float)
+type P(v: int)
+type Zero(at: int)
+type Amount = Cents(n: int) | Unknown
+type Box[T](v: T)
+type Pair(left: Complex, right: Complex)
+
+fn add(a: Complex, b: Complex) -> Complex = Complex(a.re + b.re, a.im + b.im)
+fn sub(a: Complex, b: Complex) -> Complex = Complex(a.re - b.re, a.im - b.im)
+fn mul(a: Complex, b: Complex) -> Complex = Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
+fn neg(a: Complex) -> Complex = Complex(-a.re, -a.im)
+fn add(a: Amount, b: Amount) -> Amount = a
+fn add(a: Box[int], b: Box[int]) -> Box[int] = Box(v: a.v + b.v)
+fn add(a: Vec2, b: Vec2) -> Vec2 = Vec2(a.x + b.x, a.y + b.y)
+fn mul(a: Vec2, k: float) -> Vec2 = Vec2(a.x * k, a.y * k)
+fn sub[T](a: P, b: T) -> P = a
+fn neg(a: mut P) -> P = a
+fn div(a: P, b: P) -> P fails Zero = P(a.v)
+fn rem(a: P, b: P) -> int = a.v % b.v
+fn div(a: Complex, b: Complex) -> Complex fails Zero = a
+
+fn works(a: Complex, b: Complex, m: Amount, x: Box[int]) {
+    print(a + b, a - b, a * b, -a, -(-a), a + b * b)
+    print(m + Cents(1), x + x, (a / b) catch a)
+    mut c = a
+    c += b
+    c *= a
+    mut p = Pair(left: a, right: b)
+    p.left += p.right
+    p.right -= a
+    print(c, p)
+}
+
+fn refused(a: Complex, v: Vec2, p: P, q: Amount) {
+    print(v * v, v * 2.0, 2.0 * v, P(1) - P(2), -p, P(1) % P(2))
+    print(q - q, -q, a // a, v + 1)
+    mut r = p
+    r /= P(2)
+    mut c = a
+    c /= a
+    mut vs = [v]
+    vs[0] += v
+    mut m = {"a": a}
+    m["a"] += a
+}
+
+fn generic[T](x: T, y: T) -> T {
+    print(-x)
+    mut z = x
+    z += y
+    x * y
+}

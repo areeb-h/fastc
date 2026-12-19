@@ -232,6 +232,7 @@
     "module_constants": "experimental",
     "import_aliases": "experimental",
     "typed_lambda_parameters": "experimental",
+    "operators_for_user_types": "experimental",
     "tuple_assignment": "supported",
     "stderr_print": "supported",
     "raw_strings": "supported",
