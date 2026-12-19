@@ -25,8 +25,12 @@ pub enum TextOp {
     Trim,
     TrimStart,
     TrimEnd,
+    /// Unicode's full case conversion (ADR 0120).
     Lower,
     Upper,
+    /// ASCII letters only (ADR 0120), for protocol text.
+    AsciiLower,
+    AsciiUpper,
     Replace,
     Repeat,
     Join,
@@ -71,6 +75,8 @@ impl TextOp {
             TrimEnd => ("fc_str_trim_end", false),
             Lower => ("fc_str_lower", false),
             Upper => ("fc_str_upper", false),
+            AsciiLower => ("fc_str_ascii_lower", false),
+            AsciiUpper => ("fc_str_ascii_upper", false),
             Replace => ("fc_str_replace", true),
             Repeat => ("fc_str_repeat", true),
             Join => ("fc_str_join", false),

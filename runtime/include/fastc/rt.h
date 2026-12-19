@@ -459,6 +459,8 @@ FcStr *fc_str_join(const FcArr *parts, const FcStr *sep);
 FcStr *fc_str_replace(const FcStr *s, const FcStr *old, const FcStr *new, const char *f, int l);
 FcStr *fc_str_lower(const FcStr *s);
 FcStr *fc_str_upper(const FcStr *s);
+FcStr *fc_str_ascii_lower(const FcStr *s);
+FcStr *fc_str_ascii_upper(const FcStr *s);
 FcStr *fc_str_trim(const FcStr *s);
 FcStr *fc_str_trim_start(const FcStr *s);
 FcStr *fc_str_trim_end(const FcStr *s);

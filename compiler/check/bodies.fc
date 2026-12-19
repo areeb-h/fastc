@@ -2474,7 +2474,7 @@ fn base_methods(t: Types, ty: int) -> [str] {
     }
     if ty == t_str() {
         return [
-            "byte_at", "byte_count", "bytes", "chars", "contains", "copy", "count", "ends_with", "find", "find_from", "find_last", "lines", "lower", "push", "repeat",
+            "ascii_lower", "ascii_upper", "byte_at", "byte_count", "bytes", "chars", "contains", "copy", "count", "ends_with", "find", "find_from", "find_last", "lines", "lower", "push", "repeat",
             "replace", "split", "split_once", "starts_with", "strip_prefix", "strip_suffix", "to_float", "to_int", "trim", "trim_end", "trim_start", "upper", "words"
         ]
     }
@@ -4995,6 +4995,8 @@ export fn builtin_names() -> [str] = [
     "Text(TrimEnd)",
     "Text(Lower)",
     "Text(Upper)",
+    "Text(AsciiLower)",
+    "Text(AsciiUpper)",
     "Text(Replace)",
     "Text(Repeat)",
     "Text(Bytes)",
@@ -5667,6 +5669,8 @@ fn text_signature(t: mut Types, rty: int, nm: str) -> (str, [int], int) {
         "trim_end" => ("TrimEnd", [], s)
         "lower" => ("Lower", [], s)
         "upper" => ("Upper", [], s)
+        "ascii_lower" => ("AsciiLower", [], s)
+        "ascii_upper" => ("AsciiUpper", [], s)
         "replace" => ("Replace", [s, s], s)
         "repeat" => ("Repeat", [i], s)
         "bytes" => ("Bytes", [], array_of(t, t_fixed(3)))
@@ -5764,6 +5768,8 @@ fn no_method_help(b: B, t: mut Types, rty: int, nm: str) -> str {
         "replace_first" | "replaceFirst" | "replace_all" | "replaceAll" if s => return "`.replace(old, new)` replaces every occurrence"
         "to_lower" | "toLowerCase" | "lowercase" if s => return "use `.lower()`"
         "to_upper" | "toUpperCase" | "uppercase" if s => return "use `.upper()`"
+        "to_ascii_lowercase" | "ascii_lowercase" if s => return "use `.ascii_lower()`"
+        "to_ascii_uppercase" | "ascii_uppercase" if s => return "use `.ascii_upper()`"
         "startsWith" | "starts" if s => return "use `.starts_with(x)`"
         "endsWith" | "ends" if s => return "use `.ends_with(x)`"
         "split_whitespace" | "splitWhitespace" if s => return "use `.words()`"

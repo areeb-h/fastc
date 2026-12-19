@@ -254,6 +254,7 @@
     "checked_logging": "experimental",
     "array_slices": "supported",
     "string_views": "supported",
+    "unicode_case": "experimental",
     "local_modules": "supported",
     "grouped_imports": "supported",
     "c_interop": "in_progress",

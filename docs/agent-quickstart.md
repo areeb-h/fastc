@@ -680,6 +680,9 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   (`JsonError`) only for a type holding a float, which can be NaN or infinite.
 - A string's UTF-8 bytes are `s.bytes()` (`[byte]`); `s.byte_count()` is their number, and
   `s.count()` counts characters.
+- `s.upper()` and `s.lower()` follow Unicode, with no locale (`"straße".upper()` is `STRASSE`; a
+  final `Σ` lowers to `ς`), so the byte count can change. Protocol text (header names, schemes)
+  uses `s.ascii_lower()` and `s.ascii_upper()` (experimental, ADR 0120), which change ASCII letters only.
 - Arrays, strings and maps have `.count()`, not `.len()`.
 - `decode("{{\"id\": 2}}")`: write JSON as a raw string, `decode("""{"id": 2}""")`.
 - Comparing a response body with JSON text: decode it into its record and use `==`, as in recipe `route_tests`.

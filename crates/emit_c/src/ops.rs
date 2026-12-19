@@ -73,7 +73,7 @@ pub struct Op {
 const CREATES: &[&str] = &[
     "fc_arr_new", "fc_arr_repeat", "fc_block_to_array", "fc_scratch_take", "fc_arr_slice", "fc_arr_slice_from", "fc_arr_sort_by", "fc_arr_take", "fc_arr_flatten",
     "fc_buf_finish", "fc_cstr_bytes", "fc_map_copy", "fc_map_keys", "fc_map_new", "fc_map_pairs", "fc_map_values",
-    "fc_str_bytes", "fc_str_chars", "fc_str_join", "fc_str_lines", "fc_str_lower", "fc_str_new",
+    "fc_str_ascii_lower", "fc_str_ascii_upper", "fc_str_bytes", "fc_str_chars", "fc_str_join", "fc_str_lines", "fc_str_lower", "fc_str_new",
     "fc_str_repeat", "fc_str_replace", "fc_str_slice", "fc_str_slice_from", "fc_str_split", "fc_str_trim",
     "fc_str_trim_end", "fc_str_trim_start", "fc_str_upper", "fc_str_words",
 ];

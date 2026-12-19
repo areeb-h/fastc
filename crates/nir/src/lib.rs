@@ -220,7 +220,7 @@ pub fn text_sig(op: TextOp) -> Option<(&'static [NTy], NTy)> {
     Some(match op {
         TextOp::Count | TextOp::ByteCount => (&[Str], I64),
         TextOp::Contains | TextOp::StartsWith | TextOp::EndsWith => (&[Str, Str], Bool),
-        TextOp::Lower | TextOp::Upper | TextOp::Trim | TextOp::TrimStart | TextOp::TrimEnd => (&[Str], Str),
+        TextOp::Lower | TextOp::Upper | TextOp::AsciiLower | TextOp::AsciiUpper | TextOp::Trim | TextOp::TrimStart | TextOp::TrimEnd => (&[Str], Str),
         TextOp::Repeat => (&[Str, I64], Str),
         TextOp::Replace => (&[Str, Str, Str], Str),
         TextOp::Slice => (&[Str, I64, I64], Str),

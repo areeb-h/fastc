@@ -65,8 +65,8 @@ export type Parsed = Complete(request: Request, used: int) | Incomplete | Invali
 fn head_limit() -> int = FASTC_HTTP_HEAD_LIMIT.to(int)
 fn body_limit() -> int = FASTC_HTTP_BODY_LIMIT.to(int)
 
-# The first header called `name`, ignoring case.
-export fn header(r: Request, name: str) -> str? = (r.headers.find(it.0 == name.lower()) catch return none).1
+# The first header called `name`, ignoring ASCII case (ADR 0120).
+export fn header(r: Request, name: str) -> str? = (r.headers.find(it.0 == name.ascii_lower()) catch return none).1
 
 export fn text(status: int, body: str) -> Response = Response(status: status, headers: [("content-type", "text/plain; charset=utf-8")], body: body.bytes())
 
@@ -135,7 +135,7 @@ export builtin fn form_for[T: Data, V](r: Request, viewer: V) -> T fails FormErr
 # decoded, without std.action's fields. The body's size is already
 # bounded (`FASTC_HTTP_BODY_LIMIT`); std.json bounds the number of fields.
 export fn form_fields(r: Request) -> [(str, str)] fails FormError {
-    kind = (r.header("content-type") catch "").split(";")[0].trim().lower()
+    kind = (r.header("content-type") catch "").split(";")[0].trim().ascii_lower()
     if kind != "application/x-www-form-urlencoded" {
         fail FormError(field: "", message: "send an HTML form (application/x-www-form-urlencoded)")
     }
@@ -157,7 +157,7 @@ export fn form_fields(r: Request) -> [(str, str)] fails FormError {
 # The text of form field `name`, decoded, when the body is a form holding
 # it: what std.action reads its own fields with.
 export fn form_field(r: Request, name: str) -> str? {
-    kind = (r.header("content-type") catch "").split(";")[0].trim().lower()
+    kind = (r.header("content-type") catch "").split(";")[0].trim().ascii_lower()
     if kind != "application/x-www-form-urlencoded" {
         return none
     }
@@ -825,7 +825,7 @@ builtin type Body[T] = Good(value: T) | Bad(response: Response)
 # with the decoder's message when it doesn't decode, and 403 naming a key
 # a `writable:` rule (ADR 0061 section 5) refuses the handler's state.
 builtin fn route_body[T: Data, V](r: Request, method: str, viewer: V) -> Body[T] {
-    kind = (r.header("content-type") catch "").split(";")[0].trim().lower()
+    kind = (r.header("content-type") catch "").split(";")[0].trim().ascii_lower()
     if kind != "application/json" {
         accept = if method == "PATCH" then "accept-patch" else if method == "QUERY" then "accept-query" else "accept-post"
         refused = problem(415, "Unsupported Media Type", detail: "send application/json").header(accept, "application/json")
@@ -856,9 +856,9 @@ builtin fn route_json_for[T: Data, V](value: T, viewer: V) -> Response = no_stor
 # cache, and varying on the credential `scheme` reads, unless the handler
 # said otherwise.
 fn no_store(res: Response, scheme: str) -> Response {
-    kept = if res.headers.any(it.0.lower() == "cache-control") then res else res.header("cache-control", "no-store")
+    kept = if res.headers.any(it.0.ascii_lower() == "cache-control") then res else res.header("cache-control", "no-store")
     vary = if scheme.starts_with("Cookie") then "cookie" else if scheme.starts_with("Header") then scheme.split("\"")[1] else if scheme == "" then "" else "authorization"
-    if vary == "" or kept.headers.any(it.0.lower() == "vary") then kept else kept.header("vary", vary)
+    if vary == "" or kept.headers.any(it.0.ascii_lower() == "vary") then kept else kept.header("vary", vary)
 }
 
 builtin fn route_done() -> Response = Response(status: 204)
@@ -1229,7 +1229,7 @@ builtin fn route_cookie(r: Request, name: str) -> Cookie? = Cookie(value: Secret
 # The token of `Authorization: Bearer …`, the scheme in any case.
 builtin fn route_bearer(r: Request, name: str) -> Bearer? {
     pair = (r.header(name) catch "").trim().split_once(" ") catch return none
-    if pair.0.lower() == "bearer" and pair.1.trim() != "" then Bearer(token: Secret(value: pair.1.trim())) else none
+    if pair.0.ascii_lower() == "bearer" and pair.1.trim() != "" then Bearer(token: Secret(value: pair.1.trim())) else none
 }
 
 builtin fn route_no_bearer() -> Bearer = Bearer(token: Secret(value: ""))
@@ -1403,7 +1403,7 @@ export fn redirect(location: str, status: int = 303) -> Response = Response(stat
 # `res` with one more header.
 export fn header(res: Response, name: str, value: str) -> Response {
     mut hs = res.headers
-    hs.push((name.lower(), value))
+    hs.push((name.ascii_lower(), value))
     res with (headers: hs)
 }
 

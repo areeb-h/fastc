@@ -4,6 +4,13 @@
 
 ### Changed
 
+- `s.upper()` and `s.lower()` follow Unicode 15.1's full case conversion,
+  with no locale (ADR 0120): `"straße émile".upper()` is
+  `STRASSE ÉMILE`, and a capital sigma ending a word lowers to `ς`.
+  Byte counts can change. The new `s.ascii_upper()` and
+  `s.ascii_lower()` (experimental) change ASCII letters only, for
+  protocol text; std.http uses them, so its header, media type and
+  `Bearer` handling is unchanged. ASCII text maps in one vectorized loop.
 - A stack overflow in a release or `--fast` build ends with
   `panic: stack overflow` on stderr and exit status 101, after the lines
   already printed, instead of a bare SIGSEGV (next-batches 6.8,
