@@ -55,6 +55,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);-w
 a{color:inherit}
 svg{display:block}
 code{font-family:var(--mono);font-size:.9em}
+.nw{white-space:nowrap}
 p code,li>code,h3 code,dd code,td code,.feature p code,q code,.note code{color:var(--ink);background:var(--tint-2);border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:.84em}
 ::selection{background:var(--accent);color:var(--accent-ink)}
 :focus-visible{outline:2px solid var(--accent-text);outline-offset:3px;border-radius:6px}

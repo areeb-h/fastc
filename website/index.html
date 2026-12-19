@@ -168,7 +168,7 @@ travel 40</code></pre>
     <div class="new-grid" data-reveal>
       <div class="explain">
         <h3>What Fastc is, in plain words</h3>
-        <p>A program is a list of instructions for a computer. You write them in a programming language, in a text file. Fastc is one such language: you write a file ending in <code>.fc</code>, and the Fastc <dfn title="A program that turns code you write into a program the computer can run.">compiler</dfn> turns it into a program.</p>
+        <p>A program is a list of instructions for a computer. You write them in a programming language, in a text file. Fastc is one such language: you write a file ending in <code class="nw">.fc</code>, and the Fastc <dfn title="A program that turns code you write into a program the computer can run.">compiler</dfn> turns it into a program.</p>
         <p>Before it does, it checks your file for whole kinds of mistakes, such as adding text to a number or forgetting to handle an error, and tells you how to fix each one. The program you get is <dfn title="Machine code the processor runs directly, with no interpreter or runtime to install.">native</dfn>: a single small file that runs on its own.</p>
         <ol>
           <li><b>Install</b> the compiler by pasting four lines into a terminal.</li>
@@ -202,7 +202,7 @@ travel 40</code></pre>
       <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-layers"/></svg></div><h3>Generics and interfaces <span class="lvl preview">Preview</span></h3><p>Generic functions and types, interfaces and function values, settled in 0.2.11 (ADR 0119).</p></article>
       <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-shield"/></svg></div><h3>Safe by default</h3><p>Out-of-range reads and integer overflow stop the program with a message instead of corrupting memory.</p></article>
       <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-globe"/></svg></div><h3>Web apps built in <span class="lvl exp">Experimental</span></h3><p>Routes, JSON, sign-in, and SQL checked against your schema on SQLite or PostgreSQL.</p></article>
-      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-term"/></svg></div><h3>Everything in one tool</h3><p>Formatter, test runner, docs and quick <code>--fast</code> builds come with the compiler.</p></article>
+      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-term"/></svg></div><h3>Everything in one tool</h3><p>Formatter, test runner, docs and quick <code class="nw">--fast</code> builds come with the compiler.</p></article>
     </div>
 
     <div class="compare" data-reveal>
@@ -383,7 +383,7 @@ ADA</code></pre></div></div>
 
     <div class="card wide-card" id="loops" data-reveal>
       <div class="card-head">
-        <div><h3>Number-crunching loops, against hand-written C and Rust</h3><p>Seconds, lower is better · GCC 13.3, C at <code>-O3</code> with <code>restrict</code>, <code>rustc -O</code> · median of 15–21 rounds</p></div>
+        <div><h3>Number-crunching loops, against hand-written C and Rust</h3><p>Seconds, lower is better · GCC 13.3, C at <code class="nw">-O3</code> with <code>restrict</code>, <code>rustc -O</code> · median of 15–21 rounds</p></div>
       </div>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Numeric loop benchmark" style="border-top:0">
         <table class="kernels">
@@ -476,7 +476,7 @@ ADA</code></pre></div></div>
           <div class="row"><div class="row-head"><span>Web server</span><b>132.41 KiB</b></div><div class="track"><div class="fill" style="--w:77.08%;--c:var(--bar-us)"></div></div></div>
           <div class="row"><div class="row-head"><span>Web server, fully self-contained</span><b>171.78 KiB</b></div><div class="track"><div class="fill" style="--w:100%;--c:var(--bar-us)"></div></div></div>
         </div>
-        <p class="note" style="margin-top:22px">Web servers are <code>bench/http/fastc/plain.fc</code>, stripped: 135,592 bytes built by 0.2.11 with GCC, and 175,904 bytes self-contained with <code>musl-gcc -static</code>, measured December 19, 2026.</p>
+        <p class="note" style="margin-top:22px">Web servers are <code class="nw">bench/http/fastc/plain.fc</code>, stripped: 135,592 bytes built by 0.2.11 with GCC, and 175,904 bytes self-contained with <code>musl-gcc -static</code>, measured December 19, 2026.</p>
       </div>
     </div>
 
@@ -536,7 +536,7 @@ ADA</code></pre></div></div>
       <div class="trust-item"><strong>812</strong><h3>Rust tests behind the compiler</h3><p>Unit and integration tests in the Rust compiler, on top of the golden programs and the 23 recipes.</p><span class="src"><a href="https://github.com/areeb-h/fastc/tree/main/crates">crates ↗</a></span></div>
       <div class="trust-item"><strong>Apache 2.0</strong><h3>Open source, and your programs are yours</h3><p>The runtime embedded in your programs needs no attribution. Security issues are reported privately, as the policy explains.</p><span class="src"><a href="https://github.com/areeb-h/fastc/blob/main/LICENSE">LICENSE ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/SECURITY.md">SECURITY.md ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/CHANGELOG.md">CHANGELOG ↗</a></span></div>
     </div>
-    <p class="note" style="margin-top:14px">Counts are of the repository at the 0.2.11 release: <code>tests/golden/*.fc</code>, ADR files in <code>docs/adr</code>, and <code>#[test]</code> functions in the Rust sources.</p>
+    <p class="note" style="margin-top:14px">Counts are of the repository at the 0.2.11 release: <code class="nw">tests/golden/*.fc</code>, ADR files in <code>docs/adr</code>, and <code>#[test]</code> functions in the Rust sources.</p>
   </section>
 
   <!-- 07 Status -->
@@ -553,7 +553,7 @@ ADA</code></pre></div></div>
         <ul>
           <li><b>Language:</b> records, pattern matching, typed errors, generics, interfaces, function values, tests, <code>mut</code> and <code>borrow</code> parameters, regions, modules</li>
           <li><b>Commands:</b> <code>check</code>, <code>fmt</code>, <code>run</code>, <code>build</code>, <code>test</code>, <code>agent</code> and 5 more</li>
-          <li><b>Library:</b> <code>std.fs</code> and <code>std.net</code></li>
+          <li><b>Library:</b> <code class="nw">std.fs</code> and <code class="nw">std.net</code></li>
         </ul>
       </div>
       <div class="status-col">
@@ -561,9 +561,9 @@ ADA</code></pre></div></div>
         <p>Implemented and tested, but may change or be removed in any version.</p>
         <span class="status-count">22<small>features, 17 of 19 std modules</small></span>
         <ul>
-          <li><b>Web:</b> <code>std.http</code>, routes, views, <code>std.json</code>, sign-in</li>
+          <li><b>Web:</b> <code class="nw">std.http</code>, routes, views, <code class="nw">std.json</code>, sign-in</li>
           <li><b>Data:</b> SQL blocks, SQLite, PostgreSQL, UUIDs, time, math</li>
-          <li><b>Systems:</b> <code>std.memory</code> blocks, record layouts, wrapping arithmetic, module constants</li>
+          <li><b>Systems:</b> <code class="nw">std.memory</code> blocks, record layouts, wrapping arithmetic, module constants</li>
         </ul>
       </div>
       <div class="status-col">
@@ -587,7 +587,7 @@ ADA</code></pre></div></div>
       <p>Fastc checks your code, then turns it into C so a proven C compiler can build it. You can look at every step: <code>fastc explain-c</code> prints the C.</p>
     </div>
     <div class="pipeline" data-reveal>
-      <div class="step"><b>01</b><div class="icon"><svg aria-hidden="true"><use href="#i-file"/></svg></div><h3>You write Fastc</h3><p>Plain, readable code in <code>.fc</code> files.</p></div>
+      <div class="step"><b>01</b><div class="icon"><svg aria-hidden="true"><use href="#i-file"/></svg></div><h3>You write Fastc</h3><p>Plain, readable code in <code class="nw">.fc</code> files.</p></div>
       <div class="step"><b>02</b><div class="icon"><svg aria-hidden="true"><use href="#i-check-circle"/></svg></div><h3>Fastc checks it</h3><p>Types, errors, memory and SQL.</p></div>
       <div class="step"><b>03</b><div class="icon"><svg aria-hidden="true"><use href="#i-zap"/></svg></div><h3>Fastc writes C</h3><p>With checks it can prove unneeded removed.</p></div>
       <div class="step"><b>04</b><div class="icon"><svg aria-hidden="true"><use href="#i-box"/></svg></div><h3>You get a program</h3><p>Built by GCC or Clang.</p></div>
@@ -644,11 +644,11 @@ ADA</code></pre></div></div>
 FASTC_VERSION=v0.2.11 sh install.sh
 export PATH=<span class="str">"$HOME/.local/bin:$PATH"</span>
 fastc --help</code></pre></div>
-          <p>The <code>export</code> line lasts for this terminal only. If <code>~/.local/bin</code> isn’t on your PATH, the installer prints the line to add to your shell profile.</p>
+          <p>The <code>export</code> line lasts for this terminal only. If <code class="nw">~/.local/bin</code> isn’t on your PATH, the installer prints the line to add to your shell profile.</p>
         </li>
         <li>
           <h3>Write your first program</h3>
-          <p>Save this as <code>main.fc</code> in any folder. <code>fn main()</code> is where every program starts.</p>
+          <p>Save this as <code class="nw">main.fc</code> in any folder. <code>fn main()</code> is where every program starts.</p>
           <div class="window"><div class="window-head"><span class="window-title file">main.fc</span></div>
 <pre tabindex="0" aria-label="main.fc"><code><span class="kw">fn</span> main() {
     print(<span class="str">"Hello, Fastc!"</span>)
