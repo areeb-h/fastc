@@ -232,7 +232,7 @@ fn sum_type(k: usize, t: &FnType) -> HType {
     if variants.is_empty() {
         variants.push(HVariant { name: name.clone(), c: format!("fcfn{k}_unused"), fields: Vec::new() });
     }
-    HType { name, c: format!("fcfn{k}"), sum: true, variants, drop: true, opaque: true, function: true, entries: None, template: false, layout: None, show: None, ordered: false }
+    HType { name, c: format!("fcfn{k}"), sum: true, variants, drop: true, opaque: true, function: true, entries: None, template: false, copy_of: None, layout: None, show: None, ordered: false }
 }
 
 /// Whether `f` is a dispatch function: its first parameter is a lowered

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixed: generic functions in `fastc symbols`
+
+- `fastc symbols FILE --json` lists a generic function as declared, with
+  its line, parameter and return types naming its type parameters
+  (`[T]`, `T?`) and a new `type_parameters` field with their interfaces.
+  It listed an empty entry on line 0, then the compiled copies under
+  internal names (`first__t1`, `fcgeneric_unused5`). A generic type is
+  listed once, not once per copy, and `--related-types` follows a copy
+  to its generic type.
+
 ### Fixed: an empty error set given to a generic type
 
 - A generic type whose field is a function failing with `E`, given a

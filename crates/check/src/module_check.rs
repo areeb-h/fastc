@@ -349,8 +349,10 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 drop(specializing);
                 c.record_layouts();
                 let constants = c.hir_constants(&sites);
+                let generics = c.hir_generics(&declarations);
+                let declared = base;
                 let mut program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
-                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors, constants };
+                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors, constants, generics, declared };
                 let defunctionalizing = crate::profile::phase("check.defunc");
                 if let Err(refused) = defunc::run(&mut program) {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {

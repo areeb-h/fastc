@@ -33,10 +33,16 @@ checks.
   - `parameters`: objects of `name`, `type`, and `borrow` and `mut`
     (booleans);
   - `return`, a type name (`"nothing"` for none);
-  - `errors`, the error type's name or `null`.
+  - `errors`, the error type's name or `null`;
+  - for a generic function (ADR 0058), `type_parameters`: objects of
+    `name` and `bounds`, the interfaces it requires (`Ordered` brings
+    `Eq`). Its parameter and return types name them (`[T]`, `T?`), as
+    declared; the copies made for each set of type arguments aren't
+    listed, and `--locals` gives it none.
 - `types`: objects of `name`, `sum` (boolean) and `variants`. Each
   variant has a `name` and `fields` (objects of `name` and `type`). A
-  record is one variant of its own name.
+  record is one variant of its own name. A generic type is listed once,
+  as declared, its fields naming its type parameters.
 - `constants` (experimental, ADR 0116): objects of `name`, `line`,
   `type` (`int`, `float`, `bool` or `str`) and `value`, the value
   computed when compiling as a JSON number, boolean or string.

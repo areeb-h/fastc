@@ -58,6 +58,7 @@ mod sort;
 mod extern_fn;
 mod qualified;
 mod constant;
+mod signatures;
 pub use map::map_signature;
 mod matching;
 mod block;
@@ -261,7 +262,10 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         c.record_layouts();
         let sites: Vec<constant::ConstSite<'_>> = prog.consts.iter().map(|k| (0, k)).collect();
         let constants = c.hir_constants(&sites);
-        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors, constants };
+        let decls: Vec<(usize, &ast::FnDecl)> = prog.fns.iter().map(|f| (0, f)).collect();
+        let generics = c.hir_generics(&decls);
+        let declared = c.sigs.len();
+        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors, constants, generics, declared };
         let defunctionalizing = profile::phase("check.defunc");
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());

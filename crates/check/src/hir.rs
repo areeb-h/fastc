@@ -361,6 +361,12 @@ pub struct HProgram {
     pub unshown_errors: std::collections::HashMap<String, Vec<Option<String>>>,
     /// The program's constants (ADR 0116), for `fastc symbols`.
     pub constants: Vec<HConst>,
+    /// Generic functions as declared (ADR 0058): in `fns` each is an empty
+    /// entry, its copies after the declared functions.
+    pub generics: Vec<HGeneric>,
+    /// How many of `fns` are declared functions; the rest are copies of
+    /// generic ones and functions made by the compiler.
+    pub declared: usize,
 }
 
 /// A record bound to a table: its type, database, table and key column.
@@ -438,6 +444,21 @@ pub struct HHandle {
     /// The declaration's source file and line.
     pub path: String,
     pub line: usize,
+}
+
+/// A generic function's declared signature, for tools: `index` is its
+/// (empty) entry in `fns`.
+#[derive(Clone, Debug)]
+pub struct HGeneric {
+    pub index: usize,
+    pub name: String,
+    pub module: usize,
+    pub line: usize,
+    pub generics: Vec<TyParam>,
+    /// Name, type, `borrow`, `mut`.
+    pub params: Vec<(String, Ty, bool, bool)>,
+    pub ret: Ty,
+    pub errs: Option<Vec<Ty>>,
 }
 
 #[derive(Clone, Debug)]

@@ -30,7 +30,9 @@ fn collect_type_ids(ty: &Ty, p: &HProgram, ids: &mut BTreeSet<usize>) {
     while let Some(ty) = pending.pop() {
         match ty {
             Ty::Record(r) | Ty::Sum(r) => {
-                if ids.insert(r.id) {
+                // A copy of a generic type is listed as the generic type.
+                let shown = p.types.get(r.id).and_then(|t| t.copy_of).unwrap_or(r.id);
+                if ids.insert(shown) {
                     if let Some(t) = p.types.get(r.id) {
                         for v in &t.variants {
                             pending.extend(v.fields.iter().map(|(_, field)| field));
@@ -63,6 +65,11 @@ fn related_types(p: &HProgram, name: &str, locals: bool) -> BTreeSet<usize> {
             for local in &f.locals { collect_type_ids(&local.ty, p, &mut ids); }
         }
     }
+    for g in p.generics.iter().filter(|g| g.name == name && g.module == 0) {
+        for (_, ty, _, _) in &g.params { collect_type_ids(ty, p, &mut ids); }
+        collect_type_ids(&g.ret, p, &mut ids);
+        for ty in g.errs.iter().flatten() { collect_type_ids(ty, p, &mut ids); }
+    }
     for d in p.predicates.iter().filter(|d| d.name == name) {
         for (_, ty) in &d.params { collect_type_ids(ty, p, &mut ids); }
     }
@@ -75,10 +82,32 @@ fn related_types(p: &HProgram, name: &str, locals: bool) -> BTreeSet<usize> {
     ids
 }
 
+/// A generic function as declared, with its type parameters and the
+/// interfaces each requires. Its body is checked once per set of type
+/// arguments, so it has no locals of its own to show.
+fn generic_entry(p: &HProgram, g: &fastc_check::hir::HGeneric) -> String {
+    let params = g.params.iter().map(|(name, ty, borrow, by_ref)| format!("{{\"name\":{},\"type\":{},\"borrow\":{borrow},\"mut\":{by_ref}}}",
+        quote(name), quote(&ty.name()))).collect::<Vec<_>>().join(",");
+    let errors = g.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
+    let type_params = g.generics.iter().map(|t| {
+        let bounds = fastc_check::hir::bound::names(t.bounds).into_iter().map(quote)
+            .chain(t.ifaces.iter().filter_map(|&i| p.types.get(i)).map(|ty| quote(&ty.name))).collect::<Vec<_>>().join(",");
+        format!("{{\"name\":{},\"bounds\":[{bounds}]}}", quote(&t.name))
+    }).collect::<Vec<_>>().join(",");
+    format!("{{\"name\":{},\"line\":{},\"type_parameters\":[{type_params}],\"parameters\":[{params}],\"return\":{},\"errors\":{errors}}}",
+        quote(&g.name), g.line, quote(&g.ret.name()))
+}
+
 fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected: Option<&str>, related: bool, extra: BTreeSet<usize>) -> String {
     let mut ids = if related { selected.map(|name| related_types(p, name, include_locals)).unwrap_or_default() } else { BTreeSet::new() };
     ids.extend(extra);
-    let functions = p.fns.iter().filter(|f| selected.is_none_or(|name| f.name == name)).filter(|f| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name) && !fastc_syntax::defaults::is_default_function(&f.name)).map(|f| {
+    // Declared functions only: copies of generic functions (ADR 0058) and
+    // functions the compiler makes come after them, and a generic
+    // function's own entry is empty, so it is shown as declared.
+    let functions = p.fns.iter().enumerate().take(p.declared).filter(|(_, f)| selected.is_none_or(|name| f.name == name)).filter(|(_, f)| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name) && !fastc_syntax::defaults::is_default_function(&f.name)).map(|(index, f)| {
+        if let Some(g) = p.generics.iter().find(|g| g.index == index) {
+            return generic_entry(p, g);
+        }
         let params = f.params.iter().map(|&i| format!("{{\"name\":{},\"type\":{},\"borrow\":{},\"mut\":{}}}",
             quote(&f.locals[i].name), quote(&f.locals[i].ty.name()), f.locals[i].borrow.is_some(), f.locals[i].by_ref)).collect::<Vec<_>>().join(",");
         let errors = f.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
@@ -99,7 +128,9 @@ fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected:
         } else { String::new() };
         format!("{{\"name\":{},\"line\":{},\"parameters\":[{}],\"return\":{},\"errors\":{}{locals}}}", quote(&f.name), f.line, params, quote(&f.ret.name()), errors)
     }).collect::<Vec<_>>().join(",");
-    let types = p.types.iter().enumerate().filter(|(i, t)| ids.contains(i) || selected.is_none_or(|name| t.name == name)).map(|(i, t)| {
+    // A generic type is shown once, as declared, not once per copy.
+    let types = p.types.iter().enumerate().filter(|(_, t)| t.copy_of.is_none())
+        .filter(|(i, t)| ids.contains(i) || selected.is_none_or(|name| t.name == name)).map(|(i, t)| {
         let variants = t.variants.iter().map(|v| format!("{{\"name\":{},\"fields\":[{}]}}", quote(&v.name), fields(v.fields.iter().map(|(n,t)| (n.as_str(),t))))).collect::<Vec<_>>().join(",");
         // A `table` record (ADR 0083 section 10) names its table.
         let table = p.tables.iter().find(|r| r.ty == i).map_or_else(String::new, |r|
@@ -544,4 +575,21 @@ fn symbols_list_predicates_with_their_parameters() {
     let out = projection_selected(&p, false, "", Some("matching"), true);
     assert!(out.contains("\"name\":\"Search\""), "{out}");
     assert!(out.contains("\"functions\":[]"), "{out}");
+}
+
+#[test]
+fn symbols_show_generic_functions_and_types_as_declared() {
+    let src = "type Pair[A, B](a: A, b: B)\nfn first[T](xs: [T]) -> T? = xs.first()\nfn biggest[T: Ordered](a: T, b: T) -> T = if a > b then a else b\n\
+        fn swap[A, B](p: Pair[A, B]) -> Pair[B, A] = Pair(a: p.b, b: p.a)\nfn main() {\n    print(first([1, 2]), biggest(3, 4), swap(Pair(a: 1, b: \"x\")).a)\n}\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let out = projection(&p, false, "");
+    assert!(out.contains("{\"name\":\"first\",\"line\":2,\"type_parameters\":[{\"name\":\"T\",\"bounds\":[]}],\"parameters\":[{\"name\":\"xs\",\"type\":\"[T]\",\"borrow\":false,\"mut\":false}],\"return\":\"T?\",\"errors\":null}"), "{out}");
+    assert!(out.contains("\"name\":\"biggest\",\"line\":3,\"type_parameters\":[{\"name\":\"T\",\"bounds\":[\"Eq\",\"Ordered\"]}]"), "{out}");
+    assert!(out.contains("\"return\":\"Pair[B, A]\""), "{out}");
+    // No copies, and each generic type once.
+    assert!(!out.contains("__t") && !out.contains("fcgeneric_unused"), "{out}");
+    assert_eq!(out.matches("{\"name\":\"Pair\",\"sum\"").count(), 1, "{out}");
+    let out = projection_selected(&p, false, "", Some("swap"), true);
+    assert!(out.contains("\"types\":[{\"name\":\"Pair\""), "{out}");
 }
