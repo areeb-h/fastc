@@ -52,7 +52,10 @@
 //! `int` or `str` keys to `int`, `float`, `bool` or `str` values
 //! ([`NTy::Map`]): `{}` and literals, `m[k] = v`, `m[k] op= v`, `m[k]`,
 //! `m.get(k)`, `m.remove(k)`, `k in m`, `m.count()`, `m.keys()` and
-//! `m.values()` ([`Op::MapEmpty`] to [`Op::MapRemove`]). Anything else is refused with a reason, and that
+//! `m.values()` ([`Op::MapEmpty`] to [`Op::MapRemove`]). The tuples slice
+//! adds tuple locals (a register per field), tuple results
+//! ([`NTy::Tup`], [`Op::TupNew`]) and calls giving them, taken apart at
+//! once ([`Op::TupGet`]). Anything else is refused with a reason, and that
 //! function stays on the C backend.
 //!
 //! # Ownership
@@ -72,6 +75,7 @@
 
 pub mod lend;
 mod maps;
+mod tuples;
 pub mod lower;
 pub mod to_c;
 pub mod verify;
@@ -131,6 +135,14 @@ pub enum NTy {
     /// map retains its own copy when it inserts one), and values moved
     /// in, as the C backend passes them to the runtime.
     Map(Scalar, Scalar),
+    /// The tuple `HProgram::fns[index]` returns ([`tup_fields`]), as a C
+    /// struct of the C backend's: owned and released like a record (its
+    /// release releases its string, array and record fields). A tuple
+    /// local is held as one register per field instead; this type is
+    /// only for a tuple crossing a call, made by [`Op::TupNew`] to be
+    /// returned or given by the call, and taken apart by [`Op::TupGet`]
+    /// (so it is never released: its fields are).
+    Tup(u32),
     /// An `[int]` local stored in fewer bytes, as the C backend stores it
     /// when the checker's `narrow_local_arrays` finds every value pushed
     /// in range and every use an indexed read or a push. Its elements
@@ -244,7 +256,7 @@ impl NTy {
 
     /// An owned value: an array, a string, a record or a call's result.
     pub fn is_ref(self) -> bool {
-        self.is_arr() || matches!(self, NTy::Str | NTy::Rec(_) | NTy::Res(_) | NTy::Map(..))
+        self.is_arr() || matches!(self, NTy::Str | NTy::Rec(_) | NTy::Res(_) | NTy::Map(..) | NTy::Tup(_))
     }
 
     /// The array of a scalar type.
@@ -295,6 +307,25 @@ pub fn nir_ty(prog: &fastc_check::hir::HProgram, t: &fastc_check::hir::Ty) -> Op
         }
     }
     go(prog, t, &mut vec![])
+}
+
+/// What a call to `prog.fns[index]` gives when it succeeds: `Some(None)`
+/// for unit, its NIR type, and for a tuple of NIR types (none of them a
+/// map) [`NTy::Tup`]`(index)`; None if NIR lacks it.
+pub fn result_ty(prog: &fastc_check::hir::HProgram, index: usize) -> Option<Option<NTy>> {
+    use fastc_check::hir::Ty;
+    match &prog.fns[index].ret {
+        Ty::Unit => Some(None),
+        Ty::Tuple(_) => tup_fields(prog, index as u32).map(|_| Some(NTy::Tup(index as u32))),
+        t => nir_ty(prog, t).map(Some),
+    }
+}
+
+/// The field types of the tuple `prog.fns[index]` returns; None if it
+/// returns something else, or a field NIR lacks (or a map).
+pub fn tup_fields(prog: &fastc_check::hir::HProgram, index: u32) -> Option<Vec<NTy>> {
+    let fastc_check::hir::Ty::Tuple(ts) = &prog.fns.get(index as usize)?.ret else { return None };
+    ts.iter().map(|t| nir_ty(prog, t).filter(|t| !matches!(t, NTy::Map(..)))).collect()
 }
 
 /// A record's field types, in declaration order; None if `id` isn't a
@@ -577,6 +608,14 @@ pub enum Op {
     /// `m[k] = v` on an owned map (copied first if shared): `k` borrowed,
     /// `v` moved in, replacing (and releasing) a value already there.
     MapSet(Reg, Reg, Reg),
+    /// A new owned tuple of the result register's type, from one value
+    /// per field; string, array and record values are moved in.
+    TupNew(Vec<Reg>),
+    /// A tuple's field, by index, moved out. A tuple is taken apart
+    /// whole: its fields in order, each once, one instruction after
+    /// another, and the last ends it ([`verify`] checks this), so nothing
+    /// is retained or released for it.
+    TupGet(Reg, usize),
     /// The value at `k` in an owned map, which is copied first if shared;
     /// panics if `k` is absent (`fc_map_at`): the read of `m[k] op= v`.
     MapAt(Reg, Reg),
@@ -724,6 +763,7 @@ impl fmt::Display for NFn {
             NTy::Res(_) => "result",
             NTy::Opt(_) => "opt",
             NTy::Map(..) => "map",
+            NTy::Tup(_) => "tuple",
             NTy::ArrNarrow(_) => "[i64 narrow]",
         };
         let params: Vec<String> = self.params.iter().map(|&p| format!("{p}: {}", ty(self.ty(p)))).collect();

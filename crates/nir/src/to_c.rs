@@ -29,6 +29,9 @@ fn c_ty(prog: &HProgram, t: NTy) -> String {
         NTy::Str => "FcStr *".into(),
         NTy::Rec(id) => format!("{}_t", rec_c(prog, id)),
         NTy::Res(index) => res_c(prog, index as usize),
+        // A failing function's tuple is its result's ok value.
+        NTy::Tup(index) if prog.fns[index as usize].errs.is_some() => format!("__typeof__({}.u.ok)", call_c(prog, index as usize)),
+        NTy::Tup(index) => format!("__typeof__({})", call_c(prog, index as usize)),
         NTy::Opt(t) => format!("struct nir_opt_{}", opt_name(t)),
         NTy::Map(..) => "FcMap *".into(),
     }
@@ -49,6 +52,12 @@ fn opt_name(t: Scalar) -> &'static str {
 /// written as the type of a call (never evaluated) to the function,
 /// declared earlier in the C backend's output.
 fn res_c(prog: &HProgram, index: usize) -> String {
+    format!("__typeof__({})", call_c(prog, index))
+}
+
+/// A call to `prog.fns[index]` with zero arguments, never evaluated: for
+/// `__typeof__`, to name the C backend's types for what it returns.
+fn call_c(prog: &HProgram, index: usize) -> String {
     let f = &prog.fns[index];
     let zeros: Vec<String> = f
         .params
@@ -58,7 +67,7 @@ fn res_c(prog: &HProgram, index: usize) -> String {
             _ => "0".to_owned(),
         })
         .collect();
-    format!("__typeof__({}({}))", c_name(f), zeros.join(", "))
+    format!("{}({})", c_name(f), zeros.join(", "))
 }
 
 /// A record's C stem: `P` for `P_t`, `P_ret`, `P_rel` and `P_ty`.
@@ -102,6 +111,11 @@ fn retain(prog: &HProgram, t: NTy, v: &str) -> String {
         NTy::Str => format!("fc_str_retain({v})"),
         NTy::Rec(id) => format!("{}_ret({v})", rec_c(prog, id)),
         NTy::Map(..) => format!("fc_map_retain({v})"),
+        NTy::Tup(index) => {
+            let fields = tup_fields(prog, index).expect("verified");
+            let rets: Vec<String> = fields.iter().enumerate().filter(|(_, t)| t.is_ref()).map(|(k, &t)| format!("c.f{k} = {};", retain(prog, t, &format!("c.f{k}")))).collect();
+            format!("({{ {} c = {v}; {} c; }})", c_ty(prog, t), rets.join(" "))
+        }
         t if t.is_arr() => format!("fc_arr_retain({v})"),
         _ => v.to_owned(),
     }
@@ -113,6 +127,11 @@ fn release(prog: &HProgram, t: NTy, v: &str) -> String {
         NTy::Str => format!("fc_str_release({v})"),
         NTy::Rec(id) => format!("{}_rel({v})", rec_c(prog, id)),
         NTy::Map(..) => format!("fc_map_release({v})"),
+        NTy::Tup(index) => {
+            let fields = tup_fields(prog, index).expect("verified");
+            let rels: Vec<String> = fields.iter().enumerate().filter(|(_, t)| t.is_ref()).map(|(k, &t)| format!("{};", release(prog, t, &format!("({v}).f{k}")))).collect();
+            if rels.is_empty() { "(void)0".to_owned() } else { format!("{{ {} }}", rels.join(" ")) }
+        }
         t if t.is_arr() => format!("fc_arr_release({v})"),
         _ => "(void)0".to_owned(),
     }
@@ -208,7 +227,7 @@ pub fn to_c(f: &NFn, prog: &HProgram) -> String {
     // Every register starts at zero: the verifier proves each is assigned
     // before it is read, and this keeps a lowering bug from reading garbage.
     for (i, &t) in f.regs.iter().enumerate() {
-        let zero = if matches!(t, NTy::Rec(_) | NTy::Res(_) | NTy::Opt(_)) { "{0}" } else { "0" };
+        let zero = if matches!(t, NTy::Rec(_) | NTy::Res(_) | NTy::Opt(_) | NTy::Tup(_)) { "{0}" } else { "0" };
         let _ = writeln!(s, "    {} r{i} = {zero};", c_ty(prog, t));
     }
     for (&p, n) in f.params.iter().zip(&f.param_names) {
@@ -478,6 +497,15 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram, lits: &std::collections::HashSet<Re
             let NTy::Rec(id) = f.ty(inst.dst.expect("RecNew has a result")) else { unreachable!("verified") };
             let inits: Vec<String> = vals.iter().enumerate().map(|(k, v)| format!(".{} = {v}", field_c(prog, id, k))).collect();
             format!("({}_t){{ {} }}", rec_c(prog, id), inits.join(", "))
+        }
+        Op::TupNew(vals) => {
+            let t = f.ty(inst.dst.expect("TupNew has a result"));
+            let inits: Vec<String> = vals.iter().enumerate().map(|(k, v)| format!(".f{k} = {v}")).collect();
+            format!("({}){{ {} }}", c_ty(prog, t), inits.join(", "))
+        }
+        Op::TupGet(a, k) => {
+            // Moved out: the tuple is taken apart whole (verified).
+            format!("({a}).f{k}")
         }
         Op::Field(a, k) => {
             let NTy::Rec(id) = f.ty(*a) else { unreachable!("verified") };

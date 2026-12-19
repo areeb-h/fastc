@@ -1,0 +1,8 @@
+fn pair(a: int, b: int) -> (int, int) = (a + 1, a * b)
+
+fn main() {
+    (x, y) = pair(2, 3)
+    print(x, y)
+    (p, q) = pair(9223372036854775806, 2)
+    print(p, q)
+}

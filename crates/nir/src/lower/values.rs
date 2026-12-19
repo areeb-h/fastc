@@ -38,6 +38,8 @@ impl Lower<'_> {
             HExprKind::Map(entries) => temp(self.map_value(entries, t)?),
             HExprKind::Key { map, key } => temp(self.key_read(map, key, t)?),
             HExprKind::Builtin(Builtin::Map(op), args) => temp(self.map_builtin(*op, args, t)?),
+            // A tuple local's field is read in place, as a local is.
+            HExprKind::Field(base, k) if self.tuple_local(base).is_some_and(|r| r.len() > *k) => ArrVal { reg: self.tuple_local(base).expect("checked")[*k], temp: false },
             HExprKind::Field(base, k) => temp(self.field(base, *k, t)?),
             HExprKind::Try(inner) => temp(self.try_value(inner, Some(t))?.expect("a value")),
             HExprKind::Catch { value, bind, handler } => temp(self.catch_value(value, *bind, handler, t)?),
@@ -96,7 +98,7 @@ impl Lower<'_> {
                         && self.prog.fns[*index].errs.is_none()
                         && args.iter().all(|a| matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str)) =>
                 {
-                    if !callable(self.prog, &self.prog.fns[*index]) {
+                    if !callable(self.prog, *index) {
                         return no(format!("a call to `{}`, outside the subset", self.prog.fns[*index].name));
                     }
                     let mut regs = vec![];
@@ -204,6 +206,9 @@ impl Lower<'_> {
 
     /// `base.k`: a field read from a record, borrowed for the read.
     pub(super) fn field(&mut self, base: &HExpr, k: usize, t: NTy) -> R<Reg> {
+        if matches!(base.ty, Ty::Tuple(_)) {
+            return self.tuple_field(base, k, t);
+        }
         let b = self.arr_expr(base)?;
         if !matches!(self.out.ty(b.reg), NTy::Rec(_)) {
             return no("a field of something other than a record");

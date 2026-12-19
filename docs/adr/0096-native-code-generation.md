@@ -14,7 +14,7 @@
   `all` and `print` of several values, section 15) and the builtins
   slice (section 16) implemented the same way; resource parity with the
   C backend's counters (section 17) checked by a test, and maps (section
-  18) implemented the same way.
+  18) and tuples (section 19) implemented the same way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -826,6 +826,48 @@ before now stop at tuples (six, all `m.pairs()`), a map of arrays (one)
 and a loop over a map's entries (one). The refusals left are led by
 arrays of types NIR lacks (19), tuples (8), `print` of an array (5),
 sum type parameters (4) and regions (3).
+
+### 19. NB0 tuples
+
+The C backend gives each tuple type a struct named in the order it
+meets them (`tup0_t`), so NIR can't name one; and it needs to only where
+a tuple crosses a call. A tuple local is held as one register per field,
+as if each field were a local of its own: `(a, b) = (x, y)`, `mut
+(a, b) = …` then `(a, b) = (b, a % b)`, `t = (…)` again, `t.0`, and
+copies (`u = t` shares each string). A tuple crossing a call has a type
+of its own, `NTy::Tup(index)`, "what function `index` returns", spelled
+in C as the type of a call to it, `__typeof__(f(0, …))` (a failing
+function's ok value, `.u.ok`), the way section 14 names results:
+
+- returning one builds it (`TupNew`, its values moved in);
+- a call giving one (with or without `?`) is taken apart at once
+  (`TupGet`): every field moved out, in order, in one run, the last
+  ending the tuple, so nothing is retained or released for it. The
+  verifier checks the run is whole (`crates/nir/src/tuples.rs`, before
+  ownership), and ownership refuses any use after it.
+
+Still refused: tuple parameters, arrays of tuples (so `m.pairs()`,
+`for (k, v) in …`), optional tuples (`s.split_once(…)`, `catch (a, b)`),
+comparing tuples, and tuples holding maps.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 49 programs (two new: `tuples`
+and `panic_tuple`, an overflow in a tuple result's second value, after
+the first), all lowered functions behaving as the C backend alone, in
+release and debug builds, and section 17's parity test passing; in
+`tuples.fc` all 8 functions (allocations, bytes and peak equal; 7
+retains and 41 releases against 9 and 42). The first lowering retained
+each string field of a call's tuple and then released the tuple, 4
+retains over the C backend's; the parity test caught it, and moving the
+fields out closed it. A new test corrupts lowered code: a tuple of
+values of the wrong types, one taken apart in part, a field taken twice,
+a tuple used after it is taken apart, and a tuple type naming a function
+that returns none; each is refused. The repository example
+`basics/tuples.fc` (`bounds`, `gcd` and `fibonacci` now lowered) gave
+the same output in release and debug builds and allocated the same, by
+hand, once. Reach: **77 of 140**, up from 74. The refusals left are led
+by arrays of types NIR lacks (19, six of them `m.pairs()`'s tuples),
+`print` of an array (6), sum type and `[u32]` parameters (4 each) and
+regions (3).
 
 ## Consequences
 

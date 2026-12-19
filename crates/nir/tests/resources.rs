@@ -182,3 +182,51 @@ fn the_verifier_refuses_map_errors() {
     fresh(&mut g, NTy::Map(Scalar::F64, Scalar::I64));
     refuse(g, "a map with float keys", "F64 keys");
 }
+
+/// The tuples slice's rules are re-proved: a tuple built from values of
+/// the wrong types, one taken apart only in part, a field taken twice, a
+/// tuple used after it is taken apart and a tuple type naming a function
+/// that returns none are each refused.
+#[test]
+fn the_verifier_refuses_tuple_errors() {
+    use fastc_nir::NTy;
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "tuples").unwrap();
+    let prog = front(&source, "tuples.fc");
+    let lowered = |name: &str| {
+        let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+        let f = lower(&prog, index).unwrap();
+        verify(&f, &prog).unwrap();
+        (index, f)
+    };
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+    // `split` returns `(s[..n // 2], s[n // 2..], n)`.
+    let (_, f) = lowered("split");
+    let (b, i) = find(&f, |op| matches!(op, Op::TupNew(_)))[0];
+    let Op::TupNew(vals) = f.blocks[b].insts[i].op.clone() else { unreachable!() };
+    let mut g = f.clone();
+    g.blocks[b].insts[i].op = Op::TupNew(vec![vals[2], vals[1], vals[0]]);
+    refuse(g, "fields of the wrong types", "the tuple's fields");
+    // `(left, right, n) = split("abcdef")` in `main`: three takes in a row.
+    let (main, f) = lowered("main");
+    let (b, last) = find(&f, |op| matches!(op, Op::TupGet(_, 2)))[0];
+    let i = last - 2;
+    let Op::TupGet(t, 0) = f.blocks[b].insts[i].op else { unreachable!() };
+    // The last field, `n`, an int, set some other way.
+    let mut g = f.clone();
+    g.blocks[b].insts[i + 2].op = Op::Const(0);
+    refuse(g, "a tuple taken apart in part", "one run of every field");
+    let mut g = f.clone();
+    let mut again = g.blocks[b].insts[i + 1].clone();
+    again.dst = Some(fresh(&mut g, NTy::Str));
+    g.blocks[b].insts.insert(i + 2, again);
+    refuse(g, "a field taken twice", "one run of every field");
+    let mut g = f.clone();
+    g.blocks[b].insts.insert(i + 3, fastc_nir::Inst { dst: None, op: Op::Release(t), line: 0 });
+    refuse(g, "a tuple released after it is taken apart", "holds no array");
+    let mut g = f.clone();
+    fresh(&mut g, NTy::Tup(main as u32));
+    refuse(g, "a tuple of a function returning none", "doesn't return a tuple");
+}

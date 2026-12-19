@@ -8,6 +8,7 @@ mod builtins;
 mod failure;
 mod loops;
 mod maps;
+mod tuples;
 mod values;
 
 /// Why a function stays on the C backend.
@@ -55,12 +56,13 @@ pub fn err_ty(prog: &HProgram, f: &HFn) -> Option<Option<NTy>> {
     })
 }
 
-/// Whether calls to `f` can be made from NIR: parameters of NIR types,
-/// none `mut`, a result of a NIR type or unit, and no failure or one
-/// record error type.
-pub fn callable(prog: &HProgram, f: &HFn) -> bool {
+/// Whether calls to `prog.fns[index]` can be made from NIR: parameters
+/// of NIR types, none `mut`, a result NIR has ([`result_ty`]) or unit,
+/// and no failure or one record error type.
+pub fn callable(prog: &HProgram, index: usize) -> bool {
+    let f = &prog.fns[index];
     !matches!(err_ty(prog, f), Some(None))
-        && (f.ret == Ty::Unit || ret_ty(prog, &f.ret).is_some())
+        && result_ty(prog, index).is_some()
         && f.params.iter().all(|&p| !f.locals[p].by_ref && param_ty(prog, &f.locals[p].ty).is_some())
 }
 
@@ -117,6 +119,8 @@ struct Lower<'a> {
     narrow: HashMap<LocalId, Narrow>,
     /// The functions the C backend gives an `__into` version.
     writers: std::collections::HashSet<usize>,
+    /// Tuple locals: one register per field.
+    tuples: HashMap<LocalId, Vec<Reg>>,
 }
 
 /// Lower `prog.fns[index]`, or say why it is outside the subset.
@@ -128,10 +132,7 @@ pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
         Some(Some(_)) if index == prog.main => return no("a `main` that can fail"),
         Some(e) => e,
     };
-    let ret = match &f.ret {
-        Ty::Unit => None,
-        t => Some(ret_ty(prog, t).ok_or_else(|| Unsupported(format!("result type {t:?}")))?),
-    };
+    let ret = result_ty(prog, index).ok_or_else(|| Unsupported(format!("result type {:?}", f.ret)))?;
     let mut l = Lower {
         prog,
         f,
@@ -145,6 +146,7 @@ pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
         // The C backend's narrowed `[int]` locals, from the same checker
         // analysis with the same inputs (`fastc_emit_c`'s `stmt.rs`).
         writers: fastc_emit_c::writer_functions(prog),
+        tuples: HashMap::new(),
         narrow: {
             let local_mut: Vec<bool> = f.locals.iter().map(|l| l.mutable).collect();
             fastc_check::analysis::narrow_local_arrays(f, &local_mut).into_iter().filter_map(|(id, s)| Some((id, Narrow::of(s)?))).collect()
@@ -261,6 +263,9 @@ impl Lower<'_> {
     fn stmt(&mut self, s: &HStmt) -> R<()> {
         self.line = s.line as u32;
         match &s.kind {
+            HStmtKind::Let { local, value } | HStmtKind::Assign { local, value } if matches!(self.f.locals[*local].ty, Ty::Tuple(_)) => {
+                self.tuple_set(*local, value, matches!(s.kind, HStmtKind::Let { .. }))?;
+            }
             HStmtKind::Let { local, value } | HStmtKind::Assign { local, value } if self.is_ref(&self.f.locals[*local].ty) => {
                 // The new value is owned before the old one is released:
                 // `xs = xs` shares, then releases, then moves.
@@ -333,6 +338,13 @@ impl Lower<'_> {
                         self.done(v);
                     }
                 }
+                HExprKind::Call(..) if matches!(e.ty, Ty::Tuple(_)) => {
+                    for r in self.tuple(e)? {
+                        if self.out.ty(r).is_ref() {
+                            self.emit(None, Op::Release(r));
+                        }
+                    }
+                }
                 HExprKind::Call(..) if self.is_ref(&e.ty) => {
                     let r = self.call(e, ref_ty(self.prog, &e.ty))?.expect("a call with a result");
                     self.emit(None, Op::Release(r));
@@ -398,6 +410,7 @@ impl Lower<'_> {
             HStmtKind::ForArray { var, arr, body } => self.for_array(*var, arr, body)?,
             HStmtKind::Return(v) => {
                 let v = match v {
+                    Some(e) if matches!(e.ty, Ty::Tuple(_)) => Some(self.tuple_result(e)?),
                     Some(e) if self.is_ref(&e.ty) => {
                         // An owned local is moved out; a parameter is shared.
                         let a = self.arr_expr(e)?;
@@ -441,7 +454,7 @@ impl Lower<'_> {
     fn call(&mut self, e: &HExpr, want: Option<NTy>) -> R<Option<Reg>> {
         let HExprKind::Call(index, args) = &e.kind else { unreachable!() };
         let callee = &self.prog.fns[*index];
-        if !callable(self.prog, callee) {
+        if !callable(self.prog, *index) {
             return no(format!("a call to `{}`, outside the subset", callee.name));
         }
         let mut regs = Vec::with_capacity(args.len());

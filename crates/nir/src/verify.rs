@@ -36,9 +36,9 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                 return bad(format!("r{r}: type {id} isn't a record NIR has"));
             }
         }
-        crate::maps::ty_ok(*t).map_err(|e| VerifyError(format!("r{r}: {e}")))?;
+        crate::maps::ty_ok(*t).and_then(|()| crate::tuples::ty_ok(prog, *t)).map_err(|e| VerifyError(format!("r{r}: {e}")))?;
         if let NTy::Res(index) = *t {
-            let ok = prog.fns.get(index as usize).is_some_and(|c| crate::lower::callable(prog, c) && c.errs.is_some());
+            let ok = prog.fns.get(index as usize).is_some_and(|c| crate::lower::callable(prog, index as usize) && c.errs.is_some());
             if !ok {
                 return bad(format!("r{r}: function {index} isn't one NIR calls that can fail"));
             }
@@ -149,7 +149,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                             }
                             Piece::Call(index, args) => {
                                 let Some(callee) = prog.fns.get(*index) else { return bad(format!("{at}: no function {index}")) };
-                                let writes = crate::lower::callable(prog, callee)
+                                let writes = crate::lower::callable(prog, *index)
                                     && callee.errs.is_none()
                                     && callee.ret == fastc_check::hir::Ty::Str
                                     && fastc_emit_c::writer_functions(prog).contains(index);
@@ -219,7 +219,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     if ty(*a) == NTy::Bool && !matches!(op, CmpOp::Eq | CmpOp::Ne) {
                         return bad(format!("{at}: ordering bools"));
                     }
-                    if ty(*a).is_arr() || matches!(ty(*a), NTy::Rec(_) | NTy::Res(_) | NTy::Opt(_) | NTy::Map(..)) {
+                    if ty(*a).is_arr() || matches!(ty(*a), NTy::Rec(_) | NTy::Res(_) | NTy::Opt(_) | NTy::Map(..) | NTy::Tup(_)) {
                         return bad(format!("{at}: comparing arrays, records or maps"));
                     }
                     // Strings compare with every operator, by bytes.
@@ -227,7 +227,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                 }
                 Op::Call(index, args) => {
                     let Some(callee) = prog.fns.get(*index) else { return bad(format!("{at}: no function {index}")) };
-                    if !crate::lower::callable(prog, callee) {
+                    if !crate::lower::callable(prog, *index) {
                         return bad(format!("{at}: `{}` can't be called from NIR", callee.name));
                     }
                     let params: Vec<NTy> = callee.params.iter().map(|&p| crate::lower::param_ty(prog, &callee.locals[p].ty).unwrap()).collect();
@@ -240,7 +240,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                             return bad(format!("{at}: the result of `{}`, which can fail, isn't kept for a split", callee.name));
                         }
                     } else if let Some(d) = i.dst {
-                        if Some(ty(d)) != nir_ty(prog, &callee.ret) {
+                        if Some(ty(d)) != result_ty(prog, *index).flatten() {
                             return bad(format!("{at}: `{}` gives {:?}, stored in {:?}", callee.name, callee.ret, ty(d)));
                         }
                     }
@@ -338,8 +338,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     let want = match (ty(*x), &i.op) {
                         (NTy::Opt(t), Op::TakeOk(_)) => Some(t.ty()),
                         (NTy::Res(index), Op::TakeOk(_)) => {
-                            let c = &prog.fns[index as usize];
-                            if c.ret == fastc_check::hir::Ty::Unit { None } else { nir_ty(prog, &c.ret) }
+                            result_ty(prog, index as usize).flatten()
                         }
                         (NTy::Res(index), _) => crate::lower::err_ty(prog, &prog.fns[index as usize]).flatten(),
                         (t, _) => return bad(format!("{at}: taking from {t:?}, which isn't a result")),
@@ -357,6 +356,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                 | Op::MapLen(_)
                 | Op::MapList(..)
                 | Op::MapRemove(..) => crate::maps::types(f, i).map_err(|e| VerifyError(format!("{at}: {e}")))?,
+                Op::TupNew(_) | Op::TupGet(..) => crate::tuples::types(f, prog, i).map_err(|e| VerifyError(format!("{at}: {e}")))?,
                 Op::Field(a, k) | Op::SetField(a, k, _) => {
                     let NTy::Rec(id) = ty(*a) else { return bad(format!("{at}: {a} is {:?}, expected a record", ty(*a))) };
                     let Some(&t) = rec_fields(prog, id).expect("checked above").get(*k) else { return bad(format!("{at}: no field {k}")) };
@@ -412,6 +412,8 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
     let cfg = Cfg::new(f);
     takes(f, &cfg)?;
     definite_assignment(f, &cfg)?;
+    // Before ownership, whose rule for taking a tuple apart relies on it.
+    crate::tuples::whole(f, prog).map_err(VerifyError)?;
     ownership(f, &cfg)?;
     narrowed(f)?;
     crate::lend::check(f).map_err(|e| VerifyError(format!("lent: {e}")))?;
@@ -462,7 +464,8 @@ pub fn used(op: &Op) -> Vec<Reg> {
         Op::ArrPush(a, v) => vec![*a, *v],
         Op::ArrReserve(a, s, e, _) | Op::ArrAppendFalse(a, s, e, _) => vec![*a, *s, *e],
         Op::ArrSet(a, i, v, _, _) => vec![*a, *i, *v],
-        Op::RecNew(vals) => vals.clone(),
+        Op::RecNew(vals) | Op::TupNew(vals) => vals.clone(),
+        Op::TupGet(a, _) => vec![*a],
         Op::ToInt(a) | Op::TakeOk(a) | Op::TakeErr(a) => vec![*a],
         Op::Field(a, _) => vec![*a],
         Op::SetField(a, _, v) => vec![*a, *v],
@@ -641,7 +644,7 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
                     owned(*x, &live, "takes from")?;
                     live.remove(x);
                 }
-                Op::RecNew(vals) => {
+                Op::RecNew(vals) | Op::TupNew(vals) => {
                     for (k, v) in vals.iter().enumerate() {
                         if f.ty(*v).is_ref() {
                             if vals[..k].contains(v) {
@@ -659,6 +662,15 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
                 Op::Move(a) => {
                     owned(*a, &live, "moves")?;
                     live.remove(a);
+                }
+                // A tuple's fields are moved out in one run
+                // ([`crate::tuples::whole`]); the last ends it.
+                Op::TupGet(t, _) => {
+                    owned(*t, &live, "takes from")?;
+                    let more = matches!(f.blocks[b].insts.get(ii + 1).map(|n| &n.op), Some(Op::TupGet(u, _)) if u == t);
+                    if !more {
+                        live.remove(t);
+                    }
                 }
                 op => {
                     for r in used(op) {

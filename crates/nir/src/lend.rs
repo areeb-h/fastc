@@ -38,11 +38,11 @@ fn source(op: &Op) -> Option<Reg> {
 /// The registers an operation moves out (stores, moves) or changes.
 fn taken_or_changed(op: &Op) -> Vec<Reg> {
     match op {
-        Op::Move(a) | Op::TakeOk(a) | Op::TakeErr(a) => vec![*a],
+        Op::Move(a) | Op::TakeOk(a) | Op::TakeErr(a) | Op::TupGet(a, _) => vec![*a],
         Op::ArrPush(a, v) | Op::ArrSet(a, _, v, ..) | Op::ArrSetField(a, _, _, v, ..) | Op::SetField(a, _, v) | Op::MapSet(a, _, v) => vec![*a, *v],
         Op::MapAt(a, _) | Op::MapAccumulate(a, ..) | Op::MapRemove(a, _) => vec![*a],
         Op::ArrReserve(a, ..) | Op::ArrAppendFalse(a, ..) => vec![*a],
-        Op::RecNew(vals) => vals.clone(),
+        Op::RecNew(vals) | Op::TupNew(vals) => vals.clone(),
         _ => vec![],
     }
 }

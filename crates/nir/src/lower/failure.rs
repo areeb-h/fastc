@@ -22,7 +22,7 @@ impl Lower<'_> {
             HExprKind::Call(index, _) => {
                 let callee = &self.prog.fns[*index];
                 let Some(Some(et)) = err_ty(self.prog, callee) else { return no(format!("a `?` or `catch` on a call to `{}`", callee.name)) };
-                let ok = if callee.ret == Ty::Unit { None } else { ret_ty(self.prog, &callee.ret) };
+                let ok = result_ty(self.prog, *index).flatten();
                 let r = self.call(value, Some(NTy::Res(*index as u32)))?.expect("a result");
                 Ok((r, ok, Some(et)))
             }

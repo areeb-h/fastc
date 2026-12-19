@@ -274,8 +274,9 @@ Next:
 - HTTP hardening tests and per-worker output budgets;
 - PG2, DB7, T4 (pending ADR 0101's acceptance), SH4c/SH4d, NB0 builtins
   (done on a branch, 2026-12-19: ADR 0096 section 16) and NB0 resource
-  parity (done on a branch, 2026-12-19: section 17) and NB0 maps (done
-  on a branch, 2026-12-19: section 18).
+  parity (done on a branch, 2026-12-19: section 17), NB0 maps (done on a
+  branch, 2026-12-19: section 18) and NB0 tuples (done on a branch,
+  2026-12-19: section 19).
 
 ## Progress at v0.2.8 (2026-12-16)
 
@@ -474,7 +475,9 @@ and retains and releases equal or fewer, checked by a test, and the three
 resource benchmarks match on every counter. Fusion, reuse in place and time
 are not yet compared. The maps slice (section 18) adds maps from `int` or
 `str` keys to scalars and strings, as the C backend's runtime calls; 74 of
-140, the rest of the map functions stopping at `m.pairs()`'s tuples.
+140, the rest of the map functions stopping at `m.pairs()`'s tuples. The
+tuples slice (section 19) adds tuple locals, results and destructuring, but
+not arrays of tuples; 77 of 140.
 NB-B ([ADR 0104](adr/0104-parallel-release-builds.md)) measured splitting a
 program's C into parallel units (3.2 s at four units, but its programs ran
 5–8% slower) against GCC's own parallel link-time optimization (2.65 s, no

@@ -1,0 +1,84 @@
+type BadField(at: int)
+
+fn bounds() -> (int, int) = (2, 8)
+
+fn gcd(x: int, y: int) -> int {
+    mut (a, b) = (x, y)
+    while b != 0 {
+        (a, b) = (b, a % b)
+    }
+    a
+}
+
+fn fibonacci(n: int) -> int {
+    mut (a, b) = (0, 1)
+    for _ in 0..n {
+        (a, b) = (b, a + b)
+    }
+    a
+}
+
+fn split(s: str) -> (str, str, int) {
+    n = s.count()
+    return (s[..n // 2], s[n // 2..], n)
+}
+
+fn stats(xs: [float]) -> (float, float, bool) {
+    mut lo = xs[0]
+    mut hi = xs[0]
+    for x in xs {
+        lo = lo.min(x)
+        hi = hi.max(x)
+    }
+    (lo, hi, lo == hi)
+}
+
+fn number(s: str, at: int) -> (int, int) fails BadField {
+    mut i = at
+    mut v = 0
+    while i < s.count() and s[i..i + 1] != "," {
+        d = s[i..i + 1].to_int() catch fail BadField(at: i)
+        v = v * 10 + d
+        i += 1
+    }
+    if i == at {
+        fail BadField(at: i)
+    }
+    (v, i + 1)
+}
+
+fn total(line: str) -> int fails BadField {
+    mut sum = 0
+    mut i = 0
+    while i < line.count() {
+        (v, next) = number(line, i)?
+        sum += v
+        i = next
+    }
+    sum
+}
+
+fn main() {
+    (low, high) = bounds()
+    print(low, high)
+    print(gcd(48, 18), fibonacci(10))
+    mut xs = [1, 2, 3]
+    (xs[0], xs[2]) = (xs[2], xs[0])
+    print(xs[0], xs[1], xs[2])
+    (left, right, n) = split("abcdef")
+    print(left, right, n)
+    mut pair = split("xyz")
+    print(pair.0, pair.1, pair.2)
+    pair = ("p", "q{n}", 1)
+    copy = pair
+    print(copy.0, copy.1, pair.2)
+    print(split("hello").1)
+    split("unused")
+    (lo, hi, same) = stats([2.5, -1.0, 4.0])
+    print(lo, hi, same)
+    print(total("12,30,7") catch -1, total("12,x") catch -1)
+    for i in 0..3 {
+        (a, b) = (i * 2, "n{i}")
+        print(a, b)
+    }
+}
