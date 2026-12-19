@@ -83,3 +83,51 @@ fn a_long_prefix_mounted_many_times_is_refused_quickly() {
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     assert_eq!(text(&out).matches("too large to check for clashes").count(), 1, "{}", text(&out));
 }
+
+#[test]
+fn many_tables_each_near_the_limit_are_refused_quickly() {
+    let d = dir("many");
+    std::fs::write(d.0.join("app.fc"), doubled(400, "/h")).unwrap();
+    let start = Instant::now();
+    let out = fastc(&d.0, &["check", "app.fc"]);
+    assert!(start.elapsed() < Duration::from_secs(30), "took {:?}", start.elapsed());
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert_eq!(text(&out).matches("too large to check for clashes").count(), 1, "{}", text(&out));
+}
+
+#[test]
+fn many_routes_routed_twice_are_reported_once_each_and_counted() {
+    let d = dir("twice");
+    let mut src = format!("{HEAD}fn many() -> [Route[Db, Missing]] = [\n");
+    for _ in 0..4000 {
+        src += "    get(\"/x\", health),\n";
+    }
+    src += "]\n\nfn main() {\n    print(many().count())\n}\n";
+    std::fs::write(d.0.join("app.fc"), src).unwrap();
+    let start = Instant::now();
+    let out = fastc(&d.0, &["check", "app.fc"]);
+    assert!(start.elapsed() < Duration::from_secs(30), "took {:?}", start.elapsed());
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let all = text(&out);
+    assert!(all.contains("`GET /x` is routed twice"), "{all}");
+    assert!(all.contains("the first is at app.fc:12"), "each against the first: {all}");
+}
+
+#[test]
+fn a_large_table_mounted_by_many_functions_is_checked_promptly() {
+    let d = dir("mounted");
+    let mut src = format!("{HEAD}fn big() -> [Route[Db, Missing]] = [\n");
+    for i in 0..3000 {
+        src += &format!("    get(\"/r{i}/s\", health),\n");
+    }
+    src += "]\n\n";
+    for k in 0..40 {
+        src += &format!("fn m{k}() -> [Route[Db, Missing]] = big().mount(\"/m{k}\")\n");
+    }
+    src += "\nfn main() {\n    print(m39().count())\n}\n";
+    std::fs::write(d.0.join("app.fc"), src).unwrap();
+    let start = Instant::now();
+    let out = fastc(&d.0, &["check", "app.fc"]);
+    assert!(start.elapsed() < Duration::from_secs(30), "took {:?}", start.elapsed());
+    assert!(out.status.success(), "{}", text(&out));
+}

@@ -18,7 +18,10 @@
 - The route clash check follows a table for a bounded amount of work:
   a table of more than 4096 routes, or one whose routes are copied too
   many times by mounts and locals, is refused with one error at its
-  first route (ADR 0057, amended), so checking it ends promptly.
+  first route (ADR 0057, amended), as is a program whose tables
+  together need too much work, so checking it ends promptly. Each
+  clashing route is reported once, against the first it clashes with,
+  and past 32 in a table the rest are counted in one error.
 
 ### Changed: points the checker proved unreachable stop the program
 

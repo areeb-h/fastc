@@ -298,9 +298,10 @@ impl Checker<'_> {
     /// returns the API of each table passed to `serve`.
     pub(crate) fn write_api(&mut self, fns: &mut [HFn]) -> Vec<Result<Api, String>> {
         let mut known = Tables::new();
+        let total = std::cell::Cell::new(0);
         let wanted = std::mem::take(&mut self.api_docs);
         let docs: Vec<Option<String>> = wanted.iter().map(|w| {
-            let entries = self.table_of(fns, &lets_of(&fns[w.func].body), &w.table, &mut known)?;
+            let entries = self.table_of(fns, &lets_of(&fns[w.func].body), &w.table, &mut known, &total)?;
             Some(crate::openapi::write(&self.api_of(&entries), OpenApiVersion::ALL[0], &w.title, &w.version))
         }).collect();
         for (w, doc) in wanted.iter().zip(&docs) {
@@ -330,7 +331,7 @@ impl Checker<'_> {
                 }
             });
             for t in tables {
-                served.push(match self.table_of(fns, &lets_of(&f.body), &t, &mut known) {
+                served.push(match self.table_of(fns, &lets_of(&f.body), &t, &mut known, &total) {
                     Some(entries) => Ok(self.api_of(&entries)),
                     None => Err(format!("the routes `{}` passes to `serve` can't be followed when compiling: {UNFOLLOWED}", f.name)),
                 });
