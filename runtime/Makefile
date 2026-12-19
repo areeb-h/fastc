@@ -4,7 +4,7 @@ CC    ?= cc
 WARN  := -std=gnu11 -Wall -Wextra -Werror
 SAN   := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 SRC   := $(wildcard src/*.c)
-DEPS  := tests/test_main.c $(wildcard tests/*.h) $(SRC) $(wildcard include/fastc/*.h)
+DEPS  := tests/test_main.c $(wildcard tests/*.h) $(SRC) $(wildcard src/*.h) $(wildcard include/fastc/*.h)
 
 .PHONY: test check check-debug metrics clean par-check par-tsan
 

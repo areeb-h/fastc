@@ -90,12 +90,17 @@ fn ask(port: u16) -> Option<u32> {
 }
 
 fn ask_path(port: u16, path: &str) -> Option<u32> {
+    reply(port, path)?.rsplit("\r\n\r\n").next()?.trim().parse().ok()
+}
+
+/// The whole answer to one request on a new connection.
+fn reply(port: u16, path: &str) -> Option<String> {
     let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     s.write_all(format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").as_bytes()).ok()?;
     let mut out = String::new();
     s.read_to_string(&mut out).ok()?;
-    out.rsplit("\r\n\r\n").next()?.trim().parse().ok()
+    Some(out)
 }
 
 fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
@@ -174,10 +179,12 @@ fn requests_that_panic_restart_workers_and_never_stop_the_server() {
     let port = free_port();
     let mut parent = run(&app, port, false);
     wait_for("the workers", || ask(port).is_some());
-    // Each panic ends the worker that read it; more of them, faster than
-    // a startup failure would be counted, still leave a server answering.
+    // Each panic is answered 500, then ends the worker that read it (ADR
+    // 0121); more of them, faster than a startup failure would be
+    // counted, still leave a server answering.
     for _ in 0..12 {
-        assert_eq!(ask_path(port, "/boom"), None);
+        let answer = reply(port, "/boom").unwrap_or_default();
+        assert!(answer.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && answer.ends_with("\r\n\r\n500 Internal Server Error\n"), "{answer:?}");
         wait_for("a worker", || ask(port).is_some());
     }
     assert!(parent.try_wait().unwrap().is_none(), "the parent stopped");

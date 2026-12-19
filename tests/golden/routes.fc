@@ -20,7 +20,11 @@ fn show(db: Db, id: int) -> Response fails Missing {
 fn search(db: Db, q: str, page: int = 1, done: bool? = none, tag: [str] = []) -> Response =
     text(200, "q={q} page={page} done={done} tags={tag}")
 
-fn agent(db: Db, user_agent: Header, session: Cookie?) -> Response = text(200, "{user_agent.value} {session}")
+fn agent(
+    db: Db,
+    user_agent: Header,
+    session: Cookie?
+) -> Response = text(200, "{user_agent.value} {session}")
 
 fn echo(db: Db, r: Request, name: str) -> Response = text(200, "{r.method} {name}")
 
@@ -63,7 +67,12 @@ fn app() -> [Route[
 ].flatten()
 
 fn ask(method: str, path: str, query: str = "", headers: [(str, str)] = []) {
-    res = handle(app(), Db(name: "main"), respond, Request(method: method, path: path, query: query, headers: headers, body: []))
+    res = handle(
+        app(),
+        Db(name: "main"),
+        respond,
+        Request(method: method, path: path, query: query, headers: headers, body: [])
+    )
     allow = allow_of(res)
     print(method, path, query, res.status, allow, res.body.to_str() catch "?")
 }

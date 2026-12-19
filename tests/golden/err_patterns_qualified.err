@@ -1,0 +1,9 @@
+error: `shape` is not an imported module
+help: import it first: `import shape`, or write `Dot`
+error: module `shapes` exports no variant or record `Circel`
+help: Shape is one of `Circle`, `Rect`, `Dot`
+error: `f.Broken` is a variant of Fault, but this is Shape
+error: `net.Denied` is a variant of NetError, but this is FsError
+error: this `match` doesn't handle `Rect(w, h)`
+help: add `Rect(w, h) => …`, or `_ => …` for the rest
+(no other errors)

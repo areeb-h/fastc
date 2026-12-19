@@ -11,7 +11,8 @@ fn weighted(txs: [Tx]) -> float = txs.filter(t => t.approved).map(t => t.rate / 
 
 fn named(txs: [Tx], who: str) -> int = txs.map(t => t.name).filter(n => n == who).count()
 
-fn largest(txs: [Tx]) -> int = txs.filter(t => t.approved).reduce(0, (m, t) => if t.amount > m then t.amount else m)
+fn largest(txs: [Tx]) -> int = txs.filter(t => t.approved)
+    .reduce(0, (m, t) => if t.amount > m then t.amount else m)
 
 fn over(txs: [Tx], limit: int) -> bool = txs.map(t => t.amount).any(a => a > limit)
 
@@ -40,7 +41,14 @@ fn integer(xs: [int]) -> int = xs.filter(x => x > 0).reduce(0, (acc, x) => acc +
 fn main() {
     txs = [Tx(id: 1, amount: 5, approved: true, rate: 1.5, name: "a"), Tx(id: 2, amount: 50, approved: false, rate: 3.0, name: "b"),
         Tx(id: 3, amount: 200, approved: true, rate: 0.5, name: "a")]
-    print(approved_total(txs), weighted(txs), named(txs, "a"), largest(txs), over(txs, 100), positive(txs))
+    print(
+        approved_total(txs),
+        weighted(txs),
+        named(txs, "a"),
+        largest(txs),
+        over(txs, 100),
+        positive(txs)
+    )
     print(first_big(txs), from_field(Ledger(txs: txs)), from_temporary(2))
     print(count_equal(["x", "y", "x"], "x"), count_equal([1, 2], 3), doubled(txs), called(txs))
     print(indexed(txs, [0, 1, 0, 1]), halved(txs), built(txs), integer([-1, 2, 3]))

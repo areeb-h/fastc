@@ -4,7 +4,11 @@
 # type arguments.
 type Tag(name: str)
 
-fn padded[T: Show](xs: [T], fill: [T] = [], sep: str = ",") -> str = "{xs.map(x => "{x}").join(sep)}|{fill.count()}"
+fn padded[T: Show](
+    xs: [T],
+    fill: [T] = [],
+    sep: str = ","
+) -> str = "{xs.map(x => "{x}").join(sep)}|{fill.count()}"
 
 fn first_or[T](xs: [T], fallback: T? = none) -> T? = if xs.count() > 0 then xs[0] else fallback
 

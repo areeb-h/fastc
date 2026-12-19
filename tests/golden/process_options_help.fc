@@ -3,9 +3,22 @@
 # `help` field keeps that field's meaning.
 import std.process.{options_from, usage, OptionError}
 
-type Options(user: str, limit: int?, port: int = 8080, db: str = "library.db", verbose: bool = false, tag: [str] = [], rate: float = 1.5, max_workers: int = 4, args: [str] = [])
+type Options(
+    user: str,
+    limit: int?,
+    port: int = 8080,
+    db: str = "library.db",
+    verbose: bool = false,
+    tag: [str] = [],
+    rate: float = 1.5,
+    max_workers: int = 4,
+    args: [str] = []
+)
 type Bare(dry_run: bool = true, level: float = 1.5)
-type Keyed(internal: int = 7, type_name: str = "a") json(skip: [internal], rename: [type_name: "kind"])
+type Keyed(
+    internal: int = 7,
+    type_name: str = "a"
+) json(skip: [internal], rename: [type_name: "kind"])
 type Helpful(help: bool = false, topic: str = "")
 
 fn main() {

@@ -570,6 +570,8 @@ impl Checker<'_> {
             "replace_first" | "replaceFirst" | "replace_all" | "replaceAll" if rty == Ty::Str => "`.replace(old, new)` replaces every occurrence".to_string(),
             "to_lower" | "toLowerCase" | "lowercase" if rty == Ty::Str => "use `.lower()`".to_string(),
             "to_upper" | "toUpperCase" | "uppercase" if rty == Ty::Str => "use `.upper()`".to_string(),
+            "to_ascii_lowercase" | "ascii_lowercase" if rty == Ty::Str => "use `.ascii_lower()`".to_string(),
+            "to_ascii_uppercase" | "ascii_uppercase" if rty == Ty::Str => "use `.ascii_upper()`".to_string(),
             "startsWith" | "starts" if rty == Ty::Str => "use `.starts_with(x)`".to_string(),
             "endsWith" | "ends" if rty == Ty::Str => "use `.ends_with(x)`".to_string(),
             "split_whitespace" | "splitWhitespace" if rty == Ty::Str => "use `.words()`".to_string(),

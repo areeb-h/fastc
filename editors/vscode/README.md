@@ -33,6 +33,8 @@ Use the editor Run button or the command palette (Fastc: Run Current File,
 Fastc: Check Current File). Diagnostics appear in the task terminal.
 Use Format Document (Shift+Alt+F on Windows/Linux), or enable editor.formatOnSave for Fastc. Formatting uses a temporary copy of the current buffer, including unsaved changes, and never rewrites the original file directly. Completion and navigation are future work.
 
+Italic, bold or "hand-drawn" looking code comes from your color theme and font, not from this extension: the grammar only names scopes (`comment`, `keyword`, `string`, …) and sets no styles, and its two themes (Carbon and Porcelain) set colors only. To change it, pick another theme or font, or override the style for a scope with `editor.tokenColorCustomizations` (`textMateRules` with `"fontStyle": ""`).
+
 Fastc provides light and dark language file icons. File icon themes may override these icons. Editor defaults are language-specific and can be overridden in user settings.
 
 Compiler diagnostics appear on open and save for the checked file, using the v1 JSON interface. Unsaved edits clear stale diagnostics. Enable `fastc.liveDiagnostics` for debounced checks of unsaved entry buffers (requires a compiler with `check-buffer`). Imported modules are read from disk, from the project's folder (the nearest with `fastc.toml`), so a file in a subfolder resolves its imports as the project's build does; diagnostics in other files are not published. Live checking is opt-in pending validation. Set `fastc.checkOnSave` to false to disable automatic checks. Snippets: `fn`, `type`, `for`, `main`, `fail`, `fnfails`, `fordo`, `ifthen`, `fnexpr`, `iflet`, `forpair`, `test`, `testpanics` (tests are experimental, ADR 0052; `assert` is highlighted).

@@ -246,7 +246,12 @@ impl Checker<'_> {
     /// The constructor a pattern names: one in scope, else a variant of
     /// the matched type `own` (ADR 0116), as when that type's module is
     /// imported whole and its variants aren't in scope.
+    /// `module.Variant` names one its module exports, whatever is in
+    /// scope here.
     pub(crate) fn pattern_ctor(&self, name: &str, own: Option<usize>) -> Option<(usize, usize)> {
+        if let Some((alias, ctor)) = name.split_once('.') {
+            return self.modules.get(alias)?.ctors.get(ctor).copied();
+        }
         self.ctors.get(name).copied().or_else(|| {
             let id = own?;
             self.types[id].variants.iter().position(|v| v.name == name).map(|tag| (id, tag))
@@ -296,6 +301,22 @@ impl Checker<'_> {
             _ => None,
         };
         let Some((id, tag)) = self.pattern_ctor(name, own) else {
+            if let Some((alias, ctor)) = name.split_once('.') {
+                let (message, help) = if !self.modules.contains_key(alias) {
+                    (format!("`{alias}` is not an imported module"), format!("import it first: `import {alias}`, or write `{ctor}`"))
+                } else if let Some(r) = self.renamed_variant(ctor, own) {
+                    r
+                } else {
+                    let near = own.and_then(|id| near_match(ctor, self.types[id].variants.iter().map(|v| v.name.as_str())))
+                        .map(|m| format!("did you mean `{alias}.{m}`?"));
+                    let help = near.unwrap_or_else(|| self.not_exported_help(alias, ctor));
+                    let help = if help.is_empty() { own.filter(|&id| self.types[id].sum).map(|id| format!("{} is one of {}", ty.name(), self.variant_list(id))).unwrap_or_default() } else { help };
+                    (format!("module `{alias}` exports no variant or record `{ctor}`"), help)
+                };
+                self.err(p.span, message, help);
+                self.declare_as_error(cx, p);
+                return None;
+            }
             if let Some((message, help)) = self.renamed_variant(name, own) {
                 self.err(p.span, message, help);
                 self.declare_as_error(cx, p);

@@ -33,7 +33,7 @@ pub use interface_key::{function_interface_key, function_interface_keys, semanti
 mod module_indices;
 pub use module_indices::{nominal_identities, NominalIdentity};
 mod module_check;
-pub use module_check::{validate_modules, check_modules, scalar_exports, execution_exports, ExecutionExport, function_exports, FunctionExport, ModuleDiagnostic, ScalarExport};
+pub use module_check::{validate_modules, check_modules, check_modules_for_symbols, declared_modules, scalar_exports, execution_exports, ExecutionExport, function_exports, FunctionExport, ModuleDiagnostic, ScalarExport};
 mod args;
 mod call;
 pub mod defunc;
@@ -43,6 +43,7 @@ mod generic;
 mod guard;
 mod overload;
 mod interface;
+pub mod operator;
 pub mod api;
 mod log;
 pub mod openapi;
@@ -103,6 +104,12 @@ use stmt::{block_leaves, block_returns};
 /// Types every program has, declared in fastc: the errors that builtin
 /// methods fail with.
 const PRELUDE: &str = "type InvalidUtf8(at: int)\n";
+
+/// How many types every program has before its own (`InvalidUtf8`):
+/// the first entries of `HProgram::types`.
+pub fn prelude_type_count() -> usize {
+    fastc_syntax::parse(PRELUDE).0.types.len()
+}
 
 pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Diagnostic>> {
     check_source(prog, file, true)
@@ -171,7 +178,7 @@ fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a
         ifaces: HashMap::new(),
         impls: HashMap::new(),
         module_fns: Vec::new(),
-        pending_conformance: Vec::new(),
+        pending_conformance: Some(Vec::new()),
         type_error_params: Vec::new(),
         pending_error_args: Vec::new(),
         handle_methods: HashMap::new(),
@@ -437,7 +444,8 @@ struct Checker<'a> {
     module_fns: Vec<HashMap<String, usize>>,
     /// Types named in declarations that must satisfy interfaces, checked
     /// once every function is known: (type, parameter, owner, where, module).
-    pending_conformance: Vec<(Ty, TyParam, String, Span, usize)>,
+    /// `None` once they are, when a type named in a body is checked at once.
+    pending_conformance: Option<Vec<(Ty, TyParam, String, Span, usize)>>,
     /// For each type, which of its type parameters stand for a set of
     /// errors (ADR 0058 slice 4), known once its fields are.
     type_error_params: Vec<Vec<bool>>,
@@ -783,7 +791,12 @@ impl<'a> Checker<'a> {
             let mut bounds = 0;
             let mut ifaces: Vec<usize> = Vec::new();
             for (name, span) in &p.bounds {
-                let iface = self.type_id_of(name).filter(|&id| self.type_iface.get(id).copied().unwrap_or(false));
+                // An operator's constraint is the compiler's own interface (ADR 0120).
+                let op = crate::operator::Op::named(name).filter(|_| bound::named(name).is_none());
+                if let Some(op) = op {
+                    self.ifaces.entry(op.id()).or_insert_with(|| op.iface());
+                }
+                let iface = op.map(|o| o.id()).or_else(|| self.type_id_of(name).filter(|&id| self.type_iface.get(id).copied().unwrap_or(false)));
                 match (bound::named(name), iface) {
                     (Some(b), _) => bounds |= b,
                     (None, Some(id)) => {
@@ -796,7 +809,7 @@ impl<'a> Checker<'a> {
                         }
                         ifaces.push(id);
                     }
-                    (None, None) => self.err(*span, format!("unknown constraint `{name}`"), "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data` and the interfaces you declare"),
+                    (None, None) => self.err(*span, format!("unknown constraint `{name}`"), "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data`, the operators `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`, and the interfaces you declare"),
                 }
             }
             // An order or a hash comes with equality.

@@ -34,7 +34,11 @@ fn response(c: Conn) -> str {
             more = false
         }
     }
-    out.replace("\r\n", "\n").split("\n").map(if it.starts_with("date: ") then "date: (now)" else it).filter(it != "").reduce("", (acc, line) => "{acc}  {line}\n")
+    out.replace("\r\n", "\n")
+        .split("\n")
+        .map(if it.starts_with("date: ") then "date: (now)" else it)
+        .filter(it != "")
+        .reduce("", (acc, line) => "{acc}  {line}\n")
 }
 
 fn main() {
@@ -66,7 +70,10 @@ fn main() {
     l = listen("127.0.0.1", 0) catch e => panic("listen: {e}")
     at = port(l)
     # Two pipelined requests on one connection, kept alive.
-    a = client(at, "GET /hello HTTP/1.1\r\nHost: a.test\r\n\r\nPOST /echo HTTP/1.1\r\nContent-Length: 4\r\n\r\nping")
+    a = client(
+        at,
+        "GET /hello HTTP/1.1\r\nHost: a.test\r\n\r\nPOST /echo HTTP/1.1\r\nContent-Length: 4\r\n\r\nping"
+    )
     b = client(at, "HEAD /hello HTTP/1.1\r\nHost: b.test\r\nConnection: close\r\n\r\n")
     c = client(at, "NONSENSE\r\n\r\n")
     # A client that never finishes its request doesn't hold up the others.

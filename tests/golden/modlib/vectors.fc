@@ -1,0 +1,12 @@
+# A type with operators (ADR 0120): `+` and `-` are exported, `*` is the
+# module's own, usable only here.
+export type V(x: int, y: int)
+
+export fn add(a: V, b: V) -> V = V(a.x + b.x, a.y + b.y)
+export fn neg(a: V) -> V = V(-a.x, -a.y)
+fn mul(a: V, b: V) -> V = V(a.x * b.x, a.y * b.y)
+
+export fn area(a: V) -> int {
+    s = a * a
+    s.x + s.y
+}

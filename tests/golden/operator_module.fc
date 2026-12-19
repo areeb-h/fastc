@@ -1,0 +1,18 @@
+# Operators across modules (ADR 0120): an imported type's exported
+# functions give it operators wherever it is used, and a generic function
+# of a third module uses them; the entry module's own type has its own.
+import modlib.vectors.{V, area}
+import modlib.algebra.{total}
+
+type Money(cents: int)
+
+fn add(a: Money, b: Money) -> Money = Money(a.cents + b.cents)
+
+fn main() {
+    a = V(1, 2)
+    b = V(10, 20)
+    mut c = a + b
+    c += -a
+    print(c, area(b), total([a, b, c], V(0, 0)))
+    print(total([Money(5), Money(7)], Money(0)), total([1, 2], 0))
+}

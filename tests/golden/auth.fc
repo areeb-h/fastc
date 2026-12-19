@@ -6,13 +6,24 @@ type User(id: int, email: str, password_hash: Secret[str])
 
 fn main() fails CryptoError {
     t = token()
-    print(t.byte_count(), token(bytes: 16).byte_count(), same(t, t), same(t, token()), same([1.to(byte)], [1.to(byte)]))
+    print(
+        t.byte_count(),
+        token(bytes: 16).byte_count(),
+        same(t, t),
+        same(t, token()),
+        same([1.to(byte)], [1.to(byte)])
+    )
 
     key = new_key()
     signed = sign(key, "user:42", purpose: "session", lasts: 60)
     print(unsign(key, signed, purpose: "session"))
     old = sign(key, "old", purpose: "session", lasts: -1)
-    print(unsign(new_key(), signed, purpose: "session"), unsign(key, "{signed}x", purpose: "session"), unsign(key, old, purpose: "session"), unsign(key, "a.b", purpose: "session"))
+    print(
+        unsign(new_key(), signed, purpose: "session"),
+        unsign(key, "{signed}x", purpose: "session"),
+        unsign(key, old, purpose: "session"),
+        unsign(key, "a.b", purpose: "session")
+    )
     # Signed for one purpose, refused for another; rotated keys tried in turn.
     print(unsign(key, signed, purpose: "reset"), unsign([
         new_key(),
@@ -26,7 +37,11 @@ fn main() fails CryptoError {
 
     hash = hash_password("correct horse")?
     print(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), hash.split("$").count())
-    print(verify_password("correct horse", hash), verify_password("correct horsf", hash), needs_rehash(hash))
+    print(
+        verify_password("correct horse", hash),
+        verify_password("correct horsf", hash),
+        needs_rehash(hash)
+    )
     print(hash_password("correct horse")? == hash)
     # More than verifying is allowed to take: 128 MiB, 9 passes, 9 lanes.
     over = [

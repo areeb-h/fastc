@@ -420,7 +420,9 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     } else {
         ("void", "")
     };
-    let release_init = if heap_free { "" } else { "    fc_rt_init_release();\n" };
+    // A stack overflow names itself in every release program (stack.c);
+    // debug builds leave it to AddressSanitizer.
+    let release_init = if heap_free { "    fc_stack_guard_init();\n" } else { "    fc_stack_guard_init();\n    fc_rt_init_release();\n" };
     // Only a program with a function that can suspend includes the task
     // runtime, so every other program's C is what it was before C1.
     let tasks = if !g.http_roots.is_empty() {
@@ -833,7 +835,7 @@ mod partition_tests {
     fn entry_preserves_diagnostic_and_release_lifecycle() {
         let p = checked("fn main() { print(42, 43) }\n");
         let c = emit(&p, "test.fc");
-        assert!(c.contains("#ifdef FC_DEBUG\n    fc_rt_init(true);\n#else\n    fc_rt_init_release();"));
+        assert!(c.contains("#ifdef FC_DEBUG\n    fc_rt_init(true);\n#else\n    fc_stack_guard_init();\n    fc_rt_init_release();"));
         assert!(c.contains("#ifdef FC_DEBUG\n    return fc_rt_finish(0);\n#else\n    return fc_rt_finish_release(0);"));
     }
 
@@ -843,6 +845,7 @@ mod partition_tests {
         assert!(runtime_capability::heap_free(&p));
         let c = emit(&p, "test.fc");
         assert!(!c.contains("fc_rt_init_release();"));
+        assert!(c.contains("#else\n    fc_stack_guard_init();\n#endif"));
         assert!(c.contains("fc_rt_init(true);"));
         assert!(c.contains("return 0;"));
         let p = checked("fn main() { print(1, 2) }\n");

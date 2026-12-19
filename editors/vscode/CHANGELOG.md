@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The README says italic or "hand-drawn" code comes from the color theme and
+  font: the grammar and the two bundled themes set no font styles, checked by
+  `test/styles.test.js`.
+
 ## 0.14.0 (with Fastc 0.2.11)
 
 - `auto` compiler search also tries `~/.local/bin/fastc`, where

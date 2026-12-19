@@ -44,6 +44,8 @@ pub fn text_signature(recv: &Ty, name: &str) -> Option<(TextOp, Vec<Ty>, Ty)> {
                 "trim_end" => (TrimEnd, vec![], s()),
                 "lower" => (Lower, vec![], s()),
                 "upper" => (Upper, vec![], s()),
+                "ascii_lower" => (AsciiLower, vec![], s()),
+                "ascii_upper" => (AsciiUpper, vec![], s()),
                 "replace" => (Replace, vec![s(), s()], s()),
                 "repeat" => (Repeat, vec![int()], s()),
                 "bytes" => (Bytes, vec![], arr(byte())),
@@ -89,7 +91,7 @@ impl Checker<'_> {
 pub(crate) fn text_methods(t: &Ty) -> &'static [&'static str] {
     match t {
         Ty::Str => &[
-            "byte_at", "byte_count", "bytes", "chars", "contains", "count", "ends_with", "find", "find_from", "find_last", "lines", "lower", "push", "repeat", "replace", "split",
+            "ascii_lower", "ascii_upper", "byte_at", "byte_count", "bytes", "chars", "contains", "count", "ends_with", "find", "find_from", "find_last", "lines", "lower", "push", "repeat", "replace", "split",
             "split_once", "starts_with", "strip_prefix", "strip_suffix", "to_float", "to_int", "trim", "trim_end", "trim_start", "upper", "words",
         ],
         _ => &[],

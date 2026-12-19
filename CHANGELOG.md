@@ -9,8 +9,8 @@
   arrays of plain values, run on a pool of OS threads. Results, float
   sums bit for bit, and the failure reported (the lowest index's error or
   panic) are the same at every thread count: reductions split by the
-  input's size alone (leaves of 4096 elements, or `chunk:`) and combine
-  in one fixed pairwise tree; float sums use eight accumulators per
+  input's size alone (at most 4096 leaves of `ceil(n / 4096)` elements,
+  or leaves of `chunk:`) and combine in one fixed pairwise tree; float sums use eight accumulators per
   block (ADR 0117 section 3.3), checked against a Python oracle.
 - The checker refuses a work function that prints, logs, reads the
   clock, calls `extern` code, takes or returns a counted value (a
@@ -32,6 +32,69 @@
   1, 2, 3 and 8 threads; `make par-check par-tsan` in `runtime/` tests
   the pool alone under ASan, UBSan and TSan. `bench/par` compares K3
   (sums) and K4 (maps) with OpenMP and pthreads C.
+
+### Added: operators for user types (ADR 0120, experimental)
+
+- `a + b`, `a - b`, `a * b`, `a / b`, `a % b` and `-a` on a record or
+  sum type call `add`, `sub`, `mul`, `div`, `rem` or `neg`, declared in
+  the type's module (exported to be used outside it), taking and giving
+  values of the type: `fn add(a: Complex, b: Complex) -> Complex`. An
+  operator function may fail; `(a / b)?` then passes the error on.
+  `x += y` and the other compound assignments work on variables and
+  fields. Both operands have one type (`v * 2.0` is refused, with help
+  naming a function to write); builtin numbers keep their operators,
+  `==` stays fieldwise and records stay unordered.
+- The constraints `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` give a type
+  parameter the operator: `fn sum[T: Add](xs: [T], zero: T) -> T` adds
+  ints, floats and complex numbers alike. Each copy calls the type's
+  function directly or, for numbers, uses the machine operation: a
+  complex kernel written with operators compiles to the same arithmetic
+  as one written on the fields, both inlined.
+- The help of "unknown constraint" lists the operator constraints.
+
+### Changed
+
+- std.http answers a request whose handler panics (or, in a release
+  build, overflows the stack) with `500 Internal Server Error` and
+  `connection: close` before the process ends, instead of closing the
+  connection unanswered (ADR 0121, slice P1). The panic is reported as
+  before; `serve(routes: …)` and `serve_workers` start the worker again
+  at once, and a one-process `serve(l, handler)` still ends. Recovering
+  in the process is planned in the ADR.
+- `s.upper()` and `s.lower()` follow Unicode 15.1's full case conversion,
+  with no locale (ADR 0122): `"straße émile".upper()` is
+  `STRASSE ÉMILE`, and a capital sigma ending a word lowers to `ς`.
+  Byte counts can change. The new `s.ascii_upper()` and
+  `s.ascii_lower()` (experimental) change ASCII letters only, for
+  protocol text; std.http uses them, so its header, media type and
+  `Bearer` handling is unchanged. ASCII text maps in one vectorized loop.
+- A stack overflow in a release or `--fast` build ends with
+  `panic: stack overflow` on stderr and exit status 101, after the lines
+  already printed, instead of a bare SIGSEGV (next-batches 6.8,
+  runtime/src/stack.c). Any other memory fault prints a line and keeps
+  the signal's default action. `fastc test` names the overflow in debug
+  builds too, where AddressSanitizer reports it.
+
+### Added: tooling batch B3, B5 and B6 (docs/next-batches.md)
+
+- `fastc fmt` wraps a line whose code passes 100 characters: a sum
+  type's cases one a line, a method chain one call a line, or the
+  outermost argument, parameter, field, tuple or list group one element
+  a line, repeating until nothing changes. Conditions, strings and maps
+  stay on one line. The self-hosted formatter does the same (B3.4).
+- `fastc symbols DIR --json` and `fastc symbols fastc.toml --json`
+  (experimental) list every module of a project with its own
+  declarations (B6.9).
+- Qualified patterns (experimental, ADR 0116): `geo.Circle(r)` matches
+  another module's variant, and one error set can join `net.Denied` and
+  `fs.Denied(path:)` (B6.6).
+- A `json(check:)` function may return `json.Refusal?` to name the field
+  it refuses; the `JsonError` then names that field (B6.11, std.json).
+- The agent guide's Start here opens with a six-step small-app path (B5.1).
+- The VS Code extension's README says how to turn off italics a theme
+  adds; the grammar sets no font style (B3.6).
+- Tests: the language server checks module files of a project without
+  asking them for `main` (B3.1).
 
 ## 0.2.11 — 2026-12-19
 
@@ -79,6 +142,12 @@
   a formatter test for generic types, type arguments and sets of errors.
 - Constructors taking no type arguments (`Page[int](…)` refused since ADR
   0083 DB2) is recorded as a deviation in ADR 0058; no behaviour changes.
+
+### Fixed: interface constraints on types named in bodies
+
+- A generic type whose parameter needs an interface, named with its type
+  arguments inside a function (`held: [Holder[Circle]] = []`), now has
+  its arguments checked against the interface, as in declarations.
 
 ### Fixed: a handler lambda reading `mut` parameters
 

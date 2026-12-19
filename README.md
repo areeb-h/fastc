@@ -76,7 +76,7 @@ fastc build main.fc -o hello
 | Installed compiler | 9.90 MB |
 | Hello World executable | 22.04 KiB |
 | Shared runtime cache | 435.21 KiB |
-| Cold sample build | 0.79 s |
+| Cold sample build | 0.714 s |
 | Warm sample build | 47.17 ms |
 
 Linux x86-64, Ubuntu 24.04, GCC 13.3, release v0.2.11, revision `3d625e9`.

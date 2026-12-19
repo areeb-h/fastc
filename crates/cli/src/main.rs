@@ -78,7 +78,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The C runtime, embedded so the binary is the whole toolchain.
 macro_rules! runtime { ($($p:literal),*) => { &[$(($p, include_str!(concat!("../../../runtime/", $p)))),*] } }
 const RUNTIME: &[(&str, &str)] = runtime!("include/fastc/core.h", "include/fastc/alloc.h", "include/fastc/rt.h", "include/fastc/task.h", "include/fastc/task_timers.h",
-    "src/alloc.c", "src/rt.c", "src/fmt.c", "src/out.c", "src/str.c", "src/map.c");
+    "src/alloc.c", "src/rt.c", "src/fmt.c", "src/out.c", "src/str.c", "src/map.c", "src/stack.c", "src/case_data.h");
 
 const HELP: &str = "\
 fastc — a readable language that compiles to C
@@ -106,7 +106,7 @@ usage:
   fastc docs std.<module> --source     the std module's shipped source and C shim (experimental)
   fastc docs --openapi [3.1] app.fc    OpenAPI for the routes app.fc serves, without running it (experimental)
   fastc docs --logs [--check-index] app.fc  every log event app.fc writes, without running it (experimental)
-  fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1)\n  fastc symbols <file> --json [--locals] [--name exact] inspect checked standalone declarations (experimental)
+  fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1)\n  fastc symbols <file|folder|fastc.toml> --json [--locals] [--name exact] inspect checked declarations: a file's, or each module's of a project (experimental)
   fastc examples [name]              list or print embedded source examples
   fastc lsp                          native stdio protocol foundation (experimental)
   fastc agent [--json | topics | topic NAME | query SECTION [KEY] | context BYTES TOPIC... | recipes | recipe NAME] offline agent reference and lookups

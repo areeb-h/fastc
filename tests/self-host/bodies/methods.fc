@@ -166,7 +166,7 @@ fn text() -> str {
     h = s.split(",")
     i = s.split_once(",")
     j = s.lines().count() + s.words().count() + s.chars().count()
-    k = s.trim().trim_start().trim_end().lower().upper()
+    k = s.trim().trim_start().trim_end().lower().upper().ascii_lower().ascii_upper()
     l = s.replace("l", "L").repeat(2)
     m = s.bytes()
     n = "12".to_int()
@@ -209,6 +209,8 @@ fn text_refusals() {
     r = s.lenght()
     t = s.trim(1)
     u = s.pop()
+    v = s.to_ascii_lowercase()
+    w = s.ascii_uppercase()
 }
 
 fn ufcs() -> int {

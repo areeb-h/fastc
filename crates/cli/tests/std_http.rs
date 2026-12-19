@@ -401,3 +401,87 @@ fn docs_openapi_describes_the_served_table_without_running_it() {
     assert!(String::from_utf8_lossy(&filtered.stderr).contains("the routes `main` passes to `serve` can't be followed when compiling"), "{}", String::from_utf8_lossy(&filtered.stderr));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const PANICS: &str = r#"import std.http.{Request, Response, text, serve}
+import std.net.{listen}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+fn deep(n: int) -> int {
+    if n == 0 { return 0 }
+    return 1 + deep(n - 1)
+}
+
+fn app(r: Request) -> Response = match r.path {
+    "/boom" => text(200, "{[1][r.path.byte_count()]}")
+    "/deep" => text(200, "{deep(100000000)}")
+    _ => text(200, "ok")
+}
+
+fn main() {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    at = (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+    l = listen("127.0.0.1", at) catch e => panic("listen: {e}")
+    serve(l, app) catch e => panic("serve: {e}")
+}
+"#;
+
+/// A panic, or a stack overflow (release builds), while a request is
+/// handled answers that request 500 before the process ends (ADR 0121):
+/// a one-process `serve` still ends, with the panic on stderr, after
+/// answering; HEAD gets no body.
+#[test]
+fn a_panicking_request_is_answered_500_before_the_process_ends() {
+    let dir = std::env::temp_dir().join(format!("fastc-std-http-panics-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("app.fc");
+    std::fs::write(&src, PANICS).unwrap();
+    for debug in [false, true] {
+        let bin = dir.join(if debug { "app-debug" } else { "app" });
+        let mut build = Command::new(env!("CARGO_BIN_EXE_fastc"));
+        build.env_remove("FASTC_STRICT").arg("build").arg(&src).arg("-o").arg(&bin);
+        if debug {
+            build.arg("--debug");
+        }
+        let built = build.output().unwrap();
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        // AddressSanitizer reports a debug build's stack overflow itself.
+        let cases: &[(&str, &str, &str)] = if debug { &[("GET", "/boom", "index 5 out of bounds")] } else {
+            &[("GET", "/boom", "index 5 out of bounds"), ("HEAD", "/boom", "index 5 out of bounds"), ("GET", "/deep", "panic: stack overflow")]
+        };
+        for &(method, path, why) in cases {
+            let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let child = Command::new(&bin).current_dir(&dir).env("PORT", port.to_string())
+                .stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while TcpStream::connect(("127.0.0.1", port)).is_err() {
+                assert!(Instant::now() < deadline, "the server never listened");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let answer = exchange(port, format!("{method} {path} HTTP/1.1\r\nhost: x\r\n\r\n").as_bytes());
+            let body = if method == "HEAD" { "" } else { "500 Internal Server Error\n" };
+            assert!(answer.starts_with("HTTP/1.1 500 Internal Server Error\r\n"), "{method} {path} debug={debug}: {answer:?}");
+            assert!(answer.contains("\r\nconnection: close\r\n") && answer.ends_with(&format!("\r\n\r\n{body}")), "{answer:?}");
+            let out = child.wait_with_output().unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(101), "{method} {path} debug={debug}: {stderr}");
+            assert!(stderr.contains(why), "{stderr}");
+        }
+    }
+    // Behind an answer not yet sent, a 500 would land inside the stream:
+    // the connection is only closed.
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut child = Command::new(dir.join("app")).current_dir(&dir).env("PORT", port.to_string())
+        .stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(Instant::now() < deadline, "the server never listened");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let answer = exchange(port, b"GET / HTTP/1.1\r\nhost: x\r\n\r\nGET /boom HTTP/1.1\r\nhost: x\r\n\r\n");
+    assert!(!answer.contains(" 500 "), "{answer:?}");
+    assert_eq!(child.wait().unwrap().code(), Some(101));
+    let _ = std::fs::remove_dir_all(&dir);
+}

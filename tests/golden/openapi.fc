@@ -8,11 +8,21 @@ type Shape = Dot | Box(w: i32, h: byte)
 
 type Page[T](items: [T], next: str?)
 
-type TaskView(id: int, title: str, created_at: str, shape: Shape, secret: str = "") json(case: camel, skip: [secret], rename: [title: "name"])
+type TaskView(
+    id: int,
+    title: str,
+    created_at: str,
+    shape: Shape,
+    secret: str = ""
+) json(case: camel, skip: [secret], rename: [title: "name"])
 
 type NewTask(title: str, tags: [str] = []) json(deny_unknown)
 
-fn list(_db: Db, done: bool?, page: int = 1) -> Page[TaskView] = Page(items: [], next: if page > 1 then "/tasks?page={page - 1}" else none)
+fn list(
+    _db: Db,
+    done: bool?,
+    page: int = 1
+) -> Page[TaskView] = Page(items: [], next: if page > 1 then "/tasks?page={page - 1}" else none)
 
 fn show(_db: Db, id: int, user_agent: Header) -> TaskView fails Missing {
     if id > 10 or user_agent.value == "" {

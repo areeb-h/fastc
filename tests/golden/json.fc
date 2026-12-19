@@ -34,7 +34,14 @@ fn floats(text: str) -> str {
 
 fn main() fails JsonError {
     tags = ["a", "b"]
-    t = Todo(id: 1, title: "buy \"milk\"\n", done: true, tags: tags, note: none, shape: Box(w: 2, h: 3))
+    t = Todo(
+        id: 1,
+        title: "buy \"milk\"\n",
+        done: true,
+        tags: tags,
+        note: none,
+        shape: Box(w: 2, h: 3)
+    )
     print(encode(t)?)
     back: Todo = decode(encode(t)?)?
     print(back == t)

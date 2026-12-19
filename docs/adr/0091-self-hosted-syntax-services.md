@@ -84,7 +84,8 @@ edit, for names longer than one byte).
 
 **Narrowed in Rust:** `edit_distance` compared `char`s lowercased with
 Unicode rules. Its inputs are identifiers and module paths, which the
-lexer keeps ASCII, and Fastc's `str.lower()` is ASCII only. It now
+lexer keeps ASCII, and Fastc's `str.lower()` is ASCII only (Unicode since
+ADR 0122; `ascii_lower()` keeps the old mapping). It now
 compares bytes lowercased as ASCII, which gives the same distance for
 every name the compiler can suggest.
 
@@ -126,6 +127,20 @@ the lines of strings and `sql` blocks are kept as written; runs of blank
 lines become one. A single-line `[` list of several elements whose line
 is over 100 characters gets one element a line, the outermost of nested
 ones, never one attached to a name or holding a `#`.
+
+*Amended 2026-12-19 (docs/next-batches.md B3.4):* list wrapping became
+line wrapping, in `fmt.rs` and the port together. On a line whose code
+(up to its last token, so not a comment after it) is over 100
+characters, one place a pass, in this order: a sum type's cases one a
+line starting with `|`; a method chain at the line's own depth, one call
+a line starting with `.`; the leftmost outermost `(…)` or `[…]` group
+with a comma, one element a line; a deeper chain. Passes repeat, at most
+32, until nothing changes. Never wrapped: brackets attached to a name,
+braces, a group before `=>`, a group holding `#` or a line end, and a
+group whose closer is followed by more than the closers of brackets
+opened before it on its line. Long conditions and strings stay on one
+line. `scripts/self-host-fmt.sh` compares all 785 sources, and
+`tests/self-host/fmt/wrapping.fc` holds each case.
 
 The Rust code trims lines with `str::trim`, which removes Unicode white
 space; Fastc's `trim` removes ASCII white space only. The port has its

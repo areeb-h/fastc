@@ -1,0 +1,18 @@
+# upper() and lower() follow Unicode 15.1's full case conversion, with no
+# locale (ADR 0122); ascii_upper() and ascii_lower() change ASCII letters
+# only, as protocol text needs.
+fn main() {
+    s = "straße émile"
+    print(s.upper(), s.upper().lower())
+    print(s.byte_count(), s.upper().byte_count())
+    # One character can become several, and change its byte count.
+    print("ﬁne ŉ ǰ ΐ".upper(), "İstanbul".lower().byte_count(), "İstanbul".lower().count())
+    # A capital sigma ending a word is ς (Final_Sigma); inside one, σ.
+    print("ΟΔΥΣΣΕΥΣ".lower(), "ΣΑ Σ".lower(), "ΑΣ'.".lower())
+    print("Привет, Мир".upper(), "ǅemal".lower(), "ǆ".upper())
+    # Turkish i, Kelvin sign, emoji and other scripts: no locale.
+    print("ı i".upper(), "K".lower(), "😀 日本 ١٢".upper())
+    # Protocol text: only ASCII letters change.
+    print("Content-TYPE ß K".ascii_lower(), "bearer straße".ascii_upper())
+    print("K-Foo".ascii_lower() == "k-foo", "K-Foo".lower() == "k-foo")
+}

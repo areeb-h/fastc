@@ -139,8 +139,17 @@ impl Parser {
                 self.bump();
                 PatKind::Wild
             }
-            Tok::Ident(n) if n.starts_with(|c: char| c.is_ascii_uppercase()) => {
+            Tok::Ident(n) if n.starts_with(|c: char| c.is_ascii_uppercase()) || self.qualified_pattern() => {
                 self.bump();
+                // `shapes.Circle(r)`: a variant reached through a module,
+                // named as a qualified constructor call names it.
+                let n = if self.is_sym(Sym::Dot) {
+                    self.bump();
+                    let Tok::Ident(variant) = self.bump().tok else { unreachable!("checked by qualified_pattern") };
+                    format!("{n}.{variant}")
+                } else {
+                    n
+                };
                 let mut fields = Vec::new();
                 if self.eat_sym(Sym::LParen) {
                     while !self.is_sym(Sym::RParen) {
@@ -236,6 +245,15 @@ impl Parser {
             }
         };
         Ok(Pat { kind, span: start.to(self.prev_span()) })
+    }
+
+    /// At `module.Variant` written without spaces: a lowercase name, a
+    /// `.` touching it and a capitalized name touching the `.`.
+    fn qualified_pattern(&self) -> bool {
+        let at = |n: usize| &self.toks[(self.pos + n).min(self.toks.len() - 1)];
+        matches!((&at(0).tok, &at(1).tok, &at(2).tok), (Tok::Ident(m), Tok::Sym(Sym::Dot), Tok::Ident(v))
+            if m != "_" && v.starts_with(|c: char| c.is_ascii_uppercase()))
+            && at(0).span.end == at(1).span.start && at(1).span.end == at(2).span.start
     }
 
     /// An integer literal in a pattern, possibly negative.

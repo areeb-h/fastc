@@ -1,0 +1,79 @@
+# Qualified patterns (docs/next-batches.md 6.6): `module.Variant` in a
+# pattern names a variant its module exports, as `module.Variant(…)` builds
+# one. It matches across an import alias, in `match`, `catch … => match`,
+# `for` and nested patterns, with the same exhaustiveness check, and it
+# tells apart two error types with a case of the same name (std.net's and
+# std.fs's `Denied`), which a bare `Denied` can't.
+import std.net
+import std.fs
+import modlib.shapes
+import modlib.faults as f
+
+fn describe(s: shapes.Shape) -> str = match s {
+    shapes.Circle(r) => "circle {r}"
+    shapes.Rect(w:, h:) => "rect {w}x{h}"
+    shapes.Dot => "dot"
+}
+
+fn mixed(s: shapes.Shape) -> str = match s {
+    shapes.Circle(r) if r > 1.0 => "big circle"
+    Circle(_) => "circle"
+    shapes.Rect(_, _) | shapes.Dot => "other"
+}
+
+fn lookup(key: str) -> str {
+    n = f.find(key) catch e => match e {
+        f.Missing(name:) => return "missing {name}"
+        f.Broken => return "broken"
+    }
+    "found {n}"
+}
+
+fn open(which: int) -> int fails net.NetError | fs.FsError {
+    if which == 0 {
+        fail net.Denied
+    }
+    if which == 1 {
+        fail fs.Denied(path: "/etc/shadow")
+    }
+    if which == 2 {
+        fail fs.NotFound(path: "/nope")
+    }
+    which
+}
+
+fn attempt(which: int) -> str {
+    n = open(which) catch e => match e {
+        net.Denied => return "network refused"
+        fs.Denied(path:) => return "no access to {path}"
+        net.TimedOut => return "timed out"
+        _ => return "other"
+    }
+    "opened {n}"
+}
+
+fn main() {
+    for s in [shapes.Circle(r: 2.0), shapes.Rect(w: 2.0, h: 3.0), shapes.Dot] {
+        print(describe(s), mixed(s))
+    }
+    print(mixed(shapes.Circle(r: 0.5)))
+    print(lookup("h"), lookup("x"), lookup(""))
+    for i in 0..4 {
+        print(attempt(i))
+    }
+    pairs = [(1, shapes.Circle(r: 1.0)), (2, shapes.Dot)]
+    for (i, s) in pairs {
+        named = match (i, s) {
+            (1, shapes.Circle(r)) => "one circle {r}"
+            (_, shapes.Dot) => "a dot"
+            _ => "else"
+        }
+        print(named)
+    }
+    maybe: shapes.Shape? = shapes.Dot
+    print(match maybe {
+        shapes.Dot => "some dot"
+        none => "nothing"
+        _ => "a shape"
+    })
+}

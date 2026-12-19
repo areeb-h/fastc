@@ -1,0 +1,43 @@
+# Operators for user types (ADR 0120): what is refused.
+
+type Complex(re: float, im: float)
+type Vec2(x: float, y: float)
+type P(v: int)
+type Zero(at: int)
+
+fn add(a: Vec2, b: Vec2) -> Vec2 = Vec2(a.x + b.x, a.y + b.y)
+fn mul(a: Vec2, k: float) -> Vec2 = Vec2(a.x * k, a.y * k)
+fn sub[T](a: P, b: T) -> P = a
+fn neg(a: mut P) -> P = a
+fn div(a: P, b: P) -> P fails Zero = P(a.v)
+fn rem(a: P, b: P) -> int = a.v % b.v
+
+fn sum[T: Add](xs: [T], zero: T) -> T = xs.reduce(zero, (x, y) => x + y)
+fn plain[T](a: T, b: T) -> T = a + b
+fn flip[T: Add](a: T) -> T = -a
+fn quot[T: Div](a: T, b: T) -> T = a / b
+fn modulo[T: Rem](a: T, b: T) -> T = a % b
+fn wrong[T: Plus](a: T) -> T = a
+
+fn main() {
+    a = Complex(1.0, 2.0)
+    print(a + a)
+    v = Vec2(1.0, 2.0)
+    print(v * v)
+    print(v * 2.0)
+    print(2.0 * v)
+    print(P(1) - P(2))
+    mut p = P(1)
+    print(-p)
+    p /= P(2)
+    print(P(1) % P(2))
+    print(sum([a], a))
+    print(quot(1, 2))
+    print(modulo(1.5, 2.0))
+    print(quot(P(1), P(2)))
+    print(sum(["a"], ""))
+    mut vs = [v]
+    vs[0] += v
+    print(a < a)
+    print(a // a)
+}
