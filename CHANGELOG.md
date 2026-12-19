@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Fixed
+
+- A lambda taking a `std.memory` block (`(b: Block[byte]) => 1`) was
+  refused with a message about a generated parameter `arg` "at line 0",
+  and a function taking a block used as a value (`g = size`) the same at
+  1:1. Each is now one error where it is written: a lambda can't take or
+  give a block, and a function that takes or gives one can't be a
+  function value, because a block's one owner is followed through
+  bindings and calls only (ADR 0067 O6, amended). A lambda giving a
+  block (`(n: int) => memory.alloc(byte, n)`), which was accepted
+  though its written function type is refused, is refused too. Calling
+  a local whose value was refused no longer adds "`f` is not a known
+  function". Golden `err_block_fn_value`.
+
 ## 0.2.10 — 2026-12-19
 
 ### Security

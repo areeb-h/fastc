@@ -115,3 +115,10 @@ fn reordered_mut() {
     move_by(dx: 1, p: p)
     print(_argument)
 }
+
+# A local whose value was refused is called without a second error; its
+# arguments are still checked.
+fn refused_value() {
+    f = missing_function_value
+    print(f(1, missing_argument))
+}

@@ -1,0 +1,15 @@
+error: a lambda can't take a block: a block has one owner, which the compiler follows through bindings and calls only, not through function values
+13 |     f = (b: memory.Block[byte]) => 1
+   |             ^^^^^^^^^^^^^^^^^^
+help: take the block in a named function, `fn f(b: Block[…]) -> …`, and call it directly
+error: a lambda can't take a block: a block has one owner, which the compiler follows through bindings and calls only, not through function values
+18 |     ys = [1, 2].map((b: Block[byte]) => 1)
+   |                         ^^^^^^^^^^^
+error: a lambda can't give a block: a block has one owner, which the compiler follows through bindings and calls only, not through function values
+help: allocate the block where it is used, or in a named function called directly
+error: `size` takes a block, so it can't be a function value: a block has one owner, which the compiler follows through bindings and calls only, not through function values
+help: call `size` directly
+error: `fresh` gives a block, so it can't be a function value: a block has one owner, which the compiler follows through bindings and calls only, not through function values
+error: a function type can't hold a block: a block has one owner, which the compiler follows through bindings and calls only
+error: a lambda can't use the block `b`: a block has one owner, and a function value would hold it too
+(no other errors)

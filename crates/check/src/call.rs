@@ -126,6 +126,14 @@ impl Checker<'_> {
             let ty = cx.locals[f].ty.clone();
             return self.call_value(cx, HExpr { kind: HExprKind::Local(f), ty }, &format!("`{name}`"), args, span);
         }
+        // A local whose value was refused: what was wrong is reported.
+        if let Some(f) = self.lookup(cx, name).filter(|&id| cx.locals[id].ty == Ty::Error) {
+            cx.locals[f].used = true;
+            for a in args {
+                self.expr(cx, a, None);
+            }
+            return err;
+        }
         // A function named like a builtin is refused where it's declared;
         // calls still mean the builtin, so nothing more follows from it.
         let builtin = BUILTIN_FNS.contains(&name);

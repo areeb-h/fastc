@@ -119,7 +119,19 @@ impl Checker<'_> {
     /// A lambda's typed parameters (ADR 0116), resolved: one entry per
     /// parameter, None where it has no type.
     pub(crate) fn lambda_types(&mut self, types: &[Option<ast::TypeExpr>]) -> Vec<Option<Ty>> {
-        types.iter().map(|t| t.as_ref().map(|t| self.resolve_type(t))).collect()
+        types.iter().map(|t| t.as_ref().map(|t| self.lambda_param_type(t))).collect()
+    }
+
+    /// A lambda parameter's written type. A block is refused: the lambda
+    /// would be a function value taking one (ADR 0067 O6).
+    fn lambda_param_type(&mut self, t: &ast::TypeExpr) -> Ty {
+        let ty = self.resolve_type(t);
+        if matches!(ty, Ty::Block(_)) {
+            self.err(t.span(), format!("a lambda can't take a block: {}", block::FN_VALUE_BLOCK),
+                "take the block in a named function, `fn f(b: Block[…]) -> …`, and call it directly");
+            return Ty::Error;
+        }
+        ty
     }
 
     /// Does each typed parameter of a lambda have the type `params` gives
@@ -128,7 +140,7 @@ impl Checker<'_> {
         let mut ok = true;
         for (((name, _), t), want) in names.iter().zip(types).zip(params) {
             let Some(t) = t else { continue };
-            let got = self.resolve_type(t);
+            let got = self.lambda_param_type(t);
             if got.has_error() || want.has_error() {
                 ok &= !got.has_error();
                 continue;
@@ -156,6 +168,11 @@ impl Checker<'_> {
         }
         let v = self.open_lambda(cx, e, &params)?;
         if matches!(&v.ty, Ty::Fn(_, r) if r.has_error()) {
+            return Some(HExpr { kind: HExprKind::Int(0), ty: Ty::Error });
+        }
+        if let Some(verb) = block::block_in_fn_value(&v.ty) {
+            self.err(e.span, format!("a lambda can't {verb} a block: {}", block::FN_VALUE_BLOCK),
+                "allocate the block where it is used, or in a named function called directly");
             return Some(HExpr { kind: HExprKind::Int(0), ty: Ty::Error });
         }
         Some(v)
@@ -277,6 +294,13 @@ impl Checker<'_> {
         }
         if !self.sigs[idx].generics.is_empty() {
             self.err(span, format!("`{name}` is generic, so it can't be a function value yet"), format!("wrap it in a lambda, which fixes its types: `x => {name}(x)`"));
+            return true;
+        }
+        let ps = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
+        let fn_ty = Ty::Fn(ps, Box::new(self.sigs[idx].ret.clone()));
+        if let Some(verb) = block::block_in_fn_value(&fn_ty) {
+            let verb = if verb == "take" { "takes" } else { "gives" };
+            self.err(span, format!("`{name}` {verb} a block, so it can't be a function value: {}", block::FN_VALUE_BLOCK), format!("call `{name}` directly"));
             return true;
         }
         if self.sigs[idx].muts.contains(&true) {

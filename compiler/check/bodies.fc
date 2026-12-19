@@ -2815,6 +2815,14 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
         callee = leaf(b, XLocal, b.locals[local].ty, local)
         return call_value(b, t, callee, "`{nm}`", args, n.start, n.end)
     }
+    # A local whose value was refused: what was wrong is reported.
+    if local >= 0 and b.locals[local].ty == t_error() {
+        b.locals[local].used = true
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
     if declared and not builtin {
         idx = b.c.fn_index[nm]
         if b.c.overloads.contains(idx) {

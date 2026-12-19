@@ -33,6 +33,27 @@ pub(crate) fn holds_block(t: &Ty) -> bool {
     }
 }
 
+/// Why a function value can't hold a block, for the messages.
+pub(crate) const FN_VALUE_BLOCK: &str = "a block has one owner, which the compiler follows through bindings and calls only, not through function values";
+
+/// Whether a function value of type `t` would hold a block, as a written
+/// function type that does is refused: "take" when a parameter is one,
+/// "give" when the result is.
+pub(crate) fn block_in_fn_value(t: &Ty) -> Option<&'static str> {
+    let Ty::Fn(ps, r) = t else { return None };
+    let ok = match &**r {
+        Ty::Fail(ok, _) => &**ok,
+        r => r,
+    };
+    if ps.iter().any(|p| matches!(p, Ty::Block(_)) || holds_block(p)) {
+        Some("take")
+    } else if matches!(ok, Ty::Block(_)) || holds_block(r) {
+        Some("give")
+    } else {
+        None
+    }
+}
+
 impl Checker<'_> {
     /// Whether type `id` is std.memory's `Block`.
     pub(crate) fn is_block_type(&self, id: usize) -> bool {
