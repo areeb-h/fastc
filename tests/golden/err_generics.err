@@ -8,7 +8,7 @@ error: T can't be a map key: type parameter `T` has no `Hash`; add `[T: Hash]`
 error: say which type `T` is in this call to `unused`
 help: `T` is used by neither its arguments nor its result, so it is written in the call: `unused[int](…)`
 error: unknown constraint `Sortable`
-help: the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data` and the interfaces you declare
+help: the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data`, the operators `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`, and the interfaces you declare
 error: `largest` needs `T` to be Ordered, and Point isn't
 help: ints, floats, strs and tuples of them have an order
 error: expected int, found str (argument 2 of `same`)

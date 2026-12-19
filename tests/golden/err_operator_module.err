@@ -1,0 +1,5 @@
+error: V has no `*`: its `mul` isn't exported
+help: write `export fn mul` in the module that declares V
+error: V has no `-`: there's no `fn sub(V, V) -> V`
+help: declare `export fn sub(a: V, b: V) -> V` in the module that declares V
+(no other errors)

@@ -268,6 +268,7 @@ impl Checker<'_> {
                         (HExprKind::IntNeg(Box::new(v)), t)
                     }
                     (UnOp::Neg, Ty::Float) => (HExprKind::FloatNeg(Box::new(v)), Ty::Float),
+                    (UnOp::Neg, t) if Self::takes_operator(t) => self.operator_call(crate::operator::Op::Neg, vec![v], e.span),
                     (UnOp::Not, Ty::Bool) => (HExprKind::Not(Box::new(v)), Ty::Bool),
                     (UnOp::BitNot, t) if t.is_integer() => {
                         let t = t.clone();
@@ -659,6 +660,13 @@ impl Checker<'_> {
                 } else {
                     self.operands(cx, l, r, hint)
                 };
+                // A record, sum or type parameter takes its operators
+                // from functions (ADR 0120).
+                if let Some(o) = crate::operator::Op::of_binary(op) {
+                    if (Self::takes_operator(&a.ty) || Self::takes_operator(&b.ty)) && !a.ty.has_error() && !b.ty.has_error() {
+                        return self.operator_call(o, vec![a, b], span);
+                    }
+                }
                 match self.arith_op(op, &a.ty, &b.ty, l.span, r.span) {
                     Some(Arith::IntDiv | Arith::IntMod) if matches!(b.kind, HExprKind::Int(0)) => {
                         self.err(r.span, format!("`{}` by zero always panics", op.text()), "");

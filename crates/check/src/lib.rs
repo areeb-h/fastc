@@ -43,6 +43,7 @@ mod generic;
 mod guard;
 mod overload;
 mod interface;
+pub mod operator;
 pub mod api;
 mod log;
 pub mod openapi;
@@ -776,7 +777,12 @@ impl<'a> Checker<'a> {
             let mut bounds = 0;
             let mut ifaces: Vec<usize> = Vec::new();
             for (name, span) in &p.bounds {
-                let iface = self.type_id_of(name).filter(|&id| self.type_iface.get(id).copied().unwrap_or(false));
+                // An operator's constraint is the compiler's own interface (ADR 0120).
+                let op = crate::operator::Op::named(name).filter(|_| bound::named(name).is_none());
+                if let Some(op) = op {
+                    self.ifaces.entry(op.id()).or_insert_with(|| op.iface());
+                }
+                let iface = op.map(|o| o.id()).or_else(|| self.type_id_of(name).filter(|&id| self.type_iface.get(id).copied().unwrap_or(false)));
                 match (bound::named(name), iface) {
                     (Some(b), _) => bounds |= b,
                     (None, Some(id)) => {
@@ -789,7 +795,7 @@ impl<'a> Checker<'a> {
                         }
                         ifaces.push(id);
                     }
-                    (None, None) => self.err(*span, format!("unknown constraint `{name}`"), "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data` and the interfaces you declare"),
+                    (None, None) => self.err(*span, format!("unknown constraint `{name}`"), "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data`, the operators `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`, and the interfaces you declare"),
                 }
             }
             // An order or a hash comes with equality.

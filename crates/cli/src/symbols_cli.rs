@@ -91,7 +91,7 @@ fn generic_entry(p: &HProgram, g: &fastc_check::hir::HGeneric) -> String {
     let errors = g.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
     let type_params = g.generics.iter().map(|t| {
         let bounds = fastc_check::hir::bound::names(t.bounds).into_iter().map(quote)
-            .chain(t.ifaces.iter().filter_map(|&i| p.types.get(i)).map(|ty| quote(&ty.name))).collect::<Vec<_>>().join(",");
+            .chain(t.ifaces.iter().filter_map(|&i| fastc_check::operator::Op::of_id(i).map(|o| o.constraint().to_string()).or_else(|| p.types.get(i).map(|ty| ty.name.clone()))).map(|n| quote(&n))).collect::<Vec<_>>().join(",");
         format!("{{\"name\":{},\"bounds\":[{bounds}]}}", quote(&t.name))
     }).collect::<Vec<_>>().join(",");
     format!("{{\"name\":{},\"line\":{},\"type_parameters\":[{type_params}],\"parameters\":[{params}],\"return\":{},\"errors\":{errors}}}",
@@ -592,4 +592,14 @@ fn symbols_show_generic_functions_and_types_as_declared() {
     assert_eq!(out.matches("{\"name\":\"Pair\",\"sum\"").count(), 1, "{out}");
     let out = projection_selected(&p, false, "", Some("swap"), true);
     assert!(out.contains("\"types\":[{\"name\":\"Pair\""), "{out}");
+}
+
+#[test]
+fn symbols_name_operator_constraints() {
+    // ADR 0120: the compiler's own interfaces are named like declared ones.
+    let src = "fn sum[T: Add + Neg + Show](xs: [T], zero: T) -> T = -xs.reduce(zero, (a, b) => a + b)\nfn main() {\n    print(sum([1, 2], 0))\n}\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let out = projection(&p, false, "");
+    assert!(out.contains("\"type_parameters\":[{\"name\":\"T\",\"bounds\":[\"Show\",\"Add\",\"Neg\"]}]"), "{out}");
 }
