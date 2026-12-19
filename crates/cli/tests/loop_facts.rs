@@ -145,6 +145,32 @@ fn restrict_goes_only_where_the_loop_test_proves_it() {
     assert_eq!(shape("summed", "    for i in 0..out.count() {\n        out[i] = xs[i] + out.sum()\n    }"), (false, false, false));
     assert_eq!(shape("pushed", "    for i in 0..2 {\n        out[i] = xs[i]\n        out.push(1)\n    }"), (false, false, false));
     assert_eq!(shape("call", "    for i in 0..out.count() {\n        out[i] = g(xs[i])\n    }"), (false, false, false));
+    // A loop inside one with pointers uses them: a second restrict
+    // pointer to the same elements, live beside the first, would be
+    // undefined in C. Only the inner loop of the copy with every check
+    // gets its own.
+    let path = program(&dir, "nested", "fn work(xs: mut [int], n: int) -> int {\n    mut c = 0\n    for i in 0..n {\n        t = xs[i]\n        for j in 0..n {\n            xs[(j * j) % n] = xs[(j * j) % n] + 1\n            c += 1\n        }\n        xs[i] = xs[i] + t\n    }\n    return c\n}\n\nfn main() {\n    mut xs = [1, 2, 3, 4]\n    print(work(xs, 4))\n    print(xs)\n}\n");
+    let c = c_of(&path, &[], &cache);
+    let f = &c[c.find("\nint64_t work_fn(").expect("work's body")..];
+    let f = &f[..f.find("\n}\n").unwrap()];
+    // Depths of the blocks holding a live restrict pointer to `xs`.
+    let (mut live, mut seen): (Vec<usize>, usize) = (Vec::new(), 0);
+    for line in f.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        let depth = line.len() - line.trim_start().len();
+        live.retain(|&d| depth >= d && !(depth + 4 == d && line.trim_start().starts_with('}')));
+        if line.contains("*restrict ") && line.contains("xs_0") {
+            assert!(live.is_empty(), "two restrict pointers to `xs`:\n{f}");
+            live.push(depth);
+            seen += 1;
+        }
+    }
+    assert!(seen >= 1, "no restrict pointers:\n{f}");
+    // Writes through a field of an array of records, or a `mut` record,
+    // aren't followed: no `ivdep`, though the loop's other arrays get
+    // their pointers.
+    let path = program(&dir, "fields", "type P(x: float, y: float)\n\nfn f(rows: mut [P], a: [float], w: mut [float]) {\n    for i in 0..a.count() {\n        w[i] = a[i] * 2.0\n        rows[i].x += 1.0\n        rows[i + 1].x += 2.0\n    }\n}\n\nfn main() {\n    mut rows = [P(1.0, 2.0), P(3.0, 4.0), P(5.0, 6.0)]\n    mut w = [0.0, 0.0]\n    f(rows, [1.0, 2.0], w)\n    print(rows[2].x)\n}\n");
+    let c = c_of(&path, &[], &cache);
+    assert!(c.contains("*restrict ") && !c.lines().any(|l| l.trim() == "FC_IVDEP"), "{c}");
     let _ = std::fs::remove_dir_all(cache);
 }
 
@@ -174,6 +200,10 @@ fn the_switches_and_the_canonical_profile() {
         let bad = fastc(&["explain-c", "tests/golden/sum_blocks.fc"], &[(name, "yes")], &cache);
         assert_eq!(bad.status.code(), Some(2));
         assert!(String::from_utf8_lossy(&bad.stderr).contains(name));
+        // The sabotage value is refused under the canonical profile, as `1` is.
+        let bad = fastc(&["explain-c", "tests/golden/sum_blocks.fc"], &[(name, "all"), ("FASTC_OPT_PROFILE", "canonical")], &cache);
+        assert_eq!(bad.status.code(), Some(2), "{name}=all");
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("canonical"));
     }
     let _ = std::fs::remove_dir_all(cache);
 }

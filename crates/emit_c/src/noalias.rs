@@ -74,7 +74,11 @@ impl Gen<'_> {
     /// `restrict` pointers, or nothing.
     pub(crate) fn noalias(&self, var: Option<LocalId>, body: &HBlock) -> Option<NoAlias> {
         let var = var?;
-        if self.noalias == FactUse::Off || self.in_resumable {
+        // Inside a loop that already reaches arrays through `restrict`
+        // pointers, a second pointer to the same elements would break
+        // C's rule that a restrict object is reached through one
+        // pointer while it is live; the outer pointers serve the loop.
+        if self.noalias == FactUse::Off || self.in_resumable || !self.restrict.is_empty() {
             return None;
         }
         let mut ivdep = true;
@@ -119,6 +123,7 @@ impl Gen<'_> {
                 | HExprKind::Remove(p, _) | HExprKind::WriteBytes { place: p, .. } => {
                     bad.insert(p.local);
                     name(p.local, &mut named);
+                    ivdep = false;
                 }
                 _ => {}
             },
@@ -129,8 +134,12 @@ impl Gen<'_> {
                             written.insert(place.local);
                             sites.entry(place.local).or_default().push((format!("{index:?}"), index.clone()));
                         }
+                        // A field, a nested array or a `mut` record: what
+                        // iterations touch there isn't followed, so they
+                        // may depend on each other.
                         _ => {
                             bad.insert(place.local);
+                            ivdep = false;
                         }
                     }
                     name(place.local, &mut named);
@@ -275,9 +284,18 @@ impl Gen<'_> {
     /// test (`all`: the pragma without the test).
     pub(crate) fn noalias_loop(&mut self, n: &NoAlias, body: &HBlock, header: &str, ts: &str, te: &str, inclusive: bool) {
         let mut tests = Vec::new();
-        if n.ivdep {
+        // Every set of indices needs its test: without one the pragma
+        // isn't proven, so the loop goes without it.
+        let mut ivdep = n.ivdep;
+        if ivdep {
             for idx in &n.apart {
-                tests.extend(self.ranges_apart(n.var, body, idx, ts, te, inclusive));
+                match self.ranges_apart(n.var, body, idx, ts, te, inclusive) {
+                    Some(t) => tests.push(t),
+                    None => ivdep = false,
+                }
+            }
+            if !ivdep {
+                tests.clear();
             }
         }
         let tested = !tests.is_empty() && self.noalias != FactUse::Unproven;
@@ -285,7 +303,7 @@ impl Gen<'_> {
             self.line(format!("if ({}) {{", tests.join(" && ")));
             self.indent += 1;
         }
-        if n.ivdep {
+        if ivdep {
             self.debug_check(&tests);
             self.line("FC_IVDEP");
         }
