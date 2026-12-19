@@ -181,3 +181,18 @@ fn programs_sharing_a_pipe_never_tear_a_line() {
     }
     assert_eq!(count, 400000);
 }
+
+/// `eprint()` and `print()` with no arguments each write an empty line
+/// (ADR 0081: they take what `print` takes, any number of values).
+#[test]
+fn no_arguments_write_an_empty_line() {
+    let dir = temp_dir("empty-lines");
+    let source = "fn main() {\n    eprint(\"a\")\n    eprint()\n    eprint(\"b\")\n    print()\n}\n";
+    for debug in [false, true] {
+        let exe = build_source(&dir, source, if debug { "empty-debug" } else { "empty" }, debug);
+        let out = Command::new(&exe).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stderr).unwrap(), "a\n\nb\n", "debug={debug}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), "\n", "debug={debug}");
+    }
+}

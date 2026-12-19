@@ -1727,7 +1727,9 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     k = kind(p)
     if k == KwMut {
         bump(p)
-        if kind(p) == LParen {
+        # `mut (a, b) = …` (ADR 0102) and `mut Point(x, y) = …` (ADR 0055).
+        record = kind(p) == Ident and kind_at(p, 1) == LParen and capitalized(text(src, p, p.pos))
+        if kind(p) == LParen or record {
             return mut_unpack(src, p, start, end)?
         }
         name = ident(src, p, "a variable name")?
@@ -1840,13 +1842,23 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     t = bump(p)
     v = expr(src, p)?
     if target.kind == Tuple and op == -1 {
-        if not unpackable(p, e) {
+        if not unpackable(src, p, e) {
             # Places among the names (ADR 0102): the tuple stays as written.
             if assignable(p, e) {
                 push(p, v)
                 return upto(p, TupleAssign, start, end, 2, 0, 0, 0)
             }
             return error(p, target.start, target.end, "can't unpack into this", unpack_help())?
+        }
+        p.stack.pop()
+        push(p, unpack(src, p, e))
+        push(p, v)
+        return upto(p, Destructure, start, end, 2, 0, 0, 0)
+    }
+    # `Point(x, y) = p`: a record pattern (ADR 0055).
+    if target.kind == Call and op == -1 and record_call(src, target) {
+        if not unpackable(src, p, e) {
+            return error(p, target.start, target.end, "can't unpack into this", record_help())?
         }
         p.stack.pop()
         push(p, unpack(src, p, e))
@@ -1867,6 +1879,14 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     error(p, p.toks[t].start, p.toks[t].end, "can't assign to this", "the left side of `=` must be a variable, `xs[i]` or `p.field`")?
 }
 
+fn record_help() -> str = "a record pattern lists names, `_`, or tuples and records of them: `Point(x, _) = p`; `match` tests a value"
+
+fn capitalized(w: str) -> bool = w.byte_count() > 0 and w.byte_at(0) >= 'A' and w.byte_at(0) <= 'Z'
+
+# Whether a node is written as a constructor, `Point(…)`: as the pattern
+# parser reads a capitalized name.
+fn record_call(src: str, n: Node) -> bool = n.kind == Call and capitalized(src[n.a..n.b])
+
 fn unpack_help() -> str = "the left side lists names, `_`, `xs[i]`, `m[k]`, `p.field` or tuples of them: `(a, (xs[i], _)) = …`"
 
 # `mut (a, b) = value`, after `mut` (ADR 0102): a `Destructure` whose
@@ -1877,11 +1897,15 @@ fn mut_unpack(src: str, p: mut Parser, start: int, end: int) -> int fails Stop {
     if kind(p) == Colon {
         return error(p, target.start.min(cur_start(p)), target.end.max(cur_end(p)), "names unpacked from a tuple can't be given types", "write `mut (a, b) = …`: each name takes its type from the value")?
     }
-    if target.kind != Tuple or not unpackable(p, e) {
-        place = first_place(p, e)
+    record = record_call(src, target)
+    if (target.kind != Tuple and not record) or not unpackable(src, p, e) {
+        place = first_place(src, p, e)
         if place >= 0 {
             at = p.nodes[place]
             return error(p, at.start, at.end, "`mut` declares names; `{src[at.start..at.end]}` isn't one", "drop `mut` to assign to it")?
+        }
+        if record {
+            return error(p, target.start, target.end, "can't unpack into this", record_help())?
         }
         return error(p, target.start, target.end, "can't unpack into this", "`mut (…) = …` lists names, `_` or tuples of them: `mut (a, (b, _)) = …`")?
     }
@@ -1909,15 +1933,23 @@ fn assignable(p: Parser, id: int) -> bool {
     true
 }
 
-# The first `xs[i]` or `p.field` among a tuple's leaves, or -1.
-fn first_place(p: Parser, id: int) -> int {
+# The first `xs[i]` or `p.field` among the leaves of a tuple or a record
+# pattern, or -1.
+fn first_place(src: str, p: Parser, id: int) -> int {
     n = p.nodes[id]
     if n.kind == Index or n.kind == Field {
         return id
     }
-    if n.kind == Tuple {
+    if n.kind == Tuple or record_call(src, n) {
         for i in 0..n.count {
-            found = first_place(p, p.kids[n.first + i])
+            mut kid = p.kids[n.first + i]
+            if n.kind == Call {
+                if p.nodes[kid].kind != Arg {
+                    continue
+                }
+                kid = p.kids[p.nodes[kid].first]
+            }
+            found = first_place(src, p, kid)
             if found >= 0 {
                 return found
             }
@@ -1926,10 +1958,30 @@ fn first_place(p: Parser, id: int) -> int {
     -1
 }
 
-# Whether the left of `(a, b) = value` lists only names and tuples.
-fn unpackable(p: Parser, id: int) -> bool {
+# Whether the left of `(a, b) = value` or `Point(x, y) = value` lists only
+# names, tuples and record patterns (a constructor's call, with no type
+# arguments or spread and at least one argument).
+fn unpackable(src: str, p: Parser, id: int) -> bool {
     n = p.nodes[id]
     if n.kind == Name {
+        return true
+    }
+    if record_call(src, n) {
+        if n.count == 0 {
+            return false
+        }
+        for i in 0..n.count {
+            arg = p.nodes[p.kids[n.first + i]]
+            if arg.kind != Arg or arg.value == 1 {
+                return false
+            }
+            value = p.kids[arg.first]
+            vn = p.nodes[value]
+            shorthand = arg.a >= 0 and vn.start == arg.a and vn.end == arg.b
+            if not shorthand and not unpackable(src, p, value) {
+                return false
+            }
+        }
         return true
     }
     if n.kind != Tuple {
@@ -1937,7 +1989,7 @@ fn unpackable(p: Parser, id: int) -> bool {
     }
     mut i = 0
     while i < n.count {
-        if not unpackable(p, p.kids[n.first + i]) {
+        if not unpackable(src, p, p.kids[n.first + i]) {
             return false
         }
         i += 1
@@ -1945,7 +1997,8 @@ fn unpackable(p: Parser, id: int) -> bool {
     true
 }
 
-# That left side as the pattern it stands for: `_`, names and tuples.
+# That left side as the pattern it stands for: `_`, names, tuples and
+# record patterns.
 fn unpack(src: str, p: mut Parser, id: int) -> int {
     n = p.nodes[id]
     if n.kind == Name {
@@ -1953,6 +2006,23 @@ fn unpack(src: str, p: mut Parser, id: int) -> int {
             return leaf(p, PWild, n.start, n.end, 0, 0, 0)
         }
         return leaf(p, PBind, n.start, n.end, n.a, n.b, 0)
+    }
+    if n.kind == Call {
+        for i in 0..n.count {
+            arg = p.nodes[p.kids[n.first + i]]
+            value = p.kids[arg.first]
+            vn = p.nodes[value]
+            if arg.a < 0 {
+                sub = unpack(src, p, value)
+                push(p, sub)
+                push(p, node(p, PField, ns(p, sub), ne(p, sub), 1, 0, 0, 0))
+            } else {
+                # `h:` binds the field to its own name.
+                push(p, if vn.start == arg.a and vn.end == arg.b then missing(p) else unpack(src, p, value))
+                push(p, node(p, PField, arg.a, arg.b, 1, 0, 0, 1))
+            }
+        }
+        return node(p, PVariant, n.start, n.end, n.count, n.a, n.b, 0)
     }
     mut i = 0
     while i < n.count {

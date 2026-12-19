@@ -1,0 +1,12 @@
+# Named arguments through a module are checked as in one file (ADR 0113).
+import modlib.geometry
+import modlib.geometry.{label}
+
+fn main() {
+    print(geometry.area(w: 1, w: 2))
+    print(geometry.area(depth: 1, w: 2))
+    print(geometry.area(h: 2))
+    print(geometry.area(1, 2, 3, 4))
+    print(label(text: "a", suffix: 1))
+    print(geometry.base())
+}

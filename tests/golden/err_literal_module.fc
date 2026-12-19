@@ -1,0 +1,20 @@
+# What a `sealed literal` type refuses outside its module, with no std
+# module (ADR 0062 slice 3, ADR 0113): a string with holes, a `str`
+# value, writing the constructor and rebuilding with `with`; and the
+# declarations a literal type refuses anywhere.
+import modlib.seal.{Tag}
+
+type Loose(text: str) literal
+type Pair(a: str, b: str) sealed literal
+
+fn show(t: Tag) -> str = t.text
+
+fn main() {
+    name = "ada"
+    print(show("hello {name}"))
+    built = "text"
+    print(show(built))
+    _a = Tag(text: built)
+    t: Tag = "fixed"
+    _b = t with (text: built)
+}

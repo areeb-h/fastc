@@ -159,3 +159,101 @@ fn main() {
     assert_eq!(stdout, "SET: héllo\nEMPTY: \nMISSING: none\n[]: InvalidName(name: \"\")\n[65, 61, 66]: InvalidName(name: \"A=B\")\n[78, 85, 76, 0]: InvalidName(name: \"NUL\0\")\n[66, 65, 68]: ValueNotUtf8(name: \"BAD\")\nSecret(…) 7\nnone none\n");
     assert!(!stdout.contains("hunter2") && !String::from_utf8_lossy(&out.stderr).contains("hunter2"), "{stdout}");
 }
+
+#[test]
+fn empty_files_nul_paths_and_folders_are_boundaries_of_their_own() {
+    // ADR 0074 and 0094's edges: an empty file and an empty write, a
+    // file with no size (`/dev/null`, read to its end), a path holding
+    // NUL refused by every function as `Other` with EINVAL before any
+    // system call, and a folder read or written as a file.
+    let dir = temp("edges");
+    let exe = build(&dir, "edges", r#"import std.fs
+import std.process
+
+fn sizes(dir: str) -> str fails fs.FsError {
+    fs.write("{dir}/empty.bin", [])?
+    fs.write_text("{dir}/empty.txt", "")?
+    a = fs.read("{dir}/empty.bin")?.count()
+    b = fs.read_text("{dir}/empty.txt")?.count()
+    c = fs.read("/dev/null")?.count()
+    "{a} {b} {c}"
+}
+
+fn read(p: str) -> str fails fs.FsError = "{fs.read(p)?.count()}"
+fn read_text(p: str) -> str fails fs.FsError = fs.read_text(p)?
+fn write(p: str) -> str fails fs.FsError {
+    fs.write(p, [1])?
+    "written"
+}
+fn write_text(p: str) -> str fails fs.FsError {
+    fs.write_text(p, "x")?
+    "written"
+}
+fn entry(p: str) -> str fails fs.FsError {
+    _ = fs.entry(p)?
+    "an entry"
+}
+fn link_entry(p: str) -> str fails fs.FsError {
+    _ = fs.link_entry(p)?
+    "an entry"
+}
+fn canonical(p: str) -> str fails fs.FsError = fs.canonical(p)?
+
+fn main() {
+    args = process.args() catch []
+    dir = args[0]
+    print(sizes(dir) catch e => "{e}")
+    bad = "{dir}/a\0b"
+    print(read(bad) catch e => "read {fs.code(e)}")
+    print(read_text(bad) catch e => "read_text {fs.code(e)}")
+    print(write(bad) catch e => "write {fs.code(e)}")
+    print(write_text(bad) catch e => "write_text {fs.code(e)}")
+    print(entry(bad) catch e => "entry {fs.code(e)}")
+    print(link_entry(bad) catch e => "link_entry {fs.code(e)}")
+    print(canonical(bad) catch e => "canonical {fs.code(e)}", fs.exists(bad))
+    print(read_text(dir) catch e => "read folder: {e}")
+    print(write_text(dir) catch e => "write folder: {e}")
+}
+"#);
+    let out = Command::new(&exe).arg(&dir.0).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let d = dir.0.display();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), format!(
+        "0 0 0\nread 22\nread_text 22\nwrite 22\nwrite_text 22\nentry 22\nlink_entry 22\ncanonical 22 false\nread folder: IsDirectory(path: \"{d}\")\nwrite folder: IsDirectory(path: \"{d}\")\n"));
+    assert_eq!(fs::read(dir.0.join("empty.bin")).unwrap(), b"");
+    assert!(!dir.0.join("a").exists(), "a NUL path must not create the file before the NUL");
+}
+
+#[test]
+fn every_descriptor_is_closed_on_every_path() {
+    // ADR 0074: the descriptor is a handle closed when the function
+    // returns by any path. 2,000 reads, writes and failed reads (a
+    // folder opens, then fails as `IsDirectory`) under a limit of 64
+    // descriptors would run out if one stayed open.
+    let dir = temp("descriptors");
+    let exe = build(&dir, "descriptors", r#"import std.fs
+import std.process
+
+fn round(dir: str, i: int) -> int fails fs.FsError {
+    fs.write_text("{dir}/f.txt", "round {i}")?
+    fs.read_text("{dir}/f.txt")?.count()
+}
+
+fn main() {
+    args = process.args() catch []
+    mut total = 0
+    mut failed = 0
+    for i in 0..2000 {
+        total += round(args[0], i % 10) catch -1000000
+        _ = fs.read(args[0]) catch _ {
+            failed += 1
+            [0]
+        }
+    }
+    print(total, failed)
+}
+"#);
+    let out = Command::new("sh").arg("-c").arg(format!("ulimit -n 64 && '{}' '{}'", exe.display(), dir.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "14000 2000\n");
+}

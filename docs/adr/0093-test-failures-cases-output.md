@@ -1,7 +1,9 @@
 # ADR 0093: Tests that expect a failure, tests with cases, and the runner's output (T1–T3)
 
 - **Status:** Accepted 2026-12-15. T1, T2 and T3 implemented 2026-12-15
-  (see Implementation status).
+  (see Implementation status). T2 (`assert_fails`) and T3 (`test_cases`)
+  are Preview since 2026-12-18 (ADR 0070 batch 3; see the record at the
+  end).
 - **Revises:** [ADR 0052](0052-tests.md) (`fastc test`), whose
   `tests_and_assert` and `test` entries are Preview since
   [ADR 0070](0070-preview-and-the-road-to-stable.md). Every change here is
@@ -160,7 +162,8 @@ test "adds" for (a, b, want) in [
 ### Levels and tooling
 
 - `assert … fails` and test cases enter `docs/capabilities-v1.json` as
-  their own **experimental** features (`assert_fails`, `test_cases`);
+  their own **experimental** features (`assert_fails`, `test_cases`;
+  Preview since ADR 0070 batch 3);
   `tests_and_assert` and `test` stay Preview and unchanged. T1's flag and
   module argument are part of `test`, so they are Preview additions,
   recorded here as this ADR requires.
@@ -276,7 +279,9 @@ test "adds" for (a, b, want) in [
   the reader edits. A value printed by the case's process would add a
   protocol for a line the source already gives.
 - The pattern is refused where a `for` refuses it: only names, `_` and
-  tuples of them ("this pattern might not match").
+  tuples of them ("this pattern might not match"). (Since ADR 0055's
+  revision of 2026-12-18 a `for` also takes record patterns,
+  `Point(x, y)`, and so do cases.)
 - `fastc symbols --json` gives each test a `cases` count, or `null`
   (`docs/formats.md`).
 - Tests: `each_case_is_a_test_of_its_own` and
@@ -318,3 +323,49 @@ Each needs its own ADR, in roughly this order:
 - **Cases from any expression** (`for x in load_cases()`). The runner
   couldn't count them without running code, and every case would build
   the whole list in its own process.
+
+## Exit checks recorded (ADR 0070 batch 3, 2026-12-18)
+
+T1 was recorded met above, as part of the Preview `test` command. For
+T2 and T3, each check of "Exit checks" is met:
+
+**T2 (`assert_fails`):**
+
+- Goldens: passes with a type, a pattern with fields, several patterns
+  and a bare `fails` (`tests/golden/assert_fails.fc`); fails with the
+  report when the call returns a printable value
+  (`tests/golden/panic_assert_fails.fc`) and when it fails with another
+  error (`panic_assert_fails_error.fc`); an unprintable value
+  (`crates/cli/tests/testing.rs`
+  `assert_fails_reports_what_happened_instead`,
+  `assert_fails_with_nested_opaque_records`); outside a test, a panic
+  with the same report (`panic_assert_fails.fc`).
+- Rejections: a call that can't fail, `?`, a `T?`, an impossible
+  pattern, a bound name (`tests/golden/err_assert_fails.fc`).
+- Evaluated once (`assert_fails.fc` prints each `reserve(n)` call).
+- Formatter: `crates/syntax/tests/fmt_constructs.rs`
+  `assert_fails_and_test_cases`. The self-hosted parser:
+  `tests/self-host/parser/assert_fails.frag`. The agent topic: `fastc
+  agent topic tests`.
+- The language spec, which this ADR requires each syntax slice to
+  update, now states `assert … fails` (Failure), with what happens to
+  the value: a returned value is shown in the report and the panic ends
+  the process; a matching error is released when the statement ends.
+
+**T3 (`test_cases`):**
+
+- `crates/cli/tests/testing.rs` `each_case_is_a_test_of_its_own`: a
+  process per case with a panicking case failing alone, names and lines
+  at each row, `--filter` selecting a test's cases and one case, the
+  `"case"` key only on cases, the counts, a `panics` test with cases,
+  `_` and nested tuples as patterns.
+- Rejections: an empty list, an element of the wrong type, a list that
+  isn't an array literal (`cases_are_an_array_literal_of_one_type`); an
+  empty array in one row typed by the others
+  (`an_empty_array_in_a_case_takes_its_type_from_the_other_rows`).
+- Formatter: `fmt_constructs.rs` `assert_fails_and_test_cases` (a case
+  list over several lines). The self-hosted parser:
+  `tests/self-host/parser/test_cases.frag`. `fastc symbols`' `cases`
+  count is that command's part and follows its level. The agent topic:
+  `fastc agent topic tests`.
+- The language spec now states test cases (Failure).

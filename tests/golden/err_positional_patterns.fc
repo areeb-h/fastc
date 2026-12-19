@@ -1,0 +1,39 @@
+# Record patterns in `for` and `=` that are refused (ADR 0055, revised
+# 2026-12-18): outside `match` a pattern must always match.
+type Point(x: int, y: int)
+type Size(w: int, h: int)
+type Shape = Circle(r: float) | Square(side: float)
+
+fn main() {
+    pts = [Point(1, 2)]
+    shapes = [Circle(1.0), Square(2.0)]
+    for Point(x) in pts {
+        print(x)
+    }
+    for Point(y, x) in pts {
+        print(x + y)
+    }
+    for Point(0, y) in pts {
+        print(y)
+    }
+    for Point(x, y: b) in pts {
+        print(x, b)
+    }
+    for Circle(r) in shapes {
+        print(r)
+    }
+    Square(side) = shapes[1]
+    Point(z: w) = pts[0]
+    Size(w, h) = pts[0]
+    Point(a, a) = pts[0]
+    Point(c, d) = 5
+    done = 1
+    Point(done, more) = pts[0]
+    print(done, more)
+    mut e = 0
+    mut Point(e, f) = pts[0]
+    print(e, f)
+    for Point(e, g) in pts {
+        print(g)
+    }
+}

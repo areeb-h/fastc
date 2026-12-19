@@ -1,0 +1,5 @@
+error: `geometry.area` can't be a function value yet
+help: call it, or wrap it in a lambda: `x => geometry.area(x)`
+error: `geometry.label` can't be a function value yet
+help: call it, or wrap it in a lambda: `x => geometry.label(x)`
+(no other errors)

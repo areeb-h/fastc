@@ -1,0 +1,9 @@
+# Nor can a module imported whole share its name with a definition
+# (ADR 0113): `boxes.label` would be unclear.
+import modlib.boxes
+
+fn boxes() -> int = 2
+
+fn main() {
+    print(boxes())
+}

@@ -1,0 +1,66 @@
+# Positional patterns in `for` loops and in `=` (ADR 0055, revised
+# 2026-12-18): a record pattern always matches, so it can unpack a value
+# wherever a tuple pattern can.
+type Point(x: int, y: int)
+type Line(from: Point, to: Point)
+type Todo(id: int, title: str, done: bool = false)
+type Box[T](value: T)
+
+fn origin_line() -> Line = Line(Point(0, 0), Point(3, 4))
+
+fn main() {
+    points = [Point(1, 2), Point(3, 4), Point(5, 6)]
+    # By position: each name takes the field in its place.
+    for Point(x, y) in points {
+        print("({x}, {y})")
+    }
+    # `_` skips a field; by name, a pattern lists only some fields.
+    mut xs = 0
+    for Point(x, _) in points {
+        xs += x
+    }
+    mut ys = 0
+    for Point(y:) in points {
+        ys += y
+    }
+    print(xs, ys)
+    # Inside a tuple: with `.enumerate()` and a map's pairs.
+    for (i, Point(x, y)) in points.enumerate() {
+        print(i, x * y)
+    }
+    corners = {"a": Point(0, 1), "b": Point(2, 3)}
+    for (name, Point(x:, y: height)) in corners {
+        print(name, x, height)
+    }
+    # Nested records and records in tuples.
+    lines = [Line(Point(0, 0), Point(1, 1)), Line(Point(2, 2), Point(4, 6))]
+    for Line(Point(x1, y1), Point(x2, y2)) in lines {
+        print((x2 - x1) + (y2 - y1))
+    }
+    # `=` declares the names, as `(a, b) = …` does.
+    Point(a, b) = points[1]
+    print(a + b)
+    Line(from:, to: Point(_, top)) = origin_line()
+    print(from.x, top)
+    (Point(p, q), label) = (Point(7, 8), "pair")
+    print(p, q, label)
+    # Fields with defaults are listed too; strings and arrays are fields.
+    todos = [Todo(1, "milk"), Todo(2, "eggs", true)]
+    for Todo(id, title, done) in todos {
+        print(id, title, done)
+    }
+    Todo(_, first, _) = todos[0]
+    print(first)
+    # A generic record.
+    Box(inner) = Box(["x", "y"])
+    print(inner.count())
+    # `mut` declares every name mutable.
+    mut Point(cx, cy) = Point(10, 20)
+    cx += 1
+    cy *= 2
+    print(cx, cy)
+    # An existing `mut` name is assigned, a new one declared (ADR 0102).
+    mut total = 0
+    Point(total, extra) = Point(100, 1)
+    print(total, extra)
+}

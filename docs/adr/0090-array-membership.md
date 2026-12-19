@@ -1,6 +1,7 @@
 # ADR 0090: Array membership, `xs.contains(x)` and `x in xs`
 
-- **Status:** Accepted 2026-12-14; implemented, experimental
+- **Status:** Accepted 2026-12-14; implemented; Preview since 2026-12-18
+  (`array_contains`, ADR 0070 batch 3; exit checks below)
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0008 (equality), ADR 0072 (SH2c, the self-hosted
   declaration parser, which found the gap)
@@ -69,3 +70,26 @@ print([1, 2, 3].contains(4))                     # false
   (AddressSanitizer and the leak tracker).
 - `tests/golden/err_array_contains.fc`: functions, `without(Eq)`, a
   type parameter without `Eq`, a mismatched argument, a missing one.
+
+## Exit checks (ADR 0070 batch 3, 2026-12-18)
+
+This ADR had no exit-check section. Written from its decision and
+Validation section, each is met:
+
+- **Equality is `==`'s:** strings, ints, floats, records, sums, nested
+  arrays and tuples, an empty array, an owned temporary as the value,
+  clean in debug (sanitizers, leak tracker) and release
+  (`tests/golden/array_contains.fc`).
+- **`nan` is in no array,** not even `[nan]`, in both spellings
+  (`array_contains.fc`).
+- **Order:** the array, then the value, for `xs.contains(x)` and
+  `x in xs` alike (`array_contains.fc`, and
+  `tests/golden/evaluation_order.fc`). The language spec states it:
+  `x in c` is `c.contains(x)`, so `c` comes first, for arrays, strings
+  and maps.
+- **Refusals:** functions, `without(Eq)`, a mismatched argument, a
+  missing one (`tests/golden/err_array_contains.fc`).
+- No formatter test: `in` and a method call add no syntax.
+- **Part of another item:** the generic `has[T: Eq]` case and the
+  "type parameter without `Eq`" refusal are generic functions' part
+  (ADR 0058) and follow `generic_functions`' level.

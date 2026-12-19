@@ -16,3 +16,6 @@ export fn path_or(r: Route?, fallback: str = "/") -> str {
 }
 
 export fn weight(p: (Route, int)) -> int = p.1 * 10
+
+# Not exported, so not a method outside this module.
+fn hidden(r: Route) -> str = r.path

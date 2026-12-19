@@ -95,7 +95,9 @@ FAIL prices.fc:4 reads whole euros
   starts from the same state.
 - **Tests run in debug mode by default:** AddressSanitizer, UBSan and the
   leak tracker. A test that leaks or reads past an array fails, with the
-  report. `--release` runs them optimized.
+  report. With GCC on AArch64, debug builds start with ASan's stack
+  use-after-return check off, which made them hundreds of times slower
+  there; `ASAN_OPTIONS=detect_stack_use_after_return=1` turns it on. `--release` runs them optimized.
 - Tests run in parallel, one process per core; the report is in file and
   line order, the same every run.
 - Exit code 0 when all pass, 1 when any fails, 2 for a usage error.

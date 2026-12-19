@@ -1,4 +1,4 @@
-# Borrowed parameters (ADR 0067, O2b; experimental). The compiler already
+# Borrowed parameters (ADR 0067, O2b; Preview). The compiler already
 # passes a parameter without a retain when the function only reads it.
 # Writing `borrow` asks it to prove that, and keeps the proof as the code
 # changes: it changes neither the output nor the generated C.

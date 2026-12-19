@@ -1,0 +1,2 @@
+# Named after a builtin, so importing it whole would hide `eprint`.
+export fn hello() -> int = 1

@@ -1,6 +1,6 @@
 # std.auth (ADR 0061): random tokens, signed values, password hashes and
-# secrets, built on std.crypto. Experimental until the first release
-# (ADR 0043).
+# secrets, built on std.crypto. Experimental (its level is
+# docs/capabilities-v1.json's, ADR 0070).
 import std.crypto.{random_bytes, same, hmac_sha256, argon2id, CryptoError}
 import std.secret.{Secret, reveal}
 
@@ -12,7 +12,13 @@ extern "time.h" {
 export type KeyError(message: str)
 
 # A random token of `bytes` bytes, base64url: a session id, a reset link.
-export fn token(bytes: int = 32) -> str = base64(random_bytes(bytes), url: true)
+# It has at least 16 bytes.
+export fn token(bytes: int = 32) -> str {
+    if bytes < 16 {
+        panic("a token has at least 16 bytes, not {bytes}: leave `bytes` out for 32")
+    }
+    base64(random_bytes(bytes), url: true)
+}
 
 # A new random key for `sign`.
 export fn new_key() -> Secret[[byte]] = Secret(value: random_bytes(32))
@@ -72,12 +78,19 @@ export fn unsign(keys: [Secret[[byte]]], signed: str, purpose: str) -> str? {
 }
 
 # The MAC of `body` for `purpose`, its length first, so no purpose and
-# body can be read as another.
-fn mac(key: Secret[[byte]], purpose: str, body: str) -> str {
+# body can be read as another. It is keyed with a key derived from `key`
+# for `sign` alone, never with `key` itself.
+fn mac(key: Secret[[byte]], purpose: str, body: str) -> str =
+    base64(hmac_sha256(subkey(key, "fastc.auth.sign"), "{purpose.byte_count()}:{purpose}.{body}".bytes()), url: true)
+
+# The key `label`'s format signs with: HMAC-SHA256 of `label` under
+# `key`, so each format std signs has its own key and `key` itself keys
+# no MAC. std.action derives its own with another label.
+fn subkey(key: Secret[[byte]], label: str) -> [byte] {
     if key.reveal().count() < 32 {
         panic("a signing key has at least 32 bytes: make one with `new_key` or `key_of`")
     }
-    base64(hmac_sha256(key.reveal(), "{purpose.byte_count()}:{purpose}.{body}".bytes()), url: true)
+    hmac_sha256(key.reveal(), label.bytes())
 }
 
 fn now() -> int = fastc_auth_now()
@@ -144,9 +157,10 @@ fn phc(hash: str) -> Phc? {
     if f[3] != "m={m},t={t},p={lanes}" or m > 65536 or t < 1 or t > 8 or lanes < 1 or lanes > 8 or m < 8 * lanes {
         return none
     }
+    # A salt of 8 to 64 bytes, a tag of 16 to 64.
     if let salt = unbase64(f[4], url: false) {
         if let tag = unbase64(f[5], url: false) {
-            if salt.count() >= 8 and tag.count() >= 16 and tag.count() <= 64 {
+            if salt.count() >= 8 and salt.count() <= 64 and tag.count() >= 16 and tag.count() <= 64 {
                 return Phc(m: m, t: t, lanes: lanes, salt: salt, tag: tag)
             }
         }

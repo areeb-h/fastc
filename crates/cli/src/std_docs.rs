@@ -43,8 +43,23 @@ pub fn module_docs(module: &str) -> Option<String> {
         };
         Some(format!("{{\"kind\":\"{kind}\",\"name\":{},\"signature\":{}{doc}}}", quote(&e.name), quote(&signature)))
     }).collect();
-    Some(format!("{{\"schema\":\"fastc.docs.module.v1\",\"status\":\"ok\",\"module\":{},\"stability\":\"experimental\",\"exports\":[{}]}}",
-        quote(module), exports.join(",")))
+    Some(format!("{{\"schema\":\"fastc.docs.module.v1\",\"status\":\"ok\",\"module\":{},\"stability\":{},\"exports\":[{}]}}",
+        quote(module), quote(&level(name)), exports.join(",")))
+}
+
+/// The module's level as `docs/capabilities-v1.json` gives it
+/// (`"experimental"`, `"supported"` for Preview, …), the one authority
+/// for levels (ADR 0065 section 3).
+fn level(name: &str) -> String {
+    use crate::protocol_json::{Json, decode};
+    let Ok(Json::Object(registry)) = decode(crate::info_cli::CAPABILITIES, 262144, 16384) else { return "experimental".into() };
+    match registry.get("std_modules") {
+        Some(Json::Object(modules)) => match modules.get(name) {
+            Some(Json::String(level)) => level.clone(),
+            _ => "experimental".into(),
+        },
+        _ => "experimental".into(),
+    }
 }
 
 /// For an opaque type, where its name (with any type parameters) ends
@@ -114,6 +129,14 @@ mod tests {
         assert!(!shared.contains("param_int"), "builtins the compiler calls leak: {shared}");
         assert_eq!(module_docs("std.nope"), None);
         assert_eq!(module_docs("sqlite"), None);
+    }
+
+    #[test]
+    fn stability_is_the_capabilities_level() {
+        for (module, level) in [("std.fs", "supported"), ("std.net", "supported"), ("std.json", "experimental")] {
+            let docs = module_docs(module).unwrap();
+            assert!(docs.contains(&format!(r#""stability":"{level}""#)), "{module}: {docs}");
+        }
     }
 
     #[test]

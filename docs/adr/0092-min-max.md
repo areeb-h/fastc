@@ -1,6 +1,7 @@
 # ADR 0092: `a.min(b)` and `a.max(b)` on numbers
 
-- **Status:** Accepted 2026-12-15; implemented, experimental
+- **Status:** Accepted 2026-12-15; implemented; Preview since 2026-12-18
+  (`number_min_max`, ADR 0070 batch 3; exit checks below)
 - **Date:** 2026-12-15
 - **Builds on:** ADR 0071 (self-hosting), ADR 0091 (SH3, the self-hosted
   diagnostics renderer, which found the gap)
@@ -55,3 +56,21 @@ print(2.5.min(1.0))                  # 1.0
 - `tests/golden/err_min_max.fc`: free-function call, a missing
   argument, a float argument to an int receiver, `str` and `bool`.
 - `tests/golden/panic_min_nan.fc`: NaN panics with exit code 101.
+
+## Exit checks (ADR 0070 batch 3, 2026-12-18)
+
+This ADR had no exit-check section. Written from its decision and
+Validation section, each is met:
+
+- Ints, sized integers, floats, chained clamping, negative values,
+  `i64`'s largest value (`tests/golden/min_max.fc`, debug and release).
+- **Ties give the receiver:** `x.min(x)`, and signed zero, where it can
+  be seen: `0.0.min(-0.0)` is `0.0` and `(-0.0).min(0.0)` is `-0.0`
+  (`min_max.fc`).
+- **Each side once, receiver first** (`min_max.fc`'s `noisy`, and
+  `tests/golden/evaluation_order.fc`).
+- **NaN panics** with exit 101 (`tests/golden/panic_min_nan.fc`).
+- **Refusals:** a free-function call, a missing argument, a float
+  argument to an int receiver, `str` and `bool`
+  (`tests/golden/err_min_max.fc`).
+- No formatter test: a method call has no syntax of its own.

@@ -1,0 +1,8 @@
+# A whole-module import binds the module's last segment, so two modules
+# ending in `boxes` can't both be imported whole (ADR 0113).
+import modlib.boxes
+import modlib.inner.boxes
+
+fn main() {
+    print(1)
+}

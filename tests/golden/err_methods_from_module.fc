@@ -1,0 +1,7 @@
+# A function of a type's module is its method elsewhere only when
+# exported (ADR 0055 section 4, ADR 0113).
+import modlib.routes.{get}
+
+fn main() {
+    print(get("/x").hidden())
+}

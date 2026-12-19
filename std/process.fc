@@ -1,7 +1,7 @@
 # std.process (ADR 0074): the program's arguments, its environment
 # variables (ADR 0074, amended), and its options read into a record
-# (ADR 0099). Experimental until the
-# first release (ADR 0043).
+# (ADR 0099). Experimental (its level is
+# docs/capabilities-v1.json's, ADR 0070).
 
 import std.json.{decode_form, JsonError}
 import std.secret.{Secret}

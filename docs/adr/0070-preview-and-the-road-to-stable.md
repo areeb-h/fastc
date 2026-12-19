@@ -1,7 +1,7 @@
 # ADR 0070: Preview, item by item, and the road to Stable
 
-- **Status:** Accepted 2026-12-15, amended as below. Implementation in
-  progress.
+- **Status:** Accepted 2026-12-15, amended as below (batch 3,
+  2026-12-18, at the end). Implementation in progress.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0065 (the three levels, promotion), ADR 0043
   section 6 (std modules experimental until the first release), and
@@ -250,7 +250,10 @@ Their contracts are recorded here, so they have exit checks:
     `buffer_input_is_bounded_and_utf8`).
 - **`symbols`** (`fastc.symbols.v1`): standalone files. Promotion
   waits for module support (decided with the module contract,
-  section 5) and for its two error codes to be tested.
+  section 5) and for its two error codes to be tested. (Corrected
+  2026-12-18: ADR 0113 section 15 decides that the module contract
+  doesn't require `symbols` to read module programs; doing so is the
+  command's own decision.)
 - **`docs`** (`fastc.docs.v1`): promotion waits for signatures of every
   receiver, which `--signatures` covers only partly. `--openapi` and
   `--logs` wait for their features.
@@ -271,18 +274,22 @@ with its own revision.
 | Items | Blocker |
 |---|---|
 | `function_values`, then `failing_function_values` | ADR 0008's exit check: a router of 20 handlers and a kernel calling a stored function, each within 1.2× of direct calls, measured under GCC and Clang on a named machine. The informal 1.28× doesn't meet it. |
-| `generic_functions`, `generic_types`, `interfaces` | Explicit type arguments (`id[int](3)` is refused today). The 200-instantiation compile-time measurement. For `interfaces`, a golden for two providers. |
+| `generic_functions`, `generic_types`, `interfaces` | The 200-instantiation compile-time measurement. For `generic_types`, a revision recording that constructors refuse type arguments (ADR 0083 DB2). For `interfaces`, a golden for two providers. (Explicit type arguments, listed here first, landed in `2829cd4`: `id[int](3)` works; corrected 2026-12-18, ADR 0058.) |
 | `routes`, `views`, `guards`, `field_rules`, `std.http`, `std.json`, `std.auth`, `std.crypto`, `std.secret` | `std.http` and `std.json` are being changed on another branch. ADR 0057's sized path parameters, fuzzing through a table, and the `bench/http` comparison. ADR 0060's OpenAPI validated against the 3.1 schema. The independent review of `std.crypto` (ADR 0061). These promote together with their modules, so no feature is Preview inside an experimental module. |
 | `checked_logging`, `std.log` | ADR 0063's access-log cost target, within 5%, measured on a controlled machine. Three WSL2 runs gave 5.6%, 8.9% and 5.1%, and the gate's stage is often inconclusive. Records written as JSON objects. |
 | `record_layouts`, `byte_order`, `std.memory` (with `size`) | ADR 0069's read benchmark (4.0× against 2×), which needs ADR 0064's work on checked sums or a revision comparing with C that also checks for overflow. A second target, which these require for Preview by their own ADR. A golden for `layout` written twice, and a formatter test. |
-| `local_modules` and the four module commands | The module contract audit, which has no defined scope. It needs its own ADR: a module section in the spec, negative fixtures named, and JSON output for `check-modules` or ADR 0065's claim removed. |
+| `local_modules` and the four module commands | The module contract audit, which has no defined scope. It needs its own ADR: a module section in the spec, negative fixtures named, and JSON output for `check-modules` or ADR 0065's claim removed. (Resolved 2026-12-18 by ADR 0113 and batch 4 below: `local_modules` is Preview; the commands stay experimental with no promotion planned.) |
 | `packages`, `new`, `add`, `sync`, `verify` | A decision on ADR 0053, still Proposed, which would change `fastc.lock`. |
 | `std.sqlite` | It takes `Sql`, a `literal` type (batch 1). ADR 0045 needs exit checks. |
 
 ### 6. The road to Stable
 
 1. **A second target: Linux aarch64,** built with a cross GCC and run
-   under `qemu-aarch64` user emulation.
+   under `qemu-aarch64` user emulation. (Done instead on native ARM
+   runners, 2026-12-18: `.github/workflows/aarch64.yml` runs the
+   runtime with GCC and Clang under ASan and UBSan, the scheduler
+   components, Clippy, the compiler crates and the generated-program
+   suites on every pull request and every commit to `main`.)
    - The machine already has qemu and its binfmt registration. It has
      no aarch64 C library or cross compiler. Installing the packages
      `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross` needs root;
@@ -362,3 +369,143 @@ release (marked latest) and a `vX.Y.Z-preview.N` tag as a prerelease,
 as before. Section 6.1's second target is still missing, so nothing
 becomes Stable with this release: Stable still needs both targets, item
 by item, in its own batch.
+
+## Amendment, 2026-12-18: batch 3
+
+Section 5's table, called batch 2, lists items each waiting on a
+measurement, an implementation or a decision; they are still waiting.
+This third batch promotes items added since batch 1 that needed only
+the small fixes two audits of 2026-12-18 listed (at `8b77193`). Each
+was checked again against the code; the read is as strict as batch 1's:
+an item's core uses no experimental feature, and parts that arise only
+with one follow that feature's level.
+
+- **Promoted to Preview: 16 items.**
+  - Syntax: `byte_literals`, `raw_strings`, `catch_blocks`,
+    `match_arm_jumps`, `match_block_values`, `tuple_assignment`,
+    `mut_parameters`, `assert_fails`, `test_cases`.
+  - Methods and builtins: `array_truncate`, `array_contains`,
+    `array_ends`, `array_sort`, `number_min_max`, `stderr_print`.
+  - One module: `std.fs`, on Linux.
+- **Evidence, as section 2 and ADR 0065 section 1 ask:**
+  - each item's ADR has exit checks recorded as met, with the fixtures'
+    paths, or a deviation saying why (ADRs 0073, 0074, 0075, 0081, 0082,
+    0090, 0092, 0093, 0094, 0102, 0108, 0110). Raw strings had no ADR;
+    ADR 0114 records them as implemented, CRLF included;
+  - each has a feature-matrix row naming its positive, negative and
+    boundary fixtures by path, and each item with syntax a formatter
+    test in `crates/syntax/tests/fmt_constructs.rs`;
+  - the language spec states raw strings, `assert … fails`, test cases
+    and an array's ends, and the evaluation order of a method's receiver
+    (before its arguments) and of `x in c` (`c` first), checked by
+    `tests/golden/evaluation_order.fc`;
+  - new boundary fixtures: `nan in [nan]` and the order of `contains`, a
+    NaN in a one-element sort range, `0.0.min(-0.0)`,
+    `panic_tuple_assign.fc`, `err_import_eprint.fc`, `eprint()` with no
+    arguments, `catch_blocks_core.fc` (block handlers with no std module
+    and no `eprint`), `raw_strings.fc` and `err_raw_string.fc`, an
+    `async fn` with a `mut` parameter refused, and std.fs's empty
+    files, NUL paths, folders and descriptors.
+- **`tuple_assignment`'s own condition,** "until it has been used outside
+  the compiler" (ADR 0102), is met by use: `examples/basics/tuples.fc`
+  (`fastc examples tuples`) assigns to existing `mut` names and places.
+- **Dependencies:** each relies on Preview language and on itself.
+  `catch_blocks` and `match_arm_jumps` rest on `match_block_values`'
+  value and leave rules, promoted with them. Parts that follow another
+  item's level: the `std.memory` arm of `match_block_values.fc` (owned
+  blocks), the std.json errors in `catch_blocks.fc`, the generic cases
+  in `array_contains.fc`, `array_sort.fc` and `mut_params.fc`
+  (generics), sorting `Uuid` (std.uuid), and `fastc symbols`' `mut` and
+  `cases` keys (the `symbols` command). std.fs imports no module.
+- **Stay experimental,** with their blockers in `docs/stability.md`:
+  `generic_functions`, `generic_types`, `explicit_type_arguments` and
+  `interfaces` (the 200-instantiation measurement; DB2's constructor
+  decision; a two-provider golden), and every other std module:
+  `std.process` imports std.json and std.secret; `std.time`'s `Instant`
+  is `sealed opaque`, which waits on the module contract audit;
+  `std.json`, `std.secret` and `std.uuid` need generics, sealed and
+  opaque types or builtin declarations; `std.io` has no ADR and
+  error names with a doubled prefix.
+- **Documents corrected in the same batch:** the "a second target"
+  blockers of std modules now say they are for Stable (ADR 0065 asks for
+  one only there; ADR 0069's items are the exception, by their own
+  ADR); `export-classifier` and `lsp` say no promotion is planned
+  (section 4); ADR 0058's record of explicit type arguments and section
+  5 above; the spec's "Experimental" for the Preview `borrow` and
+  `region`; `docs/design.md`'s level for `fastc test`; std modules'
+  "experimental until the first release" comments (ADR 0043 section 6
+  was revised by section 2).
+- **The clean-checkout gate** (ADR 0065 section 1) is recorded in
+  `docs/roadmap.md` once run on a fresh checkout of this batch's last
+  commit, as batch 1's was (`e36d129`).
+
+## Amendment, 2026-12-18: batch 4, the module contract
+
+Section 5's audit is ADR 0113, the module contract. It writes the
+module rules into the language spec's new "Modules" section, decides
+what was unwritten (another module's `main`, `extern` privacy, a
+module's function as a value, name resolution and hiding, the loader's
+limits, links and failures, evaluation order, determinism), and adds
+the fixtures each item lacked, none importing a std module. No compiler
+behaviour changed, so no self-hosted port changed.
+
+- **Promoted to Preview: 6 items.**
+  - `local_modules` (ADR 0041, ADR 0113);
+  - `grouped_imports` (ADR 0111, which gains exit checks);
+  - `sealed_and_opaque` and `literal_types` (ADR 0062 slices 1 and 3);
+  - `methods_from_type_module` (ADR 0055 section 4);
+  - `positional_patterns` (ADR 0055 as revised 2026-12-18), added to
+    the batch once its `for` and `=` positions were implemented: its
+    exit checks are recorded in that revision, its fixtures in the
+    feature matrix, and its formatter test is
+    `record_patterns_in_for_and_assignment`.
+
+  The module parts of two Preview items are now covered and no longer
+  listed as following `local_modules`: the export rule of
+  `shared_function_names` (`shared_names_module.fc`,
+  `err_overload_export.fc`) and named arguments through a module in
+  `defaults_and_named_arguments` (`modules_named_args.fc`,
+  `err_modules_named_args.fc`).
+- **Evidence, as section 2 and ADR 0065 section 1 ask:** each item's
+  exit checks are recorded as met in ADR 0113, with fixture paths, and
+  in ADR 0041, 0055, 0058, 0062 and 0111; each has a feature-matrix
+  row naming its positive, negative and boundary fixtures; the
+  formatter test `imports_and_exports` covers `import`, grouped imports
+  and `export`; `crates/cli/tests/module_contract.rs` checks the
+  loader's limits at their boundaries, links leaving the project, a
+  module that isn't UTF-8, determinism, and the module commands. One
+  deviation: the import and depth limits are reported without a
+  location (ADR 0113, Exit checks).
+- **Dependencies:** each item's core uses only Preview language. Parts
+  that follow another item's level: importing a std module follows that
+  module (std.fs and std.net are Preview, the rest experimental), and a
+  package follows `packages`; decoding, encoding and `json(check:)` of
+  sealed and opaque types follow std.json; `Sql` and `trusted` follow
+  std.sql; a module's function as a value, and a `str` through a
+  function value of a literal type, follow `function_values`; generic
+  functions and types across modules follow the generics.
+- **Stay experimental:**
+  - `check-modules`, `run-modules`, `explain-modules` and
+    `build-modules`, with no promotion planned: `check`, `run`, `build`
+    and `test` cover module programs; what the commands add is an
+    explicit root (a `fastc.toml` there gives the Preview commands the
+    same graph), generated C (`explain-modules`, like `explain-c`) and
+    the partitioned-build research that `bench/partition-cache.py`
+    drives (ADR 0113 section 14). They now have tests for their
+    arguments, output and failures.
+  - `symbols`, for its own checklist (ADR 0113 section 15).
+  - `interfaces`, whose two-provider golden is now met
+    (`err_interface_providers.fc`), still waits for `generic_functions`
+    and the 200-instantiation measurement; `function_values`, the
+    generics and every std module are other streams' and unchanged.
+    std.time's `Instant` is `sealed opaque`, no longer a blocker; the
+    module's own Preview checklist still is.
+- **Documents corrected in the same batch:** the spec's Compatibility
+  sentence (modules removed from the audits owed), section 4's
+  `symbols` entry and section 5's row above, ADR 0065 section 6 item 3,
+  ADR 0041's Consequences, the quickstart's module and sealed/literal
+  labels, `docs/design.md` section 10, the roadmap's M4 row, and the
+  VS Code tests that assert these levels.
+- **The clean-checkout gate** (ADR 0065 section 1) is recorded in
+  `docs/roadmap.md` once run on a fresh checkout of this batch's last
+  commit, as for batch 3.

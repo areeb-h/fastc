@@ -69,11 +69,12 @@ jobs:
       # as in a container. The runner is thrown away after the job.
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: HTTP, files, network, packages and SQL
+      - name: HTTP, files, network, packages, SQL and crypto limits
         run: >-
           cargo test -p fastc --no-default-features
           --test std_http --test std_http_workers --test std_files --test std_net
           --test packages --test databases --test sql_blocks --test embedded_examples
+          --test crypto_limits
       - name: HTTP parser fuzz under ASan and UBSan
         run: |
           cargo build --quiet -p fastc --no-default-features

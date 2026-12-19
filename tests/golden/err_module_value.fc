@@ -1,0 +1,10 @@
+# A module's function, written `m.f`, isn't a value (ADR 0008, ADR 0113):
+# a lambda calls it instead.
+import modlib.geometry
+
+fn main() {
+    _f = geometry.area
+    _g: fn(str) -> str = geometry.label
+    h: fn(str) -> str = s => geometry.label(s)
+    print(h("ok"))
+}

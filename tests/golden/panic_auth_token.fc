@@ -1,0 +1,6 @@
+import std.auth.{token}
+
+fn main() {
+    print(token(bytes: 16).byte_count())
+    print(token(bytes: 15))
+}

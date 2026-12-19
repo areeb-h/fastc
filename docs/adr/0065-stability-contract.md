@@ -181,7 +181,8 @@ Implemented 2026-12-13. Each contradiction of section 6:
 2. `positional_records` is experimental until the rejection audit the
    matrix names.
 3. `local_modules` is experimental until the module contract audit;
-   ADR 0041 records the move back.
+   ADR 0041 records the move back. (The audit is ADR 0113;
+   `local_modules` is Preview since ADR 0070 batch 4, 2026-12-18.)
 4. `capabilities-v1.json` lists every command help shows (24), with
    `check`, `fmt` and `run` arguments as help gives them; help labels
    every experimental command. The status check enforces both.

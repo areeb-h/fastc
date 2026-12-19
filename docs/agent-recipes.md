@@ -75,8 +75,8 @@ Use `fastc agent recipes --json` for names and source byte sizes, then
 | memory_slices | 2 3; bounds panic test |
 | byte_buffer | 4096; zero initialization and checked mutation |
 | resource_scan | 10; sum test |
-| bucket_counts | `5 3`; codes bucketed by their top bits in two passes and each bucket sorted in place with `xs.sort(a..b)` (ADR 0110, experimental), so repeats are neighbours; three tests |
-| byte_scanner | 6; 6; 0, and `7, x9` skipped on stderr; two tests (ADR 0082 byte literals, arm jumps, `catch e { … }`, experimental) |
+| bucket_counts | `5 3`; codes bucketed by their top bits in two passes and each bucket sorted in place with `xs.sort(a..b)` (ADR 0110, Preview), so repeats are neighbours; three tests |
+| byte_scanner | 6; 6; 0, and `7, x9` skipped on stderr; two tests (ADR 0082 byte literals, arm jumps, `catch e { … }`, Preview) |
 
 Inspect with `fastc explain resources FILE --json` and `--facts`.
 These are observational reports on the current ownership foundation, not

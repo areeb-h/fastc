@@ -1,0 +1,3 @@
+error: `boxes` is imported from both modlib.boxes and modlib.inner.boxes
+help: import one of the modules whole and write the qualified name
+(no other errors)

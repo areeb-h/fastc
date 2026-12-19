@@ -1,7 +1,10 @@
 # ADR 0062: Foundations before libraries
 
 - **Status:** Accepted 2026-12-13, after review. Slices 1 to 5
-  implemented (experimental).
+  implemented (experimental). Slice 2 (`without_constraints`) Preview
+  since ADR 0070; slices 1 and 3 (`sealed_and_opaque`,
+  `literal_types`) Preview since ADR 0070 batch 4, 2026-12-18, with
+  ADR 0113's module contract.
 - **Date:** 2026-12-13
 
 ## Context
@@ -379,6 +382,35 @@ added by ADR 0070. Every slice also has a formatter test in
     out, refused (`err_openapi.fc`);
   - its boundaries: a table with no routes, and a route at the root,
     written as `/` (`openapi_bounds.fc`).
+
+### Batch 4: slices 1 and 3 without a std module (2026-12-18)
+
+The fixtures above import `std.json`, `std.http`, `std.sqlite` or
+`std.sql`, all experimental, so the slices couldn't be Preview by
+ADR 0070's rule that no Preview item depends on an experimental one.
+`tests/golden/modlib/seal.fc` declares a sealed `Amount`, an opaque
+`Badge`, a sealed opaque `Pass` and a sealed literal `Tag`, importing
+nothing, and the checks are met again with it:
+
+- **Slice 1:** every refusal outside the module, pinned to its line:
+  named, positional, qualified and spread construction, `with`, a
+  changed field, reading, matching and spreading an opaque type,
+  building a sealed opaque one (`err_sealed_module.fc`); the allowed
+  side, an opaque value printed as `T(…)` (`sealed_module.fc`); a
+  record of the importer holding both, spread and rebuilt, and a
+  `mut` sealed value replaced whole (`sealed_module_bounds.fc`).
+  Decoding, encoding and `json(check:)` act through std.json and
+  follow its level (`sealed.fc`, `err_sealed.fc`).
+- **Slice 3:** a literal as an argument, a declared local, an array
+  element, a result and both branches of an `if`, with the empty
+  literal, doubled braces and a raw string (`literal_module.fc`); a
+  declaration not sealed or without its `str` field first, holes, a
+  `str` value, the constructor and `with` refused
+  (`err_literal_module.fc`). `Sql`, `trusted` and a `str` through a
+  function value follow std.sql and function values (`literal.fc`,
+  `err_literal.fc`).
+
+"Its own module" is the file declaring the type (ADR 0113 section 8).
 
 ## Order of implementation
 

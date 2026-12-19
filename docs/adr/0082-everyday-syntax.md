@@ -5,7 +5,8 @@
   overhead, parity with the self-hosted parser, positive, negative,
   ambiguity, ownership and performance tests). Implemented (experimental,
   released in v0.2.3): capabilities `byte_literals`, `catch_blocks`,
-  `match_arm_jumps`. See *Implementation* below.
+  `match_arm_jumps`. See *Implementation* below. All three are Preview
+  since 2026-12-18 (ADR 0070 batch 3; exit checks at the end).
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0009 (numbers), ADR 0054 (SC1 failure syntax), ADR 0075
   (`match` block values), ADR 0072 (self-hosted parser: lexer and parser
@@ -189,3 +190,64 @@ before and after:
 remaining conversions are real: byte to `int` for arithmetic, `u64`
 values into `int` node fields. std.crypto's `unhex` and std.auth's base64
 `sextet` take a `byte` too. std.http is unchanged.
+
+## Exit checks (ADR 0070 batch 3, 2026-12-18)
+
+This ADR's status lists the conditions it was approved with; it had no
+exit-check section. Written from those conditions and *Implementation*,
+each is met. The self-hosted lexer and parser comparisons, the
+performance record and the rewrite table above stand as written.
+
+**`byte_literals`:**
+
+- Positive: every escape, ranges and alternatives in patterns, bytes
+  compared, a `byte` context for integer literals, and the edges
+  `'\x7f'`, `'\xff'`, `'\0'` and `'\''` (`tests/golden/byte_literals.fc`).
+- Negative: empty, more than one character, `'é'` (the byte count
+  named), an unknown escape, a bad `\x`, unterminated
+  (`tests/golden/err_byte_literals.fc`); `int` and `str` mismatches,
+  `300` not fitting, a byte matched against an `int` and `'z'..'a'`
+  matching nothing (`tests/golden/err_byte_types.fc`).
+- Bytes and scalars stay distinct: there is no character type, and
+  `'é'` is refused rather than read as one.
+- Formatter: `crates/syntax/tests/fmt_constructs.rs`
+  `byte_literals_and_byte_patterns` (`'0'..='9'` and `'a'` patterns,
+  `'\n'` kept).
+
+**`catch_blocks`:**
+
+- Positive, with no experimental feature: a handler that leaves with
+  `return`, one that ends with a value, `catch _ { … }`, `continue` and
+  `break` from a loop, a unit result, the head-of-`if` fallback and
+  the parenthesised block there, in debug (sanitizers, leak tracker)
+  and release (`tests/golden/catch_blocks_core.fc`).
+  `tests/golden/catch_blocks.fc` adds std.json errors and `eprint`;
+  the std.json part follows that module's level.
+- Negative: an unused name, a block without a value, a value of the
+  wrong type, a fallback name undefined in a head
+  (`tests/golden/err_catch_blocks.fc`); `catch { … }` as a map
+  (`err_catch_map_block.fc`); `catch e => { … }`
+  (`err_catch_arrow_block.fc`, `err_catch_block.fc`).
+- Unambiguity, the condition of approval: in the head of an `if`,
+  `x catch name {` stays the fallback and the body
+  (`catch_blocks_core.fc`, and `err_catch_blocks.fc`'s help showing the
+  parenthesised form); the self-hosted parser agrees
+  (`tests/self-host/parser/adr0082.frag`).
+- Ownership: lowered as a valued `match` arm (ADR 0075), with the same
+  scopes and releases; strings, arrays and errors holding strings made
+  in handlers leave nothing behind in the debug runs.
+- Formatter: `fmt_constructs.rs` `catch_block_handlers` (a block and the
+  parenthesised form in an `if` head).
+
+**`match_arm_jumps`:**
+
+- Positive: `return`, `fail`, `break` and `continue` written as arms,
+  guards ending at `name =>`, a test block (`tests/golden/arm_jumps.fc`,
+  `match_arm_fail.fc`).
+- Negative: a jump where a value is expected, and a second arm on the
+  same line (`tests/golden/err_arm_jumps.fc`).
+- No runtime cost: the same C as the braced arm (*Performance* above).
+- Formatter: `fmt_constructs.rs` `valued_match_block_arms_and_jump_arms`
+  (`1=>return 5` and `_=>fail NotFound(n)`).
+- A jump arm inside a valued `match` rests on ADR 0075's leaving arms;
+  `match_block_values` is promoted in the same batch.

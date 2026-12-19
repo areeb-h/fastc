@@ -1,0 +1,2 @@
+error: module `clib` has no exported function `strlen`
+(no other errors)

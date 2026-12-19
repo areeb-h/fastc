@@ -1,6 +1,5 @@
 # std.fs (ADR 0074): whole files read and written; what is at a path and
-# its canonical form (ADR 0094). Experimental until the first release
-# (ADR 0043).
+# its canonical form (ADR 0094). Preview (ADR 0070), qualified on Linux.
 
 extern "unistd.h" {
     type File = c_int drop close

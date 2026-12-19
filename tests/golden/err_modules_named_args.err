@@ -1,0 +1,11 @@
+error: `w` is given twice
+err_modules_named_args.fc:6:31
+error: `geometry.area` has no parameter `depth`
+help: its parameters are `w`, `h`, `scale`
+error: `geometry.area` needs `w`
+help: add `w: …`
+error: `geometry.area` takes 3 arguments, but 4 were given
+error: expected str, found int (argument `suffix` of `label`)
+error: module `geometry` has no exported function `base`
+help: `base` is in modlib.geometry but isn't exported: write `export` before it in modlib/geometry.fc
+(no other errors)

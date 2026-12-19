@@ -1,0 +1,7 @@
+# A module with an exported `main` (ADR 0113): imported, it is an
+# ordinary function, run only when called.
+export fn main() {
+    print("runner's main, called")
+}
+
+export fn ready() -> bool = true

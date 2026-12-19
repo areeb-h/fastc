@@ -1,0 +1,27 @@
+# What sealed and opaque refuse outside their module, with no std module
+# (ADR 0062, ADR 0113): making, spreading into, rebuilding or assigning
+# a sealed Amount, qualified or not; reading, matching or spreading from
+# an opaque Badge; and both for a sealed opaque Pass.
+import modlib.seal
+import modlib.seal.{Amount, Badge, Pass, amount, badge}
+
+type Raw(code: str)
+
+fn main() {
+    m = amount(5) catch return
+    k = badge("hunter2")
+    _a = Amount(minor: -1)
+    _b = Amount(-1)
+    _c = seal.Amount(minor: -1)
+    _d = Amount(...m, minor: -1)
+    _e = m with (minor: -1)
+    mut n = m
+    n.minor = -1
+    print(n)
+    _f = k.code
+    match k {
+        Badge(code:) => print(code)
+    }
+    _g = Raw(...k)
+    _h = Pass(name: "eve")
+}

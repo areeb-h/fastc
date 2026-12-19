@@ -29,7 +29,7 @@ Named constructor shorthand `name:` uses the existing punctuation/name grammar;
 compiler-backed formatting and diagnostics handle it without an editor parser.
 This is not a claim of a complete SC1 migration or a language server.
 
-Byte literals (`'a'`, `'\n'`, `'\x7f'`, ADR 0082, experimental) are highlighted
+Byte literals (`'a'`, `'\n'`, `'\x7f'`, ADR 0082, Preview) are highlighted
 as character constants with their escapes. The `catchblock` snippet writes a
 `catch e { … }` block handler. Jumps written directly in `match` arms
 (`2 => continue`) need no grammar change.

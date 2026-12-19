@@ -2,6 +2,105 @@
 
 ## Unreleased
 
+### Added: a second target, AArch64, in CI
+
+- `.github/workflows/aarch64.yml` builds and tests on GitHub's ARM
+  runners: the runtime with GCC and Clang under ASan and UBSan (NEON
+  string paths included), the scheduler components, Clippy, the
+  compiler crates and the generated-program suites (goldens, record
+  layouts and byte order, ownership, blocks, regions, std.fs, std.net,
+  databases).
+- Debug builds by GCC for AArch64 start with ASan's stack
+  use-after-return check off: there it made a debug program 260 times
+  slower. `ASAN_OPTIONS=detect_stack_use_after_return=1` turns it on.
+
+### Changed: batch 4 of Preview, the module contract (ADR 0113, ADR 0070)
+
+- ADR 0113 is the module contract audit the language spec asked for,
+  and the spec has a "Modules" section. No compiler behaviour changed;
+  what was unwritten is now decided as the compiler behaves: only the
+  entry's `main` runs and another module's `main` is an ordinary
+  function; importing runs nothing; `extern` declarations stay in their
+  module; `m.f` isn't a value (`x => m.f(x)`); a name both defined and
+  imported, or bound by two imports, is refused, and a local or
+  parameter named like a module hides it in its scope; defaults are
+  evaluated in their own module after the arguments written; a graph
+  holds at most 256 modules, 4096 imports, a depth of 64 and 8 MiB of
+  source, each limit an error, not a crash; links leading outside the
+  project are refused.
+- 6 items are Preview: local modules, grouped imports
+  (`import std.{http, json}`), `sealed` and `opaque` types, `sealed
+  literal` types, methods from a type's module and positional
+  patterns in `for` and `=`. Named arguments
+  through a module and the export rule of shared function names, parts
+  of Preview items that waited for local modules, are covered too.
+  Parts that act through an experimental item follow its level:
+  importing an experimental std module, JSON for sealed and opaque
+  types (std.json), `Sql` and `trusted` (std.sql), and function values.
+  No migration is needed.
+- `check-modules`, `run-modules`, `explain-modules` and `build-modules`
+  stay experimental with no promotion planned: `check`, `run`, `build`
+  and `test` cover module programs (ADR 0113 section 14).
+- New goldens without std modules for each promoted item, ADR 0058's
+  two-provider error, a formatter test for imports and exports, and
+  `crates/cli/tests/module_contract.rs` (the loader's limits at their
+  boundaries, links, determinism, the module commands' arguments and
+  output).
+
+### Added: positional patterns in `for` and `=` (Preview, ADR 0055 revision of 2026-12-18)
+
+- A record pattern unpacks wherever a tuple pattern does:
+  `for Point(x, y) in points`, `for (i, Point(x:)) in points.enumerate()`,
+  `Point(x, y) = p`, `(Point(x, _), n) = …`, `mut Point(x, y) = p`, and
+  test cases. By position or by name, under ADR 0055 section 1's rule;
+  in `=` an existing `mut` name is assigned (ADR 0102), so
+  `Point(a, b) = Point(b, a)` swaps. Each field is shared, not copied.
+- Refused: a variant of a sum (`` `Circle` is one variant of Shape, so
+  this pattern might not match ``), a literal or range inside, and a
+  place inside a record pattern on the left of `=`. The help of "this
+  pattern might not match" now names records.
+- `positional_patterns` is promoted to Preview with batch 4 (ADR 0070,
+  amended 2026-12-18): its exit checks are met.
+
+### Changed: batch 3 of Preview (ADR 0070, amended 2026-12-18)
+
+- 16 items are Preview:
+  - byte literals, raw strings (now decided by ADR 0114, behaviour
+    unchanged: no escapes or holes, the first `"""` closes it, every
+    byte kept, a CRLF line end's `\r` included), `catch e { … }` block
+    handlers, jumps in `match` arms, values from `match` block arms,
+    tuple assignment to existing names and places, `mut` parameters,
+    `assert … fails` and test cases;
+  - `xs.truncate(n)`, `xs.contains(x)` and `x in xs`, `xs.first()`,
+    `xs.last()` and `xs.flatten()`, `xs.sort()`, `a.min(b)` and
+    `a.max(b)`, and `eprint`;
+  - `std.fs`, on Linux.
+
+  Preview means a change needs an ADR revision and migration notes (ADR
+  0065). Each names its positive, negative and boundary fixtures in
+  `docs/feature-matrix.md`, and its ADR records its exit checks. The
+  generics family, interfaces and every other std module stay
+  experimental, with their blockers in `docs/stability.md`.
+- The language spec states the evaluation order of a method's receiver
+  (before its arguments) and of `x in c` (`c` before `x`, as
+  `c.contains(x)` has always evaluated it), raw strings, `assert …
+  fails`, test cases and an array's ends.
+- `docs/formats.md` documents `fastc.resources.v1` (`fastc explain
+  resources --json`), now listed under `formats` in the capabilities
+  file.
+- `docs/stability.md`: a second target blocks std modules only for
+  Stable, as ADR 0065 says; `export-classifier` and `lsp` have no
+  promotion planned (ADR 0070 section 4).
+- `fastc examples tuples` is new: tuple assignment in a gcd, a Fibonacci
+  loop and a swap.
+
+### Fixed
+
+- `fastc docs std.NAME --json` gave every module `"stability":
+  "experimental"`, std.net's Preview level included. It now gives the
+  module's level from the capabilities file, as `docs/formats.md`
+  says (`"supported"` for std.net and std.fs).
+
 ### Bounded HTTP request tasks (experimental, ADR 0107 C2)
 
 - A worker can serve other clients while a handler sleeps. Handlers that
@@ -17,6 +116,28 @@
   preempted. `serve_count` reserves a response for each parked handler.
 - The cloud benchmark in `bench/http/results-cloud-4cpu-c2.md` predates
   these limits. See ADR 0107 for the conditions and open qualification work.
+
+### Changed (ADR 0061 hardening, experimental std.auth, std.crypto and std.action)
+
+- `sign` derives its own key: its MAC is keyed with HMAC-SHA256 of
+  `"fastc.auth.sign"` under the caller's key, not with the key itself,
+  and std.action's session binding derives another with its own label.
+  Values signed and form tokens made by earlier versions no longer
+  verify: signed-in users sign in again and open forms are reloaded.
+- std.auth `token(bytes:)` refuses fewer than 16 bytes with a panic,
+  as `sign` refuses a short key, and std.crypto `random_bytes(n)` gives
+  its own panic for a negative `n`.
+- Argon2id refuses inputs over RFC 9106's limits (more than 2^32 - 1
+  bytes of password, salt, secret, data or output, KiB or passes): in
+  `std/crypto.c`'s parameter check, and in `argon2id` as a
+  `CryptoError` saying so rather than that the memory couldn't be had.
+- `verify_password` refuses a PHC string whose salt is over 64 bytes
+  (as false), as it refuses one under 8.
+- `scripts/test-crypto-diff.py` also checks Argon2id against 20 outputs
+  recorded from the reference libargon2: odd lane counts, memory that
+  isn't a multiple of 4 KiB per lane, outputs of 4 to 5000 bytes, with
+  and without a secret and associated data. `crates/cli/tests/crypto_limits.rs`
+  drives the C parameter check with lengths of 2^32 bytes and more.
 
 ### Fixed
 

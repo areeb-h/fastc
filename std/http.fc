@@ -1,5 +1,5 @@
-# std.http (ADR 0046): an HTTP/1.1 server on std.net. Experimental until
-# the first release (ADR 0043).
+# std.http (ADR 0046): an HTTP/1.1 server on std.net. Experimental (its
+# level is docs/capabilities-v1.json's, ADR 0070).
 import std.json.{encode, encode_only, decode, decode_form, decode_form_for, json_keys, json_text, JsonError, NotWritable}
 import std.secret.{Secret}
 import std.log

@@ -1,0 +1,6 @@
+import std.crypto.{random_bytes}
+
+fn main() {
+    print(random_bytes(0).count())
+    print(random_bytes(-1))
+}

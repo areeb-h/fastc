@@ -1,0 +1,7 @@
+# Another module's `main` imported by name collides with the entry's
+# (ADR 0113); `runner.main()` reaches it without the collision.
+import modlib.runner.{main}
+
+fn main() {
+    print(1)
+}

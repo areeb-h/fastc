@@ -1,4 +1,4 @@
-# Regions (ADR 0067, O5; experimental). Every value made inside `region
+# Regions (ADR 0067, O5; Preview). Every value made inside `region
 # name { … }`, there or in the functions it calls, comes from the region's
 # memory, all freed at once when the block ends. Only values that need no
 # freeing, like counts, leave it; `.copy()` takes a value out explicitly.

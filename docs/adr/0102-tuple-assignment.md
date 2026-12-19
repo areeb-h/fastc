@@ -1,6 +1,7 @@
 # ADR 0102: Assigning tuples to existing variables and places
 
-- **Status:** Implemented 2026-12-15, experimental (`tuple_assignment`)
+- **Status:** Implemented 2026-12-15; Preview since 2026-12-18
+  (`tuple_assignment`, ADR 0070 batch 3; see the revision at the end)
 - **Date:** 2026-12-15
 - **Builds on:** ADR 0005 (tuples and destructuring: "fastc declares by
   `=`"), ADR 0073 (`mut` parameters, whose callers' variables are places
@@ -219,7 +220,8 @@ value]`. The formatter works on tokens and needs no change beyond
   port handles them), and can then use the feature themselves: the
   `(x0, y0)` copies in `compiler/check/bodies.fc` go.
 - Experimental (`tuple_assignment` in `docs/capabilities-v1.json` and
-  `docs/stability.md`) until it has been used outside the compiler.
+  `docs/stability.md`) until it has been used outside the compiler (met 2026-12-18:
+  see the revision at the end).
 
 ## Completion record (2026-12-15)
 
@@ -280,3 +282,33 @@ As planned before implementing:
   search for "already declared" advice and `(x0, y0)`-style workarounds.
 - Not affected, to be confirmed: the VS Code grammar (no new token or
   keyword), the C emitter and runtime (HIR only), `fastc docs` (no API).
+
+## Revision, 2026-12-18: used outside the compiler; Preview (ADR 0070 batch 3)
+
+Consequences made the feature experimental "until it has been used
+outside the compiler". The owner chose to meet that condition by using
+it: `examples/basics/tuples.fc` computes a greatest common divisor
+(`(a, b) = (b, a % b)`), a Fibonacci number (`(a, b) = (b, a + b)`) and
+swaps two array elements (`(xs[0], xs[2]) = (xs[2], xs[0])`), each an
+assignment to existing `mut` names or places. It is `fastc examples
+tuples`, checked and run by `crates/cli/tests/embedded_examples.rs`
+and `examples/check.sh`. The condition is met.
+
+Exit checks, from the completion record above, each met:
+
+- Positive: Fibonacci, Euclid, swaps of ints, strings, array elements,
+  record fields and map keys, mixed new and existing names, nested
+  tuples, `mut (…)`, an `int` into an `int?` and a literal into a
+  `byte`, in debug and release (`tests/golden/tuple_assign.fc`).
+- Negative: every refusal of section 5 (`tests/golden/err_tuple_assign.fc`,
+  `err_tuple_assign_mut.fc`, `err_tuple_assign_syntax.fc`).
+- Boundary: the three phases shown by prints and the old `i` indexing
+  (`tuple_assign.fc`); an index out of range in phase 3 panics after
+  both values were evaluated, as `xs[i] = v` does
+  (`tests/golden/panic_tuple_assign.fc`, exit 101).
+- Resources: a string swap moves four values and copies nothing
+  (`tests/ownership/swap.fc`, `.facts`, `.resources`).
+- Formatter: `crates/syntax/tests/fmt_constructs.rs`
+  `tuple_assignment_and_mut_parameters`. It keeps the gap after `mut`
+  as written, so `mut (a,b)` becomes `mut (a, b)` and `mut(a, b)` stays.
+- The self-hosted parser: `tests/self-host/parser/tuple_assign.frag`.

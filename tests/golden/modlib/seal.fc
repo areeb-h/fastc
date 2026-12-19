@@ -1,0 +1,40 @@
+# Sealed, opaque and literal types with no std module (ADR 0062,
+# ADR 0113): this module makes them; its importers use them.
+
+# An amount in minor units, never negative: read anywhere, made only here.
+export type Amount(minor: int) sealed
+
+# A code only this module reads.
+export type Badge(code: str) opaque
+
+# Proof that `admit` ran: neither made nor read outside this module.
+export type Pass(name: str) sealed opaque
+
+# Text written in the source, in any module; built from a value only here.
+export type Tag(text: str, weight: int = 1) sealed literal
+
+export fn amount(minor: int) -> Amount? {
+    if minor < 0 {
+        return none
+    }
+    Amount(minor:)
+}
+
+export fn plus(a: Amount, b: Amount) -> Amount = a with (minor: a.minor + b.minor)
+
+export fn badge(code: str) -> Badge = Badge(code:)
+
+export fn code_size(b: Badge) -> int = b.code.count()
+
+export fn admit(name: str) -> Pass? {
+    if name == "ada" {
+        return Pass(name:)
+    }
+    none
+}
+
+export fn who(p: Pass) -> str = p.name
+
+export fn tag_of(text: str) -> Tag = Tag(text:, weight: 2)
+
+export fn text(t: Tag) -> str = t.text

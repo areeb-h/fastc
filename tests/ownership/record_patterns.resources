@@ -1,0 +1,9 @@
+line 8    no snapshot    `books`      the loop reads the array without a snapshot
+line 8    retain         `item`       shares `item` at its last use
+line 8    retain         `item`       shares `item` at its last use
+line 9    release        `tags`       end of `tags`'s scope
+line 9    release        `title`      end of `title`'s scope
+line 11   retain         `held`       shares `held` at its last use
+line 13   release        `name`       end of `name`'s scope
+line 13   release        `held`       end of `held`'s scope
+copies: 0

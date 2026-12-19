@@ -1,0 +1,84 @@
+# Boundaries of record patterns in `for` and `=` (ADR 0055, revised
+# 2026-12-18): evaluation order, owned fields under the debug build's leak
+# tracker, leaving a loop early, regions, one field, fixed-width fields.
+type Point(x: int, y: int)
+type Doc(title: str, tags: [str], counts: {str: int})
+type Shelf(name: str, docs: [Doc])
+type Id(v: int)
+type Pixel(r: byte, g: byte)
+
+fn noisy(label: str, p: Point) -> Point {
+    print("evaluated {label}")
+    p
+}
+
+fn docs() -> [Doc] {
+    print("evaluated docs")
+    [
+        Doc("a".repeat(3), ["x".repeat(2), "y"], {"k": 1}),
+        Doc("b".repeat(2), [], {}),
+        Doc("c", ["z"], {"m": 2, "n": 3})
+    ]
+}
+
+# Leaves from inside a loop over owned fields.
+fn first_tagged(ds: [Doc]) -> str {
+    for Doc(title, tags, _) in ds {
+        if tags.count() > 0 {
+            return title
+        }
+    }
+    "none"
+}
+
+fn main() {
+    # The value is evaluated once, before any name is bound.
+    Point(a, b) = noisy("point", Point(1, 2))
+    print(a, b)
+    # Parts written out are evaluated left to right.
+    (Point(c, _), Point(_, d)) = (noisy("left", Point(3, 4)), noisy("right", Point(5, 6)))
+    print(c, d)
+    # The iterable is evaluated once.
+    for Doc(title, tags, counts) in docs() {
+        print(title, tags.count(), counts.count())
+    }
+    # Existing names take the old values: a swap through a record.
+    mut x = 1
+    mut y = 2
+    Point(x, y) = Point(y, x)
+    print(x, y)
+    # Owned fields, nested, with `break` and `continue`.
+    shelves = [Shelf("s1", docs()), Shelf("s2", [])]
+    for Shelf(name, ds) in shelves {
+        if ds.count() == 0 {
+            continue
+        }
+        for Doc(title, tags, _) in ds {
+            if title == "bb" {
+                break
+            }
+            print(name, title, tags.join(","))
+        }
+    }
+    print(first_tagged(docs()))
+    # Inside a region, values made from the fields stay in it.
+    region r {
+        for Doc(title, _, _) in docs() {
+            shout = title.upper()
+            print(shout)
+        }
+    }
+    # An empty array runs no iteration.
+    empty: [Point] = []
+    for Point(px, py) in empty {
+        print(px + py)
+    }
+    # One field, and fixed-width fields.
+    mut sum = 0
+    for Id(v) in [Id(4), Id(5)] {
+        sum += v
+    }
+    print(sum)
+    Pixel(r, g) = Pixel(255, 7)
+    print(r, g)
+}

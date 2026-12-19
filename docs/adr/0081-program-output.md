@@ -1,6 +1,7 @@
 # ADR 0081: Program output: `print` by destination, and `eprint`
 
-- **Status:** Accepted, implemented (experimental for `eprint`). Amended
+- **Status:** Accepted, implemented; `eprint` (`stderr_print`) is
+  Preview since 2026-12-18 (ADR 0070 batch 3; exit checks below). Amended
   2026-12-14 before release: the first decision (stdout line-buffered
   everywhere) made bulk output 6 to 13 times slower and was replaced by
   the destination-aware output below. See "History".
@@ -86,7 +87,7 @@ leave one at a time.
 4. `eprint(…)` takes what `print` takes (any number of `Show` values,
    separated by spaces) and writes the line to stderr. It's a builtin like
    `print` and `panic`: a function or import can't take its name.
-   Experimental (`stderr_print`).
+   `stderr_print`, Preview since 2026-12-18 (experimental before).
 
 5. **There is no `flush()`.** Nothing waits longer than 10 ms of running
    time, or past the program's next wait or its exit, so there is nothing
@@ -295,3 +296,26 @@ replaced it.
   that isn't `Show` are refused.
 - Every golden program runs with stdout read through a pipe, so all of
   them run the buffered path with its whole-line writes.
+
+## Exit checks for `eprint` (ADR 0070 batch 3, 2026-12-18)
+
+This ADR had no exit-check section. Written from its Tests section and
+points 3, 4 and 6, each is met for `stderr_print`:
+
+- **Each kind of value, separated by spaces, one line on stderr**
+  (`tests/golden/eprint.fc` with `.stderr`), and with no arguments an
+  empty line, in debug and release (`crates/cli/tests/print_output.rs`
+  `no_arguments_write_an_empty_line`).
+- **Order and whole lines:** stdout and stderr redirected to files and
+  to one file, read while the program waits on stdin; 200,000 lines with
+  `eprint` lines between them keep their order in one file and in one
+  pipe, in debug and release (`crates/cli/tests/print_output.rs`).
+- **Refusals:** a function named `eprint` and a value that isn't `Show`
+  (`tests/golden/err_eprint.fc`), and a module import taking the name
+  (`tests/golden/err_import_eprint.fc`, with
+  `tests/golden/modlib/eprint.fc`).
+- **No allocation** (point 6): `eprint` is emitted through `print`'s
+  formatting into a stack buffer; the golden's debug run finds nothing
+  leaked. No allocation count is recorded for `eprint` alone, so none
+  is claimed beyond `print`'s.
+- No formatter test: a builtin call has no syntax of its own.

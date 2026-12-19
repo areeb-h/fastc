@@ -1,0 +1,7 @@
+# A module whose `main` isn't exported (ADR 0113): importing the module
+# runs nothing, so this `main` never runs.
+fn main() {
+    print("quiet's main ran, which it never should")
+}
+
+export fn value() -> int = 7

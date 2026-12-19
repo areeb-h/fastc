@@ -10,7 +10,8 @@ test('module keywords, snippets and compiler capabilities agree', () => {
     assert.equal(regex.test('imports'), false);
     assert.equal(snippets['Import'].prefix, 'import');
     assert.ok(snippets['Exported function'].body[0].startsWith('export fn '));
-    assert.equal(capabilities.features.local_modules, 'experimental');
+    assert.equal(capabilities.features.local_modules, 'supported');
+    assert.equal(capabilities.features.grouped_imports, 'supported');
     assert.equal(capabilities.commands['check-modules'].status, 'experimental');
 });
 test('extern blocks highlight and have a snippet', () => {

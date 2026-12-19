@@ -367,22 +367,22 @@ Released in v0.2.6 (all experimental):
 Fastc one component at a time under `compiler/`, each slice accepted on exact
 parity with the Rust component, a gate stage and recorded timings; Rust stays
 wherever it is faster. SH1, the lexer, is at parity on 362 files and, rewritten on
-[ADR 0073](adr/0073-mut-parameters.md)'s `mut` parameters (experimental),
+[ADR 0073](adr/0073-mut-parameters.md)'s `mut` parameters (now Preview),
 lexes faster than the Rust lexer (88 against 128 ms for 20 passes,
 informal); it replaces nothing. Its drivers read files named on the command line
-through `std.fs` and `std.process` ([ADR 0074](adr/0074-std-fs-process.md),
-experimental), which closed the argument and file gaps it found. SH2, the parser, is designed in
+through `std.fs` and `std.process` ([ADR 0074](adr/0074-std-fs-process.md);
+std.fs now Preview, std.process experimental), which closed the argument and file gaps it found. SH2, the parser, is designed in
 [ADR 0072](adr/0072-self-hosted-parser.md) (proposed): a flat node arena,
 the parser state one `mut` parameter. SH2a, its types, patterns and
 expressions, gives the Rust parser's trees and diagnostics on 11,635
 fragments (gate stage) and parses them faster (about 215 against 300 ms or more for 20
 passes, informal). SH2b adds statements and blocks at the same parity (13,108
 fragments); it led to values from `match` block arms and `truncate`
-([ADR 0075](adr/0075-match-block-values.md), experimental). SH2c adds
+([ADR 0075](adr/0075-match-block-values.md), now Preview). SH2c adds
 declarations, views and the structural budget: every Fastc source parses as a
 whole file with the Rust parser's tree and diagnostics (20,835 fragments, 502
 files), before views are expanded; it led to array membership,
-`x in xs` ([ADR 0090](adr/0090-array-membership.md), experimental). SH3, the
+`x in xs` ([ADR 0090](adr/0090-array-membership.md), now Preview). SH3, the
 formatter, diagnostics and module loading, is designed in
 [ADR 0091](adr/0091-self-hosted-syntax-services.md) (proposed); SH3a renders
 diagnostics, their JSON and suggestions as Rust does on every source (gate
@@ -405,9 +405,9 @@ function types, specialized parameters and function values, and its
 fifth the bodies of generic functions and generic types; SH4d's
 first step checks functions declaring their errors, with `fail`, `?` and
 `catch`, as Rust does (gate stages); it led to `a.min(b)` and `a.max(b)`
-([ADR 0092](adr/0092-min-max.md), experimental) and to assigning
+([ADR 0092](adr/0092-min-max.md), now Preview) and to assigning
 tuples to existing variables and places, `(a, b) = (b, a + b)`
-([ADR 0102](adr/0102-tuple-assignment.md), experimental).
+([ADR 0102](adr/0102-tuple-assignment.md), now Preview).
 
 A proposal to replace GCC with a native backend (NB0–NB9) was measured
 first: on the self-hosted parser, 8.3 s of a 9.3 s cold build is GCC's

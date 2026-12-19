@@ -1,0 +1,3 @@
+error: `main` is imported from modlib.runner but also defined here
+help: rename the definition, or import the module whole and write the qualified name
+(no other errors)

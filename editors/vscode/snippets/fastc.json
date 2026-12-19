@@ -143,14 +143,14 @@
       "    assert ${0:f($2) == $3}",
       "}"
     ],
-    "description": "Test run once per case, each in its own process (experimental, ADR 0093)"
+    "description": "Test run once per case, each in its own process (Preview, ADR 0093)"
   },
   "Assert a failure": {
     "prefix": "assertfails",
     "body": [
       "assert ${1:call()} fails ${0:ErrorType}"
     ],
-    "description": "Assert that a call fails, with an error matching the pattern (experimental, ADR 0093)"
+    "description": "Assert that a call fails, with an error matching the pattern (Preview, ADR 0093)"
   },
   "Checked log": {
     "prefix": "loginfo",
@@ -188,7 +188,7 @@
       "\t${5:continue}",
       "}"
     ],
-    "description": "Experimental catch block (ADR 0082): statements run when the call fails; leave or end with the value"
+    "description": "Catch block (Preview, ADR 0082): statements run when the call fails; leave or end with the value"
   },
   "SQL query": {
     "prefix": "sqlone",

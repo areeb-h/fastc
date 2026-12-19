@@ -1,0 +1,6 @@
+# A module import can't take the name of the builtin `eprint` (ADR 0081).
+import modlib.eprint
+
+fn main() {
+    eprint(1)
+}

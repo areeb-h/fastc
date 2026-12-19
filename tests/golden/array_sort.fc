@@ -37,6 +37,11 @@ fn main() fails {
     r.sort(0..1)
     r.sort(4..r.count())
     print(r)
+    # A NaN in a one-element range is never compared, so it doesn't panic.
+    zero = 0.0
+    mut lone = [3.0, zero / zero, 1.0]
+    lone.sort(1..2)
+    print(lone)
 
     # Through a field and an index, and in a generic function.
     mut c = Counts(byte_counts: [3, 2, 1])

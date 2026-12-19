@@ -1,0 +1,9 @@
+# Two providers (ADR 0058): `Wheel` has `area` in its own module and in
+# the interface's, so whether it is a Surface would depend on which is
+# imported. It is refused where `Wheel` must be one.
+import modlib.surface.{total}
+import modlib.wheel.{Wheel}
+
+fn main() {
+    print(total([Wheel(r: 1.0)]))
+}

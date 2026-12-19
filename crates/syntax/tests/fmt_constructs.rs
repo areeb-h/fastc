@@ -82,3 +82,75 @@ fn positional_patterns_and_slices() {
         "fn area(c: Shape) -> int = match c {\n    Rect(w, h) => w*h\n    _ => 0\n}\nfn tail(xs: [int]) -> [int] = xs[1..]\nfn part(s: str) -> str = s[2..]\n",
     );
 }
+
+// Batch 3 (ADR 0070, amended 2026-12-18): the syntax of each item
+// promoted then. The formatter keeps the gap after a word or a literal
+// as written (`mut (`, `'a' {`), as it does after any other word.
+
+#[test]
+fn byte_literals_and_byte_patterns() {
+    formats(
+        "fn kind(b:byte)->int=match b {\n'0'..='9'=>1\n'a'=>2\n_=>0\n}\nfn is_a(b:byte)->bool {\nif b=='a' {\nreturn true\n}\nb=='\\n'\n}\n",
+        "fn kind(b: byte) -> int = match b {\n    '0'..='9' => 1\n    'a' => 2\n    _ => 0\n}\nfn is_a(b: byte) -> bool {\n    if b == 'a' {\n        return true\n    }\n    b == '\\n'\n}\n",
+    );
+}
+
+#[test]
+fn valued_match_block_arms_and_jump_arms() {
+    formats(
+        "fn f(n:int)->int fails NotFound {\nx=match n {\n0=>{\ny=1\ny\n}\n1=>return 5\n_=>fail NotFound(n)\n}\nx\n}\n",
+        "fn f(n: int) -> int fails NotFound {\n    x = match n {\n        0 => {\n            y = 1\n            y\n        }\n        1 => return 5\n        _ => fail NotFound(n)\n    }\n    x\n}\n",
+    );
+}
+
+#[test]
+fn catch_block_handlers() {
+    formats(
+        "fn g()->int {\nv=f() catch e {\nprint(e)\nreturn 0\n}\nif (f() catch _ {\n-1\n})<0 {\nreturn 1\n}\nv\n}\n",
+        "fn g() -> int {\n    v = f() catch e {\n        print(e)\n        return 0\n    }\n    if (f() catch _ {\n        -1\n    })<0 {\n        return 1\n    }\n    v\n}\n",
+    );
+}
+
+#[test]
+fn tuple_assignment_and_mut_parameters() {
+    formats(
+        "fn add(p:mut P,n:int) {\nmut (a,b)=(0,1)\n(a,b)=(b,a+b)\np.n+=n\n}\n",
+        "fn add(p: mut P, n: int) {\n    mut (a, b) = (0, 1)\n    (a, b) = (b, a+b)\n    p.n += n\n}\n",
+    );
+}
+
+#[test]
+fn assert_fails_and_test_cases() {
+    formats(
+        "test \"busy\" {\nassert f(1) fails Busy(_),\"m\"\nassert f(2) fails\n}\ntest \"adds\" for (a,b) in [\n(1,2),\n(2,3),\n] {\nassert a<b\n}\n",
+        "test \"busy\" {\n    assert f(1) fails Busy(_), \"m\"\n    assert f(2) fails\n}\ntest \"adds\" for (a, b) in [\n    (1, 2),\n    (2, 3),\n] {\n    assert a<b\n}\n",
+    );
+}
+
+#[test]
+fn raw_strings_are_never_rewritten() {
+    formats(
+        "fn main() {\ns=\"\"\"a,b=>c\n  x:y  {z}\n\"\"\"\nprint(s)\n}\n",
+        "fn main() {\n    s = \"\"\"a,b=>c\n  x:y  {z}\n\"\"\"\n    print(s)\n}\n",
+    );
+}
+
+#[test]
+fn imports_and_exports() {
+    formats(
+        "import a.b.{X,Y}\nimport std.{json,http}\nimport geo.{\nshapes,\nunits,\n}\nimport std.fs\nexport fn area(s:Shape)->float=0.0\nexport type Box(label:str)\nexport type Kind=Dot | Line(n:int)\n",
+        "import a.b.{X, Y}\nimport std.{json, http}\nimport geo.{\n    shapes,\n    units,\n}\nimport std.fs\nexport fn area(s: Shape) -> float = 0.0\nexport type Box(label: str)\nexport type Kind = Dot | Line(n: int)\n",
+    );
+}
+
+// ADR 0055, revised 2026-12-18: record patterns in `for` and `=`. The
+// formatter works on tokens, so they are spaced as constructor calls and
+// as patterns in `match` are.
+
+#[test]
+fn record_patterns_in_for_and_assignment() {
+    formats(
+        "fn f(ps:[Point],l:Line)->int {\nmut total=0\nfor Point(x,y) in ps {\ntotal+=x*y\n}\nfor (i,Point(x:,y:_)) in ps.enumerate() {\ntotal+=i+x\n}\nLine(from:,to:Point(_,top))=l\nmut Point(a,b)=ps[0]\nPoint(a,b)=Point(b,a)\ntotal+top+from.x+a\n}\n",
+        "fn f(ps: [Point], l: Line) -> int {\n    mut total = 0\n    for Point(x, y) in ps {\n        total += x*y\n    }\n    for (i, Point(x:, y: _)) in ps.enumerate() {\n        total += i+x\n    }\n    Line(from:, to: Point(_, top)) = l\n    mut Point(a, b) = ps[0]\n    Point(a, b) = Point(b, a)\n    total+top+from.x+a\n}\n",
+    );
+}
