@@ -422,6 +422,10 @@ and the phases timed separately (startup, read, query) as Helix's
 
 ### 7. `std.par`: parallel loops and reductions, identical at any thread count
 
+[ADR 0117](0117-std-par.md) (proposed 2026-12-19, not accepted, nothing
+implemented) designs `std.par` in detail and proposes amendments to this
+section; until it is accepted, this section stands as written.
+
 Only now does the work get threads. This is NC7 and a narrow, early part
 of roadmap C11, without the scheduler C6–C10 build. It doesn't start
 until slice 5's reduction order is implemented and its test, the same

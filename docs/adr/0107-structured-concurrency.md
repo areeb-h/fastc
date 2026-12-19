@@ -777,6 +777,10 @@ C1 is a compiler change with no new syntax and is checkable on its own. C2
 and C4 deliver ADR 0087's non-blocking database calls, inside request
 tasks, before any new syntax exists; C3 then exposes the validated model.
 
+[ADR 0117](0117-std-par.md) (proposed 2026-12-19, not accepted, nothing
+implemented) designs `std.par`'s fork-join pool and proposes that C6
+reuse it; until it is accepted, the slices above stand as written.
+
 ## Not decided here (out of scope)
 
 - `await`, futures, task handles, detached tasks, `spawn`.
