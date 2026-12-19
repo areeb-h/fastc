@@ -1,0 +1,8 @@
+# A module's private operator function gives no operator outside it.
+import modlib.vectors.{V}
+
+fn main() {
+    a = V(1, 2)
+    print(a * a)
+    print(a - a)
+}

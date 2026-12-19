@@ -21,7 +21,11 @@ import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, checked, builtin_
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
 
-fn esc_str(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n").replace("\"", "\\\"").replace("\t", "\\t").replace("\r", "\\r")
+fn esc_str(s: str) -> str = s.replace("\\", "\\\\")
+    .replace("\n", "\\n")
+    .replace("\"", "\\\"")
+    .replace("\t", "\\t")
+    .replace("\r", "\\r")
 
 fn kid(h: Bodies, n: HN, i: int) -> int = h.kids[n.first + i]
 
@@ -357,7 +361,15 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     mut skipped: [str] = []
     while true {
         names = names_of(source, parsed, all_names, plain)
-        skipped = col.fns.map(f => fn_skip(source, parsed.p, names, f.params, f.ret, f.fails, f.body))
+        skipped = col.fns.map(f => fn_skip(
+            source,
+            parsed.p,
+            names,
+            f.params,
+            f.ret,
+            f.fails,
+            f.body
+        ))
         mut unknown: [str] = []
         for i in 0..col.fns.count() {
             if inferred(parsed.p, col.fns[i].fails) and skipped[i] != "" {
@@ -421,7 +433,7 @@ fn main() {
             continue
         }
         parsed = parse_module(source)
-        why = file_skip(parsed)
+        why = file_skip(source, parsed)
         if why != "" {
             out.push("skip {why}")
             continue

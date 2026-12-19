@@ -1,0 +1,42 @@
+# Qualified patterns that are refused (docs/next-batches.md 6.6): a
+# module not imported, a variant its module doesn't export, a variant of
+# another type, an error the function can't fail with, and a `match` that
+# leaves a variant out.
+import std.net
+import std.fs
+import modlib.shapes
+import modlib.faults as f
+
+fn a(s: shapes.Shape) -> int = match s {
+    shape.Dot => 0
+    _ => 1
+}
+
+fn b(s: shapes.Shape) -> int = match s {
+    shapes.Circel(r) => 0
+    _ => 1
+}
+
+fn c(s: shapes.Shape) -> int = match s {
+    f.Broken => 0
+    _ => 1
+}
+
+fn d(x: int) -> int fails fs.FsError = x
+
+fn e() -> int {
+    n = d(1) catch err => match err {
+        net.Denied => return 0
+        _ => return 1
+    }
+    n
+}
+
+fn g(s: shapes.Shape) -> int = match s {
+    shapes.Circle(_) => 0
+    shapes.Dot => 1
+}
+
+fn main() {
+    print(a(shapes.Dot), b(shapes.Dot), c(shapes.Dot), e(), g(shapes.Dot))
+}

@@ -2,18 +2,18 @@
   chain line 10: fused, filter, map and sum in one loop: no temporary arrays
   chain line 12: fused, map, filter and count in one loop: no temporary arrays
   chain line 14: fused, filter and reduce in one loop: no temporary arrays
-  chain line 16: fused, map and any in one loop: no temporary arrays
-  chain line 18: fused, filter and all in one loop: no temporary arrays
-  chain line 20: fused, filter and find in one loop: no temporary arrays
-  chain line 22: fused, filter and count in one loop: no temporary arrays
-  chain line 24: fused, filter and count in one loop: no temporary arrays
-  chain line 28: kept, the map (step 1) can fail at *
-  chain line 30: kept, the filter (step 1) calls a function
-  chain line 32: kept, the filter (step 1) can fail at an index
-  chain line 34: kept, the map (step 1) can fail at //
-  chain line 36: kept, the map (step 1) builds a value or runs a loop
-  chain line 38: kept, ADR 0018's integer fusion takes it
-  chain line 50: fused, filter and count in one loop: no temporary arrays
-  chain line 52: fused, filter and count in one loop: no temporary arrays
-  chain line 26: fused, filter and count in one loop: no temporary arrays
-  chain line 26: fused, filter and count in one loop: no temporary arrays
+  chain line 17: fused, map and any in one loop: no temporary arrays
+  chain line 19: fused, filter and all in one loop: no temporary arrays
+  chain line 21: fused, filter and find in one loop: no temporary arrays
+  chain line 23: fused, filter and count in one loop: no temporary arrays
+  chain line 25: fused, filter and count in one loop: no temporary arrays
+  chain line 29: kept, the map (step 1) can fail at *
+  chain line 31: kept, the filter (step 1) calls a function
+  chain line 33: kept, the filter (step 1) can fail at an index
+  chain line 35: kept, the map (step 1) can fail at //
+  chain line 37: kept, the map (step 1) builds a value or runs a loop
+  chain line 39: kept, ADR 0018's integer fusion takes it
+  chain line 58: fused, filter and count in one loop: no temporary arrays
+  chain line 60: fused, filter and count in one loop: no temporary arrays
+  chain line 27: fused, filter and count in one loop: no temporary arrays
+  chain line 27: fused, filter and count in one loop: no temporary arrays

@@ -17,11 +17,25 @@ fn admin(v: Viewer) -> bool = match v.role {
     Member => false
 }
 
-fn by_token(db: str, token: Bearer) -> Viewer fails AuthError = if token.token.reveal() == "admin" then Viewer(id: 9, role: Admin) else Viewer(id: 1, role: Member)
+fn by_token(
+    db: str,
+    token: Bearer
+) -> Viewer fails AuthError = if token.token.reveal() == "admin" then Viewer(
+    id: 9,
+    role: Admin
+) else Viewer(id: 1, role: Member)
 
-fn by_cookie(db: str, session: Cookie) -> Viewer fails AuthError = Viewer(id: session.value.reveal().to_int() catch fail Unauthorized, role: Member)
+fn by_cookie(
+    db: str,
+    session: Cookie
+) -> Viewer fails AuthError = Viewer(id: session.value.reveal()
+        .to_int() catch fail Unauthorized, role: Member)
 
-fn update(v: Viewer, id: int, input: UpdateUser) -> Response = text(200, "{v.id} set {input.name} {input.role} {input.limit}")
+fn update(
+    v: Viewer,
+    id: int,
+    input: UpdateUser
+) -> Response = text(200, "{v.id} set {input.name} {input.role} {input.limit}")
 
 fn me(v: Viewer) -> Response = text(200, "user {v.id}")
 
@@ -39,7 +53,12 @@ fn respond(e: Missing) -> Response = problem(404, "No user {e.id}")
 
 fn ask(routes: [Route[str, Missing]], method: str, path: str, credential: (str, str), body: str) {
     headers = [credential, ("content-type", "application/json")]
-    res = handle(routes, "db", respond, Request(method: method, path: path, query: "", headers: headers, body: body.bytes()))
+    res = handle(
+        routes,
+        "db",
+        respond,
+        Request(method: method, path: path, query: "", headers: headers, body: body.bytes())
+    )
     caching = res.headers.filter(h => h.0 == "cache-control" or h.0 == "vary")
     print(res.status, res.body.to_str() catch "?", caching)
 }
@@ -62,7 +81,11 @@ fn main() {
         print(read(body, v))
     }
     # A refused key is refused even when it is null; an unknown key is refused first.
-    print(read("""{"limit":null}""", member), read("""{"limit":1,"other":2}""", member), read("""{"other":2}""", member))
+    print(
+        read("""{"limit":null}""", member),
+        read("""{"limit":1,"other":2}""", member),
+        read("""{"other":2}""", member)
+    )
 
     bearer = users().through(by_token)
     ask(bearer, "PATCH", "/users/1", ("authorization", "Bearer 1"), """{"name":"ada"}""")

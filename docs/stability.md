@@ -37,7 +37,7 @@ requirements, none of which the entry has been audited against yet.
 | `run-modules` | Experimental | none planned: `run` covers module programs (ADR 0113 section 14) |
 | `explain-modules` | Experimental | none planned: it prints generated C, as `explain-c` does (ADR 0113 section 14) |
 | `build-modules` | Experimental | none planned: `build` covers module programs; `--partitioned` is research (ADR 0104, ADR 0113 section 14) |
-| `symbols` | Experimental | Preview checklist; covers standalone files only, and reading module programs is its own decision (ADR 0113 section 15); generic functions are listed as declared, with their type parameters (ADR 0119) |
+| `symbols` | Experimental | Preview checklist; reads standalone files, module files and whole projects (a folder or its `fastc.toml`, 2026-12-19, ADR 0113 section 15's update), call graphs standalone files only; generic functions are listed as declared, with their type parameters (ADR 0119) |
 | `docs` | Experimental | Preview checklist; signatures cover part of the builtins |
 | `new` | Experimental | packages (ADR 0051, 0053) |
 | `add` | Experimental | packages (ADR 0051, 0053) |
@@ -64,6 +64,7 @@ requirements, none of which the entry has been audited against yet.
 | `positional_records` | Preview | Stable: released at Preview (ADR 0070) |
 | `array_slices` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `string_views` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
+| `unicode_case` | Experimental | One release of use and a decision on case folding (ADR 0122): `upper()` and `lower()` with Unicode 15.1's full case conversion, Final_Sigma and no locale; `ascii_upper()` and `ascii_lower()` |
 | `local_modules` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0041, ADR 0113); a std module's import follows that module's level, a package's follows `packages` |
 | `grouped_imports` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0111, ADR 0113) |
 | `function_values` | Preview | Stable: released at Preview (ADR 0070 batch 5, ADR 0119) (ADR 0008); a module's function as a value and self-containing function types stay refused (ADR 0008 revision of 2026-12-18) |
@@ -93,6 +94,7 @@ requirements, none of which the entry has been audited against yet.
 | `module_constants` | Experimental | ADR 0116's exit checks (audited by ADR 0119): one release of use without a syntax change (first released in v0.2.10), constants in the self-hosted checker slices, a recipe or benchmark across three modules; `const NAME = value` and `export const` at a module's top level, an `int`, `float`, `bool` or `str` computed when compiling and used as a literal; `m.NAME` and `import m.{NAME}` from other modules |
 | `import_aliases` | Experimental | ADR 0116's exit checks (audited by ADR 0119): one release of use without a syntax change (first released in v0.2.10), constants in the self-hosted checker slices, a recipe or benchmark across three modules; `import a.b as c` and `import a.b.{x as y}`; one module or export under one name per file |
 | `typed_lambda_parameters` | Experimental | ADR 0116's exit checks (audited by ADR 0119): one release of use without a syntax change (first released in v0.2.10), constants in the self-hosted checker slices, a recipe or benchmark across three modules; `(i: int) => i + 1` and `(a: int, b: int) => a + b`; every parameter typed or none; no return type |
+| `operators_for_user_types` | Experimental | ADR 0120's exit checks: a release of use and a `bench/` kernel against fields within 1.05× under GCC and Clang, decisions on mixed operand types and ordering, operator constraints in the self-hosted checker, indexed compound assignment; `+ - * / %` and unary `-` on records and sums through `add`, `sub`, `mul`, `div`, `rem` and `neg` in the type's module, `+=` and the others on variables and fields, the constraints `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` |
 | `tuple_assignment` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0102) |
 | `stderr_print` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0081) |
 | `raw_strings` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0114: `"""…"""`, no escapes or interpolation) |

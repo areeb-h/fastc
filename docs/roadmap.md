@@ -476,6 +476,13 @@ block: a grid stencil now runs as fast as C and Rust, an int sum 1.6–1.9×
 faster, and a dense eigensolver retires 2.2× fewer instructions, level with
 Rust in time; loops writing arrays get `restrict` pointers behind one overlap
 test, so GCC vectorizes loops touching many arrays (`bench/loops/`).
+ADR 0120 (2026-12-19, after a request for complex numbers, vectors and
+matrices modulo p in numeric code) gives records and sums `+ - * / %` and
+unary `-` through functions named `add`, `sub` and so on in the type's
+module, and the constraints `Add` to `Neg` for generic code (experimental);
+a complex kernel written with operators compiles to the same inlined
+arithmetic as one written on the fields.
+
 ADR 0124 (2026-12-19) checks two-level loop nests once, trusts indices masked
 into bounds (`counts[code & mask]`), checks histogram increments with one pass
 over the elements, and outlines loop copies into helpers with `restrict`

@@ -1,0 +1,16 @@
+# B3.4: lines past 100 characters wrap at one place a line.
+type Shape = Circle(radius_in_millimetres: float) | Rectangle(width_in_millimetres: float, height: float) | Empty
+
+fn make_an_order(customer_identifier: str, delivery_address: str, quantity_requested: int) -> int {
+    total = items.filter((item) => item.price_in_cents > 1000).map((item) => item.price_in_cents).sum()
+    send(Order(customer_identifier:, delivery_address:, quantity_requested:, express: true), retries: 3)
+    f(1, 2) # a comment after short code never makes it wrap, however long the comment is getting here
+    labels = ["first label in the list", "second label in the list", "third label in the list", "fourth"]
+    0
+}
+
+fn closers_must_lead() {
+    out.push(Item(first_field_name: 1, second_field_name: 2, third_field_name: 3, fourth_field_name: 4))
+    print(handle(first_argument_name, second_argument_name, third_argument_name, fourth_argument).status)
+    ok = flag and (is_digit(at(source_text_name, position_in_the_source)) or another_condition_here_too)
+}

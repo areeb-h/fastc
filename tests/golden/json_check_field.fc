@@ -1,0 +1,72 @@
+# A `json(check:)` function giving std.json's `Refusal` names the field it
+# refuses (docs/next-batches.md 6.11): the error's `field` is that key, at
+# the value sent for it, so a form can say which input was wrong. A check
+# giving a `str` still refuses the whole value (`field` is empty).
+import std.http.{Request, Response, Route, post, handle, text, problem, form}
+import std.json.{decode, decode_form, Refusal}
+
+type NewTodo(title: str, qty: int) sealed json(check: valid)
+
+fn valid(t: NewTodo) -> Refusal? {
+    if t.title.trim() == "" {
+        return Refusal(field: "title", message: "a title can't be blank")
+    }
+    if t.qty < 1 {
+        return Refusal(field: "qty", message: "must be at least 1")
+    }
+    none
+}
+
+type Order(item: str, count: int) json(check: whole)
+
+fn whole(o: Order) -> str? = if o.count < 1 then "an order needs items" else none
+
+type Missing(id: int)
+
+fn add(_db: str, r: Request) -> Response {
+    input: NewTodo = form(r) catch e => return text(422, "{e.field}: {e.message}")
+    text(200, "added {input.title} x{input.qty}")
+}
+
+fn routes() -> [Route[str, Missing]] = [post("/todos", add)]
+
+fn respond(e: Missing) -> Response = problem(404, "no {e.id}")
+
+fn post_form(body: str) {
+    r = Request(
+        method: "POST",
+        path: "/todos",
+        query: "",
+        headers: [("content-type", "application/x-www-form-urlencoded")],
+        body: body.bytes()
+    )
+    res = handle(routes(), "db", respond, r)
+    print(res.status, res.body.to_str() catch "?")
+}
+
+fn from_json(text: str) -> str {
+    t: NewTodo = decode(text) catch e => return "error {e.field} at {e.at}: {e.message}"
+    "ok {t.title} {t.qty}"
+}
+
+fn from_form(fields: [(str, str)]) -> str {
+    t: NewTodo = decode_form(fields) catch e => return "error {e.field} at {e.at}: {e.message}"
+    "ok {t.title} {t.qty}"
+}
+
+fn order(text: str) -> str {
+    o: Order = decode(text) catch e => return "error '{e.field}': {e.message}"
+    "ok {o.item} {o.count}"
+}
+
+fn main() {
+    post_form("title=Milk&qty=2")
+    post_form("title=Milk&qty=0")
+    post_form("title=+&qty=3")
+    print(from_json("""{"title": "Milk", "qty": 2}"""))
+    print(from_json("""{"title": "Milk", "qty": 0}"""))
+    print(from_json("""{"qty": 5, "title": "  "}"""))
+    print(from_form([("title", "Tea"), ("qty", "-1")]))
+    print(order("""{"item": "tea", "count": 0}"""))
+    print(order("""{"item": "tea", "count": 2}"""))
+}

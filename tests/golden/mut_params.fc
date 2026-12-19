@@ -90,7 +90,12 @@ fn main() {
     print(x, y)
 
     mut stock = {"pen": 2}
-    print(take(stock, "pen") catch -1, take(stock, "pen") catch -1, take(stock, "pen") catch -1, stock)
+    print(
+        take(stock, "pen") catch -1,
+        take(stock, "pen") catch -1,
+        take(stock, "pen") catch -1,
+        stock
+    )
 
     region scratch {
         mut inner = Counter(0, [])

@@ -12,3 +12,5 @@ error: `total` needs `T` to be Shape, and Circle isn't: there's no `fn area(Circ
 help: its `area` is `fn area(Circle) -> int`, which isn't `fn area(Circle) -> float`
 error: `total` needs `T` to be Shape, and int isn't: there's no `fn area(int) -> float`
 help: write it in the module that declares `Shape`
+error: `Holder` needs `T` to be Shape, and Circle isn't: there's no `fn area(Circle) -> float`
+help: its `area` is `fn area(Circle) -> int`, which isn't `fn area(Circle) -> float`

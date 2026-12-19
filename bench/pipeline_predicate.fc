@@ -1,5 +1,9 @@
 fn calculate(a: [int]) -> int {
-    return a.filter(it >= 0 and it < 100).map(it * 2 + 5).filter(it < 150).map(it * 3).reduce(0, (acc, x) => acc + x)
+    return a.filter(it >= 0 and it < 100)
+        .map(it * 2 + 5)
+        .filter(it < 150)
+        .map(it * 3)
+        .reduce(0, (acc, x) => acc + x)
 }
 
 fn main() {

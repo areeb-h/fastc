@@ -60,7 +60,10 @@ fn main() {
     print(wide("""{"k01":1,"k02":2,"k03":3,"k04":4,"k05":5,"k06":6,"k07":7,"k08":8,"k09":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15,"k16":16,"k17":17,"k02":0}"""))
     print(wide("""{"k01":1,"k02":2,"k03":3,"k04":4,"k05":5,"k06":6,"k07":7,"k08":8,"k09":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15,"k16":16,"k02":0}"""))
     print(encode(Renamed(first_name: "a\"b", n: 1)))
-    back: Renamed = decode("""{"first \"name\"":"x","n":2}""") catch e => Renamed(first_name: e.message, n: -1)
+    back: Renamed = decode("""{"first \"name\"":"x","n":2}""") catch e => Renamed(
+        first_name: e.message,
+        n: -1
+    )
     print(back.first_name, back.n)
     print(encode(Ints(a: -1, b: 0, c: 9223372036854775807)))
 }

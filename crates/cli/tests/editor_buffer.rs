@@ -175,3 +175,100 @@ fn check_of_a_library_file_needs_no_main() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     std::fs::remove_dir_all(alone).unwrap();
 }
+
+/// Frames LSP messages for `fastc lsp`'s stdin.
+fn lsp_frames(messages: &[String]) -> Vec<u8> {
+    messages.iter().flat_map(|m| format!("Content-Length: {}\r\n\r\n{m}", m.len()).into_bytes()).collect()
+}
+
+/// The `publishDiagnostics` bodies `fastc lsp` wrote, in order.
+fn lsp_published(stdout: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(stdout);
+    text.split("Content-Length: ").filter_map(|frame| frame.split_once("\r\n\r\n").map(|(_, body)| body.to_string()))
+        .filter(|body| body.contains("textDocument/publishDiagnostics")).collect()
+}
+
+/// B3.1: the language server checks every open file of a project as part
+/// of its module graph. A module file (exports, no `main`) gets no false
+/// "no `fn main()`" at 1:1, and its own real error is reported on it,
+/// at its span, not on the entry that imports it.
+#[test]
+fn language_server_reports_module_files_without_a_false_main_error() {
+    let dir = shop_project();
+    let uri = |p: &str| format!("file://{}", dir.join(p).display());
+    let open = |p: &str, text: &str| format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{}","languageId":"fastc","version":1,"text":{:?}}}}}}}"#,
+        uri(p), text);
+    let session = |cart: &str| {
+        let input = lsp_frames(&[
+            format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"rootUri":"file://{}","capabilities":{{}}}}}}"#, dir.display()),
+            r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#.into(),
+            open("shop/cart.fc", cart),
+            open("main.fc", &std::fs::read_to_string(dir.join("main.fc")).unwrap()),
+            r#"{"jsonrpc":"2.0","id":2,"method":"shutdown"}"#.into(),
+            r#"{"jsonrpc":"2.0","method":"exit"}"#.into(),
+        ]);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(&dir).arg("lsp")
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(&input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        lsp_published(&out.stdout)
+    };
+    let cart = std::fs::read_to_string(dir.join("shop/cart.fc")).unwrap();
+    let published = session(&cart);
+    assert!(!published.is_empty());
+    for body in &published {
+        assert!(body.contains(r#""diagnostics":[]"#), "{body}");
+        assert!(!body.contains("fn main()"), "{body}");
+    }
+    let broken = cart.replace("double(x)", "doubled(x)");
+    let published = session(&broken);
+    let on_cart: Vec<_> = published.iter().filter(|b| b.contains("shop/cart.fc")).collect();
+    let on_main: Vec<_> = published.iter().filter(|b| b.contains("/main.fc")).collect();
+    assert!(on_cart.iter().all(|b| b.contains("`doubled` is not a known function") && b.contains(r#""line":2"#)), "{on_cart:?}");
+    assert!(!on_cart.is_empty() && !on_main.is_empty());
+    assert!(on_main.iter().all(|b| b.contains(r#""diagnostics":[]"#)), "{on_main:?}");
+    assert!(published.iter().all(|b| !b.contains("fn main()")), "{published:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// B6.9: `fastc symbols` given a project's folder or its `fastc.toml`
+/// lists every module's own declarations, by module path, in the
+/// `fastc.symbols.v1` members; a module file named alone gives its own;
+/// an error in one module is reported with the modules that check.
+#[test]
+fn symbols_over_a_project_lists_every_module() {
+    let dir = shop_project();
+    for (cwd, target) in [(dir.clone(), "."), (dir.clone(), "fastc.toml"), (dir.join("shop"), "..")] {
+        let out = fastc_in(&cwd, &["symbols", target, "--json"]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{target}: {text}");
+        assert!(text.starts_with(r#"{"schema":"fastc.symbols.v1","status":"ok","project":"#), "{text}");
+        for module in ["main", "shop.cart", "shop.price", "shop.report"] {
+            assert!(text.contains(&format!(r#"{{"module":"{module}","file":""#)), "{module}: {text}");
+        }
+        assert!(text.contains(r#""file":"shop/price.fc","revision":"fnv1a64:"#), "{text}");
+        assert!(text.contains(r#""functions":[{"name":"double","line":1,"parameters":[{"name":"x","type":"int","borrow":false,"mut":false}],"return":"int","errors":null}]"#), "{text}");
+        // Each function is listed once, in its own module.
+        assert_eq!(text.matches(r#""name":"total""#).count(), 1, "{text}");
+        assert!(!text.contains("fcmod_") && !text.contains("InvalidUtf8"), "{text}");
+    }
+    // A module file alone: its own declarations, checked with its imports.
+    let out = fastc_in(&dir, &["symbols", "shop/cart.fc", "--json"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains(r#""functions":[{"name":"total","line":3"#) && !text.contains("double"), "{text}");
+    // Call graphs stay single-file.
+    let out = fastc_in(&dir, &["symbols", ".", "--json", "--name", "total", "--calls"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("FC_SYMBOLS_MODULES_UNSUPPORTED"));
+    // A module that doesn't check: its diagnostic, once, though three modules import it.
+    std::fs::write(dir.join("shop/price.fc"), "export fn double(x: int) -> int = x * two\n").unwrap();
+    let out = fastc_in(&dir, &["symbols", ".", "--json"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains(r#""status":"source_error""#) && text.contains("`two` is not defined"), "{text}");
+    assert_eq!(text.matches("`two` is not defined").count(), 1, "{text}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

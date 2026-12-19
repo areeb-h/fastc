@@ -1,0 +1,9 @@
+200 added Milk x2
+422 qty: must be at least 1
+422 title: a title can't be blank
+ok Milk 2
+error qty at 25: must be at least 1
+error title at 20: a title can't be blank
+error qty at 1: must be at least 1
+error '': an order needs items
+ok tea 2

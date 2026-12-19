@@ -20,6 +20,21 @@ pub(crate) struct Iface {
     pub name: String,
     pub module: usize,
     pub fns: Vec<IfaceFn>,
+    /// An operator constraint the compiler declares (ADR 0120), whose
+    /// function's parameters and result are the type itself.
+    pub op: Option<crate::operator::Op>,
+}
+
+impl Iface {
+    /// Function `m` for type `t`: an operator's takes and gives `t`.
+    pub(crate) fn fn_for(&self, m: usize, t: &Ty) -> IfaceFn {
+        let mut f = self.fns[m].clone();
+        if self.op.is_some() {
+            f.params.iter_mut().for_each(|p| *p = t.clone());
+            f.ret = t.clone();
+        }
+        f
+    }
 }
 
 impl Checker<'_> {
@@ -43,7 +58,7 @@ impl Checker<'_> {
             };
             fns.push(IfaceFn { name: f.name.clone(), params, ret, errs });
         }
-        self.ifaces.insert(id, Iface { name: name.to_string(), module, fns });
+        self.ifaces.insert(id, Iface { name: name.to_string(), module, fns, op: None });
     }
 
     /// The interface function `name` that type parameter `p`'s
@@ -57,7 +72,7 @@ impl Checker<'_> {
     pub(crate) fn call_iface(&mut self, cx: &mut FnCx, recv: HExpr, target: (usize, usize), name: &str, args: (&[Expr], &[Named]), span: Span) -> (HExprKind, Ty) {
         let (iface, method) = target;
         let (args, named) = args;
-        let f = self.ifaces[&iface].fns[method].clone();
+        let f = self.ifaces[&iface].fn_for(method, &recv.ty);
         let wrong = if let Some(n) = named.first() {
             self.err(n.span, format!("`.{name}()` takes its arguments by position"), "an interface's function is called with its arguments in order");
             true
@@ -99,7 +114,10 @@ impl Checker<'_> {
     }
 
     fn satisfies(&mut self, t: &Ty, iface: usize, owner: &str, param: &str, span: Span) -> bool {
-        let Iface { name: iname, module, fns } = self.ifaces[&iface].clone();
+        let Iface { name: iname, module, fns, op } = self.ifaces[&iface].clone();
+        if let (Some(op), false) = (op, matches!(t, Ty::Param(_))) {
+            return self.satisfies_op(t, op, owner, param, span);
+        }
         if let Ty::Param(q) = t {
             if q.ifaces.contains(&iface) {
                 return true;
@@ -150,7 +168,7 @@ impl Checker<'_> {
     }
 
     /// `fn area(Circle) -> int`: function `i`'s signature, for a message.
-    fn signature_text(&self, i: usize, name: &str) -> String {
+    pub(crate) fn signature_text(&self, i: usize, name: &str) -> String {
         let sig = &self.sigs[i];
         let ps = sig.params.iter().map(|(_, t)| t.name()).collect::<Vec<_>>().join(", ");
         let ret = match self.call_ty(i) {
@@ -187,9 +205,10 @@ impl Checker<'_> {
     }
 
     /// Checks the conformance that types named in declarations needed,
-    /// now that every function is known.
+    /// now that every function is known; types named later, in bodies,
+    /// are checked where they are named.
     pub(crate) fn check_pending_conformance(&mut self) {
-        for (t, p, owner, span, module) in std::mem::take(&mut self.pending_conformance) {
+        for (t, p, owner, span, module) in self.pending_conformance.take().unwrap_or_default() {
             self.current_module = module;
             self.satisfies_all(&t, &p, &owner, span);
         }

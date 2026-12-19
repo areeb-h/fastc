@@ -15,7 +15,13 @@ fn order(db: Db, r: Request) -> Response fails FormError {
 fn routes() -> [Route[Db, FormError]] = [post("/orders", order)]
 
 fn send(body: str) {
-    r = Request(method: "POST", path: "/orders", query: "", headers: [("content-type", "application/x-www-form-urlencoded")], body: body.bytes())
+    r = Request(
+        method: "POST",
+        path: "/orders",
+        query: "",
+        headers: [("content-type", "application/x-www-form-urlencoded")],
+        body: body.bytes()
+    )
     res = handle(routes(), Db(n: 1), e => problem(400, "`{e.field}`: {e.message}"), r)
     print(res.status, res.body.to_str() catch "")
 }

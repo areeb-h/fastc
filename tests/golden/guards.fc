@@ -12,7 +12,11 @@ fn by_token(db: Db, token: Bearer) -> Viewer fails AuthError | Missing {
     if token.token.reveal() != "ada" and token.token.reveal() != "bob" {
         fail Unauthorized
     }
-    Viewer(db: db, name: token.token.reveal(), role: if token.token.reveal() == "ada" then Admin else Member)
+    Viewer(
+        db: db,
+        name: token.token.reveal(),
+        role: if token.token.reveal() == "ada" then Admin else Member
+    )
 }
 
 fn by_session(db: Db, session: Cookie) -> Viewer fails AuthError {
@@ -61,7 +65,12 @@ fn described() -> [Route[Db, Missing]] = [
 fn respond(e: Missing) -> Response = problem(404, "No task {e.id}")
 
 fn ask(method: str, path: str, headers: [(str, str)] = []) {
-    res = handle(app(), Db(name: "main"), respond, Request(method: method, path: path, query: "", headers: headers, body: []))
+    res = handle(
+        app(),
+        Db(name: "main"),
+        respond,
+        Request(method: method, path: path, query: "", headers: headers, body: [])
+    )
     challenge = res.headers.find(it.0 == "www-authenticate") catch ("", "-")
     body = res.body.to_str() catch "?"
     print(method, path, res.status, challenge.1, if body == "" then "(empty)" else body)

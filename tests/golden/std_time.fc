@@ -42,12 +42,28 @@ fn main() {
     ] {
         print(d.nanos, d.text())
     }
-    print(milliseconds(-1999).as_millis(), milliseconds(-1999).as_micros(), milliseconds(1999).as_seconds(), hours(1).minus(minutes(1)).text())
+    print(
+        milliseconds(-1999).as_millis(),
+        milliseconds(-1999).as_micros(),
+        milliseconds(1999).as_seconds(),
+        hours(1).minus(minutes(1)).text()
+    )
 
     # The wall clock's text, both ways.
-    print(from_unix_seconds(0).rfc3339(), from_unix_millis(-1).rfc3339(), from_unix_millis(1).rfc3339())
-    print(Time(unix_nanos: 1000).rfc3339(), Time(unix_nanos: 1).rfc3339(), from_unix_seconds(951782400).rfc3339())
-    print(Time(unix_nanos: -9223372036854775807 - 1).rfc3339(), Time(unix_nanos: 9223372036854775807).rfc3339())
+    print(
+        from_unix_seconds(0).rfc3339(),
+        from_unix_millis(-1).rfc3339(),
+        from_unix_millis(1).rfc3339()
+    )
+    print(
+        Time(unix_nanos: 1000).rfc3339(),
+        Time(unix_nanos: 1).rfc3339(),
+        from_unix_seconds(951782400).rfc3339()
+    )
+    print(
+        Time(unix_nanos: -9223372036854775807 - 1).rfc3339(),
+        Time(unix_nanos: 9223372036854775807).rfc3339()
+    )
     show("1985-04-12T23:20:50.52Z")
     show("1996-12-19T16:39:57-08:00")
     show("1990-12-31T23:59:59z")
@@ -87,7 +103,12 @@ fn main() {
     fields(DateTime(year: 2026, month: 1, day: 1, nanosecond: 1000000000))
     fields(DateTime(year: 1600, month: 1, day: 1))
     fields(DateTime(year: 1677, month: 1, day: 1))
-    print(t.plus(hours(24)).rfc3339(), t.minus(seconds(1)).unix_seconds(), from_unix_millis(-1).unix_millis(), from_unix_millis(-1).unix_seconds())
+    print(
+        t.plus(hours(24)).rfc3339(),
+        t.minus(seconds(1)).unix_seconds(),
+        from_unix_millis(-1).unix_millis(),
+        from_unix_millis(-1).unix_seconds()
+    )
 
     # The clocks: what holds on any machine.
     start = monotonic()
@@ -95,7 +116,12 @@ fn main() {
     took = elapsed(start)
     print("slept at least 20ms:", took.nanos >= 20000000, "and under 2s:", took.nanos < 2000000000)
     deadline = start.plus(hours(1))
-    print("an hour left:", deadline.remaining().as_seconds() > 3500.0, "a passed deadline:", start.remaining().nanos == 0)
+    print(
+        "an hour left:",
+        deadline.remaining().as_seconds() > 3500.0,
+        "a passed deadline:",
+        start.remaining().nanos == 0
+    )
     later = monotonic()
     print("monotonic never goes back:", later.since(start).nanos >= took.nanos)
     sleep(seconds(-1))

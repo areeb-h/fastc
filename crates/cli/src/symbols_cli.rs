@@ -2,6 +2,9 @@
 use fastc_check::hir::{HExprKind, HProgram, Ty};
 use std::collections::BTreeSet;
 
+#[path = "symbols_project.rs"]
+mod symbols_project;
+
 pub(crate) fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
@@ -91,20 +94,39 @@ fn generic_entry(p: &HProgram, g: &fastc_check::hir::HGeneric) -> String {
     let errors = g.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
     let type_params = g.generics.iter().map(|t| {
         let bounds = fastc_check::hir::bound::names(t.bounds).into_iter().map(quote)
-            .chain(t.ifaces.iter().filter_map(|&i| p.types.get(i)).map(|ty| quote(&ty.name))).collect::<Vec<_>>().join(",");
+            .chain(t.ifaces.iter().filter_map(|&i| fastc_check::operator::Op::of_id(i).map(|o| o.constraint().to_string()).or_else(|| p.types.get(i).map(|ty| ty.name.clone()))).map(|n| quote(&n))).collect::<Vec<_>>().join(",");
         format!("{{\"name\":{},\"bounds\":[{bounds}]}}", quote(&t.name))
     }).collect::<Vec<_>>().join(",");
     format!("{{\"name\":{},\"line\":{},\"type_parameters\":[{type_params}],\"parameters\":[{params}],\"return\":{},\"errors\":{errors}}}",
         quote(&g.name), g.line, quote(&g.ret.name()))
 }
 
+/// One module of a checked module graph: the declared functions and the
+/// types that are its own, by index, with each function's name as
+/// declared (the graph's HIR names are mangled).
+pub(crate) struct Scope {
+    pub fn_names: Vec<Option<String>>,
+    pub types: Vec<bool>,
+}
+
 fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected: Option<&str>, related: bool, extra: BTreeSet<usize>) -> String {
+    projection_scoped(p, include_locals, tests, selected, related, extra, None)
+}
+
+pub(crate) fn projection_scoped(p: &HProgram, include_locals: bool, tests: &str, selected: Option<&str>, related: bool, extra: BTreeSet<usize>, scope: Option<&Scope>) -> String {
     let mut ids = if related { selected.map(|name| related_types(p, name, include_locals)).unwrap_or_default() } else { BTreeSet::new() };
     ids.extend(extra);
     // Declared functions only: copies of generic functions (ADR 0058) and
     // functions the compiler makes come after them, and a generic
     // function's own entry is empty, so it is shown as declared.
-    let functions = p.fns.iter().enumerate().take(p.declared).filter(|(_, f)| selected.is_none_or(|name| f.name == name)).filter(|(_, f)| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name) && !fastc_syntax::defaults::is_default_function(&f.name)).map(|(index, f)| {
+    let name_of = |index: usize, f: &'_ fastc_check::hir::HFn| -> Option<String> {
+        match scope {
+            Some(scope) => scope.fn_names.get(index).cloned().flatten(),
+            None => Some(f.name.clone()),
+        }
+    };
+    let functions = p.fns.iter().enumerate().take(p.declared).filter_map(|(index, f)| Some((index, f, name_of(index, f)?)))
+        .filter(|(_, _, name)| selected.is_none_or(|s| name == s)).filter(|(_, f, name)| f.instance == 0 && !fastc_syntax::testing::is_test_function(name) && !fastc_syntax::defaults::is_default_function(name)).map(|(index, f, name)| {
         if let Some(g) = p.generics.iter().find(|g| g.index == index) {
             return generic_entry(p, g);
         }
@@ -126,10 +148,11 @@ fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected:
             }).collect::<Vec<_>>().join(",");
             format!(",\"locals\":[{entries}]")
         } else { String::new() };
-        format!("{{\"name\":{},\"line\":{},\"parameters\":[{}],\"return\":{},\"errors\":{}{locals}}}", quote(&f.name), f.line, params, quote(&f.ret.name()), errors)
+        format!("{{\"name\":{},\"line\":{},\"parameters\":[{}],\"return\":{},\"errors\":{}{locals}}}", quote(&name), f.line, params, quote(&f.ret.name()), errors)
     }).collect::<Vec<_>>().join(",");
     // A generic type is shown once, as declared, not once per copy.
     let types = p.types.iter().enumerate().filter(|(_, t)| t.copy_of.is_none())
+        .filter(|(i, _)| scope.is_none_or(|s| s.types.get(*i).copied().unwrap_or(false)))
         .filter(|(i, t)| ids.contains(i) || selected.is_none_or(|name| t.name == name)).map(|(i, t)| {
         let variants = t.variants.iter().map(|v| format!("{{\"name\":{},\"fields\":[{}]}}", quote(&v.name), fields(v.fields.iter().map(|(n,t)| (n.as_str(),t))))).collect::<Vec<_>>().join(",");
         // A `table` record (ADR 0083 section 10) names its table.
@@ -137,7 +160,7 @@ fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected:
             format!(",\"table\":{{\"database\":{},\"name\":{},\"key\":{}}}", quote(&r.database), quote(&r.table), quote(&r.key)));
         format!("{{\"name\":{},\"sum\":{},\"variants\":[{}]{table}}}", quote(&t.name), t.sum, variants)
     }).collect::<Vec<_>>().join(",");
-    let predicates = p.predicates.iter().filter(|d| selected.is_none_or(|name| d.name == name)).map(|d| {
+    let predicates = p.predicates.iter().filter(|d| d.module == 0 && selected.is_none_or(|name| d.name == name)).map(|d| {
         let params = fields(d.params.iter().map(|(n, t)| (n.as_str(), t)));
         let database = d.database.as_deref().map_or_else(|| "null".to_string(), quote);
         format!("{{\"name\":{},\"line\":{},\"parameters\":[{params}],\"database\":{database}}}", quote(&d.name), d.line)
@@ -351,20 +374,28 @@ fn call_type_ids(p: &HProgram, functions: &BTreeSet<usize>, locals: bool) -> BTr
 }
 
 // A portable change detector, not a cryptographic identity or authorization token.
-fn revision(src: &str) -> String {
+pub(crate) fn revision(src: &str) -> String {
     let hash = src.bytes().fold(0xcbf29ce484222325u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
     });
     format!("fnv1a64:{hash:016x}:{}", src.len())
 }
 
-fn failure(status: &str, code: &str) {
+pub(crate) fn failure(status: &str, code: &str) {
     println!("{{\"schema\":\"fastc.symbols.v1\",\"status\":{},\"error_code\":{}}}", quote(status), quote(code));
 }
 
 // Budget includes the newline and the complete encoded response.
-fn fits_budget(response: &str, budget: Option<usize>) -> bool {
+pub(crate) fn fits_budget(response: &str, budget: Option<usize>) -> bool {
     budget.is_none_or(|n| response.len() < n)
+}
+
+/// A file's tests as `fastc.symbols.v1` lists them, from its parsed source.
+pub(crate) fn tests_json(src: &str, program: &fastc_syntax::ast::Program) -> String {
+    program.tests.iter().map(|t| format!("{{\"name\":{},\"line\":{},\"panics\":{},\"cases\":{}}}",
+        quote(&t.name), 1 + src[..t.name_span.start as usize].matches('\n').count(),
+        t.panics.as_deref().map_or_else(|| "null".into(), quote),
+        t.cases.as_ref().map_or_else(|| "null".into(), |c| c.items.len().to_string()))).collect::<Vec<_>>().join(",")
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -389,20 +420,39 @@ pub fn run(args: &[String]) -> i32 {
     if flag != "--json" || file.starts_with('-') || (calls && selected.is_none()) {
         failure("invocation_error", "FC_INVALID_SYMBOLS_ARGUMENTS"); return 2;
     }
+    // A directory or a `fastc.toml`: every module of the project (6.9).
+    let target = std::path::Path::new(file);
+    if target.is_dir() || target.file_name().is_some_and(|n| n == "fastc.toml") {
+        if calls || related {
+            failure("invocation_error", "FC_SYMBOLS_MODULES_UNSUPPORTED"); return 2;
+        }
+        return symbols_project::run_project(target, include_locals, selected, budget);
+    }
     let (path, src) = match super::read_source(file) {
         Ok(x) => x,
         Err(_) => { failure("io_error", "FC_SOURCE_READ_FAILED"); return 3; }
     };
     let rev = revision(&src);
     let mut parsed = fastc_syntax::parser::parse_module(&src);
-    let tests = parsed.0.tests.iter().map(|t| format!("{{\"name\":{},\"line\":{},\"panics\":{},\"cases\":{}}}",
-        quote(&t.name), 1 + src[..t.name_span.start as usize].matches('\n').count(),
-        t.panics.as_deref().map_or_else(|| "null".into(), quote),
-        t.cases.as_ref().map_or_else(|| "null".into(), |c| c.items.len().to_string()))).collect::<Vec<_>>().join(",");
-    fastc_syntax::testing::include(&mut parsed.0);
+    let tests = tests_json(&src, &parsed.0);
     if super::has_modules(&parsed) {
-        failure("invocation_error", "FC_SYMBOLS_MODULES_UNSUPPORTED"); return 2;
+        // A module file (6.9): its own declarations, checked with what it
+        // imports. Call graphs and related types stay single-file.
+        if calls || related {
+            failure("invocation_error", "FC_SYMBOLS_MODULES_UNSUPPORTED"); return 2;
+        }
+        let (code, members) = match symbols_project::module_members(&path, &src, parsed, include_locals, selected) {
+            Ok(members) => (0, format!("{{\"status\":\"ok\",\"revision\":{},\"schema\":\"fastc.symbols.v1\",{members}}}", quote(&rev))),
+            Err(diagnostics) => (1, format!("{{\"schema\":\"fastc.symbols.v1\",\"status\":\"source_error\",\"revision\":{},\"diagnostics\":[{}]}}", quote(&rev), diagnostics.join(","))),
+        };
+        if !fits_budget(&members, budget) {
+            eprintln!("error: semantic context exceeds byte budget");
+            return 2;
+        }
+        println!("{members}");
+        return code;
     }
+    fastc_syntax::testing::include(&mut parsed.0);
     let sf = fastc_syntax::SourceFile::new(path, src);
     match super::check_parsed(&sf, parsed) {
         Ok(p) => {
@@ -592,4 +642,14 @@ fn symbols_show_generic_functions_and_types_as_declared() {
     assert_eq!(out.matches("{\"name\":\"Pair\",\"sum\"").count(), 1, "{out}");
     let out = projection_selected(&p, false, "", Some("swap"), true);
     assert!(out.contains("\"types\":[{\"name\":\"Pair\""), "{out}");
+}
+
+#[test]
+fn symbols_name_operator_constraints() {
+    // ADR 0120: the compiler's own interfaces are named like declared ones.
+    let src = "fn sum[T: Add + Neg + Show](xs: [T], zero: T) -> T = -xs.reduce(zero, (a, b) => a + b)\nfn main() {\n    print(sum([1, 2], 0))\n}\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let out = projection(&p, false, "");
+    assert!(out.contains("\"type_parameters\":[{\"name\":\"T\",\"bounds\":[\"Show\",\"Add\",\"Neg\"]}]"), "{out}");
 }

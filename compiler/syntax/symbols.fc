@@ -20,7 +20,15 @@ export type Def(name: str, start: int, end: int, sum: bool, variants: [str])
 # their spans, and the declaration's span.
 # `bound` is what each name binds here, its alias or itself, and `alias`
 # a whole module's `as` name, "" for none (ADR 0116).
-export type ImportInfo(segments: [str], whole: bool, names: [(str, int, int)], start: int, end: int, bound: [(str, int, int)], alias: (str, int, int))
+export type ImportInfo(
+    segments: [str],
+    whole: bool,
+    names: [(str, int, int)],
+    start: int,
+    end: int,
+    bound: [(str, int, int)],
+    alias: (str, int, int)
+)
 
 # `export fn …` (kind 0), `export type …` (kind 1) or `export const …`
 # (kind 2), spanning the whole declaration.
@@ -29,11 +37,23 @@ export type ExportInfo(kind: int, name: str, start: int, end: int)
 # What resolution reads of a module. `dependencies` holds one module per
 # import, in source order.
 # `consts` are its `const` declarations (ADR 0116), definitions of kind 2.
-export type ModuleInfo(path: str, fns: [Def], types: [Def], imports: [ImportInfo], exports: [ExportInfo], dependencies: [int], consts: [Def])
+export type ModuleInfo(
+    path: str,
+    fns: [Def],
+    types: [Def],
+    imports: [ImportInfo],
+    exports: [ExportInfo],
+    dependencies: [int],
+    consts: [Def]
+)
 
 # The hidden function for the default of parameter or field `index` of
 # `owner`; `nth` tells apart the functions of one module sharing a name.
-export fn default_function(owner: str, nth: int, index: int) -> str = if nth == 0 then "__default_{owner}__{index}" else "__default_{owner}__{nth}__{index}"
+export fn default_function(
+    owner: str,
+    nth: int,
+    index: int
+) -> str = if nth == 0 then "__default_{owner}__{index}" else "__default_{owner}__{nth}__{index}"
 
 fn kid(p: Parser, n: Node, i: int) -> Node = p.nodes[p.kids[n.first + i]]
 
@@ -41,11 +61,25 @@ fn text(src: str, n: Node) -> str = src[n.start..n.end]
 
 # A hidden function for each parameter of `params` (FParam nodes, as
 # children `from..from + count` of `holder`) that has a default.
-fn add_defaults(p: Parser, holder: Node, from: int, count: int, owner: str, nth: int, out: mut [Def]) {
+fn add_defaults(
+    p: Parser,
+    holder: Node,
+    from: int,
+    count: int,
+    owner: str,
+    nth: int,
+    out: mut [Def]
+) {
     for i in 0..count {
         fp = kid(p, holder, from + i)
         if kid(p, fp, 1).kind != Missing {
-            out.push(Def(name: default_function(owner, nth, i), start: fp.start, end: fp.end, sum: false, variants: []))
+            out.push(Def(
+                name: default_function(owner, nth, i),
+                start: fp.start,
+                end: fp.end,
+                sum: false,
+                variants: []
+            ))
         }
     }
 }
@@ -66,13 +100,24 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
             if inner.kind == View {
                 return none
             }
-            exports.push(ExportInfo(kind: d.a, name: src[inner.a..inner.b], start: d.start, end: d.end))
+            exports.push(ExportInfo(
+                kind: d.a,
+                name: src[inner.a..inner.b],
+                start: d.start,
+                end: d.end
+            ))
             d = inner
         }
         match d.kind {
             Fn => fn_nodes.push(d)
             TypeDecl => type_nodes.push(d)
-            TopConst => consts.push(Def(name: src[d.a..d.b], start: d.a, end: d.b, sum: false, variants: []))
+            TopConst => consts.push(Def(
+                name: src[d.a..d.b],
+                start: d.a,
+                end: d.b,
+                sum: false,
+                variants: []
+            ))
             View => return none
             Import => {
                 mut segments: [str] = []
@@ -92,7 +137,15 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
                     a = kid(p, d, d.count - 1)
                     alias = (text(src, a), a.start, a.end)
                 }
-                imports.push(ImportInfo(segments: segments, whole: d.value == 0, names: names, start: d.start, end: d.end, bound: bound, alias: alias))
+                imports.push(ImportInfo(
+                    segments: segments,
+                    whole: d.value == 0,
+                    names: names,
+                    start: d.start,
+                    end: d.end,
+                    bound: bound,
+                    alias: alias
+                ))
             }
             _ => {}
         }
@@ -110,7 +163,13 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
                 variants.push(text(src, kid(p, body, v)))
             }
         }
-        types.push(Def(name: src[t.a..t.b], start: t.a, end: t.b, sum: body.kind == Sum, variants: variants))
+        types.push(Def(
+            name: src[t.a..t.b],
+            start: t.a,
+            end: t.b,
+            sum: body.kind == Sum,
+            variants: variants
+        ))
     }
     # The defaults, functions first and then types (defaults.rs).
     mut defaults: [Def] = []
@@ -134,7 +193,15 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
         }
     }
     fns.append(defaults)
-    ModuleInfo(path: path, fns: fns, types: types, imports: imports, exports: exports, dependencies: [], consts: consts)
+    ModuleInfo(
+        path: path,
+        fns: fns,
+        types: types,
+        imports: imports,
+        exports: exports,
+        dependencies: [],
+        consts: consts
+    )
 }
 
 # A definition in a graph: its module, kind (0 function, 1 type, 2
@@ -145,7 +212,16 @@ export type Binding = Definition(id: DefId) | Module(target: int)
 
 # One module's names. Each map has a list of its keys beside it in the
 # order they were added; callers that want Rust's order sort them.
-export type Table(local: {str: DefId}, local_names: [str], overloads: {str: [DefId]}, overload_names: [str], exports: {str: DefId}, export_names: [str], imports: {str: Binding}, import_names: [str])
+export type Table(
+    local: {str: DefId},
+    local_names: [str],
+    overloads: {str: [DefId]},
+    overload_names: [str],
+    exports: {str: DefId},
+    export_names: [str],
+    imports: {str: Binding},
+    import_names: [str]
+)
 
 export type ResolveError(module: int, start: int, end: int, message: str, help: str)
 
@@ -153,7 +229,19 @@ export type ResolveError(module: int, start: int, end: int, message: str, help: 
 # names (ADR 0041).
 export fn builtin_functions() -> [str] = ["print", "eprint", "panic"]
 
-fn fail_at(module: int, start: int, end: int, message: str, help: str) -> ResolveError = ResolveError(module: module, start: start, end: end, message: message, help: help)
+fn fail_at(
+    module: int,
+    start: int,
+    end: int,
+    message: str,
+    help: str
+) -> ResolveError = ResolveError(
+    module: module,
+    start: start,
+    end: end,
+    message: message,
+    help: help
+)
 
 fn sorted(names: [str]) -> [str] = names.sort_by(n => n)
 
@@ -191,7 +279,13 @@ export fn resolve(modules: [ModuleInfo]) -> [Table] fails ResolveError {
                 members.push(id)
                 overloads[d.name] = members
             } else {
-                fail fail_at(module, d.start, d.end, "`{d.name}` is defined twice", "rename one of them")
+                fail fail_at(
+                    module,
+                    d.start,
+                    d.end,
+                    "`{d.name}` is defined twice",
+                    "rename one of them"
+                )
             }
         }
         mut exported: {str: int} = {}
@@ -222,10 +316,25 @@ export fn resolve(modules: [ModuleInfo]) -> [Table] fails ResolveError {
                     start = e.start
                     end = e.end
                 }
-                fail fail_at(module, start, end, "only some of the functions named `{name}` are exported", "functions sharing a name are exported together: export every `{name}`, or none")
+                fail fail_at(
+                    module,
+                    start,
+                    end,
+                    "only some of the functions named `{name}` are exported",
+                    "functions sharing a name are exported together: export every `{name}`, or none"
+                )
             }
         }
-        tables.push(Table(local: local, local_names: local_names, overloads: overloads, overload_names: overload_names, exports: exports, export_names: export_names, imports: {}, import_names: []))
+        tables.push(Table(
+            local: local,
+            local_names: local_names,
+            overloads: overloads,
+            overload_names: overload_names,
+            exports: exports,
+            export_names: export_names,
+            imports: {},
+            import_names: []
+        ))
     }
     for module in 0..modules.count() {
         m = modules[module]
@@ -244,7 +353,13 @@ export fn resolve(modules: [ModuleInfo]) -> [Table] fails ResolveError {
             mut bindings: [(str, int, int, Binding, bool)] = []
             if imp.whole {
                 if imp.alias.0 == "" {
-                    bindings.push((imp.segments[imp.segments.count() - 1], imp.start, imp.end, Module(target), false))
+                    bindings.push((
+                        imp.segments[imp.segments.count() - 1],
+                        imp.start,
+                        imp.end,
+                        Module(target),
+                        false
+                    ))
                 } else {
                     bindings.push((imp.alias.0, imp.alias.1, imp.alias.2, Module(target), true))
                 }
@@ -256,7 +371,13 @@ export fn resolve(modules: [ModuleInfo]) -> [Table] fails ResolveError {
                         fail fail_at(module, s, e, message, help)
                     }
                     (bound, bs, be) = imp.bound[k]
-                    bindings.push((bound, bs, be, Definition(target_table.exports[name]), bound_differs(imp, k)))
+                    bindings.push((
+                        bound,
+                        bs,
+                        be,
+                        Definition(target_table.exports[name]),
+                        bound_differs(imp, k)
+                    ))
                 }
             }
             mut table = tables[module]
@@ -266,18 +387,42 @@ export fn resolve(modules: [ModuleInfo]) -> [Table] fails ResolveError {
                     fail fail_at(module, s, e, "this import would hide the builtin `{name}`", help)
                 }
                 if name in table.local {
-                    fail fail_at(module, s, e, "`{name}` is imported from {path} but also defined here", "rename the definition, import it under another name with `as`, or import the module whole and write the qualified name")
+                    fail fail_at(
+                        module,
+                        s,
+                        e,
+                        "`{name}` is imported from {path} but also defined here",
+                        "rename the definition, import it under another name with `as`, or import the module whole and write the qualified name"
+                    )
                 }
                 if name in origins {
-                    fail fail_at(module, s, e, "`{name}` is imported from both {origins[name]} and {path}", "import one of them under another name with `as`, or import one of the modules whole and write the qualified name")
+                    fail fail_at(
+                        module,
+                        s,
+                        e,
+                        "`{name}` is imported from both {origins[name]} and {path}",
+                        "import one of them under another name with `as`, or import one of the modules whole and write the qualified name"
+                    )
                 }
                 # One module, or one export, under two names (ADR 0116).
                 for earlier in sorted(table.import_names) {
                     if same_binding(table.imports[earlier], binding) {
                         if imp.whole {
-                            fail fail_at(module, s, e, "{path} is already imported whole, as `{earlier}`", "import a module whole once, under one name")
+                            fail fail_at(
+                                module,
+                                s,
+                                e,
+                                "{path} is already imported whole, as `{earlier}`",
+                                "import a module whole once, under one name"
+                            )
                         }
-                        fail fail_at(module, s, e, "this export of {path} is already imported, as `{earlier}`", "import each name once, under one name")
+                        fail fail_at(
+                            module,
+                            s,
+                            e,
+                            "this export of {path} is already imported, as `{earlier}`",
+                            "import each name once, under one name"
+                        )
                     }
                 }
                 origins[name] = path
@@ -303,7 +448,13 @@ fn same_binding(a: Binding, b: Binding) -> bool = match (a, b) {
 }
 
 # Why `name` can't be imported from `path`, and what to write instead.
-fn not_importable(modules: [ModuleInfo], target: int, table: Table, path: str, name: str) -> (str, str) {
+fn not_importable(
+    modules: [ModuleInfo],
+    target: int,
+    table: Table,
+    path: str,
+    name: str
+) -> (str, str) {
     file = source_name(path, modules[target].path)
     for t in modules[target].types {
         if t.sum and name in t.variants {
@@ -322,7 +473,13 @@ export type LookupError = InvalidModule | UnknownName | NotModule | NotExported 
 # A module-level name, plain (`qualifier` empty) or qualified by an
 # imported module, of the kind wanted. Lexical locals come first, in the
 # checker.
-export fn lookup(tables: [Table], module: int, qualifier: str, name: str, kind: int) -> DefId fails LookupError {
+export fn lookup(
+    tables: [Table],
+    module: int,
+    qualifier: str,
+    name: str,
+    kind: int
+) -> DefId fails LookupError {
     if module < 0 or module >= tables.count() {
         fail InvalidModule
     }

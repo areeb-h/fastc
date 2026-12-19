@@ -6,7 +6,10 @@ type Row(n: int, s: str, b: bool, x: float?, raw: [byte], small: i16, opt: str?)
 
 fn main() {
     db = open(":memory:") catch e => panic("{e}")
-    exec(db, "CREATE TABLE t (n INTEGER, s TEXT, b INTEGER, x REAL, raw BLOB, small INTEGER, opt TEXT)") catch e => panic("{e}")
+    exec(
+        db,
+        "CREATE TABLE t (n INTEGER, s TEXT, b INTEGER, x REAL, raw BLOB, small INTEGER, opt TEXT)"
+    ) catch e => panic("{e}")
     mut calls: [str] = []
     token: Secret[str] = Secret(value: "s3cret")
     raw: [byte] = [1, 2, 3]
@@ -19,7 +22,10 @@ fn main() {
     }
     calls.push("after")
     changed = run(db, q) catch e => panic("{e}")
-    rows: [Row] = all(db, sql { SELECT n, s, b, x, raw, small, opt FROM t WHERE s = 's3cret' AND '}' = '}' }) catch e => panic("{e}")
+    rows: [Row] = all(
+        db,
+        sql { SELECT n, s, b, x, raw, small, opt FROM t WHERE s = 's3cret' AND '}' = '}' }
+    ) catch e => panic("{e}")
     r = rows[0]
     print(changed, r.n, r.s, r.b, r.x catch -1.0, r.raw.count(), r.small, r.opt catch "null")
     sql = true

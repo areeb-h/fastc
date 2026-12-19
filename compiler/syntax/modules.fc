@@ -150,7 +150,11 @@ export fn dependency_order(edges: [[int]], limits: GraphLimits) -> [int] fails G
 
 # Which modules a change reaches: the changed ones and every module that
 # imports one of them, directly or not.
-export fn affected_modules(edges: [[int]], changed: [bool], limits: GraphLimits) -> [bool] fails GraphError {
+export fn affected_modules(
+    edges: [[int]],
+    changed: [bool],
+    limits: GraphLimits
+) -> [bool] fails GraphError {
     order = dependency_order(edges, limits)?
     if changed.count() != edges.count() {
         fail Budget

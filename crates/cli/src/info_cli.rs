@@ -267,6 +267,28 @@ fn the_guide_starts_with_its_task_router() {
     }
 }
 
+/// B5.1: the small app path opens the guide, and every recipe, topic and
+/// std module it names exists, so a reader can follow it without the rest.
+#[test]
+fn the_small_app_path_opens_the_guide_and_names_what_exists() {
+    let start = agent_topic("start").unwrap();
+    let path = start.split("\n\n").next().unwrap();
+    assert!(path.contains("Small app path") && path.contains("Skip for apps"), "{path}");
+    assert!(AGENT_GUIDE.find("Small app path").unwrap() < 1000, "the path is the first thing after the guide's preface");
+    let words: Vec<&str> = path.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).filter(|w| !w.is_empty()).collect();
+    for pair in words.windows(2) {
+        match pair {
+            ["topic", name] => assert!(agent_topic(name).is_some(), "topic {name}"),
+            ["recipe", name] => assert!(RECIPES.iter().any(|(id, _)| id == name), "recipe {name}"),
+            [_, name] if name.starts_with("std.") => assert!(super::std_docs::module_source(name).is_some(), "{name}"),
+            _ => {}
+        }
+    }
+    for name in ["route_tests", "cli_options", "transfer"] {
+        assert!(path.contains(&format!("`{name}`")) && RECIPES.iter().any(|(id, _)| *id == name), "recipe {name}");
+    }
+}
+
 #[test]
 fn agent_topics_are_present_and_bounded() {
     for (id, heading) in TOPICS {
