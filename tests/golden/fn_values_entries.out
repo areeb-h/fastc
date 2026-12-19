@@ -1,0 +1,17 @@
+[7, 12, -6, 36, 106, 13, 18, 13]
+8 101 81
+/n 6 Route(path: "/n", handler: fn(int) -> int)
+7
+104
+0
+hi!
+quiet hi
+entries
+2
+hi/100
+12 1
+13 1
+2 1
+1200 1
+1212 2
+[true, false, true, true]

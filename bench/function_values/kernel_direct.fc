@@ -1,0 +1,21 @@
+# ADR 0008 exit check, kernel: the step function called by name in the
+# inner loop. Compare kernel_value.fc, the same loop through a stored value.
+import std.process
+
+type Kernel(name: str, step: fn(int) -> int)
+
+fn step(x: int) -> int = ((x ^ 40503) * 9 + (x >> 3)) & 1048575
+
+fn run(n: int) -> int {
+    mut acc = 1
+    for i in 0..n {
+        acc = step(acc + (i & 255))
+    }
+    acc
+}
+
+fn main() {
+    argv = process.args() catch []
+    n = if argv.count() > 0 then argv[0].to_int() catch 0 else 200000000
+    print(run(n))
+}

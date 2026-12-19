@@ -187,7 +187,7 @@ impl Gen<'_> {
         }
         let anon = self.anon.borrow().list.clone();
 
-        let mut out = String::new();
+        let mut out = self.entry_typedef();
         for t in &users {
             let _ = writeln!(out, "typedef struct {0}_t {0}_t;", t.c);
         }
@@ -202,11 +202,20 @@ impl Gen<'_> {
         for n in nodes.collect::<Vec<_>>() {
             self.define(n, &anon, &mut done_user, &mut done_anon, &mut out);
         }
-        for t in &users {
-            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", t.c);
+        // A function value holding its entry holds, in a zero value, an
+        // entry that is never called rather than NULL (dispatch.rs).
+        for &id in &ids {
+            if let Some(p) = self.zero_entry_prototype(id) {
+                let _ = writeln!(out, "{p}");
+            }
+        }
+        for (&id, t) in ids.iter().zip(&users) {
+            let zero = self.zero_init_user(id).unwrap_or_else(|| "{ 0 }".into());
+            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {zero};", t.c);
         }
         for t in anon.iter().filter(|t| !matches!(t, Ty::Fail(..))) {
-            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", self.anon(t));
+            let zero = self.zero_init(t).unwrap_or_else(|| "{ 0 }".into());
+            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {zero};", self.anon(t));
         }
         // Release and retain call each other's, in any order.
         let names = users.iter().map(|t| t.c.clone()).chain(anon.iter().filter(|t| !matches!(t, Ty::Fail(..))).map(|t| self.anon(t)));
@@ -298,9 +307,12 @@ impl Gen<'_> {
             return;
         }
         let tag = ("uint32_t".to_string(), "tag".to_string());
+        // A function value's entry, beside its tag (dispatch.rs).
+        let id = self.prog.types.iter().position(|x| x.c == t.c).expect("a program type");
+        let head: Vec<(String, String)> = std::iter::once(tag).chain(self.entry_member(id)).collect();
         let with_fields: Vec<&HVariant> = t.variants.iter().filter(|v| !v.fields.is_empty()).collect();
         if with_fields.is_empty() {
-            padded_struct(out, &format!("{}_t", t.c), &[tag]);
+            padded_struct(out, &format!("{}_t", t.c), &head);
             return;
         }
         let mut members = Vec::new();
@@ -310,7 +322,8 @@ impl Gen<'_> {
             members.push(format!("        struct {vt} {}_v;", v.c));
         }
         let _ = writeln!(out, "union {}_u {{\n{}\n}};", t.c, members.join("\n"));
-        padded_struct(out, &format!("{}_t", t.c), &[tag, (format!("union {}_u", t.c), "u".into())]);
+        let members: Vec<(String, String)> = head.into_iter().chain([(format!("union {}_u", t.c), "u".into())]).collect();
+        padded_struct(out, &format!("{}_t", t.c), &members);
     }
 
     /// The descriptor and helpers of a `T?` or an error union. Both are sum

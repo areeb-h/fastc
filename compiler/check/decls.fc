@@ -368,7 +368,7 @@ fn holds(c: C, t: mut Types, id: int, which: int, seen: mut [int]) -> bool {
         KArray => holds(c, t, kid(t, id, 0), which, seen)
         KOpt => holds(c, t, kid(t, id, 0), which, seen)
         KMap => holds(c, t, kid(t, id, 0), which, seen) or holds(c, t, kid(t, id, 1), which, seen)
-        KTuple => {
+        KTuple | KErrs => {
             for x in kids(t, id) {
                 if holds(c, t, x, which, seen) {
                     return true
@@ -556,6 +556,11 @@ export fn not_exported_help(c: C, alias: str, nm: str, wanted: int) -> str {
     scope = c.modules[alias]
     if nm in scope.private {
         return "`{nm}` is in {scope.path} but isn't exported: write `export` before it in {scope.file}"
+    }
+    # C's `log` is the natural logarithm, and so is std.math's `ln` (ADR
+    # 0115); the nearest name, `log2`, would be wrong.
+    if scope.path == "std.math" and nm == "log" {
+        return "the natural logarithm is `{alias}.ln`; `{alias}.log2` and `{alias}.log10` take bases 2 and 10"
     }
     if wanted == 0 {
         if nm in scope.fns {

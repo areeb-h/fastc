@@ -3,11 +3,17 @@
 //! and every statement knows its source line.
 
 pub use fastc_data::ir::DatabaseFacts;
-use fastc_syntax::ast::{FmtSpec, Layout};
+use fastc_syntax::ast::FmtSpec;
 use fastc_syntax::diag::Span;
 
 mod boundary;
+mod declared;
 pub use boundary::{CKind, CType, HExtern};
+mod wrap;
+pub use wrap::Wrap;
+pub use declared::{ByteOrder, Entries, HType, HVariant, RecordLayout};
+mod text_op;
+pub use text_op::TextOp;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -350,6 +356,9 @@ pub struct HProgram {
     /// Every `table` record (ADR 0083 section 10), as `fastc symbols`
     /// lists them.
     pub tables: Vec<HTable>,
+    /// By the name of `main` or a test, the type each of its errors is
+    /// named by in the report of one leaving it, if it isn't written out.
+    pub unshown_errors: std::collections::HashMap<String, Vec<Option<String>>>,
 }
 
 /// A record bound to a table: its type, database, table and key column.
@@ -416,67 +425,6 @@ pub struct HHandle {
     /// The declaration's source file and line.
     pub path: String,
     pub line: usize,
-}
-
-/// A record is a type with one variant, named like the type; a sum type
-/// has one or more. The variant index is the tag.
-#[derive(Clone, Debug)]
-pub struct HType {
-    /// As written in the source: what diagnostics and printing show.
-    pub name: String,
-    /// The C identifier stem, unique across modules.
-    pub c: String,
-    pub sum: bool,
-    pub variants: Vec<HVariant>,
-    pub drop: bool,
-    /// Prints as its name alone: the sum type a function type is lowered
-    /// to (ADR 0008), whose variants are the program's lambdas.
-    pub opaque: bool,
-    /// A generic type's declaration, whose fields mention its type
-    /// parameters: only its copies are compiled (ADR 0058).
-    pub template: bool,
-    /// A record whose type asks for a layout (ADR 0069).
-    pub layout: Option<RecordLayout>,
-    /// The C function, in its module's shim, that writes the value's text
-    /// where the formatter would write its fields: `Uuid`'s canonical
-    /// text (ADR 0100). Its type's JSON is that text too.
-    pub show: Option<String>,
-    /// Ordered by its fields in order, for `<` and sorting: `Uuid`, whose
-    /// halves give its bytes' order (ADR 0100).
-    pub ordered: bool,
-}
-
-/// A layout record's bytes (ADR 0069), as the checker computes them; the
-/// generated C asserts the C compiler agrees.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RecordLayout {
-    pub kind: Layout,
-    pub size: usize,
-    pub align: usize,
-    /// Each field's offset and size, in declaration order.
-    pub fields: Vec<(usize, usize)>,
-}
-
-/// The byte order of `read_le`, `write_be` and the rest (ADR 0069).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ByteOrder {
-    Le,
-    Be,
-}
-
-#[derive(Clone, Debug)]
-pub struct HVariant {
-    pub name: String,
-    /// The C identifier stem, unique across modules.
-    pub c: String,
-    pub fields: Vec<(String, Ty)>,
-}
-
-impl HType {
-    /// A record's fields.
-    pub fn fields(&self) -> &[(String, Ty)] {
-        &self.variants[0].fields
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -647,6 +595,8 @@ pub enum Builtin {
     IntTo,
     /// `x.wrap(T)` between integer types: keeps the low bits.
     IntWrap,
+    /// `a.wrapping_add(b)` and the others on an integer type (ADR 0115).
+    Wrapping(Wrap),
     /// `panic(message)`: stops the program.
     Panic,
     /// `xs.enumerate()`: `[(int, T)]`.
@@ -900,100 +850,4 @@ pub struct LogWrite {
 pub enum HPiece {
     Lit(String),
     Hole(HExpr, Option<FmtSpec>),
-}
-
-/// The string methods of ADR 0010, slices, `[str].join` and `[byte].to_str`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextOp {
-    Count,
-    ByteCount,
-    ByteAt,
-    /// `s[a..b]`, and `s[a..]`.
-    Slice,
-    SliceFrom,
-    /// `s.find(x)` is `s.find_from(x, 0)`.
-    FindFrom,
-    FindLast,
-    Contains,
-    StartsWith,
-    EndsWith,
-    StripPrefix,
-    StripSuffix,
-    Split,
-    SplitOnce,
-    Lines,
-    Words,
-    Chars,
-    Trim,
-    TrimStart,
-    TrimEnd,
-    Lower,
-    Upper,
-    Replace,
-    Repeat,
-    Join,
-    Bytes,
-    ToInt,
-    ToFloat,
-    /// `[byte].to_str()`: `str ! InvalidUtf8`.
-    ToStr,
-    /// std.json's `plain_end(s, at)`: no method names it; the compiler
-    /// writes it as `plain_end`'s body (derive.rs).
-    JsonPlainEnd,
-    /// Whether `s[start..end]` is a key, compared in place: what the
-    /// decoders derive.rs writes test each member's key with.
-    JsonKeyIs,
-}
-
-impl TextOp {
-    /// The runtime function, and whether it takes the source location
-    /// because it can panic.
-    pub fn c(self) -> (&'static str, bool) {
-        use TextOp::*;
-        match self {
-            Count => ("fc_str_count", false),
-            ByteCount => ("fc_str_byte_count", false),
-            ByteAt => ("fc_str_byte_at", true),
-            Slice => ("fc_str_slice", true),
-            SliceFrom => ("fc_str_slice_from", true),
-            FindFrom => ("fc_str_find_from", true),
-            FindLast => ("fc_str_find_last", false),
-            Contains => ("fc_str_contains", false),
-            StartsWith => ("fc_str_starts_with", false),
-            EndsWith => ("fc_str_ends_with", false),
-            StripPrefix => ("fc_str_strip_prefix", false),
-            StripSuffix => ("fc_str_strip_suffix", false),
-            Split => ("fc_str_split", true),
-            SplitOnce => ("fc_str_split_once", true),
-            Lines => ("fc_str_lines", false),
-            Words => ("fc_str_words", false),
-            Chars => ("fc_str_chars", false),
-            Trim => ("fc_str_trim", false),
-            TrimStart => ("fc_str_trim_start", false),
-            TrimEnd => ("fc_str_trim_end", false),
-            Lower => ("fc_str_lower", false),
-            Upper => ("fc_str_upper", false),
-            Replace => ("fc_str_replace", true),
-            Repeat => ("fc_str_repeat", true),
-            Join => ("fc_str_join", false),
-            Bytes => ("fc_str_bytes", false),
-            ToInt => ("fc_str_to_int", false),
-            ToFloat => ("fc_str_to_float", false),
-            ToStr => ("fc_utf8_invalid_at", false),
-            JsonPlainEnd => ("fc_str_json_plain_end", true),
-            JsonKeyIs => ("fc_str_json_key_is", false),
-        }
-    }
-
-    /// For the methods that give pieces of a string, the runtime function
-    /// that gives the next one: a `for` loop over them builds no array.
-    pub fn next_piece(self) -> Option<&'static str> {
-        match self {
-            TextOp::Split => Some("fc_str_next_split"),
-            TextOp::Lines => Some("fc_str_next_lines"),
-            TextOp::Words => Some("fc_str_next_words"),
-            TextOp::Chars => Some("fc_str_next_chars"),
-            _ => None,
-        }
-    }
 }

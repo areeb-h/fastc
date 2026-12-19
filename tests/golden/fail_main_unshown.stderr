@@ -1,0 +1,3 @@
+error: a value of type Profile, which can't be shown
+fail_main_unshown.fc:16
+fail_main_unshown.fc:32

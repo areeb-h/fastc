@@ -369,6 +369,9 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 v.c = format!("FCModuleVariant{}_{tag}_{}", t.c, v.name);
             }
         }
+        let roots = declarations.iter().enumerate()
+            .filter(|&(i, (_, f))| require_main && i == main || fastc_syntax::testing::is_test_function(&f.name));
+        let unshown_errors = c.unshown_errors(&fns, roots.map(|(i, &(module, _))| (i, module)).collect::<Vec<_>>());
         let generics = crate::profile::phase("check.generic");
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
         let derive = c.derive();
@@ -396,7 +399,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 drop(specializing);
                 c.record_layouts();
                 let mut program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
-                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements };
+                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors };
                 let defunctionalizing = crate::profile::phase("check.defunc");
                 if let Err(refused) = defunc::run(&mut program) {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {

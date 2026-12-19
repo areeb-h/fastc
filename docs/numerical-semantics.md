@@ -46,7 +46,11 @@ each FMA target the host can run. A fused multiply-add the program asks
 for would be its own operation, not a compiler's choice. The other items
 stay to audit. Separate reproducibility from mathematical
 accuracy: transcendental implementations need documented error bounds,
-not an unsupported cross-platform bitwise guarantee.
+not an unsupported cross-platform bitwise guarantee. std.math (ADR 0115,
+experimental) documents its: exact for `sqrt`, `fma`, `copysign` and
+rounding, the C library's for the rest, with no bitwise promise across
+machines; the calls are kept from compile-time folding so release and
+debug builds agree.
 
 ## Optimization admission
 

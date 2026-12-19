@@ -126,13 +126,17 @@ impl Checker<'_> {
         Some(err)
     }
 
-    /// Help for `module.name` when the module doesn't export `name`.
     /// Help for `alias.name` when the module doesn't export `name` as what
     /// is `wanted` there: why, or the nearest exported name of that kind.
     pub(crate) fn not_exported_help(&self, alias: &str, name: &str, wanted: Wanted) -> String {
         let Some(scope) = self.modules.get(alias) else { return String::new() };
         if scope.private.iter().any(|p| p == name) {
             return format!("`{name}` is in {} but isn't exported: write `export` before it in {}", scope.path, scope.file);
+        }
+        // C's `log` is the natural logarithm, and so is std.math's `ln`
+        // (ADR 0115); the nearest name, `log2`, would be wrong.
+        if scope.path == "std.math" && name == "log" {
+            return format!("the natural logarithm is `{alias}.ln`; `{alias}.log2` and `{alias}.log10` take bases 2 and 10");
         }
         if wanted == Wanted::Type {
             if scope.fns.contains_key(name) {

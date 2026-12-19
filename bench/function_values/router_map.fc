@@ -1,0 +1,59 @@
+# ADR 0008 exit check, router: the handlers looked up by path in a
+# `{str: fn(int) -> int}` into the array the loop indexes.
+# Written by gen_router.py; see bench/function_values/README.md.
+import std.process
+
+fn h0(x: int) -> int = (x ^ 1000) + 1
+fn h1(x: int) -> int = (x * 5) & 1048575
+fn h2(x: int) -> int = (x >> 3) + 1074
+fn h3(x: int) -> int = ((x + 34) * 9) & 524287
+fn h4(x: int) -> int = (x ^ (x >> 5)) + 45
+fn h5(x: int) -> int = (x ^ 1185) + 56
+fn h6(x: int) -> int = (x * 15) & 1048575
+fn h7(x: int) -> int = (x >> 1) + 1259
+fn h8(x: int) -> int = ((x + 89) * 19) & 524287
+fn h9(x: int) -> int = (x ^ (x >> 3)) + 100
+fn h10(x: int) -> int = (x ^ 1370) + 111
+fn h11(x: int) -> int = (x * 25) & 1048575
+fn h12(x: int) -> int = (x >> 6) + 1444
+fn h13(x: int) -> int = ((x + 144) * 29) & 524287
+fn h14(x: int) -> int = (x ^ (x >> 1)) + 155
+fn h15(x: int) -> int = (x ^ 1555) + 166
+fn h16(x: int) -> int = (x * 35) & 1048575
+fn h17(x: int) -> int = (x >> 4) + 1629
+fn h18(x: int) -> int = ((x + 199) * 39) & 524287
+fn h19(x: int) -> int = (x ^ (x >> 6)) + 210
+
+# 4096 keys in 0..20 from a fixed-seed linear congruential generator.
+fn keys() -> [int] {
+    mut s = 20261218
+    mut out: [int] = []
+    for _ in 0..4096 {
+        s = (s * 1103515245 + 12345) % 2147483648
+        out.push((s >> 16) % 20)
+    }
+    out
+}
+
+fn requests() -> int {
+    argv = process.args() catch []
+    if argv.count() > 0 then argv[0].to_int() catch 0 else 100000000
+}
+
+fn route(handlers: [fn(int) -> int], keys: [int], n: int) -> int {
+    mut acc = 0
+    for i in 0..n {
+        handler = handlers[keys[i & 4095]]
+        acc += handler(i & 65535)
+    }
+    acc
+}
+
+fn main() {
+    by_path: {str: fn(int) -> int} = {"/h0": h0, "/h1": h1, "/h2": h2, "/h3": h3, "/h4": h4, "/h5": h5, "/h6": h6, "/h7": h7, "/h8": h8, "/h9": h9, "/h10": h10, "/h11": h11, "/h12": h12, "/h13": h13, "/h14": h14, "/h15": h15, "/h16": h16, "/h17": h17, "/h18": h18, "/h19": h19}
+    mut handlers: [fn(int) -> int] = []
+    for j in 0..20 {
+        handlers.push(by_path["/h{j}"])
+    }
+    print(route(handlers, keys(), requests()))
+}

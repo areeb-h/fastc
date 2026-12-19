@@ -1,0 +1,21 @@
+# When the call fails with another error of its set, the report shows that
+# error if it can be logged, and only names its type if it can't (ADR 0093,
+# ADR 0063): here it is `Unlogged`, declared without Log.
+type Unlogged(text: str) without (Log)
+type Plain(code: int)
+
+fn issue(n: int) -> int fails Unlogged | Plain {
+    if n > 5 {
+        fail Unlogged(text: "kept out")
+    }
+    if n < 0 {
+        fail Plain(code: n)
+    }
+    n
+}
+
+fn main() {
+    print("start")
+    assert issue(-1) fails Plain(-1)
+    assert issue(9) fails Plain(_)
+}

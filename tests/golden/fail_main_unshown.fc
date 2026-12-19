@@ -1,0 +1,34 @@
+# An error that reaches the end of `main` is written out in its report
+# only when its type is Show and Log; otherwise the report names its type,
+# as `assert … fails` does. Here `main` stops at the first error, a
+# `Profile`, whose `visible:` rule keeps it out of logs.
+
+type Unlogged(text: str) without (Log)
+type Unshown(text: str) without (Show)
+type Viewer(id: int)
+type Profile(id: int, email: str) json(visible: [email: owner])
+type Plain(code: int)
+
+fn owner(v: Viewer, p: Profile) -> bool = v.id == p.id
+
+fn step(n: int) -> int fails Unlogged | Unshown | Profile | Plain {
+    if n == 3 {
+        fail Profile(id: 3, email: "hidden-text")
+    }
+    if n == 4 {
+        fail Unlogged(text: "hidden-text")
+    }
+    if n == 5 {
+        fail Unshown(text: "hidden-text")
+    }
+    if n == 6 {
+        fail Plain(code: n)
+    }
+    n
+}
+
+fn main() fails Unlogged | Unshown | Profile | Plain {
+    for n in 1..7 {
+        print(step(n)?)
+    }
+}

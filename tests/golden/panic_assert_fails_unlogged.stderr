@@ -1,0 +1,2 @@
+panic_assert_fails_unlogged.fc:20: assert issue(9) fails Plain(_)
+  failed with: a value of type Unlogged, which can't be shown

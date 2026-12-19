@@ -1218,8 +1218,8 @@ step; std modules stay with SH4f, as section 19 says.
 
 Evidence:
 
-- Parity: `self-host-bodies.sh`, 745 files (279 skipped), 1,663
-  functions checked (64 skipped), identical bodies and 1,195
+- Parity: `self-host-bodies.sh`, 762 files (293 skipped), 1,677
+  functions checked (64 skipped), identical bodies and 1,201
   diagnostics. 86 graphs are checked, 338 of their functions
   (26 skipped, most of them for `qualified`) and 60 diagnostics:
   the repository's (`examples/modules`, the module goldens, `compiler/`

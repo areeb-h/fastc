@@ -509,3 +509,14 @@ behaviour changed, so no self-hosted port changed.
 - **The clean-checkout gate** (ADR 0065 section 1) is recorded in
   `docs/roadmap.md` once run on a fresh checkout of this batch's last
   commit, as for batch 3.
+
+## Amendment, 2026-12-18: function values' exit check
+
+Section 5's blocker for `function_values` is resolved: ADR 0008's exit
+check, now `bench/function_values/run.py`, is met under GCC 13.3 and
+Clang 18.1 on a named machine (ADR 0008, revision of 2026-12-18;
+`docs/performance/2026-12-18-function-values.md`), with the router
+measured against the plain `match`. The 1.28× above was informal and
+predates the change that met it. `function_values` is eligible for
+Preview and `failing_function_values` follows it; both promote in their
+own batch.

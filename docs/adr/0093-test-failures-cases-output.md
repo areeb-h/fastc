@@ -262,6 +262,24 @@ test "adds" for (a, b, want) in [
   `assert_fails_reports_what_happened_instead` in
   `crates/cli/tests/testing.rs`; `tests/self-host/parser/assert_fails.frag`.
 
+**T2, revised 2026-12-18 (errors of several types, opaque errors):**
+- When the call can fail with several error types, the `failed with:`
+  report shows the error the call failed with if its own type is `Show`
+  and `Log`, and otherwise names that type. A caught error of several
+  types is checked type by type wherever a lone one is, in a log or
+  panic message's holes too (goldens `panic_assert_fails_unlogged`,
+  `err_log_error_set`).
+- An opaque error type from another module is matched by its name alone
+  (`fails Bad`); `Bad(_)` is refused, as in any `match`, with help
+  naming `Bad`. Test: `assert_fails_with_opaque_errors_and_error_sets`
+  in `crates/cli/tests/testing.rs`.
+- A test whose `?` fails it reports the error by the same rule:
+  written out when its type is `Show` and `Log`, otherwise
+  `error: a value of type T, which can't be shown`, each member of a
+  set on its own; so does an error leaving `main` (ADR 0063, revision
+  2026-12-18). Test:
+  `an_error_leaving_a_test_or_main_is_named_when_it_cant_be_shown`.
+
 **T3, implemented 2026-12-15:**
 - `TestDecl` holds its cases (the pattern and the array literal's
   elements). `fastc_syntax::testing::runs` lists what runs as one process

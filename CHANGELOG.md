@@ -101,6 +101,25 @@
   module's level from the capabilities file, as `docs/formats.md`
   says (`"supported"` for std.net and std.fs).
 
+### Faster calls through function values with many functions (ADR 0008)
+
+- A function type with five or more functions keeps, in each value, a
+  pointer to that function's entry beside its tag, and a call through the
+  value calls it, instead of a `switch` on the tag. A router through a
+  `[fn(int) -> int]` of 20 handlers ran at 1.18× a plain `match` under
+  Clang and now runs at 1.05× (0.96× under GCC). Types with fewer
+  functions keep the `switch`. Programs without function values compile
+  to the same C.
+- `bench/function_values/run.py` is ADR 0008's exit check, under GCC and
+  Clang; it is met (`docs/performance/2026-12-18-function-values.md`).
+  `function_values` stays experimental until its promotion batch.
+- Hardening: a call through a function value reaching a tag no function
+  has traps in release builds and panics with its location in debug
+  builds (a compiler bug); debug builds also check that a value's stored
+  entry is its function's, and a function type's zero value holds an
+  entry that panics instead of NULL. The exit check is still met
+  (`docs/performance/2026-12-18-function-values.md`).
+
 ### Bounded HTTP request tasks (experimental, ADR 0107 C2)
 
 - A worker can serve other clients while a handler sleeps. Handlers that
@@ -138,6 +157,39 @@
   isn't a multiple of 4 KiB per lane, outputs of 4 to 5000 bytes, with
   and without a secret and associated data. `crates/cli/tests/crypto_limits.rs`
   drives the C parameter check with lengths of 2^32 bytes and more.
+
+### Added (ADR 0115)
+
+- `std.math` (experimental): C's libm float functions under their C
+  names (`sqrt`, `cbrt`, `exp`, `exp2`, `ln`, `log2`, `log10`, `pow`,
+  `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`,
+  `tanh`, `hypot`, `fma`, `copysign`, and `abs`, `floor`, `ceil`,
+  `round`, `trunc` matching `float`'s methods), constants as functions
+  (`pi()`, `tau()`, `e()`, `inf()`, `nan()`), and `is_nan`, `is_inf`,
+  `is_finite`. Outside a domain a result is NaN or an infinity, as IEEE
+  754 and C say, never a panic; accuracy is the C library's, and release
+  and debug builds give the same results (the C compiler doesn't fold
+  the calls). `math.log` is refused, naming `ln`; `sin` and the others
+  used without an import name std.math.
+- Wrapping integer arithmetic (experimental): `a.wrapping_add(b)`,
+  `wrapping_sub`, `wrapping_mul` and `a.wrapping_neg()` on `int` and the
+  sized integers give the result modulo 2^bits of the receiver's type,
+  for hashes and random number generators; `+`, `-` and `*` still panic
+  on overflow.
+
+### Fixed
+
+- When a call can fail in several ways, `assert … fails` reports the
+  error it failed with by that error's own type: written out when that
+  type is `Show` and `Log`, named otherwise.
+- `Bad(_)` on an opaque type from another module is refused with help
+  naming the pattern that works, `Bad`.
+
+### Changed
+
+- `scripts/install.sh` with `FASTC_VERIFY=attestation` and a GitHub CLI
+  without `gh attestation` (public from 2.49.0) says the CLI is too old
+  and to upgrade it, instead of blaming the archive.
 
 ### Fixed
 

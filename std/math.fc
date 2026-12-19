@@ -1,0 +1,162 @@
+# std.math (ADR 0115): constants and the C library's float functions.
+# Experimental.
+#
+# Every function takes and gives `float` (IEEE 754 binary64) and follows
+# IEEE 754 and C's libm outside its domain: it never panics, it gives NaN
+# where the result isn't a real number (`sqrt(-1.0)`, `ln(-1.0)`,
+# `asin(2.0)`), an infinity where it is infinitely large (`ln(0.0)` is
+# `-inf()`, `pow(0.0, -1.0)` is `inf()`) or too large for a float
+# (`exp(1000.0)`), and NaN in gives NaN out (except `pow(1.0, nan())` and
+# `pow(x, 0.0)`, which are 1.0, and `hypot` of an infinity, which is
+# `inf()`, as C says). Test a result with `is_nan`, `is_inf` or
+# `is_finite`: `<`, `>` and the other orderings panic on NaN (ADR 0009),
+# `==` and `!=` don't.
+#
+# `sqrt`, `fma`, `abs`, `copysign`, `floor`, `ceil`, `round` and `trunc`
+# are exact (correctly rounded). The others are as accurate as the
+# system's C library makes them, usually within one unit in the last
+# place, and their last digit may differ between C libraries, versions
+# and machines: compare their results with a tolerance.
+#
+# Constants are functions without arguments, `pi()`, as std.uuid's
+# `nil()` is: a module has no constants of its own yet.
+#
+# `sqrt`, `abs`, `floor`, `ceil`, `round` and `trunc` are also methods
+# of `float` (`x.sqrt()`); the functions here give the same results.
+# Integers have `abs`, `min` and `max` as methods, and wrapping
+# arithmetic (`wrapping_add`, …); convert with `.to_float()` to use a
+# function here.
+
+extern "math.h" {
+    fn fastc_math_cbrt(x: c_double) -> c_double
+    fn fastc_math_exp(x: c_double) -> c_double
+    fn fastc_math_exp2(x: c_double) -> c_double
+    fn fastc_math_ln(x: c_double) -> c_double
+    fn fastc_math_log2(x: c_double) -> c_double
+    fn fastc_math_log10(x: c_double) -> c_double
+    fn fastc_math_pow(x: c_double, y: c_double) -> c_double
+    fn fastc_math_sin(x: c_double) -> c_double
+    fn fastc_math_cos(x: c_double) -> c_double
+    fn fastc_math_tan(x: c_double) -> c_double
+    fn fastc_math_asin(x: c_double) -> c_double
+    fn fastc_math_acos(x: c_double) -> c_double
+    fn fastc_math_atan(x: c_double) -> c_double
+    fn fastc_math_atan2(y: c_double, x: c_double) -> c_double
+    fn fastc_math_sinh(x: c_double) -> c_double
+    fn fastc_math_cosh(x: c_double) -> c_double
+    fn fastc_math_tanh(x: c_double) -> c_double
+    fn fastc_math_hypot(x: c_double, y: c_double) -> c_double
+    fn fastc_math_fma(a: c_double, b: c_double, c: c_double) -> c_double
+    fn fastc_math_copysign(x: c_double, y: c_double) -> c_double
+}
+
+# π, the ratio of a circle's circumference to its diameter: the float
+# nearest it, 3.141592653589793.
+export fn pi() -> float = 3.141592653589793
+
+# τ = 2π, a full turn in radians: 6.283185307179586.
+export fn tau() -> float = 6.283185307179586
+
+# Euler's number e, the base of `exp` and `ln`: 2.718281828459045.
+export fn e() -> float = 2.718281828459045
+
+# Positive infinity; `-inf()` is negative infinity.
+export fn inf() -> float = 1.0 / 0.0
+
+# A quiet NaN ("not a number"). It isn't equal to anything, itself
+# included; test for it with `is_nan`.
+export fn nan() -> float = 0.0 / 0.0
+
+# Whether `x` is NaN.
+export fn is_nan(x: float) -> bool = x != x
+
+# Whether `x` is positive or negative infinity.
+export fn is_inf(x: float) -> bool = x == inf() or x == -inf()
+
+# Whether `x` is neither NaN nor an infinity.
+export fn is_finite(x: float) -> bool = x - x == 0.0
+
+# The square root; NaN below zero, `-0.0` for `-0.0`. Exact. The same as
+# `x.sqrt()`.
+export fn sqrt(x: float) -> float = x.sqrt()
+
+# The cube root; negative for a negative `x`.
+export fn cbrt(x: float) -> float = fastc_math_cbrt(x)
+
+# e raised to `x`; `inf()` when too large, 0.0 when too small.
+export fn exp(x: float) -> float = fastc_math_exp(x)
+
+# 2 raised to `x`.
+export fn exp2(x: float) -> float = fastc_math_exp2(x)
+
+# The natural logarithm (base e; C's `log`): `-inf()` at zero, NaN below
+# it.
+export fn ln(x: float) -> float = fastc_math_ln(x)
+
+# The base-2 logarithm: `-inf()` at zero, NaN below it.
+export fn log2(x: float) -> float = fastc_math_log2(x)
+
+# The base-10 logarithm: `-inf()` at zero, NaN below it.
+export fn log10(x: float) -> float = fastc_math_log10(x)
+
+# `base` raised to `exponent`: NaN for a negative base and an exponent
+# that isn't a whole number, an infinity for zero and a negative
+# exponent, 1.0 for any base when `exponent` is zero.
+export fn pow(base: float, exponent: float) -> float = fastc_math_pow(base, exponent)
+
+# The sine of `x` radians.
+export fn sin(x: float) -> float = fastc_math_sin(x)
+
+# The cosine of `x` radians.
+export fn cos(x: float) -> float = fastc_math_cos(x)
+
+# The tangent of `x` radians.
+export fn tan(x: float) -> float = fastc_math_tan(x)
+
+# The arcsine, in radians from -π/2 to π/2; NaN outside -1 to 1.
+export fn asin(x: float) -> float = fastc_math_asin(x)
+
+# The arccosine, in radians from 0 to π; NaN outside -1 to 1.
+export fn acos(x: float) -> float = fastc_math_acos(x)
+
+# The arctangent, in radians from -π/2 to π/2.
+export fn atan(x: float) -> float = fastc_math_atan(x)
+
+# The angle of the point (`x`, `y`) from the positive x axis, in radians
+# from -π to π: `y` first, as in C.
+export fn atan2(y: float, x: float) -> float = fastc_math_atan2(y, x)
+
+# The hyperbolic sine.
+export fn sinh(x: float) -> float = fastc_math_sinh(x)
+
+# The hyperbolic cosine.
+export fn cosh(x: float) -> float = fastc_math_cosh(x)
+
+# The hyperbolic tangent, from -1 to 1.
+export fn tanh(x: float) -> float = fastc_math_tanh(x)
+
+# √(x² + y²), without overflowing or underflowing in the squares.
+export fn hypot(x: float, y: float) -> float = fastc_math_hypot(x, y)
+
+# `a * b + c` rounded once, not twice: the fused multiply-add. Exact.
+export fn fma(a: float, b: float, c: float) -> float = fastc_math_fma(a, b, c)
+
+# `magnitude`'s size with `sign`'s sign, zeros and NaN's sign bit
+# included. Exact.
+export fn copysign(magnitude: float, sign: float) -> float = fastc_math_copysign(magnitude, sign)
+
+# The absolute value. The same as `x.abs()`.
+export fn abs(x: float) -> float = x.abs()
+
+# The largest whole number not above `x`. The same as `x.floor()`.
+export fn floor(x: float) -> float = x.floor()
+
+# The smallest whole number not below `x`. The same as `x.ceil()`.
+export fn ceil(x: float) -> float = x.ceil()
+
+# The nearest whole number, halves away from zero (2.5 is 3.0, -2.5 is
+# -3.0). The same as `x.round()`.
+export fn round(x: float) -> float = x.round()
+
+# `x` without its fraction, toward zero. The same as `x.trunc()`.
+export fn trunc(x: float) -> float = x.trunc()

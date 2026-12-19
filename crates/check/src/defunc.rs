@@ -112,7 +112,15 @@ pub(crate) fn run(prog: &mut HProgram) -> Result<(), Vec<Refused>> {
 
     for (k, t) in types.iter().enumerate() {
         prog.types.push(sum_type(k, t));
-        prog.fns.push(dispatch(&format!("{prefix}_call{k}"), t));
+        prog.fns.push(dispatch(&format!("{prefix}_call{k}"), t, None));
+    }
+    // After every dispatch function, which keep their indices.
+    for (k, t) in types.iter().enumerate() {
+        if t.variants.len() >= ENTRY_VARIANTS {
+            let first = prog.fns.len();
+            prog.fns.extend((0..t.variants.len()).map(|tag| dispatch(&format!("{prefix}_call{k}_v{tag}"), t, Some(tag))));
+            prog.types[first_type + k].entries = Some(Entries { dispatch: first_fn + k, fns: (first..prog.fns.len()).collect() });
+        }
     }
     let lower_ty = |t: &Ty| lower(t, &index, &refs);
     for t in prog.types.iter_mut().filter(|t| !t.template) {
@@ -224,18 +232,29 @@ fn sum_type(k: usize, t: &FnType) -> HType {
     if variants.is_empty() {
         variants.push(HVariant { name: name.clone(), c: format!("fcfn{k}_unused"), fields: Vec::new() });
     }
-    HType { name, c: format!("fcfn{k}"), sum: true, variants, drop: true, opaque: true, template: false, layout: None, show: None, ordered: false }
+    HType { name, c: format!("fcfn{k}"), sum: true, variants, drop: true, opaque: true, function: true, entries: None, template: false, layout: None, show: None, ordered: false }
 }
 
 /// Whether `f` is a dispatch function: its first parameter is a lowered
 /// function value.
 pub fn is_dispatch(prog: &HProgram, f: &HFn) -> bool {
-    f.params.first().is_some_and(|&p| matches!(&f.locals[p].ty, Ty::Sum(r) if prog.types[r.id].opaque))
+    f.params.first().is_some_and(|&p| matches!(&f.locals[p].ty, Ty::Sum(r) if prog.types[r.id].function))
 }
 
+/// The fewest variants for which a type gets entry functions
+/// (`HType::entries`): where GCC and Clang start compiling a `switch` as a
+/// jump table. A call through one then reads the value, then the table,
+/// then jumps; through a stored entry it reads the value and calls, one
+/// dependent load fewer, which is what an unpredictable call waits on
+/// (`bench/function_values`). With fewer variants the `switch` is a few
+/// compares the C compiler can also lift out of a loop.
+pub const ENTRY_VARIANTS: usize = 5;
+
 /// `name(f, args…)`: matches on which function `f` is and runs its body,
-/// with what it reads bound from the variant's fields.
-fn dispatch(name: &str, t: &FnType) -> HFn {
+/// with what it reads bound from the variant's fields. With `only`, the
+/// entry function of that variant: its body alone, for an `f` known to be
+/// that variant.
+fn dispatch(name: &str, t: &FnType, only: Option<usize>) -> HFn {
     let Ty::Fn(ps, r) = &t.ty else { unreachable!("a function type") };
     // A failing function type's dispatch fails with its errors (ADR 0054);
     // each lambda's body gives the ok value and passes its errors on.
@@ -247,7 +266,7 @@ fn dispatch(name: &str, t: &FnType) -> HFn {
     locals.extend(ps.iter().map(|p| Local { name: "arg".into(), ty: p.clone(), kind: LocalKind::Param, mutable: false, borrow: None, by_ref: false, site: None }));
     let params: Vec<LocalId> = (0..locals.len()).collect();
     let mut arms = Vec::new();
-    for (tag, (b, _)) in t.variants.iter().enumerate() {
+    for (tag, (b, _)) in t.variants.iter().enumerate().filter(|(tag, _)| only.is_none_or(|o| o == *tag)) {
         let captures: Vec<LocalId> = b.locals[..b.reads].iter().map(|l| {
             locals.push(Local { kind: LocalKind::Pattern, mutable: false, ..l.clone() });
             locals.len() - 1
@@ -265,7 +284,15 @@ fn dispatch(name: &str, t: &FnType) -> HFn {
         });
     }
     let scrut = HExpr { kind: HExprKind::Local(0), ty: t.ty.clone() };
-    let result = HExpr { kind: HExprKind::Match { scrut: Box::new(scrut), arms }, ty: (**r).clone() };
+    let result = match arms.pop() {
+        // An entry of a variant that reads nothing needs no match.
+        Some(HArm { pat: HPat::Variant { fields, .. }, body: HArmBody::Expr(body), .. }) if only.is_some() && fields.is_empty() => body,
+        Some(arm) => {
+            arms.push(arm);
+            HExpr { kind: HExprKind::Match { scrut: Box::new(scrut), arms }, ty: (**r).clone() }
+        }
+        None => HExpr { kind: HExprKind::Match { scrut: Box::new(scrut), arms }, ty: (**r).clone() },
+    };
     let stmt = if **r == Ty::Unit { HStmtKind::Expr(result) } else { HStmtKind::Return(Some(result)) };
     HFn { site: None,
         name: name.to_string(),

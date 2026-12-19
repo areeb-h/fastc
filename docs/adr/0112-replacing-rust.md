@@ -44,9 +44,9 @@ is a gate stage and each was last run identical on this branch.
 | Module paths, graph, std and package names | `module_graph.rs`, `std_library.rs`, `packages.rs` | 419 | `compiler/syntax/modules.fc` | 248 | `self-host-modules.sh`: 644 files | — |
 | Symbol resolution | `module_symbols.rs` | 304 | `compiler/syntax/symbols.fc` | 348 | `self-host-symbols.sh`: 644 files | — |
 | Module loader | `module_loader.rs` | 855 | `compiler/syntax/loader.fc` | 681 | `self-host-loader.sh`: 700 cases | faster |
-| Checker: collection (SH4a) | `check/src/lib.rs` (part), `types.rs`, … | — | `compiler/check/decls.fc`, `types.fc` | 1,655 | `self-host-decls.sh`: 745 files (279 skipped) | faster |
+| Checker: collection (SH4a) | `check/src/lib.rs` (part), `types.rs`, … | — | `compiler/check/decls.fc`, `types.fc` | 1,655 | `self-host-decls.sh`: 762 files (293 skipped) | faster |
 | Checker: collection over module graphs (SH4e's first step) | `module_check.rs` (part), `module_indices.rs`, `qualified.rs` (part) | — | `compiler/check/graph.fc` | 330 | `self-host-decls.sh`: 62 graphs | faster |
-| Checker: bodies (SH4b, SH4c, SH4d) | `expr.rs`, `stmt.rs`, `call.rs`, `args.rs`, `builtins.rs`, `text.rs`, `map.rs`, `record.rs`, `matching.rs`, `unpack.rs`, `tuple_assign.rs`, `lambda.rs`, `generic.rs`, `overload.rs`, `fail.rs`, … | — | `compiler/check/bodies.fc`, `slice.fc` | 7,350 | `self-host-bodies.sh`: 1,663 functions checked, 64 skipped | not yet comparable |
+| Checker: bodies (SH4b, SH4c, SH4d) | `expr.rs`, `stmt.rs`, `call.rs`, `args.rs`, `builtins.rs`, `text.rs`, `map.rs`, `record.rs`, `matching.rs`, `unpack.rs`, `tuple_assign.rs`, `lambda.rs`, `generic.rs`, `overload.rs`, `fail.rs`, … | — | `compiler/check/bodies.fc`, `slice.fc` | 7,350 | `self-host-bodies.sh`: 1,677 functions checked, 64 skipped | not yet comparable |
 | Checker: bodies over module graphs (SH4e's second step) | `module_check.rs` (part), `call.rs` (part) | — | `compiler/check/bodies.fc` (part), `graph.fc` (part) | — | `self-host-bodies.sh`: 86 graphs | not yet comparable |
 
 The ported front end is 16,766 lines of Fastc, plus 2,929 lines of

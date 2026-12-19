@@ -133,6 +133,22 @@ impl Gen<'_> {
         self.ctype(&ret)
     }
 
+    /// The zero value of `f`'s C return type: a failing function's is its
+    /// ok variant holding the zero value.
+    fn ret_zero(&self, f: &HFn) -> String {
+        match &f.errs {
+            Some(errs) => {
+                let ret = self.ctype(&Ty::Fail(Box::new(f.ret.clone()), errs.clone()));
+                if f.ret == Ty::Unit {
+                    format!("({ret}){{ .tag = 0u }}")
+                } else {
+                    format!("({ret}){{ .tag = 0u, .u.ok = {} }}", self.zero(&f.ret))
+                }
+            }
+            None => self.zero(&f.ret),
+        }
+    }
+
     /// The prototypes a resumable caller uses.
     pub(crate) fn frame_prototypes(&self, f: &HFn) -> String {
         let name = fn_name(f);
@@ -241,7 +257,9 @@ impl Gen<'_> {
         // uninitialized once the step is inlined here.
         let _ = writeln!(out, "{} {{\n    {name}__frame fc_f;\n    fc_f.pc = 0;{stores}\n    __asm__(\"\" : : \"r\"(&fc_f) : \"memory\");", self.signature(f));
         if has_ret {
-            let _ = writeln!(out, "    if (fc_task_run({name}__step, &fc_f) != FC_DONE) memset(&fc_f.ret, 0, sizeof fc_f.ret);\n    return fc_f.ret;");
+            // Unwound, it gives its type's zero value, in which a function
+            // value's entry is never NULL (dispatch.rs).
+            let _ = writeln!(out, "    if (fc_task_run({name}__step, &fc_f) != FC_DONE) fc_f.ret = {};\n    return fc_f.ret;", self.ret_zero(f));
         } else {
             let _ = writeln!(out, "    (void)fc_task_run({name}__step, &fc_f);");
         }

@@ -1,0 +1,4 @@
+error: Unlogged | Plain isn't written in logs
+help: Unlogged | Plain holds Unlogged, and Unlogged is declared `without(Log)`
+error: Unlogged | Plain isn't written in logs
+(no other errors)

@@ -1,0 +1,10 @@
+error: expected int, found float (argument 1 of `.wrapping_add()`)
+error: `.wrapping_add()` takes the other value
+help: like `a.wrapping_add(b)`
+error: `.wrapping_neg()` takes no arguments
+error: float has no method `wrapping_add`
+error: expected i32, found int (argument 1 of `.wrapping_mul()`)
+help: convert with `.to(i32)`
+error: `wrapping_sub` is not a known function
+help: `wrapping_sub` is a method: `a.wrapping_sub(b)`
+(no other errors)
