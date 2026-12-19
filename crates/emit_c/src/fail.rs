@@ -58,7 +58,7 @@ impl Gen<'_> {
             let j = pos(m);
             self.line(format!("case {k}u: {t} = ({target}){{ .tag = {j}u, .u.m{j} = ({err}).u.m{k} }}; break;"));
         }
-        self.line("default: __builtin_unreachable();");
+        self.line("default: FC_UNREACHABLE(FC_LOC, \"an error tag outside its set\");");
         self.line("}");
         t
     }

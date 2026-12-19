@@ -123,8 +123,8 @@ impl Gen<'_> {
         if !returned && f.ret != Ty::Unit {
             // The checker proved every path returns (a `match` whose arms
             // all `return`); the C compiler can't see that the arms cover
-            // every tag.
-            self.line("__builtin_unreachable();");
+            // every tag. Should that proof be wrong, the program stops.
+            self.line("FC_UNREACHABLE(FC_LOC, \"the end of a function that returns a value\");");
         } else if !returned {
             self.src_line(f.body.end_line);
             self.release_scopes_from(0);

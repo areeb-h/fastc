@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed: points the checker proved unreachable stop the program
+
+- The end of a function whose every path returns, and the default of a
+  switch converting one error set's tags to another's, were marked
+  unreachable for the C compiler. They now go through `FC_UNREACHABLE`
+  (`runtime/include/fastc/core.h`): a debug build panics with the
+  function's name, a release build traps, so a mistake in the proof
+  stops the program instead of leaving its behaviour undefined.
+
 ### Added: a second target, AArch64, in CI
 
 - `.github/workflows/aarch64.yml` builds and tests on GitHub's ARM
