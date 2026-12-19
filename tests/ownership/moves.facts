@@ -67,12 +67,12 @@ fn main
   last use line 84 of hold: not moved, `hold` isn't a string, array or map of plain values
 fn tail
   param a: returned
-  a: param; escapes: returned at line 94; uses 94 last
-  b: owned; escapes: returned at line 94; uses 94 last
-  grow: owned; aliases kept; mutated; uses 90, 91, 93 last
-  kept: owned; aliases grow; mutated; uses 94 last
-  loop line 90 over grow: snapshot kept, the loop writes `grow` at line 91
-  last use line 93 of grow: not moved, the loop at line 90 iterates `grow`
-  last use line 94 of b: proven, `b` isn't used again
-  last use line 94 of a: not moved, `a` is a parameter: the caller owns it
-  last use line 94 of kept: proven, `kept` isn't used again
+  a: param; escapes: returned at line 104; uses 104 last
+  b: owned; escapes: returned at line 104; uses 104 last
+  grow: owned; aliases kept; mutated; uses 100, 101, 103 last
+  kept: owned; aliases grow; mutated; uses 104 last
+  loop line 100 over grow: snapshot kept, the loop writes `grow` at line 101
+  last use line 103 of grow: not moved, the loop at line 100 iterates `grow`
+  last use line 104 of b: proven, `b` isn't used again
+  last use line 104 of a: not moved, `a` is a parameter: the caller owns it
+  last use line 104 of kept: proven, `kept` isn't used again
