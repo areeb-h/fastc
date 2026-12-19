@@ -114,8 +114,11 @@ sections:
   calling thread, which runs pieces too, keeps whatever main installed.
   A "stack overflow" message on pool threads would need an `mmap`'d
   alternate stack with a guard page per thread; it is not done in P0 or
-  P1. Once both batches are merged, a deep recursion inside a `par.map`
-  body is to be tested at 1 and several threads.
+  P1. Checked by hand with both batches merged: an endless recursion in
+  a `par.map` body prints the guard's "stack overflow" panic (exit 101)
+  at `FASTC_THREADS=1`, and at 4 threads ends with that panic when the
+  calling thread overflows first or with a plain `SIGSEGV` (exit 139)
+  when a pool thread does.
 - **`fastc explain resources`** doesn't yet list each `par` call
   (section 7.4); P0 and P1 allocate only the caller's result and
   partials, which it reports as for any call.
