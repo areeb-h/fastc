@@ -63,6 +63,8 @@ export type C(
     overload_firsts: [int],
     scope: [TyParam],
     map_keys: [(int, int, int)],
+    error_params: [[bool]],
+    pending_error_args: [(int, int, int, int, int)],
     diags: [Diag]
 )
 
@@ -474,7 +476,109 @@ fn applied_type(c: mut C, t: mut Types, id: int) -> int {
             return t_error()
         }
     }
+    for i in 0..tys.count() {
+        if not is_error_set(t, tys[i]) {
+            a = node(c, child(c, id, i))
+            if k < c.error_params.count() {
+                if i < c.error_params[k].count() and c.error_params[k][i] {
+                    not_an_error(c, t, tys[i], a.start, a.end)
+                    return t_error()
+                }
+            } else {
+                c.pending_error_args.push((k, i, tys[i], a.start, a.end))
+            }
+        }
+    }
     user_ty(c, t, k, tys)
+}
+
+# types.rs's `is_error_set`: a record, a sum, a set, a type parameter
+# passing one on, or an error already reported.
+fn is_error_set(t: Types, ty: int) -> bool {
+    k = kind(t, ty)
+    k == KRecord or k == KSum or k == KErrs or k == KParam or k == KError
+}
+
+# types.rs's `not_an_error`.
+fn not_an_error(c: mut C, t: Types, ty: int, start: int, end: int) {
+    help = "errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`"
+    err(c, start, end, "an error must be a record or sum type, not {name(t, ty)}", help)
+}
+
+fn names_param(t: Types, ty: int, index: int) -> bool = kind(t, ty) == KParam and param_of(t, ty).index == index
+
+# types.rs's `errors_param`: whether type parameter `index` stands for a
+# set of errors in type `ty` (ADR 0058 slice 4).
+fn errors_param(c: C, t: Types, ty: int, index: int) -> bool {
+    k = kind(t, ty)
+    parts = kids(t, ty)
+    if k == KArray or k == KOpt or k == KMap or k == KTuple or k == KFn {
+        for x in parts {
+            if errors_param(c, t, x, index) {
+                return true
+            }
+        }
+        return false
+    }
+    if k == KErrs {
+        return parts.any(x => names_param(t, x, index))
+    }
+    if k == KFail {
+        return errors_param(c, t, parts[0], index) or parts[1..].any(x => names_param(t, x, index))
+    }
+    if k == KRecord or k == KSum {
+        id = t.nodes[ty].a
+        for j in 0..parts.count() {
+            if errors_param(c, t, parts[j], index) {
+                return true
+            }
+            if names_param(t, parts[j], index) and id < c.error_params.count() and j < c.error_params[id].count() and c.error_params[id][j] {
+                return true
+            }
+        }
+    }
+    false
+}
+
+# types.rs's `settle_error_params`: which type parameters of each type
+# stand for errors, once every field is known; then the type arguments
+# given before that was known are checked.
+fn settle_error_params(c: mut C, t: Types) {
+    mut flags: [[bool]] = []
+    for id in 0..c.types.count() {
+        flags.push(if id < c.generics.count() then c.generics[id].map(_ => false) else [])
+    }
+    mut changed = true
+    while changed {
+        c.error_params = flags
+        changed = false
+        for id in 0..c.types.count() {
+            for k in 0..flags[id].count() {
+                if not flags[id][k] and holds_errors_param(c, t, id, k) {
+                    flags[id][k] = true
+                    changed = true
+                }
+            }
+        }
+    }
+    pending = c.pending_error_args
+    c.pending_error_args = []
+    for (id, k, ty, s, e) in pending {
+        if id < c.error_params.count() and k < c.error_params[id].count() and c.error_params[id][k] {
+            not_an_error(c, t, ty, s, e)
+        }
+    }
+}
+
+fn holds_errors_param(c: C, t: Types, id: int, k: int) -> bool {
+    for v in c.types[id].variants {
+        for f in v.fields {
+            if errors_param(c, t, f.ty, k) {
+                return true
+            }
+        }
+    }
+    false
 }
 
 # lib.rs's `error_set`: the errors listed, records or sums, none the ok
@@ -729,6 +833,7 @@ fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
         }
         c.types.push(HType(name: d.name, sum: c.type_sum[id], variants: variants, drop: drop[id], template: c.generics[id].count() > 0))
     }
+    settle_error_params(c, t)
     pending = c.map_keys
     c.map_keys = []
     for (key, s, e) in pending {
@@ -831,7 +936,7 @@ export fn collect(src: str, p: Parser, root: int) -> (Collected, Types) {
 # `collect`, with the checker's state for checking the bodies.
 export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
     mut t = new_types()
-    mut c = C(src: src, p: p, type_ids: {}, ctor_type: {}, type_names: [], type_sum: [], generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [])
+    mut c = C(src: src, p: p, type_ids: {}, ctor_type: {}, type_names: [], type_sum: [], generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], error_params: [], pending_error_args: [], diags: [])
     prelude = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1)]
     (types, fns) = declarations(c, root, prelude)
     collect_types(c, t, types)

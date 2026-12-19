@@ -1,0 +1,9 @@
+error: an error must be a record or sum type, not str
+help: errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`
+error: an error must be a record or sum type, not int
+help: errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`
+error: an error must be a record or sum type, not bool
+help: errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`
+error: an error must be a record or sum type, not float
+help: errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`
+(no other errors)
