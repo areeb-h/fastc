@@ -199,6 +199,10 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             while i < n.count - 1 {
                 param = p.nodes[kid(p, n, i)]
                 out.push(named(src[param.start..param.end], param.start, param.end))
+                if param.count == 1 {
+                    out.push(" ")
+                    dump(src, p, kid(p, param, 0), out)
+                }
                 i += 1
             }
             out.push(") ")

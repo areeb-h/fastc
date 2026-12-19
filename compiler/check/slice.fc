@@ -374,6 +374,10 @@ fn fn_arg(w: mut W, id: int) {
         for i in 0..n.count - 1 {
             q = kid(p, n, i)
             more.push(w.src[q.start..q.end])
+            # Typed parameters (ADR 0116) are outside SH4 so far.
+            if q.count > 0 {
+                add(w, "typed_lambda")
+            }
         }
         body = kid_id(p, n, n.count - 1)
     } else {

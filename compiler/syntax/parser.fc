@@ -1377,6 +1377,10 @@ fn primary(src: str, p: mut Parser) -> int fails Stop {
             bump(p)
             return lambda(src, p, 0, start)?
         }
+        # `(a: int, b: int) => …`: typed parameters (ADR 0116).
+        if kind(p) == Ident and kind_at(p, 1) == Colon {
+            return typed_lambda(src, p, start)?
+        }
         base = p.stack.count()
         push(p, expr(src, p)?)
         mut n = 1
@@ -1488,6 +1492,30 @@ fn map_entries(src: str, p: mut Parser) -> int fails Stop {
     }
     expect(src, p, RBrace, "to close the map")?
     n
+}
+
+# `(a: int, b: str) => body`, after its `(` (ADR 0116): each `Param`
+# has its type as its one child.
+fn typed_lambda(src: str, p: mut Parser, start: int) -> int fails Stop {
+    mut n = 0
+    while true {
+        t = ident(src, p, "a parameter name")?
+        if kind(p) != Colon {
+            return error(p, cur_start(p), cur_end(p), "expected `:` and a type: a lambda gives every parameter a type, or none", "like `(a: int, b: int) => a + b`, or `(a, b) => a + b`")?
+        }
+        bump(p)
+        push(p, type_expr(src, p)?)
+        push(p, node(p, Param, p.toks[t].start, p.toks[t].end, 1, 0, 0, 0))
+        n += 1
+        if not eat(p, Comma) or kind(p) == RParen {
+            break
+        }
+    }
+    expect(src, p, RParen, "to close the lambda's parameters")?
+    if not lambda_arrow(p) {
+        return error(p, cur_start(p), cur_end(p), "expected `=>` and the lambda's body after its typed parameters", "like `(i: int) => i + 1`")?
+    }
+    lambda(src, p, n, start)?
 }
 
 # The rest of a lambda, at its `=>`; its `n` parameters are on the stack.

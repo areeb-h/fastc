@@ -104,6 +104,11 @@ impl Checker<'_> {
             }
             ExprKind::Try(inner) => self.try_expr(cx, inner, e.span, expected),
             ExprKind::Lambda { .. } => {
+                if expected.is_none() {
+                    if let Some(v) = self.typed_lambda_value(cx, e) {
+                        return v;
+                    }
+                }
                 match expected {
                     // `make_fn` already reported what was wrong with it.
                     Some(Ty::Fn(..)) => {}

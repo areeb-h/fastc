@@ -1,0 +1,4 @@
+fn main() {
+    f = (a: int, b) => a + b
+    print(f(1, 2))
+}

@@ -197,10 +197,13 @@ impl Dump<'_> {
                 for (k, v) in entries { self.out.push_str(" (Entry "); self.expr(k); self.out.push(' '); self.expr(v); self.out.push(')'); }
             }
             ExprKind::Tuple(items) => { self.open("Tuple", s); for x in items { self.out.push(' '); self.expr(x); } }
-            ExprKind::Lambda { params, body } => {
+            ExprKind::Lambda { params, types, body } => {
                 self.open("Lambda", s);
                 self.out.push_str(" (Params");
-                for (n, sp) in params { self.name(n, *sp); }
+                for ((n, sp), t) in params.iter().zip(types) {
+                    self.name(n, *sp);
+                    if let Some(t) = t { self.out.push(' '); self.ty(t); }
+                }
                 self.out.push_str(") ");
                 self.expr(body);
             }
