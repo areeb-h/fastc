@@ -667,7 +667,11 @@ values at the loop's two ends the guard checks, along with the arithmetic
 written in them, which that copy then computes unchecked; in that copy, a body of only `s += xs[i]`
 checks its overflow once per block of additions, and arrays a loop writes
 are tested once for overlap with the others it names, then accessed through
-`restrict` pointers (ADR 0118). Loops that call
+`restrict` pointers (ADR 0118). Since ADR 0124 a two-level nest of such
+loops is tested once before the outer loop, indices masked into range
+(`counts[code & mask]`) and literal increments of array elements (after one
+pass over the elements) lose their checks, and the copies with `restrict`
+pointers become helper functions with `restrict` parameters. Loops that call
 functions are left alone, since the copy cost gcc's inlining more than the
 checks (30% on errors).
 Copy-on-write checks are hoisted for arrays a loop can't share. On Linux,

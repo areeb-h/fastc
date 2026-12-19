@@ -242,7 +242,7 @@ impl Gen<'_> {
                 };
                 // Elements through the copy's `restrict` pointer (noalias.rs).
                 let elems = match &arr.kind {
-                    HExprKind::Local(x) => self.restrict_ptr(*x),
+                    HExprKind::Local(x) => self.restrict_ptr(*x, index),
                     _ => None,
                 }
                 .unwrap_or_else(|| format!("(({ct} *){a}->data)", a = a.c));

@@ -65,8 +65,21 @@ pub(crate) struct NoAlias {
     /// The distinct indices of each written array accessed at more than
     /// one: `ivdep` holds only if their ranges over the loop are apart,
     /// which the guard tests.
-    apart: Vec<Vec<HExpr>>,
+    apart: Vec<(LocalId, Vec<HExpr>)>,
     var: LocalId,
+}
+
+impl NoAlias {
+    /// Whether the loop names array `a`.
+    pub(crate) fn names(&self, a: LocalId) -> bool {
+        self.named.contains(&a)
+    }
+
+    /// Whether `restrict` tells the C compiler anything: two arrays with
+    /// pointers, or one array's rows given a pointer each.
+    pub(crate) fn separates(&self, form_pointers: bool) -> bool {
+        self.arrays.len() >= 2 || (form_pointers && self.ivdep && !self.apart.is_empty())
+    }
 }
 
 impl Gen<'_> {
@@ -183,7 +196,7 @@ impl Gen<'_> {
             if !forms.iter().all(|f| matches!(self.index_step(var, body, &f.1), Some(c) if c != 0)) {
                 ivdep = false;
             } else if forms.len() > 1 {
-                apart.push(forms.iter().map(|f| f.1.clone()).collect());
+                apart.push((*w, forms.iter().map(|f| f.1.clone()).collect()));
             }
         }
         if !ivdep {
@@ -193,7 +206,7 @@ impl Gen<'_> {
     }
 
     /// The element type of array `a` as the copy reads it.
-    fn element_c(&self, a: LocalId) -> String {
+    pub(crate) fn element_c(&self, a: LocalId) -> String {
         match (&self.local_tys[a], self.narrow_type(a)) {
             (_, Some((ct, _))) => ct.to_owned(),
             (Ty::Array(et), None) => self.ctype(et),
@@ -232,8 +245,15 @@ impl Gen<'_> {
             "}\n",
             "#if defined(__GNUC__) && !defined(__clang__)\n",
             "#define FC_IVDEP _Pragma(\"GCC ivdep\")\n",
+            "#define FC_OUTLINED static __attribute__((noinline, unused))\n",
+            // One array's elements passed as several `restrict` pointers,
+            // each used only at indices proven apart from the others'
+            // (noalias.rs's split_pointers), is defined C that GCC's
+            // -Wrestrict, matching arguments only, warns about.
+            "#pragma GCC diagnostic ignored \"-Wrestrict\"\n",
             "#else\n",
             "#define FC_IVDEP\n",
+            "#define FC_OUTLINED static inline __attribute__((always_inline, unused))\n",
             "#endif\n",
         ));
     }
@@ -264,15 +284,19 @@ impl Gen<'_> {
     }
 
     /// At the top of the copy without checks: the debug check and the
-    /// pointers. Returns how many entries of `self.restrict` to drop after.
-    pub(crate) fn noalias_open(&mut self, n: &NoAlias) -> usize {
+    /// pointers, declared unless the copy is outlined (outline.rs), whose
+    /// function takes them as parameters. Returns how many entries of
+    /// `self.restrict` to drop after.
+    pub(crate) fn noalias_open(&mut self, n: &NoAlias, declare: bool) -> usize {
         let tests = self.noalias_tests(n);
         self.debug_check(&tests);
         let mark = self.restrict.len();
         for &(a, _) in &n.arrays {
             let ct = self.element_c(a);
             let p = self.tmp();
-            self.line(format!("{ct} *restrict {p} = ({ct} *){}->data;", self.read_local(a)));
+            if declare {
+                self.line(format!("{ct} *restrict {p} = ({ct} *){}->data;", self.read_local(a)));
+            }
             self.restrict.push((a, p));
         }
         mark
@@ -288,7 +312,7 @@ impl Gen<'_> {
         // isn't proven, so the loop goes without it.
         let mut ivdep = n.ivdep;
         if ivdep {
-            for idx in &n.apart {
+            for (_, idx) in &n.apart {
                 match self.ranges_apart(n.var, body, idx, ts, te, inclusive) {
                     Some(t) => tests.push(t),
                     None => ivdep = false,
@@ -303,13 +327,18 @@ impl Gen<'_> {
             self.line(format!("if ({}) {{", tests.join(" && ")));
             self.indent += 1;
         }
+        let forms = self.form_ptrs.len();
         if ivdep {
             self.debug_check(&tests);
+            if tested && self.form_pointers {
+                self.split_pointers(n);
+            }
             self.line("FC_IVDEP");
         }
         self.line(header);
         self.block(body, true);
         self.line("}");
+        self.form_ptrs.truncate(forms);
         if tested {
             self.indent -= 1;
             self.line("} else {");
@@ -322,8 +351,47 @@ impl Gen<'_> {
         }
     }
 
-    /// The `restrict` pointer of array `a` in the current copy, if any.
-    pub(crate) fn restrict_ptr(&self, a: LocalId) -> Option<String> {
+    /// One `restrict` pointer per index form of each written array whose
+    /// forms the test before this loop found apart (ADR 0124,
+    /// `FASTC_FORM_POINTERS`): every pointer holds the array's data
+    /// pointer, and each element the loop touches is reached through the
+    /// pointer of the one form whose range holds it, so no element is
+    /// reached through two of them, which is all C asks of `restrict`. C
+    /// compilers then know a store through one row's pointer leaves the
+    /// other rows' elements unchanged. In an outlined copy (outline.rs)
+    /// they are parameters of its function, the only place GCC honours them.
+    fn split_pointers(&mut self, n: &NoAlias) {
+        for (a, forms) in &n.apart {
+            let ct = self.element_c(*a);
+            let mut keys: Vec<String> = Vec::new();
+            for form in forms {
+                let key = format!("{form:?}");
+                if keys.contains(&key) {
+                    continue;
+                }
+                keys.push(key.clone());
+                let p = self.tmp();
+                if self.outlining {
+                    self.outline_extra.push((*a, p.clone()));
+                } else {
+                    self.line(format!("{ct} *restrict {p} = ({ct} *){}->data;", self.read_local(*a)));
+                }
+                self.form_ptrs.push((*a, key, p));
+            }
+        }
+    }
+
+    /// The `restrict` pointer through which the current copy reaches
+    /// `a[index]`, if any: the pointer of the index's form where the forms
+    /// are apart, else the array's.
+    pub(crate) fn restrict_ptr(&self, a: LocalId, index: &HExpr) -> Option<String> {
+        if self.form_ptrs.iter().any(|(x, _, _)| *x == a) {
+            let key = format!("{index:?}");
+            let found = self.form_ptrs.iter().rev().find(|(x, k, _)| *x == a && *k == key).map(|(_, _, p)| p.clone());
+            // Every index of the array was a form the test covered.
+            assert!(found.is_some(), "an index form of a split array has its pointer");
+            return found;
+        }
         self.restrict.iter().rev().find(|(x, _)| *x == a).map(|(_, p)| p.clone())
     }
 }

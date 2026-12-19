@@ -483,6 +483,12 @@ module, and the constraints `Add` to `Neg` for generic code (experimental);
 a complex kernel written with operators compiles to the same inlined
 arithmetic as one written on the fields.
 
+ADR 0124 (2026-12-19) checks two-level loop nests once, trusts indices masked
+into bounds (`counts[code & mask]`), checks histogram increments with one pass
+over the elements, and outlines loop copies into helpers with `restrict`
+parameters: the k-mer counter retires fewer instructions than C (GCC) or level
+with it (Clang), and the eigensolver loops come within 1.5% of C.
+
 ## Where we were (2026-12-09)
 
 | Phase | State |

@@ -7,7 +7,10 @@
 //! writing at affine indices without bounds checks,
 //! `FASTC_OVERFLOW_BLOCKS`, integer sums checked once per block, and
 //! `FASTC_NOALIAS`, `restrict` element pointers behind an overlap test
-//! (all three ADR 0118). `1` or unset: where the facts prove it safe,
+//! (all three ADR 0118), and `FASTC_LOOP_NEST`, two-level loop nests
+//! checked once, `FASTC_BOUNDS_MASK`, indices masked into bounds, and
+//! `FASTC_ELEMENT_COUNTERS`, array elements growing by literals checked
+//! by one pass (all three ADR 0124). `1` or unset: where the facts prove it safe,
 //! except under the canonical profile; `0`: off; `all`: wherever the form
 //! allows, with no proof, which is unsound and exists only for the tests
 //! showing a wrong fact is caught, and is refused under the canonical
@@ -23,6 +26,46 @@ pub(crate) fn mode(name: &str) -> FactUse {
         return FactUse::Unproven;
     }
     if crate::optimization_flag(name, true) { FactUse::Proven } else { FactUse::Off }
+}
+
+/// The emitter's options, from the research switches.
+pub(crate) fn emit_options() -> fastc_emit_c::EmitOptions {
+    fastc_emit_c::EmitOptions {
+        pipeline_layout: crate::optimization_flag("FASTC_PIPELINE_LAYOUT", true),
+        ownership_borrow: mode("FASTC_OWNERSHIP_BORROW"),
+        ownership_move: mode("FASTC_OWNERSHIP_MOVE"),
+        pipeline_fusion: mode("FASTC_PIPELINE_FUSION"),
+        ownership_reuse: mode("FASTC_OWNERSHIP_REUSE"),
+        bounds_affine: mode("FASTC_BOUNDS_AFFINE"), overflow_blocks: mode("FASTC_OVERFLOW_BLOCKS"), noalias: mode("FASTC_NOALIAS"),
+        loop_outline: crate::optimization_flag("FASTC_LOOP_OUTLINE", true), form_pointers: crate::optimization_flag("FASTC_FORM_POINTERS", true),
+        loop_nest: mode("FASTC_LOOP_NEST"), bounds_mask: mode("FASTC_BOUNDS_MASK"),
+        element_counters: mode("FASTC_ELEMENT_COUNTERS"), if_chain_else: crate::optimization_flag("FASTC_IF_CHAIN_ELSE", true),
+        string_match: crate::optimization_flag("FASTC_STRING_MATCH", true),
+        tests: false,
+        log_floor: crate::log_build::floor(),
+        log_defaults: crate::log_build::defaults(),
+        explain: false,
+        force_resumable: force_resumable(),
+    }
+}
+
+/// `FASTC_FORCE_RESUMABLE` (research controls only): `1` lowers every
+/// function with a stackless frame, `yield` also suspends once at every
+/// call (ADR 0107 section 10, the differential oracle for slice C1).
+fn force_resumable() -> fastc_emit_c::ForceResumable {
+    use fastc_emit_c::ForceResumable::*;
+    if !cfg!(feature = "research-controls") {
+        return Off;
+    }
+    match std::env::var("FASTC_FORCE_RESUMABLE").as_deref() {
+        Err(_) | Ok("" | "0") => Off,
+        Ok("1") => Lower,
+        Ok("yield") => Yield,
+        Ok(other) => {
+            eprintln!("error: FASTC_FORCE_RESUMABLE is `{other}`; it must be 0, 1 or yield");
+            std::process::exit(2);
+        }
+    }
 }
 
 /// Whether `all` may be used under the given `FASTC_OPT_PROFILE`.

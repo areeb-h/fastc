@@ -31,11 +31,15 @@ pub(crate) struct Hoist {
     pub(crate) counters: Vec<(LocalId, i64)>,
     /// Affine indices (affine.rs, ADR 0118).
     pub(crate) affine: Vec<affine::Proven>,
+    /// Masked indices (mask.rs, ADR 0124).
+    pub(crate) masked: Vec<mask::Masked>,
+    /// Arrays whose elements only grow by literals (incr.rs, ADR 0124).
+    pub(crate) counts: Vec<incr::Counts>,
 }
 
 impl Hoist {
     pub(crate) fn is_empty(&self) -> bool {
-        self.trusted.is_empty() && self.counters.is_empty() && self.affine.is_empty()
+        self.trusted.is_empty() && self.counters.is_empty() && self.affine.is_empty() && self.masked.is_empty() && self.counts.is_empty()
     }
 }
 
@@ -55,7 +59,14 @@ impl Gen<'_> {
         }
         let (trusted, affine) = var.map(|v| self.trusted(v, body)).unwrap_or_default();
         let counters = if inner_loop { Vec::new() } else { counters(body, &self.local_tys, &self.local_mut, |value| self.counter_step(var, value)) };
-        Hoist { trusted, counters, affine }
+        let (masked, counts) = match var {
+            Some(v) if !inner_loop => {
+                let changed = self.trusted_here(v, body).1;
+                (self.masked_indices(v, body, &changed), self.element_counters(v, body, &changed))
+            }
+            _ => (Vec::new(), Vec::new()),
+        };
+        Hoist { trusted, counters, affine, masked, counts }
     }
 
     // Restrict nonliteral steps to facts available before the loop body.
@@ -102,7 +113,7 @@ impl Gen<'_> {
 
     /// The plain trusted indices of a loop over `var`, and the locals the
     /// loop may resize or reassign.
-    fn trusted_here(&self, var: LocalId, body: &HBlock) -> (Vec<Trusted>, Vec<LocalId>) {
+    pub(crate) fn trusted_here(&self, var: LocalId, body: &HBlock) -> (Vec<Trusted>, Vec<LocalId>) {
         let mut found: Vec<Trusted> = Vec::new();
         let mut changed: Vec<LocalId> = Vec::new();
         // Locals are numbered in order of declaration, so ones below the
@@ -158,6 +169,7 @@ impl Gen<'_> {
         }
         conds.dedup();
         conds.extend(self.affine_guard(&h.affine, ts, te, inclusive));
+        conds.extend(self.mask_guard(&h.masked));
         if conds.is_empty() {
             // Only unproven affine indices (`FASTC_BOUNDS_AFFINE=all`).
             return "1".into();

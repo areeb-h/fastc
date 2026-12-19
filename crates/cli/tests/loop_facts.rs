@@ -111,6 +111,10 @@ fn checks_go_only_where_the_loop_test_proves_them() {
     let _ = std::fs::remove_dir_all(cache);
 }
 
+/// Loop copies stay in their function here (ADR 0124's outlining moves
+/// them, with their pointers, into helpers; loop_shapes.rs checks that).
+const INLINE: &[(&str, &str)] = &[("FASTC_LOOP_OUTLINE", "0")];
+
 /// Where `restrict` pointers and GCC's `ivdep` apply, and where not.
 #[test]
 fn restrict_goes_only_where_the_loop_test_proves_it() {
@@ -121,7 +125,7 @@ fn restrict_goes_only_where_the_loop_test_proves_it() {
     let shape = |name: &str, body: &str| -> (bool, bool, bool) {
         let source = format!("fn g(x: int) -> int = x + 1\n\nfn f(out: mut [int], xs: [int], ys: [int], n: mut int) {{\n{body}\n}}\n\nfn main() {{\n    mut out = [0, 0, 0, 0]\n    mut n = 0\n    f(out, [1, 2, 3, 4], [5, 6, 7, 8], n)\n    print(out)\n    print(n)\n}}\n");
         let path = program(&dir, name, &source);
-        let c = c_of(&path, &[], &cache);
+        let c = c_of(&path, INLINE, &cache);
         let f = &c[c.find("\nvoid f_fn(").expect("f's body")..];
         let f = &f[..f.find("\n}\n").unwrap()];
         let apart = f.find("FC_IVDEP").is_some_and(|at| f[..at].rfind("if (({ bool").is_some_and(|t| !f[t..at].contains("for (")));
@@ -150,7 +154,7 @@ fn restrict_goes_only_where_the_loop_test_proves_it() {
     // undefined in C. Only the inner loop of the copy with every check
     // gets its own.
     let path = program(&dir, "nested", "fn work(xs: mut [int], n: int) -> int {\n    mut c = 0\n    for i in 0..n {\n        t = xs[i]\n        for j in 0..n {\n            xs[(j * j) % n] = xs[(j * j) % n] + 1\n            c += 1\n        }\n        xs[i] = xs[i] + t\n    }\n    return c\n}\n\nfn main() {\n    mut xs = [1, 2, 3, 4]\n    print(work(xs, 4))\n    print(xs)\n}\n");
-    let c = c_of(&path, &[], &cache);
+    let c = c_of(&path, INLINE, &cache);
     let f = &c[c.find("\nint64_t work_fn(").expect("work's body")..];
     let f = &f[..f.find("\n}\n").unwrap()];
     // Depths of the blocks holding a live restrict pointer to `xs`.
@@ -169,7 +173,7 @@ fn restrict_goes_only_where_the_loop_test_proves_it() {
     // aren't followed: no `ivdep`, though the loop's other arrays get
     // their pointers.
     let path = program(&dir, "fields", "type P(x: float, y: float)\n\nfn f(rows: mut [P], a: [float], w: mut [float]) {\n    for i in 0..a.count() {\n        w[i] = a[i] * 2.0\n        rows[i].x += 1.0\n        rows[i + 1].x += 2.0\n    }\n}\n\nfn main() {\n    mut rows = [P(1.0, 2.0), P(3.0, 4.0), P(5.0, 6.0)]\n    mut w = [0.0, 0.0]\n    f(rows, [1.0, 2.0], w)\n    print(rows[2].x)\n}\n");
-    let c = c_of(&path, &[], &cache);
+    let c = c_of(&path, INLINE, &cache);
     assert!(c.contains("*restrict ") && !c.lines().any(|l| l.trim() == "FC_IVDEP"), "{c}");
     let _ = std::fs::remove_dir_all(cache);
 }
@@ -242,7 +246,7 @@ fn debug_builds_catch_a_wrong_elision() {
     let wrong = fastc(&["run", "--debug", &arith], &[("FASTC_BOUNDS_AFFINE", "all")], &cache);
     let stderr = String::from_utf8_lossy(&wrong.stderr);
     assert_eq!(wrong.status.code(), Some(101), "{stderr}");
-    assert!(stderr.contains(":4: overflow fact violated (compiler bug): index arithmetic proven not to overflow overflowed"), "{stderr}");
+    assert!(stderr.contains(":4: overflow fact violated (compiler bug): arithmetic proven not to overflow overflowed"), "{stderr}");
     let overflow = program(&dir, "overflow", "fn total(xs: [int]) -> int {\n    mut s = 0\n    for i in 0..xs.count() {\n        s += xs[i]\n    }\n    return s\n}\n\nfn main() {\n    print(total([4611686018427387904, 4611686018427387904, 1]))\n}\n");
     let proven = fastc(&["run", "--debug", &overflow], &[], &cache);
     let stderr = String::from_utf8_lossy(&proven.stderr);

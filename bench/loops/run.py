@@ -27,6 +27,10 @@ in the same rounds, so before and after see the same machine noise.
 target/release/fastc --before-env FASTC_NOALIAS=0` measures one switch.
 --env sets an environment variable for the Fastc builds only (for example
 FASTC_BOUNDS_AFFINE=0, to measure a build without that optimization).
+--callgrind counts each binary's instructions once under
+`valgrind --tool=callgrind` instead of timing rounds: independent of the
+machine's load (ADR 0124 reports these), blind to branch mispredictions
+and cache misses.
 """
 import argparse
 import json
@@ -59,6 +63,7 @@ def main():
     ap.add_argument("--cflag", action="append", default=[])
     ap.add_argument("--json", default="")
     ap.add_argument("--no-reference", action="store_true", help="time only the Fastc builds")
+    ap.add_argument("--callgrind", action="store_true", help="count instructions instead of timing")
     a = ap.parse_args()
     if a.runs < 3:
         sys.exit("--runs must be at least 3")
@@ -104,6 +109,19 @@ def main():
                     want = got
                 elif got != want:
                     sys.exit(f"{k}: {v} printed {got!r}, expected {want!r}")
+        if a.callgrind:
+            print(f"{'kernel':<10} {'build':<14} {'instructions (M)':>17}")
+            counts = {}
+            for (k, v), b in bins.items():
+                r = subprocess.run(["valgrind", "--tool=callgrind", "--callgrind-out-file=/dev/null", b],
+                                   capture_output=True, text=True, check=True)
+                n = int(r.stderr.split("Collected : ")[1].split()[0])
+                counts.setdefault(k, {})[v] = n
+                print(f"{k:<10} {v:<14} {n / 1e6:17.1f}")
+            if a.json:
+                with open(a.json, "w") as f:
+                    json.dump({"callgrind": True, "env": a.env, "kernels": counts}, f, indent=1)
+            return
         times = {key: [] for key in bins}
         order = list(bins)
         for _ in range(a.runs):

@@ -261,54 +261,7 @@ extern FcOwnershipMetrics fc_ownership_metrics;
 #define FC_OWN_COUNT(field) ((void)0)
 #endif
 
-/* ---------------------------------------------------------------- checked math */
-
-static inline i64 fc_add(i64 a, i64 b, const char *f, int l) {
-    i64 r;
-    if (__builtin_add_overflow(a, b, &r)) fc_panic(f, l, "integer overflow: %lld + %lld", (long long)a, (long long)b);
-    return r;
-}
-/* Whether x can grow by k on every iteration of a..b (a..=b if incl)
- * and stay an int: the guard of a counter hoisted out of a loop. */
-static inline bool fc_room(i64 x, i64 k, i64 a, i64 b, bool incl) {
-    if (incl ? a > b : a >= b) return true;
-    u64 n = (u64)b - (u64)a, room = (u64)INT64_MAX - (u64)x, total;
-    if (incl && ++n == 0) return false;
-    return !__builtin_mul_overflow((u64)k, n, &total) && total <= room;
-}
-static inline i64 fc_sub(i64 a, i64 b, const char *f, int l) {
-    i64 r;
-    if (__builtin_sub_overflow(a, b, &r)) fc_panic(f, l, "integer overflow: %lld - %lld", (long long)a, (long long)b);
-    return r;
-}
-static inline i64 fc_mul(i64 a, i64 b, const char *f, int l) {
-    i64 r;
-    if (__builtin_mul_overflow(a, b, &r)) fc_panic(f, l, "integer overflow: %lld * %lld", (long long)a, (long long)b);
-    return r;
-}
-static inline i64 fc_neg(i64 a, const char *f, int l) {
-    if (a == INT64_MIN) fc_panic(f, l, "integer overflow: -(%lld)", (long long)a);
-    return -a;
-}
-/* Euclidean division and remainder: the remainder is never negative. */
-static inline i64 fc_idiv(i64 a, i64 b, const char *f, int l) {
-    if (b == 0) fc_panic(f, l, "integer division by zero");
-    if (a == INT64_MIN && b == -1) fc_panic(f, l, "integer overflow: %lld // -1", (long long)a);
-    i64 q = a / b, r = a % b;
-    if (r < 0) q = b > 0 ? q - 1 : q + 1;
-    return q;
-}
-static inline i64 fc_mod(i64 a, i64 b, const char *f, int l) {
-    if (b == 0) fc_panic(f, l, "integer remainder by zero");
-    if (b == -1) return 0;
-    i64 r = a % b;
-    if (r < 0) r = b > 0 ? r + b : r - b;
-    return r;
-}
-static inline i64 fc_iabs(i64 a, const char *f, int l) {
-    if (a == INT64_MIN) fc_panic(f, l, "integer overflow: abs(%lld)", (long long)a);
-    return a < 0 ? -a : a;
-}
+#include "checked.h"
 
 /* Exact-width integers (ADR 0006): the same checks as for int, per type. */
 #define FC_ARITH(T, N, FMT, W)                                                                                  \

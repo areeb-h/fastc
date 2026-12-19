@@ -339,3 +339,20 @@ void fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec) {
         memset(b->ptr + start, ' ', left);
     }
 }
+
+/* The overflow paths of fc_add and fc_sub under FC_CHECK_RECOVER (checked.h):
+ * the first operand comes back from the wrapped result, exactly, since
+ * wrapping addition and subtraction invert each other. `known` (debug
+ * builds) passes the operand too, and a recovery that differs is a
+ * compiler bug. */
+void fc_add_overflow(i64 r, i64 b, i64 a, bool known, const char *f, int l) {
+    i64 got = (i64)((u64)r - (u64)b);
+    if (known && got != a) fc_panic(f, l, "overflow fact violated (compiler bug): recovered operand %lld, not %lld", (long long)got, (long long)a);
+    fc_panic(f, l, "integer overflow: %lld + %lld", (long long)got, (long long)b);
+}
+
+void fc_sub_overflow(i64 r, i64 b, i64 a, bool known, const char *f, int l) {
+    i64 got = (i64)((u64)r + (u64)b);
+    if (known && got != a) fc_panic(f, l, "overflow fact violated (compiler bug): recovered operand %lld, not %lld", (long long)got, (long long)a);
+    fc_panic(f, l, "integer overflow: %lld - %lld", (long long)got, (long long)b);
+}

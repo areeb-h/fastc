@@ -32,6 +32,19 @@ const MAX_ADDS: usize = 64;
 impl Gen<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn range_copies(&mut self, var: Option<LocalId>, body: &HBlock, header: String, v: &str, ts: &str, te: &str, inclusive: bool) {
+        // Inside a nest's copy (nest.rs), its inner loops run as they are.
+        if self.nest_ready.contains(&(body as *const HBlock as usize)) {
+            if self.sum_in_blocks(var, body, &bounds::Hoist::default(), v, ts, te, inclusive) {
+                return;
+            }
+            self.line(header);
+            self.block(body, true);
+            self.line("}");
+            return;
+        }
+        if let Some(nest) = self.nest_plan(var, body) {
+            return self.nest_copies(nest, var, body, header, ts, te, inclusive);
+        }
         let hoist = self.hoist(var, body);
         if hoist.is_empty() {
             self.line(header);
@@ -46,21 +59,41 @@ impl Gen<'_> {
         }
         self.line(format!("if ({guard}) {{"));
         self.indent += 1;
-        let restrict = noalias.as_ref().map(|n| self.noalias_open(n));
+        let outline = noalias.as_ref().and_then(|n| self.outline_plan(var, body, n, false));
+        let restrict = noalias.as_ref().map(|n| self.noalias_open(n, outline.is_none()));
+        let redirect = outline.as_ref().map(|_| self.outline_begin());
         let (trusted, counted, proven, ops) = (self.trusted.len(), self.counted.len(), self.proven_idx.len(), self.proven_ops.len());
         self.trusted.extend(hoist.trusted.iter().copied());
         self.counted.extend(hoist.counters.iter().map(|&(c, _)| c));
         self.proven_idx.extend(hoist.affine.iter().map(|p| (p.arr, p.index)));
+        self.proven_idx.extend(hoist.masked.iter().map(|m| (m.arr, m.index)));
         self.proven_ops.extend(hoist.affine.iter().flat_map(|p| p.arith.iter().map(|(a, _)| *a)));
-        if !self.bounded_reduction(body, &hoist, trusted, v, ts, te, inclusive) && !self.sum_in_blocks(var, body, &hoist, v, ts, te, inclusive) {
-            match &noalias {
-                Some(n) => self.noalias_loop(n, body, &header, ts, te, inclusive),
-                None => {
-                    self.line(header.clone());
-                    self.block(body, true);
+        match (hoist.counts.is_empty(), self.counts_guard(&hoist.counts, ts, te, inclusive)) {
+            (true, _) => self.unchecked_loop(var, body, &hoist, trusted, noalias.as_ref(), &header, v, ts, te, inclusive),
+            (false, test) => {
+                // Element counters (incr.rs): their additions go unchecked
+                // only where their own test passes.
+                if let Some(test) = &test {
+                    self.line(format!("if ({test}) {{"));
+                    self.indent += 1;
+                }
+                let ops = self.proven_ops.len();
+                self.proven_ops.extend(hoist.counts.iter().flat_map(|c| c.ops.iter().copied()));
+                self.unchecked_loop(var, body, &hoist, trusted, noalias.as_ref(), &header, v, ts, te, inclusive);
+                self.proven_ops.truncate(ops);
+                if test.is_some() {
+                    self.indent -= 1;
+                    self.line("} else {");
+                    self.indent += 1;
+                    self.unchecked_loop(var, body, &hoist, trusted, noalias.as_ref(), &header, v, ts, te, inclusive);
+                    self.indent -= 1;
                     self.line("}");
                 }
             }
+        }
+        if let (Some(plan), Some(r), Some(mark)) = (&outline, redirect, restrict) {
+            let pointers = self.restrict[mark..].to_vec();
+            self.outline_end(plan, r, &pointers, &[ts, te]);
         }
         self.trusted.truncate(trusted);
         self.counted.truncate(counted);
@@ -77,6 +110,23 @@ impl Gen<'_> {
         self.line("}");
         self.indent -= 1;
         self.line("}");
+    }
+
+    /// The loop of the copy without checks, the facts already in place.
+    #[allow(clippy::too_many_arguments)]
+    fn unchecked_loop(&mut self, var: Option<LocalId>, body: &HBlock, hoist: &bounds::Hoist, trusted: usize, noalias: Option<&noalias::NoAlias>,
+        header: &str, v: &str, ts: &str, te: &str, inclusive: bool) {
+        if self.bounded_reduction(body, hoist, trusted, v, ts, te, inclusive) || self.sum_in_blocks(var, body, hoist, v, ts, te, inclusive) {
+            return;
+        }
+        match noalias {
+            Some(n) => self.noalias_loop(n, body, header, ts, te, inclusive),
+            None => {
+                self.line(header);
+                self.block(body, true);
+                self.line("}");
+            }
+        }
     }
 
     /// A single pure, nonnegative reduction can accumulate in bounded
