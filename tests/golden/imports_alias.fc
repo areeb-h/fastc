@@ -1,0 +1,20 @@
+# Import aliases (ADR 0116): `import a.b as c` binds the module as `c`,
+# and `import a.b.{x as y}` binds the export `x` as `y`. Two modules
+# whose last segments are equal can both be imported whole this way.
+import modlib.boxes
+import modlib.inner.boxes as inner
+import modlib.shapes as geo
+import modlib.shapes.{area as shape_area, Box as Label, Shape}
+import std.{math as m, json}
+
+fn main() {
+    items: [Shape] = [geo.Circle(r: 1.0), geo.Rect(w: 2.0, h: 5.0), geo.Dot]
+    for s in items {
+        print(shape_area(s), geo.area(s))
+    }
+    tag = Label(label: "demo")
+    print(geo.label(tag), tag)
+    print(boxes.label(boxes.Box(count: 3)), inner.Crate(n: 2))
+    print(m.sqrt(16.0))
+    print(json.encode([1, 2]))
+}

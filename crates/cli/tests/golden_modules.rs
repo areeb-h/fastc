@@ -1,5 +1,5 @@
 //! The module round trip (ADR 0041): every running golden test is built a
-//! second time with its functions and types moved into an imported module,
+//! second time with its functions, types and constants moved into an imported module,
 //! `moved.fc`, which exports all of them. `main` stays behind and imports
 //! them by name. Its stdout and exit status must match the hand-written
 //! expectations exactly as the single-file program does.
@@ -32,6 +32,7 @@ fn split(source: &str) -> Option<(String, String)> {
         .filter(|f| !fastc_syntax::defaults::is_default_function(&f.name))
         .map(|f| (f.span.start as usize, f.span.end as usize, f.name.clone(), f.name == "main"))
         .chain(program.types.iter().map(|t| (t.span.start as usize, t.span.end as usize, t.name.clone(), false)))
+        .chain(program.consts.iter().map(|c| (c.span.start as usize, c.span.end as usize, c.name.clone(), false)))
         .collect();
     if items.iter().all(|i| i.3) {
         return None;

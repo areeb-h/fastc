@@ -1,0 +1,13 @@
+# Constants for the module golden tests (ADR 0116): exported, private,
+# and computed from each other.
+
+export const PI = 3.141592653589793
+export const TAU = 2.0 * PI
+export const QUBITS = 4
+export const STATES = 1 << QUBITS
+export const LABEL = "register"
+const SECRET = 42
+
+export fn states() -> int = STATES
+
+export fn secret_half() -> int = SECRET // 2

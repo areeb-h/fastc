@@ -1,0 +1,7 @@
+# One module imported whole under two names is refused (ADR 0116).
+import modlib.shapes
+import modlib.shapes as geo
+
+fn main() {
+    print(geo.area(shapes.Dot))
+}

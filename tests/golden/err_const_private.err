@@ -1,0 +1,3 @@
+error: module `units` exports no `SECRET`
+help: `SECRET` is in modlib.units but isn't exported: write `export` before it in modlib/units.fc
+(no other errors)

@@ -59,7 +59,14 @@ fn graph_lines(g: LoadedGraph, out: mut [str]) {
         for k in 0..m.imports.count() {
             imp = m.imports[k]
             whole = if imp.whole then "whole" else "names"
-            out.push("  import {imp.segments.join(".")} {whole} {imp.start} {imp.end} -> {m.dependencies[k]}")
+            alias = if imp.alias == "" then "" else " as {imp.alias}"
+            mut renamed: [str] = []
+            for i in 0..imp.aliases.count() {
+                if imp.aliases[i] != "" {
+                    renamed.push(" {imp.names[i].0}={imp.aliases[i]}")
+                }
+            }
+            out.push("  import {imp.segments.join(".")} {whole}{alias}{renamed.join("")} {imp.start} {imp.end} -> {m.dependencies[k]}")
         }
     }
     out.push("order {g.order.map(o => "{o}").join(",")}")

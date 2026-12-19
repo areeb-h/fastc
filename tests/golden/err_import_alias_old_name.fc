@@ -1,0 +1,6 @@
+# After `as`, the module's own last segment names nothing (ADR 0116).
+import modlib.shapes as geo
+
+fn main() {
+    print(shapes.area(geo.Dot))
+}

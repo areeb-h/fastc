@@ -32,10 +32,16 @@ pub fn module_docs(module: &str) -> Option<String> {
                     None => text(t.span.start, t.span.end),
                 })
             }
+            // A std constant (ADR 0116) is listed with its value.
+            DefinitionKind::Constant => {
+                let c = prog.consts.iter().find(|c| c.name == e.name && within(e, c.span))?;
+                ("const", text(c.span.start, c.span.end))
+            }
         };
         let start = match e.kind {
             DefinitionKind::Function => prog.fns.iter().find(|f| f.name == e.name && within(e, f.span))?.span.start,
             DefinitionKind::Type => prog.types.iter().find(|t| t.name == e.name && within(e, t.span))?.span.start,
+            DefinitionKind::Constant => prog.consts.iter().find(|c| c.name == e.name && within(e, c.span))?.span.start,
         };
         let doc = match doc_comment(src, start as usize) {
             Some(d) => format!(",\"doc\":{}", quote(&d)),

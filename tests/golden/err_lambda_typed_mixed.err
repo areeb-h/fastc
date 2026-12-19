@@ -1,0 +1,3 @@
+error: expected `:` and a type: a lambda gives every parameter a type, or none
+help: like `(a: int, b: int) => a + b`, or `(a, b) => a + b`
+(no other errors)

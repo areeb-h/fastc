@@ -389,6 +389,21 @@
           }
         },
         {
+          "comment": "Import aliases (ADR 0116): `as` before a module's alias, `import a.b as c`.",
+          "match": "^\\s*(import)\\s+[A-Za-z_][A-Za-z0-9_.]*\\s+(as)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*(?:#.*)?$)",
+          "captures": {
+            "1": { "name": "storage.modifier.fastc" },
+            "2": { "name": "keyword.control.fastc" }
+          }
+        },
+        {
+          "comment": "`as` inside an import list (ADR 0116): a name, `as`, a name, then `,` or `}`.",
+          "match": "(?<=[{,])\\s*[A-Za-z_][A-Za-z0-9_]*\\s+(as)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*[,}])",
+          "captures": {
+            "1": { "name": "keyword.control.fastc" }
+          }
+        },
+        {
           "comment": "Tests (ADR 0052): `test` and `panics` are keywords only in a test declaration.",
           "match": "^(test)\\s+(?=\")|(?<=\")\\s+(panics)\\s+(?=\")",
           "captures": {
@@ -410,7 +425,7 @@
         },
         {
           "name": "storage.modifier.fastc",
-          "match": "(?<=: )out\\b|^\\s*const\\b"
+          "match": "(?<=: )out\\b|^\\s*const\\b|(?<=\\bexport )const\\b"
         },
         {
           "name": "keyword.operator.word.fastc",

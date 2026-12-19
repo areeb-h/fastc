@@ -48,7 +48,9 @@ pub fn resolve(graph: &LoadedGraph) -> Result<Vec<ModuleSymbols>, ResolveError> 
         let definitions = m.program.fns.iter().enumerate()
             .map(|(index, f)| (&f.name, f.name_span, DefinitionKind::Function, index))
             .chain(m.program.types.iter().enumerate()
-                .map(|(index, t)| (&t.name, t.name_span, DefinitionKind::Type, index)));
+                .map(|(index, t)| (&t.name, t.name_span, DefinitionKind::Type, index)))
+            .chain(m.program.consts.iter().enumerate()
+                .map(|(index, c)| (&c.name, c.name_span, DefinitionKind::Constant, index)));
         for (name, span, kind, index) in definitions {
             let id = DefinitionId { module, kind, index };
             match table.local.get(name) {
@@ -99,9 +101,8 @@ pub fn resolve(graph: &LoadedGraph) -> Result<Vec<ModuleSymbols>, ResolveError> 
             };
             let bindings = match &import.selection {
                 ImportSelection::Module => {
-                    let path = import.path.qualified();
-                    let name = path.rsplit('.').next().unwrap_or(&path).to_owned();
-                    vec![(name, import.span, Binding::Module(target))]
+                    let span = import.alias.as_ref().map_or(import.span, |(_, s)| *s);
+                    vec![(import.module_name(), span, Binding::Module(target), import.alias.is_some())]
                 }
                 ImportSelection::Names(names) => {
                     let mut bindings = Vec::with_capacity(names.len());
@@ -110,25 +111,33 @@ pub fn resolve(graph: &LoadedGraph) -> Result<Vec<ModuleSymbols>, ResolveError> 
                             let (message, help) = not_importable(graph, target, target_table, &import.path.qualified(), &name.name);
                             return Err(err(name.span, message, help));
                         };
-                        bindings.push((name.name.clone(), name.span, Binding::Definition(id)));
+                        bindings.push((name.bound().to_owned(), name.bound_span(), Binding::Definition(id), name.alias.is_some()));
                     }
                     bindings
                 }
             };
             let table = &mut tables[module];
-            for (name, span, binding) in bindings {
+            for (name, span, binding, aliased) in bindings {
                 let from = import.path.qualified();
                 if BUILTIN_FUNCTIONS.contains(&name.as_str()) {
-                    return Err(err(span, format!("this import would hide the builtin `{name}`"),
-                        Some(format!("rename `{name}` in {}", from.replace('.', "/") + ".fc"))));
+                    let help = if aliased { "choose another name after `as`".to_owned() } else { format!("rename `{name}` in {}", from.replace('.', "/") + ".fc") };
+                    return Err(err(span, format!("this import would hide the builtin `{name}`"), Some(help)));
                 }
                 if table.local.contains_key(&name) {
                     return Err(err(span, format!("`{name}` is imported from {from} but also defined here"),
-                        Some("rename the definition, or import the module whole and write the qualified name".into())));
+                        Some("rename the definition, import it under another name with `as`, or import the module whole and write the qualified name".into())));
                 }
                 if let Some(earlier) = origins.get(&name) {
                     return Err(err(span, format!("`{name}` is imported from both {earlier} and {from}"),
-                        Some("import one of the modules whole and write the qualified name".into())));
+                        Some("import one of them under another name with `as`, or import one of the modules whole and write the qualified name".into())));
+                }
+                // One module, or one export, under two names (ADR 0116).
+                if let Some((earlier, _)) = table.imports.iter().find(|(_, b)| **b == binding) {
+                    let (what, help) = match binding {
+                        Binding::Module(_) => (format!("{from} is already imported whole"), "import a module whole once, under one name"),
+                        Binding::Definition(_) => (format!("this export of {from} is already imported"), "import each name once, under one name"),
+                    };
+                    return Err(err(span, format!("{what}, as `{earlier}`"), Some(help.into())));
                 }
                 origins.insert(name.clone(), from);
                 table.imports.insert(name, binding);
@@ -228,6 +237,7 @@ pub fn stable_definition_key(
     let name = match id.kind {
         DefinitionKind::Function => &module.program.fns.get(id.index)?.name,
         DefinitionKind::Type => &module.program.types.get(id.index)?.name,
+        DefinitionKind::Constant => &module.program.consts.get(id.index)?.name,
     };
     Some(StableDefinitionKey {
         module: relative.to_path_buf(),

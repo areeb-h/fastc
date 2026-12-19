@@ -1,0 +1,9 @@
+# A constant's declared type is int, float, bool or str, and its value
+# must have it (ADR 0116).
+const RATE: float = 3
+const LIST: [int] = 1
+const FLAG: bool = "yes"
+
+fn main() {
+    eprint("unreachable")
+}

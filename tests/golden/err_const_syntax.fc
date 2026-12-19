@@ -1,0 +1,6 @@
+# A constant needs `=` and its value (ADR 0116).
+const LIMIT: int
+
+fn main() {
+    eprint("unreachable")
+}

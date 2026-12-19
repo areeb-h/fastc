@@ -1,0 +1,9 @@
+error: this `match` doesn't handle `Dot`
+help: add `Dot => …`, or `_ => …` for the rest
+error: `Circel` is not a variant or a record
+help: Shape is one of `Circle`, `Rect`, `Dot`
+error: `LIMIT` is not a variant or a record
+help: `LIMIT` is a constant: compare with a guard, `x if x == LIMIT => …`
+error: Gate is sealed, so `Gate(…)` is written only in its own module
+help: make one with a function that module exports, then use the functions its module exports
+(no other errors)

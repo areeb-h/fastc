@@ -104,6 +104,11 @@ impl Checker<'_> {
             }
             ExprKind::Try(inner) => self.try_expr(cx, inner, e.span, expected),
             ExprKind::Lambda { .. } => {
+                if expected.is_none() {
+                    if let Some(v) = self.typed_lambda_value(cx, e) {
+                        return v;
+                    }
+                }
                 match expected {
                     // `make_fn` already reported what was wrong with it.
                     Some(Ty::Fn(..)) => {}
@@ -174,6 +179,9 @@ impl Checker<'_> {
                     (HExprKind::Local(id), cx.locals[id].ty.clone())
                 }
                 None => {
+                    if let Some(&g) = self.const_index.get(name.as_str()) {
+                        return self.const_expr(g);
+                    }
                     if let Some(found) = self.bare_ctor(name, e.span, expected) {
                         return HExpr { kind: found.0, ty: found.1 };
                     }
@@ -462,6 +470,11 @@ impl Checker<'_> {
         }
         if let Some(p) = self.sql.splicing.last() {
             return format!("predicate `{p}` sees only its parameters: add `{name}` to them and pass it at the `@{{…}}`");
+        }
+        // A module imported under another name (ADR 0116).
+        let renamed = self.modules.iter().filter(|(a, m)| a.as_str() != name && m.path.rsplit('.').next() == Some(name)).min_by_key(|(a, _)| a.as_str());
+        if let Some((alias, m)) = renamed {
+            return format!("{} is imported as `{alias}` here: write `{alias}`", m.path);
         }
         let names: Vec<&str> = cx.scopes.iter().flatten().map(|&id| cx.locals[id].name.as_str()).collect();
         near_match(name, names).map(|m| format!("did you mean `{m}`?")).unwrap_or_default()

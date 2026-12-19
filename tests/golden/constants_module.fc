@@ -1,0 +1,14 @@
+# Constants across modules (ADR 0116): `m.NAME` through a module imported
+# whole, a name imported (and renamed), and a constant of this module
+# computed from imported ones.
+import modlib.units
+import modlib.units.{TAU, QUBITS as N, LABEL}
+
+const DOUBLE = units.STATES * 2
+const CIRCLE = TAU * 0.5
+
+fn main() {
+    print(units.PI, TAU, CIRCLE)
+    print(N, units.STATES, DOUBLE, units.states(), units.secret_half())
+    print("{LABEL} of {N} qubits")
+}

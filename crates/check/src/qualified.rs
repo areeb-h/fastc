@@ -93,6 +93,10 @@ impl Checker<'_> {
             return None;
         }
         let scope = self.modules.get(alias)?;
+        if let Some(&g) = scope.consts.get(name) {
+            let v = self.const_expr(g);
+            return Some((v.kind, v.ty));
+        }
         let err = (HExprKind::Int(0), Ty::Error);
         if let Some(&(id, tag)) = scope.ctors.get(name) {
             let var = &self.types[id].variants[tag];
@@ -127,7 +131,7 @@ impl Checker<'_> {
         if scope.path == "std.math" && name == "log" {
             return format!("the natural logarithm is `{alias}.ln`; `{alias}.log2` and `{alias}.log10` take bases 2 and 10");
         }
-        let exported = scope.fns.keys().chain(scope.types.keys()).chain(scope.ctors.keys()).map(|s| s.as_str());
+        let exported = scope.fns.keys().chain(scope.types.keys()).chain(scope.ctors.keys()).chain(scope.consts.keys()).map(|s| s.as_str());
         near_match(name, exported).map(|m| format!("did you mean `{alias}.{m}`?")).unwrap_or_default()
     }
 

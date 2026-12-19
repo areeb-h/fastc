@@ -160,7 +160,7 @@ impl State {
                     let pos = lsp_documents::position(lsp_documents::object(params)?.get("position")?)?;
                     let offset = Lines::new(source).offset(&pos)?;
                     let prefix = source[..offset].rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').next()?;
-                    Some(Json::Array(["fn", "type", "interface", "import", "export", "mut",
+                    Some(Json::Array(["fn", "type", "const", "interface", "import", "export", "mut",
                         "if", "else", "then", "do", "while", "for", "in", "match", "catch",
                         "fail", "fails", "assert", "return", "break", "continue", "none",
                         "true", "false", "and", "or", "not"]

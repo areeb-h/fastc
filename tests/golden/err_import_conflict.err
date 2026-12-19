@@ -1,2 +1,2 @@
 error: `label` is imported from both modlib.shapes and modlib.boxes
-help: import one of the modules whole and write the qualified name
+help: import one of them under another name with `as`, or import one of the modules whole and write the qualified name

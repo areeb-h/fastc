@@ -341,7 +341,8 @@ fn expand_groups(root: &Path, packages: &Packages, overlays: &BTreeMap<PathBuf, 
                         return Err(LoadError::Syntax { path: module.path.clone(), source: module.source.clone(),
                             diagnostics: vec![Diagnostic::new(n.span, "module path is too long")] });
                     };
-                    out.push(ImportDecl { path, selection: ImportSelection::Module, span: n.span });
+                    // `std.{json as j}` imports std.json as `j` (ADR 0116).
+                    out.push(ImportDecl { path, selection: ImportSelection::Module, span: n.span, alias: n.alias.clone() });
                 }
             }
             _ => out.push(import),
