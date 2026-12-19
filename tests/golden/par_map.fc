@@ -44,8 +44,16 @@ fn main() {
     same = steps == xs.map(collatz)
     print("collatz", same, steps[26], steps[n - 1])
     weighted = par.map_indexed(xs, (i, x) => x * k + weight(table, i))
-    print("weighted", weighted == xs.map(x => x * k + weight(table, x - 1)), weighted[0], weighted[n - 1])
-    points = par.map(xs, x => Point(x: origin.x + x.to_float() * scale, y: math.sqrt(x.to_float()) + origin.y))
+    print(
+        "weighted",
+        weighted == xs.map(x => x * k + weight(table, x - 1)),
+        weighted[0],
+        weighted[n - 1]
+    )
+    points = par.map(
+        xs,
+        x => Point(x: origin.x + x.to_float() * scale, y: math.sqrt(x.to_float()) + origin.y)
+    )
     print("points", points[0], points[3], points[n - 1].x)
     shapes = par.tabulate(6, i => if i % 2 == 0 then Box(w: i, h: i + 1) else Dot(at: origin))
     print("areas", par.map(shapes, area))
@@ -54,7 +62,11 @@ fn main() {
     # Small inputs run on the calling thread, with the same results.
     three = [1, 2, 3]
     two = [10, 20]
-    print(par.map(three, x => x * x), par.map_indexed(two, (i, x) => i - x), par.tabulate(0, i => i))
+    print(
+        par.map(three, x => x * x),
+        par.map_indexed(two, (i, x) => i - x),
+        par.tabulate(0, i => i)
+    )
     empty: [int] = []
     print(par.map(empty, x => x + 1).count(), par.map_indexed(empty, (i, x) => i + x).count())
     bytes = par.tabulate(300, i => (i % 256).to(byte))
