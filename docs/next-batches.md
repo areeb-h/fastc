@@ -1,6 +1,6 @@
 # Next batches (after the 2026-12-14 consolidation and 0.2.0)
 
-Status: B0 done but the owner's 0.4, B1 merged to main, B2 done on `claude/b2-output`. Source: zero-knowledge agent trials on v0.1.0-preview.1, reported
+Status (audited 2026-12-19 on v0.2.11): B0 done but the owner's 0.4; B1, B2 and B4 done; B3, B5 and B6 rows marked one by one below. Source: zero-knowledge agent trials on v0.1.0-preview.1, reported
 2026-12-14: a library-catalog web API, the same API served on a port,
 and a version on SQLite; and a third trial of that SQLite app on v0.2.0,
 reported the same day (its release-build crash is 0.5).
@@ -37,14 +37,14 @@ parser's output changes its Fastc port in `compiler/` in the same batch
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 1.1 | `main` with parameters says "milestone 2"; point to `std.process`'s `args()`. | Golden diagnostic names `args()` |
-| 1.2 | "invalid or conflicting constructor `Other`" at 1:1: two imported sum types (`NetError`, `SqlError`) share a case name. Point at both imports, name both types, suggest the qualified form (`sqlite.SqlError`). | Golden with two modules |
-| 1.3 | Audit every diagnostic that falls back to line 1, column 1. | List in the batch's notes; each has a real span or says why not |
-| 1.4 | `std.log` refuses `r.method` of a not-loggable `Request` though the field is a `str`. Decide: checker bug (judge the field's type) or a clearer message. | Golden for the chosen behaviour |
-| 1.5 | `fastc check-buffer --help` waits for stdin instead of printing usage. | Prints usage and exits 0 |
-| 1.6 | Guide's common mistakes: `X => fail E` needs a block arm; `catch` binds to the call (`(f() catch _).field`); `/` vs `//`. | Checked examples in `fastc agent` |
-| 1.7 | Checked guide examples for what the trial used without seeing it: `optional catch fail NotFound(...)`, `.header(...)` on `json(...)`, `str.bytes()`, `flatten()` before `.mount()`. | Each in an example with expected output |
-| 1.8 | `catch e => match e { … }` whose arms all end in `continue` is refused ("this `match` gives no value") although the help suggests leaving with `continue`. Accept a `match` whose arms all leave, or reword the help. | Golden for the chosen behaviour |
+| 1.1 | Done 2026-12-14 (816d661c): the error names `process.args()`; golden `err_main_params`. Was: `main` with parameters says "milestone 2"; point to `std.process`'s `args()`. | Golden diagnostic names `args()` |
+| 1.2 | Done 2026-12-14 (816d661c): the clash is reported at the `import`, names both types and suggests importing one as a module (`fs.FsError`); golden `err_ctor_clash`. Was: "invalid or conflicting constructor `Other`" at 1:1: two imported sum types (`NetError`, `SqlError`) share a case name. Point at both imports, name both types, suggest the qualified form (`sqlite.SqlError`). | Golden with two modules |
+| 1.3 | Done 2026-12-14: list in the B1 notes below; the editor's fallbacks were B3.1. Was: Audit every diagnostic that falls back to line 1, column 1. | List in the batch's notes; each has a real span or says why not |
+| 1.4 | Done 2026-12-14 (cfd03ddf): by design (ADR 0063); the help shows the program's own `method = r.method` step; golden `err_log_request`. Was: `std.log` refuses `r.method` of a not-loggable `Request` though the field is a `str`. Decide: checker bug (judge the field's type) or a clearer message. | Golden for the chosen behaviour |
+| 1.5 | Done 2026-12-14 (cfd03ddf): every command answers `--help`/`-h` without reading stdin; unit test in `crates/cli/src/main.rs` over every listed command. Was: `fastc check-buffer --help` waits for stdin instead of printing usage. | Prints usage and exits 0 |
+| 1.6 | Done 2026-12-14 (cfd03ddf): `fastc agent topic mistakes`, one checked program; `guide_programs_check_and_print_what_they_say` in `crates/cli/tests/embedded_examples.rs`. Was: Guide's common mistakes: `X => fail E` needs a block arm; `catch` binds to the call (`(f() catch _).field`); `/` vs `//`. | Checked examples in `fastc agent` |
+| 1.7 | Done 2026-12-14 (cfd03ddf): each form in the same `mistakes` program, run with stated output by the same test. Was: Checked guide examples for what the trial used without seeing it: `optional catch fail NotFound(...)`, `.header(...)` on `json(...)`, `str.bytes()`, `flatten()` before `.mount()`. | Each in an example with expected output |
+| 1.8 | Done 2026-12-14 (cfd03ddf): arms ending in `break` or `continue` count as leaving; goldens `catch_match_leaves` and `err_catch_match_falls`, confirmed on v0.2.11 (2026-12-19). Was: `catch e => match e { … }` whose arms all end in `continue` is refused ("this `match` gives no value") although the help suggests leaving with `continue`. Accept a `match` whose arms all leave, or reword the help. | Golden for the chosen behaviour |
 
 ### B1 notes
 
@@ -92,8 +92,8 @@ error, so a cascade can't return unnoticed.
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 2.1 | `print` is block-buffered when stdout is a file, so a server's lines never appear. Line-buffer stdout or flush after each `print`, and add printing to stderr and/or `flush()`. | Runtime test with stdout redirected to a file while the program keeps running; benchmark of a print-heavy program before and after |
-| 2.2 | (Trial on v0.2.1.) `qty=` (an empty form value for a number) panics in `json.decode_form`, so `r.form()` ends a std.http server (exit 101). | Typed error at every field type, fuzzed; golden through `handle` |
+| 2.1 | Done 2026-12-14 (cf304e44, ADR 0081 as amended): destination-aware output; `crates/cli/tests/print_output.rs`, `bench/output`. Was: `print` is block-buffered when stdout is a file, so a server's lines never appear. Line-buffer stdout or flush after each `print`, and add printing to stderr and/or `flush()`. | Runtime test with stdout redirected to a file while the program keeps running; benchmark of a print-heavy program before and after |
+| 2.2 | Done 2026-12-14 (cf304e44, released in v0.2.2): typed error naming the field; golden `form_empty_fields`. Was: (Trial on v0.2.1.) `qty=` (an empty form value for a number) panics in `json.decode_form`, so `r.form()` ends a std.http server (exit 101). | Typed error at every field type, fuzzed; golden through `handle` |
 
 Done. 2.1 per ADR 0081 as amended: line buffering (the first fix, 6 to
 13 times slower for bulk output) was replaced before release by
