@@ -77,7 +77,7 @@ fn main() {
             continue
         }
         parsed = parse_module(source)
-        why = file_skip(parsed)
+        why = file_skip(source, parsed)
         if why != "" {
             out.push("skip {why}")
             continue

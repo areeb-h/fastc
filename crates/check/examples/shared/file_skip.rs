@@ -27,6 +27,13 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
     if prog.types.iter().any(|t| matches!(t.body, fastc_syntax::ast::TypeBody::Interface(_))) {
         return Some("interface");
     }
+    // Operator constraints (ADR 0120) are interfaces the compiler declares,
+    // outside SH4 so far like the declared ones.
+    let operator = |ps: &[fastc_syntax::ast::TypeParam]| ps.iter().flat_map(|p| &p.bounds)
+        .any(|(b, _)| ["Add", "Sub", "Mul", "Div", "Rem", "Neg"].contains(&b.as_str()));
+    if prog.fns.iter().any(|f| operator(&f.generics)) || prog.types.iter().any(|t| operator(&t.generics)) {
+        return Some("operator");
+    }
     if prog.fns.iter().any(|f| f.builtin.is_some()) || prog.types.iter().any(|t| t.builtin.is_some()) {
         return Some("builtin");
     }

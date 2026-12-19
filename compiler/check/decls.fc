@@ -242,7 +242,7 @@ fn type_params(c: mut C, list: int) -> [TyParam] {
             if bits != 0 {
                 bounds = bounds | bits
             } else {
-                err(c, b.start, b.end, "unknown constraint `{bn}`", "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data` and the interfaces you declare")
+                err(c, b.start, b.end, "unknown constraint `{bn}`", "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data`, the operators `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`, and the interfaces you declare")
             }
         }
         if bounds & 6 != 0 {
