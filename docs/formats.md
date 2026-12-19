@@ -22,8 +22,30 @@ in the capabilities file: 0, 1, 2 and 3).
 
 ## `fastc.symbols.v1`: `fastc symbols FILE --json`
 
-Written by `crates/cli/src/symbols_cli.rs`, for a standalone file that
-checks.
+Written by `crates/cli/src/symbols_cli.rs`, for a file that checks. A
+file that imports or exports modules gives its own declarations, checked
+with the modules it imports (from the project's root, as `fastc check`
+reads them); a file without either lists the types every program has
+(`InvalidUtf8`) too.
+
+Given a folder or a `fastc.toml` (experimental, docs/next-batches.md
+6.9, `crates/cli/src/symbols_project.rs`), the response is the project:
+
+- `schema`, `status` (`"ok"`, or `"source_error"` when a module doesn't
+  check), `project`, the folder as given;
+- `modules`: one object per `.fc` file under the folder (sorted by path;
+  hidden folders, `target` and links skipped; at most 4,096 files and 32
+  folders deep, else `FC_SYMBOLS_PROJECT_TOO_LARGE`), for each module that
+  checks: `module`, its module path (`shop.cart`), `file`, relative with
+  `/`, `revision`, and the members below (`functions`, `types`,
+  `constants`, `predicates`, `tests`), each module listing only its own
+  declarations (no `InvalidUtf8`);
+- with `source_error`, `diagnostics`, each diagnostic once, though several
+  modules import the module it is in.
+
+`--locals` and `--name NAME` apply to every module; `--calls` and
+`--related-types` refuse a project or a module file
+(`FC_SYMBOLS_MODULES_UNSUPPORTED`).
 
 - `revision`: `"fnv1a64:HEX:BYTES"`, a change detector over the exact
   bytes read. It is not a cryptographic hash and proves nothing about
@@ -70,8 +92,10 @@ checks.
 - Errors carry an `error_code`:
   - `FC_INVALID_SYMBOLS_ARGUMENTS`;
   - `FC_SOURCE_READ_FAILED`;
-  - `FC_SYMBOLS_MODULES_UNSUPPORTED`, for a file that imports or
-    exports modules.
+  - `FC_SYMBOLS_MODULES_UNSUPPORTED`, for `--calls` or `--related-types`
+    on a project or a file that imports or exports modules (before
+    2026-12-19, for any such file);
+  - `FC_SYMBOLS_PROJECT_TOO_LARGE`, for a project past the bounds above.
 
   A file that doesn't check has `diagnostics`, as in `check --json-v1`.
 

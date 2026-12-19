@@ -54,6 +54,25 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
     check_graph(graph, true)
 }
 
+/// Check a module graph whose entry may be a library, for tools reading
+/// its declarations (`fastc symbols`): `main` isn't required, and
+/// function names in the HIR are mangled except none; read them from
+/// the graph's declarations with [`declared_modules`].
+pub fn check_modules_for_symbols(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnostic>> {
+    check_graph(graph, false)
+}
+
+/// The module of each declared function (in `HProgram::fns` order) and of
+/// each declared type (in `HProgram::types` order, `None` for the types
+/// every program has) of a graph checked by [`check_modules_for_symbols`].
+pub fn declared_modules(graph: &LoadedGraph) -> (Vec<usize>, Vec<Option<usize>>) {
+    let (prelude, _) = fastc_syntax::parse(PRELUDE);
+    let fns = graph.modules.iter().enumerate().flat_map(|(m, source)| source.program.fns.iter().map(move |_| m)).collect();
+    let types = prelude.types.iter().map(|_| None)
+        .chain(graph.modules.iter().enumerate().flat_map(|(m, source)| source.program.types.iter().map(move |_| Some(m)))).collect();
+    (fns, types)
+}
+
 /// Validate a reusable module graph without producing an executable HIR.
 pub fn validate_modules(graph: &LoadedGraph) -> Result<(), Vec<ModuleDiagnostic>> {
     check_graph(graph, false).map(|_| ())

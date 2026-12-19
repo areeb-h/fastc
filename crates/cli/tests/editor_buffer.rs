@@ -232,3 +232,43 @@ fn language_server_reports_module_files_without_a_false_main_error() {
     assert!(published.iter().all(|b| !b.contains("fn main()")), "{published:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// B6.9: `fastc symbols` given a project's folder or its `fastc.toml`
+/// lists every module's own declarations, by module path, in the
+/// `fastc.symbols.v1` members; a module file named alone gives its own;
+/// an error in one module is reported with the modules that check.
+#[test]
+fn symbols_over_a_project_lists_every_module() {
+    let dir = shop_project();
+    for (cwd, target) in [(dir.clone(), "."), (dir.clone(), "fastc.toml"), (dir.join("shop"), "..")] {
+        let out = fastc_in(&cwd, &["symbols", target, "--json"]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{target}: {text}");
+        assert!(text.starts_with(r#"{"schema":"fastc.symbols.v1","status":"ok","project":"#), "{text}");
+        for module in ["main", "shop.cart", "shop.price", "shop.report"] {
+            assert!(text.contains(&format!(r#"{{"module":"{module}","file":""#)), "{module}: {text}");
+        }
+        assert!(text.contains(r#""file":"shop/price.fc","revision":"fnv1a64:"#), "{text}");
+        assert!(text.contains(r#""functions":[{"name":"double","line":1,"parameters":[{"name":"x","type":"int","borrow":false,"mut":false}],"return":"int","errors":null}]"#), "{text}");
+        // Each function is listed once, in its own module.
+        assert_eq!(text.matches(r#""name":"total""#).count(), 1, "{text}");
+        assert!(!text.contains("fcmod_") && !text.contains("InvalidUtf8"), "{text}");
+    }
+    // A module file alone: its own declarations, checked with its imports.
+    let out = fastc_in(&dir, &["symbols", "shop/cart.fc", "--json"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains(r#""functions":[{"name":"total","line":3"#) && !text.contains("double"), "{text}");
+    // Call graphs stay single-file.
+    let out = fastc_in(&dir, &["symbols", ".", "--json", "--name", "total", "--calls"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("FC_SYMBOLS_MODULES_UNSUPPORTED"));
+    // A module that doesn't check: its diagnostic, once, though three modules import it.
+    std::fs::write(dir.join("shop/price.fc"), "export fn double(x: int) -> int = x * two\n").unwrap();
+    let out = fastc_in(&dir, &["symbols", ".", "--json"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains(r#""status":"source_error""#) && text.contains("`two` is not defined"), "{text}");
+    assert_eq!(text.matches("`two` is not defined").count(), 1, "{text}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

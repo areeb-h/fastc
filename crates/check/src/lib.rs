@@ -33,7 +33,7 @@ pub use interface_key::{function_interface_key, function_interface_keys, semanti
 mod module_indices;
 pub use module_indices::{nominal_identities, NominalIdentity};
 mod module_check;
-pub use module_check::{validate_modules, check_modules, scalar_exports, execution_exports, ExecutionExport, function_exports, FunctionExport, ModuleDiagnostic, ScalarExport};
+pub use module_check::{validate_modules, check_modules, check_modules_for_symbols, declared_modules, scalar_exports, execution_exports, ExecutionExport, function_exports, FunctionExport, ModuleDiagnostic, ScalarExport};
 mod args;
 mod call;
 pub mod defunc;
@@ -101,6 +101,12 @@ use stmt::{block_leaves, block_returns};
 /// Types every program has, declared in fastc: the errors that builtin
 /// methods fail with.
 const PRELUDE: &str = "type InvalidUtf8(at: int)\n";
+
+/// How many types every program has before its own (`InvalidUtf8`):
+/// the first entries of `HProgram::types`.
+pub fn prelude_type_count() -> usize {
+    fastc_syntax::parse(PRELUDE).0.types.len()
+}
 
 pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Diagnostic>> {
     check_source(prog, file, true)
