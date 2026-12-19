@@ -65,11 +65,12 @@ declaration checker read type parameters and type arguments
 (`tests/self-host/parser/type_args.frag`, `scripts/self-host-decls.sh`);
 diagnostics are JSON like any other; `fastc docs` prints a std module's
 generic signatures (`fn decode[T: Decode](text: str) -> T fails
-JsonError`). `fastc symbols --json` doesn't yet: it lists a generic
-function with no parameters, a result of nothing and line 0, and lists
-each of its copies (`zero__t1`) as a function of its own. Both commands
-stay experimental for their own checklists, and what they print follows
-them; the `symbols` defect is added to that checklist (`docs/stability.md`).
+JsonError`). `fastc symbols --json` listed a generic function with no
+parameters, a result of nothing and line 0, and each of its copies
+(`zero__t1`) as a function of its own; fixed in the same batch, it lists
+the function as declared with its `type_parameters`, and a generic type
+once (`docs/formats.md`). Both commands stay experimental for their own
+checklists, and what they print follows them.
 
 Dependencies: each item's core uses only Preview language. The parts
 that follow another item's level: the `Data`, `Encode` and `Decode`
