@@ -335,6 +335,10 @@ struct Sig {
     muts: Vec<bool>,
 }
 
+/// A type that must satisfy a parameter's interfaces: (type, parameter,
+/// owner, where, module).
+type PendingConformance = (Ty, TyParam, String, Span, usize);
+
 struct Checker<'a> {
     files: &'a [&'a SourceFile],
     // Parallel provenance for diagnostics, including repeated inference rounds.
@@ -440,7 +444,7 @@ struct Checker<'a> {
     /// Types named in declarations that must satisfy interfaces, checked
     /// once every function is known: (type, parameter, owner, where, module).
     /// `None` once they are, when a type named in a body is checked at once.
-    pending_conformance: Option<Vec<(Ty, TyParam, String, Span, usize)>>,
+    pending_conformance: Option<Vec<PendingConformance>>,
     /// For each type, which of its type parameters stand for a set of
     /// errors (ADR 0058 slice 4), known once its fields are.
     type_error_params: Vec<Vec<bool>>,
