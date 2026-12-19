@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+### Changed: faster numeric loops (ADR 0118)
+
+- Reads and writes in a range loop at an index affine in the loop
+  variable (`xs[i - 1]`, `xs[n - 1 - i]`, `xs[2 * i + 1]`, `z[k * n + i]`
+  with `n` and `i` ints the loop doesn't assign, and `i = y * w + x`
+  then `g[i + w]`) lose their bounds check where the
+  loop's single test before it proves the index in bounds at the loop's
+  first and last iterations, as `xs[i]` already did; when the test
+  fails the loop runs with every check and panics as before. A
+  five-point stencil over a flat grid runs 1.4× faster with GCC and
+  2.3× with Clang, as fast as C and Rust (`bench/loops/`).
+- The `+`, `-` and `*` written in such an index lose their overflow
+  check when the same test proves, at both ends of the loop, that none
+  overflows; otherwise the loop runs with every check and panics at the
+  same operation. A dense symmetric eigensolver (`bench/loops/tql2`,
+  rotating the columns of a row-major `[float]`) retires 2.2× fewer
+  instructions and is now level with Rust.
+- A loop whose body is only `s += xs[i]` over ints checks overflow once
+  per block of up to 1024 additions instead of at each one, keeping a
+  block only when no addition in it can have overflowed and running it
+  again with every check otherwise, so an overflow panics at the same
+  addition, with the same message and line. Summing ints runs 1.6×
+  faster with GCC and 1.9× with Clang; it is still 1.6–1.9× Rust, which
+  doesn't check overflow.
+- A range loop that writes arrays while reading others now tests once,
+  before it starts, that no written array's elements overlap another
+  array it names, and then accesses their elements through C `restrict`
+  pointers (and, for GCC, `#pragma GCC ivdep` when its iterations are
+  independent, including loops over several rows of one matrix, after
+  a test that the rows don't overlap). Row-rotation and eigensolver
+  kernels now run level with or ahead of hand-written C with
+  `restrict` and of Rust (`bench/loops/`). GCC no longer gives up vectorizing loops that touch many
+  arrays: a loop writing three arrays and reading four runs 1.75×
+  faster with GCC. `FASTC_NOALIAS=0` (research control) turns it off.
+- `--debug` builds check every index a loop reads or writes without a
+  bounds check (the existing ones too), every index operation computed
+  without its overflow check, every block kept unchecked and every
+  overlap test of a loop with `restrict` pointers,
+  and report a failure as a compiler bug. `FASTC_BOUNDS_AFFINE=0` and
+  `FASTC_OVERFLOW_BLOCKS=0` (research controls) turn the two off.
+
 ## 0.2.10 — 2026-12-19
 
 ### Security
