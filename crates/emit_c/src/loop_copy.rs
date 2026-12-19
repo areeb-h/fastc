@@ -206,7 +206,8 @@ impl Gen<'_> {
             let room = format!("((int64_t)({stop} - {base}) * {n} << {BIAS_BITS})");
             keep.push(format!("{name} <= INT64_MAX - {room} && {name} >= INT64_MIN + {room}"));
         }
-        let keep = if self.overflow_blocks == FactUse::Unproven { "1".to_string() } else { keep.join(" && ") };
+        // `all` keeps every block: `seen` is then only evaluated, not tested.
+        let keep = if self.overflow_blocks == FactUse::Unproven { format!("((void){seen}, 1)") } else { keep.join(" && ") };
         self.line(format!("if ({keep}) {{"));
         self.indent += 1;
         for (s, _, u, shadow, over) in &parts {
