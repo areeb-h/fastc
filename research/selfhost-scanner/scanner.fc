@@ -35,36 +35,95 @@ fn punctuation(c: int) -> bool = c == 40 or c == 41 or c == 123 or c == 125 or c
 fn keyword_span(src: str, start: int, end: int) -> int {
     n = end - start
     if n == 2 {
-        if src.byte_at(start + 0).to(int) == 102 and src.byte_at(start + 1).to(int) == 110 { return 1 }
-        if src.byte_at(start + 0).to(int) == 105 and src.byte_at(start + 1).to(int) == 102 { return 4 }
-        if src.byte_at(start + 0).to(int) == 105 and src.byte_at(start + 1).to(int) == 110 { return 12 }
-        if src.byte_at(start + 0).to(int) == 111 and src.byte_at(start + 1).to(int) == 114 { return 19 }
+        if src.byte_at(start + 0)
+            .to(int) == 102 and src.byte_at(start + 1).to(int) == 110 { return 1 }
+        if src.byte_at(start + 0)
+            .to(int) == 105 and src.byte_at(start + 1).to(int) == 102 { return 4 }
+        if src.byte_at(start + 0)
+            .to(int) == 105 and src.byte_at(start + 1).to(int) == 110 { return 12 }
+        if src.byte_at(start + 0)
+            .to(int) == 111 and src.byte_at(start + 1).to(int) == 114 { return 19 }
     }
     if n == 3 {
-        if src.byte_at(start + 0).to(int) == 109 and src.byte_at(start + 1).to(int) == 117 and src.byte_at(start + 2).to(int) == 116 { return 3 }
-        if src.byte_at(start + 0).to(int) == 102 and src.byte_at(start + 1).to(int) == 111 and src.byte_at(start + 2).to(int) == 114 { return 11 }
-        if src.byte_at(start + 0).to(int) == 97 and src.byte_at(start + 1).to(int) == 110 and src.byte_at(start + 2).to(int) == 100 { return 18 }
-        if src.byte_at(start + 0).to(int) == 110 and src.byte_at(start + 1).to(int) == 111 and src.byte_at(start + 2).to(int) == 116 { return 20 }
+        if src.byte_at(start + 0)
+            .to(int) == 109 and src.byte_at(start + 1)
+            .to(int) == 117 and src.byte_at(start + 2).to(int) == 116 { return 3 }
+        if src.byte_at(start + 0)
+            .to(int) == 102 and src.byte_at(start + 1)
+            .to(int) == 111 and src.byte_at(start + 2).to(int) == 114 { return 11 }
+        if src.byte_at(start + 0)
+            .to(int) == 97 and src.byte_at(start + 1)
+            .to(int) == 110 and src.byte_at(start + 2).to(int) == 100 { return 18 }
+        if src.byte_at(start + 0)
+            .to(int) == 110 and src.byte_at(start + 1)
+            .to(int) == 111 and src.byte_at(start + 2).to(int) == 116 { return 20 }
     }
     if n == 4 {
-        if src.byte_at(start + 0).to(int) == 116 and src.byte_at(start + 1).to(int) == 121 and src.byte_at(start + 2).to(int) == 112 and src.byte_at(start + 3).to(int) == 101 { return 2 }
-        if src.byte_at(start + 0).to(int) == 116 and src.byte_at(start + 1).to(int) == 104 and src.byte_at(start + 2).to(int) == 101 and src.byte_at(start + 3).to(int) == 110 { return 5 }
-        if src.byte_at(start + 0).to(int) == 101 and src.byte_at(start + 1).to(int) == 108 and src.byte_at(start + 2).to(int) == 115 and src.byte_at(start + 3).to(int) == 101 { return 6 }
-        if src.byte_at(start + 0).to(int) == 110 and src.byte_at(start + 1).to(int) == 111 and src.byte_at(start + 2).to(int) == 110 and src.byte_at(start + 3).to(int) == 101 { return 9 }
-        if src.byte_at(start + 0).to(int) == 116 and src.byte_at(start + 1).to(int) == 114 and src.byte_at(start + 2).to(int) == 117 and src.byte_at(start + 3).to(int) == 101 { return 16 }
+        if src.byte_at(start + 0)
+            .to(int) == 116 and src.byte_at(start + 1)
+            .to(int) == 121 and src.byte_at(start + 2)
+            .to(int) == 112 and src.byte_at(start + 3).to(int) == 101 { return 2 }
+        if src.byte_at(start + 0)
+            .to(int) == 116 and src.byte_at(start + 1)
+            .to(int) == 104 and src.byte_at(start + 2)
+            .to(int) == 101 and src.byte_at(start + 3).to(int) == 110 { return 5 }
+        if src.byte_at(start + 0)
+            .to(int) == 101 and src.byte_at(start + 1)
+            .to(int) == 108 and src.byte_at(start + 2)
+            .to(int) == 115 and src.byte_at(start + 3).to(int) == 101 { return 6 }
+        if src.byte_at(start + 0)
+            .to(int) == 110 and src.byte_at(start + 1)
+            .to(int) == 111 and src.byte_at(start + 2)
+            .to(int) == 110 and src.byte_at(start + 3).to(int) == 101 { return 9 }
+        if src.byte_at(start + 0)
+            .to(int) == 116 and src.byte_at(start + 1)
+            .to(int) == 114 and src.byte_at(start + 2)
+            .to(int) == 117 and src.byte_at(start + 3).to(int) == 101 { return 16 }
     }
     if n == 5 {
-        if src.byte_at(start + 0).to(int) == 109 and src.byte_at(start + 1).to(int) == 97 and src.byte_at(start + 2).to(int) == 116 and src.byte_at(start + 3).to(int) == 99 and src.byte_at(start + 4).to(int) == 104 { return 7 }
-        if src.byte_at(start + 0).to(int) == 99 and src.byte_at(start + 1).to(int) == 97 and src.byte_at(start + 2).to(int) == 116 and src.byte_at(start + 3).to(int) == 99 and src.byte_at(start + 4).to(int) == 104 { return 8 }
-        if src.byte_at(start + 0).to(int) == 119 and src.byte_at(start + 1).to(int) == 104 and src.byte_at(start + 2).to(int) == 105 and src.byte_at(start + 3).to(int) == 108 and src.byte_at(start + 4).to(int) == 101 { return 10 }
-        if src.byte_at(start + 0).to(int) == 98 and src.byte_at(start + 1).to(int) == 114 and src.byte_at(start + 2).to(int) == 101 and src.byte_at(start + 3).to(int) == 97 and src.byte_at(start + 4).to(int) == 107 { return 14 }
-        if src.byte_at(start + 0).to(int) == 102 and src.byte_at(start + 1).to(int) == 97 and src.byte_at(start + 2).to(int) == 108 and src.byte_at(start + 3).to(int) == 115 and src.byte_at(start + 4).to(int) == 101 { return 17 }
+        if src.byte_at(start + 0)
+            .to(int) == 109 and src.byte_at(start + 1)
+            .to(int) == 97 and src.byte_at(start + 2)
+            .to(int) == 116 and src.byte_at(start + 3)
+            .to(int) == 99 and src.byte_at(start + 4).to(int) == 104 { return 7 }
+        if src.byte_at(start + 0)
+            .to(int) == 99 and src.byte_at(start + 1)
+            .to(int) == 97 and src.byte_at(start + 2)
+            .to(int) == 116 and src.byte_at(start + 3)
+            .to(int) == 99 and src.byte_at(start + 4).to(int) == 104 { return 8 }
+        if src.byte_at(start + 0)
+            .to(int) == 119 and src.byte_at(start + 1)
+            .to(int) == 104 and src.byte_at(start + 2)
+            .to(int) == 105 and src.byte_at(start + 3)
+            .to(int) == 108 and src.byte_at(start + 4).to(int) == 101 { return 10 }
+        if src.byte_at(start + 0)
+            .to(int) == 98 and src.byte_at(start + 1)
+            .to(int) == 114 and src.byte_at(start + 2)
+            .to(int) == 101 and src.byte_at(start + 3)
+            .to(int) == 97 and src.byte_at(start + 4).to(int) == 107 { return 14 }
+        if src.byte_at(start + 0)
+            .to(int) == 102 and src.byte_at(start + 1)
+            .to(int) == 97 and src.byte_at(start + 2)
+            .to(int) == 108 and src.byte_at(start + 3)
+            .to(int) == 115 and src.byte_at(start + 4).to(int) == 101 { return 17 }
     }
     if n == 6 {
-        if src.byte_at(start + 0).to(int) == 114 and src.byte_at(start + 1).to(int) == 101 and src.byte_at(start + 2).to(int) == 116 and src.byte_at(start + 3).to(int) == 117 and src.byte_at(start + 4).to(int) == 114 and src.byte_at(start + 5).to(int) == 110 { return 13 }
+        if src.byte_at(start + 0)
+            .to(int) == 114 and src.byte_at(start + 1)
+            .to(int) == 101 and src.byte_at(start + 2)
+            .to(int) == 116 and src.byte_at(start + 3)
+            .to(int) == 117 and src.byte_at(start + 4)
+            .to(int) == 114 and src.byte_at(start + 5).to(int) == 110 { return 13 }
     }
     if n == 8 {
-        if src.byte_at(start + 0).to(int) == 99 and src.byte_at(start + 1).to(int) == 111 and src.byte_at(start + 2).to(int) == 110 and src.byte_at(start + 3).to(int) == 116 and src.byte_at(start + 4).to(int) == 105 and src.byte_at(start + 5).to(int) == 110 and src.byte_at(start + 6).to(int) == 117 and src.byte_at(start + 7).to(int) == 101 { return 15 }
+        if src.byte_at(start + 0)
+            .to(int) == 99 and src.byte_at(start + 1)
+            .to(int) == 111 and src.byte_at(start + 2)
+            .to(int) == 110 and src.byte_at(start + 3)
+            .to(int) == 116 and src.byte_at(start + 4)
+            .to(int) == 105 and src.byte_at(start + 5)
+            .to(int) == 110 and src.byte_at(start + 6)
+            .to(int) == 117 and src.byte_at(start + 7).to(int) == 101 { return 15 }
     }
     return 0
 }

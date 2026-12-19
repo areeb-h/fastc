@@ -1,7 +1,12 @@
 # Research candidate: same accepted route grammar as Rust route_pattern.
 # Offsets refer to the original immutable string, not copied segment strings.
 type RouteSegment(start: int, end: int, parameter: bool)
-type RouteError = Budget | NotAbsolute | EmptySegment | InvalidLiteral | InvalidParameter | DuplicateParameter
+type RouteError = Budget
+    | NotAbsolute
+    | EmptySegment
+    | InvalidLiteral
+    | InvalidParameter
+    | DuplicateParameter
 
 fn letter(c: int) -> bool = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
 fn digit(c: int) -> bool = c >= 48 and c <= 57
@@ -31,16 +36,31 @@ fn parse_route(path: str) -> [RouteSegment] fails RouteError {
         if end == start { fail EmptySegment }
         parameter = path.byte_at(start).to(int) == 58
         if parameter {
-            if end == start + 1 or not identifier_start(path.byte_at(start + 1).to(int)) { fail InvalidParameter }
+            if end == start + 1 or not identifier_start(path.byte_at(start + 1)
+                    .to(int)) { fail InvalidParameter }
             for i in start + 2..end {
                 c = path.byte_at(i).to(int)
                 if not (identifier_start(c) or digit(c)) { fail InvalidParameter }
             }
             for previous in segments {
-                if previous.parameter and same_span(path, previous.start, previous.end, path, start, end) { fail DuplicateParameter }
+                if previous.parameter and same_span(
+                    path,
+                    previous.start,
+                    previous.end,
+                    path,
+                    start,
+                    end
+                ) { fail DuplicateParameter }
             }
         } else {
-            if same_span(path, start, end, ".", 0, 1) or same_span(path, start, end, "..", 0, 2) { fail InvalidLiteral }
+            if same_span(
+                path,
+                start,
+                end,
+                ".",
+                0,
+                1
+            ) or same_span(path, start, end, "..", 0, 2) { fail InvalidLiteral }
             for i in start..end {
                 if not literal_byte(path.byte_at(i).to(int)) { fail InvalidLiteral }
             }
@@ -57,7 +77,14 @@ fn overlaps_parsed(a: str, left: [RouteSegment], b: str, right: [RouteSegment]) 
     for i in 0..left.count() {
         x = left[i]
         y = right[i]
-        if not x.parameter and not y.parameter and not same_span(a, x.start, x.end, b, y.start, y.end) { return false }
+        if not x.parameter and not y.parameter and not same_span(
+            a,
+            x.start,
+            x.end,
+            b,
+            y.start,
+            y.end
+        ) { return false }
     }
     return true
 }

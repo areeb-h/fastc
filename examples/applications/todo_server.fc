@@ -78,8 +78,20 @@ fn routes() -> [Route] = [
     Route("GET", "/todos", (db, _r, _id) => list(db)?),
     Route("POST", "/todos", (db, r, _id) => create(db, r.body)?),
     Route("GET", "/todos/:id", (db, _r, id) => show(db, id)?),
-    Route("PUT", "/todos/:id/done", (db, _r, id) => change(db, id:, statement: sql { UPDATE todos SET done = 1 WHERE id = $id })?),
-    Route("DELETE", "/todos/:id", (db, _r, id) => change(db, id:, statement: sql { DELETE FROM todos WHERE id = $id })?),
+    Route(
+        "PUT",
+        "/todos/:id/done",
+        (db, _r, id) => change(
+            db,
+            id:,
+            statement: sql { UPDATE todos SET done = 1 WHERE id = $id }
+        )?
+    ),
+    Route(
+        "DELETE",
+        "/todos/:id",
+        (db, _r, id) => change(db, id:, statement: sql { DELETE FROM todos WHERE id = $id })?
+    ),
 ]
 
 # The `:id` when `parts` fit `shape` (0 if it has none), or none.

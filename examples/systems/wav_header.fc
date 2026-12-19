@@ -27,7 +27,13 @@ fn main() {
     file.push_le(wav(44100, 2, 1000))
     print(file.count(), memory.size(WavHeader))
     header = file.read_le(WavHeader, 0)
-    print(header.rate, header.channels, header.byte_rate, header.data_size, header.riff == tag("RIFF"))
+    print(
+        header.rate,
+        header.channels,
+        header.byte_rate,
+        header.data_size,
+        header.riff == tag("RIFF")
+    )
     print(file[0..4].to_str() catch "?", file[8..12].to_str() catch "?")
 
     chunk: [byte] = [0, 0, 0, 13, 73, 72, 68, 82]

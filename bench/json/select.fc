@@ -9,11 +9,29 @@ import std.process
 
 type Item(sku: str, qty: int, price_cents: int)
 
-type Order(id: int, customer: str, email: str, paid: bool, note: str?, tags: [str], items: [Item], total: float)
+type Order(
+    id: int,
+    customer: str,
+    email: str,
+    paid: bool,
+    note: str?,
+    tags: [str],
+    items: [Item],
+    total: float
+)
 
 type ItemOut(sku: str, qty: int, price_cents: int)
 
-type OrderOut(id: int, customer: str, email: str, paid: bool, note: str?, tags: [str], items: [ItemOut], total: float)
+type OrderOut(
+    id: int,
+    customer: str,
+    email: str,
+    paid: bool,
+    note: str?,
+    tags: [str],
+    items: [ItemOut],
+    total: float
+)
 
 fn orders(n: int) -> [OrderOut] {
     mut s: u64 = 88172645463325252

@@ -12,7 +12,12 @@
 # (a `u64` above the largest INTEGER, or NaN): running fails with `Range`.
 # A block's `database` is the one it was checked against, so running it on
 # a handle opened as another fails with `WrongDatabase`; -1, any, for text.
-export type Sql(text: str, params: [Value] = [], refused: str = "", database: i32 = -1) sealed opaque literal
+export type Sql(
+    text: str,
+    params: [Value] = [],
+    refused: str = "",
+    database: i32 = -1
+) sealed opaque literal
 
 # Text built at run time, trusted as SQL for the reason given: never
 # with a value from a request in it.
@@ -55,7 +60,12 @@ export type SqlError =
 
 # What a `sql { … }` block is made of (ADR 0083 sections 4 to 6): the
 # compiler writes these calls, one per `$` value, in order.
-builtin fn sql_block(text: str, params: [Value], refused: str, database: int) -> Sql = Sql(text:, params:, refused:, database: database.to(i32))
+builtin fn sql_block(
+    text: str,
+    params: [Value],
+    refused: str,
+    database: int
+) -> Sql = Sql(text:, params:, refused:, database: database.to(i32))
 builtin fn param_int(v: int) -> Value = Int(v:)
 builtin fn param_u64(v: u64) -> Value = Int(v: v.wrap(int))
 builtin fn param_float(v: float) -> Value = Float(v:)
@@ -67,7 +77,10 @@ builtin fn param_null() -> Value = Null
 # A `u64` above 2^63-1, which SQLite's INTEGER and PostgreSQL's bigint
 # can't hold, as the value `Range`
 # reports; "" when it fits.
-builtin fn refused_u64(v: u64, name: str) -> str = if v > 9223372036854775807 then "{name}\n{v}" else ""
+builtin fn refused_u64(
+    v: u64,
+    name: str
+) -> str = if v > 9223372036854775807 then "{name}\n{v}" else ""
 
 # NaN, which SQLite would store as NULL and PostgreSQL's integer and
 # numeric columns can't hold; "" for any other float.
@@ -86,4 +99,3 @@ export fn retryable(e: SqlError) -> bool = match e {
     Busy(_) | SerializationFailure(_) | Deadlock(_) => true
     _ => false
 }
-

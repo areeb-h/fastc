@@ -10,7 +10,16 @@ extern "stdlib.h" {
     fn fastc_crypto_sha256(data: [byte], out: mut [byte])
     fn fastc_crypto_hmac_sha256(key: [byte], data: [byte], out: mut [byte])
     fn fastc_crypto_blake2b(data: [byte], out: mut [byte])
-    fn fastc_crypto_argon2id(password: [byte], salt: [byte], key: [byte], ad: [byte], m_kib: i64, passes: i64, lanes: i64, out: mut [byte]) -> bool
+    fn fastc_crypto_argon2id(
+        password: [byte],
+        salt: [byte],
+        key: [byte],
+        ad: [byte],
+        m_kib: i64,
+        passes: i64,
+        lanes: i64,
+        out: mut [byte]
+    ) -> bool
 }
 
 # Parameters a function can't work with.
@@ -61,7 +70,10 @@ export fn blake2b(data: [byte], size: int = 64) -> [byte] fails CryptoError {
     out
 }
 
-export fn blake2b(text: str, size: int = 64) -> [byte] fails CryptoError = blake2b(text.bytes(), size: size)?
+export fn blake2b(
+    text: str,
+    size: int = 64
+) -> [byte] fails CryptoError = blake2b(text.bytes(), size: size)?
 
 # Argon2id (RFC 9106, version 0x13) of `password` and `salt`: `size`
 # bytes, using `memory_kib` KiB, `passes` passes over it and `lanes`
@@ -94,7 +106,16 @@ export fn argon2id(password: [byte], salt: [byte], memory_kib: int, passes: int,
 
 export fn argon2id(password: str, salt: [byte], memory_kib: int, passes: int, lanes: int = 1, size: int = 32, secret: [byte] = [],
     data: [byte] = []) -> [byte] fails CryptoError =
-    argon2id(password.bytes(), salt, memory_kib: memory_kib, passes: passes, lanes: lanes, size: size, secret: secret, data: data)?
+    argon2id(
+    password.bytes(),
+    salt,
+    memory_kib: memory_kib,
+    passes: passes,
+    lanes: lanes,
+    size: size,
+    secret: secret,
+    data: data
+)?
 
 # `b` as lowercase hexadecimal: how digests are usually written.
 export fn hex(b: [byte]) -> str {

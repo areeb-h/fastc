@@ -9,9 +9,27 @@ type Output(status: int, content_type: str, body: str, location: str = "")
 
 fn accounts() -> [Account] {
     [
-        Account(id: 1, name: "Personal savings", number: "•••• 01", balance: "MVR 24,500.00", status: "Active"),
-        Account(id: 2, name: "Business account", number: "•••• 02", balance: "MVR 182,750.00", status: "Active"),
-        Account(id: 3, name: "Investment account", number: "•••• 03", balance: "MVR 68,000.00", status: "Active"),
+        Account(
+            id: 1,
+            name: "Personal savings",
+            number: "•••• 01",
+            balance: "MVR 24,500.00",
+            status: "Active"
+        ),
+        Account(
+            id: 2,
+            name: "Business account",
+            number: "•••• 02",
+            balance: "MVR 182,750.00",
+            status: "Active"
+        ),
+        Account(
+            id: 3,
+            name: "Investment account",
+            number: "•••• 03",
+            balance: "MVR 68,000.00",
+            status: "Active"
+        ),
     ]
 }
 
@@ -36,7 +54,12 @@ fn dashboard(r: Input) -> Output {
     if let to = html.ui_settled_url(path, request, body) {
         return Output(status: 303, content_type: "text/plain", body: "", location: to)
     }
-    page = html.ui_document("Fastc — Native UI showcase", local_urls(ui_assets.stylesheet_urls()), local_urls(ui_assets.script_urls()), body)
+    page = html.ui_document(
+        "Fastc — Native UI showcase",
+        local_urls(ui_assets.stylesheet_urls()),
+        local_urls(ui_assets.script_urls()),
+        body
+    )
     Output(status: 200, content_type: "text/html; charset=utf-8", body: html.render(page))
 }
 

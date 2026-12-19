@@ -6,7 +6,10 @@ import std.sql.{SqlError}
 type Todo(id: int, title: str, done: bool)
 
 # Each column is read into the field of its name.
-fn list(db: Db) -> [Todo] fails SqlError = all(db, sql { SELECT id, title, done FROM todos ORDER BY id })?
+fn list(db: Db) -> [Todo] fails SqlError = all(
+    db,
+    sql { SELECT id, title, done FROM todos ORDER BY id }
+)?
 
 # 201 with the new id, or 409 when the title is taken.
 fn create(db: Db, title: str) -> str {
@@ -19,7 +22,10 @@ fn create(db: Db, title: str) -> str {
 
 fn main() {
     db = open(":memory:") catch e => panic("open: {e}")
-    exec(db, "CREATE TABLE todos (id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE, done INTEGER NOT NULL DEFAULT 0)") catch e => panic("schema: {e}")
+    exec(
+        db,
+        "CREATE TABLE todos (id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE, done INTEGER NOT NULL DEFAULT 0)"
+    ) catch e => panic("schema: {e}")
     print(create(db, "buy milk"))
     print(create(db, "write docs"))
     print(create(db, "buy milk"))

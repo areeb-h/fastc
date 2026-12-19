@@ -102,7 +102,10 @@ export fn options_from[T: Decode](argv: [str]) -> T fails OptionError {
             continue
         }
         if not a.starts_with("--") {
-            fail OptionError(option: "", message: "short options aren't supported: write the long form, like `--name`")
+            fail OptionError(
+                option: "",
+                message: "short options aren't supported: write the long form, like `--name`"
+            )
         }
         mut written = a
         mut given: str? = none
@@ -118,7 +121,10 @@ export fn options_from[T: Decode](argv: [str]) -> T fails OptionError {
             }
             fail OptionError(option: "--help", message: usage[T](program_name()))
         }
-        field = fields.find(f => f.0 != "args" and option_name(f.0) == written) catch fail OptionError(option: written, message: "unknown option `{written}`")
+        field = fields.find(f => f.0 != "args" and option_name(f.0) == written) catch fail OptionError(
+            option: written,
+            message: "unknown option `{written}`"
+        )
         mut value = ""
         if flag(field.1) {
             value = given catch "true"

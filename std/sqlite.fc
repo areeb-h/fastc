@@ -37,7 +37,13 @@ extern "sqlite3.h" link "sqlite3" {
     fn fastc_sqlite_tx_first(db: Conn) -> cstr
     fn fastc_sqlite_tx_fail(db: Conn, message: cstr)
     fn fastc_sqlite_tx_denied(db: Conn) -> c_int
-    fn fastc_sqlite_tx_begin(db: Conn, kind: c_int, lock_ms: c_int, owner: i64, guard: out TxOpen?) -> c_int
+    fn fastc_sqlite_tx_begin(
+        db: Conn,
+        kind: c_int,
+        lock_ms: c_int,
+        owner: i64,
+        guard: out TxOpen?
+    ) -> c_int
     fn fastc_sqlite_tx_owner(db: Conn) -> i64
     fn fastc_sqlite_tx_commit(guard: TxOpen) -> c_int
     fn fastc_sqlite_tx_message(db: Conn) -> cstr
@@ -186,7 +192,10 @@ fn prepare(db: Db, sql: Sql, given: [Value]) -> Stmt fails SqlError {
         return prepare_block(db, sql)?
     }
     if sql.params.count() > 0 {
-        fail Engine(code: "{SQLITE_MISUSE}", message: "a `sql` block binds its own `$` values: give it no list of values")
+        fail Engine(
+            code: "{SQLITE_MISUSE}",
+            message: "a `sql` block binds its own `$` values: give it no list of values"
+        )
     }
     s = statement(db, sql.text)?
     bind(db, s, given)?
@@ -197,7 +206,10 @@ fn prepare(db: Db, sql: Sql, given: [Value]) -> Stmt fails SqlError {
 # couldn't bind.
 fn prepare_block(db: Db, sql: Sql) -> Stmt fails SqlError {
     if sql.database >= 0 and sql.database != db.database {
-        fail WrongDatabase(statement: fastc_database_name(sql.database).to_str() catch "", handle: fastc_database_name(db.database).to_str() catch "")
+        fail WrongDatabase(
+            statement: fastc_database_name(sql.database).to_str() catch "",
+            handle: fastc_database_name(db.database).to_str() catch ""
+        )
     }
     if sql.refused != "" {
         parts = sql.refused.split("\n")
@@ -212,7 +224,10 @@ fn statement(db: Db, text: str) -> Stmt fails SqlError {
     admit(db)?
     (code, stmt) = fastc_sqlite_prepare_cached(db.conn, text)
     if code == -1 {
-        fail Engine(code: "{SQLITE_MISUSE}", message: "run and query take one statement; use exec for several")
+        fail Engine(
+            code: "{SQLITE_MISUSE}",
+            message: "run and query take one statement; use exec for several"
+        )
     }
     if code != SQLITE_OK {
         fail error(db.conn, code)
@@ -231,7 +246,10 @@ fn cursor_open() -> SqlError = CursorOpen(message: "a `rows` loop is still readi
 fn bind(db: Db, s: Stmt, params: [Value]) fails SqlError {
     wanted = sqlite3_bind_parameter_count(s).to(int)
     if wanted != params.count() {
-        fail Engine(code: "{SQLITE_RANGE}", message: "values given: {params.count()}, `?` placeholders in the statement: {wanted}")
+        fail Engine(
+            code: "{SQLITE_RANGE}",
+            message: "values given: {params.count()}, `?` placeholders in the statement: {wanted}"
+        )
     }
     for (i, p) in params.enumerate() {
         n = (i + 1).to(i32)
@@ -318,7 +336,11 @@ export builtin fn rows[T: Decode](db: Db, sql: Sql) -> Rows fails SqlError {
 }
 
 # A `rows` loop's statement, its connection and the guard that counts it.
-export type Rows(db: Db, stmt: Stmt, cursor: Cursor) sealed opaque without(Data, Eq, Hash, Log, Show)
+export type Rows(
+    db: Db,
+    stmt: Stmt,
+    cursor: Cursor
+) sealed opaque without(Data, Eq, Hash, Log, Show)
 
 # The next row, or none after the last: what a `for` over `rows` calls.
 builtin fn rows_next[T: Decode](r: Rows) -> T? fails SqlError {
@@ -367,11 +389,17 @@ builtin fn row_shape(s: Stmt, names: str) -> int fails SqlError {
     at = found // 4
     kind = found % 4
     if kind == 3 {
-        fail Column(name: column_name(s, at), message: "is a column with no field: add a field of that name, or leave the column out of the query")
+        fail Column(
+            name: column_name(s, at),
+            message: "is a column with no field: add a field of that name, or leave the column out of the query"
+        )
     }
     field = names.split("\n")[at]
     if kind == 1 {
-        fail Column(name: field, message: "is a field the result has no column for: name a column `{field}`, with AS if needed")
+        fail Column(
+            name: field,
+            message: "is a field the result has no column for: name a column `{field}`, with AS if needed"
+        )
     }
     fail Column(name: field, message: "names two columns of the result: rename one with AS")
 }
@@ -380,10 +408,16 @@ builtin fn row_shape(s: Stmt, names: str) -> int fails SqlError {
 builtin fn column_only(s: Stmt) -> int fails SqlError {
     columns = sqlite3_column_count(s).to(int)
     if columns == 0 {
-        fail Column(name: "", message: "the statement gives no result: a scalar reads a result of one column")
+        fail Column(
+            name: "",
+            message: "the statement gives no result: a scalar reads a result of one column"
+        )
     }
     if columns > 1 {
-        fail Column(name: column_name(s, 1), message: "is a second column: a scalar reads a result of one column")
+        fail Column(
+            name: column_name(s, 1),
+            message: "is a second column: a scalar reads a result of one column"
+        )
     }
     1
 }
@@ -394,7 +428,11 @@ fn column_name(s: Stmt, at: int) -> str {
 }
 
 # The column of the field `name`, the `guess`th field of its record.
-builtin fn column_index(s: Stmt, name: str, guess: int) -> int = fastc_sqlite_column_index(s, name, guess.to(i32)).to(int)
+builtin fn column_index(
+    s: Stmt,
+    name: str,
+    guess: int
+) -> int = fastc_sqlite_column_index(s, name, guess.to(i32)).to(int)
 
 # What a column holds, for messages: its storage class, and the value of
 # a number.
@@ -415,7 +453,12 @@ fn held(s: Stmt, c: i32) -> str {
     "TEXT"
 }
 
-fn wrong(s: Stmt, c: i32, name: str, wanted: str) -> SqlError = Column(name: label(s, c, name), message: "is {held(s, c)}, not {wanted}")
+fn wrong(
+    s: Stmt,
+    c: i32,
+    name: str,
+    wanted: str
+) -> SqlError = Column(name: label(s, c, name), message: "is {held(s, c)}, not {wanted}")
 
 # The name an error gives: the field's, or for a scalar its column's.
 fn label(s: Stmt, c: i32, name: str) -> str = if name == "" then column_name(s, c.to(int)) else name
@@ -431,7 +474,14 @@ builtin fn row_int(s: Stmt, c: int, name: str) -> int fails SqlError {
 }
 
 # An INTEGER in `lo..=hi`, for an integer type narrower than `int`.
-builtin fn row_ranged(s: Stmt, c: int, name: str, lo: int, hi: int, wanted: str) -> int fails SqlError {
+builtin fn row_ranged(
+    s: Stmt,
+    c: int,
+    name: str,
+    lo: int,
+    hi: int,
+    wanted: str
+) -> int fails SqlError {
     at = c.to(i32)
     if sqlite3_column_type(s, at) != SQLITE_INTEGER {
         fail wrong(s, at, name, "an integer")
@@ -477,7 +527,10 @@ builtin fn row_str(s: Stmt, c: int, name: str) -> str fails SqlError {
     }
     mut buf: [byte] = [0].repeat(sqlite3_column_bytes(s, at).to(int))
     fastc_sqlite_column_copy(s, at, buf)
-    buf.to_str() catch fail Column(name: label(s, at, name), message: "is TEXT that isn't valid UTF-8")
+    buf.to_str() catch fail Column(
+        name: label(s, at, name),
+        message: "is TEXT that isn't valid UTF-8"
+    )
 }
 
 builtin fn row_bytes(s: Stmt, c: int, name: str) -> [byte] fails SqlError {
@@ -509,7 +562,10 @@ builtin fn row_uuid(s: Stmt, c: int, name: str) -> [byte] fails SqlError {
         }
     }
     if kind == SQLITE_BLOB {
-        fail Column(name: label(s, at, name), message: "is a BLOB of {n} bytes, not a Uuid (16 bytes, or its canonical text)")
+        fail Column(
+            name: label(s, at, name),
+            message: "is a BLOB of {n} bytes, not a Uuid (16 bytes, or its canonical text)"
+        )
     }
     fail wrong(s, at, name, "a Uuid (a BLOB of 16 bytes, or its canonical text)")
 }
@@ -649,8 +705,15 @@ export fn claim(db: Db, key: str) -> bool fails SqlError {
     if key == "" or key.byte_count() > 200 {
         fail Engine(code: "{SQLITE_RANGE}", message: "a claim key is 1 to 200 bytes")
     }
-    exec(db, "CREATE TABLE IF NOT EXISTS fastc_claims (key TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID")?
-    run(db, "INSERT OR IGNORE INTO fastc_claims (key, at) VALUES (?, CAST(strftime('%s', 'now') AS INTEGER))", [Text(v: key)])? == 1
+    exec(
+        db,
+        "CREATE TABLE IF NOT EXISTS fastc_claims (key TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID"
+    )?
+    run(
+        db,
+        "INSERT OR IGNORE INTO fastc_claims (key, at) VALUES (?, CAST(strftime('%s', 'now') AS INTEGER))",
+        [Text(v: key)]
+    )? == 1
 }
 
 # One migration built into the program (ADR 0083 section 12).
@@ -691,7 +754,10 @@ fn label(version: int, name: str) -> str {
 
 # The migrations `db` records, oldest first; none before the first.
 fn applied(db: Db) -> [Applied] fails SqlError {
-    found: int = one(db, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'fastc_migrations'")?
+    found: int = one(
+        db,
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'fastc_migrations'"
+    )?
     if found == 0 {
         return []
     }
@@ -736,7 +802,10 @@ export fn migrate(db: Db) fails SqlError {
     if built.count() == 0 {
         return
     }
-    exec(db, "CREATE TABLE IF NOT EXISTS fastc_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, sha256 TEXT NOT NULL, applied_at INTEGER NOT NULL)")?
+    exec(
+        db,
+        "CREATE TABLE IF NOT EXISTS fastc_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, sha256 TEXT NOT NULL, applied_at INTEGER NOT NULL)"
+    )?
     for m in built {
         exec(db, "BEGIN EXCLUSIVE")?
         # Dropped when this returns or fails: it rolls back what is still open.
@@ -746,7 +815,10 @@ export fn migrate(db: Db) fails SqlError {
             fail SchemaDrift(differences:)
         }
         if not applied(db)?.any(it.version == m.version) {
-            exec(db, trusted(m.text, "a migration built into the program from its migrations folder"))?
+            exec(
+                db,
+                trusted(m.text, "a migration built into the program from its migrations folder")
+            )?
             run(db, "INSERT INTO fastc_migrations (version, name, sha256, applied_at) VALUES (?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER))",
                 [Int(v: m.version), Text(v: m.name), Text(v: m.sha256)])?
         }
@@ -780,7 +852,10 @@ export fn require_schema(db: Db) fails SqlError {
         }
     }
     query = fastc_database_fingerprint_sql(i).to_str() catch ""
-    live: [SchemaLine] = if query == "" then [] else all(db, trusted(query, "the compiler's schema fingerprint query"))?
+    live: [SchemaLine] = if query == "" then [] else all(
+        db,
+        trusted(query, "the compiler's schema fingerprint query")
+    )?
     for e in expected {
         table_missing = not live.any(it.owner == e.owner)
         if not live.any(it.line == e.line) and (not table_missing or e.line.starts_with("table ")) {

@@ -854,11 +854,28 @@ fn assign(b: mut B, t: mut Types, id: int, ln: int) -> int {
 
 # stmt.rs's `x op= y` on a record, sum or type parameter: `x = x op y`,
 # the operator a function (ADR 0120).
-fn compound_operator(b: mut B, t: mut Types, op: int, target: int, local: int, slot: int, steps: [int], v: int, value: int, ln: int) -> int {
+fn compound_operator(
+    b: mut B,
+    t: mut Types,
+    op: int,
+    target: int,
+    local: int,
+    slot: int,
+    steps: [int],
+    v: int,
+    value: int,
+    ln: int
+) -> int {
     tn = node(b, target)
     sym = op_symbol(op)
     if steps.any(s => b.nodes[s].kind != StepField) {
-        report(b, tn.start, tn.end, "`{sym}=` on {name(t, slot)} changes a variable or a field", "write it out: `x = x {sym} y`")
+        report(
+            b,
+            tn.start,
+            tn.end,
+            "`{sym}=` on {name(t, slot)} changes a variable or a field",
+            "write it out: `x = x {sym} y`"
+        )
         return -1
     }
     # As for numbers, the value first, then the target read.
@@ -876,7 +893,13 @@ fn compound_operator(b: mut B, t: mut Types, op: int, target: int, local: int, s
         return -1
     }
     if ty != slot {
-        report(b, tn.start, vn.end, "`{sym}=` can't pass on a failure: {name(t, slot)}'s `{op_fn(op)}` can fail", "write it out: `x = (x {sym} y)?`")
+        report(
+            b,
+            tn.start,
+            vn.end,
+            "`{sym}=` can't pass on a failure: {name(t, slot)}'s `{op_fn(op)}` can fail",
+            "write it out: `x = (x {sym} y)?`"
+        )
         return -1
     }
     bound = mk(b, XBind, vt, held, 0, 0, 0, [v])
@@ -2051,7 +2074,14 @@ fn arith_op(
 # the function a user type declares for it, its constraint, as written.
 fn op_fn(op: int) -> str = if op == 19 then "neg" else ["add", "sub", "mul", "div", "", "rem"][op]
 
-fn op_constraint(op: int) -> str = if op == 19 then "Neg" else ["Add", "Sub", "Mul", "Div", "", "Rem"][op]
+fn op_constraint(op: int) -> str = if op == 19 then "Neg" else [
+    "Add",
+    "Sub",
+    "Mul",
+    "Div",
+    "",
+    "Rem"
+][op]
 
 fn op_symbol(op: int) -> str = if op == 19 then "-" else op_text(op)
 
@@ -2125,7 +2155,13 @@ fn operator_call(b: mut B, t: mut Types, op: int, args: [int], start: int, end: 
     }
     if kind(t, ty) == KParam {
         pn = param_of(t, ty).name
-        report(b, start, end, "{pn} has no `{sym}`: a type parameter here has no `{op_constraint(op)}`", "add the constraint: `[{pn}: {op_constraint(op)}]`")
+        report(
+            b,
+            start,
+            end,
+            "{pn} has no `{sym}`: a type parameter here has no `{op_constraint(op)}`",
+            "add the constraint: `[{pn}: {op_constraint(op)}]`"
+        )
         return broken(b)
     }
     i = find_operator(b, t, ty, op)
@@ -2138,7 +2174,13 @@ fn operator_call(b: mut B, t: mut Types, op: int, args: [int], start: int, end: 
     wanted = "fn {fname}({ps}) -> {tn}"
     if i == -1 {
         ts = if op_arity(op) == 1 then tn else "{tn}, {tn}"
-        report(b, start, end, "{tn} has no `{sym}`: there's no `fn {fname}({ts}) -> {tn}`", "declare `{wanted}`")
+        report(
+            b,
+            start,
+            end,
+            "{tn} has no `{sym}`: there's no `fn {fname}({ts}) -> {tn}`",
+            "declare `{wanted}`"
+        )
         return broken(b)
     }
     j = -2 - i
@@ -3317,7 +3359,10 @@ fn binary(b: mut B, t: mut Types, id: int, expected: int) -> int {
     }
     xt = ty_of(b, x)
     yt = ty_of(b, y)
-    if is_operator(op) and (takes_operator(t, xt) or takes_operator(t, yt)) and not has_error(t, xt) and not has_error(t, yt) {
+    if is_operator(op) and (takes_operator(t, xt) or takes_operator(t, yt)) and not has_error(
+        t,
+        xt
+    ) and not has_error(t, yt) {
         return operator_call(b, t, op, [x, y], n.start, n.end)
     }
     arith = arith_op(b, t, op, xt, yt, ln.start, ln.end, rn.start, rn.end)

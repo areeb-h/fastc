@@ -37,7 +37,13 @@ fn valid_path(src: [byte], start: int, end: int) -> bool {
     for i in start + 1..end + 1 {
         if i == end or src[i].to(int) == 47 {
             if i == segment or count == 64 { return false }
-            if equal_ascii(src, segment, i, ".", false) or equal_ascii(src, segment, i, "..", false) { return false }
+            if equal_ascii(
+                src,
+                segment,
+                i,
+                ".",
+                false
+            ) or equal_ascii(src, segment, i, "..", false) { return false }
             count += 1
             segment = i + 1
         } else if not path_byte(src[i].to(int)) {
@@ -123,7 +129,13 @@ fn parse_head(src: [byte]) -> Head fails HeadError {
                 length = length * 10 + digit
             }
         } else if equal_ascii(src, pos, colon, "content-type", true) {
-            if content_type or not equal_ascii(src, value, tail, "application/json", true) { fail UnsupportedHead }
+            if content_type or not equal_ascii(
+                src,
+                value,
+                tail,
+                "application/json",
+                true
+            ) { fail UnsupportedHead }
             content_type = true
         } else {
             # Fail closed: no transfer coding, upgrades, Expect, or other

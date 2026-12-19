@@ -26,7 +26,14 @@ fn order(r: Request) -> Response {
         return text(405, "POST an order")
     }
     o: Order = json(r) catch e => return text(400, "at {e.at}: {e.message}")
-    json(200, Total(id: o.id, items: o.items.count(), total_cents: o.items.map(it.qty * it.price_cents).sum()))
+    json(
+        200,
+        Total(
+            id: o.id,
+            items: o.items.count(),
+            total_cents: o.items.map(it.qty * it.price_cents).sum()
+        )
+    )
 }
 
 fn row(db: Db, query_text: str) -> Response {
@@ -35,7 +42,11 @@ fn row(db: Db, query_text: str) -> Response {
         return text(400, "use /db?id=N")
     }
     id = parts[1].to_int() catch return text(400, "id must be a number")
-    rows = query(db, "SELECT randomNumber FROM world WHERE id = ?", [Int(v: id)]) catch e => return text(500, "{e}")
+    rows = query(
+        db,
+        "SELECT randomNumber FROM world WHERE id = ?",
+        [Int(v: id)]
+    ) catch e => return text(500, "{e}")
     if rows.count() == 0 {
         return text(404, "no row {id}")
     }
@@ -76,5 +87,10 @@ fn worker() -> fn(Request) -> Response {
 
 fn main() {
     port = env_int("PORT", 8080)
-    serve_workers("127.0.0.1", port, env_int("WORKERS", 1), worker) catch e => panic("serve on {port}: {e}")
+    serve_workers(
+        "127.0.0.1",
+        port,
+        env_int("WORKERS", 1),
+        worker
+    ) catch e => panic("serve on {port}: {e}")
 }

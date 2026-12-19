@@ -33,7 +33,15 @@ export type Time(unix_nanos: int)
 export type Instant(nanos: int) sealed opaque
 
 # A `Time`'s calendar fields in UTC (the proleptic Gregorian calendar).
-export type DateTime(year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0, nanosecond: int = 0)
+export type DateTime(
+    year: int,
+    month: int,
+    day: int,
+    hour: int = 0,
+    minute: int = 0,
+    second: int = 0,
+    nanosecond: int = 0
+)
 
 export type Weekday = Monday | Tuesday | Wednesday | Thursday | Friday | Saturday | Sunday
 
@@ -113,7 +121,10 @@ export fn monotonic() -> Instant = Instant(nanos: fastc_time_monotonic().to(int)
 export fn elapsed(start: Instant) -> Duration = monotonic().since(start)
 
 # The time from `earlier` to `later`; negative when `later` is earlier.
-export fn since(later: Instant, earlier: Instant) -> Duration = Duration(nanos: later.nanos - earlier.nanos)
+export fn since(
+    later: Instant,
+    earlier: Instant
+) -> Duration = Duration(nanos: later.nanos - earlier.nanos)
 
 # The instant `d` after `i`, such as a deadline: `monotonic().plus(seconds(5))`.
 export fn plus(i: Instant, d: Duration) -> Instant = Instant(nanos: i.nanos + d.nanos)
@@ -158,14 +169,25 @@ export fn minus(t: Time, d: Duration) -> Time = Time(unix_nanos: t.unix_nanos - 
 
 # The time from `earlier` to `later` on the wall clock; negative when
 # `later` is earlier, as it can be after the clock is set back.
-export fn since(later: Time, earlier: Time) -> Duration = Duration(nanos: later.unix_nanos - earlier.unix_nanos)
+export fn since(
+    later: Time,
+    earlier: Time
+) -> Duration = Duration(nanos: later.unix_nanos - earlier.unix_nanos)
 
 # The calendar fields of `t` in UTC.
 export fn utc(t: Time) -> DateTime {
     secs = t.unix_nanos // 1000000000
     (year, month, day) = civil(secs // 86400)
     of_day = secs % 86400
-    DateTime(year:, month:, day:, hour: of_day // 3600, minute: of_day // 60 % 60, second: of_day % 60, nanosecond: t.unix_nanos % 1000000000)
+    DateTime(
+        year:,
+        month:,
+        day:,
+        hour: of_day // 3600,
+        minute: of_day // 60 % 60,
+        second: of_day % 60,
+        nanosecond: t.unix_nanos % 1000000000
+    )
 }
 
 # The day of the week of `t` in UTC.
@@ -257,7 +279,10 @@ export fn parse(text: str) -> Time fails TimeError {
         sep(text, at + 3, ':', ":")?
         om = number(text, at + 4, 2)?
         if oh > 23 or om > 59 {
-            fail Format(at: at + 1, message: "offset {digits(oh, 2)}:{digits(om, 2)} isn't a time of day")
+            fail Format(
+                at: at + 1,
+                message: "offset {digits(oh, 2)}:{digits(om, 2)} isn't a time of day"
+            )
         }
         offset = if mark == '+' then oh * 60 + om else -(oh * 60 + om)
         at += 6
@@ -399,7 +424,11 @@ fn checked(f: DateTime) fails TimeError {
 }
 
 # Whole seconds since 1970 of checked fields, the fraction left out.
-fn civil_seconds(f: DateTime) -> int = days_from_civil(f.year, f.month, f.day) * 86400 + f.hour * 3600 + f.minute * 60 + f.second
+fn civil_seconds(f: DateTime) -> int = days_from_civil(
+    f.year,
+    f.month,
+    f.day
+) * 86400 + f.hour * 3600 + f.minute * 60 + f.second
 
 # `secs` seconds and `ns` nanoseconds since 1970 as one count, refused
 # when it doesn't fit in 64 bits.

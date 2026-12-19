@@ -197,7 +197,12 @@ export fn wait(p: Poller, timeout_ms: int) -> [Event] fails NetError {
     for i in 0..n.to(int) {
         k = i.to(i32)
         flags = fastc_net_event_flags(k)
-        events.push(Event(token: fastc_net_event_token(k), readable: flags & 1 != 0, writable: flags & 2 != 0, hangup: flags & 4 != 0))
+        events.push(Event(
+            token: fastc_net_event_token(k),
+            readable: flags & 1 != 0,
+            writable: flags & 2 != 0,
+            hangup: flags & 4 != 0
+        ))
     }
     events
 }

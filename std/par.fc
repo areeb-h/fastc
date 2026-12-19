@@ -81,4 +81,10 @@ export fn reduce[T](xs: [T], identity: T, combine: fn(T, T) -> T, chunk: int? = 
 
 # `reduce` over `f(x)` for each `x`, without the array of `f(x)`:
 # `f: fn(T) -> A`, `combine: fn(A, A) -> A`.
-export fn map_reduce[T, A](xs: [T], identity: A, f: fn(T) -> A, combine: fn(A, A) -> A, chunk: int? = none) -> A = builtin
+export fn map_reduce[T, A](
+    xs: [T],
+    identity: A,
+    f: fn(T) -> A,
+    combine: fn(A, A) -> A,
+    chunk: int? = none
+) -> A = builtin

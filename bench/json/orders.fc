@@ -8,7 +8,16 @@ import std.process
 
 type Item(sku: str, qty: int, price_cents: int)
 
-type Order(id: int, customer: str, email: str, paid: bool, note: str?, tags: [str], items: [Item], total: float)
+type Order(
+    id: int,
+    customer: str,
+    email: str,
+    paid: bool,
+    note: str?,
+    tags: [str],
+    items: [Item],
+    total: float
+)
 
 fn orders(n: int) -> [Order] {
     mut s: u64 = 88172645463325252

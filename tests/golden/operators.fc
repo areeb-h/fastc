@@ -7,7 +7,10 @@ type Complex(re: float, im: float)
 
 fn add(a: Complex, b: Complex) -> Complex = Complex(a.re + b.re, a.im + b.im)
 fn sub(a: Complex, b: Complex) -> Complex = Complex(a.re - b.re, a.im - b.im)
-fn mul(a: Complex, b: Complex) -> Complex = Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
+fn mul(
+    a: Complex,
+    b: Complex
+) -> Complex = Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
 fn neg(a: Complex) -> Complex = Complex(-a.re, -a.im)
 
 # Integers modulo 7, with a division that fails on zero.
