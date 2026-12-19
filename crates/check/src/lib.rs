@@ -128,7 +128,6 @@ fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a
         fn_index: HashMap::new(),
         modules: HashMap::new(),
         consts: Vec::new(),
-        const_text: 0,
         const_index: HashMap::new(),
         externs: Vec::new(),
         extern_index: HashMap::new(),
@@ -353,8 +352,6 @@ struct Checker<'a> {
     /// Every module's constants, computed (ADR 0116): a use's literal and
     /// type, None for one that couldn't be computed.
     consts: Vec<Option<(HExprKind, Ty)>>,
-    /// Bytes of text constants have written in place so far.
-    const_text: usize,
     /// The constants visible here by a bare name -> index into `consts`.
     const_index: HashMap<String, usize>,
     /// Type name -> index into `types`.
@@ -820,7 +817,7 @@ impl<'a> Checker<'a> {
             // copy it doesn't write is never called.
             FnBody::Builtin(span) => {
                 let line = self.line(*span);
-                let why = HExpr { kind: HExprKind::Str(format!("`{}` is written by the compiler", f.name)), ty: Ty::Str };
+                let why = HExpr { kind: HExprKind::Str(format!("`{}` is written by the compiler", f.name).into()), ty: Ty::Str };
                 let stop = HExpr { kind: HExprKind::Builtin(Builtin::Panic, vec![why]), ty: Ty::Unit };
                 HBlock { stmts: vec![HStmt { kind: HStmtKind::Expr(stop), line }], end_line: line }
             }

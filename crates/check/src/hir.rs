@@ -708,7 +708,9 @@ pub enum HExprKind {
     Int(i64),
     Float(f64),
     Bool(bool),
-    Str(String),
+    /// Text, shared: a constant's uses and a generic function's copies
+    /// hold one copy of it (ADR 0116).
+    Str(std::sync::Arc<str>),
     /// An OpenAPI document `openapi(…)` asks for, numbered in the order
     /// checked: replaced by its text once every route table is known.
     ApiDoc(usize),

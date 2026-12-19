@@ -467,6 +467,10 @@ struct Gen<'a> {
     path: String,
     statics: String,
     str_lits: HashMap<String, String>,
+    /// The same, found by the address of a text the program shares (a
+    /// constant's uses, ADR 0116), so a use costs no hashing of its
+    /// bytes; each entry holds its text, so the address can't be reused.
+    shared_lits: HashMap<usize, (std::sync::Arc<str>, String)>,
     ty_descs: HashMap<Ty, String>,
     /// `{}` of each map type: an immortal static (ADR 0098).
     empty_maps: HashMap<Ty, String>,
@@ -573,6 +577,7 @@ impl<'a> Gen<'a> {
             path: c_path(src_path),
             statics: String::new(),
             str_lits: HashMap::new(),
+            shared_lits: HashMap::new(),
             ty_descs: HashMap::new(),
             empty_maps: HashMap::new(),
             key_cmps: HashMap::new(),
@@ -673,6 +678,17 @@ impl Gen<'_> {
             }
             _ => unreachable!(),
         }
+    }
+
+    /// `str_lit` for a text of the checked program, found by its address.
+    fn shared_lit(&mut self, s: &std::sync::Arc<str>) -> String {
+        let at = s.as_ptr() as usize;
+        if let Some((_, name)) = self.shared_lits.get(&at) {
+            return name.clone();
+        }
+        let name = self.str_lit(s);
+        self.shared_lits.insert(at, (s.clone(), name.clone()));
+        name
     }
 
     fn str_lit(&mut self, s: &str) -> String {

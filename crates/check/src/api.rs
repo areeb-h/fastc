@@ -314,7 +314,7 @@ impl Checker<'_> {
             by_mut::walk_block(&mut f.body, &mut |node| {
                 if let by_mut::NodeMut::Expr(e) = node {
                     if let HExprKind::ApiDoc(k) = e.kind {
-                        e.kind = HExprKind::Str(docs[k].clone().unwrap_or_default());
+                        e.kind = HExprKind::Str(docs[k].clone().unwrap_or_default().into());
                     }
                 }
             });

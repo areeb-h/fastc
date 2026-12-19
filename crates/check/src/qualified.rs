@@ -94,7 +94,7 @@ impl Checker<'_> {
         }
         let scope = self.modules.get(alias)?;
         if let Some(&g) = scope.consts.get(name) {
-            let v = self.const_expr(g, span);
+            let v = self.const_expr(g);
             return Some((v.kind, v.ty));
         }
         let err = (HExprKind::Int(0), Ty::Error);

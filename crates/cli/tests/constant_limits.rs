@@ -1,8 +1,8 @@
 //! Module constants (ADR 0116) at their limits: a long chain of constants
 //! is computed in order without a deeper stack, written in either order;
-//! a long cycle is reported as one; text written in place by constants is
-//! bounded; the smallest int compiles under every C compiler; and a
-//! constant can't share a name with a case in another module's view.
+//! a long cycle is reported as one; a long text used many times is held
+//! once; the smallest int compiles under every C compiler; and a constant
+//! can't share a name with a case in its module.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
@@ -85,19 +85,37 @@ fn a_long_cycle_is_reported_as_one() {
 }
 
 #[test]
-fn text_written_in_place_is_bounded() {
+fn a_long_text_used_many_times_is_held_once() {
     let d = dir("text");
-    let mut src = format!("const S = \"{}\"\nfn f(a: str) -> int = a.count()\nfn main() {{\n    mut n = 0\n", "x".repeat(100_000));
-    for _ in 0..200 {
-        src += "    n = n + f(S)\n";
+    // 400 KB read 4000 times, printed, and in a generic function's 50
+    // copies: the checker shares the text, and the C holds it once.
+    let mut src = format!("const S = \"{}\"\ntype Bad(code: int)\nfn may(n: int) -> int fails Bad {{\n    if n > 5 {{\n        fail Bad(code: n)\n    }}\n    return n\n}}\nfn g(n: int) -> int fails {{\n    return may(n)?\n}}\n", "x".repeat(400_000));
+    src += "fn h[T](x: T) -> int {\n    mut n = 0\n";
+    for _ in 0..20 {
+        src += "    n = n + S.count()\n";
     }
-    src += "    print(n)\n}\n";
+    src += "    return n\n}\n";
+    for i in 0..50 {
+        src += &format!("type R{i}(v: int)\n");
+    }
+    src += "fn main() {\n    mut t = 0\n";
+    for _ in 0..3000 {
+        src += "    t = t + S.count()\n";
+    }
+    for i in 0..50 {
+        src += &format!("    t = t + h(R{i}(v: {i}))\n");
+    }
+    src += "    print(S)\n    print(S)\n    print(t)\n    print(g(1) catch _ => 0)\n}\n";
     std::fs::write(d.0.join("text.fc"), src).unwrap();
-    let o = fastc(&d.0, &["check", "text.fc"], &[]);
-    assert!(!o.status.success());
-    let t = text(&o);
-    assert_eq!(t.matches("error:").count(), 1, "{t}");
-    assert!(t.contains("constants write more than 16 MiB of text in place by here"), "{t}");
+    let o = fastc(&d.0, &["explain-c", "text.fc"], &[]);
+    assert!(o.status.success(), "{}", text(&o));
+    // The text once as octal escapes, and some code.
+    assert!(o.stdout.len() < 4 * 400_000 + 2_000_000, "{} bytes of C", o.stdout.len());
+    let o = fastc(&d.0, &["run", "text.fc"], &[]);
+    assert!(o.status.success(), "{}", text(&o));
+    let out = String::from_utf8_lossy(&o.stdout);
+    let line = "x".repeat(400_000);
+    assert_eq!(out, format!("{line}\n{line}\n{}\n1\n", 400_000 * (3000 + 20 * 50)));
 }
 
 #[test]

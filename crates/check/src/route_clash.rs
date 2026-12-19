@@ -99,7 +99,7 @@ impl Checker<'_> {
                 if self.is_known(target, Known::RouteValue) || self.is_known(target, Known::RouteUnit) {
                     let (HExprKind::MakeFn(_, site), HExprKind::Str(method), HExprKind::Str(pattern)) =
                         (&args.first()?.kind, &args.get(1)?.kind, &args.get(2)?.kind) else { return None };
-                    return Some(vec![Entry { method: method.clone(), segments: segments(pattern), site: *site, security: Vec::new() }]);
+                    return Some(vec![Entry { method: method.to_string(), segments: segments(pattern), site: *site, security: Vec::new() }]);
                 }
                 if self.is_known(target, Known::Mount) {
                     let HExprKind::Str(prefix) = &args.get(1)?.kind else { return None };

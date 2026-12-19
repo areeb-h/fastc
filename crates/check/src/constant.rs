@@ -29,11 +29,6 @@ impl V {
     }
 }
 
-/// The most text constants may write in place, over all their uses: a
-/// use copies its value, so a long text read many times is refused rather
-/// than copied without end.
-const TEXT_IN_PLACE: usize = 16 << 20;
-
 /// One constant to compute: its module and declaration.
 pub(crate) type ConstSite<'a> = (usize, &'a ast::ConstDecl);
 
@@ -254,24 +249,9 @@ impl Checker<'_> {
         out
     }
 
-    /// A use of constant `g` at `span`: its value in place. Text is
-    /// counted toward `TEXT_IN_PLACE`.
-    pub(crate) fn const_expr(&mut self, g: usize, span: Span) -> HExpr {
-        let text = match self.consts.get(g) {
-            Some(Some((HExprKind::Str(s), _))) => s.len(),
-            _ => 0,
-        };
-        if text > 0 {
-            self.const_text = self.const_text.saturating_add(text);
-            if self.const_text > TEXT_IN_PLACE {
-                // Reported once: the uses after it are refused quietly.
-                if self.const_text - text <= TEXT_IN_PLACE {
-                    self.err(span, format!("constants write more than {} MiB of text in place by here", TEXT_IN_PLACE >> 20),
-                        "return a long text from a function, whose callers share it");
-                }
-                return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
-            }
-        }
+    /// A use of constant `g`: its value in place. Text is shared, so a
+    /// long text read many times is held once.
+    pub(crate) fn const_expr(&mut self, g: usize) -> HExpr {
         match self.consts.get(g).cloned().flatten() {
             Some((kind, ty)) => HExpr { kind, ty },
             None => HExpr { kind: HExprKind::Int(0), ty: Ty::Error },
@@ -343,7 +323,7 @@ fn literal(v: &V) -> HExprKind {
         V::Int(n) => HExprKind::Int(*n),
         V::Float(f) => HExprKind::Float(*f),
         V::Bool(b) => HExprKind::Bool(*b),
-        V::Str(s) => HExprKind::Str(s.clone()),
+        V::Str(s) => HExprKind::Str(s.clone().into()),
     }
 }
 

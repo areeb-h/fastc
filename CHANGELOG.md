@@ -41,8 +41,8 @@
   Reached as `m.NAME` or through `import m.{NAME}`. Overflow, division by
   zero, cycles and values that need running are refused at the
   constant. A chain of constants is computed in either order written,
-  with no deeper stack; text constants write at most 16 MiB in place
-  over all their uses; a constant can't be named like a case of a type
+  with no deeper stack; a text constant's uses share one copy of it,
+  in the checker and the C; a constant can't be named like a case of a type
   visible in its module. `fastc symbols --json` lists `constants`.
 - `import a.b as c` and `import a.b.{x as y}` (each member of a group
   too). A file imports a module whole, or an export, under one name.

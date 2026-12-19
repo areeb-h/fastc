@@ -72,10 +72,11 @@ export const BASES = "ACGT"
   refused, with help pointing at a guard (`x if x == N => …`). A
   constant can't be named like a builtin, or like a case of a type
   visible in its module ("`Red` is both a case of `C` and a constant").
-- Text constants write at most 16 MiB of text in place over all their
-  uses ("constants write more than 16 MiB of text in place by here"):
-  a use copies its value into the checked program, so a long text read
-  many times belongs in a function, whose callers share it.
+- A text constant's uses share one copy of its text in the checked
+  program, in each copy of a generic function too, and the C holds a
+  text longer than 64 bytes once, as a static every use reads (amended
+  2026-12-19, after review), so a long text read many times costs no
+  more to compile than once.
 - `fastc symbols --json` lists `constants` (name, line, type, value) in
   `fastc.symbols.v1`; `fastc docs` lists exported constants of std and
   local modules with kind `const`.

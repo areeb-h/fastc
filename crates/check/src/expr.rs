@@ -139,7 +139,7 @@ impl Checker<'_> {
                 } else if let Some(literal) = self.literal_text(cx, parts, expected, e.span) {
                     literal
                 } else if let [StrPart::Lit(s)] = parts.as_slice() {
-                    (HExprKind::Str(s.clone()), Ty::Str)
+                    (HExprKind::Str(s.clone().into()), Ty::Str)
                 } else {
                     let mut pieces = Vec::new();
                     for p in parts {
@@ -180,7 +180,7 @@ impl Checker<'_> {
                 }
                 None => {
                     if let Some(&g) = self.const_index.get(name.as_str()) {
-                        return self.const_expr(g, e.span);
+                        return self.const_expr(g);
                     }
                     if let Some(found) = self.bare_ctor(name, e.span, expected) {
                         return HExpr { kind: found.0, ty: found.1 };
@@ -432,7 +432,7 @@ impl Checker<'_> {
                 let id = self.declare(cx, "_shown", value.span, member.clone(), LocalKind::Pattern, false);
                 cx.locals[id].used = true;
                 let body = if self.unshown(member) {
-                    HExprKind::Str(format!("a value of type {}, which can't be shown", member.name()))
+                    HExprKind::Str(format!("a value of type {}, which can't be shown", member.name()).into())
                 } else {
                     HExprKind::Interp(vec![HPiece::Hole(HExpr { kind: HExprKind::Local(id), ty: member.clone() }, None)])
                 };
@@ -452,7 +452,7 @@ impl Checker<'_> {
         // Evaluated for its effects, then the text.
         let line = self.line(value.span);
         let body = HArmBody::Valued(HBlock { stmts: vec![HStmt { kind: HStmtKind::Expr(v), line }], end_line: line },
-            Box::new(HExpr { kind: HExprKind::Str(instead), ty: Ty::Str }));
+            Box::new(HExpr { kind: HExprKind::Str(instead.into()), ty: Ty::Str }));
         let truth = HExpr { kind: HExprKind::Bool(true), ty: Ty::Bool };
         (HExprKind::Match { scrut: Box::new(truth), arms: vec![HArm { pat: HPat::Wild, guard: None, body }] }, Ty::Str)
     }
