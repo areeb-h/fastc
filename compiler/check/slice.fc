@@ -563,7 +563,10 @@ fn expr(w: mut W, id: int) {
 
 # Why a constructor's name is skipped, if it is: a name the function
 # binds may be a local, and a sum type's own name builds nothing.
-fn ctor_reason(w: W, nm: str) -> str = if w.bound.contains(nm) or w.names.sums.contains(nm) then "ctor" else ""
+fn ctor_reason(
+    w: W,
+    nm: str
+) -> str = if w.bound.contains(nm) or w.names.sums.contains(nm) then "ctor" else ""
 
 # The reason a call is skipped, "" when it is checked, and "args" when
 # only its arguments are walked.
@@ -616,7 +619,15 @@ fn call(w: mut W, n: Node) {
 # reasons, sorted and joined by commas; empty when it is checked.
 # `params` is a `Params` node or -1, `ret` and `fails` nodes or -1,
 # `body` the body's node.
-export fn fn_skip(src: str, p: Parser, names: Names, params: int, ret: int, fails: int, body: int) -> str {
+export fn fn_skip(
+    src: str,
+    p: Parser,
+    names: Names,
+    params: int,
+    ret: int,
+    fails: int,
+    body: int
+) -> str {
     mut bound: [str] = []
     if params >= 0 {
         ps = p.nodes[params]

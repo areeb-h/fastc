@@ -202,7 +202,20 @@ fn levels_of(toks: [Token]) -> [int] {
 }
 
 # A parser over a lexer's output.
-export fn parser(lexed: Lexed) -> Parser = Parser(lexed.tokens, lexed.pieces, 0, 0, 0, [], [], [], [], levels_of(lexed.tokens), -1, -1)
+export fn parser(lexed: Lexed) -> Parser = Parser(
+    lexed.tokens,
+    lexed.pieces,
+    0,
+    0,
+    0,
+    [],
+    [],
+    [],
+    [],
+    levels_of(lexed.tokens),
+    -1,
+    -1
+)
 
 # ------------------------------------------------------------- tokens
 
@@ -376,7 +389,13 @@ fn ident(src: str, p: mut Parser, what: str) -> int fails Stop {
     }
     if kw_text(k) != "" {
         kw = kw_text(k)
-        return error(p, cur_start(p), cur_end(p), "`{kw}` is a keyword and can't be used as {what}", "pick another name, like `{kw}_`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "`{kw}` is a keyword and can't be used as {what}",
+            "pick another name, like `{kw}_`"
+        )?
     }
     found = describe(src, p, p.pos)
     error(p, cur_start(p), cur_end(p), "expected {what}, found {found}", "")?
@@ -414,7 +433,13 @@ fn lambda_arrow(p: Parser) -> bool = kind(p) == FatArrow and p.guard_level != p.
 
 fn enter(p: mut Parser) fails Stop {
     if p.depth >= 64 {
-        error(p, cur_start(p), cur_end(p), "parser nesting budget exceeded", "split deeply nested expressions or declarations")?
+        error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "parser nesting budget exceeded",
+            "split deeply nested expressions or declarations"
+        )?
     }
     p.depth += 1
 }
@@ -439,7 +464,15 @@ fn node(p: mut Parser, kind: N, start: int, end: int, n: int, a: int, b: int, va
     p.nodes.count() - 1
 }
 
-fn leaf(p: mut Parser, kind: N, start: int, end: int, a: int, b: int, value: u64) -> int = node(p, kind, start, end, 0, a, b, value)
+fn leaf(
+    p: mut Parser,
+    kind: N,
+    start: int,
+    end: int,
+    a: int,
+    b: int,
+    value: u64
+) -> int = node(p, kind, start, end, 0, a, b, value)
 
 fn missing(p: mut Parser) -> int = leaf(p, Missing, 0, 0, 0, 0, 0)
 
@@ -488,7 +521,13 @@ fn type_inner(src: str, p: mut Parser) -> int fails Stop {
         mut n = 0
         while kind(p) != RParen {
             if at_borrow(src, p) {
-                error(p, cur_start(p), cur_end(p), "a function type's parameters can't be borrowed", "remove `borrow`; write it on the parameters of the function you pass, where it's checked")?
+                error(
+                    p,
+                    cur_start(p),
+                    cur_end(p),
+                    "a function type's parameters can't be borrowed",
+                    "remove `borrow`; write it on the parameters of the function you pass, where it's checked"
+                )?
             }
             push(p, type_expr(src, p)?)
             n += 1
@@ -507,7 +546,13 @@ fn type_inner(src: str, p: mut Parser) -> int fails Stop {
         if is_word(src, p, "fails") {
             at = bump(p)
             if kind(p) != Ident {
-                error(p, p.toks[at].start, p.toks[at].end, "a function type lists the errors it can fail with", "like `fn(str) -> int fails ParseError`")?
+                error(
+                    p,
+                    p.toks[at].start,
+                    p.toks[at].end,
+                    "a function type lists the errors it can fail with",
+                    "like `fn(str) -> int fails ParseError`"
+                )?
             }
             while true {
                 push(p, type_expr(src, p)?)
@@ -538,7 +583,13 @@ fn type_inner(src: str, p: mut Parser) -> int fails Stop {
                 p.stack.pop()
                 return optional(src, p, only)?
             }
-            return error(p, s, e, "a tuple has two or more parts", "write the type without parentheses")?
+            return error(
+                p,
+                s,
+                e,
+                "a tuple has two or more parts",
+                "write the type without parentheses"
+            )?
         }
         return optional(src, p, node(p, TTuple, s, e, n, 0, 0, 0))?
     }
@@ -571,7 +622,13 @@ fn type_inner(src: str, p: mut Parser) -> int fails Stop {
         full = "{full}.{text(src, p, t)}"
     }
     if kind(p) == Lt {
-        return error(p, cur_start(p), cur_end(p), "generic types use square brackets, and arrays are written `[T]`", "write `[int]` instead of `Array<int>`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "generic types use square brackets, and arrays are written `[T]`",
+            "write `[int]` instead of `Array<int>`"
+        )?
     }
     if eat(p, LBracket) {
         # `Page[int]`: a generic type with its type arguments.
@@ -586,7 +643,13 @@ fn type_inner(src: str, p: mut Parser) -> int fails Stop {
         close = expect(src, p, RBracket, "to close the type arguments")?
         e = p.toks[close].end
         if n == 0 {
-            return error(p, a, e, "`{full}[]` gives no type arguments", "give one, like `{full}[int]`")?
+            return error(
+                p,
+                a,
+                e,
+                "`{full}[]` gives no type arguments",
+                "give one, like `{full}[int]`"
+            )?
         }
         return optional(src, p, node(p, TApplied, a, e, n, a, b, part))?
     }
@@ -600,7 +663,13 @@ fn optional(src: str, p: mut Parser, t: int) -> int fails Stop {
     }
     q = bump(p)
     if kind(p) == Question {
-        return error(p, cur_start(p), cur_end(p), "`T??` would mean the same as `T?`", "write one `?`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "`T??` would mean the same as `T?`",
+            "write one `?`"
+        )?
     }
     push(p, t)
     node(p, TOpt, ns(p, t).min(p.toks[q].start), ne(p, t).max(p.toks[q].end), 1, 0, 0, 0)
@@ -646,7 +715,13 @@ fn pattern_int(src: str, p: mut Parser) -> int fails Stop {
     neg = eat(p, Minus)
     if kind(p) != Int {
         found = describe(src, p, p.pos)
-        return error(p, cur_start(p), cur_end(p), "expected a whole number in the pattern, found {found}", "")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected a whole number in the pattern, found {found}",
+            ""
+        )?
     }
     t = bump(p)
     v = p.toks[t].value
@@ -654,7 +729,13 @@ fn pattern_int(src: str, p: mut Parser) -> int fails Stop {
         return -(v - 1).to(int) - 1
     }
     if v > i64_max() {
-        return error(p, p.toks[t].start, p.toks[t].end, "a pattern's number must fit in an int", "match it with a guard instead: `x if x == …`")?
+        return error(
+            p,
+            p.toks[t].start,
+            p.toks[t].end,
+            "a pattern's number must fit in an int",
+            "match it with a guard instead: `x if x == …`"
+        )?
     }
     if neg then -v.to(int) else v.to(int)
 }
@@ -736,7 +817,13 @@ fn pattern_one(src: str, p: mut Parser) -> int fails Stop {
             }
             end = expect(src, p, RParen, "to close the pattern")?
             if n == 0 {
-                return error(p, start, p.toks[end].end, "`{name}()` lists no fields", "write `{name}` to match any {name}")?
+                return error(
+                    p,
+                    start,
+                    p.toks[end].end,
+                    "`{name}()` lists no fields",
+                    "write `{name}` to match any {name}"
+                )?
             }
         }
         return node(p, PVariant, start, prev_end(p), n, a, b, 0)
@@ -758,7 +845,13 @@ fn pattern_one(src: str, p: mut Parser) -> int fails Stop {
             bump(p)
             if kind(p) != Byte {
                 (s, e, found) = (cur_start(p), cur_end(p), describe(src, p, p.pos))
-                return error(p, s, e, "expected a byte to end the range, found {found}", "a range of bytes is written 'a'..='z'")?
+                return error(
+                    p,
+                    s,
+                    e,
+                    "expected a byte to end the range, found {found}",
+                    "a range of bytes is written 'a'..='z'"
+                )?
             }
             hi = p.toks[bump(p)].value.to(int)
             return leaf(p, PByteRange, start, prev_end(p), lo, hi, flag(inclusive))
@@ -766,7 +859,13 @@ fn pattern_one(src: str, p: mut Parser) -> int fails Stop {
         return leaf(p, PByte, start, prev_end(p), lo, 0, 0)
     }
     if k == Float {
-        return error(p, start, cur_end(p), "floats can't be matched exactly", "use a guard instead: `x if x < 0.5 => …`")?
+        return error(
+            p,
+            start,
+            cur_end(p),
+            "floats can't be matched exactly",
+            "use a guard instead: `x if x < 0.5 => …`"
+        )?
     }
     if k == KwTrue or k == KwFalse {
         bump(p)
@@ -782,17 +881,35 @@ fn pattern_one(src: str, p: mut Parser) -> int fails Stop {
         mut i = tok.first
         while i < tok.first + tok.count {
             if p.pieces[i].hole {
-                return error(p, start, tok.end, "a string pattern can't contain `{{…}}`", "match a plain string, or use a guard: `s if s == \"{{x}}\" => …`")?
+                return error(
+                    p,
+                    start,
+                    tok.end,
+                    "a string pattern can't contain `{{…}}`",
+                    "match a plain string, or use a guard: `s if s == \"{{x}}\" => …`"
+                )?
             }
             i += 1
         }
         return leaf(p, PStr, start, prev_end(p), tok.first, tok.count, 0)
     }
     if k == LBracket {
-        return error(p, start, cur_end(p), "array patterns aren't supported yet", "use a guard: `xs if xs.count() == 0 => …`")?
+        return error(
+            p,
+            start,
+            cur_end(p),
+            "array patterns aren't supported yet",
+            "use a guard: `xs if xs.count() == 0 => …`"
+        )?
     }
     found = describe(src, p, p.pos)
-    error(p, start, cur_end(p), "expected a pattern, found {found}", "a pattern is a literal (`0`, `\"a\"`, `true`), a range (`1..10`), a variant (`Circle(r)`), a name, or `_`")?
+    error(
+        p,
+        start,
+        cur_end(p),
+        "expected a pattern, found {found}",
+        "a pattern is a literal (`0`, `\"a\"`, `true`), a range (`1..10`), a variant (`Circle(r)`), a name, or `_`"
+    )?
 }
 
 # ---------------------------------------------------------- expressions
@@ -910,7 +1027,13 @@ fn braced_handler(src: str, p: mut Parser, after_arrow: bool) -> int fails Stop 
     }
     p.diags.truncate(diags)
     msg = if after_arrow then "a `catch` handler after `=>` is one expression, not a block" else "`catch {{ … }}` is a map value, not a block"
-    error(p, start, end, msg, "for statements, name the error and write the block without `=>`: `catch e {{ … }}` (`catch _ {{ … }}` if it isn't used)")?
+    error(
+        p,
+        start,
+        end,
+        msg,
+        "for statements, name the error and write the block without `=>`: `catch e {{ … }}` (`catch _ {{ … }}` if it isn't used)"
+    )?
 }
 
 fn expr_bp(src: str, p: mut Parser, min_bp: int) -> int fails Stop {
@@ -924,7 +1047,13 @@ fn expr_bp(src: str, p: mut Parser, min_bp: int) -> int fails Stop {
         if dots and min_bp <= 9 and kind_at(p, 1) != RBracket {
             chain += 1
             if chain > 64 {
-                error(p, cur_start(p), cur_end(p), "expression chain budget exceeded", "split the expression into bindings")?
+                error(
+                    p,
+                    cur_start(p),
+                    cur_end(p),
+                    "expression chain budget exceeded",
+                    "split the expression into bindings"
+                )?
             }
             inclusive = kind(p) == DotDotEq
             bump(p)
@@ -942,13 +1071,25 @@ fn expr_bp(src: str, p: mut Parser, min_bp: int) -> int fails Stop {
         }
         if bp < min_bp or (bp == min_bp and bp == 4) {
             if bp == 4 and min_bp == 5 {
-                error(p, cur_start(p), cur_end(p), "comparisons can't be chained", "write `a < b and b < c`")?
+                error(
+                    p,
+                    cur_start(p),
+                    cur_end(p),
+                    "comparisons can't be chained",
+                    "write `a < b and b < c`"
+                )?
             }
             break
         }
         chain += 1
         if chain > 64 {
-            error(p, cur_start(p), cur_end(p), "expression chain budget exceeded", "split the expression into bindings")?
+            error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "expression chain budget exceeded",
+                "split the expression into bindings"
+            )?
         }
         membership = kind(p) == KwIn or kind(p) == KwNot
         negated = membership and kind(p) == KwNot
@@ -961,7 +1102,13 @@ fn expr_bp(src: str, p: mut Parser, min_bp: int) -> int fails Stop {
         if bp == 4 {
             (_, next) = infix(p)
             if next == 4 {
-                error(p, cur_start(p), cur_end(p), "comparisons can't be chained", "write `a < b and b < c`")?
+                error(
+                    p,
+                    cur_start(p),
+                    cur_end(p),
+                    "comparisons can't be chained",
+                    "write `a < b and b < c`"
+                )?
             }
         }
         s = ns(p, lhs).min(ns(p, rhs))
@@ -1016,7 +1163,13 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
     while true {
         k = kind(p)
         if chain >= 64 and (k == Question or k == Dot or k == LBracket) {
-            error(p, cur_start(p), cur_end(p), "postfix chain budget exceeded", "split the chain into bindings")?
+            error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "postfix chain budget exceeded",
+                "split the chain into bindings"
+            )?
         }
         chain += 1
         if is_word(src, p, "with") and kind_at(p, 1) == LParen {
@@ -1030,12 +1183,24 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
                 arg = p.nodes[p.stack[base + i]]
                 if arg.a < 0 or arg.value != 0 {
                     value = p.kids[arg.first]
-                    error(p, ns(p, value), ne(p, value), "`with` takes the fields to change, by name", "like `p with (x: 1)`")?
+                    error(
+                        p,
+                        ns(p, value),
+                        ne(p, value),
+                        "`with` takes the fields to change, by name",
+                        "like `p with (x: 1)`"
+                    )?
                 }
                 i += 1
             }
             if n == 0 {
-                error(p, p.toks[prev(p)].start, prev_end(p), "`with` needs a field to change", "like `p with (x: 1)`")?
+                error(
+                    p,
+                    p.toks[prev(p)].start,
+                    prev_end(p),
+                    "`with` needs a field to change",
+                    "like `p with (x: 1)`"
+                )?
             }
             e = node(p, With, ns(p, e), ne(p, e).max(prev_end(p)), n + 1, 0, 0, 0)
         } else if k == Question {
@@ -1063,7 +1228,16 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
                 # `shapes.Circle(r: 1.0)`: a constructor reached through a
                 # module, with the labels a constructor takes.
                 n = call_args(src, p)?
-                e = node(p, CallQualified, ns(p, e), ne(p, e).max(prev_end(p)), n + 1 + targs, a, b, 0)
+                e = node(
+                    p,
+                    CallQualified,
+                    ns(p, e),
+                    ne(p, e).max(prev_end(p)),
+                    n + 1 + targs,
+                    a,
+                    b,
+                    0
+                )
             } else if kind(p) == LParen {
                 base = p.stack.count()
                 n = call_args(src, p)?
@@ -1074,19 +1248,40 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
                     arg = p.nodes[id]
                     value = p.kids[arg.first]
                     if arg.value != 0 {
-                        error(p, ns(p, value), ne(p, value), "`...` is for building records", "pass the arguments one by one")?
+                        error(
+                            p,
+                            ns(p, value),
+                            ne(p, value),
+                            "`...` is for building records",
+                            "pass the arguments one by one"
+                        )?
                     }
                     if arg.a >= 0 {
                         named = true
                         p.nodes[id] = arg with (kind: Named)
                     } else if named {
-                        error(p, ns(p, value), ne(p, value), "an argument by position can't follow a named one", "put the arguments by position first")?
+                        error(
+                            p,
+                            ns(p, value),
+                            ne(p, value),
+                            "an argument by position can't follow a named one",
+                            "put the arguments by position first"
+                        )?
                     } else {
                         p.stack[base + i] = value
                     }
                     i += 1
                 }
-                e = node(p, Method, ns(p, e), ne(p, e).max(prev_end(p)), n + 1 + targs, a, b, index * 2)
+                e = node(
+                    p,
+                    Method,
+                    ns(p, e),
+                    ne(p, e).max(prev_end(p)),
+                    n + 1 + targs,
+                    a,
+                    b,
+                    index * 2
+                )
             } else {
                 e = node(p, Field, ns(p, e), ne(p, e).max(b), 1, a, b, index)
             }
@@ -1094,7 +1289,13 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
             bump(p)
             e = index_or_slice(src, p, e)?
         } else if k == LParen and p.nodes[e].kind != Name {
-            error(p, cur_start(p), cur_end(p), "only a name or a field can be called", "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`")?
+            error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "only a name or a field can be called",
+                "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`"
+            )?
         } else {
             return e
         }
@@ -1174,7 +1375,13 @@ fn index_or_slice(src: str, p: mut Parser, base: int) -> int fails Stop {
         ds = p.toks[dots].start
         de = p.toks[dots].end
         if p.toks[dots].kind == DotDotEq {
-            error(p, ds, de, "a slice's end is exclusive: `s[..b]`", "to include byte b, write `s[..b + 1]`")?
+            error(
+                p,
+                ds,
+                de,
+                "a slice's end is exclusive: `s[..b]`",
+                "to include byte b, write `s[..b + 1]`"
+            )?
         }
         if kind(p) == RBracket {
             error(p, ds, de, "`[..]` is the whole value", "use the value itself")?
@@ -1189,7 +1396,13 @@ fn index_or_slice(src: str, p: mut Parser, base: int) -> int fails Stop {
         if p.nodes[idx].kind == Range {
             r = p.nodes[idx]
             if r.value != 0 {
-                error(p, r.start, r.end, "a slice's end is exclusive: `s[a..b]`", "to include byte b, write `s[a..b + 1]`")?
+                error(
+                    p,
+                    r.start,
+                    r.end,
+                    "a slice's end is exclusive: `s[a..b]`",
+                    "to include byte b, write `s[a..b + 1]`"
+                )?
             }
             push(p, p.kids[r.first])
             push(p, p.kids[r.first + 1])
@@ -1265,14 +1478,28 @@ fn transaction(src: str, p: mut Parser, start: int) -> int fails Stop {
         bump(p)
     }
     name = ident(src, p, "the database handle")?
-    mut handle = leaf(p, Name, p.toks[name].start, p.toks[name].end, p.toks[name].start, p.toks[name].end, 0)
+    mut handle = leaf(
+        p,
+        Name,
+        p.toks[name].start,
+        p.toks[name].end,
+        p.toks[name].start,
+        p.toks[name].end,
+        0
+    )
     while eat(p, Dot) {
         f = ident(src, p, "a field name")?
         push(p, handle)
         handle = node(p, Field, ns(p, handle), p.toks[f].end, 1, p.toks[f].start, p.toks[f].end, 0)
     }
     if not is_word(src, p, "as") {
-        return error(p, cur_start(p), cur_end(p), "expected `as` and a name for the transaction's handle", "write `transaction db as tx {{ … }}`; the handle is a name or a field, such as `app.db`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `as` and a name for the transaction's handle",
+            "write `transaction db as tx {{ … }}`; the handle is a name or a field, such as `app.db`"
+        )?
     }
     bump(p)
     bound = ident(src, p, "the transaction's handle")?
@@ -1294,11 +1521,26 @@ fn transaction(src: str, p: mut Parser, start: int) -> int fails Stop {
         }
     }
     if kind(p) != LBrace {
-        return error(p, cur_start(p), cur_end(p), "expected `{{` and the transaction's body", "write `transaction db as tx {{ … }}`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `{{` and the transaction's body",
+            "write `transaction db as tx {{ … }}`"
+        )?
     }
     push(p, handle)
     push(p, block(src, p)?)
-    node(p, Transaction, start, prev_end(p), 2, p.toks[bound].start, p.toks[bound].end, mode + lock * 8 + statement * tx_statement_shift())
+    node(
+        p,
+        Transaction,
+        start,
+        prev_end(p),
+        2,
+        p.toks[bound].start,
+        p.toks[bound].end,
+        mode + lock * 8 + statement * tx_statement_shift()
+    )
 }
 
 # A `transaction` node's value holds its mode in 3 bits, then its
@@ -1328,7 +1570,13 @@ fn duration(src: str, p: mut Parser, word: str) -> u64 fails Stop {
     }
     bump(p)
     if n == 0 {
-        error(p, at, prev_end(p), "a `{word}` of 0 would turn the limit off", "leave `{word}` out for the server's own setting")?
+        error(
+            p,
+            at,
+            prev_end(p),
+            "a `{word}` of 0 would turn the limit off",
+            "leave `{word}` out for the server's own setting"
+        )?
     }
     if n > 86400000 // unit {
         error(p, at, prev_end(p), "a `{word}` is at most a day", help)?
@@ -1339,7 +1587,14 @@ fn duration(src: str, p: mut Parser, word: str) -> u64 fails Stop {
 # Whether the token `at` places ahead is the word `w` with a name other
 # than `as` after it: a `transaction` block's mode, not its handle.
 fn mode_word(src: str, p: Parser, at: int, w: str) -> bool {
-    kind_at(p, at) == Ident and text(src, p, p.pos + at) == w and kind_at(p, at + 1) == Ident and text(src, p, p.pos + at + 1) != "as"
+    kind_at(
+        p,
+        at
+    ) == Ident and text(
+        src,
+        p,
+        p.pos + at
+    ) == w and kind_at(p, at + 1) == Ident and text(src, p, p.pos + at + 1) != "as"
 }
 
 fn primary(src: str, p: mut Parser) -> int fails Stop {
@@ -1371,7 +1626,11 @@ fn primary(src: str, p: mut Parser) -> int fails Stop {
         a = if name == "" then -1 else tok.value.to(int)
         return node(p, SqlBlock, start, prev_end(p), n, a, a + name.byte_count(), 0)
     }
-    if k == Ident and text(src, p, p.pos) == "transaction" and kind_at(p, 1) == Ident and p.head_level != p.levels[p.pos] {
+    if k == Ident and text(
+        src,
+        p,
+        p.pos
+    ) == "transaction" and kind_at(p, 1) == Ident and p.head_level != p.levels[p.pos] {
         return transaction(src, p, start)?
     }
     if k == Ident {
@@ -1392,7 +1651,10 @@ fn primary(src: str, p: mut Parser) -> int fails Stop {
     if k == LParen {
         bump(p)
         # `() => x`: a lambda without parameters.
-        if kind(p) == RParen and kind_at(p, 1) == FatArrow and p.guard_level != p.levels[p.pos + 1] {
+        if kind(p) == RParen and kind_at(
+            p,
+            1
+        ) == FatArrow and p.guard_level != p.levels[p.pos + 1] {
             bump(p)
             return lambda(src, p, 0, start)?
         }
@@ -1414,7 +1676,13 @@ fn primary(src: str, p: mut Parser) -> int fails Stop {
             while i < n {
                 item = p.nodes[p.stack[base + i]]
                 if item.kind != Name {
-                    error(p, item.start, item.end, "a lambda's parameters are names", "like `(a, b) => a + b`")?
+                    error(
+                        p,
+                        item.start,
+                        item.end,
+                        "a lambda's parameters are names",
+                        "like `(a, b) => a + b`"
+                    )?
                 }
                 p.stack[base + i] = leaf(p, Param, item.start, item.end, 0, 0, 0)
                 i += 1
@@ -1454,13 +1722,25 @@ fn primary(src: str, p: mut Parser) -> int fails Stop {
         bump(p)
         cond = head_expr(src, p)?
         if not eat(p, KwThen) {
-            return error(p, cur_start(p), cur_end(p), "expected `then`: an `if` used as a value is written `if c then a else b`", "")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "expected `then`: an `if` used as a value is written `if c then a else b`",
+                ""
+            )?
         }
         return if_rest(src, p, start, cond)?
     }
     found = describe(src, p, p.pos)
     if k == KwReturn or k == KwFail or k == KwBreak or k == KwContinue {
-        return error(p, start, cur_end(p), "expected a value, found {found}", "{found} is a statement, not a value: put it on its own line, or write it directly as a `match` arm (`2 => continue`) or a `catch` handler (`x = f() catch _ => continue`)")?
+        return error(
+            p,
+            start,
+            cur_end(p),
+            "expected a value, found {found}",
+            "{found} is a statement, not a value: put it on its own line, or write it directly as a `match` arm (`2 => continue`) or a `catch` handler (`x = f() catch _ => continue`)"
+        )?
     }
     error(p, start, cur_end(p), "expected a value, found {found}", "")?
 }
@@ -1520,7 +1800,13 @@ fn typed_lambda(src: str, p: mut Parser, start: int) -> int fails Stop {
     while true {
         t = ident(src, p, "a parameter name")?
         if kind(p) != Colon {
-            return error(p, cur_start(p), cur_end(p), "expected `:` and a type: a lambda gives every parameter a type, or none", "like `(a: int, b: int) => a + b`, or `(a, b) => a + b`")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "expected `:` and a type: a lambda gives every parameter a type, or none",
+                "like `(a: int, b: int) => a + b`, or `(a, b) => a + b`"
+            )?
         }
         bump(p)
         push(p, type_expr(src, p)?)
@@ -1532,7 +1818,13 @@ fn typed_lambda(src: str, p: mut Parser, start: int) -> int fails Stop {
     }
     expect(src, p, RParen, "to close the lambda's parameters")?
     if not lambda_arrow(p) {
-        return error(p, cur_start(p), cur_end(p), "expected `=>` and the lambda's body after its typed parameters", "like `(i: int) => i + 1`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `=>` and the lambda's body after its typed parameters",
+            "like `(i: int) => i + 1`"
+        )?
     }
     lambda(src, p, n, start)?
 }
@@ -1541,7 +1833,13 @@ fn typed_lambda(src: str, p: mut Parser, start: int) -> int fails Stop {
 fn lambda(src: str, p: mut Parser, n: int, start: int) -> int fails Stop {
     bump(p)
     if kind(p) == LBrace {
-        return error(p, cur_start(p), cur_end(p), "a lambda's body is one expression", "for more, write a named function and pass its name")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "a lambda's body is one expression",
+            "for more, write a named function and pass its name"
+        )?
     }
     body = expr(src, p)?
     push(p, body)
@@ -1554,7 +1852,13 @@ fn if_rest(src: str, p: mut Parser, start: int, cond: int) -> int fails Stop {
     push(p, expr(src, p)?)
     skip_newlines(p)
     if not eat(p, KwElse) {
-        return error(p, cur_start(p), cur_end(p), "`if … then …` needs an `else` when used as a value", "write `if c then a else b`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "`if … then …` needs an `else` when used as a value",
+            "write `if c then a else b`"
+        )?
     }
     skip_newlines(p)
     b = expr(src, p)?
@@ -1597,15 +1901,33 @@ fn match_expr(src: str, p: mut Parser) -> int fails Stop {
             c = bump(p)
             if not comma_reported {
                 comma_reported = true
-                report(p, p.toks[c].start, p.toks[c].end, "`match` arms are separated by new lines, not commas", "put each arm on its own line")
+                report(
+                    p,
+                    p.toks[c].start,
+                    p.toks[c].end,
+                    "`match` arms are separated by new lines, not commas",
+                    "put each arm on its own line"
+                )
             }
         } else if k != RBrace {
             assign = k == Eq or k == PlusEq or k == MinusEq or k == StarEq or k == SlashEq or k == AmpEq or k == BarEq or k == CaretEq or k == ShlEq or k == ShrEq
             if assign {
-                report(p, ns(p, arm).min(cur_start(p)), ne(p, arm).max(cur_end(p)), "an arm's value is an expression, so it can't assign", "make the arm a block: `pattern => {{ name = value }}`")
+                report(
+                    p,
+                    ns(p, arm).min(cur_start(p)),
+                    ne(p, arm).max(cur_end(p)),
+                    "an arm's value is an expression, so it can't assign",
+                    "make the arm a block: `pattern => {{ name = value }}`"
+                )
             } else {
                 found = describe(src, p, p.pos)
-                report(p, cur_start(p), cur_end(p), "expected a new line after the arm, found {found}", "put each arm on its own line")
+                report(
+                    p,
+                    cur_start(p),
+                    cur_end(p),
+                    "expected a new line after the arm, found {found}",
+                    "put each arm on its own line"
+                )
             }
             # Go on at the next arm, so later arms aren't misread.
             skip_rest_of_arm(p)
@@ -1614,7 +1936,13 @@ fn match_expr(src: str, p: mut Parser) -> int fails Stop {
     close = expect(src, p, RBrace, "to close the `match`")?
     end = p.toks[close].end
     if n == 0 and not failed {
-        return error(p, start, end, "this `match` has no arms", "add one per case: `pattern => value`")?
+        return error(
+            p,
+            start,
+            end,
+            "this `match` has no arms",
+            "add one per case: `pattern => value`"
+        )?
     }
     node(p, Match, start, end, n + 1, 0, 0, 0)
 }
@@ -1645,7 +1973,13 @@ fn arm(src: str, p: mut Parser) -> int fails Stop {
     }
     if kind(p) != FatArrow {
         found = describe(src, p, p.pos)
-        return error(p, cur_start(p), cur_end(p), "expected `=>` after the pattern, found {found}", "write `pattern => value`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `=>` after the pattern, found {found}",
+            "write `pattern => value`"
+        )?
     }
     bump(p)
     k = kind(p)
@@ -1694,7 +2028,13 @@ export fn block(src: str, p: mut Parser) -> int fails Stop {
             bump(p)
         } else if k != RBrace and k != Eof {
             found = describe(src, p, p.pos)
-            report(p, cur_start(p), cur_end(p), "expected a new line after the statement, found {found}", "put each statement on its own line")
+            report(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "expected a new line after the statement, found {found}",
+                "put each statement on its own line"
+            )
             synchronize(p)
         }
     }
@@ -1792,7 +2132,13 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     if k == Ident {
         w = text(src, p, p.pos)
         if (w == "let" or w == "var" or w == "const") and kind_at(p, 1) == Ident {
-            return error(p, start, end, "`{w}` is not a keyword in fastc", "write `x = 1` for a binding, `mut x = 1` for a mutable one")?
+            return error(
+                p,
+                start,
+                end,
+                "`{w}` is not a keyword in fastc",
+                "write `x = 1` for a binding, `mut x = 1` for a mutable one"
+            )?
         }
         if kind_at(p, 1) == Colon {
             name = bump(p)
@@ -1850,7 +2196,13 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
         bump(p)
         push(p, pattern(src, p)?)
         if not eat(p, KwIn) {
-            return error(p, cur_start(p), cur_end(p), "expected `in` after the loop variable", "write `for x in xs {{ … }}` or `for i in 0..n {{ … }}`")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "expected `in` after the loop variable",
+                "write `for x in xs {{ … }}` or `for i in 0..n {{ … }}`"
+            )?
         }
         push(p, head_expr(src, p)?)
         push(p, loop_body(src, p)?)
@@ -1861,7 +2213,13 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
         next = kind(p)
         if next == Newline or next == RBrace or next == KwElse or next == Eof {
             if k == KwFail {
-                return error(p, start, end, "`fail` needs an error value", "write `fail ErrorType(...)`")?
+                return error(
+                    p,
+                    start,
+                    end,
+                    "`fail` needs an error value",
+                    "write `fail ErrorType(...)`"
+                )?
             }
             push(p, missing(p))
         } else {
@@ -1874,13 +2232,25 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
         return upto(p, if k == KwBreak then Break else Continue, start, end, 0, 0, 0, 0)
     }
     if k == KwFn {
-        return error(p, start, end, "functions can only be declared at the top level", "move this `fn` outside the function body")?
+        return error(
+            p,
+            start,
+            end,
+            "functions can only be declared at the top level",
+            "move this `fn` outside the function body"
+        )?
     }
     e = expr(src, p)?
     op = assign_op(kind(p))
     target = p.nodes[e]
     if op == -2 and target.kind == Tuple and kind(p) == Colon {
-        return error(p, target.start.min(cur_start(p)), target.end.max(cur_end(p)), "names unpacked from a tuple can't be given types", "write `(a, b) = …`: each name takes its type from the value")?
+        return error(
+            p,
+            target.start.min(cur_start(p)),
+            target.end.max(cur_end(p)),
+            "names unpacked from a tuple can't be given types",
+            "write `(a, b) = …`: each name takes its type from the value"
+        )?
     }
     push(p, e)
     if op == -2 {
@@ -1914,7 +2284,13 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     }
     if target.kind == Tuple {
         sym = src[p.toks[t].start..p.toks[t].end]
-        return error(p, p.toks[t].start, p.toks[t].end, "`{sym}` doesn't unpack tuples", "write each part out: `(a, b) = (a + x, b + y)`")?
+        return error(
+            p,
+            p.toks[t].start,
+            p.toks[t].end,
+            "`{sym}` doesn't unpack tuples",
+            "write each part out: `(a, b) = (a + x, b + y)`"
+        )?
     }
     push(p, v)
     if target.kind == Name and op == -1 {
@@ -1923,7 +2299,13 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     if target.kind == Name or target.kind == Index or target.kind == Field {
         return upto(p, Assign, start, end, 2, 0, 0, (op + 1).to(u64))
     }
-    error(p, p.toks[t].start, p.toks[t].end, "can't assign to this", "the left side of `=` must be a variable, `xs[i]` or `p.field`")?
+    error(
+        p,
+        p.toks[t].start,
+        p.toks[t].end,
+        "can't assign to this",
+        "the left side of `=` must be a variable, `xs[i]` or `p.field`"
+    )?
 }
 
 fn record_help() -> str = "a record pattern lists names, `_`, or tuples and records of them: `Point(x, _) = p`; `match` tests a value"
@@ -1942,19 +2324,37 @@ fn mut_unpack(src: str, p: mut Parser, start: int, end: int) -> int fails Stop {
     e = expr(src, p)?
     target = p.nodes[e]
     if kind(p) == Colon {
-        return error(p, target.start.min(cur_start(p)), target.end.max(cur_end(p)), "names unpacked from a tuple can't be given types", "write `mut (a, b) = …`: each name takes its type from the value")?
+        return error(
+            p,
+            target.start.min(cur_start(p)),
+            target.end.max(cur_end(p)),
+            "names unpacked from a tuple can't be given types",
+            "write `mut (a, b) = …`: each name takes its type from the value"
+        )?
     }
     record = record_call(src, target)
     if (target.kind != Tuple and not record) or not unpackable(src, p, e) {
         place = first_place(src, p, e)
         if place >= 0 {
             at = p.nodes[place]
-            return error(p, at.start, at.end, "`mut` declares names; `{src[at.start..at.end]}` isn't one", "drop `mut` to assign to it")?
+            return error(
+                p,
+                at.start,
+                at.end,
+                "`mut` declares names; `{src[at.start..at.end]}` isn't one",
+                "drop `mut` to assign to it"
+            )?
         }
         if record {
             return error(p, target.start, target.end, "can't unpack into this", record_help())?
         }
-        return error(p, target.start, target.end, "can't unpack into this", "`mut (…) = …` lists names, `_` or tuples of them: `mut (a, (b, _)) = …`")?
+        return error(
+            p,
+            target.start,
+            target.end,
+            "can't unpack into this",
+            "`mut (…) = …` lists names, `_` or tuples of them: `mut (a, (b, _)) = …`"
+        )?
     }
     expect(src, p, Eq, "after the names")?
     v = expr(src, p)?
@@ -2065,7 +2465,14 @@ fn unpack(src: str, p: mut Parser, id: int) -> int {
                 push(p, node(p, PField, ns(p, sub), ne(p, sub), 1, 0, 0, 0))
             } else {
                 # `h:` binds the field to its own name.
-                push(p, if vn.start == arg.a and vn.end == arg.b then missing(p) else unpack(src, p, value))
+                push(
+                    p,
+                    if vn.start == arg.a and vn.end == arg.b then missing(p) else unpack(
+                        src,
+                        p,
+                        value
+                    )
+                )
                 push(p, node(p, PField, arg.a, arg.b, 1, 0, 0, 1))
             }
         }
@@ -2337,11 +2744,23 @@ fn sql_parts(src: str, p: mut Parser, t: int) -> int fails Stop {
             splice(src, p, piece)?
         } else {
             if blank(src[piece.start..piece.end]) {
-                error(p, piece.start - 2, piece.end + 1, "empty `$()` in a `sql` block", "put a Fastc expression inside, like `$(year - 1)`")?
+                error(
+                    p,
+                    piece.start - 2,
+                    piece.end + 1,
+                    "empty `$()` in a `sql` block",
+                    "put a Fastc expression inside, like `$(year - 1)`"
+                )?
             }
             h = hole_part(src, p, piece.start, piece.end)?
             if p.nodes[h].count > 1 {
-                error(p, piece.start, piece.end, "a `$(…)` value has no format", "format the value in SQL, or bind it as it is")?
+                error(
+                    p,
+                    piece.start,
+                    piece.end,
+                    "a `$(…)` value has no format",
+                    "format the value in SQL, or bind it as it is"
+                )?
             }
             push(p, p.kids[p.nodes[h].first])
         }
@@ -2379,7 +2798,13 @@ fn splice(src: str, p: mut Parser, piece: Piece) fails Stop {
     while j < call.count {
         a = p.nodes[p.kids[call.first + j]]
         if a.a >= 0 or a.value == 1 {
-            error(p, a.start, a.end, "a predicate's arguments are positional", "pass each argument in order, without a name")?
+            error(
+                p,
+                a.start,
+                a.end,
+                "a predicate's arguments are positional",
+                "pass each argument in order, without a name"
+            )?
         }
         j += 1
     }
@@ -2405,16 +2830,34 @@ fn hole_part(src: str, p: mut Parser, start: int, end: int) -> int fails Stop {
         spec_id = spec(p, spec_text)
         if spec_id < 0 {
             at = offset + split
-            error(p, at, offset + hole.byte_count(), "invalid format spec `:{spec_text}`", "use [<>^][width][.precision], like `{{x:>8}}` or `{{x:.2}}`")?
+            error(
+                p,
+                at,
+                offset + hole.byte_count(),
+                "invalid format spec `:{spec_text}`",
+                "use [<>^][width][.precision], like `{{x:>8}}` or `{{x:.2}}`"
+            )?
         }
     }
     expr_src = hole[..expr_len]
     if blank(expr_src) {
-        error(p, offset - 1, offset + hole.byte_count() + 1, "empty `{{}}` in string", "put an expression inside, or write `{{{{}}}}` for literal braces")?
+        error(
+            p,
+            offset - 1,
+            offset + hole.byte_count() + 1,
+            "empty `{{}}` in string",
+            "put an expression inside, or write `{{{{}}}}` for literal braces"
+        )?
     }
     p.interp += expr_len
     if p.interp > 8388608 {
-        error(p, offset, offset + expr_len, "interpolation work budget exceeded", "split the interpolated expression")?
+        error(
+            p,
+            offset,
+            offset + expr_len,
+            "interpolation work budget exceeded",
+            "split the interpolated expression"
+        )?
     }
     lexed = lex_at(expr_src, offset)
     for d in lexed.diags {
@@ -2528,7 +2971,13 @@ fn plain_string(src: str, p: mut Parser, what: str) -> int fails Stop {
     t = bump(p)
     piece = plain_piece(p, t)
     if piece == -2 {
-        return error(p, p.toks[t].start, p.toks[t].end, "{what} must be a plain string", "remove the interpolation")?
+        return error(
+            p,
+            p.toks[t].start,
+            p.toks[t].end,
+            "{what} must be a plain string",
+            "remove the interpolation"
+        )?
     }
     leaf(p, PlainStr, p.toks[t].start, p.toks[t].end, piece, 0, 0)
 }
@@ -2548,23 +2997,40 @@ fn at_builtin_decl(src: str, p: Parser) -> bool {
     next == KwFn or next == KwType or word_at(src, p, 1, "sync") or word_at(src, p, 1, "async")
 }
 
-fn at_interface_decl(src: str, p: Parser) -> bool = is_word(src, p, "interface") and kind_at(p, 1) == Ident
+fn at_interface_decl(
+    src: str,
+    p: Parser
+) -> bool = is_word(src, p, "interface") and kind_at(p, 1) == Ident
 
 fn at_test_decl(src: str, p: Parser) -> bool = is_word(src, p, "test") and kind_at(p, 1) == Str
 
-fn at_predicate_decl(src: str, p: Parser) -> bool = is_word(src, p, "predicate") and kind_at(p, 1) == Ident
+fn at_predicate_decl(
+    src: str,
+    p: Parser
+) -> bool = is_word(src, p, "predicate") and kind_at(p, 1) == Ident
 
 fn at_view_decl(src: str, p: Parser) -> bool {
     if word_at(src, p, 0, "view") and kind_at(p, 1) == Ident {
         return true
     }
-    (is_word(src, p, "client") or is_word(src, p, "server")) and word_at(src, p, 1, "view") and kind_at(p, 2) == Ident
+    (is_word(src, p, "client") or is_word(src, p, "server")) and word_at(
+        src,
+        p,
+        1,
+        "view"
+    ) and kind_at(p, 2) == Ident
 }
 
 # Skips to the next line that starts a declaration.
 fn synchronize_top(src: str, p: mut Parser) {
     while kind(p) != Eof {
-        starts = at_function_decl(src, p) or kind(p) == KwType or at_test_decl(src, p) or at_interface_decl(src, p) or at_view_decl(src, p) or at_predicate_decl(src, p)
+        starts = at_function_decl(
+            src,
+            p
+        ) or kind(p) == KwType or at_test_decl(
+            src,
+            p
+        ) or at_interface_decl(src, p) or at_view_decl(src, p) or at_predicate_decl(src, p)
         if starts and (p.pos == 0 or p.toks[p.pos - 1].kind == Newline) {
             return
         }
@@ -2608,7 +3074,13 @@ export fn file(src: str, p: mut Parser) -> int {
 
 # One declaration, -2 for a test, predicate or `database` left out as a
 # duplicate.
-fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mut bool, predicates: mut {str: bool}) -> int fails Stop {
+fn declaration(
+    src: str,
+    p: mut Parser,
+    tests: mut {str: bool},
+    has_database: mut bool,
+    predicates: mut {str: bool}
+) -> int fails Stop {
     if is_word(src, p, "extern") and kind_at(p, 1) == Str {
         return extern_block(src, p)?
     }
@@ -2617,7 +3089,13 @@ fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mu
         name_node = p.nodes[p.kids[p.nodes[t].first]]
         name = plain_text(p, name_node.a)
         if name in tests {
-            report(p, name_node.start, name_node.end, "there is already a test named \"{name}\" in this file", "give each test its own name")
+            report(
+                p,
+                name_node.start,
+                name_node.end,
+                "there is already a test named \"{name}\" in this file",
+                "give each test its own name"
+            )
             return -2
         }
         tests[name] = true
@@ -2626,7 +3104,13 @@ fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mu
     if is_word(src, p, "database") and kind_at(p, 1) == Ident {
         d = database_decl(src, p)?
         if has_database {
-            report(p, p.nodes[d].start, p.nodes[d].end, "this module already names its database", "a module has one default database; name another in a block: `sql NAME {{ … }}`")
+            report(
+                p,
+                p.nodes[d].start,
+                p.nodes[d].end,
+                "this module already names its database",
+                "a module has one default database; name another in a block: `sql NAME {{ … }}`"
+            )
             return -2
         }
         has_database = true
@@ -2637,7 +3121,13 @@ fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mu
         name_node = p.nodes[p.kids[p.nodes[d].first]]
         name = src[name_node.start..name_node.end]
         if name in predicates {
-            report(p, name_node.start, name_node.end, "there is already a predicate named `{name}` in this module", "give each predicate its own name")
+            report(
+                p,
+                name_node.start,
+                name_node.end,
+                "there is already a predicate named `{name}` in this module",
+                "give each predicate its own name"
+            )
             return -2
         }
         predicates[name] = true
@@ -2655,7 +3145,13 @@ fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mu
             # Refused, and kept: the Rust parser keeps it too.
             d = predicate_decl(src, p)?
             name_node = p.nodes[p.kids[p.nodes[d].first]]
-            report(p, start, name_node.end, "a predicate is used only in its own module", "remove `export`; a module that needs the condition declares its own predicate")
+            report(
+                p,
+                start,
+                name_node.end,
+                "a predicate is used only in its own module",
+                "remove `export`; a module that needs the condition declares its own predicate"
+            )
             predicates[src[name_node.start..name_node.end]] = true
             return d
         }
@@ -2675,12 +3171,24 @@ fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mu
             d = interface_decl(src, p)?
             kind_of = 1
         } else if is_word(src, p, "extern") {
-            return error(p, start.min(cur_start(p)), start.max(cur_end(p)), "nothing in an extern block can be exported", "export a fastc function that calls the C one")?
+            return error(
+                p,
+                start.min(cur_start(p)),
+                start.max(cur_end(p)),
+                "nothing in an extern block can be exported",
+                "export a fastc function that calls the C one"
+            )?
         } else if is_word(src, p, "const") and kind_at(p, 1) == Ident {
             d = const_decl(src, p)?
             kind_of = 2
         } else {
-            return error(p, cur_start(p), cur_end(p), "expected fn, type or const after export", "")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "expected fn, type or const after export",
+                ""
+            )?
         }
         push(p, d)
         return node(p, Export, start.min(ns(p, d)), start.max(ne(p, d)), 1, kind_of, 0, 0)
@@ -2705,9 +3213,21 @@ fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mu
     }
     w = if kind(p) == Ident then text(src, p, p.pos) else ""
     if w == "function" or w == "def" or w == "func" or w == "fun" {
-        return error(p, cur_start(p), cur_end(p), "`{w}` is not a keyword in fastc", "functions are declared with `fn`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "`{w}` is not a keyword in fastc",
+            "functions are declared with `fn`"
+        )?
     }
-    error(p, cur_start(p), cur_end(p), "only `fn`, `type`, `const`, `view`, `test`, `import` and `database` declarations are allowed at the top level", "put statements inside `fn main() {{ … }}`")?
+    error(
+        p,
+        cur_start(p),
+        cur_end(p),
+        "only `fn`, `type`, `const`, `view`, `test`, `import` and `database` declarations are allowed at the top level",
+        "put statements inside `fn main() {{ … }}`"
+    )?
 }
 
 # `const NAME = value` or `const NAME: T = value` (ADR 0116), alone on
@@ -2723,15 +3243,36 @@ fn const_decl(src: str, p: mut Parser) -> int fails Stop {
         push(p, missing(p))
     }
     if kind(p) != Eq {
-        return error(p, cur_start(p), cur_end(p), "expected `=` and the constant's value", "like `const LIMIT = 64` or `const RATE: float = 0.5`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `=` and the constant's value",
+            "like `const LIMIT = 64` or `const RATE: float = 0.5`"
+        )?
     }
     bump(p)
     v = expr(src, p)?
     push(p, v)
     if kind(p) != Newline and kind(p) != Eof {
-        return error(p, cur_start(p), cur_end(p), "expected the end of the line after the constant's value", "")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected the end of the line after the constant's value",
+            ""
+        )?
     }
-    node(p, TopConst, start.min(ns(p, v)), start.max(ne(p, v)), 2, p.toks[t].start, p.toks[t].end, 0)
+    node(
+        p,
+        TopConst,
+        start.min(ns(p, v)),
+        start.max(ne(p, v)),
+        2,
+        p.toks[t].start,
+        p.toks[t].end,
+        0
+    )
 }
 
 # `database NAME`, alone on its line (ADR 0083 section 2): a `Database`
@@ -2741,7 +3282,13 @@ fn database_decl(src: str, p: mut Parser) -> int fails Stop {
     bump(p)
     name = ident(src, p, "the database's name")?
     if kind(p) != Newline and kind(p) != Eof {
-        return error(p, cur_start(p), cur_end(p), "expected the end of the line after `database NAME`", "write the database's name alone: `database ledger`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected the end of the line after `database NAME`",
+            "write the database's name alone: `database ledger`"
+        )?
     }
     push(p, nm(p, name))
     node(p, Database, start, p.toks[name].end, 1, 0, 0, 0)
@@ -2764,7 +3311,13 @@ fn predicate_decl(src: str, p: mut Parser) -> int fails Stop {
         f = p.nodes[p.kids[pn.first + i]]
         d = p.nodes[p.kids[f.first + 1]]
         if d.kind != Missing {
-            return error(p, d.start, d.end, "a predicate's parameter can't have a default value", help)?
+            return error(
+                p,
+                d.start,
+                d.end,
+                "a predicate's parameter can't have a default value",
+                help
+            )?
         }
         if f.a >= 0 {
             return error(p, f.a, f.a + 6, "a predicate's parameter can't be `borrow`", help)?
@@ -2775,7 +3328,13 @@ fn predicate_decl(src: str, p: mut Parser) -> int fails Stop {
         i += 1
     }
     if kind(p) != Sql or sql_name(src, p.toks[p.pos]) != "" {
-        return error(p, cur_start(p), cur_end(p), "expected `{{` and the predicate's SQL", "write the condition in braces: `predicate open_books(year: int) {{ year >= $year }}`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `{{` and the predicate's SQL",
+            "write the condition in braces: `predicate open_books(year: int) {{ year >= $year }}`"
+        )?
     }
     t = bump(p)
     body = p.toks[t]
@@ -2792,10 +3351,22 @@ fn predicate_decl(src: str, p: mut Parser) -> int fails Stop {
         j += 1
     }
     if not filled {
-        return error(p, body.start, body.end, "a predicate's body is empty", "write one SQL condition, like `year >= $year`")?
+        return error(
+            p,
+            body.start,
+            body.end,
+            "a predicate's body is empty",
+            "write one SQL condition, like `year >= $year`"
+        )?
     }
     if kind(p) != Newline and kind(p) != Eof {
-        return error(p, cur_start(p), cur_end(p), "expected the end of the line after the predicate's `}}`", "start the next declaration on its own line")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected the end of the line after the predicate's `}}`",
+            "start the next declaration on its own line"
+        )?
     }
     node(p, Predicate, start, body.end, n + 2, 0, 0, 0)
 }
@@ -2806,7 +3377,13 @@ fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
     bump(p)
     name = ident(src, p, "an interface name")?
     if kind(p) == LBracket {
-        return error(p, cur_start(p), cur_end(p), "an interface can't take type parameters yet", "list functions of `self` and of concrete types")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "an interface can't take type parameters yet",
+            "list functions of `self` and of concrete types"
+        )?
     }
     expect(src, p, LBrace, "to start the interface's functions")?
     mut n = 0
@@ -2816,7 +3393,13 @@ fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
             break
         }
         if kind(p) != KwFn {
-            return error(p, cur_start(p), cur_end(p), "an interface lists functions", "write `fn area(self) -> float`")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "an interface lists functions",
+                "write `fn area(self) -> float`"
+            )?
         }
         fstart = cur_start(p)
         bump(p)
@@ -2825,7 +3408,13 @@ fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
         expect(src, p, LParen, "after the function name")?
         skip_newlines(p)
         if not is_word(src, p, "self") {
-            return error(p, cur_start(p), cur_end(p), "`{fname}` must take `self` first", "write `fn {fname}(self, …)`: `self` is the type that has it")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "`{fname}` must take `self` first",
+                "write `fn {fname}(self, …)`: `self` is the type that has it"
+            )?
         }
         bump(p)
         mut ps = -1
@@ -2838,7 +3427,13 @@ fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
         while i < p.nodes[ps].count {
             fp = p.nodes[p.kids[p.nodes[ps].first + i]]
             if fp.b >= 0 {
-                return error(p, fp.b, fp.b + 3, "an interface's functions can't take `mut` parameters yet", "remove `mut`; a type's function may take one, but the interface can't require it")?
+                return error(
+                    p,
+                    fp.b,
+                    fp.b + 3,
+                    "an interface's functions can't take `mut` parameters yet",
+                    "remove `mut`; a type's function may take one, but the interface can't require it"
+                )?
             }
             i += 1
         }
@@ -2846,7 +3441,13 @@ fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
         while i < p.nodes[ps].count {
             fp = p.nodes[p.kids[p.nodes[ps].first + i]]
             if fp.a >= 0 {
-                return error(p, fp.a, fp.a + 6, "an interface's functions have no bodies to check `borrow` against", "remove `borrow`; write it on each type's function instead")?
+                return error(
+                    p,
+                    fp.a,
+                    fp.a + 6,
+                    "an interface's functions have no bodies to check `borrow` against",
+                    "remove `borrow`; write it on each type's function instead"
+                )?
             }
             i += 1
         }
@@ -2863,7 +3464,13 @@ fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
             push(p, missing(p))
         }
         if kind(p) == Eq or kind(p) == LBrace {
-            return error(p, cur_start(p), cur_end(p), "an interface's functions have no bodies", "write the function for each type, outside the interface")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "an interface's functions have no bodies",
+                "write the function for each type, outside the interface"
+            )?
         }
         push(p, upto(p, IFn, fstart, fstart, 3, p.toks[fname_tok].start, p.toks[fname_tok].end, 0))
         n += 1
@@ -2875,7 +3482,16 @@ fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
     push(p, body)
     push(p, no_access(p))
     push(p, node(p, Json, 0, 0, 0, 0, 0, 0))
-    node(p, TypeDecl, start.min(p.toks[end].start), start.max(p.toks[end].end), 5, p.toks[name].start, p.toks[name].end, 0)
+    node(
+        p,
+        TypeDecl,
+        start.min(p.toks[end].start),
+        start.max(p.toks[end].end),
+        5,
+        p.toks[name].start,
+        p.toks[name].end,
+        0
+    )
 }
 
 fn no_access(p: mut Parser) -> int {
@@ -2908,7 +3524,13 @@ fn fn_decl(src: str, p: mut Parser) -> int fails Stop {
             push(p, type_expr(src, p)?)
         }
     } else if kind(p) == Colon {
-        return error(p, cur_start(p), cur_end(p), "return types are written with `->`", "write `fn name(...) -> int {{ … }}`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "return types are written with `->`",
+            "write `fn name(...) -> int {{ … }}`"
+        )?
     } else {
         push(p, missing(p))
     }
@@ -2938,7 +3560,13 @@ fn fn_decl(src: str, p: mut Parser) -> int fails Stop {
     } else {
         nm_text = text(src, p, name)
         found = describe(src, p, p.pos)
-        return error(p, cur_start(p), cur_end(p), "expected `{{` or `=` to start the body of `{nm_text}`, found {found}", "")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `{{` or `=` to start the body of `{nm_text}`, found {found}",
+            ""
+        )?
     }
     value: u64 = flag(sync) + 2 * flag(async)
     upto(p, Fn, start, start, 6, p.toks[name].start, p.toks[name].end, value)
@@ -2957,7 +3585,13 @@ fn builtin_decl(src: str, p: mut Parser) -> int fails Stop {
     f = fn_decl(src, p)?
     mark = p.nodes[p.kids[p.nodes[f].first + 4]]
     if mark.kind == At and mark.a == 1 {
-        return error(p, mark.start, mark.end, "`builtin fn` has a body written in fastc", "write `fn f(…) = builtin` for one the compiler writes, without the prefix")?
+        return error(
+            p,
+            mark.start,
+            mark.end,
+            "`builtin fn` has a body written in fastc",
+            "write `fn f(…) = builtin` for one the compiler writes, without the prefix"
+        )?
     }
     p.kids[p.nodes[f].first + 4] = at(p, s, e, 0)
     f
@@ -2974,10 +3608,22 @@ fn type_params(src: str, p: mut Parser) -> int fails Stop {
         name = text(src, p, t)
         first = name.byte_at(0)
         if first < 'A' or first > 'Z' {
-            return error(p, p.toks[t].start, p.toks[t].end, "a type parameter starts with an uppercase letter", "like `T`, or `Item`")?
+            return error(
+                p,
+                p.toks[t].start,
+                p.toks[t].end,
+                "a type parameter starts with an uppercase letter",
+                "like `T`, or `Item`"
+            )?
         }
         if names.contains(name) {
-            return error(p, p.toks[t].start, p.toks[t].end, "`{name}` is listed twice", "give each type parameter its own name")?
+            return error(
+                p,
+                p.toks[t].start,
+                p.toks[t].end,
+                "`{name}` is listed twice",
+                "give each type parameter its own name"
+            )?
         }
         names.push(name)
         mut bounds = 0
@@ -2998,7 +3644,13 @@ fn type_params(src: str, p: mut Parser) -> int fails Stop {
     }
     expect(src, p, RBracket, "to close the type parameters")?
     if names.count() == 0 {
-        return error(p, p.toks[prev(p)].start, p.toks[prev(p)].end, "`[]` lists no type parameters", "remove it, or name one: `[T]`")?
+        return error(
+            p,
+            p.toks[prev(p)].start,
+            p.toks[prev(p)].end,
+            "`[]` lists no type parameters",
+            "remove it, or name one: `[T]`"
+        )?
     }
     node(p, TParams, 0, 0, names.count(), 0, 0, 0)
 }
@@ -3032,7 +3684,13 @@ fn params(src: str, p: mut Parser, what: str) -> int fails Stop {
         t = ident(src, p, "a {what} name")?
         pname = text(src, p, t)
         if kind(p) != Colon {
-            return error(p, cur_start(p), cur_end(p), "{what} `{pname}` needs a type", "write `{pname}: int` (or str, float, bool, [T])")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "{what} `{pname}` needs a type",
+                "write `{pname}: int` (or str, float, bool, [T])"
+            )?
         }
         bump(p)
         mut borrow = -1
@@ -3040,7 +3698,13 @@ fn params(src: str, p: mut Parser, what: str) -> int fails Stop {
             borrow = cur_start(p)
             bump(p)
             if what == "field" {
-                return error(p, borrow, borrow + 6, "a field can't be borrowed: a record holds its fields", "remove `borrow`; write it on a function's parameter to check the function only reads it")?
+                return error(
+                    p,
+                    borrow,
+                    borrow + 6,
+                    "a field can't be borrowed: a record holds its fields",
+                    "remove `borrow`; write it on a function's parameter to check the function only reads it"
+                )?
             }
         }
         mut mutable = -1
@@ -3048,7 +3712,13 @@ fn params(src: str, p: mut Parser, what: str) -> int fails Stop {
             mutable = cur_start(p)
             bump(p)
             if what == "field" {
-                return error(p, mutable, mutable + 3, "a field isn't `mut`: a record's fields change when the record is a `mut` variable", "remove `mut`; write `mut r = …` where the record is made")?
+                return error(
+                    p,
+                    mutable,
+                    mutable + 3,
+                    "a field isn't `mut`: a record's fields change when the record is a `mut` variable",
+                    "remove `mut`; write `mut r = …` where the record is made"
+                )?
             }
         }
         push(p, type_or_union(src, p)?)
@@ -3056,13 +3726,25 @@ fn params(src: str, p: mut Parser, what: str) -> int fails Stop {
         if has_default {
             push(p, expr(src, p)?)
             if mutable >= 0 {
-                return error(p, mutable, mutable + 3, "`{pname}` is `mut`, so it can't have a default: the caller's variable is changed", "remove the default, or remove `mut`")?
+                return error(
+                    p,
+                    mutable,
+                    mutable + 3,
+                    "`{pname}` is `mut`, so it can't have a default: the caller's variable is changed",
+                    "remove the default, or remove `mut`"
+                )?
             }
         } else {
             push(p, missing(p))
             if defaulted >= 0 {
                 other = text(src, p, defaulted)
-                return error(p, p.toks[t].start, p.toks[t].end, "`{pname}` has no default, so it can't come after `{other}`, which has one", "move `{pname}` before the {what}s with defaults")?
+                return error(
+                    p,
+                    p.toks[t].start,
+                    p.toks[t].end,
+                    "`{pname}` has no default, so it can't come after `{other}`, which has one",
+                    "move `{pname}` before the {what}s with defaults"
+                )?
             }
         }
         if has_default and defaulted < 0 {
@@ -3093,7 +3775,13 @@ fn type_decl(src: str, p: mut Parser) -> int fails Stop {
     }
     if kind(p) == LBrace {
         n = text(src, p, name)
-        return error(p, cur_start(p), cur_end(p), "records are declared with parentheses", "write `type {n}(x: float, y: float)`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "records are declared with parentheses",
+            "write `type {n}(x: float, y: float)`"
+        )?
     }
     expect(src, p, LParen, "after the type name")?
     fields = params(src, p, "field")?
@@ -3106,11 +3794,30 @@ fn type_decl(src: str, p: mut Parser) -> int fails Stop {
 }
 
 fn access_word(src: str, p: Parser, n: int) -> bool {
-    word_at(src, p, n, "sealed") or word_at(src, p, n, "opaque") or word_at(src, p, n, "literal") or word_at(src, p, n, "without") or word_at(src, p, n, "layout") or table_at(src, p, n)
+    word_at(
+        src,
+        p,
+        n,
+        "sealed"
+    ) or word_at(
+        src,
+        p,
+        n,
+        "opaque"
+    ) or word_at(
+        src,
+        p,
+        n,
+        "literal"
+    ) or word_at(src, p, n, "without") or word_at(src, p, n, "layout") or table_at(src, p, n)
 }
 
 # `table NAME` (ADR 0083 section 10): `table` followed by a name.
-fn table_at(src: str, p: Parser, n: int) -> bool = word_at(src, p, n, "table") and kind_at(p, n + 1) == Ident
+fn table_at(
+    src: str,
+    p: Parser,
+    n: int
+) -> bool = word_at(src, p, n, "table") and kind_at(p, n + 1) == Ident
 
 # `sealed`, `opaque`, `literal`, `without(…)`, `layout(…)` and `table
 # NAME`: an `Access` node of six children, each an `At`, a `Without`, an
@@ -3139,7 +3846,13 @@ fn access(src: str, p: mut Parser) -> int fails Stop {
         }
         if w == "without" {
             if without >= 0 {
-                return error(p, s, e, "`without` is written once", "list everything in one: `without(Encode, Eq)`")?
+                return error(
+                    p,
+                    s,
+                    e,
+                    "`without` is written once",
+                    "list everything in one: `without(Encode, Eq)`"
+                )?
             }
             bump(p)
             expect(src, p, LParen, "after `without`, listing what the type can't do")?
@@ -3160,14 +3873,25 @@ fn access(src: str, p: mut Parser) -> int fails Stop {
                 return error(p, s, e, "`layout` is written once", "remove the second one")?
             }
             bump(p)
-            expect(src, p, LParen, "after `layout`, naming the layout: `layout(c)` or `layout(packed)`")?
+            expect(
+                src,
+                p,
+                LParen,
+                "after `layout`, naming the layout: `layout(c)` or `layout(packed)`"
+            )?
             mut which = -1
             if is_word(src, p, "c") {
                 which = 0
             } else if is_word(src, p, "packed") {
                 which = 1
             } else {
-                return error(p, cur_start(p), cur_end(p), "a layout is `c` or `packed`", "`layout(c)` keeps C's alignment and padding; `layout(packed)` has none")?
+                return error(
+                    p,
+                    cur_start(p),
+                    cur_end(p),
+                    "a layout is `c` or `packed`",
+                    "`layout(c)` keeps C's alignment and padding; `layout(packed)` has none"
+                )?
             }
             bump(p)
             expect(src, p, RParen, "to close `layout(…)`")?
@@ -3244,11 +3968,23 @@ fn json_clause(src: str, p: mut Parser) -> int fails Stop {
                 } else {
                     if kind(p) != Str {
                         f = text(src, p, field)
-                        return error(p, cur_start(p), cur_end(p), "expected the key in quotes or a function's name", "like `{f}: \"{f}\"`")?
+                        return error(
+                            p,
+                            cur_start(p),
+                            cur_end(p),
+                            "expected the key in quotes or a function's name",
+                            "like `{f}: \"{f}\"`"
+                        )?
                     }
                     piece = plain_piece(p, p.pos)
                     if piece == -2 {
-                        return error(p, cur_start(p), cur_end(p), "a JSON key is written out", "like `title: \"name\"`")?
+                        return error(
+                            p,
+                            cur_start(p),
+                            cur_end(p),
+                            "a JSON key is written out",
+                            "like `title: \"name\"`"
+                        )?
                     }
                     bump(p)
                     push(p, leaf(p, JRename, fs, fe, piece, 0, 0))
@@ -3270,7 +4006,13 @@ fn json_clause(src: str, p: mut Parser) -> int fails Stop {
                 push(p, node(p, JNames, 0, 0, total, 0, 0, 0))
             } else {
                 o = text(src, p, name)
-                return error(p, p.toks[name].start, p.toks[name].end, "`{o}` takes one kind of list", "fields alone, fields and keys in quotes, or fields and functions")?
+                return error(
+                    p,
+                    p.toks[name].start,
+                    p.toks[name].end,
+                    "`{o}` takes one kind of list",
+                    "fields alone, fields and keys in quotes, or fields and functions"
+                )?
             }
         } else {
             push(p, nm(p, ident(src, p, "a word, like `camel`")?))
@@ -3303,7 +4045,13 @@ fn sum_decl(src: str, p: mut Parser, start: int, name: int) -> int fails Stop {
             count = p.nodes[f].count
             if count == 0 {
                 vname = text(src, p, v)
-                return error(p, vs.min(p.toks[prev(p)].start), ve.max(p.toks[prev(p)].end), "`{vname}()` has no fields", "write `{vname}` without parentheses")?
+                return error(
+                    p,
+                    vs.min(p.toks[prev(p)].start),
+                    ve.max(p.toks[prev(p)].end),
+                    "`{vname}()` has no fields",
+                    "write `{vname}` without parentheses"
+                )?
             }
             # The fields become the variant's children.
             mut i = 0
@@ -3316,7 +4064,13 @@ fn sum_decl(src: str, p: mut Parser, start: int, name: int) -> int fails Stop {
         n += 1
         if kind(p) == Comma {
             tn = text(src, p, name)
-            return error(p, cur_start(p), cur_end(p), "variants are separated by `|`", "write `type {tn} = A | B`")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "variants are separated by `|`",
+                "write `type {tn} = A | B`"
+            )?
         }
         if not eat(p, Bar) {
             break
@@ -3353,7 +4107,13 @@ fn c_name(src: str, p: mut Parser, what: str) -> int fails Stop {
     t = ident(src, p, what)?
     name = text(src, p, t)
     if name.starts_with("fc_") or name.starts_with("FC") {
-        return error(p, p.toks[t].start, p.toks[t].end, "`{name}` is in the fastc runtime's namespace", "C names starting with fc_ or FC can't be declared")?
+        return error(
+            p,
+            p.toks[t].start,
+            p.toks[t].end,
+            "`{name}` is in the fastc runtime's namespace",
+            "C names starting with fc_ or FC can't be declared"
+        )?
     }
     t
 }
@@ -3366,7 +4126,13 @@ fn extern_block(src: str, p: mut Parser) -> int fails Stop {
     header = plain_string(src, p, "the header to include")?
     h = plain_text(p, p.nodes[header].a)
     if not safe_name(h) or not h.ends_with(".h") {
-        return error(p, ns(p, header), ne(p, header), "`{h}` isn't a header name fastc can include", "write a header like \"math.h\" or \"sys/socket.h\": letters, digits and _ + . / -, ending in .h")?
+        return error(
+            p,
+            ns(p, header),
+            ne(p, header),
+            "`{h}` isn't a header name fastc can include",
+            "write a header like \"math.h\" or \"sys/socket.h\": letters, digits and _ + . / -, ending in .h"
+        )?
     }
     push(p, header)
     mut links = 0
@@ -3375,7 +4141,13 @@ fn extern_block(src: str, p: mut Parser) -> int fails Stop {
         lib = plain_string(src, p, "the library to link")?
         l = plain_text(p, p.nodes[lib].a)
         if not safe_name(l) or l.contains("/") {
-            return error(p, ns(p, lib), ne(p, lib), "`{l}` isn't a library name fastc can link", "write the name `-l` takes, like \"m\" or \"sqlite3\"")?
+            return error(
+                p,
+                ns(p, lib),
+                ne(p, lib),
+                "`{l}` isn't a library name fastc can link",
+                "write the name `-l` takes, like \"m\" or \"sqlite3\""
+            )?
         }
         push(p, lib)
         links += 1
@@ -3398,7 +4170,13 @@ fn extern_block(src: str, p: mut Parser) -> int fails Stop {
         } else if is_word(src, p, "const") {
             consts.push(extern_const(src, p)?)
         } else {
-            return error(p, cur_start(p), cur_end(p), "an extern block holds `fn`, `type` and `const` declarations", "declare a C function as `fn name(x: c_int) -> c_int`")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "an extern block holds `fn`, `type` and `const` declarations",
+                "declare a C function as `fn name(x: c_int) -> c_int`"
+            )?
         }
     }
     for list in [handles, consts, fns] {
@@ -3424,7 +4202,13 @@ fn extern_fn(src: str, p: mut Parser) -> int fails Stop {
         t = ident(src, p, "a parameter name")?
         expect(src, p, Colon, "between the parameter and its type")?
         if at_borrow(src, p) {
-            return error(p, cur_start(p), cur_end(p), "C's parameters can't be borrowed: C only reads one during the call unless it's `mut` or `out`", "remove `borrow`")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "C's parameters can't be borrowed: C only reads one during the call unless it's `mut` or `out`",
+                "remove `borrow`"
+            )?
         }
         mut mode = 0
         if eat(p, KwMut) {
@@ -3449,7 +4233,13 @@ fn extern_fn(src: str, p: mut Parser) -> int fails Stop {
         push(p, missing(p))
     }
     if kind(p) == LBrace or kind(p) == Eq {
-        return error(p, cur_start(p), cur_end(p), "a C function declared in an extern block has no body", "its body is in C; remove this one")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "a C function declared in an extern block has no body",
+            "its body is in C; remove this one"
+        )?
     }
     upto(p, EFn, start, start, n + 1, p.toks[name].start, p.toks[name].end, 0)
 }
@@ -3502,7 +4292,13 @@ fn test_decl(src: str, p: mut Parser) -> int fails Stop {
     bump(p)
     name = plain_string(src, p, "a test name")?
     if plain_text(p, p.nodes[name].a).trim() == "" {
-        return error(p, ns(p, name), ne(p, name), "a test needs a name", "test \"adds two numbers\" {{ … }}")?
+        return error(
+            p,
+            ns(p, name),
+            ne(p, name),
+            "a test needs a name",
+            "test \"adds two numbers\" {{ … }}"
+        )?
     }
     push(p, name)
     cases = if kind(p) == KwFor then test_cases(src, p)? else missing(p)
@@ -3513,7 +4309,13 @@ fn test_decl(src: str, p: mut Parser) -> int fails Stop {
         push(p, missing(p))
     }
     if kind(p) != LBrace {
-        return error(p, cur_start(p), cur_end(p), "expected `{{` to start the test", "test \"name\" {{ … }} or test \"name\" panics \"text\" {{ … }}")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `{{` to start the test",
+            "test \"name\" {{ … }} or test \"name\" panics \"text\" {{ … }}"
+        )?
     }
     push(p, cases)
     body = block(src, p)?
@@ -3527,11 +4329,23 @@ fn test_cases(src: str, p: mut Parser) -> int fails Stop {
     bump(p)
     pat = pattern(src, p)?
     if not eat(p, KwIn) {
-        return error(p, cur_start(p), cur_end(p), "expected `in` after the cases' pattern", "test \"adds\" for (a, b, sum) in [(1, 2, 3), (2, 2, 4)] {{ … }}")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `in` after the cases' pattern",
+            "test \"adds\" for (a, b, sum) in [(1, 2, 3), (2, 2, 4)] {{ … }}"
+        )?
     }
     help = "list them: `for (a, b) in [(1, 2), (3, 4)]`"
     if kind(p) != LBracket {
-        return error(p, cur_start(p), cur_end(p), "a test's cases are an array literal written here", help)?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "a test's cases are an array literal written here",
+            help
+        )?
     }
     list = head_expr(src, p)?
     l = p.nodes[list]
@@ -3617,7 +4431,13 @@ fn import_decl(src: str, p: mut Parser) -> int fails Stop {
             }
             expect(src, p, RBrace, "to close the import list")?
             if is_word(src, p, "as") {
-                return error(p, cur_start(p), cur_end(p), "an import list has no alias of its own", "give each name its alias inside the braces: `import a.b.{{x as y}}`")?
+                return error(
+                    p,
+                    cur_start(p),
+                    cur_end(p),
+                    "an import list has no alias of its own",
+                    "give each name its alias inside the braces: `import a.b.{{x as y}}`"
+                )?
             }
             listed = 1
             break
@@ -3628,7 +4448,13 @@ fn import_decl(src: str, p: mut Parser) -> int fails Stop {
         length += 1 + text(src, p, part).byte_count()
         ok = ok and segment_ok(text(src, p, part))
         if length > 4096 {
-            return error(p, start.min(p.toks[prev(p)].start), start.max(p.toks[prev(p)].end), "module path is too long", "")?
+            return error(
+                p,
+                start.min(p.toks[prev(p)].start),
+                start.max(p.toks[prev(p)].end),
+                "module path is too long",
+                ""
+            )?
         }
     }
     s = start.min(p.toks[prev(p)].start)
@@ -3663,7 +4489,13 @@ fn view_decl(src: str, p: mut Parser) -> int fails Stop {
     bump(p)
     name = ident(src, p, "a view name")?
     if kind(p) == LBracket {
-        return error(p, cur_start(p), cur_end(p), "views can't take type parameters yet", "use concrete parameter types")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "views can't take type parameters yet",
+            "use concrete parameter types"
+        )?
     }
     if eat(p, LParen) {
         push(p, params(src, p, "parameter")?)
@@ -3672,12 +4504,24 @@ fn view_decl(src: str, p: mut Parser) -> int fails Stop {
         push(p, node(p, Params, 0, 0, 0, 0, 0, 0))
     }
     if kind(p) == Arrow {
-        return error(p, cur_start(p), cur_end(p), "a view has no return type", "views always produce a View; remove `-> …`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "a view has no return type",
+            "views always produce a View; remove `-> …`"
+        )?
     }
     if kind(p) != LBrace {
         vn = text(src, p, name)
         found = describe(src, p, p.pos)
-        return error(p, cur_start(p), cur_end(p), "expected `{{` to start the body of view `{vn}`, found {found}", "")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `{{` to start the body of view `{vn}`, found {found}",
+            ""
+        )?
     }
     push(p, ui_block(src, p)?)
     upto(p, View, start, start, 3, p.toks[name].start, p.toks[name].end, 0)
@@ -3700,7 +4544,13 @@ fn ui_block_inner(src: str, p: mut Parser) -> int fails Stop {
             break
         }
         if n >= 4096 {
-            return error(p, cur_start(p), cur_end(p), "UI block item budget exceeded", "split the block into smaller views")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "UI block item budget exceeded",
+                "split the block into smaller views"
+            )?
         }
         depth = p.depth
         height = p.stack.count()
@@ -3718,7 +4568,13 @@ fn ui_block_inner(src: str, p: mut Parser) -> int fails Stop {
             bump(p)
         } else if k != RBrace and k != Eof {
             found = describe(src, p, p.pos)
-            report(p, cur_start(p), cur_end(p), "expected a new line after the UI item, found {found}", "put each child on its own line, or end the block with `}}`")
+            report(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "expected a new line after the UI item, found {found}",
+                "put each child on its own line, or end the block with `}}`"
+            )
             synchronize(p)
         }
     }
@@ -3794,7 +4650,13 @@ fn ui_item(src: str, p: mut Parser) -> int fails Stop {
     }
     if k == KwMut or k == KwReturn or k == KwWhile or k == KwFail {
         found = describe(src, p, p.pos)
-        return error(p, cur_start(p), cur_end(p), "{found} is a statement and can't be a view child", "views describe markup; put statements in `on.click: {{ … }}` handlers or in a function")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "{found} is a statement and can't be a view child",
+            "views describe markup; put statements in `on.click: {{ … }}` handlers or in a function"
+        )?
     }
     push(p, expr(src, p)?)
     node(p, UiExpr, 0, 0, 1, 0, 0, 0)
@@ -3827,7 +4689,13 @@ fn ui_args(src: str, p: mut Parser) -> int fails Stop {
             break
         }
         if n >= 256 {
-            return error(p, cur_start(p), cur_end(p), "too many properties", "split the element or view")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "too many properties",
+                "split the element or view"
+            )?
         }
         push(p, ui_arg(src, p)?)
         n += 1
@@ -3883,14 +4751,24 @@ fn ui_arg(src: str, p: mut Parser) -> int fails Stop {
         if kind(p) == LBrace {
             push(p, block(src, p)?)
             push(p, node(p, Handler, 0, 0, 1, 0, 0, 0))
-        } else if is_word(src, p, "bind") and kind_at(p, 1) == Ident and (after == Comma or after == RParen or after == Newline) {
+        } else if is_word(
+            src,
+            p,
+            "bind"
+        ) and kind_at(p, 1) == Ident and (after == Comma or after == RParen or after == Newline) {
             bump(p)
             name = ident(src, p, "a state name")?
             push(p, leaf(p, Bind, p.toks[name].start, p.toks[name].end, 0, 0, 0))
         } else if kind(p) == Comma or kind(p) == RParen {
             # `name:` alone: the value is the name itself.
             if count != 1 {
-                return error(p, cur_start(p), cur_end(p), "a dotted property needs a value", "write `aria.label: \"…\"`")?
+                return error(
+                    p,
+                    cur_start(p),
+                    cur_end(p),
+                    "a dotted property needs a value",
+                    "write `aria.label: \"…\"`"
+                )?
             }
             only = p.nodes[p.kids[p.nodes[path].first]]
             push(p, leaf(p, Name, only.start, only.end, only.start, only.end, 0))
@@ -3898,7 +4776,13 @@ fn ui_arg(src: str, p: mut Parser) -> int fails Stop {
             push(p, expr(src, p)?)
         }
     } else if kind(p) == LBrace {
-        return error(p, cur_start(p), cur_end(p), "a handler block needs a property name", "write `on.click: {{ … }}`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "a handler block needs a property name",
+            "write `on.click: {{ … }}`"
+        )?
     } else {
         push(p, missing(p))
         push(p, expr(src, p)?)
@@ -3944,12 +4828,24 @@ fn ui_for(src: str, p: mut Parser) -> int fails Stop {
     bump(p)
     name = ident(src, p, "a loop variable")?
     if not eat(p, KwIn) {
-        return error(p, cur_start(p), cur_end(p), "expected `in` after the loop variable", "write `for item in items by item.id {{ … }}`")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `in` after the loop variable",
+            "write `for item in items by item.id {{ … }}`"
+        )?
     }
     push(p, expr(src, p)?)
     if not is_word(src, p, "by") {
         n = text(src, p, name)
-        return error(p, cur_start(p), cur_end(p), "a UI loop needs a key", "write `for {n} in … by {n}.id {{ … }}`; keys must be unique")?
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "a UI loop needs a key",
+            "write `for {n} in … by {n}.id {{ … }}`; keys must be unique"
+        )?
     }
     bump(p)
     push(p, expr(src, p)?)
@@ -3997,12 +4893,24 @@ fn ui_match(src: str, p: mut Parser) -> int fails Stop {
         n += 1
         if kind(p) != Newline and kind(p) != RBrace {
             found = describe(src, p, p.pos)
-            return error(p, cur_start(p), cur_end(p), "expected a new line after the arm, found {found}", "put each arm on its own line")?
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "expected a new line after the arm, found {found}",
+                "put each arm on its own line"
+            )?
         }
     }
     close = expect(src, p, RBrace, "to close the `match`")?
     if n == 0 {
-        return error(p, start.min(p.toks[close].start), start.max(p.toks[close].end), "this `match` has no arms", "add one per case: `pattern => {{ … }}`")?
+        return error(
+            p,
+            start.min(p.toks[close].start),
+            start.max(p.toks[close].end),
+            "this `match` has no arms",
+            "add one per case: `pattern => {{ … }}`"
+        )?
     }
     node(p, UiMatch, start.min(p.toks[close].start), start.max(p.toks[close].end), n + 1, 0, 0, 0)
 }
@@ -4041,7 +4949,20 @@ export fn pure(p: Parser, id: int) -> bool {
 # an `assert`'s rewriting, `id` the `assert`, and the `F` ones those of an
 # `assert … fails` (see `assert_failed` in compiler/parse_dump.fc), `aux`
 # 0 for the report of a value returned and 1 for an error that differs.
-type V = VExpr | VStmt | VBlock | VPat | VTy | VLeaf | VCheck | VCond | VSets | VSet | VElse | VDo | VCall | VReport
+type V = VExpr
+    | VStmt
+    | VBlock
+    | VPat
+    | VTy
+    | VLeaf
+    | VCheck
+    | VCond
+    | VSets
+    | VSet
+    | VElse
+    | VDo
+    | VCall
+    | VReport
     | FRange | FBody | FDo | FCall | FStr | FShown | FCatch | FHandler | FDoMatch | FMatch | FArm
 
 type Work(v: V, id: int, aux: int, depth: int)
@@ -4303,7 +5224,11 @@ fn failing_children(p: Parser, w: Work, n: Node, depth: int, work: mut [Work]) {
         FShown => work.push(if w.aux == 0 then follow(w, FCatch, depth) else leaf)
         FCatch => {
             item(p, VExpr, p.kids[n.first], depth, work)
-            work.push(if p.nodes[p.kids[n.first + 1]].kind == Missing then leaf else follow(w, FHandler, depth))
+            work.push(if p.nodes[p.kids[n.first + 1]].kind == Missing then leaf else follow(
+                w,
+                FHandler,
+                depth
+            ))
         }
         FHandler => {
             work.push(follow(w, FDoMatch, depth))

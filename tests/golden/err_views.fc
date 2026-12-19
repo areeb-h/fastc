@@ -19,5 +19,11 @@ fn main() {
     print(Wrong(...u))
     print(Extra(...u))
     print(Extra(id: 2, ...u, phone: "p"))
-    print(A(id: 1, secret: "s"), B(user_id: 1, userId: 2), C(id: 1), One(kind: "k", type_name: "t"), E(id: 1))
+    print(
+        A(id: 1, secret: "s"),
+        B(user_id: 1, userId: 2),
+        C(id: 1),
+        One(kind: "k", type_name: "t"),
+        E(id: 1)
+    )
 }

@@ -474,7 +474,7 @@ extern "sqlite3.h" link "sqlite3" {
 | `fastc run app.fc` | Compiles to a cache, then runs. The `.fc` may be omitted; it's appended, never substituted. |
 | `fastc build -o app` | Native binary. `--debug` links `Tracker` and adds ASan/UBSan. |
 | `fastc check [--json]` | The fast front-end loop. JSON from day one, for editors and agents. |
-| `fastc fmt` | **Token-based**: re-emits the source bytes and changes only whitespace. No options, no `fmt: off`. Formats files that don't parse. Property test: `lex(fmt(s)) == lex(s)` (Helix `src/fmt.rs`). |
+| `fastc fmt` | **Token-based**: re-emits the source bytes and changes only whitespace. No options, no `fmt: off`. Formats files that don't parse. Wraps lines past 100 characters (sum types, method chains, argument, parameter, field and list groups; docs/next-batches.md B3.4). Property test: `lex(fmt(s)) == lex(s)` (Helix `src/fmt.rs`). |
 | `fastc test` | Runs `test "name" { … }` blocks written beside the code, each in its own process, under the sanitizers by default. `assert` shows both sides of a comparison. Finding no tests fails. Preview ([ADR 0052](adr/0052-tests.md), ADR 0070); `assert … fails` and test cases ([ADR 0093](adr/0093-test-failures-cases-output.md)) too. Doctests are not planned yet. |
 | `fastc doc`, `describe`, `search` | Every public name has a signature, one sentence, a CI-executed example, and `notes` for surprises. `search` matches what a function *does* ("repeated header" finds `get_all`). A guard test fails if any builtin lacks an entry. |
 | `fastc effects` | §8. |

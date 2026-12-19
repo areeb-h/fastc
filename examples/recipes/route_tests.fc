@@ -21,7 +21,12 @@ fn seed() -> Db = Db(books: [Book(id: 1, title: "Dune")])
 # One request through the route table, in process: no socket, no server.
 fn call(method: str, path: str, body: str = "") -> Response {
     headers: [(str, str)] = if body == "" then [] else [("content-type", "application/json")]
-    handle(routes(), seed(), errors, Request(method: method, path: path, query: "", headers: headers, body: body.bytes()))
+    handle(
+        routes(),
+        seed(),
+        errors,
+        Request(method: method, path: path, query: "", headers: headers, body: body.bytes())
+    )
 }
 
 fn main() {

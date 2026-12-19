@@ -18,7 +18,10 @@ type Options(port: int = 8080, db: str = "library.db", workers: int = 0)
 
 fn open_db(path: str) -> Db fails AppError {
     db = open(path) catch e => fail Storage("{e}")
-    exec(db, "CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY, title TEXT NOT NULL)") catch e => fail Storage("{e}")
+    exec(
+        db,
+        "CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY, title TEXT NOT NULL)"
+    ) catch e => fail Storage("{e}")
     db
 }
 
@@ -63,13 +66,25 @@ fn main() {
     }
     prepare(o.db) catch e => panic("database {o.db}: {e}")
     log.info("serving on port {o.port}", event: "app.start")
-    serve(routes: routes(), state: () => open_db(o.db)?, errors: errors, port: o.port, workers: o.workers, max_in_flight: 128) catch e => panic("serve: {e}")
+    serve(
+        routes: routes(),
+        state: () => open_db(o.db)?,
+        errors: errors,
+        port: o.port,
+        workers: o.workers,
+        max_in_flight: 128
+    ) catch e => panic("serve: {e}")
 }
 
 # One request through the route table, in process: no socket, no server.
 fn call(db: Db, method: str, path: str, body: str = "") -> Response {
     headers: [(str, str)] = if body == "" then [] else [("content-type", "application/json")]
-    handle(routes(), db, errors, Request(method: method, path: path, query: "", headers: headers, body: body.bytes()))
+    handle(
+        routes(),
+        db,
+        errors,
+        Request(method: method, path: path, query: "", headers: headers, body: body.bytes())
+    )
 }
 
 fn fresh() -> Db = open_db(":memory:") catch panic("no database")

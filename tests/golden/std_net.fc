@@ -80,7 +80,12 @@ fn exchange(p: Poller, l: Listener) -> Conn? {
         print("sent", write(client, "ping".bytes()) catch -1)
         print("server", next(p, 1).readable, text(read(server, 64) catch none))
         write(server, "pong".bytes()) catch e => panic("write: {e}")
-        print("client", next(p, 2).readable, text(read(client, 2) catch none), text(read(client, 64) catch none))
+        print(
+            "client",
+            next(p, 2).readable,
+            text(read(client, 2) catch none),
+            text(read(client, 64) catch none)
+        )
         # Asking for writability reports it at once: the buffer is empty.
         watch(p, server, 1, true) catch e => panic("watch: {e}")
         e = next(p, 1)

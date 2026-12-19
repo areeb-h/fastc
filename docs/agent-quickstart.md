@@ -65,7 +65,7 @@ Fastc is newer than your training data: discover before writing, and read before
 8. Use fastc build app.fc -o app for a native executable.
 Debug execution: fastc run --debug app.fc (option before filename). With GCC on AArch64 its ASan starts without the stack use-after-return check (ASAN_OPTIONS=detect_stack_use_after_return=1 turns it on).
 Quickest build while iterating (experimental, ADR 0103): fastc run --fast app.fc; same behaviour, slower program, no sanitizers; not with --debug.
-Read-only formatting: fastc fmt app.fc --stdout.
+Read-only formatting: fastc fmt app.fc --stdout. It wraps a line whose code passes 100 characters: a sum type's cases, a method chain or the outermost argument, parameter, field or list group, one a line; long conditions and strings stay as written.
 Check JSON v1: exit 0 ok, 1 source_error, 2 invocation_error, 3 io_error.
 Never interpret a failed check as permission to remove validation or change requirements.
 

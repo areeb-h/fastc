@@ -33,7 +33,13 @@ fn routes() -> [Route[str, Missing]] = [post("/todos", add)]
 fn respond(e: Missing) -> Response = problem(404, "no {e.id}")
 
 fn post_form(body: str) {
-    r = Request(method: "POST", path: "/todos", query: "", headers: [("content-type", "application/x-www-form-urlencoded")], body: body.bytes())
+    r = Request(
+        method: "POST",
+        path: "/todos",
+        query: "",
+        headers: [("content-type", "application/x-www-form-urlencoded")],
+        body: body.bytes()
+    )
     res = handle(routes(), "db", respond, r)
     print(res.status, res.body.to_str() catch "?")
 }

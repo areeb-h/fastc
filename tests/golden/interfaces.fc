@@ -74,6 +74,9 @@ fn main() {
     nums: Store[int] = Store()
     print(nums.put(7).put(9).rows.count(), nums.put(7).find("n7") catch 0)
     env = Env(vars: {"HOME": "/home", "USER": "ada"})
-    print(both(env, "HOME", "USER") catch "-", both(env, "HOME", "PATH") catch e => "missing {e.key}")
+    print(
+        both(env, "HOME", "USER") catch "-",
+        both(env, "HOME", "PATH") catch e => "missing {e.key}"
+    )
     print(describe(5), describe("x", prefix: "!"), 3.describe())
 }

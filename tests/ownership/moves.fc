@@ -81,7 +81,17 @@ fn main() {
     b2 = b1
     files = [tmpfile() catch panic("no temporary file")]
     hold = files
-    print(acc, held.count(), code, tags, pair, b2.items.count(), hold.count(), bags(2).count(), names(3).count())
+    print(
+        acc,
+        held.count(),
+        code,
+        tags,
+        pair,
+        b2.items.count(),
+        hold.count(),
+        bags(2).count(),
+        names(3).count()
+    )
 }
 
 fn tail(a: str) -> [str] {

@@ -1,1 +1,1 @@
-fusion.fc:35: integer overflow: 9223372036854775800 + 10
+fusion.fc:46: integer overflow: 9223372036854775800 + 10

@@ -15,7 +15,12 @@ fn get(path: str, n: int) -> int = path.byte_count() + n
 fn encode(n: int) -> int = n * 2
 
 fn main() {
-    res = http.handle(routes(), 1, e => http.problem(500, e.message), http.Request(method: "GET", path: "/todos/7", query: "", headers: [], body: []))
+    res = http.handle(
+        routes(),
+        1,
+        e => http.problem(500, e.message),
+        http.Request(method: "GET", path: "/todos/7", query: "", headers: [], body: [])
+    )
     print(res.status, res.body.to_str() catch "?")
     write: fn(Todo) -> str fails json.JsonError = t => json.encode(t)
     print(write(Todo(id: 1, title: "a")) catch "?")

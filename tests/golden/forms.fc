@@ -7,7 +7,15 @@ import std.json.{decode_form, JsonError}
 
 type Priority = Low | High
 
-type NewTodo(title: str, qty: int, done: bool, tags: [str], note: str?, priority: Priority, rate: float = 1.5) sealed json(check: valid)
+type NewTodo(
+    title: str,
+    qty: int,
+    done: bool,
+    tags: [str],
+    note: str?,
+    priority: Priority,
+    rate: float = 1.5
+) sealed json(check: valid)
 
 fn valid(t: NewTodo) -> str? = if t.qty < 1 then "qty must be at least 1" else if t.title.trim() == "" then "a title can't be blank" else none
 
@@ -36,14 +44,26 @@ fn routes() -> [Route[str, Missing]] = [post("/todos", add)]
 fn respond(e: Missing) -> Response = problem(404, "no {e.id}")
 
 fn post_form(body: str, kind: str = "application/x-www-form-urlencoded") {
-    r = Request(method: "POST", path: "/todos", query: "", headers: [("content-type", kind)], body: body.bytes())
+    r = Request(
+        method: "POST",
+        path: "/todos",
+        query: "",
+        headers: [("content-type", kind)],
+        body: body.bytes()
+    )
     res = handle(routes(), "db", respond, r)
     location = (res.headers.find(it.0 == "location") catch ("", "")).1
     print(res.status, location, res.body.to_str() catch "?")
 }
 
 fn profile(body: str, v: Viewer) -> str {
-    r = Request(method: "POST", path: "/me", query: "", headers: [("content-type", "application/x-www-form-urlencoded")], body: body.bytes())
+    r = Request(
+        method: "POST",
+        path: "/me",
+        query: "",
+        headers: [("content-type", "application/x-www-form-urlencoded")],
+        body: body.bytes()
+    )
     p: Profile = form_for(r, v) catch e => return "refused {e.field}: {e.message}"
     "{p.name} {p.role catch "-"}"
 }
@@ -69,7 +89,10 @@ fn main() {
     post_form("title=a&qty=2&priority=Low&rate=nan")
     post_form("title=%FF&qty=2&priority=Low")
     post_form("""{"title":"a"}""", kind: "application/json")
-    post_form("title=a&qty=2&priority=Low", kind: "application/x-www-form-urlencoded; charset=UTF-8")
+    post_form(
+        "title=a&qty=2&priority=Low",
+        kind: "application/x-www-form-urlencoded; charset=UTF-8"
+    )
     print(profile("name=ada", Viewer(id: 1, role: Member)))
     print(profile("name=ada&role=admin", Viewer(id: 1, role: Member)))
     print(profile("name=ada&role=admin", Viewer(id: 2, role: Admin)))
@@ -85,6 +108,12 @@ fn main() {
         many.push(("f{i}", "x"))
     }
     print(decoded(many))
-    r = Request(method: "POST", path: "/", query: "", headers: [("content-type", "application/x-www-form-urlencoded")], body: "a=1&&b&c=%20x+y&fc-once=k".bytes())
+    r = Request(
+        method: "POST",
+        path: "/",
+        query: "",
+        headers: [("content-type", "application/x-www-form-urlencoded")],
+        body: "a=1&&b&c=%20x+y&fc-once=k".bytes()
+    )
     print(form_fields(r) catch e => [("error", e.message)])
 }
