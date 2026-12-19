@@ -1,6 +1,7 @@
 # ADR 0054 — Failing function values
 
-- **Status:** Accepted 2026-12-12.
+- **Status:** Accepted 2026-12-12. Implemented; Preview since 2026-12-19
+  (ADR 0119, ADR 0070 batch 5), exit checks recorded below.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0008 (function values, point 7 deferred this),
   ADR 0040 (explicit `fail`), ADR 0046 (`std.http`).
@@ -99,7 +100,7 @@ Exit checks:
 ## Implementation status
 
 Implemented 2026-12-12, experimental (`failing_function_values` in
-`docs/capabilities-v1.json`). It builds on function values, whose exit
+`docs/capabilities-v1.json`; Preview since ADR 0119). It builds on function values, whose exit
 benchmark (ADR 0008) still has no script, so neither can graduate
 (ADR 0065) before it has one.
 
@@ -124,6 +125,31 @@ benchmark (ADR 0008) still has no script, so neither can graduate
   `err_failing_fn_type`; `err_fn_values` updated for the new message.
   `examples/applications/todo_server.fc` routes through a table of
   failing handlers.
+
+## Exit checks recorded (ADR 0119, 2026-12-19)
+
+Every check above is met; each golden runs in a debug build (ASan,
+UBSan, the leak tracker) and a release build (`crates/cli/tests/golden.rs`):
+
+- a stored failing handler called with `?` and with `catch`, a route
+  table of failing functions, a lambda using `?` whose errors are
+  checked against the expected type, and a function that can't fail in
+  a failing slot: `tests/golden/failing_fn_values.fc`;
+- error goldens: a failing function where a non-failing type is
+  expected, a function failing with an unlisted error, a failing lambda
+  with no failing type expected (`?` can't leave it), and an unhandled
+  call through a value: `tests/golden/err_failing_fn_values.fc`; a bare
+  `fails` in a function type: `err_failing_fn_type.fc`;
+- `examples/applications/todo_server.fc` routes through a table of
+  `fn(Db, Request, int) -> Response fails SqlError` handlers.
+
+Also checked for Preview: a failing argument stops the call through a
+value (`tests/golden/fn_values_order.fc`), a failing value returned with
+its captures (`fn_values_captures.fc`), and a failing field releasing the
+fields made before it (`failing_field.fc`). The sentence above that
+neither feature "can graduate" before ADR 0008's benchmark has a script
+is superseded: the script is `bench/function_values/run.py`, met
+2026-12-18 (ADR 0008).
 
 ## Rejected alternatives
 

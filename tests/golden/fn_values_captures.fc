@@ -1,0 +1,71 @@
+# ADR 0008 point 4: a function value copies what it reads when it is
+# made. Each kind of variable is read through a value that is stored,
+# returned or kept in an array or a map: a local, a parameter, a
+# `borrow` parameter and a `mut` parameter (ADR 0073), whose value is
+# copied, not the caller's variable. Changing the variable afterwards
+# changes nothing the value reads.
+type Bad(n: int)
+
+fn adder(n: int) -> fn(int) -> int = i => i + n
+
+fn counter(xs: mut [str]) -> fn() -> int = () => xs.count()
+
+fn scaled(n: mut int) -> fn(int) -> int {
+    f: fn(int) -> int = i => i * n
+    n += 100
+    return f
+}
+
+fn total(xs: borrow [int]) -> int {
+    g: fn(int) -> int = i => xs[i] + xs.count()
+    return g(0) + g(2)
+}
+
+fn checked(limit: mut int) -> fn(int) -> int fails Bad {
+    f: fn(int) -> int fails Bad = i => within(i, limit)?
+    limit = 0
+    return f
+}
+
+fn within(i: int, limit: int) -> int fails Bad {
+    if i > limit {
+        fail Bad(i)
+    }
+    i
+}
+
+fn grown(xs: mut [str], x: str) -> [fn() -> int] {
+    xs.push(x)
+    fs: [fn() -> int] = [() => xs.count(), () => xs[0].count()]
+    xs.push("later")
+    return fs
+}
+
+fn main() {
+    mut words = ["a", "b"]
+    c = counter(words)
+    words.push("c")
+    print(c(), words.count())
+
+    mut k = 3
+    s = scaled(k)
+    print(s(2), k)
+
+    print(total([10, 20, 30]))
+
+    mut lim = 5
+    f = checked(lim)
+    print(f(4) catch _ => 0, f(6) catch e => -e.n, lim)
+
+    fs = grown(words, "dd")
+    a = fs[0]
+    b = fs[1]
+    print(a(), b(), words.count())
+
+    mut base = 1
+    add = adder(base)
+    base = 50
+    m = {"add": add}
+    g = m["add"]
+    print(g(1), base)
+}

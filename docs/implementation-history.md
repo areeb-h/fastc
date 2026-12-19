@@ -152,7 +152,7 @@ fn main() {
   `sort_by`, or to a function taking `f: fn(int) -> int`. They can read the
   variables around them but not change them. Builtins inline the lambda, and
   a function taking one is compiled once per function passed to it.
-- Function values (experimental, ADR 0008): `fn(A) -> R` in locals, fields,
+- Function values (experimental when written, Preview since ADR 0119; ADR 0008): `fn(A) -> R` in locals, fields,
   arrays, maps, optionals and returns, so `Route(path, handler)` can hold a
   lambda. Still no function pointer: each function type becomes a tagged
   value holding what its lambdas read, and a call is a `switch` of direct

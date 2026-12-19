@@ -1,0 +1,21 @@
+# A type parameter standing for a set of errors (ADR 0058 slice 4) takes
+# only errors as a type argument, as a `fails` clause does: in a type,
+# through another generic type, in a type declared before the fields
+# that decide it, and in a call that writes its type arguments.
+type Busy(n: int)
+type Later(c: Chain[str])
+type Step[S, E](name: str, run: fn(S) -> int fails E)
+type Chain[E](first: Step[int, E])
+
+fn run_all[S, E](steps: [Step[S, E]], input: S) -> int fails E = steps[0].run(input)?
+
+fn plain(n: int) -> int = n
+
+fn main() {
+    ok: [Step[int, Busy]] = []
+    odd: [Step[int, int]] = []
+    _y: Chain[bool]? = none
+    steps: [Step[int, Busy]] = [Step(name: "b", run: plain)]
+    r = run_all[int, float](steps, 1) catch _ => 0
+    print(ok.count(), odd.count(), r)
+}

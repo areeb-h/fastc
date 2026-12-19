@@ -1,0 +1,43 @@
+# Evaluation order through function values (ADR 0008, ADR 0054): a call
+# through a value evaluates its arguments left to right and then runs the
+# function; a value computed by an expression is computed once, where it
+# is written among the arguments; a lambda's body runs only when called;
+# array elements and record fields are made left to right; a failing
+# argument stops the ones after it, and the call.
+type Bad(n: int)
+type R(f: fn(int, int) -> int, tag: str)
+
+fn trace(tag: str, v: int) -> int {
+    print(tag)
+    v
+}
+
+fn maker(tag: str) -> fn(int, int) -> int {
+    print("make {tag}")
+    return (a, b) => a * 10 + b
+}
+
+fn apply(f: fn(int, int) -> int, a: int, b: int) -> int = f(a, b)
+
+fn stop() -> int fails Bad {
+    print("stop")
+    fail Bad(9)
+}
+
+fn run(f: fn(int, int) -> int) -> int fails Bad = f(trace("k", 1), stop()?) + trace("never", 0)
+
+fn checked(f: fn(int) -> int fails Bad, x: int) -> int fails Bad = f(trace("arg", x))? + 1
+
+fn main() {
+    f = maker("one")
+    print(f(trace("a", 1), trace("b", 2)))
+    print(apply(maker("two"), trace("c", 3), trace("d", 4)))
+    r = R(f: maker("three"), tag: "t{trace("tag", 0)}")
+    print(r.f(trace("e", 5), trace("g", 6)), r.tag)
+    print(apply((a, b) => a + b + trace("body", 0), trace("h", 1), trace("i", 2)))
+    fs = [maker("x"), maker("y")]
+    g = fs[1]
+    print(g(1, 2))
+    print(run(f) catch e => -e.n)
+    print(checked(x => if x > 2 then x else trace("small", x), 1) catch _ => -1)
+}

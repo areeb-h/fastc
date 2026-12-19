@@ -392,9 +392,11 @@ fn mode() -> int {
     (raw.to_str() catch "").to_int() catch panic("MODE isn't a number")
 }
 
+type Gone(id: int)
+
 fn me(s: int, r: Request, p: [str]) -> Response = text(200, "{s}")
 
-fn routes() -> [Route[int, str]] = [get("/", me)]
+fn routes() -> [Route[int, Gone]] = [get("/", me)]
 
 fn main() {
     w = listen_workers("127.0.0.1", 0, workers: 3) catch e => panic("listen_workers: {e}")
@@ -404,7 +406,7 @@ fn main() {
         print("{port(again)}")
     }
     p = if mode() == 2 then 9000 else 8080
-    serve(routes: routes(), state: () => getpid().to(int), errors: e => text(500, e), port: p, listener: w) catch e => panic("serve: {e}")
+    serve(routes: routes(), state: () => getpid().to(int), errors: e => text(500, "gone {e.id}"), port: p, listener: w) catch e => panic("serve: {e}")
     print("stopped")
 }
 "#;
@@ -464,6 +466,8 @@ extern "unistd.h" {
     fn getpid() -> c_int
 }
 
+type Gone(id: int)
+
 fn me(s: int, r: Request, p: [str]) -> Response {
     if r.path == "/wait" {
         sleep(milliseconds(600))
@@ -471,12 +475,12 @@ fn me(s: int, r: Request, p: [str]) -> Response {
     text(200, "{s}")
 }
 
-fn routes() -> [Route[int, str]] = [get("/", me), get("/wait", me)]
+fn routes() -> [Route[int, Gone]] = [get("/", me), get("/wait", me)]
 
 fn main() {
     w = listen_workers("127.0.0.1", 0, workers: 4) catch e => panic("listen_workers: {e}")
     print("{port(w)}")
-    serve(routes: routes(), state: () => getpid().to(int), errors: e => text(500, e), listener: w, max_in_flight: 1, handler_timeout_ms: 3000) catch e => panic("serve: {e}")
+    serve(routes: routes(), state: () => getpid().to(int), errors: e => text(500, "gone {e.id}"), listener: w, max_in_flight: 1, handler_timeout_ms: 3000) catch e => panic("serve: {e}")
 }
 "#;
     const WHO: &[u8] = b"GET / HTTP/1.1\r\nhost: x\r\n\r\n";

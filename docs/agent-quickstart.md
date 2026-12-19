@@ -1,7 +1,7 @@
 # Fastc agent quick reference (v1)
 
 Use the installed compiler as the authority. Do not assume Rust, Go or Python syntax.
-Run `fastc capabilities --json` first: `supported` means Preview, not Stable (ADR 0065); `experimental` can change; `in_progress` and `not_available` are not complete features. ADR 0064 is a roadmap with no tensor API yet; of ADR 0066 only the experimental memory features described in this guide exist (`borrow` and `mut` parameters, `region`, `std.memory` blocks, record layouts).
+Run `fastc capabilities --json` first: `supported` means Preview, not Stable (ADR 0065); `experimental` can change; `in_progress` and `not_available` are not complete features. ADR 0064 is a roadmap with no tensor API yet; of ADR 0066 only the memory features described in this guide exist (`borrow` and `mut` parameters and `region`, Preview; `std.memory` blocks and record layouts, experimental).
 Start with a standalone .fc file. No network or package installation is needed for these examples.
 
 ## Start here
@@ -189,7 +189,7 @@ milk false
   declaring `x`'s type, or a type inside it (`[Route]`, `Route?`), without
   importing them. Builtin methods come first; two candidates are an error.
 
-### Generic functions (experimental)
+### Generic functions (Preview)
 ```fastc
 fn largest[T: Ordered](xs: [T]) -> T? {
     mut best = xs.first()?
@@ -211,19 +211,19 @@ Expected output: 9 pear
 
 Type parameters come in brackets after the name and are inferred from the arguments (what a lambda
 argument returns counts), or from the expected result type. Or name them in the call, the bracket touching
-the name (experimental, ADR 0058): `first[int]([])`, `xs.first[int]()`, `decode[Todo](text)?`. One used by
+the name (Preview, ADR 0058): `first[int]([])`, `xs.first[int]()`, `decode[Todo](text)?`. One used by
 neither the parameters nor the result must be named: `fn zero[T]() -> int`, called `zero[int]()`. Constructors,
 extern functions, function values and built-in methods take none (`Page[int](…)` is refused: annotate,
 `p: Page[int] = Page(items: [])`). Constraints: `Eq` (`==`), `Ordered` (`<`,
-implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), `Encode` (written as
-JSON), `Decode` (read from JSON) and `Data` (both), and `Log` (operational diagnostics, independently of Show), joined with `+`. A type gives some up after its
+implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), and interfaces; `Encode` (written as
+JSON), `Decode` (read from JSON) and `Data` (both) act through std.json and `Log` (operational diagnostics, independently of Show) through std.log, at those modules' levels; joined with `+`. A type gives some up after its
 fields: `type Hash(text: str) without(Encode, Eq)` can be decoded but not sent or compared, and a type
-holding one, `[Hash]` or a record with a `Hash` field, gives them up too (ADR 0062, experimental).
-A generic body may only do what its constraints allow; each call is compiled as a copy for its types.
-Not yet: a generic function as a value (wrap it:
-`x => first(x)`).
+holding one, `[Hash]` or a record with a `Hash` field, gives them up too (ADR 0062, Preview).
+A generic body may only do what its constraints allow, and its errors are reported once, at the
+declaration; each set of type arguments is compiled as one copy, at most 1000 per function. A generic
+function isn't a function value (wrap it: `x => first(x)`).
 
-### Generic types (experimental)
+### Generic types (Preview)
 ```fastc
 type Page[T](items: [T] = [], next: int? = none)
 
@@ -251,7 +251,7 @@ itself directly: put recursive parts in an array.
 
 ### Interfaces and shared function names
 
-Interfaces are experimental; shared function names are Preview (ADR 0070).
+Interfaces and shared function names are Preview (ADR 0058; ADR 0070, ADR 0119).
 ```fastc
 interface Shape {
     fn area(self) -> float
@@ -275,9 +275,10 @@ Functions in one module can share a name when their first parameters have differ
 choose by the first argument. A type satisfies an interface when functions with its names take the
 type first, in the type's module (exported) or the interface's module; there is no `impl`. An
 interface is only a constraint: `x: Shape` is an error, so use a sum type for a mix of shapes. A
-shared name isn't a function value: wrap it, `s => area(s)`.
+shared name isn't a function value: wrap it, `s => area(s)`. Both modules providing one function is an
+error, and a satisfying function can't be generic.
 
-### Error sets as type parameters (experimental)
+### Error sets as type parameters (Preview)
 ```fastc
 type Busy(tries: int)
 
@@ -299,8 +300,9 @@ fn main() {
 Expected output: 1
 
 A type parameter in `fails` stands for the errors of the functions given for it; `E | F` joins two
-sets, also as a type argument (`Step[S, E | F]`) or a parameter's type (`e: Busy | Gone`). It can't be
-empty yet: pass something that can fail.
+sets, also as a type argument (`Step[S, E | F]`, `retry[int, Busy | Gone](…)`) or a parameter's type
+(`e: Busy | Gone`); only records and sums are errors (`Step[int, int]` is refused). It can't be empty
+yet: pass something that can fail.
 
 ### Routes (experimental)
 ```fastc
@@ -505,7 +507,7 @@ string with holes is refused, so text built at run time goes through a function 
 `= builtin`; programs and packages can't, so don't write `builtin`. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.
 
-### Function values (experimental)
+### Function values (Preview)
 ```fastc
 type Route(path: str, handler: fn(str) -> str)
 
@@ -524,9 +526,12 @@ Expected output:
 
 `fn(A) -> R` types work in locals, fields, arrays, maps, optionals (`(fn(int) -> int)?`) and returns.
 A lambda or a function's name becomes a value where that type is expected; `f = double` also works.
-Lambdas read the variables around them. Call a value through a name or a field: `f(x)`, `r.handler(x)`;
-bind anything else first. Function values print as their type and can't be compared or used as map
-keys. A function type can fail: `fn(str) -> int fails ParseError` (experimental, ADR 0054). Failing
+Lambdas read the variables around them, copied when the value is made (a `mut` parameter's value
+too), and can't change them. Call a value through a name or a field: `f(x)`, `r.handler(x)`; bind
+anything else first. The arguments are evaluated left to right, then the function runs. Function values
+print as their type and can't be compared, copied with `.copy()` or used as map keys; what they capture
+is released with them (`fastc examples handlers`). A function type can fail:
+`fn(str) -> int fails ParseError` (Preview, ADR 0054). Failing
 functions fit it, and so do functions failing with fewer errors or none; a lambda made for it may use `?`
 and `fail`. Calls through it need `?` or `catch`, like direct calls. Refused for now: a module's function
 as a value (`x => m.f(x)` instead), and a function holding another of its own type, like

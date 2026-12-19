@@ -1,0 +1,47 @@
+# Explicit type arguments (ADR 0058, ADR 0083 DB2), with no std module:
+# `f[T](…)` and `x.f[T](…)` name a generic function's type parameters in
+# order, the `[` touching the name and the `]` followed by `(`. A type
+# parameter used by neither the parameters nor the result is written in
+# each call; one that inference would decide may be written too, and
+# then the arguments are checked against it. Type arguments may be
+# generic types, arrays, optionals, function types and sets of errors.
+type Box[T](value: T)
+type Busy(n: int)
+type Gone(what: str)
+
+fn zero[T]() -> int = 0
+fn empty[T]() -> [T] = []
+fn none_of[T]() -> T? = none
+fn pick[T](xs: [T]) -> T = xs[0]
+fn pair[A, B](a: A, b: B) -> (A, B) = (a, b)
+fn wrap[T: Show](x: T) -> Box[T] = Box(value: x)
+fn largest[T: Ordered](xs: [T]) -> T = xs.reduce(xs[0], (m, x) => if x > m then x else m)
+fn attempt[T, E](f: fn() -> T fails E) -> T fails E = f()?
+fn apply[T](f: fn(T) -> T, x: T) -> T = f(x)
+
+fn busy() -> int fails Busy | Gone {
+    fail Busy(2)
+}
+
+fn ready() -> int fails Busy {
+    7
+}
+
+fn main() {
+    print(zero[int](), zero[str](), zero[Box[int]]())
+    print(empty[str]().count(), empty[[int]]().count(), empty[Box[str]]().count())
+    print(none_of[int]() catch -1)
+    print(pick[int]([4, 5]), [7, 8].pick[int](), ["x"].pick[str]())
+    p = pair[str, int]("a", 1)
+    print(p.0, p.1)
+    print(wrap[float](2.5).value, wrap[str]("w").value)
+    print(largest[str](["pear", "apple", "plum"]), [3, 9, 4].largest[int]())
+    print(attempt[int, Busy | Gone](busy) catch e => match e {
+        Busy(n:) => -n
+        Gone(_) => -100
+    })
+    print(attempt[int, Busy](ready) catch _ => -1)
+    print(apply[int](x => x * 3, 5), apply[str](s => "{s}!", "hi"))
+    ys: [int?] = [none_of[int](), 4]
+    print(ys.count())
+}

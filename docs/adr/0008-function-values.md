@@ -3,7 +3,8 @@
 - **Status:** Accepted 2026-12-12, after a revision for the compiler as
   it is now (see "Revised"). Slice 1 implemented (experimental); see
   "Implementation status". Exit benchmark met 2026-12-18, slices 2 and 3
-  deferred (see "Revision, 2026-12-18").
+  deferred (see "Revision, 2026-12-18"). Preview since 2026-12-19
+  (ADR 0119, ADR 0070 batch 5).
 - **Date:** 2026-12-06
 
 ## Context
@@ -304,3 +305,17 @@ compiler or runtime bug). A release build calls whatever entry is stored,
 as C calls a function pointer; it has no control-flow integrity check.
 Types with four or fewer functions hold no pointer, and their release
 dispatch traps on any tag it doesn't know.
+
+## Preview, 2026-12-19 (ADR 0119)
+
+`function_values` is Preview (ADR 0070 batch 5). The language spec's
+section "Generics, interfaces and function values" states what this ADR
+decides, and its "Evaluation order" a call through a value: the
+arguments left to right, then the function
+(`tests/golden/fn_values_order.fc`). The audit's probes found a lambda
+reading a `mut` parameter (ADR 0073), kept as a value, that didn't read
+the value it captured; it does now (`d6ae888`,
+`tests/golden/fn_values_captures.fc`), as point 4 says. Slices 2 and 3
+stay deferred, their refusals settled, as the revision of 2026-12-18
+says. `examples/types/handlers.fc` is embedded as
+`fastc examples handlers`.

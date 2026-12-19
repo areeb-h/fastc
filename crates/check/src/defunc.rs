@@ -268,7 +268,9 @@ fn dispatch(name: &str, t: &FnType, only: Option<usize>) -> HFn {
     let mut arms = Vec::new();
     for (tag, (b, _)) in t.variants.iter().enumerate().filter(|(tag, _)| only.is_none_or(|o| o == *tag)) {
         let captures: Vec<LocalId> = b.locals[..b.reads].iter().map(|l| {
-            locals.push(Local { kind: LocalKind::Pattern, mutable: false, ..l.clone() });
+            // A capture holds a copy of the value the lambda read: a `mut`
+            // parameter it read is the value, not the caller's variable.
+            locals.push(Local { kind: LocalKind::Pattern, mutable: false, by_ref: false, ..l.clone() });
             locals.len() - 1
         }).collect();
         let base = locals.len();

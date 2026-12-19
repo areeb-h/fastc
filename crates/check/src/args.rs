@@ -87,6 +87,23 @@ impl Checker<'_> {
                 }
                 return (HExprKind::Int(0), Ty::Error);
             }
+            // A parameter standing for errors takes only errors (ADR 0058
+            // slice 4), as in a `fails` clause.
+            let sig = &self.sigs[idx];
+            let wrong = targs.iter().enumerate().find(|(i, t)| !crate::types::is_error_set(t)
+                && (params.iter().any(|(_, p)| self.errors_param(p, *i)) || self.errors_param(&sig.ret, *i)
+                    || sig.errs.iter().flatten().any(|e| matches!(e, Ty::Param(p) if p.index == *i))));
+            if let Some((_, t)) = wrong {
+                let t = t.clone();
+                self.not_an_error(&t, *at);
+                for a in given.positional.iter() {
+                    self.expr(cx, a, None);
+                }
+                for a in given.named.iter() {
+                    self.expr(cx, a.value, None);
+                }
+                return (HExprKind::Int(0), Ty::Error);
+            }
             for (slot, t) in binding.iter_mut().zip(targs) {
                 *slot = Some(t.clone());
             }
