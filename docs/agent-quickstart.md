@@ -1204,7 +1204,7 @@ comment above it; `fastc docs std.MODULE --source` prints the module's source as
 Fastc file and then its C shim, each under a `==> std/NAME.EXT <==` line. Read it before guessing at a behavior.
 Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receivers have partial signature coverage.
 
-Non-map receivers also accept `--signatures`. Numeric and string queries retain their existing subset labels. Array queries report `registered_method_names`: every method in the selected receiver's registry has a signature, including `take(count: int)` and `[byte].to_str() -> str fails InvalidUtf8`. Higher-order types are symbolic; this is not a complete language API inventory. The two special signatures are checker-tested projections, not shared type resolvers.
+Non-map receivers also accept `--signatures`. Numeric and string queries retain their existing subset labels. Array queries report `registered_method_names`: every method in the selected receiver's registry has a signature (`array` names its element type `T` and says what each method needs of it: `sort` an orderable `T`, `flatten` an array), including `take(count: int)` and `[byte].to_str() -> str fails InvalidUtf8`. Higher-order types are symbolic; this is not a complete language API inventory. The two special signatures are checker-tested projections, not shared type resolvers.
 
 Text signature parameter names describe their roles (for example `needle`, `start`, `old`, `new`, `separator`); these are documentation labels, not named-call syntax.
 

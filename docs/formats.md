@@ -111,7 +111,9 @@ Written by `crates/cli/src/docs_cli.rs`.
 
 ## `fastc.docs.signatures.v1`: `fastc docs RECEIVER --json --signatures`
 
-- `receiver`.
+- `receiver`. `array` stands for an array of any element type, written
+  `T` in the signatures, with what a method needs of `T` in
+  `constraints`.
 - `coverage`: what the list promises. `"registered_method_names"` means
   every method has a signature; the subsets for other receivers are
   named for what they cover.

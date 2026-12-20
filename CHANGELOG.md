@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- `fastc docs array --json --signatures` writes the element type as `T`
+  (`filter(predicate: fn(T) -> bool) -> [T]`) and lists `sort` and
+  `flatten` with what they need of `T`; it wrote `bool` in its place
+  before. `sort` returns `nothing`, as the other in-place methods say.
 - std.io's error variants (experimental) are `InputInvalidLimit`,
   `InputTooLarge` and `InputInvalidUtf8`; 0.2.12 named two of them
   `InputInputInvalidLimit` and `InputInputInvalidUtf8` by mistake. A
