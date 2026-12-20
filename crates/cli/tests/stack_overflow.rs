@@ -68,3 +68,38 @@ fn debug_builds_and_fastc_test_name_a_stack_overflow() {
         assert!(!text.contains("crashed") && !text.contains("memory error"), "{mode:?}: {text}");
     }
 }
+
+/// On Linux every C compile gets `-fstack-clash-protection` when the
+/// compiler accepts it cleanly, and none gets it when the compiler only
+/// warns about it (Clang for a target it can't protect), so a strict
+/// build (`-Werror`) still succeeds there.
+#[test]
+#[cfg(target_os = "linux")]
+fn stack_clash_protection_where_the_compiler_takes_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("clash");
+    fs::write(dir.0.join("hello.fc"), "fn main() {\n    print(\"hi\")\n}\n").unwrap();
+    let log = dir.0.join("calls.log");
+    // `takes` passes everything to cc; `warns` drops the flag and warns
+    // about it, as Clang does where it can't protect the stack.
+    let takes = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec cc \"$@\"\n", log.display());
+    let warns = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nfor a; do shift; if [ \"$a\" = -fstack-clash-protection ]; then echo \"warning: argument unused during compilation: '$a'\" >&2; [ -n \"$W\" ] && exit 1; else set -- \"$@\" \"$a\"; fi; case \"$a\" in -Werror) W=1;; esac; done\nexec cc \"$@\"\n", log.display());
+    for (name, body, expect) in [("takes", takes, true), ("warns", warns, false)] {
+        let cc = dir.0.join(name);
+        fs::write(&cc, body).unwrap();
+        fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = fs::remove_file(&log);
+        for strict in ["0", "1"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_fastc")).args(["run", "hello.fc"]).current_dir(&dir.0)
+                .env("CC", &cc).env("FASTC_STRICT", strict).env("FASTC_CACHE", dir.0.join(format!("cache-{name}-{strict}")))
+                .output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "hi\n", "{name} strict={strict}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        let calls = fs::read_to_string(&log).unwrap();
+        let compiles: Vec<&str> = calls.lines().filter(|l| l.contains("-std=gnu11")).collect();
+        assert!(!compiles.is_empty(), "{calls}");
+        for call in compiles {
+            assert_eq!(call.contains("-fstack-clash-protection"), expect, "{name}: {call}");
+        }
+    }
+}

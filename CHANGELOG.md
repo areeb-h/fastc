@@ -44,11 +44,13 @@
 ### Changed
 
 - On Linux, programs and the runtime are compiled with
-  `-fstack-clash-protection`, so a stack frame larger than a page
-  faults on the thread's guard page instead of passing it. GCC on
-  Ubuntu already did this; Clang and other GCC builds did not. This
-  matters most on std.par's pool threads, whose guard is one page
-  (ADR 0117).
+  `-fstack-clash-protection` when the C compiler accepts it, so a stack
+  frame larger than a page faults on the thread's guard page instead of
+  passing it. GCC on Ubuntu already did this; Clang and other GCC builds
+  did not. This matters most on std.par's pool threads, whose guard is
+  one page (ADR 0117). The compiler is asked once and the answer cached;
+  where it only warns (Clang on riscv64) or rejects the flag, it is left
+  out, so `FASTC_STRICT=1` builds still work.
 
 ## 0.2.12 — 2026-12-20
 

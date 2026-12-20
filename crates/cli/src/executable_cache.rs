@@ -186,32 +186,7 @@ pub(super) fn native_identity(expected: &mut Manifest) -> Result<(), i32> {
     {
         // Reuse discovery only under a stable, trusted local installation.
         // Re-resolve reported tools on every invocation.
-        let mut key = Manifest::new(b"native-discovery-v1");
-        key.field(b"cwd", cwd.as_os_str().as_encoded_bytes());
-        key.field(b"command", cc().as_bytes());
-        for name in ["PATH", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH",
-            "COMPILER_PATH", "GCC_EXEC_PREFIX", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET",
-            "LD_LIBRARY_PATH", "LD_PRELOAD", "SOURCE_DATE_EPOCH"] {
-            environment_field(&mut key, name, std::env::var_os(name).as_deref());
-        }
-        driver_metadata(&mut key, &resolve_driver(&cc()).map_err(report)?).map_err(report)?;
-        let parent = cache_dir().join("native-discovery-v1");
-        let entry = parent.join(format!("{:016x}", hash_of(&key.as_bytes())));
-        let data = if let Some(path) = lookup(&entry, &key).map_err(report)? {
-            fs::read(path).map_err(report)?
-        } else {
-            let _lock = build_lock::acquire(&entry).map_err(report)?;
-            if let Some(path) = lookup(&entry, &key).map_err(report)? {
-                fs::read(path).map_err(report)?
-            } else {
-                let data = discover_tools()?;
-                let stage = NativeStage::new(&parent).map_err(report)?;
-                super::write_atomic(&stage.path.join("artifact"), &data).map_err(report)?;
-                super::write_atomic(&stage.path.join("manifest"), key.as_bytes()).map_err(report)?;
-                fs::rename(&stage.path, &entry).map_err(report)?;
-                data
-            }
-        };
+        let data = native_fact(b"native-discovery-v1", discover_tools)?;
         let mut fields = data.split(|&b| b == 0);
         let version = fields.next().unwrap_or_default();
         expected.field(b"discovered-version", version);
@@ -270,6 +245,39 @@ pub(super) fn runtime_identity(mode: Mode) -> Result<Vec<u8>, i32> {
     let mut m = manifest("", mode);
     native_identity(&mut m)?;
     Ok(m.as_bytes().to_vec())
+}
+
+/// A fact about the native driver, computed once for each driver
+/// installation, working directory and toolchain environment, and cached
+/// under `tag`: tool discovery, and which flags the driver accepts.
+#[cfg(unix)]
+pub(super) fn native_fact(tag: &[u8], compute: impl FnOnce() -> Result<Vec<u8>, i32>) -> Result<Vec<u8>, i32> {
+    let cwd = std::env::current_dir().map_err(report)?;
+    let mut key = Manifest::new(tag);
+    key.field(b"cwd", cwd.as_os_str().as_encoded_bytes());
+    key.field(b"command", cc().as_bytes());
+    for name in ["PATH", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH",
+        "COMPILER_PATH", "GCC_EXEC_PREFIX", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET",
+        "LD_LIBRARY_PATH", "LD_PRELOAD", "SOURCE_DATE_EPOCH"] {
+        environment_field(&mut key, name, std::env::var_os(name).as_deref());
+    }
+    driver_metadata(&mut key, &resolve_driver(&cc()).map_err(report)?).map_err(report)?;
+    let tag = std::str::from_utf8(tag).map_err(|_| report(io::Error::other("invalid fact tag")))?;
+    let parent = cache_dir().join(tag);
+    let entry = parent.join(format!("{:016x}", hash_of(&key.as_bytes())));
+    if let Some(path) = lookup(&entry, &key).map_err(report)? {
+        return fs::read(path).map_err(report);
+    }
+    let _lock = build_lock::acquire(&entry).map_err(report)?;
+    if let Some(path) = lookup(&entry, &key).map_err(report)? {
+        return fs::read(path).map_err(report);
+    }
+    let data = compute()?;
+    let stage = NativeStage::new(&parent).map_err(report)?;
+    super::write_atomic(&stage.path.join("artifact"), &data).map_err(report)?;
+    super::write_atomic(&stage.path.join("manifest"), key.as_bytes()).map_err(report)?;
+    fs::rename(&stage.path, &entry).map_err(report)?;
+    Ok(data)
 }
 
 #[cfg(unix)]

@@ -3,6 +3,7 @@
 mod artifact_identity;
 mod database_cli;
 mod runtime_build;
+mod native_flags;
 use runtime_build::{runtime_dir, runtime_objects};
 mod cpu_target;
 mod doctor_cli;
@@ -166,7 +167,7 @@ fn main() {
     // Validate the complete policy before compilation or cache side effects.
     if matches!(cmd.as_str(), "run" | "build" | "run-modules" | "build-modules" | "explain-c" | "explain-modules" | "explain") {
         let _ = emit_options();
-        let _ = cflags(Mode::Release);
+        let _ = cflag_policy(Mode::Release);
     }
     if matches!(cmd.as_str(), "run" | "build" | "test" | "run-modules" | "build-modules" | "db") {
         if let Err(e) = prepare_cache() {
@@ -785,13 +786,9 @@ fn resolve_optimization_flag(value: Result<&str, &env::VarError>, default: bool,
 
 #[test]
 #[cfg(target_os = "linux")]
-fn stack_hardening_in_every_mode() {
+fn stack_protector_in_every_mode() {
     for mode in [Mode::Release, Mode::Debug, Mode::Fast] {
-        let flags = cflags(mode);
-        let runtime = runtime_build::runtime_cflags(mode);
-        for flag in ["-fstack-protector-strong", "-fstack-clash-protection"] {
-            assert!(flags.contains(&flag) && runtime.contains(&flag), "{flag} missing");
-        }
+        assert!(cflag_policy(mode).contains(&"-fstack-protector-strong"));
     }
 }
 
@@ -814,18 +811,27 @@ use fact_use::emit_options;
 /// `--fast`'s optimization level (ADR 0103).
 const FAST_LEVEL: &str = "-O0";
 
+/// The flags of every C compile and link: the policy, and on Linux
+/// `-fstack-clash-protection` where the compiler accepts it
+/// (native_flags.rs), after `-fstack-protector-strong`.
 fn cflags(mode: Mode) -> Vec<&'static str> {
+    let mut f = cflag_policy(mode);
+    if let Some(flag) = native_flags::stack_clash_flag() {
+        let at = f.iter().position(|x| *x == "-fstack-protector-strong").map_or(f.len(), |i| i + 1);
+        f.insert(at, flag);
+    }
+    f
+}
+
+/// The flags that depend only on the mode and the settings, checked before
+/// the build cache is touched.
+fn cflag_policy(mode: Mode) -> Vec<&'static str> {
     // Each float operation rounds on its own (numerical-semantics.md): GCC
     // would otherwise fuse a multiply and an add on targets with FMA.
     let mut f = vec!["-std=gnu11", "-ffp-contract=off"];
     if let Some(flag) = target_cpu_flag() { f.push(flag); }
     if cfg!(target_os = "linux") {
-        // Stack clash protection probes each page of a large frame, so a
-        // frame bigger than a thread's guard page faults on the guard
-        // instead of reaching the memory beyond it: std.par's pool
-        // threads have glibc's one-page guard (ADR 0117). GCC on Ubuntu
-        // enables it by default; Clang and other GCC builds do not.
-        f.extend(["-fstack-protector-strong", "-fstack-clash-protection", "-fPIE"]);
+        f.extend(["-fstack-protector-strong", "-fPIE"]);
     }
     match mode {
         Mode::Release => {

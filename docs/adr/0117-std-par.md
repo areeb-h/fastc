@@ -127,9 +127,13 @@ sections:
   main thread). If its alternate stack can't be set, the two signals stay
   blocked and a fault takes its default action. Pool threads have
   glibc's one-page guard, so on Linux every program and the runtime are
-  compiled with `-fstack-clash-protection`: a frame larger than a page
-  is probed page by page and faults on the guard rather than past it.
-  GCC on Ubuntu enables the flag by default; Clang does not. An overflow ends the
+  compiled with `-fstack-clash-protection` where the C compiler accepts
+  it: a frame larger than a page is probed page by page and faults on
+  the guard rather than past it. GCC on Ubuntu enables the flag by
+  default; Clang does not. The driver asks the compiler once, with
+  `-Werror`, and caches the answer like tool discovery (`native_flags.rs`):
+  Clang only warns on targets it can't protect (riscv64), and compilers
+  older than GCC 8 or Clang 11 reject it, so there the flag is left out. An overflow ends the
   program when it happens: unlike a panic or an error, it isn't ordered
   by index, so at several threads a lower index's failure that hasn't
   happened yet is never reported. Programs without `std.par` compile
