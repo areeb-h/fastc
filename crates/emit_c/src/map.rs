@@ -36,6 +36,8 @@ impl Gen<'_> {
         let m = self.materialize(ty, format!("fc_map_new({kd}, {vd})"), true);
         for (k, v) in entries {
             let kv = self.expr(k);
+            // The key is borrowed: held when the value may change it.
+            let kv = if self.changes_state(v) { self.snapshot(kv, k) } else { kv };
             let ka = self.addr(kt, kv);
             let vv = self.expr(v);
             let o = self.take(vv, vt);
@@ -79,7 +81,7 @@ impl Gen<'_> {
 
     /// `m.remove(k)` on a place: the removed value, owned, as a `V?`.
     pub(crate) fn place_remove(&mut self, place: &Place, key: &HExpr, ty: &Ty) -> V {
-        let idx = self.place_indices(place);
+        let idx = self.place_indices_before(place, &[key]);
         let k = self.expr(key);
         let k = self.addr(&key.ty, k);
         let (lv, _) = self.place_walk(place, &idx);

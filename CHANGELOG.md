@@ -29,6 +29,12 @@
   one `mut` variable to a `mut` parameter and to another parameter is
   refused with named arguments in any order, as it is positionally
   (goldens `named_argument_order`, `err_mut_params`).
+- An index or key lookup reads what it indexes before the index
+  (`a[0][f()]`, `m[k][f()]`), and a map key is read before the value
+  stored under it (`{s: f()}`, `m[s] = f()`, `m[s] += f()`,
+  `m[s].push(f())`): an index, key or value that changes a variable no
+  longer changes or frees the part read before it (golden
+  `index_key_order`).
 
 ## 0.2.12 — 2026-12-20
 

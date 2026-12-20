@@ -202,6 +202,8 @@ impl Gen<'_> {
             HExprKind::Map(entries) => self.map_value(&e.ty, entries),
             HExprKind::Key { map, key } => {
                 let m = self.expr(map);
+                // The map is read first: held when the key may change it.
+                let m = if self.changes_state(key) { self.snapshot(m, map) } else { m };
                 let k = self.expr(key);
                 let k = self.addr(&key.ty, k);
                 let ct = self.ctype(&e.ty);
@@ -233,6 +235,19 @@ impl Gen<'_> {
                     }
                 }
                 V::plain(format!("(({ct} *)({a}).ptr)[fc_block_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c))
+            }
+            HExprKind::Index { arr, index, from_end } if self.changes_state(index) => {
+                // The array is read first: held when the index may change
+                // it, and indexed through the copy.
+                let a = self.expr(arr);
+                let a = self.snapshot(a, arr);
+                let i = self.expr(index);
+                // A narrowed local's elements keep their stored width.
+                let ct = match &arr.kind {
+                    HExprKind::Local(id) => self.narrow_type(*id).map(|(ct, _)| ct.to_owned()).unwrap_or_else(|| self.ctype(&e.ty)),
+                    _ => self.ctype(&e.ty),
+                };
+                self.materialize(&e.ty, format!("(({ct} *){a}->data)[fc_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c), false)
             }
             HExprKind::Index { arr, index, from_end } => {
                 let a = self.expr(arr);
