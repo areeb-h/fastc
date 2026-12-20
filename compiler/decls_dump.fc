@@ -33,7 +33,10 @@ fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
 fn declarations(cc: C, c: Collected, t: Types, names: [str], out: mut [str]) {
     for id in 0..c.types.count() {
         h = c.types[id]
-        k = if h.sum then "sum" else "record"
+        mut k = if h.sum then "sum" else "record"
+        if id < cc.type_iface.count() and cc.type_iface[id] {
+            k = "interface"
+        }
         out.push("type {id} {h.name} {k} drop={h.drop} template={h.template} [{c.generics[id].map(g => dump_param(g)).join(" ")}]")
         for v in h.variants {
             out.push("  variant {v.name}")
@@ -113,6 +116,29 @@ fn declarations(cc: C, c: Collected, t: Types, names: [str], out: mut [str]) {
         check = if sh.check < 0 then "-" else "{sh.check}"
         out.push("json {id} keys={keys} omit_none={sh.omit_none} deny_unknown={sh.deny_unknown} check={check} visible={rules(t, sh.visible)} writable={rules(t, sh.writable)}")
     }
+    # SH4f: interfaces' functions and what each type satisfies them with
+    # (ADR 0058).
+    mut ids: [int] = []
+    for (id, _) in cc.ifaces {
+        ids.push(id)
+    }
+    for id in ids.sort_by(x => x) {
+        it = cc.ifaces[id]
+        mut fs: [str] = []
+        for f in it.fns {
+            errs = if f.fails then "[{f.errs.map(e => dump(t, e)).join(",")}]" else "-"
+            fs.push("{f.name}({f.params.map(x => dump(t, x)).join(",")})->{dump(t, f.ret)} fails {errs}")
+        }
+        out.push("iface {id} {it.name} module={it.module} {fs.join("; ")}")
+    }
+    mut impls: [str] = []
+    for m in cc.impls {
+        line = "impl {m.iface}.{m.method} {dump(t, m.ty)} -> {m.func}"
+        if not impls.contains(line) {
+            impls.push(line)
+        }
+    }
+    out.append(impls.sort_by(x => x))
 }
 
 fn key_text(k: str?) -> str = match k {

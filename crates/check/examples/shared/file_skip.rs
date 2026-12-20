@@ -21,9 +21,6 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
     if !prog.consts.is_empty() {
         return Some("constant");
     }
-    if prog.types.iter().any(|t| matches!(t.body, fastc_syntax::ast::TypeBody::Interface(_))) {
-        return Some("interface");
-    }
     let a = |t: &fastc_syntax::ast::TypeDecl| {
         let x = &t.access;
         x.layout.is_some() || x.table.is_some()

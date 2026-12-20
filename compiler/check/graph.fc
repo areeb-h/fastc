@@ -11,7 +11,7 @@ import syntax.loader.{LoadedGraph, Parsed, ImportDecl}
 import syntax.modules.{is_std, source_name}
 import syntax.symbols.{ModuleInfo, ImportInfo, Table, DefId, Binding, module_info, resolve}
 import check.types.{Types, new_types}
-import check.decls.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, declarations, collect_handles, collect_externs, resolve_builtins, declare_clauses, collect_module_types, collect_signature, params_once, check_overloads, err, is_upper, lowercase_variant}
+import check.decls.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, declarations, collect_handles, collect_externs, resolve_builtins, declare_clauses, collect_module_types, collect_signature, params_once, check_overloads, check_pending, err, is_upper, lowercase_variant}
 
 # A graph's scopes, as `collected_graph` leaves them for the bodies
 # (module_check.rs's `GraphScopes`): each module's functions, types,
@@ -136,7 +136,7 @@ fn module_scopes(g: LoadedGraph, infos: [ModuleInfo], tables: [Table], base: [[i
                                 for v in def.variants {
                                     ctors[v] = idx
                                 }
-                            } else {
+                            } else if not def.interface {
                                 ctors[nm] = idx
                             }
                         }
@@ -171,7 +171,9 @@ fn names_problem(c: C, g: LoadedGraph, types: [TypeDef], fns: [FnDef], module: i
         p = c.trees[t.module]
         record = t.body < 0 or p.nodes[t.body].kind == Record
         mut variants: [(str, int, int)] = []
-        if record {
+        if t.body >= 0 and p.nodes[t.body].kind == Interface {
+            variants = []
+        } else if record {
             variants.push((nm, ts, te))
         } else {
             body = p.nodes[t.body]
@@ -345,6 +347,21 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
     for id in 0..c.handles.count() {
         c.handle_methods[id] = exported[c.handles[id].module]
     }
+    # Each module's own functions, where an interface's are looked for,
+    # then the conformance types named in declarations needed.
+    mut own: [{str: int}] = []
+    for table in tables {
+        mut out: {str: int} = {}
+        for nm in table.local_names {
+            id = table.local[nm]
+            if id.kind == 0 {
+                out[nm] = base[0][id.module] + id.index
+            }
+        }
+        own.push(out)
+    }
+    c.module_fns = own
+    check_pending(c, t)
     # `builtin` marks, each module's with its std name.
     for m in 0..g.modules.count() {
         path = g.modules[m].path

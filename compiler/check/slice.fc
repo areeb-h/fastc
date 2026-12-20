@@ -61,9 +61,6 @@ fn later_skip(p: Parser, decls: [Node]) -> str {
         return "constant"
     }
     types = decls.filter(d => d.kind == TypeDecl)
-    if types.any(d => kid(p, d, 2).kind == Interface) {
-        return "interface"
-    }
     for d in types {
         access = kid(p, d, 3)
         for i in 4..access.count {

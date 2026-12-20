@@ -130,6 +130,18 @@ fn decl_lines(c: &Checker<'_>, names: &[String]) -> String {
         let check = sh.check.map_or("-".to_string(), |f| f.to_string());
         out.push_str(&format!("json {id} keys={keys} omit_none={} deny_unknown={} check={check} visible={} writable={}\n", sh.omit_none, sh.deny_unknown, rules(&sh.visible), rules(&sh.writable)));
     }
+    // SH4f: interfaces' functions and what each type satisfies them with
+    // (ADR 0058).
+    let mut ifaces: Vec<_> = c.ifaces.iter().collect();
+    ifaces.sort_by_key(|(id, _)| **id);
+    for (id, i) in ifaces {
+        let fns = i.fns.iter().map(|f| format!("{}({})->{} fails {}", f.name, f.params.iter().map(ty).collect::<Vec<_>>().join(","), ty(&f.ret),
+            f.errs.as_ref().map_or("-".to_string(), |es| format!("[{}]", es.iter().map(ty).collect::<Vec<_>>().join(","))))).collect::<Vec<_>>().join("; ");
+        out.push_str(&format!("iface {id} {} module={} {fns}\n", i.name, i.module));
+    }
+    let mut impls: Vec<_> = c.impls.iter().map(|((i, m, t), f)| format!("impl {i}.{m} {} -> {f}\n", ty(t))).collect();
+    impls.sort();
+    out.extend(impls);
     out
 }
 

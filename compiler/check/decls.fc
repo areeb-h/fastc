@@ -28,6 +28,23 @@ export type HType(name: str, sum: bool, variants: [Case], drop: bool, template: 
 # fail at all, `errs` with what.
 export type Sig(params: [Member], ret: int, fails: bool, errs: [int], infer: bool, generics: [TyParam], muts: [bool])
 
+# An interface's function (interface.rs's `IfaceFn`): its parameters
+# after `self`, its result and, when `fails`, the errors it lists.
+export type IfaceFn(name: str, params: [int], ret: int, fails: bool, errs: [int])
+
+# An interface (ADR 0058): its name, module and functions.
+export type Iface(name: str, module: int, fns: [IfaceFn])
+
+# A type named in a declaration that must satisfy the interfaces of a
+# parameter, checked once every function is known (lib.rs's
+# `pending_conformance`): the type, the parameter, who needs it, where
+# and in which module.
+export type Pending(ty: int, param: TyParam, owner: str, start: int, end: int, module: int)
+
+# The function type `ty` satisfies function `method` of interface
+# `iface` with (lib.rs's `impls`).
+export type Impl(iface: int, method: int, ty: int, func: int)
+
 # A function as collection sees it, written or hidden: its name, where
 # the name is, its type parameters (a `TParams` node, or -1), parameters
 # (a `Params` node, or -1), result and `fails` (nodes, or -1), whether it
@@ -146,7 +163,16 @@ export type C(
     type_literal: [bool],
     type_shown: [bool],
     json_shapes: {int: JShape},
-    std_modules: [bool]
+    std_modules: [bool],
+    # Interfaces (ADR 0058, interface.rs): which types are interfaces,
+    # each one's functions by its type number, the functions types satisfy
+    # them with, each module's own functions (where an interface's are
+    # looked for) and the conformance still to check.
+    type_iface: [bool],
+    ifaces: {int: Iface},
+    impls: [Impl],
+    module_fns: [{str: int}],
+    pending: [Pending]
 )
 
 fn node(c: C, id: int) -> Node = c.p.nodes[id]
@@ -231,7 +257,7 @@ export fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDe
         b = node(c, t.body)
         if b.kind == Record {
             add_defaults(c, t.name, 0, t.body, t.generics, hidden)
-        } else {
+        } else if b.kind == Sum {
             for k in 0..b.count {
                 v = child(c, t.body, k)
                 add_defaults(c, text(c, node(c, v)), 0, v, t.generics, hidden)
@@ -325,6 +351,9 @@ fn variants_of(c: C, t: TypeDef) -> [(str, int, int, int)] {
         return [(t.name, t.start, t.end, t.body)]
     }
     mut out: [(str, int, int, int)] = []
+    if b.kind == Interface {
+        return out
+    }
     for k in 0..b.count {
         v = child(c, t.body, k)
         n = node(c, v)
@@ -388,12 +417,21 @@ fn type_params(c: mut C, list: int) -> [TyParam] {
         tp = child(c, list, index)
         n = node(c, tp)
         mut bounds = 0
+        mut ifaces: [int] = []
         for k in 0..n.count {
             b = node(c, child(c, tp, k))
             bn = text(c, b)
             bits = bound_named(bn)
+            iface = type_id_of(c, bn)
             if bits != 0 {
                 bounds = bounds | bits
+            } else if iface >= 0 and iface < c.type_iface.count() and c.type_iface[iface] {
+                if let clash = iface_clash(c, ifaces, iface) {
+                    (f, other) = clash
+                    pn = text(c, n)
+                    err(c, b.start, b.end, "`{bn}` and `{other}` both have `{f}`, so `{pn}.{f}()` would be unclear", "constrain it by one of them")
+                }
+                ifaces.push(iface)
             } else {
                 err(c, b.start, b.end, "unknown constraint `{bn}`", "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data` and the interfaces you declare")
             }
@@ -401,7 +439,7 @@ fn type_params(c: mut C, list: int) -> [TyParam] {
         if bounds & 6 != 0 {
             bounds = bounds | 1
         }
-        out.push(TyParam(index: index, name: text(c, n), bounds: bounds, ifaces: []))
+        out.push(TyParam(index: index, name: text(c, n), bounds: bounds, ifaces: ifaces))
     }
     out
 }
@@ -596,6 +634,9 @@ export fn bound_help(missing: int) -> str {
 
 # `bare_user_ty`: a user type written without type arguments.
 fn bare_user_ty(c: mut C, t: mut Types, id: int, start: int, end: int) -> int {
+    if refuse_interface(c, id, start, end) {
+        return t_error()
+    }
     gs = c.generics[id]
     if gs.count() == 0 {
         return user_ty(c, t, id, [])
@@ -680,6 +721,9 @@ fn applied_type(c: mut C, t: mut Types, id: int) -> int {
         }
         return t_error()
     }
+    if refuse_interface(c, k, n.start, n.end) {
+        return t_error()
+    }
     gs = c.generics[k]
     mut tys: [int] = []
     for i in 0..n.count {
@@ -700,6 +744,11 @@ fn applied_type(c: mut C, t: mut Types, id: int) -> int {
             help = missing_help(c, t, tys[i], missing)
             err(c, a.start, a.end, "`{nm}` needs `{gs[i].name}` to be {bound_names(missing).join(" and ")}, and {name(t, tys[i])} isn't", help)
             return t_error()
+        }
+        # Functions may be declared after the type is named.
+        if gs[i].ifaces.count() > 0 {
+            a = node(c, child(c, id, i))
+            c.pending.push(Pending(ty: tys[i], param: gs[i], owner: nm, start: a.start, end: a.end, module: c.module))
         }
     }
     user_ty(c, t, k, tys)
@@ -893,7 +942,7 @@ fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
         d = decls[id]
         if d.body < 0 or node(c, d.body).kind == Record {
             c.ctor_type[d.name] = id
-        } else {
+        } else if node(c, d.body).kind == Sum {
             b = node(c, d.body)
             for k in 0..b.count {
                 v = node(c, child(c, d.body, k))
@@ -960,6 +1009,12 @@ fn type_table(c: mut C, t: mut Types, decls: [TypeDef], scopes: [{str: int}], qu
         sums.push(d.body >= 0 and node(c, d.body).kind == Sum)
     }
     c.type_sum = sums
+    mut ifs: [bool] = []
+    for d in decls {
+        enter_tree(c, d.module)
+        ifs.push(d.body >= 0 and node(c, d.body).kind == Interface)
+    }
+    c.type_iface = ifs
     # Which types hold reference-counted parts, decided before any field
     # type is built.
     mut drop = decls.map(_ => false)
@@ -995,6 +1050,9 @@ fn type_table(c: mut C, t: mut Types, decls: [TypeDef], scopes: [{str: int}], qu
         d = decls[id]
         enter_types(c, d.module, scopes, qualified)
         c.types.push(type_body(c, t, id, d, drop[id]))
+        if c.type_iface[id] {
+            declare_interface(c, t, id, d)
+        }
     }
     if not graph {
         check_map_keys(c, t)
@@ -1046,7 +1104,7 @@ fn type_body(c: mut C, t: mut Types, id: int, d: TypeDef, drop: bool) -> HType {
             err(c, q.start, q.end, "`{pn}` isn't used by `{d.name}`'s fields", "remove it, or give a field its type")
         }
     }
-    HType(name: d.name, sum: c.type_sum[id], variants: variants, drop: drop, template: c.generics[id].count() > 0)
+    HType(name: d.name, sum: c.type_sum[id], variants: variants, drop: drop, template: c.generics[id].count() > 0 or c.type_iface[id])
 }
 
 # types.rs's `collect_module_types`: a graph's types, `decls` with the
@@ -1646,6 +1704,238 @@ export fn missing_help(c: C, t: mut Types, ty: int, missing: int) -> str {
     "{why}: use {instead(c, t, id)}"
 }
 
+# ---------------------------------------------------------- interfaces
+
+# lib.rs's `type_param_list`: an interface already among `ifaces` with a
+# function of a name `iface` also has, (function, its interface's name).
+fn iface_clash(c: C, ifaces: [int], iface: int) -> (str, str)? {
+    if not c.ifaces.contains(iface) {
+        return none
+    }
+    for other in ifaces {
+        if let theirs = c.ifaces.get(other) {
+            for f in c.ifaces[iface].fns {
+                if theirs.fns.any(g => g.name == f.name) {
+                    return (f.name, theirs.name)
+                }
+            }
+        }
+    }
+    none
+}
+
+# types.rs's `refuse_interface`: an interface where a type is needed,
+# which values can't have as their type yet (ADR 0058, section 4).
+fn refuse_interface(c: mut C, id: int, start: int, end: int) -> bool {
+    if id >= c.type_iface.count() or not c.type_iface[id] {
+        return false
+    }
+    nm = c.type_names[id]
+    err(c, start, end, "`{nm}` is an interface, so it can't be a value's type yet", "take a type parameter instead: `fn f[T: {nm}](x: T)`, or use a sum type for a mix of types")
+    true
+}
+
+# interface.rs's `declare_interface`: the functions interface `id`
+# (declared by `d`) lists, resolved in its module's scope.
+fn declare_interface(c: mut C, t: mut Types, id: int, d: TypeDef) {
+    mut fns: [IfaceFn] = []
+    for k in 0..node(c, d.body).count {
+        f = child(c, d.body, k)
+        fnode = node(c, f)
+        fname = c.src[fnode.a..fnode.b]
+        if fns.any(g => g.name == fname) {
+            err(c, fnode.start, fnode.end, "`{fname}` is listed twice", "remove one of them")
+            continue
+        }
+        ps = child(c, f, 0)
+        mut params: [int] = []
+        for i in 0..node(c, ps).count {
+            params.push(resolve_type(c, t, child(c, child(c, ps, i), 0)))
+        }
+        r = child(c, f, 1)
+        ret = if node(c, r).kind == Missing then t_unit() else resolve_type(c, t, r)
+        x = child(c, f, 2)
+        mut fails = false
+        mut errs: [int] = []
+        if node(c, x).kind != Missing {
+            xn = node(c, x)
+            if xn.count == 0 {
+                err(c, xn.start, xn.end, "`{fname}` must list the errors it can fail with", "an interface's errors can't be inferred: write `fails NotFound | Invalid`")
+            } else {
+                fails = true
+                errs = error_list(c, t, x, 0, ret)
+            }
+        }
+        fns.push(IfaceFn(name: fname, params: params, ret: ret, fails: fails, errs: errs))
+    }
+    c.ifaces[id] = Iface(name: d.name, module: d.module, fns: fns)
+}
+
+# interface.rs's `iface_method`: the interface function `nm` that type
+# parameter `p`'s constraints give it, as (interface, function).
+export fn iface_method(c: C, p: TyParam, nm: str) -> (int, int)? {
+    for i in p.ifaces {
+        if let iface = c.ifaces.get(i) {
+            for m in 0..iface.fns.count() {
+                if iface.fns[m].name == nm {
+                    return (i, m)
+                }
+            }
+        }
+    }
+    none
+}
+
+fn group(c: C, i: int) -> [int] = c.overloads.get(i) catch [i]
+
+# interface.rs's `own_functions`: the exported functions named `nm` of
+# the module declaring `ty`.
+fn own_functions(c: C, t: Types, ty: int, nm: str) -> [int] {
+    k = kind(t, ty)
+    mut table: {str: int} = {}
+    if k == KRecord or k == KSum {
+        table = c.type_methods.get(t.nodes[ty].a) catch {}
+    } else if k == KHandle {
+        table = c.handle_methods.get(t.nodes[ty].a) catch {}
+    }
+    if let i = table.get(nm) {
+        return group(c, i)
+    }
+    []
+}
+
+# The functions of module `m` named `nm`, where an interface's are
+# looked for.
+fn module_functions(c: C, m: int, nm: str) -> [int] {
+    if m < c.module_fns.count() {
+        if let i = c.module_fns[m].get(nm) {
+            return group(c, i)
+        }
+    }
+    []
+}
+
+# interface.rs's `fits_iface`: whether function `i` is interface function
+# `f` for type `ty`.
+fn fits_iface(c: C, i: int, ty: int, f: IfaceFn) -> bool {
+    sig = c.sigs[i]
+    if sig.params.count() == 0 {
+        return false
+    }
+    mut errs_fit = true
+    if sig.fails {
+        errs_fit = f.fails and sig.errs.all(x => f.errs.contains(x))
+    }
+    rest = sig.params[1..]
+    mut same = rest.count() == f.params.count()
+    if same {
+        for k in 0..rest.count() {
+            if rest[k].ty != f.params[k] {
+                same = false
+            }
+        }
+    }
+    sig.generics.count() == 0 and sig.params[0].ty == ty and same and sig.ret == f.ret and errs_fit
+}
+
+# interface.rs's `signature_text`: `fn area(Circle) -> int`.
+fn signature_text(c: C, t: mut Types, i: int, nm: str) -> str {
+    sig = c.sigs[i]
+    ps = sig.params.map(p => name(t, p.ty)).join(", ")
+    mut ret = ""
+    if sig.fails and sig.ret == t_unit() {
+        ret = " fails {sig.errs.map(e => name(t, e)).join(" | ")}"
+    } else if sig.fails {
+        ret = " -> {name(t, fail_of(t, sig.ret, sig.errs))}"
+    } else if sig.ret != t_unit() {
+        ret = " -> {name(t, sig.ret)}"
+    }
+    "fn {nm}({ps}){ret}"
+}
+
+# interface.rs's `satisfies_all`: whether `ty` satisfies the interfaces
+# type parameter `p` requires, recording the functions it does it with;
+# reports each it doesn't, as needed by `owner`.
+export fn satisfies_all(c: mut C, t: mut Types, ty: int, p: TyParam, owner: str, start: int, end: int) -> bool {
+    for i in p.ifaces {
+        if not satisfies(c, t, ty, i, owner, p.name, start, end) {
+            return false
+        }
+    }
+    true
+}
+
+fn satisfies(c: mut C, t: mut Types, ty: int, iface: int, owner: str, param: str, start: int, end: int) -> bool {
+    it = c.ifaces[iface]
+    iname = it.name
+    if kind(t, ty) == KParam {
+        q = param_of(t, ty)
+        if q.ifaces.contains(iface) {
+            return true
+        }
+        err(c, start, end, "`{owner}` needs `{param}` to be {iname}, and `{q.name}` isn't constrained to be", "add the constraint: `[{q.name}: {iname}]`")
+        return false
+    }
+    for m in 0..it.fns.count() {
+        f = it.fns[m]
+        mut candidates = own_functions(c, t, ty, f.name)
+        candidates.append(module_functions(c, it.module, f.name))
+        mut found: [int] = []
+        for i in candidates {
+            if fits_iface(c, i, ty, f) and not found.contains(i) {
+                found.push(i)
+            }
+        }
+        if found.count() == 1 {
+            c.impls.push(Impl(iface: iface, method: m, ty: ty, func: found[0]))
+            continue
+        }
+        if found.count() > 1 {
+            err(c, start, end, "{name(t, ty)} has two functions `{f.name}` for `{iname}`: one in its own module and one in `{iname}`'s", "keep one of them, so the answer doesn't depend on which is imported")
+            return false
+        }
+        mut shape = [name(t, ty)]
+        shape.append(f.params.map(x => name(t, x)))
+        ret = if f.ret == t_unit() then "" else " -> {name(t, f.ret)}"
+        wanted = "fn {f.name}({shape.join(", ")}){ret}"
+        mut near = -1
+        for i in candidates {
+            if near < 0 and c.sigs[i].params.count() > 0 and c.sigs[i].params[0].ty == ty {
+                near = i
+            }
+        }
+        k = kind(t, ty)
+        mut private = false
+        if k == KRecord or k == KSum {
+            home = c.type_modules[t.nodes[ty].a]
+            private = module_functions(c, home, f.name).any(i => fits_iface(c, i, ty, f))
+        }
+        mut help = "write it in the module that declares `{iname}`"
+        if private {
+            help = "its `{f.name}` isn't exported: write `export fn {f.name}`, so code outside its module can use it"
+        } else if near >= 0 {
+            help = "its `{f.name}` is `{signature_text(c, t, near, f.name)}`, which isn't `{wanted}`"
+        } else if k == KRecord or k == KSum or k == KHandle {
+            help = "write it in the module that declares {name(t, ty)}, or in `{iname}`'s"
+        }
+        err(c, start, end, "`{owner}` needs `{param}` to be {iname}, and {name(t, ty)} isn't: there's no `{wanted}`", help)
+        return false
+    }
+    true
+}
+
+# interface.rs's `check_pending_conformance`: the conformance types named
+# in declarations needed, now that every function is known.
+export fn check_pending(c: mut C, t: mut Types) {
+    pending = c.pending
+    c.pending = []
+    for q in pending {
+        c.module = q.module
+        satisfies_all(c, t, q.ty, q.param, q.owner, q.start, q.end)
+    }
+    c.module = 0
+}
+
 # ---------------------------------------------------------- type clauses
 
 # sealed.rs's `declare_without` for type `id`, declared by `d`: `sealed`
@@ -2015,6 +2305,8 @@ export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
         check_overloads(c, t, group, fns)
     }
     collect_externs(c, t, root)
+    c.module_fns = [c.fn_index]
+    check_pending(c, t)
     mut marked: [(int, TypeDef)] = []
     for d in types[1..] {
         if let id = c.type_ids.get(d.name) {
@@ -2051,5 +2343,6 @@ export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
     src: srcs[0], p: trees[0], srcs: srcs, trees: trees, module: 0, modules: {}, type_ids: {}, ctor_type: {}, type_names: [], type_modules: [], type_methods: {}, handle_methods: {}, type_sum: [],
     generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: [],
     handles: [], externs: [], extern_index: {}, links: [], known_fns: {}, known_types: {}, known_in: [], type_defs: [], type_sealed: [], type_opaque: [],
-    type_without: [], type_literal: [], type_shown: [], json_shapes: {}, std_modules: srcs.map(_ => false)
+    type_without: [], type_literal: [], type_shown: [], json_shapes: {}, std_modules: srcs.map(_ => false),
+    type_iface: [], ifaces: {}, impls: [], module_fns: [], pending: []
 )
