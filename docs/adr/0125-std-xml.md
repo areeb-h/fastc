@@ -1,7 +1,7 @@
 # ADR 0125: std.xml — typed decoding, paths and element views
 
-- **Status:** Proposed 2026-12-20, with *Revision 1* (an outside review,
-  same day) replacing the sections it names. Nothing here is implemented;
+- **Status:** Proposed 2026-12-20, with *Revisions 1 and 2* (two outside
+  reviews, same day) replacing the sections they name. Nothing here is implemented;
   the examples are the intended surface and have not been compiled.
 - **Date:** 2026-12-20
 - **Builds on:** ADR 0060 (views and the `json(...)` clause), ADR 0077
@@ -451,3 +451,150 @@ work.
 3. **X3:** `xml.read_file` streaming (R4), once std.fs reads in pieces;
    `xml.select`.
 4. **X4:** speed (R9).
+
+## Revision 2 (2026-12-20, after a second outside review)
+
+Where this revision and earlier text disagree, this revision holds.
+
+### R10. The reader reports the end of the document
+
+R4 returned a reading error through the next `item.decode()`. A document
+whose last matching entry is fine but whose closing tag is broken would
+then look valid, since no next item comes. Well-formedness belongs to the
+whole document, so the reader reports it, and decoding reports only
+decoding:
+
+```fastc
+reader = xml.read_file("settlement.xml", "p:Document/p:BkToCstmrStmt/p:Stmt/p:Ntry", ns: ns)?
+for item in reader {
+    entry: Entry = item.decode()?       # decoding errors only
+    process(entry)?
+}
+reader.finish()?                        # Malformed, IoFailure, LimitExceeded, or the end reached cleanly
+```
+
+- A reading or well-formedness error ends the loop: no more items are
+  yielded, and `finish()` returns the error.
+- `finish()` reads to the end of the document and checks it, even after
+  the last match.
+- **The checker requires `finish()`.** On every path where the loop ends
+  by running out of items, `reader.finish()` must be called before the
+  reader goes out of scope. Otherwise the program doesn't compile, and
+  the error points at the loop. This uses the same path analysis as the
+  `std.memory` leak checks (O6). Leaving by `?`, `return`, `break` or a
+  panic closes the file without checking the rest: the function is
+  already failing or stopped early on purpose. `reader.close()` says so
+  explicitly.
+- `xml.select` (in memory) needs no `finish`, because `parse` has already
+  checked the whole document.
+
+### R11. Typed errors
+
+```fastc
+export type XmlErrorKind = Malformed | Missing | MultipleMatches | InvalidValue
+    | NamespaceMismatch | UnknownField | UnsupportedEncoding | LimitExceeded | IoFailure
+
+export type XmlError(kind: XmlErrorKind, line: int, column: int, offset: int, path: str, message: str)
+```
+
+Programs `match` on `kind`; `message` is for people and may change
+between releases. `LimitExceeded` names the limit in `message`, and
+`xml.Limits` field names are stable. This replaces section 5's
+`XmlError`.
+
+### R12. Exact comparisons in paths
+
+In a predicate, `[Amount > 10000.50]` compares numbers as exact decimals:
+both sides are parsed as decimal text (sign, digits, optional point, no
+exponent, at most 76 digits) and compared by value, never through
+`float`. If either side isn't such a number, the predicate is false for
+that node. In a typed getter it is an `InvalidValue` error when the
+literal side isn't a number, found when compiling for a literal path.
+`=` and `!=` between two non-numbers compare text exactly, after R5's
+normalization.
+
+### R13. Values in paths are parameters, never text
+
+Building a path from input would let input change the query:
+
+```fastc
+doc.text("p:Pmt[@id = '{user_input}']/p:Amt", ns: ns)?   # refused when compiling
+```
+
+- A path argument must be a string literal or a `const`. An
+  interpolated or computed string is refused, with help pointing to
+  parameters.
+- Values go in as parameters, which are always data:
+
+```fastc
+amount = doc.decimal[18, 2]("p:Pmt[@id = $id]/p:Amt", ns: ns, params: {"id": payment_id})?
+```
+
+- `$name` is allowed only on the right of a predicate comparison. A
+  parameter named in the path but missing from `params`, or given but
+  unused, is an error (when compiling where `params` is a literal map).
+- Programs that really build paths at run time (a query tool) call
+  `xml.path(text) -> Path fails XmlError` explicitly. It checks the same
+  grammar and limits, and its result is passed where a literal would go.
+  The guide shows it only for that case.
+
+### R14. How many times a field may appear, in typed decoding
+
+R1's exactly-one rule applies to typed decoding too:
+
+| In the document | Field | Result |
+| --- | --- | --- |
+| Element appears twice | scalar or record | `MultipleMatches` |
+| Attribute appears twice | any | `Malformed` (XML forbids it) |
+| Missing | required | `Missing` |
+| Missing | optional or with a default | `none` or the default |
+| Present but empty (`<Amt/>`, `<Amt></Amt>`) | number, decimal, bool, enum, UUID | `InvalidValue` |
+| Present but empty | `str` | `""` |
+| Repeated | array, `each:` | every occurrence, in order |
+| Unknown element or attribute | | skipped, or `UnknownField` with `deny_unknown` |
+| Required mapped name in another namespace | | `NamespaceMismatch` |
+| More digits than `decimal[P, S]` allows | | `InvalidValue`, naming `P` and `S` |
+| Child elements inside a scalar field, or text beside a record's children | | `InvalidValue` (mixed content isn't mapped) |
+
+Leading and trailing whitespace is trimmed for number, decimal, bool,
+enum and UUID fields, and kept for `str`.
+
+### R15. Two limit profiles
+
+R6's limits are for `parse` and `decode`, which hold the whole document.
+`xml.read_file` and readers over sockets take `xml.StreamLimits`:
+
+| Limit | `Limits` (in memory) | `StreamLimits` |
+| --- | --- | --- |
+| Total input | 64 MiB | none by default; set it to bound a run |
+| Live buffer | the input | 8 MiB |
+| Indexed nodes | 4 million, whole document | 1 million, one matching subtree |
+| Largest matching subtree | the input | 16 MiB |
+| Depth, attributes, names, one text | as R6 | as R6 |
+| Total work | nodes × path steps | per subtree, nodes × path steps |
+
+Both budgets count everything the parser holds: the index, namespace
+tables, parser state, unescaped and normalized text, and result arrays.
+Exceeding either is `LimitExceeded`.
+
+### R16. Parallel decoding (later)
+
+A reader finds subtree boundaries in one pass, so decoding could be
+spread over std.par workers, with results and the first error kept in
+document order. That needs std.par workers that take counted values
+(ADR 0117 P2 or later), so it is listed for X8, not designed here.
+
+### Slices, revised again
+
+| Slice | Scope |
+| --- | --- |
+| X1 | Parser, namespaces, limits (R6, R15), typed errors (R11), text rules (R5); fuzzing; security review |
+| X2 | Typed decoding and encoding, with R14's table as goldens, and decimals |
+| X3 | Paths: getters (R1), exact comparisons (R12), parameters (R13), `xml.select` |
+| X4 | Streaming readers (R4, R10) with `finish` checked by the checker, cancellation, end-of-document errors |
+| X5 | Conformance (W3C suite) and speed (R9) |
+| X6 | UTF-16 and legacy encodings through `std.encoding` |
+| X7 | XSD tooling: generating record types from a schema (`fastc xml types schema.xsd`), research first |
+| X8 | Parallel decoding (R16) and further speed work |
+
+Full XPath, XSLT, editing documents in place and DTD processing stay out.
