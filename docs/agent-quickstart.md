@@ -715,7 +715,8 @@ A failing worker (`x => parse(x)?`) makes the call fail; `?` or `catch` it. The 
 the lowest index's, a panic with the sequential program's message, whichever thread met it first.
 `FASTC_THREADS` (1 to 1024; anything else exits 2 before `main`) sets the threads; the default is
 the CPUs the process may use (affinity and cgroup v2 `cpu.max`), 1 in a `serve_workers` child.
-Under 8,192 elements a call runs on the calling thread, same result. A call in a request handler
+Under 8,192 elements a call runs on the calling thread, same result; so does a pool whose threads
+couldn't start (a memory limit; stderr says so once). A call in a request handler
 runs on that worker; `serve_workers` refuses to fork once a call has started threads (serve first,
 or `FASTC_THREADS=1`). Not yet: in-place forms, `buckets`, counted elements (P2 to P4).
 

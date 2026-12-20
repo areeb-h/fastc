@@ -48,7 +48,8 @@ static struct {
     unsigned long generation;
     int busy;              /* pool threads inside `job` */
     int started;           /* pool threads started */
-} pool = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER, NULL, 0, 0, 0 };
+    bool tried;            /* fc_par_start has run */
+} pool = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER, NULL, 0, 0, 0, false };
 
 /* Where a panic inside a piece long-jumps to, on the thread running it. */
 typedef struct {
@@ -382,9 +383,15 @@ static void *fc_par_thread(void *arg) {
  * they have their own alternate signal stack (fc_par_thread), so a stack
  * overflow there is reported as on the main thread. A pool thread must
  * never install the main thread's stack guard (fc_stack_guard_init) or
- * its signal stack. */
+ * its signal stack. If a thread can't be started (a memory or thread
+ * limit), the pool keeps the threads it has and says so once on stderr:
+ * pieces are claimed from a shared counter and results don't depend on
+ * the thread count, so a call on fewer threads gives the same answer,
+ * more slowly. With none started, every call runs on the calling thread.
+ * It is tried once, not at every call. */
 static void fc_par_start(void) {
-    if (pool.started) return;
+    if (pool.tried) return;
+    pool.tried = true;
     sigset_t all, old;
     sigfillset(&all);
     pthread_sigmask(SIG_SETMASK, &all, &old);
@@ -392,9 +399,9 @@ static void fc_par_start(void) {
         pthread_t t;
         int e = pthread_create(&t, NULL, fc_par_thread, (void *)(uintptr_t)pool.generation);
         if (e != 0) {
-            pthread_sigmask(SIG_SETMASK, &old, NULL);
-            pthread_mutex_unlock(&pool.lock);
-            fc_panic(FC_LOC, "std.par couldn't start thread %d of %d: %s", i + 1, config.threads, strerror(e));
+            fprintf(stderr, "std.par couldn't start thread %d of %d (%s), so it runs on %d\n",
+                    i + 1, config.threads, strerror(e), i);
+            break;
         }
         pthread_detach(t);
         pool.started++;
@@ -421,12 +428,20 @@ void fc_par_run(FcParJob *job) {
         if (outermost) atomic_store(&fc_par_job_notify, NULL);
         return;
     }
-    /* About four pieces per thread: enough to even out uneven work, few
-     * enough to keep the counter cold. A reduction's units are leaves. */
-    i64 pieces = (i64)config.threads * 4;
-    job->grain = (job->units + pieces - 1) / pieces;
     pthread_mutex_lock(&pool.lock);
     fc_par_start();
+    if (pool.started == 0) {
+        /* No pool thread could be started: as alone. */
+        pthread_mutex_unlock(&pool.lock);
+        job->grain = job->units;
+        fc_par_work(job);
+        if (outermost) atomic_store(&fc_par_job_notify, NULL);
+        return;
+    }
+    /* About four pieces per thread: enough to even out uneven work, few
+     * enough to keep the counter cold. A reduction's units are leaves. */
+    i64 pieces = (i64)(pool.started + 1) * 4;
+    job->grain = (job->units + pieces - 1) / pieces;
     pool.job = job;
     pool.generation++;
     pthread_cond_broadcast(&pool.wake);

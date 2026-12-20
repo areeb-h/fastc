@@ -51,6 +51,10 @@
   one page (ADR 0117). The compiler is asked once and the answer cached;
   where it only warns (Clang on riscv64) or rejects the flag, it is left
   out, so `FASTC_STRICT=1` builds still work.
+- std.par: a thread the pool can't start (a memory or thread limit)
+  no longer ends the program with a panic. Calls run on the threads that
+  did start, or on the calling thread alone, with the same result, and
+  stderr says so once (ADR 0117 section 6.1).
 
 ## 0.2.12 — 2026-12-20
 

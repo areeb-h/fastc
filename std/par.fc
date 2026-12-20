@@ -39,7 +39,9 @@
 # a reduction) run on the calling thread, with the same result. A call
 # made while serving a request runs on that worker and isn't a
 # suspension point. `serve_workers` refuses to start once a call has
-# started threads (set `FASTC_THREADS=1`, or serve first).
+# started threads (set `FASTC_THREADS=1`, or serve first). If a thread
+# can't be started (a memory or thread limit), calls run on the threads
+# that did start, with the same result, and stderr says so once.
 
 extern "stddef.h" link "pthread" {
     fn fastc_par_threads() -> c_int

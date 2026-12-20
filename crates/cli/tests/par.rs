@@ -346,3 +346,42 @@ fn main() {
         assert_eq!(out.status.code(), Some(101), "FASTC_THREADS={threads}: {}", String::from_utf8_lossy(&out.stderr));
     }
 }
+
+/// A thread the pool can't start (a memory limit) doesn't end the program:
+/// the pool runs on the threads it has, or on the calling thread alone
+/// when it has none, says so once on stderr, and gives the same answer.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_thread_that_cant_start_leaves_the_answer_unchanged() {
+    let dir = temp("start");
+    let src = dir.0.join("sums.fc");
+    std::fs::write(&src, r#"import std.par
+
+fn square(i: int) -> int = i * i
+
+fn main() {
+    for _ in 0..3 {
+        print(par.tabulate(100000, square).count())
+        print(par.sum(par.tabulate(100000, square)))
+        print(par.sum(par.tabulate(100000, i => i.to_float() / 7.0)))
+    }
+}
+"#).unwrap();
+    let exe = dir.0.join("sums");
+    build(&dir, src.to_str().unwrap(), &exe, false);
+    let alone = run(&exe, "1", "0");
+    assert!(alone.status.success() && alone.stderr.is_empty(), "{}", String::from_utf8_lossy(&alone.stderr));
+    // Thread stacks are RLIMIT_STACK each: 8 MiB stacks under a 300 MB
+    // address-space limit start some of 1,024 threads; 1 GB stacks start none.
+    for (stack, started_some) in [("8192", true), ("1000000", false)] {
+        let out = Command::new("sh").arg("-c").arg(format!("ulimit -s {stack} && ulimit -v 300000 && exec \"$0\""))
+            .arg(&exe).current_dir(root()).env("FASTC_THREADS", "1024").env("FASTC_PAR_CUTOFF", "0")
+            .output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "stack {stack}: {stderr}");
+        assert_eq!(out.stdout, alone.stdout, "stack {stack}: {stderr}");
+        assert_eq!(stderr.lines().count(), 1, "said once: {stderr}");
+        assert!(stderr.starts_with("std.par couldn't start thread "), "{stderr}");
+        assert_eq!(stderr.trim_end().ends_with("so it runs on 1"), !started_some, "{stderr}");
+    }
+}
