@@ -5,6 +5,8 @@ fn shown(n: int, f: float, s: str) {
     print("{n} and {f} and {s}")
     print("{n:>8} {f:.2} {s:<4} {f:^10.3}")
     print("{n:.2}")
+    print("{n:06} {f:08.2} {n:0}")
+    print("{s:06} {[n]:03}")
     print("{print(1)}")
     print(print(2))
     print("escapes: \t \" \\ {{braces}}")

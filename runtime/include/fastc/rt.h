@@ -888,7 +888,7 @@ static inline void fc_fn_entry_check(uint32_t tag, void (*call)(void), void (*co
 /* ---------------------------------------------------------------- formatting */
 
 typedef struct {
-    char align;   /* 0, '<', '>', '^' */
+    char align;   /* 0, '<', '>', '^', or '0': zeros after any sign (numbers) */
     int width;    /* -1 = none */
     int prec;     /* -1 = none */
 } FcSpec;

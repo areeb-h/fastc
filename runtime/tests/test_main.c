@@ -368,6 +368,17 @@ static void test_format(void) {
     CHECK(fmt_is(&fc_t_int, &n, &(FcSpec){ 0, 5, -1 }, "   42"));
     CHECK(fmt_is(&fc_t_int, &n, &(FcSpec){ '<', 5, -1 }, "42   "));
     CHECK(fmt_is(&fc_t_int, &n, &(FcSpec){ '^', 6, -1 }, "  42  "));
+    /* `0`: zeros after the sign; nothing to pad when the value is wider;
+     * nan and inf, with no digits, take spaces. */
+    i64 neg = -42;
+    f64 nf = -2.5, inf = INFINITY, nan_ = NAN;
+    CHECK(fmt_is(&fc_t_int, &n, &(FcSpec){ '0', 6, -1 }, "000042"));
+    CHECK(fmt_is(&fc_t_int, &neg, &(FcSpec){ '0', 6, -1 }, "-00042"));
+    CHECK(fmt_is(&fc_t_int, &neg, &(FcSpec){ '0', 2, -1 }, "-42"));
+    CHECK(fmt_is(&fc_t_float, &pi, &(FcSpec){ '0', 7, 2 }, "0003.14"));
+    CHECK(fmt_is(&fc_t_float, &nf, &(FcSpec){ '0', 6, -1 }, "-002.5"));
+    CHECK(fmt_is(&fc_t_float, &inf, &(FcSpec){ '0', 5, -1 }, "  inf"));
+    CHECK(fmt_is(&fc_t_float, &nan_, &(FcSpec){ '0', 5, -1 }, "  nan"));
 
     FcStr *s = fc_str_new("héllo", strlen("héllo"));
     CHECK(fc_str_count(s) == 5);

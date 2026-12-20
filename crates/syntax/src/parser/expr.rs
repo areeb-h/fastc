@@ -645,7 +645,7 @@ impl Parser {
                                 return self.error(
                                     Span::new(at, offset + src.len()),
                                     format!("invalid format spec `:{text}`"),
-                                    "use [<>^][width][.precision], like `{x:>8}` or `{x:.2}`",
+                                    "use [<>^ or 0][width][.precision], like `{x:>8}`, `{n:06}` or `{x:.2}`",
                                 );
                             }
                         },
@@ -714,8 +714,17 @@ fn parse_spec(s: &str) -> Option<FmtSpec> {
             chars.next();
             Some(c)
         }
+        // `0` before the width fills with zeros after any sign; it is an
+        // alignment of its own, so it can't follow one.
+        Some('0') if s.as_bytes().get(1).is_some_and(u8::is_ascii_digit) => {
+            chars.next();
+            Some('0')
+        }
         _ => None,
     };
+    if align.is_some_and(|a| a != '0') && s.as_bytes().get(1) == Some(&b'0') && s.as_bytes().get(2).is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
     let mut width = String::new();
     while let Some(c) = chars.peek().filter(|c| c.is_ascii_digit()) {
         width.push(*c);

@@ -2627,10 +2627,12 @@ fn split_spec(s: str) -> int {
 
 # Digits from `i`: their value (-1 when there are none, -2 when too large
 # for a u32) and where they end.
+fn digit(c: byte) -> bool = c >= '0' and c <= '9'
+
 fn digits(s: str, from: int) -> (int, int) {
     mut i = from
     mut v = 0
-    while i < s.byte_count() and s.byte_at(i) >= '0' and s.byte_at(i) <= '9' {
+    while i < s.byte_count() and digit(s.byte_at(i)) {
         if v <= 4294967295 {
             v = v * 10 + (s.byte_at(i) - '0').to(int)
         }
@@ -2645,9 +2647,11 @@ fn digits(s: str, from: int) -> (int, int) {
     (v, i)
 }
 
-# A format spec, `[<>^][width][.precision]`, as a `Spec` leaf: `a` the
-# alignment's byte or -1, `b` the width or -1, `value` the precision + 1
-# or 0. -1 when the spec is invalid.
+# A format spec, `[<>^ or 0][width][.precision]`, as a `Spec` leaf: `a`
+# the alignment's byte or -1, `b` the width or -1, `value` the precision
+# + 1 or 0. -1 when the spec is invalid. A `0` before the width fills
+# with zeros after any sign; it is an alignment of its own, so a width
+# after `<`, `>` or `^` can't start with one.
 fn spec(p: mut Parser, s: str) -> int {
     mut i = 0
     mut align = -1
@@ -2655,6 +2659,12 @@ fn spec(p: mut Parser, s: str) -> int {
     if n > 0 {
         c = s.byte_at(0)
         if c == '<' or c == '>' or c == '^' {
+            align = c.to(int)
+            i = 1
+            if n > 2 and s.byte_at(1) == '0' and digit(s.byte_at(2)) {
+                return -1
+            }
+        } else if c == '0' and n > 1 and digit(s.byte_at(1)) {
             align = c.to(int)
             i = 1
         }
@@ -2835,7 +2845,7 @@ fn hole_part(src: str, p: mut Parser, start: int, end: int) -> int fails Stop {
                 at,
                 offset + hole.byte_count(),
                 "invalid format spec `:{spec_text}`",
-                "use [<>^][width][.precision], like `{{x:>8}}` or `{{x:.2}}`"
+                "use [<>^ or 0][width][.precision], like `{{x:>8}}`, `{{n:06}}` or `{{x:.2}}`"
             )?
         }
     }

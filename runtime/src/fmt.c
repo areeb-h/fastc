@@ -332,11 +332,25 @@ void fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec) {
         if (((unsigned char)b->ptr[i] & 0xC0) != 0x80) chars++;
     usize pad = (usize)spec->width > chars ? (usize)spec->width - chars : 0;
     char align = spec->align ? spec->align : (t->kind == FC_T_INT || t->kind == FC_T_FIXED || t->kind == FC_T_FLOAT ? '>' : '<');
+    /* `0` (numbers only, refused for other types by the checker) puts the
+     * zeros after a sign: "-0042". `nan` and `inf` have no digits to pad,
+     * so they are right-aligned with spaces. */
+    char fill = ' ';
+    usize at = start;
+    if (align == '0') {
+        align = '>';
+        usize sign = n > 0 && b->ptr[start] == '-' ? 1 : 0;
+        if (n > sign && b->ptr[start + sign] >= '0' && b->ptr[start + sign] <= '9') {
+            fill = '0';
+            at = start + sign;
+            n -= sign;
+        }
+    }
     usize left = align == '>' ? pad : align == '^' ? pad / 2 : 0;
     for (usize i = 0; i < pad; i++) add_char(b, ' ');
     if (left && !b->cut) {
-        memmove(b->ptr + start + left, b->ptr + start, n);
-        memset(b->ptr + start, ' ', left);
+        memmove(b->ptr + at + left, b->ptr + at, n);
+        memset(b->ptr + at, fill, left);
     }
 }
 

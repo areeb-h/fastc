@@ -126,7 +126,7 @@ any order. Helix ADR 0027 learned that "when does a shadow take effect" splits e
 
 **Strings:**
 
-- `"hi {name}"`, with format specs `"{x:.2}"` and `"{n:>6}"`, and `{{` for a literal brace.
+- `"hi {name}"`, with format specs `"{x:.2}"`, `"{n:>6}"` and `"{n:06}"` (zero padding), and `{{` for a literal brace.
 - Raw strings `"""…"""` (for regex and paths); as implemented, [ADR 0114](adr/0114-raw-strings.md).
 - **No string `+`**: build strings with `push`, interpolation or `join`. That keeps string
   building linear, as in Helix. Positions are byte offsets: `s[a..b]`

@@ -3181,6 +3181,16 @@ fn string_expr(b: mut B, t: mut Types, id: int) -> int {
                     ""
                 )
             }
+            number = vt == t_float() or is_integer(t, vt) or has_error(t, vt)
+            if sp.a == '0'.to(int) and not number {
+                report(
+                    b,
+                    hn.start,
+                    hn.end,
+                    "zero padding like `:06` applies to numbers, not {name(t, vt)}",
+                    "pad with spaces instead: `:6`, `:<6` or `:^6`"
+                )
+            }
             pieces.push(mk(b, PHole, 1, sp.a, sp.b, sp.value.to(int), 0, [v]))
         } else {
             pieces.push(mk(b, PHole, 0, -1, -1, 0, 0, [v]))

@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- A format spec with a leading zero pads numbers with zeros, after any
+  sign: `"{7:05}"` is `00007` and `"{-42:06}"` is `-00042`. It printed
+  spaces before. A zero spec on anything but a number (`"{name:06}"`) is
+  refused, as is a width starting with `0` after an alignment
+  (`"{n:<06}"`).
 - A loop nest whose outer body declares an array that an inner loop
   indexes (`for i in 0..n { mut row = [0].repeat(n); for c in 0..n {
   row[c] = i } }`) builds again: 0.2.12 generated C that named the array

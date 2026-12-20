@@ -8,4 +8,5 @@ fn main() {
     }
     pi = 3.14159
     print("[{pi:.3}] [{42:^8}]")
+    print("invoice {7:05}, balance {-42.5:08.2}")
 }

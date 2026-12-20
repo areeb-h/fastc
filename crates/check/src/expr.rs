@@ -152,6 +152,9 @@ impl Checker<'_> {
                                     if sp.prec.is_some() {
                                         self.err(h.span, format!("a precision like `:.2` applies to floats, not {}", v.ty.name()), "");
                                     }
+                                    if sp.align == Some('0') && !v.ty.is_integer() {
+                                        self.err(h.span, format!("zero padding like `:06` applies to numbers, not {}", v.ty.name()), "pad with spaces instead: `:6`, `:<6` or `:^6`");
+                                    }
                                 }
                                 pieces.push(HPiece::Hole(v, *spec));
                             }
