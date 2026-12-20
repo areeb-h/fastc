@@ -290,6 +290,26 @@ After a third outside review (same day):
   `precision:` must be given, and a quotient that doesn't fit panics
   (`checked_div` returns `none`).
 
+Readability (same day):
+
+- **Rounding policies are values.** `std.decimal`'s
+  `Rounding(scale: int, mode: RoundingMode)` names a policy once, as a
+  `const`. `round`, `div`, `mul`, `add`, `split` and `allocate` take it
+  in place of `scale:` and `mode:`:
+
+  ```fastc
+  const cents = Rounding(scale: 2, mode: HalfEven)
+
+  tax = (total * rate).round(cents)
+  share = amount.div(3, cents)
+  ```
+
+  The scale decides the result type, so the policy must be a `const` or
+  a literal (gap G3); a policy value computed at run time is refused.
+  Every rounding still names its rule, now by the constant's name.
+- **Names for decimal types.** ADR 0127's aliases
+  (`alias Amount = decimal[18, 2]`) give a repeated type one name.
+
 Open questions for the owner:
 
 1. (Settled by the third review: the caller chooses, with no default.)

@@ -1,7 +1,7 @@
 # ADR 0125: std.xml — typed decoding, paths and element views
 
-- **Status:** Proposed 2026-12-20, with *Revisions 1 to 3* (three outside
-  reviews, same day) replacing the sections they name. Nothing here is implemented;
+- **Status:** Proposed 2026-12-20, with *Revisions 1 to 4* (three outside
+  reviews and a readability pass, same day) replacing the sections they name. Nothing here is implemented;
   the examples are the intended surface and have not been compiled.
 - **Date:** 2026-12-20
 - **Builds on:** ADR 0060 (views and the `json(...)` clause), ADR 0077
@@ -671,3 +671,110 @@ the path and the node, so a payment with a malformed amount can't drop
 out of `//Payment[Amount > 10000.50]` unnoticed. A query that should
 skip such nodes says so by filtering first, with a typed getter in
 `filter`.
+
+## Revision 4 (2026-12-20, readability: the SQL patterns)
+
+Fastc's `sql` support already solved the same problems: reading one, an
+optional or every result typed by where it goes, binding values with
+`$name`, and a `for` whose `?` covers every step. std.xml uses those
+patterns instead of its own. Where this revision and earlier text
+disagree, this revision holds. ADR 0126's `xml { … }` block may replace
+any `xml(…)` clause below.
+
+### R22. `one`, `maybe` and `all`, typed by where the result goes
+
+R1's getters per type (`text`, `int`, `decimal[P, S]`, `maybe_text`,
+`texts`, …) are replaced by three, as std.sqlite's `one`, `maybe` and
+`all`:
+
+```fastc
+amount: decimal[18, 2] = doc.one("Document/FIToFICstmrCdtTrf/CdtTrfTxInf/IntrBkSttlmAmt")?
+note: str? = doc.maybe("Document/FIToFICstmrCdtTrf/CdtTrfTxInf/RmtInf/Ustrd")?
+ids: [int] = doc.all("catalog/book/@id")?
+books: [Book] = doc.all("catalog/book")?          # each match decoded as a record
+first_book: Element? = doc.first("catalog/book")
+```
+
+- `one[T](path) -> T fails XmlError`: exactly one match (`Missing`,
+  `MultipleMatches`). `maybe[T](path) -> T? fails XmlError`: none or one.
+  `all[T](path) -> [T] fails XmlError`: every match, in document order.
+  `first(path) -> Element?` and `count(path) -> int` stay.
+- `T` comes from where the result goes, or is written
+  (`doc.one[int]("…")`). It is any type `decode` takes, or `Element` for
+  a view, or `str` for the text.
+- A value that doesn't convert is `InvalidValue`, never `none`.
+
+### R23. `$name` binds values, as in `sql` blocks
+
+R13's `params:` map is replaced by `sql`'s binding:
+
+```fastc
+amount: decimal[18, 2] = doc.one("Pmt[@id = $payment_id]/Amt")?
+```
+
+- `$name`, `$a.field` and `$(expression)` bind values, each evaluated
+  once where the call is written, and are always data. They may appear
+  only on the right of a predicate comparison.
+- The path is still a literal or a `const` (R13); the checker resolves
+  each `$` name in the caller's scope, as `sql` blocks do, and refuses
+  an unknown name, a record, an array or a `Secret`.
+
+### R24. Namespaces named once
+
+```fastc
+const pacs = xml.ns("urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08")
+const head = xml.ns("urn:iso:std:iso:20022:tech:xsd:head.001.001.02", prefix: "h")
+
+doc = xml.parse(text, ns: [pacs, head])?
+amount: decimal[18, 2] = doc.one("Document/FIToFICstmrCdtTrf/CdtTrfTxInf/IntrBkSttlmAmt")?
+sender: str = doc.one("h:AppHdr/h:Fr/h:FIId/h:FinInstnId/h:BICFI")?
+```
+
+- `xml.ns(uri)` and `xml.ns(uri, prefix: "p")` make namespace values,
+  normally `const`s. `parse` takes them once. Every path on the document
+  and its elements uses them.
+- An unprefixed step means the namespace without a prefix in that list,
+  or no namespace when there is none. A prefixed step means its listed
+  namespace. A prefix not in the list is refused when compiling, for a
+  literal path.
+- Names still match by URI and local name (R2); the document's own
+  prefixes don't matter. The per-call `ns:` argument is removed.
+
+### R25. Streaming as `rows`: the loop's `?` covers every step
+
+R10's `reader.finish()` is withdrawn. `xml.read_file` is accepted only as
+a `for`'s iterable, like `db.rows`, and its `?` covers opening the file,
+every step, and the check that the document ends well-formed after the
+last match:
+
+```fastc
+for entry in xml.read_file[Entry](path, "Document/BkToCstmrStmt/Stmt/Ntry", ns: [camt])? {
+    process(entry)?
+}
+```
+
+- With a type argument each match is decoded as that record (decoding
+  errors come from the same `?`, naming the path). Without one, each
+  match is an `Element` view valid in its iteration only (R17).
+- When the loop runs out of matches, the reader checks the rest of the
+  document. A problem anywhere fails the `for`'s `?` at that point, as a
+  failed step of `rows` does.
+- `break`, `return`, `?` and a panic leave without checking the rest;
+  the file is closed on every way out. R18's transaction recipe still
+  decides what an import commits.
+- There is nothing to forget, so the must-call analysis R10 needed (gap
+  G8) isn't needed here.
+
+### R26. Examples, rewritten
+
+Section 3's pipeline example becomes:
+
+```fastc
+cheap: [str] = doc.all[Element]("//book")
+    .filter(b => b.one[decimal[10, 2]]("price")? < 10.00)
+    .map(b => b.one[str]("title")?)
+```
+
+A lambda's `?` follows the pipeline rules: it is allowed only where the
+pipeline itself may fail. Written as a loop with `?` where those rules
+refuse it.

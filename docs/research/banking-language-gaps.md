@@ -110,7 +110,9 @@ the code, not assumed.
   whose loop ended normally must reach `finish()` or `close()`. Later
   uses: a ledger posting that must be balanced and committed, an
   outbox entry that must be published.
-- **Needs it:** 9.4, then 9.6. **Work:** medium. It generalizes O6 from
+- **Needs it:** 9.6 (ADR 0125 Revision 4 replaced the XML reader's
+  `finish()` with a `for` whose `?` covers every step, as `rows` does, so
+  XML no longer needs it). **Work:** medium. It generalizes O6 from
   one std type to types that declare the calls ending them, which needs
   syntax and an ADR (for example a `linear(finish, close)` clause after a
   std type's fields).
@@ -272,8 +274,8 @@ records.
 | 1 | G1, G2, G3, G13, G14 | decimals (9.1) |
 | 1 | G10 (first slice: effect classes and retry refusal) | 9.2 |
 | 1 | G15 | streaming formats |
-| 2 | G11, G16, G9, G6 (compiler-known reader), G7, G8 | std.xml (9.4), `std.encoding` (9.14) |
-| 3 | G5, G18 | sensitive data (9.5), TLS (9.12) |
+| 2 | G11, G16, G9, G6 (compiler-known reader, as `rows`), G7 | std.xml (9.4), `std.encoding` (9.14) |
+| 3 | G5, G18; G8 before the ledger | sensitive data (9.5), TLS (9.12) |
 | 4 | G4 (after B8.2) | money (9.3) |
 | 5 | G12, G17 | 9.15, reconciliation (9.8) |
 | 6 | G19, G22 | workflows (9.10), generated ISO 20022 types |
