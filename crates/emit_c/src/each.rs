@@ -12,12 +12,12 @@ impl Gen<'_> {
     pub(crate) fn inline(&mut self, binds: &[(LocalId, HExpr)], body: &HExpr) -> V {
         for (i, (id, x)) in binds.iter().enumerate() {
             let v = self.expr(x);
-            let later = binds[i + 1..].iter().any(|(_, l)| self.changes_state(l)) || self.changes_state(body);
-            let v = if later { self.snapshot(v, x) } else { v };
             // Nothing to hold: evaluating it has done what it does.
             if x.ty == Ty::Unit {
                 continue;
             }
+            let later = binds[i + 1..].iter().any(|(_, l)| self.changes_state(l)) || self.changes_state(body);
+            let v = if later { self.snapshot(v, x) } else { v };
             let n = self.names[*id].clone();
             self.line(format!("{} {n} = {}; (void){n};", self.ctype(&x.ty), v.c));
         }

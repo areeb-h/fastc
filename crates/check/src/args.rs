@@ -270,7 +270,18 @@ impl Checker<'_> {
         // Reordered named arguments are bound first, in the order written.
         // Function arguments have no effects and stay in place.
         let mut binds = Vec::new();
+        let mut recv = recv;
         if slot_of.windows(2).any(|w| w[0] > w[1]) {
+            // The receiver is written first, so it is read first, unless it
+            // is the caller's variable itself (a `mut` receiver).
+            if let Some(r) = recv.take_if(|r| r.ty != Ty::Unit && !matches!(r.ty, Ty::Fn(..)) && !self.sigs[idx].muts.first().copied().unwrap_or(false)) {
+                let ty = r.ty.clone();
+                let local = self.declare(cx, "_receiver", span, ty.clone(), LocalKind::Var, false);
+                cx.locals[local].used = true;
+                cx.scopes.last_mut().expect("a scope").retain(|&id| id != local);
+                binds.push((local, r));
+                recv = Some(HExpr { kind: HExprKind::Local(local), ty });
+            }
             for (k, v) in checked.iter_mut().enumerate() {
                 let ty = params[slot_of[k]].1.clone();
                 // A `mut` argument is the caller's variable itself (ADR 0073);
@@ -303,7 +314,12 @@ impl Checker<'_> {
                 }
             });
         }
-        if !self.check_mut_args(cx, idx, name, &hargs, span) {
+        // The aliasing check sees through the bindings to what was written.
+        let written: Vec<HExpr> = hargs.iter().map(|a| match &a.kind {
+            HExprKind::Local(l) => binds.iter().find(|(b, _)| b == l).map_or_else(|| a.clone(), |(_, v)| v.clone()),
+            _ => a.clone(),
+        }).collect();
+        if !self.check_mut_args(cx, idx, name, &written, span) {
             return (HExprKind::Int(0), Ty::Error);
         }
         let ty = generic::subst(&self.call_ty(idx), &binding);

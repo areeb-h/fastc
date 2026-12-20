@@ -25,7 +25,10 @@
 - Named arguments written in another order than the parameters, and a
   record spread (`Box(...b, k: …)`), are read in the order written too:
   a later argument changing a variable no longer changes or frees an
-  earlier one's value (golden `named_argument_order`).
+  earlier one's value; a method's receiver is read before them. Giving
+  one `mut` variable to a `mut` parameter and to another parameter is
+  refused with named arguments in any order, as it is positionally
+  (goldens `named_argument_order`, `err_mut_params`).
 
 ## 0.2.12 — 2026-12-20
 

@@ -42,4 +42,12 @@ fn main() {
         0
     })
     print(e.xs.sum(), d.xs.sum())
+    # The receiver is written first, so it is read first.
+    mut g = Box(xs: [1, 2, 3].map(x => x), k: 0)
+    print(g.total(j: parse("") catch _e {
+        g = Box(xs: [100].map(x => x), k: 1)
+        0
+    }, k: 0), g.k)
 }
+
+fn total(b: Box, k: int, j: int) -> int = b.xs.sum() + k + j
