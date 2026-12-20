@@ -1536,6 +1536,7 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
 <link rel="stylesheet" href="{root}assets/docs.css">
 <script>(function(){{try{{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}}catch(e){{}}}})()</script>
 <script src="{root}assets/docs.js" defer></script>
+<script type="speculationrules">{{"prerender":[{{"where":{{"and":[{{"href_matches":"/docs/*"}},{{"not":{{"href_matches":"/docs/*/examples/*"}}}},{{"not":{{"href_matches":"*.json"}}}},{{"not":{{"selector_matches":"[download]"}}}}]}},"eagerness":"moderate"}}]}}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
