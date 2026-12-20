@@ -1219,7 +1219,10 @@ and `catch error => fail error` are jump handlers. `name:` in a named record
 constructor means `name: name`; the local must exist and have the field type.
 These lower to the existing typed HIR and native ownership machinery. Legacy
 `!` and implicit error returns remain accepted only while SC1 source migration
-is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
+is in progress: a record or sum value returned from a function that can fail,
+or on its last line, is raised as its error, and refused when the function
+can't fail with its type. Write `fail` for an error; `_ = value` keeps a value
+on the last line of a function that returns nothing as a statement. Other SC1 syntax proposals are not implied by this checkpoint.
 
 A `catch` handler is a value, a jump (`return …`, `continue`, `break`,
 `fail …`), or a block (Preview, ADR 0082). `catch e { … }` names the error

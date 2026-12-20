@@ -263,3 +263,19 @@ fn grows() -> int fails Bad {
     }
     ys.count() + total
 }
+
+# A record on the last line, or returned, of a function that can't fail
+# with it.
+fn raised_tail(n: int) fails Bad {
+    if n > 0 {
+        return Other(n: n)
+    }
+    Other(n: 1)
+}
+
+fn raised_value(n: int) -> int fails Bad {
+    if n > 0 {
+        return Other(n: n)
+    }
+    Other(n: 2)
+}

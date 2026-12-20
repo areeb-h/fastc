@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- A record or sum value on the last line of a function that can fail, or
+  returned from one, is raised as its error; when the function can't fail
+  with its type (`fn main() fails TimeError { … parse(text) catch e { …; t } }`),
+  the error now says so, and that `_ = …` keeps it a statement, instead
+  of only "`main` can't fail with Time".
 - `fastc docs array --json --signatures` writes the element type as `T`
   (`filter(predicate: fn(T) -> bool) -> [T]`) and lists `sort` and
   `flatten` with what they need of `T`; it wrote `bool` in its place

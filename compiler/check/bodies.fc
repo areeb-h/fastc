@@ -1903,7 +1903,9 @@ fn returned(b: mut B, t: mut Types, id: int, tail: bool, ln: int) -> int {
     vk = kind(t, vt)
     opt_of_v = kind(t, b.ret) == KOpt and kid(t, b.ret, 0) == vt
     if b.col.sigs[b.index].fails and (vk == KRecord or vk == KSum) and vt != b.ret and not opt_of_v {
-        allow_error(b, t, vt, n.start, n.end)
+        if not raised_value_refused(b, t, vt, n.start, n.end, tail) {
+            allow_error(b, t, vt, n.start, n.end)
+        }
         return stmt_node(b, SRaise, 0, 0, ln, [v])
     }
     if b.ret == t_unit() and tail {
@@ -7810,6 +7812,53 @@ fn allow_error(b: mut B, t: mut Types, err: int, start: int, end: int) -> bool {
         "add it: `{ok}fails {listed}`, or handle it here with `catch`"
     )
     false
+}
+
+# fail.rs's `raised_value_refused`: a record or sum value returned from a
+# function that can fail, or on its last line, is raised as its error.
+# When the function can't fail with it, says so in those terms; true when
+# it reported.
+fn raised_value_refused(
+    b: mut B,
+    t: mut Types,
+    err: int,
+    start: int,
+    end: int,
+    tail: bool
+) -> bool {
+    if failing_lambda(b) {
+        return false
+    }
+    sig = b.col.sigs[b.index]
+    if not sig.fails or sig.infer or err in sig.errs {
+        return false
+    }
+    mut all = sig.errs
+    all.push(err)
+    listed = errs_name(t, canonical_errors(t, all))
+    fname = b.col.fns[b.index].name
+    e = name(t, err)
+    if sig.ret == t_unit() {
+        what = if tail then "a {e} on its last line" else "the {e} it returns"
+        instead = if tail then "keep the value as a statement with `_ = …`" else "write `return` alone"
+        report(
+            b,
+            start,
+            end,
+            "`{fname}` returns nothing, so {what} is raised as its error, and `{fname}` can't fail with {e}",
+            "{instead}, or raise it on purpose: add it, `fails {listed}`, and write `fail …`"
+        )
+    } else {
+        r = name(t, sig.ret)
+        report(
+            b,
+            start,
+            end,
+            "a {e} returned from `{fname}`, which returns {r} and can fail, is raised as its error, and `{fname}` can't fail with {e}",
+            "return {r} instead, or add it: `-> {r} fails {listed}`"
+        )
+    }
+    true
 }
 
 # fail.rs's `failed`: `fail e`.
