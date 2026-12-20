@@ -200,24 +200,28 @@ the language, besides the loop-nest build failure fixed separately:
 ## B9. Banking (owner decision 2026-12-20)
 
 What a bank, payment or accounting system needs from the language and
-std, in this order. Items 9.1, 9.2 and 9.4 are language work; the rest
+std, in this order. Items 9.1, 9.3, 9.5 and 9.9 are language work; the rest
 are std or packages that build on it.
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 9.1 | Exact decimals, `decimal[P, S]`, as already decided in [ADR 0086](adr/0086-decimal.md) (accepted in direction 2026-12-14), plus its proposed Revision 2: exact `split` and `allocate`, minor units, checked arithmetic, exact `sum`, and JSON amounts as strings. PostgreSQL `numeric` comes with ADR 0084 PG2 | Revision 2 decided; slices DE1–DE3 land with the differential test against Python's `decimal` and a security review of the runtime code |
-| 9.2 | Money and currencies: `Money[MVR]`, with `salary + payment` refused across currencies and conversion only through an explicit rate | An ADR after B8.2 (`Self` or generic operators); a std package with ISO 4217 codes and scales |
-| 9.3 | Financial messages: std.xml ([ADR 0125](adr/0125-std-xml.md)), then an ISO 20022 package (pacs.008, pacs.002, camt.053) on its typed decoding | X1–X3 of ADR 0125; the package decodes and encodes the published sample messages and refuses invalid ones |
-| 9.4 | Dates and business calendars: a `Date` type with no time zone, month arithmetic, holiday calendars loaded from data, `add_business_days`, settlement dates (T+2) and day-count conventions (ACT/360, 30/360) | An ADR; tests against published calendar and day-count tables |
-| 9.5 | A ledger library on transaction blocks (ADR 0083): double-entry postings that must balance, idempotency keys, balances that can't go negative unless allowed, append-only history | A package with a recipe; tests for concurrent transfers, retries and an unbalanced posting refused |
-| 9.6 | Audit and redaction: an append-only, hash-chained audit log separate from operational logs, and `redact` rules for account numbers and PANs in logs and errors | An ADR; tests that a redacted field never reaches a log line or an error message |
-| 9.7 | Durable workflows (research): steps that survive a restart, with retries and compensation, built on std.time's resumable frames (ADR 0107) | A research note choosing the storage and the replay model before any ADR |
-| 9.8 | Packages, not std: ISO 8583, FIX, IBAN and BIC checks, fixed-width and CSV statements, EBCDIC; reconciliation (matching two statements) as a library | Each as a package with tests on published samples |
-| 9.9 | HSM (PKCS #11), mutual TLS and X.509 validation need C bindings | One ADR each, each with a security review (guidelines section 8) |
+| 9.1 | Exact decimals, `decimal[P, S]`, as already decided in [ADR 0086](adr/0086-decimal.md) (accepted in direction 2026-12-14), plus its proposed Revision 2: exact `split` and `allocate`, minor units, checked arithmetic, exact `sum`, and JSON amounts as strings. PostgreSQL `numeric` comes with ADR 0084 PG2; SQL Server `DECIMAL` waits for a SQL Server engine, which no ADR proposes yet | Revision 2 decided; slices DE1–DE3 land with the differential test against Python's `decimal` and a security review of the runtime code |
+| 9.2 | Database transaction guarantees. Transaction blocks with isolation levels, retryable `SerializationFailure` and `Deadlock`, `CommitUnknown` and std.sqlite's idempotency `claim` exist (ADR 0083). Missing: ADR 0085's `retry N`, allowed only when the body's effects are proven safe to repeat, and the same guarantees on PostgreSQL | ADR 0085's retry slice; a transfer recipe run against both engines with injected serialization failures and a lost connection during `COMMIT` |
+| 9.3 | Money and currencies: `Money[MVR]`, with `salary + payment` refused across currencies and conversion only through an explicit rate (`fx.convert(payment, rate)`) | An ADR after B8.2 (`Self` or generic operators); a std package with ISO 4217 codes and scales |
+| 9.4 | Financial messages: std.xml ([ADR 0125](adr/0125-std-xml.md)), then an ISO 20022 package (pacs.008, pacs.002, camt.053) on its typed decoding | X1–X3 of ADR 0125; the package decodes and encodes the published sample messages and refuses invalid ones |
+| 9.5 | Sensitive data checked when compiling: a classification beside `Secret` for account numbers, PANs and personal data, which may reach a log, an error, JSON or a response only through a named `redact` or `mask` rule; std.redact for the rules | An ADR extending the `Secret` policy (ADR 0062) and checked logging (ADR 0063); error goldens for each refused path (log, print, error message, encode, response) |
+| 9.6 | A ledger library on transaction blocks: double-entry postings that must balance, an append-only journal, idempotency keys, reversals as new postings, balances that can't go negative unless allowed, and concurrent postings serialized per account | A package with a recipe; tests for concurrent transfers, retries, a reversal and an unbalanced posting refused |
+| 9.7 | Audit and authorization: an append-only, hash-chained audit log separate from operational logs (std.audit); std.policy for access rules beside ADR 0061's authorization; std.rules for deterministic business rules (no clock, randomness or I/O, checked as effects) | One ADR each; tests that a changed audit record breaks the chain and that a rule with an effect is refused |
+| 9.8 | Reconciliation as a library: `reconcile(left, right, by: e => e.reference)` reporting matches, duplicates, missing entries and amount differences, on hash maps and std.par, with streaming input once std.fs reads in pieces | A package; a benchmark matching millions of entries against hand-written C and Rust |
+| 9.9 | Dates and business calendars: a `Date` type with no time zone, month arithmetic, holiday and settlement calendars loaded from data (per market and currency), `add_business_days`, cut-off times, recurring schedules, end-of-day and end-of-month runs, and day-count conventions (ACT/360, ACT/365, 30/360) | An ADR; tests against published calendar and day-count tables |
+| 9.10 | Durable workflows (research): steps that survive a restart, with retries of marked steps, human approval stages, compensation and deadlines, built on the resumable frames of ADR 0107 (`workflow name(…) { … }` is only an illustration) | A research note choosing the storage, the replay model and what makes a step safe to repeat, before any ADR |
+| 9.11 | Packages, not std: ISO 8583, FIX, IBAN and BIC checks, fixed-width and CSV statements, EBCDIC | Each a package with tests on published samples |
+| 9.12 | HSM (PKCS #11), mutual TLS and X.509 validation need C bindings | One ADR each, each with a security review (guidelines section 8) |
+| 9.13 | Risk analytics: after B8's numeric work (generic number types, std.par over nested arrays) | Revisited when B8 lands |
 
 ## Order
 
 B0 first, then B1 and B2 (the trials' sharpest problems), B3, B4, B5,
 then B6, whose ADRs can be drafted while B1–B5 land. B7 comes in the
 batch after batch 6, starting with 7.1, 7.2 and 7.3. B9 starts with 9.1 (ADR 0086 DE1),
-which doesn't wait for B8; 9.2 waits for B8.2.
+which doesn't wait for B8; 9.3 waits for B8.2.

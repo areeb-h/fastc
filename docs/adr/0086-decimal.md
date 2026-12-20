@@ -208,7 +208,7 @@ changes; each item adds to it.
   number.
 - **Formatting.** `d.format(group: ",")` adds thousands separators.
   Locale formats stay in the application.
-- **Money.** Section 6 keeps `Money` an ordinary record. B9.2 asks for
+- **Money.** Section 6 keeps `Money` an ordinary record. B9.3 asks for
   currencies in the type (`Money[MVR]`, refusing a sum across
   currencies). That needs B8.2's decision on `Self` or generic
   operators, so it will be a separate ADR, and it may amend section 6.
