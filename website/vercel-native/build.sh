@@ -40,6 +40,14 @@ for resource in $(grep -oE 'fastc-native-lab\.vercel\.app/[A-Za-z0-9._-]+\.(txt|
  test -s "public/$resource"
 done
 
+# The documentation (website/docs, built by website/docs/_source/build.py
+# and committed): every version's pages, without the generator's sources.
+cp -R ../docs public/docs
+rm -rf public/docs/_source
+for page in index.html latest/index.html versions.json v0.2.12/index.html v0.2.12/search-index.js; do
+ test -s "public/docs/$page"
+done
+
 # Styles: views -> class inventory -> Tailwind; ordinary CSS stays separate.
 "$fastc" ui classes views.fc -o .fastc/classes.txt
 if [ ! -x node_modules/.bin/tailwindcss ]; then

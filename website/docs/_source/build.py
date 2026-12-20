@@ -1655,6 +1655,7 @@ def check_links(pages: dict[str, Page], failures: list[str]) -> None:
 
 
 def redirect_html(target: str, title: str) -> str:
+    # Absolute, so `/docs` without its trailing slash still lands on the page.
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -1662,7 +1663,7 @@ def redirect_html(target: str, title: str) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{esc(title)}</title>
 <meta http-equiv="refresh" content="0; url={target}">
-<link rel="canonical" href="{SITE}/docs/{target.lstrip('./')}">
+<link rel="canonical" href="{SITE}{target}">
 <meta name="robots" content="noindex">
 <script>location.replace({json.dumps(target)}+location.hash)</script>
 <style>body{{font:16px/1.6 system-ui,sans-serif;background:#0a0b0a;color:#eef1ea;display:grid;place-items:center;min-height:100vh;margin:0}}a{{color:#c9f77a}}@media (prefers-color-scheme:light){{body{{background:#fafaf7;color:#151913}}a{{color:#3d5e0f}}}}</style>
@@ -1830,9 +1831,9 @@ def main() -> int:
     shutil.copytree(EXAMPLES, out / "examples", ignore=shutil.ignore_patterns("*.db", "*.db-*", ".fastc*"))
     if not a.only:
         (DOCS / "versions.json").write_text(json.dumps({"latest": VERSION, "versions": versions}, indent=2) + "\n")
-        (DOCS / "index.html").write_text(redirect_html(f"v{VERSION}/index.html", "Fastc documentation"))
+        (DOCS / "index.html").write_text(redirect_html(f"/docs/v{VERSION}/index.html", "Fastc documentation"))
         (DOCS / "latest").mkdir(exist_ok=True)
-        (DOCS / "latest" / "index.html").write_text(redirect_html(f"../v{VERSION}/index.html", "Fastc documentation (latest)"))
+        (DOCS / "latest" / "index.html").write_text(redirect_html(f"/docs/v{VERSION}/index.html", "Fastc documentation (latest)"))
         update_sitemap([pid for pid, _, _ in flat_pages])
     print(f"built {len(pages)} pages, {len(search)} search entries, {len(ctx.examples_used)} examples "
           f"({ctx.example_runs} run) into {out.relative_to(REPO)}", file=sys.stderr)
