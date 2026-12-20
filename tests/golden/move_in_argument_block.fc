@@ -33,7 +33,7 @@ fn main() {
     print(c.reduce(parse("") catch _e {
         ys = c
         ys.count()
-        }, (s, x) => s + x))
+    }, (s, x) => s + x))
     d = [1, 2, 3, 4, 5, 6, 7, 8].map(x => x + 1)
     print(d.contains(parse("") catch _e {
         ys = d

@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- `fastc fmt` puts a line that closes a block or list inside a call and
+  goes on (`}, 5)`, `], b)`) level with the line that opened it; it
+  indented it one level deeper before. Seven golden tests are
+  reformatted accordingly.
 - A record or sum value on the last line of a function that can fail, or
   returned from one, is raised as its error; when the function can't fail
   with its type (`fn main() fails TimeError { … parse(text) catch e { …; t } }`),

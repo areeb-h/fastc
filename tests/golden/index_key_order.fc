@@ -21,19 +21,19 @@ fn main() {
     print(a[0][parse("") catch _e {
         a = [[7, 8, 9].map(x => x)]
         1
-        }], a)
+    }], a)
     mut b = [[1, 2, 3].map(x => x * 1000)]
     print(b[0][reset(b)], b)
     mut c = [["first string, long enough to be on the heap".upper(), "second".upper()]]
     print(c[0][parse("") catch _e {
         c = [["new".upper()]]
         0
-        }], c)
+    }], c)
     mut m = {"k": [1, 2, 3].map(x => x * 1000)}
     print(m["k"][parse("") catch _e {
         m = {"k": [9].map(x => x)}
         2
-        }], m)
+    }], m)
     mut s = "a long heap string used as the key".upper()
     n = {s: parse("") catch _e {
         s = "z".upper()
