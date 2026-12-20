@@ -497,7 +497,8 @@ pub fn mut_args<'a>(prog: &'a HProgram, g: usize, args: &'a [HExpr]) -> impl Ite
 
 /// Whether evaluating `e` may change a variable that was there before
 /// it: a call with a `mut` argument, a method changing its place in
-/// place (`xs.pop()`, `xs.push(v)`, `m.remove(k)`, …), or an
+/// place (`xs.pop()`, `xs.push(v)`, `m.remove(k)`, …), C writing into a
+/// lent `mut [byte]` buffer, or an
 /// assignment, inside a block `e` holds, to a variable `e` didn't
 /// declare.
 pub fn changes_state(prog: &HProgram, e: &HExpr) -> bool {
@@ -517,6 +518,10 @@ pub fn changes_state(prog: &HProgram, e: &HExpr) -> bool {
     walk_expr(e, &mut |n| {
         found |= match n {
             Node::Expr(HExpr { kind: HExprKind::Call(g, args), .. }) => mut_args(prog, *g, args).next().is_some(),
+            // C writing into a `mut [byte]` buffer it was lent.
+            Node::Expr(HExpr { kind: HExprKind::ExternCall(x, args), .. }) => prog.externs.get(*x).is_some_and(|f| {
+                f.params.iter().zip(args).any(|(p, a)| p.kind == CKind::BytesMut && !matches!(a.kind, HExprKind::Local(l) if own.contains(&l)))
+            }),
             Node::Expr(HExpr {
                 kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _)
                     | HExprKind::Sort(p, _) | HExprKind::Remove(p, _) | HExprKind::WriteBytes { place: p, .. },

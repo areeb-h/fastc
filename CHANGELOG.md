@@ -12,11 +12,12 @@
 - A `reduce` call (`xs.reduce(init, f)`, `par.reduce`, `par.map_reduce`,
   and a `filter`/`map` chain ending in `reduce`) whose later argument
   changes a variable an earlier argument reads (a call with a `mut`
-  argument, or an in-place method such as `xs.pop()`) now gives the
+  argument, an in-place method such as `xs.pop()`, or C writing into a
+  lent `mut [byte]` buffer) now gives the
   earlier argument's value from before the change, as every other call
   does: arguments are read left to right. Builtin calls such as
   `xs.contains(xs.pop())` also count in-place methods as changes now
-  (golden `par_argument_order`).
+  (goldens `par_argument_order`, `extern_argument_order`).
 
 ## 0.2.12 — 2026-12-20
 

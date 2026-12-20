@@ -1249,7 +1249,8 @@ syntax, result, effect or failure changes.
     from a binding, a field of one, or a literal.
   A `reduce` whose stages are all pure is still kept, as `Kept::Start`,
   when its starting value may change a variable (a call with a `mut`
-  argument, `xs.pop()` and the other in-place methods, an assignment):
+  argument, `xs.pop()` and the other in-place methods, an `extern` call
+  writing a lent `mut [byte]` buffer, an assignment):
   written order reads the source and runs the stages first, and one
   loop would run them after it (added 2026-12-20).
 - **Emitter.** `fuse.rs`: at an address the facts mark, one loop over

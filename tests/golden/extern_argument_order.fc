@@ -1,0 +1,18 @@
+# C writing into a lent `mut [byte]` buffer is a change like any other:
+# an earlier argument that reads the buffer gives its bytes from before.
+extern "sys/random.h" {
+    fn getrandom(buf: mut [byte], flags: c_uint) -> ssize_t
+}
+
+fn main() {
+    mut big: [byte] = []
+    for i in 1..81 {
+        big.push(i.to(byte))
+    }
+    mut part = big[1..79]
+    print(part.reduce(getrandom(part, 0).to(int), (a, x) => a + x.to(int)))
+    mut whole = big.map(x => x)
+    print(whole.reduce(getrandom(whole, 0).to(int), (a, x) => a + x.to(int)))
+    mut kept = big.map(x => x)
+    print(kept.filter(x => x > 40).reduce(getrandom(kept, 0).to(int), (a, x) => a + x.to(int)))
+}
