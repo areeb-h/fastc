@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.2.12 — 2026-12-19
+## 0.2.12 — 2026-12-20
 
 ### Added: `std.par`, slices P0 and P1 (ADR 0117, experimental)
 
