@@ -3,8 +3,7 @@
 - **Status:** Research note, 2026-12-20. It lists gaps; it decides
   nothing. Each item becomes part of an ADR or an amendment before it is
   built.
-- **Inputs:** ADR 0086 (decimals, Revision 2), ADR 0125 (std.xml,
-  Revisions 1–3), B9 in [next-batches](../next-batches.md), three outside
+- **Inputs:** ADR 0086 (decimals, Revision 2), ADR 0125 (std.xml), B9 in [next-batches](../next-batches.md), three outside
   reviews (2026-12-20), and the compiler as of main 378fc90a.
 
 Each gap says what exists today, what is missing, which B9 items need
@@ -97,7 +96,7 @@ the code, not assumed.
 - **Exists:** `region` blocks refuse values escaping them (O5), and
   `borrow` parameters are checked to be only read (O2b).
 - **Missing:** the same escape check for a loop variable that views a
-  reused buffer (ADR 0125 R17), with `detach()` to keep a copy.
+  reused buffer (ADR 0125 section 5), with `detach()` to keep a copy.
 - **Needs it:** 9.4, 9.8. **Work:** small to medium, reusing the region
   escape analysis.
 
@@ -110,9 +109,9 @@ the code, not assumed.
   whose loop ended normally must reach `finish()` or `close()`. Later
   uses: a ledger posting that must be balanced and committed, an
   outbox entry that must be published.
-- **Needs it:** 9.6 (ADR 0125 Revision 4 replaced the XML reader's
-  `finish()` with a `for` whose `?` covers every step, as `rows` does, so
-  XML no longer needs it). **Work:** medium. It generalizes O6 from
+- **Needs it:** 9.6 (ADR 0125 replaced the XML reader's `finish()` with
+  a `for` whose `?` covers every step, as `rows` does, so XML no longer
+  needs it). **Work:** medium. It generalizes O6 from
   one std type to types that declare the calls ending them, which needs
   syntax and an ADR (for example a `linear(finish, close)` clause after a
   std type's fields).
@@ -125,7 +124,7 @@ the code, not assumed.
   schema.
 - **Missing:** `xml.Path` as a sealed literal type whose literal is
   parsed by the path grammar when compiling, plus `params:` checked
-  against the `$names` in the literal (ADR 0125 R13).
+  against the `$names` in the literal (ADR 0125 section 3).
 - **Needs it:** 9.4. **Work:** small. Each such check is compiler-known
   today; letting std declare literal validators would be a separate,
   larger ADR.
@@ -155,7 +154,7 @@ the code, not assumed.
   direct typed decoding from derived code (`crates/check/src/derive.rs`,
   `derive/options.rs`).
 - **Missing:** an `xml(…)` clause and derived XML decoders and encoders,
-  with ADR 0125 R14's cardinality rules. Better: one format-clause
+  with ADR 0125 section 1's cardinality rules. Better: one format-clause
   framework that JSON, XML and later CSV share, so each new format
   doesn't copy the derive code.
 - **Needs it:** 9.4, 9.11 (CSV and fixed-width). **Work:** large. The
@@ -219,7 +218,7 @@ the code, not assumed.
 - **Exists:** std.par P0/P1 workers take plain values. ADR 0117 P2 is
   planned.
 - **Missing:** counted values (strings, arrays of records) in workers,
-  for parallel reconciliation (9.8) and parallel XML decoding (R16).
+  for parallel reconciliation (9.8) and parallel XML decoding (ADR 0125 X8).
   Wide decimal accumulators (ADR 0086 Revision 2) in `par.sum`.
 - **Needs it:** 9.8, X8. **Work:** large (ADR 0117 P2).
 

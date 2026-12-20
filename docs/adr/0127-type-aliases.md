@@ -31,7 +31,9 @@ export alias Handler = fn(Request) -> Response fails HttpError
 alias Index[T] = {str: [T]}
 
 fee: Amount = 2.50
-fn convert(a: Amount, r: Rate) -> Amount = (a * r).round(cents)
+fn convert(a: Amount, r: Rate) -> Amount = (a * r).round(cents).fit(18, 2)
+# a * r is decimal[30, 8]; round(cents) gives decimal[25, 2]; fit(18, 2) narrows,
+# panicking if the value has more than 16 integer digits (try_fit fails instead)
 ```
 
 - `alias NAME = TYPE` and `export alias NAME = TYPE` at the top level,

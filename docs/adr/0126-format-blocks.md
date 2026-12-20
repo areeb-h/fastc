@@ -75,7 +75,7 @@ type Order(id: Uuid, customer_name: str, note: str? = none, internal: str = "") 
 | `check: g` | `check g` |
 | `visible: [f: rule]` | `f: visible rule` |
 | `writable: [f: rule]` | `f: writable rule` |
-| `json(decimals: string)` (ADR 0086 Revision 2) | `decimals string`, or `decimals exact` |
+| `json(decimals: string)` and the other decimal options (ADR 0086 Revision 2) | `decimals string`, `decimals exact`, `decimals exponent`, combinable: `decimals string exact` |
 | `xml(root: "R")` | `root "R"` |
 | `xml(ns: "urn:…")`, `prefix: "p"` | `ns "urn:…"`, `prefix "p"` |
 | `xml(attrs: [f])` | `f: attr` or `f: attr "Name"` |

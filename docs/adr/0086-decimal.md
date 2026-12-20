@@ -347,7 +347,7 @@ After a fourth outside review (same day):
     `decimal.parse` takes no exponent.
   - Negative zero reads as zero and prints as `0.00`.
   - Whitespace follows the format: JSON allows none inside a number,
-    XML trims it (ADR 0125 R14), `decimal.parse` allows none.
+    XML trims it (ADR 0125 section 1), `decimal.parse` allows none.
 - **`fit` and `round` stated.** `fit(P, S)` panics when the value
   doesn't fit; `checked_fit` gives `none` and `try_fit` fails with
   `Inexact` or `Overflow`. `round(s)` with `s` larger than the value's
@@ -357,6 +357,27 @@ After a fourth outside review (same day):
   (`rate = 0.075` is a `float`). Still open (question 2), now with that
   recommendation; the mixed-type refusal's help will point at the
   declaration either way.
+
+After a fifth outside review (same day):
+
+- **More recoverable forms:** `try_split`, `try_allocate` and `try_sum`
+  fail with `DecimalError` where `split`, `allocate` and `sum` would
+  panic.
+- **Exponents depend on the format.** JSON numbers may use one when the
+  value is exact at the scale. XML decimal text may not, since XML
+  Schema's `decimal` has none; `decimals exponent` allows it for
+  documents that aren't schema-checked (ADR 0125 section 7). The
+  exponent's size is checked before any power of ten is computed, so
+  `1e999999999` fails at once.
+- **Format options compose:** `decimals string`, `decimals exact` and
+  `decimals exponent` may be combined (`decimals string exact`). String
+  is about how a value is written; exact and exponent are about what is
+  accepted.
+- **The suffix recommendation, made concrete:** `0.075d` would be an
+  exact decimal literal whose type is the smallest that holds it
+  (`decimal[4, 3]`), usable where no decimal type is expected. A declared
+  type still decides when there is one. This remains the owner's
+  decision (question 2).
 
 Open questions for the owner:
 
