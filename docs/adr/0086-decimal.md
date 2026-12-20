@@ -247,9 +247,51 @@ After an outside review (same day):
 - **XML.** ADR 0125's Revision 1 maps `decimal[P, S]` from element and
   attribute text, with the JSON rules.
 
+After a third outside review (same day):
+
+- **Remainder policy is stated, never assumed.** `split` and `allocate`
+  take `remainder:`, with no default, as rounding takes `mode:`:
+
+  ```fastc
+  parts = amount.split(3, remainder: First)                       # 33.34, 33.33, 33.33
+  shares = amount.allocate([3, 1, 1], remainder: LargestFraction)
+  ```
+
+  - `First` and `Last` give the leftover units (10^-S each) one at a
+    time in input order or in reverse.
+  - `LargestFraction` gives them to the largest fractional entitlements,
+    ties in input order. `LargestWeight` gives them to the largest
+    weights, ties in input order.
+  - A negative amount is split as its magnitude, then every part takes
+    the sign. A zero weight gets zero.
+  - `n <= 0`, an empty weight list, a negative weight and weights summing
+    to zero panic, naming the call; `checked_split` and
+    `checked_allocate` return `none` instead.
+  - The result has `n` (or the weights' count) parts. Parts may be zero
+    when there are more parts than units.
+- **Sums don't depend on order.** `sum` and std.par reductions add into
+  an accumulator at least 64 bits wider than the representation (128 bits
+  for P ≤ 18, 192 for P ≤ 38, 320 for P ≤ 76), so no array that fits in
+  memory can overflow it. Only the final value is checked against the
+  result type. The same input then gives the same value, or the same
+  panic, in any order and on any number of threads, and
+  `[max, max, -max].sum()` is `max`.
+- **Additions past 76 digits** are refused when compiling, like products,
+  and need a stated result type: `a.add(b, precision: 76, scale: 20)`,
+  `a.sub(…)`, or `checked_add` and `checked_sub` with the same
+  arguments. The earlier text pointing to `.fit` is withdrawn, since the
+  addition couldn't compile for `.fit` to apply.
+- **Division, exactly.** `a.div(b, scale: T, mode:)` computes
+  `a × 10^(T − Sa + Sb) ÷ b` in an integer wide enough for the
+  numerator, chosen when compiling (up to 512 bits), takes the remainder,
+  and rounds once by `mode`. The quotient's integer digits are at most
+  `(Pa − Sa) + Sb`, since the smallest nonzero `b` is 10^-Sb, so the
+  result type is `decimal[(Pa − Sa) + Sb + T, T]`. When that exceeds 76,
+  `precision:` must be given, and a quotient that doesn't fit panics
+  (`checked_div` returns `none`).
+
 Open questions for the owner:
 
-1. Should `split` and `allocate` give the remainder to the first parts
-   (proposed), to the largest weights, or let the caller choose?
+1. (Settled by the third review: the caller chooses, with no default.)
 2. Should a literal suffix be added now for decimal constants in generic
    code, or still wait for DE1's cases (Revision 1)?

@@ -1,6 +1,6 @@
 # ADR 0125: std.xml — typed decoding, paths and element views
 
-- **Status:** Proposed 2026-12-20, with *Revisions 1 and 2* (two outside
+- **Status:** Proposed 2026-12-20, with *Revisions 1 to 3* (three outside
   reviews, same day) replacing the sections they name. Nothing here is implemented;
   the examples are the intended surface and have not been compiled.
 - **Date:** 2026-12-20
@@ -598,3 +598,76 @@ document order. That needs std.par workers that take counted values
 | X8 | Parallel decoding (R16) and further speed work |
 
 Full XPath, XSLT, editing documents in place and DTD processing stay out.
+
+## Revision 3 (2026-12-20, after a third outside review)
+
+### R17. Streamed items don't outlive their iteration
+
+A reader reuses its buffer, so an item is a view valid only during its
+own pass through the loop body. The checker refuses storing one, pushing
+it, returning it, capturing it in a function value or keeping it past the
+iteration, using the escape rules of `region` blocks (O5). Keeping it
+needs `item.detach()`, which copies the subtree, or decoding it into a
+record:
+
+```fastc
+mut kept = []
+for item in reader {
+    kept.push(item)              # refused: `item` is valid only in this iteration
+    kept.push(item.detach())     # a copy of its own
+}
+reader.finish()?
+```
+
+### R18. `finish()` checks the document; it doesn't make processing atomic
+
+`finish()` proves the whole document was well-formed. It doesn't undo
+effects the loop already had. Work that must not happen for a bad file
+goes in a transaction that ends after `finish()`, which the guide's
+recipe shows:
+
+```fastc
+transaction db as tx {
+    reader = xml.read_file(path, query, ns: ns)?
+    for item in reader {
+        entry: Entry = item.decode()?
+        insert_entry(tx, entry)?
+    }
+    reader.finish()?
+}
+```
+
+For files too large for one transaction, the recipe stages rows into a
+table marked by import, then publishes the import in one short
+transaction after `finish()`.
+
+### R19. Namespaces survive detaching; attributes compare by expanded name
+
+- `detach()` copies the namespace bindings in scope at the element,
+  including inherited ones, onto the copy's root. A re-read of a tag in
+  a detached or selected subtree resolves prefixes from those bindings.
+- Two attributes with the same namespace URI and local name are
+  `Malformed`, whatever their prefixes (XML Namespaces 1.0, section 6.3).
+- Both are X1 acceptance tests.
+
+### R20. Path work is budgeted and tested against adversarial input
+
+- Each evaluation counts the nodes it visits, predicates included.
+  Past `Limits.path_work` (default: 4 × nodes in the document) it fails
+  with `LimitExceeded`.
+- `//` visits each node once and yields it once, even when several
+  steps could reach it.
+- Predicates test one node's attributes or direct children only, so one
+  predicate costs at most that node's attributes plus children.
+- X3's acceptance includes adversarial documents (deep nesting, wide
+  siblings, many attributes) whose evaluation time is linear in their
+  size.
+
+### R21. Numeric predicates are strict
+
+R12's "the predicate is false for that node" is withdrawn. Comparing a
+node that isn't a decimal number with a number is `InvalidValue`, naming
+the path and the node, so a payment with a malformed amount can't drop
+out of `//Payment[Amount > 10000.50]` unnoticed. A query that should
+skip such nodes says so by filtering first, with a typed getter in
+`filter`.
