@@ -28,14 +28,14 @@ fn main() {
     print(f3(k: 0, xs: b, j: parse("") catch _e {
         b = b.map(x => x * 10)
         0
-    }), b)
+        }), b)
     mut c = [1, 2, 3].map(x => x + 1)
     print(f3(k: 0, xs: c, j: parse("") catch _e {
         for i in 0..100 {
             c.push(i)
         }
         0
-    }), c.count())
+        }), c.count())
     mut d = Box(xs: [1, 2, 3].map(x => x + 1), k: 0)
     e = Box(...d, k: parse("") catch _e {
         d = Box(xs: [100, 200, 300].map(x => x + 1), k: 1)
@@ -47,7 +47,7 @@ fn main() {
     print(g.total(j: parse("") catch _e {
         g = Box(xs: [100].map(x => x), k: 1)
         0
-    }, k: 0), g.k)
+        }, k: 0), g.k)
 }
 
 fn total(b: Box, k: int, j: int) -> int = b.xs.sum() + k + j
