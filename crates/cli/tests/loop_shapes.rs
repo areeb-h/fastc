@@ -255,6 +255,11 @@ fn nest_facts_skip_arrays_the_outer_body_declares() {
     let src = |len: &str| format!("fn main() {{\n    n = 4\n    mut total = 0\n    for i in 0..n {{\n        mut row = [0].repeat({len})\n        for c in 0..n {{\n            row[c] = i\n        }}\n        total += row.sum()\n    }}\n    print(total)\n}}\n");
     let fits = program(&dir, "fits", &src("n"));
     let short = program(&dir, "short", &src("n - 1"));
+    // No nest: the inner loop keeps its own guard and its copy without checks.
+    let c = c_of(&fits, &[], &cache);
+    let main = function(&c, "main");
+    assert!(main.contains("int64_t *restrict") && main.contains("FC_PROVEN(FC_LIVE(row"), "{main}");
+    assert_eq!(main.matches("fc_idx(FC_LIVE(row").count(), 1, "checked only in the fallback: {main}");
     for cc in compilers() {
         for debug in [false, true] {
             let run = |path: &str| {

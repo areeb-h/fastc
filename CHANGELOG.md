@@ -7,8 +7,8 @@
 - A loop nest whose outer body declares an array that an inner loop
   indexes (`for i in 0..n { mut row = [0].repeat(n); for c in 0..n {
   row[c] = i } }`) builds again: 0.2.12 generated C that named the array
-  before its declaration, and the C compiler rejected it. Such indices keep
-  the inner loop's own bounds test (ADR 0124 section 1).
+  before its declaration, and the C compiler rejected it. Such an inner
+  loop keeps its own bounds test, as in 0.2.11 (ADR 0124 section 1).
 
 ## 0.2.12 — 2026-12-20
 

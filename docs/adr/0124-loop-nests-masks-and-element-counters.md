@@ -57,12 +57,13 @@ extreme at the four corners. The guard evaluates each index at
 at both ends of `k`, and each `+ - *` node of it, so the copy computes
 them without checks (`FC_PROVEN_OP`). Inside the copy, inner loops run
 without their own guards. Under `all` the nest guard is dropped (sabotage).
-Every array those indices name is declared before the nest: one the outer
-body declares (`mut row = [0].repeat(n)`) doesn't exist where the guard
-runs, so its indices keep the inner loop's own guard. 0.2.12 left that
-rule out and generated C naming the array before its declaration, which
-the C compiler rejected (golden `loop_inner_array`, `loop_shapes.rs`'s
-`nest_facts_skip_arrays_the_outer_body_declares`).
+No nest is formed when an inner loop's own copy would trust an array the
+outer body declares (`mut row = [0].repeat(n)`): it doesn't exist where
+the nest's guard runs, so the nest could only check it at every index,
+and the inner loop keeps its own guard and copy instead, as in 0.2.11.
+0.2.12 left that rule out and generated C naming the array before its
+declaration, which the C compiler rejected (golden `loop_inner_array`,
+`loop_shapes.rs`'s `nest_facts_skip_arrays_the_outer_body_declares`).
 
 A nest isn't formed when an inner loop has masked indices or element
 counters (decisions 3, 4): its own copy would elide more.
