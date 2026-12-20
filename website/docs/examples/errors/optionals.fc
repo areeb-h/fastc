@@ -1,0 +1,19 @@
+type User(id: int, name: str, email: str?)
+
+fn find(users: [User], id: int) -> User? = users.find(it.id == id)
+
+fn email_domain(users: [User], id: int) -> str? {
+    u = find(users, id)?                 # `?` on an optional passes `none` up
+    e = u.email?
+    (_, domain) = e.split_once("@")?
+    domain
+}
+
+fn main() {
+    users = [User(1, "ada", "ada@example.org"), User(2, "alan", none)]
+    print(email_domain(users, 1) catch "no domain")
+    print(email_domain(users, 2) catch "no domain")
+    print(email_domain(users, 9) catch "no domain")
+    nick: str? = none
+    print(nick catch "anonymous")
+}

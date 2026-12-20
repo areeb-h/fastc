@@ -1,0 +1,38 @@
+fn main() {
+    # `for` over a range: `a..b` stops before b, `a..=b` includes it
+    mut total = 0
+    for i in 1..=5 do total += i
+    print("sum 1..=5:", total)
+
+    # `if` is a statement, or an expression with `then` and `else`
+    parity = if total % 2 == 0 then "even" else "odd"
+    if total > 10 {
+        print("big and {parity}")
+    } else {
+        print("small")
+    }
+
+    # `while`, `break` and `continue`
+    mut n = 27
+    mut steps = 0
+    while n != 1 {
+        n = if n % 2 == 0 then n // 2 else 3 * n + 1
+        steps += 1
+    }
+    print("27 reaches 1 in", steps, "steps")
+
+    for i in 0..20 {
+        if i % 3 != 0 {
+            continue
+        }
+        if i > 10 {
+            break
+        }
+        print("multiple of three:", i)
+    }
+
+    # `for` over an array, with or without the index
+    for (i, word) in ["zero", "one", "two"].enumerate() {
+        print(i, word)
+    }
+}

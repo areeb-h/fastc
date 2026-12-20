@@ -1,0 +1,96 @@
+{
+  "_about": "One-line descriptions, written for these docs, of std exports that have no doc comment in the shipped source. build.py fails if an export has neither.",
+  "io": {
+    "InputError": "Why standard input couldn't be read: a limit outside 0 to 1 MiB (`InputInputInvalidLimit`), more input than the limit (`InputTooLarge`), or input that isn't UTF-8 (`InputInputInvalidUtf8`).",
+    "read_stdin_text": "All of standard input as text, failing rather than truncating when it is longer than `max` bytes or isn't UTF-8."
+  },
+  "http": {
+    "Request": "A request as a handler sees it: method, path, query, headers and body. It isn't `Log` or `Data`, so it can't be logged or encoded whole.",
+    "Response": "What a handler answers: a status, headers and a body. Usually made with `text`, `json`, `problem` or `redirect`.",
+    "text": "A plain-text response with `status` and `body`.",
+    "post": "A route answering POST requests to `pattern`, as `get` does for GET.",
+    "put": "A route answering PUT requests to `pattern`, as `get` does for GET.",
+    "patch": "A route answering PATCH requests to `pattern`, as `get` does for GET.",
+    "delete": "A route answering DELETE requests to `pattern`, as `get` does for GET.",
+    "query": "A route answering QUERY requests (a GET with a body) to `pattern`, as `get` does for GET.",
+    "problem": "An `application/problem+json` response (RFC 9457) with `status`, `title`, an optional `detail` and the request's ID."
+  },
+  "html": {
+    "Html": "A fragment of escaped HTML. Only this module's functions make one, so text never becomes markup.",
+    "text": "`value` as HTML text, with `<`, `>`, `&` and quotes escaped.",
+    "render": "The markup of a fragment, as a string to send.",
+    "fragment": "Several fragments one after another.",
+    "h1": "An `<h1>` heading holding `value` as text.",
+    "h2": "An `<h2>` heading holding `value` as text.",
+    "p": "A `<p>` paragraph holding `value` as text.",
+    "div": "A `<div>` around `children`.",
+    "main_content": "A `<main>` element around `children`.",
+    "section": "A `<section>` around `children`.",
+    "strong": "A `<strong>` element holding `value` as text.",
+    "page": "A complete HTML document with `title` and `body`.",
+    "HtmlUrlError": "A URL `local_url` refused: not a path on this site.",
+    "local_url": "`value` as a URL for links and images, if it is a path on this site: authority-relative paths (`//host`), backslashes and control characters are refused.",
+    "link": "An `<a>` link to a local URL, with `label` as its text.",
+    "image": "An `<img>` from a local URL, with `alt` text.",
+    "container": "A `<div>` around `children`, with an optional `class` and `id`.",
+    "footer": "A `<footer>` around `children`.",
+    "nav": "A `<nav>` around `children`.",
+    "aside": "An `<aside>` around `children`.",
+    "article": "An `<article>` around `children`.",
+    "span": "A `<span>` holding `value` as text.",
+    "list_item": "An `<li>` around `children`.",
+    "unordered_list": "A `<ul>` with one `<li>` per item.",
+    "UiAttr": "An attribute for the view builder, checked and escaped. Used by compiler-generated view code.",
+    "UiBuilder": "The balanced, checked markup builder that compiler-generated view code writes through.",
+    "view_html": "A rendered view as an `Html` fragment, to place in a page.",
+    "render_view": "A rendered view's markup as a string.",
+    "ui_builder": "An empty view builder. Used by compiler-generated view code.",
+    "ui_flag": "A boolean attribute (written only when `on`). Used by compiler-generated view code.",
+    "ui_int": "An attribute with a number value. Used by compiler-generated view code.",
+    "ui_url": "An attribute holding a local URL. Used by compiler-generated view code.",
+    "ui_open": "Opens an allowed element with its attributes. Used by compiler-generated view code.",
+    "ui_void": "Writes an allowed element that has no children. Used by compiler-generated view code.",
+    "ui_close": "Closes the element opened last. Used by compiler-generated view code.",
+    "ui_finish": "The finished view, once every element is closed. Used by compiler-generated view code.",
+    "ui_str_state": "A text state value from the page's query, or `initial`. Used by compiler-generated view code.",
+    "ui_int_state": "A number state value from the page's query, or `initial`. Used by compiler-generated view code.",
+    "ui_bool_state": "A true/false state value from the page's query, or `initial`. Used by compiler-generated view code.",
+    "ui_client_view": "The client view's name from the browser build's input. Used by compiler-generated view code.",
+    "ui_client_query": "The query part of the browser build's input. Used by compiler-generated view code.",
+    "ui_param_int": "A client view's number parameter, as its root wrote it. Used by compiler-generated view code.",
+    "ui_param_bool": "A client view's true/false parameter, as its root wrote it. Used by compiler-generated view code."
+  },
+  "log": {
+    "debug": "Writes a `debug` event: `message` with its `{holes}` as fields, and an optional `event` name. Off at the default level.",
+    "info": "Writes an `info` event: `message` with its `{holes}` as fields, and an optional `event` name.",
+    "warn": "Writes a `warn` event: `message` with its `{holes}` as fields, and an optional `event` name.",
+    "error": "Writes an `error` event: `message` with its `{holes}` as fields, and an optional `event` name."
+  },
+  "sql": {
+    "Value": "One SQL value, for `run` and `query` with a literal statement and for results whose shape is known only at run time."
+  },
+  "uuid": {
+    "url": "The RFC 9562 namespace for URLs, for `v3` and `v5`.",
+    "oid": "The RFC 9562 namespace for ISO object identifiers, for `v3` and `v5`.",
+    "x500": "The RFC 9562 namespace for X.500 names, for `v3` and `v5`.",
+    "is_nil": "Whether `u` is the nil UUID, all zero bits.",
+    "is_max": "Whether `u` is the max UUID, all one bits."
+  },
+  "time": {
+    "Weekday": "A day of the week.",
+    "nanoseconds": "A duration of `n` nanoseconds.",
+    "microseconds": "A duration of `n` microseconds.",
+    "milliseconds": "A duration of `n` milliseconds.",
+    "seconds": "A duration of `n` seconds.",
+    "minutes": "A duration of `n` minutes.",
+    "hours": "A duration of `n` hours.",
+    "minus": "`a` less `b`.",
+    "from_unix_seconds": "The time `s` seconds after 1970-01-01T00:00:00Z.",
+    "from_unix_millis": "The time `ms` milliseconds after 1970-01-01T00:00:00Z."
+  },
+  "net": {
+    "NetError": "Why a socket call failed: each common errno has a case, and `Other(code)` carries the rest.",
+    "Event": "One readiness event from a poller: the socket's token and whether it is readable, writable or hung up.",
+    "poller": "A new readiness poller (epoll), closed when dropped."
+  }
+}

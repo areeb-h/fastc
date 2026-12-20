@@ -1,0 +1,25 @@
+# docs: run | Durations, RFC 3339 text, UTC calendar fields and a monotonic stopwatch.
+import std.time.{parse, seconds, minutes, milliseconds, monotonic, elapsed, from_unix_seconds, TimeError}
+
+fn main() fails TimeError {
+    d = minutes(90).plus(seconds(3)).plus(milliseconds(500))
+    print(d.text(), d.as_millis(), d.as_seconds())
+
+    t = parse("2026-12-15T18:43:58.794+02:00")?
+    print(t.rfc3339(), t.unix_seconds())
+    f = t.utc()
+    print(f.year, f.month, f.day, f.hour, t.weekday())
+    later = t.plus(minutes(30))
+    print(later.since(t).text(), from_unix_seconds(0).rfc3339())
+
+    start = monotonic()                      # for measuring: never goes back
+    mut n = 0
+    for i in 0..100000 do n += i
+    print(n, elapsed(start).as_millis() >= 0)
+
+    fallback = parse("2026-12-15 18:43:58") catch e {
+        print("refused:", e)
+        t
+    }
+    print(fallback == t)
+}
