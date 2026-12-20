@@ -125,7 +125,11 @@ sections:
   and `SIGBUS`, which the main thread's guard handles. A pool thread
   never calls `fc_stack_guard_init` (one static alternate stack, for the
   main thread). If its alternate stack can't be set, the two signals stay
-  blocked and a fault takes its default action. An overflow ends the
+  blocked and a fault takes its default action. Pool threads have
+  glibc's one-page guard, so on Linux every program and the runtime are
+  compiled with `-fstack-clash-protection`: a frame larger than a page
+  is probed page by page and faults on the guard rather than past it.
+  GCC on Ubuntu enables the flag by default; Clang does not. An overflow ends the
   program when it happens: unlike a panic or an error, it isn't ordered
   by index, so at several threads a lower index's failure that hasn't
   happened yet is never reported. Programs without `std.par` compile

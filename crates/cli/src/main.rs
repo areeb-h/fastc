@@ -784,6 +784,18 @@ fn resolve_optimization_flag(value: Result<&str, &env::VarError>, default: bool,
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn stack_hardening_in_every_mode() {
+    for mode in [Mode::Release, Mode::Debug, Mode::Fast] {
+        let flags = cflags(mode);
+        let runtime = runtime_build::runtime_cflags(mode);
+        for flag in ["-fstack-protector-strong", "-fstack-clash-protection"] {
+            assert!(flags.contains(&flag) && runtime.contains(&flag), "{flag} missing");
+        }
+    }
+}
+
+#[test]
 fn optimization_policy_matrix() {
     for canonical in [false, true] {
         for default in [false, true] {
@@ -808,7 +820,12 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
     let mut f = vec!["-std=gnu11", "-ffp-contract=off"];
     if let Some(flag) = target_cpu_flag() { f.push(flag); }
     if cfg!(target_os = "linux") {
-        f.extend(["-fstack-protector-strong", "-fPIE"]);
+        // Stack clash protection probes each page of a large frame, so a
+        // frame bigger than a thread's guard page faults on the guard
+        // instead of reaching the memory beyond it: std.par's pool
+        // threads have glibc's one-page guard (ADR 0117). GCC on Ubuntu
+        // enables it by default; Clang and other GCC builds do not.
+        f.extend(["-fstack-protector-strong", "-fstack-clash-protection", "-fPIE"]);
     }
     match mode {
         Mode::Release => {

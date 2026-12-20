@@ -41,6 +41,15 @@
   loop, and GCC rejected the C (0.2.11 and 0.2.12; Clang was unaffected).
   The hint now follows the `if` (golden `loop_inclusive_ivdep`).
 
+### Changed
+
+- On Linux, programs and the runtime are compiled with
+  `-fstack-clash-protection`, so a stack frame larger than a page
+  faults on the thread's guard page instead of passing it. GCC on
+  Ubuntu already did this; Clang and other GCC builds did not. This
+  matters most on std.par's pool threads, whose guard is one page
+  (ADR 0117).
+
 ## 0.2.12 — 2026-12-20
 
 ### Added: `std.par`, slices P0 and P1 (ADR 0117, experimental)

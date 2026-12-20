@@ -39,7 +39,7 @@ pub(crate) fn runtime_for(c: &str, mode: Mode) -> Result<(Vec<PathBuf>, PathBuf)
 /// Unpack the embedded runtime once and compile it once per mode.
 // Only generated-code feature defines are excluded. Keep every other flag,
 // including sanitizers, debug, strict warnings and future unknown flags.
-fn runtime_cflags(mode: Mode) -> Vec<&'static str> {
+pub(crate) fn runtime_cflags(mode: Mode) -> Vec<&'static str> {
     cflags(mode).into_iter().filter(|flag| !matches!(*flag,
         "-DFC_SYMBOLIC" | "-DFC_PREDICATE" | "-DFC_SIMD" |
         "-DFC_SIMD_WIDE" | "-DFC_SIMD_MAX" | "-DFC_SIMD_MASK" |
