@@ -22,7 +22,7 @@ fn names
   same: owned; escapes: returned at line 42; aliases m, v; mutated; uses 41, 41 last
   last use line 38 of k: proven, `k` isn't used again
   last use line 38 of v: proven, `v` isn't used again
-  last use line 41 of same: not moved, `same` occurs more than once in the statement
+  last use line 41 of same: not moved, `same` occurs more than once in the statement, or in the one holding it
   last use line 42 of m: proven, `m` isn't used again
 fn main
   a: owned; aliases b, ys, kept, b1, b2; uses 47, 48 last
@@ -55,7 +55,7 @@ fn main
   last use line 65 of acc: not moved, the use is in a loop `acc` isn't defined in
   last use line 71 of vs: not moved, the loop at line 68 iterates `vs`
   last use line 77 of tag: not moved, line 73 binds a value read from `tag`
-  last use line 79 of w: not moved, `w` occurs more than once in the statement
+  last use line 79 of w: not moved, `w` occurs more than once in the statement, or in the one holding it
   last use line 80 of ys: proven, `ys` isn't used again
   last use line 81 of b1: not moved, `b1` isn't a string, array or map of plain values
   last use line 83 of files: not moved, `files` isn't a string, array or map of plain values

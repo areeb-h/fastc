@@ -48,4 +48,4 @@ fn main
   b: owned; aliases xs; uses 83 last
   loop line 80: snapshot kept, it reads a value that isn't a binding or a field of one
   last use line 83 of b: not moved, `b` isn't a string, array or map of plain values
-  last use line 83 of xs: not moved, `xs` occurs more than once in the statement
+  last use line 83 of xs: not moved, `xs` occurs more than once in the statement, or in the one holding it
