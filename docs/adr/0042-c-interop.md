@@ -168,7 +168,8 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-20. extern blocks in the repository: 48 (the self-hosting drivers'
+As of 2026-12-20. extern blocks in the repository: 48, not counting the
+website's documentation examples under `website/` (the self-hosting drivers'
 `read`, ADR 0071, was replaced by std.fs; `tests/golden/err_mut_params.fc`'s
 `abs` checks that a C call is untouched by ADR 0073's `mut` arguments;
 `std/fs.fc` and `std/process.fc`, ADR 0074, are the 35th and 36th;

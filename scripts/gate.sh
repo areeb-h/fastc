@@ -199,8 +199,9 @@ hygiene() {
     done
     # Calling C is where fastc's guarantees end (ADR 0042), so the number of
     # extern blocks is counted here and the ADR quotes this count.
-    # Tracked files only, so stray checkouts under the tree don't count.
-    externs=$(git ls-files -z '*.fc' | xargs -0 cat | grep -c '^extern "' || true)
+    # Tracked files only, so stray checkouts under the tree don't count, and
+    # not the website's documentation examples and their published copies.
+    externs=$(git ls-files -z '*.fc' ':!website/' | xargs -0 cat | grep -c '^extern "' || true)
     quoted=$(grep -oiE 'extern blocks in the repository: [0-9]+' docs/adr/0042-c-interop.md | grep -oE '[0-9]+$')
     echo "extern blocks: $externs"
     [ "$externs" = "$quoted" ] || { echo "ADR 0042 quotes $quoted extern blocks in the repository, but there are $externs"; exit 1; }
