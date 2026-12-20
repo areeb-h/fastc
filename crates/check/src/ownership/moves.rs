@@ -24,7 +24,10 @@ pub enum NoMove {
     Iterated(usize),
     /// An `if let`, `match` or `catch` binds a value read from it, at this line.
     Bound(usize),
-    /// It occurs more than once in the statement.
+    /// It occurs more than once in the statement, or also in a statement
+    /// whose expression holds this one (a `catch` handler's or a block
+    /// arm's statements run while that expression is still being
+    /// evaluated, and it may read the local after them).
     Occurrences,
     /// The use is in a loop the local isn't defined in.
     Loop,
@@ -60,7 +63,7 @@ pub fn movable_type(ty: &Ty) -> bool {
     matches!(ty, Ty::Str | Ty::Array(_) | Ty::Map(..)) && plain(ty)
 }
 
-pub(super) fn facts(prog: &HProgram, f: &HFn, uses: &[Use], definitions: &[Definition]) -> Vec<MoveFact> {
+pub(super) fn facts(prog: &HProgram, f: &HFn, uses: &[Use], definitions: &[Definition], holders: &[Vec<usize>]) -> Vec<MoveFact> {
     let borrowed = borrowed(f);
     let in_place = mut_arg_addresses(prog, f);
     uses.iter().filter(|u| u.last && u.address != 0 && f.locals[u.local].ty.needs_drop()).map(|u| {
@@ -75,7 +78,8 @@ pub(super) fn facts(prog: &HProgram, f: &HFn, uses: &[Use], definitions: &[Defin
             Some(NoMove::Definition)
         } else if let Some(why) = borrowed[u.local].clone() {
             Some(why)
-        } else if uses.iter().filter(|o| o.local == u.local && o.stmt == u.stmt).count() > 1 {
+        } else if uses.iter().filter(|o| o.local == u.local && o.stmt == u.stmt).count() > 1
+            || uses.iter().any(|o| o.local == u.local && holders[u.stmt].contains(&o.stmt)) {
             Some(NoMove::Occurrences)
         } else if u.loop_id.is_some() && defs().any(|d| d.loop_id != u.loop_id) {
             Some(NoMove::Loop)

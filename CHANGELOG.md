@@ -18,6 +18,10 @@
   does: arguments are read left to right. Builtin calls such as
   `xs.contains(xs.pop())` also count in-place methods as changes now
   (goldens `par_argument_order`, `extern_argument_order`).
+- A local bound in a block inside an argument (a `catch` handler, a
+  block arm) is no longer moved there when another operand of the same
+  expression reads it too: `total(d, f() catch _ { ys = d; ys.count() })`
+  keeps `d` for the call (golden `move_in_argument_block`).
 
 ## 0.2.12 — 2026-12-20
 

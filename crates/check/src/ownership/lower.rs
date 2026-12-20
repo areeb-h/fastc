@@ -73,6 +73,14 @@ pub(super) struct Lower<'a> {
     pub definitions: Vec<Definition>,
     /// Each `for` over an array, with its statement's pre-order index.
     pub array_loops: Vec<(usize, &'a HStmt)>,
+    /// For each statement, by pre-order index, the statements whose own
+    /// expression holds it (a `catch` handler's or a block arm's, at any
+    /// depth): those are still being evaluated while it runs.
+    pub holders: Vec<Vec<usize>>,
+    /// The holders of the code being lowered, and whether it is inside the
+    /// current statement's own expression.
+    held_by: Vec<usize>,
+    in_expr: bool,
     stmt: usize,
     next_stmt: usize,
     occurrence: usize,
@@ -89,7 +97,7 @@ pub(super) struct Lower<'a> {
 impl<'a> Lower<'a> {
     pub fn new(f: &'a HFn, budget: &'a Budget) -> Self {
         Self {
-            budget, uses: Vec::new(), definitions: Vec::new(), array_loops: Vec::new(), stmt: 0, next_stmt: 0,
+            budget, uses: Vec::new(), definitions: Vec::new(), array_loops: Vec::new(), holders: Vec::new(), held_by: Vec::new(), in_expr: false, stmt: 0, next_stmt: 0,
             occurrence: 0, line: f.line, depth: 0, loops: Vec::new(), next_loop: 0, attempts: 0, error: None,
         }
     }
@@ -151,8 +159,14 @@ impl<'a> Lower<'a> {
             return nothing();
         }
         let saved = (self.stmt, self.occurrence, self.line);
+        let held = self.held_by.len();
+        if self.in_expr {
+            self.held_by.push(self.stmt);
+        }
+        let was_in_expr = std::mem::replace(&mut self.in_expr, false);
         self.stmt = self.next_stmt;
         self.next_stmt += 1;
+        self.holders.push(self.held_by.clone());
         self.occurrence = 0;
         self.line = s.line;
         if matches!(s.kind, HStmtKind::ForArray { .. }) {
@@ -160,6 +174,8 @@ impl<'a> Lower<'a> {
         }
         let node = self.stmt_kind(&s.kind);
         (self.stmt, self.occurrence, self.line) = saved;
+        self.held_by.truncate(held);
+        self.in_expr = was_in_expr;
         self.depth -= 1;
         node
     }
@@ -269,10 +285,12 @@ impl<'a> Lower<'a> {
         if !self.enter() {
             return nothing();
         }
+        let was_in_expr = std::mem::replace(&mut self.in_expr, true);
         let node = match &e.kind {
             HExprKind::Local(id) => self.use_at(*id, e as *const HExpr as usize),
             kind => self.expr_kind(kind),
         };
+        self.in_expr = was_in_expr;
         self.depth -= 1;
         node
     }

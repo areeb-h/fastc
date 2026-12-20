@@ -923,6 +923,14 @@ Deviations from "O3 as accepted":
   source in that statement rejects the move (`Occurrences`). So a view
   can't coexist with a move of its source. Array and string slices
   (`fc_arr_slice`, `fc_str_slice`) hold a count of their own.
+- **Statements inside an argument** (added 2026-12-20). A `catch`
+  handler's or a block arm's statements run while the expression that
+  holds them is still being evaluated, and the C may read that
+  expression's other operands after them. So a use of the local in a
+  statement whose expression holds the last use's statement, at any
+  depth, also rejects the move (`Occurrences`): in
+  `total(d, f() catch _ { ys = d; ys.count() })`, `ys = d` doesn't
+  move `d`, which the call reads afterwards.
 - **Flags.** A debug flag is declared for each local with a proven
   fact, including those whose proven use isn't a take, such as
   `xs.count()`. It costs nothing in release builds.

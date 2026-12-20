@@ -96,7 +96,7 @@ pub fn no_move_reason(f: &HFn, m: &MoveFact) -> String {
         Some(NoMove::Definition) => format!("`{name}` gets a value other than by `let` or assignment"),
         Some(NoMove::Iterated(line)) => format!("the loop at line {line} iterates `{name}`"),
         Some(NoMove::Bound(line)) => format!("line {line} binds a value read from `{name}`"),
-        Some(NoMove::Occurrences) => format!("`{name}` occurs more than once in the statement"),
+        Some(NoMove::Occurrences) => format!("`{name}` occurs more than once in the statement, or in the one holding it"),
         Some(NoMove::Loop) => format!("the use is in a loop `{name}` isn't defined in"),
         Some(NoMove::MutArgument) => format!("`{name}` is given to a `mut` parameter, which changes it in place"),
     }
