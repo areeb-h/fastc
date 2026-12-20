@@ -1,0 +1,21 @@
+type Complex(re: float, im: float)
+
+fn add(a: Complex, b: Complex) -> Complex = Complex(a.re + b.re, a.im + b.im)
+fn mul(a: Complex, b: Complex) -> Complex = Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
+fn neg(a: Complex) -> Complex = Complex(-a.re, -a.im)
+
+fn sum[T: Add](xs: [T], zero: T) -> T {
+    mut total = zero
+    for x in xs {
+        total += x
+    }
+    total
+}
+
+fn main() {
+    i = Complex(0.0, 1.0)
+    mut z = Complex(1.0, 1.0)
+    z = z * z + i
+    print(z, -(z + Complex(1.0, 0.0)), i * i == Complex(-1.0, 0.0))
+    print(sum([z, i], Complex(0.0, 0.0)), sum([1, 2, 3], 0))
+}

@@ -52,7 +52,7 @@ done
 # and committed): every version's pages, without the generator's sources.
 cp -R ../docs public/docs
 rm -rf public/docs/_source
-for page in index.html latest/index.html versions.json v0.2.12/index.html v0.2.12/search-index.js; do
+for page in index.html latest/index.html versions.json v0.2.12/index.html v0.2.12/search-index.js next/index.html next/search-index.js; do
  test -s "public/docs/$page"
 done
 

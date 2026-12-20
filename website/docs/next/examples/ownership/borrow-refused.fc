@@ -1,0 +1,13 @@
+fn longest(xs: borrow [str]) -> str {
+    mut best = ""
+    for x in xs {
+        if x.count() > best.count() {
+            best = x
+        }
+    }
+    best
+}
+
+fn main() {
+    print(longest(["a", "abc", "ab"]))
+}

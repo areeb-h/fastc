@@ -1,0 +1,8 @@
+[package]
+name = "library"
+version = "0.1.0"
+
+[dependencies]
+
+[database.main]
+migrations = "migrations/main"

@@ -1,0 +1,19 @@
+# docs: run | Name-based UUIDs are the same everywhere; v7 ones sort by when they were made.
+import std.uuid.{Uuid, UuidError, v4, v5, v7, dns, parse, nil}
+
+fn admin() -> Uuid = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"   # read when compiling
+
+fn main() fails UuidError {
+    site = v5(dns(), "example.com")
+    print(site, site.version())
+    a = v7()
+    b = v7()
+    print(a < b, a.version(), v4().version())
+    u = parse("6BA7B810-9DAD-11D1-80B4-00C04FD430C8")?
+    print(u == admin(), u.urn(), nil().is_nil())
+    bad = parse("not-a-uuid") catch e {
+        print("refused:", e)
+        nil()
+    }
+    print(bad.bytes().count())
+}

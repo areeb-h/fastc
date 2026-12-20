@@ -1,0 +1,11 @@
+const LIMIT = 3
+const RATE: float = 0.25
+const GREETING = "hello"
+const DOUBLE_LIMIT = LIMIT * 2
+
+fn main() {
+    for i in 0..LIMIT {
+        print(GREETING, i, i.to_float() * RATE)
+    }
+    print(DOUBLE_LIMIT)
+}

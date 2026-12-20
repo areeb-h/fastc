@@ -1,0 +1,12 @@
+# docs: run | Hashes, an HMAC, hex and a constant-time comparison.
+import std.crypto
+import std.crypto.{CryptoError}
+
+fn main() fails CryptoError {
+    print(crypto.hex(crypto.sha256("abc")))
+    print(crypto.hex(crypto.hmac_sha256("key".bytes(), "The quick brown fox jumps over the lazy dog".bytes())))
+    print(crypto.hex(crypto.blake2b("abc", size: 16)?))
+    print(crypto.same("token-a", "token-a"), crypto.same("token-a", "token-b"))
+    print(crypto.unhex("cafe") catch [], crypto.unhex("xyz") catch [])
+    print(crypto.random_bytes(16).count())
+}

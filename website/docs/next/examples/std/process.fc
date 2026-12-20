@@ -1,0 +1,16 @@
+# docs: run args=--port,9000,--verbose,notes.txt | Read the program's arguments and environment, and options into a record.
+import std.process
+import std.process.{OptionError}
+
+type Options(port: int = 8080, verbose: bool = false, tag: [str] = [], args: [str] = [])
+
+fn main() fails OptionError {
+    print(process.args() catch [])
+    home = process.env("HOME") catch none
+    print("HOME is set:", (home catch "") != "")
+    o: Options = process.options()?
+    print(o.port, o.verbose, o.args)
+    t: Options = process.options_from(["--tag", "a", "--tag=b", "--", "--not-an-option"])?
+    print(t.tag, t.args)
+    print(process.usage[Options]("app"))
+}
