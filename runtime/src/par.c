@@ -230,8 +230,12 @@ int fc_par_started(void) {
     return n;
 }
 
+/* fc_par_fork forks only before any pool thread exists, so the child may
+ * start its own pool: one its parent tried and couldn't start doesn't
+ * stop it. */
 void fc_par_forked_child(void) {
     if (!config.given) config.threads = 1;
+    pool.tried = false;
 }
 
 _Static_assert(sizeof(pid_t) == sizeof(int), "fc_par_fork returns a pid_t as an int");
@@ -399,8 +403,13 @@ static void fc_par_start(void) {
         pthread_t t;
         int e = pthread_create(&t, NULL, fc_par_thread, (void *)(uintptr_t)pool.generation);
         if (e != 0) {
+            /* pthread_create's three errors, named without strerror, which
+             * other threads of the program may be calling. */
+            const char *why = e == EAGAIN ? "Resource temporarily unavailable"
+                            : e == EPERM ? "Operation not permitted"
+                            : e == EINVAL ? "Invalid argument" : "unknown error";
             fprintf(stderr, "std.par couldn't start thread %d of %d (%s), so it runs on %d\n",
-                    i + 1, config.threads, strerror(e), i);
+                    i + 1, config.threads, why, i);
             break;
         }
         pthread_detach(t);

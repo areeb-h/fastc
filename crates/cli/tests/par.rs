@@ -347,41 +347,130 @@ fn main() {
     }
 }
 
-/// A thread the pool can't start (a memory limit) doesn't end the program:
-/// the pool runs on the threads it has, or on the calling thread alone
-/// when it has none, says so once on stderr, and gives the same answer.
+/// `pthread_create` for a test: in the process that first loaded it, it
+/// fails with EAGAIN once `SHIM_OK` threads have started; in a forked child
+/// it always succeeds, and appends the child's pid to `SHIM_LOG`.
+const SHIM: &str = r#"#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+static pid_t first;
+static int started;
+__attribute__((constructor)) static void shim_init(void) { first = getpid(); }
+int pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *arg) {
+    int (*real)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *) = dlsym(RTLD_NEXT, "pthread_create");
+    if (getpid() == first) {
+        const char *ok = getenv("SHIM_OK");
+        if (ok && started >= atoi(ok)) return EAGAIN;
+        started++;
+    } else {
+        const char *log = getenv("SHIM_LOG");
+        FILE *out = log ? fopen(log, "a") : NULL;
+        if (out) { fprintf(out, "%d\n", (int)getpid()); fclose(out); }
+    }
+    return real(t, a, f, arg);
+}
+"#;
+
+/// Builds SHIM into `dir`, or nothing without a C compiler that can.
+fn shim(dir: &Dir) -> Option<PathBuf> {
+    let src = dir.0.join("shim.c");
+    let lib = dir.0.join("shim.so");
+    std::fs::write(&src, SHIM).unwrap();
+    let ok = Command::new("cc").args(["-shared", "-fPIC", "-o"]).arg(&lib).arg(&src).arg("-ldl").status();
+    ok.is_ok_and(|s| s.success()).then_some(lib)
+}
+
+/// A thread the pool can't start (a memory or thread limit) doesn't end the
+/// program: the pool runs on the threads it has, or on the calling thread
+/// alone when it has none, says so once on stderr, and gives the same
+/// answer. A `serve_workers` child whose parent couldn't start any starts
+/// its own pool.
 #[test]
 #[cfg(target_os = "linux")]
 fn a_thread_that_cant_start_leaves_the_answer_unchanged() {
     let dir = temp("start");
-    let src = dir.0.join("sums.fc");
-    std::fs::write(&src, r#"import std.par
+    let Some(lib) = shim(&dir) else { return };
+    for name in ["par_map", "par_reduce", "par_errors", "par_panic", "par_trace"] {
+        let src = format!("tests/golden/{name}.fc");
+        let exe = dir.0.join(name);
+        build(&dir, &src, &exe, false);
+        let alone = run(&exe, "1", "0");
+        for ok in ["0", "1", "3"] {
+            let out = Command::new(&exe).current_dir(root()).env("FASTC_THREADS", "8").env("FASTC_PAR_CUTOFF", "0")
+                .env("LD_PRELOAD", &lib).env("SHIM_OK", ok).output().unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let (said, rest): (Vec<&str>, Vec<&str>) = stderr.lines().partition(|l| l.starts_with("std.par couldn't start thread"));
+            assert_eq!(said, [format!("std.par couldn't start thread {} of 8 (Resource temporarily unavailable), so it runs on {}",
+                ok.parse::<i32>().unwrap() + 2, ok.parse::<i32>().unwrap() + 1)], "{name} SHIM_OK={ok}: {stderr}");
+            assert_eq!(out.stdout, alone.stdout, "{name} SHIM_OK={ok}");
+            assert_eq!(out.status.code(), alone.status.code(), "{name} SHIM_OK={ok}");
+            assert_eq!(rest.join("\n"), String::from_utf8_lossy(&alone.stderr).lines().collect::<Vec<_>>().join("\n"), "{name} SHIM_OK={ok}");
+        }
+    }
 
-fn square(i: int) -> int = i * i
+    use std::io::{Read, Write};
+    let src = dir.0.join("app.fc");
+    std::fs::write(&src, r#"import std.par
+import std.http.{Request, Response, text, serve_workers}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+fn port() -> int {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+}
+
+fn answer(r: Request) -> Response {
+    return text(200, "{par.sum(par.tabulate(20000, i => i))}")
+}
+
+fn worker() -> fn(Request) -> Response = answer
 
 fn main() {
-    for _ in 0..3 {
-        print(par.tabulate(100000, square).count())
-        print(par.sum(par.tabulate(100000, square)))
-        print(par.sum(par.tabulate(100000, i => i.to_float() / 7.0)))
-    }
+    print(par.sum(par.tabulate(20000, i => i)))
+    serve_workers("127.0.0.1", port(), 1, worker) catch e => panic("serve_workers: {e}")
 }
 "#).unwrap();
-    let exe = dir.0.join("sums");
+    let exe = dir.0.join("app");
     build(&dir, src.to_str().unwrap(), &exe, false);
-    let alone = run(&exe, "1", "0");
-    assert!(alone.status.success() && alone.stderr.is_empty(), "{}", String::from_utf8_lossy(&alone.stderr));
-    // Thread stacks are RLIMIT_STACK each: 8 MiB stacks under a 300 MB
-    // address-space limit start some of 1,024 threads; 1 GB stacks start none.
-    for (stack, started_some) in [("8192", true), ("1000000", false)] {
-        let out = Command::new("sh").arg("-c").arg(format!("ulimit -s {stack} && ulimit -v 300000 && exec \"$0\""))
-            .arg(&exe).current_dir(root()).env("FASTC_THREADS", "1024").env("FASTC_PAR_CUTOFF", "0")
-            .output().unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "stack {stack}: {stderr}");
-        assert_eq!(out.stdout, alone.stdout, "stack {stack}: {stderr}");
-        assert_eq!(stderr.lines().count(), 1, "said once: {stderr}");
-        assert!(stderr.starts_with("std.par couldn't start thread "), "{stderr}");
-        assert_eq!(stderr.trim_end().ends_with("so it runs on 1"), !started_some, "{stderr}");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let log = dir.0.join("children.log");
+    let mut parent = Command::new(&exe).env("PORT", port.to_string()).env("FASTC_THREADS", "4").env("FASTC_PAR_CUTOFF", "0")
+        .env("LD_PRELOAD", &lib).env("SHIM_OK", "0").env("SHIM_LOG", &log)
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let ask = || -> Option<String> {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+        s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        s.write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").ok()?;
+        let mut text = String::new();
+        s.read_to_string(&mut text).ok()?;
+        Some(text.rsplit("\r\n\r\n").next()?.trim().to_string())
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let answer = loop {
+        if let Some(a) = ask() {
+            break a;
+        }
+        assert!(std::time::Instant::now() < deadline, "the worker didn't answer");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(answer, "199990000");
+    // The child started its own pool: three threads at FASTC_THREADS=4.
+    assert_eq!(std::fs::read_to_string(&log).unwrap_or_default().lines().count(), 3);
+    assert!(Command::new("kill").arg("-TERM").arg(parent.id().to_string()).status().unwrap().success());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while parent.try_wait().unwrap().is_none() {
+        assert!(std::time::Instant::now() < deadline, "the parent didn't stop");
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    let out = parent.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("std.par couldn't start thread 2 of 4 (Resource temporarily unavailable), so it runs on 1"), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "199990000\n");
 }

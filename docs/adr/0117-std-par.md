@@ -647,9 +647,12 @@ order).
   with none started, every call runs on the calling thread. Chunks come
   from a shared counter and results don't depend on the thread count,
   so the answer is the same, only slower. The pool is started once:
-  a later call doesn't try again. Checked by `par.rs`'s
-  `a_thread_that_cant_start_leaves_the_answer_unchanged` under
-  `ulimit -v`. In 0.2.12 the program panicked.
+  a later call doesn't try again, but a `serve_workers` child (forked
+  only while no pool thread exists) starts its own. Checked by `par.rs`'s
+  `a_thread_that_cant_start_leaves_the_answer_unchanged`, which makes
+  `pthread_create` fail after 0, 1 and 3 threads with a preloaded
+  library, over the `par_*` goldens and a served request. In 0.2.12 the
+  program panicked.
 - **Fork-join per call.** The caller publishes the call (a chunk
   function, its environment, the chunk count), wakes the pool, takes
   chunks from a shared atomic counter like every other worker, and waits
