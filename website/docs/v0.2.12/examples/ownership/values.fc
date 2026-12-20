@@ -1,0 +1,13 @@
+type Team(name: str, members: [str])
+
+fn main() {
+    a = Team(name: "core", members: ["ada", "alan"])
+    mut b = a                      # shares storage until one of them changes
+    b.members.push("grace")        # copy-on-write: b gets its own array here
+    print(a.members.count(), b.members.count())
+
+    mut xs = [1, 2, 3]
+    ys = xs
+    xs[0] = 100
+    print(xs, ys)                  # ys still sees the old value
+}

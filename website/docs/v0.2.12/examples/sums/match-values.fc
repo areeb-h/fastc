@@ -1,0 +1,35 @@
+type Shape = Circle(r: int) | Square(side: int) | Dot
+
+fn label(s: Shape) -> str {
+    # a block arm gives its last line
+    match s {
+        Circle(r) => {
+            d = r * 2
+            "circle across {d}"
+        }
+        Square(side) => "square of {side}"
+        Dot => "dot"
+    }
+}
+
+fn first_big(xs: [int]) -> int {
+    mut found = -1
+    for x in xs {
+        match x {
+            0 => continue              # an arm may be a jump
+            n if n > 100 => {
+                found = n
+                break
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn main() {
+    for s in [Circle(r: 3), Square(side: 2), Dot] {
+        print(label(s))
+    }
+    print(first_big([0, 5, 0, 250, 300]))
+}

@@ -1,0 +1,20 @@
+import std.json.{encode, decode, JsonError}
+
+type User(id: int, email: str, password_hash: str, created_at: int)
+
+# A view lists what an API sends. `...u` fills the fields it shares with User.
+type UserView(id: int, email: str, created_at: int, note: str?) json(case: camel, omit_none)
+
+type Settings(theme: str = "dark", font_size: int = 14) json(rename: [font_size: "size"], deny_unknown)
+
+fn main() fails JsonError {
+    u = User(id: 1, email: "ada@example.org", password_hash: "x", created_at: 9)
+    print(encode(UserView(...u, note: none)))
+    s: Settings = decode("""{"size": 16}""")?
+    print(s)
+    bad: Settings = decode("""{"size": 16, "colour": "red"}""") catch e {
+        print("refused:", e.message)
+        Settings()
+    }
+    print(bad.theme)
+}

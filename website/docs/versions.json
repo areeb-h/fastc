@@ -1,0 +1,109 @@
+{
+  "latest": "0.2.12",
+  "versions": [
+    {
+      "version": "0.2.12",
+      "path": "v0.2.12/",
+      "label": "v0.2.12",
+      "kind": "docs",
+      "date": "2026-12-20",
+      "latest": true
+    },
+    {
+      "version": "0.2.11",
+      "path": "v0.2.12/reference/releases/0.2.11.html",
+      "label": "v0.2.11",
+      "kind": "notes",
+      "date": "2026-12-19",
+      "latest": false
+    },
+    {
+      "version": "0.2.10",
+      "path": "v0.2.12/reference/releases/0.2.10.html",
+      "label": "v0.2.10",
+      "kind": "notes",
+      "date": "2026-12-19",
+      "latest": false
+    },
+    {
+      "version": "0.2.9",
+      "path": "v0.2.12/reference/releases/0.2.9.html",
+      "label": "v0.2.9",
+      "kind": "notes",
+      "date": "2026-12-16",
+      "latest": false
+    },
+    {
+      "version": "0.2.8",
+      "path": "v0.2.12/reference/releases/0.2.8.html",
+      "label": "v0.2.8",
+      "kind": "notes",
+      "date": "2026-12-16",
+      "latest": false
+    },
+    {
+      "version": "0.2.7",
+      "path": "v0.2.12/reference/releases/0.2.7.html",
+      "label": "v0.2.7",
+      "kind": "notes",
+      "date": "2026-12-15",
+      "latest": false
+    },
+    {
+      "version": "0.2.6",
+      "path": "v0.2.12/reference/releases/0.2.6.html",
+      "label": "v0.2.6",
+      "kind": "notes",
+      "date": "2026-12-15",
+      "latest": false
+    },
+    {
+      "version": "0.2.5",
+      "path": "v0.2.12/reference/releases/0.2.5.html",
+      "label": "v0.2.5",
+      "kind": "notes",
+      "date": "2026-12-15",
+      "latest": false
+    },
+    {
+      "version": "0.2.4",
+      "path": "v0.2.12/reference/releases/0.2.4.html",
+      "label": "v0.2.4",
+      "kind": "notes",
+      "date": "2026-12-14",
+      "latest": false
+    },
+    {
+      "version": "0.2.3",
+      "path": "v0.2.12/reference/releases/0.2.3.html",
+      "label": "v0.2.3",
+      "kind": "notes",
+      "date": "2026-12-14",
+      "latest": false
+    },
+    {
+      "version": "0.2.2",
+      "path": "v0.2.12/reference/releases/0.2.2.html",
+      "label": "v0.2.2",
+      "kind": "notes",
+      "date": "2026-12-14",
+      "latest": false
+    },
+    {
+      "version": "0.2.1",
+      "path": "v0.2.12/reference/releases/0.2.1.html",
+      "label": "v0.2.1",
+      "kind": "notes",
+      "date": "2026-12-14",
+      "latest": false
+    },
+    {
+      "version": "0.2.0",
+      "path": "v0.2.12/reference/releases/0.2.0.html",
+      "label": "v0.2.0",
+      "kind": "notes",
+      "date": "2026-12-14",
+      "latest": false
+    }
+  ]
+}

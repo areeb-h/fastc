@@ -1,0 +1,16 @@
+# FNV-1a: a hash that overflows on purpose, with wrapping arithmetic.
+const OFFSET: u64 = 14695981039346656037
+const PRIME: u64 = 1099511628211
+
+fn fnv1a(text: str) -> u64 {
+    mut h = OFFSET
+    for b in text.bytes() {
+        h = (h ^ b.to(u64)).wrapping_mul(PRIME)
+    }
+    h
+}
+
+fn main() {
+    print(fnv1a(""), fnv1a("a"), fnv1a("fastc"))
+    print(250.to(byte).wrapping_add(10))
+}
