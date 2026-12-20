@@ -1,6 +1,6 @@
 # ADR 0125: std.xml — typed decoding, paths and element views
 
-- **Status:** Proposed 2026-12-20, with *Revisions 1 to 4* (three outside
+- **Status:** Proposed 2026-12-20, with *Revisions 1 to 5* (four outside
   reviews and a readability pass, same day) replacing the sections they name. Nothing here is implemented;
   the examples are the intended surface and have not been compiled.
 - **Date:** 2026-12-20
@@ -778,3 +778,112 @@ for b in doc.all[Element]("//book")? {
     }
 }
 ```
+
+## Revision 5 (2026-12-20, after a fourth outside review)
+
+### R27. `$` names only in a path written at the call
+
+A `const` path holding `$id`, exported and used elsewhere, would bind
+whichever `id` the caller happens to have. So `$` binding (R23) is
+allowed only in a string literal written as the call's path. A `const`
+or `xml.path(…)` value holding a `$` is refused. Code that reuses a
+path with values wraps it in a function whose parameters are the values:
+
+```fastc
+fn amount_of(doc: xml.Doc, payment_id: str) -> Amount fails XmlError =
+    doc.one("Pmt[@id = $payment_id]/Amt")
+```
+
+### R28. Selective reads and validated imports are different loops
+
+R25 let `break` leave a reader without checking the rest of the document,
+so a transaction could commit part of a malformed file. There are now
+two loops, and the compiler knows both, as it knows `rows`:
+
+```fastc
+# validated import: the loop must run out, so the whole document is checked
+transaction db as tx {
+    for entry in xml.import_file[Entry](path, "Document/BkToCstmrStmt/Stmt/Ntry", ns: [camt])? {
+        insert_entry(tx, entry)?
+    }
+}
+
+# selective read: stopping early is allowed, and the rest is never checked
+for item in xml.read_file(path, "//Ntry", ns: [camt])? {
+    if item.one[str]("NtryRef")? == wanted { found = item.detach(); break }
+}
+```
+
+- In an `import_file` loop, `break` and `return` are refused when
+  compiling ("an import must read the whole document; use `read_file` to
+  stop early"). `?`, `fail` and panics still leave, as failures, which
+  roll an enclosing transaction back.
+- `read_file` is documented as unvalidated past the point where the loop
+  stopped.
+
+### R29. Every query can fail
+
+Evaluating a path can exceed its work budget (R20) or meet an invalid
+value (R21). So `first(path) -> Element? fails XmlError`,
+`count(path) -> int fails XmlError` and `has(path) -> bool fails
+XmlError` are fallible like `one`, `maybe` and `all`.
+
+### R30. Identifiers compare as text, quantities as numbers
+
+R12 compared any two numbers numerically, so `[@id = 00123]` would
+match `123`, which is wrong for account references. Instead:
+
+- a quoted literal (`[@id = '00123']`) and a `$` value of type `str`
+  compare as text, exactly, after R5's normalization;
+- an unquoted number (`[Amount > 10000.50]`) and a `$` value of a number
+  or decimal type compare as exact decimals, under R21's strict rule.
+
+### R31. Namespaces: attributes, no-namespace names, and what is checked when
+
+- An unprefixed attribute in a path (`@Ccy`) is in no namespace, even
+  when `parse` was given a default namespace. Prefixed attributes
+  (`@h:Ccy`) use the listed namespace.
+- `xml.no_ns(prefix: "n")` lists a prefix that means "no namespace", for
+  documents mixing namespaced and plain elements under a default:
+  `doc.one("Document/n:LegacyRef")`.
+- A literal path's prefixes are checked when compiling only when the
+  `parse` call and the query are in one function and `ns:` is a literal
+  list or a `const`. Otherwise an unknown prefix is a `NamespaceMismatch`
+  at run time.
+- R24's example read the Business Application Header and the Document
+  from one `doc`. They are two documents, each with its own root,
+  carried together in an envelope that depends on the network. The
+  example becomes:
+
+```fastc
+head = xml.parse(header_text, ns: [head_ns])?
+doc = xml.parse(document_text, ns: [pacs])?
+sender: str = head.one("AppHdr/Fr/FIId/FinInstnId/BICFI")?
+amount: Amount = doc.one("Document/FIToFICstmrCdtTrf/CdtTrfTxInf/IntrBkSttlmAmt")?
+```
+
+### R32. Smaller corrections
+
+- **Text of an element.** `one[str]` and the other text reads give the
+  element's direct text and CDATA, concatenated. An element with child
+  elements is `InvalidValue` there (mixed content isn't mapped, as in
+  R14); `el.all_text()` gives every descendant text.
+- **Work counted.** R20's budget counts bytes scanned, attributes
+  inspected, conversions and predicate tests, not only nodes visited.
+- **Streams from the network.** `StreamLimits` keep no total-input
+  limit for files, but a reader over a socket or an HTTP body requires
+  one (default 1 GiB, set lower per call), and a total-work limit.
+- **Messages show no document text by default.** R6's 40-byte excerpt
+  is off by default; `Limits.excerpt_bytes` turns it on for debugging.
+  Messages give the path, line, column and offset only.
+- **`detach()` and inherited attributes.** The copy's root gets the
+  namespace bindings in scope and the inherited values of `xml:lang`,
+  `xml:space` and `xml:base`.
+- **Every DOCTYPE is refused,** with or without an internal subset or an
+  external identifier, since DTDs aren't supported.
+- **The 16-byte entry is a benchmark goal, not a constraint.** R7's
+  layout is what X1 starts from. If namespace resolution or re-reading
+  attributes costs too much, the entry changes and this ADR records it.
+- **Canonicalization isn't encoding.** XML signatures need Exclusive
+  XML Canonicalization, with its own namespace and attribute rules. It
+  belongs to the signature package (B9.12), not to `encode`.

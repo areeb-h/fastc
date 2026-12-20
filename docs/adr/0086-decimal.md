@@ -281,21 +281,33 @@ After a third outside review (same day):
   `a.sub(…)`, or `checked_add` and `checked_sub` with the same
   arguments. The earlier text pointing to `.fit` is withdrawn, since the
   addition couldn't compile for `.fit` to apply.
-- **Division, exactly.** `a.div(b, scale: T, mode:)` computes
-  `a × 10^(T − Sa + Sb) ÷ b` in an integer wide enough for the
-  numerator, chosen when compiling (up to 512 bits), takes the remainder,
-  and rounds once by `mode`. The quotient's integer digits are at most
-  `(Pa − Sa) + Sb`, since the smallest nonzero `b` is 10^-Sb, so the
-  result type is `decimal[(Pa − Sa) + Sb + T, T]`. When that exceeds 76,
-  `precision:` must be given, and a quotient that doesn't fit panics
-  (`checked_div` returns `none`).
+- **Division, exactly** (corrected after a fourth review). `a.div(b,
+  scale: T, mode:)` computes the exact quotient and rounds it once:
+  - With `e = T − Sa + Sb`: if `e ≥ 0`, it divides `a × 10^e` by `b`;
+    if `e < 0`, it divides `a` by `b × 10^(−e)`. Either way the quotient
+    and remainder are exact integers, and `mode` rounds using the
+    remainder.
+  - The intermediate's width is computed when compiling from the
+    operands' precisions and the exponent (a numerator of up to 76 + 152
+    = 228 digits, about 760 bits). The runtime does long division over
+    as many 64-bit words as that needs. No fixed width such as 512 bits
+    is assumed.
+  - The result type is `decimal[(Pa − Sa) + Sb + T + 1, T]`. The `+ 1`
+    holds a carry from rounding: `9.99.div(1, scale: 0, mode: HalfEven)`
+    is `10`, which `decimal[2, 0]` holds and the earlier formula's
+    `decimal[1, 0]` didn't. When that precision exceeds 76,
+    `precision:` must be given, and a quotient that doesn't fit panics
+    (`checked_div` returns `none`; `try_div` fails, see below).
+  - Acceptance tests: the carry case above, every `e` sign, the widest
+    numerator, and a zero divisor.
 
 Readability (same day):
 
 - **Rounding policies are values.** `std.decimal`'s
   `Rounding(scale: int, mode: RoundingMode)` names a policy once, as a
   `const`. `round`, `div`, `mul`, `add`, `split` and `allocate` take it
-  in place of `scale:` and `mode:`:
+  in place of `scale:` and `mode:` (`split` and `allocate` don't: see
+  below):
 
   ```fastc
   const cents = Rounding(scale: 2, mode: HalfEven)
@@ -306,9 +318,45 @@ Readability (same day):
 
   The scale decides the result type, so the policy must be a `const` or
   a literal (gap G3); a policy value computed at run time is refused.
-  Every rounding still names its rule, now by the constant's name.
+  Every rounding still names its rule, now by the constant's name. The
+  spelled-out form, `round(scale: 2, mode: HalfEven)`, stays for one-off
+  calculations.
 - **Names for decimal types.** ADR 0127's aliases
   (`alias Amount = decimal[18, 2]`) give a repeated type one name.
+
+After a fourth outside review (same day):
+
+- **`split` and `allocate` keep the amount's scale.** They take only
+  `remainder:`, never a rounding policy: the parts always have the
+  amount's type and add up to it exactly. To split at a smaller scale,
+  round the amount first.
+- **Errors that say what went wrong.** Beside the `checked_` forms
+  (optional results), `try_add`, `try_sub`, `try_mul`, `try_div`,
+  `try_fit` and `try_round` fail with
+  `DecimalError = Overflow(operation: str) | DivisionByZero | Inexact(digits: int, allowed: int)`,
+  so a service can tell bad data from an arithmetic limit. Scale and
+  precision mistakes stay compile errors, so they aren't variants.
+- **Reading decimal text, exactly:**
+  - Leading zeros don't count as digits: `007.50` is `7.50`.
+  - Trailing zeros past the scale are accepted when they are zeros:
+    `1.2300` reads into `decimal[18, 2]` as `1.23`. `1.2301` is
+    `Inexact`. A format that requires an exact scale says so
+    (`json { decimals exact }`, `xml` the same).
+  - Exponents are accepted in JSON numbers and XML text when the value
+    is exact at the scale (`1.5e2` is `150.00`), and refused otherwise.
+    `decimal.parse` takes no exponent.
+  - Negative zero reads as zero and prints as `0.00`.
+  - Whitespace follows the format: JSON allows none inside a number,
+    XML trims it (ADR 0125 R14), `decimal.parse` allows none.
+- **`fit` and `round` stated.** `fit(P, S)` panics when the value
+  doesn't fit; `checked_fit` gives `none` and `try_fit` fails with
+  `Inexact` or `Overflow`. `round(s)` with `s` larger than the value's
+  scale is refused when compiling: assignment already widens exactly.
+- **A literal suffix.** The fourth review recommends one before decimals
+  reach Preview, for constants without an expected type
+  (`rate = 0.075` is a `float`). Still open (question 2), now with that
+  recommendation; the mixed-type refusal's help will point at the
+  declaration either way.
 
 Open questions for the owner:
 
