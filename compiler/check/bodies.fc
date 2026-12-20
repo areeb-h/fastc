@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
 import check.types.{Types, TK, plainly_ordered, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported_in, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out}
+import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out}
 import check.graph.{Scopes}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -162,7 +162,7 @@ export type Bodies(
     kids: [int],
     strs: [str],
     base: int,
-    instances: [(int, [int])]
+    instances: [(int, int, [int])]
 )
 
 # The state while checking one file's bodies.
@@ -181,6 +181,8 @@ type B(
     # lib.rs's `FnCx.lambdas`: the first local of each lambda being
     # checked, innermost last; the locals below it are captured.
     lambdas: [int],
+    # Where each std.par worker's locals start (ADR 0117 section 4.2).
+    par_lambdas: [int],
     # lib.rs's `FnCx.lambda_errs`, one for each lambda being checked:
     # the errors a lambda of a failing function type may fail with.
     lambda_errs: [LErrs],
@@ -189,7 +191,7 @@ type B(
     hoisted: [int],
     # lib.rs's `instances`: the copies of generic functions called, each
     # numbered after the signatures in the order first called.
-    instances: [(int, [int])],
+    instances: [(int, int, [int])],
     index: int,
     ret: int,
     # The span of the expression a statement is made of (lib.rs's
@@ -2359,17 +2361,26 @@ fn takes_operator(t: Types, ty: int) -> bool {
     k == KRecord or k == KSum or k == KParam
 }
 
-# operator.rs's `find_operator`, in one module: the function giving `ty`
-# operator `op`; -1 when no function of its name takes `ty` first, and
-# `-2 - i` when function `i` does but isn't `fn add(T, T) -> T`.
-fn find_operator(b: B, t: mut Types, ty: int, op: int) -> int {
+# operator.rs's `find_operator`: the function giving `ty` operator `op`,
+# named for it in the module declaring `ty`, with why it doesn't when it
+# doesn't: (function, OpOk), (-1, OpNone) when no function of its name
+# takes `ty` first, (function, OpShape) when it isn't `fn add(T, T) -> T`,
+# not generic and without `mut` parameters, and (function, OpPrivate)
+# when it isn't exported to the module using it.
+fn find_operator(b: B, t: mut Types, ty: int, op: int) -> (int, OpWhy) {
     k = kind(t, ty)
     if k != KRecord and k != KSum {
-        return -1
+        return (-1, OpNone)
     }
-    idx = b.c.fn_index.get(op_fn(op)) catch -1
+    id = t.nodes[ty].a
+    if id >= b.c.type_modules.count() {
+        return (-1, OpNone)
+    }
+    module = b.c.type_modules[id]
+    nm = op_fn(op)
+    idx = if module < b.c.module_fns.count() then b.c.module_fns[module].get(nm) catch -1 else -1
     if idx < 0 {
-        return -1
+        return (-1, OpNone)
     }
     mut found = -1
     for i in members(b, idx) {
@@ -2382,13 +2393,29 @@ fn find_operator(b: B, t: mut Types, ty: int, op: int) -> int {
         }
     }
     if found < 0 {
-        return -1
+        return (-1, OpNone)
     }
     sig = b.col.sigs[found]
     plain = sig.generics.count() == 0 and not sig.muts.any(m => m)
     shaped = plain and sig.params.count() == op_arity(op) and sig.params.all(q => q.ty == ty) and sig.ret == ty
-    if shaped then found else -2 - found
+    if not shaped {
+        return (found, OpShape)
+    }
+    if module != b.c.module {
+        mut exported = false
+        if let methods = b.c.type_methods.get(id) {
+            if let e = methods.get(nm) {
+                exported = found in members(b, e)
+            }
+        }
+        if not exported {
+            return (found, OpPrivate)
+        }
+    }
+    (found, OpOk)
 }
+
+type OpWhy = OpOk | OpNone | OpShape | OpPrivate
 
 # interface.rs's `signature_text`: `fn area(Circle) -> int`.
 fn signature_text(b: B, t: mut Types, i: int, nm: str) -> str {
@@ -2427,34 +2454,45 @@ fn operator_call(b: mut B, t: mut Types, op: int, args: [int], start: int, end: 
         )
         return broken(b)
     }
-    i = find_operator(b, t, ty, op)
-    if i >= 0 {
+    (i, why) = find_operator(b, t, ty, op)
+    if why == OpOk {
         return mk(b, XCall, call_ty(b, t, i), i, 0, 0, 0, args)
     }
     fname = op_fn(op)
     tn = name(t, ty)
     ps = if op_arity(op) == 1 then "a: {tn}" else "a: {tn}, b: {tn}"
     wanted = "fn {fname}({ps}) -> {tn}"
-    if i == -1 {
-        ts = if op_arity(op) == 1 then tn else "{tn}, {tn}"
+    if why == OpPrivate {
         report(
             b,
             start,
             end,
-            "{tn} has no `{sym}`: there's no `fn {fname}({ts}) -> {tn}`",
-            "declare `{wanted}`"
+            "{tn} has no `{sym}`: its `{fname}` isn't exported",
+            "write `export fn {fname}` in the module that declares {tn}"
         )
         return broken(b)
     }
-    j = -2 - i
-    sig = b.col.sigs[j]
+    if why == OpNone {
+        ts = if op_arity(op) == 1 then tn else "{tn}, {tn}"
+        id = t.nodes[ty].a
+        module = if id < b.c.type_modules.count() then b.c.type_modules[id] else b.c.module
+        mut help = "declare `{wanted}`"
+        if module < b.c.std_modules.count() and b.c.std_modules[module] {
+            help = ""
+        } else if module != b.c.module {
+            help = "declare `export {wanted}` in the module that declares {tn}"
+        }
+        report(b, start, end, "{tn} has no `{sym}`: there's no `fn {fname}({ts}) -> {tn}`", help)
+        return broken(b)
+    }
+    sig = b.col.sigs[i]
     mut help = "an operator takes and gives values of one type: write `{wanted}`, and give this function another name"
     if sig.generics.count() > 0 {
         help = "an operator's function can't be generic: write `{wanted}`"
     } else if sig.muts.any(m => m) {
         help = "an operator's function can't take `mut` parameters: write `{wanted}`"
     }
-    shown = signature_text(b, t, j, fname)
+    shown = signature_text(b, t, i, fname)
     report(b, start, end, "{tn} has no `{sym}`: its `{fname}` is `{shown}`", help)
     broken(b)
 }
@@ -4746,6 +4784,9 @@ fn call_resolved(
     if known == "ScratchMark" or known == "ScratchPush" or known == "ScratchTake" {
         return scratch_call(b, t, known, recv, args, named, start, end)
     }
+    if known.starts_with("Par") {
+        return par_call(b, t, known, recv, args, named, start, end)
+    }
     # std.secret's `reveal` (log.rs's `reveal_call`): `reveal(s)` is
     # `s.reveal()`, which reads the secret's value.
     if known == "Reveal" and recv < 0 and args.count() == 1 and named.count() == 0 {
@@ -5385,6 +5426,12 @@ fn instance_for(
             )
             return -1
         }
+        mut c = b.c
+        fits = satisfies_all(c, t, bt, g, nm, start, end)
+        b.c = c
+        if not fits {
+            return -1
+        }
     }
     instance(b, idx, binding)
 }
@@ -5423,8 +5470,19 @@ fn mut_args_ok(b: mut B, t: Types, idx: int, nm: str, hargs: [int], start: int, 
             ok = false
             continue
         }
+        if captured(b, a.a) and in_par_worker(b, a.a) {
+            report(
+                b,
+                start,
+                end,
+                "`{var}` is passed as `mut` inside a `par` worker: workers run at once and can't change the variables around them",
+                "return the values from the worker and combine them after the call"
+            )
+            ok = false
+            continue
+        }
         if captured(b, a.a) {
-            captured_err(b, start, end, var)
+            captured_err(b, a.a, start, end, var)
             ok = false
             continue
         }
@@ -5948,6 +6006,33 @@ fn record_tag(b: mut B, t: mut Types, id: int, ty: int) -> int {
     own = if tk == KRecord or tk == KSum then t.nodes[ty].a else -1
     (tid, tag) = pattern_ctor(b, nm, own)
     if tid < 0 {
+        if let dot = nm.find(".") {
+            alias = nm[..dot]
+            ctor = nm[dot + 1..]
+            mut message = "module `{alias}` exports no variant or record `{ctor}`"
+            mut help = ""
+            if alias not in b.c.modules {
+                message = "`{alias}` is not an imported module"
+                help = "import it first: `import {alias}`, or write `{ctor}`"
+            } else if let found = renamed_variant(b, ctor, own) {
+                (message, help) = found
+            } else {
+                if own >= 0 {
+                    if let m = near_match(ctor, b.col.types[own].variants.map(v => v.name)) {
+                        help = "did you mean `{alias}.{m}`?"
+                    }
+                }
+                if help == "" {
+                    help = not_exported_help(b.c, alias, ctor, 2)
+                }
+                if help == "" and own >= 0 and b.col.types[own].sum {
+                    help = "{name(t, ty)} is one of {b.col.types[own].variants.map(v => "`{v.name}`").join(", ")}"
+                }
+            }
+            report(b, p.start, p.end, message, help)
+            declare_as_error(b, id)
+            return -1
+        }
         if let found = renamed_variant(b, nm, own) {
             (message, help) = found
             report(b, p.start, p.end, message, help)
@@ -6521,6 +6606,23 @@ fn member_pattern(b: mut B, t: mut Types, id: int, ty: int) -> int {
 # scope, else a variant of the matched type `own` (ADR 0116), as when
 # that type's module is imported whole; (-1, -1) for none.
 fn pattern_ctor(b: B, nm: str, own: int) -> (int, int) {
+    # `module.Variant` names one its module exports, whatever is in scope
+    # here.
+    if let dot = nm.find(".") {
+        alias = nm[..dot]
+        ctor = nm[dot + 1..]
+        if let scope = b.c.modules.get(alias) {
+            if let id = scope.ctors.get(ctor) {
+                vs = b.col.types[id].variants
+                for i in 0..vs.count() {
+                    if vs[i].name == ctor {
+                        return (id, i)
+                    }
+                }
+            }
+        }
+        return (-1, -1)
+    }
     if b.c.ctor_type.contains(nm) {
         return ctor_of(b, nm)
     }
@@ -6574,13 +6676,19 @@ fn default_call(b: mut B, tid: int, owner: str, fi: int, fty: int, targs: [int])
 
 # The number of function `d`'s copy for `args`, reserved if new
 # (generic.rs's `Instances::id`).
-fn instance(b: mut B, d: int, args: [int]) -> int {
+fn instance(b: mut B, d: int, args: [int]) -> int = target_instance(b, d, -1, args)
+
+# The number of a copy, reserved if new: of function `d` when `method`
+# is -1, else of interface `d`'s function `method` for the type in
+# `args` (generic.rs's `Target`).
+fn target_instance(b: mut B, d: int, method: int, args: [int]) -> int {
     for i in 0..b.instances.count() {
-        if b.instances[i].0 == d and b.instances[i].1 == args {
+        (od, om, oargs) = b.instances[i]
+        if od == d and om == method and oargs == args {
             return b.col.sigs.count() + i
         }
     }
-    b.instances.push((d, args))
+    b.instances.push((d, method, args))
     b.col.sigs.count() + b.instances.count() - 1
 }
 
@@ -6742,6 +6850,12 @@ fn constructed_ty(
                 "`{tname}` needs `{gs[i].name}` to be {bound_names(missing).join(" and ")}, and {name(t, binding[i])} isn't",
                 help
             )
+            return -1
+        }
+        mut c = b.c
+        fits = satisfies_all(c, t, binding[i], gs[i], tname, start, end)
+        b.c = c
+        if not fits {
             return -1
         }
     }
@@ -7334,7 +7448,7 @@ fn rounds(
     graph: Scopes?
 ) -> (Bodies, C) {
     mut b = B(
-        c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [], lambda_errs: [], hoisted: [], instances: [],
+        c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [], par_lambdas: [], lambda_errs: [], hoisted: [], instances: [],
         index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0, grew: false
     )
     baseline = b.c.diags.count()
@@ -7476,7 +7590,13 @@ export fn builtin_names() -> [str] = [
     "TaskDue",
     "TaskExpired",
     "TaskWait",
-    "TaskCount"
+    "TaskCount",
+    "Par(Map)",
+    "Par(MapIndexed)",
+    "Par(Tabulate)",
+    "Par(Sum)",
+    "Par(Reduce)",
+    "Par(MapReduce)"
 ]
 
 # call.rs's array ends (ADR 0108). `first` and `last` hold the array
@@ -7617,6 +7737,11 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         return broken(b)
     }
     rk = kind(t, rty)
+    if rk == KParam {
+        if let target = iface_method(b.c, param_of(t, rty), nm) {
+            return call_iface(b, t, r, target, nm, args, named, n.start, n.end)
+        }
+    }
     # A name several functions share stands for each of them (ADR 0058).
     mut visible = -1
     first_fn = b.c.fn_index.get(nm) catch -1
@@ -7825,6 +7950,20 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
     for a in args {
         expr(b, t, a, -1)
     }
+    if rk == KParam {
+        pn = param_of(t, rty).name
+        mut hint = ""
+        mut lowest = -1
+        for (i, it) in b.c.ifaces {
+            if it.fns.any(f => f.name == nm) and (lowest < 0 or i < lowest) {
+                lowest = i
+                hint = it.name
+            }
+        }
+        help = if hint == "" then "a type parameter has only what its constraints give" else "a type parameter has only what its constraints give: `[{pn}: {hint}]` gives `.{nm}()`"
+        report(b, n.a, n.b, "{pn} has no method `{nm}`", help)
+        return broken(b)
+    }
     help = no_method_help(b, t, rty, nm)
     report(b, n.a, n.b, "{name(t, rty)} has no method `{nm}`", help)
     broken(b)
@@ -7833,6 +7972,322 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
 # lambda.rs's `arg_for`: an argument for parameter type `want`. A
 # specialized function parameter takes a lambda, or a parameter of the
 # caller's passed on; a failing function type is passed as a value.
+# par.rs's `par_call`: a call of std.par's `map`, `map_indexed`,
+# `tabulate`, `sum`, `reduce` or `map_reduce` (ADR 0117, slices P0 and
+# P1), known as `known`. Each work function is a lambda or a function's
+# name, made into a function value whose errors become the call's; what
+# a worker may do is checked after specialization, outside SH4.
+fn par_call(
+    b: mut B,
+    t: mut Types,
+    known: str,
+    recv: int,
+    args: [int],
+    named: [NamedArg],
+    start: int,
+    end: int
+) -> int {
+    op = known[3..]
+    nm = match op {
+        "Map" => "par.map"
+        "MapIndexed" => "par.map_indexed"
+        "Tabulate" => "par.tabulate"
+        "Sum" => "par.sum"
+        "Reduce" => "par.reduce"
+        _ => "par.map_reduce"
+    }
+    reduction = op == "Reduce" or op == "MapReduce"
+    usage = match op {
+        "Map" => "`par.map(xs, x => …)`"
+        "MapIndexed" => "`par.map_indexed(xs, (i, x) => …)`"
+        "Tabulate" => "`par.tabulate(n, i => …)`"
+        "Sum" => "`par.sum(xs)`"
+        "Reduce" => "`par.reduce(xs, identity, (a, b) => …)`, with `chunk: n` to set the leaf size"
+        _ => "`par.map_reduce(xs, identity, x => …, (a, b) => …)`, with `chunk: n` to set the leaf size"
+    }
+    if recv >= 0 {
+        report(b, start, end, "`{nm}` isn't a method", "call it as {usage}")
+        return broken(b)
+    }
+    mut positional = args
+    mut chunk = -1
+    for a in named {
+        if reduction and a.label == "chunk" and chunk < 0 {
+            chunk = a.value
+        } else {
+            report(b, a.start, a.end, "`{nm}` takes no `{a.label}:` argument", "call it as {usage}")
+            return broken(b)
+        }
+    }
+    takes = match op {
+        "Sum" => 1
+        "Reduce" => 3
+        "MapReduce" => 4
+        _ => 2
+    }
+    if reduction and chunk < 0 and positional.count() == takes + 1 {
+        chunk = positional.pop()
+    }
+    if positional.count() != takes {
+        for a in positional {
+            expr(b, t, a, -1)
+        }
+        report(
+            b,
+            start,
+            end,
+            "`{nm}` takes {takes} argument{if takes == 1 then "" else "s"}, but {positional.count()} were given",
+            "call it as {usage}"
+        )
+        return broken(b)
+    }
+    mut hargs: [int] = []
+    mut errs: [int] = []
+    first = node(b, positional[0])
+    mut elem = t_int()
+    if op == "Tabulate" {
+        v = expr(b, t, positional[0], t_int())
+        hargs.push(fit(b, t, v, t_int(), first.start, first.end, "`{nm}`'s count"))
+    } else {
+        xs = expr(b, t, positional[0], -1)
+        xty = ty_of(b, xs)
+        if kind(t, xty) == KArray {
+            elem = kid(t, xty, 0)
+        } else if has_error(t, xty) {
+            return broken(b)
+        } else {
+            report(
+                b,
+                first.start,
+                first.end,
+                "`{nm}` takes an array, not {name(t, xty)}",
+                "call it as {usage}"
+            )
+            return broken(b)
+        }
+        hargs.push(xs)
+    }
+    mut ty = elem
+    if op == "Sum" {
+        if elem != t_float() and not is_integer(t, elem) {
+            report(
+                b,
+                first.start,
+                first.end,
+                "`par.sum` adds `[float]` or an array of integers, not [{name(t, elem)}]",
+                "for other values use `par.reduce(xs, identity, (a, b) => …)`"
+            )
+            return broken(b)
+        }
+    } else if op == "Map" or op == "MapIndexed" or op == "Tabulate" {
+        params = if op == "Map" then [elem] else if op == "MapIndexed" then [
+            t_int(),
+            elem
+        ] else [t_int()]
+        (f, ok) = par_work(b, t, positional[1], params, nm, errs) catch _ {
+            return broken(b)
+        }
+        hargs.push(f)
+        ty = array_of(t, ok)
+    } else if op == "Reduce" {
+        second = node(b, positional[1])
+        identity = expr(b, t, positional[1], elem)
+        hargs.push(fit(b, t, identity, elem, second.start, second.end, "`{nm}`'s identity"))
+        (combine, ok) = par_work(b, t, positional[2], [elem, elem], nm, errs) catch _ {
+            return broken(b)
+        }
+        if not par_gives(b, t, ok, elem, positional[2], nm) {
+            return broken(b)
+        }
+        hargs.push(combine)
+    } else {
+        (f, acc) = par_work(b, t, positional[2], [elem], nm, errs) catch _ {
+            return broken(b)
+        }
+        second = node(b, positional[1])
+        identity = expr(b, t, positional[1], acc)
+        hargs.push(fit(b, t, identity, acc, second.start, second.end, "`{nm}`'s identity"))
+        hargs.push(f)
+        (combine, ok) = par_work(b, t, positional[3], [acc, acc], nm, errs) catch _ {
+            return broken(b)
+        }
+        if not par_gives(b, t, ok, acc, positional[3], nm) {
+            return broken(b)
+        }
+        hargs.push(combine)
+        ty = acc
+    }
+    if reduction {
+        opt = opt_of(t, t_int())
+        if chunk >= 0 {
+            cn = node(b, chunk)
+            v = expr(b, t, chunk, t_int())
+            fitted = fit(b, t, v, t_int(), cn.start, cn.end, "`{nm}`'s `chunk:`")
+            hargs.push(mk(b, XSome, opt, 0, 0, 0, 0, [fitted]))
+        } else {
+            hargs.push(leaf(b, XNone, opt, 0))
+        }
+    }
+    if hargs.any(h => has_error(t, ty_of(b, h))) or has_error(t, ty) {
+        return broken(b)
+    }
+    result = if errs.count() == 0 then ty else fail_of(t, ty, errs)
+    mk(b, XBuiltin, result, builtin("Par({op})"), 0, 0, 0, hargs)
+}
+
+type NoWork(why: str)
+
+# par.rs's `par_work`: a work function taking `params`, a lambda or a
+# function's name made into one, with its ok type; its errors are added
+# to `errs`. A function value is refused (ADR 0117 section 4.1).
+fn par_work(
+    b: mut B,
+    t: mut Types,
+    arg: int,
+    params: [int],
+    nm: str,
+    errs: mut [int]
+) -> (int, int) fails NoWork {
+    an = node(b, arg)
+    mut f = -1
+    if an.kind == Lambda {
+        b.par_lambdas.push(b.locals.count())
+        f = open_lambda(b, t, arg, params)
+        b.par_lambdas.pop()
+        if f < 0 {
+            fail NoWork(why: "lambda")
+        }
+    } else if an.kind == Name and lookup(
+        b,
+        text(b, an.a, an.b)
+    ) < 0 and text(b, an.a, an.b) in b.c.fn_index {
+        fname = text(b, an.a, an.b)
+        f = named_fn_value(b, t, fname, an.start, an.end)
+    } else {
+        what = if an.kind == Name then "`{text(b, an.a, an.b)}` is a function value" else "this is a function value"
+        expr(b, t, arg, -1)
+        report(
+            b,
+            an.start,
+            an.end,
+            "`{nm}` needs a lambda or a function name here: {what}, and the checker must see what the function does on other threads",
+            "write the lambda in the call, `x => …`, or pass a function declared with `fn` by its name"
+        )
+        fail NoWork(why: "value")
+    }
+    fty = ty_of(b, f)
+    if kind(t, fty) != KFn {
+        fail NoWork(why: "type")
+    }
+    if fn_params(t, fty) != params {
+        takes = params.map(p => name(t, p)).join(", ")
+        report(
+            b,
+            an.start,
+            an.end,
+            "`{nm}` needs a function taking ({takes}), not {name(t, fty)}",
+            ""
+        )
+        fail NoWork(why: "params")
+    }
+    ret = fn_ret(t, fty)
+    mut ok = ret
+    mut fails: [int] = []
+    if kind(t, ret) == KFail {
+        ok = kid(t, ret, 0)
+        fails = kids(t, ret)[1..]
+    }
+    if ok == t_unit() {
+        report(
+            b,
+            an.start,
+            an.end,
+            "`{nm}`'s function must give a value",
+            "workers can't change anything, so a function giving nothing does nothing"
+        )
+        fail NoWork(why: "unit")
+    }
+    for e in fails {
+        if e not in errs {
+            errs.push(e)
+        }
+    }
+    errs = canonical_errors(t, errs)
+    (f, ok)
+}
+
+# par.rs's `par_gives`: whether a combine gives the type it combines.
+fn par_gives(b: mut B, t: Types, got: int, want: int, arg: int, nm: str) -> bool {
+    if got == want {
+        return true
+    }
+    an = node(b, arg)
+    report(
+        b,
+        an.start,
+        an.end,
+        "`{nm}`'s combine must give {name(t, want)}, the type it combines, not {name(t, got)}",
+        ""
+    )
+    false
+}
+
+# `x.area()` where `x`'s type is a type parameter with `Shape`
+# (interface.rs's `call_iface`): each copy calls the function its type
+# satisfies `Shape` with.
+fn call_iface(
+    b: mut B,
+    t: mut Types,
+    recv: int,
+    target: (int, int),
+    nm: str,
+    args: [int],
+    named: [NamedArg],
+    start: int,
+    end: int
+) -> int {
+    (iface, m) = target
+    f = b.c.ifaces[iface].fns[m]
+    mut wrong = true
+    if named.count() > 0 {
+        report(
+            b,
+            named[0].start,
+            named[0].end,
+            "`.{nm}()` takes its arguments by position",
+            "an interface's function is called with its arguments in order"
+        )
+    } else if args.count() != f.params.count() {
+        want = f.params.count()
+        report(
+            b,
+            start,
+            end,
+            "`.{nm}()` takes {want} argument{if want == 1 then "" else "s"}, but {args.count()} {if args.count() == 1 then "is" else "are"} given",
+            ""
+        )
+    } else {
+        wrong = false
+    }
+    if wrong {
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        for a in named {
+            expr(b, t, a.value, -1)
+        }
+        return broken(b)
+    }
+    ty = ty_of(b, recv)
+    mut hargs = [recv]
+    for k in 0..args.count() {
+        hargs.push(arg_for(b, t, args[k], f.params[k], "argument {k + 1} of `{nm}`"))
+    }
+    id = target_instance(b, iface, m, [ty])
+    result = if f.fails then fail_of(t, f.ret, f.errs) else f.ret
+    mk(b, XCall, result, id, 0, 0, 0, hargs)
+}
+
 fn arg_for(b: mut B, t: mut Types, a: int, want: int, what: str) -> int {
     if not is_specialized_fn(t, want) {
         an = node(b, a)
@@ -8243,7 +8698,7 @@ fn changeable(b: mut B, t: Types, local: int, start: int, end: int, nm: str) -> 
     l = b.locals[local]
     if captured(b, local) {
         b.locals[local].used = true
-        captured_err(b, start, end, l.name)
+        captured_err(b, local, start, end, l.name)
         return false
     }
     if not l.mutable {
@@ -8573,7 +9028,21 @@ fn each_op(nm: str) -> int = match nm {
 # Is local `id` from outside the lambda being checked?
 fn captured(b: B, id: int) -> bool = b.lambdas.count() > 0 and id < b.lambdas[b.lambdas.count() - 1]
 
-fn captured_err(b: mut B, start: int, end: int, nm: str) {
+# Is local `id` from outside a std.par worker being checked?
+fn in_par_worker(b: B, id: int) -> bool = b.par_lambdas.any(s => id < s)
+
+fn captured_err(b: mut B, id: int, start: int, end: int, nm: str) {
+    # A std.par worker's captures (ADR 0117 section 4.2).
+    if in_par_worker(b, id) {
+        report(
+            b,
+            start,
+            end,
+            "a `par` worker can't change `{nm}`: workers run at once",
+            "return the values and combine them with `par.reduce`"
+        )
+        return
+    }
     report(
         b,
         start,

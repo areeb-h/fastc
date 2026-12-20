@@ -205,6 +205,9 @@ export type C(
     impls: [Impl],
     module_fns: [{str: int}],
     pending: [Pending],
+    # Whether conformance is still put off: `false` once it is checked,
+    # when a type named in a body is checked at once.
+    pending_open: bool,
     # Which type parameters of each type stand for errors (types.rs's
     # `type_error_params`), and the type arguments given before that was
     # known, with their modules.
@@ -865,17 +868,22 @@ fn applied_type(c: mut C, t: mut Types, id: int) -> int {
             )
             return t_error()
         }
-        # Functions may be declared after the type is named.
+        # Functions may be declared after a type named in a declaration;
+        # in a body, every function is known.
         if gs[i].ifaces.count() > 0 {
             a = node(c, child(c, id, i))
-            c.pending.push(Pending(
-                ty: tys[i],
-                param: gs[i],
-                owner: nm,
-                start: a.start,
-                end: a.end,
-                module: c.module
-            ))
+            if c.pending_open {
+                c.pending.push(Pending(
+                    ty: tys[i],
+                    param: gs[i],
+                    owner: nm,
+                    start: a.start,
+                    end: a.end,
+                    module: c.module
+                ))
+            } else if not satisfies_all(c, t, tys[i], gs[i], nm, a.start, a.end) {
+                return t_error()
+            }
         }
     }
     for i in 0..tys.count() {
@@ -2424,6 +2432,7 @@ fn satisfies(
 export fn check_pending(c: mut C, t: mut Types) {
     pending = c.pending
     c.pending = []
+    c.pending_open = false
     for q in pending {
         c.module = q.module
         satisfies_all(c, t, q.ty, q.param, q.owner, q.start, q.end)
@@ -2979,5 +2988,5 @@ export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
     generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: [],
     handles: [], externs: [], extern_index: {}, links: [], known_fns: {}, known_types: {}, known_in: [], type_defs: [], type_sealed: [], type_opaque: [],
     type_without: [], type_literal: [], type_shown: [], json_shapes: {}, std_modules: srcs.map(_ => false),
-    type_iface: [], ifaces: {}, impls: [], module_fns: [], pending: [], error_params: [], pending_error_args: []
+    type_iface: [], ifaces: {}, impls: [], module_fns: [], pending: [], pending_open: true, error_params: [], pending_error_args: []
 )

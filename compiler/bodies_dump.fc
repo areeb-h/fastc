@@ -57,8 +57,9 @@ fn callee(h: Bodies, t: Types, f: int) -> str {
     if f < h.base {
         return "{f}"
     }
-    (d, args) = h.instances[f - h.base]
-    "inst fn{d}<{args.map(x => dump(t, x)).join(",")}>"
+    (d, m, args) = h.instances[f - h.base]
+    shown = args.map(x => dump(t, x)).join(",")
+    if m >= 0 then "inst m{d}.{m}<{shown}>" else "inst fn{d}<{shown}>"
 }
 
 fn list(h: Bodies, t: Types, n: HN) -> str {
