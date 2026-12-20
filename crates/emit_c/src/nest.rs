@@ -16,6 +16,9 @@
 //! the terms `t` may also depend on `k`: through `k` itself and the
 //! immutable ints the outer body binds (`row = k * n`), which stand for
 //! their values. When
+//! - every array the facts index is declared before the nest (one the
+//!   outer body makes doesn't exist where the guard runs) and isn't
+//!   resized or assigned in it,
 //! - every term, and the inner loop's bounds, is a sum of literals,
 //!   `k`, `xs.count()` of arrays the nest doesn't resize, and ints declared
 //!   before the nest that it doesn't assign, under `+`, `-` and `*` with
@@ -166,10 +169,12 @@ impl Gen<'_> {
                 return None;
             }
             let plain: Vec<bounds::Trusted> = plain.into_iter().filter(|(a, x)| {
-                !changed.contains(a) && !assigned.contains(a) && (*x == j || self.linear_in(&local_expr(*x), &ctx, 0).is_some())
+                // Declared before the nest (an array the outer body makes
+                // doesn't exist where the guard runs), and not changed in it.
+                *a < var && !changed.contains(a) && !assigned.contains(a) && (*x == j || self.linear_in(&local_expr(*x), &ctx, 0).is_some())
             }).collect();
             let mut affine = self.affine_indices(j, mb, &plain, &changed);
-            affine.retain(|p| !assigned.contains(&p.arr) && self.nest_form(&p.form, &ctx));
+            affine.retain(|p| p.arr < var && !assigned.contains(&p.arr) && self.nest_form(&p.form, &ctx));
             let mut corners = Vec::new();
             for &(a, x) in &plain {
                 let form = if x == j {

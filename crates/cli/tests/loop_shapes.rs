@@ -243,3 +243,31 @@ fn nest_tests_take_bindings_by_value() {
     }
     let _ = std::fs::remove_dir_all(cache);
 }
+
+/// An array the outer loop's body declares doesn't exist where a nest's
+/// guard runs, so the nest's facts can't rest on it: the program builds
+/// (0.2.12 generated C naming it before its declaration) and its indices
+/// keep their checks, so a row shorter than the range is still refused.
+#[test]
+fn nest_facts_skip_arrays_the_outer_body_declares() {
+    let cache = cache("inner-decl");
+    let dir = cache.join("src");
+    let src = |len: &str| format!("fn main() {{\n    n = 4\n    mut total = 0\n    for i in 0..n {{\n        mut row = [0].repeat({len})\n        for c in 0..n {{\n            row[c] = i\n        }}\n        total += row.sum()\n    }}\n    print(total)\n}}\n");
+    let fits = program(&dir, "fits", &src("n"));
+    let short = program(&dir, "short", &src("n - 1"));
+    for cc in compilers() {
+        for debug in [false, true] {
+            let run = |path: &str| {
+                let args: Vec<&str> = ["run"].into_iter().chain(debug.then_some("--debug")).chain([path]).collect();
+                fastc(&args, &[("CC", cc)], &cache)
+            };
+            let out = run(&fits);
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "24\n", "{cc}: {}", String::from_utf8_lossy(&out.stderr));
+            let out = run(&short);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(101), "{cc}: {stderr}");
+            assert!(stderr.contains("short.fc:7: index 3 out of bounds (count 3)"), "{cc}: {stderr}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(cache);
+}
