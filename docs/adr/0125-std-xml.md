@@ -767,14 +767,14 @@ for entry in xml.read_file[Entry](path, "Document/BkToCstmrStmt/Stmt/Ntry", ns: 
 
 ### R26. Examples, rewritten
 
-Section 3's pipeline example becomes:
+Section 3's pipeline example becomes a loop, so a bad price fails the
+function instead of being replaced by a fallback:
 
 ```fastc
-cheap: [str] = doc.all[Element]("//book")
-    .filter(b => b.one[decimal[10, 2]]("price")? < 10.00)
-    .map(b => b.one[str]("title")?)
+mut cheap: [str] = []
+for b in doc.all[Element]("//book")? {
+    if b.one[decimal[10, 2]]("price")? < 10.00 {
+        cheap.push(b.one[str]("title")?)
+    }
+}
 ```
-
-A lambda's `?` follows the pipeline rules: it is allowed only where the
-pipeline itself may fail. Written as a loop with `?` where those rules
-refuse it.
