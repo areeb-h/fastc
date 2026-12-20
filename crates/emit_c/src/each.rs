@@ -20,6 +20,15 @@ impl Gen<'_> {
     }
 
     pub(crate) fn each(&mut self, op: Each, arr: &HExpr, init: Option<&HExpr>, l: &HLambda, ty: &Ty) -> V {
+        // `xs.reduce(init, f)` reads `xs` first: when `init` must follow it
+        // (it changes a `mut` variable, say `xs`), `xs` is held in a
+        // temporary first, so the loop's length and elements are the same
+        // array's, from before the change.
+        if let Some(v) = init.filter(|v| self.must_follow(arr, v)) {
+            let a = self.expr(arr);
+            let a = self.snapshot(a, arr);
+            return self.each_from_value(op, &arr.ty, a, Some(v), l, ty);
+        }
         if op == Each::Reduce && ty == &Ty::Int {
             if let Some(plan) = init.and_then(|v| fastc_check::semantic::pipeline_reduce(arr, v, l)) {
                 return self.fused_pipeline_reduce(arr, init.unwrap(), l, plan);

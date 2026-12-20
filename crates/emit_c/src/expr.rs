@@ -487,7 +487,7 @@ impl Gen<'_> {
     /// `v`, the value of `a`, held in a temporary now: a literal or an
     /// owned temporary already is one; anything else is copied (retained
     /// when it needs freeing).
-    fn snapshot(&mut self, v: V, a: &HExpr) -> V {
+    pub(crate) fn snapshot(&mut self, v: V, a: &HExpr) -> V {
         if v.owned || matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
             return v;
         }

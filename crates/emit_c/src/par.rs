@@ -36,15 +36,22 @@ impl Gen<'_> {
             Ty::Fail(ok, errs) => ((**ok).clone(), Some(errs.clone())),
             t => (t.clone(), None),
         };
-        let at = |i: usize| -> Work<'_> {
+        let at = |i: usize| -> (usize, Work<'_>) {
             let HExprKind::Call(func, caps) = &args[i].kind else { unreachable!("par_lift: a work function is a call of its lifted function") };
-            Work { func: *func, caps, fields: Vec::new() }
+            (i, Work { func: *func, caps, fields: Vec::new() })
         };
-        let mut works = match op {
+        let (places, mut works): (Vec<usize>, Vec<Work<'_>>) = match op {
             ParOp::Map | ParOp::MapIndexed | ParOp::Tabulate => vec![at(1)],
             ParOp::Reduce => vec![at(2)],
             ParOp::MapReduce => vec![at(2), at(3)],
             ParOp::Sum => unreachable!(),
+        }.into_iter().unzip();
+        // The arguments are read in order, and a value that a later argument
+        // must follow (one changing a `mut` variable, say the input) is held
+        // in a temporary first, so the call sees it from before the change:
+        // the input's length and elements are then the same array's.
+        let held = |g: &mut Self, v: V, e: &HExpr, from: usize| -> V {
+            if args[from..].iter().any(|l| g.must_follow(e, l)) { g.snapshot(v, e) } else { v }
         };
         // The environment: the input, then what the call needs, then the captures.
         let mut fields: Vec<(String, String)> = Vec::new();
@@ -54,6 +61,7 @@ impl Gen<'_> {
             _ => None,
         };
         let input = self.expr(&args[0]);
+        let input = held(self, input, &args[0], 1);
         let n = self.tmp();
         match elem {
             Some(_) => {
@@ -73,8 +81,26 @@ impl Gen<'_> {
         let (chunk, leaves) = (self.tmp(), self.tmp());
         if reduction {
             let id = self.expr(&args[1]);
+            let id = held(self, id, &args[1], 2);
             fields.push((self.ctype(&ok), "id".into()));
             inits.push(("id".into(), id.c));
+        }
+        for (j, w) in works.iter_mut().enumerate() {
+            for (m, cap) in w.caps.iter().enumerate() {
+                if cap.ty == Ty::Unit {
+                    continue;
+                }
+                let v = self.expr(cap);
+                let v = held(self, v, cap, places[j] + 1);
+                let name = format!("w{j}_{m}");
+                fields.push((self.ctype(&cap.ty), name.clone()));
+                inits.push((name.clone(), v.c));
+                w.fields.push(name);
+            }
+            self.referenced_functions.insert(w.func);
+        }
+        // The leaf size, the last argument, read after the work functions.
+        if reduction {
             let c = &args[args.len() - 1];
             let (given, value) = match &c.kind {
                 HExprKind::Some(v) => ("true", self.expr(v).c),
@@ -84,19 +110,6 @@ impl Gen<'_> {
             self.line(format!("int64_t {leaves} = {n} / {chunk} + ({n} % {chunk} != 0);"));
             fields.push(("int64_t".into(), "c".into()));
             inits.push(("c".into(), chunk.clone()));
-        }
-        for (j, w) in works.iter_mut().enumerate() {
-            for (m, cap) in w.caps.iter().enumerate() {
-                if cap.ty == Ty::Unit {
-                    continue;
-                }
-                let v = self.expr(cap);
-                let name = format!("w{j}_{m}");
-                fields.push((self.ctype(&cap.ty), name.clone()));
-                inits.push((name.clone(), v.c));
-                w.fields.push(name);
-            }
-            self.referenced_functions.insert(w.func);
         }
         // The result (or a reduction's leaf values), allocated here.
         let (made, units, cutoff) = if reduction {

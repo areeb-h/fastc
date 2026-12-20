@@ -9,6 +9,11 @@
   row[c] = i } }`) builds again: 0.2.12 generated C that named the array
   before its declaration, and the C compiler rejected it. Such an inner
   loop keeps its own bounds test, as in 0.2.11 (ADR 0124 section 1).
+- A `reduce` call (`xs.reduce(init, f)`, `par.reduce`, `par.map_reduce`)
+  whose later argument changes a `mut` variable an earlier argument
+  reads now gives the earlier argument's value from before the change,
+  as every other call does: arguments are read left to right (golden
+  `par_argument_order`).
 
 ## 0.2.12 — 2026-12-20
 
