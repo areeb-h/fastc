@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- std.io's error variants (experimental) are `InputInvalidLimit`,
+  `InputTooLarge` and `InputInvalidUtf8`; 0.2.12 named two of them
+  `InputInputInvalidLimit` and `InputInputInvalidUtf8` by mistake. A
+  program that matched those names must use the new ones.
 - A format spec with a leading zero pads numbers with zeros, after any
   sign: `"{7:05}"` is `00007` and `"{-42:06}"` is `-00042`. It printed
   spaces before. A zero spec on anything but a number (`"{name:06}"`) is
