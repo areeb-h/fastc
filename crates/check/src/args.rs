@@ -270,7 +270,6 @@ impl Checker<'_> {
         // Reordered named arguments are bound first, in the order written.
         // Function arguments have no effects and stay in place.
         let mut binds = Vec::new();
-        let mut recv = recv;
         if slot_of.windows(2).any(|w| w[0] > w[1]) {
             // The receiver is written first, so it is read first, unless it
             // is the caller's variable itself (a `mut` receiver).
