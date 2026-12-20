@@ -68,7 +68,12 @@ impl Gen<'_> {
     pub(crate) fn record_value(&mut self, ty: &Ty, spread: Option<&HExpr>, fields: &[(usize, HExpr)]) -> V {
         let Ty::Record(r) = ty else { unreachable!() };
         let rec = self.prog.types[r.id].clone();
-        let base = spread.map(|s| self.expr(s));
+        // The base is read before the fields: held in a temporary when a
+        // field's value may change a variable it reads.
+        let base = spread.map(|s| {
+            let v = self.expr(s);
+            if fields.iter().any(|(_, x)| self.changes_state(x)) { self.snapshot(v, s) } else { v }
+        });
         let vals = self.field_temps(rec.fields().len(), fields);
         let inits: Vec<String> = rec
             .fields()

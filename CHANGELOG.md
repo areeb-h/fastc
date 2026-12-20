@@ -22,6 +22,10 @@
   block arm) is no longer moved there when another operand of the same
   expression reads it too: `total(d, f() catch _ { ys = d; ys.count() })`
   keeps `d` for the call (golden `move_in_argument_block`).
+- Named arguments written in another order than the parameters, and a
+  record spread (`Box(...b, k: …)`), are read in the order written too:
+  a later argument changing a variable no longer changes or frees an
+  earlier one's value (golden `named_argument_order`).
 
 ## 0.2.12 — 2026-12-20
 
