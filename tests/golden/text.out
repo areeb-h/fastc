@@ -6,7 +6,7 @@ llo, héllo none ("key", "välue") none
 ["one", "two", "", "three"] [] [""] ["no newline"]
 ["a", "b", "c"] [] ["naïve", "café"] ["h", "é", "y", "😀"] []
 [Grüße, World!] [Grüße, World! ] [  Grüße, World!]
-grüße, world! GRüßE, WORLD!
+grüße, world! GRÜSSE, WORLD!
 ababab éé true a, b, c true üö
 a--b--c true groeße abc
 3.25 -1000.0 none none -12 none

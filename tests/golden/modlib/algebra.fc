@@ -1,0 +1,8 @@
+# Generic code in another module than the types it is used with.
+export fn total[T: Add](xs: [T], zero: T) -> T {
+    mut acc = zero
+    for x in xs {
+        acc += x
+    }
+    acc
+}

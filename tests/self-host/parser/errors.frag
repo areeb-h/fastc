@@ -118,6 +118,16 @@ x catch fail Bad(e)
 %% expr
 "{x:>8.2} {y:<3} {z:.0} {w:^}"
 %% expr
+"{n:06} {x:08.2} {n:0} {n:00} {n:0é}"
+%% expr
+"{n:<06}"
+%% expr
+"{n:^00}"
+%% expr
+"{n:0>6}"
+%% expr
+"{n:<é}"
+%% expr
 "{"in {"deep"}"}"
 %% expr
 "a{{b}}c\n\t\0"

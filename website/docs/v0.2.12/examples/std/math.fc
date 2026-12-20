@@ -1,0 +1,11 @@
+# docs: run | Float functions under C's names; outside a domain they give NaN or an infinity, never a panic.
+import std.math
+
+fn main() {
+    print(math.sqrt(2.0), math.pow(2.0, 10.0), math.ln(math.e()))
+    print(math.sin(math.pi() / 2.0), math.atan2(1.0, 1.0) * 4.0)
+    print(math.hypot(3.0, 4.0), math.round(2.5), math.round(-2.5), math.trunc(-2.7))
+    x = math.sqrt(-1.0)
+    print(math.is_nan(x), math.is_inf(math.ln(0.0)), math.is_finite(1.0))
+    print((math.cbrt(27.0) - 3.0).abs() <= 1e-12)
+}

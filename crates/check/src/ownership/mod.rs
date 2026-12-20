@@ -254,6 +254,7 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
     let mut uses = lower.uses;
     let array_loops = lower.array_loops;
     let definitions = lower.definitions;
+    let holders = lower.holders;
     // A lambda's own locals stay in the table after defunctionalization
     // moves its body out; only parameters and locals the body writes are
     // this function's.
@@ -312,8 +313,8 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
     let evidence = f.params.iter().map(|p| of(p).map(|(.., e)| e.clone()).unwrap_or_default()).collect();
     let params = f.params.iter().map(|p| of(p).map(|(_, s, _)| *s).unwrap_or_default()).collect();
     let loops = array_loops.into_iter().map(|(stmt, s)| loops::fact(prog, &summaries.invalidates, stmt, s)).collect();
-    let moves = moves::facts(prog, f, &uses, &definitions);
-    let chains = chains::facts(f);
+    let moves = moves::facts(prog, f, &uses, &definitions, &holders);
+    let chains = chains::facts(prog, f);
     let reuses = reuse::facts(f, &moves, &definitions);
     Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, evidence, uses, bindings, loops, moves, chains, reuses })
 }

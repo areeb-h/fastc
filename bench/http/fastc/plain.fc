@@ -24,5 +24,10 @@ fn worker() -> fn(Request) -> Response = app
 
 fn main() {
     port = env_int("PORT", 8080)
-    serve_workers("127.0.0.1", port, env_int("WORKERS", 1), worker) catch e => panic("serve on {port}: {e}")
+    serve_workers(
+        "127.0.0.1",
+        port,
+        env_int("WORKERS", 1),
+        worker
+    ) catch e => panic("serve on {port}: {e}")
 }

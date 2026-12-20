@@ -161,6 +161,11 @@ pub(crate) fn handle_defs(prog: &HProgram) -> String {
 /// - each header once.
 pub(crate) fn extern_prelude(prog: &HProgram) -> String {
     let mut out = String::new();
+    // std.par's runtime (ADR 0117): the driver compiles the runtime with
+    // FC_PAR and links its pool for this program only.
+    if prog.shims.iter().any(|s| s.contains("\n#include \"fastc/par.h\"\n")) {
+        out.push_str("// fastc-runtime: par\n");
+    }
     for lib in &prog.links {
         out.push_str(&format!("// fastc-link: {lib}\n"));
     }

@@ -232,7 +232,7 @@ fn sum_type(k: usize, t: &FnType) -> HType {
     if variants.is_empty() {
         variants.push(HVariant { name: name.clone(), c: format!("fcfn{k}_unused"), fields: Vec::new() });
     }
-    HType { name, c: format!("fcfn{k}"), sum: true, variants, drop: true, opaque: true, function: true, entries: None, template: false, layout: None, show: None, ordered: false }
+    HType { name, c: format!("fcfn{k}"), sum: true, variants, drop: true, opaque: true, function: true, entries: None, template: false, copy_of: None, layout: None, show: None, ordered: false }
 }
 
 /// Whether `f` is a dispatch function: its first parameter is a lowered
@@ -268,7 +268,9 @@ fn dispatch(name: &str, t: &FnType, only: Option<usize>) -> HFn {
     let mut arms = Vec::new();
     for (tag, (b, _)) in t.variants.iter().enumerate().filter(|(tag, _)| only.is_none_or(|o| o == *tag)) {
         let captures: Vec<LocalId> = b.locals[..b.reads].iter().map(|l| {
-            locals.push(Local { kind: LocalKind::Pattern, mutable: false, ..l.clone() });
+            // A capture holds a copy of the value the lambda read: a `mut`
+            // parameter it read is the value, not the caller's variable.
+            locals.push(Local { kind: LocalKind::Pattern, mutable: false, by_ref: false, ..l.clone() });
             locals.len() - 1
         }).collect();
         let base = locals.len();

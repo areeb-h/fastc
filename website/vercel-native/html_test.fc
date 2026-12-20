@@ -5,9 +5,18 @@ fn card(title: str, children: [Html]) -> Html {
 }
 
 fn main() {
-    assert render(card("<title>", [p("Body")])) == "<article><h1>&lt;title&gt;</h1><p>Body</p></article>"
-    assert render(unordered_list([[text("a")], [text("<b>")]])) == "<ul><li>a</li><li>&lt;b&gt;</li></ul>"
-    assert render(fragment([header([nav([text("Home")])]), footer([text("Fastc")])])) == "<header><nav>Home</nav></header><footer>Fastc</footer>"
+    assert render(card(
+        "<title>",
+        [p("Body")]
+    )) == "<article><h1>&lt;title&gt;</h1><p>Body</p></article>"
+    assert render(unordered_list([
+        [text("a")],
+        [text("<b>")]
+    ])) == "<ul><li>a</li><li>&lt;b&gt;</li></ul>"
+    assert render(fragment([
+        header([nav([text("Home")])]),
+        footer([text("Fastc")])
+    ])) == "<header><nav>Home</nav></header><footer>Fastc</footer>"
     assert render(text("<&>")) == "&lt;&amp;&gt;"
     assert render(text("\"'")) == "&quot;&#39;"
     assert render(text("é العربية")) == "é العربية"
@@ -19,8 +28,17 @@ fn main() {
     url = local_url("/docs?a=1&b=2") catch panic("valid local URL rejected")
     assert render(link(url, "<docs>")) == "<a href=\"/docs?a=1&amp;b=2\">&lt;docs&gt;</a>"
     assert render(image(url, "\"")) == "<img src=\"/docs?a=1&amp;b=2\" alt=\"&quot;\">"
-    assert render(container([], class: "\" onclick=\"x")) == "<div class=\"&quot; onclick=&quot;x\" id=\"\"></div>"
-    for bad in ["", "javascript:alert(1)", "//evil.example", "/\\evil.example", "/\t/evil.example"] {
+    assert render(container(
+        [],
+        class: "\" onclick=\"x"
+    )) == "<div class=\"&quot; onclick=&quot;x\" id=\"\"></div>"
+    for bad in [
+        "",
+        "javascript:alert(1)",
+        "//evil.example",
+        "/\\evil.example",
+        "/\t/evil.example"
+    ] {
         local_url(bad) catch _ => continue
         panic("unsafe URL accepted")
     }

@@ -169,7 +169,7 @@ impl Checker<'_> {
     pub(crate) fn set_target(&mut self, cx: &mut FnCx, name: &str, span: Span) -> Option<(LocalId, Ty)> {
         let id = self.lookup(cx, name)?;
         if self.captured(cx, id) {
-            self.captured_err(span, name);
+            self.captured_err(cx, id, span, name);
             return None;
         }
         let l = &cx.locals[id];
@@ -196,7 +196,7 @@ impl Checker<'_> {
         let name = cx.locals[id].name.clone();
         if self.captured(cx, id) {
             let root = if place.path.is_empty() { target.span } else { root_span(target) };
-            self.captured_err(root, &name);
+            self.captured_err(cx, id, root, &name);
             return None;
         }
         if !cx.locals[id].mutable {
@@ -226,6 +226,44 @@ impl Checker<'_> {
         let kind = match op {
             None => {
                 let v = self.fit(v, &slot_ty, value.span, || format!("the target holds {}", slot_ty.name()));
+                if place.path.is_empty() {
+                    HStmtKind::Assign { local: id, value: v }
+                } else {
+                    HStmtKind::PlaceSet { place, value: v }
+                }
+            }
+            Some(op) if crate::operator::Op::of_binary(op).is_some() && Self::takes_operator(&slot_ty) && !v.ty.has_error() => {
+                // `x += y` on a record, sum or type parameter is
+                // `x = x + y`, the operator a function (ADR 0120).
+                let o = crate::operator::Op::of_binary(op).expect("an operator");
+                if place.path.iter().any(|s| !matches!(s, Step::Field(_))) {
+                    self.err(target.span, format!("`{}=` on {} changes a variable or a field", o.symbol(), slot_ty.name()),
+                        format!("write it out: `x = x {} y`", o.symbol()));
+                    return None;
+                }
+                // As for numbers, the value first, then the target read.
+                let held = self.declare(cx, "_operand", value.span, v.ty.clone(), LocalKind::Var, false);
+                cx.locals[held].used = true;
+                cx.scopes.last_mut().expect("a scope").retain(|&l| l != held);
+                let operand = HExpr { kind: HExprKind::Local(held), ty: v.ty.clone() };
+                let read = if place.path.is_empty() {
+                    HExpr { kind: HExprKind::Local(id), ty: slot_ty.clone() }
+                } else {
+                    self.expr(cx, target, None)
+                };
+                let span = target.span.to(value.span);
+                let (kind, ty) = self.operator_call(o, vec![read, operand], span);
+                if ty.has_error() {
+                    return None;
+                }
+                let call = HExpr { kind, ty: ty.clone() };
+                let kind = HExprKind::Inline { binds: vec![(held, v)], body: Box::new(call) };
+                if ty != slot_ty {
+                    self.err(span, format!("`{}=` can't pass on a failure: {}'s `{}` can fail", o.symbol(), slot_ty.name(), o.function()),
+                        format!("write it out: `x = (x {} y)?`", o.symbol()));
+                    return None;
+                }
+                let v = HExpr { kind, ty };
                 if place.path.is_empty() {
                     HStmtKind::Assign { local: id, value: v }
                 } else {

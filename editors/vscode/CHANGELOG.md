@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 0.15.0 (with Fastc 0.2.12)
+
+- The README says italic or "hand-drawn" code comes from the color theme and
+  font: the grammar and the two bundled themes set no font styles, checked by
+  `test/styles.test.js`.
+- Packaged with Fastc 0.2.12, whose language server no longer reports a
+  missing `main` in a project's module files.
+
+## 0.14.0 (with Fastc 0.2.11)
+
+- `auto` compiler search also tries `~/.local/bin/fastc`, where
+  `scripts/install.sh` puts the compiler, when no `fastc` is on PATH (VS Code
+  started from a desktop menu often has a PATH without `~/.local/bin`).
+- Releases attach the packaged extension, `fastc-language.vsix`, with its
+  `.sha256`; it is built by the release workflow with the vsce 3.9 pinned in
+  `packaging/package-lock.json`.
+- `test/version.test.js` fails when Cargo.toml's Fastc version has no
+  extension release: the newest `## X.Y.Z (with Fastc A.B.C)` section must
+  name package.json's version and the current Fastc version.
+
 ## 0.13.0 (with Fastc 0.2.10)
 
 - `export const` highlights like `const` (ADR 0116 module constants), and `as`

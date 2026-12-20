@@ -114,6 +114,13 @@ impl Effects {
                     self.may_allocate = true;
                     self.may_fail = true;
                 }
+                // A std.par call allocates its result and runs functions
+                // that may fail (ADR 0117).
+                crate::hir::Builtin::Par(_) => {
+                    self.may_allocate = true;
+                    self.may_fail = true;
+                    self.control = true;
+                }
             },
             Push(p, _) | Append(p, _) | Pop(p) | Truncate(p, _) | Sort(p, _) | Remove(p, _) | WriteBytes { place: p, .. } => self.place(p),
             Match { arms, .. } => {

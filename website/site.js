@@ -55,3 +55,24 @@
   const showAll=()=>document.querySelectorAll('[data-reveal]').forEach(el=>el.classList.add('in'));
   addEventListener('beforeprint',showAll);
 })();
+
+/* Instant navigation where speculation rules aren't supported: fetch a
+ * same-site page in the background when its link is hovered, touched or
+ * focused, so the click finds it in the cache. */
+(() => {
+  if (window.HTMLScriptElement && HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules')) return;
+  const done = new Set();
+  const warm = e => {
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (!a || a.hasAttribute('download') || a.origin !== location.origin) return;
+    const url = a.href.split('#')[0];
+    if (url === location.href.split('#')[0] || done.has(url) || !/(\.html|\/)$/.test(new URL(url).pathname) || new URL(url).pathname.startsWith('/api/')) return;
+    done.add(url);
+    const l = document.createElement('link');
+    l.rel = 'prefetch'; l.href = url;
+    document.head.append(l);
+  };
+  addEventListener('pointerover', warm, { passive: true });
+  addEventListener('touchstart', warm, { passive: true });
+  addEventListener('focusin', warm);
+})();

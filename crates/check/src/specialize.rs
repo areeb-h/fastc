@@ -216,8 +216,11 @@ impl Spec {
         for &p in &params {
             locals[p].kind = LocalKind::Param;
         }
+        // The task gets a copy of each value it reads: a `mut` parameter
+        // read is the caller's variable, which a parked task can outlive.
         for l in &mut locals[..b.reads] {
             l.mutable = false;
+            l.by_ref = false;
         }
         let body = b.lambda.body.clone();
         let ret = body.ty.clone();
@@ -280,7 +283,7 @@ pub(crate) fn bind(l: &HLambda, locals: &[Local]) -> (Bound, Vec<LocalId>) {
     remap(&mut lambda.body, &map);
     lambda.params = lambda.params.iter().map(|&p| map(p)).collect();
     let mine: Vec<Local> = reads.iter().chain(&own).map(|&x| locals[x].clone()).collect();
-    let key = format!("{:?}{:?}", lambda, mine.iter().map(|l| (&l.ty, l.mutable)).collect::<Vec<_>>());
+    let key = format!("{:?}{:?}", lambda, mine.iter().map(|l| (&l.ty, l.mutable, l.by_ref)).collect::<Vec<_>>());
     (Bound { lambda, locals: mine, reads: k, key }, reads)
 }
 

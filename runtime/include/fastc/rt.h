@@ -224,6 +224,21 @@ void fc_rt_init_release(void);
 int fc_rt_finish_release(int code);
 void fc_rt_init(bool debug); /* debug: all memory goes through a leak tracker */
 int  fc_rt_finish(int code); /* debug: any leak exits 70 */
+/* Release and --fast builds (stack.c): a stack overflow ends the program
+ * with a message and exit status 101, as a panic does; any other memory
+ * fault keeps the signal's default action. Debug builds leave faults to
+ * AddressSanitizer. At the start of main. */
+void fc_stack_guard_init(void);
+/* Called once, first, by a panic and by a stack overflow, before the
+ * process ends: std.http answers the request being handled with 500
+ * (ADR 0121). It must be async-signal-safe (write(2), send(2) and the
+ * like). Set by the one thread running Fastc code; NULL when unset. */
+extern void (*volatile fc_panic_notify)(void);
+static inline void fc_panic_notify_once(void) {
+    void (*notify)(void) = fc_panic_notify;
+    fc_panic_notify = NULL;
+    if (notify) notify();
+}
 
 /* Optional single-threaded research counters. All translation units must
  * agree on FC_OWNERSHIP_METRICS. Counts saturate rather than wrap.
@@ -246,54 +261,7 @@ extern FcOwnershipMetrics fc_ownership_metrics;
 #define FC_OWN_COUNT(field) ((void)0)
 #endif
 
-/* ---------------------------------------------------------------- checked math */
-
-static inline i64 fc_add(i64 a, i64 b, const char *f, int l) {
-    i64 r;
-    if (__builtin_add_overflow(a, b, &r)) fc_panic(f, l, "integer overflow: %lld + %lld", (long long)a, (long long)b);
-    return r;
-}
-/* Whether x can grow by k on every iteration of a..b (a..=b if incl)
- * and stay an int: the guard of a counter hoisted out of a loop. */
-static inline bool fc_room(i64 x, i64 k, i64 a, i64 b, bool incl) {
-    if (incl ? a > b : a >= b) return true;
-    u64 n = (u64)b - (u64)a, room = (u64)INT64_MAX - (u64)x, total;
-    if (incl && ++n == 0) return false;
-    return !__builtin_mul_overflow((u64)k, n, &total) && total <= room;
-}
-static inline i64 fc_sub(i64 a, i64 b, const char *f, int l) {
-    i64 r;
-    if (__builtin_sub_overflow(a, b, &r)) fc_panic(f, l, "integer overflow: %lld - %lld", (long long)a, (long long)b);
-    return r;
-}
-static inline i64 fc_mul(i64 a, i64 b, const char *f, int l) {
-    i64 r;
-    if (__builtin_mul_overflow(a, b, &r)) fc_panic(f, l, "integer overflow: %lld * %lld", (long long)a, (long long)b);
-    return r;
-}
-static inline i64 fc_neg(i64 a, const char *f, int l) {
-    if (a == INT64_MIN) fc_panic(f, l, "integer overflow: -(%lld)", (long long)a);
-    return -a;
-}
-/* Euclidean division and remainder: the remainder is never negative. */
-static inline i64 fc_idiv(i64 a, i64 b, const char *f, int l) {
-    if (b == 0) fc_panic(f, l, "integer division by zero");
-    if (a == INT64_MIN && b == -1) fc_panic(f, l, "integer overflow: %lld // -1", (long long)a);
-    i64 q = a / b, r = a % b;
-    if (r < 0) q = b > 0 ? q - 1 : q + 1;
-    return q;
-}
-static inline i64 fc_mod(i64 a, i64 b, const char *f, int l) {
-    if (b == 0) fc_panic(f, l, "integer remainder by zero");
-    if (b == -1) return 0;
-    i64 r = a % b;
-    if (r < 0) r = b > 0 ? r + b : r - b;
-    return r;
-}
-static inline i64 fc_iabs(i64 a, const char *f, int l) {
-    if (a == INT64_MIN) fc_panic(f, l, "integer overflow: abs(%lld)", (long long)a);
-    return a < 0 ? -a : a;
-}
+#include "checked.h"
 
 /* Exact-width integers (ADR 0006): the same checks as for int, per type. */
 #define FC_ARITH(T, N, FMT, W)                                                                                  \
@@ -454,6 +422,8 @@ FcStr *fc_str_join(const FcArr *parts, const FcStr *sep);
 FcStr *fc_str_replace(const FcStr *s, const FcStr *old, const FcStr *new, const char *f, int l);
 FcStr *fc_str_lower(const FcStr *s);
 FcStr *fc_str_upper(const FcStr *s);
+FcStr *fc_str_ascii_lower(const FcStr *s);
+FcStr *fc_str_ascii_upper(const FcStr *s);
 FcStr *fc_str_trim(const FcStr *s);
 FcStr *fc_str_trim_start(const FcStr *s);
 FcStr *fc_str_trim_end(const FcStr *s);
@@ -918,7 +888,7 @@ static inline void fc_fn_entry_check(uint32_t tag, void (*call)(void), void (*co
 /* ---------------------------------------------------------------- formatting */
 
 typedef struct {
-    char align;   /* 0, '<', '>', '^' */
+    char align;   /* 0, '<', '>', '^', or '0': zeros after any sign (numbers) */
     int width;    /* -1 = none */
     int prec;     /* -1 = none */
 } FcSpec;
@@ -965,6 +935,7 @@ void   fc_buf_drop(FcBuf *b);
 extern usize fc_out_pending;
 void   fc_out_init(void);   /* at the start of main */
 void   fc_out_flush(void);
+void   fc_out_flush_signal(void); /* from a fault handler: write(2) only */
 static inline void fc_out_sync(void) { if (fc_out_pending) fc_out_flush(); }
 void   fc_out_line(FcBuf *b, int fd);   /* b and a newline; consumes b */
 void   fc_out_int_line(i64 v, int fd);  /* `print(n)` for an int */

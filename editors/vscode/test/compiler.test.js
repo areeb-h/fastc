@@ -8,3 +8,11 @@ test('release fallback', () => assert.equal(resolveCompiler('auto', root, 'linux
 test('explicit override', () => assert.equal(resolveCompiler('/custom/fastc', root, 'linux', () => true), '/custom/fastc'));
 test('PATH fallback', () => assert.equal(resolveCompiler('auto', root, 'linux', () => false), 'fastc'));
 test('Windows executable', () => assert.equal(resolveCompiler('auto', root, 'win32', () => true), path.join(root,'target','debug','fastc.exe')));
+const home = '/home/ann';
+const local = '/home/ann/.local/bin/fastc';
+test('~/.local/bin when PATH has no fastc', () => assert.equal(resolveCompiler('auto', root, 'linux', p => p === local, '/usr/bin:/bin', home), local));
+test('PATH before ~/.local/bin', () => assert.equal(resolveCompiler('auto', root, 'linux', p => p === local || p === '/usr/local/bin/fastc', '/usr/bin:/usr/local/bin', home), 'fastc'));
+test('workspace builds before ~/.local/bin', () => assert.equal(resolveCompiler('auto', root, 'linux', p => p === local || p.includes('release'), '', home), path.join(root,'target','release','fastc')));
+test('~/.local/bin without a workspace', () => assert.equal(resolveCompiler('auto', undefined, 'linux', p => p === local, '', home), local));
+test('no ~/.local/bin search on Windows', () => assert.equal(resolveCompiler('auto', root, 'win32', p => p.includes('.local'), '', 'C:\\Users\\ann'), 'fastc'));
+test('nothing found falls back to PATH lookup', () => assert.equal(resolveCompiler('auto', root, 'linux', () => false, '/usr/bin', home), 'fastc'));

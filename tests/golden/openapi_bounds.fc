@@ -4,12 +4,14 @@ import std.http.{get, openapi, Route}
 
 type Db(name: str)
 
+type Gone(id: int)
+
 fn home(_db: Db) {
 }
 
-fn empty() -> [Route[Db, str]] = []
+fn empty() -> [Route[Db, Gone]] = []
 
-fn root() -> [Route[Db, str]] = [get("/", home)]
+fn root() -> [Route[Db, Gone]] = [get("/", home)]
 
 fn main() {
     print(openapi(empty(), title: "Empty", version: "0"))

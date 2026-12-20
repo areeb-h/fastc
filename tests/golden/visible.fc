@@ -47,7 +47,18 @@ fn app() -> [Route[str, Missing]] = users().through(signed_in)
 fn respond(e: Missing) -> Response = problem(404, "No user {e.id}")
 
 fn ask(path: str, token: str) {
-    res = handle(app(), "db", respond, Request(method: "GET", path: path, query: "", headers: [("authorization", "Bearer {token}")], body: []))
+    res = handle(
+        app(),
+        "db",
+        respond,
+        Request(
+            method: "GET",
+            path: path,
+            query: "",
+            headers: [("authorization", "Bearer {token}")],
+            body: []
+        )
+    )
     print(res.status, res.body.to_str() catch "?")
 }
 

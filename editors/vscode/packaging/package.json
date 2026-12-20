@@ -1,0 +1,9 @@
+{
+  "name": "fastc-vscode-packaging",
+  "description": "Pinned tools that package the Fastc VS Code extension (.vsix); not part of the extension",
+  "private": true,
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@vscode/vsce": "3.9.2"
+  }
+}

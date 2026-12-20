@@ -1,0 +1,34 @@
+error: T has no `+`: a type parameter here has no `Add`
+help: add the constraint: `[T: Add]`
+error: T has no `-`: a type parameter here has no `Neg`
+help: add the constraint: `[T: Neg]`
+error: unknown constraint `Plus`
+help: the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data`, the operators `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`, and the interfaces you declare
+error: Complex has no `+`: there's no `fn add(Complex, Complex) -> Complex`
+help: declare `fn add(a: Complex, b: Complex) -> Complex`
+error: Vec2 has no `*`: its `mul` is `fn mul(Vec2, float) -> Vec2`
+help: an operator takes and gives values of one type: write `fn mul(a: Vec2, b: Vec2) -> Vec2`, and give this function another name
+error: can't mix Vec2 and float in `*`
+help: an operator takes two values of one type: write a function for this one, like `fn mul_by(a: Vec2, b: float) -> Vec2`, called `a.mul_by(b)`
+error: can't mix float and Vec2 in `*`
+error: P has no `-`: its `sub` is `fn sub(P, T) -> P`
+help: an operator's function can't be generic: write `fn sub(a: P, b: P) -> P`
+error: P has no `-`: its `neg` is `fn neg(P) -> P`
+help: an operator's function can't take `mut` parameters: write `fn neg(a: P) -> P`
+error: `/=` can't pass on a failure: P's `div` can fail
+help: write it out: `x = (x / y)?`
+error: P has no `%`: its `rem` is `fn rem(P, P) -> int`
+error: `sum` needs `T` to be Add, and Complex isn't: there's no `fn add(Complex, Complex) -> Complex`
+error: `quot` needs `T` to be Div, and int isn't: there's no `fn div(int, int) -> int`
+help: `/` on two ints gives a float; `//` divides ints
+error: `modulo` needs `T` to be Rem, and float isn't: there's no `fn rem(float, float) -> float`
+help: `%` works on ints
+error: `quot` needs `T` to be Div, and P isn't: its `div` can fail, and `Div`'s can't
+help: use `/` outside generic code, with `?` or `catch`
+error: `sum` needs `T` to be Add, and str isn't: there's no `fn add(str, str) -> str`
+help: numbers have `+`, and so does a record or sum type whose module declares `fn add`
+error: `+=` on Vec2 changes a variable or a field
+help: write it out: `x = x + y`
+error: Complex values have no order
+error: `//` doesn't work on Complex and Complex
+(no other errors)

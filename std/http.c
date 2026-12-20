@@ -16,6 +16,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -636,6 +637,56 @@ static inline __attribute__((unused)) int fastc_http_supervise(int n) {
 /* errno, for the error a failed fork gives. */
 static inline __attribute__((unused)) int fastc_http_errno(void) {
     return errno;
+}
+
+/* A panic while a request is answered (ADR 0121). Before a handler runs
+ * or resumes, std.http arms the request's connection when nothing else
+ * waits to be sent on it, and disarms it once the answer is queued. A
+ * panic or a stack overflow calls fastc_http_on_panic first
+ * (fc_panic_notify): it sends a 500 without waiting, closes the sending
+ * side, and reads off a little unread input so closing doesn't reset the
+ * answer; then the process ends as before. Async-signal-safe: send,
+ * shutdown and recv only. The one thread running Fastc code arms and
+ * disarms; the handler, on that thread, only reads. */
+static volatile sig_atomic_t fastc_http_panic_fd __attribute__((unused)) = -1;
+static volatile sig_atomic_t fastc_http_panic_head __attribute__((unused));
+
+static __attribute__((unused)) void fastc_http_on_panic(void) {
+    static const char answer[] = "HTTP/1.1 500 Internal Server Error\r\ncontent-type: text/plain; charset=utf-8\r\n"
+                                 "content-length: 26\r\nconnection: close\r\n\r\n500 Internal Server Error\n";
+    static char sink[4096];
+    int fd = fastc_http_panic_fd, saved = errno;
+    fastc_http_panic_fd = -1;
+    if (fd < 0) return;
+#ifdef MSG_NOSIGNAL
+    int flags = MSG_DONTWAIT | MSG_NOSIGNAL;
+#else
+    int flags = MSG_DONTWAIT; /* macOS: the socket has SO_NOSIGPIPE */
+#endif
+    const char *p = answer;
+    size_t n = sizeof answer - 1 - (fastc_http_panic_head ? 26 : 0); /* a HEAD answer has no body */
+    while (n) {
+        ssize_t w = send(fd, p, n, flags);
+        if (w > 0) {
+            p += w;
+            n -= (size_t)w;
+        } else if (!(w < 0 && errno == EINTR)) {
+            break;
+        }
+    }
+    shutdown(fd, SHUT_WR);
+    for (int i = 0; i < 16 && recv(fd, sink, sizeof sink, MSG_DONTWAIT) > 0; i++) {}
+    errno = saved;
+}
+
+static inline __attribute__((unused)) void fastc_http_panic_arm(int fd, bool head) {
+    fastc_http_panic_head = head;
+    fastc_http_panic_fd = fd;
+    fc_panic_notify = fastc_http_on_panic;
+}
+
+static inline __attribute__((unused)) void fastc_http_panic_disarm(void) {
+    fastc_http_panic_fd = -1;
 }
 
 /* Ends a worker whose server stopped. Output is flushed first. */

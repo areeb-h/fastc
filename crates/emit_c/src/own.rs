@@ -39,7 +39,10 @@ impl Gen<'_> {
     /// O2), the name of the binding it reads from.
     pub(crate) fn borrows_array(&self, s: &HStmt, arr: &HExpr) -> Option<String> {
         let root = fastc_check::ownership::root_binding(arr)?;
-        let allowed = match self.ownership_borrow {
+        // A std.par worker changes no array and the caller is blocked in
+        // the call, so nothing writes what it reads (ADR 0117 section 4);
+        // a snapshot's retain would write a count other threads read.
+        let allowed = self.in_worker || match self.ownership_borrow {
             FactUse::Off => false,
             FactUse::Proven => self.proofs.loops.contains(&(s as *const HStmt as usize)),
             FactUse::Unproven => true,

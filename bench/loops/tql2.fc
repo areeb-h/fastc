@@ -1,0 +1,238 @@
+# Symmetric eigensolver, tql2-style (loop-performance kernel, ADR 0118):
+# Householder tridiagonalization (tred2) of a dense n x n matrix stored
+# row-major in a flat [float], then QL with implicit shifts (tqli),
+# accumulating every rotation into the eigenvector matrix z. Checks
+# |Av - lambda v| and orthonormality on a sample of eigenvectors.
+
+fn pythag(a: float, b: float) -> float {
+    aa = a.abs()
+    ab = b.abs()
+    if aa > ab {
+        r = ab / aa
+        return aa * (1.0 + r * r).sqrt()
+    }
+    if ab == 0.0 {
+        return 0.0
+    }
+    r = aa / ab
+    return ab * (1.0 + r * r).sqrt()
+}
+
+fn tred2(a: mut [float], n: int, d: mut [float], e: mut [float]) {
+    mut i = n - 1
+    while i > 0 {
+        l = i - 1
+        mut h = 0.0
+        if l > 0 {
+            mut scale = 0.0
+            for k in 0..i {
+                scale += a[i * n + k].abs()
+            }
+            if scale == 0.0 {
+                e[i] = a[i * n + l]
+            } else {
+                for k in 0..i {
+                    a[i * n + k] /= scale
+                    h += a[i * n + k] * a[i * n + k]
+                }
+                f0 = a[i * n + l]
+                mut g0 = h.sqrt()
+                if f0 >= 0.0 {
+                    g0 = -h.sqrt()
+                }
+                e[i] = scale * g0
+                h -= f0 * g0
+                a[i * n + l] = f0 - g0
+                mut f = 0.0
+                for j in 0..i {
+                    a[j * n + i] = a[i * n + j] / h
+                    mut g = 0.0
+                    for k in 0..j + 1 {
+                        g += a[j * n + k] * a[i * n + k]
+                    }
+                    for k in j + 1..i {
+                        g += a[k * n + j] * a[i * n + k]
+                    }
+                    e[j] = g / h
+                    f += e[j] * a[i * n + j]
+                }
+                hh = f / (h + h)
+                for j in 0..i {
+                    fj = a[i * n + j]
+                    g = e[j] - hh * fj
+                    e[j] = g
+                    for k in 0..j + 1 {
+                        a[j * n + k] -= fj * e[k] + g * a[i * n + k]
+                    }
+                }
+            }
+        } else {
+            e[i] = a[i * n + l]
+        }
+        d[i] = h
+        i -= 1
+    }
+    d[0] = 0.0
+    e[0] = 0.0
+    for i2 in 0..n {
+        if d[i2] != 0.0 {
+            for j in 0..i2 {
+                mut g = 0.0
+                for k in 0..i2 {
+                    g += a[i2 * n + k] * a[k * n + j]
+                }
+                for k in 0..i2 {
+                    a[k * n + j] -= g * a[k * n + i2]
+                }
+            }
+        }
+        d[i2] = a[i2 * n + i2]
+        a[i2 * n + i2] = 1.0
+        for j in 0..i2 {
+            a[j * n + i2] = 0.0
+            a[i2 * n + j] = 0.0
+        }
+    }
+}
+
+fn tqli(d: mut [float], e: mut [float], n: int, z: mut [float]) {
+    for i in 1..n {
+        e[i - 1] = e[i]
+    }
+    e[n - 1] = 0.0
+    for l in 0..n {
+        mut iter = 0
+        while true {
+            mut m = l
+            while m < n - 1 {
+                dd = d[m].abs() + d[m + 1].abs()
+                if e[m].abs() <= 2.220446049250313e-16 * dd {
+                    break
+                }
+                m += 1
+            }
+            if m == l {
+                break
+            }
+            iter += 1
+            if iter > 60 {
+                panic("too many iterations")
+            }
+            mut g = (d[l + 1] - d[l]) / (2.0 * e[l])
+            mut r = pythag(g, 1.0)
+            mut sign = -r.abs()
+            if g >= 0.0 {
+                sign = r.abs()
+            }
+            g = d[m] - d[l] + e[l] / (g + sign)
+            mut s = 1.0
+            mut c = 1.0
+            mut p = 0.0
+            mut i = m
+            mut early = false
+            while i > l {
+                i -= 1
+                f = s * e[i]
+                b = c * e[i]
+                r = pythag(f, g)
+                e[i + 1] = r
+                if r == 0.0 {
+                    d[i + 1] -= p
+                    e[m] = 0.0
+                    early = true
+                    break
+                }
+                s = f / r
+                c = g / r
+                g = d[i + 1] - p
+                r = (d[i] - g) * s + 2.0 * c * b
+                p = s * r
+                d[i + 1] = g + p
+                g = c * r - b
+                for k in 0..n {
+                    fk = z[k * n + i + 1]
+                    z[k * n + i + 1] = s * z[k * n + i] + c * fk
+                    z[k * n + i] = c * z[k * n + i] - s * fk
+                }
+            }
+            if not early {
+                d[l] -= p
+                e[l] = g
+                e[m] = 0.0
+            }
+        }
+    }
+}
+
+fn main() {
+    n = 512
+    mut a: [float] = []
+    for i in 0..n {
+        for j in 0..n {
+            v = ((i + 1) * (j + 1) % 97).to_float() / 97.0
+            if i == j {
+                a.push(v + (i % 13).to_float())
+            } else {
+                a.push(v)
+            }
+        }
+    }
+    orig = a.copy()
+    mut d: [float] = []
+    mut e: [float] = []
+    for _i in 0..n {
+        d.push(0.0)
+        e.push(0.0)
+    }
+    tred2(a, n, d, e)
+    tqli(d, e, n, a)
+    mut trace = 0.0
+    mut sum = 0.0
+    mut lo = d[0]
+    mut hi = d[0]
+    for i in 0..n {
+        trace += orig[i * n + i]
+        sum += d[i]
+        if d[i] < lo {
+            lo = d[i]
+        }
+        if d[i] > hi {
+            hi = d[i]
+        }
+    }
+    mut residual = 0.0
+    mut ortho = 0.0
+    picks = 8
+    for p in 0..picks {
+        j = p * (n // picks)
+        for i in 0..n {
+            mut av = 0.0
+            for k in 0..n {
+                av += orig[i * n + k] * a[k * n + j]
+            }
+            diff = (av - d[j] * a[i * n + j]).abs()
+            if diff > residual {
+                residual = diff
+            }
+        }
+        for q in 0..picks {
+            jj = q * (n // picks)
+            mut dot = 0.0
+            for k in 0..n {
+                dot += a[k * n + j] * a[k * n + jj]
+            }
+            mut want = 0.0
+            if jj == j {
+                want = 1.0
+            }
+            err = (dot - want).abs()
+            if err > ortho {
+                ortho = err
+            }
+        }
+    }
+    print("trace {trace:.6} sum {sum:.6}")
+    print("lowest {lo:.6} highest {hi:.6}")
+    print("residual ok {residual < 1e-9}")
+    print("orthonormal ok {ortho < 1e-9}")
+}

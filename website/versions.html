@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Every Fastc version, newest first: what was fixed, what is new and what got better, with examples.">
-<meta name="theme-color" content="#0a0b0a">
+<meta name="theme-color" content="#0a0b0a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fafaf7" media="(prefers-color-scheme: light)">
 <meta property="og:title" content="Fastc versions — what changed in each release">
 <meta property="og:description" content="Fixes, new features and improvements in every Fastc release, with code examples.">
 <title>Versions — Fastc</title>
@@ -12,6 +13,7 @@
 <link rel="alternate" type="text/plain" href="/llms.txt" title="Fastc for AI agents (llms.txt)">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="site.css">
+<script type="speculationrules">{"prerender":[{"where":{"or":[{"href_matches":"/"},{"href_matches":"/index.html"},{"href_matches":"/versions.html"},{"href_matches":"/docs/*"}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
@@ -28,18 +30,19 @@
 
 <header class="site-head" id="top">
   <div class="wrap head-row">
-    <a class="brand" href="/" aria-label="Fastc home">fastc<span>.</span></a>
+    <a class="brand" href="/" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.2.12</span></a>
     <nav class="nav" id="site-nav" aria-label="Site">
+      <a href="/#new">New here?</a>
       <a href="/#language">Language</a>
       <a href="/#agents">AI agents</a>
       <a href="/#performance">Speed</a>
       <a href="/#footprint">Size</a>
-      <a href="/#examples">Examples</a>
-      <a href="/#docs">Docs</a>
+      <a href="/#status">Status</a>
+      <a href="docs/">Docs</a>
       <a class="active" href="versions.html" aria-current="page">Versions</a>
     </nav>
     <div class="head-actions">
-      <a class="gh" href="https://github.com/areeb-h/fastc"><svg width="18" height="18"><use href="#i-github"/></svg><span>GitHub</span></a>
+      <a class="gh" href="https://github.com/areeb-h/fastc"><svg width="18" height="18" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span></a>
       <a class="btn primary small" href="/#start">Install</a>
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu"><span></span></button>
     </div>
@@ -58,67 +61,254 @@
       <span class="kind new">New</span><span class="kind-text">something you couldn’t do before</span>
       <span class="kind better">Better</span><span class="kind-text">clearer messages, faster, smaller</span>
     </div>
+    <p class="vnote">Every complete example below was checked and run with the 0.2.12 release, and prints what is shown. A pane labelled with an older version, such as “0.2.6”, shows what that version printed. Files marked “excerpt” are parts of a program.</p>
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-2-12">
+      <span class="vrow"><span class="vnum">0.2.12</span> <span class="pill latest">Latest</span> <span class="vdate">Dec 20, 2026</span></span>
+      <span class="vsum">Parallel loops with <code class="nw">std.par</code>, operators for your own types, Unicode case mapping</span>
+    </a>
+    <a href="#v0-2-11">
+      <span class="vrow"><span class="vnum">0.2.11</span> <span class="pill">Previous</span> <span class="vdate">Dec 19, 2026</span></span>
+      <span class="vsum">Generics, interfaces and function values are Preview; <code>u64</code> constants; numeric loops level with C</span>
+    </a>
     <a href="#v0-2-10">
-      <span class="vnum">0.2.10</span>
-      <span class="pill latest">Latest</span>
-      <span class="vsum">Module constants, import aliases, <code>std.math</code>, handlers that sleep without holding a worker</span>
+      <span class="vrow"><span class="vnum">0.2.10</span> <span class="vdate">Dec 19, 2026</span></span>
+      <span class="vsum">Module constants, import aliases, <code class="nw">std.math</code>, handlers that sleep without holding a worker</span>
     </a>
     <a href="#v0-2-9">
-      <span class="vnum">0.2.9</span>
-      <span class="pill">Previous</span>
-      <span class="vsum">Sorting in place, grouped imports, <code>--help</code>, SQLite locked to its database</span>
+      <span class="vrow"><span class="vnum">0.2.9</span> <span class="vdate">Dec 16, 2026</span></span>
+      <span class="vsum">Sorting in place, grouped imports, <code class="nw">--help</code>, SQLite locked to its database</span>
     </a>
     <a href="#v0-2-8">
-      <span class="vnum">0.2.8</span>
-      <span class="pill">Older</span>
+      <span class="vrow"><span class="vnum">0.2.8</span> <span class="vdate">Dec 16, 2026</span></span>
       <span class="vsum">PostgreSQL transactions and row locks, a hardened HTTP server, array ends</span>
     </a>
     <a href="#v0-2-7">
-      <span class="vnum">0.2.7</span>
-      <span class="vsum"><code>std.time</code>, large builds on every core, editor and route fixes</span>
+      <span class="vrow"><span class="vnum">0.2.7</span> <span class="vdate">Dec 15, 2026</span></span>
+      <span class="vsum"><code class="nw">std.time</code>, large builds on every core, editor and route fixes</span>
     </a>
     <a href="#v0-2-6">
-      <span class="vnum">0.2.6</span>
-      <span class="vsum">UUIDs, PostgreSQL, test cases, command-line options, <code>--fast</code></span>
+      <span class="vrow"><span class="vnum">0.2.6</span> <span class="vdate">Dec 15, 2026</span></span>
+      <span class="vsum">UUIDs, PostgreSQL, test cases, command-line options, <code class="nw">--fast</code></span>
     </a>
     <a href="#v0-2-5">
-      <span class="vnum">0.2.5</span>
+      <span class="vrow"><span class="vnum">0.2.5</span> <span class="vdate">Dec 15, 2026</span></span>
       <span class="vsum">Transaction blocks, table records, SQL checked against your schema</span>
     </a>
     <a href="#v0-2-4">
-      <span class="vnum">0.2.4</span>
+      <span class="vrow"><span class="vnum">0.2.4</span> <span class="vdate">Dec 14, 2026</span></span>
       <span class="vsum">Transactions that return nothing, static servers again, agent recipes</span>
     </a>
     <a href="#v0-2-3">
-      <span class="vnum">0.2.3</span>
+      <span class="vrow"><span class="vnum">0.2.3</span> <span class="vdate">Dec 14, 2026</span></span>
       <span class="vsum">Your server’s port stays yours; <code>catch</code> blocks, byte literals</span>
     </a>
     <a href="#v0-2-2">
-      <span class="vnum">0.2.2</span>
+      <span class="vrow"><span class="vnum">0.2.2</span> <span class="vdate">Dec 14, 2026</span></span>
       <span class="vsum">Three bug fixes, 2.7× faster output, <code>eprint</code></span>
     </a>
     <a href="#v0-2-1">
-      <span class="vnum">0.2.1</span>
+      <span class="vrow"><span class="vnum">0.2.1</span> <span class="vdate">Dec 14, 2026</span></span>
       <span class="vsum">Fixes a crash in GCC release builds</span>
     </a>
     <a href="#v0-2-0">
-      <span class="vnum">0.2.0</span>
-      <span class="pill">First release</span>
+      <span class="vrow"><span class="vnum">0.2.0</span> <span class="pill">First release</span> <span class="vdate">Dec 14, 2026</span></span>
       <span class="vsum">Linux x86-64; the first Preview features</span>
     </a>
   </nav>
+
+  <!-- 0.2.12 -->
+  <section class="release" id="v0-2-12" aria-labelledby="v0-2-12-title">
+    <div class="release-meta">
+      <h2 id="v0-2-12-title">0.2.12</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 20, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.12/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.12">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> <code>upper()</code> and <code>lower()</code> now follow Unicode, so <code>"straße".upper()</code> is <code>"STRASSE"</code>; use <code>ascii_upper()</code> and <code>ascii_lower()</code> for protocol text such as header names. A record or sum type with a function named <code>add</code>, <code>sub</code>, <code>mul</code>, <code>div</code>, <code>rem</code> or <code>neg</code> taking two values of the type now gives it that operator.</p>
+      <p class="upgrade">The download is 4.26 MB (was 4.07 MB). Web servers are 139,696 bytes stripped (was 135,592) and 180,032 with <code>musl-gcc -static</code> (was 175,904).</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Parallel loops that give the sequential answer</h3></div>
+        <p><code class="nw">import std.par</code> gives <code>par.map</code>, <code>par.map_indexed</code>, <code>par.tabulate</code>, <code>par.reduce</code>, <code>par.map_reduce</code> and <code>par.sum</code>. They run a pure function on a pool of threads, and the result is the same at any thread count, floats included: reductions combine in a fixed tree, and the lowest index’s failure is the one reported. The checker refuses a function that prints, changes shared state or calls C. The pool uses the CPUs the process may run on, within a container’s <code class="nw">cpu.max</code> quota; <code class="nw">FASTC_THREADS</code> overrides it. Programs that don’t import it compile to the same binaries as before. Experimental (<a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0117-std-par.md">ADR 0117</a>).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">collatz.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.par
+
+<span class="kw">fn</span> steps(start: int) -&gt; int {
+    <span class="kw">mut</span> n = start
+    <span class="kw">mut</span> count = <span class="num">0</span>
+    <span class="kw">while</span> n != <span class="num">1</span> {
+        n = <span class="kw">if</span> n % <span class="num">2</span> == <span class="num">0</span> <span class="kw">then</span> n // <span class="num">2</span> <span class="kw">else</span> <span class="num">3</span> * n + <span class="num">1</span>
+        count += <span class="num">1</span>
+    }
+    <span class="kw">return</span> count
+}
+
+<span class="kw">fn</span> main() {
+    lengths = par.tabulate(<span class="num">1000000</span>, i =&gt; steps(i + <span class="num">1</span>))
+    print(par.reduce(lengths, <span class="num">0</span>, (a, b) =&gt; <span class="kw">if</span> a &gt; b <span class="kw">then</span> a <span class="kw">else</span> b))
+    print(par.sum(par.map([<span class="num">0.1</span>, <span class="num">0.2</span>, <span class="num">0.3</span>], x =&gt; x * <span class="num">10.0</span>)))
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output, at any <code>FASTC_THREADS</code></span><pre class="wrapped" tabindex="0"><code>524
+6.0</code></pre></div>
+        </div>
+        <p class="note">On a shared 4-CPU machine this program took 0.25 s on one thread and 0.09 s on four. A single run on a busy machine, not a benchmark.</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Operators for your own types</h3></div>
+        <p><code>a + b</code>, <code>a - b</code>, <code>a * b</code>, <code>a / b</code>, <code>a % b</code> and <code>-a</code> on a record or sum type call <code>add</code>, <code>sub</code>, <code>mul</code>, <code>div</code>, <code>rem</code> or <code>neg</code> declared in the type’s module, and <code>+=</code> and the other compound assignments follow. Generic code can ask for them with the constraints <code>Add</code>, <code>Sub</code>, <code>Mul</code>, <code>Div</code>, <code>Rem</code> and <code>Neg</code>. An operator function may fail; <code>(a / b)?</code> passes its error on. Experimental (<a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0120-operators-for-user-types.md">ADR 0120</a>).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">complex.fc</span></div>
+<pre tabindex="0"><code><span class="kw">type</span> Complex(re: float, im: float)
+
+<span class="kw">fn</span> add(a: Complex, b: Complex) -&gt; Complex = Complex(a.re + b.re, a.im + b.im)
+<span class="kw">fn</span> mul(a: Complex, b: Complex) -&gt; Complex {
+    <span class="kw">return</span> Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
+}
+
+<span class="kw">fn</span> neg(a: Complex) -&gt; Complex = Complex(-a.re, -a.im)
+
+<span class="kw">fn</span> main() {
+    i = Complex(<span class="num">0.0</span>, <span class="num">1.0</span>)
+    <span class="kw">mut</span> z = Complex(<span class="num">1.0</span>, <span class="num">2.0</span>)
+    z += i * i
+    print(z, -z)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>Complex(re: 0.0, im: 2.0) Complex(re: -0.0, im: -2.0)</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind better">Better</span><h3>Upper and lower case in every language</h3></div>
+        <p><code>upper()</code> and <code>lower()</code> follow Unicode 15.1’s case mapping with no locale, including letters that become two (<code>ß</code> to <code>SS</code>) and Greek’s final sigma. <code>ascii_upper()</code> and <code>ascii_lower()</code> change ASCII letters only, for protocol text; std.http uses them. ASCII text still maps in one vectorized loop (<a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0122-unicode-case-mapping.md">ADR 0122</a>).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">caps.fc</span></div>
+<pre tabindex="0"><code><span class="kw">fn</span> main() {
+    print(<span class="str">"straße émile"</span>.upper())
+    print(<span class="str">"ΣΊΣΥΦΟΣ"</span>.lower())
+    print(<span class="str">"Content-Type"</span>.ascii_lower())
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>STRASSE ÉMILE
+σίσυφος
+content-type</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><span class="kind better">Better</span><h3>Also in 0.2.12</h3></div>
+        <ul class="ticks">
+          <li>Recursion too deep prints <code class="nw">panic: stack overflow</code> and exits with status 101 after the lines already printed, instead of a bare segmentation fault, in release and <code>--fast</code> builds.</li>
+          <li>A std.http handler that panics answers its request <code>500 Internal Server Error</code> before the process ends (<a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0121-http-handler-panics.md">ADR 0121</a>).</li>
+          <li>More numeric loops lose their checks after one test before the loop: two-level nests, masked indices (<code class="nw">xs[i &amp; m]</code>) and histogram counters (<code class="nw">counts[k] += 1</code>). A k-mer counter now runs in fewer instructions than the same C (<a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0124-loop-nests-masks-and-element-counters.md">ADR 0124</a>).</li>
+          <li><code>fastc fmt</code> wraps lines past 100 columns; <code>fastc symbols</code> reads a folder or <code>fastc.toml</code>; patterns may name an imported module’s variants qualified (<code class="nw">shapes.Circle(r)</code>); JSON decoding names the field it refused.</li>
+          <li>The language server no longer reports a missing <code>main</code> in a project’s module files. A generic type whose parameter needs an interface is checked when named inside a function too.</li>
+          <li>The VS Code extension is 0.15.0.</li>
+        </ul>
+      </article>
+
+    </div>
+  </section>
+
+  <!-- 0.2.11 -->
+  <section class="release" id="v0-2-11" aria-labelledby="v0-2-11-title">
+    <div class="release-meta">
+      <h2 id="v0-2-11-title">0.2.11</h2>
+      <span class="pill">Previous</span>
+      <p>Released December 19, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.11/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.11">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> a type parameter standing for a set of errors now takes only error types, as a <code>fails</code> clause does. A std.http route table written <code>[Route[Db, str]]</code> for handlers that can’t fail is refused: name any error record instead (<code>type Gone(id: int)</code>, <code>[Route[Db, Gone]]</code>).</p>
+      <p class="upgrade">The download is 4.07 MB (was 3.98 MB). Web servers are the same size as in 0.2.10: 135,592 bytes stripped and 175,904 with <code>musl-gcc -static</code>.</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind better">Better</span><h3>Generics, interfaces and function values are Preview</h3></div>
+        <p>Generic functions and types, explicit type arguments (<code class="nw">f[int](…)</code>), interfaces, sets of errors as type parameters, and function values, failing or not, move from experimental to Preview: a change to them now needs an ADR revision and migration notes. A program using 800 generic copies checks faster than the same program written out by hand and builds in the same time (ADR 0119).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">shapes.fc</span></div>
+<pre tabindex="0"><code><span class="kw">interface</span> Shape {
+    <span class="kw">fn</span> area(self) -&gt; float
+}
+
+<span class="kw">type</span> Circle(r: float)
+<span class="kw">type</span> Square(side: float)
+
+<span class="kw">fn</span> area(self: Circle) -&gt; float = <span class="num">3.14159</span> * self.r * self.r
+<span class="kw">fn</span> area(self: Square) -&gt; float = self.side * self.side
+
+<span class="kw">fn</span> total[T: Shape](items: [T]) -&gt; float = items.map((s) =&gt; s.area()).sum()
+
+<span class="kw">fn</span> main() {
+    print(total([Square(<span class="num">2.0</span>), Square(<span class="num">3.0</span>)]))
+    scale = (x: float) =&gt; x * <span class="num">10.0</span>
+    steps: [fn(float) -&gt; float] = [scale, (x: float) =&gt; x + <span class="num">1.0</span>]
+    print(steps.map((f) =&gt; f(total([Circle(<span class="num">1.0</span>)]))))
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>13.0
+[31.4159, 4.14159]</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Constants beyond the range of <code>int</code></h3></div>
+        <p>A constant declared with an exact-width integer type is computed in that type, so a 64-bit hash multiplier can be written as it is published. Arithmetic is checked within the width, as at run time. Experimental (ADR 0116, amended).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">hash.fc</span></div>
+<pre tabindex="0"><code><span class="kw">const</span> K: u64 = <span class="num">13787848793156543929</span>
+<span class="kw">const</span> SEED: u64 = K ^ <span class="num">0x9E3779B97F4A7C15</span>
+
+<span class="kw">fn</span> mix(h: u64, x: u64) -&gt; u64 = (h ^ x).wrapping_mul(K)
+
+<span class="kw">fn</span> main() {
+    <span class="kw">mut</span> h = SEED
+    <span class="kw">for</span> b <span class="kw">in</span> <span class="str">"fastc"</span>.bytes() {
+        h = mix(h, b.to(u64))
+    }
+    print(h)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>9797589953260955151</code></pre></div>
+          <div class="ba-pane before"><span class="ba-label"><code>const K = 13787848793156543929</code>: fastc check (first error)</span><pre class="wrapped" tabindex="0"><code>error: 13787848793156543929 doesn't fit in an int
+help: an int holds -9223372036854775808 to 9223372036854775807; for more, declare the constant's type, like `const K: u64 = …`</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind better">Better</span><h3>Numeric loops level with C and Rust</h3></div>
+        <p>In a range loop, reads and writes at an index computed from the loop variable (<code>xs[i - 1]</code>, <code>z[k * n + i]</code>) lose their bounds and overflow checks when one test before the loop proves every index in range. Integer sums are checked once per block, and arrays the loop writes go through C <code>restrict</code> pointers after a test that they don’t overlap. When a test fails, the loop runs with every check and panics where it did before. A symmetric eigensolver (<code>tql2</code>) runs in 0.646 s, against 0.701 s for hand-written C with <code>restrict</code> and 0.715 s for Rust; four Givens rotations per pass run in 0.147 s, against 0.174 s and 0.162 s (GCC, C at <code class="nw">-O3</code>; the <code>tql2</code> runs spread 11–20%, so read it as level). Still behind: the row-oriented <code>eigrow</code> by about 4% against C, and an integer sum 1.5–1.8× Rust, because Fastc checks it for overflow (<code>bench/loops/</code>, <a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0118-loop-bounds-and-overflow-blocks.md">ADR 0118</a>).</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><span class="kind better">Better</span><h3>Also in 0.2.11</h3></div>
+        <ul class="ticks">
+          <li>A function value made from a lambda that reads a <code>mut</code> parameter could, once stored or returned past the call that made it, read memory that no longer held the parameter. It now holds its own copy. Affects 0.2.10 and earlier.</li>
+          <li><code>fastc symbols</code> lists a generic function once, as declared, with its type parameters, instead of an empty entry and its compiled copies.</li>
+          <li>A generic type given a function that can’t fail where it expects errors says so, instead of “expected fn(int) -&gt; int fails , found …”.</li>
+          <li>A handler lambda reading <code>mut</code> parameters given straight to <code>serve</code> no longer stops the compiler.</li>
+          <li>The VS Code extension, 0.14.0, is attached to each release with its digest, and finds a compiler the installer put in <code class="nw">~/.local/bin</code>. Every golden program is also built in release mode under AddressSanitizer in CI.</li>
+        </ul>
+      </article>
+
+    </div>
+  </section>
 
   <!-- 0.2.10 -->
   <section class="release" id="v0-2-10" aria-labelledby="v0-2-10-title">
     <div class="release-meta">
       <h2 id="v0-2-10-title">0.2.10</h2>
-      <span class="pill latest">Latest</span>
       <p>Released December 19, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.10/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.10/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.10">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change. A program whose error reaches the end of <code>main</code> now reports it as <code>assert … fails</code> does: its fields are written out only when its type is <code>Show</code> and <code>Log</code>.</p>
@@ -128,7 +318,7 @@
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>Constants, import aliases and typed lambdas</h3></div>
-        <p><code>const NAME = value</code> at the top of a module names a value computed when compiling, from literals, other constants and operators; <code>export const</code> shares it, read as <code>m.NAME</code> or imported. <code>import std.math as m</code> and <code>import a.b.{x as y}</code> rename on import, and every parameter of a lambda may carry a type: <code>(i: int) =&gt; i * 2</code>. Experimental (ADR 0116).</p>
+        <p><code>const NAME = value</code> at the top of a module names a value computed when compiling, from literals, other constants and operators; <code>export const</code> shares it, read as <code class="nw">m.NAME</code> or imported. <code>import std.math as m</code> and <code>import a.b.{x as y}</code> rename on import, and every parameter of a lambda may carry a type: <code>(i: int) =&gt; i * 2</code>. Experimental (ADR 0116).</p>
         <div class="window"><div class="window-head"><span class="window-title file">consts.fc</span></div>
 <pre tabindex="0"><code><span class="kw">import</span> std.math <span class="kw">as</span> m
 
@@ -151,8 +341,8 @@ help: a constant's value is computed when compiling, from literals, other consta
       </article>
 
       <article class="change">
-        <div class="change-head"><span class="kind new">New</span><h3><code>std.math</code> and wrapping arithmetic</h3></div>
-        <p><code>std.math</code> gives C’s float functions under their C names (<code>sqrt</code>, <code>sin</code>, <code>exp</code>, <code>floor</code>, <code>round</code> and the rest, with <code>pi()</code> and <code>e()</code>). <code>a.wrapping_add(b)</code>, <code>wrapping_sub</code> and <code>wrapping_mul</code> wrap around where <code>+</code> stops the program, for hashes and checksums. Experimental (ADR 0115).</p>
+        <div class="change-head"><span class="kind new">New</span><h3><code class="nw">std.math</code> and wrapping arithmetic</h3></div>
+        <p><code class="nw">std.math</code> gives C’s float functions under their C names (<code>sqrt</code>, <code>sin</code>, <code>exp</code>, <code>floor</code>, <code>round</code> and the rest, with <code class="nw">pi()</code> and <code class="nw">e()</code>). <code class="nw">a.wrapping_add(b)</code>, <code>wrapping_sub</code> and <code>wrapping_mul</code> wrap around where <code>+</code> stops the program, for hashes and checksums. Experimental (ADR 0115).</p>
         <div class="window"><div class="window-head"><span class="window-title file">wrap.fc</span></div>
 <pre tabindex="0"><code><span class="kw">fn</span> main() {
     big = <span class="num">9223372036854775807</span>
@@ -178,7 +368,7 @@ panic at wrap.fc:4: integer overflow: 9223372036854775807 + 1</code></pre></div>
       <article class="change">
         <div class="change-head"><span class="kind fixed">Fixed</span><span class="kind better">Better</span><h3>Also in 0.2.10</h3></div>
         <ul class="ticks">
-          <li>An error reaching the end of <code>main</code>, or of a test through <code>?</code>, could have its fields printed whatever its type, a <code>Secret</code> or a <code>without(Show)</code> type included. It is now named by its type unless it is <code>Show</code> and <code>Log</code>. Affects 0.2.9 and earlier.</li>
+          <li>An error reaching the end of <code>main</code>, or of a test through <code>?</code>, could have its fields printed whatever its type, a <code>Secret</code> or a <code class="nw">without(Show)</code> type included. It is now named by its type unless it is <code>Show</code> and <code>Log</code>. Affects 0.2.9 and earlier.</li>
           <li>Checking a very large route table ends promptly: past 4096 routes, or too much copying through mounts, it is refused with one error, and each clashing route is reported once.</li>
           <li>Points the checker proved unreachable stop the program instead of running on, and the smallest <code>int</code> compiles under every C compiler.</li>
           <li>A call through a function value of a type with five or more functions jumps straight to it instead of switching on a tag: a 20-handler router went from 1.18× to 1.05× a plain <code>match</code> under Clang (ADR 0008).</li>
@@ -194,10 +384,9 @@ panic at wrap.fc:4: integer overflow: 9223372036854775807 + 1</code></pre></div>
   <section class="release" id="v0-2-9" aria-labelledby="v0-2-9-title">
     <div class="release-meta">
       <h2 id="v0-2-9-title">0.2.9</h2>
-      <span class="pill">Previous</span>
       <p>Released December 16, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.9/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.9/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.9">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change. A SQLite connection now refuses <code>ATTACH</code>, <code>DETACH</code> and <code>VACUUM INTO</code>, and a database name starting with <code>file:</code> opens as that file, not as a URI.</p>
@@ -207,7 +396,7 @@ panic at wrap.fc:4: integer overflow: 9223372036854775807 + 1</code></pre></div>
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>Sort an array where it is</h3></div>
-        <p><code>xs.sort()</code> sorts a <code>mut</code> array by <code>&lt;</code>, and <code>xs.sort(a..b)</code> sorts only the elements at <code>a</code> up to <code>b - 1</code>. Nothing is copied unless another value shares the array, so a copy made before keeps its order. It isn’t stable; a range outside the array or a NaN panics. In the k-mer benchmark a whole-array sort peaks at 41.7 MB, against 229.7 MB with <code>sort_by</code>. Experimental (ADR 0110).</p>
+        <p><code class="nw">xs.sort()</code> sorts a <code>mut</code> array by <code>&lt;</code>, and <code class="nw">xs.sort(a..b)</code> sorts only the elements at <code>a</code> up to <code>b - 1</code>. Nothing is copied unless another value shares the array, so a copy made before keeps its order. It isn’t stable; a range outside the array or a NaN panics. In the k-mer benchmark a whole-array sort peaks at 41.7 MB, against 229.7 MB with <code>sort_by</code>. Experimental (ADR 0110).</p>
         <div class="window"><div class="window-head"><span class="window-title file">scores.fc</span></div>
 <pre tabindex="0"><code><span class="kw">fn</span> main() {
     <span class="kw">mut</span> scores = [<span class="num">85</span>, <span class="num">70</span>, <span class="num">92</span>, <span class="num">61</span>, <span class="num">77</span>]
@@ -232,7 +421,7 @@ help: declare it with `mut scores = …`</code></pre></div>
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>Several modules on one import line</h3></div>
-        <p><code>import std.{json, process}</code> imports each module as if it had its own line, and so does a project folder: <code>import geo.{shapes, units}</code> for <code>geo/shapes.fc</code> and <code>geo/units.fc</code>. After a module, braces still name its exports, as before (<code>import std.http.{serve, Request}</code>). One level only. Checking, generated code and binaries are the same either way. Experimental (ADR 0111).</p>
+        <p><code>import std.{json, process}</code> imports each module as if it had its own line, and so does a project folder: <code>import geo.{shapes, units}</code> for <code class="nw">geo/shapes.fc</code> and <code class="nw">geo/units.fc</code>. After a module, braces still name its exports, as before (<code>import std.http.{serve, Request}</code>). One level only. Checking, generated code and binaries are the same either way. Experimental (ADR 0111).</p>
         <div class="window"><div class="window-head"><span class="window-title file">main.fc</span></div>
 <pre tabindex="0"><code><span class="kw">import</span> std.{json, process}
 <span class="kw">import</span> geo.{shapes, units}
@@ -242,6 +431,12 @@ help: declare it with `mut scores = …`</code></pre></div>
     print(json.encode([<span class="num">1</span>, <span class="num">2</span>, <span class="num">3</span>]))
     print((process.args() <span class="kw">catch</span> []).count())
 }</code></pre></div>
+        <div class="files">
+          <div class="window"><div class="window-head"><span class="window-title file">geo/shapes.fc</span></div>
+<pre tabindex="0"><code><span class="kw">export</span> <span class="kw">fn</span> area(w: float, h: float) -&gt; float = w * h</code></pre></div>
+          <div class="window"><div class="window-head"><span class="window-title file">geo/units.fc</span></div>
+<pre tabindex="0"><code><span class="kw">export</span> <span class="kw">fn</span> metres(cm: <span class="ty">int</span>) -&gt; float = cm.to_float() / <span class="num">100.0</span></code></pre></div>
+        </div>
         <div class="ba">
           <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>3.0
 [1,2,3]
@@ -250,8 +445,8 @@ help: declare it with `mut scores = …`</code></pre></div>
       </article>
 
       <article class="change">
-        <div class="change-head"><span class="kind new">New</span><h3><code>--help</code> from your options record</h3></div>
-        <p><code>std.process.options()</code> fails with <code>OptionError(option: "--help")</code>, whose message is a usage text made from the record: each option, its type and its default, flag or requirement. <code>usage[T](program)</code> gives the same text. The <code>cli_options</code> recipe prints it.</p>
+        <div class="change-head"><span class="kind new">New</span><h3><code class="nw">--help</code> from your options record</h3></div>
+        <p><code class="nw">std.process.options()</code> fails with <code>OptionError(option: "--help")</code>, whose message is a usage text made from the record: each option, its type and its default, flag or requirement. <code class="nw">usage[T](program)</code> gives the same text. The <code>cli_options</code> recipe prints it.</p>
         <div class="ba">
           <div class="ba-pane after"><span class="ba-label">fastc run app.fc --help</span><pre class="wrapped" tabindex="0"><code>usage: app [options]
 
@@ -269,7 +464,7 @@ options:
         <ul class="ticks">
           <li>SQLite connections reach only their own database: defensive mode, no extensions, and <code>ATTACH</code>, <code>DETACH</code> and <code>VACUUM INTO</code> refused while running, <code>trusted</code> text included. Affects 0.2.8 and earlier.</li>
           <li>Releases: GitHub Actions pinned by commit, a fixed Rust toolchain, and a build attestation for each archive (<code>gh attestation verify fastc-linux-x86_64.tar.gz --repo areeb-h/fastc</code>); the installer checks the checksum itself and can check the attestation with <code>FASTC_VERIFY=attestation</code>.</li>
-          <li>Fixed: a <code>std.memory</code> block a loop reads was not freed when its task was cancelled at <code>sleep</code>. Affects 0.2.8.</li>
+          <li>Fixed: a <code class="nw">std.memory</code> block a loop reads was not freed when its task was cancelled at <code>sleep</code>. Affects 0.2.8.</li>
           <li>Fixed: <code>fastc explain sql</code> names PostgreSQL in its header for a PostgreSQL database. The VS Code extension is unchanged at 0.12.0.</li>
         </ul>
       </article>
@@ -280,20 +475,19 @@ options:
   <section class="release" id="v0-2-8" aria-labelledby="v0-2-8-title">
     <div class="release-meta">
       <h2 id="v0-2-8-title">0.2.8</h2>
-      <span class="pill">Older</span>
       <p>Released December 16, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.8/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.8/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.8">Release notes</a>
       </div>
-      <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change. A route value that decodes to <code>..</code>, starts with <code>/</code> or holds <code>\</code> or a control character is now answered 404 before your handler runs.</p>
+      <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change. A route value that decodes to <code class="nw">..</code>, starts with <code>/</code> or holds <code>\</code> or a control character is now answered 404 before your handler runs.</p>
       <p class="upgrade">The download is 3.82 MB (was 3.68 MB); a stripped web server is 131,360 bytes (was 127,200), and 167,584 built with <code>musl-gcc -static</code> (was 163,424): the connection limits below.</p>
     </div>
     <div class="changes">
 
       <article class="change">
         <div class="change-head"><span class="kind fixed">Fixed</span><h3>The HTTP server answers hostile input instead of stopping</h3></div>
-        <p>A route value that could climb out of the folder a handler puts it in is answered 404, so <code>file("public/{name}")</code> stays in <code>public</code>; <code>%2F</code> still decodes to <code>/</code> below it. <code>file</code> and <code>files</code> answer a path holding NUL with 404, and every std.fs function returns an error for one instead of ending the program. A response whose header can’t be sent (a line break from the request, as in <code>redirect(next)</code>) becomes a plain 500 and the worker goes on serving. Each connection is now bounded: 256 KiB of unsent responses, 64 requests per turn of the loop, 30 seconds for a request to arrive and 10 for a new connection to say anything, and no more connections than the worker has file descriptors for. Affects 0.2.7 and earlier.</p>
+        <p>A route value that could climb out of the folder a handler puts it in is answered 404, so <code class="nw">file("public/{name}")</code> stays in <code>public</code>; <code>%2F</code> still decodes to <code>/</code> below it. <code>file</code> and <code>files</code> answer a path holding NUL with 404, and every std.fs function returns an error for one instead of ending the program. A response whose header can’t be sent (a line break from the request, as in <code class="nw">redirect(next)</code>) becomes a plain 500 and the worker goes on serving. Each connection is now bounded: 256 KiB of unsent responses, 64 requests per turn of the loop, 30 seconds for a request to arrive and 10 for a new connection to say anything, and no more connections than the worker has file descriptors for. Affects 0.2.7 and earlier.</p>
         <div class="window"><div class="window-head"><span class="window-title file">docs.fc</span></div>
 <pre tabindex="0"><code><span class="kw">import</span> std.http.{get, handle, text, problem, <span class="ty">Request</span>, <span class="ty">Response</span>, <span class="ty">Route</span>}
 
@@ -333,7 +527,7 @@ options:
 <pre tabindex="0"><code><span class="kw">import</span> std.postgres.{<span class="ty">Db</span>}
 <span class="kw">import</span> std.sql.{<span class="ty">SqlError</span>}
 
-<span class="kw">fn</span> take(db: <span class="ty">Db</span>) -&gt; <span class="ty">int</span> <span class="kw">fails</span> <span class="ty">SqlError</span> {
+<span class="kw">export</span> <span class="kw">fn</span> take(db: <span class="ty">Db</span>) -&gt; <span class="ty">int</span> <span class="kw">fails</span> <span class="ty">SqlError</span> {
     <span class="kw">transaction</span> db <span class="kw">as</span> tx lock_timeout <span class="num">2s</span> {
         id: <span class="ty">int</span> = tx.one(<span class="kw">sql</span> { SELECT id FROM jobs WHERE done = false ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED })?
         tx.run(<span class="kw">sql</span> { UPDATE jobs SET done = true WHERE id = $id })?
@@ -341,21 +535,23 @@ options:
     }
 }
 
-<span class="kw">fn</span> peek(db: <span class="ty">Db</span>) -&gt; <span class="ty">int</span> <span class="kw">fails</span> <span class="ty">SqlError</span> = db.one(<span class="kw">sql</span> { SELECT id FROM jobs LIMIT 1 FOR UPDATE })?</code></pre></div>
+<span class="kw">export</span> <span class="kw">fn</span> peek(db: <span class="ty">Db</span>) -&gt; <span class="ty">int</span> <span class="kw">fails</span> <span class="ty">SqlError</span> = db.one(<span class="kw">sql</span> { SELECT id FROM jobs LIMIT 1 FOR UPDATE })?</code></pre></div>
         <div class="ba">
           <div class="ba-pane before"><span class="ba-label">fastc check jobs.fc</span><pre class="wrapped" tabindex="0"><code>error: `FOR UPDATE` outside a `transaction` block would release its lock as soon as the statement ends
 help: run it in a `transaction` block on this connection, where the lock lasts until the block ends (sql.row_lock)</code></pre></div>
-          <div class="ba-pane after"><span class="ba-label">without peek: fastc explain sql jobs.fc (excerpt)</span><pre class="wrapped" tabindex="0"><code>main #1 (line 6), run as one
+          <div class="ba-pane after"><span class="ba-label">without peek, with a <code>main</code>: fastc explain sql (excerpt)</span><pre class="wrapped" tabindex="0"><code>main #1 (line 6), run as one
   SELECT id FROM jobs WHERE done = false ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
+  checked: not described
   in a `transaction` block, begun with BEGIN ISOLATION LEVEL READ COMMITTED
   limits: lock_timeout 2000ms (until the block ends)
   locks rows: FOR UPDATE SKIP LOCKED (of every table it reads, until the block ends)</code></pre></div>
         </div>
+        <p class="note">Checked in a project whose <code class="nw">fastc.toml</code> declares <code class="nw">[database.main]</code> with <code>engine = "postgres"</code>.</p>
       </article>
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>The ends of an array, and arrays of arrays joined</h3></div>
-        <p><code>xs.first()</code> and <code>xs.last()</code> give an element as <code>T?</code>, <code>none</code> when the array is empty, so there is no index to get wrong. <code>xs.flatten()</code> joins <code>[[T]]</code> into <code>[T]</code>. On <code>[T?]</code>, where <code>none</code> could mean two things, <code>first</code> and <code>last</code> are refused. Experimental (ADR 0108).</p>
+        <p><code class="nw">xs.first()</code> and <code class="nw">xs.last()</code> give an element as <code>T?</code>, <code>none</code> when the array is empty, so there is no index to get wrong. <code class="nw">xs.flatten()</code> joins <code>[[T]]</code> into <code>[T]</code>. On <code>[T?]</code>, where <code>none</code> could mean two things, <code>first</code> and <code>last</code> are refused. Experimental (ADR 0108).</p>
         <div class="window"><div class="window-head"><span class="window-title file">ends.fc</span></div>
 <pre tabindex="0"><code><span class="kw">fn</span> main() {
     scores = [<span class="num">70</span>, <span class="num">92</span>, <span class="num">85</span>]
@@ -375,11 +571,11 @@ help: run it in a `transaction` block on this connection, where the lock lasts u
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><span class="kind better">Better</span><h3>Also in 0.2.8</h3></div>
         <ul class="ticks">
-          <li><code>std.process.env(name)</code> reads an environment variable as <code>str?</code>, and <code>env_secret(name)</code> as a <code>Secret[str]</code> that never reaches logs.</li>
-          <li><code>[package] entry = "src/main.fc"</code> in <code>fastc.toml</code> names the project’s entry; <code>fastc test main.fc</code> also runs the tests of the modules it imports.</li>
+          <li><code class="nw">std.process.env(name)</code> reads an environment variable as <code>str?</code>, and <code class="nw">env_secret(name)</code> as a <code>Secret[str]</code> that never reaches logs.</li>
+          <li><code>[package] entry = "src/main.fc"</code> in <code class="nw">fastc.toml</code> names the project’s entry; <code>fastc test main.fc</code> also runs the tests of the modules it imports.</li>
           <li>Functions that can reach <code>sleep</code> compile to resumable frames with no new syntax, the first step of structured concurrency (ADR 0107). There is still one task, so nothing runs concurrently yet, and programs that never sleep compile as before.</li>
           <li>Packages: a hexadecimal <code>rev</code> must name a commit, not a tag or branch that looks like one, and each locked package’s own dependencies are checked against the lock.</li>
-          <li>Fixed: a float comparison in a pipeline run as one loop can no longer skip its NaN panic; <code>fastc check</code> with a broken <code>fastc.toml</code> exits 1. VS Code extension 0.12.0 highlights strings as the compiler reads them.</li>
+          <li>Fixed: a float comparison in a pipeline run as one loop can no longer skip its NaN panic; <code>fastc check</code> with a broken <code class="nw">fastc.toml</code> exits 1. VS Code extension 0.12.0 highlights strings as the compiler reads them.</li>
         </ul>
       </article>
     </div>
@@ -392,7 +588,7 @@ help: run it in a `transaction` block on this connection, where the lock lasts u
       <h2 id="v0-2-7-title">0.2.7</h2>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.7/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.7/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.7">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change.</p>
@@ -402,7 +598,7 @@ help: run it in a `transaction` block on this connection, where the lock lasts u
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>Clocks, durations and timestamps</h3></div>
-        <p>std.time’s <code>now()</code> reads the wall clock as a <code>Time</code>, written as RFC 3339 with <code>.rfc3339()</code> and read strictly with <code>parse</code>. <code>monotonic()</code> and <code>elapsed(start)</code> measure how long something took on a clock that never goes back. <code>Duration</code>s are made with <code>milliseconds</code>, <code>seconds</code>, <code>minutes</code> … and print as <code>1h30m15s</code>; <code>sleep(d)</code> waits, and <code>utc</code> and <code>weekday</code> give calendar fields in UTC. Other time zones come later. Recipe <code>timing</code>. Experimental (ADR 0106).</p>
+        <p>std.time’s <code class="nw">now()</code> reads the wall clock as a <code>Time</code>, written as RFC 3339 with <code class="nw">.rfc3339()</code> and read strictly with <code>parse</code>. <code class="nw">monotonic()</code> and <code class="nw">elapsed(start)</code> measure how long something took on a clock that never goes back. <code>Duration</code>s are made with <code>milliseconds</code>, <code>seconds</code>, <code>minutes</code> … and print as <code>1h30m15s</code>; <code class="nw">sleep(d)</code> waits, and <code>utc</code> and <code>weekday</code> give calendar fields in UTC. Other time zones come later. Recipe <code>timing</code>. Experimental (ADR 0106).</p>
         <div class="window"><div class="window-head"><span class="window-title file">clock.fc</span></div>
 <pre tabindex="0"><code><span class="kw">import</span> std.time.{<span class="ty">TimeError</span>, now, monotonic, elapsed, parse, seconds, minutes, utc}
 
@@ -429,21 +625,23 @@ refused: Format(at: 10, message: "expected `T` between the date and the time")</
 
       <article class="change">
         <div class="change-head"><span class="kind fixed">Fixed</span><h3>A file in a subfolder checks on its own, as VS Code checks it</h3></div>
-        <p>Checking one file in a project’s subfolder (<code>fastc check cart/total.fc</code>, and the checks VS Code runs as you type) looked for its imports beside the file, so every import of a module at the project’s root was a false “no module” error. Imports now start from the project’s root, the nearest folder above the file with <code>fastc.toml</code>, as the build does. A library file with no <code>main</code> is checked as a library instead of being asked for one. Affects 0.2.6 and earlier.</p>
+        <p>Checking one file in a project’s subfolder (<code>fastc check cart/total.fc</code>, and the checks VS Code runs as you type) looked for its imports beside the file, so every import of a module at the project’s root was a false “no module” error. Imports now start from the project’s root, the nearest folder above the file with <code class="nw">fastc.toml</code>, as the build does. A library file with no <code>main</code> is checked as a library instead of being asked for one. Affects 0.2.6 and earlier.</p>
         <div class="window"><div class="window-head"><span class="window-title file">cart/total.fc</span></div>
 <pre tabindex="0"><code><span class="kw">import</span> prices.{with_tax}
 
 <span class="kw">export</span> <span class="kw">fn</span> total(items: [<span class="ty">int</span>]) -&gt; <span class="ty">int</span> = with_tax(items.reduce(<span class="num">0</span>, (a, b) =&gt; a + b))</code></pre></div>
+        <div class="window"><div class="window-head"><span class="window-title file">prices.fc, at the project’s root beside fastc.toml</span></div>
+<pre tabindex="0"><code><span class="kw">export</span> <span class="kw">fn</span> with_tax(n: <span class="ty">int</span>) -&gt; <span class="ty">int</span> = n * <span class="num">11</span> // <span class="num">10</span></code></pre></div>
         <div class="ba">
           <div class="ba-pane before"><span class="ba-label">0.2.6, in cart/: fastc check total.fc</span><pre class="wrapped" tabindex="0"><code>error: no module `prices`: there is no prices.fc
 help: module paths start from the entry file's folder; check the spelling, or create the file</code></pre></div>
-          <div class="ba-pane after"><span class="ba-label">0.2.7</span><pre class="wrapped" tabindex="0"><code>(no errors; exit 0)</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.2.7 and later</span><pre class="wrapped" tabindex="0"><code>(no errors; exit 0)</code></pre></div>
         </div>
       </article>
 
       <article class="change">
-        <div class="change-head"><span class="kind fixed">Fixed</span><h3>Route tables through <code>same_origin()</code>, <code>cors</code> and <code>through</code></h3></div>
-        <p>A table written inline before <code>.same_origin()</code>, <code>.cors(…)</code>, <code>.mount(…)</code> or <code>.through(guard)</code> now takes the type its function declares, so handlers that can’t fail are accepted. <code>fastc docs --openapi</code> follows tables through these and through your own functions that wrap a table, instead of leaving their routes out. <code>cors(routes, origins)</code> and <code>cookie(res, …)</code> also work written as functions. Affects 0.2.6 and the earlier releases that have these functions.</p>
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>Route tables through <code class="nw">same_origin()</code>, <code>cors</code> and <code>through</code></h3></div>
+        <p>A table written inline before <code class="nw">.same_origin()</code>, <code class="nw">.cors(…)</code>, <code class="nw">.mount(…)</code> or <code class="nw">.through(guard)</code> now takes the type its function declares, so handlers that can’t fail are accepted. <code>fastc docs --openapi</code> follows tables through these and through your own functions that wrap a table, instead of leaving their routes out. <code>cors(routes, origins)</code> and <code>cookie(res, …)</code> also work written as functions. Affects 0.2.6 and the earlier releases that have these functions.</p>
         <div class="window"><div class="window-head"><span class="window-title file">notes.fc</span></div>
 <pre tabindex="0"><code><span class="kw">import</span> std.http.{get, post, serve, problem, <span class="ty">Route</span>}
 
@@ -465,7 +663,7 @@ help: module paths start from the entry file's folder; check the spelling, or cr
         <div class="ba">
           <div class="ba-pane before"><span class="ba-label">0.2.6</span><pre class="wrapped" tabindex="0"><code>error: `list` can't fail, so its route's errors aren't known
 help: give the table a type, like `-&gt; [Route[Db, SqlError]]`</code></pre></div>
-          <div class="ba-pane after"><span class="ba-label">0.2.7: fastc docs --openapi notes.fc</span><pre class="wrapped" tabindex="0"><code>/notes: get, post</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.2.7 and later: fastc docs --openapi notes.fc (paths only)</span><pre class="wrapped" tabindex="0"><code>/notes: get, post</code></pre></div>
         </div>
       </article>
 
@@ -479,7 +677,7 @@ help: give the table a type, like `-&gt; [Route[Db, SqlError]]`</code></pre></di
     <span class="kw">assert</span> total(xs) == want
 }</code></pre></div>
         <div class="ba">
-          <div class="ba-pane after"><span class="ba-label">fastc test total.fc</span><pre class="wrapped" tabindex="0"><code>3 passed, 0 failed, in 1 file</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">fastc test total.fc</span><pre class="wrapped" tabindex="0"><code>3 passed, 0 failed, in 1 file (1.46 s)</code></pre></div>
           <div class="ba-pane "><span class="ba-label">match e { Other(code: c) =&gt; … }</span><pre class="wrapped" tabindex="0"><code>error: `Other` was renamed: std.sql's SqlError has `Engine(code: str, message: str)`
 help: write `Engine(code: c, message: m)`; `code` is now the engine's own code as text (SQLite's number, PostgreSQL's SQLSTATE)</code></pre></div>
         </div>
@@ -488,7 +686,7 @@ help: write `Engine(code: c, message: m)`; `code` is now the engine's own code a
       <article class="change">
         <div class="change-head"><span class="kind better">Better</span><h3>Large programs build on every core</h3></div>
         <ul class="ticks">
-          <li>A release build whose own functions come to 1 MiB of C or more is optimized at link time over every core when the compiler is GCC: the self-hosted parser builds in 3.5 s instead of 8.2 s on four cores and runs as fast (ADR 0104). Smaller programs, <code>--fast</code> and <code>--debug</code> build as before.</li>
+          <li>A release build whose own functions come to 1 MiB of C or more is optimized at link time over every core when the compiler is GCC: the self-hosted parser builds in 3.5 s instead of 8.2 s on four cores and runs as fast (ADR 0104). Smaller programs, <code class="nw">--fast</code> and <code class="nw">--debug</code> build as before.</li>
           <li>Stores into an array in a range loop, <code>ys[i] = v</code>, lose their bounds check as reads already had, behind one test before the loop; a store past the end still panics. A loop computing <code>ys[i] = ys[i] + a * xs[i]</code> over floats runs 1.9× faster because GCC can vectorize it.</li>
         </ul>
       </article>
@@ -502,17 +700,17 @@ help: write `Engine(code: c, message: m)`; `code` is now the engine's own code a
       <h2 id="v0-2-6-title">0.2.6</h2>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.6/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.6/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.6">Release notes</a>
       </div>
-      <p class="upgrade"><b>Upgrading:</b> <code>Sql</code>, <code>Value</code>, <code>SqlError</code>, <code>trusted</code>, <code>contains</code> and <code>retryable</code> moved to the new module std.sql, shared by every database engine: write <code>import std.sql.{SqlError}</code> beside <code>import std.sqlite.{Db, open}</code> (the old import is refused with that help). <code>SqlError</code>’s <code>Other(code: int, …)</code> is now <code>Engine(code: str, …)</code>. Nothing else in your code needs to change.</p>
+      <p class="upgrade"><b>Upgrading:</b> <code>Sql</code>, <code>Value</code>, <code>SqlError</code>, <code>trusted</code>, <code>contains</code> and <code>retryable</code> moved to the new module std.sql, shared by every database engine: write <code>import std.sql.{SqlError}</code> beside <code>import std.sqlite.{Db, open}</code> (the old import is refused with that help). The <code>SqlError</code> variant <code>Other(code: int, …)</code> is now <code>Engine(code: str, …)</code>. Nothing else in your code needs to change.</p>
       <p class="upgrade">The download is 3.69 MB (was 3.55 MB); a stripped web server is 127,200 bytes, and 163,424 built with <code>musl-gcc -static</code>.</p>
     </div>
     <div class="changes">
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>UUIDs, every version, as a native type</h3></div>
-        <p>std.uuid’s <code>Uuid</code> is 16 bytes held by value. <code>v7()</code> sorts by creation time and is the recommended database key; every <code>v7()</code> a process makes is greater than the last, even when the clock goes back. <code>v4</code>, <code>v1</code>, <code>v6</code> (with a random node, never a MAC address), <code>v3</code>, <code>v5</code> and <code>v8</code> are there too. <code>parse</code> reads only the canonical text and names <code>parse_urn</code> or <code>parse_hex</code> for the other forms. A <code>Uuid</code> prints, logs and encodes to JSON as its text, and is a 16-byte BLOB in SQLite and a <code>uuid</code> in PostgreSQL. Experimental (ADR 0100).</p>
+        <p>std.uuid’s <code>Uuid</code> is 16 bytes held by value. <code class="nw">v7()</code> sorts by creation time and is the recommended database key; every <code class="nw">v7()</code> a process makes is greater than the last, even when the clock goes back. <code>v4</code>, <code>v1</code>, <code>v6</code> (with a random node, never a MAC address), <code>v3</code>, <code>v5</code> and <code>v8</code> are there too. <code>parse</code> reads only the canonical text and names <code>parse_urn</code> or <code>parse_hex</code> for the other forms. A <code>Uuid</code> prints, logs and encodes to JSON as its text, and is a 16-byte BLOB in SQLite and a <code>uuid</code> in PostgreSQL. Experimental (ADR 0100).</p>
         <div class="window"><div class="window-head"><span class="window-title file">ids.fc</span></div>
 <pre tabindex="0"><code><span class="kw">import</span> std.uuid.{<span class="ty">Uuid</span>, <span class="ty">UuidError</span>, v4, v7, v5, dns, parse}
 
@@ -553,7 +751,7 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>PostgreSQL, over verified TLS only</h3></div>
-        <p>A database declared <code>engine = "postgres"</code> in <code>fastc.toml</code> is opened with std.postgres’s <code>connect</code>, which takes the URL as a <code>Secret</code>. It connects only with TLS that verifies the server’s name and SCRAM-SHA-256: <code>md5</code>, plain passwords and unverified TLS are refused, and so is a URL trying to loosen that. <code>sql { … }</code> blocks, <code>one</code>, <code>maybe</code>, <code>all</code> and <code>run</code> work as on SQLite, and errors map to the same <code>SqlError</code> cases. Table records, transaction blocks and migrations on PostgreSQL come later. Experimental (ADR 0084).</p>
+        <p>A database declared <code>engine = "postgres"</code> in <code class="nw">fastc.toml</code> is opened with std.postgres’s <code>connect</code>, which takes the URL as a <code>Secret</code>. It connects only with TLS that verifies the server’s name and SCRAM-SHA-256: <code>md5</code>, plain passwords and unverified TLS are refused, and so is a URL trying to loosen that. <code>sql { … }</code> blocks, <code>one</code>, <code>maybe</code>, <code>all</code> and <code>run</code> work as on SQLite, and errors map to the same <code>SqlError</code> cases. Table records, transaction blocks and migrations on PostgreSQL come later. Experimental (ADR 0084).</p>
         <div class="window"><div class="window-head"><span class="window-title file">main.fc</span></div>
 <pre tabindex="0"><code><span class="kw">import</span> std.secret.{<span class="ty">Secret</span>}
 <span class="kw">import</span> std.<span class="kw">sql</span>.{<span class="ty">SqlError</span>}
@@ -567,7 +765,7 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
     c: <span class="ty">Count</span> = one(db, <span class="kw">sql</span> { SELECT count(*)::<span class="ty">int</span> AS n FROM books WHERE stock &gt;= $min })?
     print(<span class="str">"{c.n} books in stock"</span>)
 }</code></pre></div>
-        <p>Checked with <code>fastc check</code>; running it needs a PostgreSQL server and libpq.</p>
+        <p>Checked with <code>fastc check</code> in a project whose <code class="nw">fastc.toml</code> declares <code class="nw">[database.main]</code> with <code>engine = "postgres"</code>; running it needs a PostgreSQL server and libpq.</p>
       </article>
 
       <article class="change">
@@ -580,13 +778,13 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
     <span class="kw">assert</span> add(a, b) == want
 }</code></pre></div>
         <div class="ba">
-          <div class="ba-pane after"><span class="ba-label">fastc test adds.fc</span><pre class="wrapped" tabindex="0"><code>3 passed, 0 failed, in 1 file</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">fastc test adds.fc</span><pre class="wrapped" tabindex="0"><code>3 passed, 0 failed, in 1 file (1.64 s)</code></pre></div>
         </div>
       </article>
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>Command-line options read into a record</h3></div>
-        <p><code>std.process.options()</code> fills a record from <code>--name value</code> or <code>--name=value</code>: <code>bool</code> fields are flags, array fields repeat, other arguments go to <code>args</code>, and defaults apply. An unknown or repeated option fails with <code>OptionError</code>. Experimental (ADR 0099).</p>
+        <p><code class="nw">std.process.options()</code> fills a record from <code>--name value</code> or <code class="nw">--name=value</code>: <code>bool</code> fields are flags, array fields repeat, other arguments go to <code>args</code>, and defaults apply. An unknown or repeated option fails with <code>OptionError</code>. Experimental (ADR 0099).</p>
         <div class="window"><div class="window-head"><span class="window-title file">serve.fc</span></div>
 <pre tabindex="0"><code><span class="kw">import</span> std.process.{options, <span class="ty">OptionError</span>}
 
@@ -598,14 +796,14 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
 }</code></pre></div>
         <div class="ba">
           <div class="ba-pane after"><span class="ba-label">./serve --port=9000 --verbose a.txt b.txt</span><pre class="wrapped" tabindex="0"><code>port 9000, verbose true, files ["a.txt", "b.txt"]</code></pre></div>
-          <div class="ba-pane "><span class="ba-label">./serve --prot 1</span><pre class="wrapped" tabindex="0"><code>error: OptionError(option: "--prot", message: "unknown option `--prot`")</code></pre></div>
+          <div class="ba-pane "><span class="ba-label">./serve --prot 1 (first line; a trace follows)</span><pre class="wrapped" tabindex="0"><code>error: OptionError(option: "--prot", message: "unknown option `--prot`")</code></pre></div>
         </div>
       </article>
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><span class="kind better">Better</span><h3>Faster builds while you iterate, and tuple assignment</h3></div>
         <ul class="ticks">
-          <li><code>fastc run --fast</code> and <code>fastc build --fast</code> compile at <code>-O0</code> against the cached runtime: a cold build of the self-hosted parser takes about 1.8 s instead of 8.6 s. The program behaves as its release build does, more slowly (ADR 0103, experimental).</li>
+          <li><code>fastc run --fast</code> and <code>fastc build --fast</code> compile at <code class="nw">-O0</code> against the cached runtime: a cold build of the self-hosted parser takes about 1.8 s instead of 8.6 s. The program behaves as its release build does, more slowly (ADR 0103, experimental).</li>
           <li><code>(a, b) = (b, a + b)</code> assigns existing <code>mut</code> names, and <code>(xs[i], xs[j]) = (xs[j], xs[i])</code> swaps places; every right side is read before anything is assigned (ADR 0102, experimental).</li>
           <li>Maps start smaller: an empty <code>{}</code> shares one header, and small maps scan up to 8 entries before hashing (ADR 0098).</li>
         </ul>
@@ -625,7 +823,7 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
       <h2 id="v0-2-5-title">0.2.5</h2>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.5/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.5/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.5">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.4 builds with 0.2.5; std.sqlite’s <code>query</code>, <code>run</code> and <code>transaction</code> work as before. <code>fastc version</code> given arguments now exits 2 instead of ignoring them. The download is larger (3.55 MB, was 2.84 MB), mostly because the compiler now carries its own SQLite to check your queries against your migrations.</p>
@@ -665,14 +863,14 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
           <div class="ba-pane after"><span class="ba-label">Output</span><pre tabindex="0"><code>refused: Short(have: 70)
 [70, 35]</code></pre></div>
           <div class="ba-pane"><span class="ba-label"><code>run(db, …)</code> inside the block</span><pre class="wrapped" tabindex="0"><code><span class="err">error: `db` is used inside a `transaction` block begun on it: the block's handle is the connection's only user</span>
-help: use the block's handle instead</code></pre></div>
+help: use the block's handle instead (transaction.outer_handle)</code></pre></div>
         </div>
         <p>The refused move had already added 500 to account 2; the rollback took it back. Also refused when compiling: <code>return</code> or <code>break</code> leaving the block, the handle escaping it, and a write in a <code>read</code> block.</p>
       </article>
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>Table records: read, add, change and remove a row by its key</h3></div>
-        <p><code>type Book(…) table books</code> binds a record to a table your migrations make, checked when compiling: every field a column, one key column that can’t be <code>NULL</code>. <code>db.get[Book](id)</code> gives a <code>Book?</code>, <code>db.insert[Book](…)</code> the new key, and <code>update</code> and <code>delete</code> whether a row had the key. An update sets only the fields it names, so two updates of different fields both survive. <code>fastc explain sql</code> shows each statement the compiler writes. Experimental (capability <code>sql_table_records</code>).</p>
+        <p><code>type Book(…) table books</code> binds a record to a table your migrations make, checked when compiling: every field a column, one key column that can’t be <code>NULL</code>. <code class="nw">db.get[Book](id)</code> gives a <code>Book?</code>, <code class="nw">db.insert[Book](…)</code> the new key, and <code>update</code> and <code>delete</code> whether a row had the key. An update sets only the fields it names, so two updates of different fields both survive. <code>fastc explain sql</code> shows each statement the compiler writes. Experimental (capability <code>sql_table_records</code>).</p>
         <div class="window"><div class="window-head"><span class="window-title file">migrations/main/0001_books.sql</span></div>
 <pre tabindex="0"><code>CREATE TABLE books (
     id INTEGER PRIMARY KEY,
@@ -698,23 +896,23 @@ help: use the block's handle instead</code></pre></div>
           <div class="ba-pane after"><span class="ba-label">Output</span><pre tabindex="0"><code>Book(id: 1, title: "Emma", author: "Austen", stock: 3)
 true none</code></pre></div>
           <div class="ba-pane"><span class="ba-label"><code>insert[Book](title: "Emma")</code></span><pre class="wrapped" tabindex="0"><code><span class="err">error: `insert[Book]` doesn't give `author`</span>
-help: add `author:`; only generated columns, the rowid key and columns with a DEFAULT may be left out</code></pre></div>
+help: add `author:`; only generated columns, the rowid key and columns with a DEFAULT may be left out (sql.missing_column)</code></pre></div>
         </div>
-        <p>The project’s <code>fastc.toml</code> names the database: <code>[database.main]</code> with <code>migrations = "migrations/main"</code>.</p>
+        <p>The project’s <code class="nw">fastc.toml</code> names the database: <code class="nw">[database.main]</code> with <code>migrations = "migrations/main"</code>.</p>
       </article>
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>SQL written as <code>sql { … }</code> and checked against your schema</h3></div>
-        <p>A <code>sql { … }</code> block binds <code>$name</code> and <code>$(expression)</code> as values, never as spliced text, and is read with <code>one</code>, <code>maybe</code>, <code>all</code> or <code>run</code> into records whose fields must match the result’s columns exactly. With migrations in <code>fastc.toml</code>, the compiler runs them in its own closed-off SQLite and checks every block against the schema they make. All experimental (ADR 0083).</p>
+        <p>A <code>sql { … }</code> block binds <code>$name</code> and <code class="nw">$(expression)</code> as values, never as spliced text, and is read with <code>one</code>, <code>maybe</code>, <code>all</code> or <code>run</code> into records whose fields must match the result’s columns exactly. With migrations in <code class="nw">fastc.toml</code>, the compiler runs them in its own closed-off SQLite and checks every block against the schema they make. All experimental (ADR 0083).</p>
         <div class="ba">
           <div class="ba-pane"><span class="ba-label"><code>sql { SELECT titel AS title FROM books }</code></span><pre class="wrapped" tabindex="0"><code><span class="err">error: no such column: titel: the migrations of database `main` make no `titel`</span>
-help: check the name, or add a migration that makes it</code></pre></div>
+help: check the name, or add a migration that makes it (sql.unknown_column)</code></pre></div>
         </div>
         <ul class="ticks">
           <li><code>for b in db.rows[Book](sql { … })? { … }</code> reads one row at a time.</li>
           <li><code>predicate</code> declares a condition once; <code>@{matching(s, pattern)}</code> splices it into any block.</li>
-          <li><code>db.migrate()</code> applies the migrations built into the program; <code>db.require_schema()</code> names every difference; <code>fastc db</code> validates, shows and applies them.</li>
-          <li>Type arguments may be written: <code>all[Book](db, q)</code>, <code>decode[Todo](text)</code>.</li>
+          <li><code class="nw">db.migrate()</code> applies the migrations built into the program; <code class="nw">db.require_schema()</code> names every difference; <code>fastc db</code> validates, shows and applies them.</li>
+          <li>Type arguments may be written: <code>all[Book](db, q)</code>, <code class="nw">decode[Todo](text)</code>.</li>
         </ul>
       </article>
 
@@ -723,7 +921,7 @@ help: check the name, or add a migration that makes it</code></pre></div>
         <p>After each pass a worker polled for 100 µs before sleeping, so a worker with little to do, or one of more workers than free cores, took CPU that busy workers needed. A worker now spins only when its last wait ended within 100 µs. With kept-alive connections, 8 workers on a 4-CPU machine went from 78,608 to 115,814 requests a second (<code>ab -k</code>). Affects every release with <code>serve_workers</code>.</p>
         <ul class="ticks">
           <li>A new connection takes four system calls fewer on Linux.</li>
-          <li><code>std.sqlite.open</code> leaves out SQLite’s own mutex, about 3% of a worker’s CPU.</li>
+          <li><code class="nw">std.sqlite.open</code> leaves out SQLite’s own mutex, about 3% of a worker’s CPU.</li>
           <li><code>listen_workers(address, port, workers)</code> binds before serving, so a program can print the port chosen for port 0, or report a taken port before opening its database.</li>
         </ul>
       </article>
@@ -735,7 +933,7 @@ help: check the name, or add a migration that makes it</code></pre></div>
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>The first Preview features, and smaller conveniences</h3></div>
-        <p>15 items are Preview, so changing them now needs an ADR and migration guidance: positional records, <code>borrow</code> parameters, regions, array slices, string views, tests and <code>assert</code>, defaults and named arguments, <code>with</code>, shared function names, <code>without(…)</code>, <code>fastc test</code>, <code>version</code>, <code>capabilities</code>, <code>check-buffer</code> and <code>std.net</code> on Linux.</p>
+        <p>15 items are Preview, so changing them now needs an ADR and migration guidance: positional records, <code>borrow</code> parameters, regions, array slices, string views, tests and <code>assert</code>, defaults and named arguments, <code>with</code>, shared function names, <code class="nw">without(…)</code>, <code>fastc test</code>, <code>version</code>, <code>capabilities</code>, <code class="nw">check-buffer</code> and <code class="nw">std.net</code> on Linux.</p>
         <div class="window"><div class="window-head"><span class="window-title file">clamp.fc</span></div>
 <pre tabindex="0"><code><span class="kw">fn</span> main() {
     at = <span class="num">14</span>
@@ -762,7 +960,7 @@ true true</code></pre></div>
       <h2 id="v0-2-4-title">0.2.4</h2>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.4/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.4/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.4">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.3 builds with 0.2.4. A transaction that returned a value it didn’t need, only so it would compile, can now return nothing.</p>
@@ -801,12 +999,11 @@ true true</code></pre></div>
       </article>
 
       <article class="change">
-        <div class="change-head"><span class="kind fixed">Fixed</span><h3>A <code>Secret</code> where its value is wanted points to <code>.reveal()</code></h3></div>
-        <p>The help suggested interpolation, which writes <code>Secret(…)</code>, not the value.</p>
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>A <code>Secret</code> where its value is wanted points to <code class="nw">.reveal()</code></h3></div>
+        <p>The help suggested interpolation, which writes <code class="nw">Secret(…)</code>, not the value.</p>
         <div class="ba">
-          <div class="ba-pane after"><span class="ba-label">0.2.4</span><pre tabindex="0"><code><span class="err">error: expected str, found Secret[str] (argument 1 of `show`)</span>
-help: take the value out with `.reveal()` where it must be used;
-interpolating a `Secret` writes `Secret(…)`</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.2.4 and later</span><pre class="wrapped" tabindex="0"><code><span class="err">error: expected str, found Secret[str] (argument 1 of `show`)</span>
+help: take the value out with `.reveal()` where it must be used; interpolating a `Secret` writes `Secret(…)`</code></pre></div>
         </div>
       </article>
 
@@ -829,7 +1026,7 @@ interpolating a `Secret` writes `Secret(…)`</code></pre></div>
       <h2 id="v0-2-3-title">0.2.3</h2>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.3/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.3/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.3">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.2 builds with 0.2.3. Starting a server on a port that is already taken now fails with <code>AddressInUse</code>, as it should have before.</p>
@@ -840,16 +1037,18 @@ interpolating a `Secret` writes `Secret(…)`</code></pre></div>
         <div class="change-head"><span class="kind fixed">Fixed</span><h3>No other program can take your server’s port</h3></div>
         <p>Starting a second server on a port already in use, such as an old copy left running, used to succeed silently, and the system then split your connections between the two. Now the second one fails with <code>AddressInUse</code>. <code>serve_workers</code> holds its port while workers restart, and on Linux it hands connections only to its own workers, even if another program asks to share the port. Affects 0.2.0 to 0.2.2.</p>
         <div class="window"><div class="window-head"><span class="window-title file">server.fc</span></div>
-<pre tabindex="0"><code><span class="kw">fn</span> main() {
+<pre tabindex="0"><code><span class="kw">import</span> std.http.{serve_workers, text}
+
+<span class="kw">fn</span> main() {
     serve_workers(<span class="str">"127.0.0.1"</span>, <span class="num">8080</span>, <span class="num">4</span>, () =&gt; r =&gt; text(<span class="num">200</span>, <span class="str">"hello"</span>)) <span class="kw">catch</span> e {
         eprint(<span class="str">"can't start: {e}"</span>)
         <span class="kw">return</span>
     }
 }</code></pre></div>
         <div class="ba">
-          <div class="ba-pane before"><span class="ba-label">0.2.2 · a second <code>./server</code></span><pre tabindex="0"><code><span class="dim">starts, and quietly takes a share
+          <div class="ba-pane before"><span class="ba-label">0.2.2 · a second <code class="nw">./server</code></span><pre tabindex="0"><code><span class="dim">starts, and quietly takes a share
 of the first server’s connections</span></code></pre></div>
-          <div class="ba-pane after"><span class="ba-label">0.2.3 · a second <code>./server</code></span><pre tabindex="0"><code><span class="err">can't start: AddressInUse</span>
+          <div class="ba-pane after"><span class="ba-label">0.2.3 · a second <code class="nw">./server</code></span><pre tabindex="0"><code><span class="err">can't start: AddressInUse</span>
 <span class="dim">the first server keeps every connection</span></code></pre></div>
         </div>
       </article>
@@ -892,7 +1091,7 @@ seat 4: Gone(why: "sold out")</code></pre></div>
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>Byte literals, and <code>match</code> arms that jump</h3></div>
-        <p><code>'a'</code> is a <code>byte</code>, so text is read by character instead of by number: <code>s.byte_at(i) == '{'</code>, and ranges such as <code>'0'..='9'</code> in a <code>match</code>. A <code>match</code> arm can also be <code>continue</code>, <code>break</code>, <code>return</code> or <code>fail</code> directly, without braces. Both compile to the same code as before. Experimental.</p>
+        <p><code>'a'</code> is a <code>byte</code>, so text is read by character instead of by number: <code>s.byte_at(i) == '{'</code>, and ranges such as <code class="nw">'0'..='9'</code> in a <code>match</code>. A <code>match</code> arm can also be <code>continue</code>, <code>break</code>, <code>return</code> or <code>fail</code> directly, without braces. Both compile to the same code as before. Experimental.</p>
         <div class="ba">
           <div class="ba-pane before"><span class="ba-label">0.2.2</span><pre tabindex="0"><code>c = s.byte_at(i).to(<span class="ty">int</span>)
 <span class="kw">if</span> c == <span class="num">32</span> {
@@ -925,7 +1124,7 @@ seat 4: Gone(why: "sold out")</code></pre></div>
       <h2 id="v0-2-2-title">0.2.2</h2>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.2/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.2/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.2">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.1 builds with 0.2.2. A <code>break</code> inside a <code>match</code> now stops its loop, as written.</p>
@@ -934,7 +1133,7 @@ seat 4: Gone(why: "sold out")</code></pre></div>
 
       <article class="change">
         <div class="change-head"><span class="kind fixed">Fixed</span><h3>A blank number in a form no longer stops your server</h3></div>
-        <p>An HTML form sends an empty value for a number field left blank, such as <code>qty=</code>. Reading it with <code>r.form()</code> crashed the program, so one request could stop a whole web server. It is now an ordinary error your handler returns as a 400, naming the field. Optional fields still read an empty value as <code>none</code>. Affects 0.2.0 and 0.2.1.</p>
+        <p>An HTML form sends an empty value for a number field left blank, such as <code>qty=</code>. Reading it with <code class="nw">r.form()</code> crashed the program, so one request could stop a whole web server. It is now an ordinary error your handler returns as a 400, naming the field. Optional fields still read an empty value as <code>none</code>. Affects 0.2.0 and 0.2.1.</p>
         <div class="window"><div class="window-head"><span class="window-title file">orders.fc (excerpt)</span></div>
 <pre tabindex="0"><code><span class="kw">type</span> Order(qty: <span class="ty">int</span>, note: <span class="ty">str</span>?)
 
@@ -1061,7 +1260,7 @@ total: 42</code></pre></div>
       
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.1/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.1/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.1">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> no changes to your code. Rebuild release binaries made with GCC.</p>
@@ -1092,6 +1291,7 @@ total: 42</code></pre></div>
       <span class="pill">First release</span>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.0/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.0">Release notes</a>
       </div>
       <p class="upgrade"><b>From the preview:</b> programs that compiled with v0.1.0-preview.1 still compile.</p>
@@ -1099,7 +1299,7 @@ total: 42</code></pre></div>
     <div class="changes">
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>The first release, for Linux x86-64</h3></div>
-        <p>A 2.78 MB download with the compiler, formatter, test runner and a guide that AI agents read from the compiler itself. These are <b>Preview</b>: they change only with a published decision and migration notes.</p>
+        <p>A 2.77 MB download with the compiler, formatter, test runner and a guide that AI agents read from the compiler itself. These are <b>Preview</b>: they change only with a published decision and migration notes.</p>
         <ul class="ticks">
           <li>Commands: <code>check</code>, <code>fmt</code>, <code>run</code>, <code>build</code>, <code>agent</code>, <code>doctor</code>, <code>examples</code>.</li>
           <li>Named records, collection pipelines and typed errors with <code>fail</code>.</li>
@@ -1129,7 +1329,7 @@ total: 42</code></pre></div>
 
       <article class="change">
         <div class="change-head"><span class="kind new">New</span><h3>Read files and command-line arguments</h3></div>
-        <p><code>std.fs</code> reads and writes whole files, failing with an error that names the path; <code>std.process</code> gives a program its arguments. Experimental. Try <code>fastc examples line-count</code>.</p>
+        <p><code class="nw">std.fs</code> reads and writes whole files, failing with an error that names the path; <code class="nw">std.process</code> gives a program its arguments. Experimental. Try <code>fastc examples line-count</code>.</p>
         <div class="window"><div class="window-head"><span class="window-title file">lines.fc (excerpt)</span></div>
 <pre tabindex="0"><code><span class="kw">fn</span> lines(path: <span class="ty">str</span>) -&gt; <span class="ty">int</span> <span class="kw">fails</span> FsError {
     text = fs.read_text(path)?
@@ -1144,15 +1344,16 @@ total: 42</code></pre></div>
     </div>
   </section>
 
-  <p class="aside vfoot"><svg><use href="#i-info"/></svg><span>Before 0.2.0 there was one preview, v0.1.0-preview.1. Its history is in <a href="https://github.com/areeb-h/fastc/blob/main/docs/implementation-history.md">the implementation history ↗</a>.</span></p>
+  <p class="aside vfoot"><svg aria-hidden="true"><use href="#i-info"/></svg><span>Before 0.2.0 there was one preview, v0.1.0-preview.1. Its history is in <a href="https://github.com/areeb-h/fastc/blob/main/docs/implementation-history.md">the implementation history ↗</a>.</span></p>
 
 </div>
 </main>
 
 <footer>
   <div class="wrap foot">
-    <div><a class="brand" href="/">fastc<span>.</span></a><p>A programming language that’s easy to write, fast to run, and easy for AI to learn.</p></div>
+    <div><a class="brand" href="/">fastc<span>.</span></a><p>An experimental programming language that’s easy to write, compiles to small native programs, and is easy for AI assistants to learn.</p><p class="ver">Latest: 0.2.11 · December 19, 2026</p></div>
     <div><h4>Learn</h4><ul>
+      <li><a href="docs/">Documentation</a></li>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/docs/agent-quickstart.md">Language guide</a></li>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/README.md">Installation guide</a></li>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/std/README.md">Standard library</a></li>
@@ -1168,6 +1369,8 @@ total: 42</code></pre></div>
       <li><a href="versions.html">Versions</a></li>
       <li><a href="https://github.com/areeb-h/fastc/releases">Releases</a></li>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/CHANGELOG.md">Changelog</a></li>
+      <li><a href="https://github.com/areeb-h/fastc/blob/main/SECURITY.md">Security policy</a></li>
+      <li><a href="https://github.com/areeb-h/fastc/blob/main/LICENSE">License</a></li>
     </ul></div>
   </div>
   <div class="wrap legal"><span>Fastc is experimental. Things may change. Apache 2.0 licensed — <a href="https://github.com/areeb-h/fastc/blob/main/LICENSE">your programs are yours</a>.</span><span>Benchmark results are from our own tests, not guarantees.</span></div>

@@ -30,6 +30,8 @@ pub struct HType {
     /// A generic type's declaration, whose fields mention its type
     /// parameters: only its copies are compiled (ADR 0058).
     pub template: bool,
+    /// The generic type this is a copy of, for its type arguments.
+    pub copy_of: Option<usize>,
     /// A record whose type asks for a layout (ADR 0069).
     pub layout: Option<RecordLayout>,
     /// The C function, in its module's shim, that writes the value's text

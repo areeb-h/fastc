@@ -1,0 +1,34 @@
+# K3 (ADR 0117): float sum and sum of squares with std.par.
+#   fastc build k3_sum.fc -o k3_sum && FASTC_THREADS=4 ./k3_sum 10000000
+# Prints both results (identical at every thread count) on stdout and the
+# kernel's wall time, without the data's generation, on stderr.
+import std.par
+import std.process
+import std.time
+
+fn inputs(n: int) -> [float] {
+    mut s = 1
+    mut xs: [float] = []
+    for _ in 0..n {
+        s = (s * 1103515245 + 12345) % 2147483648
+        xs.push(s.to_float() / 2147483648.0 - 0.5)
+    }
+    return xs
+}
+
+fn main() fails process.ArgError {
+    argv = process.args()?
+    n = if argv.count() > 0 then argv[0].to_int() catch 10000000 else 10000000
+    xs = inputs(n)
+    t0 = time.monotonic()
+    total = par.sum(xs)
+    t1 = time.monotonic()
+    squares = par.map_reduce(xs, 0.0, x => x * x, (a, b) => a + b)
+    t2 = time.monotonic()
+    print(total)
+    print(squares)
+    sum_ms = t1.since(t0).as_seconds() * 1000.0
+    sq_ms = t2.since(t1).as_seconds() * 1000.0
+    eprint("time sum {sum_ms:.3}")
+    eprint("time squares {sq_ms:.3}")
+}

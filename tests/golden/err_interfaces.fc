@@ -11,6 +11,7 @@ interface Loader {
 }
 
 type Circle(r: float)
+type Holder[T: Shape](item: T)
 fn area(c: Circle) -> int = 1
 
 fn total[T: Shape](xs: [T]) -> float = xs.map(s => s.area()).sum()
@@ -26,4 +27,6 @@ fn as_type(s: Shape) -> int = 0
 fn main() {
     print(total([Circle(r: 1.0)]))
     print(total([1, 2]))
+    held: [Holder[Circle]] = []
+    print(held.count())
 }

@@ -19,7 +19,10 @@ fn first_long(db: Db) -> str fails SqlError {
 
 fn broken(db: Db) -> int fails SqlError {
     mut n = 0
-    for b in rows[Book](db, sql { SELECT id, CASE WHEN id = 2 THEN NULL ELSE title END AS title FROM t ORDER BY id })? {
+    for b in rows[Book](
+        db,
+        sql { SELECT id, CASE WHEN id = 2 THEN NULL ELSE title END AS title FROM t ORDER BY id }
+    )? {
         n += b.id
     }
     n

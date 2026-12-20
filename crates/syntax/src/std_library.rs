@@ -21,6 +21,7 @@ pub const STD_SOURCES: &[StdSource] = &[
     ("math", include_str!("../../../std/math.fc")),
     ("memory", include_str!("../../../std/memory.fc")),
         ("net", include_str!("../../../std/net.fc")),
+    ("par", include_str!("../../../std/par.fc")),
     ("postgres", include_str!("../../../std/postgres.fc")),
     ("process", include_str!("../../../std/process.fc")),
     ("secret", include_str!("../../../std/secret.fc")),
@@ -32,8 +33,12 @@ pub const STD_SOURCES: &[StdSource] = &[
 
 /// The C shims std modules carry (ADR 0042, section 8), by module name:
 /// pasted into the generated C of a program that imports the module.
-/// In the order they are pasted: std.sql's first, since the engines' use it.
+/// In the order they are pasted: std.par's first, since its header
+/// (fastc/par_hooks.h) must come before the runtime's headers and turns
+/// std.http's `fork()` into std.par's; then std.sql's, since the engines'
+/// use it.
 const STD_SHIMS: &[(&str, &str)] = &[
+    ("par", include_str!("../../../std/par.c")),
     ("sql", include_str!("../../../std/sql.c")),
     ("auth", include_str!("../../../std/auth.c")),
         ("crypto", include_str!("../../../std/crypto.c")),

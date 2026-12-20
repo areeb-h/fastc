@@ -1,0 +1,3 @@
+error: std.time's C function `fastc_time_wall` can't run in a `par` worker (`par.tabulate`, through `now`): workers can't do I/O, read clocks or random sources, suspend, or call C, whose state they would share (std.math's functions excepted)
+help: do it before or after the `par` call, with the values the workers return
+(no other errors)

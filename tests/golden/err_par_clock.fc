@@ -1,0 +1,7 @@
+import std.par
+
+import std.time
+
+fn main() {
+    print(par.tabulate(3, i => time.now().unix_nanos + i))
+}

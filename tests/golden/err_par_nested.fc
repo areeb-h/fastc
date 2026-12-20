@@ -1,0 +1,6 @@
+import std.par
+
+fn main() {
+    xs = [1, 2, 3]
+    print(par.map(xs, x => par.sum(xs) + x))
+}

@@ -11,6 +11,12 @@ export type JsonError(at: int, message: str, field: str = "")
 # its viewer: std.http answers it with 403.
 export type NotWritable(field: str)
 
+# What a `json(check: f)` function may give instead of a `str` reason:
+# the refusal names the field it refuses, as the client sent it (its key),
+# so a form or a JSON body's error says which input was wrong. The error
+# is a `JsonError` with that `field` and `message`.
+export builtin type Refusal(field: str, message: str)
+
 # A value parsed from JSON text, and where it starts.
 type Node(at: int, value: Json)
 
@@ -18,7 +24,13 @@ type Node(at: int, value: Json)
 # text the type reads as it needs, and a field the form didn't send.
 # `Whole` is a number written without a fraction or exponent that fits
 # an `int`, read once; `Number` is any other.
-type Json = Null | Truth(yes: bool) | Whole(v: int) | Number(text: str) | Text(s: str) | List(items: [Node]) | Object(fields: [(str, Node)])
+type Json = Null
+    | Truth(yes: bool)
+    | Whole(v: int)
+    | Number(text: str)
+    | Text(s: str)
+    | List(items: [Node])
+    | Object(fields: [(str, Node)])
     | Form(fields: [(str, Node)]) | Field(name: str, text: str) | Absent(name: str)
 
 # `value` as compact JSON text: records are objects keyed by field name,
@@ -131,11 +143,17 @@ builtin fn decode_for[T: Data, V](text: str, viewer: V) -> T fails JsonError | N
 #
 # A record's fields are a form's fields: a nested record has no form.
 # An error names the field it is about in `field`.
-export builtin fn decode_form[T: Decode](fields: [(str, str)]) -> T fails JsonError = from_node(form_node(fields)?)?
+export builtin fn decode_form[T: Decode](fields: [(
+    str,
+    str
+)]) -> T fails JsonError = from_node(form_node(fields)?)?
 
 # `decode_form` refusing a field whose `writable:` rule refuses `viewer`,
 # like `decode(text, viewer: v)`.
-export builtin fn decode_form_for[T: Data, V](fields: [(str, str)], viewer: V) -> T fails JsonError | NotWritable {
+export builtin fn decode_form_for[T: Data, V](
+    fields: [(str, str)],
+    viewer: V
+) -> T fails JsonError | NotWritable {
     n = form_node(fields)?
     value: T = from_node(n)?
     refused = refused_keys(value, viewer)
@@ -407,7 +425,10 @@ fn string(s: str, at: int) -> (str, int) fails JsonError {
         c = s.byte_at(i)
         if c == '"' {
             out.append(s[run..i].bytes())
-            text = out.to_str() catch fail JsonError(at: at, message: "the string isn't valid UTF-8")
+            text = out.to_str() catch fail JsonError(
+                at: at,
+                message: "the string isn't valid UTF-8"
+            )
             return (text, i + 1)
         }
         if c < 32 {
@@ -681,9 +702,16 @@ builtin fn array_only_json_for[T: Data, V](xs: [T], only: [str], viewer: V) -> s
     items_json(items)
 }
 
-builtin fn optional_json_for[T: Data, V](x: T?, viewer: V) -> str fails JsonError = (present_json_for(x, viewer)?) catch "null"
+builtin fn optional_json_for[T: Data, V](
+    x: T?,
+    viewer: V
+) -> str fails JsonError = (present_json_for(x, viewer)?) catch "null"
 
-builtin fn optional_only_json_for[T: Data, V](x: T?, only: [str], viewer: V) -> str fails JsonError {
+builtin fn optional_only_json_for[T: Data, V](
+    x: T?,
+    only: [str],
+    viewer: V
+) -> str fails JsonError {
     if let v = x {
         return encode_only_for(v, only, viewer)?
     }
@@ -882,6 +910,15 @@ builtin fn read_checked[T](v: T, reason: str?, at: int) -> T fails Miss {
     v
 }
 
+# A record passing a `check` that gives a `Refusal`, or the general
+# path's error.
+builtin fn read_refused[T](v: T, refusal: Refusal?, at: int) -> T fails Miss {
+    if let _why = refusal {
+        fail Miss(at: at)
+    }
+    v
+}
+
 # The direct path checking a value nothing reads (ADR 0079): the offset
 # after it, accepted exactly when `read_value` would accept it, but not
 # built. The compiler writes it for each type; `_want` names the type.
@@ -980,7 +1017,11 @@ builtin fn node_i8(n: Node) -> i8 fails JsonError = node_ranged(n, -128, 127)?.t
 
 builtin fn node_i16(n: Node) -> i16 fails JsonError = node_ranged(n, -32768, 32767)?.to(i16)
 
-builtin fn node_i32(n: Node) -> i32 fails JsonError = node_ranged(n, -2147483648, 2147483647)?.to(i32)
+builtin fn node_i32(n: Node) -> i32 fails JsonError = node_ranged(
+    n,
+    -2147483648,
+    2147483647
+)?.to(i32)
 
 builtin fn node_byte(n: Node) -> byte fails JsonError = node_ranged(n, 0, 255)?.to(byte)
 
@@ -1227,8 +1268,25 @@ builtin fn node_checked[T](value: T, reason: str?, n: Node) -> T fails JsonError
     value
 }
 
+# A record refused by a `check` giving a `Refusal`: the error names the
+# field, at the value sent for it when there is one.
+builtin fn node_refused[T](value: T, refusal: Refusal?, n: Node) -> T fails JsonError {
+    if let why = refusal {
+        at = match n.value {
+            Object(fields) => (fields.find(it.0 == why.field) catch ("", n)).1.at
+            Form(fields) => (fields.find(it.0 == why.field) catch ("", n)).1.at
+            _ => n.at
+        }
+        fail JsonError(at: at, message: why.message, field: why.field)
+    }
+    value
+}
+
 builtin fn node_variant[T: Decode](n: Node, name: str) -> T fails JsonError {
-    fail bad(n, if name == "" then "expected a variant's name, found an empty value" else "no variant `{name}`")
+    fail bad(
+        n,
+        if name == "" then "expected a variant's name, found an empty value" else "no variant `{name}`"
+    )
 }
 
 # A form value in an error: quoted, or said to be empty, as a blank input

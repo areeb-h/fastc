@@ -26,7 +26,11 @@ fn todos(db: Db) -> [Todo] fails SqlError {
 }
 
 fn add(db: Db, title: str) -> str {
-    run(db, "INSERT INTO todos (title, done) VALUES (?, 0)", [Text(v: title)]) catch e => return match e {
+    run(
+        db,
+        "INSERT INTO todos (title, done) VALUES (?, 0)",
+        [Text(v: title)]
+    ) catch e => return match e {
         Constraint(message) => "409 {message}"
         _ => "500 {e}"
     }
@@ -40,7 +44,10 @@ fn show(db: Db, sql: Sql, params: [Value]) -> str {
 
 fn main() {
     db = open(":memory:") catch e => panic("open: {e}")
-    exec(db, "CREATE TABLE todos (id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE, done INTEGER NOT NULL); CREATE TABLE kinds (i, f, t, b, n)") catch e => panic("schema: {e}")
+    exec(
+        db,
+        "CREATE TABLE todos (id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE, done INTEGER NOT NULL); CREATE TABLE kinds (i, f, t, b, n)"
+    ) catch e => panic("schema: {e}")
     print(add(db, "write std.sqlite"))
     print(add(db, "ship it"))
     print(add(db, "ship it"))

@@ -35,6 +35,62 @@
   names of the kind wanted there: a type for a type, a function for a
   call, a constructor for a construction. It could suggest a function
   where a type was needed.
+- A format spec with a leading zero pads numbers with zeros, after any
+  sign: `"{7:05}"` is `00007` and `"{-42:06}"` is `-00042`. It printed
+  spaces before. A zero spec on anything but a number (`"{name:06}"`) is
+  refused, as is a width starting with `0` after an alignment
+  (`"{n:<06}"`).
+- A loop nest whose outer body declares an array that an inner loop
+  indexes (`for i in 0..n { mut row = [0].repeat(n); for c in 0..n {
+  row[c] = i } }`) builds again: 0.2.12 generated C that named the array
+  before its declaration, and the C compiler rejected it. Such an inner
+  loop keeps its own bounds test, as in 0.2.11 (ADR 0124 section 1).
+- A `reduce` call (`xs.reduce(init, f)`, `par.reduce`, `par.map_reduce`,
+  and a `filter`/`map` chain ending in `reduce`) whose later argument
+  changes a variable an earlier argument reads (a call with a `mut`
+  argument, an in-place method such as `xs.pop()`, or C writing into a
+  lent `mut [byte]` buffer) now gives the
+  earlier argument's value from before the change, as every other call
+  does: arguments are read left to right. Builtin calls such as
+  `xs.contains(xs.pop())` also count in-place methods as changes now
+  (goldens `par_argument_order`, `extern_argument_order`).
+- A local bound in a block inside an argument (a `catch` handler, a
+  block arm) is no longer moved there when another operand of the same
+  expression reads it too: `total(d, f() catch _ { ys = d; ys.count() })`
+  keeps `d` for the call (golden `move_in_argument_block`).
+- Named arguments written in another order than the parameters, and a
+  record spread (`Box(...b, k: …)`), are read in the order written too:
+  a later argument changing a variable no longer changes or frees an
+  earlier one's value; a method's receiver is read before them. Giving
+  one `mut` variable to a `mut` parameter and to another parameter is
+  refused with named arguments in any order, as it is positionally
+  (goldens `named_argument_order`, `err_mut_params`).
+- An index or key lookup reads what it indexes before the index
+  (`a[0][f()]`, `m[k][f()]`), and a map key is read before the value
+  stored under it (`{s: f()}`, `m[s] = f()`, `m[s] += f()`,
+  `m[s].push(f())`): an index, key or value that changes a variable no
+  longer changes or frees the part read before it (golden
+  `index_key_order`).
+- A range loop over `a..=b` that writes an array builds with GCC again:
+  the `#pragma GCC ivdep` hint (ADR 0118) was placed before the `if`
+  that skips an empty inclusive range rather than directly before the
+  loop, and GCC rejected the C (0.2.11 and 0.2.12; Clang was unaffected).
+  The hint now follows the `if` (golden `loop_inclusive_ivdep`).
+
+### Changed
+
+- On Linux, programs and the runtime are compiled with
+  `-fstack-clash-protection` when the C compiler accepts it, so a stack
+  frame larger than a page faults on the thread's guard page instead of
+  passing it. GCC on Ubuntu already did this; Clang and other GCC builds
+  did not. This matters most on std.par's pool threads, whose guard is
+  one page (ADR 0117). The compiler is asked once and the answer cached;
+  where it only warns (Clang on riscv64) or rejects the flag, it is left
+  out, so `FASTC_STRICT=1` builds still work.
+- std.par: a thread the pool can't start (a memory or thread limit)
+  no longer ends the program with a panic. Calls run on the threads that
+  did start, or on the calling thread alone, with the same result, and
+  stderr says so once (ADR 0117 section 6.1).
 
 ### Research
 
@@ -78,6 +134,313 @@
   steps, a graph holding std.memory for the sixth and calls of std.http's
   route builders for the eighth. Porting it found and fixed a gap in the
   port: an `else if let` branch was dropped.
+
+## 0.2.12 — 2026-12-20
+
+### Added: `std.par`, slices P0 and P1 (ADR 0117, experimental)
+
+- `import std.par` gives `par.map`, `par.map_indexed`, `par.tabulate`,
+  `par.sum`, `par.reduce` (with `chunk:`) and `par.map_reduce` over
+  arrays of plain values, run on a pool of OS threads. Results, float
+  sums bit for bit, and the failure reported (the lowest index's error or
+  panic) are the same at every thread count: reductions split by the
+  input's size alone (at most 4096 leaves of `ceil(n / 4096)` elements,
+  or leaves of `chunk:`) and combine in one fixed pairwise tree; float sums use eight accumulators per
+  block (ADR 0117 section 3.3), checked against a Python oracle.
+- The checker refuses a work function that prints, logs, reads the
+  clock, calls `extern` code, takes or returns a counted value (a
+  string, array or handle), captures a function value, a `mut` variable
+  or a region, mutates a capture, or calls `par` itself; each refusal
+  has an error golden (`err_par_*`).
+- `FASTC_THREADS` (1 to 1024) sets the threads per call; the default is
+  the CPUs the process may use, capped by a cgroup v2 `cpu.max` quota,
+  and 1 in a `serve_workers` child. An invalid value stops the program
+  before `main` with exit 2. Inputs under 8192 elements run on the
+  calling thread; `FASTC_PAR_CUTOFF=0` turns that off for tests.
+- `serve_workers` called after a `par` call started threads returns
+  `NetError.Other(code: 16)` with a message instead of forking a
+  threaded process.
+- A stack overflow inside a piece, on any of the pool's threads, ends the
+  program as on the main thread (pending output, `panic: stack overflow`,
+  exit 101) and a request handler's caller still answers 500. It isn't
+  ordered by index: at several threads it ends the program before a
+  lower index's failure that hasn't happened yet. Panic messages carried
+  out of a piece are cut to 2,047 bytes.
+- Programs that don't import `std.par` compile to the same C and the
+  same binaries as before (`scripts/par-identity.sh`); the pool, its
+  `pthread` link and its runtime build are used only by those that do.
+- `scripts/par-tsan.sh` runs every par golden under ThreadSanitizer at
+  1, 2, 3 and 8 threads; `make par-check par-tsan` in `runtime/` tests
+  the pool alone under ASan, UBSan and TSan. `bench/par` compares K3
+  (sums) and K4 (maps) with OpenMP and pthreads C.
+
+### Added: operators for user types (ADR 0120, experimental)
+
+- `a + b`, `a - b`, `a * b`, `a / b`, `a % b` and `-a` on a record or
+  sum type call `add`, `sub`, `mul`, `div`, `rem` or `neg`, declared in
+  the type's module (exported to be used outside it), taking and giving
+  values of the type: `fn add(a: Complex, b: Complex) -> Complex`. An
+  operator function may fail; `(a / b)?` then passes the error on.
+  `x += y` and the other compound assignments work on variables and
+  fields. Both operands have one type (`v * 2.0` is refused, with help
+  naming a function to write); builtin numbers keep their operators,
+  `==` stays fieldwise and records stay unordered.
+- The constraints `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` give a type
+  parameter the operator: `fn sum[T: Add](xs: [T], zero: T) -> T` adds
+  ints, floats and complex numbers alike. Each copy calls the type's
+  function directly or, for numbers, uses the machine operation: a
+  complex kernel written with operators compiles to the same arithmetic
+  as one written on the fields, both inlined.
+- The help of "unknown constraint" lists the operator constraints.
+
+### Changed
+
+- std.http answers a request whose handler panics (or, in a release
+  build, overflows the stack) with `500 Internal Server Error` and
+  `connection: close` before the process ends, instead of closing the
+  connection unanswered (ADR 0121, slice P1). The panic is reported as
+  before; `serve(routes: …)` and `serve_workers` start the worker again
+  at once, and a one-process `serve(l, handler)` still ends. Recovering
+  in the process is planned in the ADR.
+- `s.upper()` and `s.lower()` follow Unicode 15.1's full case conversion,
+  with no locale (ADR 0122): `"straße émile".upper()` is
+  `STRASSE ÉMILE`, and a capital sigma ending a word lowers to `ς`.
+  Byte counts can change. The new `s.ascii_upper()` and
+  `s.ascii_lower()` (experimental) change ASCII letters only, for
+  protocol text; std.http uses them, so its header, media type and
+  `Bearer` handling is unchanged. ASCII text maps in one vectorized loop.
+- A stack overflow in a release or `--fast` build ends with
+  `panic: stack overflow` on stderr and exit status 101, after the lines
+  already printed, instead of a bare SIGSEGV (next-batches 6.8,
+  runtime/src/stack.c). Any other memory fault prints a line and keeps
+  the signal's default action. `fastc test` names the overflow in debug
+  builds too, where AddressSanitizer reports it.
+
+### Added: tooling batch B3, B5 and B6 (docs/next-batches.md)
+
+- `fastc fmt` wraps a line whose code passes 100 characters: a sum
+  type's cases one a line, a method chain one call a line, or the
+  outermost argument, parameter, field, tuple or list group one element
+  a line, repeating until nothing changes. Conditions, strings and maps
+  stay on one line. The self-hosted formatter does the same (B3.4).
+- `fastc symbols DIR --json` and `fastc symbols fastc.toml --json`
+  (experimental) list every module of a project with its own
+  declarations (B6.9).
+- Qualified patterns (experimental, ADR 0116): `geo.Circle(r)` matches
+  another module's variant, and one error set can join `net.Denied` and
+  `fs.Denied(path:)` (B6.6).
+- A `json(check:)` function may return `json.Refusal?` to name the field
+  it refuses; the `JsonError` then names that field (B6.11, std.json).
+- The agent guide's Start here opens with a six-step small-app path (B5.1).
+- The VS Code extension's README says how to turn off italics a theme
+  adds; the grammar sets no font style (B3.6).
+- Tests: the language server checks module files of a project without
+  asking them for `main` (B3.1).
+
+### Performance: loop nests, masked indices, element counters (ADR 0124)
+
+- A two-level loop nest whose inner indices are affine in both loop
+  variables is checked once before the outer loop (`FASTC_LOOP_NEST`);
+  bindings like `row = k * n` at the top of its body lose their overflow
+  checks too, which lets GCC unroll-and-jam.
+- `xs[x & m]` and `xs[c]` with `c` only ever assigned `e & m` lose their
+  bounds checks behind a test of `m` (`FASTC_BOUNDS_MASK`); `xs[i] += 1`
+  histograms add without overflow checks after one pass over the elements
+  shows they have room (`FASTC_ELEMENT_COUNTERS`).
+- Loop copies with `restrict` pointers become helper functions with
+  `restrict` parameters (`FASTC_LOOP_OUTLINE`), rows of one array proven
+  apart get a pointer each (`FASTC_FORM_POINTERS`), integer overflow
+  handlers recover their operands off the hot path
+  (`FASTC_CHECK_RECOVER`), and if-chains of literal assignments get the
+  default branch GCC needs for a lookup table (`FASTC_IF_CHAIN_ELSE`).
+- `bench/loops/` (callgrind instruction counts): k-mer counting 2.1×
+  fewer instructions under GCC (now fewer than C), 1.4× under Clang (level
+  with C); prefix sums 1.29×/1.14×; Givens rotations 1.11× (GCC); the
+  eigensolver loops within 1.5% of C. Debug builds report a wrong elision
+  as a compiler bug; the debug message for elided arithmetic now reads
+  `arithmetic proven not to overflow overflowed`.
+
+### Fixed: interface constraints on types named in bodies
+
+- A generic type whose parameter needs an interface, named with its type
+  arguments inside a function (`held: [Holder[Circle]] = []`), now has
+  its arguments checked against the interface, as in declarations.
+
+## 0.2.11 — 2026-12-19
+
+### Security
+
+- A function value made from a lambda that reads a `mut` parameter
+  (ADR 0073) read the parameter through the caller's variable instead of
+  the copy taken when the value was made (ADR 0008 point 4), so a value
+  stored, returned or kept in an array or map past the call that made it
+  could read memory that no longer held the parameter. It now holds its
+  copy, as for any other variable. Golden `fn_values_captures`.
+
+### Changed: batch 5 of Preview, generics, interfaces and function values (ADR 0119, ADR 0070)
+
+- 7 items are Preview: generic functions, generic types, explicit type
+  arguments (`f[int](…)`, `x.f[int](…)`), interfaces, sets of errors as
+  type parameters, function values and failing function values. Preview
+  means a change needs an ADR revision and migration notes (ADR 0065).
+  Parts acting through an experimental item follow its level: `Data`,
+  `Encode` and `Decode` (std.json), `Log` (std.log), std.http's routes,
+  std.sqlite's `rows[T]`, and typed lambda parameters (ADR 0116).
+- ADR 0119 audits the 62 experimental entries against ADR 0070's bar and
+  records, for each of the other 55, what it still lacks.
+- ADR 0058's compile-time check is met: `bench/generics` builds 200
+  types, each used with a generic type and three generic functions (800
+  copies), against the same program written out by hand; within a bound
+  of 1.5× fixed before measuring, the generic program checks in 0.68× the
+  time and builds in 1.01× under GCC and Clang
+  (`docs/performance/2026-12-19-generic-instantiations.md`).
+- A type parameter standing for a set of errors takes only records, sums
+  and sets as a type argument written out, as a `fails` clause does:
+  `Step[int, int]` and `run_all[int, float](…)` are now refused with "an
+  error must be a record or sum type, not int". This includes the
+  experimental `std.http` route tables: `[Route[Db, str]]`, written for
+  handlers that can't fail, is refused too. Migration: give the error
+  types the functions fail with, or let the arguments decide them; for a
+  table whose handlers can't fail, name any error record
+  (`type Gone(id: int)`, `[Route[Db, Gone]]`).
+- The language spec gains a section "Generics, interfaces and function
+  values", and its evaluation order covers calls through function values:
+  the arguments left to right, then the function.
+- `fastc examples handlers`: a route table of stored function values.
+- New goldens with no std module: `type_args.fc`, `err_type_args_core.fc`,
+  `err_error_set_args.fc`, `fn_values_captures.fc`, `fn_values_order.fc`;
+  a formatter test for generic types, type arguments and sets of errors.
+- Constructors taking no type arguments (`Page[int](…)` refused since ADR
+  0083 DB2) is recorded as a deviation in ADR 0058; no behaviour changes.
+
+### Fixed: a handler lambda reading `mut` parameters
+
+- A lambda given straight to `serve` or `serve_count` that reads a `mut`
+  parameter and does more than call a function stopped the compiler
+  ("a task's call takes no mut argument"). Its task now gets a copy of
+  each value it reads, as a stored function value does.
+
+### Fixed: generic functions in `fastc symbols`
+
+- `fastc symbols FILE --json` lists a generic function as declared, with
+  its line, parameter and return types naming its type parameters
+  (`[T]`, `T?`) and a new `type_parameters` field with their interfaces.
+  It listed an empty entry on line 0, then the compiled copies under
+  internal names (`first__t1`, `fcgeneric_unused5`). A generic type is
+  listed once, not once per copy, and `--related-types` follows a copy
+  to its generic type.
+
+### Fixed: an empty error set given to a generic type
+
+- A generic type whose field is a function failing with `E`, given a
+  function that can't fail (`Job(run: plain)` for
+  `type Job[E](run: fn(int) -> int fails E)`), was refused as
+  "expected fn(int) -> int fails , found fn(int) -> int". It now says
+  what generic functions say: "`E` stands for the errors of what's
+  given to `Job`, and none of it can fail", with help to give a function
+  that can fail or say the errors (`x: Job[Bad] = …`, accepted). A value
+  built so, matched later, no longer reports its function fields as
+  unknown functions. Golden `err_ctor_empty_errors`; the self-hosted
+  checker gives the same diagnostics.
+
+### Added: exact-width constants (ADR 0116, amended 2026-12-19)
+
+- A constant declared with an exact-width integer type is computed in
+  that type: `const K: u64 = 13787848793156543929`, past `int`'s range,
+  for hash multipliers. Its integer literals, and a literal beside an
+  exact-width constant (`A + 1`), take the type; arithmetic is checked
+  within the width, as at run time. An undeclared constant too large for
+  an `int` says to declare its type. `fastc symbols` shows a `u64`
+  constant's value as written. Goldens `constants_exact` and
+  `err_const_exact`.
+
+### Testing
+
+- Every golden program is also built in release mode with its C and the
+  runtime compiled by GCC with AddressSanitizer, and must meet the same
+  expectations (`golden_release_asan` in `crates/cli/tests/golden.rs`,
+  ignored by default; the security workflow's new `release-asan` job runs
+  it on every pull request and on `main`). Only `union_padding` was built
+  that way before. The guide's Workflow now says to run
+  `fastc test --release` before shipping.
+
+### Editor and install
+
+- The release workflow builds the VS Code extension, `fastc-language.vsix`,
+  with vsce 3.9.2 and its npm dependencies from
+  `editors/vscode/packaging/package-lock.json` (integrity hashes, no install
+  scripts, a fixed Node), and attaches it with its `.sha256` and a build
+  attestation to the release.
+- The extension's `auto` compiler search tries `~/.local/bin/fastc`, where
+  the installer puts it, when no `fastc` is on PATH.
+- With VS Code's `code` on PATH, `scripts/install.sh` prints the commands
+  that download the extension, check it against its digest and install it;
+  it installs nothing itself.
+- `editors/vscode/test/version.test.js` fails when Cargo.toml's version has
+  no extension release naming it (the newest `## X.Y.Z (with Fastc A.B.C)`
+  section of the extension's changelog, X.Y.Z being package.json's version).
+
+### Fixed
+
+- A lambda taking a `std.memory` block (`(b: Block[byte]) => 1`) was
+  refused with a message about a generated parameter `arg` "at line 0",
+  and a function taking a block used as a value (`g = size`) the same at
+  1:1. Each is now one error where it is written: a lambda can't take or
+  give a block, and a function that takes or gives one can't be a
+  function value, because a block's one owner is followed through
+  bindings and calls only (ADR 0067 O6, amended). A lambda giving a
+  block (`(n: int) => memory.alloc(byte, n)`), which was accepted
+  though its written function type is refused, is refused too. Calling
+  a local whose value was refused no longer adds "`f` is not a known
+  function". Golden `err_block_fn_value`.
+
+### Changed: faster numeric loops (ADR 0118)
+
+- Reads and writes in a range loop at an index affine in the loop
+  variable (`xs[i - 1]`, `xs[n - 1 - i]`, `xs[2 * i + 1]`, `z[k * n + i]`
+  with `n` and `i` ints the loop doesn't assign, and `i = y * w + x`
+  then `g[i + w]`) lose their bounds check where the
+  loop's single test before it proves the index in bounds at the loop's
+  first and last iterations, as `xs[i]` already did; when the test
+  fails the loop runs with every check and panics as before. A
+  five-point stencil over a flat grid runs 1.4× faster with GCC and
+  2.3× with Clang, as fast as C and Rust (`bench/loops/`).
+- The `+`, `-` and `*` written in such an index lose their overflow
+  check when the same test proves, at both ends of the loop, that none
+  overflows; otherwise the loop runs with every check and panics at the
+  same operation. A dense symmetric eigensolver (`bench/loops/tql2`,
+  rotating the columns of a row-major `[float]`) retires 2.2× fewer
+  instructions and is now level with Rust.
+- A loop whose body is only `s += xs[i]` over ints checks overflow once
+  per block of up to 1024 additions instead of at each one, keeping a
+  block only when no addition in it can have overflowed and running it
+  again with every check otherwise, so an overflow panics at the same
+  addition, with the same message and line. Summing ints runs 1.6×
+  faster with GCC and 1.9× with Clang; it is still 1.6–1.9× Rust, which
+  doesn't check overflow.
+- A range loop that writes arrays while reading others now tests once,
+  before it starts, that no written array's elements overlap another
+  array it names, and then accesses their elements through C `restrict`
+  pointers (and, for GCC, `#pragma GCC ivdep` when its iterations are
+  independent, including loops over several rows of one matrix, after
+  a test that the rows don't overlap). Row-rotation and eigensolver
+  kernels now run level with or ahead of hand-written C with
+  `restrict` and of Rust (`bench/loops/`). GCC no longer gives up vectorizing loops that touch many
+  arrays: a loop writing three arrays and reading four runs 1.75×
+  faster with GCC. `FASTC_NOALIAS=0` (research control) turns it off.
+- `--debug` builds check every index a loop reads or writes without a
+  bounds check (the existing ones too), every index operation computed
+  without its overflow check, every block kept unchecked and every
+  overlap test of a loop with `restrict` pointers,
+  and report a failure as a compiler bug. `FASTC_BOUNDS_AFFINE=0` and
+  `FASTC_OVERFLOW_BLOCKS=0` (research controls) turn the two off.
+- A loop inside a loop reaching arrays through `restrict` pointers uses
+  those pointers instead of declaring its own to the same elements, and
+  `#pragma GCC ivdep` is left off a loop that writes a record field, a
+  nested array or a `mut` record, or resizes an array, as a review of
+  this change asked; GCC 13 and Clang compiled both correctly before.
+  The research controls' sabotage value `all` is refused under
+  `FASTC_OPT_PROFILE=canonical`, as `1` is.
 
 ## 0.2.10 — 2026-12-19
 

@@ -93,6 +93,9 @@ impl Gen<'_> {
                     }
                     return V::plain(format!("(({}) {symbol} ({}))", x.c, y.c));
                 }
+                if let Some(c) = self.proven_arith(e, *op, &x.c, &y.c) {
+                    return V::plain(c);
+                }
                 if *op == Arith::IntSub && a.ty == Ty::Int && self.is_nonneg(a) && matches!(b.kind, HExprKind::Int(c) if c >= 0) {
                     return V::plain(format!("(({}) - ({}))", x.c, y.c));
                 }
@@ -169,6 +172,7 @@ impl Gen<'_> {
             HExprKind::Builtin(Builtin::Enumerate, args) => self.enumerate(&args[0], &e.ty),
             HExprKind::Builtin(b @ (Builtin::TaskCall | Builtin::TaskLast | Builtin::TaskResume | Builtin::TaskCancel
                 | Builtin::TaskDue | Builtin::TaskExpired | Builtin::TaskWait | Builtin::TaskCount), args) => self.task_builtin(*b, args, &e.ty),
+            HExprKind::Builtin(Builtin::Par(op), args) => self.par_call(*op, args, &e.ty),
             HExprKind::Builtin(b, args) => {
                 let mark = self.read_in_order(args);
                 let v = self.builtin(*b, args, &e.ty);
@@ -198,6 +202,8 @@ impl Gen<'_> {
             HExprKind::Map(entries) => self.map_value(&e.ty, entries),
             HExprKind::Key { map, key } => {
                 let m = self.expr(map);
+                // The map is read first: held when the key may change it.
+                let m = if self.changes_state(key) { self.snapshot(m, map) } else { m };
                 let k = self.expr(key);
                 let k = self.addr(&key.ty, k);
                 let ct = self.ctype(&e.ty);
@@ -230,6 +236,19 @@ impl Gen<'_> {
                 }
                 V::plain(format!("(({ct} *)({a}).ptr)[fc_block_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c))
             }
+            HExprKind::Index { arr, index, from_end } if self.changes_state(index) => {
+                // The array is read first: held when the index may change
+                // it, and indexed through the copy.
+                let a = self.expr(arr);
+                let a = self.snapshot(a, arr);
+                let i = self.expr(index);
+                // A narrowed local's elements keep their stored width.
+                let ct = match &arr.kind {
+                    HExprKind::Local(id) => self.narrow_type(*id).map(|(ct, _)| ct.to_owned()).unwrap_or_else(|| self.ctype(&e.ty)),
+                    _ => self.ctype(&e.ty),
+                };
+                self.materialize(&e.ty, format!("(({ct} *){a}->data)[fc_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c), false)
+            }
             HExprKind::Index { arr, index, from_end } => {
                 let a = self.expr(arr);
                 let i = self.expr(index);
@@ -237,13 +256,20 @@ impl Gen<'_> {
                     HExprKind::Local(id) => self.narrow_type(*id).map(|(ct, _)| ct.to_owned()).unwrap_or_else(|| self.ctype(&e.ty)),
                     _ => self.ctype(&e.ty),
                 };
-                if let (HExprKind::Local(x), HExprKind::Local(y), false) = (&arr.kind, &index.kind, from_end) {
-                    if self.trusted.contains(&(*x, *y)) {
-                        return self.materialize(&e.ty, format!("(({ct} *){a}->data)[{}]", i.c, a = a.c), false);
+                // Elements through the copy's `restrict` pointer (noalias.rs).
+                let elems = match &arr.kind {
+                    HExprKind::Local(x) => self.restrict_ptr(*x, index),
+                    _ => None,
+                }
+                .unwrap_or_else(|| format!("(({ct} *){a}->data)", a = a.c));
+                if let (HExprKind::Local(x), false) = (&arr.kind, from_end) {
+                    if self.index_proven(*x, index) {
+                        let at = self.proven_position(&a.c, &i.c);
+                        return self.materialize(&e.ty, format!("{elems}[{at}]"), false);
                     }
                 }
                 // Borrowed from the array, which stays alive for the statement.
-                self.materialize(&e.ty, format!("(({ct} *){a}->data)[fc_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c), false)
+                self.materialize(&e.ty, format!("{elems}[fc_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c), false)
             }
         }
     }
@@ -462,21 +488,16 @@ impl Gen<'_> {
         mark
     }
 
-    /// Whether evaluating `e` calls a function with a `mut` argument.
+    /// Whether evaluating `e` may change a variable that was there before
+    /// it (see `fastc_check::hir::changes_state`).
     pub(crate) fn changes_state(&self, e: &HExpr) -> bool {
-        let mut found = false;
-        fastc_check::visit::by_ref::walk_expr(e, &mut |n| {
-            if let fastc_check::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Call(g, args), .. }) = n {
-                found |= fastc_check::hir::mut_args(self.prog, *g, args).next().is_some();
-            }
-        });
-        found
+        fastc_check::hir::changes_state(self.prog, e)
     }
 
     /// `v`, the value of `a`, held in a temporary now: a literal or an
     /// owned temporary already is one; anything else is copied (retained
     /// when it needs freeing).
-    fn snapshot(&mut self, v: V, a: &HExpr) -> V {
+    pub(crate) fn snapshot(&mut self, v: V, a: &HExpr) -> V {
         if v.owned || matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
             return v;
         }
@@ -674,7 +695,7 @@ impl Gen<'_> {
             | Builtin::ScratchMark | Builtin::ScratchPush | Builtin::ScratchTake
             | Builtin::TaskCall | Builtin::TaskLast | Builtin::TaskResume | Builtin::TaskCancel
             | Builtin::TaskDue | Builtin::TaskExpired | Builtin::TaskWait | Builtin::TaskCount
-            | Builtin::Wrapping(_) => unreachable!(),
+            | Builtin::Wrapping(_) | Builtin::Par(_) => unreachable!(),
         };
         V::plain(c)
     }

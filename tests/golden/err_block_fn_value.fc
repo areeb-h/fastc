@@ -1,0 +1,50 @@
+# ADR 0067 O6: a function type can't hold a block, whose one owner the
+# compiler follows through bindings and calls only. A lambda or named
+# function whose type would take or give one is refused where it is
+# written, once, without naming the generated dispatch code.
+import std.memory
+import std.memory.{Block}
+
+fn size(b: borrow Block[byte]) -> int = b.count()
+
+fn fresh(n: int) -> Block[byte] = memory.alloc(byte, n)
+
+fn takes() {
+    f = (b: memory.Block[byte]) => 1
+    print(f(2))
+}
+
+fn mapped() {
+    ys = [1, 2].map((b: Block[byte]) => 1)
+    print(ys)
+}
+
+fn gives() {
+    f = (n: int) => memory.alloc(byte, n)
+    print(f(2).count())
+}
+
+fn named_takes() {
+    g = size
+    print(g)
+}
+
+fn named_gives() {
+    g = fresh
+    print(g)
+}
+
+fn typed(g: fn(Block[byte]) -> int) -> int = 0
+
+fn captured() {
+    b = memory.alloc(byte, 4)
+    f = (i: int) => b[i]
+    print(f(1))
+    memory.free(b)
+}
+
+fn main() {
+    b = fresh(4)
+    print(size(b))
+    memory.free(b)
+}

@@ -5,7 +5,7 @@ case "$(uname -s):$(uname -m)" in
  *) echo "No qualified binary for this platform yet." >&2; exit 1 ;;
 esac
 version=${FASTC_VERSION:-}
-case "$version" in v[0-9]*) ;; *) echo "Set FASTC_VERSION to a published release tag (v0.2.10, for example)." >&2; exit 1 ;; esac
+case "$version" in v[0-9]*) ;; *) echo "Set FASTC_VERSION to a published release tag (v0.2.12, for example)." >&2; exit 1 ;; esac
 case "$version" in *[!a-zA-Z0-9.-]*) exit 1 ;; esac
 base="https://github.com/areeb-h/fastc/releases/download/$version"
 asset="fastc-$platform.tar.gz"
@@ -79,4 +79,28 @@ esac
 if ! command -v cc >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1 && ! command -v clang >/dev/null 2>&1; then
  echo ""
  echo "No C compiler found. fastc needs GCC or Clang to build programs: sudo apt install gcc"
+fi
+# The VS Code extension is attached to the same release (releases after v0.2.10).
+# Nothing is fetched or installed for it here: the commands are printed for
+# the user to run, checking the download against its digest as above.
+# One command, so a failed download stops it, and the digest must be 64
+# hex digits, so two missing files can't compare equal.
+numbers=${version#v}; numbers=${numbers%%-*}
+major=${numbers%%.*}; rest=${numbers#*.}; minor=${rest%%.*}; patch=${rest#*.}; patch=${patch%%.*}
+case "$major$minor$patch" in ''|*[!0-9]*) has_vsix=false ;; *)
+ if [ "$major" -gt 0 ] || [ "$minor" -gt 2 ] || { [ "$minor" -eq 2 ] && [ "$patch" -gt 10 ]; }; then has_vsix=true; else has_vsix=false; fi ;;
+esac
+if [ "$has_vsix" = true ] && command -v code >/dev/null 2>&1; then
+ echo ""
+ echo "VS Code is installed. To add the Fastc extension from this release, run:"
+ echo ""
+ cat <<EOF
+  curl -fLsS --proto '=https' -O $base/fastc-language.vsix -O $base/fastc-language.vsix.sha256 \\
+    && d=\$(cut -d' ' -f1 fastc-language.vsix.sha256) && printf '%s\\n' "\$d" | grep -Eqx '[0-9a-f]{64}' \\
+    && [ "\$(sha256sum fastc-language.vsix | cut -d' ' -f1)" = "\$d" ] && code --install-extension fastc-language.vsix
+EOF
+ if grep -qi microsoft /proc/version 2>/dev/null; then
+  echo ""
+  echo "From WSL, \`code\` installs it on VS Code's WSL side, where it finds $dest/fastc."
+ fi
 fi

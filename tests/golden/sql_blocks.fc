@@ -11,9 +11,15 @@ fn by_genre(genre: str, from: int) -> Sql = sql {
 
 fn main() {
     db = open(":memory:") catch e => panic("open: {e}")
-    exec(db, "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, year INTEGER NOT NULL, genre TEXT NOT NULL, rating REAL) STRICT") catch e => panic("{e}")
+    exec(
+        db,
+        "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, year INTEGER NOT NULL, genre TEXT NOT NULL, rating REAL) STRICT"
+    ) catch e => panic("{e}")
     for (t, y, g) in [("Dune", 1965, "sf"), ("Emma", 1815, "novel"), ("Solaris", 1961, "sf")] {
-        n = run(db, sql { INSERT INTO books (title, year, genre) VALUES ($t, $y, $g) }) catch e => panic("{e}")
+        n = run(
+            db,
+            sql { INSERT INTO books (title, year, genre) VALUES ($t, $y, $g) }
+        ) catch e => panic("{e}")
         assert n == 1
     }
     q = by_genre("sf", 1962)
@@ -23,7 +29,10 @@ fn main() {
     }
     count: int = one(db, sql { SELECT count(*) FROM books }) catch e => panic("{e}")
     print("count", count)
-    missing: Book? = maybe(db, sql { SELECT id, title, year, rating FROM books WHERE id = $(99) }) catch e => panic("{e}")
+    missing: Book? = maybe(
+        db,
+        sql { SELECT id, title, year, rating FROM books WHERE id = $(99) }
+    ) catch e => panic("{e}")
     if let b = missing {
         print("found", b.title)
     } else {

@@ -1,0 +1,73 @@
+# What is indexed, or looked up, is read before the index or key, and a
+# key before the value stored under it: a later part changing a variable
+# leaves the earlier part's value as it was, and nothing frees it while
+# it is used.
+type Bad(at: int)
+
+fn parse(s: str) -> int fails Bad {
+    if s == "" {
+        fail Bad(0)
+    }
+    return 1
+}
+
+fn reset(xs: mut [[int]]) -> int {
+    xs = [[7]]
+    return 1
+}
+
+fn main() {
+    mut a = [[1, 2, 3].map(x => x * 1000), [4, 5, 6].map(x => x)]
+    print(a[0][parse("") catch _e {
+        a = [[7, 8, 9].map(x => x)]
+        1
+        }], a)
+    mut b = [[1, 2, 3].map(x => x * 1000)]
+    print(b[0][reset(b)], b)
+    mut c = [["first string, long enough to be on the heap".upper(), "second".upper()]]
+    print(c[0][parse("") catch _e {
+        c = [["new".upper()]]
+        0
+        }], c)
+    mut m = {"k": [1, 2, 3].map(x => x * 1000)}
+    print(m["k"][parse("") catch _e {
+        m = {"k": [9].map(x => x)}
+        2
+        }], m)
+    mut s = "a long heap string used as the key".upper()
+    n = {s: parse("") catch _e {
+        s = "z".upper()
+        0
+    }}
+    print(n, s)
+    mut t = "a long heap string used as the key".upper()
+    mut p = {"q": 1}
+    p[t] = parse("") catch _e {
+        t = "y".upper()
+        0
+    }
+    print(p, t)
+    mut u = "a long heap string used as the key".upper()
+    mut q = {"A LONG HEAP STRING USED AS THE KEY": [1]}
+    q[u].push(parse("") catch _e {
+        u = "x".upper()
+        0
+    })
+    print(q, u)
+    mut v = "a long heap string used as the key".upper()
+    mut r = {"A LONG HEAP STRING USED AS THE KEY": 1}
+    r[v] += parse("") catch _e {
+        v = "w".upper()
+        0
+    }
+    print(r, v)
+    # In a loop that writes to the array too.
+    mut w = [1, 2, 3]
+    for i in 0..2 {
+        w[i] = w[i] + 10
+        print(w[parse("") catch _e {
+            w[0] = 99
+            0
+        }])
+    }
+}

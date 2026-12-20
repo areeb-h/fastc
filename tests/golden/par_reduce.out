@@ -1,0 +1,13 @@
+sum 5000050000 0
+exact 5
+i32 1449965000
+bytes 165
+u64 6
+reduce 5000050000 100000
+tree 9
+tree default 5
+squares 333338333350000
+stats Stats(count: 100000, total: 450000, top: 976)
+empty 42 -1
+floats 1000.0000000000077 1000.0000000000001 1000.0
+float small 0.875 0.0

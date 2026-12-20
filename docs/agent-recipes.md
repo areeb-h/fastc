@@ -20,8 +20,9 @@ network or external packages are needed.
 
 Tests may live beside the code or in their own file: `books_test.fc` importing
 `books.{routes, errors, Book}`, with no `main`, is run by `fastc test .`.
-std has no environment-variable or exit-status API yet: read configuration
-from arguments or a file (`std.fs.read_text`), and a usage error exits 0.
+Read configuration from the environment with `std.process.env` (and secrets
+with `env_secret`), from options with `process.options[T]()`, or from a file
+with `std.fs.read_text`. std has no exit-status API yet, so a usage error exits 0.
 
 | Recipe | Source | Expected output rows (space-separated) |
 |---|---|---|

@@ -18,6 +18,13 @@ pub mod continuation;
 mod native_export;
 mod runtime_capability;
 pub use native_export::{emit_classifier_export, ExportError};
+mod affine;
+mod noalias;
+mod outline;
+mod nest;
+mod mask;
+mod incr;
+mod ifchain;
 mod bounds;
 mod c;
 mod dispatch;
@@ -41,9 +48,11 @@ pub fn c_function_name(f: &HFn) -> String {
 }
 mod fuse;
 mod interval;
+mod loop_copy;
 mod map;
 mod matching;
 mod own;
+mod par;
 mod reuse;
 pub mod ops;
 mod place;
@@ -97,6 +106,28 @@ pub struct EmitOptions {
     pub pipeline_fusion: FactUse,
     /// A `map` or `filter` writing into its dead source's storage (O4).
     pub ownership_reuse: FactUse,
+    /// Affine indices in range loops without bounds checks (ADR 0118).
+    pub bounds_affine: FactUse,
+    /// `restrict` element pointers behind a disjointness test (ADR 0118).
+    pub noalias: FactUse,
+    /// Integer sums in range loops checked once per block (ADR 0118).
+    pub overflow_blocks: FactUse,
+    /// A loop copy with `restrict` pointers as a function taking them as
+    /// parameters (ADR 0124).
+    pub loop_outline: bool,
+    /// One `restrict` pointer per row of a matrix whose rows a loop
+    /// writes, behind the test that they are apart (ADR 0124).
+    pub form_pointers: bool,
+    /// Two-level loop nests copied whole behind one test (ADR 0124).
+    pub loop_nest: FactUse,
+    /// Indices `x & m` (or held in a variable only ever so assigned)
+    /// trusted behind a test of `m` (ADR 0124).
+    pub bounds_mask: FactUse,
+    /// Additions of literals to array elements, unchecked behind a pass
+    /// over the elements (ADR 0124).
+    pub element_counters: FactUse,
+    /// A default `else` for if-chains of literal assignments (ADR 0124).
+    pub if_chain_else: bool,
     /// Restricted literal string classifiers and non-escaping substring views.
     pub string_match: bool,
     /// `main` runs the test function its first argument names (ADR 0052).
@@ -310,8 +341,13 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
             g.defined_functions.insert(*index);
         }
     }
+    g.workers = fastc_check::par_lift::worker_functions(prog);
+    let lifted = par::lifted_callers(prog);
     for (index, f) in definitions {
-        g.path = c_path(paths.get(&f.name).map_or(src_path, String::as_str));
+        // A lifted work function is in its caller's file (ADR 0117).
+        let named = lifted.get(&index).map_or(&f.name, |&c| &prog.fns[c].name);
+        g.path = c_path(paths.get(named).map_or(src_path, String::as_str));
+        g.in_worker = g.workers.get(index).copied().unwrap_or(false);
         // An entry's match on its own parameter covers its own variant.
         g.in_entry = g.entry_types.iter().find(|(_, es)| es.contains(&index)).map(|(&id, _)| id);
         if g.entry_dispatch(index, f) {
@@ -319,7 +355,9 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         }
         if g.resumable.get(index).copied().unwrap_or(false) {
             g.frame_parent = index;
+            g.in_resumable = true;
             g.resumable_function(f);
+            g.in_resumable = false;
             continue;
         }
         match g.writers.get(&index) {
@@ -391,7 +429,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     }
     let types = format!("{}{}", extern_call::handle_defs(prog), g.types());
     if partition.is_some_and(|(owners, unit)| owners[prog.main] != unit) {
-        return format!("{}#include \"fastc/rt.h\"\n\n{types}{}\n{protos}\n{}{}", prelude(prog, options), g.statics, g.out, extern_call::extern_checks(prog));
+        return format!("{}#include \"fastc/rt.h\"\n\n{types}{}\n{protos}\n{}{}{}", prelude(prog, options), g.statics, g.par_defs, g.out, extern_call::extern_checks(prog));
     }
     let heap_free = partition.is_none() && !options.tests && runtime_capability::heap_free(prog);
         // std.process (ADR 0074) reads the arguments its shim is handed here.
@@ -403,13 +441,17 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     } else {
         ("void", "")
     };
-    let release_init = if heap_free { "" } else { "    fc_rt_init_release();\n" };
+    // A stack overflow names itself in every release program (stack.c);
+    // debug builds leave it to AddressSanitizer.
+    let release_init = if heap_free { "    fc_stack_guard_init();\n" } else { "    fc_stack_guard_init();\n    fc_rt_init_release();\n" };
     // Only a program with a function that can suspend includes the task
     // runtime, so every other program's C is what it was before C1.
     let tasks = if !g.http_roots.is_empty() {
         "#define FC_HTTP_FRAME_BUDGET 1\n#include \"fastc/task.h\"\n"
     } else if g.resumable.iter().any(|r| *r) { "#include \"fastc/task.h\"\n" } else { "" };
     let release_finish = if heap_free { "0" } else { "fc_rt_finish_release(0)" };
+    // std.par's chunk functions call the work functions declared above.
+    let par_out = format!("{}{}", g.par_defs, g.out);
     format!(
         "{}/* Generated by fastc {} from {}. */\n#include \"fastc/rt.h\"\n{tasks}\n{}{}\n{}\n{}\
 #ifdef FC_DEBUG\n#define FC_DEBUG_ON true\n#else\n#define FC_DEBUG_ON false\n#endif\n\n\
@@ -420,7 +462,7 @@ int main({main_params}) {{\n    fc_out_init();\n{index}#ifdef FC_DEBUG\n    fc_r
         types,
         g.statics,
         protos,
-        g.out,
+        par_out,
         extern_call::extern_checks(prog),
     )
 }
@@ -443,6 +485,35 @@ struct Gen<'a> {
     pipeline_layout: bool,
     ownership_borrow: FactUse,
     ownership_move: FactUse,
+    bounds_affine: FactUse,
+    noalias: FactUse,
+    noalias_helper: bool,
+    /// Inside a function lowered as resumable (frame.rs), which gets no `restrict`.
+    in_resumable: bool,
+    /// Arrays read and written through `restrict` pointers in the current copy.
+    restrict: Vec<(LocalId, String)>,
+    /// Copies with `restrict` pointers become functions (outline.rs).
+    loop_outline: bool,
+    /// Functions made of loop copies so far.
+    outlined: usize,
+    /// A copy's C text is going to its function (outline.rs).
+    outlining: bool,
+    /// `restrict` pointers declared inside an outlined copy that its
+    /// function takes as parameters instead: each with its array.
+    outline_extra: Vec<(LocalId, String)>,
+    /// One `restrict` pointer per index form of arrays whose forms are
+    /// apart (noalias.rs): the array, the form's key and the pointer.
+    form_ptrs: Vec<(LocalId, String, String)>,
+    form_pointers: bool,
+    loop_nest: FactUse,
+    bounds_mask: FactUse,
+    element_counters: FactUse,
+    if_chain_else: bool,
+    /// The last `if` of the chain being emitted, and the local it assigns.
+    chain_tail: Option<(usize, LocalId)>,
+    /// Bodies of the loops inside a nest's copy, by address (nest.rs).
+    nest_ready: Vec<usize>,
+    overflow_blocks: FactUse,
     proofs: Proofs,
     /// The current function's locals that may be moved: each has a debug
     /// flag, checked on every read.
@@ -503,6 +574,13 @@ struct Gen<'a> {
     counted: Vec<LocalId>,
     /// Indexes known to be in bounds here (see `bounds`).
     trusted: Vec<bounds::Trusted>,
+    /// The same for affine indices, by the index expression's address
+    /// (see `affine`).
+    proven_idx: Vec<(LocalId, usize)>,
+    /// Index arithmetic the guard proved can't overflow, by address.
+    proven_ops: Vec<usize>,
+    /// `FC_PROVEN`'s definition is in `statics`.
+    proven_helper: bool,
     /// Arrays made unique before the enclosing loop (see `bounds`).
     unique: Vec<LocalId>,
     /// Owned heap values to release when each scope ends.
@@ -553,6 +631,14 @@ struct Gen<'a> {
     entry_types: HashMap<usize, Vec<usize>>,
     /// The type whose entry the function being emitted is, if it is one.
     in_entry: Option<usize>,
+    /// std.par (ADR 0117): each call's environment and chunk function,
+    /// written after the prototypes; empty without a `par` call.
+    par_defs: String,
+    par_count: usize,
+    /// Per function: a worker can run it (`par_lift::worker_functions`).
+    workers: Vec<bool>,
+    /// The function being emitted is one.
+    in_worker: bool,
 }
 
 impl<'a> Gen<'a> {
@@ -562,6 +648,24 @@ impl<'a> Gen<'a> {
             pipeline_layout: options.pipeline_layout,
             ownership_borrow: options.ownership_borrow,
             ownership_move: options.ownership_move,
+            bounds_affine: options.bounds_affine,
+            noalias: options.noalias,
+            noalias_helper: false,
+            in_resumable: false,
+            restrict: Vec::new(),
+            loop_outline: options.loop_outline,
+            outlined: 0,
+            outlining: false,
+            outline_extra: Vec::new(),
+            form_ptrs: Vec::new(),
+            form_pointers: options.form_pointers,
+            loop_nest: options.loop_nest,
+            bounds_mask: options.bounds_mask,
+            element_counters: options.element_counters,
+            if_chain_else: options.if_chain_else,
+            chain_tail: None,
+            nest_ready: Vec::new(),
+            overflow_blocks: options.overflow_blocks,
             proofs: Proofs::default(),
             moved: HashSet::new(),
             pending_moves: HashMap::new(),
@@ -598,6 +702,9 @@ impl<'a> Gen<'a> {
             narrow: HashMap::new(),
             counted: Vec::new(),
             trusted: Vec::new(),
+            proven_idx: Vec::new(),
+            proven_ops: Vec::new(),
+            proven_helper: false,
             unique: Vec::new(),
             scopes: Vec::new(),
             frames: Vec::new(),
@@ -622,6 +729,10 @@ impl<'a> Gen<'a> {
             scratch_unwind: false,
             owned_blocks: HashMap::new(),
             force: options.force_resumable,
+            par_defs: String::new(),
+            par_count: 0,
+            workers: Vec::new(),
+            in_worker: false,
         }
     }
 }
@@ -778,7 +889,7 @@ mod partition_tests {
     fn entry_preserves_diagnostic_and_release_lifecycle() {
         let p = checked("fn main() { print(42, 43) }\n");
         let c = emit(&p, "test.fc");
-        assert!(c.contains("#ifdef FC_DEBUG\n    fc_rt_init(true);\n#else\n    fc_rt_init_release();"));
+        assert!(c.contains("#ifdef FC_DEBUG\n    fc_rt_init(true);\n#else\n    fc_stack_guard_init();\n    fc_rt_init_release();"));
         assert!(c.contains("#ifdef FC_DEBUG\n    return fc_rt_finish(0);\n#else\n    return fc_rt_finish_release(0);"));
     }
 
@@ -788,6 +899,7 @@ mod partition_tests {
         assert!(runtime_capability::heap_free(&p));
         let c = emit(&p, "test.fc");
         assert!(!c.contains("fc_rt_init_release();"));
+        assert!(c.contains("#else\n    fc_stack_guard_init();\n#endif"));
         assert!(c.contains("fc_rt_init(true);"));
         assert!(c.contains("return 0;"));
         let p = checked("fn main() { print(1, 2) }\n");

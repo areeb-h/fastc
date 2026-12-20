@@ -1,0 +1,23 @@
+# A generic type whose field is a function failing with `E` is given a
+# function that can't fail: `E` would be an empty set of errors, which
+# isn't supported, so the error names `E` (not a type with an empty
+# `fails`), and a value built from it says nothing more.
+type Bad(code: int)
+type Job[E](run: fn(int) -> int fails E)
+type Step[E] = Run(f: fn(int) -> int fails E) | Stop
+
+fn plain(n: int) -> int = n
+
+fn main() {
+    named = Job(run: plain)
+    positional = Job(plain)
+    step = Run(f: plain)
+    match step {
+        Run(f) => print(f(1) catch 0)
+        Stop => print(0)
+    }
+    print(named.run(1) catch 0, positional.run(2) catch 0)
+    # Saying the errors is accepted: a function that cannot fail fits.
+    said: Job[Bad] = Job(run: plain)
+    print(said.run(3) catch 0)
+}

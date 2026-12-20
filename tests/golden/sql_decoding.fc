@@ -14,8 +14,14 @@ fn show(what: str, e: SqlError) {
 
 fn main() {
     db = open(":memory:") catch e => panic("{e}")
-    exec(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, title TEXT, big INTEGER, raw BLOB)") catch e => panic("{e}")
-    run(db, sql { INSERT INTO t (id, title, big, raw) VALUES (1, 'Dune', 300, x'ff') }) catch e => panic("{e}")
+    exec(
+        db,
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, title TEXT, big INTEGER, raw BLOB)"
+    ) catch e => panic("{e}")
+    run(
+        db,
+        sql { INSERT INTO t (id, title, big, raw) VALUES (1, 'Dune', 300, x'ff') }
+    ) catch e => panic("{e}")
     run(db, sql { INSERT INTO t (id, title, big) VALUES (2, NULL, 7) }) catch e => panic("{e}")
 
     # 300 doesn't fit a byte.
@@ -72,8 +78,14 @@ fn main() {
     count = db.one[int](sql { SELECT count(*) FROM t }) catch e => panic("{e}")
     print("count:", count)
     # `contains` escapes LIKE's own characters.
-    run(db, sql { INSERT INTO t (id, title) VALUES (3, '100% sure'), (4, '1000 sure') }) catch e => panic("{e}")
+    run(
+        db,
+        sql { INSERT INTO t (id, title) VALUES (3, '100% sure'), (4, '1000 sure') }
+    ) catch e => panic("{e}")
     pattern = contains("0% s")
-    found = all[Named](db, sql { SELECT id, title FROM t WHERE title LIKE $pattern ESCAPE '\' ORDER BY id }) catch e => panic("{e}")
+    found = all[Named](
+        db,
+        sql { SELECT id, title FROM t WHERE title LIKE $pattern ESCAPE '\' ORDER BY id }
+    ) catch e => panic("{e}")
     print("contains:", pattern, found.count(), found[0].title)
 }

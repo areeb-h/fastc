@@ -84,7 +84,8 @@ impl Gen<'_> {
                 self.line(format!("if ({}.tag != 0u) {{", v.c));
                 self.indent += 1;
                 // A builtin's error starts here; a call's was started where it was raised.
-                let start = matches!(inner.kind, HExprKind::Builtin(..));
+                // A std.par call's error was raised in its worker, whose trace came with it.
+                let start = matches!(inner.kind, HExprKind::Builtin(..)) && !matches!(inner.kind, HExprKind::Builtin(Builtin::Par(_), _));
                 self.leave_with_error(&format!("{}.u.err", v.c), errs, start);
                 self.indent -= 1;
                 self.line("}");

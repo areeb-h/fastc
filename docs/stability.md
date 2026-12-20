@@ -37,7 +37,7 @@ requirements, none of which the entry has been audited against yet.
 | `run-modules` | Experimental | none planned: `run` covers module programs (ADR 0113 section 14) |
 | `explain-modules` | Experimental | none planned: it prints generated C, as `explain-c` does (ADR 0113 section 14) |
 | `build-modules` | Experimental | none planned: `build` covers module programs; `--partitioned` is research (ADR 0104, ADR 0113 section 14) |
-| `symbols` | Experimental | Preview checklist; covers standalone files only, and reading module programs is its own decision (ADR 0113 section 15) |
+| `symbols` | Experimental | Preview checklist; reads standalone files, module files and whole projects (a folder or its `fastc.toml`, 2026-12-19, ADR 0113 section 15's update), call graphs standalone files only; generic functions are listed as declared, with their type parameters (ADR 0119) |
 | `docs` | Experimental | Preview checklist; signatures cover part of the builtins |
 | `new` | Experimental | packages (ADR 0051, 0053) |
 | `add` | Experimental | packages (ADR 0051, 0053) |
@@ -64,35 +64,37 @@ requirements, none of which the entry has been audited against yet.
 | `positional_records` | Preview | Stable: released at Preview (ADR 0070) |
 | `array_slices` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `string_views` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
+| `unicode_case` | Experimental | One release of use and a decision on case folding (ADR 0122): `upper()` and `lower()` with Unicode 15.1's full case conversion, Final_Sigma and no locale; `ascii_upper()` and `ascii_lower()` |
 | `local_modules` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0041, ADR 0113); a std module's import follows that module's level, a package's follows `packages` |
 | `grouped_imports` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0111, ADR 0113) |
-| `function_values` | Experimental | eligible: ADR 0008's exit benchmark met 2026-12-18 (`bench/function_values`); promotion in its own batch |
-| `failing_function_values` | Experimental | function values first (ADR 0054) |
-| `generic_functions` | Experimental | ADR 0058's compile-time measurement of 200 instantiations; explicit type arguments are met (ADR 0058 correction, 2026-12-18) |
-| `generic_types` | Experimental | ADR 0058's compile-time measurement, and a revision recording that constructors refuse type arguments (ADR 0083 DB2) |
-| `explicit_type_arguments` | Experimental | Preview checklist (ADR 0058, ADR 0083 DB2); `f[int](…)` and `x.f[int](…)` for generic functions |
-| `interfaces` | Experimental | `generic_functions` first, since constraints act only in generic functions; the two-provider error golden is met (`err_interface_providers.fc`, ADR 0113) |
+| `function_values` | Preview | Stable: released at Preview (ADR 0070 batch 5, ADR 0119) (ADR 0008); a module's function as a value and self-containing function types stay refused (ADR 0008 revision of 2026-12-18) |
+| `failing_function_values` | Preview | Stable: released at Preview (ADR 0070 batch 5, ADR 0119) (ADR 0054) |
+| `generic_functions` | Preview | Stable: released at Preview (ADR 0070 batch 5, ADR 0119) (ADR 0058; 200 instantiations measured, `bench/generics`); `Data` follows std.json |
+| `generic_types` | Preview | Stable: released at Preview (ADR 0070 batch 5, ADR 0119) (ADR 0058; constructors take no type arguments, ADR 0083 DB2) |
+| `explicit_type_arguments` | Preview | Stable: released at Preview (ADR 0070 batch 5, ADR 0119) (ADR 0058, ADR 0083 DB2): `f[int](…)` and `x.f[int](…)` for generic functions; std.sqlite's `rows[T]` follows std.sqlite |
+| `interfaces` | Preview | Stable: released at Preview (ADR 0070 batch 5, ADR 0119) (ADR 0058 section 4b); constraints only, an interface isn't a type |
 | `shared_function_names` | Preview | Stable: released at Preview (ADR 0070); the export rule since batch 4 (ADR 0113) |
-| `error_set_parameters` | Experimental | generic functions and function values reaching Preview (ADR 0070) |
+| `error_set_parameters` | Preview | Stable: released at Preview (ADR 0070 batch 5, ADR 0119) (ADR 0058 slice 4); the empty set stays unsupported (a deviation); std.http's `Route[S, E]` follows std.http |
 | `routes` | Experimental | ADR 0057's remaining slices and its `bench/http` comparison |
 | `views` | Experimental | Preview checklist (ADR 0060) |
 | `guards` | Experimental | Preview checklist (ADR 0061) |
 | `field_rules` | Experimental | Preview checklist (ADR 0061) |
 | `sealed_and_opaque` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0062, ADR 0113); decoding, encoding and `json(check:)` follow std.json |
-| `without_constraints` | Preview | Stable: released at Preview (ADR 0070); `Encode`, `Decode` and `Data` act through generics and std.json, at their levels |
+| `without_constraints` | Preview | Stable: released at Preview (ADR 0070); `Encode`, `Decode` and `Data` act through std.json, at its level |
 | `literal_types` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0062, ADR 0113); `Sql` and `trusted` follow std.sql |
 | `borrow_parameters` | Preview | Stable: released at Preview (ADR 0070) |
 | `mut_parameters` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0073) |
 | `match_block_values` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0075); the `std.memory` arm follows `owned_blocks` |
 | `array_truncate` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0075) |
-| `array_contains` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0090); generic code follows `generic_functions` |
+| `array_contains` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0090) |
 | `array_ends` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0108): `xs.first()`, `xs.last()` (`T?`, refused on `[T?]`) and `xs.flatten()` on `[[T]]` |
 | `array_sort` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0110 A1): `xs.sort()` and `xs.sort(a..b)` in place on a `mut` array `<` orders; not stable |
 | `number_min_max` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0092) |
-| `wrapping_arithmetic` | Experimental | Preview checklist (ADR 0115): `wrapping_add`, `wrapping_sub`, `wrapping_mul` and `wrapping_neg` on `int` and the sized integers, modulo 2^bits; no checked or saturating forms yet |
-| `module_constants` | Experimental | Preview checklist (ADR 0116): `const NAME = value` and `export const` at a module's top level, an `int`, `float`, `bool` or `str` computed when compiling and used as a literal; `m.NAME` and `import m.{NAME}` from other modules |
-| `import_aliases` | Experimental | Preview checklist (ADR 0116): `import a.b as c` and `import a.b.{x as y}`; one module or export under one name per file |
-| `typed_lambda_parameters` | Experimental | Preview checklist (ADR 0116): `(i: int) => i + 1` and `(a: int, b: int) => a + b`; every parameter typed or none; no return type |
+| `wrapping_arithmetic` | Experimental | ADR 0115's exit check (audited by ADR 0119): used by a benchmark or recipe and measured against the masked arithmetic it replaces; `wrapping_add`, `wrapping_sub`, `wrapping_mul` and `wrapping_neg` on `int` and the sized integers, modulo 2^bits; no checked or saturating forms yet |
+| `module_constants` | Experimental | ADR 0116's exit checks (audited by ADR 0119): one release of use without a syntax change (first released in v0.2.10), constants in the self-hosted checker slices, a recipe or benchmark across three modules; `const NAME = value` and `export const` at a module's top level, an `int`, `float`, `bool` or `str` computed when compiling and used as a literal; `m.NAME` and `import m.{NAME}` from other modules |
+| `import_aliases` | Experimental | ADR 0116's exit checks (audited by ADR 0119): one release of use without a syntax change (first released in v0.2.10), constants in the self-hosted checker slices, a recipe or benchmark across three modules; `import a.b as c` and `import a.b.{x as y}`; one module or export under one name per file |
+| `typed_lambda_parameters` | Experimental | ADR 0116's exit checks (audited by ADR 0119): one release of use without a syntax change (first released in v0.2.10), constants in the self-hosted checker slices, a recipe or benchmark across three modules; `(i: int) => i + 1` and `(a: int, b: int) => a + b`; every parameter typed or none; no return type |
+| `operators_for_user_types` | Experimental | ADR 0120's exit checks: a release of use and a `bench/` kernel against fields within 1.05× under GCC and Clang, decisions on mixed operand types and ordering, operator constraints in the self-hosted checker, indexed compound assignment; `+ - * / %` and unary `-` on records and sums through `add`, `sub`, `mul`, `div`, `rem` and `neg` in the type's module, `+=` and the others on variables and fields, the constraints `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` |
 | `tuple_assignment` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0102) |
 | `stderr_print` | Preview | Stable: released at Preview, then a second target (ADR 0070 batch 3) (ADR 0081) |
 | `raw_strings` | Preview | Stable: released at Preview (ADR 0070 batch 3) (ADR 0114: `"""…"""`, no escapes or interpolation) |
@@ -142,6 +144,7 @@ requirements, none of which the entry has been audited against yet.
 | `math` | Experimental | Preview checklist (ADR 0115): constants as functions (`pi()`, `e()`, `tau()`, `inf()`, `nan()`), libm's float functions with IEEE results outside their domains, `is_nan`, `is_inf`, `is_finite`; accuracy is the C library's; a second target |
 | `memory` | Experimental | Preview checklist (ADR 0067 O6) |
 | `net` | Preview | Stable: released at Preview, then a second target (ADR 0070); the macOS branches have never been compiled |
+| `par` | Experimental | ADR 0117 slices P0 and P1 only (`map`, `map_indexed`, `tabulate`, `sum`, `reduce`, `map_reduce`, over plain values): P2–P4 (in-place forms, buckets, counted values), the benchmark targets met on a controlled machine and the TSan gate stage (P5); Linux only so far |
 | `process` | Experimental | imports std.json and std.secret, both experimental; Preview checklist (ADR 0074, amended for `env` and `env_secret`; ADR 0099 for `options`); Stable: a second target |
 | `secret` | Experimental | Preview checklist (ADR 0063) |
 | `sql` | Experimental | Preview checklist (ADR 0083 Revision 4): `Sql`, `Value`, `SqlError`, `trusted`, `contains` and `retryable`, shared by every engine |

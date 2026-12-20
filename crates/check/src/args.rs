@@ -47,6 +47,9 @@ impl Checker<'_> {
         if let Some(k) = self.task_fn(idx) {
             return self.task_call(cx, k, recv, given, span);
         }
+        if let Some(k) = self.par_fn(idx) {
+            return self.par_call(cx, k, recv, given, span);
+        }
         let mut recv = recv;
         if self.is_known(idx, Known::Reveal) {
             if let Some(read) = self.reveal_call(cx, idx, name, &mut recv, given, span) {
@@ -79,6 +82,23 @@ impl Checker<'_> {
                 };
                 let wanted = match generics.len() { 0 => "no type arguments".to_string(), 1 => "1 type argument".to_string(), n => format!("{n} type arguments") };
                 self.err(*at, format!("`{name}` takes {wanted}, not {}", targs.len()), help);
+                for a in given.positional.iter() {
+                    self.expr(cx, a, None);
+                }
+                for a in given.named.iter() {
+                    self.expr(cx, a.value, None);
+                }
+                return (HExprKind::Int(0), Ty::Error);
+            }
+            // A parameter standing for errors takes only errors (ADR 0058
+            // slice 4), as in a `fails` clause.
+            let sig = &self.sigs[idx];
+            let wrong = targs.iter().enumerate().find(|(i, t)| !crate::types::is_error_set(t)
+                && (params.iter().any(|(_, p)| self.errors_param(p, *i)) || self.errors_param(&sig.ret, *i)
+                    || sig.errs.iter().flatten().any(|e| matches!(e, Ty::Param(p) if p.index == *i))));
+            if let Some((_, t)) = wrong {
+                let t = t.clone();
+                self.not_an_error(&t, *at);
                 for a in given.positional.iter() {
                     self.expr(cx, a, None);
                 }
@@ -251,6 +271,16 @@ impl Checker<'_> {
         // Function arguments have no effects and stay in place.
         let mut binds = Vec::new();
         if slot_of.windows(2).any(|w| w[0] > w[1]) {
+            // The receiver is written first, so it is read first, unless it
+            // is the caller's variable itself (a `mut` receiver).
+            if let Some(r) = recv.take_if(|r| r.ty != Ty::Unit && !matches!(r.ty, Ty::Fn(..)) && !self.sigs[idx].muts.first().copied().unwrap_or(false)) {
+                let ty = r.ty.clone();
+                let local = self.declare(cx, "_receiver", span, ty.clone(), LocalKind::Var, false);
+                cx.locals[local].used = true;
+                cx.scopes.last_mut().expect("a scope").retain(|&id| id != local);
+                binds.push((local, r));
+                recv = Some(HExpr { kind: HExprKind::Local(local), ty });
+            }
             for (k, v) in checked.iter_mut().enumerate() {
                 let ty = params[slot_of[k]].1.clone();
                 // A `mut` argument is the caller's variable itself (ADR 0073);
@@ -283,7 +313,12 @@ impl Checker<'_> {
                 }
             });
         }
-        if !self.check_mut_args(cx, idx, name, &hargs, span) {
+        // The aliasing check sees through the bindings to what was written.
+        let written: Vec<HExpr> = hargs.iter().map(|a| match &a.kind {
+            HExprKind::Local(l) => binds.iter().find(|(b, _)| b == l).map_or_else(|| a.clone(), |(_, v)| v.clone()),
+            _ => a.clone(),
+        }).collect();
+        if !self.check_mut_args(cx, idx, name, &written, span) {
             return (HExprKind::Int(0), Ty::Error);
         }
         let ty = generic::subst(&self.call_ty(idx), &binding);
@@ -330,8 +365,12 @@ impl Checker<'_> {
                 self.err(span, format!("`{name}` changes `{var}`, but `{var}` isn't `mut`"),
                     format!("declare it `mut {var} = …`"));
                 ok = false;
+            } else if self.captured(cx, id) && cx.par_lambdas.iter().any(|&s| id < s) {
+                self.err(span, format!("`{var}` is passed as `mut` inside a `par` worker: workers run at once and can't change the variables around them"),
+                    "return the values from the worker and combine them after the call");
+                ok = false;
             } else if self.captured(cx, id) {
-                self.captured_err(span, &var);
+                self.captured_err(cx, id, span, &var);
                 ok = false;
             } else if hargs.iter().enumerate().any(|(k, other)| k != j && may_share(other) && mentions_local(other, id)) {
                 self.err(span, format!("`{var}` is given to `{name}`'s `mut` parameter `{pname}` and to another of its parameters"),

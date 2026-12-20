@@ -1,0 +1,33 @@
+# One write and four reads in one loop, over five different arrays passed
+# to a function (loop-performance kernel, ADR 0118): out[i] = a[i] * 1.5 +
+# b[i] * 0.5 - c[i] * 0.25 + d[i] * 0.125, 4096 elements, 40,000 times.
+
+fn mix(out: mut [float], a: [float], b: [float], c: [float], d: [float]) {
+    for i in 0..out.count() {
+        out[i] = a[i] * 1.5 + b[i] * 0.5 - c[i] * 0.25 + d[i] * 0.125
+    }
+}
+
+fn main() {
+    n = 4096
+    reps = 40000
+    mut out: [float] = []
+    mut a: [float] = []
+    mut b: [float] = []
+    mut c: [float] = []
+    mut d: [float] = []
+    for j in 0..n {
+        out.push(0.0)
+        a.push((j % 7).to_float())
+        b.push((j % 11).to_float())
+        c.push((j % 13).to_float())
+        d.push((j % 17).to_float())
+    }
+    mut total = 0.0
+    for r in 0..reps {
+        a[r % n] += 1.0
+        mix(out, a, b, c, d)
+        total += out[r % n]
+    }
+    print("{total:.6}")
+}

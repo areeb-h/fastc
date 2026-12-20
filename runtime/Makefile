@@ -4,9 +4,9 @@ CC    ?= cc
 WARN  := -std=gnu11 -Wall -Wextra -Werror
 SAN   := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 SRC   := $(wildcard src/*.c)
-DEPS  := tests/test_main.c $(wildcard tests/*.h) $(SRC) $(wildcard include/fastc/*.h)
+DEPS  := tests/test_main.c $(wildcard tests/*.h) $(SRC) $(wildcard src/*.h) $(wildcard include/fastc/*.h)
 
-.PHONY: test check check-debug metrics clean
+.PHONY: test check check-debug metrics clean par-check par-tsan
 
 test: build/test build/test-scalar build/crypto-cleanup
 	./build/test
@@ -52,3 +52,35 @@ metrics: build/test-metrics
 
 build/test-metrics: $(DEPS) | build
 	$(CC) -Iinclude $(WARN) -O2 -g -DFC_RESOURCE_METRICS tests/test_main.c $(SRC) -lm -o $@
+
+# std.par's pool (ADR 0117): the runtime as the driver compiles it for a
+# program that imports std.par (fastc/par_hooks.h first in every file,
+# src/rt.c through tests/par_rt.c), at several thread counts, under
+# AddressSanitizer + UBSan with the debug runtime; then ThreadSanitizer,
+# which must find nothing in the pool and must report the deliberate race.
+PAR_THREADS ?= 1 2 3 8
+PAR   := -include fastc/par_hooks.h -pthread
+PAR_SRC := $(filter-out src/rt.c,$(SRC)) tests/par_rt.c
+TSAN  := -fsanitize=thread -fno-omit-frame-pointer
+
+par-check: build/par-pool build/par-pool-san
+	for t in $(PAR_THREADS); do FASTC_THREADS=$$t ./build/par-pool && FASTC_THREADS=$$t ./build/par-pool-san || exit 1; done
+
+par-tsan: build/par-pool-tsan build/par-race-tsan
+	for t in $(PAR_THREADS); do FASTC_THREADS=$$t TSAN_OPTIONS=halt_on_error=1 ./build/par-pool-tsan || exit 1; done
+	if FASTC_THREADS=4 TSAN_OPTIONS=exitcode=66 ./build/par-race-tsan > build/par-race.log 2>&1; then \
+		echo "par-tsan: ThreadSanitizer missed the deliberate race"; exit 1; fi
+	grep -q "data race" build/par-race.log
+	@echo "par-tsan: the deliberate race was reported"
+
+build/par-pool: tests/par_pool.c tests/par_rt.c $(DEPS) | build
+	$(CC) -Iinclude $(WARN) -O2 -g $(PAR) tests/par_pool.c $(PAR_SRC) -lm -o $@
+
+build/par-pool-san: tests/par_pool.c tests/par_rt.c $(DEPS) | build
+	$(CC) -Iinclude $(WARN) -O1 -g -DFC_DEBUG $(SAN) $(PAR) tests/par_pool.c $(PAR_SRC) -lm -o $@
+
+build/par-pool-tsan: tests/par_pool.c tests/par_rt.c $(DEPS) | build
+	$(CC) -Iinclude $(WARN) -O1 -g $(TSAN) $(PAR) tests/par_pool.c $(PAR_SRC) -lm -o $@
+
+build/par-race-tsan: tests/par_race.c tests/par_rt.c $(DEPS) | build
+	$(CC) -Iinclude $(WARN) -O1 -g $(TSAN) $(PAR) tests/par_race.c $(PAR_SRC) -lm -o $@

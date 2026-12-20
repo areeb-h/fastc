@@ -31,7 +31,10 @@ fn main() {
     # 200 distinct statements: more than the cache holds.
     mut total = 0
     for i in 0..200 {
-        sql = trusted("SELECT id + {i} FROM t WHERE id = ?", reason: "a loop counter makes each statement distinct")
+        sql = trusted(
+            "SELECT id + {i} FROM t WHERE id = ?",
+            reason: "a loop counter makes each statement distinct"
+        )
         rows = query(db, sql, [Int(v: 1)]) catch e => panic("{e}")
         total += match rows[0][0] {
             Int(v) => v

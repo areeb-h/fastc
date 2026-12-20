@@ -1,0 +1,1 @@
+The C library's float functions (`sqrt`, `pow`, `exp`, `ln`, `sin` and the rest) and constants such as `pi()`. They never panic: outside their domain they give NaN or an infinity, as IEEE 754 says, so test results with `is_nan`, `is_inf` or `is_finite`.

@@ -35,14 +35,20 @@ fn search(s: Search) -> Sql {
 
 fn main() {
     db = open(":memory:") catch e => panic("open: {e}")
-    exec(db, "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL, year INTEGER NOT NULL, genre TEXT NOT NULL)") catch e => panic("{e}")
+    exec(
+        db,
+        "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL, year INTEGER NOT NULL, genre TEXT NOT NULL)"
+    ) catch e => panic("{e}")
     for (t, a, y, g) in [
         ("Dune", "Herbert", 1965, "sf"),
         ("Emma", "Austen", 1815, "novel"),
         ("Solaris", "Lem", 1961, "sf"),
         ("Ubik", "Dick", 1969, "sf")
     ] {
-        n = run(db, sql { INSERT INTO books (title, author, year, genre) VALUES ($t, $a, $y, $g) }) catch e => panic("{e}")
+        n = run(
+            db,
+            sql { INSERT INTO books (title, author, year, genre) VALUES ($t, $a, $y, $g) }
+        ) catch e => panic("{e}")
         assert n == 1
     }
     q = search(Search(text: "", genre: "sf"))
@@ -55,12 +61,21 @@ fn main() {
     }
     # Without parentheses, `genre = 'novel' AND year < 1900 OR length(title) <= 4`
     # would also count Dune and Ubik.
-    novels: int = one(db, sql { SELECT count(*) FROM books WHERE genre = 'novel' AND @{old_or_short(1900, 4)} }) catch e => panic("{e}")
+    novels: int = one(
+        db,
+        sql { SELECT count(*) FROM books WHERE genre = 'novel' AND @{old_or_short(1900, 4)} }
+    ) catch e => panic("{e}")
     print("novels", novels)
     # Arguments are evaluated once each, left to right.
-    short: int = one(db, sql { SELECT count(*) FROM books WHERE @{old_or_short(traced("year", 1900), traced("length", 4))} }) catch e => panic("{e}")
+    short: int = one(
+        db,
+        sql { SELECT count(*) FROM books WHERE @{old_or_short(traced("year", 1900), traced("length", 4))} }
+    ) catch e => panic("{e}")
     print("short", short)
-    newer: [Book] = all(db, sql { SELECT id, title FROM books WHERE @{recent_sf(1966)} ORDER BY id }) catch e => panic("{e}")
+    newer: [Book] = all(
+        db,
+        sql { SELECT id, title FROM books WHERE @{recent_sf(1966)} ORDER BY id }
+    ) catch e => panic("{e}")
     for b in newer {
         print("recent", b.title)
     }

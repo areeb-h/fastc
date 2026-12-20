@@ -14,15 +14,26 @@ impl Gen<'_> {
     /// Evaluates the place's index expressions and keys, in order, into
     /// temporaries.
     pub(crate) fn place_indices(&mut self, place: &Place) -> Vec<String> {
-        self.step_indices(&place.path)
+        self.step_indices(&place.path, &[])
     }
 
-    fn step_indices(&mut self, path: &[Step]) -> Vec<String> {
+    /// `place_indices`, before `later` is evaluated: a key that `later`
+    /// (or a later step) may change is held in a temporary of its own.
+    pub(crate) fn place_indices_before(&mut self, place: &Place, later: &[&HExpr]) -> Vec<String> {
+        self.step_indices(&place.path, later)
+    }
+
+    fn step_indices(&mut self, path: &[Step], later: &[&HExpr]) -> Vec<String> {
         let mut out = Vec::new();
-        for step in path {
+        for (i, step) in path.iter().enumerate() {
             match step {
                 Step::Index { index, .. } | Step::Key(index) => {
                     let v = self.expr(index);
+                    // A counted key is borrowed: held when what follows may
+                    // change the variable it was read from.
+                    let follows = |g: &Self| later.iter().any(|l| g.changes_state(l))
+                        || path[i + 1..].iter().any(|s| matches!(s, Step::Index { index: x, .. } | Step::Key(x) if g.changes_state(x)));
+                    let v = if index.ty.needs_drop() && follows(self) { self.snapshot(v, index) } else { v };
                     let t = self.tmp();
                     self.line(format!("{} {t} = {};", self.ctype(&index.ty), v.c));
                     out.push(t);
@@ -57,16 +68,20 @@ impl Gen<'_> {
                     let p = self.tmp();
                     // In a range loop's copy without checks, the guard has
                     // already shown this index in bounds (see bounds.rs).
-                    let proven = root && !*from_end && matches!(index.kind, HExprKind::Local(x) if self.trusted.contains(&(place.local, x)));
+                    let proven = root && !*from_end && self.index_proven(place.local, index);
                     if proven {
-                        self.line(format!("usize {p} = (usize){i};"));
+                        let at = self.proven_position(&lv, i);
+                        self.line(format!("usize {p} = {at};"));
                     } else {
                         self.line(format!("usize {p} = fc_idx({lv}, {i}, {from_end}, FC_LOC);"));
                     }
                     if !(root && self.unique.contains(&place.local)) {
                         self.line(format!("fc_arr_unique(&({lv}));"));
                     }
-                    lv = format!("(({} *)({lv})->data)[{p}]", self.ctype(&et));
+                    lv = match self.restrict_ptr(place.local, index).filter(|_| root) {
+                        Some(elems) => format!("{elems}[{p}]"),
+                        None => format!("(({} *)({lv})->data)[{p}]", self.ctype(&et)),
+                    };
                     ty = et;
                 }
                 (Step::Index { from_end, .. }, Ty::Block(et)) => {
@@ -98,8 +113,9 @@ impl Gen<'_> {
     /// order as `place_set`: indices, the key, the value, the walk.
     fn map_set_owned_key(&mut self, place: &Place, key: &HExpr, value: &HExpr) {
         let n = place.path.len() - 1;
-        let mut idx = self.step_indices(&place.path[..n]);
+        let mut idx = self.step_indices(&place.path[..n], &[key, value]);
         let kv = self.expr(key);
+        let kv = if self.changes_state(value) { self.snapshot(kv, key) } else { kv };
         let owned = if kv.owned {
             Some(kv.c.clone())
         } else if let Some(id) = self.pending_moves.remove(&kv.c) {
@@ -144,7 +160,7 @@ impl Gen<'_> {
                 return self.map_set_owned_key(place, key, value);
             }
         }
-        let idx = self.place_indices(place);
+        let idx = self.place_indices_before(place, &[value]);
         let v = self.expr(value);
         let o = self.take(v, &value.ty);
         let t = self.tmp();
@@ -194,12 +210,19 @@ impl Gen<'_> {
 
     pub(crate) fn place_compound(&mut self, place: &Place, op: Arith, value: &HExpr) {
         self.begin_frame();
-        let idx = self.place_indices(place);
+        let idx = self.place_indices_before(place, &[value]);
         let v = self.expr(value);
         let t = self.tmp();
         self.line(format!("{} {t} = {};", self.ctype(&value.ty), v.c));
         let (lv, slot) = self.place_walk(place, &idx);
-        let e = arith(op, &slot, &value.ty, &lv, &t);
+        // An element counter's addition, proven not to overflow (incr.rs).
+        let e = match self.proven_ops.contains(&(value as *const HExpr as usize)) {
+            true if op == Arith::IntAdd && slot == Ty::Int => {
+                self.proven_helpers();
+                format!("FC_PROVEN_OP(add, {lv}, {t}, FC_LOC)")
+            }
+            _ => arith(op, &slot, &value.ty, &lv, &t),
+        };
         self.line(format!("{lv} = {e};"));
         self.end_frame();
     }
@@ -210,7 +233,7 @@ impl Gen<'_> {
             self.fmt_into(writer::OUT, x, None, true);
             return V::plain("/* nothing */");
         }
-        let idx = self.place_indices(place);
+        let idx = self.place_indices_before(place, &[x]);
         let v = self.expr(x);
         if self.place_ty(place) == Ty::Str {
             // A string copies the text it's given, so `x` stays borrowed.
@@ -228,7 +251,7 @@ impl Gen<'_> {
     /// `xs.append(ys)`: ys stays borrowed, as the runtime retains what it
     /// copies.
     pub(crate) fn place_append(&mut self, place: &Place, xs: &HExpr) -> V {
-        let idx = self.place_indices(place);
+        let idx = self.place_indices_before(place, &[xs]);
         let v = self.expr(xs);
         let (lv, _) = self.place_walk(place, &idx);
         self.line(format!("fc_arr_append(&({lv}), {});", v.c));
@@ -250,7 +273,7 @@ impl Gen<'_> {
     }
 
     pub(crate) fn place_truncate(&mut self, place: &Place, n: &HExpr) -> V {
-        let idx = self.place_indices(place);
+        let idx = self.place_indices_before(place, &[n]);
         let v = self.expr(n);
         let (lv, _) = self.place_walk(place, &idx);
         self.line(format!("fc_arr_truncate(&({lv}), {}, FC_LOC);", v.c));
@@ -260,7 +283,8 @@ impl Gen<'_> {
     /// `xs.sort()` or `xs.sort(lo..hi)` (ADR 0110): the range checked once,
     /// the array made unshared, then its elements sorted where they are.
     pub(crate) fn place_sort(&mut self, place: &Place, range: Option<&[HExpr; 2]>) -> V {
-        let idx = self.place_indices(place);
+        let later: Vec<&HExpr> = range.iter().flat_map(|r| r.iter()).collect();
+        let idx = self.place_indices_before(place, &later);
         let (lo, hi) = match range {
             Some([lo, hi]) => (self.expr(lo).c, self.expr(hi).c),
             None => ("0".to_string(), "0".to_string()),

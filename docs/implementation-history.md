@@ -35,7 +35,7 @@ written in Rust (`crates/`). The C runtime it links against is in `runtime/`.
 
 The [distribution workflow](.github/workflows/distribution.yml) builds and tests Linux x86-64 release binaries. Published preview tags will provide a compressed compiler, SHA-256 checksum and measured footprint report on [GitHub Releases](https://github.com/areeb-h/fastc/releases). No Rust or Cargo is required for binary installation. GCC or Clang is still required to compile native applications.
 
-After a release is published, download `scripts/install.sh` from the corresponding source tag, inspect it, and run `FASTC_VERSION=<published-tag> sh install.sh`. The default destination is `~/.local/bin`. Checksums detect corruption but are not independent publisher signatures. Releases after v0.2.7 also carry a GitHub build attestation, signed by the release workflow's identity: `gh attestation verify fastc-linux-x86_64.tar.gz --repo areeb-h/fastc` checks it, and `FASTC_VERIFY=attestation` makes the installer refuse an archive without one. Other platforms are not yet qualified.
+After a release is published, download `scripts/install.sh` from the corresponding source tag, inspect it, and run `FASTC_VERSION=<published-tag> sh install.sh`. The default destination is `~/.local/bin`. Checksums detect corruption but are not independent publisher signatures. Releases after v0.2.7 also carry a GitHub build attestation, signed by the release workflow's identity: `gh attestation verify fastc-linux-x86_64.tar.gz --repo areeb-h/fastc` checks it, and `FASTC_VERIFY=attestation` makes the installer refuse an archive without one. Releases after v0.2.10 also attach the VS Code extension, `fastc-language.vsix`, with its `.sha256` and attestation; when `code` is on PATH the installer prints the commands that download, check and install it, and installs nothing itself. Other platforms are not yet qualified.
 
 ## Build from source
 
@@ -152,7 +152,7 @@ fn main() {
   `sort_by`, or to a function taking `f: fn(int) -> int`. They can read the
   variables around them but not change them. Builtins inline the lambda, and
   a function taking one is compiled once per function passed to it.
-- Function values (experimental, ADR 0008): `fn(A) -> R` in locals, fields,
+- Function values (experimental when written, Preview since ADR 0119; ADR 0008): `fn(A) -> R` in locals, fields,
   arrays, maps, optionals and returns, so `Route(path, handler)` can hold a
   lambda. Still no function pointer: each function type becomes a tagged
   value holding what its lambdas read, and a call is a `switch` of direct

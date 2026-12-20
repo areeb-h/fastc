@@ -41,7 +41,16 @@ export type TyParam(index: int, name: str, bounds: int, ifaces: [int])
 
 # `handle_names` are the `extern` blocks' handle types (ADR 0042), by
 # number, apart from the program's types in `names`.
-export type Types(nodes: [TyNode], kids: [int], keys: {str: int}, params: [TyParam], names: [str], drops: [bool], handle_names: [str], ordered_users: [int])
+export type Types(
+    nodes: [TyNode],
+    kids: [int],
+    keys: {str: int},
+    params: [TyParam],
+    names: [str],
+    drops: [bool],
+    handle_names: [str],
+    ordered_users: [int]
+)
 
 # The builtin constraints (hir.rs's `bound`).
 export fn b_eq() -> int = 1
@@ -137,7 +146,16 @@ export fn intern(t: mut Types, kind: TK, a: int, parts: [int]) -> int {
 }
 
 export fn new_types() -> Types {
-    mut t = Types(nodes: [], kids: [], keys: {}, params: [], names: [], drops: [], handle_names: [], ordered_users: [])
+    mut t = Types(
+        nodes: [],
+        kids: [],
+        keys: {},
+        params: [],
+        names: [],
+        drops: [],
+        handle_names: [],
+        ordered_users: []
+    )
     for k in [KInt, KFloat, KBool, KStr, KUnit, KError] {
         intern(t, k, 0, [])
     }
@@ -185,7 +203,12 @@ export fn fail_of(t: mut Types, ok: int, errs: [int]) -> int {
 }
 
 # A user type: a sum or a record, with its type arguments.
-export fn user_of(t: mut Types, id: int, sum: bool, args: [int]) -> int = intern(t, if sum then KSum else KRecord, id, args)
+export fn user_of(
+    t: mut Types,
+    id: int,
+    sum: bool,
+    args: [int]
+) -> int = intern(t, if sum then KSum else KRecord, id, args)
 
 export fn kind(t: Types, id: int) -> TK = t.nodes[id].kind
 
@@ -328,7 +351,11 @@ export fn mentions(t: Types, id: int, index: int) -> bool = match t.nodes[id].ki
     _ => false
 }
 
-fn is_param(t: Types, id: int, index: int) -> bool = kind(t, id) == KParam and param_of(t, id).index == index
+fn is_param(
+    t: Types,
+    id: int,
+    index: int
+) -> bool = kind(t, id) == KParam and param_of(t, id).index == index
 
 # lib.rs's `in_errors`: type parameter `index` stands for errors inside.
 export fn in_errors(t: Types, id: int, index: int) -> bool = match t.nodes[id].kind {

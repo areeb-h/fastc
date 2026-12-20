@@ -1,0 +1,24 @@
+error: `pick` takes 1 type argument, not 2
+help: its type parameters are `T`
+error: `Box` takes no type arguments here
+help: a constructor takes its type arguments from its fields, or from where the value goes: `p: Page[int] = Page(items: [])`
+error: `f` takes no type arguments here
+help: only a function declared with `fn` and type parameters takes them
+error: `.count()` takes no type arguments
+help: only a function declared with `fn` and type parameters takes them
+error: `labs` takes no type arguments here
+help: only a function declared with `fn` and type parameters takes them
+error: say which type `T` is in this call to `zero`
+help: `T` is used by neither its arguments nor its result, so it is written in the call: `zero[int](…)`
+error: expected str, found int (array element)
+help: use interpolation: "{x}"
+error: `largest` needs `T` to be Ordered, and Box[int] isn't
+help: ints, floats, strs and tuples of them have an order
+error: unknown type `Nope`
+error: `Box` is generic, so it needs type arguments
+help: write them in brackets, like `Box[int]`
+error: `Shape` is an interface, so it can't be a value's type yet
+help: take a type parameter instead: `fn f[T: Shape](x: T)`, or use a sum type for a mix of types
+error: an error must be a record or sum type, not int
+help: errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`
+(no other errors)

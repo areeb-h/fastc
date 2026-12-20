@@ -10,7 +10,9 @@ type Order(id: int, total: int, paid: bool, region: str)
 fn paid_total(orders: [Order]) -> int = orders.filter(o => o.paid).map(o => o.total).sum()
 
 # One loop: a map can borrow a string field, and a filter compare it.
-fn in_region(orders: [Order], region: str) -> int = orders.map(o => o.region).filter(r => r == region).count()
+fn in_region(orders: [Order], region: str) -> int = orders.map(o => o.region)
+    .filter(r => r == region)
+    .count()
 
 # One loop: `find` stops at the first match.
 fn first_unpaid(orders: [Order]) -> Order? = orders.filter(o => not o.paid).find(o => o.total > 0)

@@ -126,6 +126,14 @@ impl Checker<'_> {
             let ty = cx.locals[f].ty.clone();
             return self.call_value(cx, HExpr { kind: HExprKind::Local(f), ty }, &format!("`{name}`"), args, span);
         }
+        // A local whose value was refused: what was wrong is reported.
+        if let Some(f) = self.lookup(cx, name).filter(|&id| cx.locals[id].ty == Ty::Error) {
+            cx.locals[f].used = true;
+            for a in args {
+                self.expr(cx, a, None);
+            }
+            return err;
+        }
         // A function named like a builtin is refused where it's declared;
         // calls still mean the builtin, so nothing more follows from it.
         let builtin = BUILTIN_FNS.contains(&name);
@@ -562,6 +570,8 @@ impl Checker<'_> {
             "replace_first" | "replaceFirst" | "replace_all" | "replaceAll" if rty == Ty::Str => "`.replace(old, new)` replaces every occurrence".to_string(),
             "to_lower" | "toLowerCase" | "lowercase" if rty == Ty::Str => "use `.lower()`".to_string(),
             "to_upper" | "toUpperCase" | "uppercase" if rty == Ty::Str => "use `.upper()`".to_string(),
+            "to_ascii_lowercase" | "ascii_lowercase" if rty == Ty::Str => "use `.ascii_lower()`".to_string(),
+            "to_ascii_uppercase" | "ascii_uppercase" if rty == Ty::Str => "use `.ascii_upper()`".to_string(),
             "startsWith" | "starts" if rty == Ty::Str => "use `.starts_with(x)`".to_string(),
             "endsWith" | "ends" if rty == Ty::Str => "use `.ends_with(x)`".to_string(),
             "split_whitespace" | "splitWhitespace" if rty == Ty::Str => "use `.words()`".to_string(),

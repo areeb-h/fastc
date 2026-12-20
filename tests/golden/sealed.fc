@@ -28,7 +28,10 @@ fn main() fails MoneyError {
     bad: Order? = decode("""{"item": "cake", "price": {"minor": -5, "currency": "MVR"}}""") catch none
     print(found(bad))
     print(reason("""{"item": "pie", "price": {"minor": -9, "currency": "MVR"}}"""))
-    print(found(money_json("""{"minor": -1, "currency": "MVR"}""")), found(money_json("""{"minor": 3, "currency": "MVR"}""")))
+    print(
+        found(money_json("""{"minor": -1, "currency": "MVR"}""")),
+        found(money_json("""{"minor": 3, "currency": "MVR"}"""))
+    )
     k = key("hunter2")
     print(length(k), k)
     print(key_json(k))

@@ -27,6 +27,7 @@ fn main() {
     add(b.items, 1)
     mut xs = [1]
     both(xs, xs)
+    both(b: xs, a: xs)
     ys = [1, 2].map(x => add(xs, x))
     f = add
     print(fixed, b, ys, f, abs(0.to(i32)))

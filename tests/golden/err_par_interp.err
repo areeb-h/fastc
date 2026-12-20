@@ -1,0 +1,3 @@
+error: string interpolation can't run in a `par` worker (`par.map`): workers allocate nothing and touch no reference count until a later slice (ADR 0117 P4)
+help: use a literal message in `panic`, and build text after the call
+(no other errors)

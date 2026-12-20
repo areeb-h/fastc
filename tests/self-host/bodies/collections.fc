@@ -45,7 +45,19 @@ fn fields(p: Point, sh: Shape, n: int) {
 
 fn helper() -> int = 1
 
-fn method_help(xs: [int], fs: [float], bs: [byte], ss: [str], ps: [Point], mp: {str: int}, s: str, n: int, f: float, w: i8, p: Point) {
+fn method_help(
+    xs: [int],
+    fs: [float],
+    bs: [byte],
+    ss: [str],
+    ps: [Point],
+    mp: {str: int},
+    s: str,
+    n: int,
+    f: float,
+    w: i8,
+    p: Point
+) {
     print(xs.truncate, xs.sum, xs.copy, xs.all, fs.repeat)
     print(bs.write_le, bs.to_str, bs.push_be)
     print(ss.join, ss.find, ps.take, ps.sum, ps.join)

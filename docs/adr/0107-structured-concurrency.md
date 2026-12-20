@@ -777,6 +777,14 @@ C1 is a compiler change with no new syntax and is checkable on its own. C2
 and C4 deliver ADR 0087's non-blocking database calls, inside request
 tasks, before any new syntax exists; C3 then exposes the validated model.
 
+[ADR 0117](0117-std-par.md) (accepted for P0–P2 on 2026-12-19; P0 and
+P1 implemented, experimental) designs `std.par`'s fork-join pool. Its
+open question 3, that C6 reuse that pool rather than build a second one,
+is decided by default pending the owner: there is one pool. A `par` call
+inside a request task is not a suspension point and runs on the calling
+worker (its question 4, decided by the owner). The slices above
+otherwise stand as written.
+
 ## Not decided here (out of scope)
 
 - `await`, futures, task handles, detached tasks, `spawn`.

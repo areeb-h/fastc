@@ -347,14 +347,22 @@ fn copy_of(template: &HFn, args: &[Ty], n: usize, base: usize, instances: &mut I
     walk_block(&mut f.body, &mut |node| {
         let NodeMut::Expr(e) = node else { return };
         e.ty = subst(&e.ty, &binding);
-        if let HExprKind::Call(idx, _) = &mut e.kind {
+        if let HExprKind::Call(idx, args) = &mut e.kind {
             if *idx >= base {
                 let (inner, inner_args) = instances.keys[*idx - base].clone();
                 let concrete: Vec<Ty> = inner_args.iter().map(|t| subst(t, &binding)).collect();
                 *idx = match inner {
                     Target::Fn(_) => instances.id(base, inner, concrete),
                     // The type's conformance was checked where it was bound.
-                    Target::Method { iface, method } => impls[&(iface, method, concrete[0].clone())],
+                    Target::Method { iface, method } => match impls.get(&(iface, method, concrete[0].clone())) {
+                        Some(&f) => f,
+                        // An operator on numbers is the machine's (ADR 0120).
+                        None => {
+                            let op = crate::operator::Op::of_id(iface).expect("conformance checked where bound");
+                            e.kind = op.on_numbers(&concrete[0], std::mem::take(args));
+                            return;
+                        }
+                    },
                 };
             }
         }
@@ -436,7 +444,7 @@ impl Concrete<'_> {
         let name = t.name.clone();
         let drop = t.drop || args.iter().any(Ty::needs_drop);
         let c = format!("{}__t{id}", t.c);
-        self.types.push(HType { name, c: c.clone(), sum: t.sum, variants: Vec::new(), drop, opaque: t.opaque, function: t.function, entries: t.entries.clone(), template: false, layout: None, show: t.show.clone(), ordered: t.ordered });
+        self.types.push(HType { name, c: c.clone(), sum: t.sum, variants: Vec::new(), drop, opaque: t.opaque, function: t.function, entries: t.entries.clone(), template: false, copy_of: Some(template), layout: None, show: t.show.clone(), ordered: t.ordered });
         self.ids.insert(key, id);
         let binding: Vec<Option<Ty>> = args.into_iter().map(Some).collect();
         let variants = t.variants.iter().map(|v| HVariant {

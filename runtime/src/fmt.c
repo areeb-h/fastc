@@ -332,10 +332,41 @@ void fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec) {
         if (((unsigned char)b->ptr[i] & 0xC0) != 0x80) chars++;
     usize pad = (usize)spec->width > chars ? (usize)spec->width - chars : 0;
     char align = spec->align ? spec->align : (t->kind == FC_T_INT || t->kind == FC_T_FIXED || t->kind == FC_T_FLOAT ? '>' : '<');
+    /* `0` (numbers only, refused for other types by the checker) puts the
+     * zeros after a sign: "-0042". `nan` and `inf` have no digits to pad,
+     * so they are right-aligned with spaces. */
+    char fill = ' ';
+    usize at = start;
+    if (align == '0') {
+        align = '>';
+        usize sign = n > 0 && b->ptr[start] == '-' ? 1 : 0;
+        if (n > sign && b->ptr[start + sign] >= '0' && b->ptr[start + sign] <= '9') {
+            fill = '0';
+            at = start + sign;
+            n -= sign;
+        }
+    }
     usize left = align == '>' ? pad : align == '^' ? pad / 2 : 0;
     for (usize i = 0; i < pad; i++) add_char(b, ' ');
     if (left && !b->cut) {
-        memmove(b->ptr + start + left, b->ptr + start, n);
-        memset(b->ptr + start, ' ', left);
+        memmove(b->ptr + at + left, b->ptr + at, n);
+        memset(b->ptr + at, fill, left);
     }
+}
+
+/* The overflow paths of fc_add and fc_sub under FC_CHECK_RECOVER (checked.h):
+ * the first operand comes back from the wrapped result, exactly, since
+ * wrapping addition and subtraction invert each other. `known` (debug
+ * builds) passes the operand too, and a recovery that differs is a
+ * compiler bug. */
+void fc_add_overflow(i64 r, i64 b, i64 a, bool known, const char *f, int l) {
+    i64 got = (i64)((u64)r - (u64)b);
+    if (known && got != a) fc_panic(f, l, "overflow fact violated (compiler bug): recovered operand %lld, not %lld", (long long)got, (long long)a);
+    fc_panic(f, l, "integer overflow: %lld + %lld", (long long)got, (long long)b);
+}
+
+void fc_sub_overflow(i64 r, i64 b, i64 a, bool known, const char *f, int l) {
+    i64 got = (i64)((u64)r + (u64)b);
+    if (known && got != a) fc_panic(f, l, "overflow fact violated (compiler bug): recovered operand %lld, not %lld", (long long)got, (long long)a);
+    fc_panic(f, l, "integer overflow: %lld - %lld", (long long)got, (long long)b);
 }

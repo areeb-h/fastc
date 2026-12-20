@@ -1,0 +1,53 @@
+import std.par
+
+# std.par's reductions (ADR 0117 P1): par.sum, par.reduce and
+# par.map_reduce, whose results don't depend on FASTC_THREADS.
+
+type Stats(count: int, total: int, top: int)
+
+fn merge(
+    a: Stats,
+    b: Stats
+) -> Stats = Stats(count: a.count + b.count, total: a.total + b.total, top: a.top.max(b.top))
+
+fn main() {
+    n = 100000
+    xs = par.tabulate(n, i => i + 1)
+    print("sum", par.sum(xs), par.sum(par.tabulate(0, i => i)))
+    # Integers are added exactly: the partial sums may overflow, the total not.
+    big = [9223372036854775807, 9223372036854775807, -9223372036854775807, -9223372036854775807, 5]
+    print("exact", par.sum(big))
+    print("i32", par.sum(par.tabulate(70000, i => (i % 50000).to(i32))))
+    print("bytes", par.sum(par.tabulate(3, i => (100 - i * 45).to(byte))))
+    print("u64", par.sum(par.tabulate(3, i => (i + 1).to(u64))))
+    print(
+        "reduce",
+        par.reduce(xs, 0, (a, b) => a + b),
+        par.reduce(xs, 0, (a, b) => a.max(b), chunk: 7)
+    )
+    # Subtraction isn't associative: the result is section 3.2's tree, the
+    # same at every thread count. Leaves of 2, each folded from 0: -3, -7
+    # and -5; then -3 - -7 = 4, -5 moving up; then 4 - -5 = 9. By default
+    # (leaves of 1): -1, -2, -3, -4, -5; 1, 1, -5; 0, -5; 5.
+    print("tree", par.reduce([1, 2, 3, 4, 5], 0, (a, b) => a - b, chunk: 2))
+    print("tree default", par.reduce([1, 2, 3, 4, 5], 0, (a, b) => a - b))
+    squares = par.map_reduce(xs, 0, x => x * x, (a, b) => a + b)
+    print("squares", squares)
+    stats = par.map_reduce(
+        xs,
+        Stats(count: 0, total: 0, top: 0),
+        x => Stats(count: 1, total: x % 10, top: x % 977),
+        merge,
+        chunk: 1000
+    )
+    print("stats", stats)
+    empty: [int] = []
+    print(
+        "empty",
+        par.reduce(empty, 42, (a, b) => a + b),
+        par.map_reduce(empty, -1, x => x, (a, b) => a + b)
+    )
+    fs = par.tabulate(10000, i => 0.1)
+    print("floats", par.sum(fs), par.reduce(fs, 0.0, (a, b) => a + b), fs.sum())
+    print("float small", par.sum([0.5, 0.25, 0.125]), par.sum(par.tabulate(0, i => 1.5)))
+}

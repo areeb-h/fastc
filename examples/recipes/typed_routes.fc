@@ -17,7 +17,12 @@ fn routes() -> [Route[Db, Missing]] = [get("/{id}", show), get("/search", search
 fn main() {
     for (path, query) in [("/tasks/3", ""), ("/tasks/42", ""), ("/tasks/search", "q=milk&page=2")] {
         r = Request(method: "GET", path: path, query: query, headers: [], body: [])
-        res = handle(routes().mount("/tasks"), Db(name: "app"), e => problem(404, "no task {e.id}"), r)
+        res = handle(
+            routes().mount("/tasks"),
+            Db(name: "app"),
+            e => problem(404, "no task {e.id}"),
+            r
+        )
         print(res.status)
     }
 }

@@ -1,0 +1,12 @@
+import std.par
+
+fn show(x: int) -> int {
+    print(x)
+    return x
+}
+
+fn twice(x: int) -> int = show(x) * 2
+
+fn main() {
+    print(par.map([1, 2, 3], twice))
+}

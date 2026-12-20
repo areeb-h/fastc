@@ -34,7 +34,11 @@ import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, check_graph_bodie
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
 
-fn esc_str(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n").replace("\"", "\\\"").replace("\t", "\\t").replace("\r", "\\r")
+fn esc_str(s: str) -> str = s.replace("\\", "\\\\")
+    .replace("\n", "\\n")
+    .replace("\"", "\\\"")
+    .replace("\t", "\\t")
+    .replace("\r", "\\r")
 
 fn kid(h: Bodies, n: HN, i: int) -> int = h.kids[n.first + i]
 
@@ -371,7 +375,15 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     mut skipped: [str] = []
     while true {
         names = names_of(source, parsed, all_names, plain)
-        skipped = col.fns.map(f => fn_skip(source, parsed.p, names, f.params, f.ret, f.fails, f.body))
+        skipped = col.fns.map(f => fn_skip(
+            source,
+            parsed.p,
+            names,
+            f.params,
+            f.ret,
+            f.fails,
+            f.body
+        ))
         mut unknown: [str] = []
         for i in 0..col.fns.count() {
             if inferred(parsed.p, col.fns[i].fails) and skipped[i] != "" {
@@ -427,7 +439,14 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
 
 # The diagnostics `all`, with their modules, but those inside skipped
 # functions found after collection (`baseline`), by module and start.
-fn graph_diags(col: Collected, all: [Diag], modules: [int], baseline: int, skipped: [str], out: mut [str]) {
+fn graph_diags(
+    col: Collected,
+    all: [Diag],
+    modules: [int],
+    baseline: int,
+    skipped: [str],
+    out: mut [str]
+) {
     mut order: [int] = []
     for k in 0..all.count() {
         d = all[k]
@@ -467,7 +486,7 @@ fn keys[V](m: {str: V}) -> [str] {
 
 fn graph_bodies(g: LoadedGraph, out: mut [str]) {
     parsed = g.modules.map(m => parse_module(m.source))
-    why = graph_skip(g.modules.map(m => m.path), parsed)
+    why = graph_skip(g.modules.map(m => m.path), g.modules.map(m => m.source), parsed)
     if why != "" {
         out.push("skip {why}")
         return
@@ -498,7 +517,14 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
             }
             ctors.push(nm)
         }
-        base.push(Names(fns: keys(scopes.fns[m]), ctors: ctors, plain: [], fn_fields: fn_fields, methods: all_names, aliases: keys(scopes.qualified[m])))
+        base.push(Names(
+            fns: keys(scopes.fns[m]),
+            ctors: ctors,
+            plain: [],
+            fn_fields: fn_fields,
+            methods: all_names,
+            aliases: keys(scopes.qualified[m])
+        ))
     }
     # As for one file: a function with an inferred error set that is
     # skipped takes its name out of `plain`, here in every module.
@@ -535,7 +561,15 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
         skipped = []
         for f in col.fns {
             names = base[f.module] with (plain: plain)
-            skipped.push(fn_skip(g.modules[f.module].source, parsed[f.module].p, names, f.params, f.ret, f.fails, f.body))
+            skipped.push(fn_skip(
+                g.modules[f.module].source,
+                parsed[f.module].p,
+                names,
+                f.params,
+                f.ret,
+                f.fails,
+                f.body
+            ))
         }
         mut unknown: [str] = []
         for i in 0..col.fns.count() {
@@ -582,7 +616,7 @@ fn main() {
             continue
         }
         parsed = parse_module(source)
-        why = file_skip(parsed)
+        why = file_skip(source, parsed)
         if why == "module" and parsed.diagnostics.count() == 0 {
             match load_graph(path, std) {
                 none => out.push("skip load")

@@ -164,3 +164,99 @@ fn constants_aliases_and_typed_lambdas() {
         "import a.b as c\nimport a.b.{x as y, z}\nconst N: int = 4\nexport const RATE = 0.5\nfn main() {\n    f = (i: int, j: float) => i\n}\n",
     );
 }
+
+#[test]
+fn generic_types_type_arguments_and_error_sets() {
+    formats(
+        "type Step[S,E](name:str,run:fn(S)->int fails E)\ntype Tree[T] = Leaf | Node(children:[Tree[T]],value:T)\nfn g[S,E,F](s:Step[S,E])->Step[S,E | F]=s\nfn main() {\nx=pick[int]( [1] )\ny=[2].pick[str,Box[int]]()\nr=attempt[int,Busy | Gone](f)\n}\n",
+        "type Step[S, E](name: str, run: fn(S) -> int fails E)\ntype Tree[T] = Leaf | Node(children: [Tree[T]], value: T)\nfn g[S, E, F](s: Step[S, E]) -> Step[S, E | F] = s\nfn main() {\n    x = pick[int]([1])\n    y = [2].pick[str, Box[int]]()\n    r = attempt[int, Busy | Gone](f)\n}\n",
+    );
+}
+
+// B3.4: lines past 100 characters. Each case is written past the width
+// and expected one place a line at a time, until every line fits or has
+// nowhere left to break.
+
+fn long_name(c: char) -> String {
+    c.to_string().repeat(30)
+}
+
+#[test]
+fn wraps_a_long_sum_type_one_case_a_line() {
+    let (a, b, c) = (long_name('a'), long_name('b'), long_name('c'));
+    formats(
+        &format!("export type Failure = A{a}(code: int) | B{b} | C{c}(text: str) without(Log)\n"),
+        &format!("export type Failure = A{a}(code: int)\n    | B{b}\n    | C{c}(text: str) without(Log)\n"),
+    );
+    // A short sum type and a long `fails` clause aren't touched.
+    formats("type T = A | B\n", "type T = A | B\n");
+    let f = format!("fn f() -> int fails {a} | {b} | {c} | Bad {{\n    1\n}}\n");
+    formats(&f, &f);
+}
+
+#[test]
+fn wraps_a_long_method_chain_before_each_call() {
+    let (a, b) = (long_name('a'), long_name('b'));
+    formats(
+        &format!("fn main() {{\n    total = items.filter(it.{a} > 0).map(it.{b} * 2).sum()\n}}\n"),
+        &format!("fn main() {{\n    total = items.filter(it.{a} > 0)\n        .map(it.{b} * 2)\n        .sum()\n}}\n"),
+    );
+}
+
+#[test]
+fn wraps_long_arguments_parameters_and_fields_one_a_line() {
+    let (a, b, c) = (long_name('a'), long_name('b'), long_name('c'));
+    formats(
+        &format!("type Order({a}: int, {b}: str, {c}: bool = false) json(case: camel)\n"),
+        &format!("type Order(\n    {a}: int,\n    {b}: str,\n    {c}: bool = false\n) json(case: camel)\n"),
+    );
+    formats(
+        &format!("fn make({a}: int, {b}: str, {c}: bool) -> Order {{\n    send(Order({a}:, {b}:, {c}:), retries: 3)\n}}\n"),
+        &format!("fn make(\n    {a}: int,\n    {b}: str,\n    {c}: bool\n) -> Order {{\n    send(\n        Order(\n            {a}:,\n            {b}:,\n            {c}:\n        ),\n        retries: 3\n    )\n}}\n"),
+    );
+}
+
+#[test]
+fn wraps_inner_groups_on_later_passes_until_they_fit() {
+    let (a, b, c, d) = (long_name('a'), long_name('b'), long_name('c'), long_name('d'));
+    formats(
+        &format!("fn main() {{\n    report(pair({a}, {b}, {c}), pair({c}, {d}, {a}))\n}}\n"),
+        &format!("fn main() {{\n    report(\n        pair(\n            {a},\n            {b},\n            {c}\n        ),\n        pair(\n            {c},\n            {d},\n            {a}\n        )\n    )\n}}\n"),
+    );
+}
+
+#[test]
+fn never_breaks_after_equals_before_an_operator_or_in_a_guard() {
+    let (a, b, c) = (long_name('a'), long_name('b'), long_name('c'));
+    // Nowhere to break: a condition, a guard, an assignment of a sum.
+    let lines = format!("fn f(x: int) -> bool {{\n    ok = {a} + {b} * {c} > 0 and {a} < {b}\n    if {a} > 0 and {b} > 0 or {c} == 1 {{\n        return true\n    }}\n    match x {{\n        n if n > {a} and n < {b} or n == {c} => true\n        _ => ok\n    }}\n}}\n");
+    formats(&lines, &lines);
+    // A lambda's parameters, a pattern before `=>`, a map and type
+    // arguments stay as written.
+    let kept = format!("fn g() {{\n    m = {{\"{a}\": 1, \"{b}\": 2, \"{c}\": 3}}\n    h = ({a}, {b}) => {a} + {b} + {c}\n    x: Pair[Option[{a}], {b}] = make()\n}}\n");
+    formats(&kept, &kept);
+}
+
+#[test]
+fn a_trailing_comment_doesnt_make_a_line_long() {
+    // The width counts the code, up to its last token: a comment after
+    // it can't be wrapped, so it doesn't move the code.
+    let a = long_name('a');
+    let kept = format!("fn main() {{\n    f(1, 2) # {a}{a}{a}\n    g(1, 2)\n}}\n");
+    formats(&kept, &kept);
+}
+
+#[test]
+fn wraps_a_group_only_where_its_closing_line_starts_with_every_closer() {
+    // `push(Item(` closes as `))`, level with the line that opened both.
+    let (a, b) = (long_name('a'), long_name('b'));
+    formats(
+        &format!("fn main() {{\n    out.push(Item({a}: 1, {b}: 2, ccccccccccccccc: 3, ddddddddddddddd: 4))\n}}\n"),
+        &format!("fn main() {{\n    out.push(Item(\n        {a}: 1,\n        {b}: 2,\n        ccccccccccccccc: 3,\n        ddddddddddddddd: 4\n    ))\n}}\n"),
+    );
+    // After `handle(…)` comes `.status` before `print`'s `)`: left as it is.
+    let kept = format!("fn main() {{\n    print(handle({a}, {b}, ccccccccccccccc, ddddddddddddddd, eeeee).status)\n}}\n");
+    formats(&kept, &kept);
+    let kept = format!("fn main() {{\n    ok = {a} and (is_digit(at({b}, ccccccccccccccc)) or dddddddddddddddddddd)\n}}\n");
+    formats(&kept, &kept);
+}

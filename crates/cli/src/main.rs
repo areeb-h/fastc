@@ -3,6 +3,7 @@
 mod artifact_identity;
 mod database_cli;
 mod runtime_build;
+mod native_flags;
 use runtime_build::{runtime_dir, runtime_objects};
 mod cpu_target;
 mod doctor_cli;
@@ -77,8 +78,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The C runtime, embedded so the binary is the whole toolchain.
 macro_rules! runtime { ($($p:literal),*) => { &[$(($p, include_str!(concat!("../../../runtime/", $p)))),*] } }
-const RUNTIME: &[(&str, &str)] = runtime!("include/fastc/core.h", "include/fastc/alloc.h", "include/fastc/rt.h", "include/fastc/task.h", "include/fastc/task_timers.h",
-    "src/alloc.c", "src/rt.c", "src/fmt.c", "src/out.c", "src/str.c", "src/map.c");
+const RUNTIME: &[(&str, &str)] = runtime!("include/fastc/core.h", "include/fastc/alloc.h", "include/fastc/rt.h", "include/fastc/checked.h", "include/fastc/task.h", "include/fastc/task_timers.h",
+    "src/alloc.c", "src/rt.c", "src/fmt.c", "src/out.c", "src/str.c", "src/map.c", "src/stack.c", "src/case_data.h");
 
 const HELP: &str = "\
 fastc — a readable language that compiles to C
@@ -106,7 +107,7 @@ usage:
   fastc docs std.<module> --source     the std module's shipped source and C shim (experimental)
   fastc docs --openapi [3.1] app.fc    OpenAPI for the routes app.fc serves, without running it (experimental)
   fastc docs --logs [--check-index] app.fc  every log event app.fc writes, without running it (experimental)
-  fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1)\n  fastc symbols <file> --json [--locals] [--name exact] inspect checked standalone declarations (experimental)
+  fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1)\n  fastc symbols <file|folder|fastc.toml> --json [--locals] [--name exact] inspect checked declarations: a file's, or each module's of a project (experimental)
   fastc examples [name]              list or print embedded source examples
   fastc lsp                          native stdio protocol foundation (experimental)
   fastc agent [--json | topics | topic NAME | query SECTION [KEY] | context BYTES TOPIC... | recipes | recipe NAME] offline agent reference and lookups
@@ -120,7 +121,7 @@ FASTC_TIMING_FILE (append PID, phase and microseconds as TSV, check and emit pha
 FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
 FASTC_TARGET_CPU (portable default; x86-64-v2/v3/v4 on x86_64),
 FASTC_WASM_CC and FASTC_WASM_LD (`fastc ui`'s wasm32 compiler and linker; default `clang --target=wasm32`, `wasm-ld`),
-NO_COLOR or TERM=dumb (plain headings).
+NO_COLOR or TERM=dumb (plain headings).\nA program importing std.par (experimental) reads FASTC_THREADS (threads per call, 1 to 1024; default: its CPUs, 1 in a serve_workers child) and FASTC_PAR_CUTOFF=0 (no small-input cutoff, for tests).
 
 Optimizations are selected automatically. No tuning is required.
 
@@ -166,7 +167,7 @@ fn main() {
     // Validate the complete policy before compilation or cache side effects.
     if matches!(cmd.as_str(), "run" | "build" | "run-modules" | "build-modules" | "explain-c" | "explain-modules" | "explain") {
         let _ = emit_options();
-        let _ = cflags(Mode::Release);
+        let _ = cflag_policy(Mode::Release);
     }
     if matches!(cmd.as_str(), "run" | "build" | "test" | "run-modules" | "build-modules" | "db") {
         if let Err(e) = prepare_cache() {
@@ -628,7 +629,7 @@ fn compile(path: &str, src: &str, mode: Mode, out: &Path) -> Result<(), i32> {
 
 fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
     let started = std::time::Instant::now();
-    let objs = runtime_objects(mode).map_err(|e| {
+    let (objs, runtime_include) = runtime_build::runtime_for(c, mode).map_err(|e| {
         eprintln!("error: building the runtime failed:\n{e}");
         1
     })?;
@@ -653,7 +654,7 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
             cmd.arg("-flto=auto");
         }
         cmd.arg("-I")
-            .arg(runtime_dir().join("include"))
+            .arg(&runtime_include)
             .args(&include)
             .arg(&c_path);
         if matches!(mode, Mode::Release) && cfg!(target_os = "linux") {
@@ -784,6 +785,14 @@ fn resolve_optimization_flag(value: Result<&str, &env::VarError>, default: bool,
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn stack_protector_in_every_mode() {
+    for mode in [Mode::Release, Mode::Debug, Mode::Fast] {
+        assert!(cflag_policy(mode).contains(&"-fstack-protector-strong"));
+    }
+}
+
+#[test]
 fn optimization_policy_matrix() {
     for canonical in [false, true] {
         for default in [false, true] {
@@ -797,45 +806,26 @@ fn optimization_policy_matrix() {
     }
 }
 
-fn emit_options() -> fastc_emit_c::EmitOptions {
-    fastc_emit_c::EmitOptions {
-        pipeline_layout: optimization_flag("FASTC_PIPELINE_LAYOUT", true),
-        ownership_borrow: fact_use::mode("FASTC_OWNERSHIP_BORROW"),
-        ownership_move: fact_use::mode("FASTC_OWNERSHIP_MOVE"),
-        pipeline_fusion: fact_use::mode("FASTC_PIPELINE_FUSION"),
-        ownership_reuse: fact_use::mode("FASTC_OWNERSHIP_REUSE"),
-        string_match: optimization_flag("FASTC_STRING_MATCH", true),
-        tests: false,
-        log_floor: log_build::floor(),
-        log_defaults: log_build::defaults(),
-        explain: false,
-        force_resumable: force_resumable(),
-    }
-}
-
-/// `FASTC_FORCE_RESUMABLE` (research controls only): `1` lowers every
-/// function with a stackless frame, `yield` also suspends once at every
-/// call (ADR 0107 section 10, the differential oracle for slice C1).
-fn force_resumable() -> fastc_emit_c::ForceResumable {
-    use fastc_emit_c::ForceResumable::*;
-    if !cfg!(feature = "research-controls") {
-        return Off;
-    }
-    match env::var("FASTC_FORCE_RESUMABLE").as_deref() {
-        Err(_) | Ok("" | "0") => Off,
-        Ok("1") => Lower,
-        Ok("yield") => Yield,
-        Ok(other) => {
-            eprintln!("error: FASTC_FORCE_RESUMABLE is `{other}`; it must be 0, 1 or yield");
-            exit(2);
-        }
-    }
-}
+use fact_use::emit_options;
 
 /// `--fast`'s optimization level (ADR 0103).
 const FAST_LEVEL: &str = "-O0";
 
+/// The flags of every C compile and link: the policy, and on Linux
+/// `-fstack-clash-protection` where the compiler accepts it
+/// (native_flags.rs), after `-fstack-protector-strong`.
 fn cflags(mode: Mode) -> Vec<&'static str> {
+    let mut f = cflag_policy(mode);
+    if let Some(flag) = native_flags::stack_clash_flag() {
+        let at = f.iter().position(|x| *x == "-fstack-protector-strong").map_or(f.len(), |i| i + 1);
+        f.insert(at, flag);
+    }
+    f
+}
+
+/// The flags that depend only on the mode and the settings, checked before
+/// the build cache is touched.
+fn cflag_policy(mode: Mode) -> Vec<&'static str> {
     // Each float operation rounds on its own (numerical-semantics.md): GCC
     // would otherwise fuse a multiply and an add on targets with FMA.
     let mut f = vec!["-std=gnu11", "-ffp-contract=off"];
@@ -873,6 +863,7 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
     if optimization_flag("FASTC_SIMD_UNROLL", true) { f.push("-DFC_SIMD_UNROLL"); }
     if optimization_flag("FASTC_SIMD_NARROW", false) { f.push("-DFC_SIMD_NARROW"); }
     if optimization_flag("FASTC_SIMD_DIRECT_TUNE", true) { f.push("-DFC_SIMD_DIRECT_TUNE"); }
+    if optimization_flag("FASTC_CHECK_RECOVER", true) { f.push("-DFC_CHECK_RECOVER"); }
     if strict() {
         f.extend(["-Wall", "-Wextra", "-Werror"]);
     }

@@ -361,6 +361,12 @@ pub struct HProgram {
     pub unshown_errors: std::collections::HashMap<String, Vec<Option<String>>>,
     /// The program's constants (ADR 0116), for `fastc symbols`.
     pub constants: Vec<HConst>,
+    /// Generic functions as declared (ADR 0058): in `fns` each is an empty
+    /// entry, its copies after the declared functions.
+    pub generics: Vec<HGeneric>,
+    /// How many of `fns` are declared functions; the rest are copies of
+    /// generic ones and functions made by the compiler.
+    pub declared: usize,
 }
 
 /// A record bound to a table: its type, database, table and key column.
@@ -440,6 +446,21 @@ pub struct HHandle {
     pub line: usize,
 }
 
+/// A generic function's declared signature, for tools: `index` is its
+/// (empty) entry in `fns`.
+#[derive(Clone, Debug)]
+pub struct HGeneric {
+    pub index: usize,
+    pub name: String,
+    pub module: usize,
+    pub line: usize,
+    pub generics: Vec<TyParam>,
+    /// Name, type, `borrow`, `mut`.
+    pub params: Vec<(String, Ty, bool, bool)>,
+    pub ret: Ty,
+    pub errs: Option<Vec<Ty>>,
+}
+
 #[derive(Clone, Debug)]
 pub struct HFn {
     pub name: String,
@@ -472,6 +493,50 @@ pub fn mut_args<'a>(prog: &'a HProgram, g: usize, args: &'a [HExpr]) -> impl Ite
             _ => None,
         }
     })
+}
+
+/// Whether evaluating `e` may change a variable that was there before
+/// it: a call with a `mut` argument, a method changing its place in
+/// place (`xs.pop()`, `xs.push(v)`, `m.remove(k)`, …), C writing into a
+/// lent `mut [byte]` buffer, or an
+/// assignment, inside a block `e` holds, to a variable `e` didn't
+/// declare.
+pub fn changes_state(prog: &HProgram, e: &HExpr) -> bool {
+    use crate::visit::by_ref::{walk_expr, Node};
+    // The variables `e` declares: changing one of those is local to it.
+    let mut own: std::collections::HashSet<LocalId> = std::collections::HashSet::new();
+    walk_expr(e, &mut |n| match n {
+        Node::Stmt(HStmt { kind: HStmtKind::Let { local, .. } | HStmtKind::IfLet { local, .. }, .. })
+        | Node::Stmt(HStmt { kind: HStmtKind::ForRange { var: Some(local), .. } | HStmtKind::ForArray { var: Some(local), .. }, .. }) => {
+            own.insert(*local);
+        }
+        Node::Expr(HExpr { kind: HExprKind::Lambda(l) | HExprKind::MakeFn(l, _), .. }) => own.extend(l.params.iter().copied()),
+        Node::Expr(HExpr { kind: HExprKind::Inline { binds, .. }, .. }) => own.extend(binds.iter().map(|(l, _)| *l)),
+        _ => {}
+    });
+    let mut found = false;
+    walk_expr(e, &mut |n| {
+        found |= match n {
+            Node::Expr(HExpr { kind: HExprKind::Call(g, args), .. }) => mut_args(prog, *g, args).next().is_some(),
+            // C writing into a `mut [byte]` buffer it was lent.
+            Node::Expr(HExpr { kind: HExprKind::ExternCall(x, args), .. }) => prog.externs.get(*x).is_some_and(|f| {
+                f.params.iter().zip(args).any(|(p, a)| p.kind == CKind::BytesMut && !matches!(a.kind, HExprKind::Local(l) if own.contains(&l)))
+            }),
+            Node::Expr(HExpr {
+                kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _)
+                    | HExprKind::Sort(p, _) | HExprKind::Remove(p, _) | HExprKind::WriteBytes { place: p, .. },
+                ..
+            }) => !own.contains(&p.local),
+            Node::Stmt(HStmt {
+                kind: HStmtKind::Assign { local, .. } | HStmtKind::Compound { local, .. }
+                    | HStmtKind::PlaceSet { place: Place { local, .. }, .. }
+                    | HStmtKind::PlaceCompound { place: Place { local, .. }, .. },
+                ..
+            }) => !own.contains(local),
+            _ => false,
+        };
+    });
+    found
 }
 
 impl HFn {
@@ -644,6 +709,11 @@ pub enum Builtin {
     /// `data.read_le(T, at)` on `[byte]` or `Block[byte]` (ADR 0069): a
     /// value of the expression's type from the bytes at `at`.
     ReadBytes(ByteOrder),
+    /// A std.par call (ADR 0117, `par.rs`): its inputs, then each work
+    /// function, a lambda (`MakeFn`) until `par_lift` makes it a call of
+    /// the function lifted from it, `Call(f, captures)` without the
+    /// arguments the pool supplies; `chunk:` is an `int?`.
+    Par(ParOp),
     /// `xs.repeat(n)`: xs's elements n times over, as for a buffer
     /// `[0].repeat(n)` that C fills (ADR 0042).
     ArrayRepeat,
@@ -667,6 +737,34 @@ pub enum MapOp {
     Keys,
     Values,
     Pairs,
+}
+
+/// Which std.par function a `Builtin::Par` is (ADR 0117). Its arguments:
+/// `Map` and `MapIndexed` `[xs, f]`, `Tabulate` `[n, f]`, `Sum` `[xs]`,
+/// `Reduce` `[xs, identity, combine, chunk]`, `MapReduce` `[xs, identity,
+/// f, combine, chunk]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ParOp {
+    Map,
+    MapIndexed,
+    Tabulate,
+    Sum,
+    Reduce,
+    MapReduce,
+}
+
+impl ParOp {
+    /// The function's name, `par.map`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ParOp::Map => "par.map",
+            ParOp::MapIndexed => "par.map_indexed",
+            ParOp::Tabulate => "par.tabulate",
+            ParOp::Sum => "par.sum",
+            ParOp::Reduce => "par.reduce",
+            ParOp::MapReduce => "par.map_reduce",
+        }
+    }
 }
 
 /// A builtin that runs a lambda on each element of an array.

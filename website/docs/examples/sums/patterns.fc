@@ -1,0 +1,18 @@
+type Todo(id: int, title: str, done: bool = false)
+type Cell = Num(v: int) | Text(s: str)
+
+fn main() {
+    t = Todo(1, "milk")
+    # bare names match by position and list every field; `_` skips one
+    for Todo(id, title, _) in [t, Todo(2, "eggs")] {
+        print(id, title)
+    }
+    # by name, some fields
+    Todo(title: first, done:) = t
+    print(first, done)
+    # tuples of patterns
+    print(match (Num(7), Text("x")) {
+        (Num(id), Text(title)) => "{id} {title}"
+        _ => "?"
+    })
+}

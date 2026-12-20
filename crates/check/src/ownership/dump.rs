@@ -96,7 +96,7 @@ pub fn no_move_reason(f: &HFn, m: &MoveFact) -> String {
         Some(NoMove::Definition) => format!("`{name}` gets a value other than by `let` or assignment"),
         Some(NoMove::Iterated(line)) => format!("the loop at line {line} iterates `{name}`"),
         Some(NoMove::Bound(line)) => format!("line {line} binds a value read from `{name}`"),
-        Some(NoMove::Occurrences) => format!("`{name}` occurs more than once in the statement"),
+        Some(NoMove::Occurrences) => format!("`{name}` occurs more than once in the statement, or in the one holding it"),
         Some(NoMove::Loop) => format!("the use is in a loop `{name}` isn't defined in"),
         Some(NoMove::MutArgument) => format!("`{name}` is given to a `mut` parameter, which changes it in place"),
     }
@@ -136,6 +136,7 @@ pub fn chain_reason(c: &ChainFact) -> String {
     match &c.kept {
         None => format!("{} in one loop: no temporary arrays", chain_steps(c)),
         Some(Kept::Integer) => "ADR 0018's integer fusion takes it".into(),
+        Some(Kept::Start) => "the reduce's starting value changes a variable, so the chain runs first".into(),
         Some(Kept::Stage { stage, why }) => {
             let which = format!("the {} (step {})", op_name(c.stages[*stage]), stage + 1);
             match why {

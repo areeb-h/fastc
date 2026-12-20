@@ -1,0 +1,17 @@
+type Expense(category: str, amount: int)
+
+# `borrow` asks the checker to prove the function only reads the parameter.
+fn total(items: borrow [Expense], category: borrow str) -> int {
+    mut sum = 0
+    for e in items {
+        if e.category == category {
+            sum += e.amount
+        }
+    }
+    sum
+}
+
+fn main() {
+    xs = [Expense("food", 25), Expense("travel", 40), Expense("food", 15)]
+    print(total(xs, "food"))
+}

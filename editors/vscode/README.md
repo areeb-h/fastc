@@ -4,25 +4,42 @@ Open .fc files with native syntax highlighting, bracket matching, comments,
 indentation, and Run / Check commands. The extension uses your installed
 compiler, not a bundled executable.
 
-Install locally from this directory:
+Releases after Fastc v0.2.10 attach the packaged extension,
+`fastc-language.vsix`, with its `.sha256` (and a GitHub build attestation).
+When VS Code's `code` command is on PATH, `scripts/install.sh` prints the
+two commands that download it, check it against its digest and install it;
+it installs nothing itself. From WSL, `code --install-extension` installs it
+on VS Code's WSL side, where the Linux compiler is.
+
+To package it yourself from this directory, with the pinned vsce 3.9 and its
+dependencies from `packaging/package-lock.json` (each checked against its
+integrity hash, no install scripts run), as the release workflow does:
 
 ```sh
-npx --yes @vscode/vsce package
-code --install-extension fastc-language-0.13.0.vsix
+npm ci --prefix packaging --ignore-scripts --omit=optional
+packaging/node_modules/.bin/vsce package
+code --install-extension fastc-language-0.15.0.vsix
 ```
 
-For WSL, install in the remote WSL extension host and set fastc.compilerPath
-to the Linux compiler path if fastc is not on PATH.
+If fastc is in none of the places `auto` searches (below), set
+fastc.compilerPath to the compiler's path.
+
+The extension's version follows Fastc's: each Fastc release ships with an
+extension version of its own, and `test/version.test.js` fails when
+Cargo.toml's version has no `## X.Y.Z (with Fastc A.B.C)` section at the
+top of CHANGELOG.md for package.json's version.
 
 Use the editor Run button or the command palette (Fastc: Run Current File,
 Fastc: Check Current File). Diagnostics appear in the task terminal.
 Use Format Document (Shift+Alt+F on Windows/Linux), or enable editor.formatOnSave for Fastc. Formatting uses a temporary copy of the current buffer, including unsaved changes, and never rewrites the original file directly. Completion and navigation are future work.
 
+Italic, bold or "hand-drawn" looking code comes from your color theme and font, not from this extension: the grammar only names scopes (`comment`, `keyword`, `string`, …) and sets no styles, and its two themes (Carbon and Porcelain) set colors only. To change it, pick another theme or font, or override the style for a scope with `editor.tokenColorCustomizations` (`textMateRules` with `"fontStyle": ""`).
+
 Fastc provides light and dark language file icons. File icon themes may override these icons. Editor defaults are language-specific and can be overridden in user settings.
 
 Compiler diagnostics appear on open and save for the checked file, using the v1 JSON interface. Unsaved edits clear stale diagnostics. Enable `fastc.liveDiagnostics` for debounced checks of unsaved entry buffers (requires a compiler with `check-buffer`). Imported modules are read from disk, from the project's folder (the nearest with `fastc.toml`), so a file in a subfolder resolves its imports as the project's build does; diagnostics in other files are not published. Live checking is opt-in pending validation. Set `fastc.checkOnSave` to false to disable automatic checks. Snippets: `fn`, `type`, `for`, `main`, `fail`, `fnfails`, `fordo`, `ifthen`, `fnexpr`, `iflet`, `forpair`, `test`, `testpanics` (tests are experimental, ADR 0052; `assert` is highlighted).
 
-Compiler selection defaults to `auto`: workspace debug build, release build, then PATH. Explicit compiler paths override discovery. Click Fastc in the status bar to inspect the selected executable. Rebuild the workspace compiler after pulling compiler changes; discovery does not verify binary freshness.
+Compiler selection defaults to `auto`: workspace debug build, release build, then `fastc` on PATH, then `~/.local/bin/fastc` (where the installer puts it; VS Code started from a desktop menu often has a PATH without it). Explicit compiler paths override discovery. Click Fastc in the status bar to inspect the selected executable. Rebuild the workspace compiler after pulling compiler changes; discovery does not verify binary freshness.
 
 Consolidated syntax: `then` and `do` are highlighted; typed failure keywords `fail` / `fails` are highlighted and have snippets.
 Named constructor shorthand `name:` uses the existing punctuation/name grammar;
@@ -46,7 +63,11 @@ In 0.11.0 the `elapsed` snippet measures how long something took with
 std.time's monotonic clock (ADR 0106, experimental). 0.12.0 highlights
 strings as the compiler reads them (`{{` and `}}` are literal braces) and
 PostgreSQL's transaction forms and limits (ADR 0084). 0.13.0 highlights
-`export const` and import aliases (`as`, ADR 0116).
+`export const` and import aliases (`as`, ADR 0116). 0.14.0 is the first
+release attached to Fastc's GitHub releases, and finds a compiler the
+installer put in `~/.local/bin` when it isn't on PATH. 0.15.0 comes with
+Fastc 0.2.12, whose language server no longer reports a missing `main` in
+a project's module files.
 See [CHANGELOG.md](CHANGELOG.md).
 
 ## Current compiler features (experimental)

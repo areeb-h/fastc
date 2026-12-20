@@ -1,0 +1,53 @@
+# Named arguments in any order, and a record spread, are read in the
+# order written: a later argument changing a variable leaves an earlier
+# one's value as it was.
+type Bad(at: int)
+
+fn parse(s: str) -> int fails Bad {
+    if s == "" {
+        fail Bad(0)
+    }
+    return 1
+}
+
+fn f3(xs: [int], k: int, j: int) -> int {
+    return xs.sum() + k + j
+}
+
+fn replace(xs: mut [int]) -> int {
+    xs = [100, 200, 300, 400, 500, 600, 700, 800].map(x => x + 1)
+    return 0
+}
+
+type Box(xs: [int], k: int)
+
+fn main() {
+    mut a = [1, 2, 3].map(x => x + 1)
+    print(f3(k: 0, xs: a, j: replace(a)), a.count())
+    mut b = [1, 2, 3].map(x => x + 1)
+    print(f3(k: 0, xs: b, j: parse("") catch _e {
+        b = b.map(x => x * 10)
+        0
+        }), b)
+    mut c = [1, 2, 3].map(x => x + 1)
+    print(f3(k: 0, xs: c, j: parse("") catch _e {
+        for i in 0..100 {
+            c.push(i)
+        }
+        0
+        }), c.count())
+    mut d = Box(xs: [1, 2, 3].map(x => x + 1), k: 0)
+    e = Box(...d, k: parse("") catch _e {
+        d = Box(xs: [100, 200, 300].map(x => x + 1), k: 1)
+        0
+    })
+    print(e.xs.sum(), d.xs.sum())
+    # The receiver is written first, so it is read first.
+    mut g = Box(xs: [1, 2, 3].map(x => x), k: 0)
+    print(g.total(j: parse("") catch _e {
+        g = Box(xs: [100].map(x => x), k: 1)
+        0
+        }, k: 0), g.k)
+}
+
+fn total(b: Box, k: int, j: int) -> int = b.xs.sum() + k + j

@@ -48,14 +48,23 @@ export fn field(token: str) -> Html = hidden_field(token_name(), token)
 # another key or for another session. The visitor sees why beside the form
 # (`field` is `fc-token`, or "" for another site), sent back with a new
 # token, and nothing has changed.
-export builtin fn read[T: Decode](r: Request, key: Secret[[byte]], session: Secret[str]) -> T fails FormError {
+export builtin fn read[T: Decode](
+    r: Request,
+    key: Secret[[byte]],
+    session: Secret[str]
+) -> T fails FormError {
     allowed(r, key, session)?
     value: T = form(r)?
     value
 }
 
 # `read`, refusing a field whose `writable:` rule refuses `viewer`.
-export builtin fn read_for[T: Data, V](r: Request, key: Secret[[byte]], session: Secret[str], viewer: V) -> T fails FormError {
+export builtin fn read_for[T: Data, V](
+    r: Request,
+    key: Secret[[byte]],
+    session: Secret[str],
+    viewer: V
+) -> T fails FormError {
     allowed(r, key, session)?
     value: T = form_for(r, viewer)?
     value
@@ -67,14 +76,33 @@ export fn allowed(r: Request, key: Secret[[byte]], session: Secret[str]) fails F
     if from_other_site(r) {
         fail FormError(field: "", message: "a form from another site can't do this")
     }
-    sent = form_field(r, token_name()) catch fail FormError(field: token_name(), message: "this form has no token: reload the page and send it again")
-    signed = unsign(key, sent, "fastc.action") catch fail FormError(field: token_name(), message: "this form has expired, or is not from this site: send it again")
+    sent = form_field(
+        r,
+        token_name()
+    ) catch fail FormError(
+        field: token_name(),
+        message: "this form has no token: reload the page and send it again"
+    )
+    signed = unsign(
+        key,
+        sent,
+        "fastc.action"
+    ) catch fail FormError(
+        field: token_name(),
+        message: "this form has expired, or is not from this site: send it again"
+    )
     if not same(signed, bound(key, session)) {
-        fail FormError(field: token_name(), message: "this form was made for another session: send it again")
+        fail FormError(
+            field: token_name(),
+            message: "this form was made for another session: send it again"
+        )
     }
 }
 
 # What a token binds: a MAC of the session, so it names no session. Its
 # key is derived from `key` for this alone, as `sign` derives its own.
 fn bound(key: Secret[[byte]], session: Secret[str]) -> str =
-    hex(hmac_sha256(hmac_sha256(key.reveal(), "fastc.action.session".bytes()), session.reveal().bytes()))
+    hex(hmac_sha256(
+    hmac_sha256(key.reveal(), "fastc.action.session".bytes()),
+    session.reveal().bytes()
+))

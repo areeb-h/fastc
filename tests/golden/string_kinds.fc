@@ -44,7 +44,13 @@ fn main() {
     long = "0123456789".repeat(30)
     mut longer = long
     longer.push("!")
-    print(empty, long.byte_count(), longer.byte_count(), longer.ends_with("9!"), long.ends_with("9"))
+    print(
+        empty,
+        long.byte_count(),
+        longer.byte_count(),
+        longer.ends_with("9!"),
+        long.ends_with("9")
+    )
 
     # Literals: shared, never freed, copied before a push.
     mut lit = "literal"
@@ -62,7 +68,13 @@ fn main() {
     inner = view[10..80]
     mut changed = inner
     changed.push("?")
-    print(view.byte_count(), inner.byte_count(), changed.byte_count(), changed.ends_with("?"), c_len(inner))
+    print(
+        view.byte_count(),
+        inner.byte_count(),
+        changed.byte_count(),
+        changed.ends_with("?"),
+        c_len(inner)
+    )
     print(long[0..3], view[0..4], inner[0..4])
 
     # Growing in a loop: from plain, from a literal, from a view.

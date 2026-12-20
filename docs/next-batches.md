@@ -1,6 +1,6 @@
 # Next batches (after the 2026-12-14 consolidation and 0.2.0)
 
-Status: B0 mostly done (0.6 open), B1 merged to main, B2 done on `claude/b2-output`. Source: zero-knowledge agent trials on v0.1.0-preview.1, reported
+Status (audited 2026-12-20 on v0.2.12): B0 done but the owner's 0.4; B1, B2 and B4 done; B3, B5 and B6 rows marked one by one below. Source: zero-knowledge agent trials on v0.1.0-preview.1, reported
 2026-12-14: a library-catalog web API, the same API served on a port,
 and a version on SQLite; and a third trial of that SQLite app on v0.2.0,
 reported the same day (its release-build crash is 0.5).
@@ -30,20 +30,22 @@ parser's output changes its Fastc port in `compiler/` in the same batch
 | 0.5h | Done 2026-12-16: v0.2.8 published (0f24af7, run 49707175975; 3.82 MB download, 9.24 MB installed, web server 131,360 bytes stripped and 167,584 static, serving), PostgreSQL transactions, row locks and limits (ADR 0084 PG3a–c); C1, resumable frames (ADR 0107); array `first`, `last` and `flatten` (ADR 0108); `[package] entry`, `std.process.env`; std.http, std.fs and package hardening; fixes: RI1 float comparisons, the block check's loop and guard flow, `fastc check` with a broken manifest, the golden suite in the shipped configuration; self-hosting SH4c steps 1–5 and SH4d's first; NB0 slices 5–8. | Release published, docs and site pinned to its footprint |
 | 0.5i | Done 2026-12-16: v0.2.9 published (b4fd124, run 49816426689; 3.83 MB download, 9.27 MB installed, web server 131,360 bytes stripped and 167,584 static, serving), in-place `xs.sort()` and `xs.sort(a..b)` (ADR 0110 A1), grouped module imports (ADR 0111), `--help` and `usage[T]` for `std.process.options()`, std.sqlite confined to its own database, pinned and attested releases with a security workflow, and the C1 cancellation leak of a looped-over `std.memory` block fixed. |
 | 0.5j | Done 2026-12-19: v0.2.10 published (fb1f774, run 50445700306; 3.98 MB download, 9.67 MB installed, web server 135,592 bytes stripped and 175,904 static, serving), module constants, import aliases and typed lambda parameters (ADR 0116), `std.math` and wrapping arithmetic (ADR 0115), bounded HTTP request tasks that park sleeping handlers (ADR 0107 C2), Preview batches 3 and 4 (ADR 0070, ADR 0113), faster calls through large function types (ADR 0008), AArch64 CI, an uncaught error reported by its type unless `Show` and `Log`, and bounded route clash checking. Gate 25/25 on fb1f774; footprint pinned in README, site, installer, llms.txt and agent resources. |
-| 0.6 | Release-only faults: the test runner builds in debug mode, and only one program (`union_padding`) is built in release mode under GCC with AddressSanitizer. Run every golden program that way in CI, and say in the guide that `fastc test --release` exists. | CI stage; guide line |
+| 0.5k | Done 2026-12-19: v0.2.11 published (3d625e9, run 50533565265; 4.07 MB download, 9.90 MB installed, web server 135,592 bytes stripped and 175,904 static, serving; VS Code extension 0.14.0 attached as `fastc-language.vsix` with its digest), batch 5 of Preview: generics, interfaces and function values (ADR 0119), exact-width constants (ADR 0116, amended), numeric loops without bounds and overflow checks after one test, sums in checked blocks and `restrict` after an overlap test (ADR 0118, security-reviewed; its three findings fixed before release), `fastc symbols` for generic functions, release ASan goldens in CI, std.par proposed (ADR 0117), and a function value reading a `mut` parameter holds its copy. Gate 25/25 on 3d625e9; footprint pinned in README, site, installer, llms.txt and agent resources. |
+| 0.5l | Done 2026-12-20: v0.2.12 published (acd215c, run 50567619713; 4.26 MB download, 10.39 MB installed, web server 139,696 bytes stripped and 180,032 static, serving; VS Code extension 0.15.0 attached as `fastc-language.vsix` with its digest), batch 6: std.par P0/P1 parallel loops with the sequential answer (ADR 0117, security-reviewed; its findings fixed before release), operators for user types, Unicode case mapping with `ascii_upper`/`ascii_lower` (ADR 0122), loop nests, masks and element counters (ADR 0124, security-reviewed; both findings fixed before release), interface conformance for types named in bodies, and the batch-6 runtime and tooling items. Gate 25/25 on acd215c; footprint pinned in README, site, installer, llms.txt and agent resources. |
+| 0.6 | Done 2026-12-19: `golden_release_asan` in `crates/cli/tests/golden.rs` (ignored by default) builds every golden program as `fastc run` does, its C and the runtime compiled by `gcc -fsanitize=address -fno-omit-frame-pointer` with a cache of its own, and checks its stdout, exit code and stderr against the same expectations (leaks stay the debug build's check); the security workflow's `release-asan` job runs it on every pull request and on `main`. Locally: 209 runnable programs passed in 127 s on 4 vCPUs (GCC 13.3.0), each binary linking libasan. The guide's Workflow says to run `fastc test --release` before shipping (it existed: ADR 0052). Was: the test runner builds in debug mode, and only one program (`union_padding`) is built in release mode under GCC with AddressSanitizer. Run every golden program that way in CI, and say in the guide that `fastc test --release` exists. | CI stage; guide line |
 
 ## B1. Diagnostics and quick fixes (no language change)
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 1.1 | `main` with parameters says "milestone 2"; point to `std.process`'s `args()`. | Golden diagnostic names `args()` |
-| 1.2 | "invalid or conflicting constructor `Other`" at 1:1: two imported sum types (`NetError`, `SqlError`) share a case name. Point at both imports, name both types, suggest the qualified form (`sqlite.SqlError`). | Golden with two modules |
-| 1.3 | Audit every diagnostic that falls back to line 1, column 1. | List in the batch's notes; each has a real span or says why not |
-| 1.4 | `std.log` refuses `r.method` of a not-loggable `Request` though the field is a `str`. Decide: checker bug (judge the field's type) or a clearer message. | Golden for the chosen behaviour |
-| 1.5 | `fastc check-buffer --help` waits for stdin instead of printing usage. | Prints usage and exits 0 |
-| 1.6 | Guide's common mistakes: `X => fail E` needs a block arm; `catch` binds to the call (`(f() catch _).field`); `/` vs `//`. | Checked examples in `fastc agent` |
-| 1.7 | Checked guide examples for what the trial used without seeing it: `optional catch fail NotFound(...)`, `.header(...)` on `json(...)`, `str.bytes()`, `flatten()` before `.mount()`. | Each in an example with expected output |
-| 1.8 | `catch e => match e { … }` whose arms all end in `continue` is refused ("this `match` gives no value") although the help suggests leaving with `continue`. Accept a `match` whose arms all leave, or reword the help. | Golden for the chosen behaviour |
+| 1.1 | Done 2026-12-14 (816d661c): the error names `process.args()`; golden `err_main_params`. Was: `main` with parameters says "milestone 2"; point to `std.process`'s `args()`. | Golden diagnostic names `args()` |
+| 1.2 | Done 2026-12-14 (816d661c): the clash is reported at the `import`, names both types and suggests importing one as a module (`fs.FsError`); golden `err_ctor_clash`. Was: "invalid or conflicting constructor `Other`" at 1:1: two imported sum types (`NetError`, `SqlError`) share a case name. Point at both imports, name both types, suggest the qualified form (`sqlite.SqlError`). | Golden with two modules |
+| 1.3 | Done 2026-12-14: list in the B1 notes below; the editor's fallbacks were B3.1. Was: Audit every diagnostic that falls back to line 1, column 1. | List in the batch's notes; each has a real span or says why not |
+| 1.4 | Done 2026-12-14 (cfd03ddf): by design (ADR 0063); the help shows the program's own `method = r.method` step; golden `err_log_request`. Was: `std.log` refuses `r.method` of a not-loggable `Request` though the field is a `str`. Decide: checker bug (judge the field's type) or a clearer message. | Golden for the chosen behaviour |
+| 1.5 | Done 2026-12-14 (cfd03ddf): every command answers `--help`/`-h` without reading stdin; unit test in `crates/cli/src/main.rs` over every listed command. Was: `fastc check-buffer --help` waits for stdin instead of printing usage. | Prints usage and exits 0 |
+| 1.6 | Done 2026-12-14 (cfd03ddf): `fastc agent topic mistakes`, one checked program; `guide_programs_check_and_print_what_they_say` in `crates/cli/tests/embedded_examples.rs`. Was: Guide's common mistakes: `X => fail E` needs a block arm; `catch` binds to the call (`(f() catch _).field`); `/` vs `//`. | Checked examples in `fastc agent` |
+| 1.7 | Done 2026-12-14 (cfd03ddf): each form in the same `mistakes` program, run with stated output by the same test. Was: Checked guide examples for what the trial used without seeing it: `optional catch fail NotFound(...)`, `.header(...)` on `json(...)`, `str.bytes()`, `flatten()` before `.mount()`. | Each in an example with expected output |
+| 1.8 | Done 2026-12-14 (cfd03ddf): arms ending in `break` or `continue` count as leaving; goldens `catch_match_leaves` and `err_catch_match_falls`, confirmed on v0.2.11 (2026-12-19). Was: `catch e => match e { … }` whose arms all end in `continue` is refused ("this `match` gives no value") although the help suggests leaving with `continue`. Accept a `match` whose arms all leave, or reword the help. | Golden for the chosen behaviour |
 
 ### B1 notes
 
@@ -68,7 +70,7 @@ error, so a cascade can't return unnoticed.
   - std's "isn't marked `builtin`": a compiler-and-std mismatch, caught by
     the test suite, never by user source.
   - The editor's "Workspace analysis incomplete" at 1:1 and the false "no
-    main" on module files are B3.1.
+    main" on module files are B3.1 (the false "no main" done 2026-12-19).
 - 1.4: by design (ADR 0063: taking a part out of a value that isn't `Log` is
   a named step). The help now shows that step with the program's own path
   (`method = r.method`, then `{method}`). Golden `err_log_request`.
@@ -91,8 +93,8 @@ error, so a cascade can't return unnoticed.
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 2.1 | `print` is block-buffered when stdout is a file, so a server's lines never appear. Line-buffer stdout or flush after each `print`, and add printing to stderr and/or `flush()`. | Runtime test with stdout redirected to a file while the program keeps running; benchmark of a print-heavy program before and after |
-| 2.2 | (Trial on v0.2.1.) `qty=` (an empty form value for a number) panics in `json.decode_form`, so `r.form()` ends a std.http server (exit 101). | Typed error at every field type, fuzzed; golden through `handle` |
+| 2.1 | Done 2026-12-14 (cf304e44, ADR 0081 as amended): destination-aware output; `crates/cli/tests/print_output.rs`, `bench/output`. Was: `print` is block-buffered when stdout is a file, so a server's lines never appear. Line-buffer stdout or flush after each `print`, and add printing to stderr and/or `flush()`. | Runtime test with stdout redirected to a file while the program keeps running; benchmark of a print-heavy program before and after |
+| 2.2 | Done 2026-12-14 (cf304e44, released in v0.2.2): typed error naming the field; golden `form_empty_fields`. Was: (Trial on v0.2.1.) `qty=` (an empty form value for a number) panics in `json.decode_form`, so `r.form()` ends a std.http server (exit 101). | Typed error at every field type, fuzzed; golden through `handle` |
 
 Done. 2.1 per ADR 0081 as amended: line buffering (the first fix, 6 to
 13 times slower for bulk output) was replaced before release by
@@ -115,12 +117,12 @@ a v0.2.0 or v0.2.1 server that reads a form with a number field.
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 3.1 | Module files show a false "entry module has no main function" at 1:1. Check the project's entry and report diagnostics per file, or treat a file with exports and no `main` as a module. | Two-file project: no squiggle on the module, a real error still shown |
-| 3.2 | The release workflow builds the `.vsix` and attaches it with its checksum; the extension's `auto` compiler search also tries `~/.local/bin/fastc`; the installer prints the `code --install-extension` line when `code` exists (from WSL it installs into the WSL side). | A clean VS Code install in two commands; extension unit test for the search |
-| 3.3 | The extension version follows each release automatically (bumped to 0.8.0 by hand for 0.2.0). | Workflow or check fails on a stale version |
-| 3.4 | `fastc fmt` wraps lines past about 100 columns: sum types one case per line (`|`), call arguments, parameters, record fields, maps; never after `=` or before an operator; short guards stay on one line. | Idempotent on every example; golden tests |
-| 3.5 | Owner: a Marketplace / Open VSX publisher token as a repository secret, so releases publish the extension and VS Code updates it. | Extension installs from inside VS Code |
-| 3.6 | Note in the extension README that italic or "hand-drawn" code comes from the theme and font, not the grammar (no styles are set). | Note present |
+| 3.1 | Done 2026-12-19: `fastc check`/`check-buffer` ask for `main` only of a file that declares it, a project's `main.fc` or a file exporting nothing (7ecf607b, v0.2.7); the language server checks each open file in its module graph and never asks for `main`. Tested by `language_server_reports_module_files_without_a_false_main_error` (two-file project over `fastc lsp`: no diagnostic on the module, a real error reported on the module at its span, none on the entry) and `check_of_a_library_file_needs_no_main` in `crates/cli/tests/editor_buffer.rs`. Left: the server's "Workspace analysis incomplete" fallback when a graph can't be loaded at all is still at 1:1. Was: Module files show a false "entry module has no main function" at 1:1. Check the project's entry and report diagnostics per file, or treat a file with exports and no `main` as a module. | Two-file project: no squiggle on the module, a real error still shown |
+| 3.2 | Done 2026-12-19, not yet exercised by a release: `distribution.yml`'s `vscode` job runs the extension's tests and packages `fastc-language.vsix` with vsce 3.9.2 from `editors/vscode/packaging/package-lock.json` (`npm ci --ignore-scripts`, Node 22.23.5, `actions/setup-node` pinned by SHA); `publish` checks its `.sha256`, attests it with the archive and attaches both. `auto` tries `~/.local/bin/fastc` when no `fastc` is on PATH (`test/compiler.test.js`). With `code` on PATH the installer prints the download-check-install commands (and the WSL note) and installs nothing. Was: the release workflow builds the `.vsix` and attaches it with its checksum; the extension's `auto` compiler search also tries `~/.local/bin/fastc`; the installer prints the `code --install-extension` line when `code` exists (from WSL it installs into the WSL side). | A clean VS Code install in two commands; extension unit test for the search |
+| 3.3 | Done 2026-12-19: `editors/vscode/test/version.test.js` (gate's editor stage and the release workflow before packaging) fails unless CHANGELOG.md's newest `## X.Y.Z (with Fastc A.B.C)` names package.json's version and Cargo.toml's workspace version, and the README installs `fastc-language-X.Y.Z.vsix`. The bump stays by hand, checked. Was: the extension version follows each release automatically (bumped to 0.8.0 by hand for 0.2.0). | Workflow or check fails on a stale version |
+| 3.4 | Done 2026-12-19: `fastc fmt` wraps a line whose code passes 100 characters, one place a pass until nothing changes: a sum type's cases one a line (`|`), a method chain one call a line (`.`), the outermost call argument, parameter, record field, tuple or list group one element a line; never after `=` or before an operator, so guards and conditions stay on one line. Maps aren't wrapped (a line end inside braces ends a statement). Idempotent on all 785 repository sources; `crates/syntax/tests/fmt_constructs.rs` B3.4 tests; self-hosted formatter identical (`tests/self-host/fmt/wrapping.fc`, `scripts/self-host-fmt.sh`); the gate's formatting set and `examples/recipes` reformatted, goldens and embedded recipes pass. | Idempotent on every example; golden tests |
+| 3.5 | Open (2026-12-19, owner): a Marketplace / Open VSX publisher token as a repository secret, so releases publish the extension and VS Code updates it. | Extension installs from inside VS Code |
+| 3.6 | Done 2026-12-19: `editors/vscode/README.md` says it, with the `editor.tokenColorCustomizations` override; `editors/vscode/test/styles.test.js` checks the note and that the grammar and both bundled themes set no `fontStyle`. Was: Note in the extension README that italic or "hand-drawn" code comes from the theme and font, not the grammar (no styles are set). | Note present |
 
 ## B4. Projects with folders
 
@@ -134,9 +136,9 @@ a v0.2.0 or v0.2.1 server that reads a form with a number field.
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 5.1 | A "small app path" at the top of the guide (HTTP, JSON, SQLite, modules, tests); ownership, regions and layouts marked as skippable for apps. | A trial agent reads the path, not the whole guide |
+| 5.1 | Done 2026-12-19: the guide's first section (`fastc agent topic start`) opens with the small app path: recipe `library_api`, then the `syntax`, `tests`, `mistakes`, `logging` and `boundaries` topics, modules, std docs and `fastc symbols . --json`, and what apps can skip (`borrow`/`mut` parameters, `region`, `std.memory`, layouts, `explain resources`, `extern`). Checked by `the_small_app_path_opens_the_guide_and_names_what_exists` (`crates/cli/src/info_cli.rs`): every topic, recipe and std module it names exists. Whether a trial agent reads only the path needs the next trial. Was: A "small app path" at the top of the guide (HTTP, JSON, SQLite, modules, tests); ownership, regions and layouts marked as skippable for apps. | A trial agent reads the path, not the whole guide |
 | 5.2 | Done 2026-12-15. `library_api` and `cli_options` read `--port` with `process.options()` (default 8080); `todo_server` reads `--port`, else `PORT`, else 8080, and refuses a port that isn't a number instead of falling back to 8080; the guide's `serve` examples take `o.port`. | Examples and guide updated |
-| 5.3 | Website "agent trials" facts: add trials 2 and 3 (model and time from the owner). | Facts on the site with their dates |
+| 5.3 | Open (2026-12-19, owner): website "agent trials" facts: add trials 2 and 3 (model and time from the owner). | Facts on the site with their dates |
 
 ## B6. Language and API (one ADR each, from 0081)
 
@@ -151,18 +153,51 @@ after where speed is claimed.
 | 6.2 | Replaced by [ADR 0083](adr/0083-native-data.md) (accepted; DB1 implemented, experimental): `sql { … }` blocks with `$x` bound parameters, not `{x}` holes in string literals | `{x}` splices text everywhere else in Fastc; binding needs its own syntax |
 | 6.3 | Replaced by [ADR 0083](adr/0083-native-data.md): rows decoded into records by column name (DB1, experimental: `one`, `maybe`, `all`), checked against the migrations when compiling (DB3, experimental: `[database.NAME]`, `fastc explain sql`, `require_schema`) | Errors name the column; no hand decoding of `[[Value]]` |
 | 6.4 | Done 2026-12-15 (ADR 0108): `.first()` and `.last()` on arrays, giving `T?` (refused on `[T?]`); `flatten()` on `[[T]]`, route tables keeping std.http's | The v0.2.0 trial looked for both |
-| 6.6 | Qualified patterns: `sql.Engine(code, message)` in `match` | Today only the construction is qualified, so a case clash (B1.2) can't be matched by module |
-| 6.7 | Unicode case mapping for `upper()` and `lower()` | `"straße émile".upper()` gives `STRAßE éMILE` today (ASCII only) |
-| 6.8 | A message for stack overflow in release builds | 10 million nested calls end in a bare SIGSEGV; debug builds name the overflow |
-| 6.9 | `fastc symbols` over a whole project | Today it takes one file |
+| 6.6 | Done 2026-12-19 (ADR 0116 amendment, experimental): `shapes.Circle(r)`, `f.Missing(name:)`, `net.Denied` / `fs.Denied(path:)` in one error set; Rust parser, self-hosted parser (`tests/self-host/parser/qualified_patterns.frag`), checker, guide; goldens `patterns_qualified`, `err_patterns_qualified`. ADR 0116 had already made bare names match an imported module's variants. Was: Qualified patterns: `sql.Engine(code, message)` in `match` | Today only the construction is qualified, so a case clash (B1.2) can't be matched by module |
+| 6.7 | Done 2026-12-19 ([ADR 0122](adr/0122-unicode-case-mapping.md)): `upper()` and `lower()` follow Unicode 15.1's full case conversion with Final_Sigma and no locale (`"straße émile".upper()` is `STRASSE ÉMILE`), 6.2 KB of generated tables, ASCII in one vectorized loop; `ascii_lower()` and `ascii_upper()` (experimental) keep ASCII mapping, and std.http uses them, so its behaviour is unchanged. Was: `STRAßE éMILE` (ASCII only) | `scripts/check-case-mapping.py` (7,072,391 conversions equal to Python 3.13's), golden `unicode_case`, self-hosted checker comparison |
+| 6.8 | Done 2026-12-19: release and `--fast` builds print `panic: stack overflow` and exit 101 after the pending stdout lines (runtime/src/stack.c: an alternate signal stack and a SIGSEGV/SIGBUS handler that compares the fault address with the faulting stack pointer, `write(2)` only); other faults print a line and keep their default action; forked std.http workers inherit it; `fastc test` names the overflow in debug (AddressSanitizer) and release. Was: 10 million nested calls end in a bare SIGSEGV | `crates/cli/tests/stack_overflow.rs`, runtime `test_stack_guard` (overflow, wild pointer, kill); startup about 0.3 µs (3 system calls), Hello World +272 bytes unstripped, same stripped size |
+| 6.9 | Done 2026-12-19 (experimental): `fastc symbols DIR --json` or `fastc symbols fastc.toml --json` lists every module's own declarations under `modules` (`module`, `file`, `revision`, then the v1 members), errors once each; a module file alone gives its own (it was refused). docs/formats.md; `symbols_over_a_project_lists_every_module` in `crates/cli/tests/editor_buffer.rs`. | Was: today it takes one file |
 | 6.10 | Done 2026-12-16: `std.process.options()` (ADR 0099) reads `--port 9000` and `--port=9000`, typed values with defaults, refuses unknown options naming them, and answers `--help` with usage text made from the record (`usage[T]`, ADR 0099 amendment) | A trial wrote its own parser: `json.decode_form` over `args()` ignores unknown names and needs its own pairing loop |
-| 6.11 | A `json(check:)` refusal names no field (`field: ""`), so a form error can't say which input was wrong | The check names the field it refuses, or field-level checks |
-| 6.12 | A panic in one request handler ends the whole std.http server | Answer that request with a 500, log the panic, keep serving; design with ADR 0048 workers |
+| 6.11 | Done 2026-12-19 (ADR 0062 amendment): a check may give std.json's `Refusal(field:, message:)`; the `JsonError` names that field, at the value sent for it; golden `json_check_field` (form through `handle`, JSON, `decode_form`, a `str` check beside it), `err_sealed` help. Was: A `json(check:)` refusal names no field (`field: ""`), so a form error can't say which input was wrong | The check names the field it refuses, or field-level checks |
+| 6.12 | Slice P1 done 2026-12-19 ([ADR 0121](adr/0121-http-handler-panics.md)): a panic, or a release build's stack overflow, while a request is handled answers it 500 (`connection: close`; nothing when an earlier answer is still unsent) before the process ends; the panic is logged as before and `serve(routes: …)`/`serve_workers` restart the worker at once. Planned: P2 supervising a one-process `serve(l, handler)`, P3 recovering in the process once a request's memory and handles can be abandoned soundly. Was: a panic in one request handler ends the whole std.http server | `std_http` `a_panicking_request_is_answered_500_before_the_process_ends`, `std_http_tasks` `a_handler_panicking_after_a_sleep_is_answered_500`, `std_http_workers` panics test |
 | 6.13 | Done 2026-12-14 by ADR 0082: the help after "a `catch` handler is one expression" suggested `catch e => return report(e)`, refused in a function returning nothing. `catch e => { … }` now says "a `catch` handler after `=>` is one expression, not a block" and points to `catch e { … }` | The suggestion checks where it is given |
 | 6.14 | Done 2026-12-14, released in v0.2.3: ADR 0082 byte literals, `catch e { … }` blocks and jumps in `match` arms (experimental), std.json and the self-hosted lexer and parser rewritten with them; fixed `_ if x == n => …` failing to parse | Self-host comparisons identical; goldens; no emitted-C or timing change |
-| 6.5 | Long string literals across lines. For SQL, [ADR 0083](adr/0083-native-data.md)'s `sql { … }` blocks span lines; other long text keeps raw strings | Must not weaken the rule that an expression doesn't continue onto the next line; self-host lexer |
+| 6.5 | Open (2026-12-19): not started; B3.4's formatter leaves long strings on one line. Long string literals across lines. For SQL, [ADR 0083](adr/0083-native-data.md)'s `sql { … }` blocks span lines; other long text keeps raw strings | Must not weaken the rule that an expression doesn't continue onto the next line; self-host lexer |
+
+## B7. A better `fastc.toml` (owner decision 2026-12-19)
+
+The manifest stays TOML (ADR 0051's subset, parsed by fastc itself, no
+dependency); a manifest written in Fastc syntax was considered and set
+aside, since TOML keeps outside tooling and familiarity and the tooling
+below gives typed errors, completion and validation. Planned for the
+batch after batch 6; nothing here is implemented yet.
+
+| # | Item | Done when |
+| --- | --- | --- |
+| 7.1 | Typed manifest checks with compiler-quality errors: the parser keeps every key's and value's position; unknown keys get "did you mean" and the table's keys; values name what is allowed (`engine` must be "sqlite" or "postgres"); duplicate databases, a `git` dependency without `rev`, a `rev` that isn't a commit, a `path` outside the project and a missing `entry` are refused | Each refusal has a test with its span and help text |
+| 7.2 | `fastc check` reports manifest diagnostics in the same `--json-v1` format as code, and the language server shows them in `fastc.toml` | `editor_buffer.rs` and extension tests show a squiggle on a bad key |
+| 7.3 | A JSON Schema for `fastc.toml` (`fastc.schema.json`), published with each release and on the site, so Taplo / Even Better TOML give completion, hover docs and validation; `fastc init` writes the `#:schema` line | The schema accepts every example project and refuses the 7.1 cases; a test keeps it in step with the parser |
+| 7.4 | The accepted TOML subset documented in `docs/formats.md`; anything outside it (dates, floats, multi-line strings, dotted keys) is refused with an error saying so, never misread | A test per refused construct |
+| 7.5 | `fastc explain project [--json]`: the entry, each dependency with its pinned commit, the databases and the log defaults the manifest resolves to | Golden output for an example project, text and JSON |
+| 7.6 | `fastc add`, `update` and `init` keep comments, order and spacing and write keys in a canonical order; `fastc fmt fastc.toml` normalizes a manifest | Round-trip tests on commented manifests |
+| 7.7 | `fastc check` reports a dependency in the manifest but not the lockfile, and the reverse | Tests for both directions |
+| 7.8 | A version in the schema (the release's), so future manifest changes give migration messages instead of unknown-key errors | A test with a future key naming the release that adds it |
+
+## B8. Numeric code, from a downstream trial of 0.2.12 (2026-12-20)
+
+A quantum-simulation library moved to 0.2.12: std.par made noisy
+10-qubit gates 3–4× faster and operators replaced `add(mul(a, b), …)`;
+eigenvectors went from 729 to 647 ms (C 590, Rust 574). Its findings for
+the language, besides the loop-nest build failure fixed separately:
+
+| # | Item | Done when |
+| --- | --- | --- |
+| 8.1 | More threads can be slower: a 20-qubit gate pass takes 72 ms on 3 threads and 110 ms on the default 6 (probably memory bandwidth, unconfirmed). Measure it, then decide between a per-call thread limit (`par.map(xs, f, threads: 3)`), a smaller default for memory-bound calls, and std.par P2's in-place forms, which avoid the copy | A benchmark of the case, the cause measured, and one ADR 0117 amendment |
+| 8.2 | Generic number types: operator functions can't be generic, and interfaces have no `Self`, so generic code can't make a constant such as `4.0` in its own type | An ADR choosing between `Self` in interfaces, generic operator functions and conversion functions (`T.from_float(4.0)`), with rejection cases |
+| 8.3 | std.par workers can't read nested arrays (`[[float]]`), which keeps an eigensolver on one core | Nested arrays of plain values readable in workers (ADR 0117 P2 or later), with the race and leak tests of P0/P1 |
 
 ## Order
 
 B0 first, then B1 and B2 (the trials' sharpest problems), B3, B4, B5,
-then B6, whose ADRs can be drafted while B1–B5 land.
+then B6, whose ADRs can be drafted while B1–B5 land. B7 comes in the
+batch after batch 6, starting with 7.1, 7.2 and 7.3.

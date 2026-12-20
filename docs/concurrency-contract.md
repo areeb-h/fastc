@@ -4,6 +4,8 @@ The design that implements this contract is accepted in [ADR 0107](adr/0107-stru
 
 Status: execution-effect analysis and source declaration syntax development-validated at d3023e8. Research-only generated frames/scheduler cover repeated suspension, contextual managed ownership and terminal typed errors (M10.41). M10.42 connects an opt-in source sleep binding, sync contracts and bounded call fusion to that scheduler. Since ADR 0107's slice C1 (2026-12-15) production builds lower every function that can reach std.time's `sleep` to a stackless frame with one root task (`crates/emit_c/src/frame.rs`); since C2's first part (2026-12-17, ADR 0107's *C2 implementation record*) a std.http handler that sleeps runs as a request task, parked while it waits so its worker serves others, cancelled when its client goes away or its deadline passes. The engineering branch bounds each worker's parked handlers and reserves each request's sequential frame chain before dispatch. A parked handler reaching its deadline is cancelled and gets a best-effort 504. Nested budgets, background closes, suspending I/O and stable concurrency primitives remain pending.
 
+Data parallelism over arrays (`std.par`, ADR 0064 section 7) is designed in [ADR 0117](adr/0117-std-par.md), accepted for P0–P2 on 2026-12-19, with P0 and P1 implemented (experimental): a module of functions, not syntax, whose workers have no effects and never change a reference count another thread can reach.
+
 ## Semantics
 
 Functions have one source-level calling convention: no mandatory async/await

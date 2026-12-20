@@ -165,6 +165,7 @@ program), and refusing it would break nothing while gaining nothing.
 imported by name belongs to the importing module's scope and is a value
 as a function declared there is. Function values themselves are
 experimental (`function_values`), so that part follows their level.
+(Preview since 2026-12-19, ADR 0119.)
 
 ### 8. Sealed, opaque and literal types across modules
 
@@ -281,6 +282,12 @@ ADR 0070 section 4 tied `symbols`' promotion to "module support
 `symbols` stays experimental for its own reasons (its two error codes
 untested, standalone files only); reading module programs is its own
 decision.
+
+Update 2026-12-19 (docs/next-batches.md 6.9): `symbols` now reads a
+module file (its own declarations, checked with its imports) and a whole
+project (a folder or its `fastc.toml`, every module); only `--calls` and
+`--related-types` still answer `FC_SYMBOLS_MODULES_UNSUPPORTED`. It stays
+experimental.
 
 ## Exit checks
 

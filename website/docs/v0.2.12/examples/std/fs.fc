@@ -1,0 +1,25 @@
+# docs: run | Write a file, read it back, ask what is at a path, and handle a missing file.
+import std.fs
+import std.fs.{FsError}
+
+fn main() fails FsError {
+    path = "/tmp/fastc-docs-example.txt"
+    fs.write_text(path, "first line\nsecond line\n")?
+    text = fs.read_text(path)?
+    print(text.lines().count(), "lines,", fs.read(path)?.count(), "bytes")
+    print(fs.exists(path), fs.exists("/no/such/file"))
+    kind = match fs.entry("/tmp")? {
+        RegularFile => "a file"
+        Directory => "a folder"
+        _ => "something else"
+    }
+    print("/tmp is", kind)
+    missing = fs.read_text("/no/such/file") catch e {
+        print("failed:", fs.describe(e), "(errno {fs.code(e)})")
+        match e {
+            NotFound(path: p) => "missing {p}"
+            _ => "other"
+        }
+    }
+    print(missing)
+}

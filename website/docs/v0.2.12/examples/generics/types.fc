@@ -1,0 +1,17 @@
+type Page[T](items: [T] = [], next: int? = none)
+
+type Tree[T] = Leaf | Node(children: [Tree[T]], value: T)
+
+fn size[T](t: Tree[T]) -> int {
+    match t {
+        Leaf => 0
+        Node(children, _) => 1 + children.map(c => size(c)).sum()
+    }
+}
+
+fn main() {
+    p = Page(items: ["a", "b"])
+    empty: Page[int] = Page()
+    t = Node(children: [Node(children: [], value: 2), Leaf], value: 1)
+    print(p.items.count(), empty.items.count(), size(t))
+}

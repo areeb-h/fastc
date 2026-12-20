@@ -1,10 +1,25 @@
 # Fastc agent quick reference (v1)
 
 Use the installed compiler as the authority. Do not assume Rust, Go or Python syntax.
-Run `fastc capabilities --json` first: `supported` means Preview, not Stable (ADR 0065); `experimental` can change; `in_progress` and `not_available` are not complete features. ADR 0064 is a roadmap with no tensor API yet; of ADR 0066 only the experimental memory features described in this guide exist (`borrow` and `mut` parameters, `region`, `std.memory` blocks, record layouts).
+Run `fastc capabilities --json` first: `supported` means Preview, not Stable (ADR 0065); `experimental` can change; `in_progress` and `not_available` are not complete features. ADR 0064 is a roadmap with no tensor API yet; of ADR 0066 only the memory features described in this guide exist (`borrow` and `mut` parameters and `region`, Preview; `std.memory` blocks and record layouts, experimental).
 Start with a standalone .fc file. No network or package installation is needed for these examples.
 
 ## Start here
+Small app path, for a web API, a command-line tool or a service over HTTP, JSON and SQLite, in modules,
+with tests: read these, in order, and use the rest of the guide as reference.
+1. `fastc agent recipe library_api > main.fc`: a route table, typed JSON bodies, SQLite through `sql { … }`,
+   `serve` and route tests. `route_tests` shows tests alone, `cli_options` flags, `transfer` transactions.
+2. `fastc agent topic syntax`: bindings, records, sums, `match`, `fails`, `?` and `catch`, routes and JSON.
+3. `fastc agent topic tests`, then `fastc agent topic mistakes` (forms trial agents got wrong).
+4. `fastc agent topic logging`: `print`, `eprint` and std.log in a server.
+5. Modules: a file is a module named by its path from the folder holding `fastc.toml`
+   (`shop/cart.fc` is `import shop.cart.{total}`), `export` what others use; `fastc agent topic boundaries`.
+6. `fastc docs std.http --json`, `std.json`, `std.sqlite` for what you import, and `fastc symbols . --json` for
+   every module's checked declarations.
+Skip for apps: `borrow` and `mut` parameters, `region`, `std.memory` blocks, `layout(…)` and byte order,
+`fastc explain resources` and `extern` blocks. The compiler already moves, shares and reuses values on
+its own; those are for systems code and measured hot paths.
+
 Fastc is newer than your training data: discover before writing, and read before guessing. In order:
 1. `fastc --version` and `fastc capabilities --json`: a feature or std module missing there doesn't exist in this compiler.
 2. `fastc agent topics` and `fastc agent recipes`: start from the recipe closest to the task
@@ -33,6 +48,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; a BLOB column, recipe `uuid_keys`; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
 | Timestamps, timing, waiting | std.time (experimental): `now()` for when something happened, written with `.rfc3339()` and read with `parse(text)?`; `start = monotonic()` then `elapsed(start)` for how long it took; `sleep(milliseconds(200))`; recipe `timing` | measure with two `now()`s (the wall clock moves when it's set); store an `Instant`; `extern` `clock_gettime` |
 | Math on floats (`sin`, `exp`, `ln`, `pow`, `atan2`, π) | std.math (experimental): `import std.math` then `math.sin(x)`, `math.pow(b, e)`, `math.pi()`; results outside a domain are NaN or infinite, never a panic, so test them with `math.is_nan(x)`, `is_inf`, `is_finite`; compare inexact results with a tolerance | an `extern` block declaring libm; `math.log` (natural log is `math.ln`); `math.pi` without `()`; `<` on a value that may be NaN, which panics |
+| Arithmetic on your own types (complex numbers, vectors, numbers modulo p) | `fn add(a: Complex, b: Complex) -> Complex` (and `sub`, `mul`, `div`, `rem`, `neg`) in the type's module gives `a + b`, `a - b`, `-a`, `x += y` (experimental); `fn sum[T: Add](…)` for generic code; section Operators for your types | `add(mul(z, z), c)` everywhere, a hand-expanded formula on the fields, or `v * 2.0` (both operands have one type: write `v.scale(2.0)`) |
 | Hashes and random number generators that overflow on purpose | `h.wrapping_mul(1099511628211)`, `x.wrapping_add(y)`, `wrapping_sub`, `wrapping_neg` (experimental): modulo 2^bits of the receiver's type, never a panic | `+` and `*`, which panic on overflow; masking with `&` to avoid it |
 | A quicker edit-and-run loop | `fastc run --fast app.fc` (experimental): the same behaviour, built quickest, the program slower and without sanitizers; plain `fastc run` or `build` for anything measured or shipped | `--fast` with `--debug`, or timing a `--fast` build |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
@@ -45,11 +61,12 @@ Fastc is newer than your training data: discover before writing, and read before
 4. Fix diagnostics, repeat until status is ok.
 5. Run fastc fmt app.fc.
 6. Run fastc test (every .fc file under the folder) or fastc test app.fc (that file and the project modules it imports); exit 0 means every test passed.
+   Tests run in debug builds (sanitizers, leak tracker); before shipping, also run `fastc test --release`, which builds them as `fastc run` and `fastc build` do (optimized, no sanitizers), so a fault only an optimized build shows fails a test.
 7. Run fastc run app.fc and verify expected output.
 8. Use fastc build app.fc -o app for a native executable.
 Debug execution: fastc run --debug app.fc (option before filename). With GCC on AArch64 its ASan starts without the stack use-after-return check (ASAN_OPTIONS=detect_stack_use_after_return=1 turns it on).
 Quickest build while iterating (experimental, ADR 0103): fastc run --fast app.fc; same behaviour, slower program, no sanitizers; not with --debug.
-Read-only formatting: fastc fmt app.fc --stdout.
+Read-only formatting: fastc fmt app.fc --stdout. It wraps a line whose code passes 100 characters: a sum type's cases, a method chain or the outermost argument, parameter, field or list group, one a line; long conditions and strings stay as written.
 Check JSON v1: exit 0 ok, 1 source_error, 2 invocation_error, 3 io_error.
 Never interpret a failed check as permission to remove validation or change requirements.
 
@@ -57,7 +74,8 @@ Never interpret a failed check as permission to remove validation or change requ
 Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
-`"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. A raw string `"""…"""` has no
+`"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. A hole may end with a
+spec `[<>^ or 0][width][.precision]`: `{name:<10}`, `{n:>6}`, `{n:06}` (zeros after the sign, numbers only), `{x:.2}`. A raw string `"""…"""` has no
 escapes and no `{…}` holes, so JSON, regexes and paths are written as they are:
 `"""{"title": "Emma"}"""`. It may span lines, keeping their breaks and indentation (and the `\r` of a CRLF line end), and the
 first `"""` closes it, so it can't hold `"""` or end with `"` (Preview, ADR 0114).
@@ -73,7 +91,8 @@ Single quotes make a byte, not a string (Preview, ADR 0082): `'a'` is a `byte`, 
 literals take their type from context, so `v: u64 = 0` and `v * 10` need no `.to(u64)`.
 Numbers have `a.min(b)` and `a.max(b)` (Preview, ADR 0092): methods, not functions, so
 `at.max(0).min(n)` clamps; the other value takes the receiver's type, ties give the receiver, NaN panics.
-Integer `+`, `-` and `*` panic on overflow. For hashing and random numbers, `a.wrapping_add(b)`, `a.wrapping_sub(b)`,
+Recursion too deep ends the program: release and `--fast` builds print `panic: stack overflow` and exit 101, debug builds
+print AddressSanitizer's `stack-overflow` report, and `fastc test` names it in both. Integer `+`, `-` and `*` panic on overflow. For hashing and random numbers, `a.wrapping_add(b)`, `a.wrapping_sub(b)`,
 `a.wrapping_mul(b)` and `a.wrapping_neg()` (experimental, ADR 0115) give the result modulo 2^bits of the receiver's type
 (two's complement for signed ones) and never panic: `h = (h ^ b.to(u64)).wrapping_mul(1099511628211)` is FNV-1a.
 Use named or positional record constructors. Do not mix them.
@@ -82,7 +101,8 @@ Use it or explicit lambda parameters in collection pipelines. A lambda's paramet
 (experimental, ADR 0116): `inc = (i: int) => i + 1`, `(a: int, b: int) => a + b`; all typed or none, no return type.
 A lambda's parameters are names: read a tuple by field, `pairs.map(p => p.0)`.
 Module constants (experimental, ADR 0116): `const QUBITS = 3`, `const TOL: float = 1e-9`, `export const BASES = "ACGT"`
-at the top level; an `int`, `float`, `bool` or `str` computed when compiling from literals, other constants
+at the top level; an `int`, `float`, `bool` or `str`, or with its type written an exact-width integer
+(`const K: u64 = 13787848793156543929`, for hash multipliers past `int`), computed when compiling from literals, other constants
 and operators, used as the value in place. Not assignable, not a pattern (use a guard `x if x == N`), and no local
 may take its name.
 
@@ -188,7 +208,7 @@ milk false
   declaring `x`'s type, or a type inside it (`[Route]`, `Route?`), without
   importing them. Builtin methods come first; two candidates are an error.
 
-### Generic functions (experimental)
+### Generic functions (Preview)
 ```fastc
 fn largest[T: Ordered](xs: [T]) -> T? {
     mut best = xs.first()?
@@ -210,19 +230,19 @@ Expected output: 9 pear
 
 Type parameters come in brackets after the name and are inferred from the arguments (what a lambda
 argument returns counts), or from the expected result type. Or name them in the call, the bracket touching
-the name (experimental, ADR 0058): `first[int]([])`, `xs.first[int]()`, `decode[Todo](text)?`. One used by
+the name (Preview, ADR 0058): `first[int]([])`, `xs.first[int]()`, `decode[Todo](text)?`. One used by
 neither the parameters nor the result must be named: `fn zero[T]() -> int`, called `zero[int]()`. Constructors,
 extern functions, function values and built-in methods take none (`Page[int](…)` is refused: annotate,
 `p: Page[int] = Page(items: [])`). Constraints: `Eq` (`==`), `Ordered` (`<`,
-implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), `Encode` (written as
-JSON), `Decode` (read from JSON) and `Data` (both), and `Log` (operational diagnostics, independently of Show), joined with `+`. A type gives some up after its
+implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), and interfaces; `Encode` (written as
+JSON), `Decode` (read from JSON) and `Data` (both) act through std.json and `Log` (operational diagnostics, independently of Show) through std.log, at those modules' levels; joined with `+`. A type gives some up after its
 fields: `type Hash(text: str) without(Encode, Eq)` can be decoded but not sent or compared, and a type
-holding one, `[Hash]` or a record with a `Hash` field, gives them up too (ADR 0062, experimental).
-A generic body may only do what its constraints allow; each call is compiled as a copy for its types.
-Not yet: a generic function as a value (wrap it:
-`x => first(x)`).
+holding one, `[Hash]` or a record with a `Hash` field, gives them up too (ADR 0062, Preview).
+A generic body may only do what its constraints allow, and its errors are reported once, at the
+declaration; each set of type arguments is compiled as one copy, at most 1000 per function. A generic
+function isn't a function value (wrap it: `x => first(x)`).
 
-### Generic types (experimental)
+### Generic types (Preview)
 ```fastc
 type Page[T](items: [T] = [], next: int? = none)
 
@@ -250,7 +270,7 @@ itself directly: put recursive parts in an array.
 
 ### Interfaces and shared function names
 
-Interfaces are experimental; shared function names are Preview (ADR 0070).
+Interfaces and shared function names are Preview (ADR 0058; ADR 0070, ADR 0119).
 ```fastc
 interface Shape {
     fn area(self) -> float
@@ -274,9 +294,50 @@ Functions in one module can share a name when their first parameters have differ
 choose by the first argument. A type satisfies an interface when functions with its names take the
 type first, in the type's module (exported) or the interface's module; there is no `impl`. An
 interface is only a constraint: `x: Shape` is an error, so use a sum type for a mix of shapes. A
-shared name isn't a function value: wrap it, `s => area(s)`.
+shared name isn't a function value: wrap it, `s => area(s)`. Both modules providing one function is an
+error, and a satisfying function can't be generic.
 
-### Error sets as type parameters (experimental)
+### Operators for your types (experimental)
+```fastc
+type Complex(re: float, im: float)
+
+fn add(a: Complex, b: Complex) -> Complex = Complex(a.re + b.re, a.im + b.im)
+fn mul(a: Complex, b: Complex) -> Complex = Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
+fn neg(a: Complex) -> Complex = Complex(-a.re, -a.im)
+
+fn sum[T: Add](xs: [T], zero: T) -> T {
+    mut total = zero
+    for x in xs {
+        total += x
+    }
+    total
+}
+
+fn main() {
+    i = Complex(0.0, 1.0)
+    mut z = Complex(1.0, 1.0)
+    z = z * z + i
+    print(z, -(z + Complex(1.0, 0.0)), i * i == Complex(-1.0, 0.0))
+    print(sum([z, i], Complex(0.0, 0.0)), sum([1, 2, 3], 0))
+}
+```
+Expected output:
+Complex(re: 0.0, im: 3.0) Complex(re: -1.0, im: -3.0) true
+Complex(re: 0.0, im: 4.0) 6
+
+Experimental (ADR 0120). `a + b`, `a - b`, `a * b`, `a / b`, `a % b` and `-a` on a record or sum type call
+`add`, `sub`, `mul`, `div`, `rem` and `neg`: functions of the type's own module (exported for other
+modules) taking and giving values of the type, not generic and without `mut` parameters. They compile
+to direct calls the C compiler inlines, as fast as arithmetic written on the fields. One may fail
+(`fn div(a: Ratio, b: Ratio) -> Ratio fails DivideByZero`): write `(a / b)?` or `catch`. `x += y` works on a
+variable or a field (`p.pos += p.vel`), not on `xs[i]` (write `xs[i] = xs[i] + v`). Both operands have one
+type: `v * 2.0` is refused, so name a function (`fn scale(v: Vec2, k: float) -> Vec2`, `v.scale(2.0)`).
+`==` and `!=` already compare records field by field and can't be redefined; records have no `<`.
+`Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` are constraints: numbers satisfy them where the operator keeps
+their type (ints have no `Div`, since `/` on ints gives a float; floats have no `Rem`), records with
+their functions, if those can't fail.
+
+### Error sets as type parameters (Preview)
 ```fastc
 type Busy(tries: int)
 
@@ -298,8 +359,9 @@ fn main() {
 Expected output: 1
 
 A type parameter in `fails` stands for the errors of the functions given for it; `E | F` joins two
-sets, also as a type argument (`Step[S, E | F]`) or a parameter's type (`e: Busy | Gone`). It can't be
-empty yet: pass something that can fail.
+sets, also as a type argument (`Step[S, E | F]`, `retry[int, Busy | Gone](…)`) or a parameter's type
+(`e: Busy | Gone`); only records and sums are errors (`Step[int, int]` is refused). It can't be empty
+yet: pass something that can fail.
 
 ### Routes (experimental)
 ```fastc
@@ -496,7 +558,8 @@ name outside the view is a 400, and `encode_only(value, names)` does the same wi
 `sealed` and `opaque` (Preview, ADR 0062) go after a type's fields, before `json(…)`:
 outside its module (its file) a `sealed` type isn't built, spread into, changed with `with` or field by field,
 or decoded (decoding follows std.json's level), unless `json(check: valid)` names its module's `fn valid(m: Money) -> str?`, whose
-reason refuses a decoded one (a 400 for a body); an `opaque` type isn't read, matched on its fields,
+reason refuses a decoded one (a 400 for a body), or `-> Refusal?` (std.json's `Refusal(field:, message:)`) to
+name the input refused, so a form's `JsonError` says `qty: must be at least 1`; an `opaque` type isn't read, matched on its fields,
 spread from or converted to or from JSON, and prints as `T(…)`. `type Tag(text: str) sealed literal` (Preview):
 where a Tag is expected, a string literal without `{…}` holes makes one in any module; a `str` value or a
 string with holes is refused, so text built at run time goes through a function of its module. std.secret's `Secret` is
@@ -504,7 +567,7 @@ string with holes is refused, so text built at run time goes through a function 
 `= builtin`; programs and packages can't, so don't write `builtin`. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.
 
-### Function values (experimental)
+### Function values (Preview)
 ```fastc
 type Route(path: str, handler: fn(str) -> str)
 
@@ -523,9 +586,12 @@ Expected output:
 
 `fn(A) -> R` types work in locals, fields, arrays, maps, optionals (`(fn(int) -> int)?`) and returns.
 A lambda or a function's name becomes a value where that type is expected; `f = double` also works.
-Lambdas read the variables around them. Call a value through a name or a field: `f(x)`, `r.handler(x)`;
-bind anything else first. Function values print as their type and can't be compared or used as map
-keys. A function type can fail: `fn(str) -> int fails ParseError` (experimental, ADR 0054). Failing
+Lambdas read the variables around them, copied when the value is made (a `mut` parameter's value
+too), and can't change them. Call a value through a name or a field: `f(x)`, `r.handler(x)`; bind
+anything else first. The arguments are evaluated left to right, then the function runs. Function values
+print as their type and can't be compared, copied with `.copy()` or used as map keys; what they capture
+is released with them (`fastc examples handlers`). A function type can fail:
+`fn(str) -> int fails ParseError` (Preview, ADR 0054). Failing
 functions fit it, and so do functions failing with fewer errors or none; a lambda made for it may use `?`
 and `fail`. Calls through it need `?` or `catch`, like direct calls. Refused for now: a module's function
 as a value (`x => m.f(x)` instead), and a function holding another of its own type, like
@@ -601,6 +667,60 @@ and `FASTC_LOG_BUFFER` (65536) set the limits in bytes. A project's `fastc.toml`
 checking them. `fastc docs --logs app.fc` lists every event with its fields' types, without running;
 add `--check-index` to fail when a key is written as two JSON kinds.
 
+## Data parallelism: std.par (experimental)
+`import std.par` (ADR 0117, slices P0 and P1) runs pure work on several threads with the same
+result, output and failure at every thread count. `par.map(xs, f)`, `par.map_indexed(xs, (i, x) => …)`
+and `par.tabulate(n, i => …)` give `xs.map(f)`'s array; `par.sum(xs)` adds `[float]` in a fixed
+order (blocks of 4,096, eight accumulators, a pairwise tree: not `xs.sum()`'s bits) and integers
+exactly (a panic only if the total doesn't fit); `par.reduce(xs, identity, (a, b) => …)` and
+`par.map_reduce(xs, identity, x => …, (a, b) => …)` combine leaves of `chunk:` elements (default
+`max(1, ceil(n / 4096))`) in a pairwise tree, so a float result can differ in its last bits from
+`xs.reduce(…)` but never between runs.
+
+```fastc
+import std.par
+
+type Stats(count: int, total: int)
+
+fn steps(n: int) -> int {
+    mut k = n
+    mut s = 0
+    while k > 1 {
+        k = if k % 2 == 0 then k // 2 else 3 * k + 1
+        s += 1
+    }
+    return s
+}
+
+fn main() {
+    xs = par.tabulate(10000, i => i + 1)
+    lengths = par.map(xs, steps)
+    print(lengths[26], par.sum(lengths), lengths == xs.map(steps))
+    limit = 100
+    stats = par.map_reduce(lengths, Stats(count: 0, total: 0), s => Stats(count: if s > limit then 1 else 0, total: s), (a, b) => Stats(count: a.count + b.count, total: a.total + b.total))
+    print(stats)
+}
+```
+
+Expected output:
+111 849666 true
+Stats(count: 3748, total: 849666)
+
+The work function is a lambda or a function's name, never a function value. Workers (it and every
+function it calls) may only compute plain values (numbers, `bool`, `byte`, records, tuples,
+optionals and sum types of them), read captured values and arrays of plain values, call std.math,
+panic and fail; the checker refuses, naming the call chain, `print`, std.log, C calls (std.time's
+clocks, files, sockets), strings, arrays or interpolation built in a worker, a captured `str` or
+handle, changing a captured variable or passing it as `mut`, `region` and a nested `par` call.
+A failing worker (`x => parse(x)?`) makes the call fail; `?` or `catch` it. The failure reported is
+the lowest index's, a panic with the sequential program's message, whichever thread met it first.
+`FASTC_THREADS` (1 to 1024; anything else exits 2 before `main`) sets the threads; the default is
+the CPUs the process may use (affinity and cgroup v2 `cpu.max`), 1 in a `serve_workers` child.
+Under 8,192 elements a call runs on the calling thread, same result; so does a pool whose threads
+couldn't start (a memory limit; stderr says so once). A call in a request handler
+runs on that worker; `serve_workers` refuses to fork once a call has started threads (serve first,
+or `FASTC_THREADS=1`). Not yet: in-place forms, `buckets`, counted elements (P2 to P4).
+
 ## Common mistakes
 
 These are forms that agents wrote in trials, each shown correctly in one checked program:
@@ -672,6 +792,12 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   (`JsonError`) only for a type holding a float, which can be NaN or infinite.
 - A string's UTF-8 bytes are `s.bytes()` (`[byte]`); `s.byte_count()` is their number, and
   `s.count()` counts characters.
+- `s.upper()` and `s.lower()` follow Unicode, with no locale (`"straße".upper()` is `STRASSE`; a
+  final `Σ` lowers to `ς`), so the byte count can change. Protocol text (header names, schemes)
+  uses `s.ascii_lower()` and `s.ascii_upper()` (experimental, ADR 0122), which change ASCII letters only.
+  Don't compare identities (user names, emails, allowlists) with `upper()`/`lower()`: other
+  letters fold into ASCII (`"admın".upper()` is `ADMIN`, the Kelvin sign lowers to `k`); compare exactly or with
+  `ascii_lower()`.
 - Arrays, strings and maps have `.count()`, not `.len()`.
 - `fn Circle(r: float) -> Shape` beside `type Shape = Circle(r: float) | …`: refused, "`Circle` is both a case of
   `Shape` and a function"; a function can't share a type's or a case's name. Name it `circle`, or construct
@@ -745,7 +871,8 @@ after a module, `import geo.shapes.{area}`, braces still name its exports. One l
 groups, no `import { … }`. Aliases (experimental, ADR 0116): `import geo.shapes as g`,
 `import geo.shapes.{area as shape_area}`, `import std.{math as m}`; one module or export under one name per file.
 Constants: `units.STATES` or `import geo.units.{STATES}`. Match an imported sum type's variants by their bare names,
-`Circle(r) => …` against `shapes.Shape`.
+`Circle(r) => …` against `shapes.Shape`, or qualified as they are built, `shapes.Circle(r) => …`
+(experimental), which tells apart two errors with one case name: `net.Denied => …`, `fs.Denied(path:) => …`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold declarations only (functions, types, interfaces, constants, `extern` blocks, tests, `database` and
 `predicate` lines), never statements or variables. Cycles, private names, conflicting imports and
@@ -933,7 +1060,7 @@ all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, 
 `entry(path) -> Entry` (`RegularFile`, `Directory`, `SymbolicLink`, `Special`) follows links, so a link to
 nothing is `NotFound`; `link_entry(path)` gives `SymbolicLink` for the link itself; `exists(path) -> bool`
 is false on any failure; `canonical(path) -> str` is `realpath` (absolute, links, `.` and `..` resolved; the
-path must exist). POSIX only; no listing or making folders, metadata, streaming, environment or exit status yet. `fastc examples line-count` reads each file named
+path must exist). POSIX only; no listing or making folders, metadata, streaming or exit status yet (the environment is `std.process.env`). `fastc examples line-count` reads each file named
 on the command line and reports the errors.
 
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
@@ -949,6 +1076,9 @@ Timeouts and byte ceilings must be positive. These limits exclude buffers and ap
 Insufficient room or an unbounded recursive suspension chain gives 503 with `Retry-After: 1`.
 Expiry while parked cancels the handler and attempts a 504 before closing. Running steps cannot be interrupted.
 A timeout does not undo effects. Never retry a write solely because the client received a timeout.
+A panic in a handler (and, in release builds, a stack overflow) answers that request 500 and ends its
+process (ADR 0121): `serve(routes: …)` and `serve_workers` start the worker again at once, but its other
+connections are closed; a one-process `serve(l, handler)` or `serve_count` ends. Fail with an error, not a panic, for bad input.
 Parked slots are shared by every route of a worker: clients that keep 1,024 slow requests parked get
 others 503 until the handler timeout ends them, so a public server sets a short `handler_timeout_ms`
 and limits clients in front of it.
@@ -981,7 +1111,7 @@ Generated programs can have side effects; inspect source before running.
 Run `fastc examples` to list names. Run `fastc examples expense-report` to print source, or redirect it into a new file and check it. Examples are embedded from the repository at build time.
 
 ## Semantic inspection (experimental)
-Use `fastc symbols app.fc --json` for checked declarations, or append `--locals` for inferred local types, mutability, binding kinds and `"region"`, the innermost region a local is declared in, or `null`. Standalone valid files only. Local IDs are function-local HIR indices, not stable across edits; the output is not a lexical scope map and may include compiler-generated bindings. On failure use `fastc check app.fc --json-v1` for structured diagnostics.
+Use `fastc symbols app.fc --json` for checked declarations, or append `--locals` for inferred local types, mutability, binding kinds and `"region"`, the innermost region a local is declared in, or `null`. A generic function is listed as declared, with `"type_parameters"` (each `name` and its `bounds`) and parameter types like `[T]`; a generic type is listed once. A module file gives its own declarations, checked with what it imports; `fastc symbols . --json` (a project's folder or its `fastc.toml`) gives every module's, in `"modules"`, each with `"module"` (`shop.cart`), `"file"` and `"revision"`; `--calls` and `--related-types` take a file without imports. Local IDs are function-local HIR indices, not stable across edits; the output is not a lexical scope map and may include compiler-generated bindings. On failure use `fastc check app.fc --json-v1` for structured diagnostics.
 
 Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.
 
@@ -993,6 +1123,13 @@ Loops (ADR 0067 O2, `fastc examples loops`):
 - A loop that changes the array it walks (push, append, pop, assignment, writing the record it comes from) walks a snapshot: it sees the array as it was when it began. So does a loop that calls C or a function that may, and a loop over a temporary.
 - Aliases share storage; changing one copies first (copy-on-write), so the other keeps its value. Writing an alias inside the loop doesn't change the array being read.
 - To compare, run the report as is and with `FASTC_OWNERSHIP_BORROW=0`, which keeps every snapshot and marks those O2 removes `[removable: O2]`. `--debug` builds check that a loop without a snapshot never sees its array freed or changed in place; a failure there is a compiler bug.
+
+Index loops (ADR 0118; no syntax, nothing in the report):
+- Write numeric loops as `for i in a..b` over arrays declared before the loop, indexing with the loop variable, literals, ints declared before it that the loop doesn't assign, and immutable ints bound in the body (`xs[i]`, `xs[i - 1]`, `xs[n - 1 - i]`, `xs[2 * i + 1]`, `z[k * n + i]`, `i = y * w + x` then `g[i + w]`). One test before such a loop proves every such index in bounds, and the `+ - *` written in the index free of overflow, and the loop runs without those checks; when the test fails it runs with every check, so it panics where it always would.
+- A loop whose body is only `s += xs[i]` (int sums) adds in blocks and checks each block once; results and overflow panics (message, line, addition) are unchanged.
+- A loop writing arrays of numbers while reading others (`out[i] = a[i] + b[i]`) is told to the C compiler as free of aliasing after one overlap test before it, so many arrays in one loop still vectorize; keep such loops free of calls and index arrays directly by local name (not `r.xs[i]` or `m[i][j]`) to get it.
+- Since ADR 0124: a loop nest (`for k { row = k * n; for j { z[row + j] … } }`) whose inner indices are affine in both variables is tested once before the outer loop; an index masked into range (`counts[code & mask]`, or `counts[code]` where every assignment of `code` in the loop is `… & mask`) is trusted once `mask` is tested; `counts[i] += 1` (positive literal increments) adds unchecked after one pass over the elements shows they have room, when the array is no longer than the loop.
+- Kept checked: an index read from data (`xs[idx[i]]`), changed in the loop, the square of the loop variable, a multiplier the loop assigns or reads from data (`xs[i * idx[0]]`), arithmetic in a name bound in the body, an array the loop resizes or reassigns, and any loop calling a function of the program. `--debug` builds verify each check left out; a failure there is a compiler bug. `FASTC_BOUNDS_AFFINE=0`, `FASTC_OVERFLOW_BLOCKS=0`, `FASTC_NOALIAS=0`, `FASTC_LOOP_NEST=0`, `FASTC_BOUNDS_MASK=0` and `FASTC_ELEMENT_COUNTERS=0` turn them off to compare.
 
 Moves (ADR 0067 O3, `fastc examples moves`):
 - Write ordinary code; there is no move syntax and no move semantics. A program means what it meant, and every binding can still be read until its last use. Only the counts change.
@@ -1052,7 +1189,7 @@ Owned blocks (ADR 0067 O6, experimental, `fastc examples blocks`):
 - `import std.memory` and `import std.memory.{Block}`. `memory.alloc(byte, 4096)` gives a `Block[byte]` of 4,096 zeroed elements; the element type is the first argument, an integer type of any width, `byte`, `float` or `bool`. A negative count panics; exhausting memory is fatal. `memory.free(b)` frees it. `b[i]`, `b[-1]` and `b[i] = v` (on a `mut` binding) are bounds-checked; `b.count()`, `for x in b`, `for (i, x) in b.enumerate()` (on a binding) and `memory.to_array(b)` (a new array; the block stays owned) read it. There is no count of references and no copying. `fastc docs std.memory --json` lists the module; `fastc docs Block --json` lists a block's methods.
 - Every path must use each block up exactly once: `memory.free(b)`, `return b`, assigning it to another binding (`mut c = b`, a move), or passing it to a parameter of type `Block[T]`. A `borrow Block[T]` parameter reads without taking it. A block can't be a `mut` parameter (ADR 0073): write `mut out = b` to change elements of a block you were given, then return `out`.
 - Refused when compiling, naming the binding and the lines: a block still held when the function ends, returns, fails, `?` passes an error on, a loop is left, or its scope ends (`` `b` still holds a block when the function returns, at line 6: it would never be freed ``); held on some paths only (`` `b` may still hold a block … it is freed at line 6 on some paths only ``); using or freeing it again (`` `b` is used at line 6 after it was freed at line 5 ``); using it up inside a loop without giving it a new block before the loop repeats; assigning over a held block; freeing, moving or returning a borrowed one; a block made and dropped (`memory.alloc(byte, 4).count()`); a block chosen by `if`, `match` or `catch`; printing one or passing it to C.
-- Also refused: a block inside a record field, array, map, tuple, optional or function type; captured by a lambda; given to a generic function's type parameter; `.copy()`; elements other than integers, `float` or `bool`.
+- Also refused: a block inside a record field, array, map, tuple, optional or function type; captured by a lambda; a function value that would take or give one: a lambda with a `Block[T]` parameter (`(b: Block[byte]) => …`) or giving a block, and a function taking or giving one used as a value (`g = size`), since a block's one owner is followed through bindings and calls only (call a named function directly instead); given to a generic function's type parameter; `.copy()`; elements other than integers, `float` or `bool`.
 - Blocks come from the heap, never a region, so a block made in a `region` may leave it.
 - Debug builds track live blocks: freeing one twice panics with "ownership fact violated (compiler bug)", the tracker reports a leak and AddressSanitizer a use after free, should the check ever be wrong.
 - `fastc explain resources` prints a `block alloc` and `block free` line for each, and a `move` line for each block assigned, returned or handed on; `--facts` adds each block's state at every way out of each function.

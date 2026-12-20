@@ -20,7 +20,11 @@ type Overdrawn(balance: int)
 
 type Missing(id: int)
 
-fn balance(db: Db) -> int fails SqlError = match query(db, "SELECT balance FROM accounts WHERE id = 1", [])?[0][0] {
+fn balance(db: Db) -> int fails SqlError = match query(
+    db,
+    "SELECT balance FROM accounts WHERE id = 1",
+    []
+)?[0][0] {
     Int(v) => v
     _ => -1
 }
@@ -40,7 +44,11 @@ fn apply(db: Db, t: Transfer) -> int fails Overdrawn | SqlError {
 }
 
 fn send(app: App, r: Request, session: Cookie) -> Response {
-    input: Transfer = action.read(r, app.key, session.value) catch e => return text(422, "{e.field}: {e.message}")
+    input: Transfer = action.read(
+        r,
+        app.key,
+        session.value
+    ) catch e => return text(422, "{e.field}: {e.message}")
     left = transaction(app.db, d => apply(d, input)?) catch e => return match e {
         Overdrawn(balance:) => text(422, "amount: that would leave {balance}")
         _ => problem(500, "Internal Server Error")
@@ -59,7 +67,12 @@ fn submit(app: App, session: str, body: str, site: str = "same-origin") {
         ("cookie", "session={session}"),
         ("sec-fetch-site", site)
     ]
-    res = handle(routes(), app, respond, Request(method: "POST", path: "/transfers", query: "", headers: headers, body: body.bytes()))
+    res = handle(
+        routes(),
+        app,
+        respond,
+        Request(method: "POST", path: "/transfers", query: "", headers: headers, body: body.bytes())
+    )
     location = (res.headers.find(it.0 == "location") catch ("", "")).1
     print(res.status, location, res.body.to_str() catch "?")
 }
@@ -73,11 +86,18 @@ fn main() {
     key = key_of("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY") catch panic("key")
     other = key_of("ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA") catch panic("key")
     db = open(":memory:") catch panic("open")
-    exec(db, "CREATE TABLE accounts (id INTEGER PRIMARY KEY, balance INTEGER NOT NULL); INSERT INTO accounts VALUES (1, 100); CREATE TABLE sent (payee TEXT, amount INTEGER)") catch panic("setup")
+    exec(
+        db,
+        "CREATE TABLE accounts (id INTEGER PRIMARY KEY, balance INTEGER NOT NULL); INSERT INTO accounts VALUES (1, 100); CREATE TABLE sent (payee TEXT, amount INTEGER)"
+    ) catch panic("setup")
     app = App(db: db, key: key)
     token = action.token(key, Secret(value: "s-41"))
     # The token names no session, and the field escapes what it holds.
-    print(token.contains("s-41"), html.render(action.field(token)).starts_with("<input type=\"hidden\" name=\"fc-token\" value=\""))
+    print(
+        token.contains("s-41"),
+        html.render(action.field(token))
+            .starts_with("<input type=\"hidden\" name=\"fc-token\" value=\"")
+    )
     print(html.render(html.hidden_field("note", "\"><b>")))
     good = "to=ada&amount=30&once=k1&fc-token={token}"
     submit(app, "s-41", good)
@@ -91,8 +111,16 @@ fn main() {
     submit(app, "s-41", good, site: "same-site")
     submit(app, "s-41", "to=ada&amount=30&once=k3")
     submit(app, "s-99", "to=ada&amount=30&once=k3&fc-token={token}")
-    submit(app, "s-41", "to=ada&amount=30&once=k3&fc-token={action.token(other, Secret(value: "s-41"))}")
-    submit(app, "s-41", "to=ada&amount=30&once=k3&fc-token={action.token(key, Secret(value: "s-41"), lasts: 0)}")
+    submit(
+        app,
+        "s-41",
+        "to=ada&amount=30&once=k3&fc-token={action.token(other, Secret(value: "s-41"))}"
+    )
+    submit(
+        app,
+        "s-41",
+        "to=ada&amount=30&once=k3&fc-token={action.token(key, Secret(value: "s-41"), lasts: 0)}"
+    )
     submit(app, "s-41", "to=ada&amount=30&once=k3&fc-token=x{token}")
     # Allowed, then refused as input.
     submit(app, "s-41", "to=ada&amount=0&once=k3&fc-token={token}")

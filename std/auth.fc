@@ -81,7 +81,10 @@ export fn unsign(keys: [Secret[[byte]]], signed: str, purpose: str) -> str? {
 # body can be read as another. It is keyed with a key derived from `key`
 # for `sign` alone, never with `key` itself.
 fn mac(key: Secret[[byte]], purpose: str, body: str) -> str =
-    base64(hmac_sha256(subkey(key, "fastc.auth.sign"), "{purpose.byte_count()}:{purpose}.{body}".bytes()), url: true)
+    base64(
+    hmac_sha256(subkey(key, "fastc.auth.sign"), "{purpose.byte_count()}:{purpose}.{body}".bytes()),
+    url: true
+)
 
 # The key `label`'s format signs with: HMAC-SHA256 of `label` under
 # `key`, so each format std signs has its own key and `key` itself keys
@@ -116,7 +119,10 @@ export fn hash_password(password: str) -> str fails CryptoError {
 # memory for: a stored hash can't make a login take a server's memory.
 export fn verify_password(password: str, hash: str) -> bool {
     if let p = phc(hash) {
-        return same(stretch(password, p.salt, p.m, p.t, p.lanes, p.tag.count()) catch return false, p.tag)
+        return same(
+            stretch(password, p.salt, p.m, p.t, p.lanes, p.tag.count()) catch return false,
+            p.tag
+        )
     }
     false
 }
@@ -170,7 +176,14 @@ fn phc(hash: str) -> Phc? {
 
 # Argon2id with parameters `phc` or `hash_password` checked, failing
 # only when it can't get the memory.
-fn stretch(password: str, salt: [byte], m: int, t: int, lanes: int, size: int) -> [byte] fails CryptoError =
+fn stretch(
+    password: str,
+    salt: [byte],
+    m: int,
+    t: int,
+    lanes: int,
+    size: int
+) -> [byte] fails CryptoError =
     argon2id(password, salt, memory_kib: m, passes: t, lanes: lanes, size: size)?
 
 fn alphabet(url: bool) -> str =

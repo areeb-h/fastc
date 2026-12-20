@@ -25,7 +25,21 @@ extern "stdio.h" link "z" link "m" link "z" {
     fn fill(db: Db, buf: mut [byte]) -> ssize_t
     fn send(fd: Fd, data: [byte]) -> ssize_t
     fn nothing()
-    fn scalars(a: i8, b: i16, c: i32, d: i64, e: byte, f: u16, g: u32, h: u64, i: c_uint, j: c_long, k: c_ulong, l: size_t, m: bool)
+    fn scalars(
+        a: i8,
+        b: i16,
+        c: i32,
+        d: i64,
+        e: byte,
+        f: u16,
+        g: u32,
+        h: u64,
+        i: c_uint,
+        j: c_long,
+        k: c_ulong,
+        l: size_t,
+        m: bool
+    )
     fn wrong_mut(n: mut c_int)
     fn wrong_out(n: out c_int)
     fn wrong_opt(n: c_int?)

@@ -3,18 +3,39 @@ import std.json.{encode_only}
 
 type Db(name: str)
 type Missing(id: int)
-type TaskView(id: int, title: str, created_at: str, note: str?, secret: str = "") json(case: camel, omit_none, skip: [secret])
+type TaskView(
+    id: int,
+    title: str,
+    created_at: str,
+    note: str?,
+    secret: str = ""
+) json(case: camel, omit_none, skip: [secret])
 
-fn task(id: int) -> TaskView = TaskView(id: id, title: "milk", created_at: "today", note: "n", secret: "s")
+fn task(id: int) -> TaskView = TaskView(
+    id: id,
+    title: "milk",
+    created_at: "today",
+    note: "n",
+    secret: "s"
+)
 
-fn show(_db: Db, id: int, fields: [str] = []) -> Response fails Missing = json(200, task(id), only: fields)
+fn show(
+    _db: Db,
+    id: int,
+    fields: [str] = []
+) -> Response fails Missing = json(200, task(id), only: fields)
 
 fn list(_db: Db, fields: [str] = []) -> Response = json(200, [task(1), task(2)], only: fields)
 
 fn app() -> [Route[Db, Missing]] = [get("/tasks/{id}", show), get("/tasks", list)]
 
 fn ask(path: str, query: str) {
-    res = handle(app(), Db(name: "x"), e => problem(404, "Not Found", detail: "{e.id}"), Request(method: "GET", path: path, query: query, headers: [], body: []))
+    res = handle(
+        app(),
+        Db(name: "x"),
+        e => problem(404, "Not Found", detail: "{e.id}"),
+        Request(method: "GET", path: path, query: query, headers: [], body: [])
+    )
     print(res.status, res.body.to_str() catch "?")
 }
 

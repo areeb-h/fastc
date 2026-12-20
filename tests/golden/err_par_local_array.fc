@@ -1,0 +1,11 @@
+import std.par
+
+fn first(x: int) -> int {
+    mut ys: [int] = []
+    ys.push(x)
+    return ys[0]
+}
+
+fn main() {
+    print(par.map([1, 2, 3], first))
+}

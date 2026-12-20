@@ -1,0 +1,18 @@
+# docs: check | Connect with a URL read from a file, then query with typed rows (checked only: it needs a server).
+import std.postgres.{Db, connect, one, all, run}
+import std.sql.{SqlError}
+import std.secret.{Secret}
+import std.fs.{read_text, FsError}
+
+type Book(id: int, title: str)
+type AppError = Storage(e: SqlError) | Config(e: FsError)
+
+fn main() fails AppError {
+    # The URL is a secret: read it from a file, never from source or arguments.
+    url = read_text("db-url") catch e => fail Config(e)
+    db = connect(Secret(value: url.trim())) catch e => fail Storage(e)
+    books: [Book] = all(db, sql { SELECT id, title FROM books ORDER BY id }) catch e => fail Storage(e)
+    for b in books {
+        print(b.id, b.title)
+    }
+}

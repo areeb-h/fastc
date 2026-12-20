@@ -1,0 +1,32 @@
+# docs: run | A route table answered in process with `handle`: no socket, the same code `serve` runs.
+import std.http.{get, post, handle, text, json, problem, Request, Response, Route}
+
+type Missing(id: int)
+type Db(name: str)
+type NewTask(title: str)
+type Task(id: int, title: str)
+
+fn show(db: Db, id: int) -> Response fails Missing {
+    if id > 10 {
+        fail Missing(id)
+    }
+    text(200, "task {id} in {db.name}")
+}
+
+fn search(db: Db, q: str, page: int = 1) -> Response = text(200, "{q} page {page}")
+
+fn create(db: Db, input: NewTask) -> Task = Task(id: 7, title: input.title)
+
+fn routes() -> [Route[Db, Missing]] = [get("/{id}", show), get("/search", search), post("/", create)]
+
+fn call(method: str, path: str, query: str = "", body: str = "") -> Response {
+    headers: [(str, str)] = if body == "" then [] else [("content-type", "application/json")]
+    r = Request(method: method, path: path, query: query, headers: headers, body: body.bytes())
+    handle(routes().mount("/tasks"), Db(name: "app"), e => problem(404, "no task {e.id}"), r)
+}
+
+fn main() {
+    for res in [call("GET", "/tasks/3"), call("GET", "/tasks/42"), call("GET", "/tasks/search", query: "q=milk&page=2"), call("POST", "/tasks", body: """{"title": "docs"}""")] {
+        print(res.status, res.body.to_str() catch "")
+    }
+}

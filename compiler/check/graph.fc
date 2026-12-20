@@ -17,7 +17,13 @@ import check.decls.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, dec
 # (module_check.rs's `GraphScopes`): each module's functions, types,
 # constructors and qualified names, by graph number.
 # `externs` are each module's C functions, its own (ADR 0042).
-export type Scopes(fns: [{str: int}], types: [{str: int}], ctors: [{str: int}], qualified: [{str: MScope}], externs: [{str: int}])
+export type Scopes(
+    fns: [{str: int}],
+    types: [{str: int}],
+    ctors: [{str: int}],
+    qualified: [{str: MScope}],
+    externs: [{str: int}]
+)
 
 fn upper_first(nm: str) -> str = if nm == "" then "" else "{nm[..1].upper()}{nm[1..]}"
 
@@ -107,7 +113,12 @@ fn entry_span(g: LoadedGraph, module: int, home: int, start: int, end: int, nm: 
 
 # `module_scopes`: for each module, what each module it imports whole
 # exports.
-fn module_scopes(g: LoadedGraph, infos: [ModuleInfo], tables: [Table], base: [[int]]) -> [{str: MScope}] {
+fn module_scopes(
+    g: LoadedGraph,
+    infos: [ModuleInfo],
+    tables: [Table],
+    base: [[int]]
+) -> [{str: MScope}] {
     mut paths = g.modules.map(_ => "")
     for m in g.modules {
         for i in 0..m.imports.count() {
@@ -143,7 +154,14 @@ fn module_scopes(g: LoadedGraph, infos: [ModuleInfo], tables: [Table], base: [[i
                     }
                     private = tt.local_names.filter(n => n not in tt.exports)
                     file = source_name(paths[target], g.modules[target].path)
-                    aliases[alias] = MScope(path: paths[target], file: file, fns: fns, types: types, ctors: ctors, private: private)
+                    aliases[alias] = MScope(
+                        path: paths[target],
+                        file: file,
+                        fns: fns,
+                        types: types,
+                        ctors: ctors,
+                        private: private
+                    )
                 }
                 Definition(_) => {}
             }
@@ -157,7 +175,16 @@ fn module_scopes(g: LoadedGraph, infos: [ModuleInfo], tables: [Table], base: [[i
 # `check_graph` finds it: (start, end, message, help), or none. Each
 # case is reported at the case in a type defined here, else where the
 # type was imported.
-fn names_problem(c: C, g: LoadedGraph, types: [TypeDef], fns: [FnDef], module: int, names: {str: int}, fn_names: {str: int}, ctors: mut {str: int}) -> (int, int, str, str)? {
+fn names_problem(
+    c: C,
+    g: LoadedGraph,
+    types: [TypeDef],
+    fns: [FnDef],
+    module: int,
+    names: {str: int},
+    fn_names: {str: int},
+    ctors: mut {str: int}
+) -> (int, int, str, str)? {
     mut ordered: [(str, int)] = []
     for (nm, id) in names {
         ordered.push((nm, id))
@@ -166,7 +193,12 @@ fn names_problem(c: C, g: LoadedGraph, types: [TypeDef], fns: [FnDef], module: i
         t = types[id]
         (ts, te) = type_span(g, types, module, id, nm)
         if not is_upper(nm) {
-            return (ts, te, "type names start with an uppercase letter", "write `type {upper_first(nm)}(…)`")
+            return (
+                ts,
+                te,
+                "type names start with an uppercase letter",
+                "write `type {upper_first(nm)}(…)`"
+            )
         }
         p = c.trees[t.module]
         record = t.body < 0 or p.nodes[t.body].kind == Record
@@ -192,19 +224,39 @@ fn names_problem(c: C, g: LoadedGraph, types: [TypeDef], fns: [FnDef], module: i
                 return (s, e, message, help)
             }
             if type_named {
-                return (s, e, "case `{variant}` of `{nm}` has the same name as the type `{variant}`", "rename the case or the type")
+                return (
+                    s,
+                    e,
+                    "case `{variant}` of `{nm}` has the same name as the type `{variant}`",
+                    "rename the case or the type"
+                )
             }
             if variant in fn_names {
                 f = fns[fn_names[variant]]
                 (fs, fe) = entry_span(g, module, f.module, f.start, f.end, variant)
                 if record {
-                    return (fs, fe, "`{variant}` is both a type and a function", "rename the type or the function")
+                    return (
+                        fs,
+                        fe,
+                        "`{variant}` is both a type and a function",
+                        "rename the type or the function"
+                    )
                 }
-                return (fs, fe, "`{variant}` is both a case of `{nm}` and a function", "rename the case or the function")
+                return (
+                    fs,
+                    fe,
+                    "`{variant}` is both a case of `{nm}` and a function",
+                    "rename the case or the function"
+                )
             }
             if both_here {
                 # Two types defined here: as in a single file.
-                return (s, e, "`{variant}` is a case of both `{types[taken].name}` and `{nm}`", "rename one of the cases")
+                return (
+                    s,
+                    e,
+                    "`{variant}` is a case of both `{types[taken].name}` and `{nm}`",
+                    "rename one of the cases"
+                )
             }
             if taken >= 0 {
                 first = types[taken].name
@@ -217,7 +269,12 @@ fn names_problem(c: C, g: LoadedGraph, types: [TypeDef], fns: [FnDef], module: i
                     ty = nm
                 }
                 qualify = module_label(g, module, home)
-                return (s, e, "`{variant}` is a case of both `{first}` and `{nm}`, so they can't both be imported by name here", "import one of them as a module instead: `import {qualify}`, then write `{short(qualify)}.{ty}` and `{short(qualify)}.{variant}(…)`")
+                return (
+                    s,
+                    e,
+                    "`{variant}` is a case of both `{first}` and `{nm}`, so they can't both be imported by name here",
+                    "import one of them as a module instead: `import {qualify}`, then write `{short(qualify)}.{ty}` and `{short(qualify)}.{variant}(…)`"
+                )
             }
             ctors[variant] = id
         }
@@ -241,7 +298,15 @@ fn import_info(imp: ImportDecl) -> ImportInfo {
     for i in 0..imp.names.count() {
         bound.push(if imp.aliases[i].0 == "" then imp.names[i] else imp.aliases[i])
     }
-    ImportInfo(segments: imp.segments, whole: imp.whole, names: imp.names, start: imp.start, end: imp.end, bound: bound, alias: imp.alias)
+    ImportInfo(
+        segments: imp.segments,
+        whole: imp.whole,
+        names: imp.names,
+        start: imp.start,
+        end: imp.end,
+        bound: bound,
+        alias: imp.alias
+    )
 }
 
 export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Types, Scopes, bool) {
@@ -262,10 +327,34 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
     empty = Scopes(fns: [], types: [], ctors: [], qualified: [], externs: [])
     tables = resolve(infos) catch e {
         stop(c, e.module, e.start, e.end, e.message, e.help)
-        return (c, Collected(types: [], generics: [], sigs: [], fns: [], overloads: {}, diags: c.diags, diag_modules: c.diag_modules), t, empty, false)
+        return (
+            c,
+            Collected(
+                types: [],
+                generics: [],
+                sigs: [],
+                fns: [],
+                overloads: {},
+                diags: c.diags,
+                diag_modules: c.diag_modules
+            ),
+            t,
+            empty,
+            false
+        )
     }
     # The graph's declarations, each module's in its tree.
-    mut types = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1, module: 0, mark: -1, access: -1, json: -1)]
+    mut types = [TypeDef(
+        name: "InvalidUtf8",
+        start: 0,
+        end: 0,
+        generics: -1,
+        body: -1,
+        module: 0,
+        mark: -1,
+        access: -1,
+        json: -1
+    )]
     mut fns: [FnDef] = []
     mut fn_base: [int] = []
     mut type_base: [int] = []
@@ -287,27 +376,87 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
         if "InvalidUtf8" in names {
             user = names["InvalidUtf8"]
             (s, e) = type_span(g, types, module, user, "InvalidUtf8")
-            stop(c, module, s, e, "`InvalidUtf8` is already a type every program has", "rename this type")
-            return (c, Collected(types: [], generics: [], sigs: [], fns: [], overloads: {}, diags: c.diags, diag_modules: c.diag_modules), t, empty, false)
+            stop(
+                c,
+                module,
+                s,
+                e,
+                "`InvalidUtf8` is already a type every program has",
+                "rename this type"
+            )
+            return (
+                c,
+                Collected(
+                    types: [],
+                    generics: [],
+                    sigs: [],
+                    fns: [],
+                    overloads: {},
+                    diags: c.diags,
+                    diag_modules: c.diag_modules
+                ),
+                t,
+                empty,
+                false
+            )
         }
         names["InvalidUtf8"] = 0
         mut ctors: {str: int} = {}
         if let found = names_problem(c, g, types, fns, module, names, fn_scopes[module], ctors) {
             (s, e, message, help) = found
             stop(c, module, s, e, message, help)
-            return (c, Collected(types: [], generics: [], sigs: [], fns: [], overloads: {}, diags: c.diags, diag_modules: c.diag_modules), t, empty, false)
+            return (
+                c,
+                Collected(
+                    types: [],
+                    generics: [],
+                    sigs: [],
+                    fns: [],
+                    overloads: {},
+                    diags: c.diags,
+                    diag_modules: c.diag_modules
+                ),
+                t,
+                empty,
+                false
+            )
         }
         type_scopes.push(names)
         ctor_scopes.push(ctors)
     }
     for m in 0..g.modules.count() {
         enter_tree(c, m)
-        collect_handles(c, t, parsed[m].root, types[1..].filter(d => d.module == m).map(d => d.name))
+        collect_handles(
+            c,
+            t,
+            parsed[m].root,
+            types[1..].filter(d => d.module == m).map(d => d.name)
+        )
     }
     collect_module_types(c, t, types, type_scopes, qualified)
-    mut scopes = Scopes(fns: fn_scopes, types: type_scopes, ctors: ctor_scopes, qualified: qualified, externs: [])
+    mut scopes = Scopes(
+        fns: fn_scopes,
+        types: type_scopes,
+        ctors: ctor_scopes,
+        qualified: qualified,
+        externs: []
+    )
     if c.diags.count() > 0 {
-        return (c, Collected(types: c.types, generics: c.generics, sigs: [], fns: fns, overloads: {}, diags: c.diags, diag_modules: c.diag_modules), t, scopes, false)
+        return (
+            c,
+            Collected(
+                types: c.types,
+                generics: c.generics,
+                sigs: [],
+                fns: fns,
+                overloads: {},
+                diags: c.diags,
+                diag_modules: c.diag_modules
+            ),
+            t,
+            scopes,
+            false
+        )
     }
     for f in fns {
         enter_tree(c, f.module)
@@ -393,5 +542,19 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
         collect_externs(c, t, parsed[m].root)
         scopes.externs.push(c.extern_index)
     }
-    (c, Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags, diag_modules: c.diag_modules), t, scopes, true)
+    (
+        c,
+        Collected(
+            types: c.types,
+            generics: c.generics,
+            sigs: c.sigs,
+            fns: fns,
+            overloads: c.overloads,
+            diags: c.diags,
+            diag_modules: c.diag_modules
+        ),
+        t,
+        scopes,
+        true
+    )
 }

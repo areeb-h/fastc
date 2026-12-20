@@ -24,7 +24,15 @@ cp ../index.html ../versions.html ../site.css ../site.js public/
 for page in index.html versions.html site.css site.js; do
  test -s "public/$page"
 done
-grep -q 'href="site.css"' public/index.html
+# Content hashes in the stylesheet and script URLs, which vercel.json
+# serves with a year's cache: a page never meets a stale copy.
+css_v="$(sha256sum public/site.css | cut -c1-12)"
+js_v="$(sha256sum public/site.js | cut -c1-12)"
+for page in public/index.html public/versions.html; do
+ sed -i -e "s#href=\"site.css\"#href=\"site.css?v=$css_v\"#" -e "s#src=\"site.js\"#src=\"site.js?v=$js_v\"#" "$page"
+ grep -q "site.css?v=$css_v" "$page"
+ grep -q "site.js?v=$js_v" "$page"
+done
 grep -q 'id="v0-2-7"' public/versions.html
 # Machine-readable entry points for AI agents and crawlers. The
 # release-pinned files come from website/agent-resources.sh.
@@ -34,10 +42,18 @@ python3 -m json.tool public/capabilities.json >/dev/null
 for resource in llms.txt agent-guide.md capabilities.json llms-full.txt robots.txt sitemap.xml; do
  test -s "public/$resource"
 done
-grep -q 'v0.2.10' public/agent-guide.md
+grep -q 'v0.2.12' public/agent-guide.md
 # Every local resource llms.txt names must be published.
 for resource in $(grep -oE 'fastc-native-lab\.vercel\.app/[A-Za-z0-9._-]+\.(txt|md|json)' public/llms.txt | sed 's#.*/##' | sort -u); do
  test -s "public/$resource"
+done
+
+# The documentation (website/docs, built by website/docs/_source/build.py
+# and committed): every version's pages, without the generator's sources.
+cp -R ../docs public/docs
+rm -rf public/docs/_source
+for page in index.html latest/index.html versions.json v0.2.12/index.html v0.2.12/search-index.js; do
+ test -s "public/docs/$page"
 done
 
 # Styles: views -> class inventory -> Tailwind; ordinary CSS stays separate.

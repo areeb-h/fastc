@@ -83,7 +83,7 @@ breaking the thing it guards before we trust it.
 | Small output | Hello world < 50 KB stripped. |
 
 **Not goals for v1:** classes and inheritance, exceptions, macros, `async`/`await`, implicit
-conversions, operator overloading, `null`, a garbage collector, a REPL, auto-parallelism,
+conversions, operator overloading (narrowed by ADR 0120, experimental: a record or sum type's own module may give it `+ - * / %` and unary `-` through functions named `add`, `sub` and so on; no new operator symbols, no redefined `==`, no implicit conversions), `null`, a garbage collector, a REPL, auto-parallelism,
 `-ffast-math`.
 
 ## 2. Syntax
@@ -126,7 +126,7 @@ any order. Helix ADR 0027 learned that "when does a shadow take effect" splits e
 
 **Strings:**
 
-- `"hi {name}"`, with format specs `"{x:.2}"` and `"{n:>6}"`, and `{{` for a literal brace.
+- `"hi {name}"`, with format specs `"{x:.2}"`, `"{n:>6}"` and `"{n:06}"` (zero padding), and `{{` for a literal brace.
 - Raw strings `"""…"""` (for regex and paths); as implemented, [ADR 0114](adr/0114-raw-strings.md).
 - **No string `+`**: build strings with `push`, interpolation or `join`. That keeps string
   building linear, as in Helix. Positions are byte offsets: `s[a..b]`
@@ -382,7 +382,9 @@ shares buffers needs an ADR and a reachability guard.
 
 - **Iterative free.** Drop code uses a worklist, never recursion, so freeing a million-deep
   list can't overflow the stack. Helix hit this (`src/deep.rs`).
-- Stack overflow becomes a clean panic (guard page plus handler), not a segfault.
+- Stack overflow becomes a clean panic (guard page plus handler), not a segfault. Done for
+  release and `--fast` builds on Linux and macOS, x86-64 and AArch64 (runtime/src/stack.c,
+  next-batches 6.8, 2026-12-19); debug builds report it through AddressSanitizer.
 - Collection growth is checked against a size cap and panics cleanly instead of aborting.
 - Printing, equality and hashing over shared sub-values are linear, not exponential, in DAG
   sharing.
@@ -474,7 +476,7 @@ extern "sqlite3.h" link "sqlite3" {
 | `fastc run app.fc` | Compiles to a cache, then runs. The `.fc` may be omitted; it's appended, never substituted. |
 | `fastc build -o app` | Native binary. `--debug` links `Tracker` and adds ASan/UBSan. |
 | `fastc check [--json]` | The fast front-end loop. JSON from day one, for editors and agents. |
-| `fastc fmt` | **Token-based**: re-emits the source bytes and changes only whitespace. No options, no `fmt: off`. Formats files that don't parse. Property test: `lex(fmt(s)) == lex(s)` (Helix `src/fmt.rs`). |
+| `fastc fmt` | **Token-based**: re-emits the source bytes and changes only whitespace. No options, no `fmt: off`. Formats files that don't parse. Wraps lines past 100 characters (sum types, method chains, argument, parameter, field and list groups; docs/next-batches.md B3.4). Property test: `lex(fmt(s)) == lex(s)` (Helix `src/fmt.rs`). |
 | `fastc test` | Runs `test "name" { … }` blocks written beside the code, each in its own process, under the sanitizers by default. `assert` shows both sides of a comparison. Finding no tests fails. Preview ([ADR 0052](adr/0052-tests.md), ADR 0070); `assert … fails` and test cases ([ADR 0093](adr/0093-test-failures-cases-output.md)) too. Doctests are not planned yet. |
 | `fastc doc`, `describe`, `search` | Every public name has a signature, one sentence, a CI-executed example, and `notes` for surprises. `search` matches what a function *does* ("repeated header" finds `get_all`). A guard test fails if any builtin lacks an entry. |
 | `fastc effects` | §8. |
@@ -659,8 +661,19 @@ k7 (word count, phase 2) runs at 1.49×: building each word and two map
 lookups per word, with C's 2.2 MB peak (`bench/hashing.md`).
 Bounds checks are hoisted by emitting the innermost qualifying range loop
 twice behind one guard, for an array's reads and its stores
-(`xs[i] = v`, ADR 0096 section 9); loops that call functions are left alone, since
-the copy cost gcc's inlining more than the checks (30% on errors).
+(`xs[i] = v`, ADR 0096 section 9), and since ADR 0118 for indices affine
+in the loop variable (`xs[i - 1]`, `g[y * w + x + w]`, `z[k * n + i]`), whose
+values at the loop's two ends the guard checks, along with the arithmetic
+written in them, which that copy then computes unchecked; in that copy, a body of only `s += xs[i]`
+checks its overflow once per block of additions, and arrays a loop writes
+are tested once for overlap with the others it names, then accessed through
+`restrict` pointers (ADR 0118). Since ADR 0124 a two-level nest of such
+loops is tested once before the outer loop, indices masked into range
+(`counts[code & mask]`) and literal increments of array elements (after one
+pass over the elements) lose their checks, and the copies with `restrict`
+pointers become helper functions with `restrict` parameters. Loops that call
+functions are left alone, since the copy cost gcc's inlining more than the
+checks (30% on errors).
 Copy-on-write checks are hoisted for arrays a loop can't share. On Linux,
 blocks of 2 MiB and more are huge-page mappings that grow by `mremap` to a
 2 MiB-aligned address, so their huge pages move whole; k1's lead over C is

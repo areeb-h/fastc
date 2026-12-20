@@ -116,7 +116,10 @@ fn run(c: Case, out: mut [str]) {
 }
 
 fn blank() -> Case = Case(
-    name: "", root: ".", entry: "", limits: LoadLimits(graph: GraphLimits(nodes: 64, edges: 256, depth: 64), source_bytes: 16777216),
+    name: "", root: ".", entry: "", limits: LoadLimits(
+        graph: GraphLimits(nodes: 64, edges: 256, depth: 64),
+        source_bytes: 16777216
+    ),
     stddir: "std", std: [], dependencies: [], packages: [], overlays: []
 )
 
@@ -142,11 +145,22 @@ fn main() {
             "case" => { c.name = rest.join(" ") }
             "root" => { c.root = rest.join(" ") }
             "entry" => { c.entry = rest.join(" ") }
-            "limits" => { c.limits = LoadLimits(graph: GraphLimits(nodes: number(rest[0]), edges: number(rest[1]), depth: number(rest[2])), source_bytes: number(rest[3])) }
+            "limits" => { c.limits = LoadLimits(
+                graph: GraphLimits(
+                    nodes: number(rest[0]),
+                    edges: number(rest[1]),
+                    depth: number(rest[2])
+                ),
+                source_bytes: number(rest[3])
+            ) }
             "stddir" => { c.stddir = rest.join(" ") }
             "std" => { c.std = rest }
             "dependencies" => { c.dependencies = rest }
-            "package" => { c.packages.push(Package(name: rest[0], root: rest[1], dependencies: rest[2..])) }
+            "package" => { c.packages.push(Package(
+                name: rest[0],
+                root: rest[1],
+                dependencies: rest[2..]
+            )) }
             "overlay" => {
                 source = fs.read_text(rest[1]) catch ""
                 c.overlays.push(Overlay(path: rest[0], source: source))

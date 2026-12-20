@@ -1,7 +1,8 @@
 # ADR 0070: Preview, item by item, and the road to Stable
 
-- **Status:** Accepted 2026-12-15, amended as below (batch 3,
-  2026-12-18, at the end). Implementation in progress.
+- **Status:** Accepted 2026-12-15, amended as below (batches 3 and 4,
+  2026-12-18; batch 5, 2026-12-19, ADR 0119; at the end). Implementation
+  in progress.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0065 (the three levels, promotion), ADR 0043
   section 6 (std modules experimental until the first release), and
@@ -273,8 +274,8 @@ with its own revision.
 
 | Items | Blocker |
 |---|---|
-| `function_values`, then `failing_function_values` | ADR 0008's exit check: a router of 20 handlers and a kernel calling a stored function, each within 1.2× of direct calls, measured under GCC and Clang on a named machine. The informal 1.28× doesn't meet it. |
-| `generic_functions`, `generic_types`, `interfaces` | The 200-instantiation compile-time measurement. For `generic_types`, a revision recording that constructors refuse type arguments (ADR 0083 DB2). For `interfaces`, a golden for two providers. (Explicit type arguments, listed here first, landed in `2829cd4`: `id[int](3)` works; corrected 2026-12-18, ADR 0058.) |
+| `function_values`, then `failing_function_values` | ADR 0008's exit check: a router of 20 handlers and a kernel calling a stored function, each within 1.2× of direct calls, measured under GCC and Clang on a named machine. The informal 1.28× doesn't meet it. (Met 2026-12-18, amendment below; both Preview since batch 5, ADR 0119.) |
+| `generic_functions`, `generic_types`, `interfaces` | The 200-instantiation compile-time measurement. For `generic_types`, a revision recording that constructors refuse type arguments (ADR 0083 DB2). For `interfaces`, a golden for two providers. (Explicit type arguments, listed here first, landed in `2829cd4`: `id[int](3)` works; corrected 2026-12-18, ADR 0058.) (Resolved 2026-12-19 by ADR 0119, batch 5: the measurement is met against a bound fixed first, the constructor decision is recorded in ADR 0058, and the three are Preview with `explicit_type_arguments`.) |
 | `routes`, `views`, `guards`, `field_rules`, `std.http`, `std.json`, `std.auth`, `std.crypto`, `std.secret` | `std.http` and `std.json` are being changed on another branch. ADR 0057's sized path parameters, fuzzing through a table, and the `bench/http` comparison. ADR 0060's OpenAPI validated against the 3.1 schema. The independent review of `std.crypto` (ADR 0061). These promote together with their modules, so no feature is Preview inside an experimental module. |
 | `checked_logging`, `std.log` | ADR 0063's access-log cost target, within 5%, measured on a controlled machine. Three WSL2 runs gave 5.6%, 8.9% and 5.1%, and the gate's stage is often inconclusive. Records written as JSON objects. |
 | `record_layouts`, `byte_order`, `std.memory` (with `size`) | ADR 0069's read benchmark (4.0× against 2×), which needs ADR 0064's work on checked sums or a revision comparing with C that also checks for overflow. A second target, which these require for Preview by their own ADR. A golden for `layout` written twice, and a formatter test. |
@@ -520,3 +521,29 @@ measured against the plain `match`. The 1.28× above was informal and
 predates the change that met it. `function_values` is eligible for
 Preview and `failing_function_values` follows it; both promote in their
 own batch.
+
+## Amendment, 2026-12-19: batch 5, generics, interfaces and function values
+
+ADR 0119 audits the 62 entries still experimental at `947ddd3` against
+this ADR's bar and promotes 7 to Preview: `generic_functions`,
+`generic_types`, `explicit_type_arguments`, `interfaces`,
+`error_set_parameters`, `function_values` and `failing_function_values`.
+
+- Section 5's row for the generics is resolved: ADR 0058's measurement
+  of 200 instantiations is `bench/generics`, met against a bound of 1.5×
+  fixed before measuring (ADR 0119 Decision 2); `generic_types`' check
+  of `Page[int](…)` is replaced by a deviation recorded in ADR 0058
+  (constructors take no type arguments, ADR 0083 DB2); the two-provider
+  golden was met in batch 4.
+- The amendment "function values' exit check" above is carried out:
+  `function_values` and `failing_function_values` promote here.
+  `error_set_parameters`, which waited on both (batch 1), promotes with
+  them.
+- The audit's probes found two defects, fixed in this batch with
+  goldens (ADR 0119, "Two defects found by the probes").
+- The 55 other entries stay experimental, each with its missing piece
+  in ADR 0119 and `docs/stability.md`.
+- The clean-checkout gate (ADR 0065 section 1) is recorded in
+  `docs/roadmap.md` once run on a fresh checkout of this batch's last
+  commit, as for batches 3 and 4.
+

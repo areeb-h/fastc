@@ -923,6 +923,14 @@ Deviations from "O3 as accepted":
   source in that statement rejects the move (`Occurrences`). So a view
   can't coexist with a move of its source. Array and string slices
   (`fc_arr_slice`, `fc_str_slice`) hold a count of their own.
+- **Statements inside an argument** (added 2026-12-20). A `catch`
+  handler's or a block arm's statements run while the expression that
+  holds them is still being evaluated, and the C may read that
+  expression's other operands after them. So a use of the local in a
+  statement whose expression holds the last use's statement, at any
+  depth, also rejects the move (`Occurrences`): in
+  `total(d, f() catch _ { ys = d; ys.count() })`, `ys = d` doesn't
+  move `d`, which the call reads afterwards.
 - **Flags.** A debug flag is declared for each local with a proven
   fact, including those whose proven use isn't a take, such as
   `xs.count()`. It costs nothing in release builds.
@@ -1247,6 +1255,12 @@ syntax, result, effect or failure changes.
   - `Unproven`: a `match`, `catch` or optional;
   - `Counted`: a map whose value needs its own count and isn't read
     from a binding, a field of one, or a literal.
+  A `reduce` whose stages are all pure is still kept, as `Kept::Start`,
+  when its starting value may change a variable (a call with a `mut`
+  argument, `xs.pop()` and the other in-place methods, an `extern` call
+  writing a lent `mut [byte]` buffer, an assignment):
+  written order reads the source and runs the stages first, and one
+  loop would run them after it (added 2026-12-20).
 - **Emitter.** `fuse.rs`: at an address the facts mark, one loop over
   the source, evaluated once as the unfused chain evaluates it. Each
   element passes through the stages in order, with `continue` for a
@@ -2628,6 +2642,36 @@ whose diagnostic now lists `std.memory`; neither produces C.
   - the editor test `blocks.test.js`, which checks the grammar has no
     rule for blocks;
   - the embedded example and `examples/check.sh`.
+
+### Amendment 2026-12-19: function values taking or giving a block
+
+Typed lambda parameters (ADR 0116) let a lambda's type come from what is
+written in it rather than from an expected function type, which "Refused
+at type resolution" checks. So `(b: Block[byte]) => 1` reached the linear
+check, which refused the generated dispatch function's parameter `arg`
+at "line 0", and a named function taking a block used as a value
+(`g = size`) was refused the same way at 1:1. A lambda giving a block
+(`(n: int) => memory.alloc(byte, n)`) was accepted, though the function
+type it has, written out, is refused.
+
+The rule is unchanged: a function type can't hold a block. It is now
+applied to function values as well as written types, once, where the
+value is written:
+
+- a lambda's written `Block[T]` parameter: "a lambda can't take a block"
+  at the type (`check/src/lambda.rs`, `lambda_param_type`);
+- a typed lambda whose result is a block: "a lambda can't give a block"
+  at the lambda;
+- a named function taking or giving a block used as a value: "`size`
+  takes a block, so it can't be a function value" at the name
+  (`refuse_fn_value`).
+
+Each says why: a block has one owner, which the compiler follows through
+bindings and calls only, not through function values. Calling a local
+whose value was refused no longer adds "is not a known function" (also
+in the self-hosted checker, `compiler/check/bodies.fc`). Golden
+`err_block_fn_value` (ending in `(no other errors)`) covers these with a
+written function type and a capture.
 
 ## Not decided here
 

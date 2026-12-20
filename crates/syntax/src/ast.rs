@@ -587,6 +587,8 @@ pub enum StrPart {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FmtSpec {
+    /// `<`, `>` or `^`, or `0`: right-aligned, filled with zeros after
+    /// any sign (`{n:06}`, numbers only).
     pub align: Option<char>,
     pub width: Option<u32>,
     pub prec: Option<u32>,

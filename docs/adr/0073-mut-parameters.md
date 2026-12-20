@@ -147,7 +147,10 @@ add(p, 7)
 - **Stack overflow.** The experiment's recursive `eval` over a
   million-deep tree crashes with a segmentation fault and no
   diagnostic, in any build: Fastc has no recursion depth check. That is
-  older than this ADR and needs its own.
+  older than this ADR and needs its own. (Update 2026-12-19, next-batches
+  6.8: release and `--fast` builds now end with `panic: stack overflow`
+  and exit status 101, runtime/src/stack.c; there is still no depth
+  limit, and debug builds report it through AddressSanitizer.)
 
 ## Consequences
 

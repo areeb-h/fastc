@@ -3,5 +3,8 @@ fn main() {
     for i in 0..10000000 {
         values.push(i % 200)
     }
-    print(values.filter(it >= 0 and it < 100).map(it * 2).map(it + 5).filter(it < 150).reduce(0, (acc, x) => acc + x))
+    print(values.filter(it >= 0 and it < 100).map(it * 2).map(it + 5).filter(it < 150).reduce(
+        0,
+        (acc, x) => acc + x
+    ))
 }

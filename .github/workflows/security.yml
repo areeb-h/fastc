@@ -51,6 +51,25 @@ jobs:
           --test blocks --test borrow_parameters --test regions
           --test ownership_borrow --test ownership_move --test ownership_reuse
           --test ownership_facts --test slice_panics --test pipeline_fusion
+  release-asan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libsqlite3-dev
+          gcc --version
+      # Faults only GCC's optimizer exposes (docs/next-batches.md 0.6, the
+      # v0.2.0 error union): every golden program built in release mode,
+      # its C and the runtime compiled by GCC with AddressSanitizer.
+      - name: Golden programs, release builds under GCC and ASan
+        run: cargo test --release --locked -p fastc --test golden -- --ignored golden_release_asan
   boundaries:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

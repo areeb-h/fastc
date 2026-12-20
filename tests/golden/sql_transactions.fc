@@ -11,7 +11,10 @@ type Boom(n: int)
 
 fn transfer(db: Db, from: int, to: int, amount: int) fails Low | SqlError {
     transaction db as tx {
-        changed = run(tx, sql { UPDATE accounts SET balance = balance - $amount WHERE id = $from AND balance >= $amount })?
+        changed = run(
+            tx,
+            sql { UPDATE accounts SET balance = balance - $amount WHERE id = $from AND balance >= $amount }
+        )?
         if changed != 1 {
             have: int = one(tx, sql { SELECT balance FROM accounts WHERE id = $from })?
             fail Low(have:)
@@ -51,7 +54,10 @@ fn write(db: Db, q: Sql) -> int fails SqlError = run(db, q)?
 
 fn main() {
     db = open(":memory:") catch e => panic("open: {e}")
-    exec(db, "CREATE TABLE accounts (id INTEGER PRIMARY KEY, balance INTEGER NOT NULL) STRICT") catch e => panic("{e}")
+    exec(
+        db,
+        "CREATE TABLE accounts (id INTEGER PRIMARY KEY, balance INTEGER NOT NULL) STRICT"
+    ) catch e => panic("{e}")
     exec(db, "INSERT INTO accounts VALUES (1, 100), (2, 5)") catch e => panic("{e}")
     transfer(db, 1, 2, 30) catch e => panic("{e}")
     print(balances(db))

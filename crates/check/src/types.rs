@@ -91,11 +91,12 @@ impl Checker<'_> {
             self.type_params.clear();
             self.unused_type_params(t, &variants);
             self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(), function: false, entries: None,
-                template: !t.generics.is_empty() || self.type_iface[id], layout: None, show: None, ordered: false });
+                template: !t.generics.is_empty() || self.type_iface[id], copy_of: None, layout: None, show: None, ordered: false });
             if let ast::TypeBody::Interface(fs) = &t.body {
                 self.declare_interface(id, &t.name, fs, 0);
             }
         }
+        self.settle_error_params();
 
         self.check_map_keys();
 
@@ -263,9 +264,27 @@ impl Checker<'_> {
                     self.missing_help(t, missing));
                 return Ty::Error;
             }
-            // Functions may be declared after the type is named.
+            // Functions may be declared after a type named in a declaration;
+            // in a body, every function is known.
             if !p.ifaces.is_empty() {
-                self.pending_conformance.push((t.clone(), p.clone(), name.to_string(), a.span(), self.current_module));
+                match &mut self.pending_conformance {
+                    Some(pending) => pending.push((t.clone(), p.clone(), name.to_string(), a.span(), self.current_module)),
+                    None => {
+                        if !self.satisfies_all(t, p, name, a.span()) {
+                            return Ty::Error;
+                        }
+                    }
+                }
+            }
+        }
+        for (k, (t, a)) in tys.iter().zip(args).enumerate().filter(|(_, (t, _))| !is_error_set(t)) {
+            match self.type_error_params.get(id) {
+                Some(flags) if flags.get(k) == Some(&true) => {
+                    self.not_an_error(t, a.span());
+                    return Ty::Error;
+                }
+                Some(_) => {}
+                None => self.pending_error_args.push((id, k, t.clone(), a.span(), self.current_module)),
             }
         }
         self.user_ty_with(id, tys)
@@ -281,6 +300,59 @@ impl Checker<'_> {
         self.err(span, format!("`{name}` is an interface, so it can't be a value's type yet"),
             format!("take a type parameter instead: `fn f[T: {name}](x: T)`, or use a sum type for a mix of types"));
         true
+    }
+
+    /// Which type parameters of each type stand for a set of errors, once
+    /// every field is known: named in a `fails` clause or a set, or given to
+    /// another type's parameter that does. Then the type arguments given
+    /// before that was known are checked.
+    fn settle_error_params(&mut self) {
+        let mut flags: Vec<Vec<bool>> = self.types.iter().enumerate()
+            .map(|(id, _)| vec![false; self.type_generics.get(id).map_or(0, Vec::len)]).collect();
+        loop {
+            self.type_error_params.clone_from(&flags);
+            let mut changed = false;
+            for (id, t) in self.types.iter().enumerate() {
+                for k in 0..flags[id].len() {
+                    if !flags[id][k] && t.variants.iter().flat_map(|v| &v.fields).any(|(_, ty)| self.errors_param(ty, k)) {
+                        flags[id][k] = true;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for (id, k, t, span, module) in std::mem::take(&mut self.pending_error_args) {
+            if self.type_error_params.get(id).is_some_and(|f| f.get(k) == Some(&true)) {
+                self.current_module = module;
+                self.not_an_error(&t, span);
+            }
+        }
+    }
+
+    /// Whether type parameter `index` stands for a set of errors in `t`
+    /// (ADR 0058 slice 4).
+    pub(crate) fn errors_param(&self, t: &Ty, index: usize) -> bool {
+        let named = |t: &Ty| matches!(t, Ty::Param(p) if p.index == index);
+        match t {
+            Ty::Array(x) | Ty::Opt(x) => self.errors_param(x, index),
+            Ty::Map(k, v) => self.errors_param(k, index) || self.errors_param(v, index),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.errors_param(t, index)),
+            Ty::Errs(ts) => ts.iter().any(named),
+            Ty::Fn(ps, r) => ps.iter().any(|t| self.errors_param(t, index)) || self.errors_param(r, index),
+            Ty::Fail(ok, es) => self.errors_param(ok, index) || es.iter().any(named),
+            Ty::Record(r) | Ty::Sum(r) => r.args.iter().enumerate().any(|(k, a)| self.errors_param(a, index)
+                || (named(a) && self.type_error_params.get(r.id).is_some_and(|f| f.get(k) == Some(&true)))),
+            _ => false,
+        }
+    }
+
+    /// A type given for a parameter that stands for errors, which isn't one.
+    pub(crate) fn not_an_error(&mut self, t: &Ty, span: Span) {
+        let help = "errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`";
+        self.err(span, format!("an error must be a record or sum type, not {}", t.name()), help);
     }
 
     /// "`x`, `y`": the fields of variant `tag` of type `id`, for help text.
@@ -312,6 +384,13 @@ pub(crate) fn held_by_value(t: &Ty) -> Vec<usize> {
         Ty::Tuple(ts) => ts.iter().flat_map(held_by_value).collect(),
         _ => Vec::new(),
     }
+}
+
+/// A type that can stand where a set of errors is expected: a record, a
+/// sum, a set, a type parameter passing one on, or an error already
+/// reported.
+pub(crate) fn is_error_set(t: &Ty) -> bool {
+    matches!(t, Ty::Record(_) | Ty::Sum(_) | Ty::Errs(_) | Ty::Param(_) | Ty::Error)
 }
 
 impl Checker<'_> {
@@ -383,11 +462,12 @@ impl Checker<'_> {
             self.type_params.clear();
             self.unused_type_params(t, &variants);
             self.types.push(HType { name: self.type_names[id].clone(), c: self.type_c[id].clone(),
-                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(), function: false, entries: None, template: !t.generics.is_empty() || self.type_iface[id], layout: None, show: None, ordered: false });
+                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(), function: false, entries: None, template: !t.generics.is_empty() || self.type_iface[id], copy_of: None, layout: None, show: None, ordered: false });
             if let ast::TypeBody::Interface(fs) = &t.body {
                 self.declare_interface(id, &t.name, fs, module);
             }
         }
+        self.settle_error_params();
         for (i, &(module, t)) in decls.iter().enumerate() {
             self.current_module = module;
             if self.contains_by_value(i, i, &mut vec![false; decls.len()]) {

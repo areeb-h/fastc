@@ -56,11 +56,17 @@ fn rfc_variant(bits: u64) -> u64 = bits & 0x3fffffffffffffff | 0x800000000000000
 # set, chosen once per process (RFC 9562 section 6.10), never a hardware
 # address. Each `v1()` or `v6()` a process makes has a later time than the
 # one before. Prefer `v7` for new keys; `v1` is for systems that expect it.
-export fn v1() -> Uuid = Uuid(hi: high_v1(fastc_uuid_ticks()), lo: clock_node(fastc_uuid_clock_seq(), fastc_uuid_node()))
+export fn v1() -> Uuid = Uuid(
+    hi: high_v1(fastc_uuid_ticks()),
+    lo: clock_node(fastc_uuid_clock_seq(), fastc_uuid_node())
+)
 
 # A version 6 UUID: `v1`'s fields with the time's most significant bits
 # first, so v6 values sort by the time they were made.
-export fn v6() -> Uuid = Uuid(hi: high_v6(fastc_uuid_ticks()), lo: clock_node(fastc_uuid_clock_seq(), fastc_uuid_node()))
+export fn v6() -> Uuid = Uuid(
+    hi: high_v6(fastc_uuid_ticks()),
+    lo: clock_node(fastc_uuid_clock_seq(), fastc_uuid_node())
+)
 
 # v1's first 64 bits from a 60-bit Gregorian timestamp: time_low, time_mid,
 # the version, time_high.
@@ -69,7 +75,10 @@ fn high_v1(ticks: u64) -> u64 = (ticks & 0xffffffff) << 32 | (ticks >> 32 & 0xff
 # v6's: time_high, time_mid, the version, time_low.
 fn high_v6(ticks: u64) -> u64 = ticks >> 12 << 16 | 0x6000 | ticks & 0xfff
 
-fn clock_node(clock_seq: u64, node: u64) -> u64 = 0x8000000000000000 | (clock_seq & 0x3fff) << 48 | node & 0xffffffffffff
+fn clock_node(
+    clock_seq: u64,
+    node: u64
+) -> u64 = 0x8000000000000000 | (clock_seq & 0x3fff) << 48 | node & 0xffffffffffff
 
 # 100 ns intervals from 1582-10-15, v1 and v6's epoch, to 1970-01-01.
 fn gregorian() -> int = 0x01b21dd213814000
@@ -114,7 +123,10 @@ export fn time_v7(ms: int) -> Uuid fails UuidError {
     if ms < 0 or ms > 0xffffffffffff {
         fail Form(message: "a v7 time is 48 bits of milliseconds since 1970, to the year 10889")
     }
-    Uuid(hi: ms.to(u64) << 16 | 0x7000 | fastc_uuid_random() & 0xfff, lo: rfc_variant(fastc_uuid_random()))
+    Uuid(
+        hi: ms.to(u64) << 16 | 0x7000 | fastc_uuid_random() & 0xfff,
+        lo: rfc_variant(fastc_uuid_random())
+    )
 }
 
 # A version 3 UUID: the MD5 of `namespace`'s bytes and `name`, so the same

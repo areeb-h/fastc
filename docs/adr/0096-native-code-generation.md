@@ -19,7 +19,9 @@
   parallel link-time optimization for large release builds, after
   splitting the C into units measured slower to run. NB-C measured
   (section 8): no function, pass or construct dominates. NB-D
-  measured (section 9): `restrict` changed nothing; the one gap found,
+  measured (section 9): `restrict` changed nothing on its kernels (ADR
+  0118 later emits it behind a run-time overlap test, which pays where
+  GCC runs out of its own overlap tests); the one gap found,
   a bounds check left on stores in range loops whose reads were already
   unchecked, is closed in the C backend.
   Numbered 0096 because 0094 (std.fs paths) and 0095 (measured
@@ -140,7 +142,7 @@ performance note):
 What follows from it:
 
 - **The review is right that the facts are not used today.** The
-  generated C has no `restrict` and no assumptions; GCC rediscovers what
+  generated C had no `restrict` (until ADR 0118) and no assumptions; GCC rediscovers what
   it can. NB-D tests the claim on the C backend, before any native code.
 - **The facts directly stand in for about 15%.** Alias and range
   analysis is the part ownership and checked ranges could replace. This

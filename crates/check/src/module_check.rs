@@ -65,6 +65,25 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
     check_graph(graph, true)
 }
 
+/// Check a module graph whose entry may be a library, for tools reading
+/// its declarations (`fastc symbols`): `main` isn't required, and
+/// function names in the HIR are mangled except none; read them from
+/// the graph's declarations with [`declared_modules`].
+pub fn check_modules_for_symbols(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnostic>> {
+    check_graph(graph, false)
+}
+
+/// The module of each declared function (in `HProgram::fns` order) and of
+/// each declared type (in `HProgram::types` order, `None` for the types
+/// every program has) of a graph checked by [`check_modules_for_symbols`].
+pub fn declared_modules(graph: &LoadedGraph) -> (Vec<usize>, Vec<Option<usize>>) {
+    let (prelude, _) = fastc_syntax::parse(PRELUDE);
+    let fns = graph.modules.iter().enumerate().flat_map(|(m, source)| source.program.fns.iter().map(move |_| m)).collect();
+    let types = prelude.types.iter().map(|_| None)
+        .chain(graph.modules.iter().enumerate().flat_map(|(m, source)| source.program.types.iter().map(move |_| Some(m)))).collect();
+    (fns, types)
+}
+
 /// Validate a reusable module graph without producing an executable HIR.
 pub fn validate_modules(graph: &LoadedGraph) -> Result<(), Vec<ModuleDiagnostic>> {
     check_graph(graph, false).map(|_| ())
@@ -159,7 +178,8 @@ pub(crate) fn collected_graph<'a>(graph: &'a LoadedGraph, files: &'a [&'a Source
         param_defaults: HashMap::new(), field_defaults: HashMap::new(), type_methods: HashMap::new(), handle_methods: HashMap::new(),
         type_params: Vec::new(), instances: Default::default(), type_generics: Vec::new(), overloads: HashMap::new(), type_iface: Vec::new(), type_modules: Vec::new(), json_shapes: HashMap::new(), ifaces: HashMap::new(),
         std_modules: graph.modules.iter().map(|m| fastc_syntax::std_library::is_std(&m.path)).collect(),
-        impls: HashMap::new(), module_fns: Vec::new(), pending_conformance: Vec::new(),
+        impls: HashMap::new(), module_fns: Vec::new(), pending_conformance: Some(Vec::new()),
+        type_error_params: Vec::new(), pending_error_args: Vec::new(),
     };
     let mut type_scopes = Vec::new();
     let mut ctor_scopes = Vec::new();
@@ -416,8 +436,16 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 drop(specializing);
                 c.record_layouts();
                 let constants = c.hir_constants(&sites);
+                let generics = c.hir_generics(&declarations);
+                let declared = base;
                 let mut program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
-                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors, constants };
+                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements, unshown_errors, constants, generics, declared };
+                if let Err(refused) = crate::par_lift::run(&mut program) {
+                    return Err(refused.into_iter().map(|r| ModuleDiagnostic {
+                        module: r.site.module,
+                        diagnostic: Diagnostic::new(r.site.span, r.message).help(r.help),
+                    }).collect());
+                }
                 let defunctionalizing = crate::profile::phase("check.defunc");
                 if let Err(refused) = defunc::run(&mut program) {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {

@@ -1,0 +1,13 @@
+import std.par
+
+fn kept(x: int) -> int {
+    mut y = 0
+    region scratch {
+        y = x + 1
+    }
+    return y
+}
+
+fn main() {
+    print(par.map([1, 2, 3], kept))
+}

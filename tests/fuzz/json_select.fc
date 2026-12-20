@@ -8,10 +8,16 @@ import std.io.{read_stdin_text}
 type Item(sku: str, qty: int, price: float, tags: [str] = [])
 type Kind = Small | Large(size: int)
 type Order(id: int, customer: str, paid: bool, note: str?, items: [Item], total: float,
-    kind: Kind = Small, small: i32 = 0, big: u64 = 0, extra: {str: int} = {}, pair: (int, str)? = none,
+    kind: Kind = Small, small: i32 = 0, big: u64 = 0, extra: {str: int} = {}, pair: (
+        int,
+        str
+    )? = none,
     maybe: int? = none, level: int = 3)
 type Strict(a: int, b: str?) json(deny_unknown)
-type Renamed(first_name: str, hidden: int = 7) json(rename: [first_name: "firstName"], skip: [hidden])
+type Renamed(
+    first_name: str,
+    hidden: int = 7
+) json(rename: [first_name: "firstName"], skip: [hidden])
 type Positive(n: int, label: str = "") json(check: positive)
 type Nest(v: [[int]], w: [[Item]] = [], o: [int?] = [])
 

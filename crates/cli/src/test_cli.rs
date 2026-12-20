@@ -401,6 +401,9 @@ fn judge(status: std::process::ExitStatus, stderr: &str, case: &Case) -> Verdict
         (_, Some(101)) => Verdict::Fail(String::new()),
         (_, Some(70)) => Verdict::Fail("leaked memory".into()),
         _ if stderr.contains("ERROR: LeakSanitizer") => Verdict::Fail("leaked memory".into()),
+        // Debug builds: AddressSanitizer names the overflow (release builds
+        // panic with "stack overflow", stack.c).
+        _ if stderr.contains("ERROR: AddressSanitizer: stack-overflow") => Verdict::Fail("stack overflow (too many nested calls)".into()),
         _ if stderr.contains("ERROR: AddressSanitizer") => Verdict::Fail("memory error, found by AddressSanitizer".into()),
         _ if stderr.contains("runtime error:") => Verdict::Fail("undefined behavior, found by UBSan".into()),
         (_, Some(1)) if stderr.starts_with("error:") => Verdict::Fail("failed with an error".into()),

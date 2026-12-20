@@ -12,12 +12,24 @@ export fn known_fns() -> [KnownFn] = [
     KnownFn(known: "Encode", module: "json", name: "encode", params: 1, compiler: true),
     KnownFn(known: "EncodeFor", module: "json", name: "encode_for", params: 2, compiler: true),
     KnownFn(known: "EncodeOnly", module: "json", name: "encode_only", params: 2, compiler: true),
-    KnownFn(known: "EncodeOnlyFor", module: "json", name: "encode_only_for", params: 3, compiler: true),
+    KnownFn(
+        known: "EncodeOnlyFor",
+        module: "json",
+        name: "encode_only_for",
+        params: 3,
+        compiler: true
+    ),
     KnownFn(known: "JsonText", module: "json", name: "json_text", params: 1, compiler: true),
     KnownFn(known: "JsonKeys", module: "json", name: "json_keys", params: 1, compiler: true),
     KnownFn(known: "JsonKeysFor", module: "json", name: "json_keys_for", params: 2, compiler: true),
     KnownFn(known: "RefusedKeys", module: "json", name: "refused_keys", params: 2, compiler: true),
-    KnownFn(known: "OptionFields", module: "process", name: "option_fields", params: 1, compiler: true),
+    KnownFn(
+        known: "OptionFields",
+        module: "process",
+        name: "option_fields",
+        params: 1,
+        compiler: true
+    ),
     KnownFn(known: "OptionHelp", module: "process", name: "option_help", params: 1, compiler: true),
     KnownFn(known: "FromNode", module: "json", name: "from_node", params: 1, compiler: true),
     KnownFn(known: "ReadValue", module: "json", name: "read_value", params: 3, compiler: true),
@@ -25,7 +37,13 @@ export fn known_fns() -> [KnownFn] = [
     KnownFn(known: "ReadFloat", module: "json", name: "read_float", params: 3, compiler: false),
     KnownFn(known: "ReadBool", module: "json", name: "read_bool", params: 3, compiler: false),
     KnownFn(known: "ReadStr", module: "json", name: "read_str", params: 3, compiler: false),
-    KnownFn(known: "ReadOptional", module: "json", name: "read_optional", params: 3, compiler: false),
+    KnownFn(
+        known: "ReadOptional",
+        module: "json",
+        name: "read_optional",
+        params: 3,
+        compiler: false
+    ),
     KnownFn(known: "ReadArray", module: "json", name: "read_array", params: 3, compiler: false),
     KnownFn(known: "ReadTree", module: "json", name: "read_tree", params: 3, compiler: false),
     KnownFn(known: "ReadOpen", module: "json", name: "read_open", params: 3, compiler: false),
@@ -36,17 +54,30 @@ export fn known_fns() -> [KnownFn] = [
     KnownFn(known: "ReadMiss", module: "json", name: "read_miss", params: 1, compiler: false),
     KnownFn(known: "ReadNeed", module: "json", name: "read_need", params: 2, compiler: false),
     KnownFn(known: "ReadChecked", module: "json", name: "read_checked", params: 3, compiler: false),
+    KnownFn(known: "ReadRefused", module: "json", name: "read_refused", params: 3, compiler: false),
     KnownFn(known: "PlainEnd", module: "json", name: "plain_end", params: 2, compiler: true),
     KnownFn(known: "ReadSkip", module: "json", name: "read_skip", params: 4, compiler: true),
     KnownFn(known: "SkipStr", module: "json", name: "skip_str", params: 3, compiler: false),
-    KnownFn(known: "SkipOptional", module: "json", name: "skip_optional", params: 4, compiler: false),
+    KnownFn(
+        known: "SkipOptional",
+        module: "json",
+        name: "skip_optional",
+        params: 4,
+        compiler: false
+    ),
     KnownFn(known: "SkipArray", module: "json", name: "skip_array", params: 4, compiler: false),
     KnownFn(known: "ReadAll", module: "json", name: "read_all", params: 3, compiler: false),
     KnownFn(known: "ReadUnseen", module: "json", name: "read_unseen", params: 2, compiler: false),
     KnownFn(known: "Decode", module: "json", name: "decode", params: 1, compiler: false),
     KnownFn(known: "DecodeFor", module: "json", name: "decode_for", params: 2, compiler: false),
     KnownFn(known: "DecodeForm", module: "json", name: "decode_form", params: 1, compiler: false),
-    KnownFn(known: "DecodeFormFor", module: "json", name: "decode_form_for", params: 2, compiler: false),
+    KnownFn(
+        known: "DecodeFormFor",
+        module: "json",
+        name: "decode_form_for",
+        params: 2,
+        compiler: false
+    ),
     KnownFn(known: "FloatJson", module: "json", name: "float_json", params: 1, compiler: false),
     KnownFn(known: "Quote", module: "json", name: "quote", params: 1, compiler: false),
     KnownFn(known: "BytesJson", module: "json", name: "bytes_json", params: 1, compiler: false),
@@ -59,30 +90,103 @@ export fn known_fns() -> [KnownFn] = [
     KnownFn(known: "NodeStr", module: "json", name: "node_str", params: 1, compiler: false),
     KnownFn(known: "NodeBytes", module: "json", name: "node_bytes", params: 1, compiler: false),
     KnownFn(known: "NodeArray", module: "json", name: "node_array", params: 1, compiler: false),
-    KnownFn(known: "NodeOptional", module: "json", name: "node_optional", params: 1, compiler: false),
+    KnownFn(
+        known: "NodeOptional",
+        module: "json",
+        name: "node_optional",
+        params: 1,
+        compiler: false
+    ),
     KnownFn(known: "NodeMap", module: "json", name: "node_map", params: 1, compiler: false),
     KnownFn(known: "NodeItems", module: "json", name: "node_items", params: 2, compiler: false),
     KnownFn(known: "NodeChecked", module: "json", name: "node_checked", params: 3, compiler: false),
+    KnownFn(known: "NodeRefused", module: "json", name: "node_refused", params: 3, compiler: false),
     KnownFn(known: "NodeTag", module: "json", name: "node_tag", params: 1, compiler: false),
     KnownFn(known: "NodeVariant", module: "json", name: "node_variant", params: 2, compiler: false),
-    KnownFn(known: "NodeKnownFields", module: "json", name: "node_known_fields", params: 2, compiler: false),
+    KnownFn(
+        known: "NodeKnownFields",
+        module: "json",
+        name: "node_known_fields",
+        params: 2,
+        compiler: false
+    ),
     KnownFn(known: "NodeFields", module: "json", name: "node_fields", params: 1, compiler: false),
-    KnownFn(known: "NodeFieldOrNull", module: "json", name: "node_field_or_null", params: 3, compiler: false),
+    KnownFn(
+        known: "NodeFieldOrNull",
+        module: "json",
+        name: "node_field_or_null",
+        params: 3,
+        compiler: false
+    ),
     KnownFn(known: "NodeField", module: "json", name: "node_field", params: 3, compiler: false),
     KnownFn(known: "NodeHas", module: "json", name: "node_has", params: 2, compiler: false),
     KnownFn(known: "ArrayJson", module: "json", name: "array_json", params: 1, compiler: false),
-    KnownFn(known: "OptionalJson", module: "json", name: "optional_json", params: 1, compiler: false),
+    KnownFn(
+        known: "OptionalJson",
+        module: "json",
+        name: "optional_json",
+        params: 1,
+        compiler: false
+    ),
     KnownFn(known: "MapJson", module: "json", name: "map_json", params: 1, compiler: false),
     KnownFn(known: "PresentJson", module: "json", name: "present_json", params: 1, compiler: false),
-    KnownFn(known: "ArrayJsonFor", module: "json", name: "array_json_for", params: 2, compiler: false),
-    KnownFn(known: "OptionalJsonFor", module: "json", name: "optional_json_for", params: 2, compiler: false),
+    KnownFn(
+        known: "ArrayJsonFor",
+        module: "json",
+        name: "array_json_for",
+        params: 2,
+        compiler: false
+    ),
+    KnownFn(
+        known: "OptionalJsonFor",
+        module: "json",
+        name: "optional_json_for",
+        params: 2,
+        compiler: false
+    ),
     KnownFn(known: "MapJsonFor", module: "json", name: "map_json_for", params: 2, compiler: false),
-    KnownFn(known: "PresentJsonFor", module: "json", name: "present_json_for", params: 2, compiler: false),
-    KnownFn(known: "ArrayOnlyJson", module: "json", name: "array_only_json", params: 2, compiler: false),
-    KnownFn(known: "OptionalOnlyJson", module: "json", name: "optional_only_json", params: 2, compiler: false),
-    KnownFn(known: "ArrayOnlyJsonFor", module: "json", name: "array_only_json_for", params: 3, compiler: false),
-    KnownFn(known: "OptionalOnlyJsonFor", module: "json", name: "optional_only_json_for", params: 3, compiler: false),
-    KnownFn(known: "PresentMembersJson", module: "json", name: "present_members_json", params: 1, compiler: false),
+    KnownFn(
+        known: "PresentJsonFor",
+        module: "json",
+        name: "present_json_for",
+        params: 2,
+        compiler: false
+    ),
+    KnownFn(
+        known: "ArrayOnlyJson",
+        module: "json",
+        name: "array_only_json",
+        params: 2,
+        compiler: false
+    ),
+    KnownFn(
+        known: "OptionalOnlyJson",
+        module: "json",
+        name: "optional_only_json",
+        params: 2,
+        compiler: false
+    ),
+    KnownFn(
+        known: "ArrayOnlyJsonFor",
+        module: "json",
+        name: "array_only_json_for",
+        params: 3,
+        compiler: false
+    ),
+    KnownFn(
+        known: "OptionalOnlyJsonFor",
+        module: "json",
+        name: "optional_only_json_for",
+        params: 3,
+        compiler: false
+    ),
+    KnownFn(
+        known: "PresentMembersJson",
+        module: "json",
+        name: "present_members_json",
+        params: 1,
+        compiler: false
+    ),
     KnownFn(known: "MembersJson", module: "json", name: "members_json", params: 1, compiler: false),
     KnownFn(known: "NodeI8", module: "json", name: "node_i8", params: 1, compiler: false),
     KnownFn(known: "NodeI16", module: "json", name: "node_i16", params: 1, compiler: false),
@@ -99,7 +203,13 @@ export fn known_fns() -> [KnownFn] = [
     KnownFn(known: "ActionReadFor", module: "action", name: "read_for", params: 4, compiler: false),
     KnownFn(known: "JsonFor", module: "http", name: "json_for", params: 4, compiler: false),
     KnownFn(known: "Through", module: "http", name: "through", params: 2, compiler: false),
-    KnownFn(known: "RouteThrough", module: "http", name: "route_through", params: 5, compiler: false),
+    KnownFn(
+        known: "RouteThrough",
+        module: "http",
+        name: "route_through",
+        params: 5,
+        compiler: false
+    ),
     KnownFn(known: "RouteValue", module: "http", name: "route_value", params: 4, compiler: false),
     KnownFn(known: "RouteUnit", module: "http", name: "route_unit", params: 4, compiler: false),
     KnownFn(known: "Cookie", module: "http", name: "cookie", params: 10, compiler: false),
@@ -113,22 +223,82 @@ export fn known_fns() -> [KnownFn] = [
     KnownFn(known: "RouteText", module: "http", name: "route_text", params: 1, compiler: false),
     KnownFn(known: "RoutePass", module: "http", name: "route_pass", params: 5, compiler: false),
     KnownFn(known: "RouteJson", module: "http", name: "route_json", params: 1, compiler: false),
-    KnownFn(known: "RouteJsonFor", module: "http", name: "route_json_for", params: 2, compiler: false),
+    KnownFn(
+        known: "RouteJsonFor",
+        module: "http",
+        name: "route_json_for",
+        params: 2,
+        compiler: false
+    ),
     KnownFn(known: "RouteDone", module: "http", name: "route_done", params: 0, compiler: false),
-    KnownFn(known: "RouteNoCookie", module: "http", name: "route_no_cookie", params: 0, compiler: false),
-    KnownFn(known: "RouteNoBearer", module: "http", name: "route_no_bearer", params: 0, compiler: false),
-    KnownFn(known: "RouteNoHeader", module: "http", name: "route_no_header", params: 0, compiler: false),
+    KnownFn(
+        known: "RouteNoCookie",
+        module: "http",
+        name: "route_no_cookie",
+        params: 0,
+        compiler: false
+    ),
+    KnownFn(
+        known: "RouteNoBearer",
+        module: "http",
+        name: "route_no_bearer",
+        params: 0,
+        compiler: false
+    ),
+    KnownFn(
+        known: "RouteNoHeader",
+        module: "http",
+        name: "route_no_header",
+        params: 0,
+        compiler: false
+    ),
     KnownFn(known: "Mount", module: "http", name: "mount", params: 2, compiler: false),
     KnownFn(known: "Flatten", module: "http", name: "flatten", params: 1, compiler: false),
-    KnownFn(known: "RoutePathInt", module: "http", name: "route_path_int", params: 2, compiler: false),
+    KnownFn(
+        known: "RoutePathInt",
+        module: "http",
+        name: "route_path_int",
+        params: 2,
+        compiler: false
+    ),
     KnownFn(known: "RouteHeader", module: "http", name: "route_header", params: 2, compiler: false),
     KnownFn(known: "RouteCookie", module: "http", name: "route_cookie", params: 2, compiler: false),
     KnownFn(known: "RouteBearer", module: "http", name: "route_bearer", params: 2, compiler: false),
-    KnownFn(known: "RouteQueryInts", module: "http", name: "route_query_ints", params: 2, compiler: false),
-    KnownFn(known: "RouteQueries", module: "http", name: "route_queries", params: 2, compiler: false),
-    KnownFn(known: "RouteQueryInt", module: "http", name: "route_query_int", params: 2, compiler: false),
-    KnownFn(known: "RouteQueryFloat", module: "http", name: "route_query_float", params: 2, compiler: false),
-    KnownFn(known: "RouteQueryBool", module: "http", name: "route_query_bool", params: 2, compiler: false),
+    KnownFn(
+        known: "RouteQueryInts",
+        module: "http",
+        name: "route_query_ints",
+        params: 2,
+        compiler: false
+    ),
+    KnownFn(
+        known: "RouteQueries",
+        module: "http",
+        name: "route_queries",
+        params: 2,
+        compiler: false
+    ),
+    KnownFn(
+        known: "RouteQueryInt",
+        module: "http",
+        name: "route_query_int",
+        params: 2,
+        compiler: false
+    ),
+    KnownFn(
+        known: "RouteQueryFloat",
+        module: "http",
+        name: "route_query_float",
+        params: 2,
+        compiler: false
+    ),
+    KnownFn(
+        known: "RouteQueryBool",
+        module: "http",
+        name: "route_query_bool",
+        params: 2,
+        compiler: false
+    ),
     KnownFn(known: "RouteQuery", module: "http", name: "route_query", params: 2, compiler: false),
     KnownFn(known: "OpenApi", module: "http", name: "openapi", params: 3, compiler: true),
     KnownFn(known: "Serve", module: "http", name: "serve", params: 11, compiler: false),
@@ -142,12 +312,24 @@ export fn known_fns() -> [KnownFn] = [
     KnownFn(known: "ParamBlob", module: "sql", name: "param_blob", params: 1, compiler: false),
     KnownFn(known: "ParamNull", module: "sql", name: "param_null", params: 0, compiler: false),
     KnownFn(known: "RefusedU64", module: "sql", name: "refused_u64", params: 2, compiler: false),
-    KnownFn(known: "RefusedFloat", module: "sql", name: "refused_float", params: 2, compiler: false),
+    KnownFn(
+        known: "RefusedFloat",
+        module: "sql",
+        name: "refused_float",
+        params: 2,
+        compiler: false
+    ),
     KnownFn(known: "Refused", module: "sql", name: "refused", params: 1, compiler: false),
     KnownFn(known: "FromRow", module: "sqlite", name: "from_row", params: 1, compiler: true),
     KnownFn(known: "Shape", module: "sqlite", name: "shape", params: 1, compiler: true),
     KnownFn(known: "RowShape", module: "sqlite", name: "row_shape", params: 2, compiler: false),
-    KnownFn(known: "ColumnIndex", module: "sqlite", name: "column_index", params: 3, compiler: false),
+    KnownFn(
+        known: "ColumnIndex",
+        module: "sqlite",
+        name: "column_index",
+        params: 3,
+        compiler: false
+    ),
     KnownFn(known: "ColumnOnly", module: "sqlite", name: "column_only", params: 1, compiler: false),
     KnownFn(known: "RowNull", module: "sqlite", name: "row_null", params: 2, compiler: false),
     KnownFn(known: "RowInt", module: "sqlite", name: "row_int", params: 3, compiler: false),
@@ -166,13 +348,31 @@ export fn known_fns() -> [KnownFn] = [
     KnownFn(known: "TxBegin", module: "sqlite", name: "tx_begin", params: 4, compiler: false),
     KnownFn(known: "TxHandle", module: "sqlite", name: "tx_handle", params: 1, compiler: false),
     KnownFn(known: "TxCommit", module: "sqlite", name: "tx_commit", params: 1, compiler: false),
-    KnownFn(known: "SqlKeyChanged", module: "sqlite", name: "key_changed", params: 2, compiler: false),
+    KnownFn(
+        known: "SqlKeyChanged",
+        module: "sqlite",
+        name: "key_changed",
+        params: 2,
+        compiler: false
+    ),
     KnownFn(known: "RowsNext", module: "sqlite", name: "rows_next", params: 1, compiler: false),
     KnownFn(known: "FromRow", module: "postgres", name: "from_row", params: 1, compiler: true),
     KnownFn(known: "Shape", module: "postgres", name: "shape", params: 1, compiler: true),
     KnownFn(known: "RowShape", module: "postgres", name: "row_shape", params: 2, compiler: false),
-    KnownFn(known: "ColumnIndex", module: "postgres", name: "column_index", params: 3, compiler: false),
-    KnownFn(known: "ColumnOnly", module: "postgres", name: "column_only", params: 1, compiler: false),
+    KnownFn(
+        known: "ColumnIndex",
+        module: "postgres",
+        name: "column_index",
+        params: 3,
+        compiler: false
+    ),
+    KnownFn(
+        known: "ColumnOnly",
+        module: "postgres",
+        name: "column_only",
+        params: 1,
+        compiler: false
+    ),
     KnownFn(known: "RowNull", module: "postgres", name: "row_null", params: 2, compiler: false),
     KnownFn(known: "RowInt", module: "postgres", name: "row_int", params: 3, compiler: false),
     KnownFn(known: "RowRanged", module: "postgres", name: "row_ranged", params: 6, compiler: false),
@@ -193,6 +393,12 @@ export fn known_fns() -> [KnownFn] = [
     KnownFn(known: "MemoryFree", module: "memory", name: "free", params: 1, compiler: true),
     KnownFn(known: "MemoryToArray", module: "memory", name: "to_array", params: 1, compiler: true),
     KnownFn(known: "MemorySize", module: "memory", name: "size", params: 1, compiler: true),
+    KnownFn(known: "ParMap", module: "par", name: "map", params: 2, compiler: true),
+    KnownFn(known: "ParMapIndexed", module: "par", name: "map_indexed", params: 2, compiler: true),
+    KnownFn(known: "ParTabulate", module: "par", name: "tabulate", params: 2, compiler: true),
+    KnownFn(known: "ParSum", module: "par", name: "sum", params: 1, compiler: true),
+    KnownFn(known: "ParReduce", module: "par", name: "reduce", params: 4, compiler: true),
+    KnownFn(known: "ParMapReduce", module: "par", name: "map_reduce", params: 5, compiler: true),
     KnownFn(known: "ScratchMark", module: "json", name: "scratch_mark", params: 0, compiler: true),
     KnownFn(known: "ScratchPush", module: "json", name: "scratch_push", params: 1, compiler: true),
     KnownFn(known: "ScratchTake", module: "json", name: "scratch_take", params: 2, compiler: true),
@@ -219,8 +425,20 @@ export fn known_fns() -> [KnownFn] = [
     KnownFn(known: "Files", module: "http", name: "files", params: 3, compiler: false),
     KnownFn(known: "UuidJson", module: "uuid", name: "json_quoted", params: 1, compiler: false),
     KnownFn(known: "UuidJsonValue", module: "uuid", name: "json_value", params: 1, compiler: false),
-    KnownFn(known: "UuidJsonRefusal", module: "uuid", name: "json_refusal", params: 1, compiler: false),
-    KnownFn(known: "UuidParamBytes", module: "uuid", name: "param_bytes", params: 1, compiler: false),
+    KnownFn(
+        known: "UuidJsonRefusal",
+        module: "uuid",
+        name: "json_refusal",
+        params: 1,
+        compiler: false
+    ),
+    KnownFn(
+        known: "UuidParamBytes",
+        module: "uuid",
+        name: "param_bytes",
+        params: 1,
+        compiler: false
+    ),
     KnownFn(known: "UuidParamText", module: "uuid", name: "param_text", params: 1, compiler: false),
     KnownFn(known: "UuidFromRow", module: "uuid", name: "row_value", params: 1, compiler: false)
 ]
@@ -236,5 +454,6 @@ export fn known_types() -> [KnownType] = [
     KnownType(known: "Block", module: "memory", name: "Block"),
     KnownType(known: "AuthError", module: "http", name: "AuthError"),
     KnownType(known: "Body", module: "http", name: "Body"),
-    KnownType(known: "Uuid", module: "uuid", name: "Uuid")
+    KnownType(known: "Uuid", module: "uuid", name: "Uuid"),
+    KnownType(known: "Refusal", module: "json", name: "Refusal")
 ]

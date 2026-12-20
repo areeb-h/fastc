@@ -26,7 +26,15 @@ export type HType(name: str, sum: bool, variants: [Case], drop: bool, template: 
 
 # A function's signature (lib.rs's `Sig`); `fails` says whether it can
 # fail at all, `errs` with what.
-export type Sig(params: [Member], ret: int, fails: bool, errs: [int], infer: bool, generics: [TyParam], muts: [bool])
+export type Sig(
+    params: [Member],
+    ret: int,
+    fails: bool,
+    errs: [int],
+    infer: bool,
+    generics: [TyParam],
+    muts: [bool]
+)
 
 # An interface's function (interface.rs's `IfaceFn`): its parameters
 # after `self`, its result and, when `fails`, the errors it lists.
@@ -60,7 +68,17 @@ export type FnDef(
 # (a `Record`, whose fields are its children, or a `Sum` of `Variant`s).
 # `mark` is a `builtin` mark's `At` node, or -1 (for a function too);
 # `access` its `Access` node and `json` its `Json` node, or -1.
-export type TypeDef(name: str, start: int, end: int, generics: int, body: int, module: int, mark: int, access: int, json: int)
+export type TypeDef(
+    name: str,
+    start: int,
+    end: int,
+    generics: int,
+    body: int,
+    module: int,
+    mark: int,
+    access: int,
+    json: int
+)
 
 # A function a `json(…)` clause's `visible:` or `writable:` names
 # (json_options.rs's `Rule`): it takes the viewer, and for `visible:`
@@ -70,13 +88,27 @@ export type FieldRule(func: int, name: str, with_value: bool, viewer: int)
 # What a type's `json(…)` clause decides (json_options.rs's
 # `JsonShape`): each variant's fields' keys (none when skipped), its
 # options, each field's rules, and its `check:` function, or -1.
-export type JShape(keys: [[str?]], omit_none: bool, deny_unknown: bool, visible: [[FieldRule?]], writable: [[FieldRule?]], check: int)
+export type JShape(
+    keys: [[str?]],
+    omit_none: bool,
+    deny_unknown: bool,
+    visible: [[FieldRule?]],
+    writable: [[FieldRule?]],
+    check: int
+)
 
 # What a module imported whole exports, for names written `alias.x`
 # (lib.rs's `ModuleScope`): its import path, its file as messages name
 # it, its exported functions, types and constructors by graph number,
 # and its names it doesn't export.
-export type MScope(path: str, file: str, fns: {str: int}, types: {str: int}, ctors: {str: int}, private: [str])
+export type MScope(
+    path: str,
+    file: str,
+    fns: {str: int},
+    types: {str: int},
+    ctors: {str: int},
+    private: [str]
+)
 
 # A handle type of an `extern` block (hir.rs's `HHandle`, ADR 0042): its
 # module, what it holds in C, whether that is an integer, and the C
@@ -172,7 +204,12 @@ export type C(
     ifaces: {int: Iface},
     impls: [Impl],
     module_fns: [{str: int}],
-    pending: [Pending]
+    pending: [Pending],
+    # Which type parameters of each type stand for errors (types.rs's
+    # `type_error_params`), and the type arguments given before that was
+    # known, with their modules.
+    error_params: [[bool]],
+    pending_error_args: [(int, int, int, int, int, int)]
 )
 
 fn node(c: C, id: int) -> Node = c.p.nodes[id]
@@ -192,7 +229,14 @@ export fn err(c: mut C, start: int, end: int, message: str, help: str) {
 }
 
 # `reported`, in module `module`: lib.rs's `err` reports once per module.
-export fn reported_in(diags: [Diag], modules: [int], module: int, start: int, end: int, message: str) -> bool {
+export fn reported_in(
+    diags: [Diag],
+    modules: [int],
+    module: int,
+    start: int,
+    end: int,
+    message: str
+) -> bool {
     for i in 0..diags.count() {
         d = diags[i]
         if modules[i] == module and d.start == start and d.end == end and d.message == message {
@@ -221,7 +265,11 @@ export fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDe
             m = child(c, d, 1)
             mark = if node(c, m).kind == At then m else -1
             types.push(TypeDef(
-                name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(c, d, 0), body: child(c, d, 2), module: c.module, mark: mark,
+                name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(
+                    c,
+                    d,
+                    0
+                ), body: child(c, d, 2), module: c.module, mark: mark,
                 access: child(c, d, 3), json: child(c, d, 4)
             ))
         } else if n.kind == Fn {
@@ -239,8 +287,18 @@ export fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDe
             mark = if node(c, m).kind == At then m else -1
             fns.push(FnDef(
                 name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(c, d, 0), params: ps,
-                ret: if node(c, ret).kind == Missing then -1 else ret, fails: if node(c, fails).kind == Missing then -1 else fails,
-                async: n.value & 2 != 0, first_mut: first_mut, body: child(c, d, 5), from: n.start, to: n.end, module: c.module, mark: mark
+                ret: if node(
+                    c,
+                    ret
+                ).kind == Missing then -1 else ret, fails: if node(
+                    c,
+                    fails
+                ).kind == Missing then -1 else fails,
+                async: n.value & 2 != 0, first_mut: first_mut, body: child(
+                    c,
+                    d,
+                    5
+                ), from: n.start, to: n.end, module: c.module, mark: mark
             ))
         }
     }
@@ -279,7 +337,11 @@ fn add_defaults(c: C, owner: str, nth: int, holder: int, generics: int, out: mut
         value = child(c, f, 1)
         v = node(c, value)
         out.push(FnDef(
-            name: nm, start: q.start, end: q.end, generics: generics, params: -1, ret: child(c, f, 0), fails: -1, async: false, first_mut: -1,
+            name: nm, start: q.start, end: q.end, generics: generics, params: -1, ret: child(
+                c,
+                f,
+                0
+            ), fails: -1, async: false, first_mut: -1,
             body: value, from: v.start, to: v.end, module: c.module, mark: -1
         ))
     }
@@ -292,7 +354,13 @@ export fn is_upper(name: str) -> bool = name.byte_count() > 0 and name.byte_at(0
 # `fresh_name`: a type's name, uppercase and not taken.
 fn fresh_name(c: mut C, nm: str, start: int, end: int) -> bool {
     if not is_upper(nm) {
-        err(c, start, end, "type names start with an uppercase letter", "write `type {nm[..1].upper()}{nm[1..]}(…)`")
+        err(
+            c,
+            start,
+            end,
+            "type names start with an uppercase letter",
+            "write `type {nm[..1].upper()}{nm[1..]}(…)`"
+        )
     }
     match c.type_ids.get(nm) {
         none => {
@@ -323,7 +391,10 @@ export fn lowercase_variant(variant: str) -> (str, str)? {
 # or empty).
 export fn case_clash(variant: str, owner: str, type_named: bool, taken: str) -> (str, str)? {
     if type_named {
-        return ("case `{variant}` of `{owner}` has the same name as the type `{variant}`", "rename the case or the type")
+        return (
+            "case `{variant}` of `{owner}` has the same name as the type `{variant}`",
+            "rename the case or the type"
+        )
     }
     if taken != "" {
         return ("`{variant}` is a case of both `{taken}` and `{owner}`", "rename one of the cases")
@@ -339,7 +410,10 @@ fn ctor_function(c: C, nm: str) -> (str, str)? {
         return none
     }
     if c.type_sum[id] {
-        return ("`{nm}` is both a case of `{c.type_names[id]}` and a function", "rename the case or the function")
+        return (
+            "`{nm}` is both a case of `{c.type_names[id]}` and a function",
+            "rename the case or the function"
+        )
     }
     ("`{nm}` is both a type and a function", "rename the type or the function")
 }
@@ -429,11 +503,23 @@ fn type_params(c: mut C, list: int) -> [TyParam] {
                 if let clash = iface_clash(c, ifaces, iface) {
                     (f, other) = clash
                     pn = text(c, n)
-                    err(c, b.start, b.end, "`{bn}` and `{other}` both have `{f}`, so `{pn}.{f}()` would be unclear", "constrain it by one of them")
+                    err(
+                        c,
+                        b.start,
+                        b.end,
+                        "`{bn}` and `{other}` both have `{f}`, so `{pn}.{f}()` would be unclear",
+                        "constrain it by one of them"
+                    )
                 }
                 ifaces.push(iface)
             } else {
-                err(c, b.start, b.end, "unknown constraint `{bn}`", "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data` and the interfaces you declare")
+                err(
+                    c,
+                    b.start,
+                    b.end,
+                    "unknown constraint `{bn}`",
+                    "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data`, the operators `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`, and the interfaces you declare"
+                )
             }
         }
         if bounds & 6 != 0 {
@@ -572,7 +658,13 @@ export fn map_key(c: mut C, t: mut Types, key: int, start: int, end: int) {
     }
     why = key_problem(c, t, key)
     if why != "" {
-        err(c, start, end, "{name(t, key)} can't be a map key: {why}", "keys are integers, `str`, `bool`, and tuples and records of those")
+        err(
+            c,
+            start,
+            end,
+            "{name(t, key)} can't be a map key: {why}",
+            "keys are integers, `str`, `bool`, and tuples and records of those"
+        )
     }
 }
 
@@ -593,7 +685,11 @@ fn check_map_keys(c: mut C, t: mut Types) {
 export fn missing_bounds(c: C, t: mut Types, ty: int, bits: int) -> int {
     mut missing = 0
     unit = ty == t_unit()
-    if bits & 1 != 0 and (unit or holds_any(c, t, ty, 0) or holds_any(c, t, ty, 1) or gives_up(c, t, ty, 1) >= 0 or lacks(t, ty, 1)) {
+    if bits & 1 != 0 and (unit or holds_any(c, t, ty, 0) or holds_any(c, t, ty, 1) or gives_up(c, t, ty, 1) >= 0 or lacks(
+        t,
+        ty,
+        1
+    )) {
         missing = missing | 1
     }
     if bits & 2 != 0 and not ordered(t, ty) {
@@ -643,7 +739,13 @@ fn bare_user_ty(c: mut C, t: mut Types, id: int, start: int, end: int) -> int {
     }
     nm = c.type_names[id]
     example = gs.map(_ => "int").join(", ")
-    err(c, start, end, "`{nm}` is generic, so it needs type arguments", "write them in brackets, like `{nm}[{example}]`")
+    err(
+        c,
+        start,
+        end,
+        "`{nm}` is generic, so it needs type arguments",
+        "write them in brackets, like `{nm}[{example}]`"
+    )
     t_error()
 }
 
@@ -653,7 +755,13 @@ fn qualified_error(c: mut C, nm: str, start: int, end: int) {
     cut = nm.find(".") catch 0
     alias = nm[..cut]
     if alias not in c.modules {
-        err(c, start, end, "`{alias}` is not an imported module", "import it first: `import {alias}`")
+        err(
+            c,
+            start,
+            end,
+            "`{alias}` is not an imported module",
+            "import it first: `import {alias}`"
+        )
         return
     }
     ty = nm[cut + 1..]
@@ -731,7 +839,13 @@ fn applied_type(c: mut C, t: mut Types, id: int) -> int {
     }
     if gs.count() != tys.count() {
         want = if gs.count() == 0 then "no type arguments" else "{gs.count()} type argument{if gs.count() == 1 then "" else "s"}"
-        err(c, n.start, n.end, "`{nm}` takes {want}, but {tys.count()} {if tys.count() == 1 then "is" else "are"} given", "")
+        err(
+            c,
+            n.start,
+            n.end,
+            "`{nm}` takes {want}, but {tys.count()} {if tys.count() == 1 then "is" else "are"} given",
+            ""
+        )
         return t_error()
     }
     if tys.any(x => has_error(t, x)) {
@@ -742,16 +856,142 @@ fn applied_type(c: mut C, t: mut Types, id: int) -> int {
         if missing != 0 {
             a = node(c, child(c, id, i))
             help = missing_help(c, t, tys[i], missing)
-            err(c, a.start, a.end, "`{nm}` needs `{gs[i].name}` to be {bound_names(missing).join(" and ")}, and {name(t, tys[i])} isn't", help)
+            err(
+                c,
+                a.start,
+                a.end,
+                "`{nm}` needs `{gs[i].name}` to be {bound_names(missing).join(" and ")}, and {name(t, tys[i])} isn't",
+                help
+            )
             return t_error()
         }
         # Functions may be declared after the type is named.
         if gs[i].ifaces.count() > 0 {
             a = node(c, child(c, id, i))
-            c.pending.push(Pending(ty: tys[i], param: gs[i], owner: nm, start: a.start, end: a.end, module: c.module))
+            c.pending.push(Pending(
+                ty: tys[i],
+                param: gs[i],
+                owner: nm,
+                start: a.start,
+                end: a.end,
+                module: c.module
+            ))
+        }
+    }
+    for i in 0..tys.count() {
+        if not is_error_set(t, tys[i]) {
+            a = node(c, child(c, id, i))
+            if k < c.error_params.count() {
+                if i < c.error_params[k].count() and c.error_params[k][i] {
+                    not_an_error(c, t, tys[i], a.start, a.end)
+                    return t_error()
+                }
+            } else {
+                c.pending_error_args.push((k, i, tys[i], a.start, a.end, c.module))
+            }
         }
     }
     user_ty(c, t, k, tys)
+}
+
+# types.rs's `is_error_set`: a record, a sum, a set, a type parameter
+# passing one on, or an error already reported.
+fn is_error_set(t: Types, ty: int) -> bool {
+    k = kind(t, ty)
+    k == KRecord or k == KSum or k == KErrs or k == KParam or k == KError
+}
+
+# types.rs's `not_an_error`.
+fn not_an_error(c: mut C, t: Types, ty: int, start: int, end: int) {
+    help = "errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`"
+    err(c, start, end, "an error must be a record or sum type, not {name(t, ty)}", help)
+}
+
+fn names_param(
+    t: Types,
+    ty: int,
+    index: int
+) -> bool = kind(t, ty) == KParam and param_of(t, ty).index == index
+
+# types.rs's `errors_param`: whether type parameter `index` stands for a
+# set of errors in type `ty` (ADR 0058 slice 4).
+fn errors_param(c: C, t: Types, ty: int, index: int) -> bool {
+    k = kind(t, ty)
+    parts = kids(t, ty)
+    if k == KArray or k == KOpt or k == KMap or k == KTuple or k == KFn {
+        for x in parts {
+            if errors_param(c, t, x, index) {
+                return true
+            }
+        }
+        return false
+    }
+    if k == KErrs {
+        return parts.any(x => names_param(t, x, index))
+    }
+    if k == KFail {
+        return errors_param(c, t, parts[0], index) or parts[1..].any(x => names_param(t, x, index))
+    }
+    if k == KRecord or k == KSum {
+        id = t.nodes[ty].a
+        for j in 0..parts.count() {
+            if errors_param(c, t, parts[j], index) {
+                return true
+            }
+            if names_param(
+                t,
+                parts[j],
+                index
+            ) and id < c.error_params.count() and j < c.error_params[id].count() and c.error_params[id][j] {
+                return true
+            }
+        }
+    }
+    false
+}
+
+# types.rs's `settle_error_params`: which type parameters of each type
+# stand for errors, once every field is known; then the type arguments
+# given before that was known are checked.
+fn settle_error_params(c: mut C, t: Types) {
+    mut flags: [[bool]] = []
+    for id in 0..c.types.count() {
+        flags.push(if id < c.generics.count() then c.generics[id].map(_ => false) else [])
+    }
+    mut changed = true
+    while changed {
+        c.error_params = flags
+        changed = false
+        for id in 0..c.types.count() {
+            for k in 0..flags[id].count() {
+                if not flags[id][k] and holds_errors_param(c, t, id, k) {
+                    flags[id][k] = true
+                    changed = true
+                }
+            }
+        }
+    }
+    pending = c.pending_error_args
+    c.pending_error_args = []
+    previous = c.module
+    for (id, k, ty, s, e, module) in pending {
+        if id < c.error_params.count() and k < c.error_params[id].count() and c.error_params[id][k] {
+            c.module = module
+            not_an_error(c, t, ty, s, e)
+        }
+    }
+    c.module = previous
+}
+
+fn holds_errors_param(c: C, t: Types, id: int, k: int) -> bool {
+    for v in c.types[id].variants {
+        for f in v.fields {
+            if errors_param(c, t, f.ty, k) {
+                return true
+            }
+        }
+    }
+    false
 }
 
 # lib.rs's `error_set`: the errors listed, records or sums, none the ok
@@ -768,7 +1008,13 @@ fn error_list(c: mut C, t: mut Types, holder: int, from: int, ok: int) -> [int] 
         }
         if k == KRecord or k == KSum {
             if ty == ok {
-                err(c, en.start, en.end, "{name(t, ty)} is the ok value, so it can't also be an error", "declare a separate type for the error")
+                err(
+                    c,
+                    en.start,
+                    en.end,
+                    "{name(t, ty)} is the ok value, so it can't also be an error",
+                    "declare a separate type for the error"
+                )
             } else if set.contains(ty) {
                 err(c, en.start, en.end, "{name(t, ty)} is listed twice", "remove one")
             } else {
@@ -782,7 +1028,13 @@ fn error_list(c: mut C, t: mut Types, holder: int, from: int, ok: int) -> [int] 
             }
         } else {
             help = "errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`"
-            err(c, en.start, en.end, "an error must be a record or sum type, not {name(t, ty)}", help)
+            err(
+                c,
+                en.start,
+                en.end,
+                "an error must be a record or sum type, not {name(t, ty)}",
+                help
+            )
         }
     }
     canonical_errors(t, set)
@@ -826,7 +1078,13 @@ export fn resolve_type(c: mut C, t: mut Types, id: int) -> int {
         TOpt => {
             inner = resolve_type(c, t, child(c, id, 0))
             if kind(t, inner) == KOpt {
-                err(c, n.start, n.end, "an optional can't be optional", "`T?` already has `none`; use a sum type to tell two kinds of absence apart")
+                err(
+                    c,
+                    n.start,
+                    n.end,
+                    "an optional can't be optional",
+                    "`T?` already has `none`; use a sum type to tell two kinds of absence apart"
+                )
                 return t_error()
             }
             opt_of(t, inner)
@@ -986,7 +1244,14 @@ export fn enter_tree(c: mut C, m: int) {
 # `collect_module_types`' shared part. A graph (`graph`) checks map keys
 # only when nothing else is wrong, after the types that contain
 # themselves, as module_check.rs does.
-fn type_table(c: mut C, t: mut Types, decls: [TypeDef], scopes: [{str: int}], qualified: [{str: MScope}], graph: bool) {
+fn type_table(
+    c: mut C,
+    t: mut Types,
+    decls: [TypeDef],
+    scopes: [{str: int}],
+    qualified: [{str: MScope}],
+    graph: bool
+) {
     c.type_names = decls.map(d => d.name)
     c.type_modules = decls.map(d => d.module)
     c.type_defs = decls
@@ -1054,6 +1319,7 @@ fn type_table(c: mut C, t: mut Types, decls: [TypeDef], scopes: [{str: int}], qu
             declare_interface(c, t, id, d)
         }
     }
+    settle_error_params(c, t)
     if not graph {
         check_map_keys(c, t)
     }
@@ -1062,7 +1328,13 @@ fn type_table(c: mut C, t: mut Types, decls: [TypeDef], scopes: [{str: int}], qu
         c.module = decls[i].module
         if contains_by_value(c, t, i, i, seen) {
             d = decls[i]
-            err(c, d.start, d.end, "`{d.name}` contains itself, so it would be infinitely large", "hold it in an array instead, like `items: [{d.name}]`")
+            err(
+                c,
+                d.start,
+                d.end,
+                "`{d.name}` contains itself, so it would be infinitely large",
+                "hold it in an array instead, like `items: [{d.name}]`"
+            )
         }
     }
     if graph and c.diags.count() == 0 {
@@ -1075,7 +1347,13 @@ fn type_table(c: mut C, t: mut Types, decls: [TypeDef], scopes: [{str: int}], qu
 fn type_body(c: mut C, t: mut Types, id: int, d: TypeDef, drop: bool) -> HType {
     if d.body < 0 {
         int_field = [Member(name: "at", ty: t_int())]
-        return HType(name: d.name, sum: false, variants: [Case(name: d.name, fields: int_field)], drop: false, template: false)
+        return HType(
+            name: d.name,
+            sum: false,
+            variants: [Case(name: d.name, fields: int_field)],
+            drop: false,
+            template: false
+        )
     }
     if node(c, d.body).kind == Record and node(c, d.body).count == 0 {
         err(c, d.start, d.end, "`{d.name}` has no fields", "a record needs at least one field")
@@ -1101,15 +1379,33 @@ fn type_body(c: mut C, t: mut Types, id: int, d: TypeDef, drop: bool) -> HType {
         if not variants.any(v => v.fields.any(f => mentions(t, f.ty, index))) {
             q = node(c, child(c, tp, index))
             pn = text(c, q)
-            err(c, q.start, q.end, "`{pn}` isn't used by `{d.name}`'s fields", "remove it, or give a field its type")
+            err(
+                c,
+                q.start,
+                q.end,
+                "`{pn}` isn't used by `{d.name}`'s fields",
+                "remove it, or give a field its type"
+            )
         }
     }
-    HType(name: d.name, sum: c.type_sum[id], variants: variants, drop: drop, template: c.generics[id].count() > 0 or c.type_iface[id])
+    HType(
+        name: d.name,
+        sum: c.type_sum[id],
+        variants: variants,
+        drop: drop,
+        template: c.generics[id].count() > 0 or c.type_iface[id]
+    )
 }
 
 # types.rs's `collect_module_types`: a graph's types, `decls` with the
 # prelude's first, each read with its module's names.
-export fn collect_module_types(c: mut C, t: mut Types, decls: [TypeDef], scopes: [{str: int}], qualified: [{str: MScope}]) {
+export fn collect_module_types(
+    c: mut C,
+    t: mut Types,
+    decls: [TypeDef],
+    scopes: [{str: int}],
+    qualified: [{str: MScope}]
+) {
     type_table(c, t, decls, scopes, qualified, true)
 }
 
@@ -1136,7 +1432,13 @@ fn contains_by_value(c: C, t: Types, from: int, target: int, seen: mut [bool]) -
 
 export fn collect_signature(c: mut C, t: mut Types, f: FnDef) {
     if f.name == "print" or f.name == "eprint" or f.name == "panic" {
-        err(c, f.start, f.end, "`{f.name}` is a builtin, so it can't be redefined", "give yours another name, like `my_{f.name}`")
+        err(
+            c,
+            f.start,
+            f.end,
+            "`{f.name}` is a builtin, so it can't be redefined",
+            "give yours another name, like `my_{f.name}`"
+        )
     }
     generics = type_params(c, f.generics)
     c.scope = generics
@@ -1159,15 +1461,39 @@ export fn collect_signature(c: mut C, t: mut Types, f: FnDef) {
     }
     c.scope = []
     for g in generics {
-        if g.bounds != 0 and (params.any(x => in_errors(t, x.ty, g.index)) or errs.any(e => in_errors(t, e, g.index))) {
+        if g.bounds != 0 and (params.any(x => in_errors(t, x.ty, g.index)) or errs.any(e => in_errors(
+            t,
+            e,
+            g.index
+        ))) {
             q = node(c, child(c, f.generics, g.index))
-            err(c, q.start, q.end, "`{g.name}` stands for errors, so it can't have constraints", "write `{g.name}` alone")
+            err(
+                c,
+                q.start,
+                q.end,
+                "`{g.name}` stands for errors, so it can't have constraints",
+                "write `{g.name}` alone"
+            )
         }
     }
     if f.async and f.first_mut >= 0 {
-        err(c, f.first_mut, f.first_mut + 3, "`{f.name}` may suspend, so it can't take a `mut` parameter yet", "remove `mut` and return the changed value, or make the function synchronous")
+        err(
+            c,
+            f.first_mut,
+            f.first_mut + 3,
+            "`{f.name}` may suspend, so it can't take a `mut` parameter yet",
+            "remove `mut` and return the changed value, or make the function synchronous"
+        )
     }
-    c.sigs.push(Sig(params: params, ret: ret, fails: f.fails >= 0, errs: errs, infer: infer, generics: generics, muts: muts))
+    c.sigs.push(Sig(
+        params: params,
+        ret: ret,
+        fails: f.fails >= 0,
+        errs: errs,
+        infer: infer,
+        generics: generics,
+        muts: muts
+    ))
 }
 
 # `check_overloads`: functions sharing a name need different first types.
@@ -1182,9 +1508,21 @@ export fn check_overloads(c: mut C, t: Types, group: [int], fns: [FnDef]) {
         if h != "" and not taken.contains(h) {
             taken.push(h)
         } else if h != "" {
-            err(c, f.start, f.end, "`{nm}` is declared twice", "functions can share a name when their first parameters have different types, and two of these take {name(t, ps[0].ty)}")
+            err(
+                c,
+                f.start,
+                f.end,
+                "`{nm}` is declared twice",
+                "functions can share a name when their first parameters have different types, and two of these take {name(t, ps[0].ty)}"
+            )
         } else {
-            err(c, f.start, f.end, "`{nm}` is declared twice", "functions can share a name when each takes a different type first, like `area(c: Circle)` and `area(s: Square)`")
+            err(
+                c,
+                f.start,
+                f.end,
+                "`{nm}` is declared twice",
+                "functions can share a name when each takes a different type first, like `area(c: Circle)` and `area(s: Square)`"
+            )
         }
     }
     c.module = 0
@@ -1243,14 +1581,26 @@ export fn collect_handles(c: mut C, t: mut Types, root: int, names: [str]) {
                 if cname == "" or not is_integer(ty) {
                     tn = node(c, ty_id)
                     written = type_text(c, ty_id)
-                    err(c, tn.start, tn.end, "a handle holds a pointer or an integer, not {written}", "write `type {nm} = ptr name drop close` or `type {nm} = c_int drop close`")
+                    err(
+                        c,
+                        tn.start,
+                        tn.end,
+                        "a handle holds a pointer or an integer, not {written}",
+                        "write `type {nm} = ptr name drop close` or `type {nm} = c_int drop close`"
+                    )
                     continue
                 }
                 repr = cname
                 int = true
             }
             d = node(c, child(c, hid, 1))
-            c.handles.push(HHandle(name: nm, module: c.module, repr: repr, int: int, drop: c.src[d.start..d.end]))
+            c.handles.push(HHandle(
+                name: nm,
+                module: c.module,
+                repr: repr,
+                int: int,
+                drop: c.src[d.start..d.end]
+            ))
             t.handle_names.push(nm)
         }
     }
@@ -1309,7 +1659,10 @@ fn p_const() -> int = 4
 fn c_type(c: mut C, t: mut Types, id: int, pos: int) -> CType? {
     n = node(c, id)
     bytes = array_of(t, t_fixed(3))
-    is_bytes = n.kind == TArray and node(c, child(c, id, 0)).kind == TName and type_name(c.src, node(c, child(c, id, 0))) == "byte"
+    is_bytes = n.kind == TArray and node(
+        c,
+        child(c, id, 0)
+    ).kind == TName and type_name(c.src, node(c, child(c, id, 0))) == "byte"
     optional = n.kind == TOpt
     inner = if optional then child(c, id, 0) else id
     nm = if node(c, inner).kind == TName then type_name(c.src, node(c, inner)) else ""
@@ -1318,14 +1671,30 @@ fn c_type(c: mut C, t: mut Types, id: int, pos: int) -> CType? {
         if is_bytes {
             return CType(c: "void *", ty: bytes, kind: ck_bytes_mut())
         }
-        err(c, n.start, n.end, "only a byte buffer can be `mut`", "write `buf: mut [byte]`: C may write up to its length")
+        err(
+            c,
+            n.start,
+            n.end,
+            "only a byte buffer can be `mut`",
+            "write `buf: mut [byte]`: C may write up to its length"
+        )
         return none
     }
     if pos == p_out() {
         if h >= 0 {
-            return CType(c: "{c.handles[h].repr} *", ty: wrapped(t, handle_of(t, h), optional), kind: ck_out())
+            return CType(
+                c: "{c.handles[h].repr} *",
+                ty: wrapped(t, handle_of(t, h), optional),
+                kind: ck_out()
+            )
         }
-        err(c, n.start, n.end, "only a handle can be `out`", "declare a handle with `type Db = ptr sqlite3 drop sqlite3_close`")
+        err(
+            c,
+            n.start,
+            n.end,
+            "only a handle can be `out`",
+            "declare a handle with `type Db = ptr sqlite3 drop sqlite3_close`"
+        )
         return none
     }
     if optional and pos != p_result() {
@@ -1344,11 +1713,21 @@ fn c_type(c: mut C, t: mut Types, id: int, pos: int) -> CType? {
         return CType(c: "const char *", ty: wrapped(t, bytes, optional), kind: ck_cstr())
     }
     if pos != p_const() and h >= 0 {
-        return CType(c: c.handles[h].repr, ty: wrapped(t, handle_of(t, h), optional), kind: ck_handle())
+        return CType(
+            c: c.handles[h].repr,
+            ty: wrapped(t, handle_of(t, h), optional),
+            kind: ck_handle()
+        )
     }
     if optional {
         written = type_text(c, inner)
-        err(c, n.start, n.end, "{written} can't be optional", "only a cstr or a handle result can be `?`, for NULL")
+        err(
+            c,
+            n.start,
+            n.end,
+            "{written} can't be optional",
+            "only a cstr or a handle result can be `?`, for NULL"
+        )
         return none
     }
     (cname, ty) = scalar(c, id)
@@ -1366,13 +1745,19 @@ fn refusal(c: C, id: int, is_bytes: bool, pos: int) -> (str, str) {
     n = node(c, id)
     written = if n.kind == TName then type_name(c.src, n) else ""
     if written == "int" {
-        return ("C's int is 32 bits, but fastc's int is 64", "write c_int for C's int, or i64 for int64_t")
+        return (
+            "C's int is 32 bits, but fastc's int is 64",
+            "write c_int for C's int, or i64 for int64_t"
+        )
     }
     if written == "float" {
         return ("fastc's float is C's double", "write c_double")
     }
     if written == "str" {
-        return ("a string crosses into C as cstr", "write cstr: C gets a NUL-terminated string for the call")
+        return (
+            "a string crosses into C as cstr",
+            "write cstr: C gets a NUL-terminated string for the call"
+        )
     }
     if is_bytes and pos == p_result() {
         return ("a C function can't return a buffer", "pass one in as `mut [byte]` for C to fill")
@@ -1380,7 +1765,10 @@ fn refusal(c: C, id: int, is_bytes: bool, pos: int) -> (str, str) {
     if pos == p_const() {
         return ("a constant is a C scalar, not {type_text(c, id)}", "like c_int or c_double")
     }
-    ("{type_text(c, id)} can't cross into C", "C functions take C scalars (c_int, size_t, c_double, …), cstr, [byte] and handles")
+    (
+        "{type_text(c, id)} can't cross into C",
+        "C functions take C scalars (c_int, size_t, c_double, …), cstr, [byte] and handles"
+    )
 }
 
 fn wrapped(t: mut Types, ty: int, optional: bool) -> int = if optional then opt_of(t, ty) else ty
@@ -1460,7 +1848,15 @@ fn declare_extern(c: mut C, e: HExtern, start: int, end: int) {
 # `fns`) and types to the identities the compiler knows, refusing marks
 # outside std, marks the registry lacks or disagrees with, and registry
 # entries a std module doesn't mark.
-export fn resolve_builtins(c: mut C, t: mut Types, module: int, std: str, fns: [FnDef], which: [int], types: [(int, TypeDef)]) {
+export fn resolve_builtins(
+    c: mut C,
+    t: mut Types,
+    module: int,
+    std: str,
+    fns: [FnDef],
+    which: [int],
+    types: [(int, TypeDef)]
+) {
     saved = c.module
     c.module = module
     registry = known_fns()
@@ -1471,7 +1867,13 @@ export fn resolve_builtins(c: mut C, t: mut Types, module: int, std: str, fns: [
         }
         mark = c.trees[module].nodes[f.mark]
         if std == "" {
-            err(c, mark.start, mark.end, "only the standard library declares `builtin` functions", "remove `builtin`: this is an ordinary function")
+            err(
+                c,
+                mark.start,
+                mark.end,
+                "only the standard library declares `builtin` functions",
+                "remove `builtin`: this is an ordinary function"
+            )
             continue
         }
         count = if f.params < 0 then 0 else c.trees[module].nodes[f.params].count
@@ -1483,13 +1885,25 @@ export fn resolve_builtins(c: mut C, t: mut Types, module: int, std: str, fns: [
             }
         }
         if found < 0 {
-            err(c, mark.start, mark.end, "the compiler knows no `{f.name}` with {count} parameters in std.{std}", "add it to crates/check/src/builtins.rs, or remove `builtin`")
+            err(
+                c,
+                mark.start,
+                mark.end,
+                "the compiler knows no `{f.name}` with {count} parameters in std.{std}",
+                "add it to crates/check/src/builtins.rs, or remove `builtin`"
+            )
             continue
         }
         e = registry[found]
         if (mark.a == 1) != e.compiler {
             want = if e.compiler then "fn {f.name}(…) = builtin" else "builtin fn {f.name}(…) {{ … }}"
-            err(c, mark.start, mark.end, "std.{std}'s `{f.name}` is declared `{want}` in the compiler's registry", "make the declaration and crates/check/src/builtins.rs agree")
+            err(
+                c,
+                mark.start,
+                mark.end,
+                "std.{std}'s `{f.name}` is declared `{want}` in the compiler's registry",
+                "make the declaration and crates/check/src/builtins.rs agree"
+            )
             continue
         }
         c.known_fns[idx] = e.known
@@ -1502,11 +1916,23 @@ export fn resolve_builtins(c: mut C, t: mut Types, module: int, std: str, fns: [
         }
         mark = c.trees[module].nodes[d.mark]
         if std == "" {
-            err(c, mark.start, mark.end, "only the standard library declares `builtin` types", "remove `builtin`: this is an ordinary type")
+            err(
+                c,
+                mark.start,
+                mark.end,
+                "only the standard library declares `builtin` types",
+                "remove `builtin`: this is an ordinary type"
+            )
             continue
         }
         match kinds.find(k => k.module == std and k.name == d.name) {
-            none => err(c, mark.start, mark.end, "the compiler knows no type `{d.name}` in std.{std}", "add it to crates/check/src/builtins.rs, or remove `builtin`")
+            none => err(
+                c,
+                mark.start,
+                mark.end,
+                "the compiler knows no type `{d.name}` in std.{std}",
+                "add it to crates/check/src/builtins.rs, or remove `builtin`"
+            )
             k => {
                 c.known_types[k.known] = id
                 # Shown as its canonical text by std.uuid's C (ADR 0100),
@@ -1521,12 +1947,24 @@ export fn resolve_builtins(c: mut C, t: mut Types, module: int, std: str, fns: [
     if std != "" {
         for e in registry {
             if e.module == std and not c.known_in.contains("{e.known} {module}") {
-                err(c, 0, 0, "std.{std}'s `{e.name}` isn't marked `builtin`, which the compiler needs", "mark it, or remove it from crates/check/src/builtins.rs")
+                err(
+                    c,
+                    0,
+                    0,
+                    "std.{std}'s `{e.name}` isn't marked `builtin`, which the compiler needs",
+                    "mark it, or remove it from crates/check/src/builtins.rs"
+                )
             }
         }
         for k in kinds {
             if k.module == std and k.known not in c.known_types {
-                err(c, 0, 0, "std.{std}'s type `{k.name}` isn't marked `builtin`, which the compiler needs", "{k.known} is in crates/check/src/builtins.rs")
+                err(
+                    c,
+                    0,
+                    0,
+                    "std.{std}'s type `{k.name}` isn't marked `builtin`, which the compiler needs",
+                    "{k.known} is in crates/check/src/builtins.rs"
+                )
             }
         }
     }
@@ -1548,10 +1986,16 @@ fn outside(c: C, id: int) -> bool {
 }
 
 # Whether type `id` is sealed and this is outside its module.
-export fn sealed_here(c: C, id: int) -> bool = id < c.type_sealed.count() and c.type_sealed[id] and outside(c, id)
+export fn sealed_here(
+    c: C,
+    id: int
+) -> bool = id < c.type_sealed.count() and c.type_sealed[id] and outside(c, id)
 
 # Whether type `id` is opaque and this is outside its module.
-export fn opaque_here(c: C, id: int) -> bool = id < c.type_opaque.count() and c.type_opaque[id] and outside(c, id)
+export fn opaque_here(
+    c: C,
+    id: int
+) -> bool = id < c.type_opaque.count() and c.type_opaque[id] and outside(c, id)
 
 # What to use instead: the functions type `id`'s module exports that take
 # one first, like `.reveal()`.
@@ -1658,7 +2102,11 @@ fn giving_up(c: C, t: mut Types, ty: int, bits: int, seen: mut [int]) -> int {
     }
 }
 
-fn declared_without(c: C, id: int, bits: int) -> int = (if id < c.type_without.count() then c.type_without[id] else 0) & bits
+fn declared_without(
+    c: C,
+    id: int,
+    bits: int
+) -> int = (if id < c.type_without.count() then c.type_without[id] else 0) & bits
 
 # sealed.rs's `gives_up_why`: why `ty` lacks `missing`, without what to
 # do instead; "" when nothing it holds gives them up.
@@ -1731,7 +2179,13 @@ fn refuse_interface(c: mut C, id: int, start: int, end: int) -> bool {
         return false
     }
     nm = c.type_names[id]
-    err(c, start, end, "`{nm}` is an interface, so it can't be a value's type yet", "take a type parameter instead: `fn f[T: {nm}](x: T)`, or use a sum type for a mix of types")
+    err(
+        c,
+        start,
+        end,
+        "`{nm}` is an interface, so it can't be a value's type yet",
+        "take a type parameter instead: `fn f[T: {nm}](x: T)`, or use a sum type for a mix of types"
+    )
     true
 }
 
@@ -1760,7 +2214,13 @@ fn declare_interface(c: mut C, t: mut Types, id: int, d: TypeDef) {
         if node(c, x).kind != Missing {
             xn = node(c, x)
             if xn.count == 0 {
-                err(c, xn.start, xn.end, "`{fname}` must list the errors it can fail with", "an interface's errors can't be inferred: write `fails NotFound | Invalid`")
+                err(
+                    c,
+                    xn.start,
+                    xn.end,
+                    "`{fname}` must list the errors it can fail with",
+                    "an interface's errors can't be inferred: write `fails NotFound | Invalid`"
+                )
             } else {
                 fails = true
                 errs = error_list(c, t, x, 0, ret)
@@ -1856,7 +2316,15 @@ fn signature_text(c: C, t: mut Types, i: int, nm: str) -> str {
 # interface.rs's `satisfies_all`: whether `ty` satisfies the interfaces
 # type parameter `p` requires, recording the functions it does it with;
 # reports each it doesn't, as needed by `owner`.
-export fn satisfies_all(c: mut C, t: mut Types, ty: int, p: TyParam, owner: str, start: int, end: int) -> bool {
+export fn satisfies_all(
+    c: mut C,
+    t: mut Types,
+    ty: int,
+    p: TyParam,
+    owner: str,
+    start: int,
+    end: int
+) -> bool {
     for i in p.ifaces {
         if not satisfies(c, t, ty, i, owner, p.name, start, end) {
             return false
@@ -1865,7 +2333,16 @@ export fn satisfies_all(c: mut C, t: mut Types, ty: int, p: TyParam, owner: str,
     true
 }
 
-fn satisfies(c: mut C, t: mut Types, ty: int, iface: int, owner: str, param: str, start: int, end: int) -> bool {
+fn satisfies(
+    c: mut C,
+    t: mut Types,
+    ty: int,
+    iface: int,
+    owner: str,
+    param: str,
+    start: int,
+    end: int
+) -> bool {
     it = c.ifaces[iface]
     iname = it.name
     if kind(t, ty) == KParam {
@@ -1873,7 +2350,13 @@ fn satisfies(c: mut C, t: mut Types, ty: int, iface: int, owner: str, param: str
         if q.ifaces.contains(iface) {
             return true
         }
-        err(c, start, end, "`{owner}` needs `{param}` to be {iname}, and `{q.name}` isn't constrained to be", "add the constraint: `[{q.name}: {iname}]`")
+        err(
+            c,
+            start,
+            end,
+            "`{owner}` needs `{param}` to be {iname}, and `{q.name}` isn't constrained to be",
+            "add the constraint: `[{q.name}: {iname}]`"
+        )
         return false
     }
     for m in 0..it.fns.count() {
@@ -1891,7 +2374,13 @@ fn satisfies(c: mut C, t: mut Types, ty: int, iface: int, owner: str, param: str
             continue
         }
         if found.count() > 1 {
-            err(c, start, end, "{name(t, ty)} has two functions `{f.name}` for `{iname}`: one in its own module and one in `{iname}`'s", "keep one of them, so the answer doesn't depend on which is imported")
+            err(
+                c,
+                start,
+                end,
+                "{name(t, ty)} has two functions `{f.name}` for `{iname}`: one in its own module and one in `{iname}`'s",
+                "keep one of them, so the answer doesn't depend on which is imported"
+            )
             return false
         }
         mut shape = [name(t, ty)]
@@ -1918,7 +2407,13 @@ fn satisfies(c: mut C, t: mut Types, ty: int, iface: int, owner: str, param: str
         } else if k == KRecord or k == KSum or k == KHandle {
             help = "write it in the module that declares {name(t, ty)}, or in `{iname}`'s"
         }
-        err(c, start, end, "`{owner}` needs `{param}` to be {iname}, and {name(t, ty)} isn't: there's no `{wanted}`", help)
+        err(
+            c,
+            start,
+            end,
+            "`{owner}` needs `{param}` to be {iname}, and {name(t, ty)} isn't: there's no `{wanted}`",
+            help
+        )
         return false
     }
     true
@@ -1951,7 +2446,13 @@ fn declare_without(c: mut C, t: Types, id: int, d: TypeDef, defaults: [str]) {
         for k in [0, 1] {
             m = node(c, child(c, d.access, k))
             if m.kind != Missing {
-                err(c, m.start, m.end, "only a record is `sealed` or `opaque`", "a sum type's variants are how one is made: keep the type in a module that exports the functions making it")
+                err(
+                    c,
+                    m.start,
+                    m.end,
+                    "only a record is `sealed` or `opaque`",
+                    "a sum type's variants are how one is made: keep the type in a module that exports the functions making it"
+                )
             }
         }
     }
@@ -1965,7 +2466,13 @@ fn declare_without(c: mut C, t: Types, id: int, d: TypeDef, defaults: [str]) {
             if b != 0 and b & 125 == b {
                 bits = bits | b
             } else {
-                err(c, n.start, n.end, "`{nm}` isn't something a type gives up", "a type can be `without(Encode, Decode, Data, Eq, Hash, Log, Show)`")
+                err(
+                    c,
+                    n.start,
+                    n.end,
+                    "`{nm}` isn't something a type gives up",
+                    "a type can be `without(Encode, Decode, Data, Eq, Hash, Log, Show)`"
+                )
             }
         }
     }
@@ -1984,7 +2491,13 @@ fn declare_without(c: mut C, t: Types, id: int, d: TypeDef, defaults: [str]) {
             text_first = false
         }
         if not c.type_sealed[id] or not text_first or c.generics[id].count() > 0 {
-            err(c, lit.start, lit.end, "a `literal` type is sealed, with a `str` field first and a default for every other field", "write `type {d.name}(text: str) sealed literal`, so only its module makes one from text built at run time")
+            err(
+                c,
+                lit.start,
+                lit.end,
+                "a `literal` type is sealed, with a `str` field first and a default for every other field",
+                "write `type {d.name}(text: str) sealed literal`, so only its module makes one from text built at run time"
+            )
         } else {
             c.type_literal[id] = true
         }
@@ -2050,7 +2563,13 @@ fn json_shape(c: mut C, t: mut Types, id: int, d: TypeDef, lookup: {str: int}, d
             if ["snake", "camel", "pascal", "kebab"].contains(word) {
                 case = word
             } else {
-                err(c, w.start, w.end, "`{word}` isn't a case", "the cases are `snake`, `camel`, `pascal` and `kebab`")
+                err(
+                    c,
+                    w.start,
+                    w.end,
+                    "`{word}` isn't a case",
+                    "the cases are `snake`, `camel`, `pascal` and `kebab`"
+                )
             }
         } else if oname == "check" and vk == JWord {
             w = node(c, child(c, v, 0))
@@ -2105,7 +2624,13 @@ fn json_shape(c: mut C, t: mut Types, id: int, d: TypeDef, lookup: {str: int}, d
             (n, s, e) = fields[tag][fi]
             if let sk = skip.find(x => x.0 == n) {
                 if not defaults.contains("__default_{owner}__{fi}") {
-                    err(c, sk.1, sk.2, "`{n}` is skipped, so decoding needs its default", "give it one: `{n}: … = …`")
+                    err(
+                        c,
+                        sk.1,
+                        sk.2,
+                        "`{n}` is skipped, so decoding needs its default",
+                        "give it one: `{n}: … = …`"
+                    )
                 }
                 ks.push(none)
                 continue
@@ -2117,7 +2642,13 @@ fn json_shape(c: mut C, t: mut Types, id: int, d: TypeDef, lookup: {str: int}, d
             sum_tag = node(c, d.body).kind == Sum and key == "type"
             if sum_tag or has_key(ks, key) {
                 why = if sum_tag then "a variant's `\"type\"`" else "another field's key"
-                err(c, s, e, "`{n}`'s JSON key `{key}` is {why}", "rename it: `rename: [field: \"key\"]`")
+                err(
+                    c,
+                    s,
+                    e,
+                    "`{n}`'s JSON key `{key}` is {why}",
+                    "rename it: `rename: [field: \"key\"]`"
+                )
             }
             ks.push(key)
         }
@@ -2125,7 +2656,14 @@ fn json_shape(c: mut C, t: mut Types, id: int, d: TypeDef, lookup: {str: int}, d
     }
     shown = field_rules(c, t, true, id, d, lookup, visible, skip, [])
     set = field_rules(c, t, false, id, d, lookup, writable, skip, shown)
-    c.json_shapes[id] = JShape(keys: keys, omit_none: omit_none, deny_unknown: deny_unknown, visible: per_field(fields, shown), writable: per_field(fields, set), check: check)
+    c.json_shapes[id] = JShape(
+        keys: keys,
+        omit_none: omit_none,
+        deny_unknown: deny_unknown,
+        visible: per_field(fields, shown),
+        writable: per_field(fields, set),
+        check: check
+    )
 }
 
 fn has_key(keys: [str?], key: str) -> bool {
@@ -2163,8 +2701,14 @@ fn json_option_refusal(o: str, vk: N) -> (str, str) = match o {
     "check" => ("`check` takes the function checking a decoded value", "like `check: valid`")
     "skip" => ("`skip` takes field names", "like `skip: [password_hash]`")
     "rename" => ("`rename` takes fields and their keys", "like `rename: [title: \"name\"]`")
-    "visible" => ("`visible` takes fields and the functions deciding who sees them", "like `visible: [email: owner_or_admin]`")
-    "writable" => ("`writable` takes fields and the functions deciding who sets them", "like `writable: [role: admin]`")
+    "visible" => (
+        "`visible` takes fields and the functions deciding who sees them",
+        "like `visible: [email: owner_or_admin]`"
+    )
+    "writable" => (
+        "`writable` takes fields and the functions deciding who sets them",
+        "like `writable: [role: admin]`"
+    )
     _ => (
         "`{o}` isn't a JSON option",
         "the options are `case: camel`, `omit_none`, `deny_unknown`, `skip: [field]`, `rename: [field: \"key\"]`, `visible: [field: rule]`, `writable: [field: rule]` and `check: f`"
@@ -2182,11 +2726,27 @@ fn rule_fn(c: C, lookup: {str: int}, nm: str) -> int {
 }
 
 # `check: nm`: a function of the type's module taking one and giving the
-# reason it's refused, or `none`.
-fn json_check(c: mut C, t: mut Types, id: int, d: TypeDef, lookup: {str: int}, nm: str, start: int, end: int) -> int {
-    shape = "write `fn {nm}(value: {d.name}) -> str?`, giving the reason a decoded one is refused"
+# reason it's refused, or `none`: a `str`, or std.json's `Refusal`, which
+# names the field.
+fn json_check(
+    c: mut C,
+    t: mut Types,
+    id: int,
+    d: TypeDef,
+    lookup: {str: int},
+    nm: str,
+    start: int,
+    end: int
+) -> int {
+    shape = "write `fn {nm}(value: {d.name}) -> str?`, giving the reason a decoded one is refused, or `-> json.Refusal?` to name the field it refuses"
     if c.generics[id].count() > 0 or node(c, d.body).kind == Sum {
-        err(c, start, end, "`check` is for records without type parameters", "check the fields' own types instead")
+        err(
+            c,
+            start,
+            end,
+            "`check` is for records without type parameters",
+            "check the fields' own types instead"
+        )
         return -1
     }
     f = rule_fn(c, lookup, nm)
@@ -2195,8 +2755,17 @@ fn json_check(c: mut C, t: mut Types, id: int, d: TypeDef, lookup: {str: int}, n
         return -1
     }
     sig = c.sigs[f]
-    takes = sig.params.count() == 1 and kind(t, sig.params[0].ty) == KRecord and t.nodes[sig.params[0].ty].a == id
-    if not takes or sig.ret != opt_of(t, t_str()) or sig.fails {
+    takes = sig.params.count() == 1 and kind(
+        t,
+        sig.params[0].ty
+    ) == KRecord and t.nodes[sig.params[0].ty].a == id
+    mut refusal = false
+    if kind(t, sig.ret) == KOpt {
+        inner = kid(t, sig.ret, 0)
+        ik = kind(t, inner)
+        refusal = (ik == KRecord or ik == KSum) and (c.known_types.get("Refusal") catch -1) == t.nodes[inner].a
+    }
+    if not takes or (sig.ret != opt_of(t, t_str()) and not refusal) or sig.fails {
         err(c, start, end, "`{nm}` doesn't check a decoded {d.name}", shape)
         return -1
     }
@@ -2207,13 +2776,29 @@ fn json_check(c: mut C, t: mut Types, id: int, d: TypeDef, lookup: {str: int}, n
 # `writable:` names, each taking the viewer, or for `visible:` the
 # viewer and the value, and giving a `bool`; every one of the type's
 # rules, `earlier` too, takes the same viewer.
-fn field_rules(c: mut C, t: mut Types, shows: bool, id: int, d: TypeDef, lookup: {str: int}, listed: [(str, int, int, str, int, int)], skip: [(str, int, int)], earlier: [(str, FieldRule)]) -> [(str, FieldRule)] {
+fn field_rules(
+    c: mut C,
+    t: mut Types,
+    shows: bool,
+    id: int,
+    d: TypeDef,
+    lookup: {str: int},
+    listed: [(str, int, int, str, int, int)],
+    skip: [(str, int, int)],
+    earlier: [(str, FieldRule)]
+) -> [(str, FieldRule)] {
     option = if shows then "visible" else "writable"
     verb = if shows then "sent" else "read"
     mut rules: [(str, FieldRule)] = []
     for (field, fs, fe, nm, s, e) in listed {
         if skip.any(x => x.0 == field) {
-            err(c, fs, fe, "`{field}` is skipped, so it's never {verb}", "drop it from `{option}:` or from `skip:`")
+            err(
+                c,
+                fs,
+                fe,
+                "`{field}` is skipped, so it's never {verb}",
+                "drop it from `{option}:` or from `skip:`"
+            )
             continue
         }
         if rules.any(r => r.0 == field) {
@@ -2231,18 +2816,39 @@ fn field_rules(c: mut C, t: mut Types, shows: bool, id: int, d: TypeDef, lookup:
         own = ps.count() == 2 and (kind(t, ps[1].ty) == KRecord or kind(t, ps[1].ty) == KSum) and t.nodes[ps[1].ty].a == id
         shaped = sig.ret == t_bool() and not sig.fails and (ps.count() == 1 or (ps.count() == 2 and shows and own))
         if not shaped {
-            (does, takes) = if shows then ("sees", "the viewer, or the viewer and the {d.name},") else ("sets", "the viewer")
-            err(c, s, e, "`{nm}` can't decide who {does} `{field}`", "a rule takes {takes} and returns a `bool`")
+            (
+                does,
+                takes
+            ) = if shows then (
+                "sees",
+                "the viewer, or the viewer and the {d.name},"
+            ) else ("sets", "the viewer")
+            err(
+                c,
+                s,
+                e,
+                "`{nm}` can't decide who {does} `{field}`",
+                "a rule takes {takes} and returns a `bool`"
+            )
             continue
         }
         viewer = ps[0].ty
         mut all = earlier
         all.append(rules)
         if let other = all.find(r => r.1.viewer != viewer) {
-            err(c, s, e, "`{nm}` takes {name(t, viewer)}, and `{other.0}`'s rule `{other.1.name}` takes {name(t, other.1.viewer)}", "every rule of a type takes the same viewer")
+            err(
+                c,
+                s,
+                e,
+                "`{nm}` takes {name(t, viewer)}, and `{other.0}`'s rule `{other.1.name}` takes {name(t, other.1.viewer)}",
+                "every rule of a type takes the same viewer"
+            )
             continue
         }
-        rules.push((field, FieldRule(func: f, name: nm, with_value: ps.count() == 2, viewer: viewer)))
+        rules.push((
+            field,
+            FieldRule(func: f, name: nm, with_value: ps.count() == 2, viewer: viewer)
+        ))
     }
     rules
 }
@@ -2250,11 +2856,18 @@ fn field_rules(c: mut C, t: mut Types, shows: bool, id: int, d: TypeDef, lookup:
 # args.rs's `link_defaults`' clause part for each type in `which` (its
 # number and declaration): `declare_without` then `json_shape`, in its
 # module, with that module's functions `lookup` gives.
-export fn declare_clauses(c: mut C, t: mut Types, which: [(int, TypeDef)], lookups: [{str: int}], fns: [FnDef]) {
+export fn declare_clauses(
+    c: mut C,
+    t: mut Types,
+    which: [(int, TypeDef)],
+    lookups: [{str: int}],
+    fns: [FnDef]
+) {
     saved = c.module
     for (id, d) in which {
         enter_tree(c, d.module)
-        defaults = fns.filter(f => f.module == d.module and f.name.starts_with("__default_")).map(f => f.name)
+        defaults = fns.filter(f => f.module == d.module and f.name.starts_with("__default_"))
+            .map(f => f.name)
         declare_without(c, t, id, d, defaults)
         json_shape(c, t, id, d, lookups[d.module], defaults)
     }
@@ -2275,7 +2888,17 @@ export fn collect(src: str, p: Parser, root: int) -> (Collected, Types) {
 export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
     mut t = new_types()
     mut c = new_c([src], [p])
-    prelude = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1, module: 0, mark: -1, access: -1, json: -1)]
+    prelude = [TypeDef(
+        name: "InvalidUtf8",
+        start: 0,
+        end: 0,
+        generics: -1,
+        body: -1,
+        module: 0,
+        mark: -1,
+        access: -1,
+        json: -1
+    )]
     (types, fns) = declarations(c, root, prelude)
     collect_handles(c, t, root, types[1..].map(d => d.name))
     collect_types(c, t, types)
@@ -2320,7 +2943,19 @@ export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
     resolve_builtins(c, t, 0, "", fns, every, marked)
     index = c.fn_index
     declare_clauses(c, t, marked, [index], fns)
-    (c, Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags, diag_modules: c.diag_modules), t)
+    (
+        c,
+        Collected(
+            types: c.types,
+            generics: c.generics,
+            sigs: c.sigs,
+            fns: fns,
+            overloads: c.overloads,
+            diags: c.diags,
+            diag_modules: c.diag_modules
+        ),
+        t
+    )
 }
 
 # A parameter named twice in `f`.
@@ -2344,5 +2979,5 @@ export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
     generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: [],
     handles: [], externs: [], extern_index: {}, links: [], known_fns: {}, known_types: {}, known_in: [], type_defs: [], type_sealed: [], type_opaque: [],
     type_without: [], type_literal: [], type_shown: [], json_shapes: {}, std_modules: srcs.map(_ => false),
-    type_iface: [], ifaces: {}, impls: [], module_fns: [], pending: []
+    type_iface: [], ifaces: {}, impls: [], module_fns: [], pending: [], error_params: [], pending_error_args: []
 )

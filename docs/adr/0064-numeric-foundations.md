@@ -422,6 +422,26 @@ and the phases timed separately (startup, read, query) as Helix's
 
 ### 7. `std.par`: parallel loops and reductions, identical at any thread count
 
+**Amendment (ADR 0117, accepted for P0–P2 on 2026-12-19).**
+[ADR 0117](0117-std-par.md) designs `std.par` in detail; slices P0 and
+P1 (`map`, `map_indexed`, `tabulate`, `sum`, `reduce`, `map_reduce`) are
+implemented, experimental. It changes this section in four places, and
+the text below is read with them:
+
+- "Work is split into chunks by the data's size alone" applies to
+  reductions. Shape-preserving operations (`par.map` and its kin) may
+  split by any rule, since each element's result is independent of the
+  split (ADR 0117 section 3.1).
+- "Counted elements and allocation in workers wait for C11 proper" is
+  replaced by ADR 0117 section 7.3's rules, from its slice P4; until
+  then workers are refused counted values and allocation as written here.
+- `std.par` no longer waits for slice 5. ADR 0117 section 3.3 defines
+  the float order (blocks of 4096, eight accumulators, a pairwise tree)
+  and `tensor.sum` reuses it when slice 5 lands, so the two still agree
+  bit for bit.
+- The determinism test's thread counts are 1, 2, 3, 7, 8 and the
+  machine's count.
+
 Only now does the work get threads. This is NC7 and a narrow, early part
 of roadmap C11, without the scheduler C6–C10 build. It doesn't start
 until slice 5's reduction order is implemented and its test, the same

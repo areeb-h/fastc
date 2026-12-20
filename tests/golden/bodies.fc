@@ -49,7 +49,13 @@ fn app() -> [Route[Db, Missing]] = [
 fn respond(e: Missing) -> Response = problem(404, "Not Found", detail: "no task {e.id}")
 
 fn ask(method: str, path: str, body: str = "", kind: str = "application/json") {
-    r = Request(method: method, path: path, query: "", headers: [("content-type", kind)], body: body.bytes())
+    r = Request(
+        method: method,
+        path: path,
+        query: "",
+        headers: [("content-type", kind)],
+        body: body.bytes()
+    )
     res = handle(app(), Db(name: "main"), respond, r)
     mut accept = ""
     for (n, v) in res.headers {
@@ -65,7 +71,12 @@ fn main() {
     ask("GET", "/tasks/3")
     ask("GET", "/tasks/30")
     ask("POST", "/tasks", body: "{{\"title\": \"milk\", \"tags\": [\"home\"]}}")
-    ask("POST", "/tasks", body: "{{\"title\": \"milk\", \"due\": \"mon\"}}", kind: "application/json; charset=utf-8")
+    ask(
+        "POST",
+        "/tasks",
+        body: "{{\"title\": \"milk\", \"due\": \"mon\"}}",
+        kind: "application/json; charset=utf-8"
+    )
     ask("POST", "/tasks", body: "{{\"title\": \"milk\", \"owner\": 1}}")
     ask("POST", "/tasks", body: "{{\"due\": \"mon\"}}")
     ask("POST", "/tasks", body: "{{bad")

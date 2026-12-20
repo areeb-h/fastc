@@ -1,0 +1,48 @@
+# A block inside an argument (a `catch` handler, a block arm) runs while
+# the call is still being evaluated: binding a local there isn't its last
+# use when another argument of the call reads it too, so it stays put.
+type Bad(at: int)
+
+fn parse(s: str) -> int fails Bad {
+    if s == "" {
+        fail Bad(0)
+    }
+    return 1
+}
+
+fn total(xs: [int], k: int) -> int {
+    return xs.sum() + k
+}
+
+fn main() {
+    a = [1, 2, 3, 4, 5, 6, 7, 8].map(x => x + 1)
+    print(total(a, parse("") catch _e {
+        ys = a
+        ys.count()
+    }))
+    b = [1, 2, 3, 4, 5, 6, 7, 8].map(x => x + 1)
+    k = 0
+    print(total(b, match k {
+        0 => {
+            ys = b
+            ys.count()
+        }
+        _ => 1
+    }))
+    c = [1, 2, 3, 4, 5, 6, 7, 8].map(x => x + 1)
+    print(c.reduce(parse("") catch _e {
+        ys = c
+        ys.count()
+        }, (s, x) => s + x))
+    d = [1, 2, 3, 4, 5, 6, 7, 8].map(x => x + 1)
+    print(d.contains(parse("") catch _e {
+        ys = d
+        ys.count()
+    }))
+    # An operand read before the block keeps it too.
+    e = [1, 2, 3].map(x => x + 1)
+    print(e.count() + (parse("") catch _e {
+        ys = e
+        ys.count()
+    }))
+}

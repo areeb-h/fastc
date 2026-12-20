@@ -33,7 +33,7 @@ with explicit rejection of unsupported effects and defined derivative rules.
 | NC4 | CPU kernels | Dot, reductions, GEMM, scalar/SIMD parity and matched BLAS benchmarks |
 | NC5 | Fusion and storage planning | Alias and lifetime proofs, allocation and RSS evidence |
 | NC6 | Automatic differentiation | Analytical and finite-difference checks, unsupported-effect rejection |
-| NC7 | Parallel execution | Bounded workers, deterministic mode, race and cancellation tests |
+| NC7 | Parallel execution | Bounded workers, deterministic mode, race and cancellation tests; `std.par` in [ADR 0117](adr/0117-std-par.md) (accepted for P0–P2 on 2026-12-19); P0 and P1 (bounded pool, `FASTC_THREADS`, maps and reductions with one order at every thread count, TSan script) implemented, experimental; cancellation and P2–P5 pending |
 | NC8 | Neural network primitives | Dense layers, activations, stable softmax/loss, gradient parity |
 | NC9 | Training | Seeded regression, MLP and MNIST convergence and optimizer parity |
 | NC10 | Mixed precision and quantization | Explicit rounding, accumulation, accuracy and memory budgets |

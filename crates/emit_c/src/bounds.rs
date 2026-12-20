@@ -29,11 +29,17 @@ pub(crate) struct Hoist {
     pub(crate) trusted: Vec<Trusted>,
     /// Counters, each with the most it grows per iteration.
     pub(crate) counters: Vec<(LocalId, i64)>,
+    /// Affine indices (affine.rs, ADR 0118).
+    pub(crate) affine: Vec<affine::Proven>,
+    /// Masked indices (mask.rs, ADR 0124).
+    pub(crate) masked: Vec<mask::Masked>,
+    /// Arrays whose elements only grow by literals (incr.rs, ADR 0124).
+    pub(crate) counts: Vec<incr::Counts>,
 }
 
 impl Hoist {
     pub(crate) fn is_empty(&self) -> bool {
-        self.trusted.is_empty() && self.counters.is_empty()
+        self.trusted.is_empty() && self.counters.is_empty() && self.affine.is_empty() && self.masked.is_empty() && self.counts.is_empty()
     }
 }
 
@@ -51,9 +57,16 @@ impl Gen<'_> {
         if calls {
             return Hoist::default();
         }
-        let trusted = var.map(|v| self.trusted(v, body)).unwrap_or_default();
+        let (trusted, affine) = var.map(|v| self.trusted(v, body)).unwrap_or_default();
         let counters = if inner_loop { Vec::new() } else { counters(body, &self.local_tys, &self.local_mut, |value| self.counter_step(var, value)) };
-        Hoist { trusted, counters }
+        let (masked, counts) = match var {
+            Some(v) if !inner_loop => {
+                let changed = self.trusted_here(v, body).1;
+                (self.masked_indices(v, body, &changed), self.element_counters(v, body, &changed))
+            }
+            _ => (Vec::new(), Vec::new()),
+        };
+        Hoist { trusted, counters, affine, masked, counts }
     }
 
     // Restrict nonliteral steps to facts available before the loop body.
@@ -77,26 +90,30 @@ impl Gen<'_> {
         self.nonnegative_upper(value)
     }
 
-    fn trusted(&self, var: LocalId, body: &HBlock) -> Vec<Trusted> {
-        let found = self.trusted_here(var, body);
-        if found.is_empty() {
-            return found;
+    fn trusted(&self, var: LocalId, body: &HBlock) -> (Vec<Trusted>, Vec<affine::Proven>) {
+        let (found, changed) = self.trusted_here(var, body);
+        let affine = self.affine_indices(var, body, &found, &changed);
+        if found.is_empty() && affine.is_empty() {
+            return (found, affine);
         }
         // Leave it to an inner loop that qualifies.
         let mut inner = false;
         walk_block(body, &mut |n| {
             if let Node::Stmt(HStmt { kind: HStmtKind::ForRange { var: Some(v), body, .. }, .. }) = n {
-                inner |= !self.trusted_here(*v, body).is_empty();
+                let (plain, changed) = self.trusted_here(*v, body);
+                inner |= !plain.is_empty() || !self.affine_indices(*v, body, &plain, &changed).is_empty();
             }
         });
         if inner {
-            Vec::new()
+            (Vec::new(), Vec::new())
         } else {
-            found
+            (found, affine)
         }
     }
 
-    fn trusted_here(&self, var: LocalId, body: &HBlock) -> Vec<Trusted> {
+    /// The plain trusted indices of a loop over `var`, and the locals the
+    /// loop may resize or reassign.
+    pub(crate) fn trusted_here(&self, var: LocalId, body: &HBlock) -> (Vec<Trusted>, Vec<LocalId>) {
         let mut found: Vec<Trusted> = Vec::new();
         let mut changed: Vec<LocalId> = Vec::new();
         // Locals are numbered in order of declaration, so ones below the
@@ -127,12 +144,12 @@ impl Gen<'_> {
             _ => {}
         });
         found.retain(|(a, _)| !changed.contains(a));
-        found
+        (found, changed)
     }
 
     /// The C test that makes every trusted index in bounds and keeps every
     /// counter from overflowing, for a loop over `var` from `ts` to `te`.
-    pub(crate) fn guard(&self, h: &Hoist, var: Option<LocalId>, ts: &str, te: &str, inclusive: bool) -> String {
+    pub(crate) fn guard(&mut self, h: &Hoist, var: Option<LocalId>, ts: &str, te: &str, inclusive: bool) -> String {
         let mut conds = Vec::new();
         if !h.trusted.is_empty() {
             conds.push(format!("{ts} >= 0"));
@@ -151,6 +168,12 @@ impl Gen<'_> {
             conds.push(format!("fc_room({}, {k}, {ts}, {te}, {inclusive})", self.names[c]));
         }
         conds.dedup();
+        conds.extend(self.affine_guard(&h.affine, ts, te, inclusive));
+        conds.extend(self.mask_guard(&h.masked));
+        if conds.is_empty() {
+            // Only unproven affine indices (`FASTC_BOUNDS_AFFINE=all`).
+            return "1".into();
+        }
         conds.join(" && ")
     }
 }
@@ -207,15 +230,22 @@ impl Gen<'_> {
             // Assigning a whole new array may share it with another.
             Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) => uses.push(*local),
             Node::Expr(HExpr { kind: HExprKind::Local(x), .. }) => uses.push(*x),
-            Node::Expr(HExpr { kind: HExprKind::Index { arr, .. }, .. }) => {
+            // Not a loan when another part of the expression may change a
+            // variable: the array is then held (retained) across it, and a
+            // write in that part must copy rather than change it in place.
+            Node::Expr(HExpr { kind: HExprKind::Index { arr, index, .. }, .. }) => {
                 if let HExprKind::Local(x) = arr.kind {
-                    lent.push(x);
+                    if !self.changes_state(index) {
+                        lent.push(x);
+                    }
                 }
             }
-            Node::Expr(HExpr { kind: HExprKind::Builtin(_, args), .. }) => lent.extend(args.iter().filter_map(|a| match a.kind {
-                HExprKind::Local(x) => Some(x),
-                _ => None,
-            })),
+            Node::Expr(HExpr { kind: HExprKind::Builtin(_, args), .. }) if !args.iter().any(|a| self.changes_state(a)) => {
+                lent.extend(args.iter().filter_map(|a| match a.kind {
+                    HExprKind::Local(x) => Some(x),
+                    _ => None,
+                }))
+            }
             _ => {}
         };
         for e in head {

@@ -295,7 +295,10 @@ export fn ui_put(value: Html, b: UiBuilder) -> UiBuilder {
 
 export fn ui_finish(b: UiBuilder) -> View {
     if b.stack.count() != 0 { panic("UI element left open") }
-    View(markup: b.out.to_str() catch panic("HTML encoding invariant"), state: b.state.to_str() catch panic("UI state encoding invariant"))
+    View(
+        markup: b.out.to_str() catch panic("HTML encoding invariant"),
+        state: b.state.to_str() catch panic("UI state encoding invariant")
+    )
 }
 
 # Interactive views (docs/ui-grammar.md, "Interactive views"). State
@@ -442,7 +445,10 @@ export fn ui_state_form() -> Html = Html(markup: "<form id=\"fc-state\" method=\
 # replaces with the server's rendering after each interaction.
 export fn ui_view_open(b: UiBuilder, view: str) -> UiBuilder {
     if not ui_view_name_allowed(view) { panic("UI view name rejected") }
-    attrs = [UiAttr(name: "id", value: "fc-{view}", present: true), UiAttr(name: "data-fc-view", value: view, present: true)]
+    attrs = [
+        UiAttr(name: "id", value: "fc-{view}", present: true),
+        UiAttr(name: "data-fc-view", value: view, present: true)
+    ]
     ui_open(b, "div", attrs)
 }
 
@@ -517,7 +523,10 @@ export fn ui_local_open(b: UiBuilder, view: str, params: [str]) -> UiBuilder {
         i += 2
     }
     query = q.to_str() catch panic("UI parameter encoding invariant")
-    attrs = [UiAttr(name: "data-fc-client", value: view, present: true), UiAttr(name: "data-fc-params", value: query, present: true)]
+    attrs = [
+        UiAttr(name: "data-fc-client", value: view, present: true),
+        UiAttr(name: "data-fc-params", value: query, present: true)
+    ]
     ui_open(b, "div", attrs)
 }
 
@@ -555,7 +564,10 @@ export fn ui_param_str(r: UiRequest, key: str) -> str {
     r.values[i]
 }
 
-export fn ui_param_int(r: UiRequest, key: str) -> int = ui_param_str(r, key).to_int() catch panic("a client view parameter is not an int")
+export fn ui_param_int(
+    r: UiRequest,
+    key: str
+) -> int = ui_param_str(r, key).to_int() catch panic("a client view parameter is not an int")
 
 export fn ui_param_bool(r: UiRequest, key: str) -> bool {
     v = ui_param_str(r, key)
@@ -582,7 +594,12 @@ export fn ui_settled_url(path: LocalUrl, r: UiRequest, body: View) -> str? {
 # A complete document for a view: local stylesheets, deferred local
 # scripts (the generated enhancement script) and the rendered body, with
 # the state form first when the body holds an interactive view.
-export fn ui_document(title: str, stylesheets: [LocalUrl], scripts: [LocalUrl], body: View) -> Html {
+export fn ui_document(
+    title: str,
+    stylesheets: [LocalUrl],
+    scripts: [LocalUrl],
+    body: View
+) -> Html {
     t = render(text(title))
     mut head: [byte] = []
     for s in stylesheets {

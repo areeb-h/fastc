@@ -1,0 +1,8 @@
+import std.par
+
+# `par.tabulate(n, f)` with n below 0 panics where the call is.
+
+fn main() {
+    n = [1, 2].count() - 3
+    print(par.tabulate(n, i => i).count())
+}

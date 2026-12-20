@@ -1,0 +1,53 @@
+# K4 (ADR 0117): a compute-bound map (a 32-step polynomial per element) and
+# a memory-bound one (x * x + 1.0) with std.par.
+#   fastc build k4_map.fc -o k4_map && FASTC_THREADS=4 ./k4_map 10000000
+# Prints a checksum of each result (summed in index order, outside the
+# timing) on stdout and each map's wall time on stderr.
+import std.par
+import std.process
+import std.time
+
+fn inputs(n: int) -> [float] {
+    mut s = 1
+    mut xs: [float] = []
+    for _ in 0..n {
+        s = (s * 1103515245 + 12345) % 2147483648
+        xs.push(s.to_float() / 2147483648.0 - 0.5)
+    }
+    return xs
+}
+
+# Horner's rule over 32 steps; the coefficients are 1/(k+2), alternating.
+fn poly(x: float) -> float {
+    mut p = 0.0
+    for k in 0..32 {
+        c = 1.0 / (k + 2).to_float()
+        p = p * x + (if k % 2 == 0 then c else -c)
+    }
+    return p
+}
+
+fn checksum(ys: [float]) -> float {
+    mut s = 0.0
+    for y in ys {
+        s += y
+    }
+    return s
+}
+
+fn main() fails process.ArgError {
+    argv = process.args()?
+    n = if argv.count() > 0 then argv[0].to_int() catch 10000000 else 10000000
+    xs = inputs(n)
+    t0 = time.monotonic()
+    ps = par.map(xs, poly)
+    t1 = time.monotonic()
+    qs = par.map(xs, x => x * x + 1.0)
+    t2 = time.monotonic()
+    print(checksum(ps))
+    print(checksum(qs))
+    poly_ms = t1.since(t0).as_seconds() * 1000.0
+    square_ms = t2.since(t1).as_seconds() * 1000.0
+    eprint("time poly {poly_ms:.3}")
+    eprint("time square {square_ms:.3}")
+}

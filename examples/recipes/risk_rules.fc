@@ -8,6 +8,10 @@ fn decision(a: Application) -> str {
 }
 
 fn main() {
-    applications = [Application(1, 100, 20, 10), Application(2, 100, 120, 20), Application(3, 100, 20, 90)]
+    applications = [
+        Application(1, 100, 20, 10),
+        Application(2, 100, 120, 20),
+        Application(3, 100, 20, 90)
+    ]
     for a in applications do print(a.id, decision(a))
 }

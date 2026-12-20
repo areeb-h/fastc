@@ -1,0 +1,79 @@
+# Reads and writes at affine indices of a range loop's variable (`i - 1`,
+# `n - 1 - i`, `2 * i + 1`, `y * w + x` and the names bound to them) lose
+# their bounds check where the loop's test proves every one in bounds
+# (ADR 0118). Where the test fails, the copy with every check runs, so a
+# loop running past the end panics at the same index, after the same
+# output, as without the proof.
+
+fn smooth(xs: [int]) -> [int] {
+    n = xs.count()
+    mut out: [int] = []
+    for _j in 0..n {
+        out.push(0)
+    }
+    for i in 1..n - 1 {
+        out[i] = xs[i - 1] + xs[i] + xs[i + 1]
+    }
+    return out
+}
+
+fn reversed(xs: [int]) -> [int] {
+    n = xs.count()
+    mut out: [int] = []
+    for _j in 0..n {
+        out.push(0)
+    }
+    for i in 0..n {
+        out[i] = xs[n - 1 - i]
+    }
+    return out
+}
+
+fn odd_sum(xs: [int]) -> int {
+    mut s = 0
+    for i in 0..xs.count() // 2 {
+        s += xs[2 * i + 1]
+    }
+    return s
+}
+
+fn laplace(g: [float], w: int, h: int) -> [float] {
+    mut o: [float] = []
+    for _j in 0..w * h {
+        o.push(0.0)
+    }
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            i = y * w + x
+            o[i] = g[i - 1] + g[i + 1] + g[i - w] + g[i + w] - 4.0 * g[i]
+        }
+    }
+    return o
+}
+
+fn main() {
+    xs = [1, 2, 3, 4, 5, 6, 7]
+    print(smooth(xs))
+    print(reversed(xs))
+    print(odd_sum(xs))
+    mut g: [float] = []
+    for j in 0..16 {
+        g.push((j * j).to_float())
+    }
+    print(laplace(g, 4, 4))
+    # Inclusive range, index decreasing.
+    mut down = 0
+    for i in 0..=6 {
+        down = down * 10 + xs[6 - i]
+    }
+    print(down)
+    # The loop runs over a longer array's count: the test fails, the
+    # copy with checks runs, and `xs[i + 1]` panics at i = 6.
+    ys = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    mut t = 0
+    for i in 0..ys.count() {
+        print(i)
+        t += xs[i + 1]
+    }
+    print(t)
+}
