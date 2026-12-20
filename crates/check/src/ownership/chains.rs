@@ -40,6 +40,9 @@ pub enum Kept {
     Stage { stage: usize, why: Impure },
     /// ADR 0018's integer fusion takes it.
     Integer,
+    /// The `reduce`'s starting value changes a variable: the source and
+    /// the stages are read before it, as written, not in one loop after.
+    Start,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,9 +100,23 @@ pub fn chain(e: &HExpr) -> Option<Chain<'_>> {
     Some(Chain { source, stages, terminal })
 }
 
-pub(super) fn facts(f: &HFn) -> Vec<ChainFact> {
+pub(super) fn facts(prog: &HProgram, f: &HFn) -> Vec<ChainFact> {
     let mut out = Vec::new();
     block(&f.body, &mut out);
+    // The reductions whose starting value changes a variable.
+    let mut changing = Vec::new();
+    if out.iter().any(|c| c.terminal == Terminal::Each(Each::Reduce)) {
+        crate::visit::by_ref::walk_block(&f.body, &mut |n| {
+            if let Walked::Expr(e @ HExpr { kind: HExprKind::Each { op: Each::Reduce, init: Some(v), .. }, .. }) = n {
+                if changes_state(prog, v) {
+                    changing.push(e as *const HExpr as usize);
+                }
+            }
+        });
+    }
+    for c in out.iter_mut().filter(|c| c.kept.is_none() && changing.contains(&c.address)) {
+        c.kept = Some(Kept::Start);
+    }
     out
 }
 

@@ -136,6 +136,7 @@ pub fn chain_reason(c: &ChainFact) -> String {
     match &c.kept {
         None => format!("{} in one loop: no temporary arrays", chain_steps(c)),
         Some(Kept::Integer) => "ADR 0018's integer fusion takes it".into(),
+        Some(Kept::Start) => "the reduce's starting value changes a variable, so the chain runs first".into(),
         Some(Kept::Stage { stage, why }) => {
             let which = format!("the {} (step {})", op_name(c.stages[*stage]), stage + 1);
             match why {

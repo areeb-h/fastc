@@ -495,6 +495,45 @@ pub fn mut_args<'a>(prog: &'a HProgram, g: usize, args: &'a [HExpr]) -> impl Ite
     })
 }
 
+/// Whether evaluating `e` may change a variable that was there before
+/// it: a call with a `mut` argument, a method changing its place in
+/// place (`xs.pop()`, `xs.push(v)`, `m.remove(k)`, …), or an
+/// assignment, inside a block `e` holds, to a variable `e` didn't
+/// declare.
+pub fn changes_state(prog: &HProgram, e: &HExpr) -> bool {
+    use crate::visit::by_ref::{walk_expr, Node};
+    // The variables `e` declares: changing one of those is local to it.
+    let mut own: std::collections::HashSet<LocalId> = std::collections::HashSet::new();
+    walk_expr(e, &mut |n| match n {
+        Node::Stmt(HStmt { kind: HStmtKind::Let { local, .. } | HStmtKind::IfLet { local, .. }, .. })
+        | Node::Stmt(HStmt { kind: HStmtKind::ForRange { var: Some(local), .. } | HStmtKind::ForArray { var: Some(local), .. }, .. }) => {
+            own.insert(*local);
+        }
+        Node::Expr(HExpr { kind: HExprKind::Lambda(l) | HExprKind::MakeFn(l, _), .. }) => own.extend(l.params.iter().copied()),
+        Node::Expr(HExpr { kind: HExprKind::Inline { binds, .. }, .. }) => own.extend(binds.iter().map(|(l, _)| *l)),
+        _ => {}
+    });
+    let mut found = false;
+    walk_expr(e, &mut |n| {
+        found |= match n {
+            Node::Expr(HExpr { kind: HExprKind::Call(g, args), .. }) => mut_args(prog, *g, args).next().is_some(),
+            Node::Expr(HExpr {
+                kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _)
+                    | HExprKind::Sort(p, _) | HExprKind::Remove(p, _) | HExprKind::WriteBytes { place: p, .. },
+                ..
+            }) => !own.contains(&p.local),
+            Node::Stmt(HStmt {
+                kind: HStmtKind::Assign { local, .. } | HStmtKind::Compound { local, .. }
+                    | HStmtKind::PlaceSet { place: Place { local, .. }, .. }
+                    | HStmtKind::PlaceCompound { place: Place { local, .. }, .. },
+                ..
+            }) => !own.contains(local),
+            _ => false,
+        };
+    });
+    found
+}
+
 impl HFn {
     /// Takes a function, so only its specialized copies are compiled. A
     /// copy's own parameters may still be function values it captured

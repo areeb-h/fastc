@@ -9,11 +9,14 @@
   row[c] = i } }`) builds again: 0.2.12 generated C that named the array
   before its declaration, and the C compiler rejected it. Such an inner
   loop keeps its own bounds test, as in 0.2.11 (ADR 0124 section 1).
-- A `reduce` call (`xs.reduce(init, f)`, `par.reduce`, `par.map_reduce`)
-  whose later argument changes a `mut` variable an earlier argument
-  reads now gives the earlier argument's value from before the change,
-  as every other call does: arguments are read left to right (golden
-  `par_argument_order`).
+- A `reduce` call (`xs.reduce(init, f)`, `par.reduce`, `par.map_reduce`,
+  and a `filter`/`map` chain ending in `reduce`) whose later argument
+  changes a variable an earlier argument reads (a call with a `mut`
+  argument, or an in-place method such as `xs.pop()`) now gives the
+  earlier argument's value from before the change, as every other call
+  does: arguments are read left to right. Builtin calls such as
+  `xs.contains(xs.pop())` also count in-place methods as changes now
+  (golden `par_argument_order`).
 
 ## 0.2.12 — 2026-12-20
 

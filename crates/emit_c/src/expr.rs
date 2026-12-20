@@ -473,15 +473,10 @@ impl Gen<'_> {
         mark
     }
 
-    /// Whether evaluating `e` calls a function with a `mut` argument.
+    /// Whether evaluating `e` may change a variable that was there before
+    /// it (see `fastc_check::hir::changes_state`).
     pub(crate) fn changes_state(&self, e: &HExpr) -> bool {
-        let mut found = false;
-        fastc_check::visit::by_ref::walk_expr(e, &mut |n| {
-            if let fastc_check::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Call(g, args), .. }) = n {
-                found |= fastc_check::hir::mut_args(self.prog, *g, args).next().is_some();
-            }
-        });
-        found
+        fastc_check::hir::changes_state(self.prog, e)
     }
 
     /// `v`, the value of `a`, held in a temporary now: a literal or an

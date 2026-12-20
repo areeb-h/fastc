@@ -1247,6 +1247,11 @@ syntax, result, effect or failure changes.
   - `Unproven`: a `match`, `catch` or optional;
   - `Counted`: a map whose value needs its own count and isn't read
     from a binding, a field of one, or a literal.
+  A `reduce` whose stages are all pure is still kept, as `Kept::Start`,
+  when its starting value may change a variable (a call with a `mut`
+  argument, `xs.pop()` and the other in-place methods, an assignment):
+  written order reads the source and runs the stages first, and one
+  loop would run them after it (added 2026-12-20).
 - **Emitter.** `fuse.rs`: at an address the facts mark, one loop over
   the source, evaluated once as the unfused chain evaluates it. Each
   element passes through the stages in order, with `continue` for a
