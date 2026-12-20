@@ -1654,6 +1654,26 @@ def check_links(pages: dict[str, Page], failures: list[str]) -> None:
                     failures.append(f"{pid}: link to missing file {href}")
 
 
+def fingerprint_assets(out: Path) -> None:
+    """Content hashes in the asset URLs, so the site can serve them with a
+    year's cache (website/vercel-native/vercel.json) and a page never meets
+    a stale stylesheet, script or search index."""
+    def h(path: Path) -> str:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    js = out / "assets" / "docs.js"
+    text = js.read_text()
+    token = "'search-index.js'"
+    if token not in text:
+        raise SystemExit("docs.js no longer loads 'search-index.js'; update fingerprint_assets")
+    js.write_text(text.replace(token, f"'search-index.js?v={h(out / 'search-index.js')}'"))
+    css_v, js_v = h(out / "assets" / "docs.css"), h(js)
+    for page in out.rglob("*.html"):
+        t = page.read_text()
+        t2 = t.replace('assets/docs.css">', f'assets/docs.css?v={css_v}">').replace('assets/docs.js" defer>', f'assets/docs.js?v={js_v}" defer>')
+        if t2 != t:
+            page.write_text(t2)
+
+
 def redirect_html(target: str, title: str) -> str:
     # Absolute, so `/docs` without its trailing slash still lands on the page.
     return f"""<!doctype html>
@@ -1827,6 +1847,7 @@ def main() -> int:
     (out / "search-index.js").write_text(
         "/* Search index for the Fastc " + VERSION + " docs, written by website/docs/_source/build.py. */\n"
         "window.FASTC_SEARCH={keys:" + json.dumps(keys) + ",rows:" + json.dumps(rows, ensure_ascii=False, separators=(",", ":")) + "};\n")
+    fingerprint_assets(out)
     (out / "examples").exists() and shutil.rmtree(out / "examples")
     shutil.copytree(EXAMPLES, out / "examples", ignore=shutil.ignore_patterns("*.db", "*.db-*", ".fastc*"))
     if not a.only:

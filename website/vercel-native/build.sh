@@ -24,7 +24,15 @@ cp ../index.html ../versions.html ../site.css ../site.js public/
 for page in index.html versions.html site.css site.js; do
  test -s "public/$page"
 done
-grep -q 'href="site.css"' public/index.html
+# Content hashes in the stylesheet and script URLs, which vercel.json
+# serves with a year's cache: a page never meets a stale copy.
+css_v="$(sha256sum public/site.css | cut -c1-12)"
+js_v="$(sha256sum public/site.js | cut -c1-12)"
+for page in public/index.html public/versions.html; do
+ sed -i -e "s#href=\"site.css\"#href=\"site.css?v=$css_v\"#" -e "s#src=\"site.js\"#src=\"site.js?v=$js_v\"#" "$page"
+ grep -q "site.css?v=$css_v" "$page"
+ grep -q "site.js?v=$js_v" "$page"
+done
 grep -q 'id="v0-2-7"' public/versions.html
 # Machine-readable entry points for AI agents and crawlers. The
 # release-pinned files come from website/agent-resources.sh.

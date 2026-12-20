@@ -12,9 +12,9 @@
 <meta property="og:type" content="article">
 <link rel="canonical" href="https://fastc-native-lab.vercel.app/docs/v0.2.12/guides/logging.html">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="../assets/docs.css">
+<link rel="stylesheet" href="../assets/docs.css?v=a607710fc6ec">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js" defer></script>
+<script src="../assets/docs.js?v=d2c97a58797d" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -82,9 +82,9 @@
     log.<span class="fn">debug</span>(<span class="str">"not shown at the default level"</span>)
     log.<span class="fn">warn</span>(<span class="str">"balance low for <span class="interp">{</span></span>a.owner<span class="str"><span class="interp">}</span>"</span>, event: <span class="str">"payment.low"</span>)
     <span class="fn">print</span>(<span class="str">"done"</span>)
-}</code></pre></div><div class="code out "><div class="code-head"><span class="code-title">$ fastc run log.fc</span></div><pre tabindex="0"><code>done</code></pre></div><div class="code out err"><div class="code-head"><span class="code-title">stderr</span></div><pre tabindex="0"><code>{"ts":"2026-12-20T16:45:41.047418Z","level":"info","event":"payment.charge","msg":"charging account 42","module":"log","at":"log.fc:9","fields":{"id":42}}
-{"ts":"2026-12-20T16:45:41.047463Z","level":"debug","event":"not shown at the default level","msg":"not shown at the default level","module":"log","at":"log.fc:10","fields":{}}
-{"ts":"2026-12-20T16:45:41.047464Z","level":"warn","event":"payment.low","msg":"balance low for ada","module":"log","at":"log.fc:11","fields":{"a.owner":"ada"}}</code></pre></div></div>
+}</code></pre></div><div class="code out "><div class="code-head"><span class="code-title">$ fastc run log.fc</span></div><pre tabindex="0"><code>done</code></pre></div><div class="code out err"><div class="code-head"><span class="code-title">stderr</span></div><pre tabindex="0"><code>{"ts":"2026-12-20T17:07:24.040614Z","level":"info","event":"payment.charge","msg":"charging account 42","module":"log","at":"log.fc:9","fields":{"id":42}}
+{"ts":"2026-12-20T17:07:24.040649Z","level":"debug","event":"not shown at the default level","msg":"not shown at the default level","module":"log","at":"log.fc:10","fields":{}}
+{"ts":"2026-12-20T17:07:24.040650Z","level":"warn","event":"payment.low","msg":"balance low for ada","module":"log","at":"log.fc:11","fields":{"a.owner":"ada"}}</code></pre></div></div>
 <ul><li>No path may pass through a type that isn't <code>Log</code>. Opaque types, records with <code>visible:</code> rules, types declared <code>without(Log)</code> and std.http's <code>Request</code> aren't, so copy the field out first: <code>id = card.id</code>, then <code>{id}</code>.</li><li>A <code>Secret</code> is never <code>Log</code>: a call that would log one is refused when compiling, even a call below the level that runs.</li><li>The holes of <code>panic("…")</code> need <code>Log</code> too.</li></ul>
 <h2 id="settings"><a class="anchor" href="#settings" aria-hidden="true" tabindex="-1">#</a>Settings</h2>
 <ul><li><code>FASTC_LOG=warn,billing=debug</code> sets the level, by module. The default is <code>info</code>.</li><li><code>FASTC_LOG_FORMAT=json</code> or <code>text</code> chooses the format; without it, a terminal gets text and a pipe or file gets JSON.</li><li>Under <code>serve(routes, …)</code> each line also carries <code>request_id</code>, <code>trace_id</code> (from a valid <code>traceparent</code>), <code>span_id</code> and <code>route</code> (the pattern, never the path). Each request writes an <code>http.request</code> access line; <code>FASTC_LOG=std.http=warn</code> turns it off. A panic in a handler is an <code>error</code> event named <code>panic</code>.</li><li>A pipe that can't keep up loses whole lines, counted as <code>"dropped"</code> on the next one. <code>FASTC_LOG_MAX_FIELD</code> (2048), <code>FASTC_LOG_MAX_EVENT</code> (8192) and <code>FASTC_LOG_BUFFER</code> (65536) set the limits in bytes.</li><li>A project's <code>fastc.toml</code> may set these under <code>[log]</code>: <code>level</code>, <code>format</code>, <code>max_field</code>, <code>max_event</code> and <code>buffer</code>. The environment overrides them.</li><li><code>fastc build --log warn</code> (or <code>[log] remove_below = "warn"</code>) leaves the <code>debug</code> and <code>info</code> calls out of the binary, after checking them.</li></ul>
