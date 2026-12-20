@@ -1,0 +1,30 @@
+# An inclusive range loop that writes an array gets GCC's ivdep hint;
+# the hint must sit directly before the `for`, after the `if` that skips
+# an empty range (the C compiler rejected it before that `if` in 0.2.11
+# and 0.2.12).
+fn scale(a: mut [float], b: [float], n: int) {
+    for i in 0..=n {
+        a[i] = b[i] * 2.0
+    }
+}
+
+fn bump(ys: mut [int], from: int, to: int) {
+    for j in from..=to {
+        ys[j] = ys[j] + j
+    }
+}
+
+fn main() {
+    mut a = [0.0, 0.0, 0.0]
+    scale(a, [1.0, 2.0, 3.0], 2)
+    print(a)
+    mut ys = [1, 2, 3, 4, 5]
+    for j in 0..=3 {
+        ys[j] = ys[j] + j
+    }
+    print(ys)
+    bump(ys, 3, 2)
+    print(ys)
+    bump(ys, 4, 4)
+    print(ys)
+}

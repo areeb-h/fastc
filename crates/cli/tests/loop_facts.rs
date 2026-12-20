@@ -175,6 +175,13 @@ fn restrict_goes_only_where_the_loop_test_proves_it() {
     let path = program(&dir, "fields", "type P(x: float, y: float)\n\nfn f(rows: mut [P], a: [float], w: mut [float]) {\n    for i in 0..a.count() {\n        w[i] = a[i] * 2.0\n        rows[i].x += 1.0\n        rows[i + 1].x += 2.0\n    }\n}\n\nfn main() {\n    mut rows = [P(1.0, 2.0), P(3.0, 4.0), P(5.0, 6.0)]\n    mut w = [0.0, 0.0]\n    f(rows, [1.0, 2.0], w)\n    print(rows[2].x)\n}\n");
     let c = c_of(&path, INLINE, &cache);
     assert!(c.contains("*restrict ") && !c.lines().any(|l| l.trim() == "FC_IVDEP"), "{c}");
+    // GCC takes `ivdep` only directly before a loop: an inclusive range's
+    // `if` that skips an empty range comes before the pragma, not after.
+    let c = c_of("tests/golden/loop_inclusive_ivdep.fc", &[], &cache);
+    let lines: Vec<&str> = c.lines().map(str::trim).collect();
+    let hints: Vec<usize> = (0..lines.len()).filter(|&i| lines[i] == "FC_IVDEP").collect();
+    assert!(hints.len() >= 3, "{c}");
+    assert!(hints.iter().all(|&i| lines.get(i + 1).is_some_and(|l| l.starts_with("for ("))), "{c}");
     let _ = std::fs::remove_dir_all(cache);
 }
 

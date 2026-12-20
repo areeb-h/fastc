@@ -333,11 +333,28 @@ impl Gen<'_> {
             if tested && self.form_pointers {
                 self.split_pointers(n);
             }
-            self.line("FC_IVDEP");
         }
-        self.line(header);
+        // GCC wants its ivdep pragma right before the `for`: an inclusive
+        // range's header starts with the `if` that skips an empty range,
+        // so that `if` opens a block of its own around the pragma.
+        let guard = header.strip_prefix("if (").and_then(|_| header.find(") for (")).filter(|_| ivdep);
+        if let Some(at) = guard {
+            self.line(format!("{} {{", &header[..=at]));
+            self.indent += 1;
+            self.line("FC_IVDEP");
+            self.line(&header[at + 2..]);
+        } else {
+            if ivdep {
+                self.line("FC_IVDEP");
+            }
+            self.line(header);
+        }
         self.block(body, true);
         self.line("}");
+        if guard.is_some() {
+            self.indent -= 1;
+            self.line("}");
+        }
         self.form_ptrs.truncate(forms);
         if tested {
             self.indent -= 1;

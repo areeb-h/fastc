@@ -35,6 +35,11 @@
   `m[s].push(f())`): an index, key or value that changes a variable no
   longer changes or frees the part read before it (golden
   `index_key_order`).
+- A range loop over `a..=b` that writes an array builds with GCC again:
+  the `#pragma GCC ivdep` hint (ADR 0118) was placed before the `if`
+  that skips an empty inclusive range rather than directly before the
+  loop, and GCC rejected the C (0.2.11 and 0.2.12; Clang was unaffected).
+  The hint now follows the `if` (golden `loop_inclusive_ivdep`).
 
 ## 0.2.12 — 2026-12-20
 

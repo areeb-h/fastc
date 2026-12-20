@@ -276,7 +276,10 @@ is affine with a nonzero literal step (so one index never names the same
 element on two iterations), the loop changes no `mut` parameter (memory
 the caller owns), writes no record field, nested array or `mut` record
 (whose elements aren't followed), resizes nothing, and holds no inner
-loop. A written array accessed at
+loop. GCC takes the pragma only directly before a loop, so for an
+inclusive range it goes inside the `if` that skips an empty range
+(0.2.11 and 0.2.12 put it before that `if`, which GCC rejected; golden
+`loop_inclusive_ivdep`). A written array accessed at
 more than one index (structurally distinct expressions: the rows `lo +
 k` and `hi + k` of a matrix) also needs the ranges those indices cover
 over the loop to be pairwise apart; the guard machinery computes each
