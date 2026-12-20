@@ -183,6 +183,19 @@ batch after batch 6; nothing here is implemented yet.
 | 7.7 | `fastc check` reports a dependency in the manifest but not the lockfile, and the reverse | Tests for both directions |
 | 7.8 | A version in the schema (the release's), so future manifest changes give migration messages instead of unknown-key errors | A test with a future key naming the release that adds it |
 
+## B8. Numeric code, from a downstream trial of 0.2.12 (2026-12-20)
+
+A quantum-simulation library moved to 0.2.12: std.par made noisy
+10-qubit gates 3–4× faster and operators replaced `add(mul(a, b), …)`;
+eigenvectors went from 729 to 647 ms (C 590, Rust 574). Its findings for
+the language, besides the loop-nest build failure fixed separately:
+
+| # | Item | Done when |
+| --- | --- | --- |
+| 8.1 | More threads can be slower: a 20-qubit gate pass takes 72 ms on 3 threads and 110 ms on the default 6 (probably memory bandwidth, unconfirmed). Measure it, then decide between a per-call thread limit (`par.map(xs, f, threads: 3)`), a smaller default for memory-bound calls, and std.par P2's in-place forms, which avoid the copy | A benchmark of the case, the cause measured, and one ADR 0117 amendment |
+| 8.2 | Generic number types: operator functions can't be generic, and interfaces have no `Self`, so generic code can't make a constant such as `4.0` in its own type | An ADR choosing between `Self` in interfaces, generic operator functions and conversion functions (`T.from_float(4.0)`), with rejection cases |
+| 8.3 | std.par workers can't read nested arrays (`[[float]]`), which keeps an eigensolver on one core | Nested arrays of plain values readable in workers (ADR 0117 P2 or later), with the race and leak tests of P0/P1 |
+
 ## Order
 
 B0 first, then B1 and B2 (the trials' sharpest problems), B3, B4, B5,
