@@ -41,13 +41,13 @@ checks arithmetic and bounds, and exposes resource decisions through inspection 
 
 ## Get started
 
-**[Download v0.2.11](https://github.com/areeb-h/fastc/releases/tag/v0.2.11)** · Linux x86-64
+**[Download v0.2.12](https://github.com/areeb-h/fastc/releases/tag/v0.2.12)** · Linux x86-64
 
 On Ubuntu 24.04 with GCC or Clang:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.11/scripts/install.sh &&
-  FASTC_VERSION=v0.2.11 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.12/scripts/install.sh &&
+  FASTC_VERSION=v0.2.12 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -72,16 +72,16 @@ fastc build main.fc -o hello
 
 | Metric | Measured |
 | --- | ---: |
-| Compiler download | 4.07 MB |
-| Installed compiler | 9.90 MB |
-| Hello World executable | 22.04 KiB |
-| Shared runtime cache | 435.21 KiB |
-| Cold sample build | 0.714 s |
-| Warm sample build | 47.17 ms |
+| Compiler download | 4.26 MB |
+| Installed compiler | 10.39 MB |
+| Hello World executable | 22.38 KiB |
+| Shared runtime cache | 496.58 KiB |
+| Cold sample build | 0.652 s |
+| Warm sample build | 43.54 ms |
 
-Linux x86-64, Ubuntu 24.04, GCC 13.3, release v0.2.11, revision `3d625e9`.
+Linux x86-64, Ubuntu 24.04, GCC 13.3, release v0.2.12, revision `acd215c`.
 One cold/warm sample; excludes the system C toolchain.
-[Build evidence](https://github.com/areeb-h/fastc/actions/runs/50533565265) ·
+[Build evidence](https://github.com/areeb-h/fastc/actions/runs/50567619713) ·
 [HTTP qualification](https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md)
 
 ## Building with an AI agent

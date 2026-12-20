@@ -29,7 +29,7 @@
 
 <header class="site-head" id="top">
   <div class="wrap head-row">
-    <a class="brand" href="/" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.2.11</span></a>
+    <a class="brand" href="/" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.2.12</span></a>
     <nav class="nav" id="site-nav" aria-label="Site">
       <a href="/#new">New here?</a>
       <a href="/#language">Language</a>
@@ -60,16 +60,20 @@
       <span class="kind new">New</span><span class="kind-text">something you couldn’t do before</span>
       <span class="kind better">Better</span><span class="kind-text">clearer messages, faster, smaller</span>
     </div>
-    <p class="vnote">Every complete example below was checked and run with the 0.2.11 release, and prints what is shown. A pane labelled with an older version, such as “0.2.6”, shows what that version printed. Files marked “excerpt” are parts of a program.</p>
+    <p class="vnote">Every complete example below was checked and run with the 0.2.12 release, and prints what is shown. A pane labelled with an older version, such as “0.2.6”, shows what that version printed. Files marked “excerpt” are parts of a program.</p>
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-2-12">
+      <span class="vrow"><span class="vnum">0.2.12</span> <span class="pill latest">Latest</span> <span class="vdate">Dec 20, 2026</span></span>
+      <span class="vsum">Parallel loops with <code class="nw">std.par</code>, operators for your own types, Unicode case mapping</span>
+    </a>
     <a href="#v0-2-11">
-      <span class="vrow"><span class="vnum">0.2.11</span> <span class="pill latest">Latest</span> <span class="vdate">Dec 19, 2026</span></span>
+      <span class="vrow"><span class="vnum">0.2.11</span> <span class="pill">Previous</span> <span class="vdate">Dec 19, 2026</span></span>
       <span class="vsum">Generics, interfaces and function values are Preview; <code>u64</code> constants; numeric loops level with C</span>
     </a>
     <a href="#v0-2-10">
-      <span class="vrow"><span class="vnum">0.2.10</span> <span class="pill">Previous</span> <span class="vdate">Dec 19, 2026</span></span>
+      <span class="vrow"><span class="vnum">0.2.10</span> <span class="vdate">Dec 19, 2026</span></span>
       <span class="vsum">Module constants, import aliases, <code class="nw">std.math</code>, handlers that sleep without holding a worker</span>
     </a>
     <a href="#v0-2-9">
@@ -114,11 +118,109 @@
     </a>
   </nav>
 
+  <!-- 0.2.12 -->
+  <section class="release" id="v0-2-12" aria-labelledby="v0-2-12-title">
+    <div class="release-meta">
+      <h2 id="v0-2-12-title">0.2.12</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 20, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.12/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.12">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> <code>upper()</code> and <code>lower()</code> now follow Unicode, so <code>"straße".upper()</code> is <code>"STRASSE"</code>; use <code>ascii_upper()</code> and <code>ascii_lower()</code> for protocol text such as header names. A record or sum type with a function named <code>add</code>, <code>sub</code>, <code>mul</code>, <code>div</code>, <code>rem</code> or <code>neg</code> taking two values of the type now gives it that operator.</p>
+      <p class="upgrade">The download is 4.26 MB (was 4.07 MB). Web servers are 139,696 bytes stripped (was 135,592) and 180,032 with <code>musl-gcc -static</code> (was 175,904).</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Parallel loops that give the sequential answer</h3></div>
+        <p><code class="nw">import std.par</code> gives <code>par.map</code>, <code>par.map_indexed</code>, <code>par.tabulate</code>, <code>par.reduce</code>, <code>par.map_reduce</code> and <code>par.sum</code>. They run a pure function on a pool of threads, and the result is the same at any thread count, floats included: reductions combine in a fixed tree, and the lowest index’s failure is the one reported. The checker refuses a function that prints, changes shared state or calls C. The pool uses the CPUs the process may run on, within a container’s <code class="nw">cpu.max</code> quota; <code class="nw">FASTC_THREADS</code> overrides it. Programs that don’t import it compile to the same binaries as before. Experimental (<a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0117-std-par.md">ADR 0117</a>).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">collatz.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.par
+
+<span class="kw">fn</span> steps(start: int) -&gt; int {
+    <span class="kw">mut</span> n = start
+    <span class="kw">mut</span> count = <span class="num">0</span>
+    <span class="kw">while</span> n != <span class="num">1</span> {
+        n = <span class="kw">if</span> n % <span class="num">2</span> == <span class="num">0</span> <span class="kw">then</span> n // <span class="num">2</span> <span class="kw">else</span> <span class="num">3</span> * n + <span class="num">1</span>
+        count += <span class="num">1</span>
+    }
+    <span class="kw">return</span> count
+}
+
+<span class="kw">fn</span> main() {
+    lengths = par.tabulate(<span class="num">1000000</span>, i =&gt; steps(i + <span class="num">1</span>))
+    print(par.reduce(lengths, <span class="num">0</span>, (a, b) =&gt; <span class="kw">if</span> a &gt; b <span class="kw">then</span> a <span class="kw">else</span> b))
+    print(par.sum(par.map([<span class="num">0.1</span>, <span class="num">0.2</span>, <span class="num">0.3</span>], x =&gt; x * <span class="num">10.0</span>)))
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output, at any <code>FASTC_THREADS</code></span><pre class="wrapped" tabindex="0"><code>524
+6.0</code></pre></div>
+        </div>
+        <p class="note">On a shared 4-CPU machine this program took 0.25 s on one thread and 0.09 s on four. A single run on a busy machine, not a benchmark.</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Operators for your own types</h3></div>
+        <p><code>a + b</code>, <code>a - b</code>, <code>a * b</code>, <code>a / b</code>, <code>a % b</code> and <code>-a</code> on a record or sum type call <code>add</code>, <code>sub</code>, <code>mul</code>, <code>div</code>, <code>rem</code> or <code>neg</code> declared in the type’s module, and <code>+=</code> and the other compound assignments follow. Generic code can ask for them with the constraints <code>Add</code>, <code>Sub</code>, <code>Mul</code>, <code>Div</code>, <code>Rem</code> and <code>Neg</code>. An operator function may fail; <code>(a / b)?</code> passes its error on. Experimental (<a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0120-operators-for-user-types.md">ADR 0120</a>).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">complex.fc</span></div>
+<pre tabindex="0"><code><span class="kw">type</span> Complex(re: float, im: float)
+
+<span class="kw">fn</span> add(a: Complex, b: Complex) -&gt; Complex = Complex(a.re + b.re, a.im + b.im)
+<span class="kw">fn</span> mul(a: Complex, b: Complex) -&gt; Complex {
+    <span class="kw">return</span> Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
+}
+
+<span class="kw">fn</span> neg(a: Complex) -&gt; Complex = Complex(-a.re, -a.im)
+
+<span class="kw">fn</span> main() {
+    i = Complex(<span class="num">0.0</span>, <span class="num">1.0</span>)
+    <span class="kw">mut</span> z = Complex(<span class="num">1.0</span>, <span class="num">2.0</span>)
+    z += i * i
+    print(z, -z)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>Complex(re: 0.0, im: 2.0) Complex(re: -0.0, im: -2.0)</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind better">Better</span><h3>Upper and lower case in every language</h3></div>
+        <p><code>upper()</code> and <code>lower()</code> follow Unicode 15.1’s case mapping with no locale, including letters that become two (<code>ß</code> to <code>SS</code>) and Greek’s final sigma. <code>ascii_upper()</code> and <code>ascii_lower()</code> change ASCII letters only, for protocol text; std.http uses them. ASCII text still maps in one vectorized loop (<a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0122-unicode-case-mapping.md">ADR 0122</a>).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">caps.fc</span></div>
+<pre tabindex="0"><code><span class="kw">fn</span> main() {
+    print(<span class="str">"straße émile"</span>.upper())
+    print(<span class="str">"ΣΊΣΥΦΟΣ"</span>.lower())
+    print(<span class="str">"Content-Type"</span>.ascii_lower())
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>STRASSE ÉMILE
+σίσυφος
+content-type</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><span class="kind better">Better</span><h3>Also in 0.2.12</h3></div>
+        <ul class="ticks">
+          <li>Recursion too deep prints <code class="nw">panic: stack overflow</code> and exits with status 101 after the lines already printed, instead of a bare segmentation fault, in release and <code>--fast</code> builds.</li>
+          <li>A std.http handler that panics answers its request <code>500 Internal Server Error</code> before the process ends (<a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0121-http-handler-panics.md">ADR 0121</a>).</li>
+          <li>More numeric loops lose their checks after one test before the loop: two-level nests, masked indices (<code class="nw">xs[i &amp; m]</code>) and histogram counters (<code class="nw">counts[k] += 1</code>). A k-mer counter now runs in fewer instructions than the same C (<a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0124-loop-nests-masks-and-element-counters.md">ADR 0124</a>).</li>
+          <li><code>fastc fmt</code> wraps lines past 100 columns; <code>fastc symbols</code> reads a folder or <code>fastc.toml</code>; patterns may name an imported module’s variants qualified (<code class="nw">shapes.Circle(r)</code>); JSON decoding names the field it refused.</li>
+          <li>The language server no longer reports a missing <code>main</code> in a project’s module files. A generic type whose parameter needs an interface is checked when named inside a function too.</li>
+          <li>The VS Code extension is 0.15.0.</li>
+        </ul>
+      </article>
+
+    </div>
+  </section>
+
   <!-- 0.2.11 -->
   <section class="release" id="v0-2-11" aria-labelledby="v0-2-11-title">
     <div class="release-meta">
       <h2 id="v0-2-11-title">0.2.11</h2>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <p>Released December 19, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.11/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
@@ -203,7 +305,6 @@ help: an int holds -9223372036854775808 to 9223372036854775807; for more, declar
   <section class="release" id="v0-2-10" aria-labelledby="v0-2-10-title">
     <div class="release-meta">
       <h2 id="v0-2-10-title">0.2.10</h2>
-      <span class="pill">Previous</span>
       <p>Released December 19, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.10/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
