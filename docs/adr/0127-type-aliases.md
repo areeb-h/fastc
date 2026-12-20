@@ -64,7 +64,14 @@ Refused when compiling, each with an error golden:
 - a name already taken by a type, alias or function in the module;
 - type parameters the alias doesn't use;
 - an alias used with the wrong number of type arguments;
+- an exported alias of a type the module doesn't export;
 - `alias X = Y` where `Y` is a constructor or variant, not a type.
+
+An alias changes no rule. Ownership, borrowing, `Secret` and other
+sensitive-data rules, generic bounds, interfaces and visibility apply to
+the type it names exactly as if that type were written: an exported
+alias of a private type is refused, and an alias of a `Secret` type is
+as unloggable as the type. An alias has no runtime representation.
 
 ### 4. Tools show both names
 

@@ -115,16 +115,39 @@ print(xml.encode(book))
 | Present but empty (`<Amt/>`) | number, decimal, bool, enum, UUID | `InvalidValue` |
 | Present but empty | `str` | `""` |
 | Repeated | array | every occurrence, in order |
+| No occurrence | array with `each` | `[]` |
+| Wrapper missing | required array without `each` | `Missing` |
+| Wrapper present but empty | array without `each` | `[]` |
+| Wrapper appears twice | array without `each` | `MultipleMatches` |
+| Other child inside a wrapper | array without `each` | skipped, or `UnknownField` with `deny_unknown` |
 | Unknown element or attribute | | skipped, or `UnknownField` with `deny_unknown` |
 | Required name in another namespace | | `NamespaceMismatch` |
 | More digits than `decimal[P, S]` allows | | `InvalidValue`, naming `P` and `S` |
-| Child elements in a scalar, or text beside a record's children | | `InvalidValue` |
+| Child elements in a scalar, or text other than whitespace beside a record's children | | `InvalidValue` |
 
   Leading and trailing whitespace is trimmed for number, decimal, bool,
-  enum and UUID fields, and kept for `str`.
+  enum and UUID fields, and kept for `str`. Whitespace-only text between
+  a record's child elements (indentation) is ignored. Types generated
+  from an XSD (slice X7) also check the schema's occurrence limits, which
+  take precedence over this table.
 - **Encoding** writes UTF-8 with an XML declaration
   (`xml.encode_fragment` writes none). It escapes `<`, `&` and `>` in
-  text and `"` in attributes. A record holding a `Secret` isn't `Encode`,
+  text and `"` in attributes, and writes every string so that decoding
+  gives it back exactly:
+  - in attributes, tab, line feed and carriage return are written as
+    `&#9;`, `&#10;` and `&#13;`, since a literal one would be
+    normalized to a space (XML 1.0 section 3.3.3);
+  - in text, carriage return is written as `&#13;`, since line ends are
+    normalized;
+  - text that looks like an entity (`&amp;`) is escaped like any other
+    `&`;
+  - a character XML 1.0 doesn't allow (U+0000, most C0 controls,
+    U+FFFE) can't be written, so encoding a string holding one fails
+    with `InvalidValue`, naming the field. `encode` is fallible for that
+    reason.
+
+  A round-trip test encodes and decodes generated strings, including
+  every control and whitespace character. A record holding a `Secret` isn't `Encode`,
   so encoding it is refused when compiling.
 
 ### 2. Parsing and namespaces
@@ -155,8 +178,10 @@ ref: str = doc.one("Document/n:LegacyRef")?
   - an unprefixed attribute (`@Ccy`) is always in no namespace, and a
     prefixed one (`@h:Ccy`) uses its listed namespace.
 - **A literal query's prefixes are checked when compiling** when the
-  `parse` call and the query are in one function and `ns:` is a literal
-  list or a `const`. Otherwise an unknown prefix is `NamespaceMismatch`
+  document is an immutable binding whose only value is a `parse` call
+  with a literal or `const` `ns:` list, found by data flow rather than by
+  being in the same function. A `mut` binding, a parameter or a field
+  is checked at run time. Otherwise an unknown prefix is `NamespaceMismatch`
   at run time.
 - A typed `ns "urn:…"` requires the root and every mapped child in that
   namespace, so a message of the wrong version fails before any field is
@@ -207,6 +232,12 @@ paid: Amount = doc.one("Pmt[@id = $payment_id]/Amt")?
     - `[@a = …]`, `[child = …]` and `[@a]`;
     - comparisons `=`, `!=`, `<`, `<=`, `>` and `>=`;
   - no functions, axes, unions or nested predicates.
+- **A comparison's operand matches exactly one node.** In
+  `//Payment[Amount > 1000.00]`, a `Payment` with no `Amount` fails with
+  `Missing` and one with two fails with `MultipleMatches`; the query
+  never picks the first or the last, or matches when any qualifies.
+  `[@a]` and `[child]` test for one or more. "Any" or "every" over a
+  collection is left for a later revision with its own syntax.
 - **Text or number, by what the comparison says:**
   - A quoted literal (`[@id = '00123']`) or a `$` value of type `str`
     compares as text, exactly, after section 7's normalization.
@@ -248,9 +279,13 @@ for book in doc.all[Element]("catalog/book")? {
 
 - An `Element` is a view into its `Doc`: the document and the element's
   position. It keeps the document alive, costs no copy, and answers the
-  same queries relative to itself. It also has `name()`, `attrs() ->
-  {str: str}`, `all_text()` and `children() -> [Element]` for the rare
-  loop over unknown children.
+  same queries relative to itself. It also has `name() -> XmlName`,
+  `attrs() -> [XmlAttr]`, `all_text()` and `children() -> [Element]`
+  for the rare loop over unknown children.
+- `XmlName(ns: str?, local: str)` is an expanded name and
+  `XmlAttr(name: XmlName, value: str)` an attribute, so two attributes
+  with the same local name in different namespaces stay distinct; a
+  string-keyed map would merge them.
 - `el.detach()` copies the element's subtree into a document of its own,
   so a few small elements can outlive a large one. The copy's root gets:
   - the namespace bindings in scope, inherited ones included;
@@ -302,6 +337,12 @@ for item in xml.read_file(path, "//Ntry", ns: [camt])? {
   is reused. The checker refuses storing, returning or capturing one,
   using the escape rules of `region` blocks. `item.detach()` or a typed
   loop keeps the data.
+- **External effects inside a transactional import.** Rolling back
+  doesn't undo a payment sent over the network from inside the loop.
+  Once effect classes exist (B9 9.2, gap G10), a call that can reach an
+  irreversible external effect inside an import loop in a transaction
+  is refused unless marked; until then the guide's recipe validates and
+  stages the file first and sends after the commit, through an outbox.
 - Files too large for one transaction are staged into a table marked by
   import, then published in one short transaction after the loop.
 - The file is closed on every way out. Network readers (`xml.read`
@@ -366,6 +407,13 @@ export type XmlError(kind: XmlErrorKind, line: int, column: int, offset: int, pa
 | Query: bytes scanned | 4 × input | per subtree |
 | Query: conversions | 1 million | per subtree |
 
+- **What `StreamLimits` bounds:** the parser's own memory (the buffer,
+  the current subtree, its index entries, namespace tables and
+  normalized text). Decoded records and detached elements belong to the
+  program once yielded. The parser keeps nothing from finished
+  iterations, so its memory stays flat over a file of any size; an
+  acceptance test streams a generated 10 GB file and checks it. What a
+  loop keeps is the program's own memory.
 - Each query counter is separate, so a legitimate query isn't refused for
   mixing kinds of work.
 - `//` visits each node once and yields it once.
@@ -440,10 +488,10 @@ algorithm each protocol requires.
 
 | Slice | Scope | Acceptance includes |
 | --- | --- | --- |
-| X1 | Parser, namespaces, limits, errors, text rules | duplicate attributes by expanded name; every DOCTYPE refused; fuzzing; W3C comparison; security review |
-| X2 | Typed decoding and encoding, with decimals | section 1's table as goldens; each refusal; round trips |
-| X3 | Queries: the table, text and number comparisons, `$` binding, literal paths, `xml.path` | adversarial documents evaluate in time linear in their size; `'00123'` ≠ `123`; a `const` path with `$` refused |
-| X4 | `import_file` and `read_file` | `break` and `return` refused in an import; a malformed end fails the import and rolls back; a caught failure refused inside a transaction; items can't escape their iteration |
+| X1 | Parser, namespaces, limits, errors, text rules | duplicate attributes by expanded name; `attrs()` keeps namespaced attributes apart; every DOCTYPE refused; fuzzing; W3C comparison; security review |
+| X2 | Typed decoding and encoding, with decimals | section 1's table as goldens, wrapper rows included; each refusal; round trips of every control and whitespace character; an illegal character fails encoding |
+| X3 | Queries: the table, text and number comparisons, `$` binding, literal paths, `xml.path` | adversarial documents evaluate in time linear in their size; a predicate operand missing or repeated fails; `'00123'` ≠ `123`; a `const` path with `$` refused |
+| X4 | `import_file` and `read_file` | `break` and `return` refused in an import; a malformed end fails the import and rolls back; a caught failure refused inside a transaction; items can't escape their iteration; parser memory flat over a 10 GB file |
 | X5 | Conformance and speed | section 9's benchmarks |
 | X6 | UTF-16 and legacy encodings through `std.encoding` | round trips against mapping tables |
 | X7 | `fastc xml types schema.xsd`, research first | the ISO 20022 sample schemas |
@@ -481,3 +529,10 @@ algorithm each protocol requires.
   that import validity needs business checks, separate query counters,
   `xml:base` resolved on `detach()`, exponents refused in XML decimals
   unless asked for, and canonicalization per protocol.
+- **After a sixth review:** predicate operands must match exactly one
+  node; wrapper and empty-array rows in the cardinality table, with XSD
+  occurrence limits taking precedence; the encoder writes character
+  references so strings round-trip, and refuses illegal characters;
+  expanded names for `name()` and `attrs()`; compile-time prefix checks
+  by data flow; what `StreamLimits` bounds; external effects inside a
+  transactional import tied to effect classes.

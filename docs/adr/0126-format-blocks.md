@@ -100,7 +100,16 @@ Refused when compiling, each with an error golden:
 - a type option given twice;
 - the combinations ADR 0125's clause already refuses (two `text`
   fields, `attr` on a record field, and the rest);
+- contradictory words on one line: `attr text`, `skip` with any other
+  word (`skip each "Amt"`), two names (`attr "Value" "Other"`), `each`
+  on a field that isn't an array;
 - an empty block.
+
+Both forms are first turned into one format descriptor per type and
+format, and every check and both code generators read only that, so the
+clause and the block can't be refused differently or produce different
+code. Later formats (CSV, fixed-width fields, binary protocols) would
+add words to the same descriptor instead of new machinery.
 
 ### 4. Which form to write
 

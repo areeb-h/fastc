@@ -185,9 +185,14 @@ the code, not assumed.
 
 - **Exists:** `__int128` only in std.par's C (`runtime/src/par.c`,
   `crates/emit_c/src/par.rs`). No 128-bit integer type in the language.
-- **Missing:** checked 128-bit arithmetic in emitted C, and runtime
-  routines for 192-, 256-, 320- and 512-bit multiply, divide and
-  accumulate. Also power-of-ten tables and exact decimal parsing and
+- **Missing:** checked 128-bit arithmetic in emitted C, and one shared
+  multiword library over unsigned 64-bit words: checked add and
+  subtract, full multiplication, division with remainder, powers of
+  ten, scale adjustment, comparison and overflow detection, with
+  straight-line forms for 64 and 128 bits. Working widths exceed storage
+  widths (ADR 0086, sixth review): 18-digit decimals need up to 192 bits
+  of intermediate, 38-digit ones up to 384, 76-digit ones about 768.
+  Allocation and wide sums use the same routines. Also power-of-ten tables and exact decimal parsing and
   formatting (never `strtod`).
 - **Needs it:** 9.1. **Work:** medium, but runtime C, so it falls under
   security-guidelines section 8: a security review, plus a differential
@@ -282,5 +287,7 @@ records.
 The first batch the reviews recommend fits layers 1 and 2: decimals up
 to 38 digits with exact arithmetic, rounding, checked forms, exact sums
 and allocation, database and serialization mappings, then the XML parser
-with namespaces and typed decoding. That is G1–G3, G13, G14 (up to
-128 bits, with 256 bits and up after) and G11/G16.
+with namespaces and typed decoding. That is G1–G3, G13, G14 and G11/G16. Storing decimals up to 38 digits
+in 128 bits still needs G14's multiword routines up to 384 bits for
+products and division, so the library is built whole in that batch,
+with only 256-bit storage (P ≤ 76) left for later.

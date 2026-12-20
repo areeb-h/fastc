@@ -69,7 +69,7 @@ tax = (total * 0.08).round(scale: 2, mode: HalfEven)   # decimal[24, 6] rounded 
 | `a.round(scale: T, mode:)` | scale `T`, precision `(Pa - Sa) + 1 + T` | The `+ 1` holds a carry: `9.99` rounded to one place is `10.0` |
 | `a / b` | **refused** | Division can't be exact in general, so it must say how to round: `a.div(b, scale: 4, mode: HalfEven)` |
 | `a == b`, `a < b` | `bool` | By value: `1.50 == 1.5` |
-| assigning to `decimal[P, S]` | | **Allowed** when the value's scale ≤ `S` and its precision fits, widening exactly. **A narrower scale needs `.round(scale:, mode:)`.** A value that may exceed `P` digits needs `.fit(P, S)` |
+| assigning to `decimal[P, S]` | | **Allowed** when the value's scale ≤ `S` and its integer digits fit (`Pa − Sa ≤ P − S`), widening exactly (corrected after a sixth review: `decimal[5, 2]` into `decimal[5, 4]` is refused, since `999.99` doesn't fit in `9.9999`). **A narrower scale needs `.round(scale:, mode:)`.** A value that may exceed `P` digits needs `.fit(P, S)` |
 
 - **Overflow panics,** naming the operation, as integer overflow does.
   This can only happen past `P = 76`, or in `.fit` at run time.
@@ -375,9 +375,67 @@ After a fifth outside review (same day):
   accepted.
 - **The suffix recommendation, made concrete:** `0.075d` would be an
   exact decimal literal whose type is the smallest that holds it
-  (`decimal[4, 3]`), usable where no decimal type is expected. A declared
+  (`decimal[3, 3]`; corrected after the sixth review, below), usable where no decimal type is expected. A declared
   type still decides when there is one. This remains the owner's
   decision (question 2).
+
+
+After a sixth outside review (same day):
+
+- **Widening checks integer digits.** The assignment rule in section 3
+  now says so: a value fits `decimal[P, S]` when `Sa ≤ S` and
+  `Pa − Sa ≤ P − S`. Equal precision with a larger scale is narrowing,
+  not widening. Acceptance: `decimal[5, 2]` into `decimal[5, 4]` is
+  refused with `.fit` in the help.
+- **A suffixed literal's type keeps its written scale,** and a leading
+  zero is not a digit:
+
+  | Literal | Type |
+  | --- | --- |
+  | `0.075d` | `decimal[3, 3]` |
+  | `0.01d` | `decimal[2, 2]` |
+  | `1.25d` | `decimal[3, 2]` |
+  | `149.9500d` | `decimal[7, 4]` |
+  | `12345.67d` | `decimal[7, 2]` |
+
+  The table becomes compiler acceptance cases. The literal never passes
+  through binary floating point. The sixth review also recommends the
+  suffix; it remains the owner's decision (question 2).
+- **Intermediate widths, stated.** Storage width is not working width:
+  two 38-digit coefficients multiply to 76 digits even when the rounded
+  result fits in 38. Conservative working widths:
+
+  | Largest operand precision | Stored in | Exact product | Division numerator |
+  | --- | --- | --- | --- |
+  | 18 | 64 bits | 128 bits | up to 192 bits |
+  | 38 | 128 bits | 256 bits | up to 384 bits |
+  | 76 | 256 bits | 512 bits | up to about 768 bits |
+
+  One shared multiword library over unsigned 64-bit words provides
+  checked add and subtract, full multiplication, division with
+  remainder, powers of ten, scale adjustment, comparison and overflow
+  detection, with straight-line forms for 64 and 128 bits. Allocation,
+  wide sums and later big integers reuse it (gap G14).
+- **`InvalidArgument` joins `DecimalError`:**
+  `DecimalError = Overflow(operation: str) | DivisionByZero | Inexact(digits: int, allowed: int) | InvalidArgument(reason: str)`.
+  It covers a split count of zero or less, an empty weights array,
+  a negative weight, a zero total weight, and a part count above
+  `max_parts:` (default 1,048,576), so a count read from untrusted input
+  can't request an unbounded allocation. `split` and `allocate` panic
+  in the same cases, naming the call; `try_split` and `try_allocate`
+  fail with `InvalidArgument`.
+- **Allocation's invariants are acceptance tests,** over generated
+  cases: the parts add up to the amount; a zero weight gets zero; every
+  part has the amount's scale; a negative amount gives parts of its
+  sign; equal fractions are broken by the `remainder:` rule, then by
+  position, deterministically; `amount × weight` and the weight total
+  are computed in the multiword library, so no intermediate overflows
+  silently even when each part fits the amount's type.
+- **Accumulator and result are distinct.** A sum's accumulator is wider
+  than its result type (as above); only the returned value is checked
+  against the declared type. Acceptance includes
+  `[max, max, -max].sum()` giving `max`, and the same value, or the same
+  failure, on 1, 2 and 64 threads.
 
 Open questions for the owner:
 
