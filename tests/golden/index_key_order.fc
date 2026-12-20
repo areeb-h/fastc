@@ -61,4 +61,13 @@ fn main() {
         0
     }
     print(r, v)
+    # In a loop that writes to the array too.
+    mut w = [1, 2, 3]
+    for i in 0..2 {
+        w[i] = w[i] + 10
+        print(w[parse("") catch _e {
+            w[0] = 99
+            0
+        }])
+    }
 }

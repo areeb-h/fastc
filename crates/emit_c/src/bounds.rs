@@ -230,15 +230,22 @@ impl Gen<'_> {
             // Assigning a whole new array may share it with another.
             Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) => uses.push(*local),
             Node::Expr(HExpr { kind: HExprKind::Local(x), .. }) => uses.push(*x),
-            Node::Expr(HExpr { kind: HExprKind::Index { arr, .. }, .. }) => {
+            // Not a loan when another part of the expression may change a
+            // variable: the array is then held (retained) across it, and a
+            // write in that part must copy rather than change it in place.
+            Node::Expr(HExpr { kind: HExprKind::Index { arr, index, .. }, .. }) => {
                 if let HExprKind::Local(x) = arr.kind {
-                    lent.push(x);
+                    if !self.changes_state(index) {
+                        lent.push(x);
+                    }
                 }
             }
-            Node::Expr(HExpr { kind: HExprKind::Builtin(_, args), .. }) => lent.extend(args.iter().filter_map(|a| match a.kind {
-                HExprKind::Local(x) => Some(x),
-                _ => None,
-            })),
+            Node::Expr(HExpr { kind: HExprKind::Builtin(_, args), .. }) if !args.iter().any(|a| self.changes_state(a)) => {
+                lent.extend(args.iter().filter_map(|a| match a.kind {
+                    HExprKind::Local(x) => Some(x),
+                    _ => None,
+                }))
+            }
             _ => {}
         };
         for e in head {
