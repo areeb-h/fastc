@@ -4017,7 +4017,22 @@ fn call_resolved(
     for k in 1..slot_of.count() {
         reordered = reordered or slot_of[k - 1] > slot_of[k]
     }
+    mut receiver = recv
     if reordered {
+        # The receiver is written first, so it is read first, unless it is
+        # the caller's variable itself (a `mut` receiver).
+        if receiver >= 0 {
+            rt = ty_of(b, receiver)
+            mut_receiver = sig.muts.count() > 0 and sig.muts[0]
+            if rt != t_unit() and kind(t, rt) != KFn and not mut_receiver {
+                local = declare(b, "_receiver", start, end, rt, 1, false)
+                b.locals[local].used = true
+                last = b.scopes.count() - 1
+                b.scopes[last] = b.scopes[last].filter(l => l != local)
+                binds.push(mk(b, XBind, rt, local, 0, 0, 0, [receiver]))
+                receiver = leaf(b, XLocal, rt, local)
+            }
+        }
         for k in 0..checked.count() {
             j = slot_of[k]
             if sig.muts[j] or kind(t, ptys[j]) == KFn {
@@ -4034,8 +4049,8 @@ fn call_resolved(
         }
     }
     mut hargs: [int] = []
-    if recv >= 0 {
-        hargs.push(recv)
+    if receiver >= 0 {
+        hargs.push(receiver)
     }
     for j in skip..params.count() {
         if slots[j] >= 0 {
@@ -4047,7 +4062,20 @@ fn call_resolved(
             hargs.push(leaf(b, XCall, ptys[j], if generic then instance(b, d, binding) else d))
         }
     }
-    if not mut_args_ok(b, t, idx, nm, hargs, start, end) {
+    # The aliasing check sees through the bindings to what was written.
+    mut written: [int] = []
+    for h in hargs {
+        mut w = h
+        if b.nodes[h].kind == XLocal {
+            for bd in binds {
+                if b.nodes[bd].a == b.nodes[h].a {
+                    w = b.hkids[b.nodes[bd].first]
+                }
+            }
+        }
+        written.push(w)
+    }
+    if not mut_args_ok(b, t, idx, nm, written, start, end) {
         return broken(b)
     }
     ty = subst(t, call_ty(b, t, idx), binding)
