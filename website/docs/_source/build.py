@@ -18,6 +18,12 @@ and their real output is put on the page; `test` ones are run with
 `fastc test`. Any failure, any ```fastc fence in a page (use @example),
 and any link to a page or anchor that doesn't exist stops the build.
 Only the Python standard library is used.
+
+A new release: build with its compiler. The new vX.Y.Z/ folder becomes
+latest; folders of earlier builds stay as they are and are listed in the
+version switcher as full docs. Releases with no folder link to their
+release notes. Older pages fetch ../versions.json, so they show a banner
+pointing to the latest docs.
 """
 from __future__ import annotations
 
@@ -1780,8 +1786,12 @@ def main() -> int:
     for v, d, _ in entries:
         if v in ("Unreleased", VERSION):
             continue
-        versions.append({"version": v, "path": f"v{VERSION}/reference/releases/{v}.html", "label": f"v{v}",
-                         "kind": "notes", "date": d, "latest": False})
+        if (DOCS / f"v{v}" / "index.html").exists():
+            # an older release built before: its own folder stays, frozen
+            versions.append({"version": v, "path": f"v{v}/", "label": f"v{v}", "kind": "docs", "date": d, "latest": False})
+        else:
+            versions.append({"version": v, "path": f"v{VERSION}/reference/releases/{v}.html", "label": f"v{v}",
+                             "kind": "notes", "date": d, "latest": False})
     flat_pages = [(pid, t, s) for pid, t, s in flat if pid in pages]
 
     out = DOCS / f"v{VERSION}"
