@@ -80,6 +80,11 @@ An ADR, after phase 1 (static authority is only as strong as memory safety):
 
 ## Relation to other work
 
+- docs/next-batches.md B10 schedules the remaining work: coverage-guided
+  fuzzing (with phase 3's checker fuzzer), advisories and `fastc audit`,
+  race rules per concurrency feature, a fix policy, an independent review
+  before 1.0, and phase 4.
+
 - ADR 0107 concurrency: runtime state that is process-wide today (the map
   hash seed, reference counts) needs review before threads can reach it.
 - ADR 0096 native backend and the optimizations (O2–O4, RI1): guidelines §4

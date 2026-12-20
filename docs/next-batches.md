@@ -223,6 +223,23 @@ are std or packages that build on it.
 | 9.14 | `std.encoding`: UTF-16 and legacy single-byte encodings (Windows-1252, ISO 8859) to and from UTF-8, for XML (ADR 0125 R5), CSV and fixed-width files | An ADR; round-trip tests against the published mapping tables |
 | 9.15 | Exact numbers in checked SQL: the `sql` block checker tells exact decimal expressions from approximate ones, flags a `REAL`, `TOTAL()` or float division reaching a `decimal` column or result, an integer `SUM` that may overflow, a change of scale and rounding done by the database | An ADR 0083 amendment; error goldens for each case on SQLite and PostgreSQL |
 
+## B10. Security assurance (owner decision 2026-12-20)
+
+From an outside security assessment of main: the design is strong, but
+confidence lags mature languages for lack of proven implementation and
+tooling. These close the gaps that work, not time, can close. Changes to
+section 8 paths (docs/security-guidelines.md) are security-reviewed as
+usual.
+
+| # | Item | Done when |
+| --- | --- | --- |
+| 10.1 | Coverage-guided fuzzing. There are no fuzz targets today; the HTTP parser has a fixed randomized test (`tests/golden/std_http_fuzz.fc`, 50,000 rounds under ASan and UBSan). Add libFuzzer targets for the lexer and parser, HTTP request parsing, JSON decoding, form decoding and the `sql` block checker, later std.xml (ADR 0125 X1) and decimal text (ADR 0086), with seed corpora and a nightly CI job. Phase 3 of docs/security-roadmap.md's checker soundness fuzzer (generated programs, debug ownership checks and ASan as the oracle) is part of this item | Targets build with Clang's `-fsanitize=fuzzer,address,undefined`; a nightly job runs each for a set time; crashes are triaged privately per SECURITY.md before any fix is described in public |
+| 10.2 | Vulnerability advisories. Nothing like `govulncheck` exists. Start with advisories for the compiler, runtime, std and the bundled SQLite (with the SQLite version recorded in `fastc capabilities --json`), then `fastc audit` checking a program's reachable std functions and, once packages exist, its dependencies | An advisory format and file in the repository; `fastc audit app.fc` reporting affected reachable functions; a test with a fixture advisory |
+| 10.3 | Data-race confidence. std.par runs under ThreadSanitizer in CI, but there is no compiler-level guarantee across all concurrent code. Each concurrency feature (ADR 0107, ADR 0117 P2 and later) states the race rule the checker enforces and ships with refusal goldens and TSan runs | The rule written in each concurrency ADR; refusal goldens for shared mutation; TSan jobs for every concurrent runtime path |
+| 10.4 | A security fix policy. SECURITY.md fixes only the latest release. Decide whether fixes are backported for a stated period (for example the previous minor release for 90 days) and how advisories are published | SECURITY.md states the policy; the release workflow can build a patch from a maintenance branch |
+| 10.5 | Independent review before 1.0: an outside audit of the runtime C, the C the compiler emits (undefined behaviour under optimization, omitted checks) and the std modules in section 8 | A scope document; findings fixed or recorded; the report summarized publicly after fixes ship |
+| 10.6 | Capability security (docs/security-roadmap.md phase 4): infer what authority a program needs (files, network, environment, processes, databases), check it against a declared policy, and enforce it with Landlock and seccomp on Linux. Shares its effect inference with B9 9.2's effect classes | An ADR; `fastc explain authority app.fc` (the roadmap's name); a policy in `fastc.toml` refused when the program needs more; a sandboxed run refusing an undeclared file read and network connect |
+
 ## Order
 
 B0 first, then B1 and B2 (the trials' sharpest problems), B3, B4, B5,
@@ -236,6 +253,7 @@ and settlement dates); (2) formats: std.xml, `std.encoding` (9.14);
 (4) domain types: money (9.3, after B8.2);
 (5) integration: ISO 20022 and protocol packages (9.4, 9.11);
 (6) operations: ledger, reconciliation, audit (9.6–9.8, 9.15);
-(7) workflows and risk analytics (9.10, 9.13). The compiler work each
+(7) workflows and risk analytics (9.10, 9.13). B10 runs beside B9: 10.1 and 10.4 first, since they
+need no language change; 10.6 with 9.2's effect classes; 10.5 before 1.0. The compiler work each
 layer needs is listed in
 [research/banking-language-gaps.md](research/banking-language-gaps.md).
