@@ -1,7 +1,8 @@
 # ADR 0086: Exact decimal arithmetic
 
 - **Status:** Accepted in direction 2026-12-14 (the owner's review),
-  with *Revision 1*'s rules as acceptance tests. Nothing is implemented.
+  with *Revision 1*'s rules as acceptance tests. *Revision 2*
+  (2026-12-20, banking) is Proposed. Nothing is implemented.
 - **Date:** 2026-12-14
 - **Builds on:**
   - integer arithmetic as it is today: overflow panics, naming the
@@ -174,3 +175,47 @@ The compiler chooses the representation from `P`, statically:
   or in trials, a suffix is added by amendment.
 
 Each item is an acceptance test in DE1 to DE3.
+
+## Revision 2 (2026-12-20, proposed: banking needs)
+
+B9 in [next-batches](../next-batches.md) starts with this ADR. A review
+against payment and accounting code found these gaps. Nothing above
+changes; each item adds to it.
+
+- **Splitting an amount exactly.** `a.split(n)` gives `n` values of
+  `a`'s type that sum to `a` exactly: the remainder goes one unit
+  (10^-S) at a time to the first parts. `a.allocate([3, 1, 1])` splits by
+  integer weights in the same way. Dividing a bill or an interest
+  payment then never loses or invents a unit, and code doesn't need
+  `.div` and a correction step.
+- **Minor units.** `d.units() -> int` (for P ≤ 18) and
+  `decimal[P, S].from_units(n)` convert to and from the integer count of
+  10^-S, for card networks and messages that carry amounts in cents.
+  `from_units` panics when `n` exceeds `P` digits.
+- **Overflow as a value.** Besides `.checked_fit`, `a.checked_add(b)`,
+  `checked_sub` and `checked_mul` return an optional instead of
+  panicking. That matters only past the representations' limits, but
+  limit checks in payment code need it.
+- **Aggregates.** `xs.sum()`, `min` and `max` over `[decimal[P, S]]` are
+  exact. `sum` has type `decimal[min(P + 19, 76), S]` and panics past
+  76 digits. Exact addition is associative, so a std.par reduction
+  (ADR 0117) gives the sequential result bit for bit.
+- **JSON amounts as strings.** Many payment APIs send `"amount":
+  "149.95"`. Decoding a `decimal` field accepts a JSON string holding a
+  plain decimal number (sign, digits, optional point, no exponent), with
+  the same digit checks as a number. The `json(...)` clause gains
+  `decimals: string` to encode them as strings. The default stays a
+  number.
+- **Formatting.** `d.format(group: ",")` adds thousands separators.
+  Locale formats stay in the application.
+- **Money.** Section 6 keeps `Money` an ordinary record. B9.2 asks for
+  currencies in the type (`Money[MVR]`, refusing a sum across
+  currencies). That needs B8.2's decision on `Self` or generic
+  operators, so it will be a separate ADR, and it may amend section 6.
+
+Open questions for the owner:
+
+1. Should `split` and `allocate` give the remainder to the first parts
+   (proposed), to the largest weights, or let the caller choose?
+2. Should a literal suffix be added now for decimal constants in generic
+   code, or still wait for DE1's cases (Revision 1)?
