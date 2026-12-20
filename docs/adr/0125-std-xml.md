@@ -1,7 +1,8 @@
 # ADR 0125: std.xml — typed decoding, paths and element views
 
-- **Status:** Proposed 2026-12-20. Nothing here is implemented; the
-  examples are the intended surface and have not been compiled.
+- **Status:** Proposed 2026-12-20, with *Revision 1* (an outside review,
+  same day) replacing the sections it names. Nothing here is implemented;
+  the examples are the intended surface and have not been compiled.
 - **Date:** 2026-12-20
 - **Builds on:** ADR 0060 (views and the `json(...)` clause), ADR 0077
   (direct typed JSON decoding), ADR 0110 (arrays), ADR 0117 (std.par, for
@@ -271,3 +272,182 @@ for item in xml.each(text, "catalog/book") {
    should fail rather than take the first.
 3. Whether `Element` views should keep the whole document alive (simple,
    proposed) or be valid only inside a `region` (cheaper, ADR 0066 O5).
+
+## Revision 1 (2026-12-20, after an outside review)
+
+An outside review of this ADR found that some of its rules would be wrong
+for financial messages, the main use B9 has for it. Where this revision
+and the sections above disagree, this revision holds.
+
+### R1. A scalar getter takes exactly one match
+
+Taking the first of several matches hides a malformed or tampered
+message: a payment with two amounts must not quietly use the first.
+
+| Call | No match | One match | Several matches |
+| --- | --- | --- | --- |
+| `text(path)`, `int`, `float`, `bool`, `decimal[P, S]`, `decode[T]` | `XmlError` | the value | `XmlError` naming the path and the count |
+| `maybe_text(path)`, `maybe_int`, … `maybe_decode[T]` | `none` | the value | `XmlError` |
+| `first(path) -> Element?` | `none` | the element | the first, in document order |
+| `all(path) -> [Element]`, `texts`, `ints`, … | `[]` | one item | every match |
+
+- A value that doesn't convert is always an `XmlError`, never `none`, so
+  a missing value and an invalid one stay different. This settles open
+  question 2 and replaces section 2's "no separate `maybe_` functions".
+- The guide and recipes don't use `catch ""` or `catch 0.0` for missing
+  data. Section 3's pipeline example becomes:
+
+```fastc
+cheap = doc.all("//book")
+    .filter(b => b.decimal[10, 2]("price")? < 10.00)
+    .map(b => b.text("title")?)
+```
+
+- A literal path is checked for syntax when compiling. Whether it
+  matches anything, and how often, is known only at run time, and only
+  these rules check it.
+
+### R2. Namespaces are resolved in every document
+
+A name is its namespace URI and local name, never the prefix the
+document happens to use. ISO 20022 tells message versions apart this way.
+This moves into X1, and section 5's "off unless asked for" is withdrawn.
+
+- `xml.parse` resolves every prefix, including the default `xmlns`, and
+  checks the declarations: a prefix that isn't bound, or is bound twice
+  on one element, is an `XmlError`.
+- An unprefixed step in a path matches only elements in no namespace,
+  as in XPath. Documents with namespaces pass the prefixes the paths use:
+
+```fastc
+doc = xml.parse(text)?
+ns = {"p": "urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08"}
+amount = doc.decimal[18, 2]("p:Document/p:FIToFICstmrCdtTrf/p:CdtTrfTxInf/p:IntrBkSttlmAmt", ns: ns)?
+```
+
+- `xml(ns: "urn:…")` on a type requires the root element and every mapped
+  child in that namespace, unless a field says otherwise
+  (`ns_of: [field: "urn:…"]`). A root in another namespace is an
+  `XmlError` naming both URIs, so a message of the wrong version fails
+  before any field is read.
+- Attributes without a prefix are in no namespace (XML Namespaces 1.0);
+  prefixed attributes are matched by URI like elements.
+- `parse_ns` is dropped: `parse` always does this.
+
+### R3. Decimals in XML
+
+`decimal[P, S]` (ADR 0086) is in section 1's list of mapped types, as a
+field, an attribute or `text:`. It is read from the text exactly, with
+ADR 0086's checks (too many digits fails, naming the path), and never
+through `float`:
+
+```fastc
+type SettlementAmount(currency: str, amount: decimal[18, 2])
+    xml(root: "IntrBkSttlmAmt", attrs: [currency], rename: [currency: "Ccy"], text: amount)
+```
+
+A `float` field is still allowed for non-financial documents.
+
+### R4. `each` is selective, and streaming is its own slice
+
+Section 4's `xml.each(text, path)` takes the whole text, so it isn't
+streaming. It is renamed `xml.select(text, path)`, which indexes only the
+matching subtrees. True streaming is `xml.reader`, which reads a file or
+socket in a fixed buffer and yields one matching subtree at a time:
+
+```fastc
+for item in xml.read_file("settlement.xml", "p:Document/p:BkToCstmrStmt/p:Stmt/p:Ntry", ns: ns) {
+    entry: Entry = item.decode()?
+    batch.push(entry)
+}
+```
+
+- A read or well-formedness error found while the loop runs is returned
+  by the next `item.decode()` (or `item.text`, …), with its position.
+
+- Memory is bounded by the buffer plus the largest matching subtree,
+  checked against the limits (R6).
+- It keeps well-formedness checks, namespace scope and document order
+  across buffers. Errors carry a line, a column and a byte offset.
+- Leaving the loop early, or cancellation, closes the file. Records seen
+  before an error have already been yielded, so code that must not commit
+  a partial file collects into a transaction and commits after the loop.
+- It needs std.fs to read in pieces. It moves ahead of the speed slice
+  (slices below).
+
+### R5. Text handling, stated
+
+- Line ends are normalized as XML 1.0 section 2.11 requires (`\r\n` and
+  `\r` become `\n`), and attribute values as section 3.3.3 requires
+  for CDATA-typed attributes (each whitespace character becomes a space;
+  with no DTD, every attribute is CDATA-typed).
+- Character references must name legal XML characters; `&#0;` and lone
+  surrogates are errors.
+- XML 1.0 only. A `version="1.1"` declaration is an `XmlError` in the
+  first slices.
+- UTF-8 only at first, documented as a subset, not as a conforming XML
+  processor. UTF-16 and legacy single-byte encodings come through a
+  separate `std.encoding` (proposed in B9), which CSV and fixed-width
+  files need too. EBCDIC stays a package.
+
+### R6. Limits that bound memory and work
+
+Section 6's limits bound the input, not the memory, and its node limit
+alone allowed 256 MiB of index. The limits become:
+
+| Limit | Default |
+| --- | --- |
+| Input size | 64 MiB |
+| Index and side-buffer memory, total | 64 MiB |
+| Nodes | 4 million (64 MiB of entries at 16 bytes) |
+| Depth | 256 |
+| Attributes per element | 1024 |
+| Name length | 1024 |
+| One text or attribute value | 16 MiB |
+| Results of one `all` or `texts` call | 1 million |
+| Path length and predicates | 1024 bytes, 16 predicates |
+| Decoded output of one `decode` | 4 × the input matched |
+
+- Path evaluation does at most nodes × steps work, so no path can run
+  longer than a linear pass per step. Predicates don't nest.
+- Every limit is in `xml.Limits` and refusing is an `XmlError` naming the
+  limit and its value.
+- Messages show the path, line and column, and at most 40 bytes of the
+  offending text. A field mapped to `Secret` shows none of its value.
+
+### R7. The 16-byte entry, shown
+
+The entry is a target, so here is the layout X1 must meet or revise in
+this ADR: start offset of the element's start tag (u32), end offset of its
+end tag (u32), first child (u32) and next sibling (u32). The kind,
+name, attributes and text are re-read from the input at the start offset
+when asked, which is cheap because the tag was already checked. 32-bit
+offsets suffice under the 64 MiB input limit. If measurement shows that
+re-reading costs too much, the entry grows and this revision changes.
+
+### R8. Views can keep a document alive
+
+An `Element` keeps its whole `Doc` alive, as proposed. `el.detach()`
+copies its subtree into a document of its own, for code that keeps a few
+small elements from a large file. Views valid only inside a `region`
+remain an open question for later (open question 3).
+
+### R9. Benchmarks per workload
+
+Section 7's targets are measured separately for: well-formedness checks
+alone, indexing (`parse`), typed decoding, selecting a few fields,
+streaming aggregation, and encoding, each with peak memory. Typed
+decoding is compared with libraries' own typed decoding where they have
+one (quick-xml with serde), not with a DOM parse, which does different
+work.
+
+### Slices, revised
+
+1. **X1:** `parse` with namespaces, R1 getters, paths, limits (R6),
+   text rules (R5), errors; fuzzing and the conformance comparison;
+   security review.
+2. **X2:** typed decode and encode, including decimals (R3) and
+   namespaced types.
+3. **X3:** `xml.read_file` streaming (R4), once std.fs reads in pieces;
+   `xml.select`.
+4. **X4:** speed (R9).

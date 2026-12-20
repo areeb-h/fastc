@@ -213,6 +213,40 @@ changes; each item adds to it.
   currencies). That needs B8.2's decision on `Self` or generic
   operators, so it will be a separate ADR, and it may amend section 6.
 
+After an outside review (same day):
+
+- **The addition rule, exactly.** For `a + b` and `a - b`:
+  `S = max(Sa, Sb)` and `P = max(Pa - Sa, Pb - Sb) + S + 1`. The `+ 1`
+  holds the carry: `decimal[5, 2] + decimal[5, 2]` is `decimal[6, 2]`
+  (999.99 + 999.99 = 1999.98). That replaces section 3's "precision
+  enough for the carry".
+- **Products past 76 digits are refused when compiling.** When
+  `Pa + Pb > 76` (or `Pa + D(n)` for an integer), `a * b` is a compile
+  error. It names the would-be precision and shows the form that says
+  the result's type:
+
+  ```fastc
+  r = a.mul(b, precision: 38, scale: 8, mode: HalfEven)
+  ```
+
+  `mul` computes the exact product in a wide enough intermediate (up to
+  152 digits, 512 bits) and rounds once. If the rounded value still
+  doesn't fit `precision`, it panics; `checked_mul(b, precision:, scale:,
+  mode:)` returns an optional instead. Likewise a sum past 76 digits
+  is refused when compiling and needs `.fit`. Section 3's "overflow can
+  only happen past `P = 76`" is withdrawn: past 76, the program doesn't
+  compile.
+- **Division by zero.** `a.div(b, …)` panics on a zero divisor, naming
+  the operation, as integer `//` does. `a.checked_div(b, …)` returns
+  `none` for a zero divisor or a quotient that doesn't fit.
+- **Recoverable forms, collected.** The `checked_` forms are
+  `checked_add`, `checked_sub`, `checked_mul`, `checked_div`,
+  `checked_fit` and `checked_round`. Each returns an optional and never
+  panics. A typed error enum instead of an optional is left to the
+  first trials.
+- **XML.** ADR 0125's Revision 1 maps `decimal[P, S]` from element and
+  attribute text, with the JSON rules.
+
 Open questions for the owner:
 
 1. Should `split` and `allocate` give the remainder to the first parts
