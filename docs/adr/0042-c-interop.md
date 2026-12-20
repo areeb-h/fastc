@@ -168,7 +168,7 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-20. extern blocks in the repository: 47 (the self-hosting drivers'
+As of 2026-12-20. extern blocks in the repository: 48 (the self-hosting drivers'
 `read`, ADR 0071, was replaced by std.fs; `tests/golden/err_mut_params.fc`'s
 `abs` checks that a C call is untouched by ADR 0073's `mut` arguments;
 `std/fs.fc` and `std/process.fc`, ADR 0074, are the 35th and 36th;
@@ -194,7 +194,10 @@ type arguments given to a C function are refused, ADR 0119;
 `std/par.fc`'s thread count, ADR 0117, linked with `-lpthread` only when
 imported, the 45th; `tests/golden/err_par_capture_handle.fc` and
 `tests/golden/err_par_extern.fc`, the 46th and 47th, check that a `par`
-worker may neither hold a C handle nor call C).
+worker may neither hold a C handle nor call C;
+`tests/golden/extern_argument_order.fc`'s `getrandom`, the 48th, checks
+that C writing a lent `mut [byte]` buffer counts as a change for the
+arguments read before it).
 `gate.sh` counts them and fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name
