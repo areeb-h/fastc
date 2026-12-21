@@ -1626,15 +1626,16 @@ each function a type satisfies one with.
 
 Evidence:
 
-- Parity: `self-host-decls.sh`, 1,062 files (143 skipped: 70 syntax
-  errors, 21 that don't load, 18 constants, 17 holding std.memory, 7
-  `layout` or `table` clauses, 5 views, 4 databases, 1 module the symbol
-  pass refuses), identical types, signatures and 525 diagnostics; 11
-  more with the fixture std. `self-host-bodies.sh`, 1,062 files (143
-  skipped), 35,666 functions checked (2,996 skipped, for methods, calls,
-  panic holes, type arguments, function values, SQL, regions and
-  transactions), identical bodies and 1,870 diagnostics; 25 more with
-  the fixture std.
+- Parity, after merging main, whose website examples join the corpus:
+  `self-host-decls.sh`, 1,146 files (155 skipped: 72 syntax errors, 22
+  constants, 21 that don't load, 19 holding std.memory, 9 `layout` or
+  `table` clauses, 6 views, 5 databases, 1 module the symbol pass
+  refuses), identical types, signatures and 525 diagnostics; 11 more
+  with the fixture std. `self-host-bodies.sh`, 1,146 files (155
+  skipped), 38,524 functions checked (3,302 skipped, for methods,
+  calls, panic holes, type arguments, function values, SQL, regions
+  and transactions), identical bodies and 1,870 diagnostics; 25 more
+  with the fixture std.
 - Mutations: 52 hand-written changes to the new code, 30 in `decls.fc`
   and 22 in `bodies.fc` (a function listed twice accepted, errors that
   fit any interface, a type's own module's private function ignored, a

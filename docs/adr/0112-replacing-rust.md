@@ -51,7 +51,7 @@ is a gate stage and each was last run identical on this branch.
 | Checker: `extern` blocks (SH4f's first step) | `extern_fn.rs` | 311 | `compiler/check/decls.fc` (part), `bodies.fc` (part) | — | both scripts: no file skipped for `extern` | not yet comparable |
 | Checker: `builtin` marks (SH4f's second step) | `builtins.rs` | 473 | `compiler/check/known.fc`, `decls.fc` (part), `graph.fc` (part), `bodies.fc` (part) | 240 | both scripts, with a fixture std: no file skipped for `builtin` | not yet comparable |
 | Checker: type clauses (SH4f's third step) | `sealed.rs`, `json_options.rs`, `uuid_literal.rs`, `viewer.rs` | 749 | `compiler/check/decls.fc` (part), `bodies.fc` (part) | — | both scripts: 816 files (122 skipped), 28,195 functions checked; no file skipped for `sealed`, `opaque`, `literal`, `without` or `json` | not yet comparable |
-| Checker: interfaces and operator constraints (SH4f's fourth step), with std.par's calls | `interface.rs`, `operator.rs`, `par.rs` | 699 | `compiler/check/decls.fc` (part), `bodies.fc` (part), `types.fc` (part) | — | both scripts: 1,062 files (143 skipped), 35,666 functions checked; no file skipped for `interface` or `operator` | not yet comparable |
+| Checker: interfaces and operator constraints (SH4f's fourth step), with std.par's calls | `interface.rs`, `operator.rs`, `par.rs` | 699 | `compiler/check/decls.fc` (part), `bodies.fc` (part), `types.fc` (part) | — | both scripts: 1,146 files (155 skipped), 38,524 functions checked; no file skipped for `interface` or `operator` | not yet comparable |
 
 The ported front end is 24,771 lines of Fastc, plus 3,153 lines of
 dump and benchmark programs.
