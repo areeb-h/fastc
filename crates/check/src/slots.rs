@@ -64,6 +64,8 @@ pub(crate) struct Slots {
     spent: usize,
     stopped: bool,
     told: bool,
+    /// Where counting first stopped at the ceiling: its module and span.
+    stop_at: Option<(usize, Span)>,
     /// The deepest type's formula of each field type naming no declaration
     /// of the group being settled, with the type parameters around it.
     deepest_of: HashMap<(Ty, usize), Form>,
@@ -178,7 +180,10 @@ impl Slots {
             large |= n >= OVER;
             got.push(n);
         }
-        self.types.insert(t.clone(), large);
+        // Past the ceiling an answer may be wrong: the program is refused.
+        if !self.stopped {
+            self.types.insert(t.clone(), large);
+        }
         large
     }
 }
@@ -277,20 +282,33 @@ enum Cause {
 
 impl Checker<'_> {
     /// Whether a value of type `t` would be too large (`Slots::too_large`);
-    /// asked at `span`.
+    /// asked at `span`, which is kept if counting stops here.
     pub(crate) fn value_too_large(&mut self, t: &Ty, span: Span) -> bool {
         let large = self.slots.too_large(&self.types, t);
-        self.refuse_stopped(span);
+        self.note_stopped(span);
         large
     }
 
-    /// Refuses the program, at `span`, once counting slots has reached its
-    /// ceiling (`exact::CEILING`).
-    fn refuse_stopped(&mut self, span: Span) {
-        if self.slots.take_stopped() {
-            self.err(span, format!("this program's types are too large to check: counting the values they hold in place took more than {} steps", exact::CEILING),
-                "hold repeated parts in arrays rather than in the type arguments of generic types");
+    /// Keeps `span` as where counting stopped, if it stopped first here.
+    fn note_stopped(&mut self, span: Span) {
+        if self.slots.stopped && self.slots.stop_at.is_none() {
+            self.slots.stop_at = Some((self.current_module, span));
         }
+    }
+
+    /// Refuses the program, where counting slots first reached its ceiling
+    /// (`exact::CEILING`), once it has: asked after each round of checking
+    /// whose diagnostics stand. True if it does now.
+    pub(crate) fn refuse_stopped(&mut self) -> bool {
+        if !self.slots.take_stopped() {
+            return false;
+        }
+        let (module, span) = self.slots.stop_at.unwrap_or((self.current_module, Span::default()));
+        let here = std::mem::replace(&mut self.current_module, module);
+        self.err(span, format!("this program's types are too large to check: counting the values they hold in place took more than {} steps", exact::CEILING),
+            "hold repeated parts in arrays rather than in the type arguments of generic types");
+        self.current_module = here;
+        true
     }
 
     /// Refuses a declared type, a parameter's or a result's, whose values
@@ -327,10 +345,11 @@ impl Checker<'_> {
             });
             if types.drain(..).any(|t| self.value_too_large(&t, span)) {
                 self.err(span, format!("a copy of a generic function here has a value that is too large: {VALUE_TOO_LARGE}"), VALUE_TOO_LARGE_HELP);
+                self.refuse_stopped();
                 return true;
             }
         }
-        false
+        self.refuse_stopped()
     }
 
     /// Works out the declared types from `first` on, of `spans`, and
@@ -387,13 +406,11 @@ impl Checker<'_> {
             for id in self.slots.settle(&self.types, &counts, &members, &held) {
                 cause[id - first] = Some(Cause::Large);
             }
-            if report {
-                let (module, span) = spans[members[0] - first];
-                let here = std::mem::replace(&mut self.current_module, module);
-                self.refuse_stopped(span);
-                self.current_module = here;
+            if self.slots.stopped && self.slots.stop_at.is_none() {
+                self.slots.stop_at = Some(spans[members[0] - first]);
             }
         }
+        self.refuse_stopped();
         self.slots.types.clear();
         if !report {
             return;

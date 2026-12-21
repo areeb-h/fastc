@@ -296,6 +296,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         }
         if !c.grew { break fns; }
     };
+    c.refuse_stopped();
     for (i, &(module, f)) in declarations.iter().enumerate() {
         c.current_module = module;
         let sig = &c.sigs[i];

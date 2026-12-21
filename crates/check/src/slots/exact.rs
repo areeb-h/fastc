@@ -8,7 +8,7 @@
 //! list of what it has counted, so its answer depends only on the type
 //! counted: past the budget it is too large. Counts together stop at the
 //! program's ceiling (`CEILING`); the program is then refused as a whole
-//! (`take_stopped`), and nothing counted after is too large.
+//! (`take_stopped`), and nothing counted after is too large, nor kept.
 
 use std::collections::{HashMap, HashSet};
 
@@ -61,7 +61,7 @@ impl Slots {
     }
 
     /// Whether counting reached the program's ceiling, true once: the
-    /// program is then refused where this is asked.
+    /// checker then refuses the program (`refuse_stopped`).
     pub(crate) fn take_stopped(&mut self) -> bool {
         if self.stopped && !self.told {
             self.told = true;

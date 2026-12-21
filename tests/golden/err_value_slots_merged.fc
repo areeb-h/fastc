@@ -23,9 +23,23 @@ type K6[T](a: K5[T], b: K5[T])
 type K7[T](a: K6[T], b: K6[T])
 type K8[T](a: K7[T], b: K7[T])
 type K9[T](a: K8[T], b: K8[T])
-type S[A0, A1, A2, A3, A4, A5, A6, A7, A8] = V0(x: K9[A0]) | V1(x: K9[A1]) | V2(x: K9[A2]) | V3(x: K9[A3]) | V4(x: K9[A4]) | V5(x: K9[A5]) | V6(x: K9[A6]) | V7(x: K9[A7]) | V8(x: K9[A8])
+type S[A0, A1, A2, A3, A4, A5, A6, A7, A8] = V0(x: K9[A0])
+    | V1(x: K9[A1])
+    | V2(x: K9[A2])
+    | V3(x: K9[A3])
+    | V4(x: K9[A4])
+    | V5(x: K9[A5])
+    | V6(x: K9[A6])
+    | V7(x: K9[A7])
+    | V8(x: K9[A8])
 type U[A, B, C, D, E] = W0(x: A) | W1(x: B) | W2(x: C) | W3(x: D) | W4(x: E)
-type R[A, B, C, D, E](f0: U[A, B, C, D, E], f1: U[B, C, D, E, A], f2: U[C, D, E, A, B], f3: U[D, E, A, B, C], f4: U[E, A, B, C, D])
+type R[A, B, C, D, E](
+    f0: U[A, B, C, D, E],
+    f1: U[B, C, D, E, A],
+    f2: U[C, D, E, A, B],
+    f3: U[D, E, A, B, C],
+    f4: U[E, A, B, C, D]
+)
 type H[A](r: [R[A, A, A, A, A]], s: R[A, int, int, int, int])
 fn s(x: S[int, int, int, int, int, int, int, int, int]) -> int = 1
 fn f(r: R[B8, B8, B8, B8, B8]) -> int = 1

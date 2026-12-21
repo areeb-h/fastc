@@ -793,6 +793,7 @@ impl<'a> Checker<'a> {
                 }
             }
             if !self.grew {
+                self.refuse_stopped();
                 return fns;
             }
         }

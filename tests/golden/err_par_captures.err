@@ -1,6 +1,6 @@
 error: this function value captures too much: the values it reads hold more than 10000 values in place
-err_par_captures.fc:41:25
+err_par_captures.fc:43:9
 error: this function value captures too much: the values it reads hold more than 10000 values in place
-err_par_captures.fc:44:35
+err_par_captures.fc:50:9
 help: capture an array of the values instead, or pass them as parameters
 (no other errors)

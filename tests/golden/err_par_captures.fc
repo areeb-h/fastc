@@ -38,9 +38,17 @@ fn main() {
     small = par.map(xs, n => n + x.a.a.a.a.a.a.a.a.a.a.a + y.a.a.a.a.a.a.a.a.a.a.a)
     print(small.count())
     # Three, 12286 values, don't.
-    large = par.map(xs, n => n + x.a.a.a.a.a.a.a.a.a.a.a + y.a.a.a.a.a.a.a.a.a.a.a + z.a.a.a.a.a.a.a.a.a.a.a)
+    large = par.map(
+        xs,
+        n => n + x.a.a.a.a.a.a.a.a.a.a.a + y.a.a.a.a.a.a.a.a.a.a.a + z.a.a.a.a.a.a.a.a.a.a.a
+    )
     print(large.count())
     # Nor do two work functions reading two and one.
-    total = par.map_reduce(xs, 0, n => n + x.a.a.a.a.a.a.a.a.a.a.a + y.a.a.a.a.a.a.a.a.a.a.a, (a, b) => a + b + z.a.a.a.a.a.a.a.a.a.a.a)
+    total = par.map_reduce(
+        xs,
+        0,
+        n => n + x.a.a.a.a.a.a.a.a.a.a.a + y.a.a.a.a.a.a.a.a.a.a.a,
+        (a, b) => a + b + z.a.a.a.a.a.a.a.a.a.a.a
+    )
     print(total)
 }
