@@ -19,7 +19,7 @@ Research date: 2026-12-21. Everything about Rattle was read from the public repo
 - **Best ideas for Fastc**, ranked:
   1. A published threat model that names the trust base.
   2. `requires` preconditions that the checker uses as bounds and range facts, with a runtime-check fallback, extending ADR 0012 and ADR 0118.
-  3. `ensures` postconditions checked in debug builds and tests and driven by ADR 0101's property tests.
+  3. `ensures` postconditions, proved or checked at run time in every build (release included, as ADR 0128 decides), and driven by ADR 0101's property tests.
   4. Untrusted producers with a small trusted re-checker for elision facts, building on `crates/nir`.
   5. Agent Skills packaging and red-team audit practice.
 
@@ -200,9 +200,9 @@ Fastc sources:
    - *Extends:* ADR 0012 and ADR 0118's affine-index facts, and the range/bounds facts named in [F:SEC] §8.
    - *Cost:* medium (syntax, checker, emitter, tooling, recipes; the language-change contract applies).
    - *Risk:* a security-review path. Unlike Rattle, it must **never** be trusted unchecked, so the fallback keeps Fastc's no-UB promise. It needs negative tests and `--debug` verification, as §4 requires.
-3. **`ensures` postconditions checked at runtime in `--debug` and `fastc test`,** and used as oracles by ADR 0101 property tests (a generated input whose result breaks an `ensures` fails).
+3. **`ensures` postconditions, proved or checked at run time in every build,** and used as oracles by ADR 0101 property tests (a generated input whose result breaks an `ensures` fails). *Superseded wording:* this study first proposed checking them only in `--debug` and `fastc test`. ADR 0128 keeps them in release builds too, because later optimizations may rely on a contract, and an unchecked contract would be an assumption.
    - *Cost:* low to medium.
-   - *Risk:* checked at runtime only, so the documentation must not call it "proved".
+   - *Risk:* a clause the prover cannot prove is checked at run time, so the documentation must not call it "proved"; `fastc explain contracts` says which is which.
    - *Agent value:* agents get a place to write intent that `check --json-v1` can surface and that `symbols --calls` can report, next to today's "callee contracts" (types and failures only) [F:quickstart].
 4. **Untrusted producers with a small trusted re-checker** (Rattle's pattern: "the borrow checker and proof generator are not trusted, since AnTT checks their output").
    - *Design:* emit each elided check's justification as a certificate, e.g. through `fastc explain resources --facts` or a new `--facts-json`. A small, separately written checker re-validates it. Today's debug-build verification is a dynamic version of this.
