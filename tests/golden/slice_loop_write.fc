@@ -1,0 +1,45 @@
+# A loop over a slice of an array that the loop body writes reads the
+# slice's own elements: the writes change the array, not the slice, and
+# a slice held in the body keeps the value it had when it was made.
+fn main() {
+    mut names = ["alpha".repeat(10), "beta".repeat(10), "gamma".repeat(10)]
+    for s in names[0..] {
+        names[0] = "new"
+        names[1] = "new"
+        print(s.count())
+    }
+    print(names)
+
+    mut small = [1, 2, 3]
+    for s in small[0..] {
+        small[0] = 100
+        small[2] = 300
+        print(s)
+    }
+    print(small)
+
+    mut big = [1].repeat(40)
+    mut total = 0
+    for s in big[0..] {
+        big[39] = 100
+        total += s
+    }
+    print(total)
+
+    mut mid = [1].repeat(40)
+    mut inner = 0
+    for s in mid[1..39] {
+        mid[38] = 100
+        inner += s
+    }
+    print(inner)
+
+    mut held = [1].repeat(40)
+    mut seen = 0
+    for _ in 0..3 {
+        view = held[1..]
+        held[39] = 100
+        seen += view[38]
+    }
+    print(seen)
+}

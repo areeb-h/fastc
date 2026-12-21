@@ -240,6 +240,10 @@ impl Gen<'_> {
                     }
                 }
             }
+            // A slice is no loan: it may share the array's elements (a
+            // view, or the array itself for `xs[0..]`) for as long as it
+            // is held, so a write must check for it.
+            Node::Expr(HExpr { kind: HExprKind::Builtin(Builtin::ArraySlice | Builtin::ArraySliceFrom, _), .. }) => {}
             Node::Expr(HExpr { kind: HExprKind::Builtin(_, args), .. }) if !args.iter().any(|a| self.changes_state(a)) => {
                 lent.extend(args.iter().filter_map(|a| match a.kind {
                     HExprKind::Local(x) => Some(x),
