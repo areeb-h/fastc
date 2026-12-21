@@ -117,7 +117,8 @@ The compiler chooses the representation from `P`, statically:
   grow without limit.
 - **No currency type.** `Money(amount:, currency:)` is an ordinary
   record. Converting currencies is the application's.
-- **No `d` suffix on literals.** The expected type decides, as for every
+- **No `d` suffix on literals** (superseded 2026-12-21: the owner added
+  one, see *Owner decision: the `d` suffix* below). The expected type decides, as for every
   other literal. `0.08` where a decimal is expected is a decimal.
 
 ## Rejected alternatives
@@ -374,7 +375,7 @@ After a fifth outside review (same day):
   `decimals exponent` may be combined (`decimals string exact`). String
   is about how a value is written; exact and exponent are about what is
   accepted.
-- **The suffix recommendation, made concrete:** `0.075d` would be an
+- **The suffix recommendation, made concrete** (adopted 2026-12-21): `0.075d` would be an
   exact decimal literal whose type is the smallest that holds it
   (`decimal[3, 3]`; corrected after the sixth review, below), usable where no decimal type is expected. A declared
   type still decides when there is one. This remains the owner's
@@ -506,8 +507,54 @@ assignments; a `debit` whose `.fit` is proved (no check in the C, per
 rule broken by decoding JSON (the decoder's error, not a panic);
 decimal form fields at every digit limit.
 
+## Owner decision: the `d` suffix (2026-12-21)
+
+Question 2 is answered: **the suffix is added, in DE1.** A number
+written with `d` directly after it is an exact decimal wherever it
+appears, with the type the sixth review's table gives.
+
+```fastc
+# Proposed syntax (ADR 0086): not implemented.
+const rate = 0.075d          # decimal[3, 3], exact, with no declared type
+const fee = 2.50d            # decimal[3, 2]: the written scale is kept
+const count = 12d            # decimal[2, 0]
+tax = (total * rate).round(cents)
+```
+
+- **Where it applies.** Only to decimal-notation literals: digits, an
+  optional point and digits, then `d` with no space (`1.25d`, `12d`,
+  `1_000.50d`, with `_` separators as integer literals allow them). A
+  hexadecimal, binary or octal literal never takes it: `0x1d` stays the
+  integer 29. An exponent is refused (`1.5e2d`), as `decimal.parse`
+  refuses one; write `150d`. A leading point (`.5d`) is refused like
+  `.5`.
+- **Sign.** `-0.5d` is unary minus applied to `0.5d`, as for every
+  literal; its type is the literal's.
+- **Its type** is the smallest that holds the written digits and keeps
+  the written scale (the sixth review's table, as acceptance cases);
+  leading zeros aren't digits. More than 76 digits is a compile error.
+- **With an expected type.** Where a `decimal[P, S]` is expected, a
+  suffixed literal is assigned by section 3's widening rule: it fits
+  when its scale ≤ S and its integer digits ≤ P − S; otherwise the
+  error names the scale and shows `.round(…)` or `.fit(…)`. Without the
+  suffix, a literal still takes the expected decimal type exactly, as
+  section 2 says; the suffix is needed only where nothing says decimal.
+- **Never a float.** A `d` literal where a `float` is expected is
+  refused with the same message as any decimal value
+  (`.to_float()`), and `1.5` without the suffix stays a `float` where
+  nothing says decimal.
+- **Surfaces.** The lexer and its Fastc port (`compiler/syntax`,
+  checked by `scripts/self-host-lexer.sh`), the formatter (keeps the
+  literal's text), `fastc symbols` and `fastc docs` (constants show
+  their decimal type), the VS Code grammar, and the agent guide
+  (`rate = 0.075` is a `float`; write `0.075d` for money).
+
+Acceptance (DE1): the sixth review's table; `0x1d` unchanged; `1.5e2d`,
+`.5d` and a 77-digit literal refused; `-0.5d`; a suffixed literal
+assigned to a narrower and to a wider decimal type; a suffixed literal
+where a `float` is expected refused.
+
 Open questions for the owner:
 
 1. (Settled by the third review: the caller chooses, with no default.)
-2. Should a literal suffix be added now for decimal constants in generic
-   code, or still wait for DE1's cases (Revision 1)?
+2. (Settled 2026-12-21: the `d` suffix is added; see above.)
