@@ -135,6 +135,11 @@ ul {
   would have rendered.
 - `bind` inside `for` names its field after the view, the handler and
   the key path, so each row's field is distinct.
+- **Keys are not authorization.** Matching a key proves only that the
+  page showed that item. An action that changes stored data still checks
+  who may do it and whether the record is still in the state the user
+  saw (ADR 0076 section 6: tokens, `claim`, the action's own checks), as
+  guards already are not authorization (ADR 0076 section 3).
 - `match` arms get handlers on the same rule: the arm's pattern is
   evaluated again, and a handler runs only if the same arm matches.
 
@@ -182,6 +187,11 @@ view Order {
   there is one source of truth, so there's nothing to synchronize.
 - The checker refuses passing a `derive` value, a parameter that isn't
   `mut`, or the same state to two `mut` parameters of one call.
+- **A client view takes no `mut` parameters.** Its state lives in the
+  browser and its parent's state in the URL or on the server, so sharing
+  one variable would move server state across the boundary that ADR 0076
+  section 1 keeps explicit. The checker refuses it, naming the boundary;
+  pass the value as an ordinary parameter instead.
 - `bind` on an element stays as it is (`input(value: bind query)`): an
   element's property has no declared parameter to mark `mut`, so `bind`
   is the call-site word there. *Open question 1* asks whether to unify.
@@ -301,13 +311,30 @@ gains a case per new form, including:
   must name state;
 - `on.key.enter` in a server view is refused with the alternative named.
 
+### 10. Not in this ADR
+
+Each of these is real, and each belongs elsewhere:
+
+- **Typed forms and actions** (`Draft[T]`, UI6): their own ADR. Forged
+  requests and repeats are already handled by std.action's tokens and
+  std.sqlite's `claim` (ADR 0076 section 6).
+- **Where state lives** (URL, browser, server session, database): ADR
+  0076 section 7's tiers, which already keep `Secret` out of state and
+  password fields out of URLs.
+- **Accessibility checks:** a revision of the `fastc-html-1` schema, for
+  example refusing an `img` without `alt` (std.html's `image` already
+  requires one), a button whose only child is an icon without
+  `aria.label`, and an `input` with no label.
+- **File uploads, very large lists and drag interactions:** each waits
+  for an application that needs it.
+
 ## Slices
 
 | Slice | Content | Done when |
 | --- | --- | --- |
 | U1 | Handlers and bindings in `for` and `match` (section 2) | A to-do list with per-row buttons works without JavaScript, with the enhancement script and as a client view; a deleted key runs nothing; a crafted key can't select an unrendered or disabled item (negative tests); security review |
 | U2 | View identity (section 3) | The same stateful view twice on a page and in a loop; missing `key:` refused naming both lines |
-| U3 | `mut` view parameters (section 4) | `Stepper` shared by two parents; every refusal in section 4 tested; security review |
+| U3 | `mut` view parameters (section 4) | `Stepper` shared by two parents; every refusal in section 4 tested, including a client view with a `mut` parameter; security review |
 | U4 | `on.NAME` event parameters (section 5) | Events with and without values; an effectful handler refused at the caller's line |
 | U5 | `class.NAME` (section 6), `select` binding, browser events (section 7) | `fastc ui classes` lists conditional classes; each client event in a wasm test; each refused in a server view with its message |
 | U6 | Freeze: grammar doc, ambiguity corpus, formatter, VS Code grammar, LSP completions, agent guide, a `ui_app` recipe, `fastc-ui-facts-4` | The language change contract's checklist; UI11's comparison run on the same tasks before and after |
