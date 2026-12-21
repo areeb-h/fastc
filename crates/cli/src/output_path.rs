@@ -14,10 +14,7 @@ use std::path::{Path, PathBuf};
 
 /// True when `dest` exists and is written into rather than replaced.
 pub(crate) fn writes_in_place(dest: &Path) -> bool {
-    fs::symlink_metadata(dest).is_ok_and(|m| {
-        let t = m.file_type();
-        !t.is_file() && !t.is_dir() && !t.is_symlink()
-    })
+    fs::symlink_metadata(dest).is_ok_and(|m| in_place(&m))
 }
 
 /// Where to stage the output for `dest`: beside it, so the rename stays
@@ -40,12 +37,61 @@ pub(crate) fn publish(staged: &Path, dest: &Path) -> io::Result<()> {
     fs::rename(staged, dest)
 }
 
+fn in_place(m: &fs::Metadata) -> bool {
+    let t = m.file_type();
+    !t.is_file() && !t.is_dir() && !t.is_symlink()
+}
+
 /// Writes `bytes` into an existing `dest` without creating, truncating or
-/// replacing it.
+/// replacing it. The decision is made on the opened file, not on its name:
+/// if what `dest` names changed after it was looked at (a symlink, or a
+/// link to a regular file, swapped in by someone who can write to its
+/// folder), nothing is written. A FIFO is written as FIFOs always are:
+/// the open waits for a reader.
 pub(crate) fn write_into(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    let before = fs::symlink_metadata(dest)?;
+    write_checked(dest, bytes, &before)
+}
+
+#[cfg(unix)]
+fn write_checked(dest: &Path, bytes: &[u8], before: &fs::Metadata) -> io::Result<()> {
     use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let changed = || io::Error::other(format!("{} changed while it was being written", dest.display()));
+    if !in_place(before) {
+        return Err(changed());
+    }
+    let mut file = fs::OpenOptions::new().write(true).custom_flags(NO_FOLLOW).open(dest)?;
+    let now = file.metadata()?;
+    if now.dev() != before.dev() || now.ino() != before.ino() || !in_place(&now) {
+        return Err(changed());
+    }
+    file.write_all(bytes)
+}
+
+#[cfg(not(unix))]
+fn write_checked(dest: &Path, bytes: &[u8], before: &fs::Metadata) -> io::Result<()> {
+    use std::io::Write;
+    if !in_place(before) {
+        return Err(io::Error::other(format!("{} changed while it was being written", dest.display())));
+    }
     fs::OpenOptions::new().write(true).open(dest)?.write_all(bytes)
 }
+
+// `O_NOFOLLOW` where its value is known; elsewhere the identity check in
+// `write_checked` alone refuses a swapped path before anything is written.
+#[cfg(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64",
+    target_arch = "powerpc", target_arch = "powerpc64")))]
+const NO_FOLLOW: i32 = 0o100000;
+#[cfg(all(target_os = "linux", not(any(target_arch = "arm", target_arch = "aarch64",
+    target_arch = "powerpc", target_arch = "powerpc64"))))]
+const NO_FOLLOW: i32 = 0o400000;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd",
+    target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
+const NO_FOLLOW: i32 = 0x100;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos", target_os = "ios",
+    target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))))]
+const NO_FOLLOW: i32 = 0;
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -89,6 +135,25 @@ mod tests {
         publish(&staged, &dest).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"new");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_path_swapped_after_the_check_is_refused_unwritten() {
+        let path = fifo("swap");
+        let before = fs::symlink_metadata(&path).unwrap();
+        // A regular file now stands where the FIFO was.
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, b"victim").unwrap();
+        assert!(write_checked(&path, b"artifact", &before).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"victim");
+        // A symlink to a regular file stands where the FIFO was.
+        let victim = path.with_extension("victim");
+        fs::rename(&path, &victim).unwrap();
+        std::os::unix::fs::symlink(&victim, &path).unwrap();
+        assert!(write_checked(&path, b"artifact", &before).is_err());
+        assert_eq!(fs::read(&victim).unwrap(), b"victim");
+        fs::remove_file(&path).unwrap();
+        fs::remove_file(&victim).unwrap();
     }
 
     #[test]

@@ -898,7 +898,10 @@ impl NativeStage {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         for _ in 0..64 {
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = parent.join(format!(".fastc-stage-{}-{n}", std::process::id()));
+            // Unpredictable too: a stage may sit in the shared temporary
+            // directory, where others could create the names in advance.
+            let salt = std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), n);
+            let path = parent.join(format!(".fastc-stage-{}-{n}-{salt:016x}", std::process::id()));
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {
