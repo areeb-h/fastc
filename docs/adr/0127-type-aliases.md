@@ -88,7 +88,11 @@ with their types. An exported alias is part of the module's contract
   Making one form mean two things would hurt more than a new word costs.
 - **A new type with operators passed through** (a "newtype"): useful for
   money, and covered by records with ADR 0120 operators and later by
-  ADR 0086's money ADR. It's a different feature.
+  ADR 0086's money ADR. It's a different feature. Aliases are transparent:
+  with `alias USD = decimal[18, 2]` and `alias EUR = decimal[18, 2]`, a
+  `USD` value passes where an `EUR` is expected, because both are the
+  same type. Keeping currencies apart is docs/next-batches.md 9.3's money
+  types, not aliases.
 - **No aliases, constants for scales:** decimal scales are part of the
   type, so a constant can't stand in for `decimal[18, 2]`.
 

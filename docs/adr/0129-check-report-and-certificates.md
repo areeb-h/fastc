@@ -128,6 +128,16 @@ fn window(xs: [int], j: int) -> int    3 checks: 2 removed, 1 kept
   what a program means.
 - Under `FASTC_*=0` or the canonical profile the report shows those
   checks as kept, with the switch named as the reason.
+- **Other ways to fail, listed apart.** A function with no kept check
+  can still fail. The report lists those separately, per function, so
+  "no checks kept" is never read as "can't fail":
+  - **typed failures:** the errors it raises or passes on (`fails E`),
+    which the program handles by design;
+  - **outside code:** calls to C through `extern`, and std functions
+    that do I/O or talk to a database or the network;
+  - **not covered:** running out of memory and stack overflow, which
+    any function that allocates or recurses can hit. The report names
+    them once per program instead of guessing per function.
 
 The report reads the same decisions the emitter makes, from one list
 (section 3), so it can't disagree with the C. A test counts the checks
@@ -172,7 +182,12 @@ certificate (which must itself be accepted).
   checks. It has no other path to omitting a check: the `FactUse`
   switches select which analyses propose, not what is omitted.
 - **Fast.** Each certificate is checked in time linear in the region
-  it names. It runs in every build (debug, fast and release) and in
+  it names, and a region's summary ("what this loop changes": the
+  locals assigned, the arrays resized or replaced) is computed once and
+  shared by every certificate that names it. Without that, a thousand
+  checks in one large loop would each walk the loop, which is quadratic.
+  A benchmark of thousands of checks in one large function is part of
+  the cost measurement. It runs in every build (debug, fast and release) and in
   `fastc check`. Its cost on the self-host sources and the goldens is
   measured and kept under 3% of `fastc check`'s time, or the slice
   doesn't merge.

@@ -61,7 +61,10 @@ type Order(id: Uuid, customer_name: str, note: str? = none, internal: str = "") 
   either form. A test compiles every golden written in both forms and
   compares the derived code byte for byte.
 - One type may have a `json` block and an `xml` block, or a block and the
-  other format's clause.
+  other format's clause. Each block applies to its own format only:
+  `internal: skip` in a `json` block doesn't hide `internal` from XML,
+  and a test checks that a word in one format's block changes nothing in
+  the other's derived code.
 
 ### 2. The words
 

@@ -480,10 +480,16 @@ each item adds to it.
 - **Decimal facts for the prover.** For P ≤ 18 a decimal is a scaled
   `int64` (section 4), so ADR 0128 section 6's interval rules apply to
   its units unchanged, after aligning scales at compile time.
-  Comparisons and `+`, `-` of decimals of P ≤ 18 give facts; wider
-  decimals give facts only from literals and `requires` clauses until
-  the prover handles 128-bit intervals. A fact that isn't proved is
-  checked, as for every other clause.
+  Comparisons and `+`, `-` of decimals of P ≤ 18 give facts, and so does
+  their result even when it is wider: the prover keeps decimal bounds as
+  128-bit integers, so `balance - amount` above (`decimal[19, 2]`, past
+  `int64`'s range) gets the interval `[0, balance]` and its `.fit(18, 2)`
+  is proved. Other wider decimals give facts only from literals and
+  `requires` clauses. A fact that isn't proved is checked, as for every
+  other clause. **Acceptance test:** the `debit` example above compiles
+  with no check at its `.fit` (shown by ADR 0129's `fastc explain
+  checks`), and the same function without its `requires` keeps the
+  check.
 - **What `fit` and `checked_fit` mean under contracts.** A `fit` the
   prover proves can't fail costs nothing; one it can't prove is checked
   as now. Contracts never turn a `fit` into an assumption.
