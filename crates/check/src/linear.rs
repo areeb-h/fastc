@@ -95,6 +95,9 @@ struct Check<'a> {
     attempts: Vec<Attempt>,
     found: Vec<(Option<LocalId>, String, String)>,
     facts: BlockFacts,
+    /// Inside the body of an array builtin's lambda, which runs in this
+    /// function's frame: the blocks the function owns around it.
+    around: Vec<LocalId>,
 }
 
 /// What the linear check followed in one function, for `fastc explain
@@ -137,7 +140,7 @@ fn run<'a>(prog: &'a HProgram, f: &'a HFn) -> Option<Check<'a>> {
     if f.is_generic() || !mentions_blocks(f) {
         return None;
     }
-    let mut check = Check { prog, f, loops: Vec::new(), attempts: Vec::new(), found: Vec::new(), facts: BlockFacts::default() };
+    let mut check = Check { prog, f, loops: Vec::new(), attempts: Vec::new(), found: Vec::new(), facts: BlockFacts::default(), around: Vec::new() };
     let mut st = State::new();
     for &p in &f.params {
         if matches!(f.locals[p].ty, Ty::Block(_)) {
@@ -561,8 +564,12 @@ impl Check<'_> {
                         self.reread(a, st, line);
                     }
                 }
-                // A block a loop is reading is still owned by this function.
-                let owned = st.iter().filter(|(_, s)| matches!(s, St::Owned | St::Lent(_) | St::Passed(..))).map(|(l, _)| *l).collect();
+                // A block a loop is reading is still owned by this function,
+                // and so are those around a lambda body this call is in.
+                let mut owned: Vec<LocalId> = self.around.clone();
+                owned.extend(st.iter().filter(|(_, s)| matches!(s, St::Owned | St::Lent(_) | St::Passed(..))).map(|(l, _)| *l));
+                owned.sort_unstable();
+                owned.dedup();
                 self.facts.owned_at_calls.push((e as *const HExpr as usize, owned));
             }
             HExprKind::CallFn(f, args) => {
@@ -656,10 +663,12 @@ impl Check<'_> {
                 }
                 self.expr(body, st, line, other);
             }
-            HExprKind::Each { arr, init, .. } => {
+            HExprKind::Each { arr, init, lambda, .. } => {
                 self.expr(arr, st, line, other);
                 if let Some(i) = init { self.expr(i, st, line, other); }
+                self.lambda(lambda, st, line, true);
             }
+            HExprKind::Lambda(l) | HExprKind::MakeFn(l, _) => self.lambda(l, st, line, false),
             HExprKind::Match { scrut, arms } => {
                 self.expr(scrut, st, line, other);
                 // An arm is reached when every arm before it failed: by its
@@ -722,9 +731,42 @@ impl Check<'_> {
                     }
                 }
             }
-            HExprKind::Lambda(_) | HExprKind::MakeFn(..) | HExprKind::Local(_) | HExprKind::Int(_) | HExprKind::Float(_)
+            HExprKind::Local(_) | HExprKind::Int(_) | HExprKind::Float(_)
             | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::ApiDoc(_) | HExprKind::LogWrite(_) | HExprKind::None => {}
         }
+    }
+
+    /// A lambda's body, which runs any number of times, perhaps after
+    /// this point: a block made in it must be used up in it on every path.
+    /// The blocks around it can't be used up in it; the type check
+    /// refuses a lambda naming one, and here they are only borrowed.
+    /// `inline` is a builtin's lambda, run in this function's frame: the
+    /// blocks this function owns around it are still its own at a call
+    /// in the body (`owned_at_calls`), which a function value's body, a
+    /// function of its own once lowered, doesn't hold.
+    fn lambda(&mut self, l: &HLambda, st: &State, line: usize, inline: bool) {
+        let mut inner: State = st.iter().map(|(&b, s)| (b, match s {
+            St::Owned | St::Lent(_) | St::Passed(..) => St::Borrowed,
+            s => s.clone(),
+        })).collect();
+        let around = if inline {
+            let mut a = self.around.clone();
+            a.extend(st.iter().filter(|(_, s)| matches!(s, St::Owned | St::Lent(_) | St::Passed(..))).map(|(l, _)| *l));
+            std::mem::replace(&mut self.around, a)
+        } else {
+            std::mem::take(&mut self.around)
+        };
+        let loops = std::mem::take(&mut self.loops);
+        let attempts = std::mem::take(&mut self.attempts);
+        let exits = self.facts.exits.len();
+        let before = inner.clone();
+        self.expr(&l.body, &mut inner, line, Pos::Other("a lambda's value"));
+        self.leaks(&inner, line, Some(&before), "when the lambda ends");
+        // A way out of the lambda is not one out of the function.
+        self.facts.exits.truncate(exits);
+        self.loops = loops;
+        self.attempts = attempts;
+        self.around = around;
     }
 
     /// Block binding `b`, used as `pos` says.

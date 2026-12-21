@@ -1,11 +1,19 @@
 # An owned block (ADR 0067 O6) alive while a function sleeps inside a loop
-# over it (ADR 0107, C1): cancelling there frees it once.
+# over it, or inside a lambda body of an array builtin (ADR 0107, C1):
+# cancelling there frees it once.
 import std.memory
 import std.time.{sleep, milliseconds}
 
 fn nap(x: int) -> int {
     sleep(milliseconds(1))
     x
+}
+
+fn in_lambda(xs: [int]) -> int {
+    b = memory.alloc(int, 2)
+    total = xs.reduce(0, (acc, x) => acc + nap(x))
+    memory.free(b)
+    total
 }
 
 fn main() {
@@ -19,4 +27,5 @@ fn main() {
     }
     print(total)
     memory.free(b)
+    print(in_lambda([4, 5]))
 }
