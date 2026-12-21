@@ -73,7 +73,8 @@ export type C(
     map_keys: [(int, int, int)],
     error_params: [[bool]],
     pending_error_args: [(int, int, int, int, int)],
-    diags: [Diag]
+    diags: [Diag],
+    slots: SlotMemo = slot_memo()
 )
 
 fn node(c: C, id: int) -> Node = c.p.nodes[id]
@@ -978,75 +979,149 @@ fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
 # place.
 export fn slots_limit() -> int = 10000
 
-# types.rs's `slots`: the slots a value of type `ty` holds in place, at
-# most `slots_limit() + 1`, `env` holding its type parameters' slots; or
-# -1 if it, or a type anywhere in it, holds more than `slots_limit()`.
-# Each declaration with the same arguments is counted once (`memo`); one
-# on `stack`, met again behind an array, counts as one.
-fn slots(t: Types, types: [HType], ty: int, env: [int], memo: mut {str: int}, stack: mut [int]) -> int {
-    k = kind(t, ty)
-    if k == KParam {
-        i = param_of(t, ty).index
-        return if i < env.count() then env[i] else 1
+# slots.rs's `Slots`: each declaration's slots with its type arguments'
+# (`decls`, by "id:slots,…", -1 for too many), and whether each type
+# asked about is too large (`types`).
+export type SlotMemo(decls: {str: int}, types: {int: bool})
+
+export fn slot_memo() -> SlotMemo = SlotMemo(decls: {}, types: {})
+
+fn slot_key(id: int, args: [int]) -> str = "{id}:{args.map(a => "{a}").join(",")}"
+
+# slots.rs's `walk`: the slots of type `ty`, its type parameters standing
+# for values of `env` slots; -1 if too many; -2 while it waits for the
+# declarations added to `missing`. One in `active` counts as one. Types
+# are walked with a list, not by recursion.
+fn slot_walk(t: Types, types: [HType], memo: SlotMemo, ty: int, env: [int], active: {str: bool}, missing: mut [(int, [int])]) -> int {
+    mut todo: [(int, bool)] = [(ty, false)]
+    mut got: [int] = []
+    while todo.count() > 0 {
+        (top, left) = todo.pop()
+        k = kind(t, top)
+        if not left {
+            if k == KParam {
+                i = param_of(t, top).index
+                got.push(if i < env.count() then env[i] else 1)
+                continue
+            }
+            todo.push((top, true))
+            ps = kids(t, top)
+            mut i = ps.count()
+            while i > 0 {
+                i -= 1
+                todo.push((ps[i], false))
+            }
+            continue
+        }
+        np = kids(t, top).count()
+        mine = got[got.count() - np..]
+        got.truncate(got.count() - np)
+        mut r = 1
+        if mine.any(g => g == -1) {
+            r = -1
+        } else if mine.any(g => g == -2) {
+            r = -2
+        } else if k == KOpt or k == KTuple {
+            r = 1 + mine.reduce(0, (acc, g) => acc + g)
+        } else if (k == KRecord or k == KSum) and t.nodes[top].a < types.count() {
+            key = slot_key(t.nodes[top].a, mine)
+            if let n = memo.decls.get(key) {
+                r = n
+            } else if active.contains(key) {
+                r = 1
+            } else {
+                missing.push((t.nodes[top].a, mine))
+                r = -2
+            }
+        }
+        got.push(if r > slots_limit() then -1 else r)
     }
-    mut n = 1
-    if k == KOpt or k == KTuple {
-        for x in kids(t, ty) {
-            m = slots(t, types, x, env, memo, stack)
-            if m < 0 {
-                return -1
-            }
-            n += m
-        }
-    } else if k == KRecord or k == KSum {
-        mut args: [int] = []
-        for x in kids(t, ty) {
-            m = slots(t, types, x, env, memo, stack)
-            if m < 0 {
-                return -1
-            }
-            args.push(m)
-        }
-        id = t.nodes[ty].a
-        if id >= types.count() or stack.contains(id) {
-            return 1
-        }
-        key = "{id}:{args.map(a => "{a}").join(",")}"
-        if let known = memo.get(key) {
-            return known
-        }
-        stack.push(id)
-        mut most = 0
-        for v in types[id].variants {
-            mut sum = 0
-            for f in v.fields {
-                m = slots(t, types, f.ty, args, memo, stack)
-                if m < 0 {
-                    stack.pop()
-                    return -1
-                }
-                sum += m
-            }
-            most = most.max(sum)
-        }
-        stack.pop()
-        n = (most + 1).min(slots_limit() + 1)
-        memo[key] = n
-    } else if k == KArray or k == KBlock or k == KMap or k == KFn or k == KFail or k == KErrs or k == KHandle {
-        for x in kids(t, ty) {
-            if slots(t, types, x, env, memo, stack) < 0 {
-                return -1
-            }
-        }
-    }
-    if n > slots_limit() then -1 else n
+    got[got.count() - 1]
 }
 
-# types.rs's `value_too_large`.
-export fn value_too_large(t: Types, types: [HType], ty: int) -> bool {
-    mut memo: {str: int} = {}
-    mut stack: [int] = []
-    slots(t, types, ty, [], memo, stack) < 0
+# slots.rs's `declaration`: one, and the fields of the largest variant of
+# declaration `id` with arguments of `args` slots; -1 if too many, -2
+# while it waits for the declarations in `need`.
+fn slot_declaration(t: Types, types: [HType], memo: SlotMemo, id: int, args: [int], active: {str: bool}, need: mut [(int, [int])]) -> int {
+    mut most = 0
+    mut waiting = false
+    for v in types[id].variants {
+        mut n = 0
+        for f in v.fields {
+            m = slot_walk(t, types, memo, f.ty, args, active, need)
+            if m == -1 {
+                return -1
+            }
+            if m == -2 {
+                waiting = true
+            } else {
+                n += m
+            }
+        }
+        most = most.max(n)
+    }
+    if waiting {
+        return -2
+    }
+    if most + 1 > slots_limit() then -1 else most + 1
+}
+
+# slots.rs's `count`: counts the declarations in `missing`, and those they
+# need first, on a list.
+fn slot_count(t: Types, types: [HType], memo: mut SlotMemo, missing: [(int, [int])]) {
+    mut active: {str: bool} = {}
+    mut todo: [(int, [int])] = []
+    for (id, args) in missing {
+        key = slot_key(id, args)
+        if not memo.decls.contains(key) and not active.contains(key) {
+            active[key] = true
+            todo.push((id, args))
+        }
+    }
+    while todo.count() > 0 {
+        (id, args) = todo[todo.count() - 1]
+        mut need: [(int, [int])] = []
+        n = slot_declaration(t, types, memo, id, args, active, need)
+        if n == -2 {
+            for (nid, nargs) in need {
+                key = slot_key(nid, nargs)
+                if not memo.decls.contains(key) and not active.contains(key) {
+                    active[key] = true
+                    todo.push((nid, nargs))
+                }
+            }
+        } else {
+            todo.pop()
+            key = slot_key(id, args)
+            active.remove(key)
+            memo.decls[key] = n
+        }
+    }
+}
+
+# slots.rs's `too_large`: whether a value of type `ty`, or of any type in
+# it, holds more than `slots_limit()` slots in place.
+export fn value_too_large(t: Types, types: [HType], memo: mut SlotMemo, ty: int) -> bool {
+    k = kind(t, ty)
+    if not (k == KRecord or k == KSum or k == KTuple or k == KOpt or k == KArray or k == KMap or k == KFn or k == KFail or k == KErrs or k == KHandle or k == KBlock) {
+        return false
+    }
+    if let known = memo.types.get(ty) {
+        return known
+    }
+    mut large = false
+    while true {
+        mut missing: [(int, [int])] = []
+        r = slot_walk(t, types, memo, ty, [], {}, missing)
+        if r == -2 {
+            slot_count(t, types, memo, missing)
+        } else {
+            large = r == -1
+            break
+        }
+    }
+    memo.types[ty] = large
+    large
 }
 
 export fn value_too_large_message() -> str = "the records, tuples and optionals in it hold more than 10000 values in place"
@@ -1055,7 +1130,12 @@ export fn value_too_large_help() -> str = "hold the repeated part in an array, o
 
 # types.rs's `refuse_too_large_value`.
 fn refuse_too_large_value(c: mut C, t: Types, ty: int, start: int, end: int, what: str) -> bool {
-    if not value_too_large(t, c.types, ty) {
+    types = c.types
+    mut memo = c.slots
+    c.slots = slot_memo()
+    large = value_too_large(t, types, memo, ty)
+    c.slots = memo
+    if not large {
         return false
     }
     err(c, start, end, "{what} is too large: {value_too_large_message()}", value_too_large_help())
@@ -1093,10 +1173,17 @@ fn named_in(t: Types, ty: int) -> [int] {
 fn refuse_too_large_types(c: mut C, t: mut Types, decls: [TypeDef]) {
     while true {
         mut large: [int] = []
+        mut is_large: {int: bool} = {}
         for id in 0..decls.count() {
             whole = user_of(t, id, c.types[id].sum, [])
-            if value_too_large(t, c.types, whole) {
+            types = c.types
+            mut memo = c.slots
+            c.slots = slot_memo()
+            big = value_too_large(t, types, memo, whole)
+            c.slots = memo
+            if big {
                 large.push(id)
+                is_large[id] = true
             }
         }
         mut causes: [int] = []
@@ -1104,7 +1191,7 @@ fn refuse_too_large_types(c: mut C, t: mut Types, decls: [TypeDef]) {
             mut names = false
             for v in c.types[id].variants {
                 for f in v.fields {
-                    if named_in(t, f.ty).any(h => h != id and large.contains(h)) {
+                    if named_in(t, f.ty).any(h => h != id and is_large.contains(h)) {
                         names = true
                     }
                 }
@@ -1126,6 +1213,7 @@ fn refuse_too_large_types(c: mut C, t: mut Types, decls: [TypeDef]) {
             refuse_too_large_value(c, t, whole, d.start, d.end, "a value of `{ht.name}`")
             c.types[id] = ht with (variants: ht.variants.map(v => v with (fields: v.fields.map(f => f with (ty: t_error())))))
         }
+        c.slots = slot_memo()
     }
 }
 

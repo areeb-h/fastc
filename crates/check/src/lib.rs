@@ -25,6 +25,7 @@ pub mod symbolic;
 pub mod semantic;
 pub mod semantic_workspace;
 mod periodic_pipeline;
+mod slots;
 mod polynomial;
 pub mod visit;
 
@@ -129,6 +130,7 @@ fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a
         files,
         diagnostic_files: Vec::new(),
         current_module: 0,
+        slots: Default::default(),
         rows_for: false,
         through_tables: Vec::new(),
         sql: Default::default(),
@@ -359,6 +361,8 @@ struct Checker<'a> {
     // Parallel provenance for diagnostics, including repeated inference rounds.
     diagnostic_files: Vec<usize>,
     current_module: usize,
+    /// The slots values of each type hold in place (`slots.rs`).
+    slots: slots::Slots,
     /// Set while a `for` checks its iterable, the one place a call to
     /// std.sqlite's `rows` is allowed (ADR 0083 section 10).
     rows_for: bool,
