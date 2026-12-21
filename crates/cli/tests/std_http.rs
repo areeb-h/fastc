@@ -152,6 +152,112 @@ fn broken_and_oversized_requests_are_refused_and_closed() {
     assert!(out.starts_with("HTTP/1.1 501 Not Implemented\r\n"), "{out}");
 }
 
+/// Partial requests on many connections are held only up to the worker's
+/// buffer budget (64 MiB): past it, a connection with more to send is
+/// answered 503 and closed, and the server keeps answering others.
+#[test]
+fn partial_requests_on_many_connections_stay_within_the_buffer_budget() {
+    let server = start("budget");
+    let body = vec![b'a'; 1_000_000];
+    let mut held = Vec::new();
+    for _ in 0..150 {
+        let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        let _ = s.write_all(b"POST /echo HTTP/1.1\r\nHost: b\r\nContent-Length: 1048000\r\n\r\n");
+        let _ = s.write_all(&body);
+        held.push(s);
+    }
+    // A new client is answered: served, or told to come back while the
+    // budget is full.
+    let out = exchange(server.port, b"GET /hello HTTP/1.1\r\nHost: still\r\nConnection: close\r\n\r\n");
+    assert!(out.ends_with("hi still") || out.starts_with("HTTP/1.1 503 Service Unavailable\r\n"), "{out}");
+    let status = std::fs::read_to_string(format!("/proc/{}/status", server.child.id())).unwrap_or_default();
+    if let Some(kb) = status.lines().find_map(|l| l.strip_prefix("VmRSS:")) {
+        let kb: u64 = kb.trim().trim_end_matches(" kB").trim().parse().unwrap();
+        // The worker holds at most its 64 MiB budget for them all.
+        assert!(kb < 128 * 1024, "the server holds {kb} kB");
+    }
+    let mut busy = 0;
+    for s in &mut held {
+        s.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        let mut buf = [0u8; 32];
+        if matches!(s.read(&mut buf), Ok(n) if buf[..n].starts_with(b"HTTP/1.1 503")) {
+            busy += 1;
+        }
+    }
+    assert!(busy > 0, "no connection was told the server is busy");
+}
+
+/// What is left of a connection's input after a large request, the start
+/// of the next one, is kept on its own: the large request's bytes are
+/// freed once it is answered, while the connection waits for the rest.
+#[test]
+fn the_rest_of_the_input_after_a_large_request_is_kept_on_its_own() {
+    let server = start("rest");
+    let body = vec![b'a'; 1_000_000];
+    let mut held = Vec::new();
+    for _ in 0..150 {
+        let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        let _ = s.write_all(b"POST /hello HTTP/1.1\r\nHost: b\r\nContent-Length: 1000000\r\n\r\n");
+        let _ = s.write_all(&body);
+        let _ = s.write_all(&[b"GET /hello HTTP/1.1\r\nHost: next\r\nX-Pad: ".as_slice(), &[b'p'; 100]].concat());
+        // One large request at a time: its answer comes before the next.
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !String::from_utf8_lossy(&got).ends_with("hi b") {
+            let n = s.read(&mut buf).unwrap();
+            assert!(n > 0, "closed: {}", String::from_utf8_lossy(&got));
+            got.extend_from_slice(&buf[..n]);
+        }
+        held.push(s);
+    }
+    let out = exchange(server.port, b"GET /hello HTTP/1.1\r\nHost: still\r\nConnection: close\r\n\r\n");
+    assert!(out.ends_with("hi still"), "{out}");
+    let status = std::fs::read_to_string(format!("/proc/{}/status", server.child.id())).unwrap_or_default();
+    if let Some(kb) = status.lines().find_map(|l| l.strip_prefix("VmRSS:")) {
+        let kb: u64 = kb.trim().trim_end_matches(" kB").trim().parse().unwrap();
+        assert!(kb < 48 * 1024, "the server holds {kb} kB");
+    }
+    // Each connection's next request completes and is answered.
+    for s in held.iter_mut().take(5) {
+        s.write_all(b"\r\nConnection: close\r\n\r\n").unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        let out = String::from_utf8_lossy(&out);
+        assert!(out.starts_with("HTTP/1.1 200 OK") && out.ends_with("hi next"), "{out}");
+    }
+}
+
+/// Requests sent together on one connection, of different sizes, are
+/// each answered once, in order.
+#[test]
+fn pipelined_requests_of_many_sizes_are_answered_in_order() {
+    let server = start("pipelined");
+    let mut all = Vec::new();
+    for i in 0..60 {
+        let n = [0, 10, 70, 200, 5000, 100_000][i % 6];
+        let body = format!("{i:03}").repeat(n / 3 + 1);
+        all.extend_from_slice(format!("POST /echo HTTP/1.1\r\nHost: p\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes());
+    }
+    all.extend_from_slice(b"GET /hello HTTP/1.1\r\nHost: last\r\nConnection: close\r\n\r\n");
+    let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let writer = { let mut w = s.try_clone().unwrap(); std::thread::spawn(move || w.write_all(&all)) };
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    writer.join().unwrap().unwrap();
+    let out = String::from_utf8_lossy(&out);
+    let answers: Vec<&str> = out.split("HTTP/1.1 ").skip(1).collect();
+    assert_eq!(answers.len(), 61, "{}", &out[..out.len().min(2000)]);
+    for (i, a) in answers.iter().take(60).enumerate() {
+        let n = [0, 10, 70, 200, 5000, 100_000][i % 6];
+        let body = format!("{i:03}").repeat(n / 3 + 1);
+        assert!(a.starts_with("201 ") && a.ends_with(&body), "answer {i}: {}", &a[..a.len().min(300)]);
+    }
+    assert!(answers[60].ends_with("hi last"));
+}
+
 #[test]
 fn a_slow_client_is_closed_while_others_are_served() {
     let server = start("slow");
