@@ -350,9 +350,10 @@ fn unsendable() -> Response {
 # input or output keeps (0 when it is an array of its own): see `rest`.
 # `task_bytes` is the storage the request of its waiting handler keeps:
 # the input it was read from, until the handler has answered.
+# `drained_ms` is when its output was last all sent.
 type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: bool, last_ms: int,
     reading: bool, started_ms: int, fresh: bool, task: int = -1, task_head: bool = false, task_close: bool = false, fd: int = -1,
-    input_root: int = 0, output_root: int = 0, task_bytes: int = 0)
+    input_root: int = 0, output_root: int = 0, task_bytes: int = 0, drained_ms: int = 0)
 
 # Request tasks (ADR 0107, slice C2). A handler that reaches a suspension
 # point (std.time's sleep) runs as a task of its own: when it suspends,
@@ -855,11 +856,12 @@ fn watched(p: Poller, c: Conn, token: int) -> bool {
 
 # Whether `c` has gone too long without progress, taken too long over a
 # request, or sent nothing since it connected. While the worker holds
-# more than half its buffer budget (`pressed`), a partial request must
-# keep arriving: one that makes no progress for `pressed_stall_ms()`, or
-# arrives slower than `pressed_rate()` bytes a second on average after
-# its first `pressed_grace_ms()`, is dropped, so connections that send
-# slowly can't keep the budget from others for long.
+# more than half its buffer budget (`pressed`), a partial request the
+# worker is waiting to read (`waiting_to_read`) must keep arriving: one
+# that makes no progress for `pressed_stall_ms()`, or arrives slower
+# than `pressed_rate()` bytes a second on average once the worker has
+# waited `pressed_grace_ms()` for it, is dropped, so connections that
+# send slowly can't keep the budget from others for long.
 fn stalled(c: Client, now: int, pressed: bool) -> bool {
     if c.task >= 0 {
         # A parked handler's timer already includes its deadline.
@@ -870,8 +872,11 @@ fn stalled(c: Client, now: int, pressed: bool) -> bool {
     if c.input.count() > 0 and taken > request_ms() {
         return true
     }
-    if pressed and c.input.count() > 0 {
-        if waited > pressed_stall_ms() or taken > pressed_grace_ms() and c.input.count() * 1000 < taken * pressed_rate() {
+    if pressed and c.input.count() > 0 and waiting_to_read(c) {
+        # Its rate counts from when the worker began to wait for it: once
+        # the request began, and its earlier answers were sent.
+        waiting = now - c.started_ms.max(c.drained_ms)
+        if waited > pressed_stall_ms() or waiting > pressed_grace_ms() and c.input.count() * 1000 < waiting * pressed_rate() {
             return true
         }
     }
@@ -880,6 +885,12 @@ fn stalled(c: Client, now: int, pressed: bool) -> bool {
     }
     waited > idle_ms()
 }
+
+# Whether the worker is waiting for `c` to send the rest of a request: it
+# reads `c`, owes it no output, and holds no complete request of it yet.
+# A connection with requests left for a later turn, or answers its peer
+# has yet to read, is not held to the rules for slow senders.
+fn waiting_to_read(c: Client) -> bool = c.reading and c.output.count() == 0 and fastc_http_scan(c.input) == 0
 
 # Reads what `c` has sent, answers each complete request while `budget`
 # allows (-1 for no limit), and sends what it can. Gives the client back,
@@ -1047,6 +1058,9 @@ fn pump(
             c.output_root = root
             c.last_ms = now
             sending = c.output.count() > 0
+            if not sending {
+                c.drained_ms = now
+            }
         }
     }
     # Requests already read but left for a later turn by its limits: the

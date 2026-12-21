@@ -213,6 +213,48 @@ fn stalled_large_requests_give_up_the_buffer_budget_when_it_is_needed() {
     assert!(out.starts_with("HTTP/1.1 201 Created\r\n") && out.ends_with("zzzz"), "{}", &out[..out.len().min(200)]);
 }
 
+/// While more than half the buffer budget is held, a connection whose
+/// answers its peer hasn't read yet, with more of its requests waiting
+/// behind them, is not taken for a slow sender: it is answered in full.
+#[test]
+fn a_connection_with_answers_to_read_is_kept_while_the_budget_is_mostly_held() {
+    let server = start("pressed-reader");
+    let part = vec![b'a'; 900_000];
+    let mut uploads = Vec::new();
+    for _ in 0..40 {
+        let Ok(mut s) = TcpStream::connect(("127.0.0.1", server.port)) else { continue };
+        let _ = s.write_all(b"POST /echo HTTP/1.1\r\nHost: u\r\nContent-Length: 1000000\r\n\r\n");
+        let _ = s.write_all(&part);
+        uploads.push(s);
+    }
+    let body = vec![b'z'; 1_000_000];
+    let mut all = Vec::new();
+    for _ in 0..6 {
+        all.extend_from_slice(b"POST /echo HTTP/1.1\r\nHost: p\r\nContent-Length: 1000000\r\n\r\n");
+        all.extend_from_slice(&body);
+    }
+    all.extend_from_slice(b"GET /hello HTTP/1.1\r\nHost: next\r\nConnection: close\r\n\r\n");
+    let mut c = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    let writer = { let mut w = c.try_clone().unwrap(); std::thread::spawn(move || w.write_all(&all)) };
+    // The uploads keep arriving, a byte each 250 ms, while the client
+    // reads nothing for 3 s.
+    for _ in 0..12 {
+        std::thread::sleep(Duration::from_millis(250));
+        for s in &mut uploads {
+            let _ = s.write_all(b"a");
+        }
+    }
+    c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut out = Vec::new();
+    let _ = c.read_to_end(&mut out);
+    writer.join().unwrap().unwrap();
+    let out = String::from_utf8_lossy(&out);
+    let answers = out.matches("HTTP/1.1 201 Created\r\n").count();
+    let tail = out[out.len().saturating_sub(200)..].replace('z', "");
+    assert_eq!(answers, 6, "{} bytes, ending {tail}", out.len());
+    assert!(out.ends_with("hi next"), "{}", &out[out.len().saturating_sub(200)..]);
+}
+
 /// What is left of a connection's input after a large request, the start
 /// of the next one, is kept on its own: the large request's bytes are
 /// freed once it is answered, while the connection waits for the rest.
