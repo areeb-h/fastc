@@ -373,6 +373,12 @@ static void test_format(void) {
     snprintf(want, sizeof want, "%310.0f", -huge);
     CHECK(strlen(want) == 310 && fmt_is(&fc_t_float, &(f64){ -huge }, &(FcSpec){ '>', 310, 0 }, want));
     CHECK(fmt_is(&fc_t_int, &n, &(FcSpec){ 0, 5, -1 }, "   42"));
+    /* A field of a packed record may be misaligned: read by its bytes. */
+    _Alignas(8) char packed[24] = { 0 };
+    memcpy(packed + 1, &n, sizeof n);
+    memcpy(packed + 9, &pi, sizeof pi);
+    CHECK(fmt_is(&fc_t_int, packed + 1, NULL, "42") && fmt_is(&fc_t_float, packed + 9, NULL, "3.14159"));
+    CHECK(fc_val_eq(&fc_t_int, packed + 1, &n) && fc_val_eq(&fc_t_float, packed + 9, &pi));
     CHECK(fmt_is(&fc_t_int, &n, &(FcSpec){ '<', 5, -1 }, "42   "));
     CHECK(fmt_is(&fc_t_int, &n, &(FcSpec){ '^', 6, -1 }, "  42  "));
     /* `0`: zeros after the sign; nothing to pad when the value is wider;
