@@ -144,10 +144,10 @@ type NAME(FIELDS)
   fields. Elsewhere they stay ordinary names, so no program breaks.
 - `result` is a name only inside `ensures`. A function with `ensures`
   may not have a parameter named `result`; the error says to rename it.
-- A function returning nothing may have `ensures` about its `mut`
-  parameters (ADR 0073), read as their final values. Reading the value
-  before the call is not in this ADR (no `old(x)`; see *Open
-  questions*).
+- `ensures` may read a `mut` parameter (ADR 0073) as its final value,
+  and `old(x)` as its value when the function was entered (section 4a).
+  A function returning nothing may have `ensures` only about its `mut`
+  parameters.
 - A function that can fail (`-> T fails E`): `ensures` describes the
   successful return only. A failure isn't a broken promise.
 - Generic functions: clauses may use the type's interfaces (ADR 0119).
@@ -219,6 +219,41 @@ check (a pure function with a loop) costs that on every return; `fastc
 explain contracts` lists every checked clause, so the cost is visible.
 No build setting turns contracts off.
 
+### 4a. `old(x)`
+
+`old(x)` in an `ensures` clause is the value `x` had when the function
+was entered. It is allowed only in `ensures`, and only on a `mut`
+parameter (any other parameter can't change, so `old` would be the
+same value and is refused with that reason). Its argument is a name,
+not an expression: `old(account).balance`, not `old(account.balance)`,
+so it is clear which value is kept.
+
+```fastc
+# Proposed syntax (ADR 0128): not implemented, not checked by any compiler.
+
+fn withdraw(account: mut Account, amount: int)
+    requires amount > 0
+    requires account.balance - amount >= -account.limit
+    ensures account.balance == old(account).balance - amount
+    ensures account.limit == old(account).limit
+{
+    account = account with (balance: account.balance - amount)
+}
+```
+
+- **Proved:** if every clause that reads `old(x)` is proved, nothing is
+  kept and nothing is copied.
+- **Checked:** the function keeps, on entry, only what the checked
+  clauses read: the fields `old(x).f` they name, each a plain value
+  copied once; a whole `old(x)` (an array, a string, a record compared
+  whole) is kept as Fastc keeps any value, by sharing it (one reference
+  count, ADR 0067) and copying only if the body changes it in place.
+  The cost is listed in `fastc explain contracts`.
+- **Facts:** a caller holds `ensures` clauses with `old(x)` as facts
+  about the variable after the call in terms of its value before.
+- **Failing functions:** on failure no `ensures` is checked, so what was
+  kept is released without being read.
+
 ### 5. Record rules (`where`)
 
 A `where` clause holds for every value of the type. It is proved or
@@ -283,7 +318,7 @@ that becomes proved only removes a check.
 | Slice | Content | Done when |
 |---|---|---|
 | K1 | `requires`: parsing (and the self-host parser port), the purity check, prove/refuse/check at calls, entry checks for function values and entry points, body facts feeding ADR 0012/0118, `fastc explain contracts`, formatter, docs, symbols, LSP hover, VS Code grammar, agent guide | Golden tests for each outcome (proved, refused, checked and broken, at 1 and many call sites), the bounds and overflow checks removed in `bench/loops` measured, a security review |
-| K2 | `ensures` and the facts callers gain, `extern` ensures checked on return | Golden tests including failing functions and `mut` parameters, a security review |
+| K2 | `ensures`, `old(x)` on `mut` parameters, the facts callers gain, `extern` ensures checked on return | Golden tests including failing functions, `mut` parameters, `old` of a field, of a whole array changed in place (one copy, leak-free under the debug tracker) and of a proved clause (nothing kept); a security review |
 | K3 | Record `where` rules, decoding errors, `sealed` interplay | Golden tests for every way a value is made or changed |
 | K4 | Contracts on std functions where they remove checks or document rules (array access forms, std.par `chunk:`/`threads:`) | `fastc docs` shows them; no behaviour change except earlier errors |
 
@@ -326,13 +361,11 @@ Each slice is experimental first (ADR 0070) and is listed in
 
 ## Open questions for the owner
 
-1. `old(x)` in `ensures` (a `mut` parameter's value before the call):
-   needed for `ensures balance == old(balance) - amount` on a `mut`
-   parameter. It costs a copy when checked. Add in K2, or later?
+1. Decided 2026-12-21 (owner): `old(x)` is in, in K2 (section 4a).
 2. Should `--require-proved` also be a `fastc.toml` setting for CI, or
    stay a command-line flag only?
-3. Decimal money types (`decimal[18, 2]`) are not part of this ADR;
-   contracts on them wait for their own ADR.
+3. Decimal money types are ADR 0086's; its Revision 2 says how
+   contracts read them (decimal comparisons in clauses, decimal facts).
 
 ## Consequences
 
