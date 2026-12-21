@@ -1,0 +1,3 @@
+error: a copy of a generic function here has a value whose type is too large: more than 10000 parts
+help: name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array
+(no other errors)

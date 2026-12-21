@@ -277,6 +277,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     let baseline = c.diags.len();
     let mut fns = loop {
         let _round = crate::profile::phase("check.bodies");
+        crate::types::sizes_reset();
         c.grew = false;
         c.diags.truncate(baseline);
         c.diagnostic_files.truncate(baseline);
@@ -347,6 +348,13 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         let derive = c.derive();
         let base = templates.len();
         let fns = match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls, derive.as_ref()) {
+            Ok(_) if crate::types::take_too_large() => {
+                let (module, span) = declarations.first().map_or((0, Default::default()), |&(m, f)| (m, f.name_span));
+                c.current_module = module;
+                c.err(span, format!("a copy of a generic function here has a value whose type is too large: more than {} parts", crate::types::TYPE_PARTS_LIMIT),
+                    "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array");
+                return Err(module_diagnostics(c));
+            }
             Ok(mut fns) => {
                 c.refuse_kept_unit(&fns, base);
                 if !c.diags.is_empty() {

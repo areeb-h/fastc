@@ -1,0 +1,27 @@
+# A value's type may have at most 10,000 parts. A value paired with
+# itself again and again doubles its type each time, and a tuple of many
+# large values, or a generic function's result naming its type parameter
+# many times, adds them up: each is refused where it is made, once.
+fn pair[T](x: T) -> (T, T) = (x, x)
+
+fn four[T](x: T) -> (T, T, T, T) = (x, x, x, x)
+
+fn main() {
+    t0 = (1, 1)
+    t1 = (t0, t0)
+    t2 = (t1, t1)
+    t3 = (t2, t2)
+    t4 = (t3, t3)
+    t5 = (t4, t4)
+    t6 = (t5, t5)
+    t7 = (t6, t6)
+    t8 = (t7, t7)
+    t9 = (t8, t8)
+    t10 = (t9, t9)
+    t11 = (t10, t10)
+    t12 = (t11, t11)
+    wide = (t9, t9, t9, t9, t9, t9)
+    copied = four(t10)
+    paired = pair(pair(t10))
+    print(t12 == t12, wide == wide, copied == copied, paired == paired)
+}

@@ -205,6 +205,22 @@ export fn kids(t: Types, id: int) -> [int] {
 
 export fn param_of(t: Types, id: int) -> TyParam = t.params[t.nodes[id].a]
 
+# types.rs's `type_parts`: type `id`'s parts, written out as a tree,
+# counted up to `limit + 1`.
+export fn parts_upto(t: Types, id: int, limit: int) -> int {
+    mut seen = 0
+    mut todo = [id]
+    while todo.count() > 0 and seen <= limit {
+        seen += 1
+        top = todo.pop()
+        k = kind(t, top)
+        if k == KArray or k == KOpt or k == KBlock or k == KMap or k == KTuple or k == KErrs or k == KFail or k == KFn or k == KRecord or k == KSum or k == KHandle {
+            todo.append(kids(t, top))
+        }
+    }
+    seen
+}
+
 export fn is_user(t: Types, id: int) -> bool {
     k = t.nodes[id].kind
     k == KRecord or k == KSum

@@ -14,7 +14,7 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named, missing_bounds, bound_help}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -195,7 +195,10 @@ type B(
     stmt_end: int,
     wild: int,
     # lib.rs's `grew`: an inferred error set grew in this round.
-    grew: bool
+    grew: bool,
+    # types.rs's `Sizes.seen`: the parts of the types of every value this
+    # round has checked.
+    parts_seen: int
 )
 
 # A lambda's errors (lib.rs's `LambdaErrs`): `on` when its function
@@ -2299,12 +2302,106 @@ fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     v
 }
 
+# types.rs's `TYPE_PARTS_LIMIT`: the most parts a value's type may have,
+# and the most values a value holds in place.
+fn type_parts_limit() -> int = 10000
+
+# types.rs's `PROGRAM_TYPE_PARTS`: the most parts the types of all the
+# values one round checks may have together.
+fn program_type_parts() -> int = 1000000
+
+# types.rs's `count_slots`: takes the slots a value of type `ty` holds in
+# place from `left`; false once it runs out.
+fn slots_fit(b: B, t: mut Types, ty: int, left: mut int) -> bool {
+    if left == 0 {
+        return false
+    }
+    left -= 1
+    k = kind(t, ty)
+    if k == KOpt {
+        return slots_fit(b, t, kids(t, ty)[0], left)
+    }
+    if k == KTuple {
+        for x in kids(t, ty) {
+            if not slots_fit(b, t, x, left) {
+                return false
+            }
+        }
+        return true
+    }
+    if k == KRecord or k == KSum {
+        mut most = left
+        for tag in 0..b.col.types[t.nodes[ty].a].variants.count() {
+            mut l = left
+            for f in fields_of_tag(b, t, ty, tag) {
+                if not slots_fit(b, t, f.ty, l) {
+                    return false
+                }
+            }
+            if l < most {
+                most = l
+            }
+        }
+        left = most
+    }
+    true
+}
+
 # expr.rs's `expr_any`: a value, or the result of a call that can fail
 # (for `?` and `catch`). Function values hoisted while checking it are
-# bound first.
+# bound first. Past the round's budget for types, nothing more is
+# checked.
 fn expr_any(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    if b.parts_seen > program_type_parts() {
+        return broken(b)
+    }
     mark = b.hoisted.count()
     v = expr_unhoisted(b, t, id, expected)
+    vt = ty_of(b, v)
+    size = parts_upto(t, vt, type_parts_limit())
+    n = node(b, id)
+    if size > type_parts_limit() {
+        b.hoisted.truncate(mark)
+        report(
+            b,
+            n.start,
+            n.end,
+            "this value's type is too large: it has more than {type_parts_limit()} parts",
+            "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array"
+        )
+        return broken(b)
+    }
+    vk = kind(t, vt)
+    mut room = type_parts_limit()
+    if (vk == KRecord or vk == KSum or vk == KTuple or vk == KOpt) and not slots_fit(
+        b,
+        t,
+        vt,
+        room
+    ) {
+        b.hoisted.truncate(mark)
+        report(
+            b,
+            n.start,
+            n.end,
+            "this value is too large: the records, tuples and optionals in it hold more than {type_parts_limit()} values in place",
+            "hold the repeated part in an array, or split the record: each copy of it is copied whole"
+        )
+        return broken(b)
+    }
+    before = b.parts_seen
+    b.parts_seen += size
+    if before <= program_type_parts() and b.parts_seen > program_type_parts() {
+        b.hoisted.truncate(mark)
+        report(
+            b,
+            n.start,
+            n.end,
+            "this program's values have too large types: together more than {program_type_parts()} parts",
+            "name large tuple types with record types, `type Pair(a: …, b: …)`: a value holds its type whole each time it is used"
+        )
+        return broken(b)
+    }
     if b.hoisted.count() == mark {
         return v
     }
@@ -6044,7 +6141,7 @@ export fn check_bodies(
 ) -> (Bodies, [Diag]) {
     mut b = B(
         c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [], lambda_errs: [], hoisted: [], instances: [],
-        index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0, grew: false
+        index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0, grew: false, parts_seen: 0
     )
     # lib.rs's `bodies`: rounds until no inferred error set grows, each
     # from the declarations' diagnostics and a new tree; the copies of
@@ -6053,6 +6150,7 @@ export fn check_bodies(
     mut fns: [HFn] = []
     while true {
         b.grew = false
+        b.parts_seen = 0
         b.c.diags.truncate(baseline)
         b.nodes = []
         b.hkids = []

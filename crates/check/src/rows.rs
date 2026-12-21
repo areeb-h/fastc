@@ -84,6 +84,9 @@ impl Checker<'_> {
                     }
                     out.push(v);
                 }
+                if crate::types::tuple_too_large(out.iter().map(|v| &v.ty)) {
+                    return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+                }
                 let ty = Ty::Tuple(out.iter().map(|v| v.ty.clone()).collect());
                 HExpr { kind: HExprKind::Tuple(out), ty }
             }

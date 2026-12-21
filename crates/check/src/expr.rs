@@ -48,8 +48,32 @@ impl Checker<'_> {
 
     /// A value, or the result of a call that can fail (for `?` and `catch`).
     pub(crate) fn expr_any(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
+        // Past the round's budget for types, nothing more is checked: one
+        // refusal was reported.
+        if types::past_program_parts() {
+            return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+        }
         let mark = cx.hoisted.len();
         let v = self.expr_unhoisted(cx, e, expected);
+        let parts = types::type_parts(&v.ty, types::TYPE_PARTS_LIMIT);
+        if types::take_too_large() || parts > types::TYPE_PARTS_LIMIT {
+            cx.hoisted.truncate(mark);
+            self.err(e.span, format!("this value's type is too large: it has more than {} parts", types::TYPE_PARTS_LIMIT),
+                "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array");
+            return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+        }
+        if matches!(v.ty, Ty::Record(_) | Ty::Sum(_) | Ty::Tuple(_) | Ty::Opt(_)) && types::value_too_large(&self.types, &v.ty) {
+            cx.hoisted.truncate(mark);
+            self.err(e.span, format!("this value is too large: the records, tuples and optionals in it hold more than {} values in place", types::TYPE_PARTS_LIMIT),
+                "hold the repeated part in an array, or split the record: each copy of it is copied whole");
+            return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+        }
+        if types::count_parts(parts) {
+            cx.hoisted.truncate(mark);
+            self.err(e.span, format!("this program's values have too large types: together more than {} parts", types::PROGRAM_TYPE_PARTS),
+                "name large tuple types with record types, `type Pair(a: …, b: …)`: a value holds its type whole each time it is used");
+            return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+        }
         if cx.hoisted.len() == mark {
             return v;
         }
@@ -250,6 +274,9 @@ impl Checker<'_> {
                         self.err(it.span, "this returns nothing, so it can't be part of a tuple", "");
                     }
                     out.push(v);
+                }
+                if types::tuple_too_large(out.iter().map(|v| &v.ty)) {
+                    return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
                 }
                 let ty = Ty::Tuple(out.iter().map(|v| v.ty.clone()).collect());
                 (HExprKind::Tuple(out), ty)

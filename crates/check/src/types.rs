@@ -367,6 +367,150 @@ pub(crate) fn held_by_value(t: &Ty) -> Vec<usize> {
     }
 }
 
+/// The most parts (nodes) a value's type may have. A tuple, a map, a
+/// function type or a generic type's arguments hold their parts' types
+/// whole, so a value paired with itself again and again (`t = (t, t)`,
+/// or a generic `pair(pair(…))`) doubles its type each time; past this
+/// the checker refuses it, before making it.
+pub(crate) const TYPE_PARTS_LIMIT: usize = 10_000;
+
+/// The most parts the types of all the values one round of checking
+/// meets may have together. Each value holds its type whole, so a large
+/// type used on many lines costs its size on each; past this the checker
+/// refuses the program, and checks nothing more.
+pub(crate) const PROGRAM_TYPE_PARTS: usize = 1_000_000;
+
+/// What the checker has counted of types' sizes on this thread, for this
+/// round of checking: a type too large met where no diagnostic can be
+/// written (a substitution), and the parts of every value's type so far.
+#[derive(Default)]
+struct Sizes {
+    too_large: bool,
+    seen: usize,
+}
+
+thread_local! {
+    static SIZES: std::cell::RefCell<Sizes> = std::cell::RefCell::new(Sizes::default());
+}
+
+/// Starts a round of checking.
+pub(crate) fn sizes_reset() {
+    SIZES.with(|s| *s.borrow_mut() = Sizes::default());
+}
+
+/// Notes a type that would have been too large; it was not made.
+pub(crate) fn note_too_large() {
+    SIZES.with(|s| s.borrow_mut().too_large = true);
+}
+
+/// Whether a type too large was noted since this was last asked.
+pub(crate) fn take_too_large() -> bool {
+    SIZES.with(|s| std::mem::take(&mut s.borrow_mut().too_large))
+}
+
+/// Counts `parts` more of the round's values' type parts; whether that
+/// took the round past `PROGRAM_TYPE_PARTS`, which happens once.
+pub(crate) fn count_parts(parts: usize) -> bool {
+    SIZES.with(|s| {
+        let mut s = s.borrow_mut();
+        let before = s.seen;
+        s.seen = s.seen.saturating_add(parts);
+        before <= PROGRAM_TYPE_PARTS && s.seen > PROGRAM_TYPE_PARTS
+    })
+}
+
+/// Whether the round is past `PROGRAM_TYPE_PARTS`.
+pub(crate) fn past_program_parts() -> bool {
+    SIZES.with(|s| s.borrow().seen > PROGRAM_TYPE_PARTS)
+}
+
+/// Takes one part of `t` from `left`; then each of its own parts. False
+/// once `left` runs out: `t` has more parts than `left` held.
+pub(crate) fn count_type(t: &Ty, left: &mut usize) -> bool {
+    if *left == 0 {
+        return false;
+    }
+    *left -= 1;
+    match t {
+        Ty::Array(x) | Ty::Opt(x) | Ty::Block(x) => count_type(x, left),
+        Ty::Map(k, v) => count_type(k, left) && count_type(v, left),
+        Ty::Tuple(xs) | Ty::Errs(xs) => xs.iter().all(|x| count_type(x, left)),
+        Ty::Fail(x, es) => count_type(x, left) && es.iter().all(|e| count_type(e, left)),
+        Ty::Fn(ps, r) => ps.iter().all(|p| count_type(p, left)) && count_type(r, left),
+        Ty::Record(r) | Ty::Sum(r) | Ty::Handle(r) => r.args.iter().all(|a| count_type(a, left)),
+        _ => true,
+    }
+}
+
+/// `t`'s parts, counted up to `limit + 1`.
+pub(crate) fn type_parts(t: &Ty, limit: usize) -> usize {
+    let mut left = limit + 1;
+    count_type(t, &mut left);
+    limit + 1 - left
+}
+
+/// Whether a tuple of `items` would have more than `TYPE_PARTS_LIMIT`
+/// parts, counted before it is made; noted if so.
+pub(crate) fn tuple_too_large<'t>(items: impl IntoIterator<Item = &'t Ty>) -> bool {
+    let mut left = TYPE_PARTS_LIMIT;
+    let fits = items.into_iter().all(|t| count_type(t, &mut left));
+    if !fits || left == 0 {
+        note_too_large();
+        return true;
+    }
+    false
+}
+
+/// The type arguments a record's or sum's field types are read with, and
+/// those of the type around it, for the type parameters they mention.
+struct Args<'t> {
+    args: &'t [Ty],
+    outer: Option<&'t Args<'t>>,
+}
+
+/// Takes the slots a value of type `t` holds in place from `left`: one for
+/// each number, flag, reference or other value held whole, and the fields
+/// of the records, variants, tuples and optionals it holds by value, in
+/// the largest variant of a sum. False once `left` runs out.
+fn count_slots(types: &[HType], t: &Ty, args: Option<&Args<'_>>, left: &mut usize) -> bool {
+    if let (Ty::Param(p), Some(a)) = (t, args) {
+        if let Some(bound) = a.args.get(p.index) {
+            return count_slots(types, bound, a.outer, left);
+        }
+    }
+    if *left == 0 {
+        return false;
+    }
+    *left -= 1;
+    match t {
+        Ty::Opt(x) => count_slots(types, x, args, left),
+        Ty::Tuple(xs) => xs.iter().all(|x| count_slots(types, x, args, left)),
+        Ty::Record(r) | Ty::Sum(r) => {
+            let Some(ty) = types.get(r.id) else { return true };
+            let inner = Args { args: &r.args, outer: args };
+            let mut most = *left;
+            for v in &ty.variants {
+                let mut l = *left;
+                if !v.fields.iter().all(|(_, f)| count_slots(types, f, Some(&inner), &mut l)) {
+                    return false;
+                }
+                most = most.min(l);
+            }
+            *left = most;
+            true
+        }
+        _ => true,
+    }
+}
+
+/// Whether a value of type `t` holds more than `TYPE_PARTS_LIMIT` slots in
+/// place (see `count_slots`): a record of two of another, nested again
+/// and again, doubles its C size each time.
+pub(crate) fn value_too_large(types: &[HType], t: &Ty) -> bool {
+    let mut left = TYPE_PARTS_LIMIT;
+    !count_slots(types, t, None, &mut left)
+}
+
 /// A type that can stand where a set of errors is expected: a record, a
 /// sum, a set, a type parameter passing one on, or an error already
 /// reported.

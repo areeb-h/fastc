@@ -1,0 +1,6 @@
+error: this value's type is too large: it has more than 10000 parts
+error: this value's type is too large: it has more than 10000 parts
+error: this value's type is too large: it has more than 10000 parts
+error: this value's type is too large: it has more than 10000 parts
+help: name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array
+(no other errors)

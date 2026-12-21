@@ -1,0 +1,3 @@
+error: this program's values have too large types: together more than 1000000 parts
+help: name large tuple types with record types, `type Pair(a: …, b: …)`: a value holds its type whole each time it is used
+(no other errors)

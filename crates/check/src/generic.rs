@@ -148,9 +148,44 @@ pub(crate) fn unbound(pattern: &Ty, binding: &[Option<Ty>]) -> bool {
 }
 
 /// `t` with each type parameter bound in `binding` replaced; unbound ones
-/// stay as they are.
+/// stay as they are. One that would have more than `TYPE_PARTS_LIMIT`
+/// parts is not made: it is the error type, noted for the checker to
+/// report (`types::take_too_large`).
 pub(crate) fn subst(t: &Ty, binding: &[Option<Ty>]) -> Ty {
-    let s = |t: &Ty| subst(t, binding);
+    let mut left = crate::types::TYPE_PARTS_LIMIT;
+    if !subst_fits(t, binding, &mut left) {
+        crate::types::note_too_large();
+        return Ty::Error;
+    }
+    replaced(t, binding)
+}
+
+/// Takes the parts `t` would have once substituted from `left`; false once
+/// it runs out.
+fn subst_fits(t: &Ty, binding: &[Option<Ty>], left: &mut usize) -> bool {
+    let fits = |t: &Ty, left: &mut usize| subst_fits(t, binding, left);
+    if let Ty::Param(p) = t {
+        if let Some(Some(b)) = binding.get(p.index) {
+            return crate::types::count_type(b, left);
+        }
+    }
+    if *left == 0 {
+        return false;
+    }
+    *left -= 1;
+    match t {
+        Ty::Array(x) | Ty::Opt(x) | Ty::Block(x) => fits(x, left),
+        Ty::Map(k, v) => fits(k, left) && fits(v, left),
+        Ty::Tuple(xs) | Ty::Errs(xs) => xs.iter().all(|x| fits(x, left)),
+        Ty::Fail(x, es) => fits(x, left) && es.iter().all(|e| fits(e, left)),
+        Ty::Fn(ps, r) => ps.iter().all(|p| fits(p, left)) && fits(r, left),
+        Ty::Record(r) | Ty::Sum(r) | Ty::Handle(r) => r.args.iter().all(|a| fits(a, left)),
+        _ => true,
+    }
+}
+
+fn replaced(t: &Ty, binding: &[Option<Ty>]) -> Ty {
+    let s = |t: &Ty| replaced(t, binding);
     match t {
         Ty::Param(p) => binding.get(p.index).cloned().flatten().unwrap_or_else(|| t.clone()),
         Ty::Array(x) => Ty::Array(Box::new(s(x))),

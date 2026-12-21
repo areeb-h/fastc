@@ -242,6 +242,11 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
         let base = templates.len();
         match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls, None) {
+            Ok(_) if types::take_too_large() => {
+                c.err(prog.fns.get(main).map(|f| f.name_span).unwrap_or_default(), format!("a copy of a generic function here has a value whose type is too large: more than {} parts", types::TYPE_PARTS_LIMIT),
+                    "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array");
+                Vec::new()
+            }
             Ok(mut fns) => {
                 c.refuse_kept_unit(&fns, base);
                 generic::concrete_types(&mut fns, &mut c.types);
@@ -764,6 +769,7 @@ impl<'a> Checker<'a> {
         let baseline = self.diags.len();
         loop {
             let _round = profile::phase("check.bodies");
+            types::sizes_reset();
             self.grew = false;
             self.diags.truncate(baseline);
             self.diagnostic_files.truncate(baseline);
