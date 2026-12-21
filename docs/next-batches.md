@@ -239,6 +239,23 @@ usual.
 | 10.4 | A security fix policy. SECURITY.md fixes only the latest release. Decide whether fixes are backported for a stated period (for example the previous minor release for 90 days) and how advisories are published | SECURITY.md states the policy; the release workflow can build a patch from a maintenance branch |
 | 10.5 | Independent review before 1.0: an outside audit of the runtime C, the C the compiler emits (undefined behaviour under optimization, omitted checks) and the std modules in section 8 | A scope document; findings fixed or recorded; the report summarized publicly after fixes ship |
 | 10.6 | Capability security (docs/security-roadmap.md phase 4): infer what authority a program needs (files, network, environment, processes, databases), check it against a declared policy, and enforce it with Landlock and seccomp on Linux. Shares its effect inference with B9 9.2's effect classes | An ADR; `fastc explain authority app.fc` (the roadmap's name); a policy in `fastc.toml` refused when the program needs more; a sandboxed run refusing an undeclared file read and network connect |
+| 10.7 | Every check accounted for ([ADR 0129](adr/0129-check-report-and-certificates.md), proposed): `fastc explain checks` lists every run-time check in a program, removed (with the rule and facts) or kept (with the missing fact and the source change that would remove it); every removal carries a certificate that a small separate checker (`crates/certify`) re-proves, and the emitter omits only accepted checks | ADR 0129's slices C0–C5, each with its own done-when; C0 and C1 first, since they change no generated code |
+
+## B11. Builds tuned by a profile (owner decision 2026-12-21)
+
+Profile-guided optimization lets GCC and Clang make their inlining,
+branch layout and code placement choices from a real run instead of
+guesses. Fastc already hands those choices to the C compiler, so this
+tunes the program with no change to Fastc's semantics, checks or
+generated C. It is the measured alternative to a learned model choosing
+optimizations (ADR 0129, *Alternatives considered*). The gain is not
+known for Fastc programs; 11.1 measures it before anything is
+documented as faster.
+
+| # | Item | Done when |
+| --- | --- | --- |
+| 11.1 | PGO builds. `fastc build app.fc --profile-generate DIR` builds an instrumented binary (GCC `-fprofile-generate=DIR -fprofile-update=atomic`, so std.par threads and `serve_workers` processes count correctly; Clang `-fprofile-instr-generate`); running it writes the profile, including servers stopped by SIGTERM, which must reach the exit path that writes it. `fastc build app.fc --profile-use DIR` rebuilds with it (GCC `-fprofile-use=DIR`; Clang `-fprofile-instr-use` after `llvm-profdata merge`, refused with a message if `llvm-profdata` is missing). Release mode only; refused with `--debug` and `--fast`. The profile's hash joins the build cache key and the artifact identity (`crates/cli/src/artifact_identity.rs`), so the same source and profile give the same binary. A profile from different source warns, naming that it is stale, and the build goes on: GCC treats `-Wcoverage-mismatch` as an error by default, so the driver passes `-Wno-error=coverage-mismatch` and reports the warning itself. DIR is passed inside one argument (`-fprofile-use=DIR`), never through a shell (security guidelines section 4; the driver's C invocation is a section 8 path, so this needs a security review) | Golden suite outputs identical with and without a profile under GCC and Clang; a benchmark of `bench/` programs and one HTTP service, 30 runs each, with and without a profile, reported whatever it shows; the stale-profile warning and the refusals tested; `fastc build --help`, the agent guide and the website's build page updated; security review |
+| 11.2 | std.par cutoffs from measured time. Today a call goes parallel at `FC_PAR_MAP_CUTOFF` (8192) items unless `chunk:` is given. With 11.1's profile, or a separate `fastc build --par-profile`, record each call site's time per item and choose its cutoff from that, written into the build as constants. Results don't depend on the cutoff (ADR 0117), so only speed changes | A benchmark where the measured cutoff beats the fixed one, and one where it matches it; outputs identical at every thread count; ADR 0117 amended |
 
 ## Order
 
@@ -254,6 +271,6 @@ and settlement dates); (2) formats: std.xml, `std.encoding` (9.14);
 (5) integration: ISO 20022 and protocol packages (9.4, 9.11);
 (6) operations: ledger, reconciliation, audit (9.6–9.8, 9.15);
 (7) workflows and risk analytics (9.10, 9.13). B10 runs beside B9: 10.1 and 10.4 first, since they
-need no language change; 10.6 with 9.2's effect classes; 10.5 before 1.0. The compiler work each
+need no language change; 10.6 with 9.2's effect classes; 10.5 before 1.0; 10.7 (ADR 0129) C0 and C1 any time, C2 before ADR 0128's contracts remove checks. B11 any time: it changes no semantics. The compiler work each
 layer needs is listed in
 [research/banking-language-gaps.md](research/banking-language-gaps.md).

@@ -204,7 +204,7 @@ Fastc sources:
    - *Cost:* low to medium.
    - *Risk:* a clause the prover cannot prove is checked at run time, so the documentation must not call it "proved"; `fastc explain contracts` says which is which.
    - *Agent value:* agents get a place to write intent that `check --json-v1` can surface and that `symbols --calls` can report, next to today's "callee contracts" (types and failures only) [F:quickstart].
-4. **Untrusted producers with a small trusted re-checker** (Rattle's pattern: "the borrow checker and proof generator are not trusted, since AnTT checks their output").
+4. **Untrusted producers with a small trusted re-checker** (Rattle's pattern: "the borrow checker and proof generator are not trusted, since AnTT checks their output"). *Now proposed as [ADR 0129](../adr/0129-check-report-and-certificates.md), with a report of every check a program keeps (2026-12-21).*
    - *Design:* emit each elided check's justification as a certificate, e.g. through `fastc explain resources --facts` or a new `--facts-json`. A small, separately written checker re-validates it. Today's debug-build verification is a dynamic version of this.
    - *Extends:* `crates/nir`'s "checked facts (range steps, bounds, every array released once)" [F:ADR0096], [F:AGENTS], and ADR 0032's independent oracle.
    - *Cost:* medium to high.
