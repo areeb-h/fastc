@@ -2319,7 +2319,7 @@ fn type_parts_limit() -> int = 10000
 # values one round checks may have together.
 fn program_type_parts() -> int = 1000000
 
-# `value_too_large` with the bodies' own memo (`slots`).
+# `value_too_large` with the memo carried from the declarations (`slots`).
 fn b_too_large(b: mut B, t: Types, ty: int) -> bool {
     types = b.col.types
     mut memo = b.slots
@@ -6110,7 +6110,7 @@ export fn check_bodies(
 ) -> (Bodies, [Diag]) {
     mut b = B(
         c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [], lambda_errs: [], hoisted: [], instances: [],
-        index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0, grew: false, parts_seen: 0
+        index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0, grew: false, parts_seen: 0, slots: c.slots
     )
     # lib.rs's `bodies`: rounds until no inferred error set grows, each
     # from the declarations' diagnostics and a new tree; the copies of

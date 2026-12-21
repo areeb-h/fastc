@@ -1,6 +1,7 @@
 //! Declarations naming one another thousands deep are checked in time in
 //! proportion to their number: each declaration's size is counted once,
-//! with lists rather than recursion as deep as the chain.
+//! with lists rather than recursion as deep as the chain, and every type
+//! too large is refused in one pass.
 use std::time::{Duration, Instant};
 
 use fastc_check::check;
@@ -26,18 +27,29 @@ fn chain(depth: usize, uses: usize, generic: bool) -> String {
     s
 }
 
-fn checks_quickly(source: String) {
+/// Checks `source` on a small stack, in well under 20 seconds, and gives
+/// the errors' messages.
+fn check_quickly(source: String) -> Vec<String> {
     // A small stack: nothing may recurse as deep as the chain.
-    let took = std::thread::Builder::new().stack_size(4 << 20).spawn(move || {
+    let (took, messages) = std::thread::Builder::new().stack_size(4 << 20).spawn(move || {
         let (ast, errors) = parse(&source);
         assert!(errors.is_empty(), "{errors:?}");
         let started = Instant::now();
-        check(&ast, &SourceFile::new("deep.fc", source.clone())).expect("the chain checks");
-        started.elapsed()
+        let messages = match check(&ast, &SourceFile::new("deep.fc", source.clone())) {
+            Ok(_) => Vec::new(),
+            Err(ds) => ds.into_iter().map(|d| d.message).collect(),
+        };
+        (started.elapsed(), messages)
     }).unwrap().join().unwrap();
     // Linear work takes well under a second, even in a debug build;
-    // work quadratic in the 10,000 declarations takes minutes.
+    // work quadratic in the thousands of declarations takes minutes.
     assert!(took < Duration::from_secs(20), "checking took {took:?}");
+    messages
+}
+
+fn checks_quickly(source: String) {
+    let messages = check_quickly(source);
+    assert!(messages.is_empty(), "{messages:?}");
 }
 
 #[test]
@@ -48,4 +60,40 @@ fn ten_thousand_declarations_holding_arrays_of_the_one_before_check_quickly() {
 #[test]
 fn a_generic_type_around_the_chain_checks_quickly() {
     checks_quickly(chain(10_000, 200, true));
+}
+
+/// `B10` of 4095 values in place, then `count` records each holding three
+/// of it, too large, and an array of the one before.
+fn rounds(count: usize) -> String {
+    let mut s = String::from("type B0(a: int, b: int)\n");
+    for k in 1..=10 {
+        s.push_str(&format!("type B{k}(a: B{}, b: B{})\n", k - 1, k - 1));
+    }
+    s.push_str("type R0(x: B10, y: B10, z: B10)\n");
+    for k in 1..count {
+        s.push_str(&format!("type R{k}(p: [R{}], x: B10, y: B10, z: B10)\n", k - 1));
+    }
+    s.push_str("fn main() {\n    print(1)\n}\n");
+    s
+}
+
+#[test]
+fn eight_thousand_too_large_declarations_are_refused_in_one_pass() {
+    let messages = check_quickly(rounds(8000));
+    assert!(!messages.is_empty());
+    assert!(messages.iter().all(|m| m.starts_with("a value of `R") && m.contains("too large")), "{messages:?}");
+    assert!(messages[0].starts_with("a value of `R0` "), "{messages:?}");
+}
+
+#[test]
+fn a_type_argument_growing_around_ten_thousand_declarations_is_refused() {
+    let mut s = String::new();
+    for k in 0..10_000 {
+        let next = if k == 9_999 { "G0[T?]".to_string() } else { format!("G{}[T]", k + 1) };
+        s.push_str(&format!("type G{k}[T](v: T, a: [{next}])\n"));
+    }
+    s.push_str("fn main() {\n    print(1)\n}\n");
+    let messages = check_quickly(s);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].starts_with("`G9999` holds `G0[T?]`"), "{messages:?}");
 }
