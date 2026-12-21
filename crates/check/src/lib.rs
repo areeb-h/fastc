@@ -249,6 +249,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
                     "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array");
                 Vec::new()
             }
+            Ok(fns) if c.refuse_large_copies(&fns[base.min(fns.len())..], prog.fns.get(main).map(|f| f.name_span).unwrap_or_default()) => Vec::new(),
             Ok(mut fns) => {
                 c.refuse_kept_unit(&fns, base);
                 generic::concrete_types(&mut fns, &mut c.types);

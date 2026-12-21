@@ -1,0 +1,23 @@
+# A copy of a generic function for its type arguments may not make a
+# value too large: `wrap`'s copy for `B10` holds three of it in `A`.
+type B0(a: int, b: int)
+type B1(a: B0, b: B0)
+type B2(a: B1, b: B1)
+type B3(a: B2, b: B2)
+type B4(a: B3, b: B3)
+type B5(a: B4, b: B4)
+type B6(a: B5, b: B5)
+type B7(a: B6, b: B6)
+type B8(a: B7, b: B7)
+type B9(a: B8, b: B8)
+type B10(a: B9, b: B9)
+type A[T](x: T, y: T, z: T)
+fn wrap[T](b: T) -> int {
+    p = A(x: b, y: b, z: b)
+    xs = [p, p]
+    return xs.count()
+}
+fn mk(n: int) -> B10 = mk(n)
+fn main() {
+    print(wrap(mk(1)))
+}

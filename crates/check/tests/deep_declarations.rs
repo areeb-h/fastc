@@ -97,3 +97,29 @@ fn a_type_argument_growing_around_ten_thousand_declarations_is_refused() {
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(messages[0].starts_with("`G9999` holds `G0[T?]`"), "{messages:?}");
 }
+
+/// `n` generic types, each holding arrays of the next with one type
+/// argument grown by a tuple, `params` arguments in all: the types the
+/// first names, behind arrays, have arguments of every size up to `n`.
+fn growing_arguments(n: usize, params: usize) -> String {
+    let names: Vec<String> = (0..params).map(|p| format!("A{p}")).collect();
+    let all = names.join(", ");
+    let mut s = String::new();
+    for i in 0..n {
+        let fields: Vec<String> = (0..params).map(|p| {
+            let args: Vec<String> = names.iter().enumerate().map(|(q, a)| if q == p { format!("({a}, int)") } else { a.clone() }).collect();
+            format!("f{p}: [T{}[{}]]", i + 1, args.join(", "))
+        }).collect();
+        s.push_str(&format!("type T{i}[{all}]({})\n", fields.join(", ")));
+    }
+    let last: Vec<String> = names.iter().map(|a| format!("v{a}: {a}")).collect();
+    s.push_str(&format!("type T{n}[{all}]({})\n", last.join(", ")));
+    s.push_str("fn main() {\n    print(1)\n}\n");
+    s
+}
+
+#[test]
+fn types_naming_others_with_growing_arguments_check_quickly() {
+    checks_quickly(growing_arguments(1600, 2));
+    checks_quickly(growing_arguments(150, 3));
+}

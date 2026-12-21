@@ -107,9 +107,8 @@ impl Checker<'_> {
             }
             sized.push((0, t.name_span));
         }
-        if self.diags.is_empty() {
-            self.refuse_too_large_types(0, &sized);
-        }
+        let report = self.diags.is_empty();
+        self.refuse_too_large_types(0, &sized, report, false);
     }
 
     /// Checks a new type or variant name: uppercase, and not taken.
@@ -560,10 +559,9 @@ impl Checker<'_> {
                 self.err(t.name_span, "type contains itself by value", "use an array for recursive storage");
             }
         }
-        if self.diags.is_empty() {
-            let sized: Vec<(usize, Span)> = decls.iter().map(|&(module, t)| (module, t.name_span)).collect();
-            self.refuse_too_large_types(0, &sized);
-        }
+        let sized: Vec<(usize, Span)> = decls.iter().map(|&(module, t)| (module, t.name_span)).collect();
+        let report = self.diags.is_empty();
+        self.refuse_too_large_types(0, &sized, report, true);
         // Invalid recursive records must not reach recursive map-key validation.
         if self.diags.is_empty() { self.check_map_keys(); }
     }

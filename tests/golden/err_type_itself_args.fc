@@ -1,0 +1,19 @@
+# A type holding a type argument in place passes on what it is given:
+# `X` holds `Y` through `W[Y]`, and `Y` holds `X`, so each contains
+# itself, in whichever order they are declared.
+type W[T](t: T)
+type X(w: W[Y])
+type Y(x: X)
+type Y2(x: X2)
+type X2(w: W[Y2])
+# Through an optional and a type of its own.
+type V[T](t: T, u: int)
+type P(v: V[Q], k: int)
+type Q(r: R)
+type R(p: P?)
+# Behind an array, or where the argument is not held in place, is fine.
+type A[T](items: [T])
+type Fine(a: A[Fine], w: [W[Fine]])
+fn main() {
+    print(1)
+}

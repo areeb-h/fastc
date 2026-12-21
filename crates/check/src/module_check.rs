@@ -355,6 +355,15 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                     "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array");
                 return Err(module_diagnostics(c));
             }
+            Ok(fns) if {
+                let (module, span) = declarations.first().map_or((0, Default::default()), |&(m, f)| (m, f.name_span));
+                let before = std::mem::replace(&mut c.current_module, module);
+                let refused = c.refuse_large_copies(&fns[base.min(fns.len())..], span);
+                if !refused {
+                    c.current_module = before;
+                }
+                refused
+            } => return Err(module_diagnostics(c)),
             Ok(mut fns) => {
                 c.refuse_kept_unit(&fns, base);
                 if !c.diags.is_empty() {
