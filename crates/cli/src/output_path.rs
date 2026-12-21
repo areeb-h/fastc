@@ -80,17 +80,20 @@ fn write_checked(dest: &Path, bytes: &[u8], before: &fs::Metadata) -> io::Result
 
 // `O_NOFOLLOW` where its value is known; elsewhere the identity check in
 // `write_checked` alone refuses a swapped path before anything is written.
-#[cfg(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64",
-    target_arch = "powerpc", target_arch = "powerpc64")))]
+#[cfg(all(any(target_os = "linux", target_os = "android"), any(target_arch = "arm",
+    target_arch = "aarch64", target_arch = "powerpc", target_arch = "powerpc64", target_arch = "m68k")))]
 const NO_FOLLOW: i32 = 0o100000;
-#[cfg(all(target_os = "linux", not(any(target_arch = "arm", target_arch = "aarch64",
-    target_arch = "powerpc", target_arch = "powerpc64"))))]
+#[cfg(all(any(target_os = "linux", target_os = "android"), not(any(target_arch = "arm",
+    target_arch = "aarch64", target_arch = "powerpc", target_arch = "powerpc64", target_arch = "m68k"))))]
 const NO_FOLLOW: i32 = 0o400000;
+#[cfg(any(target_os = "illumos", target_os = "solaris"))]
+const NO_FOLLOW: i32 = 0x20000;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd",
     target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
 const NO_FOLLOW: i32 = 0x100;
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos", target_os = "ios",
-    target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android", target_os = "illumos",
+    target_os = "solaris", target_os = "macos", target_os = "ios", target_os = "freebsd",
+    target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))))]
 const NO_FOLLOW: i32 = 0;
 
 #[cfg(all(test, unix))]
