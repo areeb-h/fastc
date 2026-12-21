@@ -1,0 +1,21 @@
+# A function value holds the values its lambda reads in place, so they
+# are held to the same limit as any value's.
+type B0(a: int, b: int)
+type B1(a: B0, b: B0)
+type B2(a: B1, b: B1)
+type B3(a: B2, b: B2)
+type B4(a: B3, b: B3)
+type B5(a: B4, b: B4)
+type B6(a: B5, b: B5)
+type B7(a: B6, b: B6)
+type B8(a: B7, b: B7)
+type B9(a: B8, b: B8)
+type B10(a: B9, b: B9)
+fn mk(n: int) -> B10 = mk(n)
+fn main() {
+    b1 = mk(1)
+    b2 = mk(2)
+    b3 = mk(3)
+    f: fn(int) -> int = x => x + b1.a.a.a.a.a.a.a.a.a.a.a + b2.a.a.a.a.a.a.a.a.a.a.a + b3.a.a.a.a.a.a.a.a.a.a.a
+    print(f(1))
+}

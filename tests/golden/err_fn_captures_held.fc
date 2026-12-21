@@ -1,0 +1,22 @@
+# A record holding two function values holds both lambdas' captures:
+# each fits, but together they do not.
+type B0(a: int, b: int)
+type B1(a: B0, b: B0)
+type B2(a: B1, b: B1)
+type B3(a: B2, b: B2)
+type B4(a: B3, b: B3)
+type B5(a: B4, b: B4)
+type B6(a: B5, b: B5)
+type B7(a: B6, b: B6)
+type B8(a: B7, b: B7)
+type B9(a: B8, b: B8)
+type B10(a: B9, b: B9)
+type H(f: fn(int) -> int, g: fn(int) -> int)
+fn mk(n: int) -> B10 = mk(n)
+fn main() {
+    b = mk(1)
+    c = mk(2)
+    f: fn(int) -> int = x => x + b.a.a.a.a.a.a.a.a.a.a.a + c.a.a.a.a.a.a.a.a.a.a.a
+    h = H(f: f, g: f)
+    print(h.f(1))
+}

@@ -1,0 +1,3 @@
+error: this function value captures too much: the values it reads hold more than 10000 values in place
+help: capture an array of the values instead, or pass them as parameters
+(no other errors)

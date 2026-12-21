@@ -7,12 +7,14 @@
 //! Every type in a value's type, behind an array or a map too, and each
 //! record's type arguments, is held to that. Each declaration is worked
 //! out once, in the order declarations need one another, as formulas in
-//! the slots of its type arguments (`Form`): its own slots, and the most
-//! slots of any type in it, behind arrays too (`deep`). A formula is the
-//! most of a few sums `c + m1·a1 + m2·a2 + …`, its numbers stopping just
-//! past the limit, so a type is measured in time in proportion to its
-//! size, whatever the declarations it names. Declarations naming one
-//! another through arrays are settled together, a few passes over them.
+//! the slots of its type arguments (`forms`): its own slots, and the most
+//! slots of any type in it, behind arrays too. A formula is the most of
+//! sums `c + m1·a1 + m2·a2 + …`, its numbers stopping just past the
+//! limit, so a type is measured in time in proportion to its size,
+//! whatever the declarations it names. Declarations naming one another
+//! through arrays are settled together (`settle`). A formula whose sums
+//! were merged may count more than there are; when it says too large, the
+//! type is counted exactly (`exact`) before it is refused.
 //!
 //! A declared type refused (`refused`) counts as one slot wherever it is
 //! named, so one refusal is not repeated by every type that names it.
@@ -21,109 +23,15 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
-use crate::types::TYPE_PARTS_LIMIT;
 
-/// Just past the limit: every number in a formula stops here.
-const OVER: u64 = TYPE_PARTS_LIMIT as u64 + 1;
+mod captures;
+mod exact;
+mod forms;
+mod settle;
 
-/// The most sums a formula keeps; past that they are merged into one
-/// taking each number's most, which counts no fewer slots.
-const PIECES: usize = 8;
+pub(crate) use captures::captured_too_much;
 
-/// The most passes over declarations naming one another through arrays;
-/// past that they are taken as too large.
-const PASSES: usize = 100;
-
-/// `c + m1·a1 + m2·a2 + …`, in the slots of the type arguments.
-type Piece = (u64, Vec<u64>);
-
-/// The most of its pieces: the slots of a type for its arguments' slots.
-#[derive(Clone, PartialEq, Debug)]
-struct Form(Vec<Piece>);
-
-fn konst(c: u64, k: usize) -> Form {
-    Form(vec![(c.min(OVER), vec![0; k])])
-}
-
-fn param(i: usize, k: usize) -> Form {
-    let mut m = vec![0; k];
-    if i < k {
-        m[i] = 1;
-    }
-    Form(vec![(0, m)])
-}
-
-/// Clamps, drops pieces another is at least everywhere, merges past
-/// `PIECES`, and sorts.
-fn norm(mut ps: Vec<Piece>, k: usize) -> Form {
-    for p in &mut ps {
-        p.0 = p.0.min(OVER);
-        p.1.iter_mut().for_each(|m| *m = (*m).min(OVER));
-    }
-    if ps.iter().any(|p| p.0 >= OVER) {
-        return konst(OVER, k);
-    }
-    ps.sort();
-    ps.dedup();
-    let covers = |p: &Piece, q: &Piece| p.0 >= q.0 && p.1.iter().zip(&q.1).all(|(a, b)| a >= b);
-    let kept: Vec<Piece> = ps.iter().enumerate()
-        .filter(|&(i, q)| !ps.iter().enumerate().any(|(j, p)| j != i && covers(p, q)))
-        .map(|(_, q)| q.clone()).collect();
-    if kept.len() > PIECES {
-        let mut one = (0, vec![0; k]);
-        for p in &kept {
-            one.0 = one.0.max(p.0);
-            one.1.iter_mut().zip(&p.1).for_each(|(a, b)| *a = (*a).max(*b));
-        }
-        return Form(vec![one]);
-    }
-    Form(kept)
-}
-
-fn add(a: &Form, b: &Form, k: usize) -> Form {
-    let mut ps = Vec::new();
-    for p in &a.0 {
-        for q in &b.0 {
-            ps.push((p.0.saturating_add(q.0), p.1.iter().zip(&q.1).map(|(x, y)| x.saturating_add(*y)).collect()));
-        }
-    }
-    norm(ps, k)
-}
-
-fn most(a: &Form, b: &Form, k: usize) -> Form {
-    norm(a.0.iter().chain(&b.0).cloned().collect(), k)
-}
-
-/// `f`, a declaration's formula, for arguments of the slots `args` give;
-/// an argument no piece multiplies may be missing.
-fn subst(f: &Form, args: &[Option<Form>], k: usize) -> Form {
-    let mut out: Option<Form> = None;
-    for (c, m) in &f.0 {
-        let mut sum = konst(*c, k);
-        for (i, &mi) in m.iter().enumerate().filter(|&(_, &mi)| mi > 0) {
-            let Some(Some(a)) = args.get(i) else { continue };
-            let scaled = Form(a.0.iter().map(|(ac, am)| (ac.saturating_mul(mi), am.iter().map(|x| x.saturating_mul(mi)).collect())).collect());
-            sum = add(&sum, &norm(scaled.0, k), k);
-        }
-        out = Some(match out {
-            Some(o) => most(&o, &sum, k),
-            None => sum,
-        });
-    }
-    out.unwrap_or_else(|| konst(0, k))
-}
-
-/// The slots `f` gives for arguments of `xs` slots.
-fn eval(f: &Form, xs: &[u64]) -> u64 {
-    f.0.iter().map(|(c, m)| {
-        m.iter().zip(xs).fold(*c, |acc, (mi, x)| acc.saturating_add(mi.saturating_mul(*x)).min(OVER))
-    }).max().unwrap_or(0)
-}
-
-/// Whether some piece of `f` multiplies argument `i`.
-fn uses(f: &Form, i: usize) -> bool {
-    f.0.iter().any(|p| p.1.get(i).is_some_and(|&m| m > 0))
-}
+use forms::*;
 
 /// The types a type is made of.
 fn parts(t: &Ty) -> Vec<&Ty> {
@@ -147,6 +55,11 @@ pub(crate) struct Slots {
     /// Whether each type asked about is too large.
     types: HashMap<Ty, bool>,
     refused: HashSet<usize>,
+    /// Exact counts (`exact`): declarations' slots, their deepest types'
+    /// slots, and the steps taken.
+    exact: HashMap<exact::Key, u64>,
+    exact_deep: HashMap<exact::Key, u64>,
+    spent: usize,
 }
 
 impl Slots {
@@ -211,44 +124,6 @@ impl Slots {
         got.pop().flatten().unwrap_or_else(|| konst(1, k))
     }
 
-    /// The most slots of any type in `t`, behind arrays too, as a formula
-    /// in the `k` type parameters around it; a type parameter alone counts
-    /// none, as its argument is measured where it is written.
-    fn deepest(&self, t: &Ty, k: usize) -> Form {
-        // Each type's slots and its deepest type's slots.
-        let mut todo: Vec<(&Ty, bool)> = vec![(t, false)];
-        let mut got: Vec<(Form, Form)> = Vec::new();
-        while let Some((t, left)) = todo.pop() {
-            if !left {
-                if let Ty::Param(p) = t {
-                    got.push((param(p.index, k), konst(0, k)));
-                } else {
-                    todo.push((t, true));
-                    todo.extend(parts(t).into_iter().rev().map(|p| (p, false)));
-                }
-                continue;
-            }
-            let mine = got.split_off(got.len() - parts(t).len());
-            let deep_kids = mine.iter().fold(konst(0, k), |acc, (_, d)| most(&acc, d, k));
-            let (slots, deep) = match t {
-                Ty::Opt(_) | Ty::Tuple(_) => {
-                    let s = mine.iter().fold(konst(1, k), |acc, (s, _)| add(&acc, s, k));
-                    (s.clone(), s)
-                }
-                Ty::Record(r) | Ty::Sum(r) => match self.forms_of(r.id) {
-                    Some((s, d)) => {
-                        let args: Vec<Option<Form>> = mine.iter().map(|(s, _)| Some(s.clone())).collect();
-                        (subst(s, &args, k), subst(d, &args, k))
-                    }
-                    None => (konst(1, k), konst(1, k)),
-                },
-                _ => (konst(1, k), konst(1, k)),
-            };
-            got.push((slots, most(&deep, &deep_kids, k)));
-        }
-        got.pop().map_or_else(|| konst(0, k), |(_, d)| d)
-    }
-
     /// Declaration `id`'s slots: one, and its largest variant's fields.
     fn declaration(&self, types: &[HType], id: usize, k: usize) -> Form {
         let mut out = konst(0, k);
@@ -259,15 +134,9 @@ impl Slots {
         add(&out, &konst(1, k), k)
     }
 
-    /// Declaration `id`'s deepest type's slots, with its own.
-    fn deep_of(&self, types: &[HType], id: usize, k: usize, slots: &Form) -> Form {
-        types[id].variants.iter().flat_map(|v| &v.fields)
-            .fold(slots.clone(), |acc, (_, f)| most(&acc, &self.deepest(f, k), k))
-    }
-
     /// Whether a value of type `t`, or of any type in it, holds more than
     /// `TYPE_PARTS_LIMIT` slots in place: in time in proportion to `t`.
-    pub(crate) fn too_large(&mut self, t: &Ty) -> bool {
+    pub(crate) fn too_large(&mut self, types: &[HType], t: &Ty) -> bool {
         if !matches!(t, Ty::Record(_) | Ty::Sum(_) | Ty::Tuple(_) | Ty::Opt(_) | Ty::Array(_) | Ty::Map(..) | Ty::Fn(..) | Ty::Fail(..) | Ty::Errs(_) | Ty::Handle(_) | Ty::Block(_)) {
             return false;
         }
@@ -286,10 +155,14 @@ impl Slots {
             let mine = got.split_off(got.len() - parts(t).len());
             let n = match t {
                 Ty::Opt(_) | Ty::Tuple(_) => mine.iter().fold(1u64, |a, b| a.saturating_add(*b)).min(OVER),
-                Ty::Record(r) | Ty::Sum(r) => match self.forms_of(r.id) {
+                Ty::Record(r) | Ty::Sum(r) => match self.forms_of(r.id).cloned() {
                     Some((s, d)) => {
-                        large |= eval(d, &mine) >= OVER;
-                        eval(s, &mine)
+                        let mut n = eval(&s, &mine);
+                        if n >= OVER && s.merged {
+                            n = self.exact_slots(types, r.id, mine.clone());
+                        }
+                        large |= eval(&d, &mine) >= OVER && (!d.merged || self.exact_deep(types, r.id, mine) >= OVER);
+                        n
                     }
                     None => 1,
                 },
@@ -384,6 +257,7 @@ fn params_in(t: &Ty) -> Vec<usize> {
 
 /// The refusal of a value too large.
 pub(crate) const VALUE_TOO_LARGE: &str = "the records, tuples and optionals in it hold more than 10000 values in place";
+pub(crate) const CAPTURES_TOO_LARGE: &str = "the values it reads hold more than 10000 values in place";
 pub(crate) const VALUE_TOO_LARGE_HELP: &str = "hold the repeated part in an array, or split the record: each copy of it is copied whole";
 
 /// Why a declared type is refused.
@@ -397,7 +271,7 @@ enum Cause {
 impl Checker<'_> {
     /// Whether a value of type `t` would be too large (`Slots::too_large`).
     pub(crate) fn value_too_large(&mut self, t: &Ty) -> bool {
-        self.slots.too_large(t)
+        self.slots.too_large(&self.types, t)
     }
 
     /// Refuses a declared type, a parameter's or a result's, whose values
@@ -483,79 +357,16 @@ impl Checker<'_> {
             self.types[id].variants.iter().flat_map(|v| v.fields.iter().flat_map(|(_, f)| user_types(f)))
                 .filter_map(|(r, _)| r.id.checked_sub(first).filter(|&j| j < n)).collect()
         }).collect();
+        let counts: Vec<usize> = (0..self.types.len()).map(|id| count(self, id)).collect();
+        let held: HashMap<usize, Vec<usize>> = held.iter().enumerate().map(|(i, h)| (first + i, h.iter().map(|j| first + j).collect())).collect();
         let (group, order) = groups(&refs);
         let mut at = 0;
         while at < order.len() {
             let end = (at..order.len()).find(|&j| group[order[j]] != group[order[at]]).unwrap_or(order.len());
-            let members: Vec<usize> = order[at..end].to_vec();
+            let members: Vec<usize> = order[at..end].iter().map(|i| first + i).collect();
             at = end;
-            // Their slots, each after those it holds in place.
-            let mut waiting: HashMap<usize, usize> = HashMap::new();
-            let mut holders: HashMap<usize, Vec<usize>> = HashMap::new();
-            for &i in members.iter().filter(|&&i| !self.slots.refused.contains(&(first + i))) {
-                let needs: HashSet<usize> = held[i].iter().copied()
-                    .filter(|&j| group[j] == group[i] && !self.slots.refused.contains(&(first + j))).collect();
-                waiting.insert(i, needs.len());
-                needs.into_iter().for_each(|j| holders.entry(j).or_default().push(i));
-            }
-            let mut ready: Vec<usize> = members.iter().copied().filter(|i| waiting.get(i) == Some(&0)).collect();
-            while let Some(i) = ready.pop() {
-                let id = first + i;
-                let k = count(self, id);
-                let slots = self.slots.declaration(&self.types, id, k);
-                if eval(&slots, &vec![1; k]) >= OVER {
-                    cause[i] = Some(Cause::Large);
-                    self.slots.refused.insert(id);
-                } else {
-                    self.slots.forms[id] = Some((slots.clone(), slots));
-                }
-                for h in holders.remove(&i).unwrap_or_default() {
-                    let w = waiting.get_mut(&h).expect("a holder waits");
-                    *w -= 1;
-                    if *w == 0 {
-                        ready.push(h);
-                    }
-                }
-            }
-            // Their deepest types, settled together.
-            let live: Vec<usize> = members.iter().copied()
-                .filter(|&i| !self.slots.refused.contains(&(first + i)) && self.slots.forms[first + i].is_some()).collect();
-            let alone = members.len() == 1 && !refs[members[0]].contains(&members[0]);
-            let mut passes = 0;
-            loop {
-                let mut changed = false;
-                for &i in &live {
-                    let id = first + i;
-                    let k = count(self, id);
-                    let (slots, old) = self.slots.forms[id].clone().expect("worked out above");
-                    let deep = most(&old, &self.slots.deep_of(&self.types, id, k, &slots), k);
-                    if deep != old {
-                        changed = true;
-                        self.slots.forms[id] = Some((slots, deep));
-                    }
-                }
-                passes += 1;
-                if alone || !changed {
-                    break;
-                }
-                if passes == PASSES {
-                    for &i in &live {
-                        let k = count(self, first + i);
-                        if let Some(f) = self.slots.forms[first + i].as_mut() {
-                            f.1 = konst(OVER, k);
-                        }
-                    }
-                    break;
-                }
-            }
-            let large: Vec<usize> = live.iter().copied().filter(|&i| {
-                let id = first + i;
-                let k = count(self, id);
-                self.slots.forms[id].as_ref().is_some_and(|f| eval(&f.1, &vec![1; k]) >= OVER)
-            }).collect();
-            for i in large {
-                cause[i] = Some(Cause::Large);
-                self.slots.refused.insert(first + i);
+            for id in self.slots.settle(&self.types, &counts, &members, &held) {
+                cause[id - first] = Some(Cause::Large);
             }
         }
         self.slots.types.clear();

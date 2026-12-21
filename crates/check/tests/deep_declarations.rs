@@ -123,3 +123,74 @@ fn types_naming_others_with_growing_arguments_check_quickly() {
     checks_quickly(growing_arguments(1600, 2));
     checks_quickly(growing_arguments(150, 3));
 }
+
+/// `R` holding arrays of `C{m}` … `C1`, each `Ci` an array of the next,
+/// `C{m}` an array of `R`: a cycle of `m` links, the last holding `big`.
+/// `r_at` says where among the `Ci` `R` is declared.
+fn cycle(m: usize, big: &str, r_at: usize) -> String {
+    let mut s = String::from("type B0(a: int, b: int)\n");
+    for k in 1..=10 {
+        s.push_str(&format!("type B{k}(a: B{}, b: B{})\n", k - 1, k - 1));
+    }
+    s.push_str("type Trip[T](x: T, y: T, z: T)\n");
+    let r = format!("type R({})\n", (1..=m).rev().map(|i| format!("c{i}: [C{i}]")).collect::<Vec<_>>().join(", "));
+    for i in 1..=m {
+        if i == r_at {
+            s.push_str(&r);
+        }
+        if i < m {
+            s.push_str(&format!("type C{i}(n: [C{}], k: int)\n", i + 1));
+        } else {
+            s.push_str(&format!("type C{m}(r: [R], big: {big})\n"));
+        }
+    }
+    if r_at > m {
+        s.push_str(&r);
+    }
+    s.push_str("fn main() {\n    xs: [R] = []\n    print(xs.count())\n}\n");
+    s
+}
+
+#[test]
+fn a_long_cycle_through_arrays_gives_one_answer_in_any_order() {
+    for r_at in [1, 75, 151] {
+        checks_quickly(cycle(150, "B3", r_at));
+        let messages = check_quickly(cycle(150, "[Trip[B10]]", r_at));
+        assert_eq!(messages.len(), 151, "{r_at}: {messages:?}");
+        assert!(messages.iter().all(|m| m.ends_with(" is too large: the records, tuples and optionals in it hold more than 10000 values in place")), "{messages:?}");
+    }
+}
+
+#[test]
+fn a_cycle_of_four_thousand_links_checks_quickly() {
+    checks_quickly(cycle(4000, "B10", 1));
+}
+
+/// A cycle of `m` generic types of `k` parameters, each holding `nf` sums
+/// of eight variants of its parameters in turn.
+fn wide_cycle(k: usize, m: usize, nf: usize) -> String {
+    let p: Vec<String> = (0..k).map(|i| format!("A{i}")).collect();
+    let ps = p.join(", ");
+    let arrays = p.iter().enumerate().map(|(q, a)| format!("g{q}: [{a}]")).collect::<Vec<_>>().join(", ");
+    let variants: Vec<String> = (0..8).map(|v| {
+        let held: Vec<String> = (0..1 + v % 3).map(|j| format!("f{j}: {}", p[(v * 3 + j) % k])).collect();
+        format!("V{v}({}, {arrays})", held.join(", "))
+    }).collect();
+    let mut s = format!("type S0[{ps}] = {}\n", variants.join(" | "));
+    let fields = |i: usize| (0..nf).map(|j| {
+        let r = (i + j) % k;
+        format!("s{j}: S0[{}]", p[r..].iter().chain(&p[..r]).cloned().collect::<Vec<_>>().join(", "))
+    }).collect::<Vec<_>>().join(", ");
+    s.push_str(&format!("type R[{ps}]({}, {arrays})\n", (1..=m).rev().map(|i| format!("c{i}: [C{i}[{ps}]]")).collect::<Vec<_>>().join(", ")));
+    for i in 1..m {
+        s.push_str(&format!("type C{i}[{ps}](n: [C{}[{ps}]], {}, {arrays})\n", i + 1, fields(i)));
+    }
+    s.push_str(&format!("type C{m}[{ps}](r: [R[{ps}]], {}, {arrays})\n", fields(m)));
+    s.push_str("fn main() {\n    print(1)\n}\n");
+    s
+}
+
+#[test]
+fn a_wide_cycle_of_generic_types_checks_quickly() {
+    checks_quickly(wide_cycle(16, 300, 16));
+}
