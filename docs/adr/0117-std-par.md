@@ -7,7 +7,9 @@
   `par.map_reduce` over plain values. P2 and later are not implemented,
   and their examples below (section 2.1's buckets, section 2.2's
   butterflies, section 2.3's rows) are still proposed syntax that no
-  compiler accepts. Proposed 2026-12-19.
+  compiler accepts. Proposed 2026-12-19. Amended 2026-12-21: every call
+  takes `threads:`, and `chunk:` reaches the shape-preserving calls
+  (*Amendment: `chunk:` and `threads:`*).
 - **Date:** 2026-12-19
 - **Builds on:**
   - ADR 0064 section 7 (`std.par`, NC7), which this ADR refines if it is
@@ -147,6 +149,58 @@ sections:
 - **`fastc explain resources`** doesn't yet list each `par` call
   (section 7.4); P0 and P1 allocate only the caller's result and
   partials, which it reports as for any call.
+
+## Amendment: `chunk:` and `threads:` (2026-12-21)
+
+Two downstream programs reported, after 0.2.12, that the cutoff counts
+elements rather than work (2,000 expensive elements never left the
+calling thread, while 100,000 trivial ones always paid for the hand-off),
+and that the thread count could be set only from outside the program
+(one numeric library measured a memory-bound pass at 72 ms on 3 threads
+and 110 ms on the default 6). Section 2's rule that `chunk:` is
+"reductions only", and the fixed cutoff above, change as follows. These
+arguments say how a call is split; section 1's principle, the same
+result at every thread count, is unchanged, so neither is read from the
+environment and neither can change a shape-preserving call's result.
+
+- **`threads: t`** on all six functions (`int`, named or after `chunk:`
+  by position; an `int?` passes as it is, `none` meaning not given): the call uses at most `t` threads, the calling thread
+  included. It is checked when the call runs: below 1 panics where the
+  call is (`par.map needs a thread count of 1 or more, not 0`); above
+  the pool's size (`FASTC_THREADS` or the default) it is the pool's
+  size. `threads: 1` runs the call on the calling thread. Pool threads
+  beyond `t - 1` skip the call and wait for the next one
+  (`runtime/src/par.c`, `fc_par_thread`), and the call's pieces are
+  about four per thread it uses.
+- **`chunk: c`** on `map`, `map_indexed` and `tabulate` (`int`, named or
+  after the work function by position): no piece holds fewer than `c`
+  elements but the last, and the cutoff becomes two pieces, so a call of
+  fewer than `2c` elements runs on the calling thread and `chunk: 1`
+  lets two elements use two threads. Below 1 panics where the call is.
+  Without `chunk:` the cutoff stays 8,192 elements.
+- **A reduction's `chunk:`** keeps its meaning, the leaf size (section
+  3.2), and now also sets the cutoff to two leaves rather than 8,192
+  elements. Its result doesn't change: the tree is the same whichever
+  thread runs a leaf.
+- **`par.sum`** takes `threads:` only: its blocks of 4,096 are part of
+  its float order (section 3.3).
+- **Not done here.** Per-element weights (a cost function) were
+  considered and left out: `chunk:` gives the same control for the
+  reported cases, without a second work function to check. A
+  project-wide default thread count (a `fastc.toml` setting compiled
+  into the program) waits for a measured case that `threads:` and
+  `FASTC_THREADS` don't cover; it would change the driver's C
+  invocation, which section 8 of the security guidelines reviews.
+
+Tests: `tests/golden/par_chunk_threads.fc` (the same results with each
+argument, at every thread count the golden suite runs, debug and
+release, the cutoff on and off; a chunk above the input's count; a
+`threads:` argument that changes the array, read before it; `int?`
+arguments), `par_threads_zero.fc` (the panic), `err_par_shapes.fc` (named
+twice, `chunk:` on `par.sum`, too many arguments) and
+`runtime/tests/par_pool.c` (a call never uses more than `threads:`
+threads, no piece but the last is smaller than `chunk:`, the cutoff
+with `chunk:`).
 
 ## Context
 
@@ -292,7 +346,8 @@ element types from P0 and over counted ones from P4 (section 10).
   `starts[n] == xs.count()`, bucket b being
   `items[starts[b]..starts[b + 1]]`. A key outside `0..n` panics with
   the element's index and the key, at the lowest such index.
-- **`chunk:`** (reductions only) is the number of elements per leaf of
+- **`chunk:`** (reductions only; amended 2026-12-21, see *Amendment:
+  `chunk:` and `threads:`*) is the number of elements per leaf of
   the reduction tree. Its default depends only on `xs.count()`
   (section 3.2). It is part of the result's definition for floats, so it
   is a named argument, not a tuning knob read from the environment.

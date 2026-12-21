@@ -327,9 +327,10 @@ static void fc_par_piece(FcParJob *job, i64 lo, i64 hi) {
 static void fc_par_work(FcParJob *job) {
     for (;;) {
         i64 p = atomic_fetch_add_explicit(&job->next, 1, memory_order_relaxed);
-        if (p >= (job->units + job->grain - 1) / job->grain) return;
+        /* Counted without overflow for any grain from 1 to units. */
+        if (p >= job->units / job->grain + (job->units % job->grain != 0)) return;
         i64 lo = p * job->grain;
-        i64 hi = lo + job->grain < job->units ? lo + job->grain : job->units;
+        i64 hi = job->grain < job->units - lo ? lo + job->grain : job->units;
         if (atomic_load_explicit(&job->failed_at, memory_order_relaxed) < lo * job->scale) continue;
         fc_par_piece(job, lo, hi);
     }
@@ -371,6 +372,9 @@ static void *fc_par_thread(void *arg) {
         seen = pool.generation;
         FcParJob *job = pool.job;
         if (!job) continue;
+        /* A call with `threads: t` takes t - 1 pool threads besides the
+         * caller; the others wait for the next job. */
+        if (job->threads > 0 && pool.busy + 1 >= job->threads) continue;
         pool.busy++;
         pthread_mutex_unlock(&pool.lock);
         fc_par_work(job);
@@ -428,7 +432,7 @@ void fc_par_run(FcParJob *job) {
      * thread's request (fc_par_overflow_notify). */
     bool outermost = !fc_par_catch;
     if (outermost) atomic_store(&fc_par_job_notify, fc_par_notify);
-    bool alone = config.threads == 1 || fc_par_catch || (config.cutoff && job->units < job->cutoff);
+    bool alone = config.threads == 1 || job->threads == 1 || fc_par_catch || (config.cutoff && job->units < job->cutoff);
     if (alone) {
         /* Every piece in order on this thread: the same pieces' code, so
          * the same results. */
@@ -448,9 +452,14 @@ void fc_par_run(FcParJob *job) {
         return;
     }
     /* About four pieces per thread: enough to even out uneven work, few
-     * enough to keep the counter cold. A reduction's units are leaves. */
-    i64 pieces = (i64)(pool.started + 1) * 4;
+     * enough to keep the counter cold. A reduction's units are leaves;
+     * `chunk:` sets a shape-preserving call's fewest units per piece. */
+    i64 joined = pool.started + 1;
+    if (job->threads > 0 && job->threads < joined) joined = job->threads;
+    i64 pieces = joined * 4;
     job->grain = (job->units + pieces - 1) / pieces;
+    if (job->grain < job->min_grain) job->grain = job->min_grain;
+    if (job->grain > job->units) job->grain = job->units;
     pool.job = job;
     pool.generation++;
     pthread_cond_broadcast(&pool.wake);
@@ -480,6 +489,18 @@ i64 fc_par_chunk(i64 n, bool given, i64 chunk, const char *what, const char *f, 
     }
     i64 c = n / FC_PAR_LEAVES + (n % FC_PAR_LEAVES != 0);
     return c < 1 ? 1 : c;
+}
+
+i64 fc_par_grain(bool given, i64 chunk, const char *what, const char *f, int l) {
+    if (!given) return 0;
+    if (chunk < 1) fc_panic(f, l, "%s needs a chunk of 1 or more, not %lld", what, (long long)chunk);
+    return chunk;
+}
+
+int fc_par_limit(bool given, i64 threads, const char *what, const char *f, int l) {
+    if (!given) return 0;
+    if (threads < 1) fc_panic(f, l, "%s needs a thread count of 1 or more, not %lld", what, (long long)threads);
+    return threads > FC_PAR_MAX_THREADS ? FC_PAR_MAX_THREADS : (int)threads;
 }
 
 /* ---------------------------------------------------------------- par.sum */
@@ -523,14 +544,14 @@ static f64 fc_par_tree_float(f64 *v, i64 len) {
     return v[0];
 }
 
-f64 fc_par_sum_float(const FcArr *a) {
+f64 fc_par_sum_float(const FcArr *a, int threads) {
     i64 n = (i64)a->len;
     i64 blocks = n / FC_PAR_BLOCK + (n % FC_PAR_BLOCK != 0);
     if (blocks == 0) return 0.0;
     usize bytes = fc_mul_size((usize)blocks, sizeof(f64));
     f64 *partial = fc_alloc(fc_rt_al, bytes);
     FcParSumFloat env = { a, partial };
-    FcParJob job = { .fn = fc_par_sum_float_piece, .env = &env, .units = blocks, .scale = FC_PAR_BLOCK, .cutoff = 2 };
+    FcParJob job = { .fn = fc_par_sum_float_piece, .env = &env, .units = blocks, .scale = FC_PAR_BLOCK, .cutoff = 2, .threads = threads };
     fc_par_run(&job);
     f64 total = fc_par_tree_float(partial, blocks);
     fc_free(fc_rt_al, partial, bytes);
@@ -555,14 +576,14 @@ typedef struct {
             e->partial[b] = t; \
         } \
     } \
-    __int128 fc_par_sum_##NAME(const FcArr *a) { \
+    __int128 fc_par_sum_##NAME(const FcArr *a, int threads) { \
         i64 n = (i64)a->len; \
         i64 blocks = n / FC_PAR_BLOCK + (n % FC_PAR_BLOCK != 0); \
         if (blocks == 0) return 0; \
         usize bytes = fc_mul_size((usize)blocks, sizeof(__int128)); \
         __int128 *partial = fc_alloc(fc_rt_al, bytes); \
         FcParSumInt env = { a, partial }; \
-        FcParJob job = { .fn = fc_par_sum_##NAME##_piece, .env = &env, .units = blocks, .scale = FC_PAR_BLOCK, .cutoff = 2 }; \
+        FcParJob job = { .fn = fc_par_sum_##NAME##_piece, .env = &env, .units = blocks, .scale = FC_PAR_BLOCK, .cutoff = 2, .threads = threads }; \
         fc_par_run(&job); \
         __int128 total = 0; \
         for (i64 b = 0; b < blocks; b++) total += partial[b]; \

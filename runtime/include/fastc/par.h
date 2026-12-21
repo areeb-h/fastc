@@ -75,6 +75,9 @@ struct FcParJob {
     i64 units;      /* how many units */
     i64 scale;      /* elements per unit: a piece's position is lo * scale */
     i64 cutoff;     /* fewer units than this: the caller runs them all */
+    i64 min_grain;  /* units per piece at least (`chunk:`), 0: no minimum */
+    int threads;    /* threads at most, the caller included (`threads:`),
+                     * 0: the pool's */
     void *err;      /* where a typed error is copied, or NULL */
     usize err_size;
     /* Set by fc_par_run. */
@@ -122,16 +125,16 @@ void fc_par_fail(const FcParPiece *p, const void *err);
 int fc_par_result(FcParJob *job);
 
 /* par.sum (section 3.3): floats in ADR 0064 section 5's order, integers
- * exactly. */
-f64 fc_par_sum_float(const FcArr *a);
-__int128 fc_par_sum_i64(const FcArr *a);
-__int128 fc_par_sum_i32(const FcArr *a);
-__int128 fc_par_sum_i16(const FcArr *a);
-__int128 fc_par_sum_i8(const FcArr *a);
-__int128 fc_par_sum_u64(const FcArr *a);
-__int128 fc_par_sum_u32(const FcArr *a);
-__int128 fc_par_sum_u16(const FcArr *a);
-__int128 fc_par_sum_u8(const FcArr *a);
+ * exactly, on at most `threads` threads (0: the pool's). */
+f64 fc_par_sum_float(const FcArr *a, int threads);
+__int128 fc_par_sum_i64(const FcArr *a, int threads);
+__int128 fc_par_sum_i32(const FcArr *a, int threads);
+__int128 fc_par_sum_i16(const FcArr *a, int threads);
+__int128 fc_par_sum_i8(const FcArr *a, int threads);
+__int128 fc_par_sum_u64(const FcArr *a, int threads);
+__int128 fc_par_sum_u32(const FcArr *a, int threads);
+__int128 fc_par_sum_u16(const FcArr *a, int threads);
+__int128 fc_par_sum_u8(const FcArr *a, int threads);
 /* An exact total outside [lo, hi] panics at f:l naming the type. */
 static inline __int128 fc_par_sum_fits(__int128 total, __int128 lo, __int128 hi, const char *type, const char *f, int l) {
     if (total < lo || total > hi) fc_panic(f, l, "integer overflow: par.sum's exact total doesn't fit in %s", type);
@@ -141,6 +144,17 @@ static inline __int128 fc_par_sum_fits(__int128 total, __int128 lo, __int128 hi,
 /* A reduction's leaf size: `chunk` when given (below 1 panics at f:l),
  * else max(1, ceil(n / FC_PAR_LEAVES)). */
 i64 fc_par_chunk(i64 n, bool given, i64 chunk, const char *what, const char *f, int l);
+/* A shape-preserving call's `chunk:`, the fewest elements per piece: 0
+ * when not given, else `chunk` (below 1 panics at f:l). */
+i64 fc_par_grain(bool given, i64 chunk, const char *what, const char *f, int l);
+/* Fewer elements than this run on the calling thread: two pieces of
+ * `grain` elements, or FC_PAR_MAP_CUTOFF without `chunk:`. */
+static inline i64 fc_par_map_cutoff(i64 grain) {
+    return grain == 0 ? FC_PAR_MAP_CUTOFF : grain > INT64_MAX / 2 ? INT64_MAX : 2 * grain;
+}
+/* A call's `threads:`: 0 when not given, else `threads` up to
+ * FC_PAR_MAX_THREADS (below 1 panics at f:l). */
+int fc_par_limit(bool given, i64 threads, const char *what, const char *f, int l);
 
 /* A forked child keeps only the forking thread (section 6.2): in the
  * program's C, std.http's serve_workers (std/http.c) included, `fork()` is

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added: `chunk:` and `threads:` for std.par (ADR 0117 amendment, experimental)
+
+- Every std.par call takes `threads: t`, to use at most t threads for
+  that call (the calling thread included): `par.map(xs, f, threads: 3)`
+  for a memory-bound pass that is slower on every core. Below 1 panics
+  where the call is; more than the pool has uses them all.
+- `par.map`, `par.map_indexed` and `par.tabulate` take `chunk: c`, the
+  fewest elements per piece of work, as `reduce` and `map_reduce` did.
+  With `chunk:`, a call splits once it has two pieces rather than at
+  8,192 elements, so `par.tabulate(2000, i => simulate(i), chunk: 1)`
+  spreads 2,000 slow elements over every thread; before, it ran on one.
+  A reduction's `chunk:` also sets its cutoff to two leaves now.
+- Neither changes a result: a map's output, and a reduction's tree, are
+  the same at every value and every thread count.
+
 ### Fixed
 
 - `fastc fmt` puts a line that closes a block or list inside a call and

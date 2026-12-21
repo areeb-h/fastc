@@ -6,6 +6,7 @@
 #include "fastc/par.h"
 
 #include <assert.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -63,6 +64,40 @@ static void run_failing(Failing f, i64 n, i64 cutoff, int want_kind, i64 want_at
         CHECK(err == want_at);
         CHECK(fc_trace_len == 1 && fc_trace[0].line == 7);
     }
+}
+
+/* Which thread ran each element, and the smallest piece but the last. */
+typedef struct { pthread_t *owner; i64 n; atomic_llong smallest; } Owners;
+
+static void owners(void *env, const FcParPiece *p) {
+    Owners *e = env;
+    pthread_t self = pthread_self();
+    for (i64 i = p->lo; i < p->hi; i++) e->owner[i] = self;
+    i64 size = p->hi - p->lo, seen = atomic_load(&e->smallest);
+    if (p->hi < e->n)
+        while (size < seen && !atomic_compare_exchange_weak(&e->smallest, &seen, size)) {}
+    sleep_ms(1);
+}
+
+/* How many threads ran a job of n units with `threads:` and `chunk:`. */
+static int run_owners(i64 n, int threads, i64 min_grain, i64 *smallest) {
+    pthread_t *owner = calloc((size_t)n, sizeof *owner);
+    assert(owner);
+    Owners e = { owner, n, INT64_MAX };
+    FcParJob job = { .fn = owners, .env = &e, .units = n, .scale = 1, .cutoff = fc_par_map_cutoff(min_grain),
+                     .min_grain = min_grain, .threads = threads };
+    fc_par_run(&job);
+    CHECK(job.kind == FC_PAR_OK);
+    pthread_t seen[FC_PAR_MAX_THREADS];
+    int count = 0;
+    for (i64 i = 0; i < n; i++) {
+        int k = 0;
+        while (k < count && !pthread_equal(seen[k], owner[i])) k++;
+        if (k == count && count < FC_PAR_MAX_THREADS) seen[count++] = owner[i];
+    }
+    free(owner);
+    *smallest = atomic_load(&e.smallest);
+    return count;
 }
 
 /* std.http's panic notifier (ADR 0121), set on the calling thread. */
@@ -141,6 +176,39 @@ int main(void) {
         CHECK(small[63] == 63 * 63 + k);
     }
 
+    /* `threads:` caps the threads a call uses, the caller included, and
+     * `chunk:` the fewest units per piece (but the last); with `chunk:`
+     * the cutoff is two pieces, so 64 units of chunk 1 may be split. */
+    i64 smallest;
+    for (int t = 1; t <= 3; t++) CHECK(run_owners(4000, t, 0, &smallest) <= t);
+    CHECK(run_owners(4000, 1, 0, &smallest) == 1 && smallest == INT64_MAX);
+    CHECK(run_owners(20000, 0, 3000, &smallest) <= fc_par_threads());
+    CHECK(smallest == INT64_MAX || smallest >= 3000);
+    CHECK(run_owners(5999, 0, 3000, &smallest) == 1);
+    /* A chunk above the count, the cutoff off (FASTC_PAR_CUTOFF=0): one
+     * piece, every element run. */
+    {
+        i64 big[100];
+        Squares s = { big, 1 };
+        FcParJob job = { .fn = squares, .env = &s, .units = 100, .scale = 1, .cutoff = 0, .min_grain = INT64_MAX };
+        fc_par_run(&job);
+        for (i64 i = 0; i < 100; i++) CHECK(big[i] == i * i + 1);
+    }
+    if (fc_par_threads() > 1) {
+        run_owners(64, 0, 1, &smallest);
+        CHECK(smallest < 64);
+    }
+    CHECK(fc_par_map_cutoff(0) == FC_PAR_MAP_CUTOFF && fc_par_map_cutoff(3) == 6 && fc_par_map_cutoff(INT64_MAX) == INT64_MAX);
+    CHECK(fc_par_limit(false, 0, "t", "f", 1) == 0 && fc_par_limit(true, 5000, "t", "f", 1) == FC_PAR_MAX_THREADS);
+    CHECK(fc_par_grain(false, 0, "t", "f", 1) == 0 && fc_par_grain(true, 7, "t", "f", 1) == 7);
+    {
+        FcArr *few = fc_arr_new(&fc_t_int, 3 * FC_PAR_BLOCK);
+        for (i64 i = 0; i < 3 * FC_PAR_BLOCK; i++) ((i64 *)few->data)[i] = 2;
+        few->len = 3 * FC_PAR_BLOCK;
+        CHECK(fc_par_sum_i64(few, 1) == 6 * FC_PAR_BLOCK && fc_par_sum_i64(few, 2) == 6 * FC_PAR_BLOCK);
+        fc_arr_release(few);
+    }
+
     /* par.sum: floats in the documented order, integers exactly. */
     for (i64 n = 0; n < 200000; n = n * 5 + 3) {
         FcArr *a = fc_arr_new(&fc_t_float, (usize)n);
@@ -148,7 +216,7 @@ int main(void) {
         unsigned s = 12345;
         for (i64 i = 0; i < n; i++) { s = s * 1103515245u + 12345u; x[i] = ((f64)(s >> 8) / 16777216.0 - 0.5) * 1e6; }
         a->len = (usize)n;
-        f64 got = fc_par_sum_float(a), want = reference_sum(x, n);
+        f64 got = fc_par_sum_float(a, 0), want = reference_sum(x, n);
         CHECK(memcmp(&got, &want, sizeof got) == 0);
         fc_arr_release(a);
     }
@@ -156,7 +224,7 @@ int main(void) {
     i64 *iv = (i64 *)ints->data;
     for (i64 i = 0; i < 3 * FC_PAR_BLOCK; i++) iv[i] = i < FC_PAR_BLOCK ? INT64_MAX : (i < 2 * FC_PAR_BLOCK ? -INT64_MAX : 1);
     ints->len = 3 * FC_PAR_BLOCK;
-    CHECK(fc_par_sum_i64(ints) == FC_PAR_BLOCK);
+    CHECK(fc_par_sum_i64(ints, 0) == FC_PAR_BLOCK);
     fc_arr_release(ints);
 
     if (failures) {

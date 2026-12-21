@@ -35,8 +35,16 @@
 # use, the calling thread included; any other value stops the program
 # before `main` with exit code 2. The default is the CPUs the process may
 # run on (its affinity mask, lowered by a cgroup v2 `cpu.max` quota), and
-# 1 in a `serve_workers` child. Fewer than 8,192 elements (two leaves of
-# a reduction) run on the calling thread, with the same result. A call
+# 1 in a `serve_workers` child. Every call takes `threads: t` (1 or
+# more; below 1 panics) to use at most t of them, the calling thread
+# included: fewer for a memory-bound call, say; more than there are gives
+# them all, and the result is the same. Fewer than 8,192 elements run on
+# the calling thread, with the same result. `chunk: c` (1 or more) gives
+# a call's fewest elements per piece of work, and then fewer than two
+# pieces run on the calling thread: `chunk: 1` lets a few slow elements
+# use many threads, a larger chunk keeps many quick ones from paying for
+# the hand-off. A reduction's `chunk:` is its leaf size, which also
+# defines its result (below); a map's changes only the speed. A call
 # made while serving a request runs on that worker and isn't a
 # suspension point. `serve_workers` refuses to start once a call has
 # started threads (set `FASTC_THREADS=1`, or serve first). If a thread
@@ -50,14 +58,29 @@ extern "stddef.h" link "pthread" {
 # `[f(x) for each x in xs]`, in order: `xs.map(f)`, computed on many
 # threads. `f: fn(T) -> R`, or `fn(T) -> R fails E` (then the call fails
 # with E, the lowest index's).
-export fn map[T, R](xs: [T], f: fn(T) -> R) -> [R] = builtin
+export fn map[T, R](
+    xs: [T],
+    f: fn(T) -> R,
+    chunk: int? = none,
+    threads: int? = none
+) -> [R] = builtin
 
 # `[f(i, xs[i]) for each i]`: `f: fn(int, T) -> R`.
-export fn map_indexed[T, R](xs: [T], f: fn(int, T) -> R) -> [R] = builtin
+export fn map_indexed[T, R](
+    xs: [T],
+    f: fn(int, T) -> R,
+    chunk: int? = none,
+    threads: int? = none
+) -> [R] = builtin
 
 # `[f(0), f(1), …, f(n - 1)]`: the parallel loop over `0..n`. `n` below 0
 # panics.
-export fn tabulate[R](n: int, f: fn(int) -> R) -> [R] = builtin
+export fn tabulate[R](
+    n: int,
+    f: fn(int) -> R,
+    chunk: int? = none,
+    threads: int? = none
+) -> [R] = builtin
 
 # The sum of `xs`, over `[float]` or an integer type. Floats are added in
 # ADR 0064 section 5's order: within blocks of 4,096 elements, eight
@@ -69,7 +92,7 @@ export fn tabulate[R](n: int, f: fn(int) -> R) -> [R] = builtin
 # summed exactly and panic only when the total doesn't fit the type,
 # whatever the order (`xs.sum()` panics at the first prefix that
 # overflows).
-export fn sum[T](xs: [T]) -> T = builtin
+export fn sum[T](xs: [T], threads: int? = none) -> T = builtin
 
 # `xs` combined in a fixed tree: leaves of `chunk` elements (by default
 # `max(1, ceil(n / 4096))`), each the left fold
@@ -79,7 +102,13 @@ export fn sum[T](xs: [T]) -> T = builtin
 # identity (integer `+`, `max`, tuples of them) this is `xs.reduce(…)`;
 # for float `+` it is the tree's value, the same at every thread count.
 # `chunk` below 1 panics.
-export fn reduce[T](xs: [T], identity: T, combine: fn(T, T) -> T, chunk: int? = none) -> T = builtin
+export fn reduce[T](
+    xs: [T],
+    identity: T,
+    combine: fn(T, T) -> T,
+    chunk: int? = none,
+    threads: int? = none
+) -> T = builtin
 
 # `reduce` over `f(x)` for each `x`, without the array of `f(x)`:
 # `f: fn(T) -> A`, `combine: fn(A, A) -> A`.
@@ -88,5 +117,6 @@ export fn map_reduce[T, A](
     identity: A,
     f: fn(T) -> A,
     combine: fn(A, A) -> A,
-    chunk: int? = none
+    chunk: int? = none,
+    threads: int? = none
 ) -> A = builtin

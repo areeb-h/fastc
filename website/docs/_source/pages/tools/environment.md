@@ -23,7 +23,7 @@ description: The environment variables the compiler and compiled programs read.
 | `FASTC_LOG` | std.log | the level, by module: `warn,billing=debug` |
 | `FASTC_LOG_FORMAT` | std.log | `json` or `text` |
 | `FASTC_LOG_MAX_FIELD`, `FASTC_LOG_MAX_EVENT`, `FASTC_LOG_BUFFER` | std.log | limits in bytes |
-| `FASTC_THREADS` | std.par | threads per call, 1 to 1024 |
+| `FASTC_THREADS` | std.par | threads per call, 1 to 1024 (a call's `threads:` can lower it) |
 | `FASTC_PAR_CUTOFF=0` | std.par | no small-input cutoff, for tests |
 
 A program reads its own variables with `std.process.env(name)`; see [Files and the environment](../guides/files.html#environment-variables).

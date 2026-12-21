@@ -28,7 +28,7 @@ struct Work<'e> {
 impl Gen<'_> {
     pub(crate) fn par_call(&mut self, op: ParOp, args: &[HExpr], ty: &Ty) -> V {
         if op == ParOp::Sum {
-            return self.par_sum(&args[0], ty);
+            return self.par_sum(&args[0], &args[2], ty);
         }
         let k = self.par_count;
         self.par_count += 1;
@@ -99,23 +99,36 @@ impl Gen<'_> {
             }
             self.referenced_functions.insert(w.func);
         }
-        // The leaf size, the last argument, read after the work functions.
-        if reduction {
-            let c = &args[args.len() - 1];
-            let (given, value) = match &c.kind {
-                HExprKind::Some(v) => ("true", self.expr(v).c),
-                _ => ("false", "0".to_string()),
-            };
-            self.line(format!("int64_t {chunk} = fc_par_chunk({n}, {given}, {value}, {}, FC_LOC);", c_str(op.name())));
+        // `chunk:` and `threads:`, the last two arguments, read after the
+        // work functions: a reduction's leaf size, or a shape-preserving
+        // call's fewest elements per piece, and the most threads.
+        let (chunk_given, chunk_value) = self.par_optional(&args[args.len() - 2]);
+        let chunk_literal = matches!(args[args.len() - 2].kind, HExprKind::None | HExprKind::Some(_));
+        let (threads_given, threads_value) = self.par_optional(&args[args.len() - 1]);
+        let limit = self.tmp();
+        let (cutoff, min_grain) = if reduction {
+            self.line(format!("int64_t {chunk} = fc_par_chunk({n}, {chunk_given}, {chunk_value}, {}, FC_LOC);", c_str(op.name())));
             self.line(format!("int64_t {leaves} = {n} / {chunk} + ({n} % {chunk} != 0);"));
             fields.push(("int64_t".into(), "c".into()));
             inits.push(("c".into(), chunk.clone()));
-        }
-        // The result (or a reduction's leaf values), allocated here.
-        let (made, units, cutoff) = if reduction {
-            (Ty::Array(Box::new(ok.clone())), leaves.clone(), format!("{n} < FC_PAR_MAP_CUTOFF ? INT64_MAX : 2"))
+            // Without `chunk:`, fewer than FC_PAR_MAP_CUTOFF elements run on
+            // the calling thread; with it, fewer than two leaves.
+            let cutoff = match (chunk_literal, chunk_given.as_str()) {
+                (true, "true") => "2".to_string(),
+                (true, _) => format!("{n} < FC_PAR_MAP_CUTOFF ? INT64_MAX : 2"),
+                (false, g) => format!("({g}) || {n} >= FC_PAR_MAP_CUTOFF ? 2 : INT64_MAX"),
+            };
+            (cutoff, "0".to_string())
         } else {
-            (ok.clone(), n.clone(), "FC_PAR_MAP_CUTOFF".to_string())
+            self.line(format!("int64_t {chunk} = fc_par_grain({chunk_given}, {chunk_value}, {}, FC_LOC);", c_str(op.name())));
+            (format!("fc_par_map_cutoff({chunk})"), chunk.clone())
+        };
+        self.line(format!("int {limit} = fc_par_limit({threads_given}, {threads_value}, {}, FC_LOC);", c_str(op.name())));
+        // The result (or a reduction's leaf values), allocated here.
+        let (made, units) = if reduction {
+            (Ty::Array(Box::new(ok.clone())), leaves.clone())
+        } else {
+            (ok.clone(), n.clone())
         };
         let Ty::Array(out_elem) = &made else { unreachable!("checker: par.map's result is an array") };
         let out = self.tmp();
@@ -138,7 +151,7 @@ impl Gen<'_> {
             }
             None => ("NULL".to_string(), "0".to_string()),
         };
-        self.line(format!("FcParJob {job} = {{ .fn = {chunk_fn}, .env = &{env}, .units = {units}, .scale = {}, .cutoff = {cutoff}, .err = {err_at}, .err_size = {err_size} }};",
+        self.line(format!("FcParJob {job} = {{ .fn = {chunk_fn}, .env = &{env}, .units = {units}, .scale = {}, .cutoff = {cutoff}, .min_grain = {min_grain}, .threads = {limit}, .err = {err_at}, .err_size = {err_size} }};",
             if reduction { chunk.as_str() } else { "1" }));
         self.line(format!("fc_par_run(&{job});"));
         // A panic is raised here, as the sequential program raises it.
@@ -300,11 +313,34 @@ impl Gen<'_> {
         (v, bad)
     }
 
-    /// `par.sum(xs)` (section 3.3).
-    fn par_sum(&mut self, xs: &HExpr, ty: &Ty) -> V {
-        let a = self.expr(xs);
+    /// A `chunk:` or `threads:` argument, an `int?`: C for whether it
+    /// holds a value, and for the value.
+    fn par_optional(&mut self, e: &HExpr) -> (String, String) {
+        match &e.kind {
+            HExprKind::Some(v) => ("true".to_string(), self.expr(v).c),
+            HExprKind::None => ("false".to_string(), "0".to_string()),
+            _ => {
+                let v = self.expr(e);
+                let t = self.tmp();
+                self.line(format!("{} {t} = {};", self.ctype(&e.ty), v.c));
+                (self.opt_has(&e.ty, &t), format!("({t}).v"))
+            }
+        }
+    }
+
+    /// `par.sum(xs)` (section 3.3), with `threads:`.
+    fn par_sum(&mut self, xs: &HExpr, threads: &HExpr, ty: &Ty) -> V {
+        let mut a = self.expr(xs);
+        // The array is read before `threads:`, as written: held first when
+        // `threads:` could change it.
+        if self.must_follow(xs, threads) {
+            a = self.snapshot(a, xs);
+        }
+        let (given, value) = self.par_optional(threads);
+        let limit = self.tmp();
+        self.line(format!("int {limit} = fc_par_limit({given}, {value}, \"par.sum\", FC_LOC);"));
         let (w, lo, hi, name) = match ty {
-            Ty::Float => return V::plain(format!("fc_par_sum_float({})", a.c)),
+            Ty::Float => return V::plain(format!("fc_par_sum_float({}, {limit})", a.c)),
             Ty::Int => ("i64", "INT64_MIN", "INT64_MAX", "int"),
             Ty::Fixed(f) => {
                 let (w, lo, hi) = match f {
@@ -320,7 +356,7 @@ impl Gen<'_> {
             }
             _ => unreachable!("checker: par.sum adds floats or integers"),
         };
-        V::plain(format!("(({})fc_par_sum_fits(fc_par_sum_{w}({}), (__int128){lo}, (__int128){hi}, \"{name}\", FC_LOC))", self.ctype(ty), a.c))
+        V::plain(format!("(({})fc_par_sum_fits(fc_par_sum_{w}({}, {limit}), (__int128){lo}, (__int128){hi}, \"{name}\", FC_LOC))", self.ctype(ty), a.c))
     }
 }
 

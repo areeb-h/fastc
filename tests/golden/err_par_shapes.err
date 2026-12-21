@@ -3,10 +3,12 @@ help: workers can't change anything, so a function giving nothing does nothing
 error: `par.sum` adds `[float]` or an array of integers, not [str]
 help: for other values use `par.reduce(xs, identity, (a, b) => …)`
 error: `par.reduce`'s combine must give int, the type it combines, not bool
-error: `par.map` takes no `chunk:` argument
-help: call it as `par.map(xs, x => …)`
-error: `par.sum` takes 1 argument, but 2 were given
-help: call it as `par.sum(xs)`
+error: `par.sum` takes no `chunk:` argument
+help: call it as `par.sum(xs)`, with `threads: t` for at most t threads
+error: `par.sum` takes 1 argument and `threads:`, but 3 were given
+error: `par.map`'s `chunk:` is given twice
+error: `par.reduce`'s `threads:` is given twice
 error: `par.map` takes an array, not int
-help: call it as `par.map(xs, x => …)`
+help: call it as `par.map(xs, x => …)`, with `chunk: n` for at least n elements per piece and `threads: t` for at most t threads
+error: `par.tabulate`'s `threads:` is given twice
 (no other errors)

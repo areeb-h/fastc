@@ -717,7 +717,12 @@ the lowest index's, a panic with the sequential program's message, whichever thr
 `FASTC_THREADS` (1 to 1024; anything else exits 2 before `main`) sets the threads; the default is
 the CPUs the process may use (affinity and cgroup v2 `cpu.max`), 1 in a `serve_workers` child.
 Under 8,192 elements a call runs on the calling thread, same result; so does a pool whose threads
-couldn't start (a memory limit; stderr says so once). A call in a request handler
+couldn't start (a memory limit; stderr says so once). Every call takes `threads: t` (at most t
+threads, the caller included; below 1 panics), and every call but `par.sum` takes `chunk: c`, the
+fewest elements per piece: with it, fewer than two pieces run on the calling thread, so
+`par.tabulate(500, i => simulate(i), chunk: 1)` spreads 500 slow elements, and a large chunk keeps
+many cheap ones together. A map's `chunk:` changes only the speed; a reduction's is its leaf size,
+part of a float result. A call in a request handler
 runs on that worker; `serve_workers` refuses to fork once a call has started threads (serve first,
 or `FASTC_THREADS=1`). Not yet: in-place forms, `buckets`, counted elements (P2 to P4).
 

@@ -1,0 +1,73 @@
+import std.par
+
+# `chunk:` and `threads:` (ADR 0117 amendment 2026-12-21) change how a
+# call is split, never its result: every line is the same at any
+# FASTC_THREADS, the cutoff on or off.
+
+fn slow(i: int) -> int {
+    mut acc = 0
+    for k in 0..2000 {
+        acc = (acc + k * i) % 1000003
+    }
+    return acc
+}
+
+# `threads:` that changes the array: the call reads it first, as written.
+fn grow(xs: mut [int]) -> int {
+    xs = [100, 200, 300]
+    return 2
+}
+
+fn bump(xs: mut [int]) -> int {
+    xs.push(1000000)
+    return 2
+}
+
+fn pick(n: int) -> int? {
+    if n > 0 {
+        return n
+    }
+    return none
+}
+
+fn main() {
+    want = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => slow(i))
+    # A few slow elements over many pieces, and over one thread.
+    print("chunk 1", par.tabulate(10, i => slow(i), chunk: 1) == want)
+    print("threads 1", par.tabulate(10, i => slow(i), threads: 1) == want)
+    xs = par.tabulate(20000, i => i)
+    ys = xs.map(x => x * 3)
+    print(
+        "map",
+        par.map(xs, x => x * 3, chunk: 7000) == ys,
+        par.map(xs, x => x * 3, threads: 2) == ys
+    )
+    print("indexed", par.map_indexed([5, 6, 7], (i, x) => i * x, 1, 2))
+    # Above the pool's size, `threads:` gives every thread.
+    print("sum", par.sum(xs, threads: 3), par.sum(xs, 2000), xs.sum())
+    # A reduction's `chunk:` is its leaf size: with it, two leaves are
+    # enough to split the call.
+    print(
+        "reduce",
+        par.reduce(xs, 0, (a, b) => a + b, chunk: 1, threads: 4),
+        par.reduce([3, 7, 5], 0, (a, b) => a - b, 1)
+    )
+    print(
+        "map_reduce",
+        par.map_reduce(xs, 0, x => x % 7, (a, b) => a.max(b), chunk: 3000, threads: 2)
+    )
+    # A chunk larger than the input is one piece, with the cutoff off too.
+    print("big chunk", par.map(xs, x => x + 1, chunk: 9223372036854775807).sum())
+    mut a = par.tabulate(20000, i => i)
+    print("sum first", par.sum(a, threads: grow(a)), a.count())
+    mut b = par.tabulate(20000, i => i)
+    print("sum first", par.sum(b, threads: bump(b)), b.count())
+    # An `int?` passes as it is: `none` is the default.
+    zs = par.tabulate(10, i => i * 2)
+    print(
+        "optional",
+        par.map(zs, x => x + 1, chunk: pick(0), threads: pick(3)),
+        par.reduce(zs, 0, (p, q) => p + q, chunk: pick(2)),
+        par.sum(zs, threads: pick(0))
+    )
+}
