@@ -1,0 +1,25 @@
+# Sum expenses by category: a record type, an array, a map and a loop.
+type Expense(category: str, amount: int)
+
+fn total(expenses: [Expense]) -> int = expenses.map(it.amount).sum()
+
+fn main() {
+    expenses = [
+        Expense(category: "food", amount: 25),
+        Expense(category: "travel", amount: 40),
+        Expense(category: "food", amount: 15)
+    ]
+    mut by_category: {str: int} = {}
+    for e in expenses {
+        by_category[e.category] = (by_category.get(e.category) catch 0) + e.amount
+    }
+    for (category, amount) in by_category.pairs().sort_by(p => p.0) {
+        print("{category}: {amount}")
+    }
+    print("total: {total(expenses)}")
+}
+
+test "total adds every amount" {
+    assert total([Expense("a", 1), Expense("b", 2)]) == 3
+    assert total([]) == 0
+}

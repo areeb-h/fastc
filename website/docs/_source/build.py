@@ -1432,6 +1432,12 @@ def recipes_page(ctx: Ctx) -> Page:
 # --------------------------------------------------------------- layout ---
 
 VERSION = ""
+# The folder and the name shown: `v0.2.12` and `0.2.12` for a release's
+# docs, `next` and `main (unreleased)` with --next, which builds what main
+# has now, beside the release's docs and without changing them.
+DIR = ""
+SHOWN = ""
+NEXT = False
 
 
 def rel_root(pid: str) -> str:
@@ -1515,15 +1521,15 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
     else:
         edit = ""
     versions_json = json.dumps([{k: v for k, v in x.items()} for x in versions], separators=(",", ":"))
-    desc = page.description or f"Fastc {VERSION} documentation: {page.title}."
+    desc = page.description or f"Fastc {SHOWN} documentation: {page.title}."
     body = page.body.replace("{ROOT}", root)
-    title = f"{page.title} — Fastc {VERSION} docs" if page.id != "index" else f"Fastc {VERSION} documentation"
-    canonical = f"{SITE}/docs/v{VERSION}/{page_url(page.id)}"
+    title = f"{page.title} — Fastc {SHOWN} docs" if page.id != "index" else f"Fastc {SHOWN} documentation"
+    canonical = f"{SITE}/docs/{DIR}/{page_url(page.id)}"
     return f"""<!doctype html>
-<html lang="en" data-root="{root}" data-version="{VERSION}" data-page="{esc(page.id)}">
+<html lang="en" data-root="{root}" data-version="{"next" if NEXT else VERSION}" data-page="{esc(page.id)}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">{'<meta name="robots" content="noindex">' if NEXT else ""}
 <title>{esc(title)}</title>
 <meta name="description" content="{html.escape(desc)}">
 <meta name="theme-color" content="#0a0b0a" media="(prefers-color-scheme: dark)">
@@ -1547,7 +1553,7 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
     <a class="brand" href="{root}../../index.html" aria-label="Fastc home">fastc<span>.</span></a>
     <a class="brand-docs" href="{root}index.html">Docs</a>
     <div class="ver" data-versions='{html.escape(versions_json)}'>
-      <button class="ver-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Version {VERSION}, change version"><span>v{VERSION}</span><svg aria-hidden="true"><use href="#i-chev"/></svg></button>
+      <button class="ver-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Version {SHOWN}, change version"><span>{"main" if NEXT else "v" + VERSION}</span><svg aria-hidden="true"><use href="#i-chev"/></svg></button>
       <ul class="ver-menu" role="listbox" aria-label="Documentation versions" hidden></ul>
     </div>
     <button class="search-btn" type="button" aria-label="Search the docs" aria-keyshortcuts="/ Control+K Meta+K"><svg aria-hidden="true"><use href="#i-search"/></svg><span class="search-ph">Search the docs</span><kbd class="kbd-hint">/</kbd></button>
@@ -1575,7 +1581,7 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
       {mtoc}
       {body}
     </article>
-    <div class="doc-foot">{edit}<span class="built">Built from fastc {VERSION}</span></div>
+    <div class="doc-foot">{edit}<span class="built">Built from fastc {VERSION}{" and main" if NEXT else ""}</span></div>
     {pn}
   </main>
   {toc}
@@ -1640,7 +1646,7 @@ def check_links(pages: dict[str, Page], failures: list[str]) -> None:
             target = os.path.normpath(os.path.join(str(base), path))
             if target.startswith("../"):
                 # outside this version folder: website/ or docs/
-                real = os.path.normpath(os.path.join(str(DOCS / f"v{VERSION}" / base), path))
+                real = os.path.normpath(os.path.join(str(DOCS / DIR / base), path))
                 if not Path(real).exists():
                     failures.append(f"{pid}: link to missing file {href}")
                 continue
@@ -1651,7 +1657,7 @@ def check_links(pages: dict[str, Page], failures: list[str]) -> None:
                 elif frag and frag not in known[tid].ids and f'id="{frag}"' not in known[tid].body:
                     failures.append(f"{pid}: link to missing anchor {href}")
             else:
-                if not (DOCS / f"v{VERSION}" / target).exists() and not (DOCS / target).exists():
+                if not (DOCS / DIR / target).exists() and not (DOCS / target).exists():
                     failures.append(f"{pid}: link to missing file {href}")
 
 
@@ -1706,9 +1712,14 @@ def update_sitemap(pages: list[str]) -> None:
     sm.write_text(text)
 
 
+# main's docs in the version list: listed first, never the latest.
+NEXT_ENTRY = {"version": "next", "path": "next/", "label": "main (unreleased)", "kind": "docs", "date": "", "latest": False, "unreleased": True}
+
+
 def main() -> int:
-    global VERSION, CAPS
+    global VERSION, CAPS, DIR, SHOWN, NEXT
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--next", action="store_true", help="build main's docs into website/docs/next/, marked unreleased, leaving the release's docs as they are")
     ap.add_argument("--fastc", default=os.environ.get("FASTC") or shutil.which("fastc") or "fastc")
     ap.add_argument("--no-run", action="store_true", help="check examples but don't run them (faster; the pages then show no output)")
     ap.add_argument("--only", help="build only pages whose id starts with this (for writing; links aren't checked)")
@@ -1719,12 +1730,14 @@ def main() -> int:
     if not m:
         raise SystemExit(f"unexpected version output: {ver}")
     VERSION = m.group(1)
+    NEXT = a.next
+    DIR, SHOWN = ("next", "main (unreleased)") if NEXT else (f"v{VERSION}", VERSION)
     caps = fastc.json("capabilities", "--json")
     CAPS = caps
     ctx = Ctx(fastc, caps, not a.no_run)
     entries = parse_changelog()
     releases = [v for v, _, _ in entries if v != "Unreleased"]
-    if releases[0] != VERSION:
+    if releases[0] != VERSION and not NEXT:
         print(f"note: CHANGELOG's newest release is {releases[0]}, the compiler is {VERSION}", file=sys.stderr)
     make_nav(releases)
 
@@ -1816,7 +1829,13 @@ def main() -> int:
                              "kind": "notes", "date": d, "latest": False})
     flat_pages = [(pid, t, s) for pid, t, s in flat if pid in pages]
 
-    out = DOCS / f"v{VERSION}"
+    if NEXT:
+        # The release's list, kept, with this build added at its top.
+        published = json.loads((DOCS / "versions.json").read_text())
+        versions = [NEXT_ENTRY] + [v for v in published["versions"] if v.get("version") != "next"]
+    elif (DOCS / "next" / "index.html").exists():
+        versions = [NEXT_ENTRY] + versions
+    out = DOCS / DIR
     if not a.only:
         shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)
@@ -1846,12 +1865,15 @@ def main() -> int:
     keys = ["t", "h", "u", "a", "s", "x", "k"]
     rows = [[e.get(k, "") for k in keys] for e in search]
     (out / "search-index.js").write_text(
-        "/* Search index for the Fastc " + VERSION + " docs, written by website/docs/_source/build.py. */\n"
+        "/* Search index for the Fastc " + SHOWN + " docs, written by website/docs/_source/build.py. */\n"
         "window.FASTC_SEARCH={keys:" + json.dumps(keys) + ",rows:" + json.dumps(rows, ensure_ascii=False, separators=(",", ":")) + "};\n")
     fingerprint_assets(out)
     (out / "examples").exists() and shutil.rmtree(out / "examples")
     shutil.copytree(EXAMPLES, out / "examples", ignore=shutil.ignore_patterns("*.db", "*.db-*", ".fastc*"))
-    if not a.only:
+    if NEXT and not a.only:
+        published["versions"] = versions
+        (DOCS / "versions.json").write_text(json.dumps(published, indent=2) + "\n")
+    elif not a.only:
         (DOCS / "versions.json").write_text(json.dumps({"latest": VERSION, "versions": versions}, indent=2) + "\n")
         (DOCS / "index.html").write_text(redirect_html(f"/docs/v{VERSION}/index.html", "Fastc documentation"))
         (DOCS / "latest").mkdir(exist_ok=True)

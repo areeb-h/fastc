@@ -97,7 +97,8 @@
       li.setAttribute('role', 'option'); li.id = 'ver-' + i;
       li.setAttribute('aria-selected', v.version === VERSION && v.kind === 'docs');
       li.dataset.href = docsRoot + v.path;
-      li.innerHTML = `<span class="v">${v.label}</span><span class="k">${v.kind === 'docs' ? (v.latest ? 'latest · full docs' : 'full docs') : 'release notes only'}${v.date ? ' · ' + v.date : ''}</span>`;
+      const kind = v.unreleased ? 'what main has now' : v.kind === 'docs' ? (v.latest ? 'latest · full docs' : 'full docs') : 'release notes only';
+      li.innerHTML = `<span class="v">${v.label}</span><span class="k">${kind}${v.date ? ' · ' + v.date : ''}</span>`;
       li.addEventListener('click', () => { location.href = li.dataset.href; });
       verMenu.append(li);
     });
@@ -131,7 +132,13 @@
     fetch(docsRoot + 'versions.json', {cache: 'no-cache'}).then(r => r.ok ? r.json() : null).then(j => {
       if (!j || !Array.isArray(j.versions)) return;
       versions = j.versions; buildMenu();
-      if (j.latest && j.latest !== VERSION) {
+      if (VERSION === 'next') {
+        const latest = j.versions.find(v => v.version === j.latest);
+        const b = document.createElement('div');
+        b.className = 'banner'; b.setAttribute('role', 'note');
+        b.innerHTML = `These docs describe <code>main</code>: changes not in a release yet. The latest release is ${j.latest}. <a href="${docsRoot}${latest ? latest.path : ''}">Read its docs</a>`;
+        $('.banner-slot').replaceWith(b);
+      } else if (j.latest && j.latest !== VERSION) {
         const latest = j.versions.find(v => v.version === j.latest);
         const b = document.createElement('div');
         b.className = 'banner'; b.setAttribute('role', 'note');

@@ -1,0 +1,17 @@
+# docs: run | Hash a password with Argon2id, and sign a value for a purpose with an expiry.
+import std.secret.{Secret}
+import std.auth.{hash_password, verify_password, needs_rehash, new_key, sign, unsign, token}
+import std.crypto.{CryptoError}
+
+type User(id: int, password_hash: Secret[str])
+
+fn main() fails CryptoError {
+    u = User(id: 1, password_hash: Secret(value: hash_password("correct horse")?))
+    print(verify_password("correct horse", u.password_hash.reveal()), verify_password("wrong", u.password_hash.reveal()))
+    print(u, needs_rehash(u.password_hash.reveal()))
+    key = new_key()
+    signed = sign(key, "user:1", purpose: "session", lasts: 3600)
+    print(unsign(key, signed, purpose: "session") catch "refused")
+    print(unsign(key, signed, purpose: "reset") catch "refused: another purpose")
+    print(token().count())                          # 32 random bytes, base64url
+}

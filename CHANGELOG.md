@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- std.io's error variants (experimental) are `InputInvalidLimit`,
+  `InputTooLarge` and `InputInvalidUtf8`; 0.2.12 named two of them
+  `InputInputInvalidLimit` and `InputInputInvalidUtf8` by mistake. A
+  program that matched those names must use the new ones.
 - `module.Dot(1)`, a fieldless case written with parentheses, is told
   to write `module.Dot`, not a bare `Dot` that may not be in scope.
 - A sum type's name used as a value (`Mark.Dot`) now has help: `Mark`

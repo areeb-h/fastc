@@ -1,0 +1,18 @@
+# docs: run | Encode records, sums, optionals and maps; decode into the type the result is bound to.
+import std.json.{encode, decode, JsonError}
+
+type Shape = Dot | Box(w: int, h: int)
+type Todo(id: int, title: str, note: str?, done: bool = false, shape: Shape = Dot)
+
+fn main() fails JsonError {
+    print(encode(Todo(id: 1, title: "milk", note: none, shape: Box(w: 2, h: 3))))
+    back: Todo = decode("""{"id": 2, "title": "eggs", "extra": "ignored"}""")?
+    print(back.title, back.done, back.shape)
+    m: {str: [int]} = decode("""{"a": [1, 2], "b": []}""")?
+    print(m, encode(m))
+    bad: Todo = decode("""{"id": "two"}""") catch e {
+        print("error at byte {e.at}: {e.message}")
+        Todo(id: 0, title: "", note: none)
+    }
+    print(bad.id)
+}

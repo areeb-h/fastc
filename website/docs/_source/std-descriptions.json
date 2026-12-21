@@ -1,7 +1,7 @@
 {
   "_about": "One-line descriptions, written for these docs, of std exports that have no doc comment in the shipped source. build.py fails if an export has neither.",
   "io": {
-    "InputError": "Why standard input couldn't be read: a limit outside 0 to 1 MiB (`InputInputInvalidLimit`), more input than the limit (`InputTooLarge`), or input that isn't UTF-8 (`InputInputInvalidUtf8`).",
+    "InputError": "Why standard input couldn't be read: a limit outside 0 to 1 MiB (`InputInvalidLimit`), more input than the limit (`InputTooLarge`), or input that isn't UTF-8 (`InputInvalidUtf8`).",
     "read_stdin_text": "All of standard input as text, failing rather than truncating when it is longer than `max` bytes or isn't UTF-8."
   },
   "http": {
