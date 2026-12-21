@@ -84,6 +84,13 @@ tasks Fastc is good at proves nothing.
 | Specification held | For T4 and T6: whether the stated rules are proved, checked or merely tested, and whether any run weakened a rule to get a build through |
 | Lines of code | Non-blank, non-comment |
 
+**Equal defect detection.** Every arm's final program faces the same
+hidden tests, the same fuzz corpus and the same property harness,
+driven through a language-neutral interface (its command line or HTTP
+API). Sanitizers add to that where a toolchain has them (ASan and UBSan
+for Fastc and Rust); Rattle has none, so its sanitizer column is
+reported as not applicable rather than as zero findings.
+
 Results are reported per task and arm, with medians and 90% intervals
 (bootstrap over runs), never as a single score.
 

@@ -285,6 +285,17 @@ proved:
   call or the read;
 - `and` (both facts), and a clause equal to a fact already held.
 
+**Facts end when their values can change.** A fact names variables and
+array counts; it holds only while none of them can change. It ends at
+an assignment to any variable it names, at `push`, `pop`, `truncate`,
+`remove` or an in-place method on an array it names, when one of them
+is passed as a `mut` argument (ADR 0073), and at any call that can
+reach one through a `mut` parameter. Facts are kept only on values the
+checker knows nothing else can change, as ADR 0012's analysis already
+requires (immutable locals, or `mut` ones up to their next change). A
+missed proof costs a check; a wrong proof can remove a needed check, so
+every rule errs toward ending a fact.
+
 There is no SMT solver, no search and no time limit: a clause the rules
 don't prove is checked. This keeps builds fast and their results the
 same on every machine. The rule set may grow in later ADRs; a clause
@@ -317,7 +328,7 @@ that becomes proved only removes a check.
 
 | Slice | Content | Done when |
 |---|---|---|
-| K1 | `requires`: parsing (and the self-host parser port), the purity check, prove/refuse/check at calls, entry checks for function values and entry points, body facts feeding ADR 0012/0118, `fastc explain contracts`, formatter, docs, symbols, LSP hover, VS Code grammar, agent guide | Golden tests for each outcome (proved, refused, checked and broken, at 1 and many call sites), the bounds and overflow checks removed in `bench/loops` measured, a security review |
+| K1 | `requires`: parsing (and the self-host parser port), the purity check, prove/refuse/check at calls, entry checks for function values and entry points, body facts feeding ADR 0012/0118, `fastc explain contracts`, formatter, docs, symbols, LSP hover, VS Code grammar, agent guide | Golden tests for each outcome (proved, refused, checked and broken, at 1 and many call sites) and for facts ending at every kind of change; debug builds keep every check a contract removed, as an assertion that panics if it fails; the golden suite with contract-based elision off and on gives the same outputs; a generator of random clauses and call sites whose "proved" verdicts never fail at run time; the bounds and overflow checks removed in `bench/loops` measured; a security review |
 | K2 | `ensures`, `old(x)` on `mut` parameters, the facts callers gain, `extern` ensures checked on return | Golden tests including failing functions, `mut` parameters, `old` of a field, of a whole array changed in place (one copy, leak-free under the debug tracker) and of a proved clause (nothing kept); a security review |
 | K3 | Record `where` rules, decoding errors, `sealed` interplay | Golden tests for every way a value is made or changed |
 | K4 | Contracts on std functions where they remove checks or document rules (array access forms, std.par `chunk:`/`threads:`) | `fastc docs` shows them; no behaviour change except earlier errors |
