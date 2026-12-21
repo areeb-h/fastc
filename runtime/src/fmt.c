@@ -152,8 +152,20 @@ static void fmt_float(FcBuf *b, f64 x, int prec) {
     if (isnan(x)) { add_cstr(b, "nan"); return; }
     if (isinf(x)) { add_cstr(b, x < 0 ? "-inf" : "inf"); return; }
     if (prec >= 0) {
-        snprintf(tmp, sizeof tmp, "%.*f", prec, x);
-        add_cstr(b, tmp);
+        /* Fixed notation can be long (1e300 has 301 digits before the
+         * point): a result that doesn't fit tmp is written in full into
+         * a block of its own size. */
+        int n = snprintf(tmp, sizeof tmp, "%.*f", prec, x);
+        if (n < 0) fc_panic(FC_LOC, "formatting a float failed");
+        if ((usize)n < sizeof tmp) {
+            fc_buf_add(b, tmp, (usize)n);
+            return;
+        }
+        usize size = (usize)n + 1;
+        char *big = fc_alloc(fc_rt_al, size);
+        if (snprintf(big, size, "%.*f", prec, x) != n) fc_panic(FC_LOC, "formatting a float failed");
+        fc_buf_add(b, big, (usize)n);
+        fc_free(fc_rt_al, big, size);
         return;
     }
     /* Shortest digits that read back as the same double, laid out like

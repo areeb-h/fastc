@@ -365,6 +365,13 @@ static void test_format(void) {
     f64 pi = 3.14159;
     i64 n = 42;
     CHECK(fmt_is(&fc_t_float, &pi, &(FcSpec){ 0, -1, 2 }, "3.14"));
+    /* A fixed-notation result of any length is written in full. */
+    f64 huge = 1e300;
+    char want[400];
+    snprintf(want, sizeof want, "%.2f", huge);
+    CHECK(strlen(want) == 304 && fmt_is(&fc_t_float, &huge, &(FcSpec){ 0, -1, 2 }, want));
+    snprintf(want, sizeof want, "%310.0f", -huge);
+    CHECK(strlen(want) == 310 && fmt_is(&fc_t_float, &(f64){ -huge }, &(FcSpec){ '>', 310, 0 }, want));
     CHECK(fmt_is(&fc_t_int, &n, &(FcSpec){ 0, 5, -1 }, "   42"));
     CHECK(fmt_is(&fc_t_int, &n, &(FcSpec){ '<', 5, -1 }, "42   "));
     CHECK(fmt_is(&fc_t_int, &n, &(FcSpec){ '^', 6, -1 }, "  42  "));

@@ -1,0 +1,10 @@
+# A float formatted with a precision is written in full, however many
+# digits its fixed notation has.
+fn main() {
+    x = 1e300
+    print("{x:.2}")
+    print("{-1.5e200:.1}")
+    print("{0.1:.70}")
+    print("[{2e100:>110.0}]")
+    print("{1.25:.1}")
+}
