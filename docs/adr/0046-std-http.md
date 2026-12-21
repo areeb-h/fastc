@@ -131,9 +131,14 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
   request, and of its output after a partial write, is counted with all
   the storage it keeps; once less than half of that storage is left,
   the rest is copied out and the storage freed, so each byte is copied
-  at most once for each halving. The budget is shared: about 64
-  connections each sending a 1 MiB body slowly fill it, and while they
-  do, a new client's request is answered 503 too.
+  at most once for each halving. The request of a handler that has
+  suspended (ADR 0107) is counted with the storage it was read from
+  until the handler answers or is cancelled. The budget is shared by
+  all connections, so while it is held, other clients' requests are
+  answered 503 as well; to bound how long that lasts, while more than
+  half of it is held, a partial request that makes no progress for 1 s,
+  or arrives at under 64 KiB/s on average after its first 2 s, is
+  dropped, in addition to the usual 10 s stall and 30 s request limits.
 - **Errors on one connection close that connection** and never fail
   `serve`. `serve` fails only when the listener or poller does.
 - **`serve` runs until the process ends.** `serve_count` returns after

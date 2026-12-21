@@ -187,6 +187,32 @@ fn partial_requests_on_many_connections_stay_within_the_buffer_budget() {
     assert!(busy > 0, "no connection was told the server is busy");
 }
 
+/// While more than half the buffer budget is held, partial requests that
+/// stop arriving are dropped within seconds, and a new client is served.
+#[test]
+fn stalled_large_requests_give_up_the_buffer_budget_when_it_is_needed() {
+    let server = start("pressed");
+    let body = vec![b'a'; 1_000_000];
+    let mut held = Vec::new();
+    for _ in 0..150 {
+        let Ok(mut s) = TcpStream::connect(("127.0.0.1", server.port)) else { continue };
+        let _ = s.write_all(b"POST /echo HTTP/1.1\r\nHost: b\r\nContent-Length: 1048000\r\n\r\n");
+        let _ = s.write_all(&body);
+        held.push(s);
+    }
+    // They send nothing more; well before the usual 10 s, enough of them
+    // are closed to leave room.
+    std::thread::sleep(Duration::from_millis(4000));
+    let large = [b"POST /echo HTTP/1.1\r\nHost: n\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n".as_slice(), &[b'z'; 1_000_000]].concat();
+    let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let _ = s.write_all(&large);
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    let out = String::from_utf8_lossy(&out);
+    assert!(out.starts_with("HTTP/1.1 201 Created\r\n") && out.ends_with("zzzz"), "{}", &out[..out.len().min(200)]);
+}
+
 /// What is left of a connection's input after a large request, the start
 /// of the next one, is kept on its own: the large request's bytes are
 /// freed once it is answered, while the connection waits for the rest.
