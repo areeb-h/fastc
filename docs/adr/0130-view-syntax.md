@@ -158,9 +158,13 @@ Counter(key: "right")
 
 - Inside `for`, the loop's key path is the identity
   (`Statement[17].page`). Nothing is written.
-- Elsewhere, `key:` is a reserved property of every stateful view,
-  taking an `int` or `str`. The checker refuses a second use of a
-  stateful view on a page without a distinct `key:`, naming both lines.
+- Elsewhere, `key:` is a reserved property of every view, taking an
+  `int` or `str` (owner decision, below). On a stateful view it names
+  its fields, and the checker refuses a second use of a stateful view on
+  a page without a distinct `key:`, naming both lines. On a stateless
+  view it changes no markup's meaning: it gives the view's root a stable
+  identity, so the enhancement script keeps the same elements, focus and
+  caret when the page renders again.
 - Client views use the same identity for their local fields.
 
 ### 4. State shared with a child view: `mut` parameters (*new*)
@@ -194,7 +198,9 @@ view Order {
   pass the value as an ordinary parameter instead.
 - `bind` on an element stays as it is (`input(value: bind query)`): an
   element's property has no declared parameter to mark `mut`, so `bind`
-  is the call-site word there. *Open question 1* asks whether to unify.
+  is the call-site word there. They stay two words (owner decision,
+  below): `mut` is a parameter's contract, `bind` connects an element's
+  property to state.
 
 ### 5. Events from a child view: `on.NAME` parameters (*new*)
 
@@ -333,7 +339,7 @@ Each of these is real, and each belongs elsewhere:
 | Slice | Content | Done when |
 | --- | --- | --- |
 | U1 | Handlers and bindings in `for` and `match` (section 2) | A to-do list with per-row buttons works without JavaScript, with the enhancement script and as a client view; a deleted key runs nothing; a crafted key can't select an unrendered or disabled item (negative tests); security review |
-| U2 | View identity (section 3) | The same stateful view twice on a page and in a loop; missing `key:` refused naming both lines |
+| U2 | View identity (section 3) | The same stateful view twice on a page and in a loop; missing `key:` refused naming both lines; `key:` on a stateless view keeps its elements and focus across a re-render with the enhancement script |
 | U3 | `mut` view parameters (section 4) | `Stepper` shared by two parents; every refusal in section 4 tested, including a client view with a `mut` parameter; security review |
 | U4 | `on.NAME` event parameters (section 5) | Events with and without values; an effectful handler refused at the caller's line |
 | U5 | `class.NAME` (section 6), `select` binding, browser events (section 7) | `fastc ui classes` lists conditional classes; each client event in a wasm test; each refused in a server view with its message |
@@ -371,12 +377,16 @@ Each of these is real, and each belongs elsewhere:
 - **Freezing too early.** U6 freezes only after U1–U5 and the UI11
   comparison; a measured problem reopens the grammar by revision.
 
-## Open questions for the owner
+## Owner decisions (2026-12-21)
 
-1. Unify `bind` (elements) and `mut` (views) into one word? `bind` reads
-   better on an element; one word is simpler for agents.
-2. Should `key:` also be allowed on stateless views, for the enhancement
-   script's element identity, or stay reserved for stateful ones?
+1. **`mut` and `bind` stay separate.** `mut` on a view parameter is the
+   caller's state, changed in place (ADR 0073's contract); `bind` on an
+   element's property connects it to state. Related, but not the same
+   thing, so not one word.
+2. **`key:` is allowed on every view**, stateful or not. Stable identity
+   helps the enhancement script keep elements, focus and the caret,
+   whether or not the view has state; reserving it for stateful views
+   would be a limit to lift later.
 
 ## Consequences
 
