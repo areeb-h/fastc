@@ -272,3 +272,36 @@ fn symbols_over_a_project_lists_every_module() {
     assert_eq!(text.matches("`two` is not defined").count(), 1, "{text}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A pattern being typed, `Shape.` with no variant yet, is a diagnostic
+/// for both editor paths: `check-buffer` and the language server, which
+/// goes on serving and exits cleanly.
+#[test]
+fn an_incomplete_qualified_pattern_is_a_diagnostic() {
+    let typing = "type Shape = Circle(r: int) | Square(s: int)\n\nfn area(s: Shape) -> int {\n    match s {\n        Shape.\n    }\n}\n\nfn main() {\n    print(area(Circle(1)))\n}\n";
+    let (code, json) = check(typing.as_bytes());
+    assert_eq!(code, 1, "{json}");
+    assert!(json.contains("expected a variant name"), "{json}");
+    let dir = std::env::temp_dir().join(format!("fastc-editor-lsp-pattern-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.fc"), typing).unwrap();
+    let uri = format!("file://{}", dir.join("main.fc").display());
+    let input = lsp_frames(&[
+        format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"rootUri":"file://{}","capabilities":{{}}}}}}"#, dir.display()),
+        r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#.into(),
+        format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":{typing:?}}}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","method":"textDocument/didChange","params":{{"textDocument":{{"uri":"{uri}","version":2}},"contentChanges":[{{"text":{:?}}}]}}}}"#,
+            typing.replace("Shape.\n", "Shape.Circle(r) => r\n        Shape.\n")),
+        r#"{"jsonrpc":"2.0","id":2,"method":"shutdown"}"#.into(),
+        r#"{"jsonrpc":"2.0","method":"exit"}"#.into(),
+    ]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(&dir).arg("lsp")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(&input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let published = lsp_published(&out.stdout);
+    assert_eq!(published.len(), 2, "{published:?}");
+    assert!(published.iter().all(|b| b.contains("expected a variant name")), "{published:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
