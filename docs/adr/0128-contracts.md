@@ -362,8 +362,9 @@ Each slice is experimental first (ADR 0070) and is listed in
 ## Open questions for the owner
 
 1. Decided 2026-12-21 (owner): `old(x)` is in, in K2 (section 4a).
-2. Should `--require-proved` also be a `fastc.toml` setting for CI, or
-   stay a command-line flag only?
+2. Decided 2026-12-21 (owner): `--require-proved` stays a command-line
+   flag of `fastc explain contracts`, not a `fastc.toml` setting. A CI
+   job passes it; no project file can change what a build means.
 3. Decimal money types are ADR 0086's; its Revision 2 says how
    contracts read them (decimal comparisons in clauses, decimal facts).
 
