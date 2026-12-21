@@ -1437,7 +1437,7 @@ export fn handle[S, E](
 # asks for when it accepts ranges, 416 when none of them exist.
 fn conditional(r: Request, res: Response) -> Response {
     # One that can't be sent stays as it is, to be answered 500.
-    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") or not res.headers.all(h => sendable(h.1)) {
+    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") or not res.headers.all(h => token(h.0) and sendable(h.1)) {
         return res
     }
     if let tag = response_header(res, "etag") {
@@ -1763,7 +1763,7 @@ export fn created(location: str) -> Response = Response(
 # line break in a header is.
 export builtin fn cookie(res: Response, name: str, value: str, max_age: int = -1, path: str = "/", domain: str = "",
     secure: bool = true, http_only: bool = true, same_site: str = "Lax", partitioned: bool = false) -> Response {
-    if not cookie_name(name) or not cookie_value(value) or not cookie_text(path) or not cookie_text(domain) or not cookie_text(same_site) {
+    if not token(name) or not cookie_value(value) or not cookie_text(path) or not cookie_text(domain) or not cookie_text(same_site) {
         # `wire_bytes` answers 500 for a header holding NUL.
         return res.header("set-cookie", "\0")
     }
@@ -1780,9 +1780,9 @@ fn flag(on: bool, text: str) -> str = if on then text else ""
 # (RFC 9110, section 5.5), as `fastc_http_header` checks.
 fn sendable(value: str) -> bool = not value.bytes().any(c => c < 32 and c != '\t' or c == 127)
 
-# A cookie's name: a token (RFC 9110 section 5.6.2), so no `=`, `;`,
-# space or control character.
-fn cookie_name(name: str) -> bool {
+# A token (RFC 9110 section 5.6.2), as a header's or a cookie's name:
+# no `=`, `;`, space or control character, as `fastc_http_token` checks.
+fn token(name: str) -> bool {
     if name.byte_count() == 0 {
         return false
     }

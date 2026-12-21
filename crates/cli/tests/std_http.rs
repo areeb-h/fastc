@@ -369,7 +369,8 @@ type Oops(code: int)
 
 fn page(db: str, r: Request) -> Response = text(200, "ok").etag("v1").cookie("q", r.query)
 fn ctl(db: str, r: Request) -> Response = text(200, "ok").header("x-note", r.form_field("v") catch "")
-fn routes() -> [Route[str, Oops]] = [get("/page", page), post("/ctl", ctl)]
+fn named(db: str, r: Request) -> Response = text(200, "ok").header("x bad", "v").etag("v1")
+fn routes() -> [Route[str, Oops]] = [get("/page", page), post("/ctl", ctl), get("/named", named)]
 fn open() -> str fails Oops = "db"
 fn refuse(e: Oops) -> Response = text(500, "")
 
@@ -387,6 +388,10 @@ fn main() {
     assert!(get("plain", true).starts_with("HTTP/1.1 304 Not Modified\r\n"));
     let out = get("x;Path=/a", true);
     assert!(out.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && !out.contains("Path=/a"), "{out}");
+    // A header name that isn't a token is answered 500, also where the
+    // client's tag matches.
+    let out = exchange(server.port, b"GET /named HTTP/1.1\r\nHost: c\r\nIf-None-Match: \"v1\"\r\nConnection: close\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 500 Internal Server Error\r\n"), "{out}");
     let post = |body: &str| exchange(server.port, format!("POST /ctl HTTP/1.1\r\nHost: c\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
     let out = post("v=a%01b");
     assert!(out.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && !out.contains("x-note"), "{out}");

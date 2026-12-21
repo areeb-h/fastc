@@ -15,14 +15,14 @@ fn shown(res: Response) -> str {
 
 fn main() {
     print(shown(text(200, "x").cookie("id", "abc")))
-    print(shown(text(200, "x").cookie("id", "abc; Domain=evil.example")))
-    print(shown(text(200, "x").cookie("id; Domain=evil.example", "abc")))
+    print(shown(text(200, "x").cookie("id", "abc; Domain=other.example")))
+    print(shown(text(200, "x").cookie("id; Domain=other.example", "abc")))
     print(shown(text(200, "x").cookie("id", "a\r\nSet-Cookie: x=y")))
     print(shown(text(200, "x").cookie("a=b", "c")))
     print(shown(text(200, "x").cookie("", "c")))
     print(shown(text(200, "x").cookie("id", "c", path: "/; Domain=x")))
     print(shown(text(200, "x").cookie("id", "c", domain: "example.com; Secure")))
-    print(shown(text(200, "x").cookie("id", "spaces and \"quotes\", fine")))
+    print(shown(text(200, "x").cookie("id", "spaces, and \"quotes\"")))
     print(shown(text(200, "x").cookie("id", "a,b")))
     print(shown(text(200, "x").cookie("id", "a\\b")))
     print(shown(text(200, "x").cookie("id", "a b")))

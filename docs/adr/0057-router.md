@@ -208,7 +208,8 @@ ok.cookie("session", token, max_age: 3600)
   perhaps in double quotes; a path, domain or `same_site` holds no `;`
   or control character. A response with any other cookie can't be sent
   and is answered 500, as one with a control character other than HTAB
-  in any header value is (RFC 9110, section 5.5), and a `304` is never
+  in any header value or a name that isn't a token is (RFC 9110,
+  section 5.5), and a `304` is never
   made from it. Text from elsewhere goes in a cookie encoded, as
   base64url or percent-encoding.
 - `.etag(tag)` sets `ETag`. On `GET` and `HEAD`, a request whose
