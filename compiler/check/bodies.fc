@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
 import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named, missing_bounds, bound_help, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo}
+import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named, missing_bounds, bound_help, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_stopped_message, slot_stopped_help}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
 # pieces of an interpolation, statements (`HStmtKind`) and blocks.
@@ -639,8 +639,8 @@ fn let_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
         b.c = c
         # One whose values would be too large is refused, and so is the
         # variable, with nothing more said of its value.
-        if b_too_large(b, t, declared) {
-            tn = node(b, tnode)
+        tn = node(b, tnode)
+        if b_too_large(b, t, declared, tn.start, tn.end) {
             report(b, tn.start, tn.end, "a value of this type is too large: {value_too_large_message()}", value_too_large_help())
             declare_broken(b, nm, n.a, n.b)
             return -1
@@ -2320,12 +2320,16 @@ fn type_parts_limit() -> int = 10000
 fn program_type_parts() -> int = 1000000
 
 # `value_too_large` with the memo carried from the declarations (`slots`).
-fn b_too_large(b: mut B, t: Types, ty: int) -> bool {
+fn b_too_large(b: mut B, t: Types, ty: int, start: int, end: int) -> bool {
     types = b.col.types
     mut memo = b.slots
     b.slots = slot_memo()
     large = value_too_large(t, types, memo, ty)
+    stopped = slot_take_stopped(memo)
     b.slots = memo
+    if stopped {
+        report(b, start, end, slot_stopped_message(), slot_stopped_help())
+    }
     large
 }
 
@@ -2353,7 +2357,7 @@ fn expr_any(b: mut B, t: mut Types, id: int, expected: int) -> int {
         )
         return broken(b)
     }
-    if b_too_large(b, t, vt) {
+    if b_too_large(b, t, vt, n.start, n.end) {
         b.hoisted.truncate(mark)
         report(b, n.start, n.end, "this value is too large: {value_too_large_message()}", value_too_large_help())
         return broken(b)

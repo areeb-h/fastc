@@ -29,7 +29,7 @@ mod exact;
 mod forms;
 mod settle;
 
-pub(crate) use captures::captured_too_much;
+pub(crate) use captures::{captured_too_much, par_captured_too_much};
 
 use forms::*;
 
@@ -55,11 +55,18 @@ pub(crate) struct Slots {
     /// Whether each type asked about is too large.
     types: HashMap<Ty, bool>,
     refused: HashSet<usize>,
-    /// Exact counts (`exact`): declarations' slots, their deepest types'
-    /// slots, and the steps taken.
+    /// Exact counts (`exact`): declarations' slots and their deepest
+    /// types' slots, each counted on its own; the steps they took
+    /// together; whether they stopped at the program's ceiling, and
+    /// whether that was reported.
     exact: HashMap<exact::Key, u64>,
     exact_deep: HashMap<exact::Key, u64>,
     spent: usize,
+    stopped: bool,
+    told: bool,
+    /// The deepest type's formula of each field type naming no declaration
+    /// of the group being settled, with the type parameters around it.
+    deepest_of: HashMap<(Ty, usize), Form>,
 }
 
 impl Slots {
@@ -269,15 +276,27 @@ enum Cause {
 }
 
 impl Checker<'_> {
-    /// Whether a value of type `t` would be too large (`Slots::too_large`).
-    pub(crate) fn value_too_large(&mut self, t: &Ty) -> bool {
-        self.slots.too_large(&self.types, t)
+    /// Whether a value of type `t` would be too large (`Slots::too_large`);
+    /// asked at `span`.
+    pub(crate) fn value_too_large(&mut self, t: &Ty, span: Span) -> bool {
+        let large = self.slots.too_large(&self.types, t);
+        self.refuse_stopped(span);
+        large
+    }
+
+    /// Refuses the program, at `span`, once counting slots has reached its
+    /// ceiling (`exact::CEILING`).
+    fn refuse_stopped(&mut self, span: Span) {
+        if self.slots.take_stopped() {
+            self.err(span, format!("this program's types are too large to check: counting the values they hold in place took more than {} steps", exact::CEILING),
+                "hold repeated parts in arrays rather than in the type arguments of generic types");
+        }
     }
 
     /// Refuses a declared type, a parameter's or a result's, whose values
     /// would be too large; true if it does.
     pub(crate) fn refuse_too_large_value(&mut self, t: &Ty, span: Span, what: &str) -> bool {
-        if !self.value_too_large(t) {
+        if !self.value_too_large(t, span) {
             return false;
         }
         self.err(span, format!("{what} is too large: {VALUE_TOO_LARGE}"), VALUE_TOO_LARGE_HELP);
@@ -306,7 +325,7 @@ impl Checker<'_> {
                     types.push(e.ty.clone());
                 }
             });
-            if types.drain(..).any(|t| self.value_too_large(&t)) {
+            if types.drain(..).any(|t| self.value_too_large(&t, span)) {
                 self.err(span, format!("a copy of a generic function here has a value that is too large: {VALUE_TOO_LARGE}"), VALUE_TOO_LARGE_HELP);
                 return true;
             }
@@ -367,6 +386,12 @@ impl Checker<'_> {
             at = end;
             for id in self.slots.settle(&self.types, &counts, &members, &held) {
                 cause[id - first] = Some(Cause::Large);
+            }
+            if report {
+                let (module, span) = spans[members[0] - first];
+                let here = std::mem::replace(&mut self.current_module, module);
+                self.refuse_stopped(span);
+                self.current_module = here;
             }
         }
         self.slots.types.clear();

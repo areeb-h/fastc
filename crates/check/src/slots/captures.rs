@@ -125,3 +125,24 @@ pub(crate) fn captured_too_much(prog: &HProgram, first_type: usize, sites: &[Vec
     }
     blamed
 }
+
+/// The std.par calls, each listed with its work functions' sites and the
+/// types of the values each captures, whose environment holds more than
+/// the limit in place: the captures of all its work functions together,
+/// each held whole. For each, the work function capturing most.
+pub(crate) fn par_captured_too_much(prog: &HProgram, calls: &[Vec<(FnSite, Vec<Ty>)>]) -> Vec<FnSite> {
+    if calls.is_empty() {
+        return Vec::new();
+    }
+    let sizes = sizes(&prog.types);
+    let mut blamed = Vec::new();
+    for works in calls {
+        let each: Vec<u64> = works.iter().map(|(_, caps)| caps.iter().fold(0u64, |a, t| a.saturating_add(size_in(t, &sizes)))).collect();
+        if each.iter().fold(1u64, |a, b| a.saturating_add(*b)) < OVER {
+            continue;
+        }
+        let most = (0..works.len()).fold(0, |m, i| if each[i] > each[m] { i } else { m });
+        blamed.push(works[most].0);
+    }
+    blamed
+}

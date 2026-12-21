@@ -977,12 +977,14 @@ fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
 # place.
 export fn slots_limit() -> int = 10000
 
-# slots.rs's `OVER`, `PIECES` and exact.rs's `BUDGET`.
+# slots.rs's `OVER`, `PIECES` and exact.rs's `BUDGET` and `CEILING`.
 fn slot_over() -> int = slots_limit() + 1
 
 fn slot_pieces() -> int = 64
 
 fn slot_budget() -> int = 1000000
+
+fn slot_ceiling() -> int = 32000000
 
 # forms.rs's `Form`: the most of pieces `c + m1·a1 + …` in the slots of a
 # type's arguments, and whether a merge may make it count more than
@@ -991,12 +993,15 @@ export type Form(ps: [(int, [int])], merged: bool)
 
 # slots.rs's `Slots`: each declaration's slots (`slots`) and its deepest
 # type's (`deeps`); whether each type asked about is too large (`types`);
-# the declared types refused (`refused`), which count as one slot; and
-# exact counts (`exact`, `exact_deep`, by "id:slots,…") with the steps
-# they took (`spent`).
-export type SlotMemo(slots: {int: Form}, deeps: {int: Form}, types: {int: bool}, refused: {int: bool}, exact: {str: int}, exact_deep: {str: int}, spent: int)
+# the declared types refused (`refused`), which count as one slot; exact
+# counts (`exact`, `exact_deep`, by "id:slots,…"), each counted on its
+# own, the steps they took together (`spent`), whether they stopped at
+# the ceiling (`stopped`) and whether that was reported (`told`); and the
+# deepest type's formula of field types naming none of the group being
+# settled (`deepest_of`, by "type:parameters").
+export type SlotMemo(slots: {int: Form}, deeps: {int: Form}, types: {int: bool}, refused: {int: bool}, exact: {str: int}, exact_deep: {str: int}, spent: int, stopped: bool, told: bool, deepest_of: {str: Form})
 
-export fn slot_memo() -> SlotMemo = SlotMemo(slots: {}, deeps: {}, types: {}, refused: {}, exact: {}, exact_deep: {}, spent: 0)
+export fn slot_memo() -> SlotMemo = SlotMemo(slots: {}, deeps: {}, types: {}, refused: {}, exact: {}, exact_deep: {}, spent: 0, stopped: false, told: false, deepest_of: {})
 
 fn slot_key(id: int, args: [int]) -> str = "{id}:{args.map(a => "{a}").join(",")}"
 
@@ -1020,30 +1025,16 @@ fn f_param(i: int, k: int) -> Form {
     Form(ps: [(0, m)], merged: false)
 }
 
-# Pieces in the order of Rust's tuples: by `c`, then by multipliers.
-fn piece_less(p: (int, [int]), q: (int, [int])) -> bool {
-    if p.0 != q.0 {
-        return p.0 < q.0
-    }
-    for i in 0..p.1.count().min(q.1.count()) {
-        if p.1[i] != q.1[i] {
-            return p.1[i] < q.1[i]
-        }
-    }
-    p.1.count() < q.1.count()
-}
-
 fn piece_total(p: (int, [int])) -> int = p.1.reduce(p.0, (a, b) => a + b)
 
-# norm's order: the largest total first, then as Rust's tuples.
-fn piece_before(p: (int, [int]), q: (int, [int])) -> bool {
-    tp = piece_total(p)
-    tq = piece_total(q)
-    if tp != tq {
-        return tp > tq
-    }
-    piece_less(p, q)
+# A number in twelve digits, so that keys compare as the numbers do.
+fn pad12(n: int) -> str {
+    s = "{n}"
+    "{"000000000000"[s.count()..]}{s}"
 }
+
+# The order of Rust's tuples, by `c`, then by multipliers, as a key.
+fn piece_key(p: (int, [int])) -> str = "{pad12(p.0)}{p.1.map(m => pad12(m)).join("")}"
 
 # forms.rs's `covers`.
 fn piece_covers(p: (int, [int]), q: (int, [int])) -> bool {
@@ -1071,39 +1062,24 @@ fn f_merge(ps: [(int, [int])], k: int) -> (int, [int]) {
     (c, m)
 }
 
-fn sort_before(p: (int, [int]), q: (int, [int]), by_total: bool) -> bool = if by_total then piece_before(p, q) else piece_less(p, q)
-
-fn sort_pieces(given: [(int, [int])], by_total: bool) -> [(int, [int])] {
-    mut ps = given
-    for i in 1..ps.count() {
-        mut j = i
-        while j > 0 and sort_before(ps[j], ps[j - 1], by_total) {
-            swap = ps[j]
-            ps[j] = ps[j - 1]
-            ps[j - 1] = swap
-            j -= 1
-        }
-    }
-    ps
-}
-
-# forms.rs's `norm`.
+# forms.rs's `norm`: the largest total first, then as Rust's tuples.
 fn f_norm(given: [(int, [int])], k: int, merged: bool) -> Form {
     over = slot_over()
     clamped: [(int, [int])] = given.map(p => (p.0.min(over), p.1.map(m => m.min(over))))
     if clamped.any(p => p.0 >= over) {
         return Form(ps: [(over, zeros(k))], merged: merged)
     }
+    by = clamped.sort_by(p => (0 - piece_total(p), piece_key(p)))
     mut kept: [(int, [int])] = []
-    for p in sort_pieces(clamped, true) {
+    for p in by {
         if not kept.any(q => piece_covers(q, p)) {
+            if kept.count() == slot_pieces() {
+                return Form(ps: [f_merge(by, k)], merged: true)
+            }
             kept.push(p)
         }
     }
-    if kept.count() > slot_pieces() {
-        return Form(ps: [f_merge(kept, k)], merged: true)
-    }
-    Form(ps: sort_pieces(kept, false), merged: merged)
+    Form(ps: kept.sort_by(p => piece_key(p)), merged: merged)
 }
 
 fn piece_sum(p: (int, [int]), q: (int, [int])) -> (int, [int]) {
@@ -1128,8 +1104,16 @@ fn f_add(a: Form, b: Form, k: int) -> Form {
     f_norm(ps, k, a.merged or b.merged)
 }
 
+fn f_within(x: Form, y: Form) -> bool = y.ps.all(q => x.ps.any(p => piece_covers(p, q)))
+
 # forms.rs's `most`.
 fn f_most(a: Form, b: Form, k: int) -> Form {
+    if f_within(a, b) {
+        return Form(ps: a.ps, merged: a.merged or b.merged)
+    }
+    if f_within(b, a) {
+        return Form(ps: b.ps, merged: a.merged or b.merged)
+    }
     mut ps = a.ps
     ps.append(b.ps)
     f_norm(ps, k, a.merged or b.merged)
@@ -1138,9 +1122,8 @@ fn f_most(a: Form, b: Form, k: int) -> Form {
 # forms.rs's `subst`: `f` for arguments of the slots `args` give, those
 # not `present` multiplied by no piece.
 fn f_subst(f: Form, args: [Form], present: [bool], k: int) -> Form {
-    over = slot_over()
-    mut out = f_konst(0, k)
-    mut first = true
+    mut all: [(int, [int])] = []
+    mut merged = f.merged
     for (c, m) in f.ps {
         mut used: [(int, int)] = []
         for i in 0..m.count() {
@@ -1148,35 +1131,33 @@ fn f_subst(f: Form, args: [Form], present: [bool], k: int) -> Form {
                 used.push((i, m[i]))
             }
         }
-        mut sum = f_konst(c, k)
         if used.all(u => args[u.0].ps.count() == 1) {
             mut oc = c
             mut om = zeros(k)
-            mut merged = false
             for (i, mi) in used {
                 a = args[i]
                 merged = merged or a.merged
                 (ac, am) = a.ps[0]
-                oc = (oc + ac * mi).min(over)
+                oc += ac * mi
                 for j in 0..om.count().min(am.count()) {
-                    om[j] = (om[j] + am[j] * mi).min(over)
+                    om[j] += am[j] * mi
                 }
             }
-            sum = f_norm([(oc, om)], k, merged)
+            all.push((oc, om))
         } else {
+            mut sum = f_konst(c, k)
             for (i, mi) in used {
                 a = args[i]
                 sum = f_add(sum, f_norm(a.ps.map(p => (p.0 * mi, p.1.map(x => x * mi))), k, a.merged), k)
             }
-        }
-        if first {
-            out = sum
-            first = false
-        } else {
-            out = f_most(out, sum, k)
+            merged = merged or sum.merged
+            all.append(sum.ps)
         }
     }
-    out with (merged: out.merged or f.merged)
+    if all.count() == 0 {
+        return f_konst(0, k) with (merged: merged)
+    }
+    f_norm(all, k, merged)
 }
 
 # forms.rs's `eval`.
@@ -1340,20 +1321,50 @@ fn slot_declaration(t: Types, types: [HType], memo: SlotMemo, id: int, k: int) -
     f_add(out, f_konst(1, k), k)
 }
 
+# exact.rs's `Count`: what one count has counted, and the steps it took.
+type Count(slots: {str: int}, spent: int)
+
+# exact.rs's `spend`: 0 for a step taken, 2 with the count's budget
+# spent, 3 at the program's ceiling.
+fn slot_spend(memo: mut SlotMemo, cx: mut Count) -> int {
+    if cx.spent >= slot_budget() {
+        return 2
+    }
+    if memo.stopped or memo.spent >= slot_ceiling() {
+        memo.stopped = true
+        return 3
+    }
+    cx.spent += 1
+    memo.spent += 1
+    0
+}
+
+# exact.rs's `take_stopped`.
+export fn slot_take_stopped(memo: mut SlotMemo) -> bool {
+    if memo.stopped and not memo.told {
+        memo.told = true
+        return true
+    }
+    false
+}
+
+export fn slot_stopped_message() -> str = "this program's types are too large to check: counting the values they hold in place took more than {slot_ceiling()} steps"
+
+export fn slot_stopped_help() -> str = "hold repeated parts in arrays rather than in the type arguments of generic types"
+
 # exact.rs's `exact_in_place`: the slots of a value of type `ty` held in
 # place, its type parameters standing for values of `env` slots, with 0;
-# or 1 with a merged declaration to count first; or 2 once the budget is
-# spent.
-fn slot_exact_in_place(t: Types, memo: mut SlotMemo, ty: int, env: [int]) -> (int, int, int, [int]) {
+# 1 with a merged declaration to count first; 2 or 3 as `slot_spend`.
+fn slot_exact_in_place(t: Types, memo: mut SlotMemo, cx: mut Count, ty: int, env: [int]) -> (int, int, int, [int]) {
     over = slot_over()
     mut todo: [(int, bool)] = [(ty, false)]
     mut got: [int] = []
     while todo.count() > 0 {
         (top, left) = todo.pop()
-        if memo.spent >= slot_budget() {
-            return (2, 0, 0, [])
+        st = slot_spend(memo, cx)
+        if st != 0 {
+            return (st, 0, 0, [])
         }
-        memo.spent += 1
         kd = kind(t, top)
         user = kd == KRecord or kd == KSum
         known = user and slot_known(memo, t.nodes[top].a)
@@ -1402,7 +1413,7 @@ fn slot_exact_in_place(t: Types, memo: mut SlotMemo, ty: int, env: [int]) -> (in
             }
             if not f.merged {
                 v = f_eval(f, args)
-            } else if let x = memo.exact.get(slot_key(id, args)) {
+            } else if let x = cx.slots.get(slot_key(id, args)) {
                 v = x
             } else {
                 return (1, 0, id, args)
@@ -1418,15 +1429,15 @@ fn slot_exact_in_place(t: Types, memo: mut SlotMemo, ty: int, env: [int]) -> (in
     (0, if got.count() == 0 then 1 else got[got.count() - 1], 0, [])
 }
 
-# exact.rs's `exact_slots`.
-fn slot_exact_slots(t: Types, types: [HType], memo: mut SlotMemo, id: int, args: [int]) -> int {
+# exact.rs's `count_slots`: with 0, or 2 or 3 as `slot_spend`.
+fn slot_count_slots(t: Types, types: [HType], memo: mut SlotMemo, cx: mut Count, id: int, args: [int]) -> (int, int) {
     over = slot_over()
     if not slot_known(memo, id) {
-        return 1
+        return (0, 1)
     }
     s = memo.slots[id]
     if not s.merged {
-        return f_eval(s, args)
+        return (0, f_eval(s, args))
     }
     want = slot_key(id, args)
     mut stack: [(int, [int])] = [(id, args)]
@@ -1435,7 +1446,7 @@ fn slot_exact_slots(t: Types, types: [HType], memo: mut SlotMemo, id: int, args:
     while stack.count() > 0 {
         (kid, kargs) = stack[stack.count() - 1]
         key = slot_key(kid, kargs)
-        if memo.exact.contains(key) {
+        if cx.slots.contains(key) {
             stack.pop()
             on.remove(key)
             continue
@@ -1449,7 +1460,7 @@ fn slot_exact_slots(t: Types, types: [HType], memo: mut SlotMemo, id: int, args:
                 mut n = 0
                 for f in v.fields {
                     if status == 0 {
-                        (st, x, i2, a2) = slot_exact_in_place(t, memo, f.ty, kargs)
+                        (st, x, i2, a2) = slot_exact_in_place(t, memo, cx, f.ty, kargs)
                         if st != 0 {
                             status = st
                             nid = i2
@@ -1465,26 +1476,50 @@ fn slot_exact_slots(t: Types, types: [HType], memo: mut SlotMemo, id: int, args:
             }
         }
         if status == 0 {
-            memo.exact[key] = (most + 1).min(over)
+            cx.slots[key] = (most + 1).min(over)
             stack.pop()
             on.remove(key)
-        } else if status == 2 {
-            return over
-        } else {
+        } else if status == 1 {
             nk = slot_key(nid, nargs)
             if on.contains(nk) {
-                return over
+                return (2, 0)
             }
             on[nk] = true
             stack.push((nid, nargs))
+        } else {
+            return (status, 0)
         }
     }
-    memo.exact.get(want) catch over
+    (0, cx.slots.get(want) catch over)
+}
+
+# exact.rs's `answer`.
+fn slot_answer(st: int, v: int) -> int = if st == 0 then v else if st == 3 then 0 else slot_over()
+
+# exact.rs's `exact_slots`.
+fn slot_exact_slots(t: Types, types: [HType], memo: mut SlotMemo, id: int, args: [int]) -> int {
+    if not slot_known(memo, id) {
+        return 1
+    }
+    s = memo.slots[id]
+    if not s.merged {
+        return f_eval(s, args)
+    }
+    key = slot_key(id, args)
+    if let v = memo.exact.get(key) {
+        return v
+    }
+    mut cx = Count(slots: {}, spent: 0)
+    (st, x) = slot_count_slots(t, types, memo, cx, id, args)
+    v = slot_answer(st, x)
+    if st != 3 {
+        memo.exact[key] = v
+    }
+    v
 }
 
 # exact.rs's `exact_deep`.
 fn slot_exact_deep(t: Types, types: [HType], memo: mut SlotMemo, id: int, args: [int]) -> int {
-    over = slot_over()
     if not slot_known(memo, id) {
         return 1
     }
@@ -1492,31 +1527,45 @@ fn slot_exact_deep(t: Types, types: [HType], memo: mut SlotMemo, id: int, args: 
     if not d.merged {
         return f_eval(d, args)
     }
-    want = slot_key(id, args)
-    if let v = memo.exact_deep.get(want) {
+    key = slot_key(id, args)
+    if let v = memo.exact_deep.get(key) {
         return v
     }
+    mut cx = Count(slots: {}, spent: 0)
+    (st, x) = slot_count_deep(t, types, memo, cx, id, args)
+    v = slot_answer(st, x)
+    if st != 3 {
+        memo.exact_deep[key] = v
+    }
+    v
+}
+
+# exact.rs's `count_deep`.
+fn slot_count_deep(t: Types, types: [HType], memo: mut SlotMemo, cx: mut Count, id: int, args: [int]) -> (int, int) {
+    over = slot_over()
     mut seen: {str: bool} = {}
-    seen[want] = true
+    seen[slot_key(id, args)] = true
     mut queue: [(int, [int])] = [(id, args)]
     mut best = 0
     while queue.count() > 0 {
         (e, vals) = queue.pop()
-        best = best.max(slot_exact_slots(t, types, memo, e, vals))
+        (s0, x0) = slot_count_slots(t, types, memo, cx, e, vals)
+        if s0 != 0 {
+            return (s0, 0)
+        }
+        best = best.max(x0)
         for v in types[e].variants {
             for f in v.fields {
                 mut todo: [(int, bool)] = [(f.ty, false)]
                 mut got: [int] = []
                 while todo.count() > 0 {
                     (top, left) = todo.pop()
-                    if memo.spent >= slot_budget() {
-                        memo.exact_deep[want] = over
-                        return over
+                    st = slot_spend(memo, cx)
+                    if st != 0 {
+                        return (st, 0)
                     }
-                    memo.spent += 1
                     if best >= over {
-                        memo.exact_deep[want] = over
-                        return over
+                        return (0, over)
                     }
                     kd = kind(t, top)
                     if not left {
@@ -1542,7 +1591,11 @@ fn slot_exact_deep(t: Types, types: [HType], memo: mut SlotMemo, id: int, args: 
                         x = (1 + mine.reduce(0, (acc, g) => acc + g)).min(over)
                     } else if kd == KRecord or kd == KSum {
                         id2 = t.nodes[top].a
-                        x = slot_exact_slots(t, types, memo, id2, mine)
+                        (s2, x2) = slot_count_slots(t, types, memo, cx, id2, mine)
+                        if s2 != 0 {
+                            return (s2, 0)
+                        }
+                        x = x2
                         if slot_known(memo, id2) {
                             dd = memo.deeps[id2]
                             if not dd.merged {
@@ -1562,9 +1615,7 @@ fn slot_exact_deep(t: Types, types: [HType], memo: mut SlotMemo, id: int, args: 
             }
         }
     }
-    best = best.min(over)
-    memo.exact_deep[want] = best
-    best
+    (0, best.min(over))
 }
 
 # slots.rs's `too_large`: whether a value of type `ty`, or of any type in
@@ -1633,7 +1684,11 @@ fn refuse_too_large_value(c: mut C, t: Types, ty: int, start: int, end: int, wha
     mut memo = c.slots
     c.slots = slot_memo()
     large = value_too_large(t, types, memo, ty)
+    stopped = slot_take_stopped(memo)
     c.slots = memo
+    if stopped {
+        err(c, start, end, slot_stopped_message(), slot_stopped_help())
+    }
     if not large {
         return false
     }
@@ -1920,6 +1975,10 @@ fn refuse_too_large_types(c: mut C, t: mut Types, decls: [TypeDef], report: bool
         for i in slot_settle(t, types, memo, counts, members, held) {
             cause[i] = 3
         }
+        if report and slot_take_stopped(memo) {
+            d = decls[members[0]]
+            err(c, d.start, d.end, slot_stopped_message(), slot_stopped_help())
+        }
     }
     c.slots = memo with (types: {})
     if not report {
@@ -2076,8 +2135,18 @@ fn slot_settle(t: Types, types: [HType], memo: mut SlotMemo, counts: [int], memb
         mut own: [Form] = [memo.slots[i]]
         for v in types[i].variants {
             for f in v.fields {
+                # A type naming none of the group has its formula for good.
                 mut named: [(int, [Form])] = []
-                own.push(slot_deepest(t, memo, f.ty, k, group, named))
+                dk = "{f.ty}:{k}"
+                if let d = memo.deepest_of.get(dk) {
+                    own.push(d)
+                } else {
+                    d = slot_deepest(t, memo, f.ty, k, group, named)
+                    if named.count() == 0 {
+                        memo.deepest_of[dk] = d
+                    }
+                    own.push(d)
+                }
                 for (b, args) in named {
                     mut xs: [(int, [Form])] = []
                     if let had = into.get(b) {
@@ -2097,6 +2166,24 @@ fn slot_settle(t: Types, types: [HType], memo: mut SlotMemo, counts: [int], memb
     }
     mut sets: {int: [(int, [int])]} = {}
     mut set_merged: {int: bool} = {}
+    if into.count() == 0 {
+        # Nothing passed along: each one's pieces are its own.
+        # Each one's entries are together, in turn.
+        mut at = 0
+        while at < entries.count() {
+            i = entries[at].0
+            mut set: [(int, [int])] = []
+            mut sm = false
+            while at < entries.count() and entries[at].0 == i {
+                set.push(entries[at].1)
+                sm = sm or entries[at].2
+                at += 1
+            }
+            sets[i] = set
+            set_merged[i] = sm
+        }
+        heap = []
+    }
     while heap.count() > 0 {
         (_, at) = heap_pop(heap)
         (i, p0, m0) = entries[at]

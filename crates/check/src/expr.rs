@@ -62,7 +62,7 @@ impl Checker<'_> {
                 "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array");
             return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
         }
-        if self.value_too_large(&v.ty) {
+        if self.value_too_large(&v.ty, e.span) {
             cx.hoisted.truncate(mark);
             self.err(e.span, format!("this value is too large: {}", slots::VALUE_TOO_LARGE), slots::VALUE_TOO_LARGE_HELP);
             return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };

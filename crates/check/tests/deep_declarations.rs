@@ -194,3 +194,80 @@ fn wide_cycle(k: usize, m: usize, nf: usize) -> String {
 fn a_wide_cycle_of_generic_types_checks_quickly() {
     checks_quickly(wide_cycle(16, 300, 16));
 }
+
+/// A sum of 64 variants of four type parameters, every way of holding
+/// six of them, then `m` records each holding `nf` arrays of it, with
+/// the parameters in turn and some in tuples of different widths.
+fn wide_sums(m: usize, nf: usize) -> String {
+    let p = ["A", "B", "C", "D"];
+    let mut variants = Vec::new();
+    for a in 0..=6usize {
+        for b in 0..=6 - a {
+            for c in 0..=6 - a - b {
+                let d = 6 - a - b - c;
+                let mut held = Vec::new();
+                for (q, n) in [a, b, c, d].into_iter().enumerate() {
+                    held.extend((0..n).map(|j| format!("{}{j}: {}", p[q].to_lowercase(), p[q])));
+                }
+                variants.push(format!("V{}({})", variants.len(), held.join(", ")));
+            }
+        }
+    }
+    variants.truncate(64);
+    let mut s = format!("type S[A, B, C, D] = {}\n", variants.join(" | "));
+    let mut n = 0;
+    for r in 0..m {
+        let fields: Vec<String> = (0..nf).map(|j| {
+            n += 1;
+            let (q, w, v) = (n % 4, n / 4 % 3 + 1, n / 12 % 3 + 1);
+            let at = |i: usize| p[(q + i) % 4];
+            format!("f{j}: [S[{}, {}, ({}{}), ({}{})]]", at(0), at(1), at(2), ", int".repeat(v), at(3), ", int".repeat(w))
+        }).collect();
+        s.push_str(&format!("type R{r}[A, B, C, D]({})\n", fields.join(", ")));
+    }
+    s.push_str("fn main() {\n    print(1)\n}\n");
+    s
+}
+
+#[test]
+fn records_of_sums_of_many_variants_check_quickly() {
+    checks_quickly(wide_sums(600, 15));
+}
+
+/// A sum of `w + 1` variants, each holding `w` of two type parameters,
+/// whose measure counts more than it holds, then `n` records each holding
+/// it for two records of different sizes that together fit, last first
+/// if `reversed`.
+fn merged_uses(n: usize, w: usize, reversed: bool) -> String {
+    let variants: Vec<String> = (0..=w).map(|i| {
+        let held: Vec<String> = (0..i).map(|j| format!("a{j}: A")).chain((0..w - i).map(|j| format!("b{j}: B"))).collect();
+        format!("V{i}({})", held.join(", "))
+    }).collect();
+    let mut s = format!("type S[A, B] = {}\n", variants.join(" | "));
+    let (hi, lo) = (10_000 / w, 10_000 / (2 * w) + 1);
+    for p in lo - 1..=hi {
+        let fields: Vec<String> = (0..p - 1).map(|j| format!("x{j}: int")).collect();
+        s.push_str(&format!("type R{p}({})\n", fields.join(", ")));
+    }
+    let mut uses: Vec<String> = Vec::new();
+    for p in lo..hi - 1 {
+        for q in lo..hi - 1 {
+            if w * (p + q) + 2 > 10_000 && uses.len() < n {
+                uses.push(format!("type U{}(s: S[R{p}, R{q}])\n", uses.len()));
+            }
+        }
+    }
+    if reversed {
+        uses.reverse();
+    }
+    s.extend(uses);
+    s.push_str("fn main() {\n    print(1)\n}\n");
+    s
+}
+
+#[test]
+fn types_counted_exactly_are_each_counted_on_their_own() {
+    // Each is counted afresh: none is refused for the counts before it.
+    checks_quickly(merged_uses(200, 64, false));
+    checks_quickly(merged_uses(200, 64, true));
+}

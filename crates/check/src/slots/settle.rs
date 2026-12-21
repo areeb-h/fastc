@@ -124,7 +124,17 @@ impl Slots {
             // Its own slots and each field's deepest type, piece by piece.
             let mut own = vec![self.forms[id].as_ref().expect("live").0.clone()];
             for (_, f) in types[id].variants.iter().flat_map(|v| &v.fields) {
-                let (d, named) = self.deepest(f, k, &group);
+                // A type naming none of the group has its formula for good.
+                let (d, named) = match self.deepest_of.get(&(f.clone(), k)) {
+                    Some(d) => (d.clone(), Vec::new()),
+                    None => {
+                        let (d, named) = self.deepest(f, k, &group);
+                        if named.is_empty() {
+                            self.deepest_of.insert((f.clone(), k), d.clone());
+                        }
+                        (d, named)
+                    }
+                };
                 own.push(d);
                 for (b, args) in named {
                     into.entry(b).or_default().push((id, args));
@@ -137,6 +147,15 @@ impl Slots {
             }
         }
         let mut sets: HashMap<usize, (Vec<Piece>, bool)> = HashMap::new();
+        if into.is_empty() {
+            // Nothing passed along: each one's pieces are its own.
+            for (id, p, merged) in entries.drain(..) {
+                let set = sets.entry(id).or_insert_with(|| (Vec::new(), false));
+                set.0.push(p);
+                set.1 |= merged;
+            }
+            heap.clear();
+        }
         while let Some((_, Reverse(at))) = heap.pop() {
             let (id, p, merged) = entries[at].clone();
             let k = counts[id];

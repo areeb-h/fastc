@@ -58,7 +58,9 @@ pub(super) fn merge(ps: &[Piece], k: usize) -> Piece {
 
 /// Clamps, drops the pieces another covers, merges past `PIECES`, and
 /// sorts. Pieces are taken largest first, so only one taken before can
-/// cover the next.
+/// cover the next; once more than `PIECES` are kept the answer is their
+/// merge, which is every piece's, as each piece dropped is covered by
+/// one kept. So each piece is compared with at most `PIECES` others.
 pub(super) fn norm(mut ps: Vec<Piece>, k: usize, merged: bool) -> Form {
     for p in &mut ps {
         p.0 = p.0.min(OVER);
@@ -67,17 +69,19 @@ pub(super) fn norm(mut ps: Vec<Piece>, k: usize, merged: bool) -> Form {
     if ps.iter().any(|p| p.0 >= OVER) {
         return Form { pieces: vec![(OVER, vec![0; k])], merged };
     }
-    ps.sort_by(|a, b| total(b).cmp(&total(a)).then_with(|| a.cmp(b)));
+    let mut by: Vec<(u64, Piece)> = ps.into_iter().map(|p| (total(&p), p)).collect();
+    by.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let mut kept: Vec<Piece> = Vec::new();
-    for p in ps {
-        if !kept.iter().any(|q| covers(q, &p)) {
-            kept.push(p);
+    for (_, p) in &by {
+        if !kept.iter().any(|q| covers(q, p)) {
+            if kept.len() == PIECES {
+                let all: Vec<Piece> = by.into_iter().map(|(_, p)| p).collect();
+                return Form { pieces: vec![merge(&all, k)], merged: true };
+            }
+            kept.push(p.clone());
         }
     }
-    if kept.len() > PIECES {
-        return Form { pieces: vec![merge(&kept, k)], merged: true };
-    }
-    kept.sort();
+    kept.sort_unstable();
     Form { pieces: kept, merged }
 }
 
@@ -99,20 +103,29 @@ pub(super) fn add(a: &Form, b: &Form, k: usize) -> Form {
 }
 
 pub(super) fn most(a: &Form, b: &Form, k: usize) -> Form {
+    // One side covering the other, as a constant often is, is the most.
+    let within = |x: &Form, y: &Form| y.pieces.iter().all(|q| x.pieces.iter().any(|p| covers(p, q)));
+    if within(a, b) {
+        return Form { pieces: a.pieces.clone(), merged: a.merged || b.merged };
+    }
+    if within(b, a) {
+        return Form { pieces: b.pieces.clone(), merged: a.merged || b.merged };
+    }
     norm(a.pieces.iter().chain(&b.pieces).cloned().collect(), k, a.merged || b.merged)
 }
 
 /// `f`, a declaration's formula, for arguments of the slots `args` give;
 /// an argument no piece multiplies may be missing.
 pub(super) fn subst(f: &Form, args: &[Option<Form>], k: usize) -> Form {
-    let mut out: Option<Form> = None;
+    // Every piece's sum, gathered and put in order once.
+    let mut all: Vec<Piece> = Vec::new();
+    let mut merged = f.merged;
     for (c, m) in &f.pieces {
         let used: Vec<(usize, u64)> = m.iter().copied().enumerate().filter(|&(i, mi)| mi > 0 && matches!(args.get(i), Some(Some(_)))).collect();
         let arg = |i: usize| args[i].as_ref().expect("used");
-        let sum = if used.iter().all(|&(i, _)| arg(i).pieces.len() == 1) {
+        if used.iter().all(|&(i, _)| arg(i).pieces.len() == 1) {
             // Each argument one piece: the sum is one piece too.
             let mut one: Piece = (*c, vec![0; k]);
-            let mut merged = false;
             for &(i, mi) in &used {
                 let a = arg(i);
                 merged |= a.merged;
@@ -120,7 +133,7 @@ pub(super) fn subst(f: &Form, args: &[Option<Form>], k: usize) -> Form {
                 one.0 = one.0.saturating_add(ac.saturating_mul(mi));
                 one.1.iter_mut().zip(am).for_each(|(x, y)| *x = x.saturating_add(y.saturating_mul(mi)));
             }
-            norm(vec![one], k, merged)
+            all.push(one);
         } else {
             let mut sum = konst(*c, k);
             for &(i, mi) in &used {
@@ -128,16 +141,16 @@ pub(super) fn subst(f: &Form, args: &[Option<Form>], k: usize) -> Form {
                 let scaled: Vec<Piece> = a.pieces.iter().map(|(ac, am)| (ac.saturating_mul(mi), am.iter().map(|x| x.saturating_mul(mi)).collect())).collect();
                 sum = add(&sum, &norm(scaled, k, a.merged), k);
             }
-            sum
-        };
-        out = Some(match out {
-            Some(o) => most(&o, &sum, k),
-            None => sum,
-        });
+            merged |= sum.merged;
+            all.extend(sum.pieces);
+        }
     }
-    let mut out = out.unwrap_or_else(|| konst(0, k));
-    out.merged |= f.merged;
-    out
+    if all.is_empty() {
+        let mut out = konst(0, k);
+        out.merged = merged;
+        return out;
+    }
+    norm(all, k, merged)
 }
 
 /// The slots `f` gives for arguments of `xs` slots.
