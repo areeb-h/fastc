@@ -1,0 +1,37 @@
+# A declared record or sum type whose values would hold more than
+# 10,000 values in place is refused where it is declared. One that
+# only names a refused type is not refused for it.
+type R0(a: int, b: int)
+type R1(a: R0, b: R0)
+type R2(a: R1, b: R1)
+type R3(a: R2, b: R2)
+type R4(a: R3, b: R3)
+type R5(a: R4, b: R4)
+type R6(a: R5, b: R5)
+type R7(a: R6, b: R6)
+type R8(a: R7, b: R7)
+type R9(a: R8, b: R8)
+type R10(a: R9, b: R9)
+type R11(a: R10, b: R10)
+type R12(a: R11, b: R11)
+type R13(a: R12, b: R12)
+type R14(a: R13, b: R13)
+
+type U0(a: (int, int, int, int))
+type U1(a: (U0, U0, U0, U0))
+type U2(a: (U1, U1, U1, U1))
+type U3(a: (U2, U2, U2, U2))
+type U4(a: (U3, U3, U3, U3))
+type U5(a: (U4, U4, U4, U4))
+type U6(a: (U5, U5, U5, U5))
+
+type S = Empty | Two(a: U5, b: U5)
+
+type H(items: [R14])
+
+fn deep(r: R13) -> R14 = R14(a: r, b: r)
+
+fn main() {
+    h = H(items: [])
+    print(h.items.count())
+}

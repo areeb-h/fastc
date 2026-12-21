@@ -252,9 +252,14 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
                 generic::concrete_types(&mut fns, &mut c.types);
                 fns
             }
-            Err(i) => {
+            Err(generic::Refused::Endless(i)) => {
                 let f = &prog.fns[i];
                 c.err(f.name_span, format!("copying `{}` never ends: each copy needs a new type", f.name), "call it with the same type parameters it was given");
+                Vec::new()
+            }
+            Err(generic::Refused::TooLarge(i)) => {
+                let f = &prog.fns[i];
+                c.err(f.name_span, types::copies_too_large(&f.name), types::COPIES_TOO_LARGE_HELP);
                 Vec::new()
             }
         }
@@ -614,8 +619,8 @@ impl<'a> Checker<'a> {
         }
         let generics = self.type_param_list(&f.generics);
         self.type_params = generics.clone();
-        let params: Vec<(String, Ty)> = f.params.iter().map(|p| (p.name.clone(), self.resolve_type(&p.ty))).collect();
-        let ret = f.ret.as_ref().map(|t| self.resolve_type(t)).unwrap_or(Ty::Unit);
+        let params: Vec<(String, Ty)> = f.params.iter().map(|p| (p.name.clone(), self.resolve_value_type(&p.ty))).collect();
+        let ret = f.ret.as_ref().map(|t| self.resolve_value_type(t)).unwrap_or(Ty::Unit);
         let (errs, infer) = match &f.fails {
             None => (None, false),
             Some(fails) => (Some(self.error_set(fails, &ret)), fails.errs.is_empty()),

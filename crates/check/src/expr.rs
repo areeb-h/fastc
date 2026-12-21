@@ -62,10 +62,9 @@ impl Checker<'_> {
                 "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array");
             return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
         }
-        if matches!(v.ty, Ty::Record(_) | Ty::Sum(_) | Ty::Tuple(_) | Ty::Opt(_)) && types::value_too_large(&self.types, &v.ty) {
+        if types::value_too_large_in_round(&self.types, &v.ty) {
             cx.hoisted.truncate(mark);
-            self.err(e.span, format!("this value is too large: the records, tuples and optionals in it hold more than {} values in place", types::TYPE_PARTS_LIMIT),
-                "hold the repeated part in an array, or split the record: each copy of it is copied whole");
+            self.err(e.span, format!("this value is too large: {}", types::VALUE_TOO_LARGE), types::VALUE_TOO_LARGE_HELP);
             return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
         }
         if types::count_parts(parts) {

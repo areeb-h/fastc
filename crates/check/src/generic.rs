@@ -18,6 +18,15 @@ use crate::visit::by_mut::{walk_block, NodeMut};
 /// new type for every copy, as `f[T]` calling `f[[T]]` would.
 const COPY_BUDGET: usize = 1_000;
 
+/// Why `instantiate` built no program: copying the function numbered
+/// never ends, or its copies' values' types, with those of the values
+/// checked before, have more than `types::PROGRAM_TYPE_PARTS` parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    Endless(usize),
+    TooLarge(usize),
+}
+
 /// Binds the type parameters in `pattern` so it matches `ty`. False when
 /// they can't be: a parameter already bound to another type, or shapes
 /// that differ.
@@ -249,7 +258,7 @@ impl Instances {
 /// ones. Templates, and reserved ones nothing compiled calls, become empty
 /// functions that nothing calls. `Err` names a template whose copies
 /// never end. `derive` writes the bodies of std.json's conversions.
-pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: Instances, impls: &Impls, derive: Option<&Derive>) -> Result<Vec<HFn>, usize> {
+pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: Instances, impls: &Impls, derive: Option<&Derive>) -> Result<Vec<HFn>, Refused> {
     let base = fns.len();
     let stub = |name: &str| HFn { site: None, name: name.to_string(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 };
     let mut built: Vec<bool> = Vec::new();
@@ -307,7 +316,7 @@ pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: 
 /// those call in turn.
 #[allow(clippy::too_many_arguments)]
 fn build_copies(fns: &mut Vec<HFn>, work: &mut Vec<usize>, built: &mut Vec<bool>, copies: &mut HashMap<usize, usize>, base: usize,
-    instances: &mut Instances, impls: &Impls, derive: Option<&Derive>) -> Result<(), usize> {
+    instances: &mut Instances, impls: &Impls, derive: Option<&Derive>) -> Result<(), Refused> {
     let stub = |name: &str| HFn { site: None, name: name.to_string(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 };
     while let Some(i) = work.pop() {
         let mut calls = Vec::new();
@@ -332,7 +341,15 @@ fn build_copies(fns: &mut Vec<HFn>, work: &mut Vec<usize>, built: &mut Vec<bool>
             let n = copies.entry(template).or_insert(0);
             *n += 1;
             if instances.keys.len() > COPY_BUDGET {
-                return Err(template);
+                return Err(Refused::Endless(template));
+            }
+            // Each value of the copy holds its type whole: they count
+            // against the program's budget before the copy is made.
+            if !copy_fits(&fns[template], &args) {
+                // Types that grow from the earlier copies' are a copy that
+                // needs a new type each time.
+                let earlier = instances.keys.iter().filter(|(t, a)| *t == Target::Fn(template) && *a != args && a.iter().any(|x| args.iter().any(|y| holds(y, x)))).count();
+                return Err(if earlier >= 2 { Refused::Endless(template) } else { Refused::TooLarge(template) });
             }
             let mut copy = copy_of(&fns[template], &args, *n, base, instances, impls);
             if let Some(body) = derive.and_then(|d| d.body(template, &args, &mut copy, instances)) {
@@ -346,6 +363,36 @@ fn build_copies(fns: &mut Vec<HFn>, work: &mut Vec<usize>, built: &mut Vec<bool>
         }
     }
     Ok(())
+}
+
+/// Whether `t` holds `part` inside it, not as itself.
+fn holds(t: &Ty, part: &Ty) -> bool {
+    let inside = |x: &Ty| x == part || holds(x, part);
+    match t {
+        Ty::Array(x) | Ty::Opt(x) | Ty::Block(x) => inside(x),
+        Ty::Map(k, v) => inside(k) || inside(v),
+        Ty::Tuple(xs) | Ty::Errs(xs) => xs.iter().any(inside),
+        Ty::Fail(x, es) => inside(x) || es.iter().any(inside),
+        Ty::Fn(ps, r) => ps.iter().any(inside) || inside(r),
+        Ty::Record(r) | Ty::Sum(r) | Ty::Handle(r) => r.args.iter().any(inside),
+        _ => false,
+    }
+}
+
+/// Counts the parts of the types a copy of `template` with `args` would
+/// give its values against the program's budget (`types::count_parts`),
+/// as checking counts each value's; false if they take it past.
+fn copy_fits(template: &HFn, args: &[Ty]) -> bool {
+    let binding: Vec<Option<Ty>> = args.iter().cloned().map(Some).collect();
+    let mut left = crate::types::program_parts_left();
+    let mut fits = true;
+    crate::visit::by_ref::walk_block(&template.body, &mut |n| {
+        if let crate::visit::by_ref::Node::Expr(e) = n {
+            fits = fits && subst_fits(&e.ty, &binding, &mut left);
+        }
+    });
+    let used = crate::types::program_parts_left() - left;
+    !crate::types::count_parts(used + usize::from(!fits)) && fits
 }
 
 /// The record fields nothing compiled reads: templates, and reserved

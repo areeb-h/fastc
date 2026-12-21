@@ -96,6 +96,7 @@ impl Checker<'_> {
 
         // A type can't contain itself by value: it would be infinitely
         // large. Through an array is fine.
+        let mut sized = Vec::new();
         for (i, t) in decls.iter().enumerate() {
             if self.contains_by_value(i, i, &mut vec![false; decls.len()]) {
                 self.err(
@@ -104,6 +105,10 @@ impl Checker<'_> {
                     format!("hold it in an array instead, like `items: [{}]`", t.name),
                 );
             }
+            sized.push((0, t.name_span));
+        }
+        if self.diags.is_empty() {
+            self.refuse_too_large_types(0, &sized);
         }
     }
 
@@ -391,11 +396,15 @@ struct Sizes {
 
 thread_local! {
     static SIZES: std::cell::RefCell<Sizes> = std::cell::RefCell::new(Sizes::default());
+    /// The records and sums without arguments found not too large this
+    /// round (`value_too_large`).
+    static SLOTS_SEEN: std::cell::RefCell<std::collections::HashSet<usize>> = Default::default();
 }
 
 /// Starts a round of checking.
 pub(crate) fn sizes_reset() {
     SIZES.with(|s| *s.borrow_mut() = Sizes::default());
+    SLOTS_SEEN.with(|s| s.borrow_mut().clear());
 }
 
 /// Notes a type that would have been too large; it was not made.
@@ -417,6 +426,21 @@ pub(crate) fn count_parts(parts: usize) -> bool {
         s.seen = s.seen.saturating_add(parts);
         before <= PROGRAM_TYPE_PARTS && s.seen > PROGRAM_TYPE_PARTS
     })
+}
+
+/// The refusal of a generic function whose copies take the program past
+/// `PROGRAM_TYPE_PARTS`.
+pub(crate) fn copies_too_large(name: &str) -> String {
+    format!("the copies of `{name}` for its type arguments have too large types: with the program's other values, more than {PROGRAM_TYPE_PARTS} parts")
+}
+
+pub(crate) const COPIES_TOO_LARGE_HELP: &str =
+    "call it with fewer different large types, or name large tuple types with record types, `type Pair(a: …, b: …)`";
+
+/// The parts the round's values' types may still have, under
+/// `PROGRAM_TYPE_PARTS`.
+pub(crate) fn program_parts_left() -> usize {
+    SIZES.with(|s| PROGRAM_TYPE_PARTS.saturating_sub(s.borrow().seen))
 }
 
 /// Whether the round is past `PROGRAM_TYPE_PARTS`.
@@ -461,54 +485,201 @@ pub(crate) fn tuple_too_large<'t>(items: impl IntoIterator<Item = &'t Ty>) -> bo
     false
 }
 
-/// The type arguments a record's or sum's field types are read with, and
-/// those of the type around it, for the type parameters they mention.
-struct Args<'t> {
-    args: &'t [Ty],
-    outer: Option<&'t Args<'t>>,
+/// The slots a value of type `t` holds in place, capped at
+/// `TYPE_PARTS_LIMIT + 1`: one for each number, flag, reference or other
+/// value held whole, and the fields of the records, variants, tuples and
+/// optionals it holds by value, in the largest variant of a sum. `env`
+/// holds the slots of the type arguments `t`'s type parameters stand for.
+/// Every type in `t`, behind an array or a map too, and each record's
+/// type arguments, is counted the same way; `None` if any holds more than
+/// `TYPE_PARTS_LIMIT`. Each record or sum with the same arguments is
+/// counted once (`memo`), so this takes time in proportion to `t` and the
+/// declarations it names, however often they hold one another; one on
+/// `stack`, met again behind an array, counts as one.
+fn slots(types: &[HType], t: &Ty, env: &[usize], memo: &mut HashMap<(usize, Vec<usize>), usize>, stack: &mut Vec<usize>) -> Option<usize> {
+    let mut go = |t: &Ty| slots(types, t, env, memo, stack);
+    let n = match t {
+        Ty::Param(p) => return Some(env.get(p.index).copied().unwrap_or(1)),
+        Ty::Opt(x) => 1 + go(x)?,
+        Ty::Tuple(xs) => {
+            let mut n = 1usize;
+            for x in xs {
+                n = n.saturating_add(go(x)?);
+            }
+            n
+        }
+        Ty::Array(x) | Ty::Block(x) => {
+            go(x)?;
+            1
+        }
+        Ty::Map(k, v) => {
+            go(k)?;
+            go(v)?;
+            1
+        }
+        Ty::Fn(xs, r) | Ty::Fail(r, xs) => {
+            for x in xs {
+                go(x)?;
+            }
+            go(r)?;
+            1
+        }
+        Ty::Errs(xs) => {
+            for x in xs {
+                go(x)?;
+            }
+            1
+        }
+        Ty::Handle(r) => {
+            for x in &r.args {
+                go(x)?;
+            }
+            1
+        }
+        Ty::Record(r) | Ty::Sum(r) => {
+            let mut args = Vec::with_capacity(r.args.len());
+            for x in &r.args {
+                args.push(go(x)?);
+            }
+            let Some(ty) = types.get(r.id) else { return Some(1) };
+            if stack.contains(&r.id) {
+                return Some(1);
+            }
+            if let Some(&n) = memo.get(&(r.id, args.clone())) {
+                return Some(n);
+            }
+            stack.push(r.id);
+            let mut most = 0usize;
+            for v in &ty.variants {
+                let mut n = 0usize;
+                for (_, f) in &v.fields {
+                    let Some(k) = slots(types, f, &args, memo, stack) else {
+                        stack.pop();
+                        return None;
+                    };
+                    n = n.saturating_add(k);
+                }
+                most = most.max(n);
+            }
+            stack.pop();
+            let n = most.saturating_add(1).min(TYPE_PARTS_LIMIT + 1);
+            memo.insert((r.id, args), n);
+            n
+        }
+        _ => 1,
+    };
+    (n <= TYPE_PARTS_LIMIT).then_some(n)
 }
 
-/// Takes the slots a value of type `t` holds in place from `left`: one for
-/// each number, flag, reference or other value held whole, and the fields
-/// of the records, variants, tuples and optionals it holds by value, in
-/// the largest variant of a sum. False once `left` runs out.
-fn count_slots(types: &[HType], t: &Ty, args: Option<&Args<'_>>, left: &mut usize) -> bool {
-    if let (Ty::Param(p), Some(a)) = (t, args) {
-        if let Some(bound) = a.args.get(p.index) {
-            return count_slots(types, bound, a.outer, left);
+/// The records and sum types `t` names, anywhere in it.
+fn named_in(t: &Ty) -> Vec<usize> {
+    let mut ids = Vec::new();
+    let mut stack = vec![t];
+    while let Some(t) = stack.pop() {
+        match t {
+            Ty::Record(r) | Ty::Sum(r) | Ty::Handle(r) => {
+                ids.push(r.id);
+                stack.extend(&r.args);
+            }
+            Ty::Array(x) | Ty::Opt(x) | Ty::Block(x) => stack.push(x),
+            Ty::Map(k, v) => stack.extend([&**k, &**v]),
+            Ty::Tuple(xs) | Ty::Errs(xs) => stack.extend(xs),
+            Ty::Fn(xs, r) | Ty::Fail(r, xs) => {
+                stack.extend(xs);
+                stack.push(r);
+            }
+            _ => {}
         }
     }
-    if *left == 0 {
+    ids
+}
+
+/// Whether a value of type `t`, or of any type in it, holds more than
+/// `TYPE_PARTS_LIMIT` slots in place (see `slots`): a record of two of
+/// another, nested again and again, doubles its C size each time.
+pub(crate) fn value_too_large(types: &[HType], t: &Ty) -> bool {
+    match t {
+        Ty::Record(_) | Ty::Sum(_) | Ty::Tuple(_) | Ty::Opt(_) | Ty::Array(_) | Ty::Map(..) | Ty::Fn(..) | Ty::Fail(..) | Ty::Errs(_) | Ty::Handle(_) | Ty::Block(_) =>
+            slots(types, t, &[], &mut HashMap::new(), &mut Vec::new()).is_none(),
+        _ => false,
+    }
+}
+
+/// `value_too_large` while checking bodies: a record or sum without type
+/// arguments found not too large is not counted again this round.
+pub(crate) fn value_too_large_in_round(types: &[HType], t: &Ty) -> bool {
+    let (Ty::Record(r) | Ty::Sum(r)) = t else { return value_too_large(types, t) };
+    if !r.args.is_empty() {
+        return value_too_large(types, t);
+    }
+    if SLOTS_SEEN.with(|seen| seen.borrow().contains(&r.id)) {
         return false;
     }
-    *left -= 1;
-    match t {
-        Ty::Opt(x) => count_slots(types, x, args, left),
-        Ty::Tuple(xs) => xs.iter().all(|x| count_slots(types, x, args, left)),
-        Ty::Record(r) | Ty::Sum(r) => {
-            let Some(ty) = types.get(r.id) else { return true };
-            let inner = Args { args: &r.args, outer: args };
-            let mut most = *left;
-            for v in &ty.variants {
-                let mut l = *left;
-                if !v.fields.iter().all(|(_, f)| count_slots(types, f, Some(&inner), &mut l)) {
-                    return false;
-                }
-                most = most.min(l);
-            }
-            *left = most;
-            true
-        }
-        _ => true,
+    let large = value_too_large(types, t);
+    if !large {
+        SLOTS_SEEN.with(|seen| seen.borrow_mut().insert(r.id));
     }
+    large
 }
 
-/// Whether a value of type `t` holds more than `TYPE_PARTS_LIMIT` slots in
-/// place (see `count_slots`): a record of two of another, nested again
-/// and again, doubles its C size each time.
-pub(crate) fn value_too_large(types: &[HType], t: &Ty) -> bool {
-    let mut left = TYPE_PARTS_LIMIT;
-    !count_slots(types, t, None, &mut left)
+/// The refusal of a value too large (`value_too_large`).
+pub(crate) const VALUE_TOO_LARGE: &str = "the records, tuples and optionals in it hold more than 10000 values in place";
+pub(crate) const VALUE_TOO_LARGE_HELP: &str = "hold the repeated part in an array, or split the record: each copy of it is copied whole";
+
+impl Checker<'_> {
+    /// Refuses a declared type, a parameter's or a result's, whose values
+    /// would be too large (`value_too_large`); true if it does.
+    pub(crate) fn refuse_too_large_value(&mut self, t: &Ty, span: Span, what: &str) -> bool {
+        if !value_too_large(&self.types, t) {
+            return false;
+        }
+        self.err(span, format!("{what} is too large: {VALUE_TOO_LARGE}"), VALUE_TOO_LARGE_HELP);
+        true
+    }
+
+    /// A parameter's, a result's or a variable's type, refused (the error
+    /// type) if its values would be too large.
+    pub(crate) fn resolve_value_type(&mut self, t: &ast::TypeExpr) -> Ty {
+        let ty = self.resolve_type(t);
+        if self.refuse_too_large_value(&ty, t.span(), "a value of this type") {
+            return Ty::Error;
+        }
+        ty
+    }
+
+    /// Refuses each declared type, from `first` on, whose values would be
+    /// too large, once those that contain themselves are refused. One that
+    /// names another refused is not refused for it: that one's fields are
+    /// taken as errors, and then it is counted again.
+    pub(crate) fn refuse_too_large_types(&mut self, first: usize, spans: &[(usize, Span)]) {
+        let of = |types: &[HType], id: usize| {
+            let t = &types[id];
+            let r = TyRef { id, name: t.name.clone(), c: t.c.clone(), drop: t.drop, args: Vec::new() };
+            if t.sum { Ty::Sum(r) } else { Ty::Record(r) }
+        };
+        loop {
+            let large: Vec<usize> = (first..first + spans.len()).filter(|&id| value_too_large(&self.types, &of(&self.types, id))).collect();
+            let names_large = |types: &[HType], id: usize| types[id].variants.iter()
+                .flat_map(|v| v.fields.iter().flat_map(|(_, f)| named_in(f))).any(|h| h != id && large.contains(&h));
+            let mut causes: Vec<usize> = large.iter().copied().filter(|&id| !names_large(&self.types, id)).collect();
+            if causes.is_empty() {
+                // Each names another: through arrays, they name one another.
+                causes = large;
+            }
+            if causes.is_empty() {
+                return;
+            }
+            for id in causes {
+                let (module, span) = spans[id - first];
+                self.current_module = module;
+                let name = format!("a value of `{}`", self.types[id].name);
+                self.refuse_too_large_value(&of(&self.types, id), span, &name);
+                for v in &mut self.types[id].variants {
+                    v.fields.iter_mut().for_each(|f| f.1 = Ty::Error);
+                }
+            }
+        }
+    }
 }
 
 /// A type that can stand where a set of errors is expected: a record, a
@@ -589,6 +760,10 @@ impl Checker<'_> {
             if self.contains_by_value(i, i, &mut vec![false; decls.len()]) {
                 self.err(t.name_span, "type contains itself by value", "use an array for recursive storage");
             }
+        }
+        if self.diags.is_empty() {
+            let sized: Vec<(usize, Span)> = decls.iter().map(|&(module, t)| (module, t.name_span)).collect();
+            self.refuse_too_large_types(0, &sized);
         }
         // Invalid recursive records must not reach recursive map-key validation.
         if self.diags.is_empty() { self.check_map_keys(); }

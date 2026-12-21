@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
 import check.types.{Types, TK, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named, missing_bounds, bound_help}
+import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named, missing_bounds, bound_help, value_too_large, value_too_large_message, value_too_large_help}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
 # pieces of an interpolation, statements (`HStmtKind`) and blocks.
@@ -635,6 +635,14 @@ fn let_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
         mut c = b.c
         declared = resolve_type(c, t, tnode)
         b.c = c
+        # One whose values would be too large is refused, and so is the
+        # variable, with nothing more said of its value.
+        if value_too_large(t, b.col.types, declared) {
+            tn = node(b, tnode)
+            report(b, tn.start, tn.end, "a value of this type is too large: {value_too_large_message()}", value_too_large_help())
+            declare_broken(b, nm, n.a, n.b)
+            return -1
+        }
     }
     if lookup(b, nm) >= 0 {
         report(
@@ -2302,50 +2310,12 @@ fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     v
 }
 
-# types.rs's `TYPE_PARTS_LIMIT`: the most parts a value's type may have,
-# and the most values a value holds in place.
+# types.rs's `TYPE_PARTS_LIMIT`: the most parts a value's type may have.
 fn type_parts_limit() -> int = 10000
 
 # types.rs's `PROGRAM_TYPE_PARTS`: the most parts the types of all the
 # values one round checks may have together.
 fn program_type_parts() -> int = 1000000
-
-# types.rs's `count_slots`: takes the slots a value of type `ty` holds in
-# place from `left`; false once it runs out.
-fn slots_fit(b: B, t: mut Types, ty: int, left: mut int) -> bool {
-    if left == 0 {
-        return false
-    }
-    left -= 1
-    k = kind(t, ty)
-    if k == KOpt {
-        return slots_fit(b, t, kids(t, ty)[0], left)
-    }
-    if k == KTuple {
-        for x in kids(t, ty) {
-            if not slots_fit(b, t, x, left) {
-                return false
-            }
-        }
-        return true
-    }
-    if k == KRecord or k == KSum {
-        mut most = left
-        for tag in 0..b.col.types[t.nodes[ty].a].variants.count() {
-            mut l = left
-            for f in fields_of_tag(b, t, ty, tag) {
-                if not slots_fit(b, t, f.ty, l) {
-                    return false
-                }
-            }
-            if l < most {
-                most = l
-            }
-        }
-        left = most
-    }
-    true
-}
 
 # expr.rs's `expr_any`: a value, or the result of a call that can fail
 # (for `?` and `catch`). Function values hoisted while checking it are
@@ -2371,22 +2341,9 @@ fn expr_any(b: mut B, t: mut Types, id: int, expected: int) -> int {
         )
         return broken(b)
     }
-    vk = kind(t, vt)
-    mut room = type_parts_limit()
-    if (vk == KRecord or vk == KSum or vk == KTuple or vk == KOpt) and not slots_fit(
-        b,
-        t,
-        vt,
-        room
-    ) {
+    if value_too_large(t, b.col.types, vt) {
         b.hoisted.truncate(mark)
-        report(
-            b,
-            n.start,
-            n.end,
-            "this value is too large: the records, tuples and optionals in it hold more than {type_parts_limit()} values in place",
-            "hold the repeated part in an array, or split the record: each copy of it is copied whole"
-        )
+        report(b, n.start, n.end, "this value is too large: {value_too_large_message()}", value_too_large_help())
         return broken(b)
     }
     before = b.parts_seen

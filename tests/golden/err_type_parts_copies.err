@@ -1,0 +1,3 @@
+error: the copies of `g` for its type arguments have too large types: with the program's other values, more than 1000000 parts
+help: call it with fewer different large types, or name large tuple types with record types, `type Pair(a: …, b: …)`
+(no other errors)

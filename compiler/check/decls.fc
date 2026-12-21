@@ -969,6 +969,164 @@ fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
             )
         }
     }
+    if c.diags.count() == 0 {
+        refuse_too_large_types(c, t, decls)
+    }
+}
+
+# types.rs's `TYPE_PARTS_LIMIT`, as the most values a value holds in
+# place.
+export fn slots_limit() -> int = 10000
+
+# types.rs's `slots`: the slots a value of type `ty` holds in place, at
+# most `slots_limit() + 1`, `env` holding its type parameters' slots; or
+# -1 if it, or a type anywhere in it, holds more than `slots_limit()`.
+# Each declaration with the same arguments is counted once (`memo`); one
+# on `stack`, met again behind an array, counts as one.
+fn slots(t: Types, types: [HType], ty: int, env: [int], memo: mut {str: int}, stack: mut [int]) -> int {
+    k = kind(t, ty)
+    if k == KParam {
+        i = param_of(t, ty).index
+        return if i < env.count() then env[i] else 1
+    }
+    mut n = 1
+    if k == KOpt or k == KTuple {
+        for x in kids(t, ty) {
+            m = slots(t, types, x, env, memo, stack)
+            if m < 0 {
+                return -1
+            }
+            n += m
+        }
+    } else if k == KRecord or k == KSum {
+        mut args: [int] = []
+        for x in kids(t, ty) {
+            m = slots(t, types, x, env, memo, stack)
+            if m < 0 {
+                return -1
+            }
+            args.push(m)
+        }
+        id = t.nodes[ty].a
+        if id >= types.count() or stack.contains(id) {
+            return 1
+        }
+        key = "{id}:{args.map(a => "{a}").join(",")}"
+        if let known = memo.get(key) {
+            return known
+        }
+        stack.push(id)
+        mut most = 0
+        for v in types[id].variants {
+            mut sum = 0
+            for f in v.fields {
+                m = slots(t, types, f.ty, args, memo, stack)
+                if m < 0 {
+                    stack.pop()
+                    return -1
+                }
+                sum += m
+            }
+            most = most.max(sum)
+        }
+        stack.pop()
+        n = (most + 1).min(slots_limit() + 1)
+        memo[key] = n
+    } else if k == KArray or k == KBlock or k == KMap or k == KFn or k == KFail or k == KErrs or k == KHandle {
+        for x in kids(t, ty) {
+            if slots(t, types, x, env, memo, stack) < 0 {
+                return -1
+            }
+        }
+    }
+    if n > slots_limit() then -1 else n
+}
+
+# types.rs's `value_too_large`.
+export fn value_too_large(t: Types, types: [HType], ty: int) -> bool {
+    mut memo: {str: int} = {}
+    mut stack: [int] = []
+    slots(t, types, ty, [], memo, stack) < 0
+}
+
+export fn value_too_large_message() -> str = "the records, tuples and optionals in it hold more than 10000 values in place"
+
+export fn value_too_large_help() -> str = "hold the repeated part in an array, or split the record: each copy of it is copied whole"
+
+# types.rs's `refuse_too_large_value`.
+fn refuse_too_large_value(c: mut C, t: Types, ty: int, start: int, end: int, what: str) -> bool {
+    if not value_too_large(t, c.types, ty) {
+        return false
+    }
+    err(c, start, end, "{what} is too large: {value_too_large_message()}", value_too_large_help())
+    true
+}
+
+# types.rs's `resolve_value_type`.
+fn resolve_value_type(c: mut C, t: mut Types, id: int) -> int {
+    ty = resolve_type(c, t, id)
+    n = node(c, id)
+    if refuse_too_large_value(c, t, ty, n.start, n.end, "a value of this type") {
+        return t_error()
+    }
+    ty
+}
+
+# types.rs's `named_in`: the records and sums type `ty` names.
+fn named_in(t: Types, ty: int) -> [int] {
+    mut ids: [int] = []
+    mut todo = [ty]
+    while todo.count() > 0 {
+        top = todo.pop()
+        k = kind(t, top)
+        if k == KRecord or k == KSum or k == KHandle {
+            ids.push(t.nodes[top].a)
+        }
+        todo.append(kids(t, top))
+    }
+    ids
+}
+
+# types.rs's `refuse_too_large_types`: each declared type whose values
+# would be too large is refused, unless it names another refused, whose
+# fields are then taken as errors before counting again.
+fn refuse_too_large_types(c: mut C, t: mut Types, decls: [TypeDef]) {
+    while true {
+        mut large: [int] = []
+        for id in 0..decls.count() {
+            whole = user_of(t, id, c.types[id].sum, [])
+            if value_too_large(t, c.types, whole) {
+                large.push(id)
+            }
+        }
+        mut causes: [int] = []
+        for id in large {
+            mut names = false
+            for v in c.types[id].variants {
+                for f in v.fields {
+                    if named_in(t, f.ty).any(h => h != id and large.contains(h)) {
+                        names = true
+                    }
+                }
+            }
+            if not names {
+                causes.push(id)
+            }
+        }
+        if causes.count() == 0 {
+            causes = large
+        }
+        if causes.count() == 0 {
+            return
+        }
+        for id in causes {
+            d = decls[id]
+            ht = c.types[id]
+            whole = user_of(t, id, ht.sum, [])
+            refuse_too_large_value(c, t, whole, d.start, d.end, "a value of `{ht.name}`")
+            c.types[id] = ht with (variants: ht.variants.map(v => v with (fields: v.fields.map(f => f with (ty: t_error())))))
+        }
+    }
 }
 
 fn contains_by_value(c: C, t: Types, from: int, target: int, seen: mut [bool]) -> bool {
@@ -1010,11 +1168,11 @@ fn collect_signature(c: mut C, t: mut Types, f: FnDef) {
         for i in 0..node(c, f.params).count {
             fp = child(c, f.params, i)
             q = node(c, fp)
-            params.push(Member(name: text(c, q), ty: resolve_type(c, t, child(c, fp, 0))))
+            params.push(Member(name: text(c, q), ty: resolve_value_type(c, t, child(c, fp, 0))))
             muts.push(q.b >= 0)
         }
     }
-    ret = if f.ret < 0 then t_unit() else resolve_type(c, t, f.ret)
+    ret = if f.ret < 0 then t_unit() else resolve_value_type(c, t, f.ret)
     mut errs: [int] = []
     mut infer = false
     if f.fails >= 0 {

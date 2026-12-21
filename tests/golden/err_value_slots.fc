@@ -1,27 +1,13 @@
 # A value may hold at most 10,000 values in place in its records,
-# tuples and optionals: a record of two of another, nested again and
-# again, doubles its size each time, generic or not.
+# tuples and optionals: a generic record of two of its type argument,
+# nested again and again, doubles its size each time. Such a value is
+# refused where it is made, and such a type where a variable or a
+# parameter is declared with it, behind an array too.
 type P[T](a: T, b: T)
 
-type R0(a: int, b: int)
-type R1(a: R0, b: R0)
-type R2(a: R1, b: R1)
-type R3(a: R2, b: R2)
-type R4(a: R3, b: R3)
-type R5(a: R4, b: R4)
-type R6(a: R5, b: R5)
-type R7(a: R6, b: R6)
-type R8(a: R7, b: R7)
-type R9(a: R8, b: R8)
-type R10(a: R9, b: R9)
-type R11(a: R10, b: R10)
-type R12(a: R11, b: R11)
-type R13(a: R12, b: R12)
-type R14(a: R13, b: R13)
+type Box[T](items: [T])
 
 fn pp[T](x: T) -> P[T] = P(a: x, b: x)
-
-fn r0() -> R0 = R0(a: 1, b: 2)
 
 fn main() {
     t0 = pp(1)
@@ -39,7 +25,10 @@ fn main() {
     t12 = pp(t11)
     t13 = pp(t12)
     print(t13 == t13)
-    print(r0())
+    xs: [P[P[P[P[P[P[P[P[P[P[P[P[P[P[int]]]]]]]]]]]]]]] = []
+    print(xs.count())
+    small: [P[P[int]]] = []
+    print(small.count())
 }
 
-fn deep(r: R13) -> R14 = R14(a: r, b: r)
+fn count(b: Box[P[P[P[P[P[P[P[P[P[P[P[P[P[P[int]]]]]]]]]]]]]]]) -> int = b.items.count()

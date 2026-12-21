@@ -363,10 +363,16 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 generic::concrete_types(&mut fns, &mut c.types);
                 fns
             }
-            Err(i) => {
+            Err(generic::Refused::Endless(i)) => {
                 let (module, f) = declarations[i];
                 c.current_module = module;
                 c.err(f.name_span, format!("copying `{}` never ends: each copy needs a new type", f.name), "call it with the same type parameters it was given");
+                return Err(module_diagnostics(c));
+            }
+            Err(generic::Refused::TooLarge(i)) => {
+                let (module, f) = declarations[i];
+                c.current_module = module;
+                c.err(f.name_span, crate::types::copies_too_large(&f.name), crate::types::COPIES_TOO_LARGE_HELP);
                 return Err(module_diagnostics(c));
             }
         };
