@@ -268,6 +268,50 @@ fields, so changing one field checks only the rules that read it.
 module: outside, values can't be built or changed except through the
 module's functions.
 
+### 5a. Rules on view state (`where`), amendment 2026-12-21
+
+A view's `state` takes the same `where` clauses as a record, after its
+initial value:
+
+```fastc
+view Quantity(max: int = 100) {
+    state count = 1 where count >= 1 and count <= max
+    button(disabled: count <= 1, on.click: { count -= 1 }) { "−" }
+    span { count }
+    button(disabled: count >= max, on.click: { count += 1 }) { "+" }
+}
+```
+
+- **What a rule may read:** the state itself, state declared before it
+  and the view's parameters, under section 2's rules. Not `derive`
+  values, which are computed from state after it is settled.
+- **Where it is proved or checked:**
+  - at the initial value, when the view first renders;
+  - at the end of each handler that may write the state: a handler's
+    writes are one change, so a rule may be broken in the middle of one
+    and hold at its end. A child's handler that changes the state through
+    a `mut` parameter (ADR 0130 section 4) is checked against the rule of
+    the view that owns the state;
+  - when state is read from the request (URL fields for a server view,
+    local fields for a client view) or from a bound input: a value that
+    breaks the rule is invalid input, handled as invalid input is today,
+    falling back to the initial value. It is never a panic, because the
+    user typed it. Showing the user why is UI6's `Draft[T]`.
+- **Guards are facts.** A handler runs only when its button would be
+  rendered and enabled (ADR 0076 section 3), so the button's enabling
+  conditions are facts inside the handler. Above, `on.click: { count +=
+  1 }` runs only when `not (count >= max)`, so `count + 1 <= max` is
+  proved and no check is emitted. Remove `disabled:` and the same
+  handler's check is kept, or refused at compile time if the prover
+  finds a state where it must break.
+- **A broken rule in a handler** is a bug in the handler, so it panics
+  like any contract: a server view's request answers 500 through ADR
+  0121's handler panics, and a client view changes nothing on the page
+  and reports in the console, as both do today for any panic. The
+  handler's writes are not kept.
+- `fastc explain contracts` and ADR 0129's `fastc explain checks` list
+  each state rule at each handler, proved or checked.
+
 ### 6. The prover
 
 The prover is the checker's existing range analysis, extended. It is
@@ -331,6 +375,7 @@ that becomes proved only removes a check.
 | K1 | `requires`: parsing (and the self-host parser port), the purity check, prove/refuse/check at calls, entry checks for function values and entry points, body facts feeding ADR 0012/0118, `fastc explain contracts`, formatter, docs, symbols, LSP hover, VS Code grammar, agent guide | Golden tests for each outcome (proved, refused, checked and broken, at 1 and many call sites) and for facts ending at every kind of change; debug builds keep every check a contract removed, as an assertion that panics if it fails; the golden suite with contract-based elision off and on gives the same outputs; a generator of random clauses and call sites whose "proved" verdicts never fail at run time; the bounds and overflow checks removed in `bench/loops` measured; a security review |
 | K2 | `ensures`, `old(x)` on `mut` parameters, the facts callers gain, `extern` ensures checked on return | Golden tests including failing functions, `mut` parameters, `old` of a field, of a whole array changed in place (one copy, leak-free under the debug tracker) and of a proved clause (nothing kept); a security review |
 | K3 | Record `where` rules, decoding errors, `sealed` interplay | Golden tests for every way a value is made or changed |
+| K5 | `where` on view state (section 5a) | Golden tests: a rule proved by a button's guard, the same handler checked without the guard, a rule proved false refused at compile time, an out-of-range URL field and bound input falling back to the initial value, a child's `mut` write checked against the owner's rule; a security review (URL input) |
 | K4 | Contracts on std functions where they remove checks or document rules (array access forms, std.par `chunk:`/`threads:`) | `fastc docs` shows them; no behaviour change except earlier errors |
 
 Each slice is experimental first (ADR 0070) and is listed in

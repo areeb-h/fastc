@@ -331,6 +331,11 @@ Each of these is real, and each belongs elsewhere:
   example refusing an `img` without `alt` (std.html's `image` already
   requires one), a button whose only child is an icon without
   `aria.label`, and an `input` with no label.
+- **Rules on state** (`state count = 1 where count >= 1`): ADR 0128
+  section 5a, slice K5, which uses ADR 0128's `where` and makes button
+  guards facts inside their handlers.
+- **Updating only what changed in a client view:** docs/next-batches.md
+  12.2, measured after U1–U5.
 - **File uploads, very large lists and drag interactions:** each waits
   for an application that needs it.
 
