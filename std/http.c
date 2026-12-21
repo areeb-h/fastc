@@ -391,10 +391,10 @@ static inline __attribute__((unused)) int64_t fastc_http_max_connections(void) {
 }
 
 /* Says on stderr that a response was replaced with a 500 because one of
- * its headers can't be sent (a line break or NUL, often from the
+ * its headers can't be sent (a control character, often from the
  * request). The header's value is not written: it may be the client's. */
 static inline __attribute__((unused)) void fastc_http_unsendable(void) {
-    static const char line[] = "std.http: a response header can't be sent (a line break or NUL in it), so the answer is 500\n";
+    static const char line[] = "std.http: a response header can't be sent (a control character in it, or a cookie whose name or text a Set-Cookie line can't hold), so the answer is 500\n";
     ssize_t ignored = write(2, line, sizeof line - 1);
     (void)ignored;
 }
@@ -402,7 +402,13 @@ static inline __attribute__((unused)) void fastc_http_unsendable(void) {
 /* Adds a header line; false, adding nothing, if it can't be sent. */
 static inline __attribute__((unused)) bool fastc_http_header(const char *name, const char *value) {
     size_t nl = strlen(name), vl = strlen(value);
-    if (!fastc_http_token((const unsigned char *)name, nl) || strpbrk(value, "\r\n")) return false;
+    if (!fastc_http_token((const unsigned char *)name, nl)) return false;
+    /* A field value holds no control character but HTAB (RFC 9110,
+     * section 5.5). */
+    for (size_t i = 0; i < vl; i++) {
+        unsigned char c = (unsigned char)value[i];
+        if ((c < 32 && c != '\t') || c == 127) return false;
+    }
     fastc_http_append(name, nl);
     fastc_http_append(": ", 2);
     fastc_http_append(value, vl);

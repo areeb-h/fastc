@@ -413,7 +413,7 @@ when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created(
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
 "public")` is a route serving a folder, with ranges. A path parameter decoded to a value that could climb
 (a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`; a response header
-that can't be sent (a line break from the request in `redirect(next)`) is answered 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
+that can't be sent (a control character other than tab, such as a line break from the request in `redirect(next)`, or a cookie whose name isn't a token or whose value isn't RFC 6265 cookie octets: no space, `"`, `,`, `;`, `\` or non-ASCII, so encode such text) is answered 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
 from other sites with 403; `routes.cors(origins: ["https://app.example"], credentials: true)` answers
 preflights.
 

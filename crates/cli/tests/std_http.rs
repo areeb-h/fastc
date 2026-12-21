@@ -326,6 +326,76 @@ fn pipelined_requests_of_many_sizes_are_answered_in_order() {
     assert!(answers[60].ends_with("hi last"));
 }
 
+/// A cookie set from the request's own text can't add attributes or
+/// header lines: such a response is answered 500, and the server goes on.
+#[test]
+fn a_cookie_that_would_add_attributes_is_answered_500() {
+    let server = start_source("cookie-attributes", r#"import std.http.{Request, Response, text, serve}
+import std.net.{listen}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+fn app(r: Request) -> Response = text(200, "ok").cookie("q", r.query)
+
+fn main() {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    at = (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+    l = listen("127.0.0.1", at) catch e => panic("listen: {e}")
+    serve(l, app) catch e => panic("serve: {e}")
+}
+"#);
+    let out = exchange(server.port, b"GET /?plain HTTP/1.1\r\nHost: c\r\nConnection: close\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.contains("set-cookie: q=plain; Path=/;"), "{out}");
+    let out = exchange(server.port, b"GET /?x;Domain=other.example HTTP/1.1\r\nHost: c\r\nConnection: close\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && !out.contains("other.example"), "{out}");
+    let out = exchange(server.port, b"GET /?again HTTP/1.1\r\nHost: c\r\nConnection: close\r\n\r\n");
+    assert!(out.contains("set-cookie: q=again;"), "{out}");
+}
+
+/// A response header holding a control character other than HTAB can't
+/// be sent (RFC 9110): it is answered 500, also when the client already
+/// holds the page (`If-None-Match`), which would otherwise answer 304.
+#[test]
+fn a_header_with_a_control_character_is_answered_500() {
+    let server = start_source("header-control", r#"import std.http.{Request, Response, Route, get, post, serve, text}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+type Oops(code: int)
+
+fn page(db: str, r: Request) -> Response = text(200, "ok").etag("v1").cookie("q", r.query)
+fn ctl(db: str, r: Request) -> Response = text(200, "ok").header("x-note", r.form_field("v") catch "")
+fn routes() -> [Route[str, Oops]] = [get("/page", page), post("/ctl", ctl)]
+fn open() -> str fails Oops = "db"
+fn refuse(e: Oops) -> Response = text(500, "")
+
+fn main() {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    at = (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+    serve(routes(), open, refuse, port: at, workers: 1, address: "127.0.0.1") catch e => panic("serve: {e}")
+}
+"#);
+    let get = |query: &str, tag: bool| {
+        let tag = if tag { "If-None-Match: \"v1\"\r\n" } else { "" };
+        exchange(server.port, format!("GET /page?{query} HTTP/1.1\r\nHost: c\r\n{tag}Connection: close\r\n\r\n").as_bytes())
+    };
+    assert!(get("plain", false).starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(get("plain", true).starts_with("HTTP/1.1 304 Not Modified\r\n"));
+    let out = get("x;Path=/a", true);
+    assert!(out.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && !out.contains("Path=/a"), "{out}");
+    let post = |body: &str| exchange(server.port, format!("POST /ctl HTTP/1.1\r\nHost: c\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+    let out = post("v=a%01b");
+    assert!(out.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && !out.contains("x-note"), "{out}");
+    let out = post("v=a%7Fb");
+    assert!(out.starts_with("HTTP/1.1 500 Internal Server Error\r\n"), "{out}");
+    let out = post("v=a%09b");
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.contains("x-note: a\tb\r\n"), "{out}");
+}
+
 #[test]
 fn a_slow_client_is_closed_while_others_are_served() {
     let server = start("slow");

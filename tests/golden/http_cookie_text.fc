@@ -1,0 +1,34 @@
+# A cookie's name is a token and its value cookie octets (RFC 6265),
+# perhaps in double quotes; its path, domain and same_site hold no `;`
+# or control character. Any other cookie is refused: the response is
+# answered 500 when sent.
+import std.http.{text, Response}
+
+fn shown(res: Response) -> str {
+    for (n, v) in res.headers {
+        if n == "set-cookie" {
+            return if v.contains("\0") then "refused" else v
+        }
+    }
+    "none"
+}
+
+fn main() {
+    print(shown(text(200, "x").cookie("id", "abc")))
+    print(shown(text(200, "x").cookie("id", "abc; Domain=evil.example")))
+    print(shown(text(200, "x").cookie("id; Domain=evil.example", "abc")))
+    print(shown(text(200, "x").cookie("id", "a\r\nSet-Cookie: x=y")))
+    print(shown(text(200, "x").cookie("a=b", "c")))
+    print(shown(text(200, "x").cookie("", "c")))
+    print(shown(text(200, "x").cookie("id", "c", path: "/; Domain=x")))
+    print(shown(text(200, "x").cookie("id", "c", domain: "example.com; Secure")))
+    print(shown(text(200, "x").cookie("id", "spaces and \"quotes\", fine")))
+    print(shown(text(200, "x").cookie("id", "a,b")))
+    print(shown(text(200, "x").cookie("id", "a\\b")))
+    print(shown(text(200, "x").cookie("id", "a b")))
+    print(shown(text(200, "x").cookie("id", "café")))
+    print(shown(text(200, "x").cookie("id", "\"quoted-ok\"")))
+    print(shown(text(200, "x").cookie("id", "\"a\"b\"")))
+    print(shown(text(200, "x").cookie("id", "eyJ0eXAi.Zm9v-_=~!#$%&'()*+/:<>?@[]^`{{|}}")))
+    print(shown(text(200, "x").cookie("id", "")))
+}

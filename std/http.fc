@@ -1436,7 +1436,8 @@ export fn handle[S, E](
 # 304 when `If-None-Match` lists its `ETag`, 206 for the bytes a `Range`
 # asks for when it accepts ranges, 416 when none of them exist.
 fn conditional(r: Request, res: Response) -> Response {
-    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") {
+    # One that can't be sent stays as it is, to be answered 500.
+    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") or not res.headers.all(h => sendable(h.1)) {
         return res
     }
     if let tag = response_header(res, "etag") {
@@ -1755,9 +1756,17 @@ export fn created(location: str) -> Response = Response(
 # other sites' requests (`same_site: "Lax"`), for the whole site. A
 # `max_age` of 0 deletes it; -1 keeps it until the browser closes. A
 # name starting `__Host-` needs `secure`, path `/` and no `domain`, and
-# `partitioned` needs `secure`: these are checked when compiled.
+# `partitioned` needs `secure`: these are checked when compiled. A name
+# that isn't a token, or a value, path, domain or `same_site` holding a
+# `;` (which would start an attribute of its own) or a control
+# character, can't be sent: the response is answered 500, as one with a
+# line break in a header is.
 export builtin fn cookie(res: Response, name: str, value: str, max_age: int = -1, path: str = "/", domain: str = "",
     secure: bool = true, http_only: bool = true, same_site: str = "Lax", partitioned: bool = false) -> Response {
+    if not cookie_name(name) or not cookie_value(value) or not cookie_text(path) or not cookie_text(domain) or not cookie_text(same_site) {
+        # `wire_bytes` answers 500 for a header holding NUL.
+        return res.header("set-cookie", "\0")
+    }
     c = "{name}={value}; Path={path}; SameSite={same_site}{flag(max_age >= 0, "; Max-Age={max_age}")}{flag(domain != "", "; Domain={domain}")}"
     res.header(
         "set-cookie",
@@ -1766,6 +1775,50 @@ export builtin fn cookie(res: Response, name: str, value: str, max_age: int = -1
 }
 
 fn flag(on: bool, text: str) -> str = if on then text else ""
+
+# Whether a header value can be sent: no control character but HTAB
+# (RFC 9110, section 5.5), as `fastc_http_header` checks.
+fn sendable(value: str) -> bool = not value.bytes().any(c => c < 32 and c != '\t' or c == 127)
+
+# A cookie's name: a token (RFC 9110 section 5.6.2), so no `=`, `;`,
+# space or control character.
+fn cookie_name(name: str) -> bool {
+    if name.byte_count() == 0 {
+        return false
+    }
+    for c in name.bytes() {
+        letter = c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c >= '0' and c <= '9'
+        if not letter and not "!#$%&'*+-.^_`|~".bytes().contains(c) {
+            return false
+        }
+    }
+    true
+}
+
+# A cookie's value (RFC 6265, section 4.1.1): cookie octets, the visible
+# ASCII characters but `"`, `,`, `;` and `\`, perhaps in double quotes.
+fn cookie_value(value: str) -> bool {
+    n = value.byte_count()
+    quoted = n >= 2 and value.starts_with("\"") and value.ends_with("\"")
+    inner = if quoted then value.bytes()[1..n - 1] else value.bytes()
+    for c in inner {
+        if c < 33 or c > 126 or c == '"' or c == ',' or c == ';' or c == '\\' {
+            return false
+        }
+    }
+    true
+}
+
+# Text that can stand in a `Set-Cookie` attribute without changing the
+# others: no `;` and no control character.
+fn cookie_text(text: str) -> bool {
+    for c in text.bytes() {
+        if c == ';' or c < 32 or c == 127 {
+            return false
+        }
+    }
+    true
+}
 
 # `res` with an `ETag`, so a `GET` whose `If-None-Match` lists it is
 # answered 304 without the body.
