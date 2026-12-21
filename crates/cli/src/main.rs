@@ -4,6 +4,7 @@ mod artifact_identity;
 mod database_cli;
 mod runtime_build;
 mod native_flags;
+mod output_path;
 use runtime_build::{runtime_dir, runtime_objects};
 mod cpu_target;
 mod doctor_cli;
@@ -643,7 +644,7 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
         eprintln!("error: {e}");
         1
     })?;
-    let stage = NativeStage::new(out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))
+    let stage = NativeStage::new(&output_path::stage_parent(out))
         .map_err(|e| { eprintln!("error: native staging: {e}"); 1 })?;
     let tmp_out = stage.path.join("artifact");
     let (include, lib) = extern_build::library_dirs(c);
@@ -706,7 +707,7 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
         let _ = fs::remove_file(&tmp_out);
         return Err(1);
     }
-    fs::rename(&tmp_out, out).map_err(|e| {
+    output_path::publish(&tmp_out, out).map_err(|e| {
         eprintln!("error: can't write {}: {e}", out.display());
         1
     })?;

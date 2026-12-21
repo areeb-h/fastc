@@ -180,6 +180,9 @@ fn write_or_print(out: Option<&str>, bytes: &[u8]) -> i32 {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if super::output_path::writes_in_place(path) {
+        return super::output_path::write_into(path, bytes);
+    }
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         fs::create_dir_all(dir)?;
     }

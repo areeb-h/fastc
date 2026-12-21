@@ -19,6 +19,13 @@
 
 ### Fixed
 
+- `fastc build -o PATH`, `fastc build-modules … -o PATH` and the `fastc ui`
+  outputs write into an existing device, FIFO or socket (`-o /dev/null`)
+  instead of renaming a new file over it, and stage the output in the
+  temporary directory rather than beside it. Before, with root's rights,
+  `-o /dev/null` replaced `/dev/null` with an ordinary file, and without
+  them it failed to create its stage in `/dev`. A new or regular file is
+  still replaced atomically, and a symlink is still replaced.
 - `fastc fmt` puts a line that closes a block or list inside a call and
   goes on (`}, 5)`, `], b)`) level with the line that opened it; it
   indented it one level deeper before. Seven golden tests are
