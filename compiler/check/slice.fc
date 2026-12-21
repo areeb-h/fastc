@@ -13,28 +13,10 @@ fn kid(p: Parser, n: Node, i: int) -> Node = p.nodes[p.kids[n.first + i]]
 
 fn kid_id(p: Parser, n: Node, i: int) -> int = p.kids[n.first + i]
 
-# Whether type parameters `params` (a `TParams` node) name an operator
-# constraint.
-fn names_operator(src: str, p: Parser, params: Node) -> bool {
-    if params.kind != TParams {
-        return false
-    }
-    for i in 0..params.count {
-        q = kid(p, params, i)
-        for k in 0..q.count {
-            b = kid(p, q, k)
-            if ["Add", "Sub", "Mul", "Div", "Rem", "Neg"].contains(src[b.start..b.end]) {
-                return true
-            }
-        }
-    }
-    false
-}
-
 # Why a file is outside SH4, checked in this order: a view, an import or
-# export, a syntax error, a database or predicate, a constant, an
-# operator constraint, a `layout` or `table` clause. Empty when it is in.
-export fn file_skip(src: str, parsed: Parsed) -> str {
+# export, a syntax error, a database or predicate, a constant, a
+# `layout` or `table` clause. Empty when it is in.
+export fn file_skip(parsed: Parsed) -> str {
     p = parsed.p
     top = p.nodes[parsed.root]
     mut decls: [Node] = []
@@ -50,12 +32,12 @@ export fn file_skip(src: str, parsed: Parsed) -> str {
     if parsed.diagnostics.count() > 0 {
         return "syntax"
     }
-    later_skip(src, p, decls)
+    later_skip(p, decls)
 }
 
 # Why a graph's module is outside SH4: `file_skip` past its import and
 # syntax rules (the loader refuses a syntax error).
-fn module_skip(src: str, parsed: Parsed) -> str {
+fn module_skip(parsed: Parsed) -> str {
     p = parsed.p
     top = p.nodes[parsed.root]
     mut decls: [Node] = []
@@ -66,11 +48,11 @@ fn module_skip(src: str, parsed: Parsed) -> str {
         return "view"
     }
     # An exported declaration counts as the declaration.
-    later_skip(src, p, decls.map(d => if d.kind == Export then kid(p, d, 0) else d))
+    later_skip(p, decls.map(d => if d.kind == Export then kid(p, d, 0) else d))
 }
 
 # The rules after a file's syntax errors, from its top-level `decls`.
-fn later_skip(src: str, p: Parser, decls: [Node]) -> str {
+fn later_skip(p: Parser, decls: [Node]) -> str {
     if decls.any(d => d.kind == Database or d.kind == Predicate) {
         return "database"
     }
@@ -79,15 +61,6 @@ fn later_skip(src: str, p: Parser, decls: [Node]) -> str {
         return "constant"
     }
     types = decls.filter(d => d.kind == TypeDecl)
-    # Operator constraints (ADR 0120) are interfaces the compiler
-    # declares, outside SH4 so far like the declared ones.
-    if decls.any(d => (d.kind == Fn or d.kind == TypeDecl) and names_operator(
-        src,
-        p,
-        kid(p, d, 0)
-    )) {
-        return "operator"
-    }
     for d in types {
         access = kid(p, d, 3)
         for i in 4..access.count {
@@ -120,13 +93,13 @@ export fn load_graph(path: str, std: [StdSource]) -> LoadedGraph? {
 # Why a graph is outside SH4 so far: the first module, in graph order,
 # that is std.memory (whose blocks wait for SH4f's sixth step, ADR 0097
 # section 25) or that the file rule skips for a reason other than being
-# a module. `paths` and `sources` are the modules'. Empty when it is in.
-export fn graph_skip(paths: [str], sources: [str], parsed: [Parsed]) -> str {
+# a module. `paths` are the modules'. Empty when it is in.
+export fn graph_skip(paths: [str], parsed: [Parsed]) -> str {
     for i in 0..parsed.count() {
         if paths[i] == std_path("memory") {
             return "memory"
         }
-        why = module_skip(sources[i], parsed[i])
+        why = module_skip(parsed[i])
         if why != "" {
             return why
         }

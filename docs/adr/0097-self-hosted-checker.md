@@ -1561,6 +1561,99 @@ Evidence:
   dump and counted as caught whatever it did.
 - The other self-host scripts are unchanged at parity.
 
+### 26. SH4f, fourth step: interfaces and operator constraints
+
+Interfaces (ADR 0058, interface.rs) and the operator constraints the
+compiler declares as interfaces (ADR 0120, operator.rs) are now in the
+port, so no file is skipped for `interface` or `operator`.
+
+In `decls.fc`:
+
+- An interface's type is recorded as one (`type_iface`), has neither
+  variants nor a constructor, and is refused where a value's type is
+  needed. Its functions are read in its module's scope
+  (`declare_interface`), with interface.rs's refusals: a function listed
+  twice, a `fails` listing no error. The symbol table's `Def` says which
+  types are interfaces, so a graph gives them no constructor either.
+- A constraint naming an interface, or `Add`, `Sub`, `Mul`, `Div`, `Rem`
+  or `Neg`, is kept on the type parameter, and two interfaces with a
+  function of one name are refused. An operator's interface is declared
+  when a constraint first names it, numbered as Rust numbers it:
+  `usize::MAX - 8 + k` in Rust is `k - 9` in the port's 64-bit `int`,
+  the same bits, which the dumps print unsigned.
+- Conformance (`satisfies_all`): a type named with an interface-
+  constrained argument in a declaration is checked once every function
+  is known (`check_pending`, after the externs in one file and after the
+  handle methods in a graph); one named in a body is checked where it
+  is named, as main's interface.rs now does. A type satisfies an
+  interface with the exported functions of its own module or those of
+  the interface's module, with each of Rust's messages (two candidates,
+  one not exported, one of another shape, none). An operator constraint
+  is met by numbers that have the operator, or by the type's
+  `fn add(T, T) -> T` (`find_operator`, which now lives here with
+  `operator_problem`, so that both files use them); its function can't
+  fail.
+- `generic.rs`'s `unify` moved from `bodies.fc` to `types.fc`, which
+  `decls.fc` imports, since finding an operator's function needs it.
+
+In `bodies.fc`: `x.f(…)` on a type parameter calls its constraint's
+function, through a copy for the type in place, with Rust's argument
+checks and its hint when no constraint gives the method; `a + b` on one
+constrained by `Add` does too. The port's list of copies records which
+interface function a copy is for, and the dump prints it as Rust does,
+`m{interface}.{function}<T>`. Generic calls and constructions check the
+interfaces their type arguments need, after the bounds.
+
+Merging main brought four checker changes that the port now has at
+parity:
+
+- std.par's calls (ADR 0117, par.rs): each work function is a lambda or
+  a function's name, and a captured variable can't be changed or passed
+  as `mut` inside a worker. What a worker may do is checked after
+  specialization, outside SH4.
+- Operators on records and sums across modules: the function is looked
+  up in the type's module, and from elsewhere it must be exported.
+- Qualified patterns (`shapes.Circle(r)`, matching.rs).
+- std.json's `Refusal` result for `json(check: f)`. The registry copy
+  (`known.fc`) gained std.par's functions, `read_refused`,
+  `node_refused` and the `Refusal` type. The test keeping it equal to
+  builtins.rs now reads each entry whatever the 100-column formatter
+  does to its lines.
+
+The decls dump prints `iface ID NAME module=M` with each function's
+parameters, result and errors, and `impl IFACE.FN TYPE -> FUNCTION` for
+each function a type satisfies one with.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 1,062 files (143 skipped: 70 syntax
+  errors, 21 that don't load, 18 constants, 17 holding std.memory, 7
+  `layout` or `table` clauses, 5 views, 4 databases, 1 module the symbol
+  pass refuses), identical types, signatures and 525 diagnostics; 11
+  more with the fixture std. `self-host-bodies.sh`, 1,062 files (143
+  skipped), 35,666 functions checked (2,996 skipped, for methods, calls,
+  panic holes, type arguments, function values, SQL, regions and
+  transactions), identical bodies and 1,870 diagnostics; 25 more with
+  the fixture std.
+- Mutations: 52 hand-written changes to the new code, 30 in `decls.fc`
+  and 22 in `bodies.fc` (a function listed twice accepted, errors that
+  fit any interface, a type's own module's private function ignored, a
+  parameter after `self` not compared, an operator's function not
+  recorded, an unsigned `-`, a positional `chunk`, a qualified
+  pattern's suggestion dropped and others), are each caught by one of
+  the two scripts. The corpus gained `interfaces_more.fc` and the
+  graphs `conform.fc`, `patterns_more.fc` and `par_more.fc`, with
+  their library modules, for the 19 that the goldens didn't catch.
+- Writing the corpus found one evaluation-order slip in the port:
+  `name(t, fail_of(t, …))` passed `t` before `fail_of` added the
+  failing type to it, so `name` read a table one entry short. Fastc
+  evaluates arguments left to right and passes values, so the first
+  argument is the table as it was; the port now calls `fail_of` first.
+  The checker accepts this shape, in which an argument reads a variable
+  that a call nested in a later argument changes through `mut`; ADR
+  0073's rule refuses it only between arguments of the same call.
+- The other self-host scripts are unchanged at parity.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

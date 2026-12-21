@@ -444,7 +444,7 @@ fn debug(t: Types, id: int) -> str {
         KHandle => "Handle({tyref(t, id, list)})"
         KParam => {
             p = param_of(t, id)
-            "Param(TyParam {{ index: {p.index}, name: \"{p.name}\", bounds: {p.bounds}, ifaces: [{p.ifaces.map(x => "{x}").join(", ")}] }})"
+            "Param(TyParam {{ index: {p.index}, name: \"{p.name}\", bounds: {p.bounds}, ifaces: [{p.ifaces.map(x => "{x.wrap(u64)}").join(", ")}] }})"
         }
         KError => "Error"
         KFn => {
@@ -603,4 +603,105 @@ export fn dump(t: Types, id: int) -> str {
     }
 }
 
-export fn dump_param(p: TyParam) -> str = "${p.index}{p.name}:{p.bounds}:{p.ifaces.map(x => "{x}").join(",")}"
+export fn dump_param(p: TyParam) -> str = "${p.index}{p.name}:{p.bounds}:{p.ifaces.map(x => "{x.wrap(u64)}").join(",")}"
+
+# generic.rs's `unify`: whether `ty` fits `pattern`, binding the type
+# parameters `pattern` mentions in `binding` (-1 while unbound; an error
+# stands for an unknown binding).
+export fn unify(t: mut Types, pattern: int, ty: int, binding: mut [int]) -> bool {
+    if has_error(t, ty) {
+        # Already reported: what the pattern's parameters stand for is
+        # unknown, not missing, so nothing more is said about them.
+        for i in 0..binding.count() {
+            if binding[i] < 0 and mentions(t, pattern, i) {
+                binding[i] = t_error()
+            }
+        }
+        return true
+    }
+    pk = kind(t, pattern)
+    tk = kind(t, ty)
+    if pk == KParam {
+        i = param_of(t, pattern).index
+        if i >= binding.count() {
+            return pattern == ty
+        }
+        if binding[i] < 0 or has_error(t, binding[i]) {
+            binding[i] = ty
+            return true
+        }
+        return binding[i] == ty
+    }
+    if (pk == KArray and tk == KArray) or (pk == KBlock and tk == KBlock) or (pk == KOpt and tk == KOpt) {
+        inner = kid(t, pattern, 0)
+        given = kid(t, ty, 0)
+        return unify(t, inner, given, binding)
+    }
+    if pk == KOpt {
+        inner = kid(t, pattern, 0)
+        return unify(t, inner, ty, binding)
+    }
+    same_user = (pk == KRecord or pk == KSum) and pk == tk and t.nodes[pattern].a == t.nodes[ty].a and t.nodes[pattern].count > 0
+    if (pk == tk and (pk == KMap or pk == KTuple or pk == KFn)) or same_user {
+        ps = kids(t, pattern)
+        ts = kids(t, ty)
+        if ps.count() != ts.count() {
+            return false
+        }
+        for i in 0..ps.count() {
+            if not unify(t, ps[i], ts[i], binding) {
+                return false
+            }
+        }
+        return true
+    }
+    if pk == KFail {
+        ps = kids(t, pattern)
+        es = ps[1..]
+        if tk == KFail {
+            found = kids(t, ty)
+            return unify_errs(t, es, found[1..], binding) and unify(t, ps[0], found[0], binding)
+        }
+        # A function that can't fail, where one failing with a set is
+        # taken.
+        if es.any(e => kind(t, e) == KParam) {
+            return unify_errs(t, es, [], binding) and unify(t, ps[0], ty, binding)
+        }
+    }
+    pattern == ty
+}
+
+# generic.rs's `unify_errs`: binds the type parameter standing for an
+# error set in `pattern`, as `E` in `fails E | NetError`, to the errors
+# of `found` the pattern doesn't list. Already bound, it grows to take
+# them in: function values failing with fewer errors are widened to it.
+# Two parameters in one set can't be told apart, so neither is bound.
+export fn unify_errs(t: mut Types, pattern: [int], found: [int], binding: mut [int]) -> bool {
+    mut params: [int] = []
+    for e in pattern {
+        if kind(t, e) == KParam {
+            params.push(param_of(t, e).index)
+        }
+    }
+    # A generic caller's own parameters are errors to bind like any other.
+    mut rest: [int] = []
+    for e in found {
+        if not pattern.any(q => q == e and kind(t, q) != KParam) {
+            rest.push(e)
+        }
+    }
+    if params.count() == 0 {
+        return rest.count() == 0
+    }
+    if params.count() > 1 {
+        return true
+    }
+    i = params[0]
+    mut set: [int] = []
+    if binding[i] >= 0 {
+        set = if kind(t, binding[i]) == KErrs then kids(t, binding[i]) else [binding[i]]
+    }
+    set.append(rest)
+    binding[i] = error_set(t, set)
+    true
+}

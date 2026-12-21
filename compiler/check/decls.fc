@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N, type_name, plain_text}
 import syntax.diag.{near_match}
 import check.known.{known_fns, known_types}
-import check.types.{Types, TK, TyParam, new_types, intern, param_ty, array_of, opt_of, map_of, tuple_of, fn_of, fail_of, user_of, kind, kid, kids, param_of, needs_drop, name, has_error, ordered, mentions, in_errors, lacks, held_by_value, head, error_set, canonical_errors, subst, bound_named, bound_names, fixed_names, handle_of, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.types.{Types, TK, TyParam, unify, new_types, intern, param_ty, array_of, opt_of, map_of, tuple_of, fn_of, fail_of, user_of, kind, kid, kids, param_of, needs_drop, name, has_error, ordered, mentions, in_errors, lacks, held_by_value, head, error_set, canonical_errors, subst, bound_named, bound_names, fixed_names, handle_of, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 
 export type Member(name: str, ty: int)
 
@@ -41,7 +41,10 @@ export type Sig(
 export type IfaceFn(name: str, params: [int], ret: int, fails: bool, errs: [int])
 
 # An interface (ADR 0058): its name, module and functions.
-export type Iface(name: str, module: int, fns: [IfaceFn])
+# `op` is the operator constraint the compiler declares (ADR 0120), an
+# index into `op_named`'s list, or -1; an operator's function takes and
+# gives the type itself (`fn_for`).
+export type Iface(name: str, module: int, fns: [IfaceFn], op: int)
 
 # A type named in a declaration that must satisfy the interfaces of a
 # parameter, checked once every function is known (lib.rs's
@@ -499,10 +502,16 @@ fn type_params(c: mut C, list: int) -> [TyParam] {
             b = node(c, child(c, tp, k))
             bn = text(c, b)
             bits = bound_named(bn)
-            iface = type_id_of(c, bn)
+            # An operator's constraint is the compiler's own interface
+            # (ADR 0120).
+            op = if bits == 0 then op_named(bn) else -1
+            if op >= 0 and not c.ifaces.contains(op_iface(op)) {
+                c.ifaces[op_iface(op)] = op_declared(op)
+            }
+            iface = if op >= 0 then op_iface(op) else type_id_of(c, bn)
             if bits != 0 {
                 bounds = bounds | bits
-            } else if iface >= 0 and iface < c.type_iface.count() and c.type_iface[iface] {
+            } else if op >= 0 or (iface >= 0 and iface < c.type_iface.count() and c.type_iface[iface]) {
                 if let clash = iface_clash(c, ifaces, iface) {
                     (f, other) = clash
                     pn = text(c, n)
@@ -2236,7 +2245,7 @@ fn declare_interface(c: mut C, t: mut Types, id: int, d: TypeDef) {
         }
         fns.push(IfaceFn(name: fname, params: params, ret: ret, fails: fails, errs: errs))
     }
-    c.ifaces[id] = Iface(name: d.name, module: d.module, fns: fns)
+    c.ifaces[id] = Iface(name: d.name, module: d.module, fns: fns, op: -1)
 }
 
 # interface.rs's `iface_method`: the interface function `nm` that type
@@ -2314,7 +2323,9 @@ fn signature_text(c: C, t: mut Types, i: int, nm: str) -> str {
     if sig.fails and sig.ret == t_unit() {
         ret = " fails {sig.errs.map(e => name(t, e)).join(" | ")}"
     } else if sig.fails {
-        ret = " -> {name(t, fail_of(t, sig.ret, sig.errs))}"
+        # `fail_of` adds to `t`: call it before reading `t`.
+        ft = fail_of(t, sig.ret, sig.errs)
+        ret = " -> {name(t, ft)}"
     } else if sig.ret != t_unit() {
         ret = " -> {name(t, sig.ret)}"
     }
@@ -2353,6 +2364,9 @@ fn satisfies(
 ) -> bool {
     it = c.ifaces[iface]
     iname = it.name
+    if it.op >= 0 and kind(t, ty) != KParam {
+        return satisfies_op(c, t, ty, it.op, owner, param, start, end)
+    }
     if kind(t, ty) == KParam {
         q = param_of(t, ty)
         if q.ifaces.contains(iface) {
@@ -2990,3 +3004,215 @@ export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
     type_without: [], type_literal: [], type_shown: [], json_shapes: {}, std_modules: srcs.map(_ => false),
     type_iface: [], ifaces: {}, impls: [], module_fns: [], pending: [], pending_open: true, error_params: [], pending_error_args: []
 )
+
+# -------------------------------------------------- operator constraints
+
+# operator.rs's `Op`, by index: the constraint named `nm`, or -1.
+export fn op_named(nm: str) -> int {
+    names = ["Add", "Sub", "Mul", "Div", "Rem", "Neg"]
+    for k in 0..names.count() {
+        if names[k] == nm {
+            return k
+        }
+    }
+    -1
+}
+
+# Operator `k`'s interface number, Rust's `usize::MAX - 8 + k` in the
+# same 64 bits; the dumps print it unsigned.
+export fn op_iface(k: int) -> int = k - 9
+
+export fn op_function(k: int) -> str = ["add", "sub", "mul", "div", "rem", "neg"][k]
+
+fn op_sign(k: int) -> str = ["+", "-", "*", "/", "%", "-"][k]
+
+fn op_args(k: int) -> int = if k == 5 then 1 else 2
+
+# operator.rs's `Op::iface`: one function, whose parameters and result
+# `fn_for` makes the type itself.
+fn op_declared(k: int) -> Iface {
+    params: [int] = if k == 5 then [] else [t_error()]
+    f = IfaceFn(name: op_function(k), params: params, ret: t_error(), fails: false, errs: [])
+    Iface(name: ["Add", "Sub", "Mul", "Div", "Rem", "Neg"][k], module: -1, fns: [f], op: k)
+}
+
+# interface.rs's `Iface::fn_for`: function `m` for type `ty`; an
+# operator's takes and gives `ty`.
+export fn fn_for(it: Iface, m: int, ty: int) -> IfaceFn {
+    f = it.fns[m]
+    if it.op < 0 {
+        return f
+    }
+    IfaceFn(name: f.name, params: f.params.map(_ => ty), ret: ty, fails: f.fails, errs: f.errs)
+}
+
+# `Op::on_number`: whether numbers of type `ty` have operator `k`, the
+# builtin operator on two giving their type.
+fn on_number(t: Types, k: int, ty: int) -> bool {
+    integer = ty == t_int() or kind(t, ty) == KFixed
+    if k <= 2 {
+        return integer or ty == t_float()
+    }
+    if k == 3 {
+        return ty == t_float()
+    }
+    if k == 4 {
+        return integer
+    }
+    ty == t_int() or ty == t_float() or (kind(t, ty) == KFixed and t.nodes[ty].a < 3)
+}
+
+# Why a type has no function for an operator (operator.rs's `Missing`).
+export type OpWhy = OpOk | OpNone | OpShape | OpPrivate
+
+# operator.rs's `find_operator`, with the signatures `sigs`: the function
+# giving `ty` operator `k`, named for it in the module declaring `ty`,
+# with why it doesn't when it doesn't: (function, OpOk), (-1, OpNone)
+# when no function of its name takes `ty` first, (function, OpShape) when
+# it isn't `fn add(T, T) -> T`, not generic and without `mut`
+# parameters, and (function, OpPrivate) when it isn't exported to the
+# module using it.
+export fn find_operator(c: C, sigs: [Sig], t: mut Types, ty: int, k: int) -> (int, OpWhy) {
+    tk = kind(t, ty)
+    if tk != KRecord and tk != KSum {
+        return (-1, OpNone)
+    }
+    id = t.nodes[ty].a
+    if id >= c.type_modules.count() {
+        return (-1, OpNone)
+    }
+    module = c.type_modules[id]
+    nm = op_function(k)
+    idx = if module < c.module_fns.count() then c.module_fns[module].get(nm) catch -1 else -1
+    if idx < 0 {
+        return (-1, OpNone)
+    }
+    mut found = -1
+    for i in group(c, idx) {
+        sig = sigs[i]
+        if found < 0 and sig.params.count() > 0 {
+            mut binding: [int] = sig.generics.map(_ => -1)
+            if sig.params[0].ty == ty or unify(t, sig.params[0].ty, ty, binding) {
+                found = i
+            }
+        }
+    }
+    if found < 0 {
+        return (-1, OpNone)
+    }
+    sig = sigs[found]
+    plain = sig.generics.count() == 0 and not sig.muts.any(m => m)
+    shaped = plain and sig.params.count() == op_args(k) and sig.params.all(q => q.ty == ty) and sig.ret == ty
+    if not shaped {
+        return (found, OpShape)
+    }
+    if module != c.module {
+        mut exported = false
+        if let methods = c.type_methods.get(id) {
+            if let e = methods.get(nm) {
+                exported = found in group(c, e)
+            }
+        }
+        if not exported {
+            return (found, OpPrivate)
+        }
+    }
+    (found, OpOk)
+}
+
+# operator.rs's `operator_problem`: what is wrong with `ty`'s function
+# `i` for operator `k`, as (message tail, help). `shown` is the
+# function's signature, for OpShape.
+export fn operator_problem(
+    c: C,
+    sigs: [Sig],
+    t: mut Types,
+    ty: int,
+    k: int,
+    i: int,
+    why: OpWhy,
+    shown: str
+) -> (str, str) {
+    nm = op_function(k)
+    tn = name(t, ty)
+    ps = if op_args(k) == 1 then "a: {tn}" else "a: {tn}, b: {tn}"
+    wanted = "fn {nm}({ps}) -> {tn}"
+    if why == OpPrivate {
+        return (
+            "its `{nm}` isn't exported",
+            "write `export fn {nm}` in the module that declares {tn}"
+        )
+    }
+    if why == OpNone {
+        tk = kind(t, ty)
+        mut module = -1
+        if (tk == KRecord or tk == KSum) and t.nodes[ty].a < c.type_modules.count() {
+            module = c.type_modules[t.nodes[ty].a]
+        }
+        mut help = ""
+        if module >= 0 and module < c.std_modules.count() and c.std_modules[module] {
+            help = ""
+        } else if module >= 0 and module != c.module {
+            help = "declare `export {wanted}` in the module that declares {tn}"
+        } else if module >= 0 {
+            help = "declare `{wanted}`"
+        } else if k == 3 and (ty == t_int() or kind(t, ty) == KFixed) {
+            help = "`/` on two ints gives a float; `//` divides ints"
+        } else if k == 4 and ty == t_float() {
+            help = "`%` works on ints"
+        } else {
+            help = "numbers have `{op_sign(k)}`, and so does a record or sum type whose module declares `fn {nm}`"
+        }
+        ts = if op_args(k) == 1 then tn else "{tn}, {tn}"
+        return ("there's no `fn {nm}({ts}) -> {tn}`", help)
+    }
+    sig = sigs[i]
+    mut help = "an operator takes and gives values of one type: write `{wanted}`, and give this function another name"
+    if sig.generics.count() > 0 {
+        help = "an operator's function can't be generic: write `{wanted}`"
+    } else if sig.muts.any(m => m) {
+        help = "an operator's function can't take `mut` parameters: write `{wanted}`"
+    }
+    ("its `{nm}` is `{shown}`", help)
+}
+
+# operator.rs's `satisfies_op`: whether `ty` satisfies operator
+# constraint `k`, recording the function it does it with; reports why
+# not, as `satisfies` does.
+fn satisfies_op(
+    c: mut C,
+    t: mut Types,
+    ty: int,
+    k: int,
+    owner: str,
+    param: str,
+    start: int,
+    end: int
+) -> bool {
+    iname = ["Add", "Sub", "Mul", "Div", "Rem", "Neg"][k]
+    if on_number(t, k, ty) {
+        return true
+    }
+    sigs = c.sigs
+    (i, why) = find_operator(c, sigs, t, ty, k)
+    mut tail = ""
+    mut help = ""
+    if why == OpOk and not sigs[i].fails {
+        c.impls.push(Impl(iface: op_iface(k), method: 0, ty: ty, func: i))
+        return true
+    } else if why == OpOk {
+        tail = "its `{op_function(k)}` can fail, and `{iname}`'s can't"
+        help = "use `{op_sign(k)}` outside generic code, with `?` or `catch`"
+    } else {
+        shown = if why == OpShape then signature_text(c, t, i, op_function(k)) else ""
+        (tail, help) = operator_problem(c, sigs, t, ty, k, i, why, shown)
+    }
+    err(
+        c,
+        start,
+        end,
+        "`{owner}` needs `{param}` to be {iname}, and {name(t, ty)} isn't: {tail}",
+        help
+    )
+    false
+}

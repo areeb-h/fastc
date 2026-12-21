@@ -275,8 +275,9 @@ Next:
 - HTTP hardening tests and per-worker output budgets;
 - PG2, DB7, T4 (pending ADR 0101's acceptance), NB0 builtins;
 - SH4f's remaining steps (since this release, SH4c, SH4d and SH4e,
-  modules, reached parity, and SH4f's first three steps, `extern`
-  blocks, `builtin` marks and type clauses).
+  modules, reached parity, and SH4f's first four steps, `extern`
+  blocks, `builtin` marks, type clauses, and interfaces with operator
+  constraints).
 
 ## Progress at v0.2.8 (2026-12-16)
 
@@ -417,7 +418,11 @@ its third lambdas and the array methods taking them, its fourth
 function types, specialized parameters and function values, and its
 fifth the bodies of generic functions and generic types; SH4d's
 first step checks functions declaring their errors, with `fail`, `?` and
-`catch`, as Rust does (gate stages); it led to `a.min(b)` and `a.max(b)`
+`catch`, as Rust does (gate stages). Later steps reached parity too:
+SH4c's calls of generic functions and of functions sharing a name,
+SH4d's inferred and open error sets, SH4e's module graphs and qualified
+names, and SH4f's first four steps (`extern` blocks, `builtin` marks,
+type clauses, interfaces and operator constraints). SH4 work led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), now Preview) and to assigning
 tuples to existing variables and places, `(a, b) = (b, a + b)`
 ([ADR 0102](adr/0102-tuple-assignment.md), now Preview).

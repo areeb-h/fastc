@@ -134,6 +134,15 @@
   steps, a graph holding std.memory for the sixth and calls of std.http's
   route builders for the eighth. Porting it found and fixed a gap in the
   port: an `else if let` branch was dropped.
+- Self-hosting SH4f, fourth step: interfaces and operator constraints
+  (ADR 0097 §26). The checker port now declares interfaces and the
+  operator constraints `Add` to `Neg`, checks that types satisfy them
+  in declarations, generic calls and constructions with every refusal
+  Rust makes, and calls a constrained type parameter's functions and
+  operators through copies for the type, so no file is skipped for
+  `interface` or `operator`. Merging main brought std.par's calls,
+  operators across modules, qualified patterns and std.json's
+  `Refusal` check into the port at parity.
 
 ## 0.2.12 — 2026-12-20
 

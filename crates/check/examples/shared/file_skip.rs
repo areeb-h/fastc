@@ -21,13 +21,6 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
     if !prog.consts.is_empty() {
         return Some("constant");
     }
-    // Operator constraints (ADR 0120) are interfaces the compiler declares,
-    // outside SH4 so far like the declared ones.
-    let operator = |ps: &[fastc_syntax::ast::TypeParam]| ps.iter().flat_map(|p| &p.bounds)
-        .any(|(b, _)| ["Add", "Sub", "Mul", "Div", "Rem", "Neg"].contains(&b.as_str()));
-    if prog.fns.iter().any(|f| operator(&f.generics)) || prog.types.iter().any(|t| operator(&t.generics)) {
-        return Some("operator");
-    }
     let a = |t: &fastc_syntax::ast::TypeDecl| {
         let x = &t.access;
         x.layout.is_some() || x.table.is_some()

@@ -122,18 +122,18 @@ fn declarations(cc: C, c: Collected, t: Types, names: [str], out: mut [str]) {
     for (id, _) in cc.ifaces {
         ids.push(id)
     }
-    for id in ids.sort_by(x => x) {
+    for id in ids.sort_by(x => x.wrap(u64)) {
         it = cc.ifaces[id]
         mut fs: [str] = []
         for f in it.fns {
             errs = if f.fails then "[{f.errs.map(e => dump(t, e)).join(",")}]" else "-"
             fs.push("{f.name}({f.params.map(x => dump(t, x)).join(",")})->{dump(t, f.ret)} fails {errs}")
         }
-        out.push("iface {id} {it.name} module={it.module} {fs.join("; ")}")
+        out.push("iface {id.wrap(u64)} {it.name} module={it.module.wrap(u64)} {fs.join("; ")}")
     }
     mut impls: [str] = []
     for m in cc.impls {
-        line = "impl {m.iface}.{m.method} {dump(t, m.ty)} -> {m.func}"
+        line = "impl {m.iface.wrap(u64)}.{m.method} {dump(t, m.ty)} -> {m.func}"
         if not impls.contains(line) {
             impls.push(line)
         }
@@ -189,7 +189,7 @@ fn later(c: Collected, a: int, b: int) -> bool {
 
 fn graph_lines(g: LoadedGraph, out: mut [str]) {
     parsed = g.modules.map(m => parse_module(m.source))
-    why = graph_skip(g.modules.map(m => m.path), g.modules.map(m => m.source), parsed)
+    why = graph_skip(g.modules.map(m => m.path), parsed)
     if why != "" {
         out.push("skip {why}")
         return
@@ -224,7 +224,7 @@ fn main() {
             continue
         }
         parsed = parse_module(source)
-        why = file_skip(source, parsed)
+        why = file_skip(parsed)
         if why == "module" and parsed.diagnostics.count() == 0 {
             match load_graph(path, std) {
                 none => out.push("skip load")

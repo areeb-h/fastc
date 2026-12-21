@@ -51,8 +51,9 @@ is a gate stage and each was last run identical on this branch.
 | Checker: `extern` blocks (SH4f's first step) | `extern_fn.rs` | 311 | `compiler/check/decls.fc` (part), `bodies.fc` (part) | — | both scripts: no file skipped for `extern` | not yet comparable |
 | Checker: `builtin` marks (SH4f's second step) | `builtins.rs` | 473 | `compiler/check/known.fc`, `decls.fc` (part), `graph.fc` (part), `bodies.fc` (part) | 240 | both scripts, with a fixture std: no file skipped for `builtin` | not yet comparable |
 | Checker: type clauses (SH4f's third step) | `sealed.rs`, `json_options.rs`, `uuid_literal.rs`, `viewer.rs` | 749 | `compiler/check/decls.fc` (part), `bodies.fc` (part) | — | both scripts: 816 files (122 skipped), 28,195 functions checked; no file skipped for `sealed`, `opaque`, `literal`, `without` or `json` | not yet comparable |
+| Checker: interfaces and operator constraints (SH4f's fourth step), with std.par's calls | `interface.rs`, `operator.rs`, `par.rs` | 699 | `compiler/check/decls.fc` (part), `bodies.fc` (part), `types.fc` (part) | — | both scripts: 1,062 files (143 skipped), 35,666 functions checked; no file skipped for `interface` or `operator` | not yet comparable |
 
-The ported front end is 19,249 lines of Fastc, plus 3,068 lines of
+The ported front end is 24,771 lines of Fastc, plus 3,153 lines of
 dump and benchmark programs.
 
 **Not ported:**
@@ -61,8 +62,8 @@ dump and benchmark programs.
 |---|---|---|
 | View expansion | `syntax/src/ui/` | 2,444 |
 | Test declarations, misc. | `syntax/src/testing.rs`, `lib.rs`, `ui_surface.rs` | 273 |
-| Checker: interfaces | `interface.rs`, `interface_key.rs` | 557 |
-| Checker: domain features (SH4f, after its first three steps) | `route*.rs`, `sql_block.rs`, `table.rs`, `transaction.rs`, `predicate.rs`, `rows.rs`, `log.rs`, `api.rs`, `openapi.rs`, `derive.rs`, `derive/`, `region.rs`, `layout.rs`, `byte_order.rs`, `constant.rs`, … | ~7,000 |
+| Semantic interface keys (experimental) | `interface_key.rs` | 368 |
+| Checker: domain features (SH4f, after its first four steps) | `route*.rs`, `sql_block.rs`, `table.rs`, `transaction.rs`, `predicate.rs`, `rows.rs`, `log.rs`, `api.rs`, `openapi.rs`, `derive.rs`, `derive/`, `region.rs`, `layout.rs`, `byte_order.rs`, `constant.rs`, … | ~7,000 |
 | Ownership, region, borrow, block and bounds facts (SH5) | `ownership/`, `linear.rs`, `block.rs`, `unread.rs`, `effects.rs` | 4,431 |
 | Suspension and frames (ADR 0107 C1) | `suspension.rs`, `continuation_plan.rs` | 337 |
 | Lowering (SH4g): generic copies, specialization, defunctionalization | `generic.rs` (part), `specialize.rs`, `defunc.rs` | ~900 |

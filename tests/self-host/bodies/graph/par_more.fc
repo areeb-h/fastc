@@ -1,0 +1,17 @@
+# std.par calls the goldens don't reach (ADR 0097 section 26): one
+# written as a method, a reduction's leaf size given by position, and
+# a local named as a function.
+import std.par
+import std.par.{tabulate}
+
+fn double(x: int) -> int = x * 2
+
+fn main() {
+    squares = 4.tabulate(i => i * i)
+    print(squares.count())
+    xs = [1, 2, 3, 4]
+    print(par.reduce(xs, 0, (a, b) => a + b, 2))
+    double = 3
+    print(par.map(xs, double).count() + double)
+    print(par.map_reduce(xs, 0, x => x * 2, (a, b) => a + b, chunk: 2))
+}

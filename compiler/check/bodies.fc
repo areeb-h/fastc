@@ -14,8 +14,8 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, plainly_ordered, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out}
+import check.types.{Types, TK, plainly_ordered, unify, unify_errs, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out}
 import check.graph.{Scopes}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -2361,62 +2361,6 @@ fn takes_operator(t: Types, ty: int) -> bool {
     k == KRecord or k == KSum or k == KParam
 }
 
-# operator.rs's `find_operator`: the function giving `ty` operator `op`,
-# named for it in the module declaring `ty`, with why it doesn't when it
-# doesn't: (function, OpOk), (-1, OpNone) when no function of its name
-# takes `ty` first, (function, OpShape) when it isn't `fn add(T, T) -> T`,
-# not generic and without `mut` parameters, and (function, OpPrivate)
-# when it isn't exported to the module using it.
-fn find_operator(b: B, t: mut Types, ty: int, op: int) -> (int, OpWhy) {
-    k = kind(t, ty)
-    if k != KRecord and k != KSum {
-        return (-1, OpNone)
-    }
-    id = t.nodes[ty].a
-    if id >= b.c.type_modules.count() {
-        return (-1, OpNone)
-    }
-    module = b.c.type_modules[id]
-    nm = op_fn(op)
-    idx = if module < b.c.module_fns.count() then b.c.module_fns[module].get(nm) catch -1 else -1
-    if idx < 0 {
-        return (-1, OpNone)
-    }
-    mut found = -1
-    for i in members(b, idx) {
-        sig = b.col.sigs[i]
-        if found < 0 and sig.params.count() > 0 {
-            mut binding: [int] = sig.generics.map(_ => -1)
-            if sig.params[0].ty == ty or unify(t, sig.params[0].ty, ty, binding) {
-                found = i
-            }
-        }
-    }
-    if found < 0 {
-        return (-1, OpNone)
-    }
-    sig = b.col.sigs[found]
-    plain = sig.generics.count() == 0 and not sig.muts.any(m => m)
-    shaped = plain and sig.params.count() == op_arity(op) and sig.params.all(q => q.ty == ty) and sig.ret == ty
-    if not shaped {
-        return (found, OpShape)
-    }
-    if module != b.c.module {
-        mut exported = false
-        if let methods = b.c.type_methods.get(id) {
-            if let e = methods.get(nm) {
-                exported = found in members(b, e)
-            }
-        }
-        if not exported {
-            return (found, OpPrivate)
-        }
-    }
-    (found, OpOk)
-}
-
-type OpWhy = OpOk | OpNone | OpShape | OpPrivate
-
 # interface.rs's `signature_text`: `fn area(Circle) -> int`.
 fn signature_text(b: B, t: mut Types, i: int, nm: str) -> str {
     ps = b.col.sigs[i].params.map(q => name(t, q.ty)).join(", ")
@@ -2443,57 +2387,30 @@ fn operator_call(b: mut B, t: mut Types, op: int, args: [int], start: int, end: 
         report(b, start, end, "can't mix {name(t, ty)} and {name(t, other)} in `{sym}`", help)
         return broken(b)
     }
+    k = op_named(op_constraint(op))
     if kind(t, ty) == KParam {
-        pn = param_of(t, ty).name
+        q = param_of(t, ty)
+        if op_iface(k) in q.ifaces {
+            id = target_instance(b, op_iface(k), 0, [ty])
+            return mk(b, XCall, ty, id, 0, 0, 0, args)
+        }
         report(
             b,
             start,
             end,
-            "{pn} has no `{sym}`: a type parameter here has no `{op_constraint(op)}`",
-            "add the constraint: `[{pn}: {op_constraint(op)}]`"
+            "{q.name} has no `{sym}`: a type parameter here has no `{op_constraint(op)}`",
+            "add the constraint: `[{q.name}: {op_constraint(op)}]`"
         )
         return broken(b)
     }
-    (i, why) = find_operator(b, t, ty, op)
+    sigs = b.col.sigs
+    (i, why) = find_operator(b.c, sigs, t, ty, k)
     if why == OpOk {
         return mk(b, XCall, call_ty(b, t, i), i, 0, 0, 0, args)
     }
-    fname = op_fn(op)
-    tn = name(t, ty)
-    ps = if op_arity(op) == 1 then "a: {tn}" else "a: {tn}, b: {tn}"
-    wanted = "fn {fname}({ps}) -> {tn}"
-    if why == OpPrivate {
-        report(
-            b,
-            start,
-            end,
-            "{tn} has no `{sym}`: its `{fname}` isn't exported",
-            "write `export fn {fname}` in the module that declares {tn}"
-        )
-        return broken(b)
-    }
-    if why == OpNone {
-        ts = if op_arity(op) == 1 then tn else "{tn}, {tn}"
-        id = t.nodes[ty].a
-        module = if id < b.c.type_modules.count() then b.c.type_modules[id] else b.c.module
-        mut help = "declare `{wanted}`"
-        if module < b.c.std_modules.count() and b.c.std_modules[module] {
-            help = ""
-        } else if module != b.c.module {
-            help = "declare `export {wanted}` in the module that declares {tn}"
-        }
-        report(b, start, end, "{tn} has no `{sym}`: there's no `fn {fname}({ts}) -> {tn}`", help)
-        return broken(b)
-    }
-    sig = b.col.sigs[i]
-    mut help = "an operator takes and gives values of one type: write `{wanted}`, and give this function another name"
-    if sig.generics.count() > 0 {
-        help = "an operator's function can't be generic: write `{wanted}`"
-    } else if sig.muts.any(m => m) {
-        help = "an operator's function can't take `mut` parameters: write `{wanted}`"
-    }
-    shown = signature_text(b, t, i, fname)
-    report(b, start, end, "{tn} has no `{sym}`: its `{fname}` is `{shown}`", help)
+    shown = if why == OpShape then signature_text(b, t, i, op_fn(op)) else ""
+    (tail, help) = operator_problem(b.c, sigs, t, ty, k, i, why, shown)
+    report(b, start, end, "{name(t, ty)} has no `{sym}`: {tail}", help)
     broken(b)
 }
 
@@ -7955,7 +7872,7 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         mut hint = ""
         mut lowest = -1
         for (i, it) in b.c.ifaces {
-            if it.fns.any(f => f.name == nm) and (lowest < 0 or i < lowest) {
+            if it.fns.any(f => f.name == nm) and (hint == "" or i.wrap(u64) < lowest.wrap(u64)) {
                 lowest = i
                 hint = it.name
             }
@@ -8247,7 +8164,7 @@ fn call_iface(
     end: int
 ) -> int {
     (iface, m) = target
-    f = b.c.ifaces[iface].fns[m]
+    f = fn_for(b.c.ifaces[iface], m, ty_of(b, recv))
     mut wrong = true
     if named.count() > 0 {
         report(
@@ -8354,107 +8271,6 @@ fn takes_receiver(b: B, t: mut Types, idx: int, rty: int, same_opt: bool) -> boo
         return false
     }
     not same_opt or ((kind(t, p) == KOpt) == (kind(t, rty) == KOpt))
-}
-
-# generic.rs's `unify`: whether `ty` fits `pattern`, binding the type
-# parameters `pattern` mentions in `binding` (-1 while unbound; an error
-# stands for an unknown binding).
-fn unify(t: mut Types, pattern: int, ty: int, binding: mut [int]) -> bool {
-    if has_error(t, ty) {
-        # Already reported: what the pattern's parameters stand for is
-        # unknown, not missing, so nothing more is said about them.
-        for i in 0..binding.count() {
-            if binding[i] < 0 and mentions(t, pattern, i) {
-                binding[i] = t_error()
-            }
-        }
-        return true
-    }
-    pk = kind(t, pattern)
-    tk = kind(t, ty)
-    if pk == KParam {
-        i = param_of(t, pattern).index
-        if i >= binding.count() {
-            return pattern == ty
-        }
-        if binding[i] < 0 or has_error(t, binding[i]) {
-            binding[i] = ty
-            return true
-        }
-        return binding[i] == ty
-    }
-    if (pk == KArray and tk == KArray) or (pk == KBlock and tk == KBlock) or (pk == KOpt and tk == KOpt) {
-        inner = kid(t, pattern, 0)
-        given = kid(t, ty, 0)
-        return unify(t, inner, given, binding)
-    }
-    if pk == KOpt {
-        inner = kid(t, pattern, 0)
-        return unify(t, inner, ty, binding)
-    }
-    same_user = (pk == KRecord or pk == KSum) and pk == tk and t.nodes[pattern].a == t.nodes[ty].a and t.nodes[pattern].count > 0
-    if (pk == tk and (pk == KMap or pk == KTuple or pk == KFn)) or same_user {
-        ps = kids(t, pattern)
-        ts = kids(t, ty)
-        if ps.count() != ts.count() {
-            return false
-        }
-        for i in 0..ps.count() {
-            if not unify(t, ps[i], ts[i], binding) {
-                return false
-            }
-        }
-        return true
-    }
-    if pk == KFail {
-        ps = kids(t, pattern)
-        es = ps[1..]
-        if tk == KFail {
-            found = kids(t, ty)
-            return unify_errs(t, es, found[1..], binding) and unify(t, ps[0], found[0], binding)
-        }
-        # A function that can't fail, where one failing with a set is
-        # taken.
-        if es.any(e => kind(t, e) == KParam) {
-            return unify_errs(t, es, [], binding) and unify(t, ps[0], ty, binding)
-        }
-    }
-    pattern == ty
-}
-
-# generic.rs's `unify_errs`: binds the type parameter standing for an
-# error set in `pattern`, as `E` in `fails E | NetError`, to the errors
-# of `found` the pattern doesn't list. Already bound, it grows to take
-# them in: function values failing with fewer errors are widened to it.
-# Two parameters in one set can't be told apart, so neither is bound.
-fn unify_errs(t: mut Types, pattern: [int], found: [int], binding: mut [int]) -> bool {
-    mut params: [int] = []
-    for e in pattern {
-        if kind(t, e) == KParam {
-            params.push(param_of(t, e).index)
-        }
-    }
-    # A generic caller's own parameters are errors to bind like any other.
-    mut rest: [int] = []
-    for e in found {
-        if not pattern.any(q => q == e and kind(t, q) != KParam) {
-            rest.push(e)
-        }
-    }
-    if params.count() == 0 {
-        return rest.count() == 0
-    }
-    if params.count() > 1 {
-        return true
-    }
-    i = params[0]
-    mut set: [int] = []
-    if binding[i] >= 0 {
-        set = if kind(t, binding[i]) == KErrs then kids(t, binding[i]) else [binding[i]]
-    }
-    set.append(rest)
-    binding[i] = error_set(t, set)
-    true
 }
 
 # call.rs's `returns_receiver`: whether the function `.nm()` could call

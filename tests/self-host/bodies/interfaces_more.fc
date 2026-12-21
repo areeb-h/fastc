@@ -1,0 +1,104 @@
+# Interfaces and operator constraints the goldens don't reach (ADR 0097
+# section 26): what a declaration names, a second constraint, errors
+# that don't fit, arguments by count and by name, and a parameter of
+# another type.
+
+type Missing(why: str)
+
+type Other(why: str)
+
+interface Shape {
+    fn area(self) -> float
+    fn area(self) -> int
+}
+
+interface Sized {
+    fn size(self, scale: int) -> int fails Missing
+}
+
+interface Named {
+    fn label(self) -> str
+}
+
+type Circle(r: float)
+
+type Square(side: int)
+
+fn area(c: Circle) -> float = c.r * c.r * 3.0
+
+fn size(c: Circle, scale: int) -> int fails Other {
+    if scale < 0 {
+        fail Other(why: "negative")
+    }
+    scale
+}
+
+fn label(s: Square) -> str = "square"
+
+fn size(s: Square, scale: int) -> int fails Missing {
+    if scale < 0 {
+        fail Missing(why: "negative")
+    }
+    s.side * scale
+}
+
+type Crate(n: int)
+
+fn size(c: Crate, scale: int) -> int fails Missing = c.n * scale
+
+fn label[U](c: Crate) -> str = "crate"
+
+type Holder[T: Sized](item: T)
+
+type Kept(sq: Holder[Square], c: Holder[Circle])
+
+fn measured[T: Sized + Named](x: T) -> int {
+    x.size(2) catch 0
+}
+
+fn wrong_count[T: Sized](x: T) -> int {
+    a = x.size() catch 0
+    b = x.size(1, 2) catch 0
+    a + b
+}
+
+fn by_name[T: Sized](x: T) -> int = x.size(scale: 2) catch 0
+
+interface Scaled {
+    fn scaled(self, k: int) -> int
+}
+
+type Rod(n: int)
+
+fn scaled(r: Rod, k: str) -> int = r.n
+
+fn scale_of[T: Scaled](x: T) -> int = x.scaled(2)
+
+fn negate[T: Neg](x: T) -> T = -x
+
+type Money(cents: int)
+
+fn add(a: Money, b: Money) -> Money = Money(cents: a.cents + b.cents)
+
+type Wallet[T: Add](total: T)
+
+type Purse(w: Wallet[Money])
+
+fn total[T: Add](a: T, b: T) -> T = a + b
+
+fn main() {
+    print(measured(Square(side: 2)))
+    print(measured(Circle(r: 1.0)))
+    print(measured(Crate(n: 2)))
+    print(wrong_count(Square(side: 3)))
+    held = Holder(item: Circle(r: 1.0))
+    print(held.item.r)
+    kept = Holder(item: Square(side: 1))
+    print(kept.item.side)
+    print(by_name(Square(side: 1)))
+    print(scale_of(Rod(n: 1)))
+    small: byte = 3
+    print(negate(small))
+    print(negate(4))
+    print(total(Money(cents: 1), Money(cents: 2)).cents)
+}

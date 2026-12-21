@@ -59,7 +59,7 @@ fn callee(h: Bodies, t: Types, f: int) -> str {
     }
     (d, m, args) = h.instances[f - h.base]
     shown = args.map(x => dump(t, x)).join(",")
-    if m >= 0 then "inst m{d}.{m}<{shown}>" else "inst fn{d}<{shown}>"
+    if m >= 0 then "inst m{d.wrap(u64)}.{m}<{shown}>" else "inst fn{d}<{shown}>"
 }
 
 fn list(h: Bodies, t: Types, n: HN) -> str {
@@ -487,7 +487,7 @@ fn keys[V](m: {str: V}) -> [str] {
 
 fn graph_bodies(g: LoadedGraph, out: mut [str]) {
     parsed = g.modules.map(m => parse_module(m.source))
-    why = graph_skip(g.modules.map(m => m.path), g.modules.map(m => m.source), parsed)
+    why = graph_skip(g.modules.map(m => m.path), parsed)
     if why != "" {
         out.push("skip {why}")
         return
@@ -617,7 +617,7 @@ fn main() {
             continue
         }
         parsed = parse_module(source)
-        why = file_skip(source, parsed)
+        why = file_skip(parsed)
         if why == "module" and parsed.diagnostics.count() == 0 {
             match load_graph(path, std) {
                 none => out.push("skip load")
