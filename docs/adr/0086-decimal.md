@@ -2,7 +2,8 @@
 
 - **Status:** Accepted in direction 2026-12-14 (the owner's review),
   with *Revision 1*'s rules as acceptance tests. *Revision 2*
-  (2026-12-20, banking) is Proposed. Nothing is implemented.
+  (2026-12-20, banking) and *Revision 3* (2026-12-21, contracts and
+  remaining gaps) are Proposed. Nothing is implemented.
 - **Date:** 2026-12-14
 - **Builds on:**
   - integer arithmetic as it is today: overflow panics, naming the
@@ -436,6 +437,74 @@ After a sixth outside review (same day):
   against the declared type. Acceptance includes
   `[max, max, -max].sum()` giving `max`, and the same value, or the same
   failure, on 1, 2 and 64 threads.
+
+## Revision 3 (2026-12-21, proposed: contracts and remaining gaps)
+
+Written with ADR 0128 (contracts, proposed). Nothing above changes;
+each item adds to it.
+
+- **Integer literals where a decimal is expected.** `0`, `100` and
+  `-5` are exact decimals there, with scale 0, so `amount > 0` and
+  `balance >= 100` need no point. A float value is still never
+  converted.
+- **Decimals in contracts.** ADR 0128's clauses may compare and do
+  exact arithmetic on decimals; a clause may not call `round`, `div` or
+  `mul` with a policy (a clause states a rule, it doesn't choose one),
+  but may call a pure function that does. Because `+`, `-` and `*` are
+  exact, an `ensures` such as `result + amount == balance` is a true
+  statement about the values, with no rounding to argue about.
+
+  ```fastc
+  # Proposed syntax (ADR 0086, ADR 0128): not implemented.
+  alias Amount = decimal[18, 2]
+
+  fn debit(balance: Amount, amount: Amount) -> Amount
+      requires amount > 0
+      requires balance >= amount
+      ensures result >= 0
+      ensures result + amount == balance
+  {
+      return (balance - amount).fit(18, 2)
+  }
+
+  type Account(balance: Amount, limit: Amount)
+      where limit >= 0
+      where balance >= -limit
+  ```
+
+  Here `balance - amount` has type `decimal[19, 2]` (the carry digit)
+  and `.fit` narrows it. With the requirements as facts, the prover
+  knows the difference lies in `[0, balance]`, so the `.fit` check is
+  proved and dropped.
+- **Decimal facts for the prover.** For P ≤ 18 a decimal is a scaled
+  `int64` (section 4), so ADR 0128 section 6's interval rules apply to
+  its units unchanged, after aligning scales at compile time.
+  Comparisons and `+`, `-` of decimals of P ≤ 18 give facts; wider
+  decimals give facts only from literals and `requires` clauses until
+  the prover handles 128-bit intervals. A fact that isn't proved is
+  checked, as for every other clause.
+- **What `fit` and `checked_fit` mean under contracts.** A `fit` the
+  prover proves can't fail costs nothing; one it can't prove is checked
+  as now. Contracts never turn a `fit` into an assumption.
+- **No `pow` or compounding function.** Interest compounding rounds at
+  each period by the account's contract (daily, monthly, at a stated
+  scale), so the rule belongs in the code: a loop that multiplies and
+  rounds with a named policy each period. A built-in `pow` would have
+  to pick a rounding point and hide it. Left out; reconsidered only for
+  a case a loop can't express.
+- **Logs and secrets.** A decimal logs and prints exactly at its scale,
+  like text. A `Secret[decimal[…]]` (a salary, say) keeps std.secret's
+  rules: it isn't printed or logged without `.reveal()`.
+- **Forms and query strings.** `r.form()` and route query parameters
+  decode a decimal field by `decimal.parse`'s rules (no exponent, no
+  whitespace); a value with too many digits is a 400 naming the field,
+  as a bad integer is.
+
+Acceptance tests for Revision 3: integer literals in comparisons and
+assignments; a `debit` whose `.fit` is proved (no check in the C, per
+`fastc explain contracts`) and one whose `.fit` is checked; a `where`
+rule broken by decoding JSON (the decoder's error, not a panic);
+decimal form fields at every digit limit.
 
 Open questions for the owner:
 
