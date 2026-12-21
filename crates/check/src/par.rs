@@ -198,10 +198,23 @@ impl Checker<'_> {
     /// to `errs`. A function value is refused (section 4.1).
     fn par_work(&mut self, cx: &mut FnCx, arg: &Expr, params: &[Ty], name: &str, errs: &mut Vec<Ty>) -> Option<(HExpr, Ty)> {
         let f = match &arg.kind {
-            ExprKind::Lambda { .. } => {
+            ExprKind::Lambda { params: names, .. } => {
+                let given = names.len();
+                let fits = given == params.len();
+                if !fits {
+                    let n = params.len();
+                    let s = if n == 1 { "" } else { "s" };
+                    self.err(arg.span, format!("`{name}` takes a function of {n} parameter{s}, but this one has {given}"), "");
+                }
+                // A lambda of the wrong size is still checked, its
+                // parameters of no known type.
+                let unknown = vec![Ty::Error; given];
                 cx.par_lambdas.push(cx.locals.len());
-                let f = self.open_lambda(cx, arg, params);
+                let f = self.open_lambda(cx, arg, if fits { params } else { &unknown });
                 cx.par_lambdas.pop();
+                if !fits {
+                    return None;
+                }
                 f?
             }
             ExprKind::Name(n) if self.lookup(cx, n).is_none() && self.fn_index.contains_key(n) => self.named_fn_value(cx, n, arg.span),

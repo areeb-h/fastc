@@ -1,0 +1,11 @@
+# ADR 0117: a std.par work function with the wrong number of parameters
+# is refused, and its body is still checked.
+import std.par
+
+fn main() {
+    xs = [1, 2, 3]
+    ys = par.map(xs, (a, b) => nope + a)
+    print(ys)
+    n = par.reduce(xs, 0, (a) => missing * a)
+    print(n)
+}
