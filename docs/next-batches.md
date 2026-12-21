@@ -191,13 +191,17 @@ batch after batch 6; nothing here is implemented yet.
 A quantum-simulation library moved to 0.2.12: std.par made noisy
 10-qubit gates 3–4× faster and operators replaced `add(mul(a, b), …)`;
 eigenvectors went from 729 to 647 ms (C 590, Rust 574). Its findings for
-the language, besides the loop-nest build failure fixed separately:
+the language, besides the loop-nest build failure fixed separately
+(8.4–8.6 come from a second project's std.par report):
 
 | # | Item | Done when |
 | --- | --- | --- |
 | 8.1 | More threads can be slower: a 20-qubit gate pass takes 72 ms on 3 threads and 110 ms on the default 6 (probably memory bandwidth, unconfirmed). Measure it, then decide between a per-call thread limit (`par.map(xs, f, threads: 3)`), a smaller default for memory-bound calls, and std.par P2's in-place forms, which avoid the copy | A benchmark of the case, the cause measured, and one ADR 0117 amendment |
 | 8.2 | Generic number types: operator functions can't be generic, and interfaces have no `Self`, so generic code can't make a constant such as `4.0` in its own type | An ADR choosing between `Self` in interfaces, generic operator functions and conversion functions (`T.from_float(4.0)`), with rejection cases |
 | 8.3 | std.par workers can't read nested arrays (`[[float]]`), which keeps an eigensolver on one core | Nested arrays of plain values readable in workers (ADR 0117 P2 or later), with the race and leak tests of P0/P1 |
+| 8.4 | A `serve_workers` server that reads its pages with std.par before serving was refused (the pool had started threads before the fork) | Done on main (ac16d2b9, unreleased): a `serve_workers` child starts its own pool, and the refusal stays only for threads started in the parent |
+| 8.5 | The sequential cutoff counts elements, not work: fewer than 8,192 elements (`FC_PAR_MAP_CUTOFF`) always run on one thread, so 2,000 expensive items never go parallel and 100,000 trivial ones always do. Only `reduce` and `map_reduce` take `chunk:` | A `chunk:` (minimum elements per task) argument on `map`, `map_indexed` and `tabulate`, matching `reduce`'s, which also sets the cutoff to two chunks; results unchanged at every value; tests at chunk 1, the cutoff and above it. Per-item weights only if a benchmark shows `chunk:` isn't enough |
+| 8.6 | `FASTC_THREADS` defaults to every CPU the process may use, which a shared host or a container without a `cpu.max` quota doesn't want, and it can only be set from outside the program | Decide with 8.1: a `[par] threads` setting in `fastc.toml` compiled in as the default (the environment variable still overrides it), a per-call `threads:` argument, or both; one ADR 0117 amendment |
 
 ## B9. Banking (owner decision 2026-12-20)
 
