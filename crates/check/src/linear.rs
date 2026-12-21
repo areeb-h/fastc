@@ -42,6 +42,10 @@ enum St {
     /// read and written, but the loop holds its storage, so it can't be
     /// used up or given a new block until the loop ends.
     Lent(usize),
+    /// Passed to the call at this line, to the function named, which
+    /// takes it once every argument has run: the arguments after it can
+    /// read it, but can't use it up or give it a new block.
+    Passed(usize, String),
 }
 
 fn join(a: &St, b: &St) -> St {
@@ -198,6 +202,7 @@ impl Check<'_> {
             St::Maybe(at, how) => format!("maybe {} at line {at}", how.past()),
             St::Borrowed => "borrowed".to_string(),
             St::Lent(at) => format!("looped over at line {at}"),
+            St::Passed(at, _) => format!("passed to a call at line {at}"),
         })).collect();
         self.facts.exits.push(Exit { line, way, held });
         self.leaks(st, line, None, when);
@@ -223,7 +228,7 @@ impl Check<'_> {
             }
             let name = self.name(l).to_string();
             match s {
-                St::Owned | St::Lent(_) => self.refuse(Some(l), format!("`{name}` still holds a block {when}, at line {line}: it would never be freed"),
+                St::Owned | St::Lent(_) | St::Passed(..) => self.refuse(Some(l), format!("`{name}` still holds a block {when}, at line {line}: it would never be freed"),
                     format!("free it with `memory.free({name})`, return it or hand it on before line {line}")),
                 St::Maybe(at, how) => self.refuse(Some(l), format!("`{name}` may still hold a block {when}, at line {line}: it is {} at line {at} on some paths only", how.past()),
                     format!("free it, return it or hand it on on every path before line {line}")),
@@ -282,6 +287,8 @@ impl Check<'_> {
                         "free it on every path before assigning"),
                     Some(St::Lent(at)) => self.refuse(Some(*local), format!("`{to}` is looped over by the loop at line {at}, so it can't be given a new block inside it, at line {line}"),
                         "change its elements inside the loop, or replace the block after the loop ends"),
+                    Some(St::Passed(at, f)) => self.refuse(Some(*local), format!("`{to}` is passed to `{f}` at line {at}, so a later argument of that call can't give it a new block, at line {line}"),
+                        "replace the block before the call, or compute that argument first"),
                     _ => {}
                 }
                 st.insert(*local, St::Owned);
@@ -440,7 +447,7 @@ impl Check<'_> {
                 "a block can't be used once it is freed or handed on"),
             St::Maybe(at, how) => self.refuse(Some(b), format!("`{name}` is used at line {line}, but it may have been {} at line {at}", how.past()),
                 "use it only on paths where it is still held"),
-            St::Owned | St::Borrowed | St::Lent(_) => {}
+            St::Owned | St::Borrowed | St::Lent(_) | St::Passed(..) => {}
         }
     }
 
@@ -513,14 +520,41 @@ impl Check<'_> {
             HExprKind::Call(g, args) => {
                 let callee = &self.prog.fns[*g];
                 let name = crate::ownership::dump::function_name(callee);
+                // A block binding is handed over when the call is made,
+                // after every argument: one that leaves before then (`?`,
+                // `catch return`) finds it still owned here.
+                let mut handed: Vec<LocalId> = Vec::new();
                 for (i, a) in args.iter().enumerate() {
                     let lent = callee.params.get(i).is_some_and(|&p| callee.locals[p].borrow.is_some());
                     if matches!(a.ty, Ty::Block(_)) && !lent {
+                        if let HExprKind::Local(b) = a.kind {
+                            self.expr(a, st, line, Pos::Read);
+                            // The call's C reads it here, before the
+                            // arguments after it: they may only read it.
+                            if matches!(st.get(&b), Some(St::Owned)) {
+                                st.insert(b, St::Passed(line, name.clone()));
+                            }
+                            handed.push(b);
+                            continue;
+                        }
+                        // A block made for the call is owned by nothing
+                        // until the call: a later argument mustn't leave.
+                        if args[i + 1..].iter().any(leaves) {
+                            self.refuse(None, format!("in `{}`, the block made at line {line} for `{name}` would never be freed if a later argument left before the call", crate::ownership::dump::function_name(self.f)),
+                                "bind it first, `b = …`, or compute the later arguments before the call");
+                        }
                         let to = name.clone();
                         self.expr(a, st, line, Pos::Take(&move || How::Handed(to.clone())));
                     } else {
                         self.expr(a, st, line, if lent { Pos::Read } else { other });
                     }
+                }
+                for b in handed {
+                    if let Some(s @ St::Passed(..)) = st.get_mut(&b) {
+                        *s = St::Owned;
+                    }
+                    let to = name.clone();
+                    self.local(b, st, line, Pos::Take(&move || How::Handed(to.clone())));
                 }
                 for (i, a) in args.iter().enumerate() {
                     if callee.params.get(i).is_some_and(|&p| callee.locals[p].borrow.is_some()) {
@@ -528,7 +562,7 @@ impl Check<'_> {
                     }
                 }
                 // A block a loop is reading is still owned by this function.
-                let owned = st.iter().filter(|(_, s)| matches!(s, St::Owned | St::Lent(_))).map(|(l, _)| *l).collect();
+                let owned = st.iter().filter(|(_, s)| matches!(s, St::Owned | St::Lent(_) | St::Passed(..))).map(|(l, _)| *l).collect();
                 self.facts.owned_at_calls.push((e as *const HExpr as usize, owned));
             }
             HExprKind::CallFn(f, args) => {
@@ -604,7 +638,22 @@ impl Check<'_> {
                 for (_, v) in fields { self.expr(v, st, line, other); }
             }
             HExprKind::Inline { binds, body } => {
-                for (_, v) in binds { self.expr(v, st, line, other); }
+                // Named arguments written out of their parameters' order
+                // are bound first, in the order written.
+                let reordered = match &body.kind {
+                    HExprKind::Call(g, _) => Some(crate::ownership::dump::function_name(&self.prog.fns[*g])),
+                    _ => None,
+                };
+                for (_, v) in binds {
+                    match (&reordered, &v.kind) {
+                        (Some(g), HExprKind::Local(b)) if matches!(v.ty, Ty::Block(_)) && st.contains_key(b) => {
+                            let name = self.name(*b).to_string();
+                            self.refuse(Some(*b), format!("`{name}` is a block, so it can't be passed to `{g}` by a named argument written before an earlier parameter's (line {line})"),
+                                format!("write `{g}`'s arguments in its parameters' order"));
+                        }
+                        _ => self.expr(v, st, line, other),
+                    }
+                }
                 self.expr(body, st, line, other);
             }
             HExprKind::Each { arr, init, .. } => {
@@ -695,6 +744,8 @@ impl Check<'_> {
                         "take the block instead: drop `borrow` from the parameter"),
                     St::Lent(at) => self.refuse(Some(b), format!("`{name}` is looped over by the loop at line {at}, so it can't be {} inside it, at line {line}", how.past()),
                         "use it up after the loop ends, or `break` first and use it up after the loop"),
+                    St::Passed(at, f) => self.refuse(Some(b), format!("`{name}` is passed to `{f}` at line {at}, so a later argument of that call can't have it {}, at line {line}", how.past()),
+                        "pass it once, and use it up only after the call"),
                     St::Gone(at, was) => self.refuse(Some(b), format!("`{name}` is {} at line {line} after it was already {} at line {at}", how.past(), was.past()),
                         "a block is used up once: free it, return it or hand it on on one path only"),
                     St::Maybe(at, was) => self.refuse(Some(b), format!("`{name}` is {} at line {line}, but it may already have been {} at line {at}", how.past(), was.past()),
@@ -707,6 +758,18 @@ impl Check<'_> {
                 format!("read its elements with `{name}[i]`, or copy them with `memory.to_array({name})`")),
         }
     }
+}
+
+/// Whether evaluating `e` may leave the function, or the loop it is in,
+/// before it gives a value: `?`, or a `catch` that returns, fails, breaks
+/// or continues.
+fn leaves(e: &HExpr) -> bool {
+    let mut found = false;
+    crate::visit::by_ref::walk_expr(e, &mut |n| {
+        found |= matches!(n, crate::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Try(_), .. })
+            | crate::visit::by_ref::Node::Stmt(HStmt { kind: HStmtKind::Return(_) | HStmtKind::Raise(_) | HStmtKind::Break | HStmtKind::Continue, .. }));
+    });
+    found
 }
 
 fn merge(a: Option<State>, b: Option<State>) -> Option<State> {

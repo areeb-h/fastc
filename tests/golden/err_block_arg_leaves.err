@@ -1,0 +1,13 @@
+error: `b` still holds a block when `?` passes an error on, at line 24: it would never be freed
+error: `b` still holds a block when the function returns, at line 29: it would never be freed
+error: `b` still holds a block when the loop is left, at line 36: it would never be freed
+error: in `made_for_the_call`, the block made at line 41 for `consume` would never be freed if a later argument left before the call
+error: `b` still holds a block when the loop is left, at line 47: it would never be freed
+error: `b` still holds a block when the function fails, at line 53: it would never be freed
+error: `b` is passed to `consume` at line 57, so a later argument of that call can't have it freed, at line 58
+error: `b` is handed to `both` at line 70 after it was already handed to `both` at line 70
+error: `b` is a block, so it can't be passed to `consume` by a named argument written before an earlier parameter's (line 74)
+help: bind it first, `b = …`, or compute the later arguments before the call
+help: pass it once, and use it up only after the call
+help: write `consume`'s arguments in its parameters' order
+(no other errors)

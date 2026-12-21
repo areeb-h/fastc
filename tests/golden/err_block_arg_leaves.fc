@@ -1,0 +1,90 @@
+# ADR 0067 O6: a block passed to a call is handed over when the call is
+# made, after every argument. An argument after it that leaves first
+# (`?`, `catch return`, `catch continue`, `catch break`, `fail`) leaves
+# the block still owned, and one that frees or replaces it is refused.
+import std.memory
+import std.memory.{Block}
+
+type Failure = Bad
+
+fn consume(b: Block[int], n: int) -> int {
+    memory.free(b)
+    return n
+}
+
+fn failing(ok: bool) -> int fails Failure {
+    if ok {
+        return 1
+    }
+    fail Bad
+}
+
+fn through_try(ok: bool) -> int fails Failure {
+    b = memory.alloc(int, 4)
+    return consume(b, failing(ok)?)
+}
+
+fn through_catch(ok: bool) -> int {
+    b = memory.alloc(int, 4)
+    return consume(b, failing(ok) catch return 0)
+}
+
+fn through_continue(n: int) -> int {
+    mut t = 0
+    for i in 0..n {
+        b = memory.alloc(int, 4)
+        t += consume(b, failing(i > 0) catch continue)
+    }
+    return t
+}
+
+fn made_for_the_call(ok: bool) -> int fails Failure = consume(memory.alloc(int, 4), failing(ok)?)
+
+fn through_break(n: int) -> int {
+    mut t = 0
+    for i in 0..n {
+        b = memory.alloc(int, 4)
+        t += consume(b, failing(i > 0) catch break)
+    }
+    return t
+}
+fn through_fail(ok: bool) -> int fails Failure {
+    b = memory.alloc(int, 4)
+    return consume(b, failing(ok) catch _ => fail Bad)
+}
+fn replaced_by_a_later_argument(ok: bool) -> int {
+    mut b = memory.alloc(int, 4)
+    return consume(b, failing(ok) catch _ {
+        memory.free(b)
+        b = memory.alloc(int, 8)
+        0
+    })
+}
+fn both(a: Block[int], b: Block[int]) -> int {
+    memory.free(a)
+    memory.free(b)
+    return 0
+}
+fn passed_twice() -> int {
+    b = memory.alloc(int, 4)
+    return both(b, b)
+}
+fn named_out_of_order() -> int {
+    b = memory.alloc(int, 4)
+    return consume(n: 1, b: b)
+}
+fn main() {
+    print(
+        through_try(false) catch -1,
+        through_catch(false),
+        through_continue(3),
+        made_for_the_call(false) catch -1
+    )
+    print(
+        through_break(3),
+        through_fail(false) catch -1,
+        replaced_by_a_later_argument(false),
+        passed_twice(),
+        named_out_of_order()
+    )
+}
