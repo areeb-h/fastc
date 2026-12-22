@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.16.0 (with Fastc 0.2.13)
+
+- Packaged with Fastc 0.2.13, whose language server reports a pattern
+  such as `Shape.` typed without its variant name instead of stopping.
+
 ## 0.15.0 (with Fastc 0.2.12)
 
 - The README says italic or "hand-drawn" code comes from the color theme and

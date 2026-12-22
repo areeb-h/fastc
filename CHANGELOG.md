@@ -2,6 +2,88 @@
 
 ## Unreleased
 
+## 0.2.13 — 2026-12-22
+
+### Security
+
+- std.memory blocks (O6, experimental): the linear check hands a block
+  passed to a call over when the call is made, after every argument. A
+  later argument that frees, replaces or passes the same block again was
+  accepted, and the call then received a block that was freed twice; one
+  that leaves first (`?`, or a `catch` that returns, fails, breaks or
+  continues) leaked it. Both are refused now, and an argument that only
+  reads the block (`consume(b, b[0])`) is still accepted.
+- std.memory blocks made inside a lambda's body (`map`, `filter`,
+  `reduce`, the other array builtins and function values) are followed by
+  the linear check: a use after `memory.free`, a second free and a block
+  never freed are refused there as in a function's own statements. A
+  resumable function cancelled while a call inside such a lambda is
+  suspended frees the blocks the function owns.
+- A loop over a slice of an array that the loop body writes reads the
+  slice's own elements: the copy-on-write check placed before a loop no
+  longer treats a slice as a loan, so a write copies first while the
+  slice may share the array's storage.
+- A std.par work lambda with the wrong number of parameters
+  (`par.map(xs, (a, b) => a)`) is refused; it was accepted unchecked.
+- std.http buffers: a worker holds at most 64 MiB
+  (`FASTC_HTTP_BUFFER_BUDGET`) of requests read but not yet answered and
+  answers not yet sent, for all its connections together, including the
+  request of a handler that has suspended; past it a connection with more
+  to read is answered 503 and closed. What is left of a connection's
+  input or output is counted with the storage it keeps and copied out
+  when less than half of it is used. While more than half the budget is
+  held, a partial request making no progress for 1 s, or arriving under
+  64 KiB/s after 2 s, is dropped. A worker serves at most 65,536
+  connections (`FASTC_HTTP_CONNECTION_CEILING`).
+- std.http responses: `.cookie(…)` refuses a name that isn't a token, a
+  value that isn't RFC 6265 cookie octets (a value may be in double
+  quotes) and a path, domain or `same_site` holding `;` or a control
+  character; a header value holding any control character but HTAB, or a
+  header name that isn't a token, is refused too. Such a response is
+  answered 500, also where `If-None-Match` would have made it a 304. A
+  value taken from the request could add cookie attributes before.
+- Printing, interpolating or comparing a `layout(packed)` record reads
+  each field through its bytes; the runtime loaded misaligned fields
+  through typed pointers, which is undefined behavior in C.
+- Limits on the size of types and values, so a short program can't make
+  the compiler use gigabytes or emit C that overflows the stack:
+  - a value whose type would have more than 10,000 parts is refused,
+    counted before the type is made (tuples and generic copies), and the
+    types of all a program's values may have 1,000,000 parts together;
+  - a value may hold at most 10,000 values in place in its records,
+    tuples, optionals and sums. A record, sum or generic type declared
+    larger, or written for a parameter, result or variable, is refused
+    where it is written; so are copies of generic functions, the values a
+    function value captures, and those a std.par work lambda captures
+    ("captures too much": capture an array instead, or pass them as
+    parameters);
+  - a type containing itself through a type argument is refused as
+    containing itself, and one naming a copy of itself whose type
+    argument grows (`type R[T](v: T, a: [R[(T, T)]])`) as having types
+    without end;
+  - sizes are worked out once per declaration as formulas in the type
+    arguments' sizes, so checking stays linear in the program's size and
+    the result doesn't depend on declaration order; a program whose types
+    are too large to check at all is refused once, as a whole;
+  - the C backend works out each type's zero value once, and the
+    self-hosted checker (compiler/check) refuses the same declarations.
+- `uuid.parse_urn` gives `Form` for a 45-byte text whose first nine bytes
+  aren't `urn:uuid:`; one with a multi-byte character across the ninth
+  byte panicked.
+
+### Changed by these fixes
+
+Programs that relied on the following no longer compile or are answered
+differently:
+
+- passing a std.memory block to a call whose later argument frees,
+  replaces, passes again or can leave before the call (bind the result of
+  the later argument first);
+- std.http cookie values with spaces, `"`, `,`, `;`, `\` or bytes above
+  126 (encode them, for example as base64url), and header values with
+  control characters other than tab: answered 500;
+- values, types and captures past the size limits above.
+
 ### Added: `chunk:` and `threads:` for std.par (ADR 0117 amendment, experimental)
 
 - Every std.par call takes `threads: t`, to use at most t threads for
@@ -19,6 +101,15 @@
 
 ### Fixed
 
+- `print` with two or more arguments evaluates each argument once, in
+  order: an interpolated argument read early because a later argument
+  has effects ran its effects a second time when the line was written.
+- A float formatted with a precision is written in full: `"{1e300:.2}"`
+  gave only its first 63 characters.
+- A pattern of a capitalized name and a `.` with no name after it, as
+  while typing `Shape.` in a `match` arm, is reported ("expected a variant
+  name"); the parser stopped with an internal error, which ended
+  `fastc lsp` and `check-buffer`.
 - `fastc build -o PATH`, `fastc build-modules … -o PATH` and the `fastc ui`
   outputs write into an existing device, FIFO or socket (`-o /dev/null`)
   instead of renaming a new file over it, and stage the output in the
