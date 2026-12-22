@@ -75,15 +75,21 @@ impl Checker<'_> {
                 let mut all = set.clone();
                 all.push(err.clone());
                 generic::canonical_errors(&mut all);
-                let ok = if sig.ret == Ty::Unit { String::new() } else { format!("-> {} ", sig.ret.name()) };
+                let ok = result_text(&sig.ret);
                 let help = format!("add it: `{ok}fails {}`, or handle it here with `catch`", Ty::Errs(all).name());
                 let msg = format!("`{fname}` can't fail with {}", err.name());
                 self.err(span, msg, help);
                 false
             }
             None => {
-                let ok = if sig.ret == Ty::Unit { String::new() } else { format!("-> {} ", sig.ret.name()) };
-                let help = format!("declare that it can fail: `{ok}fails {}`, or `{ok}fails` to infer the errors; or handle it here with `catch`", err.name());
+                let help = match misplaced_fails(&sig.ret) {
+                    Some((inner, errs)) if errs.contains(err) => format!("`fails {}` belongs to the function type `{}` it gives; for `{fname}` itself to fail, write `-> ({}) fails {}`",
+                        Ty::Errs(errs.clone()).name(), sig.ret.name(), inner.name(), err.name()),
+                    _ => {
+                        let ok = result_text(&sig.ret);
+                        format!("declare that it can fail: `{ok}fails {}`, or `{ok}fails` to infer the errors; or handle it here with `catch`", err.name())
+                    }
+                };
                 let msg = format!("`{fname}` doesn't fail, so it can't pass on {}", err.name());
                 self.err(span, msg, help);
                 false
@@ -236,7 +242,12 @@ impl Checker<'_> {
             Ty::Opt(t) => ((**t).clone(), None),
             Ty::Fail(ok, errs) => ((**ok).clone(), Some(error_of(errs))),
             other => {
-                self.err(value.span, format!("`catch` handles a `T?` or a call that can fail; this is {}", other.name()), "remove the `catch`");
+                let help = match misplaced_fails(other) {
+                    Some((inner, errs)) => format!("it is a function that can fail: call it to handle its errors, or, if the function giving it should fail, write that function's result type `({}) fails {}`",
+                        inner.name(), Ty::Errs(errs.clone()).name()),
+                    None => "remove the `catch`".to_string(),
+                };
+                self.err(value.span, format!("`catch` handles a `T?` or a call that can fail; this is {}", other.name()), help);
                 (Ty::Error, None)
             }
         };
@@ -388,4 +399,23 @@ pub(crate) fn leaves(e: &Expr) -> bool {
         ExprKind::Match { .. } => block_leaves(&[Stmt { kind: StmtKind::Expr(e.clone()), span: e.span }]),
         _ => false,
     }
+}
+
+/// `-> T ` for a function's result as written in a help, with a function
+/// type in parentheses, so a `fails` after it is the function's own.
+fn result_text(ret: &Ty) -> String {
+    match ret {
+        Ty::Unit => String::new(),
+        Ty::Fn(..) => format!("-> ({}) ", ret.name()),
+        _ => format!("-> {} ", ret.name()),
+    }
+}
+
+/// A function type whose result fails, `fn(int) -> int fails E`, as its
+/// type without the errors and the errors: what `-> fn(int) -> int fails E`
+/// says, when `fails E` was meant for the function giving it.
+fn misplaced_fails(t: &Ty) -> Option<(Ty, &Vec<Ty>)> {
+    let Ty::Fn(ps, r) = t else { return None };
+    let Ty::Fail(ok, errs) = &**r else { return None };
+    Some((Ty::Fn(ps.clone(), ok.clone()), errs))
 }

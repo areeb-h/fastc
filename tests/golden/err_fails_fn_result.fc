@@ -1,0 +1,13 @@
+# `fails` after a function type in a result is the function type's: the
+# helps say how to make the function giving it fail instead.
+type Missing(k: str)
+
+fn pick(k: str) -> fn(int) -> int fails Missing {
+    if k == "d" { return x => x * 2 }
+    fail Missing(k: k)
+}
+
+fn main() {
+    f = pick("z") catch _ { x => x + 100 }
+    print(f(1) catch _ { 0 })
+}
