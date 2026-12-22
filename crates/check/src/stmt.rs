@@ -265,7 +265,7 @@ impl Checker<'_> {
                     return None;
                 }
                 let call = HExpr { kind, ty: ty.clone() };
-                let kind = HExprKind::Inline { binds: vec![(held, v)], body: Box::new(call) };
+                let kind = HExprKind::Inline { binds: vec![(held, v)], body: Box::new(call), at: At::NONE };
                 if ty != slot_ty {
                     self.err(span, format!("`{}=` can't pass on a failure: {}'s `{}` can fail", o.symbol(), slot_ty.name(), o.function()),
                         format!("write it out: `x = (x {} y)?`", o.symbol()));

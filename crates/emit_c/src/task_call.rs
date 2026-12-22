@@ -50,7 +50,7 @@ impl Gen<'_> {
     fn task_call(&mut self, call: &HExpr, limits: &[HExpr], ty: &Ty) -> V {
         // A call of a function value may come with its arguments bound to
         // locals first.
-        if let HExprKind::Inline { binds, body } = &call.kind {
+        if let HExprKind::Inline { binds, body, .. } = &call.kind {
             for (id, x) in binds {
                 let v = self.expr(x);
                 if x.ty != Ty::Unit {

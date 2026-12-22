@@ -349,7 +349,7 @@ impl<'a> Lower<'a> {
                 nodes.extend(self.exprs(args));
                 seq(nodes)
             }
-            HExprKind::Inline { binds, body } => {
+            HExprKind::Inline { binds, body, .. } => {
                 let mut nodes: Vec<Node> = binds.iter().map(|(_, e)| self.expr(e)).collect();
                 let defs: Vec<Node> = binds.iter().map(|(id, _)| self.def(*id, false)).collect();
                 nodes.extend(defs);

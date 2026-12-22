@@ -308,6 +308,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     };
     let mut g = Gen::new(prog, src_path, options, partition.is_some(), views);
     g.proofs = proofs.clone();
+    g.fn_files = prog.fns.iter().map(|f| c_path(paths.get(&f.name).map_or(src_path, String::as_str))).collect();
     let mut protos = String::new();
     if partition.is_none() {
         // Functions that can suspend get stackless frames (ADR 0107, C1).
@@ -536,6 +537,9 @@ struct Gen<'a> {
     into: Option<writer::Writer>,
     defined_functions: std::collections::BTreeSet<usize>,
     path: String,
+    /// Each function's file, as `#line` names it: where a lambda written
+    /// in it reports a panic, wherever its body is compiled.
+    fn_files: Vec<String>,
     statics: String,
     str_lits: HashMap<String, String>,
     /// The same, found by the address of a text the program shares (a
@@ -694,6 +698,7 @@ impl<'a> Gen<'a> {
             indent: 0,
             temp: 0,
             cur_line: 0,
+            fn_files: Vec::new(),
             names: Vec::new(),
             local_tys: Vec::new(),
             local_mut: Vec::new(),

@@ -651,7 +651,7 @@ impl Check<'_> {
             HExprKind::Variant { fields, .. } => {
                 for (_, v) in fields { self.expr(v, st, line, other); }
             }
-            HExprKind::Inline { binds, body } => {
+            HExprKind::Inline { binds, body, .. } => {
                 // Named arguments written out of their parameters' order
                 // are bound first, in the order written.
                 let reordered = match &body.kind {

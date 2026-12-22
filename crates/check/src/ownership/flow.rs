@@ -235,7 +235,7 @@ impl<'a> Flow<'a> {
                     self.value(a, d);
                 }
             }
-            HExprKind::Inline { binds, body } => {
+            HExprKind::Inline { binds, body, .. } => {
                 for (id, x) in binds {
                     self.value(x, Dest::Local(*id));
                 }

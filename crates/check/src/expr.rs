@@ -78,7 +78,7 @@ impl Checker<'_> {
         }
         let binds = cx.hoisted.split_off(mark);
         let ty = v.ty.clone();
-        HExpr { kind: HExprKind::Inline { binds, body: Box::new(v) }, ty }
+        HExpr { kind: HExprKind::Inline { binds, body: Box::new(v), at: At::NONE }, ty }
     }
 
     fn expr_unhoisted(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {

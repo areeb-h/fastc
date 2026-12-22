@@ -442,7 +442,7 @@ impl Checker<'_> {
                 kind: HExprKind::IfElse(Box::new(any), Box::new(HExpr { kind: HExprKind::Some(Box::new(element)), ty: opt.clone() }), Box::new(HExpr { kind: HExprKind::None, ty: opt.clone() })),
                 ty: opt.clone(),
             };
-            return (HExprKind::Inline { binds: vec![(arr, r)], body: Box::new(pick) }, opt);
+            return (HExprKind::Inline { binds: vec![(arr, r)], body: Box::new(pick), at: At::NONE }, opt);
         }
         if let (Ty::Array(_), "take") = (&rty, name) {
             if args.len() != 1 {

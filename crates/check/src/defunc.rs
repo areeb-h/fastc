@@ -155,7 +155,7 @@ fn forwards(l: &HLambda, dispatch: usize, locals: &[Local], ty: &Ty) -> Option<L
     let mut body = &l.body;
     loop {
         match &body.kind {
-            HExprKind::Inline { binds, body: inner } => {
+            HExprKind::Inline { binds, body: inner, .. } => {
                 for (id, x) in binds {
                     let HExprKind::Local(src) = x.kind else { return None };
                     alias.insert(*id, *alias.get(&src)?);
@@ -282,7 +282,7 @@ fn dispatch(name: &str, t: &FnType, only: Option<usize>) -> HFn {
         arms.push(HArm {
             pat: HPat::Variant { tag, fields: captures.iter().enumerate().map(|(n, &c)| (n, HPat::Bind(c))).collect() },
             guard: None,
-            body: HArmBody::Expr(HExpr { kind: HExprKind::Inline { binds, body: Box::new(body) }, ty: (**r).clone() }),
+            body: HArmBody::Expr(HExpr { kind: HExprKind::Inline { binds, body: Box::new(body), at: b.lambda.at }, ty: (**r).clone() }),
         });
     }
     let scrut = HExpr { kind: HExprKind::Local(0), ty: t.ty.clone() };

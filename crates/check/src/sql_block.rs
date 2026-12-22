@@ -136,7 +136,7 @@ impl Checker<'_> {
         if binds.is_empty() {
             return (call.kind, sql_ty);
         }
-        (HExprKind::Inline { binds, body: Box::new(call) }, sql_ty)
+        (HExprKind::Inline { binds, body: Box::new(call), at: At::NONE }, sql_ty)
     }
 
     /// One `$` value: evaluated once, into a local, and bound as the next

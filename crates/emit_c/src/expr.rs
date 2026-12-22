@@ -179,7 +179,7 @@ impl Gen<'_> {
                 self.read_early.truncate(mark);
                 v
             }
-            HExprKind::Inline { binds, body } => self.inline(binds, body),
+            HExprKind::Inline { binds, body, at } => self.inline(binds, body, *at),
             HExprKind::Each { op, arr, init, lambda } => {
                 let v = self.each(*op, arr, init.as_deref(), lambda, &e.ty);
                 if let Some(chain) = self.proofs.stages.get(&(e as *const HExpr as usize)) {

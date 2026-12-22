@@ -64,7 +64,7 @@ impl Gen<'_> {
         let p = self.names[l.params[0]].clone();
         self.line(format!("{et} {p} = (({et} const *){src}->data)[{i}]; (void){p};"));
         self.begin_frame();
-        let v = self.expr(&l.body);
+        let v = self.lambda_body(l);
         let r = self.tmp();
         let rt = if op == Each::Map { et.clone() } else { "bool".into() };
         self.line(format!("{rt} {r} = {};", v.c));

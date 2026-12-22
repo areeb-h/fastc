@@ -196,7 +196,7 @@ macro_rules! walker {
                         walk_expr(x, f);
                     }
                 }
-                HExprKind::Inline { binds, body } => {
+                HExprKind::Inline { binds, body, .. } => {
                     for (_, x) in binds {
                         walk_expr(x, f);
                     }

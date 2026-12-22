@@ -340,7 +340,7 @@ impl Checker<'_> {
             return self.only_floats_fail(idx, &binding, HExprKind::Call(target, hargs), ty);
         }
         let call = HExpr { kind: HExprKind::Call(target, hargs), ty: ty.clone() };
-        (HExprKind::Inline { binds, body: Box::new(call) }, ty)
+        (HExprKind::Inline { binds, body: Box::new(call), at: At::NONE }, ty)
     }
 
     /// Each argument for a `mut` parameter (ADR 0073) is a `mut` variable

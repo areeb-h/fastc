@@ -421,8 +421,10 @@ fn partitioned_unrelated_specialization_reuses_dependency() {
         fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
             .filter(|e| e.as_ref().unwrap().path().is_dir()).count()
     };
-    assert_eq!(build("import data\nfn main() { print(data.twice(3, it + 4)) }\n", b"11\n"), 2);
-    assert_eq!(build("import data\nfn apply(x: int, f: fn(int) -> int) -> int = f(x)\nfn main() {\n print(apply(2, it * 3))\n print(data.twice(3, it + 4))\n}\n", b"6\n11\n"), 3);
+    // A lambda's line is part of its copy's code (a panic in it names it),
+    // so `data.twice`'s lambda keeps its line while the program grows.
+    assert_eq!(build("import data\nfn main() {\n print(data.twice(3, it + 4))\n}\n", b"11\n"), 2);
+    assert_eq!(build("import data\nfn main() {\n print(data.twice(3, it + 4))\n print(apply(2, it * 3))\n}\nfn apply(x: int, f: fn(int) -> int) -> int = f(x)\n", b"11\n6\n"), 3);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -448,8 +450,9 @@ fn partitioned_reordered_specializations_reuse_dependency() {
         fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
             .filter(|e| e.as_ref().unwrap().path().is_dir()).count()
     };
-    assert_eq!(build("import data\nfn main() {\n print(data.twice(3, it + 4))\n print(data.twice(3, it * 2))\n}\n", b"11\n12\n"), 2);
-    assert_eq!(build("import data\nfn main() {\n print(data.twice(3, it * 2))\n print(data.twice(3, it + 4))\n}\n", b"12\n11\n"), 3);
+    // The two copies swap order on one line, which each lambda keeps.
+    assert_eq!(build("import data\nfn main() {\n print(data.twice(3, it + 4) * 100 + data.twice(3, it * 2))\n}\n", b"1112\n"), 2);
+    assert_eq!(build("import data\nfn main() {\n print(data.twice(3, it * 2) + data.twice(3, it + 4) * 100)\n}\n", b"1112\n"), 3);
     fs::remove_dir_all(root).unwrap();
 }
 
