@@ -14,7 +14,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="../assets/docs.css?v=a607710fc6ec">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=947341c04a6e" defer></script>
+<script src="../assets/docs.js?v=3e0d4d3996f6" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -100,7 +100,7 @@ Hello World
 port 8080</code></pre></div></div>
 <ul><li><code>"…{expr}…"</code> interpolates any value that can be printed. Write <code>{{</code> and <code>}}</code> for literal braces.</li><li>Escapes: <code>\n</code>, <code>\t</code>, <code>\r</code>, <code>\0</code>, <code>\\</code> and <code>\"</code>.</li><li>A <strong>raw string</strong> <code>"""…"""</code> (Preview) has no escapes and no <code>{…}</code> holes, so JSON, regular expressions and paths are written as they are. It may span lines, keeping their breaks and indentation; the first <code>"""</code> closes it, so it can't contain <code>"""</code> or end with <code>"</code>.</li></ul>
 <h3 id="formatting"><a class="anchor" href="#formatting" aria-hidden="true" tabindex="-1">#</a>Formatting a hole</h3>
-<p>A hole may end with a format, <code>{value:spec}</code>, where the spec is <code>[&lt;&gt;^ or 0][width][.precision]</code>: <code>&lt;</code>, <code>&gt;</code> or <code>^</code> aligns left, right or centred in <code>width</code> characters, <code>0</code> fills a number's <code>width</code> with zeros after its sign (<code>{-42:06}</code> is <code>-00042</code>), and <code>.precision</code> sets a float's digits after the point. Numbers align right and everything else left unless the spec says otherwise; <code>0</code> on anything but a number is an error.</p>
+<p>A hole may end with a format, <code>{value:spec}</code>, where the spec is <code>[&lt;&gt;^ or 0][width][.precision]</code>: <code>&lt;</code>, <code>&gt;</code> or <code>^</code> aligns left, right or centred in <code>width</code> characters, <code>0</code> fills a number's <code>width</code> with zeros after its sign (<code>{-42:06}</code> is <code>-00042</code>), and <code>.precision</code> sets a float's digits after the point; each is at most 65535. Numbers align right and everything else left unless the spec says otherwise; <code>0</code> on anything but a number is an error.</p>
 <div class="example"><div class="code" data-lang="fastc"><div class="code-head"><span class="code-title">format.fc</span><span class="verified" title="Checked by the docs build with fastc 0.2.13">checked · run</span><a class="dl" href="../examples/strings/format.fc" download aria-label="Download format.fc">Download</a></div><pre tabindex="0"><code><span class="kw">type</span> <span class="ty">Item</span>(name: <span class="ty">str</span>, cents: <span class="ty">int</span>)
 
 <span class="kw">fn</span> <span class="fn">main</span>() {
