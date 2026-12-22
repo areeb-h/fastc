@@ -1,0 +1,19 @@
+fn main() {
+    a = 7
+    b = 2
+    print(a + b, a - b, a * b)       # int arithmetic, checked for overflow
+    print(a / b)                      # `/` always gives a float
+    print(a // b, a % b)              # `//` divides integers, `%` is its remainder
+    print(-7 // 2, -7 % 2)            # Euclidean: the remainder is never negative
+
+    x = 2.5
+    print(x * 2.0, x.floor(), x.round(), (-x).abs())
+    print(a.to_float() / 4.0)        # convert explicitly; ints and floats don't mix
+
+    small: byte = 200
+    wide: u64 = 18446744073709551615  # literals take their type from context
+    print(small, wide, small.to(int) + 100)
+
+    print(3.min(9), 3.max(9), 15.max(0).min(10))   # clamp with min and max
+    print(0x1F, 0b1010, 1_000_000)
+}
