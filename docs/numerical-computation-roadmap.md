@@ -4,6 +4,9 @@ Status: owner-directed execution priority, 2026-12-11. Baseline 3b61881:
 217 active Rust tests passed, two ignored; release build and development gate
 passed, not release qualification. Existing ADRs remain authoritative.
 No new public numeric semantics are accepted by this document.
+Proposed detailed designs: [ADR 0132](adr/0132-std-tensor.md) (`std.tensor`,
+ADR 0064's slices 3 and 5) and [ADR 0133](adr/0133-std-frame.md) (`std.frame`
+and `std.csv`, slice 6), 2026-12-22.
 
 [ADR 0064](adr/0064-numeric-foundations.md), direction accepted 2026-12-13,
 reorders NC0–NC13 (storage planning before kernels, NC3 deferred) and add

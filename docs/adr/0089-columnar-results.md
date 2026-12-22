@@ -4,6 +4,8 @@
   Depends on ADR 0064's typed columnar
   frames and vector work, which are accepted as a direction and not
   implemented. Nothing here is implemented.
+  The frame layout batches decode into is proposed in ADR 0133
+  (2026-12-22).
 - **Date:** 2026-12-14
 - **Builds on:**
   - ADR 0083 (`rows`, typed decoding);

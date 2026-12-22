@@ -270,6 +270,13 @@ on handles, arrays, maps or optionals.
   operators of section 1, on the declaring module's own types, through
   named functions, with no new symbols and no implicit conversions.
 
+## Proposed amendment
+
+ADR 0132 section 6 (proposed 2026-12-22) asks that an operator function
+may be generic over its type's own type parameters, so that
+`Tensor[T]` can have `a + b`. Until it is accepted, section 1's rule
+(no generic operator functions) stands.
+
 ## Rejected alternatives
 
 - **An explicit marker (`operator fn add`, Kotlin).** It adds a keyword

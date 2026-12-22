@@ -161,6 +161,9 @@ unchanged.
 
 ### 3. `std.tensor`: n-dimensional arrays over `[T]`
 
+*Detailed design proposed in [ADR 0132](0132-std-tensor.md) (2026-12-22),
+which refines this section and section 5.*
+
 ```fastc
 import std.tensor
 
@@ -351,6 +354,9 @@ dominated by the GEMM, not construction, the cost Helix's k8 header
 records.
 
 ### 6. `std.frame`: typed columnar frames from record types
+
+*Detailed design proposed in [ADR 0133](0133-std-frame.md) (2026-12-22),
+which refines this section.*
 
 A frame is an array of records stored by column. The record type is the
 schema, so there is no schema inference and no untyped cell.
