@@ -75,7 +75,7 @@ Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
 `"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. A hole may end with a
-spec `[<>^ or 0][width][.precision]`: `{name:<10}`, `{n:>6}`, `{n:06}` (zeros after the sign, numbers only), `{x:.2}`. A raw string `"""…"""` has no
+spec `[<>^ or 0][width][.precision]`: `{name:<10}`, `{n:>6}`, `{n:06}` (zeros after the sign, numbers only), `{x:.2}`; width and precision are at most 65535. A raw string `"""…"""` has no
 escapes and no `{…}` holes, so JSON, regexes and paths are written as they are:
 `"""{"title": "Emma"}"""`. It may span lines, keeping their breaks and indentation (and the `\r` of a CRLF line end), and the
 first `"""` closes it, so it can't hold `"""` or end with `"` (Preview, ADR 0114).

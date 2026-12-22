@@ -1,6 +1,6 @@
 //! Format specs in string holes: `0` before the width fills a number with
 //! zeros after its sign, and is refused on anything but a number or after
-//! an alignment.
+//! an alignment. A width or precision is at most 65535.
 use std::fs;
 use std::process::Command;
 
@@ -65,4 +65,18 @@ fn a_zero_after_an_alignment_is_refused() {
         assert!(err.contains(&format!("invalid format spec `:{spec}`")), "{spec}: {err}");
         assert!(err.contains("[<>^ or 0][width][.precision]"), "{spec}: {err}");
     }
+}
+
+#[test]
+fn a_width_or_precision_is_at_most_65535() {
+    let d = dir("bound");
+    for spec in [".65536", "65536", ">70000", "06553600", ".3000000000", "99999999999999999999", ".99999999999999999999"] {
+        let out = fastc(&d, "check", &format!("fn main() {{\n    x = 1.5\n    print(\"{{x:{spec}}}\")\n}}\n"));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{spec}: {err}");
+        assert!(err.contains("a format width or precision is at most 65535"), "{spec}: {err}");
+    }
+    let out = fastc(&d, "run", "fn main() {\n    x = 1.5\n    s = \"{x:65535.65535}\"\n    print(\"{s.count()}\")\n}\n");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "65537\n");
 }

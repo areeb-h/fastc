@@ -2639,7 +2639,7 @@ fn digits(s: str, from: int) -> (int, int) {
     mut i = from
     mut v = 0
     while i < s.byte_count() and digit(s.byte_at(i)) {
-        if v <= 4294967295 {
+        if v <= 65535 {
             v = v * 10 + (s.byte_at(i) - '0').to(int)
         }
         i += 1
@@ -2647,15 +2647,13 @@ fn digits(s: str, from: int) -> (int, int) {
     if i == from {
         return (-1, i)
     }
-    if v > 4294967295 {
-        return (-2, i)
-    }
     (v, i)
 }
 
 # A format spec, `[<>^ or 0][width][.precision]`, as a `Spec` leaf: `a`
 # the alignment's byte or -1, `b` the width or -1, `value` the precision
-# + 1 or 0. -1 when the spec is invalid. A `0` before the width fills
+# + 1 or 0. -1 when the spec is invalid, -2 when a width or precision is
+# over 65535 (the Rust parser's `MAX_SPEC`). A `0` before the width fills
 # with zeros after any sign; it is an alignment of its own, so a width
 # after `<`, `>` or `^` can't start with one.
 fn spec(p: mut Parser, s: str) -> int {
@@ -2676,9 +2674,6 @@ fn spec(p: mut Parser, s: str) -> int {
         }
     }
     (width, after) = digits(s, i)
-    if width == -2 {
-        return -1
-    }
     i = after
     mut prec = 0
     if i < n and s.byte_at(i) == '.' {
@@ -2691,6 +2686,9 @@ fn spec(p: mut Parser, s: str) -> int {
     }
     if i < n or (align >= 0 and width < 0) {
         return -1
+    }
+    if width > 65535 or prec > 65536 {
+        return -2
     }
     leaf(p, Spec, 0, 0, align, width, prec.to(u64))
 }
@@ -2844,6 +2842,15 @@ fn hole_part(src: str, p: mut Parser, start: int, end: int) -> int fails Stop {
         expr_len = split
         spec_text = hole[split + 1..]
         spec_id = spec(p, spec_text)
+        if spec_id == -2 {
+            error(
+                p,
+                offset + split,
+                offset + hole.byte_count(),
+                "a format width or precision is at most 65535",
+                "pad or round the text in code for a longer result"
+            )?
+        }
         if spec_id < 0 {
             at = offset + split
             error(
