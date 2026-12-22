@@ -41,13 +41,13 @@ checks arithmetic and bounds, and exposes resource decisions through inspection 
 
 ## Get started
 
-**[Download v0.2.12](https://github.com/areeb-h/fastc/releases/tag/v0.2.12)** · Linux x86-64
+**[Download v0.2.13](https://github.com/areeb-h/fastc/releases/tag/v0.2.13)** · Linux x86-64
 
 On Ubuntu 24.04 with GCC or Clang:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.12/scripts/install.sh &&
-  FASTC_VERSION=v0.2.12 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.13/scripts/install.sh &&
+  FASTC_VERSION=v0.2.13 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -72,16 +72,16 @@ fastc build main.fc -o hello
 
 | Metric | Measured |
 | --- | ---: |
-| Compiler download | 4.26 MB |
-| Installed compiler | 10.39 MB |
+| Compiler download | 4.38 MB |
+| Installed compiler | 10.66 MB |
 | Hello World executable | 22.38 KiB |
-| Shared runtime cache | 496.58 KiB |
-| Cold sample build | 0.652 s |
-| Warm sample build | 43.54 ms |
+| Shared runtime cache | 501.09 KiB |
+| Cold sample build | 0.914 s |
+| Warm sample build | 45.04 ms |
 
-Linux x86-64, Ubuntu 24.04, GCC 13.3, release v0.2.12, revision `acd215c`.
+Linux x86-64, Ubuntu 24.04, GCC 13.3, release v0.2.13, revision `0722841`.
 One cold/warm sample; excludes the system C toolchain.
-[Build evidence](https://github.com/areeb-h/fastc/actions/runs/50567619713) ·
+[Build evidence](https://github.com/areeb-h/fastc/actions/runs/50964605269) ·
 [HTTP qualification](https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md)
 
 ## Building with an AI agent

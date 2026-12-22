@@ -30,7 +30,7 @@
 
 <header class="site-head" id="top">
   <div class="wrap head-row">
-    <a class="brand" href="/" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.2.12</span></a>
+    <a class="brand" href="/" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.2.13</span></a>
     <nav class="nav" id="site-nav" aria-label="Site">
       <a href="/#new">New here?</a>
       <a href="/#language">Language</a>
@@ -61,16 +61,20 @@
       <span class="kind new">New</span><span class="kind-text">something you couldn’t do before</span>
       <span class="kind better">Better</span><span class="kind-text">clearer messages, faster, smaller</span>
     </div>
-    <p class="vnote">Every complete example below was checked and run with the 0.2.12 release, and prints what is shown. A pane labelled with an older version, such as “0.2.6”, shows what that version printed. Files marked “excerpt” are parts of a program.</p>
+    <p class="vnote">Every complete example below was checked and run with the 0.2.13 release, and prints what is shown. A pane labelled with an older version, such as “0.2.6”, shows what that version printed. Files marked “excerpt” are parts of a program.</p>
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-2-13">
+      <span class="vrow"><span class="vnum">0.2.13</span> <span class="pill latest">Latest</span> <span class="vdate">Dec 22, 2026</span></span>
+      <span class="vsum">A security release: twelve fixes, bounded std.http buffers, checked cookies and headers, limits on type sizes</span>
+    </a>
     <a href="#v0-2-12">
-      <span class="vrow"><span class="vnum">0.2.12</span> <span class="pill latest">Latest</span> <span class="vdate">Dec 20, 2026</span></span>
+      <span class="vrow"><span class="vnum">0.2.12</span> <span class="pill">Previous</span> <span class="vdate">Dec 20, 2026</span></span>
       <span class="vsum">Parallel loops with <code class="nw">std.par</code>, operators for your own types, Unicode case mapping</span>
     </a>
     <a href="#v0-2-11">
-      <span class="vrow"><span class="vnum">0.2.11</span> <span class="pill">Previous</span> <span class="vdate">Dec 19, 2026</span></span>
+      <span class="vrow"><span class="vnum">0.2.11</span> <span class="vdate">Dec 19, 2026</span></span>
       <span class="vsum">Generics, interfaces and function values are Preview; <code>u64</code> constants; numeric loops level with C</span>
     </a>
     <a href="#v0-2-10">
@@ -119,11 +123,87 @@
     </a>
   </nav>
 
+  <!-- 0.2.13 -->
+  <section class="release" id="v0-2-13" aria-labelledby="v0-2-13-title">
+    <div class="release-meta">
+      <h2 id="v0-2-13-title">0.2.13</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 22, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.13/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.13">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> a std.http cookie value with a space, <code>"</code>, <code>,</code>, <code>;</code>, <code>\</code> or a byte above 126, or a header value with a control character other than tab, is answered 500: encode such values, for example as base64url. Passing a std.memory block to a call whose later argument frees it, replaces it or can leave first is refused: bind that argument first.</p>
+      <p class="upgrade">The download is 4.38 MB (was 4.26 MB). Web servers are 156,272 bytes stripped (was 139,696) and 188,416 with <code>musl-gcc -static</code> (was 180,032), for std.http’s buffer budget and response checks.</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>Twelve security fixes</h3></div>
+        <p>AI agents audited the checker, the C it writes, the runtime and std.http. Every finding was fixed on its own branch, reviewed and gated before this release. The <a class="text-link" href="https://github.com/areeb-h/fastc/blob/main/CHANGELOG.md">changelog</a> lists each.</p>
+        <ul class="ticks">
+          <li>std.http: a worker holds at most 64 MiB (<code class="nw">FASTC_HTTP_BUFFER_BUDGET</code>) of requests not yet answered and answers not yet sent; past it, a connection with more to read is answered 503. Under pressure, a request making no progress for 1 s, or arriving slower than 64 KiB/s, is dropped. A worker serves at most 65,536 connections.</li>
+          <li>std.http: <code>.cookie(…)</code> refuses text that isn’t a cookie token or value, and response headers refuse control characters; such a response is answered 500, so text from a request can’t add cookie attributes.</li>
+          <li>std.memory blocks (experimental) are checked inside lambdas, and a block passed to a call is handed over when the call is made, so a later argument can’t free it first.</li>
+          <li>A loop over a slice of an array the loop writes reads the slice’s own elements; packed records print through their bytes; <code>uuid.parse_urn</code> no longer panics on multi-byte text.</li>
+        </ul>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Limits on the size of types and values</h3></div>
+        <p>A short program could make the compiler use gigabytes, or build C that overflowed the stack. A value now holds at most 10,000 values in place, and its type has at most 10,000 parts; past that, the compiler says how to name the parts.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">grow.fc (excerpt)</span></div>
+<pre tabindex="0"><code>    t11 = (t10, t10)
+    t12 = (t11, t11)</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">fastc check grow.fc</span><pre class="wrapped" tabindex="0"><code>error: this value's type is too large: it has more than 10000 parts
+  --&gt; grow.fc:14:11
+help: name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>Zero-padded numbers</h3></div>
+        <p>A format width starting with <code>0</code> pads numbers with zeros, after any sign. 0.2.12 padded with spaces.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">pad.fc</span></div>
+<pre tabindex="0"><code><span class="kw">fn</span> main() {
+    print(<span class="str">"{7:05}"</span>)
+    print(<span class="str">"{-42:06}"</span>)
+    print(<span class="str">"[{3.14159:08.2}]"</span>)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>00007
+-00042
+[00003.14]</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3><code>chunk:</code> and <code>threads:</code> for std.par</h3></div>
+        <p>Every std.par call takes <code>threads:</code>, the most threads it uses. <code>par.map</code>, <code>par.map_indexed</code> and <code>par.tabulate</code> take <code>chunk:</code>, so a few slow elements spread over every thread. Neither changes a result.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">chunk.fc (excerpt)</span></div>
+<pre tabindex="0"><code>    scores = par.tabulate(<span class="num">2000</span>, i =&gt; simulate(i), chunk: <span class="num">1</span>)
+    print(par.sum(scores, threads: <span class="num">2</span>))</code></pre></div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><span class="kind better">Better</span><h3>Also in 0.2.13</h3></div>
+        <ul class="ticks">
+          <li>Arguments are read once, left to right, in <code>reduce</code> calls, named arguments in any order, record spreads, index and key lookups and <code>print</code> with several arguments.</li>
+          <li>A loop nest whose outer body declares an array an inner loop indexes builds again, and range loops over <code class="nw">a..=b</code> that write an array build with GCC again (both broken in 0.2.12).</li>
+          <li>A float with a precision is written in full (<code class="nw">"{1e300:.2}"</code>); <code class="nw">fastc fmt</code> lines up <code class="nw">}, 5)</code> with the line that opened it; std.io’s error variants are spelled <code>InputInvalidLimit</code> and <code>InputInvalidUtf8</code>.</li>
+          <li>Programs and the runtime are built with <code class="nw">-fstack-clash-protection</code> where the C compiler accepts it; std.par runs on the threads it could start instead of panicking.</li>
+          <li>The language server reports a half-typed pattern such as <code class="nw">Shape.</code> instead of stopping. The VS Code extension is 0.16.0.</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
   <!-- 0.2.12 -->
   <section class="release" id="v0-2-12" aria-labelledby="v0-2-12-title">
     <div class="release-meta">
       <h2 id="v0-2-12-title">0.2.12</h2>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <p>Released December 20, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.12/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
@@ -221,7 +301,6 @@ content-type</code></pre></div>
   <section class="release" id="v0-2-11" aria-labelledby="v0-2-11-title">
     <div class="release-meta">
       <h2 id="v0-2-11-title">0.2.11</h2>
-      <span class="pill">Previous</span>
       <p>Released December 19, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.11/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
@@ -1351,7 +1430,7 @@ total: 42</code></pre></div>
 
 <footer>
   <div class="wrap foot">
-    <div><a class="brand" href="/">fastc<span>.</span></a><p>An experimental programming language that’s easy to write, compiles to small native programs, and is easy for AI assistants to learn.</p><p class="ver">Latest: 0.2.11 · December 19, 2026</p></div>
+    <div><a class="brand" href="/">fastc<span>.</span></a><p>An experimental programming language that’s easy to write, compiles to small native programs, and is easy for AI assistants to learn.</p><p class="ver">Latest: 0.2.13 · December 22, 2026</p></div>
     <div><h4>Learn</h4><ul>
       <li><a href="docs/">Documentation</a></li>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/docs/agent-quickstart.md">Language guide</a></li>

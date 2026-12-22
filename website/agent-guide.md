@@ -1,12 +1,12 @@
 # Fastc release onboarding
 
-Release: v0.2.12. Source revision: acd215c5131d295f9d46155d6979570e78439ed3.
+Release: v0.2.13. Source revision: 072284111de46a4ee2e929e42e66346fc97b4a10.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.12/scripts/install.sh
-FASTC_VERSION=v0.2.12 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.13/scripts/install.sh
+FASTC_VERSION=v0.2.13 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
@@ -100,7 +100,8 @@ Never interpret a failed check as permission to remove validation or change requ
 Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
-`"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. A raw string `"""…"""` has no
+`"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. A hole may end with a
+spec `[<>^ or 0][width][.precision]`: `{name:<10}`, `{n:>6}`, `{n:06}` (zeros after the sign, numbers only), `{x:.2}`. A raw string `"""…"""` has no
 escapes and no `{…}` holes, so JSON, regexes and paths are written as they are:
 `"""{"title": "Emma"}"""`. It may span lines, keeping their breaks and indentation (and the `\r` of a CRLF line end), and the
 first `"""` closes it, so it can't hold `"""` or end with `"` (Preview, ADR 0114).
@@ -438,7 +439,7 @@ when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created(
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
 "public")` is a route serving a folder, with ranges. A path parameter decoded to a value that could climb
 (a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`; a response header
-that can't be sent (a line break from the request in `redirect(next)`) is answered 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
+that can't be sent (a control character other than tab, such as a line break from the request in `redirect(next)`, or a cookie whose name isn't a token or whose value isn't RFC 6265 cookie octets: no space, `"`, `,`, `;`, `\` or non-ASCII, so encode such text) is answered 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
 from other sites with 403; `routes.cors(origins: ["https://app.example"], credentials: true)` answers
 preflights.
 
@@ -741,7 +742,13 @@ A failing worker (`x => parse(x)?`) makes the call fail; `?` or `catch` it. The 
 the lowest index's, a panic with the sequential program's message, whichever thread met it first.
 `FASTC_THREADS` (1 to 1024; anything else exits 2 before `main`) sets the threads; the default is
 the CPUs the process may use (affinity and cgroup v2 `cpu.max`), 1 in a `serve_workers` child.
-Under 8,192 elements a call runs on the calling thread, same result. A call in a request handler
+Under 8,192 elements a call runs on the calling thread, same result; so does a pool whose threads
+couldn't start (a memory limit; stderr says so once). Every call takes `threads: t` (at most t
+threads, the caller included; below 1 panics), and every call but `par.sum` takes `chunk: c`, the
+fewest elements per piece: with it, fewer than two pieces run on the calling thread, so
+`par.tabulate(500, i => simulate(i), chunk: 1)` spreads 500 slow elements, and a large chunk keeps
+many cheap ones together. A map's `chunk:` changes only the speed; a reduction's is its leaf size,
+part of a float result. A call in a request handler
 runs on that worker; `serve_workers` refuses to fork once a call has started threads (serve first,
 or `FASTC_THREADS=1`). Not yet: in-place forms, `buckets`, counted elements (P2 to P4).
 
@@ -1228,7 +1235,7 @@ comment above it; `fastc docs std.MODULE --source` prints the module's source as
 Fastc file and then its C shim, each under a `==> std/NAME.EXT <==` line. Read it before guessing at a behavior.
 Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receivers have partial signature coverage.
 
-Non-map receivers also accept `--signatures`. Numeric and string queries retain their existing subset labels. Array queries report `registered_method_names`: every method in the selected receiver's registry has a signature, including `take(count: int)` and `[byte].to_str() -> str fails InvalidUtf8`. Higher-order types are symbolic; this is not a complete language API inventory. The two special signatures are checker-tested projections, not shared type resolvers.
+Non-map receivers also accept `--signatures`. Numeric and string queries retain their existing subset labels. Array queries report `registered_method_names`: every method in the selected receiver's registry has a signature (`array` names its element type `T` and says what each method needs of it: `sort` an orderable `T`, `flatten` an array), including `take(count: int)` and `[byte].to_str() -> str fails InvalidUtf8`. Higher-order types are symbolic; this is not a complete language API inventory. The two special signatures are checker-tested projections, not shared type resolvers.
 
 Text signature parameter names describe their roles (for example `needle`, `start`, `old`, `new`, `separator`); these are documentation labels, not named-call syntax.
 
@@ -1243,7 +1250,10 @@ and `catch error => fail error` are jump handlers. `name:` in a named record
 constructor means `name: name`; the local must exist and have the field type.
 These lower to the existing typed HIR and native ownership machinery. Legacy
 `!` and implicit error returns remain accepted only while SC1 source migration
-is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
+is in progress: a record or sum value returned from a function that can fail,
+or on its last line, is raised as its error, and refused when the function
+can't fail with its type. Write `fail` for an error; `_ = value` keeps a value
+on the last line of a function that returns nothing as a statement. Other SC1 syntax proposals are not implied by this checkpoint.
 
 A `catch` handler is a value, a jump (`return …`, `continue`, `break`,
 `fail …`), or a block (Preview, ADR 0082). `catch e { … }` names the error
