@@ -455,8 +455,8 @@ fn copy_of(template: &HFn, args: &[Ty], n: usize, base: usize, instances: &mut I
 /// Replaces each generic type with its type arguments, like `Page[int]`,
 /// by a compiled copy of the type, added to `types` the first time it's
 /// used. Templates stay as they are, marked, and are never compiled.
-pub(crate) fn concrete_types(fns: &mut [HFn], types: &mut Vec<HType>) {
-    let mut c = Concrete { types, ids: HashMap::new() };
+pub(crate) fn concrete_types(fns: &mut [HFn], types: &mut Vec<HType>) -> Result<(), usize> {
+    let mut c = Concrete { types, ids: HashMap::new(), pending: Vec::new(), parts: crate::types::PROGRAM_TYPE_PARTS, refused: None };
     for id in 0..c.types.len() {
         if c.types[id].template {
             continue;
@@ -482,11 +482,40 @@ pub(crate) fn concrete_types(fns: &mut [HFn], types: &mut Vec<HType>) {
             }
         });
     }
+    // Each copy's fields, which may need more copies; a list, not
+    // recursion, so a long chain of generic types can't exhaust the stack.
+    while let Some((id, template, args)) = c.pending.pop() {
+        if c.refused.is_some() {
+            break;
+        }
+        let t = c.types[template].clone();
+        let binding: Vec<Option<Ty>> = args.into_iter().map(Some).collect();
+        let copy_c = c.types[id].c.clone();
+        let variants = t.variants.iter().map(|v| HVariant {
+            name: v.name.clone(),
+            // Variant names are C symbols, so each copy needs its own.
+            c: format!("{copy_c}_{}", v.c),
+            fields: v.fields.iter().map(|(n, ty)| (n.clone(), c.ty(&subst(ty, &binding)))).collect(),
+        }).collect();
+        c.types[id].variants = variants;
+    }
+    c.refused.map_or(Ok(()), Err)
 }
+
+/// The most copies of generic types one program may need; each is a C
+/// struct of its own.
+pub(crate) const TYPE_COPIES_LIMIT: usize = 10_000;
 
 struct Concrete<'a> {
     types: &'a mut Vec<HType>,
     ids: HashMap<(usize, Vec<Ty>), usize>,
+    /// Copies whose fields are still to be built: id, template, arguments.
+    pending: Vec<(usize, usize, Vec<Ty>)>,
+    /// The parts the copies' type arguments may still have together.
+    parts: usize,
+    /// The template whose copies went past `TYPE_COPIES_LIMIT` or the
+    /// program's type parts; nothing more is copied.
+    refused: Option<usize>,
 }
 
 impl Concrete<'_> {
@@ -513,29 +542,33 @@ impl Concrete<'_> {
     }
 
     /// The copy of type `template` for `args`, which hold no generic types.
-    /// It's recorded before its fields are built, so a field can hold it.
+    /// It's recorded before its fields are built, so a field can hold it;
+    /// they are built from `pending`. Once refused, the template itself
+    /// stands in for every new copy: the program is not emitted.
     fn instance(&mut self, template: usize, args: Vec<Ty>) -> usize {
+        if self.refused.is_some() {
+            return template;
+        }
         let key = (template, args);
         if let Some(&id) = self.ids.get(&key) {
             return id;
         }
+        let mut parts = self.parts;
+        if self.ids.len() >= TYPE_COPIES_LIMIT || !key.1.iter().all(|a| crate::types::count_type(a, &mut parts)) {
+            self.refused = Some(template);
+            return template;
+        }
+        self.parts = parts;
         let id = self.types.len();
-        let t = self.types[template].clone();
+        let t = &self.types[template];
         let args = key.1.clone();
         // Printed as it's built, `Page(items: …)`; the C name tells copies apart.
-        let name = t.name.clone();
         let drop = t.drop || args.iter().any(Ty::needs_drop);
         let c = format!("{}__t{id}", t.c);
-        self.types.push(HType { name, c: c.clone(), sum: t.sum, variants: Vec::new(), drop, opaque: t.opaque, function: t.function, entries: t.entries.clone(), template: false, copy_of: Some(template), layout: None, show: t.show.clone(), ordered: t.ordered });
+        let copy = HType { name: t.name.clone(), c, sum: t.sum, variants: Vec::new(), drop, opaque: t.opaque, function: t.function, entries: t.entries.clone(), template: false, copy_of: Some(template), layout: None, show: t.show.clone(), ordered: t.ordered };
+        self.types.push(copy);
         self.ids.insert(key, id);
-        let binding: Vec<Option<Ty>> = args.into_iter().map(Some).collect();
-        let variants = t.variants.iter().map(|v| HVariant {
-            name: v.name.clone(),
-            // Variant names are C symbols, so each copy needs its own.
-            c: format!("{c}_{}", v.c),
-            fields: v.fields.iter().map(|(n, ty)| (n.clone(), self.ty(&subst(ty, &binding)))).collect(),
-        }).collect();
-        self.types[id].variants = variants;
+        self.pending.push((id, template, args));
         id
     }
 }

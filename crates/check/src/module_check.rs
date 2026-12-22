@@ -370,7 +370,17 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 if !c.diags.is_empty() {
                     return Err(module_diagnostics(c));
                 }
-                generic::concrete_types(&mut fns, &mut c.types);
+                if let Err(t) = generic::concrete_types(&mut fns, &mut c.types) {
+                    let name = c.types[t].name.clone();
+                    let (module, span) = if t < types.len() {
+                        (types[t].0, types[t].1.name_span)
+                    } else {
+                        declarations.first().map_or((0, Default::default()), |&(m, f)| (m, f.name_span))
+                    };
+                    c.current_module = module;
+                    c.err(span, crate::types::type_copies_too_many(&name), crate::types::TYPE_COPIES_HELP);
+                    return Err(module_diagnostics(c));
+                }
                 fns
             }
             Err(generic::Refused::Endless(i)) => {

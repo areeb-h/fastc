@@ -271,3 +271,38 @@ fn types_counted_exactly_are_each_counted_on_their_own() {
     checks_quickly(merged_uses(200, 64, false));
     checks_quickly(merged_uses(200, 64, true));
 }
+
+/// `G0[A]` holding an array of `G1[A]`, and so on to `G{depth}[A]`: one
+/// copy of each, made for `G0[int]`, each holding the next.
+fn generic_chain(depth: usize) -> String {
+    let mut s = String::new();
+    for k in 0..depth {
+        s.push_str(&format!("type G{k}[A](next: [G{}[A]])\n", k + 1));
+    }
+    s.push_str(&format!("type G{depth}[A](v: A)\nfn main() {{\n    print(1)\n}}\nfn f(g: G0[int]) -> int = g.next.count()\n"));
+    s
+}
+
+#[test]
+fn five_thousand_generic_types_each_holding_the_next_check_quickly() {
+    checks_quickly(generic_chain(5_000));
+}
+
+/// Each `Bk[A, B]` holding `B{k+1}` with each argument in turn wrapped in
+/// a tuple: level `k` has `k + 1` copies, which outgrow the copy limit.
+fn branching(depth: usize) -> String {
+    let mut s = String::new();
+    for k in 0..depth {
+        s.push_str(&format!("type B{k}[A, B](x: [B{n}[(A, int), B]], y: [B{n}[A, (B, int)]])\n", n = k + 1));
+    }
+    s.push_str(&format!("type B{depth}[A, B](a: A, b: B)\nfn main() {{\n    print(1)\n}}\nfn f(b: B0[int, int]) -> int = 1\n"));
+    s
+}
+
+#[test]
+fn generic_types_needing_too_many_copies_are_refused() {
+    let messages = check_quickly(branching(1_000));
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("too many copies of generic type") && messages[0].contains("more than 10000 copies"), "{messages:?}");
+    checks_quickly(branching(100));
+}
