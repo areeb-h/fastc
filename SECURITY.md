@@ -24,7 +24,9 @@ library and its C shims (`std/`), the installer (`scripts/install.sh`), the
 release workflow and its artifacts, and the guarantees the language states:
 memory safety, checked arithmetic and bounds, ownership, `Secret` handling,
 typed SQL and the HTTP server's parsing and limits. A program the checker
-accepts that breaks one of those guarantees is a vulnerability.
+accepts that breaks one of those guarantees is a vulnerability. The
+[threat model](docs/threat-model.md) states the guarantees, what they rely
+on and how they are tested.
 
 What Fastc ships and what it takes from the system:
 

@@ -190,7 +190,7 @@ Fastc sources:
 
 ## Ideas for Fastc (ranked)
 
-1. **Publish a threat model and trust-base page** (Rattle's `THREAT_MODEL.md` shape: what a build guarantees, what is trusted, known holes, how it was tested).
+1. **Publish a threat model and trust-base page** *Published as [docs/threat-model.md](../threat-model.md) (2026-12-22).* (Rattle's `THREAT_MODEL.md` shape: what a build guarantees, what is trusted, known holes, how it was tested).
    - *Extends:* `docs/security-guidelines.md`, `docs/engineering-assurance.md`, `docs/stability.md`.
    - *Cost:* low (documentation).
    - *Risk:* must obey the disclosure rule ([F:SEC] §1): list classes of holes, never unfixed details.

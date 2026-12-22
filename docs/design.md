@@ -30,7 +30,8 @@ A language that **reads like Helix, checks like Rust, and runs like C.**
 - **Fully static.** Every type is checked before the program runs, and there is no `Unknown`
   escape hatch. Missing values, errors and `match` cases are all checked.
 - **No undefined behaviour, ever.** Every failure is a clean panic with file:line, never a
-  segfault, a SIGFPE or silent C UB.
+  segfault, a SIGFPE or silent C UB. This is checked and tested, not proved: the checker
+  and the C compiler are trusted ([threat model](threat-model.md)).
 
 ```
 ## Most common words in a text.
