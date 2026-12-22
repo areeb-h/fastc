@@ -1,0 +1,4 @@
+error: `b` is a block, which can't be written in logs (line 9)
+error: `b` is a block, which can't be written in logs (line 16)
+help: read its elements with `b[i]`, or copy them with `memory.to_array(b)`
+(no other errors)

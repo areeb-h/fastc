@@ -589,6 +589,13 @@ impl Check<'_> {
             HExprKind::Map(pairs) => {
                 for (k, v) in pairs { self.expr(k, st, line, other); self.expr(v, st, line, other); }
             }
+            // A std.log call's message holes and fields, as a string's.
+            HExprKind::LogWrite(w) => {
+                for p in &w.message {
+                    if let HPiece::Hole(v, _) = p { self.expr(v, st, line, Pos::Other("written in logs")); }
+                }
+                for (_, v) in &w.fields { self.expr(v, st, line, Pos::Other("written in logs")); }
+            }
             HExprKind::IntNeg(x) | HExprKind::FloatNeg(x) | HExprKind::BitNot(x) | HExprKind::Not(x)
             | HExprKind::Some(x) | HExprKind::Field(x, _) => self.expr(x, st, line, other),
             HExprKind::Arith(_, a, b) | HExprKind::Cmp(_, a, b) => {
@@ -732,7 +739,7 @@ impl Check<'_> {
                 }
             }
             HExprKind::Local(_) | HExprKind::Int(_) | HExprKind::Float(_)
-            | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::ApiDoc(_) | HExprKind::LogWrite(_) | HExprKind::None => {}
+            | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::ApiDoc(_) | HExprKind::None => {}
         }
     }
 

@@ -1,0 +1,22 @@
+# A std.memory block (ADR 0067 O6) isn't written in logs, in a message
+# hole or after it is freed, as it isn't written into a string: read its
+# elements, or copy them with `memory.to_array`.
+import std.memory
+import std.log
+
+fn hole() {
+    b = memory.alloc(int, 3)
+    log.info("block {b}")
+    memory.free(b)
+}
+
+fn freed() {
+    b = memory.alloc(int, 3)
+    memory.free(b)
+    log.warn("freed {b}")
+}
+
+fn main() {
+    hole()
+    freed()
+}

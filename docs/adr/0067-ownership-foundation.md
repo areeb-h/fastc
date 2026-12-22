@@ -2460,8 +2460,8 @@ With no block in a program, its C is byte-identical to before.
   - a block consumed in a loop;
   - assigning over an owned block;
   - a block stored in a record, an array and an optional;
-  - a block captured, passed to C, printed, and given to a generic
-    function;
+  - a block captured, passed to C, printed, written in a log, and given
+    to a generic function;
   - writing through a borrowed block;
   - a block of `str`.
 - **Accepted fixtures:**
