@@ -167,7 +167,13 @@ impl Checker<'_> {
             HPiece::Lit(_) => None,
         });
         for (h, v) in holes.zip(values) {
-            self.loggable(cx, h, v);
+            // A string written out in a hole, like an `assert`'s message:
+            // its own holes reach the report too.
+            if matches!(h.kind, ExprKind::Str(_)) {
+                self.check_panic_holes(cx, h, v);
+            } else {
+                self.loggable(cx, h, v);
+            }
         }
     }
 

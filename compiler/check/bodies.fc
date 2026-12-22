@@ -12,9 +12,9 @@
 # `Checker` does, so diagnostics land in one list in Rust's order.
 
 import syntax.lexer.{Diag}
-import syntax.parser.{Parser, Node, N}
+import syntax.parser.{Parser, Node, N, pure}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, plainly_ordered, unify, unify_errs, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.types.{Types, TK, plainly_ordered, unify, unify_errs, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, b_log, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help}
 import check.graph.{Scopes}
 
@@ -101,6 +101,7 @@ export type HK = XInt
     | XCatch
     | SRaise
     | XExternCall
+    | XLogWrite
 
 # One node. `a`, `b` and `c` by kind: an int's value; a float's or a
 # string's entry in `strs`; a bool's 0 or 1; a local's number; the
@@ -132,7 +133,11 @@ export type HK = XInt
 # specialized parameter (hir.rs's `Lambda`). `XCallParam` calls
 # parameter `a` of function type (kids the arguments), and `XCallFn` a
 # function value (kids the value, then the arguments). `XExternCall`
-# calls C function or constant `a` (ADR 0042), kids its arguments. `line` is a
+# calls C function or constant `a` (ADR 0042), kids its arguments.
+# `XLogWrite` (hir.rs's `LogWrite`) is an enabled std.log call: `a` its
+# level, `b` and `c` its event's and module's entries in `strs`, its kids
+# the call site's `XStr`, the message's pieces and an `XFieldVal` per
+# field, `a` the key's entry in `strs`. `line` is a
 # statement's line. Expressions have a type in `ty`.
 export type HN(kind: HK, ty: int, a: int, b: int, c: int, line: int, first: int, count: int)
 
@@ -205,7 +210,13 @@ type B(
     # round has checked.
     parts_seen: int,
     # slots.rs's `Slots`, for the values checked.
-    slots: SlotMemo = slot_memo()
+    slots: SlotMemo = slot_memo(),
+    # An `assert`'s sides bound to names (test_decl.rs's `once`): checking
+    # one of these nodes checks the name instead.
+    renamed: [(int, str)] = [],
+    # lib.rs's `log_events`: each event's fields and types, by module and
+    # event, and where they were first written; kept from round to round.
+    log_events: {str: ([(str, int)], str)} = {}
 )
 
 # A lambda's errors (lib.rs's `LambdaErrs`): `on` when its function
@@ -839,16 +850,20 @@ fn stmt(b: mut B, t: mut Types, id: int) -> int {
 # `name = value`: a new binding, or a change to a `mut` one.
 fn set_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
     target = node(b, child(b, id, 0))
-    value = child(b, id, 1)
-    vn = node(b, value)
     nm = text(b, target.a, target.b)
+    set_named(b, t, nm, target.a, target.b, child(b, id, 1), ln)
+}
+
+# `nm = value`, the name written at `start..end`.
+fn set_named(b: mut B, t: mut Types, nm: str, start: int, end: int, value: int, ln: int) -> int {
+    vn = node(b, value)
     if nm == "_" {
         v = expr(b, t, value, -1)
         return stmt_node(b, SExpr, 0, 0, ln, [v])
     }
     found = lookup(b, nm)
     if found >= 0 {
-        if set_target(b, t, nm, target.a, target.b) < 0 {
+        if set_target(b, t, nm, start, end) < 0 {
             return -1
         }
         l = b.locals[found]
@@ -860,10 +875,10 @@ fn set_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
     v = expr(b, t, value, -1)
     ty = bindable(b, t, v, vn.start, vn.end)
     if ty < 0 {
-        declare_broken(b, nm, target.a, target.b)
+        declare_broken(b, nm, start, end)
         return -1
     }
-    local = declare(b, nm, target.a, target.b, ty, 1, false)
+    local = declare(b, nm, start, end, ty, 1, false)
     stmt_node(b, SLet, local, 0, ln, [v])
 }
 
@@ -2161,20 +2176,104 @@ fn if_let(b: mut B, t: mut Types, id: int, ln: int) -> int {
 # whose report is the condition's text.
 fn assert_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
     n = node(b, id)
-    cn = node(b, child(b, id, 0))
-    c = cond(b, t, child(b, id, 0))
+    cid = child(b, id, 0)
+    cn = node(b, cid)
+    message = child(b, id, 1)
+    compared = cn.kind == Binary and cn.value >= 6 and cn.value <= 11
+    end_line = line(b, n.end - 1)
+    mark = b.renamed.count()
+    # Each side of a comparison that isn't pure is bound once, in a scope
+    # of its own (`if true { … }`), so the report shows what was compared.
+    mut sets: [int] = []
+    wrapped = compared and not (pure(b.p, child(b, cid, 0)) and pure(b.p, child(b, cid, 1)))
+    if wrapped {
+        push_scope(b)
+        for (k, nm) in [(0, "_assert_left"), (1, "_assert_right")] {
+            side = child(b, cid, k)
+            if not pure(b.p, side) {
+                sn = node(b, side)
+                st = set_named(b, t, nm, sn.start, sn.end, side, line(b, sn.start))
+                if st >= 0 {
+                    sets.push(st)
+                }
+                b.renamed.push((side, nm))
+            }
+        }
+    }
+    c = cond(b, t, cid)
     push_scope(b)
     pop_scope(b)
-    th = mk(b, XBlock, 0, line(b, n.end - 1), 0, 0, 0, [])
-    said = "assert {text(b, cn.start, cn.end)}"
-    entry = string(b, said)
-    report_text = leaf(b, XStr, t_str(), entry)
+    th = mk(b, XBlock, 0, end_line, 0, 0, 0, [])
+    push_scope(b)
+    # The report: the message, what was asserted, and both sides.
+    mut parts: [(str, int)] = []
+    if node(b, message).kind != Missing {
+        parts.push(("", message))
+        parts.push(("\n  ", -1))
+    }
+    parts.push(("assert {text(b, cn.start, cn.end)}", -1))
+    if compared {
+        parts.push(("\n  left:  ", -1))
+        parts.push(("", child(b, cid, 0)))
+        parts.push(("\n  right: ", -1))
+        parts.push(("", child(b, cid, 1)))
+    }
+    report_text = report_string(b, t, parts)
+    if not has_error(t, ty_of(b, report_text)) {
+        mut holes: [int] = []
+        for (_, h) in parts {
+            if h >= 0 {
+                holes.push(h)
+            }
+        }
+        panic_holes(b, t, holes, report_text)
+    }
     panic = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [report_text])
-    push_scope(b)
-    pop_scope(b)
     stop = stmt_node(b, SExpr, 0, 0, ln, [panic])
-    els = mk(b, XBlock, 0, line(b, n.end - 1), 0, 0, 0, [stop])
-    stmt_node(b, SIf, 0, 0, ln, [c, th, els])
+    pop_scope(b)
+    els = mk(b, XBlock, 0, end_line, 0, 0, 0, [stop])
+    check = stmt_node(b, SIf, 0, 0, ln, [c, th, els])
+    b.renamed.truncate(mark)
+    if not wrapped {
+        return check
+    }
+    sets.push(check)
+    pop_scope(b)
+    truth = leaf(b, XBool, t_bool(), 1)
+    inner = mk(b, XBlock, 0, end_line, 0, 0, 0, sets)
+    stmt_node(b, SIf, 0, 0, ln, [truth, inner])
+}
+
+# A string written out, as expr.rs checks one: `parts` are literal text
+# (a node of -1) or holes (the node checked).
+fn report_string(b: mut B, t: mut Types, parts: [(str, int)]) -> int {
+    if parts.count() == 1 and parts[0].1 < 0 {
+        entry = string(b, parts[0].0)
+        return leaf(b, XStr, t_str(), entry)
+    }
+    mut pieces: [int] = []
+    for (lit, h) in parts {
+        if h < 0 {
+            entry = string(b, lit)
+            pieces.push(leaf(b, PLit, 0, entry))
+            continue
+        }
+        hn = node(b, h)
+        v = expr(b, t, h, -1)
+        printable(b, t, v, hn.start, hn.end)
+        pieces.push(mk(b, PHole, 0, -1, -1, 0, 0, [v]))
+    }
+    mk(b, XInterp, t_str(), 0, 0, 0, 0, pieces)
+}
+
+# The name a node is checked as (`renamed`), or "".
+fn renamed_as(b: B, id: int) -> str {
+    for (node_id, nm) in b.renamed {
+        if node_id == id {
+            return nm
+        }
+    }
+    ""
 }
 
 # fail.rs's `returned`: `return v`, or a function's last line (`tail`).
@@ -2616,6 +2715,20 @@ fn expr_any(b: mut B, t: mut Types, id: int, expected: int) -> int {
 # function value failing with fewer errors, or none, is widened to the
 # failing type expected (ADR 0054).
 fn expr_unhoisted(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    if b.renamed.count() > 0 {
+        nm = renamed_as(b, id)
+        if nm != "" {
+            local = lookup(b, nm)
+            if local >= 0 {
+                b.locals[local].used = true
+                return leaf(b, XLocal, b.locals[local].ty, local)
+            }
+            n = node(b, id)
+            help = unknown_name_help(b, nm)
+            report(b, n.start, n.end, "`{nm}` is not defined", help)
+            return broken(b)
+        }
+    }
     if expected < 0 or kind(t, expected) != KFn {
         return expr_plain(b, t, id, expected)
     }
@@ -3516,6 +3629,325 @@ fn string_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     mk(b, XInterp, t_str(), 0, 0, 0, 0, pieces)
 }
 
+# log.rs's `log_call`: `log.info("charging {account.id}", event: "…")`,
+# written as `if enabled(1, module) then write(…) else skip()`, so a call
+# below its level evaluates nothing.
+fn log_call(
+    b: mut B,
+    t: mut Types,
+    level: int,
+    recv: int,
+    args: [int],
+    named: [NamedArg],
+    start: int,
+    end: int
+) -> int {
+    usage = "like `log.info(\"charging {{amount}}\")`, or with a stable name, `log.info(\"charging {{amount}}\", event: \"payment.charge\")`"
+    if recv >= 0 or args.count() != 1 {
+        report(b, start, end, "a log call takes its message, a string written out", usage)
+        return broken(b)
+    }
+    message = args[0]
+    mn = node(b, message)
+    if mn.kind != StrLit {
+        expr(b, t, message, -1)
+        report(
+            b,
+            mn.start,
+            mn.end,
+            "a log message is a string written out: it names the event, so it's the same on every line",
+            "put the values in its holes: `log.info(\"refused {{reason}}\")`"
+        )
+        return broken(b)
+    }
+    mut event = ""
+    mut named_event = false
+    for na in named {
+        if na.label != "event" {
+            report(
+                b,
+                na.start,
+                na.end,
+                "a log call takes its message and `event:`, not `{na.label}:`",
+                usage
+            )
+            return broken(b)
+        }
+        written = written_text(b, na.value) catch ""
+        if not is_event_name(written) {
+            report(
+                b,
+                na.start,
+                na.end,
+                "an event name is lowercase words joined by dots, written out",
+                "like `event: \"payment.charge.started\"`"
+            )
+            return broken(b)
+        }
+        event = written
+        named_event = true
+    }
+    mut pieces: [int] = []
+    mut template = ""
+    mut keys: [str] = []
+    mut values: [int] = []
+    for i in 0..mn.count {
+        part = child(b, message, i)
+        pn = node(b, part)
+        if pn.kind == Lit {
+            lit = b.p.pieces[pn.a].text
+            template = "{template}{lit}"
+            entry = string(b, lit)
+            pieces.push(leaf(b, PLit, 0, entry))
+            continue
+        }
+        h = child(b, part, 0)
+        hn = node(b, h)
+        key = hole_path(b, h)
+        if key == "" {
+            expr(b, t, h, -1)
+            report(
+                b,
+                hn.start,
+                hn.end,
+                "a log field is a name or a field path",
+                "name it first: `reason = e.message`, then `{{reason}}`: the name is the field's key"
+            )
+            return broken(b)
+        }
+        v = expr(b, t, h, -1)
+        printable(b, t, v, hn.start, hn.end)
+        if not loggable(b, t, h, v) {
+            return broken(b)
+        }
+        template = "{template}{{{key}}}"
+        if pn.count == 2 {
+            sp = node(b, child(b, part, 1))
+            pieces.push(mk(b, PHole, 1, sp.a, sp.b, sp.value.to(int), 0, [v]))
+        } else {
+            pieces.push(mk(b, PHole, 0, -1, -1, 0, 0, [v]))
+        }
+        if not keys.contains(key) {
+            keys.push(key)
+            values.push(v)
+        }
+    }
+    module = module_name(b, b.c.module)
+    if not named_event {
+        event = template
+    }
+    at = site_text(b, start)
+    mut schema: [(str, int)] = []
+    for k in 0..keys.count() {
+        schema.push((keys[k], ty_of(b, values[k])))
+    }
+    check_schema(b, t, module, event, schema, at, start, end)
+    (enabled, skip) = (known_fn(b, "LogEnabled"), known_fn(b, "LogSkip"))
+    if enabled < 0 or skip < 0 {
+        return broken(b)
+    }
+    level_v = leaf(b, XInt, t_int(), level)
+    module_entry = string(b, module)
+    module_v = leaf(b, XStr, t_str(), module_entry)
+    cond = mk(b, XCall, t_bool(), enabled, 0, 0, 0, [level_v, module_v])
+    at_entry = string(b, at)
+    mut kids = [leaf(b, XStr, t_str(), at_entry)]
+    kids.append(pieces)
+    for k in 0..keys.count() {
+        key_entry = string(b, keys[k])
+        kids.push(mk(b, XFieldVal, 0, key_entry, 0, 0, 0, [values[k]]))
+    }
+    event_entry = string(b, event)
+    write = mk(b, XLogWrite, t_unit(), level, event_entry, module_entry, 0, kids)
+    els = mk(b, XCall, t_unit(), skip, 0, 0, 0, [])
+    mk(b, XIfElse, t_unit(), 0, 0, 0, 0, [cond, write, els])
+}
+
+# log.rs's `check_schema`: calls naming the same event write the same
+# fields (ADR 0063 section 4).
+fn check_schema(
+    b: mut B,
+    t: Types,
+    module: str,
+    event: str,
+    schema: [(str, int)],
+    at: str,
+    start: int,
+    end: int
+) {
+    key = "{module}\n{event}"
+    if not b.log_events.contains(key) {
+        b.log_events[key] = (schema, at)
+        return
+    }
+    (first, site) = b.log_events[key]
+    if first == schema {
+        return
+    }
+    report(
+        b,
+        start,
+        end,
+        "event `{event}` is written with ({schema_text(t, schema)}) here and ({schema_text(t, first)}) at {site}",
+        "give the calls the same fields, or each its own `event:` name"
+    )
+}
+
+fn schema_text(t: Types, schema: [(str, int)]) -> str = schema.map(kt => "{kt.0}: {name(t, kt.1)}")
+    .join(", ")
+
+# log.rs's `module_name`: `billing` for billing.fc, `std.http` for std's.
+fn module_name(b: B, m: int) -> str {
+    path = if m < b.c.paths.count() then b.c.paths[m] else "main.fc"
+    file = path.split("/").last() catch path
+    dot = file.find_last(".") catch -1
+    stem = if dot > 0 then file[0..dot] else file
+    if m < b.c.std_modules.count() and b.c.std_modules[m] {
+        return "std.{stem}"
+    }
+    stem
+}
+
+# route_clash.rs's `site_text`: `billing.fc:31`, the path from the first
+# module's folder.
+fn site_text(b: B, start: int) -> str {
+    m = b.c.module
+    path = if m < b.c.paths.count() then b.c.paths[m] else ""
+    first = if b.c.paths.count() > 0 then b.c.paths[0] else ""
+    slash = first.find_last("/") catch -1
+    dir = if slash >= 0 then first[0..slash] else ""
+    shown = if dir != "" and path.starts_with("{dir}/") then path[dir.count() + 1..] else path
+    "{shown}:{line(b, start)}"
+}
+
+# log.rs's `is_event_name`: lowercase words joined by dots.
+fn is_event_name(s: str) -> bool {
+    if s == "" {
+        return false
+    }
+    for w in s.split(".") {
+        if w == "" or not (w.byte_at(0) >= 'a' and w.byte_at(0) <= 'z') {
+            return false
+        }
+        for c in w.bytes() {
+            if not ((c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '_') {
+                return false
+            }
+        }
+    }
+    true
+}
+
+# log.rs's `hole_path`: the key of a hole written as a name or a field
+# path, "" for any other expression.
+fn hole_path(b: B, id: int) -> str {
+    n = node(b, id)
+    if n.kind == Name {
+        return text(b, n.a, n.b)
+    }
+    if n.kind == Field {
+        base = hole_path(b, child(b, id, 0))
+        if base == "" {
+            return ""
+        }
+        return "{base}.{text(b, n.a, n.b)}"
+    }
+    ""
+}
+
+# log.rs's `loggable`: whether hole `h`, checked as `v`, may be written in
+# operational diagnostics: its type is `Log`, and so is every value its
+# path passes through, so taking a value out of one is a named step.
+fn loggable(b: mut B, t: mut Types, h: int, v: int) -> bool {
+    vt = ty_of(b, v)
+    if has_error(t, vt) {
+        return true
+    }
+    hn = node(b, h)
+    mut through: [int] = []
+    mut at = h
+    while node(b, at).kind == Field and renamed_as(b, at) == "" {
+        at = child(b, at, 0)
+        through.push(at)
+    }
+    mut k = through.count()
+    while k > 0 {
+        k -= 1
+        base = through[k]
+        bv = expr(b, t, base, -1)
+        bt = ty_of(b, bv)
+        if missing_bounds(b.c, t, bt, b_log()) != 0 {
+            shown = hole_path(b, h)
+            path = if shown == "" then "this" else shown
+            mut help = ""
+            if hn.kind == Field and (missing_bounds(b.c, t, vt, b_log()) == 0 or has_error(t, vt)) {
+                fname = text(b, hn.a, hn.b)
+                why = gives_up_why(b.c, t, bt, b_log())
+                reason = if why == "" then "{name(t, bt)} isn't `Log`" else why
+                help = "{reason}, so a log line takes nothing out of it by itself: name the part first, `{fname} = {path}`, then write `{{{fname}}}`"
+            } else {
+                help = missing_help(b.c, t, vt, b_log())
+            }
+            report(
+                b,
+                hn.start,
+                hn.end,
+                "`{path}` is read out of {name(t, bt)}, which isn't written in logs",
+                help
+            )
+            return false
+        }
+    }
+    if missing_bounds(b.c, t, vt, b_log()) != 0 and vt != t_unit() {
+        help = missing_help(b.c, t, vt, b_log())
+        report(b, hn.start, hn.end, "{name(t, vt)} isn't written in logs", help)
+        return false
+    }
+    true
+}
+
+# log.rs's `check_panic_holes`: a `panic` message written out, checked as
+# `checked`: its holes go to operational diagnostics, so each must be
+# `Log` (ADR 0063 section 9).
+fn check_panic_holes(b: mut B, t: mut Types, message: int, checked: int) {
+    mn = node(b, message)
+    if mn.kind != StrLit or b.nodes[checked].kind != XInterp {
+        return
+    }
+    mut holes: [int] = []
+    for i in 0..mn.count {
+        part = child(b, message, i)
+        if node(b, part).kind != Lit {
+            holes.push(child(b, part, 0))
+        }
+    }
+    panic_holes(b, t, holes, checked)
+}
+
+# Each hole of a report paired with its checked value, in order.
+fn panic_holes(b: mut B, t: mut Types, holes: [int], checked: int) {
+    if b.nodes[checked].kind != XInterp {
+        return
+    }
+    mut values: [int] = []
+    cn = b.nodes[checked]
+    for i in 0..cn.count {
+        pc = b.hkids[cn.first + i]
+        if b.nodes[pc].kind == PHole {
+            values.push(b.hkids[b.nodes[pc].first])
+        }
+    }
+    for k in 0..holes.count().min(values.count()) {
+        # A string written out in a hole, like an `assert`'s message: its
+        # own holes reach the report too.
+        if node(b, holes[k]).kind == StrLit {
+            check_panic_holes(b, t, holes[k], values[k])
+        } else {
+            loggable(b, t, holes[k], values[k])
+        }
+    }
+}
+
 # Whether `ty` is the type known as `k` (builtins.rs's `is_known_type`).
 fn is_known_type(b: B, t: Types, ty: int, k: str) -> bool {
     kk = kind(t, ty)
@@ -4221,6 +4653,9 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
         an = node(b, args[0])
         v = expr(b, t, args[0], t_str())
         fitted = fit(b, t, v, t_str(), an.start, an.end, "`panic` takes a message")
+        if not has_error(t, ty_of(b, fitted)) {
+            check_panic_holes(b, t, args[0], fitted)
+        }
         return mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [fitted])
     }
     if nm == "print" or nm == "eprint" {
@@ -4776,6 +5211,15 @@ fn call_resolved(
     first: bool
 ) -> int {
     known = b.c.known_fns.get(idx) catch ""
+    mut level = -1
+    for (i, k) in ["LogDebug", "LogInfo", "LogWarn", "LogError"].enumerate() {
+        if k == known {
+            level = i
+        }
+    }
+    if level >= 0 {
+        return log_call(b, t, level, recv, args, named, start, end)
+    }
     if known.starts_with("Task") {
         return task_call(b, t, known, recv, args, named, start, end)
     }

@@ -655,7 +655,7 @@ written out, each hole a name or field path whose type is `Show` and `Log`, and 
 through a type that isn't `Log` (write `id = card.id`, then `{id}`). Opaque types, records with
 `visible:` rules and types declared `without(Log)` aren't `Log`, std.http's `Request` included
 (`method = r.method`, then `{method}`); `without(Show)` stops printing too.
-`panic("…")` holes need `Log`. Lines go to stderr as JSON, or text on a terminal; `FASTC_LOG=warn,billing=debug`.
+`panic("…")` holes, and an `assert` message's, need `Log`. Lines go to stderr as JSON, or text on a terminal; `FASTC_LOG=warn,billing=debug`.
 Under `serve(routes, …)` each line also carries `request_id`, `trace_id` (from `traceparent` when
 valid), `span_id` and `route` (the pattern, never the path); each request writes an `http.request`
 access line (`FASTC_LOG=std.http=warn` turns it off), problems include `request_id`, and a panic is an

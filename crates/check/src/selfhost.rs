@@ -428,6 +428,8 @@ fn expr(e: &HExpr) -> String {
             HHandler::Block(b, Some(v)) => format!("{{{} => {}}}", inline_block(b), expr(v)),
         }),
         HExprKind::ExternCall(idx, args) => format!("extern-call {idx} {}", list(args)),
+        HExprKind::LogWrite(w) => format!("log-write {} \"{}\" \"{}\" \"{}\" [{}] [{}]", w.level, esc_str(&w.event), esc_str(&w.module), esc_str(&w.at),
+            w.message.iter().map(piece).collect::<Vec<_>>().join(" "), w.fields.iter().map(|(k, v)| format!("{k}={}", expr(v))).collect::<Vec<_>>().join(" ")),
         // Later sub-slices' forms: a function using them is skipped.
         other => format!("later {}", format!("{other:?}").split(['(', ' ', '{']).next().unwrap_or("")),
     };

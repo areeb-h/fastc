@@ -1,5 +1,5 @@
-# Calls of std.log's level functions are left to SH4f's fifth step
-# (log.rs checks them); the rest of the graph is checked, std.log too.
+# Calls of std.log's level functions beside a function of the program
+# named like one of them (ADR 0097 section 27).
 import std.log
 
 fn info(n: int) -> int = n + 1

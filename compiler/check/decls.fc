@@ -199,6 +199,8 @@ export type C(
     type_shown: [bool],
     json_shapes: {int: JShape},
     std_modules: [bool],
+    # Each module's path, as loaded (lib.rs's `files`); none in one file.
+    paths: [str],
     # Interfaces (ADR 0058, interface.rs): which types are interfaces,
     # each one's functions by its type number, the functions types satisfy
     # them with, each module's own functions (where an interface's are
@@ -4387,7 +4389,7 @@ export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
     src: srcs[0], p: trees[0], srcs: srcs, trees: trees, module: 0, modules: {}, type_ids: {}, ctor_type: {}, type_names: [], type_modules: [], type_methods: {}, handle_methods: {}, type_sum: [],
     generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: [],
     handles: [], externs: [], extern_index: {}, links: [], known_fns: {}, known_types: {}, known_in: [], type_defs: [], type_sealed: [], type_opaque: [],
-    type_without: [], type_literal: [], type_shown: [], json_shapes: {}, std_modules: srcs.map(_ => false),
+    type_without: [], type_literal: [], type_shown: [], json_shapes: {}, std_modules: srcs.map(_ => false), paths: [],
     type_iface: [], ifaces: {}, impls: [], module_fns: [], pending: [], pending_open: true, error_params: [], pending_error_args: []
 )
 

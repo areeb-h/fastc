@@ -1,0 +1,67 @@
+# The holes of a `panic` message and of an `assert` report (ADR 0097
+# section 27): each must be `Log`, the sides of a comparison are shown,
+# and a side that isn't pure is bound once to a name of its own.
+type Card(number: str, holder: str) without(Log)
+type Wallet(card: Card, owner: str)
+
+fn make(n: int) -> int = n * 2
+
+fn first[T](xs: [T]) -> T = xs[0]
+
+type Bad(why: str)
+
+type Note(text: str) without(Show)
+
+fn nothing() {}
+
+fn parse(s: str) -> int fails Bad {
+    if s == "" {
+        fail Bad(why: "empty")
+    }
+    1
+}
+
+fn wallet() -> Wallet = Wallet(card: Card(number: "1", holder: "a"), owner: "b")
+
+fn shown(x: int, w: Wallet, c: Card) {
+    panic("x {x} {w.owner} {w.card.holder} {c}")
+}
+
+fn asserted(x: int, xs: [int], w: Wallet, c: Card) {
+    assert x == 3
+    assert x != 4, "x was {x}"
+    assert make(x) > make(1)
+    assert xs[0] <= make(x), "first {xs[0]}"
+    assert xs.count() >= 1
+    assert x < 9 and x > 1, "between"
+    assert w.card == c
+    assert wallet().card == c
+    assert c.holder == "a", "holder {c}"
+    assert -x < [1, 2][0]
+    assert "a{x}" == "a3"
+}
+
+# Sides that can't be shown, and a message that is nothing.
+fn unshown(a: Note, b: Note) {
+    assert a == b
+    assert a == Note(text: "x"), nothing()
+}
+
+# A message holding what the port skips skips the function, as Rust's
+# skip rule walks the report's holes.
+fn skipped_message(xs: [int]) {
+    assert xs.count() > 0, "first {first[int](xs)}"
+}
+
+fn skipped_fails_message(xs: [int]) {
+    assert parse("") fails, "first {first[int](xs)}"
+}
+
+fn main() {
+    w = wallet()
+    asserted(3, [1], w, w.card)
+    shown(1, w, w.card)
+    skipped_message([1])
+    unshown(Note(text: "a"), Note(text: "a"))
+    skipped_fails_message([1])
+}

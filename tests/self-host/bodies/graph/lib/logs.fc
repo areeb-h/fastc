@@ -1,0 +1,8 @@
+# A module whose two calls write one event with different fields.
+import std.log
+
+export fn audit(id: int) {
+    log.info("audit {id}", event: "audit.done")
+    who = "x"
+    log.info("audit {who}", event: "audit.done")
+}

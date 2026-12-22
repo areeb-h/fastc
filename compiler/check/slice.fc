@@ -407,38 +407,31 @@ fn stmt(w: mut W, id: int) {
         }
         Region => add(w, "region")
         # Rust desugars `assert` in the parser (test_decl.rs): a check of
-        # the condition, whose report has holes when it has a message or
-        # compares two values (each bound once, then shown).
+        # the condition, whose report holds the message and, for a
+        # comparison, both sides (each bound once, then shown).
         Assert => {
             cond = kid(p, n, 0)
             if is_comparison(cond) {
                 expr(w, kid_id(p, cond, 0))
                 expr(w, kid_id(p, cond, 1))
-                add(w, "panic-holes")
             } else {
                 expr(w, kid_id(p, n, 0))
-                if kid(p, n, 1).kind != Missing {
-                    add(w, "panic-holes")
-                }
+            }
+            if kid(p, n, 1).kind != Missing {
+                expr(w, kid_id(p, n, 1))
             }
         }
         # `assert value fails [pattern] [, message]` (ADR 0093 T2): Rust
-        # makes it a loop once over `panic` of a report with holes.
-        AssertFails => add(w, "panic-holes")
+        # makes it a loop once over `panic` of a report showing the value
+        # (`Shown`).
+        AssertFails => {
+            if kid(p, n, 2).kind != Missing {
+                expr(w, kid_id(p, n, 2))
+            }
+            add(w, "assert-fails")
+        }
         _ => add(w, "statement")
     }
-}
-
-fn has_holes(p: Parser, n: Node) -> bool {
-    if n.kind != StrLit {
-        return false
-    }
-    for i in 0..n.count {
-        if kid(p, n, i).kind == Hole {
-            return true
-        }
-    }
-    false
 }
 
 # A lambda, whose parameters its body binds, or an argument of a method
@@ -655,17 +648,13 @@ fn expr(w: mut W, id: int) {
 
 # The reason a call is skipped, "" when it is checked, and "args" when
 # only its arguments are walked.
-fn call_reason(w: W, nm: str, args: [Node], targs: bool) -> str {
-    p = w.p
+fn call_reason(w: W, nm: str, targs: bool) -> str {
     builtin = nm == "print" or nm == "eprint" or nm == "panic"
     if targs {
         return "targs"
     }
     if w.names.ctors.contains(nm) {
         return "args"
-    }
-    if nm == "panic" and args.any(a => has_holes(p, kid(p, a, 0))) {
-        return "panic-holes"
     }
     if not builtin and w.names.fns.contains(nm) and not w.names.plain.contains(nm) {
         return "call"
@@ -686,7 +675,7 @@ fn call(w: mut W, n: Node) {
             targs = true
         }
     }
-    why = call_reason(w, nm, args, targs)
+    why = call_reason(w, nm, targs)
     if why != "" and why != "args" {
         add(w, why)
         return

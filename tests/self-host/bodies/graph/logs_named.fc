@@ -1,0 +1,14 @@
+# std.log's functions imported by name (ADR 0097 section 27): called
+# alone, and with a receiver, which a log call refuses.
+import std.log.{info, warn}
+
+fn named(x: int, name: str) {
+    info("plain {x}")
+    warn("named {x}", event: "named.call")
+    name.warn()
+    name.warn("named")
+}
+
+fn main() {
+    named(1, "n")
+}

@@ -1414,7 +1414,7 @@ skips:
 
 std.log's level functions are checked by log.rs, the fifth step's: in a
 graph holding std.log, a call of `debug`, `info`, `warn` or `error` is
-skipped as `call`. Every other std module marking functions (std.http,
+skipped as `call` (until section 27 ports them). Every other std module marking functions (std.http,
 std.sql and its engines, std.memory, std.secret, std.uuid, std.action,
 std.process through std.secret) is still skipped whole for its type
 clauses, so the step that removes that reason (the third) must keep
@@ -1445,7 +1445,7 @@ Evidence:
   `tests/self-host/bodies/graph/json_calls.fc` (writers of values with
   and without floats, and of a type parameter),
   `tests/self-host/bodies/graph/logs.fc` (std.log's calls skipped, its
-  functions checked) and `tests/self-host/decls/builtin_marks.fc`
+  functions checked; its calls are checked since section 27) and `tests/self-host/decls/builtin_marks.fc`
   (marks outside std, in a file without modules).
 - Mutations: 37 of the port's branches mutated (marks read, the
   registry match on module, name and count, the form, the unmarked
@@ -1663,6 +1663,84 @@ Evidence:
   The checker accepts this shape, in which an argument reads a variable
   that a call nested in a later argument changes through `mut`; ADR
   0073's rule refuses it only between arguments of the same call.
+- The other self-host scripts are unchanged at parity.
+
+### 27. SH4f, fifth step: logs and panic holes
+
+std.log's calls (ADR 0063, log.rs) and the holes of a `panic` message
+are now in the port, so no function is skipped for `panic-holes`, and
+a graph holding std.log no longer skips calls of `debug`, `info`,
+`warn` or `error`.
+
+In `bodies.fc`:
+
+- `log_call`: a level's call takes one message, a string written out,
+  and at most `event:`, a literal event name (`is_event_name`), with
+  each of log.rs's refusals. A hole is a name or a field path, which is
+  its field's key; it must be printable and `Log` (`loggable`: every
+  value its path passes through, then the value itself, with log.rs's
+  help naming the part to take out first). The event is the one named
+  or the message's template, and calls writing one event in a module
+  must write the same fields with the same types (`check_schema`,
+  whose first site is kept from round to round as Rust keeps
+  `log_events`). The call becomes `if enabled(level, module) then
+  write(…) else skip()`. The module's name (`module_name`) and the call
+  site (`site_text`) come from the module paths, which `C` now holds
+  for a graph.
+- `check_panic_holes`: the holes of a `panic` message written out must
+  be `Log`, as a log line's.
+- `assert`: Rust rewrites it in the parser (test_decl.rs) as `if cond
+  {} else { panic(report) }`, the report holding the message, the
+  asserted text and, for a comparison, both sides. A side that isn't
+  pure (`pure`, now exported by the parser port) is bound once, in a
+  scope of its own, to `_assert_left` or `_assert_right`. The port has
+  no tree to rewrite, so it checks the same statements in the same
+  order, and the sides it binds are checked as those names: `B` keeps
+  the nodes renamed for the assert being checked (`renamed`), and
+  checking one of them reads its local, as checking the name would.
+  `set_stmt` became `set_named`, which binds a name to any node.
+- `assert … fails` is still skipped, now as `assert-fails` on both
+  sides, with its message walked first as Rust's skip rule does.
+
+Both dumps print an enabled log call as `log-write LEVEL "EVENT"
+"MODULE" "SITE" [PIECES] [KEY=VALUE …]`; the Rust dump printed it as a
+later form before.
+
+Porting the check found a gap in Rust's: an `assert`'s message is a
+hole of the report, so the holes of a message written out reached the
+panic report without being checked, and `assert ok, "card {card}"`
+wrote a `without(Log)` value. log.rs's `check_panic_holes` now checks
+a string written out in a hole hole by hole, and the port does the
+same (ADR 0063, revision of 2026-12-22; golden `err_log`).
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 1,182 files (160 skipped), identical
+  types, signatures and 552 diagnostics. `self-host-bodies.sh`, 1,182
+  files (160 skipped), 41,427 functions checked (2,352 skipped, for
+  methods, calls, type arguments, function values, `assert … fails`,
+  SQL, regions and transactions), identical bodies and 1,979
+  diagnostics; 25 more with the fixture std. Before this step: 40,264
+  checked and 3,449 skipped.
+- The corpus gained `tests/self-host/bodies/panic_holes.fc` (holes
+  through types that aren't `Log`, messages with holes, sides bound and
+  not, sides that can't be shown, a message that is nothing, and
+  messages holding what the port skips), the graph `graph/log_calls.fc`,
+  with `graph/lib/logs.fc` (each level, format specs, a key written
+  twice, an event named and one taken from its message, a clash of
+  fields in an imported module, whose site is named from the first
+  module's folder, and every refusal), and `graph/logs_named.fc`
+  (std.log's functions imported by name, called alone and with a
+  receiver).
+- Mutations: 35 hand-written changes, 33 in `bodies.fc` and 2 in
+  `slice.fc` (a field path's values checked in the wrong order, a
+  side bound when pure, the renaming dropped, a message's holes not
+  walked by the skip rule, a receiver accepted, digits or capitals let
+  into an event name, a field's value swapped, the module's file name
+  kept whole, a site named by its full path and others), are each
+  caught by the bodies script. The first run left four survivors, and
+  a second two, each for want of corpus: the files above now hold the
+  cases.
 - The other self-host scripts are unchanged at parity.
 
 ## Consequences

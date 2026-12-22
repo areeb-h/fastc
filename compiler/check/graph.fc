@@ -313,6 +313,7 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
     mut t = new_types()
     mut c = new_c(g.modules.map(m => m.source), parsed.map(p => p.p))
     c.std_modules = g.modules.map(m => is_std(m.path))
+    c.paths = g.modules.map(m => m.path)
     mut infos: [ModuleInfo] = []
     for i in 0..g.modules.count() {
         m = g.modules[i]

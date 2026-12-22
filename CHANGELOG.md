@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Security
+
+- An `assert`'s message written out with holes (`assert ok, "card
+  {card}"`) is checked as a `panic` message is (ADR 0063 section 9):
+  each hole must be `Log`. Its holes reached the panic report unchecked,
+  so a `without(Log)` value, or one holding such a type, could be
+  written there.
+
+### Research
+
+- Self-hosting SH4f, fifth step: logs and panic holes (ADR 0097 §27).
+  The checker port now checks std.log's calls (the message and its
+  fields, `event:`, the `Log` constraint along each field path, one set
+  of fields per event) and the holes of `panic` messages, and checks
+  `assert` as Rust's parser rewrites it, with a side that isn't pure
+  bound once. No function is skipped for panic holes or log calls any
+  more: 41,427 functions are checked at parity, up from 40,264.
+
 ## 0.2.13 — 2026-12-22
 
 ### Security

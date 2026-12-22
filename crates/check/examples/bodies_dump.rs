@@ -48,12 +48,6 @@ const LATER_METHODS: [&str; 9] = ["copy", "to_str", "through", "read_be", "read_
 /// third step).
 const EACH_METHODS: [&str; 7] = ["all", "any", "filter", "find", "map", "reduce", "sort_by"];
 
-/// std.log's level functions, whose calls log.rs checks (SH4f's fifth
-/// step): in a graph holding std.log, a call of one of these names is
-/// left out as `call`. The other std modules' known calls are ported
-/// with the steps owning them, or left out the same way.
-const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
-
 /// std.http's route builders and the calls that read route tables wait
 /// for SH4f's routes step (ADR 0097 section 25): with std.http in the
 /// graph, a function calling one is left out as `call`.
@@ -274,8 +268,8 @@ impl Walk<'_> {
             }
             ExprKind::Name(n) if self.names.fns.contains(n) && !self.names.plain.contains(n) => "fn-value",
             ExprKind::Name(_) => return,
-            // Only `assert … fails` makes one (ADR 0093 T2), inside a
-            // `panic` report with holes, which is not walked.
+            // Only `assert … fails` makes one (ADR 0093 T2), inside its
+            // `panic` report.
             ExprKind::Shown { .. } => "assert-fails",
             // Only a test's cases make one (`fastc_syntax::testing`).
             ExprKind::CaseRow { .. } => "test-cases",
@@ -298,14 +292,7 @@ impl Walk<'_> {
                         self.expr(&a.value, why);
                     }
                     return;
-                } else if self.names.ctors.contains(name) {
-                    for a in args {
-                        self.expr(&a.value, why);
-                    }
-                    return;
-                } else if name == "panic" && args.iter().any(|a| matches!(&a.value.kind, ExprKind::Str(ps) if ps.iter().any(|p| matches!(p, StrPart::Hole(..))))) {
-                    "panic-holes"
-                } else if name == "print" || name == "eprint" || name == "panic" {
+                } else if self.names.ctors.contains(name) || name == "print" || name == "eprint" || name == "panic" {
                     for a in args {
                         self.expr(&a.value, why);
                     }
@@ -561,11 +548,6 @@ fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
         }
         Names { plain: methods.clone(), fns, ctors, fn_fields: fn_fields.clone(), methods: methods.clone(), aliases }
     }).collect();
-    if g.modules.iter().any(|m| fastc_syntax::std_library::is_std(&m.path) && m.path.file_stem().and_then(|s| s.to_str()) == Some("log")) {
-        for m in &mut modules {
-            m.plain.retain(|n| !LOG_LEVELS.contains(&n.as_str()));
-        }
-    }
     if g.modules.iter().any(|m| fastc_syntax::std_library::is_std(&m.path) && m.path.file_stem().and_then(|s| s.to_str()) == Some("http")) {
         for m in &mut modules {
             m.plain.retain(|n| !ROUTE_CALLS.contains(&n.as_str()));

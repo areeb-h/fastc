@@ -606,3 +606,14 @@ writes the name. Tests: goldens `fail_main_unshown` and
 `fail_main_unlogged`;
 `an_error_leaving_a_test_or_main_is_named_when_it_cant_be_shown` in
 `crates/cli/tests/testing.rs`.
+
+### An `assert`'s message (2026-12-22)
+
+An `assert`'s message becomes a hole of the panic report the parser
+writes for it (`crates/syntax/src/parser/test_decl.rs`), so a message
+written out with holes of its own put them in the report without the
+section 9 check: `assert ok, "card {card}"` wrote a `without(Log)`
+value. The checker now checks a string written out in a hole of a panic
+message hole by hole, as it checks the message itself, so that line is
+refused as `panic("card {card}")` is. Found while porting the check to
+Fastc (ADR 0097 section 27). Test: golden `err_log`.

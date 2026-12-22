@@ -1,0 +1,46 @@
+# std.log's calls in the checker port (ADR 0097 section 27): each level,
+# format specs, a key written twice, an event named or taken from its
+# message, a clash of fields inside an imported module (its site named
+# from this file's folder), and the calls refused.
+import std.log
+import lib.logs
+
+type Card(number: str, holder: str) without(Log)
+type Wallet(card: Card, owner: str)
+
+fn amounts(id: int, amount: float, ok: bool) {
+    log.debug("id {id}")
+    log.info("charging {id} {amount:.2} {ok}", event: "payment.charge")
+    log.warn("again {id} {id:>6}")
+    log.error("failed {id}", event: "payment.failed_2")
+    logs.audit(id)
+}
+
+fn counted(n: int) {
+    log.info("count {n}")
+}
+
+fn counted_text(n: str) {
+    log.info("count {n}")
+}
+
+fn refused(w: Wallet, name: str) {
+    log.info()
+    log.info("a", "b")
+    log.info("card {w.card}")
+    log.info("x {name}", event: name)
+    log.info("x {name}", event: "a.{name}")
+    log.warn("x", event: "")
+    log.warn("x", event: "a..b")
+    log.warn("x", event: "a.Bc")
+    log.warn("x", event: "a.1b")
+    log.warn("x", event: "a.bC")
+    name.info()
+}
+
+fn main() {
+    amounts(1, 2.5, true)
+    counted(2)
+    counted_text("2")
+    refused(Wallet(card: Card(number: "1", holder: "a"), owner: "b"), "n")
+}
