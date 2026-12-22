@@ -24,7 +24,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import check.types.{Types, dump, dump_param}
-import check.decls.{C, CType, Collected, FieldRule, collected, ck_names}
+import check.decls.{C, CType, Collected, FieldRule, collected, ck_names, layout_of}
 import check.graph.{collected_graph}
 import check.slice.{file_skip, load_graph, graph_skip, std_sources}
 
@@ -104,6 +104,14 @@ fn declarations(cc: C, c: Collected, t: Types, names: [str], out: mut [str]) {
             opaque = if cc.type_opaque[id] then " opaque" else ""
             lit = if literal then " literal" else ""
             out.push("clauses {id}{sealed}{opaque}{lit} without={without}")
+        }
+    }
+    # SH4f: each layout record's bytes (ADR 0069).
+    for id in 0..cc.type_layout.count() {
+        if let l = layout_of(cc, t, id, 0) {
+            which = if l.which == 1 then "packed" else "c"
+            fields = l.fields.map(f => "{f.0}:{f.1}").join(",")
+            out.push("layout {id} {which} size={l.size} align={l.align} [{fields}]")
         }
     }
     mut shaped: [int] = []

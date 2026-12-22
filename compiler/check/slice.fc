@@ -15,7 +15,7 @@ fn kid_id(p: Parser, n: Node, i: int) -> int = p.kids[n.first + i]
 
 # Why a file is outside SH4, checked in this order: a view, an import or
 # export, a syntax error, a database or predicate, a constant, a
-# `layout` or `table` clause. Empty when it is in.
+# `table` clause. Empty when it is in.
 export fn file_skip(parsed: Parsed) -> str {
     p = parsed.p
     top = p.nodes[parsed.root]
@@ -60,13 +60,11 @@ fn later_skip(p: Parser, decls: [Node]) -> str {
     if decls.any(d => d.kind == TopConst) {
         return "constant"
     }
+    # Tables (ADR 0124) are a later step's.
     types = decls.filter(d => d.kind == TypeDecl)
     for d in types {
-        access = kid(p, d, 3)
-        for i in 4..access.count {
-            if kid(p, access, i).kind != Missing {
-                return "clause"
-            }
+        if kid(p, kid(p, d, 3), 5).kind != Missing {
+            return "clause"
         }
     }
     ""
@@ -142,19 +140,8 @@ export type Names(
     aliases: [str]
 )
 
-# Methods SH4c leaves to later steps: `copy` (regions), `to_str` (which
-# fails), `through` (guards) and std.bytes' reads and writes.
-fn later_method(nm: str) -> bool = [
-    "copy",
-    "to_str",
-    "through",
-    "read_be",
-    "read_le",
-    "push_be",
-    "push_le",
-    "write_be",
-    "write_le"
-].contains(nm)
+# Methods SH4c leaves to later steps: `through` (guards).
+fn later_method(nm: str) -> bool = nm == "through"
 
 # The array methods taking a function (lambda.rs's `EACH_METHODS`),
 # whose arguments may be lambdas, `it` or a function's name (SH4c's

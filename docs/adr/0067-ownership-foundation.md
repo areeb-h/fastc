@@ -2701,6 +2701,17 @@ call in its body counts the function's own blocks as held there: a
 resumable function cancelled while that call is suspended frees them
 (ADR 0107, C1).
 
+### Amendment 2026-12-22: `.copy()` of an `opaque` type
+"Opaque C types" above are the function values the compiler makes
+(`check/src/defunc.rs`, `HType::function`). ADR 0062 began marking
+types declared `opaque` with the same `HType::opaque` flag the refusal
+read, so from then on `.copy()` of any opaque type, std.auth's `Secret`
+included, was refused as holding "a function value". The refusal now
+reads `HType::function`: an opaque type copies as any record does,
+fields included, while its fields stay hidden outside its module
+(`check/src/region.rs`, `uncopyable`; golden `region`). Found while
+porting the check to Fastc (ADR 0097 section 28).
+
 ## Not decided here
 
 - An owned-parameter calling convention, where a caller passing a value

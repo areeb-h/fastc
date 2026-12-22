@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N, pure}
 import syntax.diag.{near_match}
 import check.types.{Types, TK, plainly_ordered, unify, unify_errs, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, b_log, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help}
+import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help, scalar_size, layout_kind}
 import check.graph.{Scopes}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -102,6 +102,7 @@ export type HK = XInt
     | SRaise
     | XExternCall
     | XLogWrite
+    | XWriteBytes
 
 # One node. `a`, `b` and `c` by kind: an int's value; a float's or a
 # string's entry in `strs`; a bool's 0 or 1; a local's number; the
@@ -137,7 +138,9 @@ export type HK = XInt
 # `XLogWrite` (hir.rs's `LogWrite`) is an enabled std.log call: `a` its
 # level, `b` and `c` its event's and module's entries in `strs`, its kids
 # the call site's `XStr`, the message's pieces and an `XFieldVal` per
-# field, `a` the key's entry in `strs`. `line` is a
+# field, `a` the key's entry in `strs`. `XWriteBytes` (ADR 0069) is
+# `write_le`, `push_be` and the rest: `a` 0 little-endian or 1 big, `b` 1
+# with a position; its kids the place, that position and the value. `line` is a
 # statement's line. Expressions have a type in `ty`.
 export type HN(kind: HK, ty: int, a: int, b: int, c: int, line: int, first: int, count: int)
 
@@ -8047,7 +8050,11 @@ export fn builtin_names() -> [str] = [
     "Par(Tabulate)",
     "Par(Sum)",
     "Par(Reduce)",
-    "Par(MapReduce)"
+    "Par(MapReduce)",
+    "Text(ToStr)",
+    "Copy",
+    "ReadBytes(Le)",
+    "ReadBytes(Be)"
 ]
 
 # call.rs's array ends (ADR 0108). `first` and `last` hold the array
@@ -8152,6 +8159,12 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
             return qualified_call(b, t, alias, nm, args, named, n, expected)
         }
     }
+    if nm == "push_be" or nm == "push_le" or nm == "write_be" or nm == "write_le" {
+        done = byte_write(b, t, recv, nm, args, n.start, n.end)
+        if done >= 0 {
+            return done
+        }
+    }
     place_like = rn.kind == Name or rn.kind == Field or rn.kind == Index
     if place_like and (nm == "push" or nm == "pop" or nm == "append" or nm == "truncate") {
         done = push_pop(b, t, recv, nm, args, n.start, n.end)
@@ -8251,6 +8264,9 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
     if is_integer(t, rty) and (nm == "to" or nm == "wrap") {
         return int_convert(b, t, r, nm, args, n.start, n.end)
     }
+    if nm == "copy" and ufcs < 0 {
+        return copy_method(b, t, r, args, n.start, n.end)
+    }
     changes = (rk == KArray and (nm == "push" or nm == "pop" or nm == "append" or nm == "truncate")) or (rty == t_str() and nm == "push") or (rk == KMap and nm == "remove")
     if changes {
         what = if rty == t_str() then "string" else if rk == KMap then "map" else "array"
@@ -8278,6 +8294,9 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         if done >= 0 {
             return done
         }
+    }
+    if (nm == "read_be" or nm == "read_le") and bytes_type(t, rty) {
+        return byte_read(b, t, r, nm, args, n.start, n.end)
     }
     # `xs.first()`, `xs.last()` and `xs.flatten()` (ADR 0108), unless a
     # function of that name takes the receiver: route tables keep
@@ -8349,7 +8368,8 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         })
         return mk(b, XBuiltin, rty, op, 0, 0, 0, [r, other])
     }
-    (op, params, ret) = text_signature(t, rty, nm)
+    invalid = user_of(t, b.c.type_ids.get("InvalidUtf8") catch 0, false, [])
+    (op, params, ret) = text_signature(t, rty, nm, invalid)
     if op != "" {
         if args.count() != params.count() {
             want = match params.count() {
@@ -9215,11 +9235,236 @@ fn int_convert(b: mut B, t: mut Types, r: int, nm: str, args: [int], start: int,
     mk(b, XBuiltin, target, builtin(if nm == "to" then "IntTo" else "IntWrap"), 0, 0, 0, [r])
 }
 
-# text.rs's `text_signature`: a text method's operation, parameters and
-# result; ("", [], 0) for none. (`to_str` is a later step's.)
-fn text_signature(t: mut Types, rty: int, nm: str) -> (str, [int], int) {
+# region.rs's `copy_method`: `x.copy()`, a deep copy, refused on what
+# can't be copied.
+fn copy_method(b: mut B, t: mut Types, r: int, args: [int], start: int, end: int) -> int {
+    for a in args {
+        expr(b, t, a, -1)
+    }
+    if args.count() > 0 {
+        report(b, start, end, "`.copy()` takes no arguments", "write `x.copy()`")
+        return broken(b)
+    }
+    rty = ty_of(b, r)
+    mut seen: [int] = []
+    what = uncopyable(b, t, rty, seen)
+    if what != "" {
+        report(
+            b,
+            start,
+            end,
+            "a {name(t, rty)} can't be copied: it holds {what}",
+            "copy the parts that hold data instead"
+        )
+        return broken(b)
+    }
+    mk(b, XBuiltin, rty, builtin("Copy"), 0, 0, 0, [r])
+}
+
+# region.rs's `uncopyable`: what in a value of type `ty` can't be copied,
+# or "". `seen` holds the declared types already visited. (Rust's other
+# case, the function values `defunc.rs` makes, never exists while
+# bodies are checked.)
+fn uncopyable(b: B, t: Types, ty: int, seen: mut [int]) -> str {
+    k = kind(t, ty)
+    if k == KHandle {
+        return "a handle (`{name(t, ty)}`)"
+    }
+    if k == KFn {
+        return "a function value"
+    }
+    if k == KBlock {
+        return "an owned block, which has one owner: copy its elements with `memory.to_array(b)`"
+    }
+    if k == KArray or k == KOpt {
+        return uncopyable(b, t, kid(t, ty, 0), seen)
+    }
+    if k == KMap or k == KErrs or k == KTuple {
+        for x in kids(t, ty) {
+            what = uncopyable(b, t, x, seen)
+            if what != "" {
+                return what
+            }
+        }
+        return ""
+    }
+    if k == KRecord or k == KSum {
+        id = t.nodes[ty].a
+        if id in seen or id >= b.c.types.count() {
+            return ""
+        }
+        seen.push(id)
+        for v in b.c.types[id].variants {
+            for f in v.fields {
+                what = uncopyable(b, t, f.ty, seen)
+                if what != "" {
+                    return what
+                }
+            }
+        }
+    }
+    ""
+}
+
+# byte_order.rs's `bytes`: `[byte]` or `Block[byte]`.
+fn bytes_type(t: Types, ty: int) -> bool = (kind(t, ty) == KArray or kind(t, ty) == KBlock) and kid(
+    t,
+    ty,
+    0
+) == t_fixed(3)
+
+# byte_order.rs's `byte_value`: whether values of type `ty` can be read
+# and written with `nm`; reports what can, if not.
+fn byte_value(b: mut B, t: Types, ty: int, nm: str, start: int, end: int) -> bool {
+    if has_error(t, ty) or scalar_size(t, ty) > 1 {
+        return true
+    }
+    tn = name(t, ty)
+    le = nm.ends_with("_le")
+    if kind(t, ty) == KRecord and layout_kind(b.c, t, ty) >= 0 {
+        if le {
+            return true
+        }
+        report(
+            b,
+            start,
+            end,
+            "a `{tn}`'s bytes are little-endian, so `.{nm}()` can't read or write it",
+            "read a big-endian format's fields one at a time: `data.{nm}(u32, at)`"
+        )
+    } else if kind(t, ty) == KRecord {
+        report(
+            b,
+            start,
+            end,
+            "`{tn}` has no layout, so it has no bytes to read or write",
+            "add `layout(c)` or `layout(packed)` to `{tn}`"
+        )
+    } else if ty == t_fixed(3) or ty == t_fixed(0) {
+        report(
+            b,
+            start,
+            end,
+            "`.{nm}()` is for values of several bytes, not a `{tn}`",
+            "a single byte is `data[i]`"
+        )
+    } else {
+        report(
+            b,
+            start,
+            end,
+            "`.{nm}()` can't read or write a `{tn}`",
+            "it takes `i16`, `u16`, `i32`, `u32`, `int`, `u64`, `float` or a layout record"
+        )
+    }
+    false
+}
+
+# byte_order.rs's `byte_read`: `data.read_le(T, at)` on a `[byte]` or
+# `Block[byte]`.
+fn byte_read(b: mut B, t: mut Types, r: int, nm: str, args: [int], start: int, end: int) -> int {
+    if args.count() != 2 or node(b, args[0]).kind != Name {
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        report(
+            b,
+            start,
+            end,
+            "`.{nm}()` takes the type to read and where it starts",
+            "like `data.{nm}(u32, 0)`"
+        )
+        return broken(b)
+    }
+    tn = node(b, args[0])
+    mut c = b.c
+    ty = type_named(c, t, text(b, tn.a, tn.b), tn.start, tn.end)
+    b.c = c
+    at = arg_for(b, t, args[1], t_int(), "argument 2 of `.{nm}()`")
+    if not byte_value(b, t, ty, nm, tn.start, tn.end) or has_error(t, ty) {
+        return broken(b)
+    }
+    op = builtin(if nm.ends_with("_le") then "ReadBytes(Le)" else "ReadBytes(Be)")
+    mk(b, XBuiltin, ty, op, 0, 0, 0, [r, at])
+}
+
+# byte_order.rs's `byte_write`: `data.write_le(at, v)` and
+# `data.push_le(v)` on a place of a `mut` binding (`data`, `packet.data`,
+# `rows[i]`) holding a `[byte]` or `Block[byte]`; -1 when the receiver
+# isn't one.
+fn byte_write(
+    b: mut B,
+    t: mut Types,
+    recv: int,
+    nm: str,
+    args: [int],
+    start: int,
+    end: int
+) -> int {
+    rn = node(b, recv)
+    if not (rn.kind == Name or rn.kind == Field or rn.kind == Index) {
+        return -1
+    }
+    mut steps: [int] = []
+    (local, ty) = place(b, t, recv, steps)
+    if local < 0 {
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
+    if not bytes_type(t, ty) {
+        return -1
+    }
+    push = nm.starts_with("push")
+    order = if nm.ends_with("_le") then "le" else "be"
+    if push and kind(t, ty) == KBlock {
+        report(
+            b,
+            start,
+            end,
+            "a block has a fixed size, so it has no `.{nm}()`",
+            "write in place with `.write_{order}(at, value)`"
+        )
+        return broken(b)
+    }
+    if not changeable(b, t, local, rn.start, rn.end, nm) {
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
+    if args.count() != (if push then 1 else 2) {
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        like = if push then "`.{nm}()` takes the value to append, like `data.{nm}(x)`" else "`.{nm}()` takes where to write and the value, like `data.{nm}(0, x)`"
+        report(b, start, end, like, "")
+        return broken(b)
+    }
+    mut kids: [int] = [mk(b, XPlace, 0, local, 0, 0, 0, steps)]
+    if not push {
+        kids.push(arg_for(b, t, args[0], t_int(), "argument 1 of `.{nm}()`"))
+    }
+    vn = node(b, args[args.count() - 1])
+    v = expr(b, t, args[args.count() - 1], -1)
+    vty = ty_of(b, v)
+    if not byte_value(b, t, vty, nm, vn.start, vn.end) or has_error(t, vty) {
+        return broken(b)
+    }
+    kids.push(v)
+    mk(b, XWriteBytes, t_unit(), if order == "le" then 0 else 1, if push then 0 else 1, 0, 0, kids)
+}
+
+# text.rs's `text_method`: a text method's operation, parameters and
+# result; ("", [], 0) for none. `invalid` is the prelude's `InvalidUtf8`,
+# which `[byte]`'s `to_str` fails with.
+fn text_signature(t: mut Types, rty: int, nm: str, invalid: int) -> (str, [int], int) {
     s = t_str()
     i = t_int()
+    if kind(t, rty) == KArray and kid(t, rty, 0) == t_fixed(3) and nm == "to_str" {
+        return ("ToStr", [], fail_of(t, s, [invalid]))
+    }
     if kind(t, rty) == KArray and kid(t, rty, 0) == s and nm == "join" {
         return ("Join", [s], s)
     }

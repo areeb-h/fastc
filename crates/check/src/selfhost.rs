@@ -119,6 +119,14 @@ fn decl_lines(c: &Checker<'_>, names: &[String]) -> String {
                 if a.opaque.is_some() { " opaque" } else { "" }, if literal { " literal" } else { "" }));
         }
     }
+    // SH4f: each layout record's bytes (ADR 0069).
+    for id in 0..c.types.len() {
+        if let Some(l) = c.layout_of(id) {
+            let kind = if l.kind == fastc_syntax::ast::Layout::Packed { "packed" } else { "c" };
+            let fields = l.fields.iter().map(|(o, s)| format!("{o}:{s}")).collect::<Vec<_>>().join(",");
+            out.push_str(&format!("layout {id} {kind} size={} align={} [{fields}]\n", l.size, l.align));
+        }
+    }
     let mut shapes: Vec<_> = c.json_shapes.iter().collect();
     shapes.sort_by_key(|(id, _)| **id);
     let rules = |rs: &Vec<Vec<Option<crate::json_options::Rule>>>| rs.iter().map(|v| v.iter().map(|r| match r {
@@ -414,6 +422,7 @@ fn expr(e: &HExpr) -> String {
         HExprKind::Sort(p, None) => format!("sort {}", place_text(p)),
         HExprKind::Sort(p, Some(r)) => format!("sort {} {} {}", place_text(p), expr(&r[0]), expr(&r[1])),
         HExprKind::Remove(p, x) => format!("remove {} {}", place_text(p), expr(x)),
+        HExprKind::WriteBytes { place, order, at, value } => format!("write-bytes {order:?} {} {}{}", place_text(place), at.as_ref().map_or(String::new(), |a| format!("{} ", expr(a))), expr(value)),
         HExprKind::Inline { binds, body } => format!("inline {} {}", binds.iter().map(|(l, v)| format!("{l}={}", expr(v))).collect::<Vec<_>>().join(" "), expr(body)),
         HExprKind::Each { op, arr, init, lambda: l } => format!("each {op:?} {}{} {}", expr(arr), init.as_ref().map_or(String::new(), |i| format!(" {}", expr(i))), lambda(l)),
         HExprKind::MakeFn(l, _) => format!("make-fn {}", lambda(l)),

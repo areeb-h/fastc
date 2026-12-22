@@ -1,0 +1,66 @@
+# SH4f-6: every refusal of std.bytes' reads and writes (ADR 0069) and of
+# `to_str`.
+type Header(magic: u32) layout(packed)
+type Plain(a: int)
+type Message(id: int, data: [byte])
+
+fn header() -> Message = Message(id: 1, data: [])
+
+fn reads(data: [byte]) {
+    print(data.read_le(Plain, 0))
+    print(data.read_be(Header, 0))
+    print(data.read_le(byte, 0))
+    print(data.read_be(i8, 0))
+    print(data.read_le(str, 0))
+    print(data.read_le(bool, 0))
+    print(data.read_le(Header))
+    print(data.read_le(0, Header))
+    print(data.read_le(Nothing, 0))
+    print(data.read_le(u32, "at"))
+    print([1, 2].read_le(u16, 0))
+    print("ab".read_be(u16, 0))
+    print(data.read_le(u32, 0, 1))
+}
+
+fn writes(data: [byte], fixed: [byte]) {
+    mut out = data
+    out.push_le("text")
+    out.push_be(Header(magic: 1))
+    out.push_le(1, 2)
+    out.write_le(1.to(u16))
+    out.write_be("at", 1.to(u16))
+    out.write_le(0, Plain(a: 1))
+    out.write_le(0, 'a')
+    fixed.write_le(0, 1.to(u16))
+    fixed.push_be(1.to(u32))
+    copy = data
+    copy.push_le(2.to(u16))
+    ok = [1, 2].push_le(3)
+}
+
+fn places(m: Message, data: [byte]) {
+    m.data.push_le(1.to(u16))
+    header().data.push_le(1.to(u16))
+    nope.data.write_le(0, 1.to(u16))
+    mut ints = [1, 2]
+    ints.push_le(3.to(u16))
+    mut word = "ab"
+    word.write_le(0, 1.to(u16))
+    mut n = Message(id: 1, data: data)
+    n.id.push_le(1.to(u16))
+    n.data.push_le("x")
+    print(ints, word, n)
+}
+
+fn texts(data: [byte], words: [int]) -> str {
+    a = data.to_str(1) catch ""
+    b = words.to_str() catch ""
+    c = data.to_str()
+    a
+}
+
+fn main() {
+    reads([])
+    writes([], [])
+    print(texts([], []))
+}

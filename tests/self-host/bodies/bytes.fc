@@ -1,0 +1,89 @@
+# SH4f-6: std.bytes' reads and writes on `[byte]` (ADR 0069), the text of
+# bytes (`to_str`, which fails with `InvalidUtf8`) and `.copy()`.
+type Header(magic: u32, flags: u16) layout(c)
+type Wire(kind: byte, length: u32) layout(packed)
+type Order(id: int, items: [str], notes: {str: str})
+type Tree(name: str, kids: [Tree])
+type Token(text: str) opaque
+type Message(id: int, data: [byte])
+
+fn encode(h: Header) -> [byte] {
+    mut out: [byte] = []
+    out.push_le(h)
+    out.push_be(7.to(u16))
+    out.push_le(1.5)
+    out.push_be(-3)
+    out.push_le(9.to(u64))
+    out
+}
+
+fn decode(data: [byte]) -> (Header, u16, float, int) {
+    h = data.read_le(Header, 0)
+    n = data.read_be(u16, 8)
+    f = data.read_le(float, 10)
+    i = data.read_be(int, 2 * 9)
+    (h, n, f, i)
+}
+
+fn patch(data: [byte], at: int) -> [byte] {
+    mut out = data
+    out.write_le(at, 4.to(i32))
+    out.write_be(at + 4, Wire(kind: 1, length: 2).length)
+    out.write_le(0, Wire(kind: 3, length: 4))
+    out
+}
+
+fn places(shared: [byte], i: int) -> [[byte]] {
+    data: [byte] = []
+    mut m = Message(id: 1, data: shared)
+    m.data.write_le(0, 258.to(u16))
+    m.data.push_be(7.to(u16))
+    mut rows: [[byte]] = [shared, shared, data]
+    rows[i].write_be(2, 1.to(u16))
+    rows[i + 1].push_le(m)
+    rows[-1].push_le(3.to(u16))
+    mut held: {str: [byte]} = {"a": shared}
+    held["a"].push_be(1.5)
+    rows
+}
+
+fn text(data: [byte]) -> str fails InvalidUtf8 {
+    s = data.to_str()?
+    s
+}
+
+fn text_or(data: [byte], fallback: str) -> str = data.to_str() catch fallback
+
+fn where_bad(data: [byte]) -> int {
+    data.to_str() catch e {
+        return e.at
+    }
+    -1
+}
+
+fn copies(o: Order, t: Tree, k: Token) -> int {
+    a = o.copy()
+    b = t.copy()
+    c = k.copy()
+    xs = [o, a].copy()
+    m = {"k": [1, 2]}.copy()
+    p = (1, "two").copy()
+    q: int? = 3
+    mut extra = 0
+    if let v = q.copy() {
+        extra = v
+    }
+    a.items.count() + b.kids.count() + c.text.count() + xs.count() + m.count() + p.0 + extra
+}
+
+fn main() {
+    data = encode(Header(magic: 1, flags: 2))
+    (h, n, f, i) = decode(data)
+    print(h.magic, n, f, i, patch(data, 0).count())
+    print(text("ok".bytes()) catch "bad", text_or([255], "bad"), where_bad([104, 255]))
+    print(copies(
+        Order(id: 1, items: ["a"], notes: {}),
+        Tree(name: "r", kids: []),
+        Token(text: "t")
+    ))
+}

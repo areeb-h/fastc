@@ -39,9 +39,8 @@ struct Names {
     aliases: HashSet<String>,
 }
 
-/// Methods SH4c leaves to later steps: `copy` (regions), `to_str`
-/// (which fails), `through` (guards) and std.bytes' reads and writes.
-const LATER_METHODS: [&str; 9] = ["copy", "to_str", "through", "read_be", "read_le", "push_be", "push_le", "write_be", "write_le"];
+/// Methods SH4c leaves to later steps: `through` (guards).
+const LATER_METHODS: [&str; 1] = ["through"];
 
 /// The array methods taking a function (lambda.rs's `EACH_METHODS`),
 /// whose arguments may be lambdas, `it` or a function's name (SH4c's

@@ -24,3 +24,6 @@ Framed  layout(c)  size 20  align 4
   shape    Shape  offset 1   size 13
   padding         offset 14  size 2
   crc      u32    offset 16  size 4
+Message  compiler's choice (not a contract)
+  id    int
+  data  [byte]

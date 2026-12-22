@@ -37,7 +37,9 @@ impl Checker<'_> {
                 }
                 seen.push(r.id);
                 let ty = self.types.get(r.id)?;
-                if ty.opaque {
+                // The function values `defunc.rs` makes, not a type
+                // declared `opaque`, whose values copy as any record's.
+                if ty.function {
                     return Some("a function value".into());
                 }
                 ty.variants.iter().flat_map(|v| &v.fields).find_map(|(_, t)| self.uncopyable(t, seen))

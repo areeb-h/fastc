@@ -1743,6 +1743,94 @@ Evidence:
   cases.
 - The other self-host scripts are unchanged at parity.
 
+### 28. SH4f, sixth step, first part: layouts and bytes
+
+The sixth step is regions, std.memory, bytes and layouts. Its first
+part ports what needs neither std.memory nor a region: record layouts
+(ADR 0069), the byte-order methods, `[byte]`'s `to_str` and `.copy()`.
+std.memory's blocks, with the linear check that each is used up, and
+`region` are its next parts; a graph holding std.memory, and a function
+with a `region`, stay skipped.
+
+- `decls.fc`: `C` holds each type's `layout(…)` (`type_layout`, from the
+  `Access` node's fifth child). `declare_layout` runs where Rust runs
+  it, last in `declare_without`, with layout.rs's three refusals: a
+  sum type, a generic record, and a field that isn't a number, `bool`
+  or a layout record (at the field's type). `scalar_size`, `layout_kind`
+  and `layout_of` are layout.rs's, `layout_of` giving a `Bytes` record
+  of the layout, size, alignment and each field's offset and size.
+- `bodies.fc`: `byte_write` (`write_le`, `write_be`, `push_le`,
+  `push_be` on a place of a `mut` binding, before every other method,
+  as Rust checks them), `byte_read` (`read_le`, `read_be` after the map
+  methods), `byte_value` (what can be read and written: a number of
+  more than one byte, or a layout record in little-endian order), `to_str` in
+  `text_signature` (failing with the prelude's `InvalidUtf8`), and
+  `copy_method` with `uncopyable` (handles, function values and blocks,
+  through arrays, optionals, maps, tuples, error sets and the fields of
+  declared types, each type visited once). The HIR gains
+  `XWriteBytes`, and the builtins `Text(ToStr)`, `Copy` and
+  `ReadBytes(Le|Be)`.
+- The skip rules no longer skip a file for `layout(…)` (a `table`
+  still is, until the SQL step) or a call of `copy`, `to_str` or a
+  byte-order method; `through` waits for the routes step.
+
+Both decls dumps print each layout record's bytes, `layout ID c|packed
+size=N align=N [OFFSET:SIZE,…]`, from `layout_of`, so the offsets are
+compared as well as the refusals; both bodies dumps print a write as
+`write-bytes Le|Be PLACE [AT] VALUE`.
+
+Porting `.copy()` found a gap in Rust's: its refusal of "opaque C
+types" read `HType::opaque`, which ADR 0062 had begun setting for
+every type declared `opaque`, so `.copy()` of std.auth's `Secret`, or
+of any opaque record, was refused as holding "a function value". The
+refusal now reads `HType::function`, the function values the compiler
+makes, and an opaque record copies as any record does (ADR 0067,
+amendment of 2026-12-22; golden `region`). Those function values
+don't exist while bodies are checked, so the port has no such case.
+
+Porting the writes found another: they were looked for only on a name,
+so `packet.data.write_le(…)` and `rows[i].push_be(…)` were refused as
+"`[byte]` has no method `push_le`", with the help "did you mean
+`.push_be()`?". They now take any place of a `mut` binding, as `push`
+does; the emitter evaluates the place's indices first, and copies an
+array reached through a field or an element when it is shared, even
+when its binding is unique (ADR 0069, amendment of 2026-12-22; golden
+`layouts`). The port's `byte_write` takes the place as its `push_pop`
+does.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 1,186 files (159 skipped), identical
+  types, signatures, layouts and 559 diagnostics.
+  `self-host-bodies.sh`, 1,186 files (159 skipped), 43,255 functions
+  checked (568 skipped, for type arguments, calls, function values,
+  SQL, regions, transactions, views and the rest), identical bodies
+  and 2,057 diagnostics; 25 more with the fixture std. Before this
+  step: 41,427 checked and 2,352 skipped; `to_str` alone held back
+  some 1,900 calls.
+- The corpus gained `tests/self-host/decls/layouts.fc` (C's padding
+  and none, nested layout records, every refusal),
+  `tests/self-host/bodies/bytes.fc` (each read and write, on a binding
+  and through fields, elements and map values, `to_str` with `?` and
+  `catch`, `.copy()` of records, recursive types, opaque types, arrays,
+  maps, tuples and optionals), `bytes_errors.fc` (every refusal of the
+  byte-order methods, on places too, and of `to_str`) and
+  `copy_errors.fc` (every refusal of `.copy()`).
+- Mutations: 59 hand-written changes, 38 in `bodies.fc`, 17 in
+  `decls.fc`, 2 in `slice.fc` and one in each dump (a field's sizes
+  or padding wrong, `packed` aligned, a nested record's size taken
+  from its alignment, a refusal dropped or let through, a field or
+  element receiver ignored, a place's steps dropped, the byte order
+  swapped, a single byte read, `to_str` not failing, a case of
+  `uncopyable` left out, the layout skip kept and others), are each
+  caught by the decls or bodies script. The first run left four
+  survivors, each for want of corpus (a field receiver beside a local
+  of the field's name, a receiver that isn't bytes, a read with three
+  arguments, and a block's push): the files above now hold the first
+  three, and the fourth, which needs std.memory, waits for the step's
+  next part.
+- The other self-host scripts are unchanged at parity.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

@@ -188,7 +188,8 @@ export type C(
     known_in: [str],
     # Type clauses (ADR 0062, sealed.rs): each type's declaration, whether
     # it is `sealed` or `opaque`, what it gives up (`without(…)`, `bound`
-    # bits), whether it is a `literal` type, whether it has its own text
+    # bits), whether it is a `literal` type, its `layout(…)` (0 for `c`,
+    # 1 for `packed`, -1 for none; ADR 0069), whether it has its own text
     # (`Uuid`, builtins.rs), its `json(…)` shape, and
     # which modules are std's.
     type_defs: [TypeDef],
@@ -196,6 +197,7 @@ export type C(
     type_opaque: [bool],
     type_without: [int],
     type_literal: [bool],
+    type_layout: [int],
     type_shown: [bool],
     json_shapes: {int: JShape},
     std_modules: [bool],
@@ -1277,13 +1279,17 @@ fn type_table(
     c.type_defs = decls
     mut sealed: [bool] = []
     mut opaque: [bool] = []
+    mut layout: [int] = []
     for d in decls {
         enter_tree(c, d.module)
         sealed.push(d.access >= 0 and node(c, child(c, d.access, 0)).kind != Missing)
         opaque.push(d.access >= 0 and node(c, child(c, d.access, 1)).kind != Missing)
+        at = if d.access >= 0 then node(c, child(c, d.access, 4)) else node(c, 0)
+        layout.push(if d.access >= 0 and at.kind != Missing then at.a else -1)
     }
     c.type_sealed = sealed
     c.type_opaque = opaque
+    c.type_layout = layout
     c.type_without = decls.map(_ => 0)
     c.type_literal = decls.map(_ => false)
     c.type_shown = decls.map(_ => false)
@@ -3913,6 +3919,129 @@ fn declare_without(c: mut C, t: Types, id: int, d: TypeDef, defaults: [str]) {
             c.type_literal[id] = true
         }
     }
+    declare_layout(c, t, id, d)
+}
+
+# layout.rs's `declare_layout` for type `id`, declared by `d`: only on a
+# record that isn't generic, whose fields are numbers, `bool` or layout
+# records.
+fn declare_layout(c: mut C, t: Types, id: int, d: TypeDef) {
+    at = node(c, child(c, d.access, 4))
+    if at.kind == Missing {
+        return
+    }
+    if node(c, d.body).kind != Record {
+        err(
+            c,
+            at.start,
+            at.end,
+            "only a record has a `layout`",
+            "a sum type's tag and variants have no fixed bytes: read each variant's fields with `read_le`"
+        )
+        return
+    }
+    if c.generics[id].count() > 0 {
+        err(
+            c,
+            at.start,
+            at.end,
+            "a generic record has no one `layout`",
+            "give it its fields' types, or declare a record for each"
+        )
+        return
+    }
+    vs = c.types[id].variants
+    fields = if vs.count() > 0 then vs[0].fields else []
+    for k in 0..fields.count().min(node(c, d.body).count) {
+        f = fields[k]
+        record = kind(t, f.ty) == KRecord
+        sized = scalar_size(t, f.ty) > 0
+        laid = record and layout_kind(c, t, f.ty) >= 0
+        if sized or laid or has_error(t, f.ty) {
+            continue
+        }
+        tn = name(t, f.ty)
+        why = if record then "`{tn}` has no layout" else "a `{tn}` is a reference or a tag, with no meaning as bytes"
+        help = if record then "add `layout(c)` or `layout(packed)` to `{tn}` too" else "a layout record's fields are integers, `float`, `bool` or layout records"
+        ty_node = node(c, child(c, child(c, d.body, k), 0))
+        err(
+            c,
+            ty_node.start,
+            ty_node.end,
+            "field `{f.name}` of a layout record can't be a `{tn}`: {why}",
+            help
+        )
+    }
+}
+
+# layout.rs's `scalar_size`: the bytes of a field of type `ty` in a
+# layout record, or 0 when it isn't a number or `bool`.
+export fn scalar_size(t: Types, ty: int) -> int {
+    if ty == t_int() or ty == t_float() or ty == t_fixed(6) {
+        return 8
+    }
+    if ty == t_fixed(2) or ty == t_fixed(5) {
+        return 4
+    }
+    if ty == t_fixed(1) or ty == t_fixed(4) {
+        return 2
+    }
+    if ty == t_fixed(0) or ty == t_fixed(3) or ty == t_bool() {
+        return 1
+    }
+    0
+}
+
+# The layout a record type asks for: 0 for `c`, 1 for `packed`, -1 for
+# none or another type.
+export fn layout_kind(c: C, t: Types, ty: int) -> int {
+    if kind(t, ty) != KRecord {
+        return -1
+    }
+    id = t.nodes[ty].a
+    if id < c.type_layout.count() then c.type_layout[id] else -1
+}
+
+# A layout record's bytes (hir's `RecordLayout`): its layout (0 for `c`,
+# 1 for `packed`), size, alignment and each field's (offset, size).
+export type Bytes(which: int, size: int, align: int, fields: [(int, int)])
+
+# layout.rs's `layout_of`: type `id`'s bytes, if it is a layout record;
+# `depth` stops a record holding itself, which is refused elsewhere.
+export fn layout_of(c: C, t: Types, id: int, depth: int) -> Bytes? {
+    if id >= c.type_layout.count() or c.type_layout[id] < 0 or depth >= 64 {
+        return none
+    }
+    which = c.type_layout[id]
+    vs = c.types[id].variants
+    if vs.count() == 0 {
+        return none
+    }
+    mut offset = 0
+    mut align = 1
+    mut out: [(int, int)] = []
+    for f in vs[0].fields {
+        mut size = scalar_size(t, f.ty)
+        mut a = size
+        if kind(t, f.ty) == KRecord {
+            if let inner = layout_of(c, t, t.nodes[f.ty].a, depth + 1) {
+                size = inner.size
+                a = inner.align
+            } else {
+                return none
+            }
+        } else if size == 0 {
+            return none
+        }
+        if which == 1 {
+            a = 1
+        }
+        offset = (offset + a - 1) // a * a
+        out.push((offset, size))
+        offset += size
+        align = align.max(a)
+    }
+    Bytes(which: which, size: (offset + align - 1) // align * align, align: align, fields: out)
 }
 
 fn capital(w: str) -> str = if w == "" then "" else "{w[..1].upper()}{w[1..]}"
@@ -4389,7 +4518,7 @@ export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
     src: srcs[0], p: trees[0], srcs: srcs, trees: trees, module: 0, modules: {}, type_ids: {}, ctor_type: {}, type_names: [], type_modules: [], type_methods: {}, handle_methods: {}, type_sum: [],
     generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: [],
     handles: [], externs: [], extern_index: {}, links: [], known_fns: {}, known_types: {}, known_in: [], type_defs: [], type_sealed: [], type_opaque: [],
-    type_without: [], type_literal: [], type_shown: [], json_shapes: {}, std_modules: srcs.map(_ => false), paths: [],
+    type_without: [], type_literal: [], type_layout: [], type_shown: [], json_shapes: {}, std_modules: srcs.map(_ => false), paths: [],
     type_iface: [], ifaces: {}, impls: [], module_fns: [], pending: [], pending_open: true, error_params: [], pending_error_args: []
 )
 

@@ -10,6 +10,20 @@
   so a `without(Log)` value, or one holding such a type, could be
   written there.
 
+### Fixed
+
+- `.copy()` of a type declared `opaque` (ADR 0062), std.auth's `Secret`
+  included, was refused as holding "a function value": the refusal
+  meant for the function values the compiler makes had caught every
+  opaque type since ADR 0062. An opaque record copies as any record
+  does, out of a region too (golden `region`).
+- `write_le`, `write_be`, `push_le` and `push_be` work on a place of a
+  `mut` binding (`packet.data.write_le(0, x)`, `rows[i].push_be(x)`),
+  as `push` does (ADR 0069, amendment of 2026-12-22). They were refused
+  as "`[byte]` has no method `push_le`", with a help naming another
+  method that exists. An array reached through a field or an element
+  is copied first when another value shares it (golden `layouts`).
+
 ### Research
 
 - Self-hosting SH4f, fifth step: logs and panic holes (ADR 0097 §27).
@@ -19,6 +33,13 @@
   `assert` as Rust's parser rewrites it, with a side that isn't pure
   bound once. No function is skipped for panic holes or log calls any
   more: 41,427 functions are checked at parity, up from 40,264.
+- Self-hosting SH4f, sixth step's first part: layouts and bytes
+  (ADR 0097 §28). The checker port now checks `layout(c)` and
+  `layout(packed)` and computes each layout record's offsets, and
+  checks `read_le`, `read_be`, `write_le`, `write_be`, `push_le`,
+  `push_be`, `[byte]`'s `to_str` and `.copy()`. 43,255 functions are
+  checked at parity, up from 41,427; std.memory's blocks and regions
+  are the step's next parts.
 
 ## 0.2.13 — 2026-12-22
 

@@ -21,11 +21,8 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
     if !prog.consts.is_empty() {
         return Some("constant");
     }
-    let a = |t: &fastc_syntax::ast::TypeDecl| {
-        let x = &t.access;
-        x.layout.is_some() || x.table.is_some()
-    };
-    if prog.types.iter().any(a) {
+    // Tables (ADR 0124) are a later step's.
+    if prog.types.iter().any(|t| t.access.table.is_some()) {
         return Some("clause");
     }
     None
