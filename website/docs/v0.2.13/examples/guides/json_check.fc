@@ -1,0 +1,24 @@
+import std.json.{encode, decode, encode_only, JsonError, Refusal}
+
+# Decoding a sealed type runs its module's check, so a bad value never exists.
+type Order(item: str, qty: int) sealed json(check: valid)
+
+fn valid(o: Order) -> Refusal? {
+    if o.qty < 1 {
+        return Refusal(field: "qty", message: "must be at least 1")
+    }
+    none
+}
+
+type Item(id: int, name: str, price: int)
+
+fn main() fails JsonError {
+    ok: Order = decode("""{"item": "pen", "qty": 2}""")?
+    print(ok.item, ok.qty)
+    bad: Order = decode("""{"item": "pen", "qty": 0}""") catch e {
+        print("refused:", e.field, e.message)
+        ok
+    }
+    print(bad.qty)
+    print(encode_only(Item(id: 1, name: "pen", price: 150), ["id", "name"]))
+}

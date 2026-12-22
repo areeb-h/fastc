@@ -1,0 +1,29 @@
+# docs: check | A form whose POST is accepted only with this session's token, from this site.
+import std.action
+import std.auth.{new_key}
+import std.http.{get, post, handle, text, redirect, problem, Request, Response, Route, Cookie, FormError}
+import std.html
+import std.secret.{Secret}
+
+type App(key: Secret[[byte]])
+type Note(text: str)
+
+fn show(app: App, session: Cookie) -> Response {
+    token = action.token(app.key, session.value)
+    form = html.render(action.field(token))
+    text(200, "<form method=post action=/notes>{form}<input name=text></form>")
+}
+
+fn save(app: App, session: Cookie, r: Request) -> Response fails FormError {
+    note: Note = action.read(r, app.key, session.value)?
+    redirect("/notes?saved={note.text.count()}")
+}
+
+fn routes() -> [Route[App, FormError]] = [get("/notes", show), post("/notes", save)].same_origin()
+
+fn main() {
+    app = App(key: new_key())
+    r = Request(method: "GET", path: "/notes", query: "", headers: [("cookie", "session=abc")], body: [])
+    res = handle(routes(), app, e => problem(400, e.message), r)
+    print(res.status)
+}

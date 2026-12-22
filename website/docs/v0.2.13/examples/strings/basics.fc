@@ -1,0 +1,21 @@
+fn main() {
+    name = "Ada"
+    langs = 3
+    print("{name} knows {langs} languages, {langs * 2} by next year")
+    print("braces are doubled: {{like this}}")
+    print("escapes: tab\tquote\" backslash\\")
+
+    # A raw string has no escapes and no {holes}: JSON, regexes and paths as written.
+    json = """{"name": "Ada", "tags": ["math"]}"""
+    print(json)
+
+    s = "  Hello, World  "
+    t = s.trim()
+    print(t.upper(), t.lower(), t.count())
+    print(t.starts_with("Hello"), t.contains("World"), t.find("o"))
+    print(t.replace("World", "Fastc"))
+    print("a,b,,c".split(","), "one two  three".words())
+    print(t[0..5], t[7..])            # slices by byte offset, checked at character boundaries
+    (key, value) = "port=8080".split_once("=") catch ("", "")
+    print(key, value.to_int() catch 0)
+}
