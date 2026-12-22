@@ -37,3 +37,21 @@ fn invalid_failure_payloads_and_contracts_are_rejected() {
         ("type E(text: str)\nfn work() -> [int] fails E { return [\"bad\"].map(x => x.to_int() catch fail E(x)) }\nfn main() {}", "can't leave a lambda"),
     ] { assert!(checked(source).unwrap_err().contains(message), "{source}"); }
 }
+#[test]
+fn a_value_raised_by_position_is_refused_in_those_terms() {
+    // A record on the last line of a function that can fail, or returned
+    // from one, is raised as its error (legacy implicit error returns).
+    let head = "type Bad(code: int)\ntype Point(x: int)\n";
+    for (body, message, help) in [
+        ("fn main() fails Bad {\nprint(1)\nPoint(x: 1)\n}", "`main` returns nothing, so a Point on its last line is raised as its error, and `main` can't fail with Point", "`_ = …`"),
+        ("fn work() fails Bad {\nreturn Point(x: 1)\n}\nfn main() {}", "`work` returns nothing, so the Point it returns is raised as its error", "write `return` alone"),
+        ("fn work() -> int fails Bad {\nPoint(x: 1)\n}\nfn main() {}", "a Point returned from `work`, which returns int and can fail, is raised as its error", "return int instead, or add it: `-> int fails Bad | Point`"),
+    ] {
+        let err = checked(&format!("{head}{body}")).unwrap_err();
+        assert!(err.contains(message) && err.contains(help), "{body}: {err}");
+    }
+    // Declared, or inferred, it is raised as before; `_ =` keeps it a statement.
+    assert!(checked(&format!("{head}fn work() fails Bad {{\nBad(code: 1)\n}}\nfn main() {{ work() catch _ => print(0) }}")).is_ok());
+    assert!(checked(&format!("{head}fn work() fails {{\nPoint(x: 1)\n}}\nfn main() {{ work() catch _ => print(0) }}")).is_ok());
+    assert!(checked(&format!("{head}fn main() fails Bad {{\n_ = Point(x: 1)\n}}")).is_ok());
+}

@@ -1,0 +1,15 @@
+# A type that names a copy of itself whose type argument grows has
+# values of types without end.
+type R[T](v: T, a: [R[(T, T)]])
+type O[T](v: T, a: [O[T?]])
+# Through another type.
+type P[T](v: T, a: [Q[[T]]])
+type Q[T](b: [P[T]])
+# A type argument that comes back fixed is fine.
+type M[T](v: T, a: [N[[T]]])
+type N[U](u: U, b: [M[int]])
+fn k(q: R[int]) -> int = q.a.count()
+fn m(q: M[int]) -> int = q.a.count()
+fn main() {
+    print(m(M(v: 1, a: [])))
+}

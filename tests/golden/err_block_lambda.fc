@@ -1,0 +1,78 @@
+# ADR 0067 O6: a block made inside a lambda's body is followed there too:
+# the body runs once for each element, and must use the block up once on
+# every path through it.
+import std.memory
+
+fn used_after_in_map(xs: [int]) -> [int] = xs.map((x) => match x {
+    _ => {
+        mut b = memory.alloc(int, 4)
+        b[0] = x
+        memory.free(b)
+        b[0]
+    }
+})
+
+fn freed_twice_in_filter(xs: [int]) -> [int] = xs.filter((x) => match x {
+    _ => {
+        b = memory.alloc(int, 4)
+        memory.free(b)
+        memory.free(b)
+        true
+    }
+})
+
+fn leaked_in_reduce(xs: [int]) -> int = xs.reduce(0, (acc, x) => match x {
+    _ => {
+        b = memory.alloc(int, 4)
+        acc + x + b.count()
+    }
+})
+
+fn leaked_in_value() -> int {
+    f = (n: int) => match n {
+        _ => {
+            b = memory.alloc(int, n)
+            b.count()
+        }
+    }
+    return f(2)
+}
+
+fn leaked_in_nested(xs: [int]) -> [[int]] = xs.map((x) => [x, x].map((y) => match y {
+    _ => {
+        b = memory.alloc(int, 4)
+        y + b.count()
+    }
+}))
+fn freed_on_one_path(xs: [int]) -> [int] = xs.map((x) => match x {
+    _ => {
+        b = memory.alloc(int, 4)
+        if x > 1 {
+            memory.free(b)
+        }
+        x
+    }
+})
+type Failure = Bad
+fn failing(ok: bool) -> int fails Failure {
+    if ok {
+        return 1
+    }
+    fail Bad
+}
+fn held_at_try(n: int) -> int fails Failure {
+    f: fn(int) -> int fails Failure = (x) => match x {
+        _ => {
+            b = memory.alloc(int, 4)
+            v = failing(x > 0)?
+            memory.free(b)
+            v
+        }
+    }
+    return f(n)?
+}
+fn main() {
+    xs = [1, 2, 3]
+    print(used_after_in_map(xs), freed_twice_in_filter(xs), leaked_in_reduce(xs), leaked_in_value())
+    print(leaked_in_nested(xs), freed_on_one_path(xs), held_at_try(1) catch -1)
+}

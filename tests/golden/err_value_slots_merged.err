@@ -1,0 +1,4 @@
+error: a value of this type is too large: the records, tuples and optionals in it hold more than 10000 values in place
+error: a value of this type is too large: the records, tuples and optionals in it hold more than 10000 values in place
+help: hold the repeated part in an array, or split the record: each copy of it is copied whole
+(no other errors)

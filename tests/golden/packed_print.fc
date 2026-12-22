@@ -1,0 +1,16 @@
+# A `layout(packed)` record's fields may sit at any byte: printing,
+# comparing and hashing one read each field through its bytes.
+type Header(tag: byte, size: u32, offset: int, ratio: float, on: bool) layout(packed)
+type Key(tag: byte, id: int) layout(packed)
+
+fn main() {
+    h = Header(tag: 1, size: 70000, offset: -5, ratio: 1.5, on: true)
+    print(h)
+    print("{h}")
+    hs = [h, Header(tag: 2, size: 3, offset: 4, ratio: 0.25, on: false)]
+    print(hs)
+    print(h == hs[0])
+    print(hs == [h, hs[1]])
+    m = {Key(tag: 1, id: 7): "seven"}
+    print(m[Key(tag: 1, id: 7)], m)
+}

@@ -25,6 +25,7 @@ pub mod symbolic;
 pub mod semantic;
 pub mod semantic_workspace;
 mod periodic_pipeline;
+mod slots;
 mod polynomial;
 pub mod visit;
 
@@ -129,6 +130,7 @@ fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a
         files,
         diagnostic_files: Vec::new(),
         current_module: 0,
+        slots: Default::default(),
         rows_for: false,
         through_tables: Vec::new(),
         sql: Default::default(),
@@ -242,14 +244,25 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
         let base = templates.len();
         match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls, None) {
+            Ok(_) if types::take_too_large() => {
+                c.err(prog.fns.get(main).map(|f| f.name_span).unwrap_or_default(), format!("a copy of a generic function here has a value whose type is too large: more than {} parts", types::TYPE_PARTS_LIMIT),
+                    "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array");
+                Vec::new()
+            }
+            Ok(fns) if c.refuse_large_copies(&fns[base.min(fns.len())..], prog.fns.get(main).map(|f| f.name_span).unwrap_or_default()) => Vec::new(),
             Ok(mut fns) => {
                 c.refuse_kept_unit(&fns, base);
                 generic::concrete_types(&mut fns, &mut c.types);
                 fns
             }
-            Err(i) => {
+            Err(generic::Refused::Endless(i)) => {
                 let f = &prog.fns[i];
                 c.err(f.name_span, format!("copying `{}` never ends: each copy needs a new type", f.name), "call it with the same type parameters it was given");
+                Vec::new()
+            }
+            Err(generic::Refused::TooLarge(i)) => {
+                let f = &prog.fns[i];
+                c.err(f.name_span, types::copies_too_large(&f.name), types::COPIES_TOO_LARGE_HELP);
                 Vec::new()
             }
         }
@@ -349,6 +362,8 @@ struct Checker<'a> {
     // Parallel provenance for diagnostics, including repeated inference rounds.
     diagnostic_files: Vec<usize>,
     current_module: usize,
+    /// The slots values of each type hold in place (`slots.rs`).
+    slots: slots::Slots,
     /// Set while a `for` checks its iterable, the one place a call to
     /// std.sqlite's `rows` is allowed (ADR 0083 section 10).
     rows_for: bool,
@@ -612,8 +627,8 @@ impl<'a> Checker<'a> {
         }
         let generics = self.type_param_list(&f.generics);
         self.type_params = generics.clone();
-        let params: Vec<(String, Ty)> = f.params.iter().map(|p| (p.name.clone(), self.resolve_type(&p.ty))).collect();
-        let ret = f.ret.as_ref().map(|t| self.resolve_type(t)).unwrap_or(Ty::Unit);
+        let params: Vec<(String, Ty)> = f.params.iter().map(|p| (p.name.clone(), self.resolve_value_type(&p.ty))).collect();
+        let ret = f.ret.as_ref().map(|t| self.resolve_value_type(t)).unwrap_or(Ty::Unit);
         let (errs, infer) = match &f.fails {
             None => (None, false),
             Some(fails) => (Some(self.error_set(fails, &ret)), fails.errs.is_empty()),
@@ -770,6 +785,7 @@ impl<'a> Checker<'a> {
         let baseline = self.diags.len();
         loop {
             let _round = profile::phase("check.bodies");
+            types::sizes_reset();
             self.grew = false;
             self.diags.truncate(baseline);
             self.diagnostic_files.truncate(baseline);
@@ -783,6 +799,7 @@ impl<'a> Checker<'a> {
                 }
             }
             if !self.grew {
+                self.refuse_stopped();
                 return fns;
             }
         }

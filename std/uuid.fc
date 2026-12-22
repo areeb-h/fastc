@@ -204,7 +204,8 @@ export fn parse_urn(text: str) -> Uuid fails UuidError {
     if text.byte_count() != 45 {
         fail Length(found: text.byte_count())
     }
-    if text[0..9].lower() != "urn:uuid:" {
+    # The prefix is compared by bytes, whatever characters follow it.
+    if not text.ascii_lower().starts_with("urn:uuid:") {
         fail Form(message: "a UUID's URN starts with `urn:uuid:`")
     }
     canonical(text, 9)?

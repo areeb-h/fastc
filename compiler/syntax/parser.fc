@@ -789,6 +789,12 @@ fn pattern_one(src: str, p: mut Parser) -> int fails Stop {
             bump(p)
             b = p.toks[bump(p)].end
             name = src[a..b]
+        } else if kind(p) == Dot {
+            # A capitalized name and a `.`: the name after it is the
+            # variant's, and must be there (`Shape.` while typing).
+            bump(p)
+            b = p.toks[ident(src, p, "a variant name")?].end
+            name = src[a..b]
         }
         mut n = 0
         if eat(p, LParen) {

@@ -194,6 +194,11 @@ strings, identical float formatting.
 
 ## Current limitations
 
+[ADR 0130](adr/0130-view-syntax.md) (proposed, not implemented) would lift
+the first five: handlers in loops, views used more than once, state and
+events shared with child views, `select` binding and browser events in
+client views.
+
 - Handlers and bindings can't be inside `for` or `match` (the loop's or
   arm's names don't exist when the next request runs the handler). Keep a
   selection in state and act on it from outside the loop.

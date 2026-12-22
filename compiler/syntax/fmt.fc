@@ -176,7 +176,17 @@ fn indent(src: str) -> str {
         # words continues its declaration.
         clause = still_open == 0 and f.kind == Ident and clause_word(src[f.start..f.end])
         continues = f.kind == Dot or f.kind == Bar or prev_eq or clause
-        level[line] = open_lines(at_start, still_open) + (if continues then 1 else 0)
+        # Level with the line that opened the last bracket it closes: not
+        # counting brackets opened on that line and still open, as the
+        # call's `(` in `f(x catch e {` … `}, 5)`.
+        mut kept = still_open
+        if leading_closers > 0 and kept < at_start.count() {
+            opened = at_start[kept]
+            while kept > 0 and at_start[kept - 1] == opened {
+                kept -= 1
+            }
+        }
+        level[line] = open_lines(at_start, kept) + (if continues then 1 else 0)
         prev_eq = toks[last].kind == Eq
     }
 

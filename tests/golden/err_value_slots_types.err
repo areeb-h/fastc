@@ -1,0 +1,5 @@
+error: a value of `R12` is too large: the records, tuples and optionals in it hold more than 10000 values in place
+error: a value of `U6` is too large: the records, tuples and optionals in it hold more than 10000 values in place
+error: a value of `S` is too large: the records, tuples and optionals in it hold more than 10000 values in place
+help: hold the repeated part in an array, or split the record: each copy of it is copied whole
+(no other errors)

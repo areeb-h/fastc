@@ -123,6 +123,7 @@ pub(crate) fn graph_bodies<'a>(c: &mut Checker<'a>, g: &GraphScopes<'a>) -> Vec<
     let baseline = c.diags.len();
     loop {
         let _round = crate::profile::phase("check.bodies");
+        crate::types::sizes_reset();
         c.grew = false;
         c.diags.truncate(baseline);
         c.diagnostic_files.truncate(baseline);
@@ -133,7 +134,10 @@ pub(crate) fn graph_bodies<'a>(c: &mut Checker<'a>, g: &GraphScopes<'a>) -> Vec<
             }
             fns.push(c.function(f, i));
         }
-        if !c.grew { break fns; }
+        if !c.grew {
+            c.refuse_stopped();
+            break fns;
+        }
     }
 }
 
@@ -169,7 +173,7 @@ pub(crate) fn collected_graph<'a>(graph: &'a LoadedGraph, files: &'a [&'a Source
     let declarations: Vec<_> = graph.modules.iter().enumerate()
         .flat_map(|(m, source)| source.program.fns.iter().map(move |f| (m, f))).collect();
     let mut c = Checker {
-        files, diagnostic_files: Vec::new(), current_module: 0, rows_for: false, through_tables: Vec::new(), sql: Default::default(),
+        files, diagnostic_files: Vec::new(), current_module: 0, slots: Default::default(), rows_for: false, through_tables: Vec::new(), sql: Default::default(),
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
         grew: false, fn_index: HashMap::new(), modules: HashMap::new(), consts: Vec::new(), const_index: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
@@ -414,6 +418,22 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         let derive = c.derive();
         let base = templates.len();
         let fns = match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls, derive.as_ref()) {
+            Ok(_) if crate::types::take_too_large() => {
+                let (module, span) = declarations.first().map_or((0, Default::default()), |&(m, f)| (m, f.name_span));
+                c.current_module = module;
+                c.err(span, format!("a copy of a generic function here has a value whose type is too large: more than {} parts", crate::types::TYPE_PARTS_LIMIT),
+                    "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array");
+                return Err(module_diagnostics(c));
+            }
+            Ok(fns) if {
+                let (module, span) = declarations.first().map_or((0, Default::default()), |&(m, f)| (m, f.name_span));
+                let before = std::mem::replace(&mut c.current_module, module);
+                let refused = c.refuse_large_copies(&fns[base.min(fns.len())..], span);
+                if !refused {
+                    c.current_module = before;
+                }
+                refused
+            } => return Err(module_diagnostics(c)),
             Ok(mut fns) => {
                 c.refuse_kept_unit(&fns, base);
                 if !c.diags.is_empty() {
@@ -422,10 +442,16 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 generic::concrete_types(&mut fns, &mut c.types);
                 fns
             }
-            Err(i) => {
+            Err(generic::Refused::Endless(i)) => {
                 let (module, f) = declarations[i];
                 c.current_module = module;
                 c.err(f.name_span, format!("copying `{}` never ends: each copy needs a new type", f.name), "call it with the same type parameters it was given");
+                return Err(module_diagnostics(c));
+            }
+            Err(generic::Refused::TooLarge(i)) => {
+                let (module, f) = declarations[i];
+                c.current_module = module;
+                c.err(f.name_span, crate::types::copies_too_large(&f.name), crate::types::COPIES_TOO_LARGE_HELP);
                 return Err(module_diagnostics(c));
             }
         };

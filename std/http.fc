@@ -9,6 +9,7 @@ import std.net
 extern "time.h" {
     const FASTC_HTTP_HEAD_LIMIT: c_int
     const FASTC_HTTP_BODY_LIMIT: c_int
+    const FASTC_HTTP_BUFFER_BUDGET: c_int
     fn fastc_http_now_ms() -> i64
     fn fastc_http_now_us() -> i64
     fn fastc_http_yield()
@@ -73,6 +74,31 @@ export type Parsed = Complete(request: Request, used: int) | Incomplete | Invali
 # this many; std/http.c's parser holds the limits.
 fn head_limit() -> int = FASTC_HTTP_HEAD_LIMIT.to(int)
 fn body_limit() -> int = FASTC_HTTP_BODY_LIMIT.to(int)
+fn buffer_budget() -> int = FASTC_HTTP_BUFFER_BUDGET.to(int)
+
+# The bytes a connection holds: requests read, answers unsent, and the
+# storage its waiting handler's request keeps.
+fn held(c: Client) -> int = held_by(c.input, c.input_root) + held_by(c.output, c.output_root) + c.task_bytes
+
+fn held_by(data: [byte], root: int) -> int = if root > data.count() then root else data.count()
+
+# What is left of `data`, which keeps `root` bytes of storage, after its
+# first `from` bytes, and the storage that keeps. A slice keeps all of the
+# array it is cut from, so once less than half of that is left, the rest
+# is copied out and the array freed: each byte is copied at most once
+# for each time the storage halves, and a connection keeps at most twice
+# what it holds.
+fn rest(data: [byte], from: int, root: int) -> ([byte], int) {
+    left = data.count() - from
+    if left == 0 {
+        return ([], 0)
+    }
+    whole = held_by(data, root)
+    if left * 2 < whole {
+        return (data[from..].copy(), 0)
+    }
+    (data[from..], whole)
+}
 
 # The first header called `name`, ignoring ASCII case (ADR 0122).
 export fn header(
@@ -320,8 +346,14 @@ fn unsendable() -> Response {
 # progress, when the request now arriving began, and whether it has sent
 # nothing yet; `fd` is its socket's number, answered with 500 if the
 # process panics while one of its requests is handled (ADR 0121).
+# `input_root` and `output_root` are the bytes of storage a slice of the
+# input or output keeps (0 when it is an array of its own): see `rest`.
+# `task_bytes` is the storage the request of its waiting handler keeps:
+# the input it was read from, until the handler has answered.
+# `drained_ms` is when its output was last all sent.
 type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: bool, last_ms: int,
-    reading: bool, started_ms: int, fresh: bool, task: int = -1, task_head: bool = false, task_close: bool = false, fd: int = -1)
+    reading: bool, started_ms: int, fresh: bool, task: int = -1, task_head: bool = false, task_close: bool = false, fd: int = -1,
+    input_root: int = 0, output_root: int = 0, task_bytes: int = 0, drained_ms: int = 0)
 
 # Request tasks (ADR 0107, slice C2). A handler that reaches a suspension
 # point (std.time's sleep) runs as a task of its own: when it suspends,
@@ -363,6 +395,15 @@ fn idle_ms() -> int = 60000
 # bytes trickle in: a connection sending a byte now and then otherwise
 # holds its place forever.
 fn request_ms() -> int = 30000
+
+# While more than half the buffer budget is held: the milliseconds a
+# partial request may make no progress, the milliseconds before its rate
+# is judged, and the bytes a second it must arrive at on average.
+fn pressed_stall_ms() -> int = 1000
+
+fn pressed_grace_ms() -> int = 2000
+
+fn pressed_rate() -> int = 65536
 
 # Bytes of responses a connection may have waiting to be sent before the
 # server stops reading and answering its requests; it goes on when the
@@ -574,6 +615,8 @@ fn run_server(
     mut answered = 0
     mut last_sweep = fastc_http_now_ms()
     mut spin = true
+    # What every connection holds together, kept under `buffer_budget()`.
+    mut holding = 0
     # Connections beyond this are accepted and closed at once, keeping
     # file descriptors for the ones being served.
     most = fastc_http_max_connections().to(int)
@@ -603,14 +646,26 @@ fn run_server(
                     }
                 }
             } else if let c = clients.remove(e.token) {
+                holding -= held(c)
                 budget = if limit < 0 then -1 else limit - answered - parked.count()
                 (
                     after,
                     served,
                     task
-                ) = pump(p, e.token, c, e.readable, e.hangup, budget, now, handler, limits)
+                ) = pump(
+                    p,
+                    e.token,
+                    c,
+                    e.readable,
+                    e.hangup,
+                    budget,
+                    now,
+                    handler,
+                    limits,
+                    buffer_budget() - holding
+                )
                 answered += served
-                kept(clients, parked, after, e.token, task)
+                holding += kept(clients, parked, after, e.token, task)
             }
         }
         # Handlers whose timers are due run on; one that finishes is
@@ -626,6 +681,7 @@ fn run_server(
             resumed += 1
             token = parked.remove(due) catch panic("missing request task")
             c = clients.remove(token) catch panic("missing request connection")
+            holding -= held(c)
             at = fastc_http_now_ms()
             # The deadline wins a tie with a handler wakeup.
             expired = task_expired(due)
@@ -647,19 +703,33 @@ fn run_server(
                     after,
                     served,
                     task
-                ) = pump(p, token, queued, false, false, budget, at, handler, limits)
+                ) = pump(
+                    p,
+                    token,
+                    queued,
+                    false,
+                    false,
+                    budget,
+                    at,
+                    handler,
+                    limits,
+                    buffer_budget() - holding
+                )
                 answered += served
-                kept(clients, parked, after, token, task)
+                holding += kept(clients, parked, after, token, task)
             } else {
                 fastc_http_panic_disarm()
+                holding += held(c)
                 clients[token] = c
                 parked[due] = token
             }
         }
         if now - last_sweep >= 1000 {
             last_sweep = now
+            pressed = holding * 2 > buffer_budget()
             for (token, c) in clients.pairs() {
-                if stalled(c, now) {
+                if stalled(c, now, pressed) {
+                    holding -= held(c)
                     clients.remove(token)
                 }
             }
@@ -684,16 +754,18 @@ fn kept(
     after: Client?,
     token: int,
     task: int
-) {
+) -> int {
     if let c = after {
         clients[token] = c
         if c.task >= 0 {
             waiting[c.task] = token
         }
+        return held(c)
     } else if task >= 0 {
         waiting.remove(task)
         task_cancel(task)
     }
+    0
 }
 
 # `c`, whose waiting handler gave `res`: the answer queued, and its
@@ -701,7 +773,9 @@ fn kept(
 fn answer(c: Client, res: Response, now: int) -> Client {
     mut a = c with (
         output: joined_all(c.output, wire_bytes(res, c.task_head, c.task_close)),
+        output_root: 0,
         task: -1,
+        task_bytes: 0,
         started_ms: now
     )
     if c.task_close {
@@ -714,6 +788,7 @@ fn answer(c: Client, res: Response, now: int) -> Client {
         }
         a.closing = true
         a.input = []
+        a.input_root = 0
     }
     a
 }
@@ -780,15 +855,30 @@ fn watched(p: Poller, c: Conn, token: int) -> bool {
 }
 
 # Whether `c` has gone too long without progress, taken too long over a
-# request, or sent nothing since it connected.
-fn stalled(c: Client, now: int) -> bool {
+# request, or sent nothing since it connected. While the worker holds
+# more than half its buffer budget (`pressed`), a partial request the
+# worker is waiting to read (`waiting_to_read`) must keep arriving: one
+# that makes no progress for `pressed_stall_ms()`, or arrives slower
+# than `pressed_rate()` bytes a second on average once the worker has
+# waited `pressed_grace_ms()` for it, is dropped, so connections that
+# send slowly can't keep the budget from others for long.
+fn stalled(c: Client, now: int, pressed: bool) -> bool {
     if c.task >= 0 {
         # A parked handler's timer already includes its deadline.
         return false
     }
     waited = now - c.last_ms
-    if c.input.count() > 0 and now - c.started_ms > request_ms() {
+    taken = now - c.started_ms
+    if c.input.count() > 0 and taken > request_ms() {
         return true
+    }
+    if pressed and c.input.count() > 0 and waiting_to_read(c) {
+        # Its rate counts from when the worker began to wait for it: once
+        # the request began, and its earlier answers were sent.
+        waiting = now - c.started_ms.max(c.drained_ms)
+        if waited > pressed_stall_ms() or waiting > pressed_grace_ms() and c.input.count() * 1000 < waiting * pressed_rate() {
+            return true
+        }
     }
     if c.output.count() > 0 or c.input.count() > 0 or c.fresh {
         return waited > stall_ms()
@@ -796,9 +886,17 @@ fn stalled(c: Client, now: int) -> bool {
     waited > idle_ms()
 }
 
+# Whether the worker is waiting for `c` to send the rest of a request: it
+# reads `c`, owes it no output, and holds no complete request of it yet.
+# A connection with requests left for a later turn, or answers its peer
+# has yet to read, is not held to the rules for slow senders.
+fn waiting_to_read(c: Client) -> bool = c.reading and c.output.count() == 0 and fastc_http_scan(c.input) == 0
+
 # Reads what `c` has sent, answers each complete request while `budget`
 # allows (-1 for no limit), and sends what it can. Gives the client back,
 # or none once it should be closed, and how many requests it answered.
+# `room` is the bytes it may hold, requests and answers together, before
+# the worker's buffer budget is reached.
 fn pump(
     p: Poller,
     token: int,
@@ -808,7 +906,8 @@ fn pump(
     budget: int,
     now: int,
     handler: fn(Request) -> Response,
-    limits: RequestLimits
+    limits: RequestLimits,
+    room: int
 ) -> (Client?, int, int) {
     mut c = client
     # A parked handler owns this connection until its response is ready.
@@ -828,6 +927,19 @@ fn pump(
     if readable and not c.closing and c.output.count() <= output_limit() {
         mut reading = true
         while reading and c.input.count() <= head_limit() + body_limit() {
+            if held(c) >= room {
+                # The worker holds all it may for its connections: this
+                # one is told to try again later, and closed, unless a
+                # handler still owes it an answer, which comes first.
+                if c.task < 0 {
+                    c.output = joined_all(c.output, wire_bytes(busy(), false, true))
+                    c.output_root = 0
+                    c.closing = true
+                    c.input = []
+                    c.input_root = 0
+                }
+                break
+            }
             got = read(c.conn, read_size()) catch return (none, 0, c.task)
             if let bytes = got {
                 if bytes.count() == 0 {
@@ -840,6 +952,7 @@ fn pump(
                     }
                     c.fresh = false
                     c.input = joined_all(c.input, bytes)
+                    c.input_root = 0
                     c.last_ms = now
                     # A short read emptied the socket; the poller says
                     # when more arrives.
@@ -859,7 +972,10 @@ fn pump(
         match parsed {
             Complete(request, used) => {
                 head = request.method == "HEAD"
-                c.input = c.input[used..]
+                whole = held_by(c.input, c.input_root)
+                (left, root) = rest(c.input, used, c.input_root)
+                c.input = left
+                c.input_root = root
                 c.started_ms = now
                 # A panic from here until the answer is queued answers 500,
                 # unless earlier answers still wait to be sent (ADR 0121).
@@ -872,23 +988,35 @@ fn pump(
                     limits.worker_bytes
                 ) {
                     c.output = joined_all(c.output, wire_bytes(res, head, close))
+                    c.output_root = 0
                     served += 1
                     if close {
                         c.closing = true
                         c.input = []
+                        c.input_root = 0
                         parsing = false
                     }
                 } else if task_last() >= 0 {
                     c.task = task_last()
                     c.task_head = head
                     c.task_close = close
+                    # The request keeps the storage it was read from until
+                    # its handler answers; what follows it is copied out,
+                    # so that storage is counted once.
+                    c.task_bytes = whole
+                    if c.input_root > 0 {
+                        c.input = c.input.copy()
+                        c.input_root = 0
+                    }
                     parsing = false
                 } else {
                     c.output = joined_all(c.output, wire_bytes(busy(), head, close))
+                    c.output_root = 0
                     served += 1
                     if close {
                         c.closing = true
                         c.input = []
+                        c.input_root = 0
                         parsing = false
                     }
                 }
@@ -902,9 +1030,11 @@ fn pump(
                     c.output,
                     wire_bytes(text(status, "{status} {reason(status)}\n"), false, true)
                 )
+                c.output_root = 0
                 served += 1
                 c.closing = true
                 c.input = []
+                c.input_root = 0
                 parsing = false
             }
         }
@@ -914,6 +1044,7 @@ fn pump(
     if budget >= 0 and served >= budget and c.task < 0 {
         c.closing = true
         c.input = []
+        c.input_root = 0
         parsing = false
     }
     mut sending = c.output.count() > 0
@@ -922,9 +1053,14 @@ fn pump(
         if sent == 0 {
             sending = false
         } else {
-            c.output = c.output[sent..]
+            (left, root) = rest(c.output, sent, c.output_root)
+            c.output = left
+            c.output_root = root
             c.last_ms = now
             sending = c.output.count() > 0
+            if not sending {
+                c.drained_ms = now
+            }
         }
     }
     # Requests already read but left for a later turn by its limits: the
@@ -1300,7 +1436,8 @@ export fn handle[S, E](
 # 304 when `If-None-Match` lists its `ETag`, 206 for the bytes a `Range`
 # asks for when it accepts ranges, 416 when none of them exist.
 fn conditional(r: Request, res: Response) -> Response {
-    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") {
+    # One that can't be sent stays as it is, to be answered 500.
+    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") or not res.headers.all(h => token(h.0) and sendable(h.1)) {
         return res
     }
     if let tag = response_header(res, "etag") {
@@ -1619,9 +1756,17 @@ export fn created(location: str) -> Response = Response(
 # other sites' requests (`same_site: "Lax"`), for the whole site. A
 # `max_age` of 0 deletes it; -1 keeps it until the browser closes. A
 # name starting `__Host-` needs `secure`, path `/` and no `domain`, and
-# `partitioned` needs `secure`: these are checked when compiled.
+# `partitioned` needs `secure`: these are checked when compiled. A name
+# that isn't a token, or a value, path, domain or `same_site` holding a
+# `;` (which would start an attribute of its own) or a control
+# character, can't be sent: the response is answered 500, as one with a
+# line break in a header is.
 export builtin fn cookie(res: Response, name: str, value: str, max_age: int = -1, path: str = "/", domain: str = "",
     secure: bool = true, http_only: bool = true, same_site: str = "Lax", partitioned: bool = false) -> Response {
+    if not token(name) or not cookie_value(value) or not cookie_text(path) or not cookie_text(domain) or not cookie_text(same_site) {
+        # `wire_bytes` answers 500 for a header holding NUL.
+        return res.header("set-cookie", "\0")
+    }
     c = "{name}={value}; Path={path}; SameSite={same_site}{flag(max_age >= 0, "; Max-Age={max_age}")}{flag(domain != "", "; Domain={domain}")}"
     res.header(
         "set-cookie",
@@ -1630,6 +1775,50 @@ export builtin fn cookie(res: Response, name: str, value: str, max_age: int = -1
 }
 
 fn flag(on: bool, text: str) -> str = if on then text else ""
+
+# Whether a header value can be sent: no control character but HTAB
+# (RFC 9110, section 5.5), as `fastc_http_header` checks.
+fn sendable(value: str) -> bool = not value.bytes().any(c => c < 32 and c != '\t' or c == 127)
+
+# A token (RFC 9110 section 5.6.2), as a header's or a cookie's name:
+# no `=`, `;`, space or control character, as `fastc_http_token` checks.
+fn token(name: str) -> bool {
+    if name.byte_count() == 0 {
+        return false
+    }
+    for c in name.bytes() {
+        letter = c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c >= '0' and c <= '9'
+        if not letter and not "!#$%&'*+-.^_`|~".bytes().contains(c) {
+            return false
+        }
+    }
+    true
+}
+
+# A cookie's value (RFC 6265, section 4.1.1): cookie octets, the visible
+# ASCII characters but `"`, `,`, `;` and `\`, perhaps in double quotes.
+fn cookie_value(value: str) -> bool {
+    n = value.byte_count()
+    quoted = n >= 2 and value.starts_with("\"") and value.ends_with("\"")
+    inner = if quoted then value.bytes()[1..n - 1] else value.bytes()
+    for c in inner {
+        if c < 33 or c > 126 or c == '"' or c == ',' or c == ';' or c == '\\' {
+            return false
+        }
+    }
+    true
+}
+
+# Text that can stand in a `Set-Cookie` attribute without changing the
+# others: no `;` and no control character.
+fn cookie_text(text: str) -> bool {
+    for c in text.bytes() {
+        if c == ';' or c < 32 or c == 127 {
+            return false
+        }
+    }
+    true
+}
 
 # `res` with an `ETag`, so a `GET` whose `If-None-Match` lists it is
 # answered 304 without the body.

@@ -1,0 +1,15 @@
+error: `X` contains itself, so it would be infinitely large
+error: `Y` contains itself, so it would be infinitely large
+error: `Y2` contains itself, so it would be infinitely large
+error: `X2` contains itself, so it would be infinitely large
+error: `P` contains itself, so it would be infinitely large
+error: `Q` contains itself, so it would be infinitely large
+error: `R` contains itself, so it would be infinitely large
+help: hold it in an array instead, like `items: [X]`
+help: hold it in an array instead, like `items: [Y]`
+help: hold it in an array instead, like `items: [Y2]`
+help: hold it in an array instead, like `items: [X2]`
+help: hold it in an array instead, like `items: [P]`
+help: hold it in an array instead, like `items: [Q]`
+help: hold it in an array instead, like `items: [R]`
+(no other errors)

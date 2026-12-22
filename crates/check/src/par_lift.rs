@@ -37,6 +37,10 @@ struct Root {
     func: usize,
     site: FnSite,
     op: ParOp,
+    /// The `par` call, numbered, and how many values the work function
+    /// captures: its first locals.
+    call: usize,
+    reads: usize,
 }
 
 /// Lifts every work function and checks what workers reach.
@@ -56,6 +60,22 @@ pub(crate) fn run(prog: &mut HProgram) -> Result<(), Vec<Refused>> {
     }
     if roots.is_empty() {
         return Ok(());
+    }
+    // A call's environment holds its work functions' captures in place.
+    let mut calls: Vec<Vec<(FnSite, Vec<Ty>)>> = Vec::new();
+    for r in &roots {
+        if calls.len() <= r.call {
+            calls.resize(r.call + 1, Vec::new());
+        }
+        calls[r.call].push((r.site, prog.fns[r.func].locals[..r.reads].iter().map(|l| l.ty.clone()).collect()));
+    }
+    let large = crate::slots::par_captured_too_much(prog, &calls);
+    if !large.is_empty() {
+        return Err(large.into_iter().map(|site| Refused {
+            site,
+            message: format!("this function value captures too much: {}", crate::slots::CAPTURES_TOO_LARGE),
+            help: "capture an array of the values instead, or pass them as parameters".into(),
+        }).collect());
     }
     let mut memo: HashMap<usize, Option<Unsafe>> = HashMap::new();
     let mut refused = Vec::new();
@@ -92,6 +112,7 @@ fn lift_in(prog: &mut HProgram, i: usize, prefix: &str, roots: &mut Vec<Root>) {
         let at = &*e as *const HExpr as usize;
         let HExprKind::Builtin(Builtin::Par(op), args) = &mut e.kind else { return };
         let line = lines.get(&at).copied().unwrap_or(prog.fns[i].line);
+        let call = roots.last().map_or(0, |r: &Root| r.call + 1);
         for a in args.iter_mut() {
             let HExprKind::MakeFn(l, site) = &a.kind else { continue };
             let (b, reads) = bind(l, &prog.fns[i].locals);
@@ -114,7 +135,7 @@ fn lift_in(prog: &mut HProgram, i: usize, prefix: &str, roots: &mut Vec<Root>) {
             let func = prog.fns.len() + lifted.len();
             lifted.push(HFn { site: None, name: format!("{prefix}{func}"), instance: 0, params, ret: ok.clone(), errs, locals,
                 body: HBlock { stmts: vec![HStmt { kind: HStmtKind::Return(Some(b.lambda.body.clone())), line }], end_line: line }, line });
-            roots.push(Root { func, site: *site, op: *op });
+            roots.push(Root { func, site: *site, op: *op, call, reads: b.reads });
             let captures = reads.iter().map(|&r| HExpr { kind: HExprKind::Local(r), ty: prog.fns[i].locals[r].ty.clone() }).collect();
             *a = HExpr { kind: HExprKind::Call(func, captures), ty: ok };
         }

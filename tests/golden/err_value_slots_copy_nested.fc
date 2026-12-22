@@ -1,0 +1,46 @@
+# Copies of generic functions calling one another, each with three of
+# its argument: the ninth holds 3^9 values of `int` in place.
+type A[T](x: T, y: T, z: T)
+fn d0[T](x: T) -> int {
+    xs = [A(x: x, y: x, z: x)]
+    return xs.count() + d1(A(x: x, y: x, z: x))
+}
+fn d1[T](x: T) -> int {
+    xs = [A(x: x, y: x, z: x)]
+    return xs.count() + d2(A(x: x, y: x, z: x))
+}
+fn d2[T](x: T) -> int {
+    xs = [A(x: x, y: x, z: x)]
+    return xs.count() + d3(A(x: x, y: x, z: x))
+}
+fn d3[T](x: T) -> int {
+    xs = [A(x: x, y: x, z: x)]
+    return xs.count() + d4(A(x: x, y: x, z: x))
+}
+fn d4[T](x: T) -> int {
+    xs = [A(x: x, y: x, z: x)]
+    return xs.count() + d5(A(x: x, y: x, z: x))
+}
+fn d5[T](x: T) -> int {
+    xs = [A(x: x, y: x, z: x)]
+    return xs.count() + d6(A(x: x, y: x, z: x))
+}
+fn d6[T](x: T) -> int {
+    xs = [A(x: x, y: x, z: x)]
+    return xs.count() + d7(A(x: x, y: x, z: x))
+}
+fn d7[T](x: T) -> int {
+    xs = [A(x: x, y: x, z: x)]
+    return xs.count() + d8(A(x: x, y: x, z: x))
+}
+fn d8[T](x: T) -> int {
+    xs = [A(x: x, y: x, z: x)]
+    return xs.count() + d9(A(x: x, y: x, z: x))
+}
+fn d9[T](x: T) -> int {
+    xs = [x]
+    return xs.count()
+}
+fn main() {
+    print(d0(1))
+}

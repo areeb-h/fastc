@@ -1,0 +1,5 @@
+error: `R` holds `R[(T, T)]`, whose type argument grows each time the copy is named again, so its values would have types without end
+error: `O` holds `O[T?]`, whose type argument grows each time the copy is named again, so its values would have types without end
+error: `P` holds `Q[[T]]`, whose type argument grows each time the copy is named again, so its values would have types without end
+help: pass the type parameters on unchanged, or hold the growing part in a type of its own
+(no other errors)

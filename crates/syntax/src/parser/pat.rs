@@ -145,7 +145,8 @@ impl Parser {
                 // named as a qualified constructor call names it.
                 let n = if self.is_sym(Sym::Dot) {
                     self.bump();
-                    let Tok::Ident(variant) = self.bump().tok else { unreachable!("checked by qualified_pattern") };
+                    // `Shape.` with no name after it, as while typing.
+                    let (variant, _) = self.ident("a variant name")?;
                     format!("{n}.{variant}")
                 } else {
                     n

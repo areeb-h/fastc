@@ -1,0 +1,32 @@
+# Values too large: the declarations' counts are carried into the bodies,
+# and the answers do not depend on which type is asked about first.
+type B0(a: int, b: int)
+type B1(a: B0, b: B0)
+type B2(a: B1, b: B1)
+type B3(a: B2, b: B2)
+type B4(a: B3, b: B3)
+type B5(a: B4, b: B4)
+type B6(a: B5, b: B5)
+type B7(a: B6, b: B6)
+type B8(a: B7, b: B7)
+type B9(a: B8, b: B8)
+type B10(a: B9, b: B9)
+type A[T](x: T, y: T, z: T)
+type Bx[T](b: [A[T]])
+type Y[T](f: [A[T]], g: Bx[T])
+type C[T](a: [D[T]], x: T, y: T, z: T)
+type D[T](b: [C[T]])
+type R[T](v: T, a: [R[(T, T)]])
+type Big(x: B10, y: B10, z: B10)
+type Holds(a: [Big], b: int)
+fn h(p: Y[B10]) -> int = 1
+fn k(q: Bx[B10]) -> int = q.b.count()
+fn g(q: D[B10]) -> int = q.b.count()
+fn f(p: C[B10]) -> int = p.a.count()
+fn r(q: R[int]) -> int = q.a.count()
+fn holds(x: Holds) -> int = x.b
+fn main() {
+    xs: [Bx[B9]] = []
+    ys: [A[B10]] = []
+    print(xs.count() + ys.count())
+}

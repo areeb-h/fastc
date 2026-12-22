@@ -299,13 +299,13 @@
     "all": {
       "constraints": "",
       "mutable": false,
-      "parameters": "predicate: fn(bool) -> bool",
+      "parameters": "predicate: fn(T) -> bool",
       "returns": "bool"
     },
     "any": {
       "constraints": "",
       "mutable": false,
-      "parameters": "predicate: fn(bool) -> bool",
+      "parameters": "predicate: fn(T) -> bool",
       "returns": "bool"
     },
     "count": {
@@ -316,52 +316,52 @@
     "enumerate": {
       "mutable": false,
       "parameters": "",
-      "returns": "[(int, bool)]"
+      "returns": "[(int, T)]"
     },
     "filter": {
       "constraints": "",
       "mutable": false,
-      "parameters": "predicate: fn(bool) -> bool",
-      "returns": "[bool]"
+      "parameters": "predicate: fn(T) -> bool",
+      "returns": "[T]"
     },
     "find": {
       "constraints": "",
       "mutable": false,
-      "parameters": "predicate: fn(bool) -> bool",
-      "returns": "bool?"
+      "parameters": "predicate: fn(T) -> bool",
+      "returns": "T?"
     },
     "map": {
       "constraints": "U must be a value type",
       "mutable": false,
-      "parameters": "transform: fn(bool) -> U",
+      "parameters": "transform: fn(T) -> U",
       "returns": "[U]"
     },
     "pop": {
       "mutable": true,
       "parameters": "",
-      "returns": "bool"
+      "returns": "T"
     },
     "push": {
       "mutable": true,
-      "parameters": "value: bool",
+      "parameters": "value: T",
       "returns": "nothing"
     },
     "reduce": {
       "constraints": "",
       "mutable": false,
-      "parameters": "start: A, combine: fn(A, bool) -> A",
+      "parameters": "start: A, combine: fn(A, T) -> A",
       "returns": "A"
     },
     "sort_by": {
       "constraints": "K must be orderable",
       "mutable": false,
-      "parameters": "key: fn(bool) -> K",
-      "returns": "[bool]"
+      "parameters": "key: fn(T) -> K",
+      "returns": "[T]"
     },
     "take": {
       "mutable": false,
       "parameters": "count: int",
-      "returns": "[bool]"
+      "returns": "[T]"
     }
   },
   "byte": {

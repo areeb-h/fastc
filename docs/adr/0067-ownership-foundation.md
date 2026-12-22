@@ -2673,6 +2673,34 @@ in the self-hosted checker, `compiler/check/bodies.fc`). Golden
 `err_block_fn_value` (ending in `(no other errors)`) covers these with a
 written function type and a capture.
 
+### Amendment 2026-12-21: a block is handed over when the call is made
+A block binding passed to a call is handed over when the call is made,
+once every argument has run (`check/src/linear.rs`, `Call`). Until
+then it is still owned where it was: an argument after it may read it
+(`consume(b, b[0])`), and one that leaves the function or the loop
+first, by `?` or a `catch` that returns, fails, breaks or continues,
+must leave no block owned, as at any other way out. The call reads the
+binding at its own argument, so an argument after it can't free it,
+hand it on (the same block passed twice) or give it a new block. A
+block passed by a named argument written before an earlier
+parameter's is refused. A block made in the
+call's arguments (`consume(memory.alloc(int, 4), …)`) is owned by
+nothing until the call, so no argument after it may leave: bind it
+first.
+
+### Amendment 2026-12-21: blocks made inside a lambda's body
+The linear check follows each lambda body (`xs.map(…)`, `filter`,
+`reduce` and the other array builtins, and function values) as a scope
+of its own (`check/src/linear.rs`, `lambda`). A lambda can't name a
+block from around it (refused at the name, above); its body can make
+one in a block arm (`match x { _ => { b = memory.alloc(…); … } }`),
+and that block must be used up in the body on every path, a `?` in a
+failing lambda included. The blocks around the lambda are borrowed in
+its body. An array builtin's lambda runs in its function's frame, so a
+call in its body counts the function's own blocks as held there: a
+resumable function cancelled while that call is suspended frees them
+(ADR 0107, C1).
+
 ## Not decided here
 
 - An owned-parameter calling convention, where a caller passing a value

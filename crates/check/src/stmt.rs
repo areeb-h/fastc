@@ -36,6 +36,14 @@ impl Checker<'_> {
             }
             StmtKind::Let { name, name_span, mutable, ty, value } => {
                 let declared = ty.as_ref().map(|t| self.resolve_type(t));
+                // One whose values would be too large is refused, and so is
+                // the variable, with nothing more said of its value.
+                if let (Some(d), Some(t)) = (&declared, ty) {
+                    if self.refuse_too_large_value(d, t.span(), "a value of this type") {
+                        self.declare_broken(cx, name, *name_span);
+                        return None;
+                    }
+                }
                 if self.lookup(cx, name).is_some() {
                     self.err(*name_span, format!("`{name}` is already declared"), "use a new name; fastc doesn't shadow bindings");
                     return None;

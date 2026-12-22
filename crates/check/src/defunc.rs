@@ -326,6 +326,14 @@ fn refusals(prog: &HProgram, types: &[FnType], first_type: usize) -> Vec<Refused
             }
         }
     }
+    if refused.is_empty() {
+        let sites: Vec<Vec<FnSite>> = types.iter().map(|t| t.variants.iter().map(|(_, s)| *s).collect()).collect();
+        refused.extend(crate::slots::captured_too_much(prog, first_type, &sites).into_iter().map(|site| Refused {
+            site,
+            message: format!("this function value captures too much: {}", crate::slots::CAPTURES_TOO_LARGE),
+            help: "capture an array of the values instead, or pass them as parameters".into(),
+        }));
+    }
     refused
 }
 

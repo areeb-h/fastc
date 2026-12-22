@@ -555,7 +555,7 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
             "mount",
             "openapi",
             "serve"
-            ].contains(n))
+        ].contains(n))
     }
     mut skipped: [str] = []
     while true {

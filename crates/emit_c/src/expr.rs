@@ -528,14 +528,19 @@ impl Gen<'_> {
                 if i > 0 {
                     self.line(format!("fc_buf_add(&{buf}, \" \", 1);"));
                 }
+                // An argument already read (`read_in_order`, for a later
+                // argument that changes what it reads) is used as read:
+                // its pieces aren't evaluated a second time.
+                let early = self.read_early.iter().any(|(p, _)| *p == a as *const HExpr as usize);
                 match &a.kind {
-                    HExprKind::Interp(pieces) => for p in pieces {
+                    HExprKind::Interp(pieces) if !early => for p in pieces {
                         match p {
                             HPiece::Lit(s) => self.line(format!("fc_buf_add(&{buf}, {}, {});", c_str(s), s.len())),
                             HPiece::Hole(h, spec) => self.fmt_into(&buf, h, spec.as_ref(), true),
                         }
                     },
-                    _ => self.fmt_into(&buf, a, None, true),
+                    // Nor is a writer call made again in place.
+                    _ => self.fmt_into(&buf, a, None, !early),
                 }
             }
             self.unpend_buf(&buf);

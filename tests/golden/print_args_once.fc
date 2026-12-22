@@ -1,0 +1,20 @@
+# Each argument of `print` is evaluated once, in order, before the line
+# is written: an interpolated argument or a call in one runs its effects
+# once, also when a later argument has effects of its own.
+fn tick(n: int) -> int {
+    print("tick {n}")
+    return n
+}
+
+fn label(n: int) -> str {
+    print("label {n}")
+    return "n{n}"
+}
+
+fn main() {
+    print("a {tick(1)}", "b {tick(2)}")
+    print("k={tick(3)}", label(4), "{label(5)}")
+    print(label(6), tick(7), "{tick(8)}")
+    s = "hello".repeat(3)
+    print(1, "{s}")
+}

@@ -76,11 +76,21 @@ fn indent(src: &str) -> String {
             continue;
         };
         let still_open = &at_start[..at_start.len().saturating_sub(leading_closers)];
+        // Level with the line that opened the last bracket it closes: not
+        // counting brackets opened on that line and still open, as the
+        // call's `(` in `f(x catch e {` … `}, 5)`.
+        let mut kept = still_open.len();
+        if leading_closers > 0 && kept < at_start.len() {
+            let opened = at_start[kept];
+            while kept > 0 && at_start[kept - 1] == opened {
+                kept -= 1;
+            }
+        }
         // At the top level, a line starting with one of a type's clause
         // words continues its declaration.
         let clause = still_open.is_empty() && matches!(&first, Tok::Ident(w) if ["json", "sealed", "opaque", "literal", "without", "layout", "table"].contains(&w.as_str()));
         let continues = matches!(first, Tok::Sym(Sym::Dot | Sym::Bar)) || prev_last == Some(Tok::Sym(Sym::Eq)) || clause;
-        level[line] = open_lines(still_open) + continues as i32;
+        level[line] = open_lines(&at_start[..kept]) + continues as i32;
         prev_last = last;
     }
 
@@ -478,6 +488,14 @@ mod spacing_tests {
     fn keeps_a_transaction_limits_number_and_unit_together() {
         let source = "fn f(db: Db) {\ntransaction db as tx lock_timeout 2s statement_timeout   500ms {\n}\n}\n";
         let expected = "fn f(db: Db) {\n    transaction db as tx lock_timeout 2s statement_timeout   500ms {\n    }\n}\n";
+        assert_eq!(format(source), expected);
+        assert_eq!(format(expected), expected);
+    }
+
+    #[test]
+    fn a_line_closing_a_block_inside_a_call_sits_level_with_its_opener() {
+        let source = "fn main() {\nz = foo(get(4) catch e {\nprint(e)\n0\n}, 5)\nx = foo(a, [\n1,\n], b)\n}\n";
+        let expected = "fn main() {\n    z = foo(get(4) catch e {\n        print(e)\n        0\n    }, 5)\n    x = foo(a, [\n        1,\n    ], b)\n}\n";
         assert_eq!(format(source), expected);
         assert_eq!(format(expected), expected);
     }

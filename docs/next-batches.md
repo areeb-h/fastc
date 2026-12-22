@@ -162,6 +162,9 @@ after where speed is claimed.
 | 6.12 | Slice P1 done 2026-12-19 ([ADR 0121](adr/0121-http-handler-panics.md)): a panic, or a release build's stack overflow, while a request is handled answers it 500 (`connection: close`; nothing when an earlier answer is still unsent) before the process ends; the panic is logged as before and `serve(routes: …)`/`serve_workers` restart the worker at once. Planned: P2 supervising a one-process `serve(l, handler)`, P3 recovering in the process once a request's memory and handles can be abandoned soundly. Was: a panic in one request handler ends the whole std.http server | `std_http` `a_panicking_request_is_answered_500_before_the_process_ends`, `std_http_tasks` `a_handler_panicking_after_a_sleep_is_answered_500`, `std_http_workers` panics test |
 | 6.13 | Done 2026-12-14 by ADR 0082: the help after "a `catch` handler is one expression" suggested `catch e => return report(e)`, refused in a function returning nothing. `catch e => { … }` now says "a `catch` handler after `=>` is one expression, not a block" and points to `catch e { … }` | The suggestion checks where it is given |
 | 6.14 | Done 2026-12-14, released in v0.2.3: ADR 0082 byte literals, `catch e { … }` blocks and jumps in `match` arms (experimental), std.json and the self-hosted lexer and parser rewritten with them; fixed `_ if x == n => …` failing to parse | Self-host comparisons identical; goldens; no emitted-C or timing change |
+| 6.15 | Proposed 2026-12-20, consolidated after five outside reviews and refined after a sixth ([ADR 0125](adr/0125-std-xml.md)), not implemented: `std.xml` with typed `decode`/`encode` mapped by an `xml(...)` clause or block beside `json`, typed queries (`doc.one/maybe/all[T]("path")`) and element views instead of a node tree, streaming `xml.import_file` (reads the whole document) and `xml.read_file` (may stop early), namespaces always on, every DOCTYPE refused, separate parse, stream and query limits | Owner approval of the ADR; then slices X1–X4, X1 security-reviewed and fuzzed |
+| 6.16 | Proposed 2026-12-20 ([ADR 0126](adr/0126-format-blocks.md)): `json { … }` and `xml { … }` format blocks, one line per field, meaning exactly what the clause means | F1 with the byte-for-byte equivalence test and refusal goldens |
+| 6.17 | Proposed 2026-12-20 ([ADR 0127](adr/0127-type-aliases.md)): `alias Amount = decimal[18, 2]`, a second name for a type, never a new type | A1 with refusal goldens and tool output showing both names |
 | 6.5 | Open (2026-12-19): not started; B3.4's formatter leaves long strings on one line. Long string literals across lines. For SQL, [ADR 0083](adr/0083-native-data.md)'s `sql { … }` blocks span lines; other long text keeps raw strings | Must not weaken the rule that an expression doesn't continue onto the next line; self-host lexer |
 
 ## B7. A better `fastc.toml` (owner decision 2026-12-19)
@@ -188,16 +191,98 @@ batch after batch 6; nothing here is implemented yet.
 A quantum-simulation library moved to 0.2.12: std.par made noisy
 10-qubit gates 3–4× faster and operators replaced `add(mul(a, b), …)`;
 eigenvectors went from 729 to 647 ms (C 590, Rust 574). Its findings for
-the language, besides the loop-nest build failure fixed separately:
+the language, besides the loop-nest build failure fixed separately
+(8.4–8.6 come from a second project's std.par report):
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 8.1 | More threads can be slower: a 20-qubit gate pass takes 72 ms on 3 threads and 110 ms on the default 6 (probably memory bandwidth, unconfirmed). Measure it, then decide between a per-call thread limit (`par.map(xs, f, threads: 3)`), a smaller default for memory-bound calls, and std.par P2's in-place forms, which avoid the copy | A benchmark of the case, the cause measured, and one ADR 0117 amendment |
+| 8.1 | More threads can be slower: a 20-qubit gate pass takes 72 ms on 3 threads and 110 ms on the default 6 (probably memory bandwidth, unconfirmed). Measure it, then decide between a per-call thread limit (`par.map(xs, f, threads: 3)`), a smaller default for memory-bound calls, and std.par P2's in-place forms, which avoid the copy | Part done on main (unreleased): a per-call `threads:` argument (ADR 0117 amendment 2026-12-21). Still to do: a benchmark of the case and the cause measured |
 | 8.2 | Generic number types: operator functions can't be generic, and interfaces have no `Self`, so generic code can't make a constant such as `4.0` in its own type | An ADR choosing between `Self` in interfaces, generic operator functions and conversion functions (`T.from_float(4.0)`), with rejection cases |
 | 8.3 | std.par workers can't read nested arrays (`[[float]]`), which keeps an eigensolver on one core | Nested arrays of plain values readable in workers (ADR 0117 P2 or later), with the race and leak tests of P0/P1 |
+| 8.4 | A `serve_workers` server that reads its pages with std.par before serving was refused (the pool had started threads before the fork) | Done on main (ac16d2b9, unreleased): a `serve_workers` child starts its own pool, and the refusal stays only for threads started in the parent |
+| 8.5 | The sequential cutoff counts elements, not work: fewer than 8,192 elements always ran on one thread, so 2,000 expensive items never went parallel. Only `reduce` and `map_reduce` took `chunk:` | Done on main (unreleased): `chunk:` on `map`, `map_indexed` and `tabulate`, and with `chunk:` the cutoff is two pieces (ADR 0117 amendment 2026-12-21); per-item weights left out unless a benchmark shows `chunk:` isn't enough |
+| 8.6 | `FASTC_THREADS` defaults to every CPU the process may use, and could only be set from outside the program | Part done on main (unreleased): a per-call `threads:` argument. A `[par] threads` default in `fastc.toml` waits for a case `threads:` and `FASTC_THREADS` don't cover (it changes the driver's C invocation, a security-review path) |
+
+## B9. Banking (owner decision 2026-12-20)
+
+What a bank, payment or accounting system needs from the language and
+std, in this order. Items 9.1, 9.3, 9.5 and 9.9 are language work; the rest
+are std or packages that build on it.
+
+| # | Item | Done when |
+| --- | --- | --- |
+| 9.1 | Exact decimals, `decimal[P, S]`, as already decided in [ADR 0086](adr/0086-decimal.md) (accepted in direction 2026-12-14), plus its proposed Revision 2: exact `split` and `allocate`, minor units, checked arithmetic, exact `sum`, and JSON amounts as strings. PostgreSQL `numeric` comes with ADR 0084 PG2; SQL Server `DECIMAL` waits for a SQL Server engine, which no ADR proposes yet | Revision 2 decided; slices DE1–DE3 land with the differential test against Python's `decimal` and a security review of the runtime code |
+| 9.2 | Database transaction guarantees. Transaction blocks with isolation levels, retryable `SerializationFailure` and `Deadlock`, `CommitUnknown` and std.sqlite's idempotency `claim` exist (ADR 0083). Missing: ADR 0085's `retry N`, allowed only when the body's effects are proven safe to repeat; effect classes that tell database-local, idempotent external and irreversible external effects apart, so a body that sends a payment is never retried; a transactional outbox for effects that must follow a commit; and the same guarantees on PostgreSQL | ADR 0085's retry slice with the effect classes; an outbox recipe; a transfer recipe run against both engines with injected serialization failures and a lost connection during `COMMIT` |
+| 9.3 | Money and currencies: `Money[MVR]`, with `salary + payment` refused across currencies and conversion only through an explicit rate typed by both currencies (`FxRate[USD, MVR]`, so an inverse or unrelated rate is refused), `fx.convert(payment, rate, policy:)`; a rate carries its source, time and validity where the application needs them | An ADR after B8.2 (`Self` or generic operators); a std package with ISO 4217 codes and scales; error goldens for a mixed-currency sum and a wrong-direction rate |
+| 9.4 | Financial messages: std.xml ([ADR 0125](adr/0125-std-xml.md), consolidated after five reviews and refined after a sixth), then an ISO 20022 package (pacs.008, pacs.002, camt.053) on its typed decoding, with record types generated from the version-pinned XSDs (element order, choices, occurrence limits, restricted types, version namespaces) and the usage guidelines' cross-field and market rules checked separately; signatures need XML canonicalization (9.12) | ADR 0125 X1–X4 (X7 for generated types), with control totals and counts checked in the import recipe; the package validates against the pinned schemas, decodes and encodes the published samples and refuses invalid ones; typed decoding alone isn't called compliance |
+| 9.5 | Sensitive data checked when compiling: a classification beside `Secret` for account numbers, PANs and personal data, which may reach a log, an error, JSON or a response only through a named `redact` or `mask` rule; std.redact for the rules | An ADR extending the `Secret` policy (ADR 0062) and checked logging (ADR 0063); error goldens for each refused path (log, print, error message, encode, response) |
+| 9.6 | A ledger library on transaction blocks: double-entry postings that must balance per currency (or a stated accounting basis), unique posting identifiers, an append-only journal, idempotency keys, reversals as new postings referring to the original, balances updated in the same transaction, booked and available balances kept apart, closed accounting periods refusing postings, balances that can't go negative unless allowed, concurrent postings serialized per account, and balances reconstructible from the journal | A package with a recipe; tests for concurrent transfers, retries, a reversal, an unbalanced posting refused, a posting balanced only across currencies refused, a posting into a closed period refused, and balances rebuilt from the journal matching the stored ones |
+| 9.7 | Audit and authorization: an append-only audit log separate from operational logs (std.audit) with canonical serialization, monotonic sequence numbers, a hash chain, signed checkpoints anchored outside the database, key rotation, and detection of missing and truncated records; std.policy for access rules beside ADR 0061's authorization; std.rules for deterministic business rules (no clock, randomness or I/O, checked as effects) | One ADR each; tests that a changed, missing or truncated record is detected and that a rule with an effect is refused. A hash chain alone is never called tamper-proof |
+| 9.8 | Reconciliation as a library: `reconcile(left, right, by: e => e.reference)` reporting matches, duplicates, missing entries and amount differences, on hash maps and std.par, with streaming input once std.fs reads in pieces | A package; a benchmark matching millions of entries against hand-written C and Rust |
+| 9.9 | Dates and business calendars: a `Date` type with no time zone; booking, value and settlement dates kept apart; month arithmetic and month-end conventions; holiday and settlement calendars loaded from versioned data (per market and currency), `add_business_days`, cut-off times, recurring schedules, end-of-day and end-of-month runs, and day-count conventions with their named variants (ACT/360, ACT/365 Fixed, 30/360 US and 30E/360) | An ADR; tests against published calendar and day-count tables |
+| 9.10 | Durable workflows (research): steps that survive a restart, with retries of marked steps, human approval stages, compensation and deadlines, built on the resumable frames of ADR 0107 (`workflow name(…) { … }` is only an illustration) | A research note choosing the storage, the replay model and what makes a step safe to repeat, before any ADR |
+| 9.11 | Packages, not std: ISO 8583, FIX, IBAN and BIC checks, fixed-width and CSV statements, EBCDIC | Each a package with tests on published samples |
+| 9.12 | HSM (PKCS #11), mutual TLS and X.509 validation need C bindings | One ADR each, each with a security review (guidelines section 8) |
+| 9.13 | Risk analytics: after B8's numeric work (generic number types, std.par over nested arrays) | Revisited when B8 lands |
+| 9.14 | `std.encoding`: UTF-16 and legacy single-byte encodings (Windows-1252, ISO 8859) to and from UTF-8, for XML (ADR 0125 R5), CSV and fixed-width files | An ADR; round-trip tests against the published mapping tables |
+| 9.15 | Exact numbers in checked SQL: the `sql` block checker tells exact decimal expressions from approximate ones, flags a `REAL`, `TOTAL()` or float division reaching a `decimal` column or result, an integer `SUM` that may overflow, a change of scale and rounding done by the database | An ADR 0083 amendment; error goldens for each case on SQLite and PostgreSQL |
+
+## B10. Security assurance (owner decision 2026-12-20)
+
+From an outside security assessment of main: the design is strong, but
+confidence lags mature languages for lack of proven implementation and
+tooling. These close the gaps that work, not time, can close. Changes to
+section 8 paths (docs/security-guidelines.md) are security-reviewed as
+usual.
+
+| # | Item | Done when |
+| --- | --- | --- |
+| 10.1 | Coverage-guided fuzzing. There are no fuzz targets today; the HTTP parser has a fixed randomized test (`tests/golden/std_http_fuzz.fc`, 50,000 rounds under ASan and UBSan). Add libFuzzer targets for the lexer and parser, HTTP request parsing, JSON decoding, form decoding and the `sql` block checker, later std.xml (ADR 0125 X1) and decimal text (ADR 0086), with seed corpora and a nightly CI job. Phase 3 of docs/security-roadmap.md's checker soundness fuzzer (generated programs, debug ownership checks and ASan as the oracle) is part of this item | Targets build with Clang's `-fsanitize=fuzzer,address,undefined`; a nightly job runs each for a set time; crashes are triaged privately per SECURITY.md before any fix is described in public |
+| 10.2 | Vulnerability advisories. Nothing like `govulncheck` exists. Start with advisories for the compiler, runtime, std and the bundled SQLite (with the SQLite version recorded in `fastc capabilities --json`), then `fastc audit` checking a program's reachable std functions and, once packages exist, its dependencies | An advisory format and file in the repository; `fastc audit app.fc` reporting affected reachable functions; a test with a fixture advisory |
+| 10.3 | Data-race confidence. std.par runs under ThreadSanitizer in CI, but there is no compiler-level guarantee across all concurrent code. Each concurrency feature (ADR 0107, ADR 0117 P2 and later) states the race rule the checker enforces and ships with refusal goldens and TSan runs | The rule written in each concurrency ADR; refusal goldens for shared mutation; TSan jobs for every concurrent runtime path |
+| 10.4 | A security fix policy. SECURITY.md fixes only the latest release. Decide whether fixes are backported for a stated period (for example the previous minor release for 90 days) and how advisories are published | SECURITY.md states the policy; the release workflow can build a patch from a maintenance branch |
+| 10.5 | Independent review before 1.0: an outside audit of the runtime C, the C the compiler emits (undefined behaviour under optimization, omitted checks) and the std modules in section 8 | A scope document; findings fixed or recorded; the report summarized publicly after fixes ship |
+| 10.6 | Capability security (docs/security-roadmap.md phase 4): infer what authority a program needs (files, network, environment, processes, databases), check it against a declared policy, and enforce it with Landlock and seccomp on Linux. Shares its effect inference with B9 9.2's effect classes | An ADR; `fastc explain authority app.fc` (the roadmap's name); a policy in `fastc.toml` refused when the program needs more; a sandboxed run refusing an undeclared file read and network connect |
+| 10.7 | Every check accounted for ([ADR 0129](adr/0129-check-report-and-certificates.md), proposed): `fastc explain checks` lists every run-time check in a program, removed (with the rule and facts) or kept (with the missing fact and the source change that would remove it); every removal carries a certificate that a small separate checker (`crates/certify`) re-proves, and the emitter omits only accepted checks | ADR 0129's slices C0–C5, each with its own done-when; C0 and C1 first, since they change no generated code |
+
+## B11. Builds tuned by a profile (owner decision 2026-12-21)
+
+Profile-guided optimization lets GCC and Clang make their inlining,
+branch layout and code placement choices from a real run instead of
+guesses. Fastc already hands those choices to the C compiler, so this
+tunes the program with no change to Fastc's semantics, checks or
+generated C. It is the measured alternative to a learned model choosing
+optimizations (ADR 0129, *Alternatives considered*). The gain is not
+known for Fastc programs; 11.1 measures it before anything is
+documented as faster.
+
+| # | Item | Done when |
+| --- | --- | --- |
+| 11.1 | PGO builds. `fastc build app.fc --profile-generate DIR` builds an instrumented binary (GCC `-fprofile-generate=DIR -fprofile-update=atomic`, so std.par threads and `serve_workers` processes count correctly; Clang `-fprofile-instr-generate`); running it writes the profile, including servers stopped by SIGTERM, which must reach the exit path that writes it. `fastc build app.fc --profile-use DIR` rebuilds with it (GCC `-fprofile-use=DIR`; Clang `-fprofile-instr-use` after `llvm-profdata merge`, refused with a message if `llvm-profdata` is missing). Release mode only; refused with `--debug` and `--fast`. The profile's hash joins the build cache key and the artifact identity (`crates/cli/src/artifact_identity.rs`), so the same source and profile give the same binary. A profile from different source warns, naming that it is stale, and the build goes on: GCC treats `-Wcoverage-mismatch` as an error by default, so the driver passes `-Wno-error=coverage-mismatch` and reports the warning itself. DIR is passed inside one argument (`-fprofile-use=DIR`), never through a shell (security guidelines section 4; the driver's C invocation is a section 8 path, so this needs a security review) | Golden suite outputs identical with and without a profile under GCC and Clang; a benchmark of `bench/` programs and one HTTP service, 30 runs each, with and without a profile, reported whatever it shows; the stale-profile warning and the refusals tested; `fastc build --help`, the agent guide and the website's build page updated; security review |
+| 11.2 | std.par cutoffs from measured time. Today a call goes parallel at `FC_PAR_MAP_CUTOFF` (8192) items unless `chunk:` is given. With 11.1's profile, or a separate `fastc build --par-profile`, record each call site's time per item and choose its cutoff from that, written into the build as constants. Results don't depend on the cutoff (ADR 0117), so only speed changes | A benchmark where the measured cutoff beats the fixed one, and one where it matches it; outputs identical at every thread count; ADR 0117 amended |
+
+## B12. Views (owner decision 2026-12-21)
+
+| # | Item | Done when |
+| --- | --- | --- |
+| 12.1 | The view syntax completed and frozen ([ADR 0130](adr/0130-view-syntax.md), proposed): handlers in loops, view identity, `mut` view parameters, `on.NAME` events, `class.NAME`, browser events in client views, then the freeze | ADR 0130's slices U1–U6, each with its own done-when |
+| 12.2 | Client views update only what changed. Today each event re-instantiates the view's WebAssembly module and re-renders its whole root. The compiler already knows which nodes read which state and `derive` value (derives read only earlier declarations, so the graph is acyclic), so it can emit, per handler, the list of nodes to update, with no reactive runtime: Svelte's approach, done by the compiler that already has the facts. A node whose inputs didn't change is not touched; keyed `for` loops (ADR 0130 section 2) update by key | After U1–U5. A benchmark of single-state updates, a 1,000-row keyed list with one row changed and a large static subtree, against today's whole-root rendering and against Svelte and Solid on the same pages (UI11), reported whatever it shows; identical page output with targeted updates on and off (a differential test over every client-view golden); an off switch, as every optimization has. Nothing is called faster before the benchmark says so |
+| 12.3 | Rules on view state (`where`, [ADR 0128](adr/0128-contracts.md) section 5a, slice K5) | ADR 0128 K5's done-when, after K1–K3 |
 
 ## Order
 
 B0 first, then B1 and B2 (the trials' sharpest problems), B3, B4, B5,
 then B6, whose ADRs can be drafted while B1–B5 land. B7 comes in the
-batch after batch 6, starting with 7.1, 7.2 and 7.3.
+batch after batch 6, starting with 7.1, 7.2 and 7.3. B9's numbers name items, not an order. It is built in layers, each
+needing the one before: (1) decimals (9.1), transaction effects (9.2),
+streaming file reads and dates and calendars (9.9, moved earlier after
+a sixth review: interest, payments and reconciliation all need value
+and settlement dates); (2) formats: std.xml, `std.encoding` (9.14);
+(3) security: sensitive data (9.5), TLS and certificates (9.12);
+(4) domain types: money (9.3, after B8.2);
+(5) integration: ISO 20022 and protocol packages (9.4, 9.11);
+(6) operations: ledger, reconciliation, audit (9.6–9.8, 9.15);
+(7) workflows and risk analytics (9.10, 9.13). B10 runs beside B9: 10.1 and 10.4 first, since they
+need no language change; 10.6 with 9.2's effect classes; 10.5 before 1.0; 10.7 (ADR 0129) C0 and C1 any time, C2 before ADR 0128's contracts remove checks. B11 any time: it changes no semantics. B12: 12.1's U1–U5 first, then 12.2 and the freeze (U6); 12.3 after ADR 0128 K3. The compiler work each
+layer needs is listed in
+[research/banking-language-gaps.md](research/banking-language-gaps.md).

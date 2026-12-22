@@ -115,7 +115,9 @@ impl Checker<'_> {
         let fails = self.sigs[cx.index].errs.is_some();
         if fails && matches!(v.ty, Ty::Record(_) | Ty::Sum(_)) && v.ty != ret && Some(&v.ty) != inner_opt(&ret) {
             let ty = v.ty.clone();
-            self.allow_error(cx, &ty, e.span);
+            if !self.raised_value_refused(cx, &ty, e.span, tail) {
+                self.allow_error(cx, &ty, e.span);
+            }
             return HStmtKind::Raise(v);
         }
         if ret == Ty::Unit && tail {
@@ -128,6 +130,36 @@ impl Checker<'_> {
         let name = self.fn_names[cx.index].clone();
         let v = self.fit(v, &ret, e.span, || format!("`{name}` returns {}", ret.name()));
         HStmtKind::Return(Some(v))
+    }
+
+    /// A record or sum value returned from a function that can fail, or on
+    /// its last line, is raised as its error. When the function can't fail
+    /// with it, says so in those terms, since the value may not have been
+    /// meant as an error at all; true when it reported.
+    fn raised_value_refused(&mut self, cx: &FnCx, err: &Ty, span: Span, tail: bool) -> bool {
+        if cx.lambda_errs.last().is_some_and(|e| e.is_some()) {
+            return false; // a lambda's own report
+        }
+        let sig = &self.sigs[cx.index];
+        let Some(set) = &sig.errs else { return false };
+        if sig.infer || set.contains(err) {
+            return false;
+        }
+        let mut all = set.clone();
+        all.push(err.clone());
+        generic::canonical_errors(&mut all);
+        let (fname, t, all) = (self.fn_names[cx.index].clone(), err.name(), Ty::Errs(all).name());
+        if sig.ret == Ty::Unit {
+            let (what, instead) = if tail { ("a {t} on its last line", "keep the value as a statement with `_ = …`") } else { ("the {t} it returns", "write `return` alone") };
+            let what = what.replace("{t}", &t);
+            self.err(span, format!("`{fname}` returns nothing, so {what} is raised as its error, and `{fname}` can't fail with {t}"),
+                format!("{instead}, or raise it on purpose: add it, `fails {all}`, and write `fail …`"));
+        } else {
+            let ret = sig.ret.name();
+            self.err(span, format!("a {t} returned from `{fname}`, which returns {ret} and can fail, is raised as its error, and `{fname}` can't fail with {t}"),
+                format!("return {ret} instead, or add it: `-> {ret} fails {all}`"));
+        }
+        true
     }
 
     /// `x?`

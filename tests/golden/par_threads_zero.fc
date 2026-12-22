@@ -1,0 +1,11 @@
+import std.par
+
+# `threads:` must be 1 or more: 0 panics where the call is, as `chunk: 0`
+# does for a map.
+
+fn main() {
+    xs = [1, 2, 3]
+    print(par.map(xs, x => x + 1, chunk: 1, threads: 3))
+    n = xs.count() - 3
+    print(par.map(xs, x => x + 1, threads: n))
+}

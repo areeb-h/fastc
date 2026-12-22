@@ -48,6 +48,6 @@ fn main() {
     print(xs.map(x => match x {
         -1 => "minus one"
         _ => "other"
-        }).filter(it != "other").count())
+    }).filter(it != "other").count())
     print(twice(1, x => walk(x, y => y + x)))
 }

@@ -119,6 +119,28 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
   it, and when no descriptor is left, `std.net` accepts and closes the
   waiting connection with one held in reserve rather than leave the
   listener readable.
+- **Buffer budget (amended 2026-12-21):** a worker holds at most 64 MiB
+  (`FASTC_HTTP_BUFFER_BUDGET` in `std/http.c`) of requests read but not
+  yet answered and answers not yet sent, for all its connections
+  together; each connection alone stays within the limits above. Past
+  the budget, a connection with more to read is answered 503 with
+  `retry-after: 1` and closed (after the answer a waiting handler owes
+  it). A worker serves at most 65,536 connections
+  (`FASTC_HTTP_CONNECTION_CEILING`), or its descriptor limit less 64
+  where that is lower. What is left of a connection's input after a
+  request, and of its output after a partial write, is counted with all
+  the storage it keeps; once less than half of that storage is left,
+  the rest is copied out and the storage freed, so each byte is copied
+  at most once for each halving. The request of a handler that has
+  suspended (ADR 0107) is counted with the storage it was read from
+  until the handler answers or is cancelled. The budget is shared by
+  all connections, so while it is held, other clients' requests are
+  answered 503 as well; to bound how long that lasts, while more than
+  half of it is held, a partial request the worker is waiting to read
+  (it owes the connection no answer and holds no complete request of
+  it) that makes no progress for 1 s, or arrives at under 64 KiB/s on
+  average once the worker has waited 2 s for it, is dropped, in
+  addition to the usual 10 s stall and 30 s request limits.
 - **Errors on one connection close that connection** and never fail
   `serve`. `serve` fails only when the listener or poller does.
 - **`serve` runs until the process ends.** `serve_count` returns after

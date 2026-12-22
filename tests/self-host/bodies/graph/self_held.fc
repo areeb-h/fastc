@@ -1,0 +1,11 @@
+# A type holding itself through a generic type's field, in a module
+# graph (ADR 0097 section 26): the same message as in one file.
+import lib.conform
+
+type Box[T](v: T)
+
+type Chain(next: Box[Chain])
+
+fn main() {
+    print(conform.Plain(n: 1).n)
+}

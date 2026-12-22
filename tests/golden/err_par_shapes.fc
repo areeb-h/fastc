@@ -8,7 +8,10 @@ fn main() {
     print(par.map(xs, nothing))
     print(par.sum(["a"]))
     print(par.reduce(xs, 0, (a, b) => a > b))
-    print(par.map(xs, x => x, chunk: 2))
-    print(par.sum(xs, xs))
+    print(par.sum(xs, chunk: 2))
+    print(par.sum(xs, 1, 2))
+    print(par.map(xs, x => x, 2, chunk: 3))
+    print(par.reduce(xs, 0, (a, b) => a + b, 2, 4, threads: 1))
     print(par.map(7, x => x))
+    print(par.tabulate(3, i => i, threads: 1, threads: 2))
 }

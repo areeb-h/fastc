@@ -1,0 +1,21 @@
+# `uuid.parse_urn` gives its error for any text, whatever characters
+# its first nine bytes hold.
+import std.uuid
+
+fn main() {
+    for t in [
+        "urn:uuid:123e4567-e89b-12d3-a456-426614174000",
+        "URN:UUID:123E4567-E89B-12D3-A456-426614174000",
+        "urn:uuidé23e4567-e89b-12d3-a456-426614174000",
+        "ééééééééééééééééééééééa",
+        "urn:uui€123e4567-e89b-12d3-a456-42661417400",
+        "urn:uuid:123e4567-e89b-12d3-a456-4266141740é",
+        "urn:uuid:éééééééééééééééééé"
+    ] {
+        u = uuid.parse_urn(t) catch e {
+            print("error {e}")
+            continue
+        }
+        print(u)
+    }
+}

@@ -250,12 +250,12 @@ fn build_cached_partitions(root: &str, entry: &str, mode: super::Mode, out: &Pat
         }
     })?;
     let report = |e: std::io::Error| { eprintln!("error: partition output: {e}"); 1 };
-    let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    std::fs::create_dir_all(parent).map_err(report)?;
-    let stage = super::NativeStage::new(parent).map_err(report)?;
+    let parent = super::output_path::stage_parent(out);
+    std::fs::create_dir_all(&parent).map_err(report)?;
+    let stage = super::NativeStage::new(&parent).map_err(report)?;
     let artifact = stage.path.join("artifact");
     std::fs::copy(binary, &artifact).map_err(report)?;
-    std::fs::rename(artifact, out).map_err(report)
+    super::output_path::publish(&artifact, out).map_err(report)
 }
 
 fn link_partitions(units: &[String], mode: super::Mode, out: &Path) -> Result<(), i32> {
@@ -301,9 +301,9 @@ fn link_partitions(units: &[String], mode: super::Mode, out: &Path) -> Result<()
     for (index, path) in compiled.into_iter().flatten() { slots[index] = Some(path); }
     for slot in slots { objects.push(slot.ok_or(1)?); }
     super::timing("partition_objects", started);
-    let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    std::fs::create_dir_all(parent).map_err(report)?;
-    let stage = super::NativeStage::new(parent).map_err(report)?;
+    let parent = super::output_path::stage_parent(out);
+    std::fs::create_dir_all(&parent).map_err(report)?;
+    let stage = super::NativeStage::new(&parent).map_err(report)?;
     let artifact = stage.path.join("artifact");
     let mut cmd = std::process::Command::new(super::cc());
     cmd.args(super::cflags(mode));
@@ -327,7 +327,7 @@ fn link_partitions(units: &[String], mode: super::Mode, out: &Path) -> Result<()
         return Err(1);
     }
     super::timing("partition_link", started);
-    std::fs::rename(artifact, out).map_err(report)
+    super::output_path::publish(&artifact, out).map_err(report)
 }
 
 fn frontend(root: &str, entry: &str) -> Result<ModuleProgram, i32> {

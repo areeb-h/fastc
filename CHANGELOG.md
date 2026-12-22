@@ -2,8 +2,43 @@
 
 ## Unreleased
 
+### Added: `chunk:` and `threads:` for std.par (ADR 0117 amendment, experimental)
+
+- Every std.par call takes `threads: t`, to use at most t threads for
+  that call (the calling thread included): `par.map(xs, f, threads: 3)`
+  for a memory-bound pass that is slower on every core. Below 1 panics
+  where the call is; more than the pool has uses them all.
+- `par.map`, `par.map_indexed` and `par.tabulate` take `chunk: c`, the
+  fewest elements per piece of work, as `reduce` and `map_reduce` did.
+  With `chunk:`, a call splits once it has two pieces rather than at
+  8,192 elements, so `par.tabulate(2000, i => simulate(i), chunk: 1)`
+  spreads 2,000 slow elements over every thread; before, it ran on one.
+  A reduction's `chunk:` also sets its cutoff to two leaves now.
+- Neither changes a result: a map's output, and a reduction's tree, are
+  the same at every value and every thread count.
+
 ### Fixed
 
+- `fastc build -o PATH`, `fastc build-modules … -o PATH` and the `fastc ui`
+  outputs write into an existing device, FIFO or socket (`-o /dev/null`)
+  instead of renaming a new file over it, and stage the output in the
+  temporary directory rather than beside it. Before, with root's rights,
+  `-o /dev/null` replaced `/dev/null` with an ordinary file, and without
+  them it failed to create its stage in `/dev`. A new or regular file is
+  still replaced atomically, and a symlink is still replaced.
+- `fastc fmt` puts a line that closes a block or list inside a call and
+  goes on (`}, 5)`, `], b)`) level with the line that opened it; it
+  indented it one level deeper before. Seven golden tests are
+  reformatted accordingly.
+- A record or sum value on the last line of a function that can fail, or
+  returned from one, is raised as its error; when the function can't fail
+  with its type (`fn main() fails TimeError { … parse(text) catch e { …; t } }`),
+  the error now says so, and that `_ = …` keeps it a statement, instead
+  of only "`main` can't fail with Time".
+- `fastc docs array --json --signatures` writes the element type as `T`
+  (`filter(predicate: fn(T) -> bool) -> [T]`) and lists `sort` and
+  `flatten` with what they need of `T`; it wrote `bool` in its place
+  before. `sort` returns `nothing`, as the other in-place methods say.
 - std.io's error variants (experimental) are `InputInvalidLimit`,
   `InputTooLarge` and `InputInvalidUtf8`; 0.2.12 named two of them
   `InputInputInvalidLimit` and `InputInputInvalidUtf8` by mistake. A

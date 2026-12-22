@@ -1,0 +1,427 @@
+# Function values reading two others each double in size: the 13th
+# pair, f12 and g12, holds more than 10000 values, and those after it.
+fn main() {
+    b = 5
+    f0: fn(int) -> int = x0 => x0 + b
+    g0: fn(int) -> int = x0 => x0 - b
+    f1: fn(int, int) -> int = (x0, x1) => f0(x0) + g0(x0)
+    g1: fn(int, int) -> int = (x0, x1) => f0(x0) - g0(x0)
+    f2: fn(int, int, int) -> int = (x0, x1, x2) => f1(x0, x0) + g1(x0, x0)
+    g2: fn(int, int, int) -> int = (x0, x1, x2) => f1(x0, x0) - g1(x0, x0)
+    f3: fn(int, int, int, int) -> int = (x0, x1, x2, x3) => f2(x0, x0, x0) + g2(x0, x0, x0)
+    g3: fn(int, int, int, int) -> int = (x0, x1, x2, x3) => f2(x0, x0, x0) - g2(x0, x0, x0)
+    f4: fn(
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4) => f3(x0, x0, x0, x0) + g3(x0, x0, x0, x0)
+    g4: fn(
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4) => f3(x0, x0, x0, x0) - g3(x0, x0, x0, x0)
+    f5: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5) => f4(x0, x0, x0, x0, x0) + g4(x0, x0, x0, x0, x0)
+    g5: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5) => f4(x0, x0, x0, x0, x0) - g4(x0, x0, x0, x0, x0)
+    f6: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6) => f5(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) + g5(x0, x0, x0, x0, x0, x0)
+    g6: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6) => f5(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) - g5(x0, x0, x0, x0, x0, x0)
+    f7: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7) => f6(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) + g6(x0, x0, x0, x0, x0, x0, x0)
+    g7: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7) => f6(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) - g6(x0, x0, x0, x0, x0, x0, x0)
+    f8: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8) => f7(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) + g7(x0, x0, x0, x0, x0, x0, x0, x0)
+    g8: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8) => f7(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) - g7(x0, x0, x0, x0, x0, x0, x0, x0)
+    f9: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9) => f8(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) + g8(x0, x0, x0, x0, x0, x0, x0, x0, x0)
+    g9: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9) => f8(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) - g8(x0, x0, x0, x0, x0, x0, x0, x0, x0)
+    f10: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10) => f9(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) + g9(x0, x0, x0, x0, x0, x0, x0, x0, x0, x0)
+    g10: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10) => f9(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) - g9(x0, x0, x0, x0, x0, x0, x0, x0, x0, x0)
+    f11: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11) => f10(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) + g10(x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0)
+    g11: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11) => f10(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) - g10(x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0)
+    f12: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12) => f11(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) + g11(x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0)
+    g12: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12) => f11(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) - g11(x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0)
+    f13: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13) => f12(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) + g12(x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0)
+    g13: fn(
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int
+    ) -> int = (x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13) => f12(
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0,
+        x0
+    ) - g12(x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0, x0)
+    print(f13(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1) + g13(
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+    ))
+}

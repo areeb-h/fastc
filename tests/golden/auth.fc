@@ -28,7 +28,7 @@ fn main() fails CryptoError {
     print(unsign(key, signed, purpose: "reset"), unsign([
         new_key(),
         key
-        ], signed, purpose: "session"), unsign([new_key()], signed, purpose: "session"))
+    ], signed, purpose: "session"), unsign([new_key()], signed, purpose: "session"))
     restored = key_of(key_text(key)) catch e => panic(e.message)
     print(unsign(restored, signed, purpose: "session"), key_text(key).byte_count())
     for text in ["short", "c2hvcnQ", "!!!!"] {

@@ -1,0 +1,10 @@
+error: `b` is used at line 6 after it was freed at line 10
+error: `b` is freed at line 19 after it was already freed at line 18
+error: `b` still holds a block when its scope ends, at line 28: it would never be freed
+error: `b` still holds a block when its scope ends, at line 36: it would never be freed
+error: `b` still holds a block when its scope ends, at line 45: it would never be freed
+error: `b` may still hold a block when its scope ends, at line 54: it is freed at line 51 on some paths only
+error: `b` still holds a block when `?` passes an error on, at line 67: it would never be freed
+help: a block can't be used once it is freed or handed on
+help: a block is used up once: free it, return it or hand it on on one path only
+(no other errors)

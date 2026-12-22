@@ -820,10 +820,12 @@ void fc_arr_truncate(FcArr **slot, i64 n, const char *f, int l) {
 
 bool fc_val_eq(const FcType *t, const void *a, const void *b) {
     switch (t->kind) {
-    case FC_T_INT:   return *(const i64 *)a == *(const i64 *)b;
+    /* Read through their bytes: a field of a `layout(packed)` record
+     * may be misaligned. */
+    case FC_T_INT:   { i64 x, y; memcpy(&x, a, sizeof x); memcpy(&y, b, sizeof y); return x == y; }
     case FC_T_FIXED: return memcmp(a, b, t->size) == 0;
-    case FC_T_FLOAT: return *(const f64 *)a == *(const f64 *)b;
-    case FC_T_BOOL:  return *(const bool *)a == *(const bool *)b;
+    case FC_T_FLOAT: { f64 x, y; memcpy(&x, a, sizeof x); memcpy(&y, b, sizeof y); return x == y; }
+    case FC_T_BOOL:  { bool x, y; memcpy(&x, a, sizeof x); memcpy(&y, b, sizeof y); return x == y; }
     case FC_T_STR:   return fc_str_eq(*(FcStr *const *)a, *(FcStr *const *)b);
     case FC_T_ARR:   return fc_arr_eq(*(FcArr *const *)a, *(FcArr *const *)b);
     case FC_T_MAP:   return fc_map_eq(*(FcMap *const *)a, *(FcMap *const *)b);

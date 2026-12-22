@@ -1,0 +1,59 @@
+# ADR 0067 O6: a lambda's body can make a block, use it and free it on
+# every path, once for each element.
+import std.memory
+
+fn main() {
+    xs = [1, 2, 3]
+    ys = xs.map((x) => match x {
+        _ => {
+            mut b = memory.alloc(int, 4)
+            b[0] = x * 10
+            v = b[0]
+            memory.free(b)
+            v
+        }
+    })
+    print(ys)
+    n = xs.reduce(0, (acc, x) => match x {
+        _ => {
+            b = memory.alloc(int, x)
+            c = b.count()
+            memory.free(b)
+            acc + c
+        }
+    })
+    print(n)
+    nested = xs.map((x) => [x, x + 1].map((y) => match y {
+        _ => {
+            b = memory.alloc(int, y)
+            c = b.count()
+            memory.free(b)
+            c
+        }
+    }))
+    print(nested)
+    print(caught(1), caught(0))
+}
+
+type Failure = Bad
+
+fn failing(ok: bool) -> int fails Failure {
+    if ok {
+        return 1
+    }
+    fail Bad
+}
+
+# A block made in a failing lambda is freed before `?` can pass an error on.
+fn caught(n: int) -> int {
+    f: fn(int) -> int fails Failure = (x) => match x {
+        _ => {
+            b = memory.alloc(int, 4)
+            got = failing(x > 0) catch _ => -1
+            memory.free(b)
+            v = failing(got > 0)?
+            v
+        }
+    }
+    return f(n) catch -2
+}

@@ -1,0 +1,17 @@
+id=abc; Path=/; SameSite=Lax; Secure; HttpOnly
+refused
+refused
+refused
+refused
+refused
+refused
+refused
+refused
+refused
+refused
+refused
+refused
+id="quoted-ok"; Path=/; SameSite=Lax; Secure; HttpOnly
+refused
+id=eyJ0eXAi.Zm9v-_=~!#$%&'()*+/:<>?@[]^`{|}; Path=/; SameSite=Lax; Secure; HttpOnly
+id=; Path=/; SameSite=Lax; Secure; HttpOnly

@@ -14,8 +14,8 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, plainly_ordered, unify, unify_errs, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out}
+import check.types.{Types, TK, plainly_ordered, unify, unify_errs, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help}
 import check.graph.{Scopes}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -200,7 +200,12 @@ type B(
     stmt_end: int,
     wild: int,
     # lib.rs's `grew`: an inferred error set grew in this round.
-    grew: bool
+    grew: bool,
+    # types.rs's `Sizes.seen`: the parts of the types of every value this
+    # round has checked.
+    parts_seen: int,
+    # slots.rs's `Slots`, for the values checked.
+    slots: SlotMemo = slot_memo()
 )
 
 # A lambda's errors (lib.rs's `LambdaErrs`): `on` when its function
@@ -895,6 +900,20 @@ fn let_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
         mut c = b.c
         declared = resolve_type(c, t, tnode)
         b.c = c
+        # One whose values would be too large is refused, and so is the
+        # variable, with nothing more said of its value.
+        tn = node(b, tnode)
+        if b_too_large(b, t, declared, tn.start, tn.end) {
+            report(
+                b,
+                tn.start,
+                tn.end,
+                "a value of this type is too large: {value_too_large_message()}",
+                value_too_large_help()
+            )
+            declare_broken(b, nm, n.a, n.b)
+            return -1
+        }
     }
     if lookup(b, nm) >= 0 {
         report(
@@ -2168,7 +2187,9 @@ fn returned(b: mut B, t: mut Types, id: int, tail: bool, ln: int) -> int {
     vk = kind(t, vt)
     opt_of_v = kind(t, b.ret) == KOpt and kid(t, b.ret, 0) == vt
     if b.col.sigs[b.index].fails and (vk == KRecord or vk == KSum) and vt != b.ret and not opt_of_v {
-        allow_error(b, t, vt, n.start, n.end)
+        if not raised_value_refused(b, t, vt, n.start, n.end, tail) {
+            allow_error(b, t, vt, n.start, n.end)
+        }
         return stmt_node(b, SRaise, 0, 0, ln, [v])
     }
     if b.ret == t_unit() and tail {
@@ -2515,12 +2536,72 @@ fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     v
 }
 
+# types.rs's `TYPE_PARTS_LIMIT`: the most parts a value's type may have.
+fn type_parts_limit() -> int = 10000
+
+# types.rs's `PROGRAM_TYPE_PARTS`: the most parts the types of all the
+# values one round checks may have together.
+fn program_type_parts() -> int = 1000000
+
+# `value_too_large` with the memo carried from the declarations (`slots`).
+fn b_too_large(b: mut B, t: Types, ty: int, start: int, end: int) -> bool {
+    types = b.col.types
+    mut memo = b.slots
+    b.slots = slot_memo()
+    large = value_too_large(t, types, memo, ty)
+    slot_note_stopped(memo, start, end)
+    b.slots = memo
+    large
+}
+
 # expr.rs's `expr_any`: a value, or the result of a call that can fail
 # (for `?` and `catch`). Function values hoisted while checking it are
-# bound first.
+# bound first. Past the round's budget for types, nothing more is
+# checked.
 fn expr_any(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    if b.parts_seen > program_type_parts() {
+        return broken(b)
+    }
     mark = b.hoisted.count()
     v = expr_unhoisted(b, t, id, expected)
+    vt = ty_of(b, v)
+    size = parts_upto(t, vt, type_parts_limit())
+    n = node(b, id)
+    if size > type_parts_limit() {
+        b.hoisted.truncate(mark)
+        report(
+            b,
+            n.start,
+            n.end,
+            "this value's type is too large: it has more than {type_parts_limit()} parts",
+            "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array"
+        )
+        return broken(b)
+    }
+    if b_too_large(b, t, vt, n.start, n.end) {
+        b.hoisted.truncate(mark)
+        report(
+            b,
+            n.start,
+            n.end,
+            "this value is too large: {value_too_large_message()}",
+            value_too_large_help()
+        )
+        return broken(b)
+    }
+    before = b.parts_seen
+    b.parts_seen += size
+    if before <= program_type_parts() and b.parts_seen > program_type_parts() {
+        b.hoisted.truncate(mark)
+        report(
+            b,
+            n.start,
+            n.end,
+            "this program's values have too large types: together more than {program_type_parts()} parts",
+            "name large tuple types with record types, `type Pair(a: …, b: …)`: a value holds its type whole each time it is used"
+        )
+        return broken(b)
+    }
     if b.hoisted.count() == mark {
         return v
     }
@@ -7366,12 +7447,13 @@ fn rounds(
 ) -> (Bodies, C) {
     mut b = B(
         c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [], par_lambdas: [], lambda_errs: [], hoisted: [], instances: [],
-        index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0, grew: false
+        index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0, grew: false, parts_seen: 0, slots: c.slots
     )
     baseline = b.c.diags.count()
     mut fns: [HFn] = []
     while true {
         b.grew = false
+        b.parts_seen = 0
         b.c.diags.truncate(baseline)
         b.c.diag_modules.truncate(baseline)
         b.nodes = []
@@ -7397,6 +7479,14 @@ fn rounds(
             break
         }
     }
+    # slots.rs's `refuse_stopped`: past the rounds, whose diagnostics
+    # stand.
+    mut memo = b.slots
+    b.slots = slot_memo()
+    if slot_take_stopped(memo) {
+        report(b, memo.stop_start, memo.stop_end, slot_stopped_message(), slot_stopped_help())
+    }
+    b.slots = memo
     (
         Bodies(
             fns: fns,
@@ -7913,26 +8003,36 @@ fn par_call(
         "Reduce" => "par.reduce"
         _ => "par.map_reduce"
     }
-    reduction = op == "Reduce" or op == "MapReduce"
     usage = match op {
-        "Map" => "`par.map(xs, x => …)`"
-        "MapIndexed" => "`par.map_indexed(xs, (i, x) => …)`"
-        "Tabulate" => "`par.tabulate(n, i => …)`"
-        "Sum" => "`par.sum(xs)`"
-        "Reduce" => "`par.reduce(xs, identity, (a, b) => …)`, with `chunk: n` to set the leaf size"
-        _ => "`par.map_reduce(xs, identity, x => …, (a, b) => …)`, with `chunk: n` to set the leaf size"
+        "Map" => "`par.map(xs, x => …)`, with `chunk: n` for at least n elements per piece and `threads: t` for at most t threads"
+        "MapIndexed" => "`par.map_indexed(xs, (i, x) => …)`, with `chunk: n` for at least n elements per piece and `threads: t` for at most t threads"
+        "Tabulate" => "`par.tabulate(n, i => …)`, with `chunk: c` for at least c indexes per piece and `threads: t` for at most t threads"
+        "Sum" => "`par.sum(xs)`, with `threads: t` for at most t threads"
+        "Reduce" => "`par.reduce(xs, identity, (a, b) => …)`, with `chunk: n` to set the leaf size and `threads: t` for at most t threads"
+        _ => "`par.map_reduce(xs, identity, x => …, (a, b) => …)`, with `chunk: n` to set the leaf size and `threads: t` for at most t threads"
     }
     if recv >= 0 {
         report(b, start, end, "`{nm}` isn't a method", "call it as {usage}")
         return broken(b)
     }
     mut positional = args
+    # `chunk:` (every function but `par.sum`) and `threads:`, named or
+    # after the positional arguments, in that order.
+    chunked = op != "Sum"
     mut chunk = -1
+    mut threads = -1
     for a in named {
-        if reduction and a.label == "chunk" and chunk < 0 {
+        if chunked and a.label == "chunk" and chunk < 0 {
             chunk = a.value
+        } else if a.label == "threads" and threads < 0 {
+            threads = a.value
+        } else if (chunked and a.label == "chunk") or a.label == "threads" {
+            report(b, a.start, a.end, "`{nm}`'s `{a.label}:` is given twice", "call it as {usage}")
+            par_unchecked(b, t, positional, named)
+            return broken(b)
         } else {
             report(b, a.start, a.end, "`{nm}` takes no `{a.label}:` argument", "call it as {usage}")
+            par_unchecked(b, t, positional, named)
             return broken(b)
         }
     }
@@ -7942,18 +8042,54 @@ fn par_call(
         "MapReduce" => 4
         _ => 2
     }
-    if reduction and chunk < 0 and positional.count() == takes + 1 {
-        chunk = positional.pop()
+    extra = if positional.count() > takes then positional.count() - takes else 0
+    optional = if chunked then 2 else 1
+    if extra > 0 and extra <= optional {
+        rest = positional[takes..]
+        positional = positional[..takes]
+        for k in 0..rest.count() {
+            e = rest[k]
+            if chunked and k == 0 {
+                if chunk >= 0 {
+                    en = node(b, e)
+                    report(
+                        b,
+                        en.start,
+                        en.end,
+                        "`{nm}`'s `chunk:` is given twice",
+                        "call it as {usage}"
+                    )
+                    par_unchecked(b, t, positional, named)
+                    return broken(b)
+                }
+                chunk = e
+            } else {
+                if threads >= 0 {
+                    en = node(b, e)
+                    report(
+                        b,
+                        en.start,
+                        en.end,
+                        "`{nm}`'s `threads:` is given twice",
+                        "call it as {usage}"
+                    )
+                    par_unchecked(b, t, positional, named)
+                    return broken(b)
+                }
+                threads = e
+            }
+        }
     }
     if positional.count() != takes {
         for a in positional {
             expr(b, t, a, -1)
         }
+        also = if chunked then ", `chunk:` and `threads:`" else " and `threads:`"
         report(
             b,
             start,
             end,
-            "`{nm}` takes {takes} argument{if takes == 1 then "" else "s"}, but {positional.count()} were given",
+            "`{nm}` takes {takes} argument{if takes == 1 then "" else "s"}{also}, but {positional.count()} were given",
             "call it as {usage}"
         )
         return broken(b)
@@ -8034,13 +8170,18 @@ fn par_call(
         hargs.push(combine)
         ty = acc
     }
-    if reduction {
-        opt = opt_of(t, t_int())
-        if chunk >= 0 {
-            cn = node(b, chunk)
-            v = expr(b, t, chunk, t_int())
-            fitted = fit(b, t, v, t_int(), cn.start, cn.end, "`{nm}`'s `chunk:`")
-            hargs.push(mk(b, XSome, opt, 0, 0, 0, 0, [fitted]))
+    opt = opt_of(t, t_int())
+    for (given, what) in [(chunk, "chunk"), (threads, "threads")] {
+        if given >= 0 {
+            # An `int?` passes as it is: `none` is the default.
+            cn = node(b, given)
+            v = expr(b, t, given, t_int())
+            if ty_of(b, v) == opt {
+                hargs.push(v)
+            } else {
+                fitted = fit(b, t, v, t_int(), cn.start, cn.end, "`{nm}`'s `{what}:`")
+                hargs.push(mk(b, XSome, opt, 0, 0, 0, 0, [fitted]))
+            }
         } else {
             hargs.push(leaf(b, XNone, opt, 0))
         }
@@ -8050,6 +8191,20 @@ fn par_call(
     }
     result = if errs.count() == 0 then ty else fail_of(t, ty, errs)
     mk(b, XBuiltin, result, builtin("Par({op})"), 0, 0, 0, hargs)
+}
+
+# par.rs's `par_unchecked`: after a refused argument, the call's other
+# arguments checked, so the variables they read aren't reported unused
+# as well. A lambda's type comes from the call, refused here.
+fn par_unchecked(b: mut B, t: mut Types, positional: [int], named: [NamedArg]) {
+    for a in positional {
+        if node(b, a).kind != Lambda {
+            expr(b, t, a, -1)
+        }
+    }
+    for a in named {
+        expr(b, t, a.value, -1)
+    }
 }
 
 type NoWork(why: str)
@@ -8068,9 +8223,30 @@ fn par_work(
     an = node(b, arg)
     mut f = -1
     if an.kind == Lambda {
+        given = an.count - 1
+        fits = given == params.count()
+        if not fits {
+            n = params.count()
+            report(
+                b,
+                an.start,
+                an.end,
+                "`{nm}` takes a function of {n} parameter{if n == 1 then "" else "s"}, but this one has {given}",
+                ""
+            )
+        }
+        # A lambda of the wrong size is still checked, its parameters of
+        # no known type.
+        mut unknown: [int] = []
+        for _ in 0..given {
+            unknown.push(t_error())
+        }
         b.par_lambdas.push(b.locals.count())
-        f = open_lambda(b, t, arg, params)
+        f = open_lambda(b, t, arg, if fits then params else unknown)
         b.par_lambdas.pop()
+        if not fits {
+            fail NoWork(why: "size")
+        }
         if f < 0 {
             fail NoWork(why: "lambda")
         }
@@ -9507,6 +9683,53 @@ fn allow_error(b: mut B, t: mut Types, err: int, start: int, end: int) -> bool {
         "add it: `{ok}fails {listed}`, or handle it here with `catch`"
     )
     false
+}
+
+# fail.rs's `raised_value_refused`: a record or sum value returned from a
+# function that can fail, or on its last line, is raised as its error.
+# When the function can't fail with it, says so in those terms; true when
+# it reported.
+fn raised_value_refused(
+    b: mut B,
+    t: mut Types,
+    err: int,
+    start: int,
+    end: int,
+    tail: bool
+) -> bool {
+    if failing_lambda(b) {
+        return false
+    }
+    sig = b.col.sigs[b.index]
+    if not sig.fails or sig.infer or err in sig.errs {
+        return false
+    }
+    mut all = sig.errs
+    all.push(err)
+    listed = errs_name(t, canonical_errors(t, all))
+    fname = b.col.fns[b.index].name
+    e = name(t, err)
+    if sig.ret == t_unit() {
+        what = if tail then "a {e} on its last line" else "the {e} it returns"
+        instead = if tail then "keep the value as a statement with `_ = …`" else "write `return` alone"
+        report(
+            b,
+            start,
+            end,
+            "`{fname}` returns nothing, so {what} is raised as its error, and `{fname}` can't fail with {e}",
+            "{instead}, or raise it on purpose: add it, `fails {listed}`, and write `fail …`"
+        )
+    } else {
+        r = name(t, sig.ret)
+        report(
+            b,
+            start,
+            end,
+            "a {e} returned from `{fname}`, which returns {r} and can fail, is raised as its error, and `{fname}` can't fail with {e}",
+            "return {r} instead, or add it: `-> {r} fails {listed}`"
+        )
+    }
+    true
 }
 
 # fail.rs's `failed`: `fail e`.

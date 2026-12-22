@@ -24,3 +24,11 @@ _.Dot
         _ => 1.0
     }
 }
+%% pat
+Shape.Circle(r)
+%% pat
+Shape.
+%% pat
+Shape.(r)
+%% pat
+Shape.match

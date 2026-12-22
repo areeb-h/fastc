@@ -31,26 +31,36 @@ impl Checker<'_> {
             _ => ParOp::MapReduce,
         };
         let name = op.name();
-        let reduction = matches!(op, ParOp::Reduce | ParOp::MapReduce);
         let usage = match op {
-            ParOp::Map => "`par.map(xs, x => …)`",
-            ParOp::MapIndexed => "`par.map_indexed(xs, (i, x) => …)`",
-            ParOp::Tabulate => "`par.tabulate(n, i => …)`",
-            ParOp::Sum => "`par.sum(xs)`",
-            ParOp::Reduce => "`par.reduce(xs, identity, (a, b) => …)`, with `chunk: n` to set the leaf size",
-            ParOp::MapReduce => "`par.map_reduce(xs, identity, x => …, (a, b) => …)`, with `chunk: n` to set the leaf size",
+            ParOp::Map => "`par.map(xs, x => …)`, with `chunk: n` for at least n elements per piece and `threads: t` for at most t threads",
+            ParOp::MapIndexed => "`par.map_indexed(xs, (i, x) => …)`, with `chunk: n` for at least n elements per piece and `threads: t` for at most t threads",
+            ParOp::Tabulate => "`par.tabulate(n, i => …)`, with `chunk: c` for at least c indexes per piece and `threads: t` for at most t threads",
+            ParOp::Sum => "`par.sum(xs)`, with `threads: t` for at most t threads",
+            ParOp::Reduce => "`par.reduce(xs, identity, (a, b) => …)`, with `chunk: n` to set the leaf size and `threads: t` for at most t threads",
+            ParOp::MapReduce => "`par.map_reduce(xs, identity, x => …, (a, b) => …)`, with `chunk: n` to set the leaf size and `threads: t` for at most t threads",
         };
         let mut positional: Vec<&Expr> = given.positional.clone();
         if recv.is_some() {
             self.err(span, format!("`{name}` isn't a method"), format!("call it as {usage}"));
             return err;
         }
+        // `chunk:` (every function but `par.sum`) and `threads:`, named or
+        // after the positional arguments, in that order.
+        let chunked = op != ParOp::Sum;
         let mut chunk: Option<&Expr> = None;
+        let mut threads: Option<&Expr> = None;
         for n in &given.named {
-            if reduction && n.label == "chunk" && chunk.is_none() {
+            if chunked && n.label == "chunk" && chunk.is_none() {
                 chunk = Some(n.value);
+            } else if n.label == "threads" && threads.is_none() {
+                threads = Some(n.value);
+            } else if (chunked && n.label == "chunk") || n.label == "threads" {
+                self.err(n.span, format!("`{name}`'s `{}:` is given twice", n.label), format!("call it as {usage}"));
+                self.par_unchecked(cx, &positional, given);
+                return err;
             } else {
                 self.err(n.span, format!("`{name}` takes no `{}:` argument", n.label), format!("call it as {usage}"));
+                self.par_unchecked(cx, &positional, given);
                 return err;
             }
         }
@@ -60,14 +70,26 @@ impl Checker<'_> {
             ParOp::Reduce => 3,
             ParOp::MapReduce => 4,
         };
-        if reduction && chunk.is_none() && positional.len() == takes + 1 {
-            chunk = positional.pop();
+        let extra = positional.len().saturating_sub(takes);
+        let optional = if chunked { 2 } else { 1 };
+        if extra > 0 && extra <= optional {
+            let rest = positional.split_off(takes);
+            for (k, e) in rest.into_iter().enumerate() {
+                let (slot, what) = if chunked && k == 0 { (&mut chunk, "chunk") } else { (&mut threads, "threads") };
+                if slot.is_some() {
+                    self.err(e.span, format!("`{name}`'s `{what}:` is given twice"), format!("call it as {usage}"));
+                    self.par_unchecked(cx, &positional, given);
+                    return err;
+                }
+                *slot = Some(e);
+            }
         }
         if positional.len() != takes {
             for a in &positional {
                 self.expr(cx, a, None);
             }
-            self.err(span, format!("`{name}` takes {takes} argument{}, but {} were given", if takes == 1 { "" } else { "s" }, positional.len()),
+            let then = if chunked { ", `chunk:` and `threads:`" } else { " and `threads:`" };
+            self.err(span, format!("`{name}` takes {takes} argument{}{then}, but {} were given", if takes == 1 { "" } else { "s" }, positional.len()),
                 format!("call it as {usage}"));
             return err;
         }
@@ -136,15 +158,20 @@ impl Checker<'_> {
                 acc
             }
         };
-        if reduction {
-            let opt = Ty::Opt(Box::new(Ty::Int));
-            args.push(match chunk {
+        let opt = Ty::Opt(Box::new(Ty::Int));
+        for (given, what) in [(chunk, "chunk"), (threads, "threads")] {
+            args.push(match given {
+                // An `int?` passes as it is: `none` is the default.
                 Some(c) => {
                     let v = self.expr(cx, c, Some(&Ty::Int));
-                    let v = self.fit(v, &Ty::Int, c.span, || format!("`{name}`'s `chunk:`"));
-                    HExpr { kind: HExprKind::Some(Box::new(v)), ty: opt }
+                    if v.ty == opt {
+                        v
+                    } else {
+                        let v = self.fit(v, &Ty::Int, c.span, || format!("`{name}`'s `{what}:`"));
+                        HExpr { kind: HExprKind::Some(Box::new(v)), ty: opt.clone() }
+                    }
                 }
-                None => HExpr { kind: HExprKind::None, ty: opt },
+                None => HExpr { kind: HExprKind::None, ty: opt.clone() },
             });
         }
         if args.iter().any(|a| a.ty.has_error()) || ty.has_error() {
@@ -154,15 +181,40 @@ impl Checker<'_> {
         (HExprKind::Builtin(Builtin::Par(op), args), ty)
     }
 
+    /// After a refused argument: the call's other arguments checked, so
+    /// the variables they read aren't reported unused as well.
+    fn par_unchecked(&mut self, cx: &mut FnCx, positional: &[&Expr], given: &args::Args) {
+        // A lambda's type comes from the call, refused here.
+        for a in positional.iter().filter(|a| !matches!(a.kind, ExprKind::Lambda { .. })) {
+            self.expr(cx, a, None);
+        }
+        for n in &given.named {
+            self.expr(cx, n.value, None);
+        }
+    }
+
     /// A work function taking `params`: a lambda, or a function's name
     /// made into one, as a `MakeFn`, with its ok type; its errors are added
     /// to `errs`. A function value is refused (section 4.1).
     fn par_work(&mut self, cx: &mut FnCx, arg: &Expr, params: &[Ty], name: &str, errs: &mut Vec<Ty>) -> Option<(HExpr, Ty)> {
         let f = match &arg.kind {
-            ExprKind::Lambda { .. } => {
+            ExprKind::Lambda { params: names, .. } => {
+                let given = names.len();
+                let fits = given == params.len();
+                if !fits {
+                    let n = params.len();
+                    let s = if n == 1 { "" } else { "s" };
+                    self.err(arg.span, format!("`{name}` takes a function of {n} parameter{s}, but this one has {given}"), "");
+                }
+                // A lambda of the wrong size is still checked, its
+                // parameters of no known type.
+                let unknown = vec![Ty::Error; given];
                 cx.par_lambdas.push(cx.locals.len());
-                let f = self.open_lambda(cx, arg, params);
+                let f = self.open_lambda(cx, arg, if fits { params } else { &unknown });
                 cx.par_lambdas.pop();
+                if !fits {
+                    return None;
+                }
                 f?
             }
             ExprKind::Name(n) if self.lookup(cx, n).is_none() && self.fn_index.contains_key(n) => self.named_fn_value(cx, n, arg.span),

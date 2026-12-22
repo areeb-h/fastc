@@ -1,0 +1,19 @@
+# std.par's `chunk:` and `threads:` (ADR 0097 section 26): by position,
+# given twice, on `par.sum`, as an `int?`, and a lambda of the wrong
+# size.
+import std.par
+
+fn main() {
+    xs = [1, 2, 3, 4]
+    print(par.map(xs, x => x + 1, 2, 3).count())
+    print(par.sum(xs, 2))
+    limit: int? = 2
+    print(par.reduce(xs, 0, (a, b) => a + b, 2, threads: limit))
+    print(par.map(xs, x => x, threads: 1, threads: 2).count())
+    print(par.map(xs, x => x, 2, chunk: 3).count())
+    print(par.sum(xs, chunk: 2))
+    print(par.tabulate(3, (i, j) => i).count())
+    print(par.map(xs, x => x, 1, 2, 3).count())
+    unused = 5
+    print(par.sum(xs, threads: unused, wat: 1))
+}

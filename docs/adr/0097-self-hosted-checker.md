@@ -1627,15 +1627,25 @@ each function a type satisfies one with.
 Evidence:
 
 - Parity, after merging main, whose website examples join the corpus:
-  `self-host-decls.sh`, 1,146 files (155 skipped: 72 syntax errors, 22
-  constants, 21 that don't load, 19 holding std.memory, 9 `layout` or
+  `self-host-decls.sh`, 1,178 files (160 skipped: 72 syntax errors, 23
+  holding std.memory, 22 constants, 21 that don't load, 10 `layout` or
   `table` clauses, 6 views, 5 databases, 1 module the symbol pass
-  refuses), identical types, signatures and 525 diagnostics; 11 more
-  with the fixture std. `self-host-bodies.sh`, 1,146 files (155
-  skipped), 38,524 functions checked (3,302 skipped, for methods,
+  refuses), identical types, signatures and 552 diagnostics; 11 more
+  with the fixture std. `self-host-bodies.sh`, 1,178 files (160
+  skipped), 40,264 functions checked (3,449 skipped, for methods,
   calls, panic holes, type arguments, function values, SQL, regions
-  and transactions), identical bodies and 1,870 diagnostics; 25 more
+  and transactions), identical bodies and 1,923 diagnostics; 25 more
   with the fixture std.
+- Main's value-size limits (`slots.rs`), which its session ported to
+  its own copy of `decls.fc` and `bodies.fc`, are merged into this
+  port. Their refusal now runs in a graph's declarations too, after the
+  check for types holding themselves, with each type's module. Rust's
+  graph refusal of a type holding itself through a generic type said
+  "type contains itself by value"; it now gives the one-file message,
+  as the other graph messages do (`graph/self_held.fc`). std.par's
+  `chunk:` on every map and `threads:` on every call are ported, with
+  their refusals (`graph/par_threads.fc`), and `known.fc` has the new
+  parameter counts.
 - Mutations: 52 hand-written changes to the new code, 30 in `decls.fc`
   and 22 in `bodies.fc` (a function listed twice accepted, errors that
   fit any interface, a type's own module's private function ignored, a

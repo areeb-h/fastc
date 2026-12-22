@@ -125,7 +125,7 @@ impl Checker<'_> {
     /// A lambda parameter's written type. A block is refused: the lambda
     /// would be a function value taking one (ADR 0067 O6).
     fn lambda_param_type(&mut self, t: &ast::TypeExpr) -> Ty {
-        let ty = self.resolve_type(t);
+        let ty = self.resolve_value_type(t);
         if matches!(ty, Ty::Block(_)) {
             self.err(t.span(), format!("a lambda can't take a block: {}", block::FN_VALUE_BLOCK),
                 "take the block in a named function, `fn f(b: Block[…]) -> …`, and call it directly");

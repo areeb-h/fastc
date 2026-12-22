@@ -1,0 +1,5 @@
+error: `par.map` takes a function of 1 parameter, but this one has 2
+error: `nope` is not defined
+error: `par.reduce` takes a function of 2 parameters, but this one has 1
+error: `missing` is not defined
+(no other errors)

@@ -112,8 +112,17 @@ impl Gen<'_> {
         }
     }
 
-    /// `zero_init` of the program's type `id`.
+    /// `zero_init` of the program's type `id`, worked out once for each.
     pub(crate) fn zero_init_user(&self, id: usize) -> Option<String> {
+        if let Some(z) = self.zero_inits.borrow().get(&id) {
+            return z.clone();
+        }
+        let z = self.zero_init_fields(id);
+        self.zero_inits.borrow_mut().insert(id, z.clone());
+        z
+    }
+
+    fn zero_init_fields(&self, id: usize) -> Option<String> {
         let t = &self.prog.types[id];
         if self.entry_types.contains_key(&id) {
             return Some(format!("{{ .call = ({ENTRY_T})&{} }}", zero_entry(t)));

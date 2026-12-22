@@ -712,7 +712,7 @@ pub enum Builtin {
     /// A std.par call (ADR 0117, `par.rs`): its inputs, then each work
     /// function, a lambda (`MakeFn`) until `par_lift` makes it a call of
     /// the function lifted from it, `Call(f, captures)` without the
-    /// arguments the pool supplies; `chunk:` is an `int?`.
+    /// arguments the pool supplies; then `chunk:` and `threads:`, `int?`s.
     Par(ParOp),
     /// `xs.repeat(n)`: xs's elements n times over, as for a buffer
     /// `[0].repeat(n)` that C fills (ADR 0042).
@@ -740,9 +740,10 @@ pub enum MapOp {
 }
 
 /// Which std.par function a `Builtin::Par` is (ADR 0117). Its arguments:
-/// `Map` and `MapIndexed` `[xs, f]`, `Tabulate` `[n, f]`, `Sum` `[xs]`,
-/// `Reduce` `[xs, identity, combine, chunk]`, `MapReduce` `[xs, identity,
-/// f, combine, chunk]`.
+/// `Map` and `MapIndexed` `[xs, f, chunk, threads]`, `Tabulate` `[n, f,
+/// chunk, threads]`, `Sum` `[xs, none, threads]`, `Reduce` `[xs, identity,
+/// combine, chunk, threads]`, `MapReduce` `[xs, identity, f, combine,
+/// chunk, threads]`; `chunk` and `threads` are `int?`s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ParOp {
     Map,

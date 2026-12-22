@@ -1,0 +1,49 @@
+# The copies of a generic function count against the program's budget
+# of type parts like the values written out do: each value in each copy
+# holds its type whole.
+fn g[T](x: T) -> T {
+    a0 = x
+    a1 = a0
+    a2 = a1
+    a3 = a2
+    a4 = a3
+    a5 = a4
+    a6 = a5
+    a7 = a6
+    a8 = a7
+    a9 = a8
+    a10 = a9
+    a10
+}
+
+fn main() {
+    t0 = 1
+    t1 = (t0, t0)
+    t2 = (t1, t1)
+    t3 = (t2, t2)
+    t4 = (t3, t3)
+    t5 = (t4, t4)
+    t6 = (t5, t5)
+    t7 = (t6, t6)
+    t8 = (t7, t7)
+    t9 = (t8, t8)
+    t10 = (t9, t9)
+    t11 = (t10, t10)
+    t12 = (t11, t11)
+    v1 = g((t12, 1))
+    print(v1.1)
+    v2 = g((t12, 1, 1))
+    print(v2.1)
+    v3 = g((t12, 1, 1, 1))
+    print(v3.1)
+    v4 = g((t12, 1, 1, 1, 1))
+    print(v4.1)
+    v5 = g((t12, 1, 1, 1, 1, 1))
+    print(v5.1)
+    v6 = g((t12, 1, 1, 1, 1, 1, 1))
+    print(v6.1)
+    v7 = g((t12, 1, 1, 1, 1, 1, 1, 1))
+    print(v7.1)
+    v8 = g((t12, 1, 1, 1, 1, 1, 1, 1, 1))
+    print(v8.1)
+}

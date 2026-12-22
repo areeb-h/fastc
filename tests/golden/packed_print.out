@@ -1,0 +1,6 @@
+Header(tag: 1, size: 70000, offset: -5, ratio: 1.5, on: true)
+Header(tag: 1, size: 70000, offset: -5, ratio: 1.5, on: true)
+[Header(tag: 1, size: 70000, offset: -5, ratio: 1.5, on: true), Header(tag: 2, size: 3, offset: 4, ratio: 0.25, on: false)]
+true
+true
+seven {Key(tag: 1, id: 7): "seven"}

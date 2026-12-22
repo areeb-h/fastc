@@ -1,0 +1,51 @@
+# Sums of many variants and records of many sums: a value is as large as
+# its largest variant, however many there are, and a record of sums as
+# the largest choice of variants. `S` with nine `int` arguments holds
+# 2048 values; `R` with five `B8` arguments 5121, with `B9` 10241.
+type B0(a: int, b: int)
+type B1(a: B0, b: B0)
+type B2(a: B1, b: B1)
+type B3(a: B2, b: B2)
+type B4(a: B3, b: B3)
+type B5(a: B4, b: B4)
+type B6(a: B5, b: B5)
+type B7(a: B6, b: B6)
+type B8(a: B7, b: B7)
+type B9(a: B8, b: B8)
+type B10(a: B9, b: B9)
+type K0[T](a: T, b: T)
+type K1[T](a: K0[T], b: K0[T])
+type K2[T](a: K1[T], b: K1[T])
+type K3[T](a: K2[T], b: K2[T])
+type K4[T](a: K3[T], b: K3[T])
+type K5[T](a: K4[T], b: K4[T])
+type K6[T](a: K5[T], b: K5[T])
+type K7[T](a: K6[T], b: K6[T])
+type K8[T](a: K7[T], b: K7[T])
+type K9[T](a: K8[T], b: K8[T])
+type S[A0, A1, A2, A3, A4, A5, A6, A7, A8] = V0(x: K9[A0])
+    | V1(x: K9[A1])
+    | V2(x: K9[A2])
+    | V3(x: K9[A3])
+    | V4(x: K9[A4])
+    | V5(x: K9[A5])
+    | V6(x: K9[A6])
+    | V7(x: K9[A7])
+    | V8(x: K9[A8])
+type U[A, B, C, D, E] = W0(x: A) | W1(x: B) | W2(x: C) | W3(x: D) | W4(x: E)
+type R[A, B, C, D, E](
+    f0: U[A, B, C, D, E],
+    f1: U[B, C, D, E, A],
+    f2: U[C, D, E, A, B],
+    f3: U[D, E, A, B, C],
+    f4: U[E, A, B, C, D]
+)
+type H[A](r: [R[A, A, A, A, A]], s: R[A, int, int, int, int])
+fn s(x: S[int, int, int, int, int, int, int, int, int]) -> int = 1
+fn f(r: R[B8, B8, B8, B8, B8]) -> int = 1
+fn g(r: [R[B9, int, int, int, int]]) -> int = 1
+fn h(x: H[B8]) -> int = 1
+fn k(x: [H[B9]]) -> int = 1
+fn main() {
+    print(1)
+}

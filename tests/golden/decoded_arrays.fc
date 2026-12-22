@@ -43,7 +43,7 @@ fn main() {
         Order(id: 1, items: [
             Item(sku: "a", qty: 2, tags: ["x", "y"]),
             Item(sku: "b", qty: 1, tags: [])
-            ], notes: ["n1"], totals: {"q": [
+        ], notes: ["n1"], totals: {"q": [
                 1,
                 2
         ]}),

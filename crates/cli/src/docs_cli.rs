@@ -1,5 +1,5 @@
 //! Discover method names from the checker's diagnostic registry.
-use fastc_check::hir::{Ty, Fixed};
+use fastc_check::hir::{bound, Fixed, Ty, TyParam};
 
 fn receiver(name: &str) -> Option<Ty> {
     Some(match name {
@@ -7,7 +7,9 @@ fn receiver(name: &str) -> Option<Ty> {
         "int" => Ty::Int,
         "float" => Ty::Float,
         "byte" => Ty::Fixed(Fixed::Byte),
-        "array" => Ty::Array(Box::new(Ty::Bool)),
+        // Any element type: `T`, as able as an element can be, so every
+        // method is listed with what it needs of `T`.
+        "array" => Ty::Array(Box::new(element())),
         "[int]" => Ty::Array(Box::new(Ty::Int)),
         "[float]" => Ty::Array(Box::new(Ty::Float)),
         "[str]" => Ty::Array(Box::new(Ty::Str)),
@@ -16,6 +18,22 @@ fn receiver(name: &str) -> Option<Ty> {
         "Block" => Ty::Block(Box::new(Ty::Fixed(Fixed::Byte))),
         _ => return None,
     })
+}
+
+/// The element type of the generic `array` receiver.
+fn element() -> Ty {
+    Ty::Param(TyParam { index: 0, name: "T".into(), bounds: bound::EQ | bound::ORDERED | bound::HASH | bound::SHOW | bound::DATA | bound::LOG, ifaces: vec![] })
+}
+
+/// A receiver's methods: the checker's, and for the generic `array`
+/// receiver also `flatten`, which an array has when `T` is an array.
+fn methods(ty: &Ty) -> Vec<&'static str> {
+    let mut names = fastc_check::methods_of(ty);
+    if matches!(ty, Ty::Array(e) if matches!(**e, Ty::Param(_))) {
+        names.push("flatten");
+        names.sort_unstable();
+    }
+    names
 }
 
 fn signature_coverage(ty: &Ty) -> &'static str {
@@ -79,7 +97,7 @@ pub fn run(args: &[String]) -> i32 {
                 return 0;
             }
             if let Some(ty) = receiver(name) {
-                let names = fastc_check::methods_of(&ty).iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(",");
+                let names = methods(&ty).iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(",");
                 println!("{{\"schema\":\"fastc.docs.v1\",\"status\":\"ok\",\"receiver\":\"{name}\",\"methods\":[{names}]}}");
                 return 0;
             }
@@ -144,7 +162,7 @@ fn map_signature_registry_is_complete() {
 }
 
 fn simple_signatures(ty: &Ty) -> String {
-    fastc_check::methods_of(ty).iter().filter_map(|name| {
+    methods(ty).iter().filter_map(|name| {
         if *name == "copy" {
             return Some(format!(r#"{{"name":"copy","parameters":"","returns":"{}","mutable":false,"example":"x.copy()"}}"#, ty.name()));
         }
@@ -164,12 +182,16 @@ fn simple_signatures(ty: &Ty) -> String {
                 return Some(format!(r#"{{"name":"repeat","parameters":"times: int","returns":"{}","mutable":false,"example":"x.repeat(3)"}}"#, ty.name()));
             }
             if matches!(*name, "first" | "last") {
-                return Some(format!(r#"{{"name":"{name}","parameters":"","returns":"{}?","mutable":false,"example":"x.{name}()"}}"#, elem.name()));
+                let constraints = if matches!(**elem, Ty::Param(_)) { r#","constraints":"T isn't optional""# } else { "" };
+                return Some(format!(r#"{{"name":"{name}","parameters":"","returns":"{}?","mutable":false{constraints},"example":"x.{name}()"}}"#, elem.name()));
             }
             if *name == "sort" {
-                return Some(format!(r#"{{"name":"sort","parameters":"range: a..b (optional)","returns":"unit","mutable":true,"constraints":"{} must be orderable","example":"x.sort()"}}"#, elem.name()));
+                return Some(format!(r#"{{"name":"sort","parameters":"range: a..b (optional)","returns":"nothing","mutable":true,"constraints":"{} must be orderable","example":"x.sort()"}}"#, elem.name()));
             }
             if *name == "flatten" {
+                if matches!(**elem, Ty::Param(_)) {
+                    return Some(r#"{"name":"flatten","parameters":"","returns":"[U]","mutable":false,"constraints":"T is an array, [U]","example":"x.flatten()"}"#.into());
+                }
                 return Some(format!(r#"{{"name":"flatten","parameters":"","returns":"{}","mutable":false,"example":"x.flatten()"}}"#, elem.name()));
             }
             if let Some(signature) = byte_order_signature(name) {
@@ -193,6 +215,7 @@ fn simple_signatures(ty: &Ty) -> String {
                         Ty::Bool => "true",
                         Ty::Fixed(Fixed::Byte) => "1.to(byte)",
                         Ty::Array(_) => "x",
+                        Ty::Param(_) => "value",
                         _ => return None,
                     };
                     let param = match (*name, &t) {
@@ -225,6 +248,26 @@ fn simple_signatures_follow_checker() {
     assert!(simple_signatures(&Ty::Float).contains(r#""name":"sqrt""#));
     assert!(simple_signatures(&receiver("[int]").unwrap()).contains(r#""name":"sum""#));
     assert!(!simple_signatures(&receiver("[str]").unwrap()).contains(r#""name":"sum""#));
+}
+
+#[test]
+fn the_generic_array_receiver_names_its_element_type() {
+    let ty = receiver("array").unwrap();
+    let names = methods(&ty);
+    // Every method an array of some element type has.
+    for elem in [Ty::Int, Ty::Str, Ty::Bool, Ty::Array(Box::new(Ty::Int))] {
+        for name in fastc_check::methods_of(&Ty::Array(Box::new(elem))) {
+            assert!(names.contains(&name) || matches!(name, "sum" | "join"), "{name}");
+        }
+    }
+    assert!(names.contains(&"sort") && names.contains(&"flatten") && !names.contains(&"join"));
+    let signatures = simple_signatures(&ty);
+    assert_eq!(signatures.matches(r#""name":"#).count(), names.len());
+    assert!(!signatures.contains("bool]") && !signatures.contains("fn(bool)") && !signatures.contains("value: bool"), "{signatures}");
+    for part in [r#""parameters":"predicate: fn(T) -> bool""#, r#""returns":"[(int, T)]""#, r#""returns":"T?""#, r#""constraints":"T must be orderable""#, r#""constraints":"T is an array, [U]""#, r#""parameters":"value: T""#] {
+        assert!(signatures.contains(part), "{part} in {signatures}");
+    }
+    assert!(!signatures.contains(r#""returns":"unit""#));
 }
 
 #[test]

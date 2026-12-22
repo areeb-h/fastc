@@ -152,8 +152,20 @@ static void fmt_float(FcBuf *b, f64 x, int prec) {
     if (isnan(x)) { add_cstr(b, "nan"); return; }
     if (isinf(x)) { add_cstr(b, x < 0 ? "-inf" : "inf"); return; }
     if (prec >= 0) {
-        snprintf(tmp, sizeof tmp, "%.*f", prec, x);
-        add_cstr(b, tmp);
+        /* Fixed notation can be long (1e300 has 301 digits before the
+         * point): a result that doesn't fit tmp is written in full into
+         * a block of its own size. */
+        int n = snprintf(tmp, sizeof tmp, "%.*f", prec, x);
+        if (n < 0) fc_panic(FC_LOC, "formatting a float failed");
+        if ((usize)n < sizeof tmp) {
+            fc_buf_add(b, tmp, (usize)n);
+            return;
+        }
+        usize size = (usize)n + 1;
+        char *big = fc_alloc(fc_rt_al, size);
+        if (snprintf(big, size, "%.*f", prec, x) != n) fc_panic(FC_LOC, "formatting a float failed");
+        fc_buf_add(b, big, (usize)n);
+        fc_free(fc_rt_al, big, size);
         return;
     }
     /* Shortest digits that read back as the same double, laid out like
@@ -223,30 +235,38 @@ static void fmt_int(FcBuf *b, bool negative, u64 bits) {
 
 void fc_buf_int(FcBuf *b, i64 v) { fmt_int(b, v < 0, (u64)v); }
 
+/* A value of type T at p, which may be misaligned: a field of a
+ * `layout(packed)` record is read through its bytes. */
+#define LOAD(T, p) ({ T load_v_; memcpy(&load_v_, (p), sizeof load_v_); load_v_; })
+
 /* repr = true quotes strings (used for elements inside arrays). */
 static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool repr) {
     switch (t->kind) {
-    case FC_T_INT: fmt_int(b, *(const i64 *)val < 0, *(const i64 *)val); break;
+    case FC_T_INT: {
+        i64 v = LOAD(i64, val);
+        fmt_int(b, v < 0, (u64)v);
+        break;
+    }
     case FC_T_FIXED: {
         if (t->is_signed) {
-            i64 v = t->size == 1 ? *(const int8_t *)val : t->size == 2 ? *(const int16_t *)val : *(const int32_t *)val;
+            i64 v = t->size == 1 ? LOAD(int8_t, val) : t->size == 2 ? LOAD(int16_t, val) : LOAD(int32_t, val);
             fmt_int(b, v < 0, (u64)v);
         } else {
-            u64 v = t->size == 1 ? *(const uint8_t *)val : t->size == 2 ? *(const uint16_t *)val : t->size == 4 ? *(const uint32_t *)val : *(const u64 *)val;
+            u64 v = t->size == 1 ? LOAD(uint8_t, val) : t->size == 2 ? LOAD(uint16_t, val) : t->size == 4 ? LOAD(uint32_t, val) : LOAD(u64, val);
             fmt_int(b, false, v);
         }
         break;
     }
-    case FC_T_FLOAT: fmt_float(b, *(const f64 *)val, prec); break;
-    case FC_T_BOOL:  add_cstr(b, *(const bool *)val ? "true" : "false"); break;
+    case FC_T_FLOAT: fmt_float(b, LOAD(f64, val), prec); break;
+    case FC_T_BOOL:  add_cstr(b, LOAD(bool, val) ? "true" : "false"); break;
     case FC_T_STR: {
-        const FcStr *s = *(FcStr *const *)val;
+        const FcStr *s = LOAD(FcStr *, val);
         if (repr) fmt_repr_str(b, s);
         else fc_buf_add(b, s->ptr, s->len);
         break;
     }
     case FC_T_ARR: {
-        const FcArr *a = *(FcArr *const *)val;
+        const FcArr *a = LOAD(FcArr *, val);
         usize es = fc_type_size(fc_arr_et(a));
         add_char(b, '[');
         for (usize i = 0; i < a->len; i++) {
@@ -258,7 +278,7 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
     }
     case FC_T_HANDLE: add_cstr(b, t->name); break;
     case FC_T_MAP: {
-        const FcMap *m = *(FcMap *const *)val;
+        const FcMap *m = LOAD(FcMap *, val);
         add_char(b, '{');
         usize i = 0, k = 0;
         for (const char *e; (e = fc_map_next(m, &i)); k++) {

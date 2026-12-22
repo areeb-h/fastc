@@ -629,6 +629,9 @@ struct Gen<'a> {
     /// Function value types whose values hold their entry function, by
     /// type: the entries (`dispatch`).
     entry_types: HashMap<usize, Vec<usize>>,
+    /// `zero_init_user` of each type met, once `entry_types` is known: a
+    /// type held twice in another is walked once.
+    zero_inits: std::cell::RefCell<HashMap<usize, Option<String>>>,
     /// The type whose entry the function being emitted is, if it is one.
     in_entry: Option<usize>,
     /// std.par (ADR 0117): each call's environment and chunk function,
@@ -724,6 +727,7 @@ impl<'a> Gen<'a> {
             http_roots: std::collections::BTreeSet::new(),
             frame_mode: false,
             entry_types: HashMap::new(),
+            zero_inits: Default::default(),
             in_entry: None,
             resumes: 0,
             scratch_unwind: false,

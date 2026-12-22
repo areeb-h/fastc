@@ -1,0 +1,7 @@
+123e4567-e89b-12d3-a456-426614174000
+123e4567-e89b-12d3-a456-426614174000
+error Form(message: "a UUID's URN starts with `urn:uuid:`")
+error Form(message: "a UUID's URN starts with `urn:uuid:`")
+error Form(message: "a UUID's URN starts with `urn:uuid:`")
+error Character(at: 43)
+error Character(at: 9)

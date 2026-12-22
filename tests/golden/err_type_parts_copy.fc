@@ -1,0 +1,22 @@
+# A copy of a generic function whose type parameter is a large type
+# is refused when one of its values would have a type of more than
+# 10,000 parts, as the same value written out is.
+fn spread[T: Eq](x: T) -> bool {
+    y = (x, x, x, x)
+    return y == y
+}
+
+fn main() {
+    t0 = (1, 1)
+    t1 = (t0, t0)
+    t2 = (t1, t1)
+    t3 = (t2, t2)
+    t4 = (t3, t3)
+    t5 = (t4, t4)
+    t6 = (t5, t5)
+    t7 = (t6, t6)
+    t8 = (t7, t7)
+    t9 = (t8, t8)
+    t10 = (t9, t9)
+    print(spread(t10))
+}

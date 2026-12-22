@@ -16,6 +16,10 @@ mod cancel;
 #[path = "std_http_tasks/backpressure.rs"]
 mod backpressure;
 
+#[cfg(target_os = "linux")]
+#[path = "std_http_tasks/held.rs"]
+mod held;
+
 const APP: &str = r#"import std.http.{Request, Response, text, serve, serve_count}
 import std.net.{listen}
 import std.time.{sleep, milliseconds}
