@@ -1,0 +1,39 @@
+# SH4f-6b: `Block[T]` in declarations (ADR 0067 O6): what a block holds
+# and where one can't be held.
+import std.memory.{Block}
+
+type Kept(n: int)
+
+fn plain(b: Block[i32]) -> Block[i32] = b
+
+fn flags(b: Block[float], c: Block[bool]) -> Block[bool] = c
+
+fn two(b: Block[int, int]) -> int = 0
+
+fn bare(b: Block) -> int = 0
+
+fn strings(b: Block[str]) -> int = 0
+
+fn records(b: Block[Kept]) -> int = 0
+
+fn listed(xs: [Block[int]]) -> int = xs.count()
+
+fn maybe(x: Block[int]?) -> int = 0
+
+fn pair(x: (Block[int], int)) -> int = 0
+
+fn keyed(m: {str: Block[int]}) -> int = 0
+
+fn called(f: fn(Block[int]) -> int) -> int = 0
+
+fn failing(n: int) -> Block[int] fails Plain {
+    fail Plain(a: n)
+}
+
+fn generic[T](b: Block[T]) -> Block[T] = b
+
+type Plain(a: int)
+
+fn main() {
+    print(1)
+}

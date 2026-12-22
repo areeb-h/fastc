@@ -1,0 +1,13 @@
+# SH4f-6b: a field can't hold a block (ADR 0067 O6), nor an optional,
+# array or tuple in a field.
+import std.memory.{Block}
+
+type Holder(b: Block[byte])
+type Row(id: int, b: Block[int]?)
+type Many(bs: [Block[int]])
+type Pair(p: (Block[int], int))
+type Shape = Square(b: Block[float]) | Empty
+
+fn main() {
+    print(1)
+}

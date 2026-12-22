@@ -278,7 +278,7 @@ Next:
   modules, reached parity, and SH4f's first five steps, `extern`
   blocks, `builtin` marks, type clauses, interfaces with operator
   constraints, and logs with panic holes, and its sixth step's first
-  part, layouts and bytes).
+  two parts, layouts and bytes and std.memory's blocks).
 
 ## Progress at v0.2.8 (2026-12-16)
 
@@ -424,7 +424,7 @@ SH4c's calls of generic functions and of functions sharing a name,
 SH4d's inferred and open error sets, SH4e's module graphs and qualified
 names, and SH4f's first five steps (`extern` blocks, `builtin` marks,
 type clauses, interfaces and operator constraints, logs and panic
-holes) and the first part of its sixth (layouts and bytes). SH4 work led to `a.min(b)` and `a.max(b)`
+holes) and the first two parts of its sixth (layouts and bytes, std.memory's blocks). SH4 work led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), now Preview) and to assigning
 tuples to existing variables and places, `(a, b) = (b, a + b)`
 ([ADR 0102](adr/0102-tuple-assignment.md), now Preview).

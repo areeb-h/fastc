@@ -434,6 +434,15 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
             types[1..].filter(d => d.module == m).map(d => d.name)
         )
     }
+    # std.memory's `Block[T]` is a type of its own (ADR 0067 O6), known
+    # before the signatures that name it are read.
+    for id in 0..types.count() {
+        d = types[id]
+        path = g.modules[d.module].path
+        if d.mark >= 0 and d.name == "Block" and is_std(path) and file_stem(path) == "memory" {
+            c.known_types["Block"] = id
+        }
+    }
     collect_module_types(c, t, types, type_scopes, qualified)
     mut scopes = Scopes(
         fns: fn_scopes,

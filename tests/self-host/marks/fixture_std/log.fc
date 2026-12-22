@@ -21,6 +21,11 @@ builtin fn skip() {}
 # Not registered at all.
 builtin fn louder() {}
 
+# Named as std.memory's block type, in another module: a record.
+builtin type Block[T](n: T)
+
+export fn sized(b: Block[int]) -> int = 0
+
 builtin type Level(n: int)
 
 # Registered, but in std.secret.

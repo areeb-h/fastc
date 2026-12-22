@@ -14,8 +14,8 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N, pure}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, plainly_ordered, unify, unify_errs, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, b_log, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help, scalar_size, layout_kind}
+import check.types.{Types, TK, block_of, plainly_ordered, unify, unify_errs, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, b_log, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help, scalar_size, layout_kind, layout_of, plain_element, held_block}
 import check.graph.{Scopes}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -1308,7 +1308,19 @@ fn for_kind(b: mut B, t: mut Types, id: int, ln: int) -> int {
     ) == "enumerate" and positional_count(b, iter) == 0 and pat.kind == PTuple and pat.count == 2 {
         arr = expr(b, t, child(b, iter, 0), -1)
         at = ty_of(b, arr)
-        if kind(t, at) == KArray {
+        if kind(t, at) == KBlock and b.nodes[arr].kind != XLocal {
+            rv = node(b, child(b, iter, 0))
+            report(
+                b,
+                rv.start,
+                rv.end,
+                "`.enumerate()` walks a block held in a binding",
+                "bind it first: `b = …`, then `for (i, x) in b.enumerate()`"
+            )
+            declare_as_error(b, child(b, id, 0))
+            return -1
+        }
+        if kind(t, at) == KArray or kind(t, at) == KBlock {
             return for_enumerate(b, t, id, arr, ln)
         }
         if has_error(t, at) {
@@ -1383,14 +1395,17 @@ fn positional_count(b: B, id: int) -> int {
     count
 }
 
-# unpack.rs's `for_enumerate`, for an array (a block comes from
-# std.memory, a module): `items = xs; for i in 0..items.count() { …
-# lets of items[i] …; body }`.
+# unpack.rs's `for_enumerate`: `items = xs; for i in 0..items.count()
+# { … lets of items[i] …; body }`. A block is walked through its own
+# binding, counted by `BlockCount`, with no `items`.
 fn for_enumerate(b: mut B, t: mut Types, id: int, arr: int, ln: int) -> int {
     arr_ty = ty_of(b, arr)
     elem = kid(t, arr_ty, 0)
     pat = child(b, id, 0)
-    items = hidden(b, "items", arr_ty)
+    # A block is walked through its own binding: binding it again would
+    # move it.
+    block = kind(t, arr_ty) == KBlock
+    items = if block then b.nodes[arr].a else hidden(b, "items", arr_ty)
     mut i = loop_var(b, t, child(b, pat, 0), t_int())
     if i < 0 {
         i = hidden(b, "i", t_int())
@@ -1407,9 +1422,21 @@ fn for_enumerate(b: mut B, t: mut Types, id: int, arr: int, ln: int) -> int {
     body = mk(b, XBlock, 0, bn.a, 0, 0, 0, stmts)
     zero = leaf(b, XInt, t_int(), 0)
     whole = leaf(b, XLocal, arr_ty, items)
-    count = mk(b, XBuiltin, t_int(), builtin("ArrCount"), 0, 0, 0, [whole])
-    held = stmt_node(b, SLet, items, 0, ln, [arr])
+    count = mk(
+        b,
+        XBuiltin,
+        t_int(),
+        builtin(if block then "BlockCount" else "ArrCount"),
+        0,
+        0,
+        0,
+        [whole]
+    )
     walk = mk(b, SForRange, 0, i, 0, 0, ln, [zero, count, body])
+    if block {
+        return stmt_node(b, SSeq, 0, 0, ln, [walk])
+    }
+    held = stmt_node(b, SLet, items, 0, ln, [arr])
     stmt_node(b, SSeq, 0, 0, ln, [held, walk])
 }
 
@@ -4275,6 +4302,16 @@ fn name_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     }
     if local >= 0 {
         b.locals[local].used = true
+        if kind(t, b.locals[local].ty) == KBlock and captured(b, local) {
+            report(
+                b,
+                n.start,
+                n.end,
+                "a lambda can't use the block `{nm}`: a block has one owner, and a function value would hold it too",
+                "use a loop, or copy the elements with `memory.to_array(b)` first"
+            )
+            return broken(b)
+        }
         return leaf(b, XLocal, b.locals[local].ty, local)
     }
     if b.c.ctor_type.contains(nm) {
@@ -5222,6 +5259,9 @@ fn call_resolved(
     }
     if level >= 0 {
         return log_call(b, t, level, recv, args, named, start, end)
+    }
+    if known.starts_with("Memory") {
+        return memory_call(b, t, known, recv, args, named, start, end)
     }
     if known.starts_with("Task") {
         return task_call(b, t, known, recv, args, named, start, end)
@@ -7772,6 +7812,15 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
                     )
                 }
             }
+            if q.b >= 0 and (kind(t, ty) == KBlock or held_block(t, ty)) {
+                report(
+                    b,
+                    q.b,
+                    q.b + 3,
+                    "a `{name(t, ty)}` can't be a `mut` parameter yet: it is used up exactly once",
+                    "take the block and return it: `fn f(b: Block[T]) -> Block[T]`"
+                )
+            }
             pn = text(b, q.start, q.end)
             id = declare(b, pn, q.start, q.end, ty, 0, q.b >= 0)
             b.locals[id].borrow = q.a >= 0
@@ -8054,7 +8103,11 @@ export fn builtin_names() -> [str] = [
     "Text(ToStr)",
     "Copy",
     "ReadBytes(Le)",
-    "ReadBytes(Be)"
+    "ReadBytes(Be)",
+    "BlockAlloc",
+    "BlockFree",
+    "BlockToArray",
+    "BlockCount"
 ]
 
 # call.rs's array ends (ADR 0108). `first` and `last` hold the array
@@ -8117,6 +8170,125 @@ fn array_end(
     pick = mk(b, XIfElse, opt, 0, 0, 0, 0, [any, present, absent])
     bind = mk(b, XBind, rty, arr, 0, 0, 0, [r])
     mk(b, XInline, opt, 0, 0, 0, 0, [bind, pick])
+}
+
+# block.rs's `memory_call`: `memory.alloc(T, n)`, `memory.free(b)`,
+# `memory.to_array(b)` and `memory.size(T)`, `known` saying which.
+fn memory_call(
+    b: mut B,
+    t: mut Types,
+    known: str,
+    recv: int,
+    args: [int],
+    named: [NamedArg],
+    start: int,
+    end: int
+) -> int {
+    if named.count() > 0 {
+        n = named[0]
+        report(
+            b,
+            n.start,
+            n.end,
+            "std.memory's functions take their arguments by position, not `{n.label}:`",
+            ""
+        )
+        return broken(b)
+    }
+    if known == "MemorySize" {
+        if recv >= 0 or args.count() != 1 or node(b, args[0]).kind != Name {
+            report(
+                b,
+                start,
+                end,
+                "`memory.size` takes one layout record type",
+                "like `memory.size(Header)`"
+            )
+            return broken(b)
+        }
+        tn = node(b, args[0])
+        mut c = b.c
+        ty = type_named(c, t, text(b, tn.a, tn.b), tn.start, tn.end)
+        b.c = c
+        if kind(t, ty) == KRecord {
+            if let l = layout_of(b.c, t, t.nodes[ty].a, 0) {
+                return leaf(b, XInt, t_int(), l.size)
+            }
+        }
+        if not has_error(t, ty) {
+            report(
+                b,
+                tn.start,
+                tn.end,
+                "`{name(t, ty)}` has no layout, so it has no size in bytes",
+                "`memory.size` takes a record with `layout(c)` or `layout(packed)`"
+            )
+        }
+        return broken(b)
+    }
+    if known == "MemoryAlloc" {
+        usage = "like `memory.alloc(byte, 4096)`"
+        if recv >= 0 or args.count() != 2 {
+            report(b, start, end, "`memory.alloc` takes the element type and the count", usage)
+            return broken(b)
+        }
+        en = node(b, args[0])
+        if en.kind != Name {
+            report(
+                b,
+                en.start,
+                en.end,
+                "`memory.alloc`'s first argument names the element type",
+                usage
+            )
+            return broken(b)
+        }
+        mut c = b.c
+        elem = type_named(c, t, text(b, en.a, en.b), en.start, en.end)
+        b.c = c
+        if has_error(t, elem) {
+            return broken(b)
+        }
+        if not plain_element(t, elem) or kind(t, elem) == KParam {
+            report(
+                b,
+                en.start,
+                en.end,
+                "a block holds integers, `float` or `bool`, not `{name(t, elem)}`",
+                "use an array for values that are freed on their own"
+            )
+            return broken(b)
+        }
+        n = expr(b, t, args[1], t_int())
+        nty = ty_of(b, n)
+        if nty != t_int() and not has_error(t, nty) {
+            cn = node(b, args[1])
+            report(b, cn.start, cn.end, "a block's count is an `int`, not `{name(t, nty)}`", "")
+            return broken(b)
+        }
+        block = block_of(t, elem)
+        return mk(b, XBuiltin, block, builtin("BlockAlloc"), 0, 0, 0, [n])
+    }
+    mut block = recv
+    if recv < 0 and args.count() == 1 {
+        block = expr(b, t, args[0], -1)
+    } else if not (recv >= 0 and args.count() == 0) {
+        nm = if known == "MemoryFree" then "free" else "to_array"
+        report(b, start, end, "`memory.{nm}` takes one block", "like `memory.{nm}(b)`")
+        return broken(b)
+    }
+    bty = ty_of(b, block)
+    if kind(t, bty) != KBlock {
+        if not has_error(t, bty) {
+            report(b, start, end, "std.memory's functions take a `Block`, not `{name(t, bty)}`", "")
+        }
+        return broken(b)
+    }
+    if known == "MemoryFree" {
+        return mk(b, XBuiltin, t_unit(), builtin("BlockFree"), 0, 0, 0, [block])
+    }
+    elems = array_of(t, kid(t, bty, 0))
+    mk(b, XBuiltin, elems, builtin("BlockToArray"), 0, 0, 0, [block])
 }
 
 fn builtin(nm: str) -> int {
@@ -9508,6 +9680,9 @@ fn text_signature(t: mut Types, rty: int, nm: str, invalid: int) -> (str, [int],
 # result; ("", 0) for none.
 fn simple_method(t: mut Types, rty: int, nm: str) -> (str, int) {
     rk = kind(t, rty)
+    if rk == KBlock and nm == "count" {
+        return ("BlockCount", t_int())
+    }
     if rk == KArray {
         e = kid(t, rty, 0)
         return match nm {
@@ -10195,6 +10370,17 @@ fn refuse_fn_value(b: mut B, t: Types, nm: str, start: int, end: int) -> bool {
         )
         return true
     }
+    verb = block_in_fn_value(t, sig.params.map(p => p.ty), sig.ret)
+    if verb != "" {
+        report(
+            b,
+            start,
+            end,
+            "`{nm}` {verb}s a block, so it can't be a function value: {fn_value_block()}",
+            "call `{nm}` directly"
+        )
+        return true
+    }
     if sig.muts.any(m => m) {
         report(
             b,
@@ -10206,6 +10392,22 @@ fn refuse_fn_value(b: mut B, t: Types, nm: str, start: int, end: int) -> bool {
         return true
     }
     false
+}
+
+# block.rs's `FN_VALUE_BLOCK`: why a function value can't hold a block.
+fn fn_value_block() -> str = "a block has one owner, which the compiler follows through bindings and calls only, not through function values"
+
+# block.rs's `block_in_fn_value`: "take" when a parameter `ps` of a
+# function value holds a block, "give" when its result `r` does, else "".
+fn block_in_fn_value(t: Types, ps: [int], r: int) -> str {
+    ok = if kind(t, r) == KFail then kid(t, r, 0) else r
+    if ps.any(p => kind(t, p) == KBlock or held_block(t, p)) {
+        return "take"
+    }
+    if kind(t, ok) == KBlock or held_block(t, r) {
+        return "give"
+    }
+    ""
 }
 
 # lambda.rs's `named_fn`: a function of the program passed as an

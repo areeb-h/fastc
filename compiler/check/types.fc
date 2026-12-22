@@ -183,6 +183,8 @@ export fn array_of(t: mut Types, e: int) -> int = intern(t, KArray, 0, [e])
 # Handle type `id` (extern_fn.rs's `handle_ty`).
 export fn handle_of(t: mut Types, id: int) -> int = intern(t, KHandle, id, [])
 
+export fn block_of(t: mut Types, e: int) -> int = intern(t, KBlock, 0, [e])
+
 export fn opt_of(t: mut Types, e: int) -> int = intern(t, KOpt, 0, [e])
 
 export fn map_of(t: mut Types, k: int, v: int) -> int = intern(t, KMap, 0, [k, v])

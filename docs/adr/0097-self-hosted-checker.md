@@ -1831,6 +1831,70 @@ Evidence:
   next part.
 - The other self-host scripts are unchanged at parity.
 
+### 29. SH4f, sixth step, second part: std.memory's blocks
+
+The second part ports block.rs (ADR 0067 O6): `Block[T]` as a type of
+its own, std.memory's four functions, and every refusal of a block
+the checker makes while it checks a body. The check that each block is
+used up exactly once on every path, linear.rs, runs on the checked
+program after the bodies, as the ownership and region facts do; ADR
+0112 counts it with them in SH5, and neither dump prints it. `region`
+is the step's next part.
+
+- `graph.fc`: std.memory's `Block` is known before the signatures are
+  read, as `module_check.rs` knows it, so `Block[byte]` is a block and
+  not a record.
+- `decls.fc`: `resolve_type` is lib.rs's, refusing a type that holds a
+  block inside an array, map, optional, tuple, function type or type
+  argument (`held_block`, `refuse_held_block`); a field can't be a
+  block. `block_type` checks `Block`'s one argument and that it is an
+  integer, `float`, `bool` or a type parameter (`plain_element`).
+- `bodies.fc`: `memory_call` (`alloc`, `free`, `to_array`, `size`,
+  taken by position, `size` reading the layout's size), `.count()` as
+  `BlockCount`, a block walked by `for (i, x) in b.enumerate()` through
+  its own binding (and refused when it isn't held in one), and the
+  refusals of a lambda using a block, a function that takes or gives
+  one as a function value, and a block as a `mut` parameter. The
+  builtins gain `BlockAlloc`, `BlockFree`, `BlockToArray` and
+  `BlockCount`; `types.fc` gains `block_of`.
+- The skip rules no longer skip a graph holding std.memory.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 1,274 files (135 skipped), identical
+  types, signatures and 584 diagnostics; 12 more with the fixture std.
+  `self-host-bodies.sh`, 1,274 files (135 skipped), 46,800 functions
+  checked (633 skipped), identical bodies and 2,123 diagnostics; 25
+  more with the fixture std. Before this part, on the same tree but for the new corpus:
+  1,270 files (171 skipped) and 46,433 functions.
+- The corpus gained `tests/self-host/decls/blocks.fc` (each element
+  type, `Block`'s arity, a block in each kind of written type) and
+  `block_fields.fc` (a block in a field, alone and inside an optional,
+  array or tuple, of a record and of a variant), and
+  `tests/self-host/bodies/blocks.fc` (each function, a block's count,
+  elements, walks and bytes, blocks taken, borrowed, generic and given
+  back) and `blocks_errors.fc` (every refusal of `memory_call` and of
+  a block in a lambda, a function value, an unbound walk, a `mut`
+  parameter and a push). The fixture std.log declares a `builtin` type
+  `Block`, which is a record there: only std.memory's is a block.
+- Mutations: 44 hand-written changes, 24 in `bodies.fc`, 17 in
+  `decls.fc`, 2 in `graph.fc` and one in `slice.fc` (a block not known, or known in any std module, the `memory`
+  skip kept, each refusal dropped or let through, a written type's
+  kind misnamed, an element type let in, `size` giving the alignment,
+  a builtin swapped, the walk's own binding or count dropped, a span
+  widened and others). The first run left seven survivors. Three were
+  for want of corpus (`alloc` with three arguments, `Block[bool]`, and
+  a `Block` declared by another std module), and the files above now
+  hold them. Four can't be reached by the port: `held_block`'s
+  failing-result branch and `block_in_fn_value`'s are only reached at
+  the top of a type, which the port never gives them (a function's
+  result is its value type, its errors apart), and a field left a
+  block once refused can't be seen, since a refused declaration stops
+  collection. Section 21's survivor, the refusal of a block given to
+  a type parameter, is reached now that a graph holding std.memory is
+  checked (golden `err_block_types`).
+- The other self-host scripts are unchanged at parity.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

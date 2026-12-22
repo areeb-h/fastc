@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N, type_name, plain_text}
 import syntax.diag.{near_match}
 import check.known.{known_fns, known_types}
-import check.types.{Types, TK, TyParam, unify, new_types, intern, param_ty, array_of, opt_of, map_of, tuple_of, fn_of, fail_of, user_of, kind, kid, kids, param_of, needs_drop, name, has_error, ordered, mentions, in_errors, lacks, held_by_value, head, error_set, canonical_errors, subst, bound_named, bound_names, fixed_names, handle_of, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.types.{Types, TK, TyParam, unify, new_types, intern, param_ty, array_of, opt_of, map_of, tuple_of, fn_of, fail_of, user_of, kind, kid, kids, param_of, needs_drop, name, has_error, ordered, mentions, in_errors, lacks, held_by_value, head, error_set, canonical_errors, subst, bound_named, bound_names, fixed_names, handle_of, block_of, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 
 export type Member(name: str, ty: int)
 
@@ -849,6 +849,9 @@ fn applied_type(c: mut C, t: mut Types, id: int) -> int {
     if refuse_interface(c, k, n.start, n.end) {
         return t_error()
     }
+    if (c.known_types.get("Block") catch -1) == k {
+        return block_type(c, t, id)
+    }
     gs = c.generics[k]
     mut tys: [int] = []
     for i in 0..n.count {
@@ -1062,9 +1065,105 @@ fn error_list(c: mut C, t: mut Types, holder: int, from: int, ok: int) -> [int] 
     canonical_errors(t, set)
 }
 
-# `resolve_type`. No type here can hold a `Block` (std.memory is a
-# module), so `refuse_held_block` never refuses.
+# lib.rs's `resolve_type`: the type node `id` names, refused when it
+# holds a block where its one owner can't be followed.
 export fn resolve_type(c: mut C, t: mut Types, id: int) -> int {
+    ty = resolve_type_parts(c, t, id)
+    what = match node(c, id).kind {
+        TArray => "an array"
+        TMap => "a map"
+        TOpt => "an optional"
+        TTuple => "a tuple"
+        TFn => "a function type"
+        _ => "a type argument"
+    }
+    n = node(c, id)
+    if refuse_held_block(c, t, ty, n.start, n.end, what) {
+        return t_error()
+    }
+    ty
+}
+
+# block.rs's `holds_block`: a block anywhere in `ty` but at its top (or
+# the top of a failing result's value).
+export fn held_block(t: Types, ty: int) -> bool {
+    k = kind(t, ty)
+    if k == KBlock {
+        return false
+    }
+    if k == KFail {
+        return held_block(t, kid(t, ty, 0)) or kids(t, ty)[1..].any(x => block_inside(t, x))
+    }
+    block_inside(t, ty)
+}
+
+# block.rs's `inside`: a block anywhere in `ty`, its top included.
+fn block_inside(t: Types, ty: int) -> bool = match kind(t, ty) {
+    KBlock => true
+    KArray | KOpt | KMap | KTuple | KErrs | KFn | KFail | KRecord | KSum => kids(
+        t,
+        ty
+    ).any(x => block_inside(t, x))
+    _ => false
+}
+
+# block.rs's `refuse_held_block`: refuses `ty`, written at `start`..`end`,
+# when it holds a block in `what`.
+export fn refuse_held_block(c: mut C, t: Types, ty: int, start: int, end: int, what: str) -> bool {
+    if not held_block(t, ty) {
+        return false
+    }
+    err(
+        c,
+        start,
+        end,
+        "{what} can't hold a block: a block has one owner, which the compiler follows through bindings and calls only",
+        "keep the block in a binding of its own, or copy it with `memory.to_array(b)`"
+    )
+    true
+}
+
+# block.rs's `plain_element`: what a block can hold.
+export fn plain_element(
+    t: Types,
+    ty: int
+) -> bool = ty == t_int() or ty == t_float() or ty == t_bool() or kind(
+    t,
+    ty
+) == KFixed or kind(t, ty) == KParam
+
+# block.rs's `block_type`: `Block[T]`, applied node `id`, checking `T`.
+fn block_type(c: mut C, t: mut Types, id: int) -> int {
+    n = node(c, id)
+    if n.count != 1 {
+        err(
+            c,
+            n.start,
+            n.end,
+            "`Block` takes one type argument, the element type",
+            "like `Block[byte]`"
+        )
+        return t_error()
+    }
+    elem = resolve_type(c, t, child(c, id, 0))
+    if has_error(t, elem) {
+        return t_error()
+    }
+    if not plain_element(t, elem) {
+        a = node(c, child(c, id, 0))
+        err(
+            c,
+            a.start,
+            a.end,
+            "a block holds integers, `float` or `bool`, not `{name(t, elem)}`",
+            "use an array for values that are freed on their own"
+        )
+        return t_error()
+    }
+    block_of(t, elem)
+}
+
+fn resolve_type_parts(c: mut C, t: mut Types, id: int) -> int {
     n = node(c, id)
     match n.kind {
         TFn => {
@@ -1396,7 +1495,14 @@ fn type_body(c: mut C, t: mut Types, id: int, d: TypeDef, drop: bool) -> HType {
             if fields.any(x => x.name == fname) {
                 err(c, q.start, q.end, "field `{fname}` appears twice", "remove one of them")
             }
-            fields.push(Member(name: fname, ty: resolve_type(c, t, child(c, fp, 0))))
+            mut fty = resolve_type(c, t, child(c, fp, 0))
+            if kind(t, fty) == KBlock {
+                tn = node(c, child(c, fp, 0))
+                held = opt_of(t, fty)
+                refuse_held_block(c, t, held, tn.start, tn.end, "a field")
+                fty = t_error()
+            }
+            fields.push(Member(name: fname, ty: fty))
         }
         variants.push(Case(name: vn, fields: fields))
     }

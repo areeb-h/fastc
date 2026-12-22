@@ -60,13 +60,8 @@ pub fn std_and_files(args: Vec<String>) -> (Vec<fastc_syntax::std_library::StdSo
 }
 
 /// Why a graph is outside SH4 so far: the first module, in graph order,
-/// that is std.memory or that the file rule skips for a reason other
-/// than being a module.
+/// that the file rule skips for a reason other than being a module.
 #[allow(dead_code)]
 pub fn graph_skip(graph: &fastc_syntax::module_loader::LoadedGraph) -> Option<&'static str> {
-    graph.modules.iter().find_map(|m| {
-        // std.memory's blocks wait for SH4f's sixth step (ADR 0097 section 25).
-        let memory = fastc_syntax::std_library::is_std(&m.path) && m.path.file_stem().is_some_and(|s| s == "memory");
-        if memory { Some("memory") } else { skip(&m.program, 0, 0, 0) }
-    })
+    graph.modules.iter().find_map(|m| skip(&m.program, 0, 0, 0))
 }

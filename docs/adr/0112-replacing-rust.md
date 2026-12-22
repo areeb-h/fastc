@@ -54,8 +54,9 @@ is a gate stage and each was last run identical on this branch.
 | Checker: interfaces and operator constraints (SH4f's fourth step), with std.par's calls | `interface.rs`, `operator.rs`, `par.rs` | 699 | `compiler/check/decls.fc` (part), `bodies.fc` (part), `types.fc` (part) | — | both scripts: 1,178 files (160 skipped), 40,264 functions checked; no file skipped for `interface` or `operator` | not yet comparable |
 | Checker: logs and panic holes (SH4f's fifth step) | `log.rs`, `parser/test_decl.rs` (the `assert` rewriting) | 439 | `compiler/check/bodies.fc` (part), `slice.fc` (part) | — | both scripts: 1,182 files (160 skipped), 41,427 functions checked; no function skipped for `panic-holes` or a log call | not yet comparable |
 | Checker: layouts and bytes (SH4f's sixth step, first part) | `layout.rs`, `byte_order.rs`, `text.rs` (`to_str`), `region.rs` (`.copy()`) | 250 | `compiler/check/decls.fc` (part), `bodies.fc` (part) | — | both scripts: 1,186 files (159 skipped), 43,255 functions checked; no file skipped for `layout`, no function for `to_str`, `copy` or a byte-order method | not yet comparable |
+| Checker: std.memory's blocks (SH4f's sixth step, second part) | `block.rs`, with the block cases of `call.rs`, `lambda.rs`, `expr.rs`, `unpack.rs` and `lib.rs` | 170 | `compiler/check/decls.fc` (part), `bodies.fc` (part), `graph.fc` (part) | — | both scripts: 1,274 files (135 skipped), 46,798 functions checked; no graph skipped for holding std.memory | not yet comparable |
 
-The ported front end is 27,224 lines of Fastc, plus 3,158 lines of
+The ported front end is 27,539 lines of Fastc, plus 3,158 lines of
 dump and benchmark programs.
 
 **Not ported:**
@@ -65,8 +66,8 @@ dump and benchmark programs.
 | View expansion | `syntax/src/ui/` | 2,444 |
 | Test declarations, misc. | `syntax/src/testing.rs`, `lib.rs`, `ui_surface.rs` | 273 |
 | Semantic interface keys (experimental) | `interface_key.rs` | 368 |
-| Checker: domain features (SH4f, after its first five steps and its sixth's first part) | `route*.rs`, `sql_block.rs`, `table.rs`, `transaction.rs`, `predicate.rs`, `rows.rs`, `api.rs`, `openapi.rs`, `derive.rs`, `derive/`, `region.rs` (but `.copy()`), `constant.rs`, … | ~6,800 |
-| Ownership, region, borrow, block and bounds facts (SH5) | `ownership/`, `linear.rs`, `block.rs`, `unread.rs`, `effects.rs` | 4,431 |
+| Checker: domain features (SH4f, after its first five steps and its sixth's first two parts) | `route*.rs`, `sql_block.rs`, `table.rs`, `transaction.rs`, `predicate.rs`, `rows.rs`, `api.rs`, `openapi.rs`, `derive.rs`, `derive/`, `region.rs` (but `.copy()`), `constant.rs`, … | ~6,800 |
+| Ownership, region, borrow, block and bounds facts (SH5) | `ownership/`, `linear.rs`, `unread.rs`, `effects.rs` | 4,261 |
 | Suspension and frames (ADR 0107 C1) | `suspension.rs`, `continuation_plan.rs` | 337 |
 | Lowering (SH4g): generic copies, specialization, defunctionalization | `generic.rs` (part), `specialize.rs`, `defunc.rs` | ~900 |
 | Semantic optimization planning (SH6) | `semantic.rs`, `semantic_workspace.rs`, `symbolic.rs`, `periodic_pipeline.rs`, `polynomial.rs`, `analysis.rs` | 1,612 |

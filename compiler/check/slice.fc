@@ -89,14 +89,10 @@ export fn load_graph(path: str, std: [StdSource]) -> LoadedGraph? {
 }
 
 # Why a graph is outside SH4 so far: the first module, in graph order,
-# that is std.memory (whose blocks wait for SH4f's sixth step, ADR 0097
-# section 25) or that the file rule skips for a reason other than being
-# a module. `paths` are the modules'. Empty when it is in.
+# that the file rule skips for a reason other than being a module.
+# `paths` are the modules'. Empty when it is in.
 export fn graph_skip(paths: [str], parsed: [Parsed]) -> str {
     for i in 0..parsed.count() {
-        if paths[i] == std_path("memory") {
-            return "memory"
-        }
         why = module_skip(parsed[i])
         if why != "" {
             return why

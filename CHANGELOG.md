@@ -40,6 +40,14 @@
   `push_be`, `[byte]`'s `to_str` and `.copy()`. 43,255 functions are
   checked at parity, up from 41,427; std.memory's blocks and regions
   are the step's next parts.
+- Self-hosting SH4f, sixth step's second part: std.memory's blocks
+  (ADR 0097 §29). The checker port now types `Block[T]` and checks
+  `memory.alloc`, `free`, `to_array` and `size`, a block's count,
+  elements and walks, and every refusal of a block held in another
+  value, captured by a lambda, made a function value or a `mut`
+  parameter. No graph is skipped for holding std.memory: 46,798
+  functions are checked at parity. The check that each block is used
+  up exactly once is SH5's, with the ownership facts.
 
 ## 0.2.13 — 2026-12-22
 
