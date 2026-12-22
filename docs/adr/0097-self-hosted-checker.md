@@ -1877,7 +1877,7 @@ Evidence:
   a block in a lambda, a function value, an unbound walk, a `mut`
   parameter and a push). The fixture std.log declares a `builtin` type
   `Block`, which is a record there: only std.memory's is a block.
-- Mutations: 44 hand-written changes, 24 in `bodies.fc`, 17 in
+- Mutations: 45 hand-written changes, 25 in `bodies.fc`, 17 in
   `decls.fc`, 2 in `graph.fc` and one in `slice.fc` (a block not known, or known in any std module, the `memory`
   skip kept, each refusal dropped or let through, a written type's
   kind misnamed, an element type let in, `size` giving the alignment,
@@ -1885,14 +1885,16 @@ Evidence:
   widened and others). The first run left seven survivors. Three were
   for want of corpus (`alloc` with three arguments, `Block[bool]`, and
   a `Block` declared by another std module), and the files above now
-  hold them. Four can't be reached by the port: `held_block`'s
+  hold them; a second run caught all three, three changes first
+  written so that they didn't compile, and section 21's survivor.
+  Four can't be reached by the port: `held_block`'s
   failing-result branch and `block_in_fn_value`'s are only reached at
   the top of a type, which the port never gives them (a function's
   result is its value type, its errors apart), and a field left a
   block once refused can't be seen, since a refused declaration stops
   collection. Section 21's survivor, the refusal of a block given to
-  a type parameter, is reached now that a graph holding std.memory is
-  checked (golden `err_block_types`).
+  a type parameter, is reached and caught now that a graph holding
+  std.memory is checked (golden `err_block_types`).
 - The other self-host scripts are unchanged at parity.
 
 ## Consequences
