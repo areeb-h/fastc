@@ -82,6 +82,9 @@ Treat as hostile, and bound in size, depth and count:
 
 ## 6. Supply chain
 
+- Dependencies follow ADR 0131: minimal, not zero; audited libraries for
+  security-critical code; a Fastc replacement only once it matches the
+  original on correctness, security and performance.
 - No new Rust crate dependency without an ADR. New system libraries are
   listed in SECURITY.md's table.
 - Bundled code (SQLite in the compiler) is updated when upstream publishes a

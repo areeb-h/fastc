@@ -37,6 +37,9 @@ What Fastc ships and what it takes from the system:
 | C compiler and libc | The system's |
 | VS Code extension (`fastc-language.vsix`) | No runtime dependencies; packaged in the release workflow by vsce 3.9 and its npm dependencies, pinned with integrity hashes in `editors/vscode/packaging/package-lock.json` (build-time only, not shipped in the extension) |
 
+When this table may grow, and when an entry may be replaced by Fastc
+code, is decided by ADR 0131 (dependency policy).
+
 Vulnerabilities in libpq, the TLS library, the C compiler or libc belong to
 those projects; report them there. Tell us too if Fastc's use of them makes
 the problem reachable.
