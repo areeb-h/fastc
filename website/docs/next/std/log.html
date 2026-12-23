@@ -14,7 +14,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="../assets/docs.css?v=a607710fc6ec">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=f351cab6beba" defer></script>
+<script src="../assets/docs.js?v=9bddd4fabfd2" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -83,8 +83,8 @@
     log.<span class="fn">debug</span>(<span class="str">"not shown at the default level"</span>)
     log.<span class="fn">warn</span>(<span class="str">"balance low for <span class="interp">{</span></span>a.owner<span class="str"><span class="interp">}</span>"</span>, event: <span class="str">"payment.low"</span>)
     <span class="fn">print</span>(<span class="str">"done"</span>)
-}</code></pre></div><div class="code out "><div class="code-head"><span class="code-title">$ fastc run log.fc</span></div><pre tabindex="0"><code>done</code></pre></div><div class="code out err"><div class="code-head"><span class="code-title">stderr</span></div><pre tabindex="0"><code>{"ts":"2026-12-23T04:47:49.903806Z","level":"info","event":"payment.charge","msg":"charging account 42","module":"log","at":"log.fc:9","fields":{"id":42}}
-{"ts":"2026-12-23T04:47:49.903858Z","level":"warn","event":"payment.low","msg":"balance low for ada","module":"log","at":"log.fc:11","fields":{"a.owner":"ada"}}</code></pre></div></div>
+}</code></pre></div><div class="code out "><div class="code-head"><span class="code-title">$ fastc run log.fc</span></div><pre tabindex="0"><code>done</code></pre></div><div class="code out err"><div class="code-head"><span class="code-title">stderr</span></div><pre tabindex="0"><code>{"ts":"2026-12-23T06:00:19.404083Z","level":"info","event":"payment.charge","msg":"charging account 42","module":"log","at":"log.fc:9","fields":{"id":42}}
+{"ts":"2026-12-23T06:00:19.404132Z","level":"warn","event":"payment.low","msg":"balance low for ada","module":"log","at":"log.fc:11","fields":{"a.owner":"ada"}}</code></pre></div></div>
 <h2 id="summary"><a class="anchor" href="#summary" aria-hidden="true" tabindex="-1">#</a>Summary</h2>
 <p>0 types and 4 functions. Every export has the module's level: <span class="badge experimental sm">Experimental</span>.</p>
 <div class="table-wrap" tabindex="0"><table class="api-summary"><thead><tr><th scope="col">Name</th><th scope="col">Kind</th><th scope="col">Description</th></tr></thead><tbody><tr><td><a href="#fn-debug"><code>debug</code></a></td><td>fn</td><td>Writes a <code>debug</code> event: <code>message</code> with its <code>{holes}</code> as fields, and an optional <code>event</code> name.</td></tr><tr><td><a href="#fn-info"><code>info</code></a></td><td>fn</td><td>Writes an <code>info</code> event: <code>message</code> with its <code>{holes}</code> as fields, and an optional <code>event</code> name.</td></tr><tr><td><a href="#fn-warn"><code>warn</code></a></td><td>fn</td><td>Writes a <code>warn</code> event: <code>message</code> with its <code>{holes}</code> as fields, and an optional <code>event</code> name.</td></tr><tr><td><a href="#fn-error"><code>error</code></a></td><td>fn</td><td>Writes an <code>error</code> event: <code>message</code> with its <code>{holes}</code> as fields, and an optional <code>event</code> name.</td></tr></tbody></table></div>
