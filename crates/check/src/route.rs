@@ -145,7 +145,7 @@ impl Checker<'_> {
         let body = self.known_call(Known::FileUnder, vec![HExpr { kind: HExprKind::Str(dir.clone().into()), ty: Ty::Str }, rest], response.clone());
         self.pop_scope(cx);
         let ty = Ty::Fn(vec![state, request, words], Box::new(Ty::Fail(Box::new(response), errs)));
-        let adapter = HExpr { kind: HExprKind::MakeFn(Box::new(HLambda { params: ids, body }), FnSite { span, module: self.current_module }), ty };
+        let adapter = HExpr { kind: HExprKind::MakeFn(Box::new(HLambda { params: ids, body, at: At::NONE }), FnSite { span, module: self.current_module }), ty };
         let lit = |s: String| Expr { kind: ExprKind::Str(vec![StrPart::Lit(s)]), span };
         let (m, p, sp) = (lit("GET".into()), lit(format!("{}/*", prefix.trim_end_matches('/'))), lit(String::new()));
         let Some(idx) = self.known(Known::RouteValue) else { return err };
@@ -522,7 +522,7 @@ impl Checker<'_> {
             Returns::Nothing if body.is_some() || refuses => {
                 let done = own(self, cx, "route_done", Ty::Unit);
                 let finish = self.known_call(Known::RouteDone, vec![], response.clone());
-                HExpr { kind: HExprKind::Inline { binds: vec![(done, call)], body: Box::new(finish) }, ty: response.clone() }
+                HExpr { kind: HExprKind::Inline { binds: vec![(done, call)], body: Box::new(finish), at: At::NONE }, ty: response.clone() }
             }
             Returns::Nothing => call,
         };
@@ -537,7 +537,7 @@ impl Checker<'_> {
                     HArm { pat: HPat::Variant { tag: 1, fields: vec![(0, HPat::Bind(refused))] }, guard: None, body: HArmBody::Expr(local(refused, &response)) },
                 ];
                 let pick = HExpr { kind: HExprKind::Match { scrut: Box::new(local(held, &read_ty)), arms }, ty: response.clone() };
-                HExpr { kind: HExprKind::Inline { binds: vec![(held, read)], body: Box::new(pick) }, ty: response.clone() }
+                HExpr { kind: HExprKind::Inline { binds: vec![(held, read)], body: Box::new(pick), at: At::NONE }, ty: response.clone() }
             }
         };
         self.pop_scope(cx);
@@ -549,7 +549,7 @@ impl Checker<'_> {
             ids.extend([n, rules]);
         }
         let ty = Ty::Fn(takes, Box::new(ret));
-        let l = HLambda { params: ids, body };
+        let l = HLambda { params: ids, body, at: At::NONE };
         HExpr { kind: HExprKind::MakeFn(Box::new(l), FnSite { span, module: self.current_module }), ty }
     }
 

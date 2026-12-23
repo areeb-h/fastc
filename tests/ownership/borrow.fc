@@ -1,6 +1,6 @@
 # ADR 0067 O2: loops that read their array without a snapshot, and loops that keep it.
-extern "math.h" link "m" {
-    fn fabs(x: c_double) -> c_double
+extern "unistd.h" {
+    fn write(fd: c_int, buf: [byte]) -> ssize_t
 }
 
 type Bag(items: [int])
@@ -58,7 +58,7 @@ fn nested(xs: [int]) -> int {
 fn in_c(xs: [int]) -> int {
     mut s = 0
     for x in xs {
-        if fabs(-1.5) > 1.0 {
+        if write(1, []) == 0 {
             s += x
         }
     }

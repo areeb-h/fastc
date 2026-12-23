@@ -6,7 +6,7 @@
 # The target is a median within 5%. When the rounds of one setting
 # spread more than the difference between them, the machine can't tell
 # and the verdict is "inconclusive", never a pass. Exits 1 only when
-# the log is clearly over the target.
+# the log is clearly over the target, and 2 when a server doesn't start.
 # Usage: bash bench/http/log_overhead.sh [rounds] [seconds]
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -14,7 +14,6 @@ root="$(cd "$here/../.." && pwd)"
 rounds="${1:-7}"
 secs="${2:-4}"
 conns="${CONNS:-50}"
-port=18080
 # One CPU for the server and two for oha, apart, from the CPUs this
 # process may use: 2 and 4-5 with six or more, as measured before.
 read -r -a cpus < <(python3 -c 'import os; print(*sorted(os.sched_getaffinity(0)))')
@@ -46,12 +45,27 @@ stop() {
 trap stop EXIT
 
 rps() { # settings… -> requests per second
-    env "$@" PORT=$port WORKERS=1 taskset -c "$server_cpus" build/fastc-logged >/dev/null 2>/dev/null &
+    # A port no other process holds, so the server answering is this one.
+    port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    env "$@" PORT=$port WORKERS=1 taskset -c "$server_cpus" build/fastc-logged >/dev/null 2>build/server.err &
     server_pid=$!
+    local ready=""
     for _ in $(seq 100); do
-        curl -fs "http://127.0.0.1:$port/plaintext" >/dev/null 2>&1 && break
+        if curl -fs "http://127.0.0.1:$port/plaintext" >/dev/null 2>&1; then
+            ready=1
+            break
+        fi
+        if ! kill -0 "$server_pid" 2>/dev/null; then
+            break
+        fi
         sleep 0.05
     done
+    if [[ -z "$ready" ]]; then
+        echo "the server ($*) didn't answer on port $port:" >&2
+        cat build/server.err >&2
+        stop
+        exit 2
+    fi
     taskset -c "$oha_cpus" oha --no-tui -z 1s -c "$conns" "http://127.0.0.1:$port/plaintext" >/dev/null
     taskset -c "$oha_cpus" oha --no-tui --output-format json -z "${secs}s" -c "$conns" "http://127.0.0.1:$port/plaintext" |
         python3 -c "import json, sys; print(round(json.load(sys.stdin)['summary']['requestsPerSec']))"

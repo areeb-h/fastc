@@ -5,7 +5,8 @@ library, the scripts, the workflows and the website, by people and by agents.
 They extend [principles.md](principles.md) (14, security by construction) and
 [engineering-assurance.md](engineering-assurance.md); reporting is in
 [SECURITY.md](../SECURITY.md), planned work in
-[security-roadmap.md](security-roadmap.md).
+[security-roadmap.md](security-roadmap.md), and what a build promises and trusts
+in [threat-model.md](threat-model.md).
 
 ## 1. Disclosure: the repository is public
 

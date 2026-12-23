@@ -51,6 +51,32 @@ fn describe(s: Shape) -> str = match s {
     Named(name) => "{name} {label(1)}"
 }
 
+fn even(n: int) -> bool {
+    nap()
+    n % 2 == 0
+}
+
+# `map` and `filter` writing into their source's storage, or into a new
+# array when it is shared (ADR 0067 O4), with a lambda that suspends: a
+# cancellation there releases the array being written, once.
+fn reused() {
+    a = [1, 2, 3]
+    b = a.map(x => doubled(x))
+    c = [4, 5, 6]
+    shared = c
+    d = c.map(x => doubled(x))
+    mut e = [7, 8, 9]
+    e = e.map(x => doubled(x))
+    mut f = [10, 11, 12]
+    other = f
+    f = f.map(x => doubled(x))
+    g = [1, 2, 3, 4]
+    h = g.filter(x => even(x))
+    mut k = [5, 6, 7, 8]
+    k = k.filter(x => even(x))
+    print("{b} {d} {shared} {e} {f} {other} {h} {k}")
+}
+
 fn countdown(n: int) -> int {
     if n == 0 {
         return 0
@@ -75,4 +101,5 @@ fn main() {
     print(describe(Dot), describe(Line(len: 4)), describe(Named(name: "x")))
     print(countdown(4))
     print(names.count())
+    reused()
 }

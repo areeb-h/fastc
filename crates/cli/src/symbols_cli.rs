@@ -282,7 +282,7 @@ impl Calls {
                 self.block(body);
                 if let std::option::Option::Some(v) = value { self.expr(v); }
             }
-            Inline { binds, body } => {
+            Inline { binds, body, .. } => {
                 for (_, v) in binds { self.expr(v); }
                 self.expr(body);
             }

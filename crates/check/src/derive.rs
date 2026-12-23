@@ -793,7 +793,7 @@ impl Writer<'_> {
             values.push((i, self.column(&ft, &stmt, local(c, &Ty::Int), &name)));
         }
         let record = HExpr { kind: HExprKind::Record { spread: None, fields: values }, ty: t.clone() };
-        HExpr { kind: HExprKind::Inline { binds, body: Box::new(record) }, ty: t.clone() }
+        HExpr { kind: HExprKind::Inline { binds, body: Box::new(record), at: At::NONE }, ty: t.clone() }
     }
 
     /// Column `c` of the current row as a `t`, by the decoding table of
@@ -928,7 +928,7 @@ fn node_ty(items: &Ty) -> Ty {
 
 fn inline(id: LocalId, value: HExpr, body: HExpr) -> HExpr {
     let ty = body.ty.clone();
-    HExpr { kind: HExprKind::Inline { binds: vec![(id, value)], body: Box::new(body) }, ty }
+    HExpr { kind: HExprKind::Inline { binds: vec![(id, value)], body: Box::new(body), at: At::NONE }, ty }
 }
 
 fn arm(pat: HPat, value: HExpr) -> HArm {

@@ -252,8 +252,8 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
             Ok(fns) if c.refuse_large_copies(&fns[base.min(fns.len())..], prog.fns.get(main).map(|f| f.name_span).unwrap_or_default()) => Vec::new(),
             Ok(mut fns) => {
                 c.refuse_kept_unit(&fns, base);
-                generic::concrete_types(&mut fns, &mut c.types);
-                fns
+                let made = generic::concrete_types(&mut fns, &mut c.types);
+                if c.refuse_type_copies(made, &prog.types, prog.fns.get(main).map(|f| f.name_span).unwrap_or_default()) { Vec::new() } else { fns }
             }
             Err(generic::Refused::Endless(i)) => {
                 let f = &prog.fns[i];

@@ -1891,6 +1891,8 @@ three ways that matter here:
   returning an element passes for `int` and is refused for `str`.
 - Any call to C invalidates, and passing a value to C keeps it. So a
   `borrow` parameter can't sit in a function that calls C at all.
+  (Narrowed by the 2026-12-23 amendment: a C call given only numbers,
+  `bool`s and strings doesn't invalidate.)
 
 Making these precise changes O2's facts, and so possibly O2, O3 and O4's
 code. That is a separate change, measured with RI0, not part of O2b. A
@@ -2460,8 +2462,8 @@ With no block in a program, its C is byte-identical to before.
   - a block consumed in a loop;
   - assigning over an owned block;
   - a block stored in a record, an array and an optional;
-  - a block captured, passed to C, printed, and given to a generic
-    function;
+  - a block captured, passed to C, printed, written in a log, and given
+    to a generic function;
   - writing through a borrowed block;
   - a block of `str`.
 - **Accepted fixtures:**
@@ -2686,7 +2688,10 @@ block passed by a named argument written before an earlier
 parameter's is refused. A block made in the
 call's arguments (`consume(memory.alloc(int, 4), …)`) is owned by
 nothing until the call, so no argument after it may leave: bind it
-first.
+first. (Amended 2026-12-23: a jump that stays inside the argument
+doesn't leave it: one in a lambda's body, which leaves the lambda, and
+a `break` or `continue` in a loop of the argument's own, which leaves
+that loop. A `return`, `fail` or `?` in such a loop still leaves.)
 
 ### Amendment 2026-12-21: blocks made inside a lambda's body
 The linear check follows each lambda body (`xs.map(…)`, `filter`,
@@ -2711,6 +2716,22 @@ reads `HType::function`: an opaque type copies as any record does,
 fields included, while its fields stay hidden outside its module
 (`check/src/region.rs`, `uncopyable`; golden `region`). Found while
 porting the check to Fastc (ADR 0097 section 28).
+
+### Amendment 2026-12-23: C calls given numbers, `bool`s and strings
+The O2b imprecision "any call to C invalidates" is narrowed. A C call
+whose every argument is a number, a `bool` or a `str` doesn't
+invalidate (`check/src/hir.rs`, `reaches_no_values`): C reaches the
+program's values only through what it is given, the program's functions
+are `static` in its C, and ADR 0042 lends a string for the call only.
+Such a call still counts as keeping and changing what it is given.
+std.log's calls check their level with such a call, so a function with
+a `borrow` parameter may log, and a loop that logs or calls `abs(n)`
+needs no snapshot. A call given a `[byte]`, a handle or a C type that
+isn't a number still invalidates, and so does std.time's sleep shim:
+other tasks run while it suspends. Measured as asked above: none of
+the repository's examples and golden programs (263) generates different
+C; `err_borrow.fc` and `tests/ownership/borrow.fc` keep their
+invalidating C call by giving it a `[byte]`.
 
 ## Not decided here
 

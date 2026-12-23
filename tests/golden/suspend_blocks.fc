@@ -1,7 +1,9 @@
 # An owned block (ADR 0067 O6) alive while a function sleeps inside a loop
-# over it, or inside a lambda body of an array builtin (ADR 0107, C1):
-# cancelling there frees it once.
+# over it, or inside a lambda body of an array builtin (ADR 0107, C1), or
+# made for a call whose later argument sleeps: cancelling there frees it
+# once.
 import std.memory
+import std.memory.{Block}
 import std.time.{sleep, milliseconds}
 
 fn nap(x: int) -> int {
@@ -16,6 +18,13 @@ fn in_lambda(xs: [int]) -> int {
     total
 }
 
+fn consume(b: Block[int], n: int) -> int {
+    memory.free(b)
+    n
+}
+
+fn made_for_the_call(x: int) -> int = consume(memory.alloc(int, 2), nap(x))
+
 fn main() {
     mut b = memory.alloc(int, 3)
     for i in 0..3 {
@@ -28,4 +37,5 @@ fn main() {
     print(total)
     memory.free(b)
     print(in_lambda([4, 5]))
+    print(made_for_the_call(7))
 }

@@ -179,7 +179,7 @@ impl Gen<'_> {
                 self.read_early.truncate(mark);
                 v
             }
-            HExprKind::Inline { binds, body } => self.inline(binds, body),
+            HExprKind::Inline { binds, body, at } => self.inline(binds, body, *at),
             HExprKind::Each { op, arr, init, lambda } => {
                 let v = self.each(*op, arr, init.as_deref(), lambda, &e.ty);
                 if let Some(chain) = self.proofs.stages.get(&(e as *const HExpr as usize)) {
@@ -394,16 +394,33 @@ impl Gen<'_> {
     /// call (writer.rs) go through here.
     pub(crate) fn call_args(&mut self, idx: usize, args: &[HExpr]) -> Vec<V> {
         let by_ref: Vec<usize> = fastc_check::hir::mut_args(self.prog, idx, args).map(|(i, _)| i).collect();
-        args.iter().enumerate().map(|(i, a)| match (&a.kind, by_ref.contains(&i)) {
+        let callee = &self.prog.fns[idx];
+        let lent: Vec<bool> = (0..args.len()).map(|i| callee.params.get(i).is_some_and(|&p| callee.locals[p].borrow.is_some())).collect();
+        let pending = self.pending_blocks.len();
+        let vals: Vec<V> = args.iter().enumerate().map(|(i, a)| match (&a.kind, by_ref.contains(&i)) {
             (HExprKind::Local(id), true) => V::plain(format!("&{}", self.names[*id])),
             _ => {
                 let v = self.expr(a);
                 let later = &args[i + 1..];
-                if later.iter().any(|l| self.must_follow(a, l)) { self.snapshot(v, a) } else { v }
+                // A block made for the call is owned by nothing until the
+                // call: in a resumable function it is held, so a
+                // cancellation in a later argument frees it.
+                let made = match &a.ty {
+                    Ty::Block(et) if self.frame_mode && !matches!(a.kind, HExprKind::Local(_)) && !lent[i] && !later.is_empty() => Some(self.ctype(et)),
+                    _ => None,
+                };
+                let v = if made.is_some() || later.iter().any(|l| self.must_follow(a, l)) { self.snapshot(v, a) } else { v };
+                if let Some(et) = made {
+                    self.pending_blocks.push((v.c.clone(), et));
+                }
+                v
             }
         // An argument of type nothing is evaluated, in its place, and not
         // passed: the copy taking it has no such parameter.
-        }).zip(args).filter(|(_, a)| a.ty != Ty::Unit).map(|(v, _)| v).collect()
+        }).zip(args).filter(|(_, a)| a.ty != Ty::Unit).map(|(v, _)| v).collect();
+        // Every argument has run: the call takes the blocks.
+        self.pending_blocks.truncate(pending);
+        vals
     }
 
     /// Operand `a`, evaluated now when `later`, evaluated after it, must

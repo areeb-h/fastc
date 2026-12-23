@@ -1,0 +1,5 @@
+error: `pick` doesn't fail, so it can't pass on Missing
+help: `fails Missing` belongs to the function type `fn(int) -> int fails Missing` it gives; for `pick` itself to fail, write `-> (fn(int) -> int) fails Missing`
+error: `catch` handles a `T?` or a call that can fail; this is fn(int) -> int fails Missing
+help: it is a function that can fail: call it to handle its errors, or, if the function giving it should fail, write that function's result type `(fn(int) -> int) fails Missing`
+(no other errors)

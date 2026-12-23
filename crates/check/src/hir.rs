@@ -480,6 +480,16 @@ pub struct HFn {
     pub site: Option<FnSite>,
 }
 
+/// Whether a call to C function `x` given `args` reaches no value of the
+/// program but those: each is a number, a `bool` or a `str`. C reaches the
+/// program's values only through what it is given, and is lent a string
+/// for the call only (ADR 0042), so such a call can't release, replace or
+/// change any other (a `str` passed is still noted as given to C). The
+/// sleep shim is excluded: other tasks run while it suspends.
+pub fn reaches_no_values(prog: &HProgram, x: usize, args: &[HExpr]) -> bool {
+    prog.externs.get(x).is_some_and(|e| e.name != crate::suspension::SLEEP_SHIM) && args.iter().all(|a| matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Fixed(_) | Ty::Str | Ty::Unit))
+}
+
 /// The locals a call to `g` passes to its `mut` parameters (ADR 0073),
 /// by argument position: the callee reads and changes them in place, so
 /// the call is a write to each, and none is moved there.
@@ -794,6 +804,21 @@ pub struct FnSite {
 pub struct HLambda {
     pub params: Vec<LocalId>,
     pub body: HExpr,
+    /// Where the body is written, where a panic in it is reported.
+    pub at: At,
+}
+
+/// Where a lambda's body is written: `line` in the file of function
+/// `home`, where it was written. Line 0 for a lambda the checker made,
+/// which reports the enclosing statement's line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct At {
+    pub line: usize,
+    pub home: usize,
+}
+
+impl At {
+    pub const NONE: At = At { line: 0, home: 0 };
 }
 
 #[derive(Clone, Debug)]
@@ -846,7 +871,9 @@ pub enum HExprKind {
     CallFn(Box<HExpr>, Vec<HExpr>),
     /// A lambda's body in place of a call: each local is bound to its
     /// argument, which it borrows, and then the body gives the value.
-    Inline { binds: Vec<(LocalId, HExpr)>, body: Box<HExpr> },
+    /// `at`: where `body` is written, when it is a lambda's body inlined
+    /// (reported for a panic in it); `At::NONE` for the enclosing statement's.
+    Inline { binds: Vec<(LocalId, HExpr)>, body: Box<HExpr>, at: At },
     /// A loop over `arr` running `lambda` on each element; `init` is
     /// `reduce`'s starting value.
     Each { op: Each, arr: Box<HExpr>, init: Option<Box<HExpr>>, lambda: Box<HLambda> },

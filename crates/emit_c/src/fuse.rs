@@ -53,7 +53,7 @@ impl Gen<'_> {
             let p = self.names[l.params[0]].clone();
             self.line(format!("{} {p} = {cur}; (void){p};", self.ctype(&cur_ty)));
             self.begin_frame();
-            let v = self.expr(&l.body);
+            let v = self.lambda_body(l);
             let next = self.tmp();
             self.line(format!("{} {next} = {};", self.ctype(&l.body.ty), v.c));
             self.end_frame();
@@ -73,7 +73,7 @@ impl Gen<'_> {
                 let x = self.names[*l.params.last().unwrap()].clone();
                 self.line(format!("{} {x} = {cur}; (void){x};", self.ctype(&cur_ty)));
                 self.begin_frame();
-                let v = self.expr(&l.body);
+                let v = self.lambda_body(l);
                 let got = l.body.ty.clone();
                 if op == Each::Reduce {
                     let o = self.take(v, &got);

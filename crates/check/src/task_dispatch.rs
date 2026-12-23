@@ -40,9 +40,9 @@ pub(crate) fn run(prog: &mut HProgram, first_dispatch: usize) {
 /// `call` isn't a call of a dispatch function that can be split.
 fn split(fns: &[HFn], first_dispatch: usize, locals: &mut Vec<Local>, call: &HExpr, limits: &[HExpr], ty: &Ty) -> Option<HExpr> {
     // The checker may bind the arguments first.
-    if let HExprKind::Inline { binds, body } = &call.kind {
+    if let HExprKind::Inline { binds, body, at } = &call.kind {
         let inner = split(fns, first_dispatch, locals, body, limits, ty)?;
-        return Some(HExpr { kind: HExprKind::Inline { binds: binds.clone(), body: Box::new(inner) }, ty: ty.clone() });
+        return Some(HExpr { kind: HExprKind::Inline { binds: binds.clone(), body: Box::new(inner), at: *at }, ty: ty.clone() });
     }
     let HExprKind::Call(d, args) = &call.kind else { return None };
     if *d < first_dispatch || fns[*d].errs.is_some() {
@@ -80,7 +80,7 @@ fn split(fns: &[HFn], first_dispatch: usize, locals: &mut Vec<Local>, call: &HEx
         split_arms.push(arm);
     }
     let matched = HExpr { kind: HExprKind::Match { scrut: Box::new(param(dispatch.params[0])), arms: split_arms }, ty: ty.clone() };
-    Some(HExpr { kind: HExprKind::Inline { binds, body: Box::new(matched) }, ty: ty.clone() })
+    Some(HExpr { kind: HExprKind::Inline { binds, body: Box::new(matched), at: At::NONE }, ty: ty.clone() })
 }
 
 /// Whether `e`, under the binds of its lambda's parameters, is one call
@@ -89,7 +89,7 @@ fn split(fns: &[HFn], first_dispatch: usize, locals: &mut Vec<Local>, call: &HEx
 /// (one that could sleep) must run inside the whole dispatch's task.
 pub(crate) fn only_calls(e: &HExpr) -> bool {
     match &e.kind {
-        HExprKind::Inline { binds, body } => binds.iter().all(|(_, x)| calls_nothing(x)) && only_calls(body),
+        HExprKind::Inline { binds, body, .. } => binds.iter().all(|(_, x)| calls_nothing(x)) && only_calls(body),
         HExprKind::Call(_, args) => args.iter().all(calls_nothing),
         _ => false,
     }

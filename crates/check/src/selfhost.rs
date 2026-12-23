@@ -423,7 +423,7 @@ fn expr(e: &HExpr) -> String {
         HExprKind::Sort(p, Some(r)) => format!("sort {} {} {}", place_text(p), expr(&r[0]), expr(&r[1])),
         HExprKind::Remove(p, x) => format!("remove {} {}", place_text(p), expr(x)),
         HExprKind::WriteBytes { place, order, at, value } => format!("write-bytes {order:?} {} {}{}", place_text(place), at.as_ref().map_or(String::new(), |a| format!("{} ", expr(a))), expr(value)),
-        HExprKind::Inline { binds, body } => format!("inline {} {}", binds.iter().map(|(l, v)| format!("{l}={}", expr(v))).collect::<Vec<_>>().join(" "), expr(body)),
+        HExprKind::Inline { binds, body, .. } => format!("inline {} {}", binds.iter().map(|(l, v)| format!("{l}={}", expr(v))).collect::<Vec<_>>().join(" "), expr(body)),
         HExprKind::Each { op, arr, init, lambda: l } => format!("each {op:?} {}{} {}", expr(arr), init.as_ref().map_or(String::new(), |i| format!(" {}", expr(i))), lambda(l)),
         HExprKind::MakeFn(l, _) => format!("make-fn {}", lambda(l)),
         HExprKind::Lambda(l) => format!("lambda {}", lambda(l)),

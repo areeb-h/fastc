@@ -35,6 +35,25 @@ impl Gen<'_> {
         self.indent -= 1;
         let cap = if op == Each::Map { format!("{src}->len") } else { "0".into() };
         self.line(format!("}} else {dst} = fc_arr_new({desc}, {cap});"));
+        // What a cancellation inside the lambda (ADR 0107) releases of the
+        // array being written: the destination, which the local no longer
+        // holds after its last use; for `Form::Reassign`, only a new array,
+        // since storage reused in place is still the local's and its scope
+        // releases it. Elements are plain (the facts reuse no others), so
+        // the length written so far doesn't matter.
+        // Only a resumable function (`frame_mode`) unwinds inside the loop.
+        let held = match form {
+            Form::LastUse => Some(dst.clone()),
+            Form::Reassign if self.frame_mode => {
+                let g = self.tmp();
+                self.line(format!("FcArr *{g} = {here} ? NULL : {dst}; (void){g};"));
+                Some(g)
+            }
+            Form::Reassign => None,
+        };
+        if let Some(h) = &held {
+            self.pend(h, &e.ty);
+        }
         let w = self.tmp();
         let i = self.tmp();
         if op == Each::Filter {
@@ -45,7 +64,7 @@ impl Gen<'_> {
         let p = self.names[l.params[0]].clone();
         self.line(format!("{et} {p} = (({et} const *){src}->data)[{i}]; (void){p};"));
         self.begin_frame();
-        let v = self.expr(&l.body);
+        let v = self.lambda_body(l);
         let r = self.tmp();
         let rt = if op == Each::Map { et.clone() } else { "bool".into() };
         self.line(format!("{rt} {r} = {};", v.c));
@@ -63,12 +82,14 @@ impl Gen<'_> {
             self.line(format!("if ({here}) {dst}->len = {w};"));
         }
         if form == Form::Reassign {
+            // The caller stores the destination in the local; it is no
+            // longer this statement's to release.
+            if let Some(h) = held {
+                let _ = self.take(V { c: h, owned: true }, &e.ty);
+            }
             let rel = self.release(&e.ty, &src);
             self.line(format!("if (!{here}) {rel}"));
-            V { c: dst, owned: true }
-        } else {
-            self.pend(&dst, &e.ty);
-            V { c: dst, owned: true }
         }
+        V { c: dst, owned: true }
     }
 }

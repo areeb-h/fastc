@@ -448,6 +448,16 @@ pub(crate) fn copies_too_large(name: &str) -> String {
     format!("the copies of `{name}` for its type arguments have too large types: with the program's other values, more than {PROGRAM_TYPE_PARTS} parts")
 }
 
+/// The refusal of a program whose generic types need more copies than
+/// `generic::TYPE_COPIES_LIMIT`, or copies whose type arguments take it
+/// past `PROGRAM_TYPE_PARTS`; `name` is the type whose copy went past.
+pub(crate) fn type_copies_too_many(name: &str) -> String {
+    format!("the program needs too many copies of generic type `{name}` and the types it holds: more than {} copies, or type arguments of more than {PROGRAM_TYPE_PARTS} parts", crate::generic::TYPE_COPIES_LIMIT)
+}
+
+pub(crate) const TYPE_COPIES_HELP: &str =
+    "give a field the type parameters its type was given, `next: [Node[A, B]]`, not a new type such as `[Node[(A, int), B]]`";
+
 pub(crate) const COPIES_TOO_LARGE_HELP: &str =
     "call it with fewer different large types, or name large tuple types with record types, `type Pair(a: …, b: …)`";
 
@@ -507,6 +517,17 @@ pub(crate) fn is_error_set(t: &Ty) -> bool {
 }
 
 impl Checker<'_> {
+    /// Reports `made`'s refusal, if any, at the declaration of the type
+    /// whose copy went past `generic::TYPE_COPIES_LIMIT` (`fallback` for a
+    /// std type); whether it was refused.
+    pub(crate) fn refuse_type_copies(&mut self, made: Result<(), usize>, decls: &[ast::TypeDecl], fallback: Span) -> bool {
+        let Err(t) = made else { return false };
+        let name = self.types[t].name.clone();
+        let span = decls.iter().find(|d| d.name == name).map_or(fallback, |d| d.name_span);
+        self.err(span, type_copies_too_many(&name), TYPE_COPIES_HELP);
+        true
+    }
+
     /// Dense global identities, with lexical type lookup in the declaring module.
     pub(crate) fn collect_module_types(
         &mut self, decls: &[(usize, &ast::TypeDecl)],

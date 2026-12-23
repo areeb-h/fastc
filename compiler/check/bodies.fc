@@ -10515,6 +10515,34 @@ fn call_ty(b: B, t: mut Types, idx: int) -> int {
 # `Ty::Errs(errs).name()`.
 fn errs_name(t: Types, errs: [int]) -> str = errs.map(e => name(t, e)).join(" | ")
 
+# fail.rs's `result_text`: `-> T ` for a function's result in a help, a
+# function type in parentheses, so a `fails` after it is the function's.
+fn result_text(t: Types, ret: int) -> str {
+    if ret == t_unit() {
+        return ""
+    }
+    if kind(t, ret) == KFn {
+        return "-> ({name(t, ret)}) "
+    }
+    "-> {name(t, ret)} "
+}
+
+# fail.rs's `misplaced_fails`: a function type whose result fails, as its
+# type without the errors and the errors; (-1, []) for any other type.
+fn misplaced_fails(t: mut Types, ty: int) -> (int, [int]) {
+    if kind(t, ty) != KFn {
+        return (-1, [])
+    }
+    r = fn_ret(t, ty)
+    if kind(t, r) != KFail {
+        return (-1, [])
+    }
+    ps = fn_params(t, ty)
+    ok = kid(t, r, 0)
+    errs = kids(t, r)[1..]
+    (fn_of(t, ps, ok), errs)
+}
+
 # fail.rs's `allow_error`: lets the function fail with `err`, already
 # declared or added to an inferred set, or reports why not.
 fn allow_error(b: mut B, t: mut Types, err: int, start: int, end: int) -> bool {
@@ -10544,15 +10572,14 @@ fn allow_error(b: mut B, t: mut Types, err: int, start: int, end: int) -> bool {
     }
     sig = b.col.sigs[b.index]
     fname = b.col.fns[b.index].name
-    ok = if sig.ret == t_unit() then "" else "-> {name(t, sig.ret)} "
+    ok = result_text(t, sig.ret)
     if not sig.fails {
-        report(
-            b,
-            start,
-            end,
-            "`{fname}` doesn't fail, so it can't pass on {name(t, err)}",
-            "declare that it can fail: `{ok}fails {name(t, err)}`, or `{ok}fails` to infer the errors; or handle it here with `catch`"
-        )
+        (inner, inner_errs) = misplaced_fails(t, sig.ret)
+        mut help = "declare that it can fail: `{ok}fails {name(t, err)}`, or `{ok}fails` to infer the errors; or handle it here with `catch`"
+        if inner >= 0 and err in inner_errs {
+            help = "`fails {errs_name(t, inner_errs)}` belongs to the function type `{name(t, sig.ret)}` it gives; for `{fname}` itself to fail, write `-> ({name(t, inner)}) fails {name(t, err)}`"
+        }
+        report(b, start, end, "`{fname}` doesn't fail, so it can't pass on {name(t, err)}", help)
         return false
     }
     if err in sig.errs {
@@ -10753,12 +10780,17 @@ fn catch_expr(b: mut B, t: mut Types, id: int, expected: int, statement: bool) -
         errs = kids(t, vt)[1..]
         err = error_set(t, errs)
     } else if vt != t_error() {
+        (inner, inner_errs) = misplaced_fails(t, vt)
+        mut help = "remove the `catch`"
+        if inner >= 0 {
+            help = "it is a function that can fail: call it to handle its errors, or, if the function giving it should fail, write that function's result type `({name(t, inner)}) fails {errs_name(t, inner_errs)}`"
+        }
         report(
             b,
             vn.start,
             vn.end,
             "`catch` handles a `T?` or a call that can fail; this is {name(t, vt)}",
-            "remove the `catch`"
+            help
         )
     }
     push_scope(b)

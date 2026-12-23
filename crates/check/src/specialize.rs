@@ -224,6 +224,8 @@ impl Spec {
         }
         let body = b.lambda.body.clone();
         let ret = body.ty.clone();
+        // Where the lambda is written, for a panic in it.
+        let body = HExpr { ty: ret.clone(), kind: HExprKind::Inline { binds: Vec::new(), body: Box::new(body), at: b.lambda.at } };
         let stmt = if ret == Ty::Unit { HStmtKind::Expr(body) } else { HStmtKind::Return(Some(body)) };
         let name = format!("{}{}", self.prefix, self.tasks.len());
         self.fns.push(HFn { site: None, name, instance: 0, params, ret, errs: None, locals,
@@ -242,7 +244,7 @@ impl Spec {
         let mut body = b.lambda.body.clone();
         remap(&mut body, &map);
         let binds = b.lambda.params.iter().map(|&p| map(p)).zip(args).collect();
-        HExprKind::Inline { binds, body: Box::new(body) }
+        HExprKind::Inline { binds, body: Box::new(body), at: b.lambda.at }
     }
 }
 

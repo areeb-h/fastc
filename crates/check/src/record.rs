@@ -196,7 +196,7 @@ impl Checker<'_> {
                 fields.push((fi, HExpr { kind: HExprKind::Field(Box::new(from.clone()), j), ty: fty }));
             }
             let record = HExpr { kind: HExprKind::Record { spread: None, fields }, ty: ty.clone() };
-            return (HExprKind::Inline { binds: vec![(local, value)], body: Box::new(record) }, ty);
+            return (HExprKind::Inline { binds: vec![(local, value)], body: Box::new(record), at: At::NONE }, ty);
         }
         if sum {
             (HExprKind::Variant { tag, fields }, ty)

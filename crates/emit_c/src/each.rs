@@ -4,12 +4,35 @@
 use super::*;
 
 impl Gen<'_> {
+    /// `body` emitted with a panic in it reported where `at` says, when it
+    /// names a line: a lambda's body, compiled where it is called or into
+    /// a function of its own, maybe of another file.
+    pub(crate) fn at_line(&mut self, at: At, body: &HExpr) -> V {
+        let file = self.fn_files.get(at.home).cloned().unwrap_or_else(|| self.path.clone());
+        let (line, path) = (self.cur_line, self.path.clone());
+        if at.line == 0 || (at.line == line && file == path) {
+            return self.expr(body);
+        }
+        self.cur_line = at.line;
+        let _ = writeln!(self.out, "#line {} {file}", at.line);
+        let v = self.expr(body);
+        self.cur_line = line;
+        // `#line` takes a positive number: an enclosing line of 0 (none)
+        // restores the file at line 1; checks still say line 0.
+        let _ = writeln!(self.out, "#line {} {path}", line.max(1));
+        v
+    }
+
+    pub(crate) fn lambda_body(&mut self, l: &HLambda) -> V {
+        self.at_line(l.at, &l.body)
+    }
+
     /// Each parameter borrows its argument, which lives to the end of the
     /// statement, like a function's parameters do. When a later argument
     /// or the body may change a variable (see `changes_state`), the
     /// argument is held in a temporary of its own first, so the body sees
     /// its value from before the change and nothing frees it underneath.
-    pub(crate) fn inline(&mut self, binds: &[(LocalId, HExpr)], body: &HExpr) -> V {
+    pub(crate) fn inline(&mut self, binds: &[(LocalId, HExpr)], body: &HExpr, at: At) -> V {
         for (i, (id, x)) in binds.iter().enumerate() {
             let v = self.expr(x);
             // Nothing to hold: evaluating it has done what it does.
@@ -21,7 +44,7 @@ impl Gen<'_> {
             let n = self.names[*id].clone();
             self.line(format!("{} {n} = {}; (void){n};", self.ctype(&x.ty), v.c));
         }
-        self.expr(body)
+        self.at_line(at, body)
     }
 
     pub(crate) fn each(&mut self, op: Each, arr: &HExpr, init: Option<&HExpr>, l: &HLambda, ty: &Ty) -> V {
@@ -201,7 +224,7 @@ impl Gen<'_> {
             self.line(format!("int64_t {param} = {live} ? {x} : {lo}; (void){param};"));
             self.begin_frame();
             let previous = self.int_bounds.insert(id, stage.input);
-            let v = self.expr(&stage.lambda.body);
+            let v = self.lambda_body(stage.lambda);
             self.restore_int(Some((id, previous)));
             let t = self.tmp();
             let ty = self.ctype(&stage.lambda.body.ty);
@@ -229,7 +252,7 @@ impl Gen<'_> {
             // This fact applies only after the preceding fused stages.
             let id = stage.lambda.params[0];
             let previous = self.int_bounds.insert(id, stage.input);
-            let v = self.expr(&stage.lambda.body);
+            let v = self.lambda_body(stage.lambda);
             self.restore_int(Some((id, previous)));
             let t = self.tmp();
             let ct = self.ctype(&stage.lambda.body.ty);
@@ -251,7 +274,7 @@ impl Gen<'_> {
             self.line(format!("int64_t {acc} = {result};"));
             self.line(format!("int64_t {item} = {x};"));
             self.begin_frame();
-            let v = self.expr(&l.body);
+            let v = self.lambda_body(l);
             self.line(format!("{result} = {};", v.c));
             self.end_frame();
         }
@@ -312,7 +335,7 @@ impl Gen<'_> {
         let x = self.names[*l.params.last().unwrap()].clone();
         self.line(format!("{et} {x} = (({physical} const *){ta}->data)[{i}]; (void){x};"));
         self.begin_frame();
-        let v = self.expr(&l.body);
+        let v = self.lambda_body(l);
         let got = l.body.ty.clone();
         match op {
             Each::Map | Each::SortBy => {

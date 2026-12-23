@@ -101,6 +101,8 @@ pub(crate) struct GraphScopes<'a> {
     pub(crate) qualified: Vec<HashMap<String, ModuleScope>>,
     pub(crate) type_scopes: Vec<HashMap<String, usize>>,
     pub(crate) ctor_scopes: Vec<HashMap<String, (usize, usize)>>,
+    /// Each declared type's module and name, for diagnostics about it.
+    type_sites: Vec<(usize, Span)>,
 }
 
 impl GraphScopes<'_> {
@@ -353,7 +355,8 @@ pub(crate) fn collected_graph<'a>(graph: &'a LoadedGraph, files: &'a [&'a Source
     }
     let sites: Vec<_> = graph.modules.iter().enumerate().flat_map(|(m, source)| source.program.consts.iter().map(move |k| (m, k))).collect();
     c.fold_constants(&sites, &crate::constant::ConstScopes { scopes: &const_scopes, qualified: &qualified });
-    Ok((c, GraphScopes { declarations, tables, indices, scopes, const_scopes, sites, extern_scopes, qualified, type_scopes, ctor_scopes }))
+    let type_sites = types.iter().map(|&(module, t)| (module, t.name_span)).collect();
+    Ok((c, GraphScopes { declarations, tables, indices, scopes, const_scopes, sites, extern_scopes, qualified, type_scopes, ctor_scopes, type_sites }))
 }
 
 fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<ModuleDiagnostic>> {
@@ -439,7 +442,17 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 if !c.diags.is_empty() {
                     return Err(module_diagnostics(c));
                 }
-                generic::concrete_types(&mut fns, &mut c.types);
+                if let Err(t) = generic::concrete_types(&mut fns, &mut c.types) {
+                    let name = c.types[t].name.clone();
+                    let (module, span) = if let Some(&site) = g.type_sites.get(t) {
+                        site
+                    } else {
+                        declarations.first().map_or((0, Default::default()), |&(m, f)| (m, f.name_span))
+                    };
+                    c.current_module = module;
+                    c.err(span, crate::types::type_copies_too_many(&name), crate::types::TYPE_COPIES_HELP);
+                    return Err(module_diagnostics(c));
+                }
                 fns
             }
             Err(generic::Refused::Endless(i)) => {

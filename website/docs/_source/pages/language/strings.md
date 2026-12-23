@@ -15,7 +15,7 @@ A `str` is UTF-8 text. Strings are values: methods return new strings, and `s.pu
 
 ### Formatting a hole {#formatting}
 
-A hole may end with a format, `{value:spec}`, where the spec is `[<>^ or 0][width][.precision]`: `<`, `>` or `^` aligns left, right or centred in `width` characters, `0` fills a number's `width` with zeros after its sign (`{-42:06}` is `-00042`), and `.precision` sets a float's digits after the point. Numbers align right and everything else left unless the spec says otherwise; `0` on anything but a number is an error.
+A hole may end with a format, `{value:spec}`, where the spec is `[<>^ or 0][width][.precision]`: `<`, `>` or `^` aligns left, right or centred in `width` characters, `0` fills a number's `width` with zeros after its sign (`{-42:06}` is `-00042`), and `.precision` sets a float's digits after the point; each is at most 65535. Numbers align right and everything else left unless the spec says otherwise; `0` on anything but a number is an error.
 
 @example strings/format.fc run
 

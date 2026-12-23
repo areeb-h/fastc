@@ -68,9 +68,10 @@ impl Checker<'_> {
     fn lambda(&mut self, cx: &mut FnCx, names: &[(String, Span)], params: &[Ty], body: &Expr, ret: Option<&Ty>) -> HLambda {
         let start = cx.locals.len();
         let ids = self.lambda_params(cx, names, params);
+        let at = At { line: self.line(body.span), home: cx.index };
         let body = self.lambda_body(cx, start, body, ret);
         self.pop_scope(cx);
-        HLambda { params: ids, body }
+        HLambda { params: ids, body, at }
     }
 
     /// A lambda's parameters, declared in a new scope.
@@ -112,7 +113,7 @@ impl Checker<'_> {
         self.pop_scope(cx);
         let ret = if errs.is_empty() { v.ty.clone() } else { Ty::Fail(Box::new(v.ty.clone()), errs) };
         let ty = Ty::Fn(params.to_vec(), Box::new(ret));
-        let l = HLambda { params: ids, body: v };
+        let l = HLambda { params: ids, body: v, at: At { line: self.line(body.span), home: cx.index } };
         Some(HExpr { kind: HExprKind::MakeFn(Box::new(l), FnSite { span: e.span, module: self.current_module }), ty })
     }
 
@@ -213,7 +214,7 @@ impl Checker<'_> {
             Some(t) => self.fit(body, t, arg.span, || "the function's result".into()),
             None => body,
         };
-        Some(FnArg::Lambda(HLambda { params: vec![it], body }))
+        Some(FnArg::Lambda(HLambda { params: vec![it], body, at: At { line: self.line(arg.span), home: cx.index } }))
     }
 
     /// A function value computed by an expression and passed to a function
@@ -231,7 +232,7 @@ impl Checker<'_> {
         let ids: Vec<LocalId> = ps.iter().map(|t| self.hidden(cx, "arg", t.clone())).collect();
         let args = ids.iter().zip(ps).map(|(&id, t)| HExpr { kind: HExprKind::Local(id), ty: t.clone() }).collect();
         let callee = HExpr { kind: HExprKind::Local(f), ty: ty.clone() };
-        FnArg::Lambda(HLambda { params: ids, body: HExpr { kind: HExprKind::CallFn(Box::new(callee), args), ty: (**r).clone() } })
+        FnArg::Lambda(HLambda { params: ids, body: HExpr { kind: HExprKind::CallFn(Box::new(callee), args), ty: (**r).clone() }, at: At::NONE })
     }
 
     fn lambda_body(&mut self, cx: &mut FnCx, start: LocalId, body: &Expr, ret: Option<&Ty>) -> HExpr {
@@ -362,7 +363,7 @@ impl Checker<'_> {
         let ids: Vec<LocalId> = params.iter().map(|t| self.hidden(cx, "arg", t.clone())).collect();
         let args = ids.iter().zip(params).map(|(&id, t)| HExpr { kind: HExprKind::Local(id), ty: t.clone() }).collect();
         let body = passed_on(HExpr { kind: HExprKind::Call(idx, args), ty: full });
-        Some(FnArg::Lambda(HLambda { params: ids, body }))
+        Some(FnArg::Lambda(HLambda { params: ids, body, at: At::NONE }))
     }
 
     /// A function argument as a lambda: a parameter passed on becomes
@@ -374,7 +375,7 @@ impl Checker<'_> {
                 let Ty::Fn(ps, r) = cx.locals[f].ty.clone() else { unreachable!() };
                 let ids: Vec<LocalId> = ps.iter().map(|t| self.hidden(cx, "arg", t.clone())).collect();
                 let args = ids.iter().zip(&ps).map(|(&id, t)| HExpr { kind: HExprKind::Local(id), ty: t.clone() }).collect();
-                HLambda { params: ids, body: HExpr { kind: HExprKind::CallParam(f, args), ty: *r } }
+                HLambda { params: ids, body: HExpr { kind: HExprKind::CallParam(f, args), ty: *r }, at: At::NONE }
             }
         }
     }

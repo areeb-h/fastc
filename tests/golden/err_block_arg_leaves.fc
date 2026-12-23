@@ -1,7 +1,7 @@
 # ADR 0067 O6: a block passed to a call is handed over when the call is
-# made, after every argument. An argument after it that leaves first
-# (`?`, `catch return`, `catch continue`, `catch break`, `fail`) leaves
-# the block still owned, and one that frees or replaces it is refused.
+# made, after every argument. An argument after it that leaves first (`?`,
+# `catch return`/`continue`/`break`, `fail`, `return` in a loop of its own)
+# leaves the block still owned, and one that frees or replaces it is refused.
 import std.memory
 import std.memory.{Block}
 
@@ -73,6 +73,17 @@ fn named_out_of_order() -> int {
     b = memory.alloc(int, 4)
     return consume(n: 1, b: b)
 }
+fn returned_in_a_nested_loop(xs: [int]) -> int = consume(memory.alloc(int, 4), match xs.count() {
+    0 => 0
+    _ => {
+        for x in xs {
+            if x > 2 {
+                return 0
+            }
+        }
+        1
+    }
+})
 fn main() {
     print(
         through_try(false) catch -1,
@@ -85,6 +96,7 @@ fn main() {
         through_fail(false) catch -1,
         replaced_by_a_later_argument(false),
         passed_twice(),
-        named_out_of_order()
+        named_out_of_order(),
+        returned_in_a_nested_loop([3])
     )
 }

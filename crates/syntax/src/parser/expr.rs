@@ -639,6 +639,14 @@ impl Parser {
                     let spec = match spec {
                         None => None,
                         Some(text) => match parse_spec(text) {
+                            Some(s) if s.width.max(s.prec).is_some_and(|n| n > MAX_SPEC) => {
+                                let at = offset + expr_src.len();
+                                return self.error(
+                                    Span::new(at, offset + src.len()),
+                                    format!("a format width or precision is at most {MAX_SPEC}"),
+                                    "pad or round the text in code for a longer result",
+                                );
+                            }
                             Some(s) => Some(s),
                             None => {
                                 let at = offset + expr_src.len();
@@ -706,6 +714,16 @@ fn split_spec(src: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// The largest width or precision a format spec takes: the runtime's
+/// `FcSpec` holds them in C `int`s, and a larger one is a mistake.
+pub const MAX_SPEC: u32 = 65535;
+
+/// A spec's width or precision digits; a number too large for `u32` reads
+/// as `u32::MAX`, which the caller refuses as over `MAX_SPEC`.
+fn spec_digits(d: &str) -> u32 {
+    d.parse().unwrap_or(u32::MAX)
+}
+
 fn parse_spec(s: &str) -> Option<FmtSpec> {
     let mut chars = s.chars().peekable();
     let align = match chars.peek() {
@@ -738,12 +756,15 @@ fn parse_spec(s: &str) -> Option<FmtSpec> {
             p.push(*c);
             chars.next();
         }
-        prec = Some(p.parse().ok()?);
+        if p.is_empty() {
+            return None;
+        }
+        prec = Some(spec_digits(&p));
     }
     if chars.next().is_some() {
         return None;
     }
-    let width = if width.is_empty() { None } else { Some(width.parse().ok()?) };
+    let width = if width.is_empty() { None } else { Some(spec_digits(&width)) };
     if align.is_some() && width.is_none() {
         return None;
     }
