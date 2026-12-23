@@ -335,3 +335,68 @@ fn dropped_lines_are_counted_on_the_next_one_written() {
     assert_eq!(lines.len() - 1 + dropped, 20000, "each line is written or counted");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The route's label is copied into the request's context, at most 255
+/// bytes, cut before a character that doesn't fit whole.
+#[test]
+fn a_long_route_label_is_copied_and_cut_at_a_character() {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    let dir = std::env::temp_dir().join(format!("fastc-std-log-route-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let segment = "a".repeat(248);
+    let source = r#"import std.http.{Response, get, text, serve}
+import std.log
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+type Db(name: str)
+type Missing(id: int)
+
+fn long(db: Db) -> Response fails Missing {
+    if db.name == "" {
+        fail Missing(id: 0)
+    }
+    log.info("long route", event: "long.shown")
+    text(200, "ok")
+}
+
+fn open() -> Db = Db(name: "app")
+
+fn main() {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    at = (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+    serve([get("/SEGMENT/é", long)], open, (e: Missing) => text(404, "no {e.id}"), port: at, workers: 1) catch _ => print("net")
+}
+"#.replace("SEGMENT", &segment);
+    std::fs::write(dir.join("server.fc"), source).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT")
+        .arg("build").arg(dir.join("server.fc")).arg("-o").arg(dir.join("server")).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut child = Command::new(dir.join("server")).env_remove("FASTC_LOG").env("FASTC_LOG_FORMAT", "json")
+        .env("PORT", port.to_string()).stderr(Stdio::piped()).spawn().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(std::time::Instant::now() < deadline, "the server never listened");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+    write!(s, "GET /{segment}/é HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    let _ = s.read_to_string(&mut answer);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let _ = child.kill();
+    let out = child.wait_with_output().unwrap();
+    let lines = String::from_utf8(out.stderr).expect("the log is UTF-8");
+    let routes: Vec<_> = lines.lines().filter(|l| l.contains("long.shown") || l.contains("http.request"))
+        .map(|l| value(l, "route").unwrap_or("").to_string()).collect();
+    // "GET /" and the 248 bytes are 253; `/` makes 254 and `é` would end at 256.
+    let want = format!("GET /{segment}/");
+    assert_eq!(routes, vec![want.clone(), want], "{lines}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

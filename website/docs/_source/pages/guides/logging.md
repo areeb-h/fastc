@@ -31,7 +31,7 @@ std.log is experimental.
 
 - `FASTC_LOG=warn,billing=debug` sets the level, by module. The default is `info`.
 - `FASTC_LOG_FORMAT=json` or `text` chooses the format; without it, a terminal gets text and a pipe or file gets JSON.
-- Under `serve(routes, …)` each line also carries `request_id`, `trace_id` (from a valid `traceparent`), `span_id` and `route` (the pattern, never the path). Each request writes an `http.request` access line; `FASTC_LOG=std.http=warn` turns it off. A panic in a handler is an `error` event named `panic`.
+- Under `serve(routes, …)` each line also carries `request_id`, `trace_id` (from a valid `traceparent`), `span_id` and `route` (the pattern, never the path, its first 255 bytes). Each request writes an `http.request` access line; `FASTC_LOG=std.http=warn` turns it off. A panic in a handler is an `error` event named `panic`.
 - A pipe that can't keep up loses whole lines, counted as `"dropped"` on the next one. `FASTC_LOG_MAX_FIELD` (2048), `FASTC_LOG_MAX_EVENT` (8192) and `FASTC_LOG_BUFFER` (65536) set the limits in bytes.
 - A project's `fastc.toml` may set these under `[log]`: `level`, `format`, `max_field`, `max_event` and `buffer`. The environment overrides them.
 - `fastc build --log warn` (or `[log] remove_below = "warn"`) leaves the `debug` and `info` calls out of the binary, after checking them.

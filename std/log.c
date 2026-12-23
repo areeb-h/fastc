@@ -425,13 +425,17 @@ static bool fastc_log_queue(void) {
  * suspend (ADR 0107 C2), the task runtime (task.h) keeps each task's
  * copy and swaps it in while the task runs. */
 #define FASTC_LOG_CONTEXT 1
+/* The longest route label kept, in bytes; a longer one is cut at the
+ * last whole UTF-8 character that fits. */
+#define FASTC_LOG_ROUTE_MAX 255
 static struct {
     bool on;
     char request_id[33];
     char trace_id[33];
     char span_id[17];
     char parent_span_id[17];
-    const char *route;
+    /* A copy: what C is given is lent for the call only (ADR 0042). */
+    char route[FASTC_LOG_ROUTE_MAX + 1];
 } fastc_ctx;
 
 /* Random bytes for IDs, drawn 4 KiB at a time: one system call per 170
@@ -519,14 +523,21 @@ static inline __attribute__((unused)) void fastc_log_request_begin(const char *t
         fastc_log_random_hex(fastc_ctx.trace_id, 16);
         fastc_ctx.parent_span_id[0] = '\0';
     }
-    fastc_ctx.route = "unmatched";
+    memcpy(fastc_ctx.route, "unmatched", sizeof "unmatched");
     fc_panic_hook = fastc_log_panicked;
 }
 
-/* The route answering, like `GET /tasks/{id}`: its label, which lives
- * as long as the worker's table. */
+/* The route answering, like `GET /tasks/{id}`: its label, copied. */
 static inline __attribute__((unused)) void fastc_log_request_route(const char *route) {
-    fastc_ctx.route = route;
+    size_t n = strlen(route);
+    if (n > FASTC_LOG_ROUTE_MAX) {
+        n = FASTC_LOG_ROUTE_MAX;
+        while (n > 0 && ((unsigned char)route[n] & 0xC0) == 0x80) {
+            n--;
+        }
+    }
+    memcpy(fastc_ctx.route, route, n);
+    fastc_ctx.route[n] = '\0';
 }
 
 /* The request ID while a request runs, otherwise "". */

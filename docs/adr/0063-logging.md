@@ -385,7 +385,9 @@ Where it differs from, or adds to, the decision above:
   `span_id`, `parent_span_id` when `traceparent` gave one, and `route`;
   a text line ends with `request_id=… route="…"`.
 - `route` is the matched route's method and pattern,
-  `GET /orders/{id}`, or `unmatched`. `traceparent` is accepted only as
+  `GET /orders/{id}`, or `unmatched`. The context keeps a copy of at
+  most 255 bytes, cut before a character that doesn't fit whole
+  (amended 2026-12-23). `traceparent` is accepted only as
   version `00` with lowercase hex IDs, neither all zero.
 - IDs come from a 4 KiB buffer of `getrandom` bytes per worker, one
   system call per 170 requests; a forked process empties what it
