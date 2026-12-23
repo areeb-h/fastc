@@ -154,7 +154,7 @@
   const loadIndex = () => new Promise(res => {
     if (window.FASTC_SEARCH) return res(window.FASTC_SEARCH);
     const s = document.createElement('script');
-    s.src = ROOT + 'search-index.js?v=ff0dfae64b5b';
+    s.src = ROOT + 'search-index.js?v=d7cdf9c42423';
     s.onload = () => res(window.FASTC_SEARCH);
     s.onerror = () => res(null);
     document.head.append(s);

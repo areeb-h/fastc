@@ -14,7 +14,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="../assets/docs.css?v=a607710fc6ec">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=9bddd4fabfd2" defer></script>
+<script src="../assets/docs.js?v=95407b8acdef" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -461,12 +461,13 @@
 <span class="kw">test</span> <span class="str">"bad body is 400"</span> {
     <span class="kw">assert</span> <span class="fn">call</span>(<span class="str">"POST"</span>, <span class="str">"/books"</span>, body: <span class="str">"""{"nope": 1}"""</span>).status <span class="op">==</span> <span class="num">400</span>
 }</code></pre></div></details></section>
-<section class="api" id="recipe-cli_options" aria-labelledby="recipe-cli_options-h"><div class="api-head"><h3 id="recipe-cli_options-h"><a class="anchor" href="#recipe-cli_options" aria-hidden="true" tabindex="-1">#</a><code>cli_options</code></h3><span class="api-kind">1676 bytes · checked_run_tested</span></div><p><code>std.process.options()</code> into a record with defaults; <code>--help</code> prints the generated usage text, other refusals go to stderr with <code>eprint</code>; tests call <code>options_from</code> — prints <code>8080 library.db 0</code>; four tests pass</p><details class="recipe-src"><summary>Source: <code>fastc agent recipe cli_options</code></summary><div class="code" data-lang="fastc"><div class="code-head"><span class="code-title">cli_options.fc</span><span class="verified">checked</span></div><pre tabindex="0"><code><span class="com"># Command-line options read into a record whose fields have defaults</span>
+<section class="api" id="recipe-cli_options" aria-labelledby="recipe-cli_options-h"><div class="api-head"><h3 id="recipe-cli_options-h"><a class="anchor" href="#recipe-cli_options" aria-hidden="true" tabindex="-1">#</a><code>cli_options</code></h3><span class="api-kind">1872 bytes · checked_run_tested</span></div><p><code>std.process.options()</code> into a record with defaults; <code>--help</code> prints the generated usage text, other refusals go to stderr with <code>eprint</code>; tests call <code>options_from</code>, one a property test over generated ports — prints <code>8080 library.db 0</code>; five tests pass</p><details class="recipe-src"><summary>Source: <code>fastc agent recipe cli_options</code></summary><div class="code" data-lang="fastc"><div class="code-head"><span class="code-title">cli_options.fc</span><span class="verified">checked</span></div><pre tabindex="0"><code><span class="com"># Command-line options read into a record whose fields have defaults</span>
 <span class="com"># (ADR 0099), with a usage message on stderr; `--help` prints the text</span>
 <span class="com"># made from the record (`usage[T]`) on stdout. Tests pass argument lists</span>
 <span class="com"># to `options_from`; `fastc run cli_options.fc --port 9000` (or a build)</span>
 <span class="com"># reads the program's own. `--port 9000` and `--port=9000` both work,</span>
 <span class="com"># `--verbose` is a flag, and anything else is refused, naming the option.</span>
+<span class="com"># The last test is a property (ADR 0101): it runs on 100 generated ports.</span>
 <span class="kw">import</span> std.process.{options, options_from, usage, <span class="ty">OptionError</span>}
 
 <span class="kw">type</span> <span class="ty">Options</span>(port: <span class="ty">int</span> <span class="op">=</span> <span class="num">8080</span>, db: <span class="ty">str</span> <span class="op">=</span> <span class="str">"library.db"</span>, workers: <span class="ty">int</span> <span class="op">=</span> <span class="num">0</span>, verbose: <span class="ty">bool</span> <span class="op">=</span> <span class="cst">false</span>)
@@ -509,6 +510,11 @@
     h: <span class="ty">Options</span> <span class="op">=</span> <span class="fn">options_from</span>([<span class="str">"--help"</span>]) <span class="kw">catch</span> e <span class="op">=&gt;</span> <span class="ty">Options</span>(db: e.option)
     <span class="kw">assert</span> h.db <span class="op">==</span> <span class="str">"--help"</span>
     <span class="kw">assert</span> usage[<span class="ty">Options</span>](<span class="str">"app"</span>).<span class="fn">contains</span>(<span class="str">"  --port &lt;int&gt;     default 8080<span class="esc">\n</span>"</span>)
+}
+
+<span class="kw">test</span> <span class="str">"any port is read back"</span> (port: <span class="ty">int</span>) {
+    o: <span class="ty">Options</span> <span class="op">=</span> <span class="fn">options_from</span>([<span class="str">"--port=<span class="interp">{</span></span>port<span class="str"><span class="interp">}</span>"</span>])<span class="op">?</span>
+    <span class="kw">assert</span> o.port <span class="op">==</span> port
 }</code></pre></div></details></section>
 <section class="api" id="recipe-library_api" aria-labelledby="recipe-library_api-h"><div class="api-head"><h3 id="recipe-library_api-h"><a class="anchor" href="#recipe-library_api" aria-hidden="true" tabindex="-1">#</a><code>library_api</code></h3><span class="api-kind">4412 bytes · checked_run_tested</span></div><p>A route table over SQLite in WAL mode (set once before the workers start), <code>sql { … }</code> queries read as typed rows with <code>one</code> and <code>run</code>, <code>serve(routes:, state:, errors:, port:, workers:, max_in_flight: 128)</code> with a per-worker limit for sleeping handlers, a <code>log.info</code> start event, and route tests on an in-memory database — serves until stopped, so only checked and tested; three tests pass</p><details class="recipe-src"><summary>Source: <code>fastc agent recipe library_api</code></summary><div class="code" data-lang="fastc"><div class="code-head"><span class="code-title">library_api.fc</span><span class="verified">checked</span></div><pre tabindex="0"><code><span class="com"># A small JSON API: books in SQLite behind a route table, served by worker</span>
 <span class="com"># processes, with options from the command line (`process.options`, ADR</span>
