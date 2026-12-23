@@ -342,8 +342,8 @@ Next:
 
 - PG2 and the rest of PG3 (pools, single-row mode, cancellation), PostgreSQL's remaining slices;
 - DB7, prepared statement slots, which must beat the text cache;
-- T4, property tests ([ADR 0101](adr/0101-property-tests.md)), pending
-  acceptance;
+- T4, property tests ([ADR 0101](adr/0101-property-tests.md)): P1 is built
+  (unreleased, experimental); P2, shrinking, is next;
 - SH4c's last steps, calls of overloaded and generic functions, and
   SH4d's inferred error sets;
 - time zones for std.time;

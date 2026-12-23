@@ -168,7 +168,7 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-20. extern blocks in the repository: 48, not counting the
+As of 2026-12-23. extern blocks in the repository: 49, not counting the
 website's documentation examples under `website/` (the self-hosting drivers'
 `read`, ADR 0071, was replaced by std.fs; `tests/golden/err_mut_params.fc`'s
 `abs` checks that a C call is untouched by ADR 0073's `mut` arguments;
@@ -198,7 +198,8 @@ imported, the 45th; `tests/golden/err_par_capture_handle.fc` and
 worker may neither hold a C handle nor call C;
 `tests/golden/extern_argument_order.fc`'s `getrandom`, the 48th, checks
 that C writing a lent `mut [byte]` buffer counts as a change for the
-arguments read before it).
+arguments read before it; `std/property.fc`'s seeded generator for
+property tests, ADR 0101 P1, the 49th).
 `gate.sh` counts them and fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name

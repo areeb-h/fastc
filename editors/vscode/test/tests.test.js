@@ -26,3 +26,9 @@ test('v0.2.7 snippets: elapsed time on the monotonic clock', () => {
     const body = snippets['Measure elapsed time'].body.join('\n');
     assert.ok(body.includes('std.time') && body.includes('monotonic()') && body.includes('elapsed(start)'));
 });
+test('property tests: the test keyword before parameters, a snippet, experimental', () => {
+    const decl = grammar.repository.code.patterns.find(p => p.match && p.match.includes('(panics)'));
+    assert.equal(new RegExp(decl.match).exec('test "reverses" (xs: [int]) {')[1], 'test');
+    assert.ok(snippets['Property test'].body[0].includes('" (${2:xs}: ${3:[int]}) {'));
+    assert.equal(capabilities.features.property_tests, 'experimental');
+});

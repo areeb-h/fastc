@@ -1,43 +1,11 @@
 //! `fastc test` (ADR 0052): what it finds, how each test is judged, and
 //! that it never passes by running nothing.
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
+use fixture::Fixture;
 use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("fastc-testing-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(fs::canonicalize(dir).unwrap())
-    }
-
-    fn write(&self, path: &str, text: &str) {
-        let path = self.0.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    /// Exit code, stdout with the closing time as `(…)`, and stderr.
-    fn fastc(&self, dir: &str, args: &[&str]) -> (i32, String, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_fastc")).args(args).current_dir(self.0.join(dir))
-            .env("FASTC_CACHE", self.0.join(".cache")).env_remove("FASTC_STRICT").output().unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout).lines().map(|l| match l.rfind(" (") {
-            Some(i) if l.ends_with(" s)") => format!("{} (…)", &l[..i]),
-            _ => l.to_string(),
-        }).collect::<Vec<_>>().join("\n");
-        (out.status.code().unwrap_or(-1), stdout, String::from_utf8_lossy(&out.stderr).into_owned())
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 const PRICES: &str = r#"type BadPrice(text: str)
 
@@ -465,8 +433,8 @@ FAIL math.fc:13 picks [2]
     let (_, out, _) = f.fastc(".", &["test", "--json", "--filter", "adds"]);
     assert!(out.contains("{\"file\":\"math.fc\",\"line\":8,\"name\":\"adds [3]\",\"case\":3,\"result\":\"pass\""), "{out}");
     let (_, out, _) = f.fastc(".", &["symbols", "math.fc", "--json"]);
-    assert!(out.contains("{\"name\":\"adds\",\"line\":5,\"panics\":null,\"cases\":3}"), "{out}");
-    assert!(out.contains("{\"name\":\"out of range\",\"line\":17,\"panics\":\"out of bounds\",\"cases\":2}"), "{out}");
+    assert!(out.contains("{\"name\":\"adds\",\"line\":5,\"panics\":null,\"cases\":3,\"params\":null}"), "{out}");
+    assert!(out.contains("{\"name\":\"out of range\",\"line\":17,\"panics\":\"out of bounds\",\"cases\":2,\"params\":null}"), "{out}");
     // A test without cases has no "case" key.
     f.write("plain.fc", "test \"plain\" {\n    assert true\n}\n");
     let (_, out, _) = f.fastc(".", &["test", "--json", "plain.fc"]);

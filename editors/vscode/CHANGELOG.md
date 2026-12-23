@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The `testproperty` snippet writes a property test, a test with
+  parameters checked on generated arguments (ADR 0101, experimental).
+
 ## 0.16.0 (with Fastc 0.2.13)
 
 - Packaged with Fastc 0.2.13, whose language server reports a pattern

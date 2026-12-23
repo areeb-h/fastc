@@ -69,8 +69,10 @@ Given a folder or a `fastc.toml` (experimental, docs/next-batches.md
   `type` (`int`, `float`, `bool` or `str`) and `value`, the value
   computed when compiling as a JSON number, boolean or string.
 - `tests`: objects of `name`, `line`, `panics`, the message a
-  `panics` test expects, or `null`, and `cases`, how many cases a test
-  with cases has (ADR 0093 T3), or `null`.
+  `panics` test expects, or `null`, `cases`, how many cases a test
+  with cases has (ADR 0093 T3), or `null`, and `params`, a property's
+  parameters as objects of `name` and `type` (the type as written, ADR
+  0101), or `null`.
 - With `--locals`, each function also has `locals`: objects of:
   - `id`, an index within the function, not stable across edits;
   - `name` and `type`;

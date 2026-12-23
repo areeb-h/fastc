@@ -636,6 +636,15 @@ failure ending with `case: (2, 2, 4)`; `--filter "adds [2]"` runs one. The cases
 written there, at least one, bound as a `for` binds (names, `_`, tuples and records); `panics "text"` may follow.
 An empty `[]` in one row takes its type from the first row that says it: `[([1], 1), ([], 0)]`, as in
 any array literal; a later row that disagrees is refused where it does.
+Properties (experimental, ADR 0101): a test with parameters, `test "reverses" (xs: [int]) { assert
+rev(rev(xs)) == xs }`, runs on 100 generated arguments (`--inputs n` for more), small ones first and
+edges often (0, -1, the type's ends, `""`, `[]`, `none`, characters of two to four bytes; no NaN). Any
+type built from numbers, `bool`, `str`, arrays, tuples, maps, optionals, records and sums works;
+functions, handles, memory blocks and sealed or opaque types (`Secret`) are refused: take what they're
+made from and make them in the body. A bare `return` skips an input; skipping over 90% fails. A failure
+shows `input: xs = [3, 1]` and `after 12 inputs; replay with --seed 9183746`; `--seed n` repeats a
+run, and `--json` adds `"seed"` and `"input"`. Not yet: shrinking, so the input shown is the first
+that failed, not the smallest; `panics` on a property; `u64` above `i64`'s maximum.
 Finding no tests is a failure. `assert` is a keyword; `test`, `panics` and `fails` are not.
 Tests may live in their own file (`books_test.fc` importing `books.{routes, errors, Book}`, no `main`);
 `fastc test .` runs every file under the folder.

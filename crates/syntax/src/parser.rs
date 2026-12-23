@@ -245,6 +245,7 @@ impl Parser {
     fn program(&mut self) -> (Program, ModuleDeclarations) {
         let (mut prog, mut modules) = self.declarations();
         crate::ui::expand(&mut prog, &mut modules, &mut self.diags);
+        crate::testing::property_import(&prog, &mut modules);
         let defaults = crate::defaults::functions(&prog.fns, &prog.types);
         prog.fns.extend(defaults);
         (prog, modules)

@@ -720,6 +720,7 @@ impl Dump<'_> {
     fn test(&mut self, t: &TestDecl) {
         self.open("Test", t.span);
         self.name(&t.name, t.name_span);
+        if t.params.is_empty() { self.out.push_str(" -") } else { self.params_list(&t.params) }
         match &t.panics { Some(p) => self.word(&q(p)), None => self.word("-") }
         self.out.push(' ');
         match &t.cases {

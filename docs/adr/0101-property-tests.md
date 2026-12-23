@@ -1,10 +1,29 @@
 # ADR 0101: Property tests: tests with parameters, checked over generated arguments (T4)
 
-- **Status:** Proposed 2026-12-15.
+- **Status:** Accepted 2026-12-18 (proposed 2026-12-15).
 - **Continues:** [ADR 0093](0093-test-failures-cases-output.md), whose
   "Later slices" names this one T4, and
   [ADR 0052](0052-tests.md). Additions only: a test without parameters
   runs as it does today.
+
+## Implementation status
+
+- **P1 (2026-12-18):** parameters, generation, the search and the report,
+  `--seed`, `--inputs`, `--json`'s `seed` and `input`, `fastc symbols`'
+  `params`, the snippet, the agent topic, and the self-hosted parser and
+  loader. Each property runs in one process; on a failure the runner
+  runs the failing input once more, alone, to print its arguments.
+  Differences from the decision below, to settle in P2:
+  - no shrinking yet: the input shown is the first that failed;
+  - `panics` on a property is refused ("a test with parameters can't
+    expect a panic yet"), because every input shares one process;
+  - a `u64` is generated only up to `i64`'s maximum;
+  - the generator lives in a std module, `std.property`, which the
+    parser imports for a file with a property and which programs can't
+    import, so nothing in std is exposed to them (section 4);
+  - there is no `docs/language-spec.md`; the agent guide
+    (`docs/agent-quickstart.md`) carries the syntax.
+- **P2:** shrinking, then crashes and timeouts shrunk like panics.
 
 ## Context
 

@@ -251,6 +251,12 @@ impl Checker<'_> {
                 if let Some(scope) = self.modules.get(alias) {
                     if let Some(&idx) = scope.fns.get(name) {
                         let targs = self.explicit_targs(written);
+                        // std.property's `generate`, for a property's parameter (ADR 0101).
+                        if let (true, Some((tys, _))) = (self.is_known(idx, crate::builtins::Known::Generate), &targs) {
+                            if !tys.iter().zip(written).all(|(t, w)| self.generated(t, w.span())) {
+                                return err;
+                            }
+                        }
                         let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs, first: false };
                         if let Some(method) = self.route_method(idx) {
                             return self.route_call(cx, idx, method, &format!("{alias}.{name}"), &given, span);

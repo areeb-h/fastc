@@ -62,6 +62,8 @@ STD_MODULES_ORDER = [
     "auth", "crypto", "sql", "sqlite", "postgres", "uuid", "time", "math",
     "par", "memory", "net",
 ]
+# Modules programs can't import, described on another page.
+STD_ELSEWHERE = {"property": "{ROOT}language/tests.html#property-tests"}
 STD_BLURB = {
     "action": "HTML form actions: tokens that tie a form to a session",
     "auth": "Passwords, random tokens and values signed for a purpose",
@@ -1323,7 +1325,7 @@ def status_page(ctx: Ctx) -> Page:
         rows = []
         for name, v in caps[key].items():
             lvl = v if isinstance(v, str) else v["status"]
-            where = FEATURE_PAGES.get(name) if key == "features" else (f"{{ROOT}}std/{name}.html" if key == "std_modules" else f"{{ROOT}}tools/cli.html#cmd-{name}")
+            where = FEATURE_PAGES.get(name) if key == "features" else (STD_ELSEWHERE.get(name, f"{{ROOT}}std/{name}.html") if key == "std_modules" else f"{{ROOT}}tools/cli.html#cmd-{name}")
             link = f'<a href="{where}">{esc(name)}</a>' if where else esc(name)
             rows.append(f'<tr data-level="{lvl}"><td><code>{link}</code></td><td>{status_badge(lvl, True)}</td></tr>')
         parts.append(f'<div class="table-wrap" tabindex="0"><table class="status-table" data-filterable><thead><tr><th scope="col">Name</th><th scope="col">Level</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>')

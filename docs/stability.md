@@ -119,6 +119,7 @@ requirements, none of which the entry has been audited against yet.
 | `tests_and_assert` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `assert_fails` | Preview | Stable: released at Preview (ADR 0070 batch 3): `assert value fails [pattern]` (ADR 0093 T2) |
 | `test_cases` | Preview | Stable: released at Preview (ADR 0070 batch 3): `test "name" for pattern in [ … ]` (ADR 0093 T3); the `cases` key follows `symbols` |
+| `property_tests` | Experimental | `test "name" (xs: [int])` (ADR 0101): shrinking (P2), then the Preview checklist |
 | `defaults_and_named_arguments` | Preview | Stable: released at Preview (ADR 0070); through a module since batch 4 (ADR 0113) |
 | `record_with` | Preview | Stable: released at Preview (ADR 0070) |
 | `methods_from_type_module` | Preview | Stable: released at Preview (ADR 0070 batch 4) (ADR 0055, ADR 0113) |
@@ -146,6 +147,7 @@ requirements, none of which the entry has been audited against yet.
 | `net` | Preview | Stable: released at Preview, then a second target (ADR 0070); the macOS branches have never been compiled |
 | `par` | Experimental | ADR 0117 slices P0 and P1 only (`map`, `map_indexed`, `tabulate`, `sum`, `reduce`, `map_reduce`, over plain values): P2–P4 (in-place forms, buckets, counted values), the benchmark targets met on a controlled machine and the TSan gate stage (P5); Linux only so far |
 | `process` | Experimental | imports std.json and std.secret, both experimental; Preview checklist (ADR 0074, amended for `env` and `env_secret`; ADR 0099 for `options`); Stable: a second target |
+| `property` | Experimental | Imported only by property tests, which add it themselves (ADR 0101); an `import std.property` is refused |
 | `secret` | Experimental | Preview checklist (ADR 0063) |
 | `sql` | Experimental | Preview checklist (ADR 0083 Revision 4): `Sql`, `Value`, `SqlError`, `trusted`, `contains` and `retryable`, shared by every engine |
 | `postgres` | Experimental | Preview checklist (ADR 0084 PG1): `connect` over libpq with verify-full TLS and SCRAM only; `exec`, `one`, `maybe`, `all`, `run` in text format; no transactions, pools or `table` records yet |

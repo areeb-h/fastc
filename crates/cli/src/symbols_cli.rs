@@ -392,10 +392,29 @@ pub(crate) fn fits_budget(response: &str, budget: Option<usize>) -> bool {
 
 /// A file's tests as `fastc.symbols.v1` lists them, from its parsed source.
 pub(crate) fn tests_json(src: &str, program: &fastc_syntax::ast::Program) -> String {
-    program.tests.iter().map(|t| format!("{{\"name\":{},\"line\":{},\"panics\":{},\"cases\":{}}}",
+    let params = |t: &fastc_syntax::ast::TestDecl| if t.params.is_empty() { "null".to_string() } else {
+        let each: Vec<String> = t.params.iter().map(|p| {
+            let ty = p.ty.span();
+            format!("{{\"name\":{},\"type\":{}}}", quote(&p.name), quote(&src[ty.start as usize..ty.end as usize]))
+        }).collect();
+        format!("[{}]", each.join(","))
+    };
+    program.tests.iter().map(|t| format!("{{\"name\":{},\"line\":{},\"panics\":{},\"cases\":{},\"params\":{}}}",
         quote(&t.name), 1 + src[..t.name_span.start as usize].matches('\n').count(),
         t.panics.as_deref().map_or_else(|| "null".into(), quote),
-        t.cases.as_ref().map_or_else(|| "null".into(), |c| c.items.len().to_string()))).collect::<Vec<_>>().join(",")
+        t.cases.as_ref().map_or_else(|| "null".into(), |c| c.items.len().to_string()), params(t))).collect::<Vec<_>>().join(",")
+}
+
+/// Properties call std.property, which the parser imports for them
+/// (ADR 0101): `tests_json` lists them, and the rest of the file is
+/// projected without them, a standalone file as one file.
+pub(crate) fn leave_properties(parsed: &mut super::module_cli::ParsedEntry) {
+    let Some(at) = parsed.0.tests.iter().find(|t| !t.params.is_empty()).map(|t| t.name_span) else { return };
+    parsed.1.imports.retain(|i| !(i.span.start == i.span.end && i.path.qualified() == "std.property"));
+    if !super::has_modules(parsed) {
+        fastc_syntax::testing::add_main(&mut parsed.0, at);
+    }
+    parsed.0.tests.retain(|t| t.params.is_empty());
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -435,13 +454,14 @@ pub fn run(args: &[String]) -> i32 {
     let rev = revision(&src);
     let mut parsed = fastc_syntax::parser::parse_module(&src);
     let tests = tests_json(&src, &parsed.0);
+    leave_properties(&mut parsed);
     if super::has_modules(&parsed) {
         // A module file (6.9): its own declarations, checked with what it
         // imports. Call graphs and related types stay single-file.
         if calls || related {
             failure("invocation_error", "FC_SYMBOLS_MODULES_UNSUPPORTED"); return 2;
         }
-        let (code, members) = match symbols_project::module_members(&path, &src, parsed, include_locals, selected) {
+        let (code, members) = match symbols_project::module_members(&path, &src, parsed, &tests, include_locals, selected) {
             Ok(members) => (0, format!("{{\"status\":\"ok\",\"revision\":{},\"schema\":\"fastc.symbols.v1\",{members}}}", quote(&rev))),
             Err(diagnostics) => (1, format!("{{\"schema\":\"fastc.symbols.v1\",\"status\":\"source_error\",\"revision\":{},\"diagnostics\":[{}]}}", quote(&rev), diagnostics.join(","))),
         };

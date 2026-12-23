@@ -43,7 +43,8 @@ export fn file_skip(src: str, parsed: Parsed) -> str {
     if decls.any(d => d.kind == View or (d.kind == Export and kid(p, d, 0).kind == View)) {
         return "view"
     }
-    if decls.any(d => d.kind == Import or d.kind == Export) {
+    # A test with parameters imports std.property (ADR 0101).
+    if decls.any(d => d.kind == Import or d.kind == Export or (d.kind == Test and kid(p, d, 4).kind != Missing)) {
         return "module"
     }
     if parsed.diagnostics.count() > 0 {
