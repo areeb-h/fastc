@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+## 0.2.14 — 2026-12-23
+
+### Security
+
+- Resumable functions (ADR 0107): one cancelled while a call inside the
+  lambda of a `map` or `filter` that writes into its source's storage is
+  suspended releases the array being written, and one cancelled while a
+  later argument is computed frees a std.memory block made for the call.
+  Both were leaked.
+- A std.memory block written in a std.log message (`log.info("{b}")`) or
+  field is refused, as one written into a string is; the compiler stopped
+  with an internal error when it built such a program.
+- The width and precision of a string hole's format spec are at most
+  65535, refused past that when compiling.
+- Copies of generic types are built from a list instead of recursively.
+  A program needing more than 10,000 copies, or copies whose type
+  arguments have more than 1,000,000 parts together, is refused once, at
+  the type whose copy went past, so a short program can't exhaust the
+  compiler's stack or memory with them.
+- std.log's request context keeps its own copy of the route label: its
+  first 255 bytes, cut at a character.
+
+### Changed
+
+- A C call given only numbers, `bool`s and strings leaves `borrow`
+  parameters alone, so a function with one may log or call `abs(n)`, and
+  a loop doing so needs no snapshot. A call given a `[byte]`, a handle or
+  other C values, and std.time's `sleep`, still count as changing them
+  (ADR 0067 amendment).
+- An argument after a std.memory block may hold jumps that stay inside
+  it: `?` or `return` in a lambda, `break` or `continue` in its own loop.
+  They were refused as leaving before the call.
+
+### Fixed
+
+- A panic in a lambda is reported at the lambda's file and line.
+- `match` arms written straight in a `catch e { … }` block are reported
+  as such, once, with the form to write (`catch e => match e { … }`),
+  instead of as a lambda of unknown type or a missing line break.
+- The help for `fails` on a function whose result is a failing function
+  says where it belongs: `-> (fn…) fails E`.
+
+### Documentation
+
+- `fastc docs std.NAME --json` describes every export of every module; 87
+  had no description. A test keeps it so.
+- The agent guide shows `if let` and `FASTC_LOG_FORMAT`, and no longer
+  says `transaction` blocks are SQLite's only.
+- A threat model and trust base are published (docs/threat-model.md).
+
 ## 0.2.13 — 2026-12-22
 
 ### Security
