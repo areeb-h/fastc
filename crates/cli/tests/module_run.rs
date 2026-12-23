@@ -3,6 +3,10 @@ use std::{fs, process::Command};
 #[test]
 fn run_module_graph_and_invalidate_dependency() {
     let root = std::env::temp_dir().join(format!("fastc-module-run-{}", std::process::id()));
+    // A directory left by an earlier run with the same process ID (one
+    // that failed before its cleanup) would hold another run's cache.
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("main.fc"), "import math\nfn main() { print(math.value()) }\n").unwrap();
     let dependency = root.join("math.fc");
@@ -76,6 +80,7 @@ fn run_module_graph_and_invalidate_dependency() {
 #[test]
 fn runtime_failure_names_dependency_source() {
     let root = std::env::temp_dir().join(format!("fastc-module-source-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("main.fc"), "import math\nfn main() { print(math.square(9223372036854775807)) }\n").unwrap();
     fs::write(root.join("math.fc"), "\nexport fn square(n: int) -> int = n * n\n").unwrap();
@@ -97,6 +102,7 @@ fn runtime_failure_names_dependency_source() {
 #[test]
 fn json_diagnostics_identify_imported_source() {
     let root = std::env::temp_dir().join(format!("fastc-module-json-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("main.fc"), "import math\nfn main() { print(math.value()) }\n").unwrap();
     fs::write(root.join("math.fc"), "\nexport fn value() -> int = \"wrong\"\n").unwrap();
@@ -124,6 +130,7 @@ fn json_diagnostics_identify_imported_source() {
 #[test]
 fn partitioned_cli_reuses_objects_and_falls_back() {
     let root = std::env::temp_dir().join(format!("fastc-partition-cli-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("main.fc"), "import math\nfn main() { print(math.value()) }\n").unwrap();
     let binary = root.join("app");
@@ -171,6 +178,7 @@ fn partitioned_cli_reuses_objects_and_falls_back() {
 #[test]
 fn partitioned_string_ownership() {
     let root = std::env::temp_dir().join(format!("fastc-partition-string-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("main.fc"), "import words\nfn main() {\n a = words.make(\"hello\")\n b = words.echo(a)\n print(a)\n print(b)\n}\n").unwrap();
     fs::write(root.join("words.fc"), "export fn make(s: str) -> str = \"{s} world\"\nexport fn echo(s: str) -> str = s\n").unwrap();
@@ -195,6 +203,7 @@ fn partitioned_string_ownership() {
 #[test]
 fn partitioned_collection_ownership() {
     let root = std::env::temp_dir().join(format!("fastc-partition-collections-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("data.fc"), r#"export fn make(n: int) -> [str] {
     mut out: [str] = []
@@ -244,6 +253,7 @@ fn main() {
 #[test]
 fn partitioned_nominal_ownership() {
     let root = std::env::temp_dir().join(format!("fastc-partition-record-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("data.fc"), r#"type Person(name: str, tags: [str])
 export fn make() -> Person = Person(name: "Ada", tags: ["dev"])
@@ -281,6 +291,7 @@ fn main() {
 #[test]
 fn partitioned_anonymous_ownership() {
     let root = std::env::temp_dir().join(format!("fastc-partition-anon-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("data.fc"), r#"export fn parse(s: str) -> int? = s.to_int()
 export fn pair(s: str) -> (str, int) = ("{s}!", s.count())
@@ -315,6 +326,7 @@ fn main() {
 #[test]
 fn partitioned_typed_errors() {
     let root = std::env::temp_dir().join(format!("fastc-partition-errors-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("data.fc"), r#"type ParseError(text: str)
 type TooBig(value: int)
@@ -368,6 +380,7 @@ fn main() {
 #[test]
 fn partitioned_specialized_captures() {
     let root = std::env::temp_dir().join(format!("fastc-partition-specialized-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("data.fc"), r#"export fn twice(x: int, f: fn(int) -> int) -> int = f(f(x))
 export fn apply(s: str, f: fn(str) -> str) -> str = f(s)
@@ -403,6 +416,7 @@ fn main() {
 #[test]
 fn partitioned_unrelated_specialization_reuses_dependency() {
     let root = std::env::temp_dir().join(format!("fastc-partition-spec-reuse-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("data.fc"),
         "export fn twice(x: int, f: fn(int) -> int) -> int = f(f(x))\n").unwrap();
@@ -432,6 +446,7 @@ fn partitioned_unrelated_specialization_reuses_dependency() {
 #[test]
 fn partitioned_reordered_specializations_reuse_dependency() {
     let root = std::env::temp_dir().join(format!("fastc-partition-spec-reorder-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("data.fc"),
         "export fn twice(x: int, f: fn(int) -> int) -> int = f(f(x))\n").unwrap();
@@ -460,6 +475,7 @@ fn partitioned_reordered_specializations_reuse_dependency() {
 #[test]
 fn partitioned_unused_nominal_type_preserves_objects() {
     let root = std::env::temp_dir().join(format!("fastc-partition-type-reuse-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("main.fc"), "import data\nfn main() { print(data.value()) }\n").unwrap();
     let binary = root.join("app");
@@ -489,6 +505,7 @@ fn partitioned_unused_nominal_type_preserves_objects() {
 #[test]
 fn partitioned_private_layout_change_reuses_caller() {
     let root = std::env::temp_dir().join(format!("fastc-private-layout-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("main.fc"), "import data\nfn main() { print(data.value()) }\n").unwrap();
     let binary = root.join("app");
@@ -516,6 +533,7 @@ fn partitioned_private_layout_change_reuses_caller() {
 #[test]
 fn partitioned_entry_error_layout_reuses_dependency() {
     let root = std::env::temp_dir().join(format!("fastc-entry-layout-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("data.fc"), "export fn value() -> int = 42\n").unwrap();
     let binary = root.join("app");
@@ -544,6 +562,7 @@ fn partitioned_entry_error_layout_reuses_dependency() {
 #[test]
 fn partitioned_semantic_history_lifecycle() {
     let root = std::env::temp_dir().join(format!("fastc-semantic-history-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("main.fc"), "import data\nfn main() { print(data.value()) }\n").unwrap();
     let binary = root.join("app");
