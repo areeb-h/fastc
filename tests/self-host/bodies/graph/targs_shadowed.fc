@@ -1,0 +1,16 @@
+# SH4f-7a: a C function and `print` take no type arguments, even
+# when an imported generic function shares the name.
+import lib.generics
+
+extern "stdlib.h" {
+    fn abs(n: c_int) -> c_int
+}
+
+fn calls() {
+    x = abs[int](1)
+    y = print[int](1)
+}
+
+fn main() {
+    calls()
+}

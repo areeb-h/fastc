@@ -1934,6 +1934,64 @@ Evidence:
   region's depth), each caught by the decls or bodies script.
 - The other self-host scripts are unchanged at parity.
 
+### 31. SH4f, seventh step, first part: explicit type arguments
+
+The seventh step is JSON and `derive`. Its calls name their types,
+`json.decode[Order](text)`, as do std.process's `options_from[T]` and
+the program's own generic functions, `empty[str]()`: 243 functions
+were skipped as `targs`, the most of any reason. This part ports the
+checking of explicit type arguments (ADR 0058), call.rs's and
+args.rs's.
+
+- `bodies.fc`: a call's type nodes are split from its arguments and
+  resolved by `explicit_targs` into a `TArgs` record (the types, and
+  the span from `[` to `]`; empty when none are written), which
+  `call_overloaded` and `call_resolved` take, as Rust's `Args::targs`.
+  `call` refuses a local that isn't a function called with them (it
+  indexes) and type arguments given to anything but a function
+  declared with `fn` (a constructor, a C function, a function value,
+  `print`, an unknown name), as `qualified_construct` does for
+  `m.Circle[int](…)`. `call_resolved` refuses the wrong number and a
+  type that isn't an error for a parameter standing for errors, then
+  binds the parameters to them. `method` passes them to a function
+  reached by UFCS or through a module, skips the place methods,
+  std.bytes' writes and interface methods when they're written, as
+  Rust does, and otherwise refuses them, or reports an indexed field.
+- The skip rules no longer skip a call for its type arguments. A table's
+  key operation given one, `rows.get[Order](id)` (table.rs's
+  `key_operation`), waits for the SQL step and is still skipped as a
+  `method`.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 1,283 files (136 skipped), identical
+  types, signatures and 586 diagnostics. `self-host-bodies.sh`, 1,283
+  files (136 skipped), 47,170 functions checked (355 skipped),
+  identical bodies and 2,169 diagnostics; 25 more with the fixture
+  std. Before this part: 46,870 checked and 600 skipped. The port
+  matched on its first run over the existing corpus.
+- The corpus gained `tests/self-host/bodies/targs.fc` (a call, a
+  method by UFCS, nested and several type arguments, one the arguments
+  can't decide, a parameter standing for errors), `targs_errors.fc`
+  (each refusal: an indexed local and field, a function value, a C
+  function, a constructor, `print`, an unknown name, the wrong number,
+  a non-error for an error parameter named in a parameter only or in
+  `fails` too, an unknown type, a builtin method, a function value
+  field, an overloaded name, `push`, `push_le` and an interface
+  method) and `graph/targs.fc` (a module's generic function, too many,
+  and a module's constructor), and `graph/targs_shadowed.fc` (a C
+  function and `print` given type arguments while an imported generic
+  function shares their names).
+- Mutations: 23 in the port and the skip rule, 22 caught by the
+  bodies or decls script. Two of them survived the first run: a C
+  function, and `print`, read as functions declared with `fn`. Both
+  are caught since `graph/targs_shadowed.fc` was added. The survivor
+  checks a table's key operation given one type argument
+  (`db.insert[Book](…)`). The corpus has such calls, but only in
+  functions already skipped for `sql` or `transaction`. The SQL step
+  reaches it.
+- The other self-host scripts are unchanged at parity.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

@@ -53,6 +53,12 @@
   keeps, so no function is skipped for a `region`: 46,870 functions
   are checked at parity. What may leave a region is checked on the
   checked program, with SH5's facts.
+- Self-hosting SH4f, seventh step's first part: explicit type
+  arguments (ADR 0097 §31). The checker port now checks calls written
+  with type arguments, `empty[str]()`, `json.decode[Order](text)`,
+  `xs.first_or[int](0)` and `m.f[T](…)`, with every refusal Rust
+  makes. No function is skipped for them: 47,170 functions are checked
+  at parity, up from 46,870.
 
 ## 0.2.13 — 2026-12-22
 

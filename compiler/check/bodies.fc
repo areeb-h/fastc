@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N, pure}
 import syntax.diag.{near_match}
 import check.types.{Types, TK, block_of, plainly_ordered, unify, unify_errs, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, b_log, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help, scalar_size, layout_kind, layout_of, plain_element, held_block}
+import check.decls.{C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help, scalar_size, layout_kind, layout_of, plain_element, held_block, is_error_set, not_an_error, errors_param}
 import check.graph.{Scopes}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -4588,19 +4588,109 @@ fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
 # one, locals holding functions, and the program's functions slice.fc
 # lets through (`is_plain` for every function of the name, and an
 # inferred `fails` known).
+# A call's explicit type arguments (args.rs's `Args::targs`): their
+# types, and the span from `[` to `]`. None given when `tys` is empty.
+type TArgs(tys: [int], start: int, end: int)
+
+fn none_given() -> TArgs = TArgs(tys: [], start: 0, end: 0)
+
+# call.rs's `explicit_targs`: the type nodes `ids` as types, in order.
+fn explicit_targs(b: mut B, t: mut Types, ids: [int]) -> TArgs {
+    if ids.count() == 0 {
+        return none_given()
+    }
+    first = node(b, ids[0])
+    last = node(b, ids[ids.count() - 1])
+    mut tys: [int] = []
+    for i in ids {
+        mut c = b.c
+        ty = resolve_type(c, t, i)
+        b.c = c
+        tys.push(ty)
+    }
+    TArgs(tys: tys, start: (first.start - 1).max(0), end: last.end + 1)
+}
+
+# A local a type argument names, as `r.items[i](1)` reads `i`: used.
+fn mark_type_names(b: mut B, ids: [int]) {
+    for i in ids {
+        tn = node(b, i)
+        if tn.kind == TName and tn.value == 0 {
+            l = lookup(b, text(b, tn.a, tn.b))
+            if l >= 0 {
+                b.locals[l].used = true
+            }
+        }
+    }
+}
+
+# call.rs: type arguments given to `nm`, which isn't a function declared
+# with `fn`; `ctor` when it constructs.
+fn no_targs(b: mut B, t: Types, nm: str, ta: TArgs, ctor: bool) {
+    help = if ctor then "a constructor takes its type arguments from its fields, or from where the value goes: `p: Page[int] = Page(items: [])`" else "only a function declared with `fn` and type parameters takes them"
+    report(b, ta.start, ta.end, "`{nm}` takes no type arguments here", help)
+}
+
 fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     nm = text(b, n.a, n.b)
+    # The explicit type arguments, then the arguments (ADR 0058).
+    mut targ_ids: [int] = []
+    mut arg_ids: [int] = []
+    for i in 0..n.count {
+        k = child(b, id, i)
+        if node(b, k).kind == Arg {
+            arg_ids.push(k)
+        } else {
+            targ_ids.push(k)
+        }
+    }
+    builtin = nm == "print" or nm == "eprint" or nm == "panic"
+    # `xs[i](1)` reads like a call with a type argument, but `xs` is a
+    # value that isn't a function: it indexes, and an indexed value can't
+    # be called, as the parser says for `xs[0](1)`.
+    held = lookup(b, nm)
+    if held >= 0 and targ_ids.count() > 0 and kind(
+        t,
+        b.locals[held].ty
+    ) != KFn and b.locals[held].ty != t_error() {
+        b.locals[held].used = true
+        mark_type_names(b, targ_ids)
+        last = node(b, targ_ids[targ_ids.count() - 1])
+        report(
+            b,
+            last.end + 1,
+            last.end + 2,
+            "only a name or a field can be called",
+            "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`"
+        )
+        for a in arg_ids {
+            expr(b, t, child(b, a, 0), -1)
+        }
+        return broken(b)
+    }
+    ta = explicit_targs(b, t, targ_ids)
+    # Only a function declared with `fn` takes type arguments.
+    fn_declared = held < 0 and not b.c.extern_index.contains(nm) and b.c.fn_index.contains(nm) and not builtin
+    if ta.tys.count() > 0 and not fn_declared {
+        no_targs(b, t, nm, ta, b.c.ctor_type.contains(nm))
+        if held >= 0 {
+            b.locals[held].used = true
+        }
+        for a in arg_ids {
+            expr(b, t, child(b, a, 0), -1)
+        }
+        return broken(b)
+    }
     if b.c.ctor_type.contains(nm) {
         return construct(b, t, id, nm, expected)
     }
-    builtin = nm == "print" or nm == "eprint" or nm == "panic"
     declared = b.c.fn_index.contains(nm)
     if not declared {
         help = ctor_elsewhere_help(b, nm)
         if help != "" {
-            for i in 0..n.count {
-                expr(b, t, child(b, child(b, id, i), 0), -1)
+            for a in arg_ids {
+                expr(b, t, child(b, a, 0), -1)
             }
             report(b, n.a, n.b, "`{nm}` is not in scope here", help)
             return broken(b)
@@ -4615,8 +4705,8 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     if unknown {
         if let found = renamed_variant(b, nm, -1) {
             (message, help) = found
-            for i in 0..n.count {
-                expr(b, t, child(b, child(b, id, i), 0), -1)
+            for a in arg_ids {
+                expr(b, t, child(b, a, 0), -1)
             }
             report(b, n.a, n.b, message, help)
             return broken(b)
@@ -4626,9 +4716,9 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     mut by_position = true
     mut args: [int] = []
     mut named: [NamedArg] = []
-    for i in 0..n.count {
-        an = node(b, child(b, id, i))
-        v = child(b, child(b, id, i), 0)
+    for ai in arg_ids {
+        an = node(b, ai)
+        v = child(b, ai, 0)
         spread = an.value != 0
         if an.a >= 0 and named_ok and not spread {
             named.push(NamedArg(label: text(b, an.a, an.b), start: an.a, end: an.b, value: v))
@@ -4681,9 +4771,9 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     if declared and not builtin {
         idx = b.c.fn_index[nm]
         if b.c.overloads.contains(idx) {
-            return call_overloaded(b, t, idx, nm, args, named, n.start, n.end, expected)
+            return call_overloaded(b, t, idx, nm, args, named, n.start, n.end, expected, ta)
         }
-        return call_resolved(b, t, idx, nm, -1, args, named, n.start, n.end, expected, false)
+        return call_resolved(b, t, idx, nm, -1, args, named, n.start, n.end, expected, false, ta)
     }
     if nm == "panic" {
         if args.count() != 1 {
@@ -4831,13 +4921,26 @@ fn qualified_call(
     args: [int],
     named: [NamedArg],
     n: Node,
-    expected: int
+    expected: int,
+    ta_ids: [int]
 ) -> int {
     scope = b.c.modules[alias]
     if nm in scope.fns {
         idx = scope.fns[nm]
+        ta = explicit_targs(b, t, ta_ids)
         if b.c.overloads.contains(idx) {
-            return call_overloaded(b, t, idx, "{alias}.{nm}", args, named, n.start, n.end, expected)
+            return call_overloaded(
+                b,
+                t,
+                idx,
+                "{alias}.{nm}",
+                args,
+                named,
+                n.start,
+                n.end,
+                expected,
+                ta
+            )
         }
         return call_resolved(
             b,
@@ -4850,7 +4953,8 @@ fn qualified_call(
             n.start,
             n.end,
             expected,
-            false
+            false,
+            ta
         )
     }
     help = not_exported_help(b.c, alias, nm, 1)
@@ -4868,6 +4972,22 @@ fn qualified_construct(b: mut B, t: mut Types, id: int, expected: int) -> int {
     an = node(b, child(b, id, 0))
     alias = text(b, an.a, an.b)
     nm = text(b, n.a, n.b)
+    mut targ_ids: [int] = []
+    for i in 1..n.count {
+        if node(b, child(b, id, i)).kind != Arg {
+            targ_ids.push(child(b, id, i))
+        }
+    }
+    if targ_ids.count() > 0 {
+        ta = explicit_targs(b, t, targ_ids)
+        no_targs(b, t, "{alias}.{nm}", ta, true)
+        for i in 1..n.count {
+            if node(b, child(b, id, i)).kind == Arg {
+                expr(b, t, child(b, child(b, id, i), 0), -1)
+            }
+        }
+        return broken(b)
+    }
     if alias in b.c.modules and nm in b.c.modules[alias].ctors {
         tid = b.c.modules[alias].ctors[nm]
         tag = tag_of(b, tid, nm)
@@ -4986,7 +5106,8 @@ fn call_overloaded(
     named: [NamedArg],
     start: int,
     end: int,
-    expected: int
+    expected: int,
+    ta: TArgs
 ) -> int {
     if args.count() == 0 {
         # All by name: the one whose first parameter is named.
@@ -4998,7 +5119,20 @@ fn call_overloaded(
             }
         }
         if by_name.count() == 1 {
-            return call_resolved(b, t, by_name[0], nm, -1, args, named, start, end, expected, false)
+            return call_resolved(
+                b,
+                t,
+                by_name[0],
+                nm,
+                -1,
+                args,
+                named,
+                start,
+                end,
+                expected,
+                false,
+                ta
+            )
         }
         for a in named {
             expr(b, t, a.value, -1)
@@ -5038,7 +5172,7 @@ fn call_overloaded(
         }
         return broken(b)
     }
-    call_resolved(b, t, i, nm, r, rest, named, start, end, expected, true)
+    call_resolved(b, t, i, nm, r, rest, named, start, end, expected, true, ta)
 }
 
 # overload.rs's `chosen`: the function sharing `idx`'s name that takes
@@ -5257,7 +5391,8 @@ fn call_resolved(
     start: int,
     end: int,
     expected: int,
-    first: bool
+    first: bool,
+    ta: TArgs
 ) -> int {
     known = b.c.known_fns.get(idx) catch ""
     mut level = -1
@@ -5285,7 +5420,7 @@ fn call_resolved(
     # `s.reveal()`, which reads the secret's value.
     if known == "Reveal" and recv < 0 and args.count() == 1 and named.count() == 0 {
         v = expr(b, t, args[0], -1)
-        return call_resolved(b, t, idx, nm, v, [], [], start, end, expected, false)
+        return call_resolved(b, t, idx, nm, v, [], [], start, end, expected, false, ta)
     }
     if known == "Reveal" and recv >= 0 and args.count() == 0 and named.count() == 0 and is_known_type(
         b,
@@ -5303,7 +5438,7 @@ fn call_resolved(
     if named.any(a => a.label == "viewer") {
         copy = viewer_copy(b, known)
         if copy >= 0 {
-            return call_resolved(b, t, copy, nm, recv, args, named, start, end, expected, first)
+            return call_resolved(b, t, copy, nm, recv, args, named, start, end, expected, first, ta)
         }
     }
     if known == "Cookie" {
@@ -5313,6 +5448,53 @@ fn call_resolved(
     params = sig.params
     generic = sig.generics.count() > 0
     mut binding: [int] = sig.generics.map(_ => -1)
+    if ta.tys.count() > 0 {
+        gs = sig.generics
+        if ta.tys.count() != gs.count() {
+            help = if gs.count() == 0 then "`{nm}` has no type parameters: remove the brackets" else "its type parameters are {gs.map(p => "`{p.name}`").join(", ")}"
+            wanted = match gs.count() {
+                0 => "no type arguments"
+                1 => "1 type argument"
+                c => "{c} type arguments"
+            }
+            report(b, ta.start, ta.end, "`{nm}` takes {wanted}, not {ta.tys.count()}", help)
+            for a in args {
+                expr(b, t, a, -1)
+            }
+            for a in named {
+                expr(b, t, a.value, -1)
+            }
+            return broken(b)
+        }
+        # A parameter standing for errors takes only errors (ADR 0058
+        # slice 4), as in a `fails` clause.
+        for i in 0..ta.tys.count() {
+            ty = ta.tys[i]
+            errors = params.any(q => errors_param(b.c, t, q.ty, i)) or errors_param(
+                b.c,
+                t,
+                sig.ret,
+                i
+            ) or sig.errs.any(
+                e => kind(t, e) == KParam and param_of(t, e).index == i
+            )
+            if errors and not is_error_set(t, ty) {
+                mut c = b.c
+                not_an_error(c, t, ty, ta.start, ta.end)
+                b.c = c
+                for a in args {
+                    expr(b, t, a, -1)
+                }
+                for a in named {
+                    expr(b, t, a.value, -1)
+                }
+                return broken(b)
+            }
+        }
+        for i in 0..ta.tys.count() {
+            binding[i] = ta.tys[i]
+        }
+    }
     if recv >= 0 and params.count() > 0 {
         unify(t, params[0].ty, ty_of(b, recv), binding)
     }
@@ -8314,6 +8496,23 @@ fn builtin(nm: str) -> int {
 # call.rs's `method`, for every method but those slice.fc leaves to
 # later steps (`copy`, `to_str`, `through`, std.bytes' reads and writes)
 # and fields of a type parameter.
+# A type node: an explicit type argument among a call's children.
+fn is_type_node(k: N) -> bool = k == TName or k == TApplied or k == TArray or k == TOpt or k == TTuple or k == TMap or k == TFn or k == TUnion
+
+# record.rs's `field_lookup`: the type of record type `ty`'s field `nm`,
+# -1 when `ty` isn't a record or has none.
+fn field_type(b: B, t: mut Types, ty: int, nm: str) -> int {
+    if kind(t, ty) != KRecord {
+        return -1
+    }
+    for f in fields_at(b, t, ty) {
+        if f.name == nm {
+            return f.ty
+        }
+    }
+    -1
+}
+
 fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     nm = if n.value & 1 == 1 then "contains" else text(b, n.a, n.b)
@@ -8321,9 +8520,14 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
     rn = node(b, recv)
     mut args: [int] = []
     mut named: [NamedArg] = []
+    # Resolved where a function takes them, so that `r.items[i](1)`,
+    # which indexes, doesn't read `i` as a type.
+    mut written: [int] = []
     for i in 1..n.count {
         k = node(b, child(b, id, i))
-        if k.kind == Named {
+        if is_type_node(k.kind) {
+            written.push(child(b, id, i))
+        } else if k.kind == Named {
             named.push(NamedArg(
                 label: text(b, k.a, k.b),
                 start: k.a,
@@ -8337,16 +8541,17 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
     if rn.kind == Name {
         alias = text(b, rn.a, rn.b)
         if lookup(b, alias) < 0 and alias in b.c.modules {
-            return qualified_call(b, t, alias, nm, args, named, n, expected)
+            return qualified_call(b, t, alias, nm, args, named, n, expected, written)
         }
     }
-    if nm == "push_be" or nm == "push_le" or nm == "write_be" or nm == "write_le" {
+    given_targs = written.count() > 0
+    if not given_targs and (nm == "push_be" or nm == "push_le" or nm == "write_be" or nm == "write_le") {
         done = byte_write(b, t, recv, nm, args, n.start, n.end)
         if done >= 0 {
             return done
         }
     }
-    place_like = rn.kind == Name or rn.kind == Field or rn.kind == Index
+    place_like = (rn.kind == Name or rn.kind == Field or rn.kind == Index) and not given_targs
     if place_like and (nm == "push" or nm == "pop" or nm == "append" or nm == "truncate") {
         done = push_pop(b, t, recv, nm, args, n.start, n.end)
         if done >= 0 {
@@ -8382,7 +8587,7 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         return broken(b)
     }
     rk = kind(t, rty)
-    if rk == KParam {
+    if rk == KParam and not given_targs {
         if let target = iface_method(b.c, param_of(t, rty), nm) {
             return call_iface(b, t, r, target, nm, args, named, n.start, n.end)
         }
@@ -8426,6 +8631,40 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         return broken(b)
     }
     ufcs = if owned.count() == 1 then owned[0] else visible
+    # Only a function declared with `fn`, reached by UFCS, takes type
+    # arguments; builtin methods don't.
+    if given_targs and ufcs >= 0 {
+        ta = explicit_targs(b, t, written)
+        return call_resolved(b, t, ufcs, nm, r, args, named, n.start, n.end, expected, false, ta)
+    }
+    if given_targs {
+        first = node(b, written[0])
+        last = node(b, written[written.count() - 1])
+        # `r.items[i](1)`: a field that isn't a function, indexed.
+        fty = field_type(b, t, rty, nm)
+        if fty >= 0 and kind(t, fty) != KFn {
+            mark_type_names(b, written)
+            report(
+                b,
+                last.end + 1,
+                last.end + 2,
+                "only a name or a field can be called",
+                "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`"
+            )
+        } else {
+            report(
+                b,
+                (first.start - 1).max(0),
+                last.end + 1,
+                "`.{nm}()` takes no type arguments",
+                "only a function declared with `fn` and type parameters takes them"
+            )
+        }
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        return broken(b)
+    }
     if named.count() > 0 and ufcs < 0 {
         report(
             b,
@@ -8597,7 +8836,20 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
     }
     if ufcs >= 0 {
-        return call_resolved(b, t, ufcs, nm, r, args, named, n.start, n.end, expected, false)
+        return call_resolved(
+            b,
+            t,
+            ufcs,
+            nm,
+            r,
+            args,
+            named,
+            n.start,
+            n.end,
+            expected,
+            false,
+            none_given()
+        )
     }
     for a in args {
         expr(b, t, a, -1)

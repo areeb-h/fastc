@@ -154,6 +154,10 @@ fn each_method(nm: str) -> bool = [
 
 # Whether a call of method `nm` is checked so far: any receiver's method
 # of that name, and a function of the program called by it (UFCS).
+# table.rs's `KEY_OPERATIONS`: a table's key operations, which take one
+# type argument, `rows.get[Order](id)`.
+fn key_operation(nm: str) -> bool = nm == "get" or nm == "require" or nm == "insert" or nm == "update" or nm == "delete"
+
 fn method_ok(w: W, nm: str) -> bool {
     if later_method(nm) or w.names.fn_fields.contains(nm) {
         return false
@@ -480,16 +484,8 @@ fn expr(w: mut W, id: int) {
         # `m.Circle(…)`: Rust's call named `m.Circle` (qualified.rs's
         # `qualified_construct`).
         CallQualified => {
-            mut targs = false
             for i in 1..n.count {
-                if kid(p, n, i).kind != Arg {
-                    targs = true
-                }
-            }
-            if targs {
-                add(w, "targs")
-            } else {
-                for i in 1..n.count {
+                if kid(p, n, i).kind == Arg {
                     expr(w, p.kids[kid(p, n, i).first])
                 }
             }
@@ -526,29 +522,36 @@ fn expr(w: mut W, id: int) {
             # The receiver, any type arguments, the arguments by position,
             # then the `Named` ones; `x in xs` is `xs.contains(x)`.
             nm = if n.value & 1 == 1 then "contains" else w.src[n.a..n.b]
-            mut targs = false
+            mut targs = 0
             for i in 1..n.count {
-                targs = targs or is_type(kid(p, n, i).kind)
+                if is_type(kid(p, n, i).kind) {
+                    targs += 1
+                }
             }
             if is_alias(w, kid(p, n, 0)) {
                 # `m.f(…)`: a call of module `m`'s function.
-                if targs {
-                    add(w, "targs")
-                } else if w.names.methods.contains(nm) and not w.names.plain.contains(nm) {
+                if w.names.methods.contains(nm) and not w.names.plain.contains(nm) {
                     add(w, "call")
                 } else {
                     for i in 1..n.count {
                         k = kid(p, n, i)
-                        expr(w, if k.kind == Named then kid_id(p, k, 0) else kid_id(p, n, i))
+                        if not is_type(k.kind) {
+                            expr(w, if k.kind == Named then kid_id(p, k, 0) else kid_id(p, n, i))
+                        }
                     }
                 }
-            } else if targs or not method_ok(w, nm) {
+            } else if (targs == 1 and key_operation(nm)) or not method_ok(w, nm) {
+                # `rows.get[Order](id)` and the other key operations of a
+                # table wait for the SQL step (table.rs's `key_operation`).
                 add(w, "method")
             } else {
                 expr(w, kid_id(p, n, 0))
                 each = each_method(nm)
                 for i in 1..n.count {
                     k = kid(p, n, i)
+                    if is_type(k.kind) {
+                        continue
+                    }
                     a = if k.kind == Named then kid_id(p, k, 0) else kid_id(p, n, i)
                     if each {
                         fn_arg(w, a)
@@ -631,11 +634,8 @@ fn expr(w: mut W, id: int) {
 
 # The reason a call is skipped, "" when it is checked, and "args" when
 # only its arguments are walked.
-fn call_reason(w: W, nm: str, targs: bool) -> str {
+fn call_reason(w: W, nm: str) -> str {
     builtin = nm == "print" or nm == "eprint" or nm == "panic"
-    if targs {
-        return "targs"
-    }
     if w.names.ctors.contains(nm) {
         return "args"
     }
@@ -648,17 +648,16 @@ fn call_reason(w: W, nm: str, targs: bool) -> str {
 fn call(w: mut W, n: Node) {
     p = w.p
     nm = w.src[n.a..n.b]
+    # Explicit type arguments are checked as the call is (SH4f's seventh
+    # step).
     mut args: [Node] = []
-    mut targs = false
     for i in 0..n.count {
         a = kid(p, n, i)
         if a.kind == Arg {
             args.push(a)
-        } else {
-            targs = true
         }
     }
-    why = call_reason(w, nm, targs)
+    why = call_reason(w, nm)
     if why != "" and why != "args" {
         add(w, why)
         return

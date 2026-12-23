@@ -921,13 +921,13 @@ fn applied_type(c: mut C, t: mut Types, id: int) -> int {
 
 # types.rs's `is_error_set`: a record, a sum, a set, a type parameter
 # passing one on, or an error already reported.
-fn is_error_set(t: Types, ty: int) -> bool {
+export fn is_error_set(t: Types, ty: int) -> bool {
     k = kind(t, ty)
     k == KRecord or k == KSum or k == KErrs or k == KParam or k == KError
 }
 
 # types.rs's `not_an_error`.
-fn not_an_error(c: mut C, t: Types, ty: int, start: int, end: int) {
+export fn not_an_error(c: mut C, t: Types, ty: int, start: int, end: int) {
     help = "errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`"
     err(c, start, end, "an error must be a record or sum type, not {name(t, ty)}", help)
 }
@@ -940,7 +940,7 @@ fn names_param(
 
 # types.rs's `errors_param`: whether type parameter `index` stands for a
 # set of errors in type `ty` (ADR 0058 slice 4).
-fn errors_param(c: C, t: Types, ty: int, index: int) -> bool {
+export fn errors_param(c: C, t: Types, ty: int, index: int) -> bool {
     k = kind(t, ty)
     parts = kids(t, ty)
     if k == KArray or k == KOpt or k == KMap or k == KTuple or k == KFn {

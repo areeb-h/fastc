@@ -56,8 +56,9 @@ is a gate stage and each was last run identical on this branch.
 | Checker: layouts and bytes (SH4f's sixth step, first part) | `layout.rs`, `byte_order.rs`, `text.rs` (`to_str`), `region.rs` (`.copy()`) | 250 | `compiler/check/decls.fc` (part), `bodies.fc` (part) | — | both scripts: 1,186 files (159 skipped), 43,255 functions checked; no file skipped for `layout`, no function for `to_str`, `copy` or a byte-order method | not yet comparable |
 | Checker: std.memory's blocks (SH4f's sixth step, second part) | `block.rs`, with the block cases of `call.rs`, `lambda.rs`, `expr.rs`, `unpack.rs` and `lib.rs` | 170 | `compiler/check/decls.fc` (part), `bodies.fc` (part), `graph.fc` (part) | — | both scripts: 1,274 files (135 skipped), 46,798 functions checked; no graph skipped for holding std.memory | not yet comparable |
 | Checker: regions (SH4f's sixth step, last part) | `stmt.rs` (`Region`) | 4 | `compiler/check/bodies.fc` (part), `slice.fc` (part) | — | both scripts: 1,278 files (136 skipped), 46,870 functions checked; no function skipped for `region` | not yet comparable |
+| Checker: explicit type arguments (SH4f's seventh step, first part) | `call.rs` and `args.rs` (their `targs`) | ~100 | `compiler/check/bodies.fc` (part), `slice.fc` (part) | — | both scripts: 1,283 files (136 skipped), 47,170 functions checked; no function skipped for `targs` | not yet comparable |
 
-The ported front end is 27,548 lines of Fastc, plus 3,162 lines of
+The ported front end is 27,799 lines of Fastc, plus 3,162 lines of
 dump and benchmark programs.
 
 **Not ported:**

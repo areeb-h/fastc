@@ -42,6 +42,10 @@ struct Names {
 /// Methods SH4c leaves to later steps: `through` (guards).
 const LATER_METHODS: [&str; 1] = ["through"];
 
+/// A table's key operations (table.rs's `KEY_OPERATIONS`), which take
+/// one type argument: `rows.get[Order](id)`.
+const KEY_OPERATIONS: [&str; 5] = ["get", "require", "insert", "update", "delete"];
+
 /// The array methods taking a function (lambda.rs's `EACH_METHODS`),
 /// whose arguments may be lambdas, `it` or a function's name (SH4c's
 /// third step).
@@ -281,9 +285,10 @@ impl Walk<'_> {
                 return self.expr(b, why);
             }
             ExprKind::Call { name, targs, args, .. } => {
-                if !targs.is_empty() {
-                    "targs"
-                } else if name.contains('.') {
+                // Explicit type arguments are checked as the call is
+                // (SH4f's seventh step).
+                let _ = targs;
+                if name.contains('.') {
                     // `m.Circle(…)` (qualified.rs's `qualified_construct`).
                     for a in args {
                         self.expr(&a.value, why);
@@ -328,7 +333,6 @@ impl Walk<'_> {
             // Refused without checking its bounds.
             ExprKind::Range { .. } => return,
             // `m.f(…)`: a call of module `m`'s function (call.rs's `method`).
-            ExprKind::Method { recv, targs, .. } if self.alias(recv) && !targs.is_empty() => "targs",
             ExprKind::Method { recv, name, .. } if self.alias(recv) && self.names.methods.contains(name) && !self.names.plain.contains(name) => "call",
             ExprKind::Method { recv, args, named, .. } if self.alias(recv) => {
                 for a in args.iter().chain(named.iter().map(|(_, _, v)| v)) {
@@ -336,7 +340,9 @@ impl Walk<'_> {
                 }
                 return;
             }
-            ExprKind::Method { recv, name, targs, args, named, .. } if targs.is_empty() && self.names.method_ok(name) => {
+            // `x.get[K](…)` and the other key operations of a table wait
+            // for the SQL step (table.rs's `key_operation`).
+            ExprKind::Method { recv, name, targs, args, named, .. } if !(targs.len() == 1 && KEY_OPERATIONS.contains(&name.as_str())) && self.names.method_ok(name) => {
                 self.expr(recv, why);
                 let each = EACH_METHODS.contains(&name.as_str());
                 for a in args.iter().chain(named.iter().map(|(_, _, v)| v)) {
