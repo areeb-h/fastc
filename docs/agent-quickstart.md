@@ -1272,7 +1272,7 @@ expression in parentheses for a block there: `if (f() catch e { … }) > 0 {`.
 A `match` arm may be a jump directly: `2 => continue`, `_ => fail NotFound(n)`,
 `0 => return sum`, `-1 => break` (ADR 0082; a `{ … }` arm ending in one still
 works). A `catch` handler may also be a `match` whose `{ … }` arms end with
-their value (ADR 0075):
+their value (ADR 0075); arms can't stand straight in a `catch e { … }` block:
 
 ```fastc
 n = parse(t) catch e => match e {

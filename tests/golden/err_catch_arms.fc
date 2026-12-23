@@ -1,0 +1,18 @@
+type E = Missing(id: int) | Busy
+
+fn f(n: int) -> str fails E = "ok"
+
+fn main() {
+    a = f(0) catch e {
+        Busy => "busy"
+        Missing(id) => "no {id}"
+    }
+    b = f(1) catch _ {
+        Missing(id:) => "no {id}"
+    }
+    print(f(2) catch why {
+
+        Busy | Missing(_) => { "none" }
+    })
+    print(a, b)
+}

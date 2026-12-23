@@ -31,6 +31,7 @@ impl Parser {
             }
             (Tok::Ident(n), Tok::Sym(Sym::LBrace)) if block => {
                 let s = self.bump().span;
+                self.refuse_arms(&n)?;
                 let b = self.block()?;
                 let span = e.span.to(self.prev_span());
                 let handler = Box::new(Handler::Block(b));
@@ -45,6 +46,46 @@ impl Parser {
         };
         let span = e.span.to(self.prev_span());
         Ok(Expr { kind: ExprKind::Catch { value: Box::new(e), bind, handler: Box::new(handler) }, span })
+    }
+
+    /// At the `{` of a `catch name { … }` block: refuses one written as
+    /// `match` arms (`NotFound(id) => …`), whose own errors would mislead.
+    /// `Name => …` alone in the block is a lambda the block gives.
+    fn refuse_arms(&mut self, name: &str) -> PResult<()> {
+        let inner = self.level() + 1;
+        let mut first = self.pos + 1;
+        while self.toks[first].tok == Tok::Newline {
+            first += 1;
+        }
+        let mut arrow = first;
+        let mut variant = false;
+        loop {
+            match &self.toks[arrow].tok {
+                Tok::Sym(Sym::FatArrow) if self.levels[arrow] == inner => break,
+                Tok::Eof => return Ok(()),
+                _ if self.levels[arrow] > inner => {}
+                Tok::Ident(n) => variant |= n.starts_with(|c: char| c.is_ascii_uppercase()),
+                Tok::Sym(Sym::Dot | Sym::Bar | Sym::LParen | Sym::RParen) => {}
+                _ => return Ok(()),
+            }
+            arrow += 1;
+        }
+        let more = || {
+            let mut i = arrow;
+            while self.levels[i] >= inner && self.toks[i].tok != Tok::Eof {
+                if self.toks[i].tok == Tok::Newline && self.levels[i] == inner && self.levels[i + 1] >= inner && self.toks[i + 1].tok != Tok::Newline {
+                    return true;
+                }
+                i += 1;
+            }
+            false
+        };
+        if !variant || (arrow == first + 1 && !more()) {
+            return Ok(());
+        }
+        let span = self.toks[first].span.to(self.toks[arrow - 1].span);
+        let name = if name == "_" { "e" } else { name };
+        self.error(span, "a `catch` block holds statements, not `match` arms", format!("match the error: `catch {name} => match {name} {{ … }}`"))
     }
 
     /// A `catch` handler value starting with `{`: a map literal
