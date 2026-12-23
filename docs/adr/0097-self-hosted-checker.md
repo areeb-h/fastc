@@ -1897,6 +1897,43 @@ Evidence:
   std.memory is checked (golden `err_block_types`).
 - The other self-host scripts are unchanged at parity.
 
+### 30. SH4f, sixth step, last part: regions
+
+While bodies are checked, `region name { … }` (ADR 0067 O5) is a block
+whose name Rust keeps (stmt.rs's `Region`); `block_returns` and
+`block_leaves` look through it, as the port's already did. What may
+leave a region (region.rs's refusals: a value made inside it escaping,
+a suspending call) is checked on the checked program, after the bodies,
+with SH5's facts, as std.memory's linear check is (section 29); ADR
+0112 counts the refusals there.
+
+- `bodies.fc`: the HIR gains `SRegion`, its name kept in `strs`, its
+  block checked as any block. Both bodies dumps print it as
+  `region NAME` followed by its block.
+- The skip rules walk a region's block instead of skipping its
+  function.
+
+This ends the sixth step: layouts, bytes, std.memory's blocks and
+regions are checked at parity. The seventh is JSON and `derive`.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 1,278 files (136 skipped), identical
+  types, signatures and 584 diagnostics. `self-host-bodies.sh`, 1,278
+  files (136 skipped), 46,870 functions checked (600 skipped),
+  identical bodies and 2,125 diagnostics; 25 more with the fixture
+  std. On the same tree before this part: 46,830 checked and 634
+  skipped.
+- The corpus gained `tests/self-host/bodies/regions.fc`: a region
+  ending a function, a loop body (with `break`) and a match arm,
+  nested regions, `fail` inside one, and `.copy()` out of one.
+- Mutations: six hand-written changes, three in `bodies.fc`, two in
+  `slice.fc` and one in the dump (the skip kept, a region's block not
+  walked by the skip rule, `block_returns` or `block_leaves` not
+  looking through a region, the name cut, the block printed at the
+  region's depth), each caught by the decls or bodies script.
+- The other self-host scripts are unchanged at parity.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

@@ -328,6 +328,10 @@ fn stmt(h: Bodies, t: Types, id: int, depth: int, out: mut [str]) {
                 block(h, t, kid(h, n, 2), depth + 1, out)
             }
         }
+        SRegion => {
+            out.push("{head}region {h.strs[n.a]}")
+            block(h, t, kid(h, n, 0), depth + 1, out)
+        }
         SWhile => {
             out.push("{head}while {expr(h, t, kid(h, n, 0))}")
             block(h, t, kid(h, n, 1), depth + 1, out)

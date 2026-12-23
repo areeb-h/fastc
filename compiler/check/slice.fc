@@ -388,7 +388,7 @@ fn stmt(w: mut W, id: int) {
                 block(w, kid_id(p, n, 2))
             }
         }
-        Region => add(w, "region")
+        Region => block(w, kid_id(p, n, 0))
         # Rust desugars `assert` in the parser (test_decl.rs): a check of
         # the condition, whose report holds the message and, for a
         # comparison, both sides (each bound once, then shown).

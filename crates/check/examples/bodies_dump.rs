@@ -217,9 +217,7 @@ impl Walk<'_> {
                     self.block(b, why);
                 }
             }
-            StmtKind::Region { .. } => {
-                why.insert("region");
-            }
+            StmtKind::Region { body, .. } => self.block(body, why),
         }
     }
 

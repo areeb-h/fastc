@@ -103,6 +103,7 @@ export type HK = XInt
     | XExternCall
     | XLogWrite
     | XWriteBytes
+    | SRegion
 
 # One node. `a`, `b` and `c` by kind: an int's value; a float's or a
 # string's entry in `strs`; a bool's 0 or 1; a local's number; the
@@ -791,6 +792,14 @@ fn stmt(b: mut B, t: mut Types, id: int) -> int {
                 return stmt_node(b, SIf, 0, 0, ln, [c, th, els])
             }
             stmt_node(b, SIf, 0, 0, ln, [c, th])
+        }
+        # stmt.rs's `Region`: a block, its name kept (`a`, in `strs`). What
+        # may leave it is region.rs's check, on the checked program.
+        Region => {
+            named = text(b, n.a, n.b)
+            nm = string(b, named)
+            body = block(b, t, child(b, id, 0))
+            stmt_node(b, SRegion, nm, 0, ln, [body])
         }
         While => {
             c = cond(b, t, child(b, id, 0))

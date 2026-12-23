@@ -48,6 +48,11 @@
   parameter. No graph is skipped for holding std.memory: 46,798
   functions are checked at parity. The check that each block is used
   up exactly once is SH5's, with the ownership facts.
+- Self-hosting SH4f, sixth step's last part: regions (ADR 0097 §30).
+  The checker port checks `region name { … }` as a block whose name it
+  keeps, so no function is skipped for a `region`: 46,870 functions
+  are checked at parity. What may leave a region is checked on the
+  checked program, with SH5's facts.
 
 ## 0.2.13 — 2026-12-22
 
