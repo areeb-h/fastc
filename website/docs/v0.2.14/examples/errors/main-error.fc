@@ -1,0 +1,11 @@
+type NotFound(path: str)
+
+fn open(path: str) -> str fails NotFound {
+    fail NotFound(path: path)
+}
+
+fn main() fails NotFound {
+    print("starting")
+    text = open("config.toml")?
+    print(text)
+}

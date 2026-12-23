@@ -1,0 +1,27 @@
+# docs: run | Open a database, write in a transaction, and read rows into records.
+import std.sqlite.{Db, open, exec, one, all, run, claim}
+import std.sql.{SqlError}
+
+type Account(id: int, balance: int)
+
+fn move(db: Db, key: str, from: int, to: int, amount: int) -> bool fails SqlError {
+    transaction db as tx {
+        fresh = claim(tx, key)?                   # true the first time this key is seen
+        if fresh {
+            run(tx, sql { UPDATE accounts SET balance = balance - $amount WHERE id = $from })?
+            run(tx, sql { UPDATE accounts SET balance = balance + $amount WHERE id = $to })?
+        }
+        fresh
+    }
+}
+
+fn main() fails SqlError {
+    db = open(":memory:")?
+    exec(db, "CREATE TABLE accounts (id INTEGER PRIMARY KEY, balance INTEGER NOT NULL) STRICT")?
+    exec(db, "INSERT INTO accounts VALUES (1, 100), (2, 0)")?
+    print(move(db, "req-1", 1, 2, 30)?, move(db, "req-1", 1, 2, 30)?)
+    accounts: [Account] = all(db, sql { SELECT id, balance FROM accounts ORDER BY id })?
+    print(accounts)
+    total: int = one(db, sql { SELECT sum(balance) FROM accounts })?
+    print(total)
+}

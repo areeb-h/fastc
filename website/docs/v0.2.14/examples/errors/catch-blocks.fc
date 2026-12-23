@@ -1,0 +1,23 @@
+type Bad(at: int)
+
+fn parse(n: int) -> int fails Bad {
+    if n < 0 {
+        fail Bad(at: n)
+    }
+    n * 2
+}
+
+fn main() {
+    for n in [3, -4, 5] {
+        # a block handler runs when the call fails; it leaves or gives the value
+        v = parse(n) catch e {
+            eprint("skipping {e.at}")
+            continue
+        }
+        w = parse(n - 10) catch _ {
+            eprint("below ten")
+            0
+        }
+        print(v + w)
+    }
+}

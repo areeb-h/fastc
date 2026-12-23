@@ -1,0 +1,19 @@
+type ParseError(text: str)
+
+fn parse(text: str) -> int fails ParseError {
+    n = text.to_int() catch fail ParseError(text: text)
+    n
+}
+
+fn sum_with(parse_one: fn(str) -> int fails ParseError, items: [str]) -> int fails ParseError {
+    mut total = 0
+    for s in items {
+        total += parse_one(s)?
+    }
+    total
+}
+
+fn main() {
+    print(sum_with(parse, ["1", "2", "3"]) catch -1)
+    print(sum_with(s => if s == "" then 0 else parse(s)?, ["4", "", "x"]) catch e => e.text.count())
+}

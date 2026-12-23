@@ -1,0 +1,10 @@
+fn main() {
+    mut seen = false
+    for b in "a\nb".bytes() {
+        match b {
+            '\n' => seen = true
+            _ => {}
+        }
+    }
+    print(seen)
+}
