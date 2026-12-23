@@ -1891,6 +1891,8 @@ three ways that matter here:
   returning an element passes for `int` and is refused for `str`.
 - Any call to C invalidates, and passing a value to C keeps it. So a
   `borrow` parameter can't sit in a function that calls C at all.
+  (Narrowed by the 2026-12-23 amendment: a C call given only numbers,
+  `bool`s and strings doesn't invalidate.)
 
 Making these precise changes O2's facts, and so possibly O2, O3 and O4's
 code. That is a separate change, measured with RI0, not part of O2b. A
@@ -2700,6 +2702,22 @@ its body. An array builtin's lambda runs in its function's frame, so a
 call in its body counts the function's own blocks as held there: a
 resumable function cancelled while that call is suspended frees them
 (ADR 0107, C1).
+
+### Amendment 2026-12-23: C calls given numbers, `bool`s and strings
+The O2b imprecision "any call to C invalidates" is narrowed. A C call
+whose every argument is a number, a `bool` or a `str` doesn't
+invalidate (`check/src/hir.rs`, `reaches_no_values`): C reaches the
+program's values only through what it is given, the program's functions
+are `static` in its C, and ADR 0042 lends a string for the call only.
+Such a call still counts as keeping and changing what it is given.
+std.log's calls check their level with such a call, so a function with
+a `borrow` parameter may log, and a loop that logs or calls `abs(n)`
+needs no snapshot. A call given a `[byte]`, a handle or a C type that
+isn't a number still invalidates, and so does std.time's sleep shim:
+other tasks run while it suspends. Measured as asked above: none of
+the repository's examples and golden programs (263) generates different
+C; `err_borrow.fc` and `tests/ownership/borrow.fc` keep their
+invalidating C call by giving it a `[byte]`.
 
 ## Not decided here
 

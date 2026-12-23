@@ -162,7 +162,7 @@ impl Scan<'_> {
                 }
                 HExprKind::Inline { binds, .. } if binds.iter().any(|(id, _)| *id == b) => found.push(Keep::Written(line)),
                 HExprKind::Catch { bind: Some(id), .. } if *id == b => found.push(Keep::Written(line)),
-                HExprKind::ExternCall(..) => found.push(Keep::CallsC(line)),
+                HExprKind::ExternCall(x, args) if !crate::hir::reaches_no_values(self.prog, *x, args) => found.push(Keep::CallsC(line)),
                 HExprKind::CallFn(..) | HExprKind::CallParam(..) => found.push(Keep::MayInvalidate("a function value".into(), line)),
                 HExprKind::Call(g, args) if crate::hir::mut_args(self.prog, *g, args).any(|(_, id)| id == b) => {
                     found.push(Keep::Written(line));

@@ -4,8 +4,8 @@ extern "string.h" {
     fn strlen(s: cstr) -> size_t
 }
 
-extern "stdlib.h" {
-    fn abs(x: c_int) -> c_int
+extern "unistd.h" {
+    fn write(fd: c_int, buf: [byte]) -> ssize_t
 }
 
 type Holder(names: [str])
@@ -53,8 +53,8 @@ fn changed(xs: borrow [str]) -> int {
 }
 
 fn invalidated(xs: borrow [str]) -> int {
-    n: i32 = 3
-    _k = abs(n)
+    buf: [byte] = []
+    _k = write(2, buf)
     return xs.count()
 }
 

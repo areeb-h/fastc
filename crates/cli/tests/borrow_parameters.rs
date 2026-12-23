@@ -79,3 +79,33 @@ fn tools_show_which_parameters_are_borrowed() {
     assert!(facts.contains("  param xs: read (borrow)\n"), "{facts}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A C call given only numbers, `bool`s or strings reaches no other value
+/// of the program (ADR 0042 lends a string for the call), so a log call
+/// (whose level check is such a call) or one like it leaves a `borrow`
+/// parameter only read. A C call given a `[byte]` still may not.
+#[test]
+fn c_calls_given_numbers_or_strings_keep_borrow() {
+    let dir = scratch("scalar-c");
+    std::fs::write(dir.join("app.fc"), r#"import std.log
+
+extern "stdlib.h" {
+    fn abs(x: c_int) -> c_int
+}
+
+fn total(xs: borrow [int]) -> int {
+    n = xs.count()
+    log.info("summing {n} values")
+    m: i32 = -2
+    xs.reduce(abs(m).to(int), (a, x) => a + x)
+}
+
+fn main() {
+    print(total([1, 2, 3]))
+}
+"#).unwrap();
+    let out = fastc(&dir, &["run", "app.fc"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(stdout(&out), "8\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("summing 3 values"));
+}

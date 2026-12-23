@@ -205,9 +205,10 @@ impl<'a> Flow<'a> {
                 self.value(b, Dest::None);
             }
             HExprKind::Call(g, args) => self.call(*g, args, kept),
-            HExprKind::ExternCall(_, args) => {
-                // C may return part of what it's given.
-                let sink = self.unknown(Escape::Extern);
+            HExprKind::ExternCall(x, args) => {
+                // C may return part of what it's given. Given numbers and
+                // strings only, it reaches nothing else to release.
+                let sink = if crate::hir::reaches_no_values(self.prog, *x, args) { self.sink(Escape::Extern, true, true) } else { self.unknown(Escape::Extern) };
                 let d = if kept == Dest::None { sink } else { self.junction(&[sink, kept]) };
                 for a in args {
                     self.value(a, d);

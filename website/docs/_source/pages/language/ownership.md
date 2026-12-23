@@ -50,7 +50,7 @@ Each optimization can be turned off to compare (`FASTC_OWNERSHIP_BORROW=0`, `FAS
 
 @example ownership/borrow.fc run
 
-`items: borrow [Expense]` asks the checker to prove the function only reads the parameter, which the compiler already infers (Preview). `borrow` changes no meaning and no generated C: removing it from a program that compiles changes nothing. The checker refuses it when the function may return the parameter or part of it, keep it, change storage it may share, or call C:
+`items: borrow [Expense]` asks the checker to prove the function only reads the parameter, which the compiler already infers (Preview). `borrow` changes no meaning and no generated C: removing it from a program that compiles changes nothing. The checker refuses it when the function may return the parameter or part of it, keep it, change storage it may share, call C with anything but numbers, `bool`s and strings, or sleep (a std.log call is fine):
 
 @example ownership/borrow-refused.fc error
 

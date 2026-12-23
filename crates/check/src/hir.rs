@@ -480,6 +480,16 @@ pub struct HFn {
     pub site: Option<FnSite>,
 }
 
+/// Whether a call to C function `x` given `args` reaches no value of the
+/// program but those: each is a number, a `bool` or a `str`. C reaches the
+/// program's values only through what it is given, and is lent a string
+/// for the call only (ADR 0042), so such a call can't release, replace or
+/// change any other (a `str` passed is still noted as given to C). The
+/// sleep shim is excluded: other tasks run while it suspends.
+pub fn reaches_no_values(prog: &HProgram, x: usize, args: &[HExpr]) -> bool {
+    prog.externs.get(x).is_some_and(|e| e.name != crate::suspension::SLEEP_SHIM) && args.iter().all(|a| matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Fixed(_) | Ty::Str | Ty::Unit))
+}
+
 /// The locals a call to `g` passes to its `mut` parameters (ADR 0073),
 /// by argument position: the callee reads and changes them in place, so
 /// the call is a write to each, and none is moved there.
