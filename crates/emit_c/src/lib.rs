@@ -629,6 +629,10 @@ struct Gen<'a> {
     /// The resumable function being emitted: at each call, by address, the
     /// owned blocks to free if it is cancelled there.
     owned_blocks: HashMap<usize, Vec<LocalId>>,
+    /// Blocks made for a call whose later arguments are still running
+    /// (C value, element type): owned by nothing until the call, so
+    /// unwinding frees them.
+    pending_blocks: Vec<(String, String)>,
     force: ForceResumable,
     /// Function value types whose values hold their entry function, by
     /// type: the entries (`dispatch`).
@@ -737,6 +741,7 @@ impl<'a> Gen<'a> {
             resumes: 0,
             scratch_unwind: false,
             owned_blocks: HashMap::new(),
+            pending_blocks: Vec::new(),
             force: options.force_resumable,
             par_defs: String::new(),
             par_count: 0,

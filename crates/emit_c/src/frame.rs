@@ -48,7 +48,8 @@ impl Gen<'_> {
 
     /// Unwinds after cancellation: what a `return` here would release,
     /// the owned blocks still held (`blocks`: the program frees those
-    /// itself on the paths it returns by, ADR 0067 O6), and the std.json
+    /// itself on the paths it returns by, ADR 0067 O6), the blocks made for
+    /// a call whose arguments are still running, and the std.json
     /// scratch arrays the function left open (the same, for its source).
     fn unwind(&mut self, blocks: &[LocalId]) {
         self.release_all_frames();
@@ -57,6 +58,9 @@ impl Gen<'_> {
             let Ty::Block(et) = &self.local_tys[b] else { unreachable!("the linear check lists blocks") };
             let free = format!("fc_block_free({}, sizeof({}), FC_LOC);", self.names[b], self.ctype(et));
             self.line(free);
+        }
+        for (c, et) in self.pending_blocks.clone().iter().rev() {
+            self.line(format!("fc_block_free({c}, sizeof({et}), FC_LOC);"));
         }
         if self.scratch_unwind {
             self.line("fc_scratch_unwind(fc_scratch0);");

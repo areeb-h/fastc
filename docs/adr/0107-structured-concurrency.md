@@ -934,9 +934,11 @@ Slice C1 is implemented, with no new syntax. What was built:
 - **Cancellation.** At each resume point a cancelled task unwinds with the
   releases a `return` there would make (pending temporaries, every scope,
   borrows, regions), frees the owned blocks the linear check says are
-  still held there (ADR 0067 O6), and closes the std.json scratch arrays
-  the function opened. A callee cancelled before its first step frees the
-  blocks handed to it.
+  still held there (ADR 0067 O6), frees a block made for a call whose
+  later argument is running (owned by nothing until the call; amended
+  2026-12-23), and closes the std.json scratch arrays the function
+  opened. A callee cancelled before its first step frees the blocks
+  handed to it.
 - **Runtime** (`runtime/include/fastc/task.h`). One root task per thread;
   frames from a size-class free list (release builds); the run loop sleeps
   until the timer when the root waits; debug builds check every run loop
