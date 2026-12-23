@@ -14,7 +14,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="../assets/docs.css?v=a607710fc6ec">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=3e0d4d3996f6" defer></script>
+<script src="../assets/docs.js?v=f351cab6beba" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -147,7 +147,7 @@ fn main
     xs <span class="op">=</span> [<span class="ty">Expense</span>(<span class="str">"food"</span>, <span class="num">25</span>), <span class="ty">Expense</span>(<span class="str">"travel"</span>, <span class="num">40</span>), <span class="ty">Expense</span>(<span class="str">"food"</span>, <span class="num">15</span>)]
     <span class="fn">print</span>(<span class="fn">total</span>(xs, <span class="str">"food"</span>))
 }</code></pre></div><div class="code out "><div class="code-head"><span class="code-title">$ fastc run borrow.fc</span></div><pre tabindex="0"><code>40</code></pre></div></div>
-<p><code>items: borrow [Expense]</code> asks the checker to prove the function only reads the parameter, which the compiler already infers (Preview). <code>borrow</code> changes no meaning and no generated C: removing it from a program that compiles changes nothing. The checker refuses it when the function may return the parameter or part of it, keep it, change storage it may share, or call C:</p>
+<p><code>items: borrow [Expense]</code> asks the checker to prove the function only reads the parameter, which the compiler already infers (Preview). <code>borrow</code> changes no meaning and no generated C: removing it from a program that compiles changes nothing. The checker refuses it when the function may return the parameter or part of it, keep it, change storage it may share, call C with anything but numbers, <code>bool</code>s and strings, or sleep (a std.log call is fine):</p>
 <div class="example"><div class="code" data-lang="fastc"><div class="code-head"><span class="code-title">borrow-refused.fc</span><span class="verified" title="Checked by the docs build with fastc 0.2.13">checked</span><a class="dl" href="../examples/ownership/borrow-refused.fc" download aria-label="Download borrow-refused.fc">Download</a></div><pre tabindex="0"><code><span class="kw">fn</span> <span class="fn">longest</span>(xs: <span class="kw">borrow</span> [<span class="ty">str</span>]) <span class="op">-&gt;</span> <span class="ty">str</span> {
     <span class="kw">mut</span> best <span class="op">=</span> <span class="str">""</span>
     <span class="kw">for</span> x <span class="kw">in</span> xs {
