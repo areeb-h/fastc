@@ -56,6 +56,9 @@ extern "time.h" {
     fn fastc_http_content_type(path: cstr) -> cstr
 }
 
+# A request as it was sent: `path` still percent-encoded, `query` the text
+# after `?`, header names in lowercase. `r.header(name)` reads a header,
+# and `json`, `form` and `form_field` the body.
 export builtin type Request(
     method: str,
     path: str,
@@ -64,6 +67,9 @@ export builtin type Request(
     body: [byte]
 ) without(Data, Log)
 
+# An answer: its status, headers and body. `text`, `json`, `file`,
+# `redirect` and `problem` make the common ones, and
+# `res.header(name, value)` adds a header.
 export builtin type Response(status: int, headers: [(str, str)] = [], body: [byte] = [])
 
 # One request read from the front of the input, how many bytes it used;
@@ -106,6 +112,7 @@ export fn header(
     name: str
 ) -> str? = (r.headers.find(it.0 == name.ascii_lower()) catch return none).1
 
+# A plain-text response, `text/plain; charset=utf-8`.
 export fn text(
     status: int,
     body: str
@@ -1118,22 +1125,28 @@ export builtin fn get[S, E](
     pattern: str,
     handler: fn(S, Request, [str]) -> Response fails E
 ) -> Route[S, E] = route_value(handler, "GET", pattern, "")
+# A `POST` route, checked as `get`'s is.
 export builtin fn post[S, E](
     pattern: str,
     handler: fn(S, Request, [str]) -> Response fails E
 ) -> Route[S, E] = route_value(handler, "POST", pattern, "")
+# A `PUT` route, checked as `get`'s is.
 export builtin fn put[S, E](
     pattern: str,
     handler: fn(S, Request, [str]) -> Response fails E
 ) -> Route[S, E] = route_value(handler, "PUT", pattern, "")
+# A `PATCH` route, checked as `get`'s is.
 export builtin fn patch[S, E](
     pattern: str,
     handler: fn(S, Request, [str]) -> Response fails E
 ) -> Route[S, E] = route_value(handler, "PATCH", pattern, "")
+# A `DELETE` route, checked as `get`'s is.
 export builtin fn delete[S, E](
     pattern: str,
     handler: fn(S, Request, [str]) -> Response fails E
 ) -> Route[S, E] = route_value(handler, "DELETE", pattern, "")
+# A `QUERY` route, checked as `get`'s is: a safe request, like `GET`, that
+# has a body.
 export builtin fn query[S, E](
     pattern: str,
     handler: fn(S, Request, [str]) -> Response fails E
@@ -1962,6 +1975,9 @@ type Problem(
     request_id: str?
 ) json(omit_none, rename: [kind: "type"])
 
+# An `application/problem+json` response (RFC 9457) with a `title` and,
+# when it isn't empty, a `detail`. Answered while `serve` runs a request,
+# it carries the request's ID.
 export fn problem(status: int, title: str, detail: str = "") -> Response {
     id = fastc_log_request_id().to_str() catch ""
     p = Problem(

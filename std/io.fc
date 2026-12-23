@@ -2,6 +2,8 @@
 extern "stdio.h" {
     fn getchar() -> c_int
 }
+# Why standard input wasn't read: a `max` below 0 or over 1048576, more
+# than `max` bytes of input, or bytes that aren't UTF-8.
 export type InputError = InputInvalidLimit | InputTooLarge | InputInvalidUtf8
 
 # Read to EOF, rejecting rather than truncating an oversized input.
@@ -23,6 +25,7 @@ export fn read_stdin(max: int) -> [byte] fails InputError {
     data
 }
 
+# Standard input to its end, as `read_stdin` reads it, as UTF-8 text.
 export fn read_stdin_text(max: int) -> str fails InputError {
     data = read_stdin(max)?
     data.to_str() catch fail InputInvalidUtf8

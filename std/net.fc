@@ -42,11 +42,16 @@ export type Conn(socket: Socket)
 # An epoll or kqueue instance, closed when dropped.
 export type Poller(fd: PollFd)
 
+# Why a network call failed: the common system errors by name, `BadAddress`
+# for an address or port that isn't one, `WorkersFailing` when std.http's
+# workers keep failing, and `Other` with the errno of any other.
 export type NetError =
     AddressInUse | AddressUnavailable | Refused | Reset | BrokenPipe
     | TimedOut | Denied | TooManyFiles | BadAddress(text: str)
     | WorkersFailing | Other(code: int)
 
+# What `wait` reports for the socket watched with `token`: it can be read,
+# it can be written, or its peer hung up or it failed.
 export type Event(token: int, readable: bool, writable: bool, hangup: bool)
 
 # The error for the shim's last failed call.
@@ -159,6 +164,7 @@ export fn write(c: Conn, data: [byte]) -> int fails NetError {
     sent.to(int)
 }
 
+# A new poller, watching nothing yet.
 export fn poller() -> Poller fails NetError {
     fd = fastc_net_poller() catch fail error("")
     Poller(fd: fd)

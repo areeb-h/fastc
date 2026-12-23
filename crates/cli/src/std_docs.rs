@@ -171,6 +171,15 @@ mod tests {
     }
 
     #[test]
+    fn every_export_has_a_doc_comment() {
+        for module in module_names() {
+            let docs = module_docs(&module).unwrap();
+            let missing: Vec<&str> = docs.split(r#"{"kind":""#).skip(1).filter(|e| !e.contains(r#"","doc":""#)).collect();
+            assert!(missing.is_empty(), "{module} exports without a comment above them: {missing:?}");
+        }
+    }
+
+    #[test]
     fn exports_carry_the_comment_written_above_them() {
         let docs = module_docs("std.json").unwrap();
         assert!(docs.contains("for a type without a float it needs no `?`"), "{docs}");
