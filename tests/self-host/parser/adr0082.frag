@@ -67,3 +67,28 @@ match x {
 match x {
     _ if "{n => 1}" == s => 0
 }
+%% expr
+f() catch e {
+    Busy => 1
+    Missing(id) => 2
+}
+%% expr
+f() catch _ {
+    Missing(id:) => 1
+}
+%% expr
+f() catch why {
+
+    pay.Busy | Missing(_) => { 1 }
+}
+%% expr
+f() catch _ {
+    X => X + 1
+}
+%% expr
+f() catch _ {
+    x => x + 1
+}
+%% expr
+f() catch e {
+}

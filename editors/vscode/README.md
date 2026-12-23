@@ -66,7 +66,8 @@ PostgreSQL's transaction forms and limits (ADR 0084). 0.13.0 highlights
 `export const` and import aliases (`as`, ADR 0116). 0.14.0 is the first
 release attached to Fastc's GitHub releases, and finds a compiler the
 installer put in `~/.local/bin` when it isn't on PATH. 0.15.0 comes with
-Fastc 0.2.12, whose language server no longer reports a missing `main` in
+Fastc 0.2.12, whose language server (for other editors; this extension runs
+`fastc check` instead) no longer reports a missing `main` in
 a project's module files. 0.16.0 comes with Fastc 0.2.13, whose language
 server reports a half-typed pattern such as `Shape.` instead of stopping.
 See [CHANGELOG.md](CHANGELOG.md).

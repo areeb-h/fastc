@@ -172,10 +172,13 @@ fn stamped(b: [byte], v: int) -> Uuid {
 # are domain names, URLs, ISO object identifiers and X.500 names.
 export fn dns() -> Uuid = Uuid(hi: 0x6ba7b8109dad11d1, lo: 0x80b400c04fd430c8)
 
+# The namespace of URLs.
 export fn url() -> Uuid = Uuid(hi: 0x6ba7b8119dad11d1, lo: 0x80b400c04fd430c8)
 
+# The namespace of ISO object identifiers.
 export fn oid() -> Uuid = Uuid(hi: 0x6ba7b8129dad11d1, lo: 0x80b400c04fd430c8)
 
+# The namespace of X.500 distinguished names.
 export fn x500() -> Uuid = Uuid(hi: 0x6ba7b8149dad11d1, lo: 0x80b400c04fd430c8)
 
 # A UUID from its canonical text: 36 characters, hexadecimal digits in
@@ -368,8 +371,10 @@ fn floor_ms(ticks: int) -> int {
     if since >= 0 then since // 10000 else -((-since + 9999) // 10000)
 }
 
+# Whether `u` is the nil UUID, all zeros.
 export fn is_nil(u: Uuid) -> bool = u.hi == 0 and u.lo == 0
 
+# Whether `u` is the max UUID, all ones.
 export fn is_max(u: Uuid) -> bool = u == max()
 
 # The canonical text, `8-4-4-4-12` lowercase hexadecimal: what `print`

@@ -16,12 +16,18 @@ extern "time.h" {
     fn fastc_log_enabled(level: c_int, module: cstr) -> bool
 }
 
+# Logs a `debug` event: detail for finding a fault, off unless `FASTC_LOG`
+# or fastc.toml's `[log] level` turns it on.
 export fn debug(message: str, event: str = "") = builtin
 
+# Logs an `info` event: something expected happened. `event` names it for
+# searching.
 export fn info(message: str, event: str = "") = builtin
 
+# Logs a `warn` event: something is wrong, and the program carries on.
 export fn warn(message: str, event: str = "") = builtin
 
+# Logs an `error` event: an operation failed.
 export fn error(message: str, event: str = "") = builtin
 
 # Whether events at `level` (0 debug to 3 error) are written for `module`.

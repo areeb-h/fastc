@@ -43,6 +43,7 @@ export type DateTime(
     nanosecond: int = 0
 )
 
+# A day of the week, as `weekday` gives it.
 export type Weekday = Monday | Tuesday | Wednesday | Thursday | Friday | Saturday | Sunday
 
 # Text that isn't RFC 3339 (`at` is the byte offset where it stops
@@ -51,16 +52,23 @@ export type TimeError = Format(at: int, message: str) | Range(message: str)
 
 # --- Durations
 
+# `n` nanoseconds.
 export fn nanoseconds(n: int) -> Duration = Duration(nanos: n)
 
+# `n` microseconds. As with every unit here, a span too long for a
+# `Duration` (about 292 years) panics.
 export fn microseconds(n: int) -> Duration = Duration(nanos: n * 1000)
 
+# `n` milliseconds.
 export fn milliseconds(n: int) -> Duration = Duration(nanos: n * 1000000)
 
+# `n` seconds.
 export fn seconds(n: int) -> Duration = Duration(nanos: n * 1000000000)
 
+# `n` minutes.
 export fn minutes(n: int) -> Duration = Duration(nanos: n * 60000000000)
 
+# `n` hours.
 export fn hours(n: int) -> Duration = Duration(nanos: n * 3600000000000)
 
 # Whole microseconds, rounded toward zero.
@@ -72,8 +80,10 @@ export fn as_millis(d: Duration) -> int = truncated(d.nanos, 1000000)
 # Seconds as a float; exact below about 104 days, rounded beyond.
 export fn as_seconds(d: Duration) -> float = d.nanos.to_float() / 1000000000.0
 
+# The two spans together.
 export fn plus(a: Duration, b: Duration) -> Duration = Duration(nanos: a.nanos + b.nanos)
 
+# `a` less `b`; negative when `b` is longer.
 export fn minus(a: Duration, b: Duration) -> Duration = Duration(nanos: a.nanos - b.nanos)
 
 # The duration as text, largest unit first: `1h2m3.5s`, `2m0s`, `1.5s`,
@@ -153,8 +163,12 @@ export fn sleep(d: Duration) {
 # durations with `monotonic` and `elapsed`, not with two `now()`s.
 export fn now() -> Time = Time(unix_nanos: fastc_time_wall().to(int))
 
+# The time `s` seconds after 1970-01-01T00:00:00Z, or before it when
+# negative.
 export fn from_unix_seconds(s: int) -> Time = Time(unix_nanos: s * 1000000000)
 
+# The time `ms` milliseconds after 1970-01-01T00:00:00Z, or before it when
+# negative.
 export fn from_unix_millis(ms: int) -> Time = Time(unix_nanos: ms * 1000000)
 
 # Whole seconds since 1970, rounded down (toward the past).
@@ -163,8 +177,10 @@ export fn unix_seconds(t: Time) -> int = t.unix_nanos // 1000000000
 # Whole milliseconds since 1970, rounded down (toward the past).
 export fn unix_millis(t: Time) -> int = t.unix_nanos // 1000000
 
+# The time `d` after `t`.
 export fn plus(t: Time, d: Duration) -> Time = Time(unix_nanos: t.unix_nanos + d.nanos)
 
+# The time `d` before `t`.
 export fn minus(t: Time, d: Duration) -> Time = Time(unix_nanos: t.unix_nanos - d.nanos)
 
 # The time from `earlier` to `later` on the wall clock; negative when

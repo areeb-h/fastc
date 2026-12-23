@@ -1,0 +1,22 @@
+# A `catch` block may give a lambda; only `match` arms are refused there.
+type E = Bad
+
+fn pick(n: int) -> (fn(int) -> int) fails E {
+    if n == 0 { fail Bad }
+    x => x + n
+}
+
+fn main() {
+    f = pick(0) catch e {
+        eprint(e)
+        x => x * 10
+    }
+    g = pick(0) catch _ {
+        X => X * 100
+    }
+    print(f(2), g(2))
+    kept = pick(0) catch _ {
+        Y => Y
+    }
+    print(kept(5))
+}

@@ -41,6 +41,7 @@ export fn random_bytes(n: int) -> [byte] {
 # lengths: compare anything secret this way.
 export fn same(a: [byte], b: [byte]) -> bool = fastc_crypto_same(a, b)
 
+# The same comparison of two texts' bytes.
 export fn same(a: str, b: str) -> bool = fastc_crypto_same(a.bytes(), b.bytes())
 
 # SHA-256 (FIPS 180-4): 32 bytes.
@@ -50,6 +51,7 @@ export fn sha256(data: [byte]) -> [byte] {
     out
 }
 
+# SHA-256 of the text's UTF-8 bytes: 32 bytes.
 export fn sha256(text: str) -> [byte] = sha256(text.bytes())
 
 # HMAC-SHA256 (RFC 2104) of `data` under `key`: 32 bytes, for signing
@@ -70,6 +72,7 @@ export fn blake2b(data: [byte], size: int = 64) -> [byte] fails CryptoError {
     out
 }
 
+# BLAKE2b of the text's UTF-8 bytes.
 export fn blake2b(
     text: str,
     size: int = 64
@@ -104,6 +107,7 @@ export fn argon2id(password: [byte], salt: [byte], memory_kib: int, passes: int,
     out
 }
 
+# Argon2id with the password's UTF-8 bytes.
 export fn argon2id(password: str, salt: [byte], memory_kib: int, passes: int, lanes: int = 1, size: int = 32, secret: [byte] = [],
     data: [byte] = []) -> [byte] fails CryptoError =
     argon2id(
