@@ -7,6 +7,7 @@ error: `b` still holds a block when the function fails, at line 53: it would nev
 error: `b` is passed to `consume` at line 57, so a later argument of that call can't have it freed, at line 58
 error: `b` is handed to `both` at line 70 after it was already handed to `both` at line 70
 error: `b` is a block, so it can't be passed to `consume` by a named argument written before an earlier parameter's (line 74)
+error: in `returned_in_a_nested_loop`, the block made at line 76 for `consume` would never be freed if a later argument left before the call
 help: bind it first, `b = …`, or compute the later arguments before the call
 help: pass it once, and use it up only after the call
 help: write `consume`'s arguments in its parameters' order
