@@ -1,0 +1,53 @@
+# A `match` dispatched on its keys in a function that sleeps: a guard or an
+# arm that sleeps resumes where it was, a failed guard after a sleep goes on
+# to the next arm for the same value, and values stay alive across sleeps.
+import std.time.{sleep, milliseconds}
+
+fn nap() { sleep(milliseconds(1)) }
+
+fn slow_check(word: str, ok: bool) -> bool {
+    nap()
+    print("checked {word}")
+    return ok
+}
+
+fn word(s: str) -> str {
+    kept = "seen {s}"
+    result = match s {
+        "alpha" if slow_check("alpha", false) => "never"
+        "alpha" | "beta" if slow_check(s, s == "beta") => "beta after a sleep"
+        "alpha" => {
+            nap()
+            "alpha after a sleep"
+        }
+        "gamma" => "gamma"
+        "delta" => "delta"
+        "" => "empty"
+        other if slow_check(other, other.count() > 5) => "long"
+        "zeta" => "zeta"
+        _ => "other"
+    }
+    nap()
+    "{kept}: {result}"
+}
+
+fn bucket(n: int) -> int = match n {
+    0 => 0
+    1..10 if slow_check("small {n}", n % 2 == 0) => 2
+    1..10 => 1
+    10..100 => {
+        nap()
+        10
+    }
+    -5 | -6 | -7 => -5
+    _ => -1
+}
+
+fn main() {
+    for s in ["alpha", "beta", "gamma", "delta", "", "zeta", "omega-long", "x"] {
+        print(word(s))
+    }
+    for n in [0, 3, 4, 50, -6, 200] {
+        print(bucket(n))
+    }
+}

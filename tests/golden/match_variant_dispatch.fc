@@ -1,0 +1,53 @@
+# A match on a sum type's variants with guards, tests of fields and
+# repeated variants: the first arm that matches runs, guards in arm order.
+
+type Op = Add(n: int) | Sub(n: int) | Mul(n: int) | Div(n: int) | Neg | Halt(why: str) | Nop
+
+fn noted(what: str, ok: bool) -> bool {
+    print("guard {what}")
+    return ok
+}
+
+fn step(acc: int, op: Op) -> int = match op {
+    Add(0) => acc
+    Add(n) if noted("add", n > 100) => acc + 100
+    Sub(n) => acc - n
+    Add(n) => acc + n
+    Mul(n) if n == 0 => 0
+    Div(0) => acc
+    Div(n) if noted("div", n < 0) => -(acc // -n)
+    Mul(n) => acc * n
+    Div(n) => acc // n
+    Neg => -acc
+    Halt(why) if why.count() > 3 => -1
+    Halt(_) => -2
+    Nop => acc
+}
+
+fn name(op: Op) -> str = match op {
+    Add(_) | Sub(_) => "additive"
+    Mul(_) | Div(_) => "multiplicative"
+    Neg => "negation"
+    _ => "control"
+}
+
+fn main() {
+    ops = [
+        Add(0),
+        Add(5),
+        Add(500),
+        Sub(3),
+        Mul(0),
+        Mul(4),
+        Div(0),
+        Div(-2),
+        Div(3),
+        Neg,
+        Halt("stop"),
+        Halt("x"),
+        Nop
+    ]
+    for op in ops {
+        print(step(10, op), name(op))
+    }
+}

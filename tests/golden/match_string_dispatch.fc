@@ -1,0 +1,245 @@
+# A match on many string literals: the first arm whose literal equals
+# the string (byte for byte) and whose guard holds runs; guards are
+# evaluated in arm order, only for arms whose literal matched.
+
+fn noted(word: str, ok: bool) -> bool {
+    print("guard {word}")
+    return ok
+}
+
+fn small(s: str) -> str = match s {
+    "" => "empty"
+    "a" => "a"
+    "ab" if noted("ab first", false) => "never"
+    "ab" | "ba" => "ab or ba"
+    "abc" => "abc"
+    "abd" if noted("abd", true) => "abd guarded"
+    "é" => "e acute"
+    "e\u{301}" => "e and combining accent"
+    "a\0b" => "a nul b"
+    "a\0c" => "a nul c"
+    other if other.count() > 3 => "long"
+    "zz" => "zz after a binding"
+    _ => "other"
+}
+
+fn big(s: str) -> int = match s {
+    "key00" => 0
+    "key01" => 1
+    "key02" => 2
+    "key03" => 3
+    "key04" => 4
+    "key05" => 5
+    "key06" => 6
+    "key07" => 7
+    "key08" => 8
+    "key09" => 9
+    "key10" if noted("key10", false) => -10
+    "key10" => 10
+    "key11" => 11
+    "key12" => 12
+    "key13" => 13
+    "key14" => 14
+    "key15" => 15
+    "key16" => 16
+    "key17" => 17
+    "key18" => 18
+    "key19" => 19
+    "key20" | "prefix-key20" => 20
+    "key21" => 21
+    "key22" => 22
+    "key23" => 23
+    "key24" => 24
+    "key25" => 25
+    "key26" => 26
+    "key27" => 27
+    "key28" => 28
+    "key29" => 29
+    "key30" => 30
+    "key31" => 31
+    "key32" => 32
+    "key33" => 33
+    "key34" => 34
+    "key35" => 35
+    "key36" => 36
+    "key37" => 37
+    "key38" => 38
+    "key39" => 39
+    "key40" => 40
+    "key41" => 41
+    "key42" => 42
+    "key43" => 43
+    "key44" => 44
+    "key45" => 45
+    "key46" => 46
+    "key47" => 47
+    "key48" => 48
+    "key49" => 49
+    "key50" => 50
+    "key51" => 51
+    "key52" => 52
+    "key53" => 53
+    "key54" => 54
+    "key55" => 55
+    "key56" => 56
+    "key57" => 57
+    "key58" => 58
+    "key59" => 59
+    "key60" => 60
+    "key61" => 61
+    "key62" => 62
+    "key63" => 63
+    "key64" => 64
+    "key65" => 65
+    "key66" => 66
+    "key67" => 67
+    "key68" => 68
+    "key69" => 69
+    "key70" => 70
+    "key71" => 71
+    "key72" => 72
+    "key73" => 73
+    "key74" => 74
+    "key75" => 75
+    "key76" => 76
+    "key77" => 77
+    "key78" => 78
+    "key79" => 79
+    "" => 1000
+    "ключ" => 1001
+    "key" => 1002
+    "key000" => 1003
+    _ => -1
+}
+
+fn table(s: str) -> str = match s {
+    "t0" => "value 0"
+    "t1" => "value 1"
+    "t2" => "value 4"
+    "t3" => "value 9"
+    "t4" => "value 16"
+    "t5" => "value 25"
+    "t6" => "value 36"
+    "t7" => "value 49"
+    "t8" => "value 64"
+    "t9" => "value 81"
+    "t10" => "value 100"
+    "t11" => "value 121"
+    "t12" => "value 144"
+    "t13" => "value 169"
+    "t14" => "value 196"
+    "t15" => "value 225"
+    "t16" => "value 256"
+    "t17" => "value 289"
+    "t18" => "value 324"
+    "t19" => "value 361"
+    "t20" => "value 400"
+    "t21" => "value 441"
+    "t22" => "value 484"
+    "t23" => "value 529"
+    "t24" => "value 576"
+    "t25" => "value 625"
+    "t26" => "value 676"
+    "t27" => "value 729"
+    "t28" => "value 784"
+    "t29" => "value 841"
+    "t30" => "value 900"
+    "t31" => "value 961"
+    "t32" => "value 1024"
+    "t33" => "value 1089"
+    "t34" => "value 1156"
+    "t35" => "value 1225"
+    "t36" => "value 1296"
+    "t37" => "value 1369"
+    "t38" => "value 1444"
+    "t39" => "value 1521"
+    "t40" => "value 1600"
+    "t41" => "value 1681"
+    "t42" => "value 1764"
+    "t43" => "value 1849"
+    "t44" => "value 1936"
+    "t45" => "value 2025"
+    "t46" => "value 2116"
+    "t47" => "value 2209"
+    "t48" => "value 2304"
+    "t49" => "value 2401"
+    "t50" => "value 2500"
+    "t51" => "value 2601"
+    "t52" => "value 2704"
+    "t53" => "value 2809"
+    "t54" => "value 2916"
+    "t55" => "value 3025"
+    "t56" => "value 3136"
+    "t57" => "value 3249"
+    "t58" => "value 3364"
+    "t59" => "value 3481"
+    "t60" => "value 3600"
+    "t61" => "value 3721"
+    "t62" => "value 3844"
+    "t63" => "value 3969"
+    "t64" => "value 4096"
+    "t65" => "value 4225"
+    "t66" => "value 4356"
+    "t67" => "value 4489"
+    "t68" => "value 4624"
+    "t69" => "value 4761"
+    _ => "none"
+}
+
+fn mixed(s: str) -> int = match s {
+    "a" if noted("mixed a", s.count() > 5) => 1
+    "a" => 2
+    "b" => s.count() * 10
+    "c" => 3
+    "d" | "dd" => 4
+    "e" if noted("mixed e", true) => 5
+    "e" | "f" => 6
+    _ => 0
+}
+
+fn main() {
+    for s in [
+        "",
+        "a",
+        "ab",
+        "ba",
+        "abc",
+        "abd",
+        "abe",
+        "é",
+        "e\u{301}",
+        "a\0b",
+        "a\0c",
+        "a\0",
+        "abcd",
+        "zz",
+        "q"
+    ] {
+        print(small(s))
+    }
+    for s in [
+        "key00",
+        "key09",
+        "key10",
+        "key11",
+        "key20",
+        "prefix-key20",
+        "key79",
+        "key80",
+        "",
+        "ключ",
+        "ключи",
+        "key",
+        "key000",
+        "key0",
+        "KEY01"
+    ] {
+        print(big(s))
+    }
+    for s in ["t0", "t7", "t69", "t70", ""] {
+        print(table(s))
+    }
+    for s in ["a", "b", "c", "d", "dd", "e", "f", "g"] {
+        print(mixed(s))
+    }
+}

@@ -1,0 +1,17 @@
+10 additive
+guard add
+15 additive
+guard add
+110 additive
+7 additive
+0 multiplicative
+40 multiplicative
+10 multiplicative
+guard div
+-5 multiplicative
+guard div
+3 multiplicative
+-10 negation
+-1 control
+-2 control
+10 control

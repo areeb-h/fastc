@@ -25,6 +25,7 @@ mod nest;
 mod mask;
 mod incr;
 mod ifchain;
+mod keyed;
 mod bounds;
 mod c;
 mod dispatch;
@@ -599,6 +600,9 @@ struct Gen<'a> {
     loop_exits: Vec<(usize, Option<String>)>,
     /// C `switch` statements open around the code being emitted.
     switches: usize,
+    /// Static key tables written for `match` dispatch (keyed.rs), for
+    /// their names.
+    key_tables: usize,
     /// Debug registrations of arrays loops read without a snapshot, with
     /// the scope depth whose exit ends each.
     borrows: Vec<(usize, String)>,
@@ -723,6 +727,7 @@ impl<'a> Gen<'a> {
             loops: Vec::new(),
             loop_exits: Vec::new(),
             switches: 0,
+            key_tables: 0,
             borrows: Vec::new(),
             regions: Vec::new(),
             regions_entered: 0,

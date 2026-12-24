@@ -219,3 +219,17 @@ GCC ASan/UBSan plus Fastc leak tracking, 558 runtime checks, unit tests, warning
 errors build and all 76 golden programs off/on pass. LeakSanitizer is disabled for
 the process-traced host. Clang, full gate, allocation-failure semantics and default
 promotion remain open. [Implementation, raw evidence and limits](../research/selfhost-scanner/AUTOMATIC.md).
+
+### Dispatched literal match arms
+
+Every build now lowers a run of `match` arms on string literals, integer
+literals and ranges, or sum-type variants (and `|` of those) as one dispatch on
+the value instead of a test per arm (`crates/emit_c/src/keyed.rs`): a `switch`
+on a tag or an integer, a dense table or interval search past 256 integer
+labels, a length `switch` and `memcmp` or a compiler-built hash table for
+strings, and a static table for arms that only yield a literal. Arm order,
+guards (evaluated only for arms whose key matched) and bindings are unchanged;
+runs of fewer than 4 keys keep the per-arm tests. At 16,000 string arms a
+lookup takes about 15 ns instead of about 30 µs and the build about 1 s instead
+of 33 s (GCC) or 58 s (Clang); 16,000 arms with distinct bodies still take tens
+of seconds in the C compiler. [Measurements](performance/2026-12-24-match-dispatch.md).

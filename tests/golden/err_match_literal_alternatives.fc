@@ -1,0 +1,35 @@
+# An arm of literals, ranges or `|` of them is unreachable when every
+# alternative is an earlier unguarded arm's own; a range covers only itself.
+fn word(s: str) -> int = match s {
+    "a" | "b" => 1
+    "c" if s.count() > 0 => 2
+    "b" | "a" => 3
+    "c" | "d" => 4
+    "a" | "e" => 5
+    "c" => 6
+    _ => 0
+}
+
+fn digit(n: int) -> int = match n {
+    1..5 => 0
+    3 | 7 => 1
+    1..5 => 2
+    1..=4 => 3
+    7 | 8 => 4
+    8 => 5
+    0..10 if n > 2 => 6
+    0..10 => 7
+    _ => 8
+}
+
+fn level(b: byte) -> int = match b {
+    'a'..='z' => 1
+    'a'..='z' | 'A' => 2
+    'q' => 3
+    'A' => 4
+    _ => 0
+}
+
+fn main() {
+    print(word("b"), digit(5), level('q'))
+}
