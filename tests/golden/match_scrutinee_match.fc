@@ -1,0 +1,21 @@
+# A `match` on a line of its own ignores its arms' values, also when
+# what it matches is a `match` of its own.
+fn h() -> int {
+    print("h")
+    1
+}
+
+fn main() {
+    k = 4
+    match (match k {
+        4 => 1
+        _ => 2
+    }) {
+        1 => {
+            h()
+        }
+        _ => {
+            print("other")
+        }
+    }
+}

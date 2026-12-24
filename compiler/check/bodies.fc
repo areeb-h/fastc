@@ -4511,14 +4511,16 @@ fn block_value(b: B, id: int) -> int {
 fn match_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     sn = node(b, child(b, id, 0))
+    # Read before checking the scrutinee, which may be a `match` of its
+    # own and clear it.
+    in_statement = b.stmt_start == n.start and b.stmt_end == n.end
+    b.stmt_start = -1
+    b.stmt_end = -1
     s = expr(b, t, child(b, id, 0), -1)
     sty = ty_of(b, s)
     if sty == t_unit() {
         report(b, sn.start, sn.end, "this returns nothing, so there is nothing to match", "")
     }
-    in_statement = b.stmt_start == n.start and b.stmt_end == n.end
-    b.stmt_start = -1
-    b.stmt_end = -1
     mut arms: [int] = []
     for i in 1..n.count {
         arms.push(child(b, id, i))

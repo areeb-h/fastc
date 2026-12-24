@@ -37,6 +37,10 @@ pub(crate) fn block_value(b: &ast::Block) -> Option<&Expr> {
 
 impl Checker<'_> {
     pub(crate) fn match_expr(&mut self, cx: &mut FnCx, scrut: &Expr, arms: &[ast::Arm], expected: Option<&Ty>, span: Span) -> (HExprKind, Ty) {
+        // Read before checking the scrutinee, which may be a `match` of
+        // its own and clear it.
+        let in_statement = cx.statement_at == Some(span);
+        cx.statement_at = None;
         let s = self.expr(cx, scrut, None);
         let sty = s.ty.clone();
         if sty == Ty::Unit {
@@ -47,8 +51,6 @@ impl Checker<'_> {
         // unused, when it is written as one, when nothing is expected of it,
         // when a block arm ends without a value and doesn't leave, or when
         // no arm gives a value.
-        let in_statement = cx.statement_at == Some(span);
-        cx.statement_at = None;
         let blocks: Vec<&ast::Block> = arms.iter().filter_map(|a| match &a.body { ArmBody::Block(b) => Some(b), ArmBody::Expr(_) => None }).collect();
         // A match whose arms all leave gives no value either: it stays a
         // statement, as a `catch` handler ending in one needs.
