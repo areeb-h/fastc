@@ -18,6 +18,7 @@
 #include <time.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -429,9 +430,10 @@ static inline __attribute__((unused)) int64_t fastc_http_max_connections(void) {
 
 /* Says on stderr that a response was replaced with a 500 because one of
  * its headers can't be sent (a control character, often from the
- * request). The header's value is not written: it may be the client's. */
+ * request), or it has both a file and a body. The header's value is not
+ * written: it may be the client's. */
 static inline __attribute__((unused)) void fastc_http_unsendable(void) {
-    static const char line[] = "std.http: a response header can't be sent (a control character in it, a name the server writes itself such as content-length or connection, or a cookie whose name or text a Set-Cookie line can't hold), so the answer is 500\n";
+    static const char line[] = "std.http: a response can't be sent (a control character in a header, a header name the server writes itself such as content-length or connection, a cookie whose name or text a Set-Cookie line can't hold, or both a file and a body), so the answer is 500\n";
     ssize_t ignored = write(2, line, sizeof line - 1);
     (void)ignored;
 }
@@ -814,15 +816,35 @@ static inline __attribute__((unused)) void fastc_http_worker_exit(int code) {
     _exit(code);
 }
 
+/* Why the last `fastc_http_open_file` or `fastc_http_open_under` gave
+ * -1: true when the worker had no descriptor left, which is answered 503,
+ * not 404, as the file may well be there. */
+static int fastc_http_open_failed __attribute__((unused));
+
+static inline __attribute__((unused)) bool fastc_http_open_busy(void) {
+    return fastc_http_open_failed == EMFILE || fastc_http_open_failed == ENFILE;
+}
+
+static inline __attribute__((unused)) int fastc_http_open_fail(void) {
+    fastc_http_open_failed = errno;
+    return -1;
+}
+
 /* `fd` if it is open on a regular file, or -1, closing it: a FIFO or a
- * device is never read, as it could block the worker. */
+ * device is never read, as it could block the worker. The file was opened
+ * without waiting (O_NONBLOCK, for whatever was at the path); a regular
+ * file is then read as usual. */
 static inline __attribute__((unused)) int fastc_http_regular(int fd) {
     struct stat st;
-    if (fd < 0) return -1;
+    if (fd < 0) return fastc_http_open_fail();
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        fastc_http_open_failed = ENOENT;
         close(fd);
         return -1;
     }
+    int flags = fcntl(fd, F_GETFL);
+    if (flags >= 0) fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+    fastc_http_open_failed = 0;
     return fd;
 }
 
@@ -838,7 +860,7 @@ static inline __attribute__((unused)) int fastc_http_open_file(const char *path)
  * the folder changes meanwhile; `dir` itself may be a link. */
 static inline __attribute__((unused)) int fastc_http_open_under(const char *dir, const char *rest) {
     int at = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (at < 0) return -1;
+    if (at < 0) return fastc_http_open_fail();
     char name[256];
     const char *p = rest;
     for (;;) {
@@ -847,46 +869,173 @@ static inline __attribute__((unused)) int fastc_http_open_under(const char *dir,
         bool dots = n <= 2 && p[0] == '.' && (n == 1 || p[1] == '.');
         if (n == 0 || n >= sizeof name || dots) {
             close(at);
+            fastc_http_open_failed = ENOENT;
             return -1;
         }
         memcpy(name, p, n);
         name[n] = '\0';
         int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY | (slash ? O_DIRECTORY : 0);
         int next = openat(at, name, flags);
+        int saved = errno;
         close(at);
-        if (next < 0) return -1;
+        errno = saved;
+        if (next < 0) return fastc_http_open_fail();
         if (!slash) return fastc_http_regular(next);
         at = next;
         p = slash + 1;
     }
 }
 
-/* The size in bytes of the file open on `fd`, or -1. */
-static inline __attribute__((unused)) int64_t fastc_http_fd_size(int fd) {
+/* What `fstat` says of the file open on `fd`: its size in bytes for
+ * `what` 0, when it last changed in seconds since 1970 for 1, its device
+ * for 2 and its inode for 3; -1 when `fstat` fails. */
+static inline __attribute__((unused)) int64_t fastc_http_stat(int fd, int what) {
     struct stat st;
-    return fstat(fd, &st) == 0 ? (int64_t)st.st_size : -1;
+    if (fstat(fd, &st) != 0) return -1;
+    switch (what) {
+    case 0: return (int64_t)st.st_size;
+    case 1: return (int64_t)st.st_mtime;
+    case 2: return (int64_t)st.st_dev;
+    default: return (int64_t)st.st_ino;
+    }
 }
 
-/* When the file open on `fd` last changed, in seconds since 1970, or 0. */
-static inline __attribute__((unused)) int64_t fastc_http_fd_mtime(int fd) {
-    struct stat st;
-    return fstat(fd, &st) == 0 ? (int64_t)st.st_mtime : 0;
+/* `fastc_http_stat` of a file std/http.fc holds as an `OpenFile`. */
+static inline __attribute__((unused)) int64_t fastc_http_file_stat(int fd, int what) {
+    return fastc_http_stat(fd, what);
 }
 
-/* Reads exactly the first `n` bytes of the file open on `fd` into `buf`:
- * false when it can't, as when the file shrank. */
-static inline __attribute__((unused)) bool fastc_http_read_fd(int fd, void *buf, size_t n) {
+/* The files `file` and `files` opened that no connection has taken yet,
+ * each by a number that names one opening only. An answer names its file
+ * by that number (`FileBody.opened`), so the connection sending it takes
+ * the descriptor opened for it rather than open the file again. Those
+ * not taken when the handler that opened them has answered are closed,
+ * and at most FASTC_HTTP_KEPT are kept, the oldest closed first, so an
+ * answer that isn't sent, as a 304 or one a test reads, holds no
+ * descriptor for long; one sent after its file was closed opens it again. */
+#define FASTC_HTTP_KEPT 16
+static struct {
+    int64_t id;
+    int fd;
+} fastc_http_kept[FASTC_HTTP_KEPT] __attribute__((unused));
+static int64_t fastc_http_kept_next __attribute__((unused)) = 1;
+
+/* Keeps `fd`, giving its number. */
+static inline __attribute__((unused)) int64_t fastc_http_keep(int fd) {
+    int at = 0;
+    for (int i = 0; i < FASTC_HTTP_KEPT; i++) {
+        if (fastc_http_kept[i].id == 0) {
+            at = i;
+            break;
+        }
+        if (fastc_http_kept[i].id < fastc_http_kept[at].id) at = i;
+    }
+    if (fastc_http_kept[at].id != 0) close(fastc_http_kept[at].fd);
+    fastc_http_kept[at].id = fastc_http_kept_next;
+    fastc_http_kept[at].fd = fd;
+    return fastc_http_kept_next++;
+}
+
+/* The descriptor kept as `id`, no longer kept, or -1 once it was closed. */
+static inline __attribute__((unused)) int fastc_http_take(int64_t id) {
+    for (int i = 0; i < FASTC_HTTP_KEPT; i++) {
+        if (id > 0 && fastc_http_kept[i].id == id) {
+            fastc_http_kept[i].id = 0;
+            return fastc_http_kept[i].fd;
+        }
+    }
+    return -1;
+}
+
+/* The number the next file kept gets. */
+static inline __attribute__((unused)) int64_t fastc_http_kept_mark(void) {
+    return fastc_http_kept_next;
+}
+
+/* Closes the files kept since `mark`, which no connection took. */
+static inline __attribute__((unused)) void fastc_http_release_kept(int64_t mark) {
+    for (int i = 0; i < FASTC_HTTP_KEPT; i++) {
+        if (fastc_http_kept[i].id >= mark && fastc_http_kept[i].id != 0) {
+            close(fastc_http_kept[i].fd);
+            fastc_http_kept[i].id = 0;
+        }
+    }
+}
+
+/* `fastc_http_open_file` and `fastc_http_open_under` again, for a file
+ * std/http.fc holds as an `OpenFile` once it is open. */
+static inline __attribute__((unused)) int fastc_http_reopen_file(const char *path) {
+    return fastc_http_open_file(path);
+}
+
+static inline __attribute__((unused)) int fastc_http_reopen_under(const char *dir, const char *rest) {
+    return fastc_http_open_under(dir, rest);
+}
+
+/* Reads exactly the `n` bytes of the file open on `fd` from byte `at`
+ * into `buf`: false when it can't, as when the file shrank. */
+static inline __attribute__((unused)) bool fastc_http_read_fd(int fd, void *buf, size_t n, int64_t at) {
     size_t got = 0;
+    if (at < 0) return false;
     while (got < n) {
-        ssize_t r = pread(fd, (char *)buf + got, n - got, (off_t)got);
+        ssize_t r = pread(fd, (char *)buf + got, n - got, (off_t)(at + (int64_t)got));
         if (r > 0) got += (size_t)r;
         else if (!(r < 0 && errno == EINTR)) return false;
     }
     return true;
 }
 
-static inline __attribute__((unused)) void fastc_http_close_fd(int fd) {
-    if (fd >= 0) close(fd);
+/* What `fastc_http_send_file` gives when the file ended before the bytes
+ * asked for: it shrank after its length was sent in the head. */
+#define FASTC_HTTP_FILE_ENDED (-2)
+
+/* Sends `head`, the bytes queued before a file, then up to `n` bytes of
+ * the file open on `fd` from byte `at`, to socket `sock`, in one call and
+ * without waiting: the bytes sent, `head`'s first, 0 when the socket's
+ * buffer is full, -1 when the socket has failed, or FASTC_HTTP_FILE_ENDED
+ * when the file holds no byte at `at` (it shrank). Sending them together
+ * keeps a small file in the head's packet. The file's bytes pass through
+ * a buffer on the stack, and what the socket doesn't take is read again
+ * next time, so no connection holds any of the file. The file's own
+ * offset is left alone, so one descriptor can be sent to several
+ * connections at once. sendfile(2) isn't used: the socket would keep the
+ * file's pages, not their bytes, until they are sent, so a file cut short
+ * meanwhile would send zeros it never held. */
+static inline __attribute__((unused)) int64_t fastc_http_send_file(int sock, const void *head, size_t head_n, int fd, int64_t at, int64_t n) {
+    char buf[65536];
+    if (n <= 0 || at < 0) return 0;
+    size_t want = n > (int64_t)sizeof buf ? sizeof buf : (size_t)n;
+    ssize_t got;
+    do {
+        got = pread(fd, buf, want, (off_t)at);
+    } while (got < 0 && errno == EINTR);
+    if (got <= 0) return FASTC_HTTP_FILE_ENDED;
+    struct iovec parts[2];
+    int count = 0;
+    if (head_n) {
+        parts[count].iov_base = (void *)head;
+        parts[count].iov_len = head_n;
+        count++;
+    }
+    parts[count].iov_base = buf;
+    parts[count].iov_len = (size_t)got;
+    count++;
+    struct msghdr msg;
+    memset(&msg, 0, sizeof msg);
+    msg.msg_iov = parts;
+    msg.msg_iovlen = count;
+#ifdef MSG_NOSIGNAL
+    const int flags = MSG_NOSIGNAL;
+#else
+    const int flags = 0; /* macOS: the socket has SO_NOSIGPIPE */
+#endif
+    for (;;) {
+        ssize_t w = sendmsg(sock, &msg, flags);
+        if (w >= 0) return (int64_t)w;
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        return -1;
+    }
 }
 
 static inline __attribute__((unused)) int fastc_http_hex_digit(unsigned char b) {

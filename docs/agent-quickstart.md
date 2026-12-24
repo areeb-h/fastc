@@ -416,7 +416,9 @@ against your own list when it comes from the request), `created("/tasks/7")`,
 `problem(409, "Title taken", detail: …)`, `file("static/app.css")`, `.header(name, value)`,
 `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
-"public")` is a route serving a folder, with ranges. A path parameter decoded to a value that could climb
+"public")` is a route serving a folder, with ranges. Both send the file from disk as the client reads, never holding it:
+the answer's `file` names the file opened and `res.body` is empty, so a test reads `res.body_bytes()` (the file, whole).
+A path parameter decoded to a value that could climb
 (a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`;
 `files` also answers 404 for a symbolic link and anything but a regular file. A query parameter is not confined: it is
 the client's text (`?name=../secret` gives `"../secret"`), so never build a file path from one; take a path parameter, or
@@ -1104,8 +1106,8 @@ process (ADR 0121): `serve(routes: …)` and `serve_workers` start the worker ag
 1 s when it keeps ending within 10 s of starting, and with restart lines logged at most once a second), but its other
 connections are closed; a one-process `serve(l, handler)` or `serve_count` ends. Fail with an error, not a panic, for bad input.
 A worker holds at most 64 MiB of requests read and answers unsent, for all its connections: past it a request is
-answered 503 with `Retry-After: 1`, also when its answer (a large `file()` or JSON body) would not fit, after its
-handler ran; while it is mostly held, connections that stop reading or sending are dropped, largest first.
+answered 503 with `Retry-After: 1`, also when its answer (a large JSON body) would not fit, after its
+handler ran (a `file()` answer is sent from the file and never counts); while it is mostly held, connections that stop reading or sending are dropped, largest first.
 Parked slots are shared by every route of a worker: clients that keep 1,024 slow requests parked get
 others 503 until the handler timeout ends them, so a public server sets a short `handler_timeout_ms`
 and limits clients in front of it.
