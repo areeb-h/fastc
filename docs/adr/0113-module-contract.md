@@ -243,8 +243,12 @@ first (ADR 0041, decision 5). Cycles are never broken or allowed.
 - Modules have no resource effect at run time: no per-module state, no
   loading, no lookup. A program is one C translation unit (the research
   `build-modules --partitioned` splits it, ADR 0104), whose names
-  are made unique by each module's canonical path (ADR 0041,
-  decision 1), so two modules may each declare `Box`.
+  are made unique by each module's path (ADR 0041, decision 1), so two
+  modules may each declare `Box`. A project module's path in C names is
+  its path from the project's folder (the entry file's folder for a file
+  with no project), after `./`; std and package modules keep their own
+  `<std>/…` and `<pkg>/…` paths, which no project path can equal. The
+  names don't depend on where the project is (ADR 0105 stage S2).
 
 ### 13. Determinism
 

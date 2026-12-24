@@ -177,8 +177,8 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         type_scopes.push(names);
         ctor_scopes.push(ctors);
     }
-    let module_keys: Vec<String> = graph.modules.iter().map(|m|
-        m.path.as_os_str().as_encoded_bytes().iter().map(|b| format!("{b:02x}")).collect()).collect();
+    let module_keys: Vec<String> = (0..graph.modules.len()).map(|m|
+        graph.module_key(m).iter().map(|b| format!("{b:02x}")).collect()).collect();
     for (module, m) in graph.modules.iter().enumerate() {
         c.collect_handles(&m.program, module);
         if m.path.starts_with("<pkg>") {
@@ -328,11 +328,11 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         for (i, f) in fns.iter_mut().enumerate() {
             if !require_main || i != main {
                 let (module, _) = declarations[i];
-                // Injective encoding of the canonical module path. Unlike a
-                // dense graph index, this survives unrelated declaration edits.
-                let path = graph.modules[module].path.as_os_str().as_encoded_bytes();
-                let encoded: String = path.iter().map(|b| format!("{b:02x}")).collect();
-                f.name = format!("fcmod_{encoded}_{}", f.name);
+                // Injective encoding of the module's path in the project
+                // (`LoadedGraph::module_key`). Unlike a dense graph index,
+                // this survives unrelated declaration edits; unlike the
+                // absolute path, it doesn't depend on where the project is.
+                f.name = format!("fcmod_{}_{}", module_keys[module], f.name);
             }
         }
         // Constructor symbols are globally unique; HIR references use type/tag IDs.
@@ -626,6 +626,7 @@ mod scalar_interface_tests {
                 program, declarations, dependencies: vec![],
             }],
             order: vec![0],
+            root: PathBuf::new(),
         }
     }
 

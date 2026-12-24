@@ -96,6 +96,28 @@ pub struct LoadedModule {
 pub struct LoadedGraph {
     pub modules: Vec<LoadedModule>,
     pub order: Vec<usize>,
+    /// The canonical project folder every project module is under (std
+    /// and package modules have paths of their own, `<std>/…`, `<pkg>/…`).
+    pub root: PathBuf,
+}
+
+impl LoadedGraph {
+    /// A module's path as C names may carry it: a project module's from
+    /// the project folder, after `./`, so the same project built from two
+    /// folders has the same names, and none can be a `<std>` or `<pkg>`
+    /// path; std and package paths as they are. Distinct modules have
+    /// distinct keys. Bytes, as the path's own.
+    pub fn module_key(&self, module: usize) -> Vec<u8> {
+        let path = &self.modules[module].path;
+        match path.strip_prefix(&self.root) {
+            Ok(inside) if path.is_absolute() && !self.root.as_os_str().is_empty() => {
+                let mut key = b"./".to_vec();
+                key.extend_from_slice(inside.as_os_str().as_encoded_bytes());
+                key
+            }
+            _ => path.as_os_str().as_encoded_bytes().to_vec(),
+        }
+    }
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, LoadError> {
@@ -295,7 +317,7 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
         GraphError::Cycle(cycle) => cycle_error(&root, &modules, &cycle),
         other => LoadError::Graph(other),
     })?;
-    Ok(LoadedGraph { modules, order })
+    Ok(LoadedGraph { modules, order, root })
 }
 
 /// Whether `import P.{…}` in the module at `from` lists modules: `P` is
@@ -724,6 +746,7 @@ mod snapshot_tests {
                     program, declarations, dependencies: Vec::new() }
             }).collect(),
             order: (0..entries.len()).collect(),
+            root: PathBuf::from("/root"),
         }
     }
 

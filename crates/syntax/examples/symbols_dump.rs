@@ -123,7 +123,7 @@ fn main() {
             out.push_str(&format!("module {i} {} deps [{}] imports [{}] fns {} types {}\n", m.path.display(),
                 deps.join(" "), selections.join(" "), m.program.fns.len(), m.program.types.len()));
         }
-        let graph = LoadedGraph { modules, order: Vec::new() };
+        let graph = LoadedGraph { modules, order: Vec::new(), root: PathBuf::new() };
         let tables = match resolve(&graph) {
             Ok(t) => t,
             Err(e) => {

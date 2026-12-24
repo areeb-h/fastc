@@ -346,7 +346,9 @@ dominate? `compiler/parse_dump.fc` at the release flags, 2026-12-15:
   per byte of machine code, but `gcc -fsyntax-only` takes 0.18 s of the
   8 s (section 4's measurements).
 - **What the bytes are.** 14% of the function C is mangled module names:
-  each function's name carries its module's absolute path, hex-encoded.
+  each function's name carried its module's absolute path, hex-encoded
+  (measured then; names now carry the path from the project folder,
+  ADR 0105 stage S2).
   Runtime checks are a small share of the lines (606 lines of `fc_add`,
   `fc_sub` and `fc_mul`, 525 of `fc_idx`, 1,242 retaining or releasing),
   and section 5 measured removing them all: no change to GCC's time, 5%

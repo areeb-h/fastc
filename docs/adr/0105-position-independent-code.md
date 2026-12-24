@@ -1,6 +1,9 @@
 # ADR 0105: Position-independent generated C, the meta-optimizer's first stage
 
-- **Status:** Proposed 2026-12-15 (research; nothing implemented)
+- **Status:** Proposed 2026-12-15 (research). Stage S2's names are
+  implemented (2026-12-24): `fcmod_<hex>_` and `FCModuleType<hex>_`
+  carry the module's path from the project folder; `#line` and position
+  records still name the absolute file, and S1 and S3 are not started.
 - **Date:** 2026-12-15
 - **Builds on:** [ADR 0095](0095-measured-meta-optimization.md) (measured
   meta-optimization, its staged plan P0–P7 in
@@ -60,7 +63,8 @@ functions) is defeated by those shifts: with today's C, such an edit
 recompiles 4,430 functions; with position-independent C, 862, about
 five times fewer.
 
-**4. Directories.** Generated names embed the module's absolute path
+**4. Directories.** (Measured before S2's names; names no longer
+depend on the directory, `#line` still does.) Generated names embedded the module's absolute path
 (`fcmod_<hex>_`, `FCModuleType<hex>_`) and `#line` names the absolute
 file, so the same program in two checkouts, or under two file names,
 is different C (ADR 0095, Consequences). That blocks sharing caches
