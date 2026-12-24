@@ -400,3 +400,25 @@ fn main() {
     assert_eq!(routes, vec![want.clone(), want], "{lines}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn line_separators_and_direction_controls_are_escaped() {
+    let dir = std::env::temp_dir().join(format!("fastc-std-log-unicode-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Escaped: C1 controls (NEL, CSI), U+2028, U+2029, bidirectional
+    // marks, embeddings, overrides and isolates. Kept: other letters,
+    // punctuation and arrows, whose UTF-8 starts with the same bytes.
+    let note = "a\u{85}b\u{9b}c\u{2028}d\u{2029}e\u{202e}f\u{202a}g\u{2066}h\u{2069}i\u{200e}j\u{200f}k\u{61c}l é\u{201c}\u{2192}\u{2070}\u{600}";
+    std::fs::write(dir.join("shop.fc"), format!("import std.log\n\nfn main() {{\n    note = \"{note}\"\n    log.warn(\"saw {{note}}\")\n    print(\"done\")\n}}\n")).unwrap();
+    let escaped = r"a\u0085b\u009bc\u2028d\u2029e\u202ef\u202ag\u2066h\u2069i\u200ej\u200fk\u061cl é\u{201c}\u{2192}\u{2070}\u{600}"
+        .replace(r"\u{201c}", "\u{201c}")
+        .replace(r"\u{2192}", "\u{2192}")
+        .replace(r"\u{2070}", "\u{2070}")
+        .replace(r"\u{600}", "\u{600}");
+
+    let json = run(&dir, &[("FASTC_LOG_FORMAT", "json")]);
+    assert_eq!(json, [format!(r#"{{"ts":"T","level":"warn","event":"saw {{note}}","msg":"saw {escaped}","module":"shop","at":"shop.fc:5","fields":{{"note":"{escaped}"}}}}"#)]);
+    let text = run(&dir, &[("FASTC_LOG_FORMAT", "text")]);
+    assert_eq!(text, [format!(r#"T WARN  shop  saw {escaped}  note="{escaped}""#)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
