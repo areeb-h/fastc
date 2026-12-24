@@ -113,7 +113,10 @@ impl SourceFile {
 
     pub fn render(&self, d: &Diagnostic) -> String {
         let (line, col) = self.line_col(d.span.start);
-        let text = self.line_text(line);
+        // A bidirectional control character shown as it is would reorder
+        // the line on screen; one replacement character stands for it, so
+        // the caret still lines up.
+        let text: String = self.line_text(line).chars().map(|c| if crate::lexer::is_bidi_control(c) { '\u{FFFD}' } else { c }).collect();
         let gutter = line.to_string();
         let pad = " ".repeat(gutter.len());
         let (end_line, end_col) = self.line_col(d.span.end.max(d.span.start.saturating_add(1)));

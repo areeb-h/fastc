@@ -255,6 +255,107 @@ fn digit_value(c: byte) -> int = match c {
 
 fn is_hex(c: byte) -> bool = digit_value(c) >= 0 and digit_value(c) < 16
 
+# The `\u{…}` escape at `p` (its `\u` read): the bytes it takes, and the
+# code point it names, or -1 when it names none.
+fn unicode_escape(src: str, p: int) -> (int, int) {
+    if at(src, p + 2) != '{' {
+        return (2, -1)
+    }
+    mut n = 0
+    while is_hex(at(src, p + 3 + n)) {
+        n += 1
+    }
+    if at(src, p + 3 + n) != '}' {
+        return (3 + n, -1)
+    }
+    if n < 1 or n > 6 {
+        return (4 + n, -1)
+    }
+    mut v = 0
+    for i in 0..n {
+        v = v * 16 + digit_value(at(src, p + 3 + i))
+    }
+    if v > 1114111 or (v >= 55296 and v <= 57343) {
+        return (4 + n, -1)
+    }
+    (4 + n, v)
+}
+
+# Code point `v` in UTF-8.
+fn utf8(v: int) -> str {
+    mut b: [byte] = []
+    if v < 128 {
+        b.push(v.to(byte))
+    } else if v < 2048 {
+        b.push((192 + v // 64).to(byte))
+        b.push((128 + v % 64).to(byte))
+    } else if v < 65536 {
+        b.push((224 + v // 4096).to(byte))
+        b.push((128 + v // 64 % 64).to(byte))
+        b.push((128 + v % 64).to(byte))
+    } else {
+        b.push((240 + v // 262144).to(byte))
+        b.push((128 + v // 4096 % 64).to(byte))
+        b.push((128 + v // 64 % 64).to(byte))
+        b.push((128 + v % 64).to(byte))
+    }
+    b.to_str() catch ""
+}
+
+# The bidirectional control character (an embedding, override or isolate,
+# or a directional mark) at `p`: its code point, or -1.
+fn bidi_at(src: str, p: int) -> int {
+    c = at(src, p)
+    d = at(src, p + 1)
+    e = at(src, p + 2)
+    if c == 216 and d == 156 {
+        return 1564
+    }
+    if c != 226 {
+        return -1
+    }
+    if (d == 128 and (e == 142 or e == 143 or (e >= 170 and e <= 174))) or (d == 129 and e >= 166 and e <= 169) {
+        return 8192 + (d - 128).to(int) * 64 + (e - 128).to(int)
+    }
+    -1
+}
+
+# `v` as four or more uppercase hex digits.
+fn hex4(v: int) -> str {
+    digits = "0123456789ABCDEF"
+    mut out = ""
+    mut x = v
+    mut n = 0
+    while x > 0 or n < 4 {
+        i = x % 16
+        out = "{digits[i..i + 1]}{out}"
+        x = x // 16
+        n += 1
+    }
+    out
+}
+
+# Refuses every bidirectional control character in the source, in a
+# string, a comment or anywhere else, as the Rust lexer does before
+# lexing a whole source.
+fn bidi_controls(lx: mut Lx, src: str) {
+    len = src.byte_count()
+    for p in 0..len {
+        code = bidi_at(src, p)
+        if code >= 0 {
+            hex = hex4(code)
+            width = if code < 2048 then 2 else 3
+            err(
+                lx,
+                p,
+                p + width,
+                "bidirectional control character U+{hex} in source",
+                "it can make code display differently from how it compiles; remove it, or write `\\u{{{hex}}}` in a string"
+            )
+        }
+    }
+}
+
 # `src[from..to]` without its `_`s, in base `radix`, as a u64; none when it
 # has no digits, another digit, or is too large (Rust's `from_str_radix`).
 fn parse_u64(src: str, from: int, to: int, radix: int) -> u64? {
@@ -394,33 +495,88 @@ fn escaped(c: byte) -> str? = match c {
 
 # Where the `{…}` hole whose `{` is at `open` ends: the offset of its `}`,
 # or, when it doesn't close on its line, a negative number whose
-# negation is where scanning stopped.
-fn hole_end(src: str, open: int) -> int {
+# negation is where scanning stopped. String literals inside it are
+# skipped whole, holes of their own included, and so are byte literals.
+fn hole_end(src: str, open: int) -> int = scan_nested(src, open + 1, 1)
+
+# Where the string literal whose `"` is at `open` ends: the offset of
+# its closing `"`, or a negative number as `hole_end` gives.
+export fn string_end(src: str, open: int) -> int = scan_nested(src, open + 1, -1)
+
+# The offset just past a byte literal (`'a'`, `'\n'`, `'\x41'`) at `p`,
+# or -1.
+export fn byte_literal_end(src: str, p: int) -> int {
+    c = at(src, p + 1)
+    if c == '\\' and at(src, p + 2) == 'x' and at(src, p + 5) == '\'' {
+        return p + 6
+    }
+    if c == '\\' and at(src, p + 3) == '\'' {
+        return p + 4
+    }
+    if c != '\'' and c != '\n' and at(src, p + 2) == '\'' {
+        return p + 3
+    }
+    -1
+}
+
+# One entry per level of nesting: -1 inside a string literal, else a
+# hole's count of open `{`. A stack, not recursion, holds the nesting.
+fn scan_nested(src: str, from: int, first: int) -> int {
     len = src.byte_count()
-    mut depth = 1
-    mut p = open + 1
+    mut stack = [first]
+    mut n = 1
+    mut p = from
     while p < len and at(src, p) != '\n' {
         b = at(src, p)
-        if b == '{' {
-            depth += 1
+        top = stack[n - 1]
+        mut open = 0
+        if top < 0 {
+            if b == '"' {
+                n -= 1
+                if n == 0 {
+                    return p
+                }
+            } else if b == '\\' and at(src, p + 1) == 'u' {
+                # `\u{…}` takes its braces with it.
+                p += unicode_escape(src, p).0 - 1
+            } else if b == '\\' {
+                p += 1
+            } else if (b == '{' or b == '}') and at(src, p + 1) == b {
+                p += 1
+            } else if b == '{' {
+                open = 1
+            }
+        } else if b == '{' {
+            stack[n - 1] = top + 1
         } else if b == '}' {
-            depth -= 1
-            if depth == 0 {
-                return p
+            if top == 1 {
+                n -= 1
+                if n == 0 {
+                    return p
+                }
+            } else {
+                stack[n - 1] = top - 1
             }
         } else if b == '"' {
-            # skip a nested string literal
-            p += 1
-            while p < len and at(src, p) != '"' and at(src, p) != '\n' {
-                if at(src, p) == '\\' {
-                    p += 1
-                }
-                p += 1
+            open = -1
+        } else if b == '\'' {
+            end = byte_literal_end(src, p)
+            if end > 0 {
+                p = end - 1
             }
+        }
+        if open != 0 {
+            if n < stack.count() {
+                stack[n] = open
+            } else {
+                stack.push(open)
+            }
+            n += 1
         }
         p += 1
     }
-    -p - 1
+    # A `\u` escape or `\` at the end may step past it.
+    -p.min(len) - 1
 }
 
 fn string(lx: mut Lx, src: str) {
@@ -459,6 +615,20 @@ fn string(lx: mut Lx, src: str) {
         if c == '"' {
             pos += 1
             break
+        } else if c == '\\' and at(src, pos + 1) == 'u' {
+            (width, code) = unicode_escape(src, pos)
+            if code >= 0 {
+                lit.push(utf8(code))
+            } else {
+                err(
+                    lx,
+                    pos,
+                    pos + width,
+                    "invalid unicode escape",
+                    "write `\\u{{…}}` with 1 to 6 hex digits naming a Unicode scalar value, like `\\u{{e9}}`"
+                )
+            }
+            pos += width
         } else if c == '\\' {
             # An unknown escape takes the whole character after the `\`.
             width = if pos + 1 < len then 1 + char_len(at(src, pos + 1)) else 1
@@ -470,7 +640,7 @@ fn string(lx: mut Lx, src: str) {
                     pos,
                     pos + width,
                     "unknown escape sequence",
-                    "valid escapes: \\n \\t \\r \\0 \\\\ \\\"; write `{{{{` or `}}}}` for a brace"
+                    "valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\u{{…}}; write `{{{{` or `}}}}` for a brace"
                 )
             }
             pos += width
@@ -817,6 +987,10 @@ fn symbol(lx: mut Lx, src: str) {
     if n == 0 {
         end = start + char_len(at(src, start))
         lx.pos = end
+        if bidi_at(src, start) >= 0 {
+            # `bidi_controls` refused it.
+            return
+        }
         ch = src[start..end]
         help = match ch {
             "&" | "^" | "~" => "bitwise operators aren't in fastc yet"
@@ -1156,9 +1330,16 @@ fn sql_body(lx: mut Lx, src: str, start: int) {
     }
 }
 
-export fn lex(src: str) -> Lexed {
+export fn lex(src: str) -> Lexed = lex_text(src, true)
+
+# `whole` is false for a hole's text, part of a source already scanned
+# for bidirectional control characters.
+fn lex_text(src: str, whole: bool) -> Lexed {
     len = src.byte_count()
     mut lx = Lx(0, [], [], [], [], 0, -1)
+    if whole {
+        bidi_controls(lx, src)
+    }
     while lx.pos < len {
         if lx.toks.count() >= 262144 {
             lx.diags.push(Diag(lx.pos, lx.pos, "source token budget exceeded", ""))
@@ -1215,7 +1396,7 @@ export fn lex(src: str) -> Lexed {
 # lexer's `base` does: every span moves by `offset`. The parser lexes an
 # interpolation hole's text this way (ADR 0072).
 export fn lex_at(src: str, offset: int) -> Lexed {
-    l = lex(src)
+    l = lex_text(src, offset == 0)
     if offset == 0 {
         return l
     }

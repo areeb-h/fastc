@@ -114,6 +114,10 @@ struct Lexer<'a> {
 /// Lex `src`; `base` is the byte offset of `src` within its file (for holes).
 pub fn lex(src: &str, base: usize) -> (Vec<Token>, Vec<Diagnostic>) {
     let mut lx = Lexer { src, bytes: src.as_bytes(), pos: 0, base, toks: Vec::new(), diags: Vec::new(), delims: Vec::new(), whitespace_end: 0, head: None };
+    // A hole's text (`base` past 0) is part of a source already scanned.
+    if base == 0 {
+        lx.bidi_controls();
+    }
     lx.run();
     (lx.toks, lx.diags)
 }
@@ -403,6 +407,23 @@ impl<'a> Lexer<'a> {
         None
     }
 
+    /// Refuses every bidirectional control character in the source, in a
+    /// string, a comment or anywhere else: it can make the text display
+    /// in an order other than the one it compiles in. A string holds one
+    /// written as an escape, `\u{202E}`.
+    fn bidi_controls(&mut self) {
+        let found: Vec<(usize, char)> = self.src.char_indices().filter(|&(_, c)| is_bidi_control(c)).collect();
+        for (at, c) in found {
+            let code = c as u32;
+            self.err(
+                at,
+                at + c.len_utf8(),
+                &format!("bidirectional control character U+{code:04X} in source"),
+                &format!("it can make code display differently from how it compiles; remove it, or write `\\u{{{code:04X}}}` in a string"),
+            );
+        }
+    }
+
     fn run(&mut self) {
         while self.pos < self.bytes.len() {
             if self.toks.len() >= 262_144 {
@@ -555,6 +576,14 @@ impl<'a> Lexer<'a> {
                     self.pos += 1;
                     break;
                 }
+                b'\\' if self.peek(1) == b'u' => {
+                    let (ch, width) = unicode_escape(&self.bytes[self.pos..]);
+                    match ch {
+                        Some(ch) => lit.push(ch),
+                        None => self.err(self.pos, self.pos + width, "invalid unicode escape", "write `\\u{…}` with 1 to 6 hex digits naming a Unicode scalar value, like `\\u{e9}`"),
+                    }
+                    self.pos += width;
+                }
                 b'\\' => {
                     let esc = self.peek(1);
                     let ch = match esc {
@@ -571,7 +600,7 @@ impl<'a> Lexer<'a> {
                     let width = 1 + self.src[self.pos + 1..].chars().next().map_or(0, char::len_utf8);
                     match ch {
                         Some(ch) => lit.push(ch),
-                        None => self.err(self.pos, self.pos + width, "unknown escape sequence", "valid escapes: \\n \\t \\r \\0 \\\\ \\\"; write `{{` or `}}` for a brace"),
+                        None => self.err(self.pos, self.pos + width, "unknown escape sequence", "valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\u{…}; write `{{` or `}}` for a brace"),
                     }
                     self.pos += width;
                 }
@@ -585,36 +614,11 @@ impl<'a> Lexer<'a> {
                 }
                 b'{' => {
                     let hole_start = self.pos + 1;
-                    let mut depth = 1;
-                    let mut p = hole_start;
-                    while p < self.bytes.len() && self.bytes[p] != b'\n' {
-                        match self.bytes[p] {
-                            b'{' => depth += 1,
-                            b'}' => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    break;
-                                }
-                            }
-                            b'"' => {
-                                // skip a nested string literal
-                                p += 1;
-                                while p < self.bytes.len() && self.bytes[p] != b'"' && self.bytes[p] != b'\n' {
-                                    if self.bytes[p] == b'\\' {
-                                        p += 1;
-                                    }
-                                    p += 1;
-                                }
-                            }
-                            _ => {}
-                        }
-                        p += 1;
-                    }
-                    if depth != 0 {
+                    let Some(p) = hole_end(self.bytes, hole_start) else {
                         self.err(self.pos, self.pos + 1, "unclosed `{` in string", "close the interpolation with `}`, or write `{{` for a literal brace");
-                        self.pos = p;
+                        self.pos = self.bytes[hole_start..].iter().position(|&c| c == b'\n').map_or(self.bytes.len(), |n| hole_start + n);
                         continue;
-                    }
+                    };
                     if !lit.is_empty() {
                         pieces.push(StrPiece::Lit(std::mem::take(&mut lit)));
                     }
@@ -882,6 +886,10 @@ impl<'a> Lexer<'a> {
         }
         let ch = rest.chars().next().unwrap();
         self.pos += ch.len_utf8();
+        if is_bidi_control(ch) {
+            // `bidi_controls` refused it.
+            return;
+        }
         let help = match ch {
             '&' | '^' | '~' => "bitwise operators aren't in fastc yet",
             '`' => "use \"…{expr}…\" for interpolation",
@@ -914,6 +922,52 @@ mod resource_tests {
         assert_eq!(tokens[0].tok, Tok::Str(vec![StrPiece::Lit(" x".into())]));
         let (_, diagnostics) = lex("\"\\", 0);
         assert_eq!((diagnostics[0].span.start, diagnostics[0].span.end), (1, 2));
+    }
+
+    #[test]
+    fn unicode_escapes_and_bidirectional_controls() {
+        let (tokens, diagnostics) = lex("\"a\\u{e9}\\u{1F600}{x}\"", 0);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Tok::Str(pieces) = &tokens[0].tok else { panic!("{:?}", tokens[0].tok) };
+        assert_eq!(pieces[0], StrPiece::Lit("a\u{e9}\u{1F600}".into()));
+        for bad in ["\"\\u\"", "\"\\u{}\"", "\"\\u{110000}\"", "\"\\u{dfff}\"", "\"\\u{1234567}\"", "\"\\u{12\""] {
+            let (_, diagnostics) = lex(bad, 0);
+            assert_eq!(diagnostics.len(), 1, "{bad}: {diagnostics:?}");
+        }
+        // Raw in a comment, a string or between tokens: one error each.
+        let src = "# \u{202E}\nx = \"\u{2066}\"\u{200F}\n";
+        let (_, diagnostics) = lex(src, 0);
+        let at: Vec<u32> = diagnostics.iter().map(|d| d.span.start).collect();
+        assert_eq!(at, [2, 11, 15], "{diagnostics:?}");
+        assert!(diagnostics.iter().all(|d| d.message.starts_with("bidirectional control character U+")));
+    }
+
+    #[test]
+    fn interpolation_scans_skip_nested_strings() {
+        let src = "\"{\"w{\"a:b\":>4}\"}-\"";
+        let (tokens, diagnostics) = lex(src, 0);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Tok::Str(pieces) = &tokens[0].tok else { panic!("{:?}", tokens[0].tok) };
+        assert!(matches!(&pieces[0], StrPiece::Hole { src, .. } if src == "\"w{\"a:b\":>4}\""), "{pieces:?}");
+        // Every short arrangement of the characters the scans care about
+        // lexes without a panic, and a hole ends where its `}` is.
+        let alphabet = ['"', '{', '}', '\\', 'u', ':', '\'', 'a'];
+        let mut text = Vec::new();
+        for n in 0..=5u32 {
+            for k in 0..alphabet.len().pow(n) {
+                text.clear();
+                let mut k = k;
+                for _ in 0..n {
+                    text.push(alphabet[k % alphabet.len()]);
+                    k /= alphabet.len();
+                }
+                let body: String = text.iter().collect();
+                let _ = lex(&format!("\"{body}\""), 0);
+                if let Some(end) = hole_end(body.as_bytes(), 0) {
+                    assert_eq!(body.as_bytes()[end], b'}', "{body}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -996,4 +1050,103 @@ x = predicate(a) {}
 ", 0);
         assert!(!diagnostics.is_empty());
     }
+}
+
+/// What an interpolation scan is inside: a string literal, or a hole with
+/// its count of open `{`.
+enum Scan {
+    Str,
+    Hole(u32),
+}
+
+/// The index of the `}` closing the interpolation hole whose source starts
+/// at `p`, on the same line. String literals inside it are skipped whole,
+/// holes of their own included, and so are byte literals, so a `}`, `"` or
+/// `:` in them neither closes the hole nor ends the string. `None` if the
+/// line ends first. A stack, not recursion, holds the nesting.
+pub(crate) fn hole_end(b: &[u8], p: usize) -> Option<usize> {
+    scan_nested(b, p, Scan::Hole(1))
+}
+
+/// The index of the `"` closing the string literal whose opening `"` is at
+/// `p`, skipping its holes as `hole_end` does.
+pub(crate) fn string_end(b: &[u8], p: usize) -> Option<usize> {
+    scan_nested(b, p + 1, Scan::Str)
+}
+
+/// The index just past a byte literal (`'a'`, `'\n'`, `'\x41'`) at `p`, if one is
+/// there.
+pub(crate) fn byte_literal_end(b: &[u8], p: usize) -> Option<usize> {
+    match b.get(p + 1) {
+        Some(b'\\') if b.get(p + 2) == Some(&b'x') && b.get(p + 5) == Some(&b'\'') => Some(p + 6),
+        Some(b'\\') if b.get(p + 3) == Some(&b'\'') => Some(p + 4),
+        Some(c) if *c != b'\'' && *c != b'\n' && b.get(p + 2) == Some(&b'\'') => Some(p + 3),
+        _ => None,
+    }
+}
+
+fn scan_nested(b: &[u8], mut p: usize, first: Scan) -> Option<usize> {
+    let mut stack = vec![first];
+    while p < b.len() && b[p] != b'\n' {
+        let top = stack.last_mut()?;
+        match top {
+            Scan::Str => match b[p] {
+                b'"' => {
+                    stack.pop();
+                    if stack.is_empty() {
+                        return Some(p);
+                    }
+                }
+                // `\u{…}` takes its braces with it.
+                b'\\' if b.get(p + 1) == Some(&b'u') => p += unicode_escape(&b[p..]).1 - 1,
+                b'\\' => p += 1,
+                b'{' | b'}' if b.get(p + 1) == Some(&b[p]) => p += 1,
+                b'{' => stack.push(Scan::Hole(1)),
+                _ => {}
+            },
+            Scan::Hole(depth) => match b[p] {
+                b'{' => *depth += 1,
+                b'}' => {
+                    *depth -= 1;
+                    if *depth == 0 {
+                        stack.pop();
+                        if stack.is_empty() {
+                            return Some(p);
+                        }
+                    }
+                }
+                b'"' => stack.push(Scan::Str),
+                b'\'' => {
+                    if let Some(end) = byte_literal_end(b, p) {
+                        p = end;
+                        continue;
+                    }
+                }
+                _ => {}
+            },
+        }
+        p += 1;
+    }
+    None
+}
+
+/// A bidirectional control character: an embedding, override or isolate,
+/// or a directional mark.
+pub fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
+}
+
+/// The `\u{…}` escape at the start of `b` (its `\u` read): the character
+/// it names, if it names one, and the bytes it takes.
+pub(crate) fn unicode_escape(b: &[u8]) -> (Option<char>, usize) {
+    if b.get(2) != Some(&b'{') {
+        return (None, 2);
+    }
+    let n = b[3..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+    if b.get(3 + n) != Some(&b'}') {
+        return (None, 3 + n);
+    }
+    let digits = std::str::from_utf8(&b[3..3 + n]).unwrap_or("");
+    let code = if (1..=6).contains(&n) { u32::from_str_radix(digits, 16).ok() } else { None };
+    (code.and_then(char::from_u32), 4 + n)
 }

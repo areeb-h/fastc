@@ -1,0 +1,7 @@
+error: bidirectional control character U+202E in source
+ --> tests/golden/err_bidi_control.fc:2:20
+help: it can make code display differently from how it compiles; remove it, or write `\u{202E}` in a string
+error: bidirectional control character U+2066 in source
+error: bidirectional control character U+202D in source
+ --> tests/golden/err_bidi_control.fc:3:15
+error: bidirectional control character U+200F in source

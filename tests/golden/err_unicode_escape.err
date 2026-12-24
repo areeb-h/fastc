@@ -1,0 +1,10 @@
+error: invalid unicode escape
+ --> tests/golden/err_unicode_escape.fc:2:12
+error: invalid unicode escape
+ --> tests/golden/err_unicode_escape.fc:3:12
+error: invalid unicode escape
+ --> tests/golden/err_unicode_escape.fc:4:12
+error: invalid unicode escape
+ --> tests/golden/err_unicode_escape.fc:5:12
+error: invalid unicode escape
+ --> tests/golden/err_unicode_escape.fc:6:12

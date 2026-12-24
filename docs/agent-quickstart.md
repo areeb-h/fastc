@@ -74,7 +74,9 @@ Never interpret a failed check as permission to remove validation or change requ
 Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
-`"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. A hole may end with a
+`"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. String escapes are
+`\n \t \r \0 \\ \"` and `\u{…}` (1 to 6 hex digits, `"\u{e9}"`); a bidirectional control character
+(U+202A–U+202E, U+2066–U+2069, U+200E, U+200F, U+061C) is refused raw anywhere in source, so write it as `\u{202E}`. A hole may end with a
 spec `[<>^ or 0][width][.precision]`: `{name:<10}`, `{n:>6}`, `{n:06}` (zeros after the sign, numbers only), `{x:.2}`; width and precision are at most 65535. A raw string `"""…"""` has no
 escapes and no `{…}` holes, so JSON, regexes and paths are written as they are:
 `"""{"title": "Emma"}"""`. It may span lines, keeping their breaks and indentation (and the `\r` of a CRLF line end), and the
