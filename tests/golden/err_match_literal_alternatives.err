@@ -1,0 +1,10 @@
+error: this arm can never match
+ --> tests/golden/err_match_literal_alternatives.fc:6:5
+error: this arm can never match
+ --> tests/golden/err_match_literal_alternatives.fc:9:5
+error: this arm can never match
+  --> tests/golden/err_match_literal_alternatives.fc:16:5
+error: this arm can never match
+  --> tests/golden/err_match_literal_alternatives.fc:19:5
+error: this arm can never match
+  --> tests/golden/err_match_literal_alternatives.fc:29:5

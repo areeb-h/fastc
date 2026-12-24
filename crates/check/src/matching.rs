@@ -71,18 +71,20 @@ impl Checker<'_> {
         let mut harms = Vec::new();
         // A pattern with an error says nothing reliable about coverage.
         let mut sound = !sty.has_error();
-        // While every row is an int or string literal, a literal arm is
-        // reachable exactly when no row above has its value: a set answers
-        // that without walking the rows, so a long list of literal arms
-        // checks in linear time.
+        // While every row is an int or string literal, a range, or `|` of
+        // those, an arm of them is reachable exactly when one of its
+        // alternatives is no row's: a row only covers its own constructors
+        // (a range covers that range, as `useful` compares them). A set
+        // answers that without walking the rows, so a long list of literal
+        // arms checks in linear time.
         let mut literals: Option<HashSet<Ctor>> = Some(HashSet::new());
         for arm in arms {
             cx.scopes.push(Vec::new());
             let before = self.diags.len();
             let pat = self.pattern(cx, &arm.pat, &sty);
             sound &= self.diags.len() == before;
-            let reachable = || match (&literals, literal(&pat)) {
-                (Some(seen), Some(c)) => !seen.contains(&c),
+            let reachable = || match (&literals, literal_ctors(&pat)) {
+                (Some(seen), Some(cs)) => cs.iter().any(|c| !seen.contains(c)),
                 _ => self.useful(&rows, &pat, &sty),
             };
             if sound && !reachable() {
@@ -108,10 +110,8 @@ impl Checker<'_> {
             };
             self.pop_scope(cx);
             if guard.is_none() {
-                match (literals.as_mut(), literal(&pat)) {
-                    (Some(seen), Some(c)) => {
-                        seen.insert(c);
-                    }
+                match (literals.as_mut(), literal_ctors(&pat)) {
+                    (Some(seen), Some(cs)) => seen.extend(cs),
                     _ => literals = None,
                 }
                 rows.push(pat.clone());
@@ -638,9 +638,20 @@ fn ctor_of(p: &HPat) -> Option<Ctor> {
     })
 }
 
-/// An int or string literal pattern's constructor.
-fn literal(p: &HPat) -> Option<Ctor> {
-    matches!(p, HPat::Int(_) | HPat::Str(_)).then(|| ctor_of(p)).flatten()
+/// The constructors of an int or string literal or range pattern, or of
+/// `|` of those: one per alternative.
+fn literal_ctors(p: &HPat) -> Option<Vec<Ctor>> {
+    match p {
+        HPat::Int(_) | HPat::Str(_) | HPat::Range { .. } => Some(vec![ctor_of(p)?]),
+        HPat::Or(alts) => {
+            let mut out = Vec::new();
+            for a in alts {
+                out.extend(literal_ctors(a)?);
+            }
+            Some(out)
+        }
+        _ => None,
+    }
 }
 
 fn is_wild(p: &HPat) -> bool {
