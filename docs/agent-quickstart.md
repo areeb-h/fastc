@@ -413,7 +413,8 @@ when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created(
 `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
 "public")` is a route serving a folder, with ranges. A path parameter decoded to a value that could climb
-(a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`; a response header
+(a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`;
+`files` also answers 404 for a symbolic link and anything but a regular file. A response header
 that can't be sent (a control character other than tab, such as a line break from the request in `redirect(next)`, a
 name the server writes itself: `content-length`, `transfer-encoding`, `connection`, `keep-alive`, `upgrade`, `te` or
 `trailer`, or a cookie whose name isn't a token or whose value isn't RFC 6265 cookie octets: no space, `"`, `,`, `;`, `\` or non-ASCII, so encode such text) is answered 500, logged as 500, and the server goes on. `routes.same_origin()` refuses unsafe requests

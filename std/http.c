@@ -2,6 +2,7 @@
  * clock, for timeouts and the Date header, and the worker processes of
  * serve_workers (ADR 0048). */
 #include <errno.h>
+#include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -759,26 +760,79 @@ static inline __attribute__((unused)) void fastc_http_worker_exit(int code) {
     _exit(code);
 }
 
-/* A regular file's size in bytes, or -1 when there's no such file. */
-static inline __attribute__((unused)) int64_t fastc_http_file_size(const char *path) {
+/* `fd` if it is open on a regular file, or -1, closing it: a FIFO or a
+ * device is never read, as it could block the worker. */
+static inline __attribute__((unused)) int fastc_http_regular(int fd) {
     struct stat st;
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
-    return (int64_t)st.st_size;
+    if (fd < 0) return -1;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
 }
 
-/* When a file last changed, in seconds since 1970, or 0. */
-static inline __attribute__((unused)) int64_t fastc_http_file_mtime(const char *path) {
-    struct stat st;
-    return stat(path, &st) == 0 ? (int64_t)st.st_mtime : 0;
+/* The regular file at `path` opened for reading, or -1. Opening doesn't
+ * wait, whatever is at the path. */
+static inline __attribute__((unused)) int fastc_http_open_file(const char *path) {
+    return fastc_http_regular(open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
 }
 
-/* Reads exactly `n` bytes of the file into `buf`: false when it can't. */
-static inline __attribute__((unused)) bool fastc_http_read_file(const char *path, void *buf, size_t n) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return false;
-    size_t got = n ? fread(buf, 1, n, f) : 0;
-    fclose(f);
-    return got == n;
+/* The regular file at `rest`, names split by `/`, under folder `dir`,
+ * opened for reading, or -1. Each name is opened in the folder before it
+ * without following a symbolic link, so the file is under `dir` however
+ * the folder changes meanwhile; `dir` itself may be a link. */
+static inline __attribute__((unused)) int fastc_http_open_under(const char *dir, const char *rest) {
+    int at = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (at < 0) return -1;
+    char name[256];
+    const char *p = rest;
+    for (;;) {
+        const char *slash = strchr(p, '/');
+        size_t n = slash ? (size_t)(slash - p) : strlen(p);
+        bool dots = n <= 2 && p[0] == '.' && (n == 1 || p[1] == '.');
+        if (n == 0 || n >= sizeof name || dots) {
+            close(at);
+            return -1;
+        }
+        memcpy(name, p, n);
+        name[n] = '\0';
+        int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY | (slash ? O_DIRECTORY : 0);
+        int next = openat(at, name, flags);
+        close(at);
+        if (next < 0) return -1;
+        if (!slash) return fastc_http_regular(next);
+        at = next;
+        p = slash + 1;
+    }
+}
+
+/* The size in bytes of the file open on `fd`, or -1. */
+static inline __attribute__((unused)) int64_t fastc_http_fd_size(int fd) {
+    struct stat st;
+    return fstat(fd, &st) == 0 ? (int64_t)st.st_size : -1;
+}
+
+/* When the file open on `fd` last changed, in seconds since 1970, or 0. */
+static inline __attribute__((unused)) int64_t fastc_http_fd_mtime(int fd) {
+    struct stat st;
+    return fstat(fd, &st) == 0 ? (int64_t)st.st_mtime : 0;
+}
+
+/* Reads exactly the first `n` bytes of the file open on `fd` into `buf`:
+ * false when it can't, as when the file shrank. */
+static inline __attribute__((unused)) bool fastc_http_read_fd(int fd, void *buf, size_t n) {
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = pread(fd, (char *)buf + got, n - got, (off_t)got);
+        if (r > 0) got += (size_t)r;
+        else if (!(r < 0 && errno == EINTR)) return false;
+    }
+    return true;
+}
+
+static inline __attribute__((unused)) void fastc_http_close_fd(int fd) {
+    if (fd >= 0) close(fd);
 }
 
 static inline __attribute__((unused)) int fastc_http_hex_digit(unsigned char b) {

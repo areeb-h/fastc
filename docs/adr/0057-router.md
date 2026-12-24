@@ -437,7 +437,11 @@ Slice 3, implemented 2026-12-12: responses (2c), browser protections
 - `files("/static", "public")` is a route for `GET /static/…`. The path
   after the prefix may not climb out of the folder, have an empty
   segment or name a hidden file (404). Its prefix clashes with any
-  route under it.
+  route under it. (Amended 2026-12-24: each name below the folder is
+  opened in the one before it without following a symbolic link, and
+  only a regular file is served, read from the descriptor opened, so
+  a link out of the folder, a FIFO or a device is 404 however the
+  folder changes meanwhile.)
 - `same_origin()` and `cors(origins, credentials)` are table functions.
   Their rules ride in each route's specs, so `handle` applies them with
   the route. CORS is applied to every route on a path that has a rule.

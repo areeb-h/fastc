@@ -846,3 +846,50 @@ fn main() {
     assert_eq!(access.iter().filter(|l| l.contains("\"status\":500")).count(), 8, "{log}");
 }
 
+/// `files` serves regular files under its folder only: a symbolic link,
+/// out of the folder or not, and a FIFO are 404, and the server goes on.
+#[test]
+fn files_serves_regular_files_under_its_folder_only() {
+    let server = start_source("files-links", r#"import std.http.{Response, Route, files, serve, text}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+type Oops(code: int)
+
+fn routes() -> [Route[str, Oops]] = [files("/s", "pub")]
+fn open() -> str fails Oops = "db"
+fn refuse(e: Oops) -> Response = text(500, "")
+
+fn main() {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    at = (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+    serve(routes(), open, refuse, port: at, workers: 1, address: "127.0.0.1") catch e => panic("serve: {e}")
+}
+"#);
+    let pub_dir = server.dir.join("pub");
+    std::fs::create_dir_all(pub_dir.join("sub")).unwrap();
+    std::fs::write(pub_dir.join("a.txt"), "inside").unwrap();
+    std::fs::write(pub_dir.join("sub/b.txt"), "deeper").unwrap();
+    std::fs::write(server.dir.join("outside.txt"), "outside").unwrap();
+    std::os::unix::fs::symlink("../outside.txt", pub_dir.join("out.txt")).unwrap();
+    std::os::unix::fs::symlink("a.txt", pub_dir.join("same.txt")).unwrap();
+    std::os::unix::fs::symlink("..", pub_dir.join("up")).unwrap();
+    let fifo = Command::new("mkfifo").arg(pub_dir.join("pipe.txt")).status();
+    let get = |path: &str| exchange(server.port, format!("GET {path} HTTP/1.1\r\nHost: c\r\nConnection: close\r\n\r\n").as_bytes());
+    let out = get("/s/a.txt");
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.ends_with("inside"), "{out}");
+    let out = get("/s/sub/b.txt");
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.ends_with("deeper"), "{out}");
+    for path in ["/s/out.txt", "/s/same.txt", "/s/up/outside.txt", "/s/sub", "/s/missing.txt"] {
+        let out = get(path);
+        assert!(out.starts_with("HTTP/1.1 404 Not Found\r\n") && !out.contains("outside"), "{path}: {out}");
+    }
+    if fifo.map(|s| s.success()).unwrap_or(false) {
+        let out = get("/s/pipe.txt");
+        assert!(out.starts_with("HTTP/1.1 404 Not Found\r\n"), "{out}");
+    }
+    let out = get("/s/a.txt");
+    assert!(out.ends_with("inside"), "{out}");
+}

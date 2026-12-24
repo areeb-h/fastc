@@ -48,10 +48,13 @@ extern "time.h" {
     fn fastc_net_group_join(slot: c_int) -> c_int
     fn fastc_net_group_close()
     fn fastc_net_group_held() -> c_int
-    fn fastc_http_file_size(path: cstr) -> i64
-    fn fastc_http_file_mtime(path: cstr) -> i64
+    fn fastc_http_open_file(path: cstr) -> c_int
+    fn fastc_http_open_under(dir: cstr, rest: cstr) -> c_int
+    fn fastc_http_fd_size(fd: c_int) -> i64
+    fn fastc_http_fd_mtime(fd: c_int) -> i64
+    fn fastc_http_read_fd(fd: c_int, buf: mut [byte]) -> bool
+    fn fastc_http_close_fd(fd: c_int)
     fn fastc_http_date_of(when: i64, buf: mut [byte])
-    fn fastc_http_read_file(path: cstr, buf: mut [byte]) -> bool
     fn fastc_http_reason(status: c_int) -> cstr
     fn fastc_http_percent_decode(s: [byte], plus: bool, out: mut [byte]) -> i64
     fn fastc_http_content_type(path: cstr) -> cstr
@@ -1164,7 +1167,9 @@ export builtin fn query[S, E](
 
 # `GET prefix/…` answered with the file under `dir`, written
 # `files("/static", "public")`: the compiler supplies `run`, which serves
-# it. A path climbing out of `dir` or naming a hidden file is 404.
+# it. A path climbing out of `dir`, by `..` or a symbolic link, naming a
+# hidden file, or naming anything but a regular file (a folder, a FIFO) is
+# 404.
 export builtin fn files[S, E](
     prefix: str,
     dir: str,
@@ -1869,21 +1874,40 @@ export fn etag(res: Response, tag: str) -> Response = res.header("etag", "\"{tag
 
 # The file at `path`, typed by its extension, with `ETag` and
 # `Last-Modified` from its size and time, answering `Range` requests; 404
-# when there's no such file.
+# when there's no such regular file.
 export fn file(path: str) -> Response {
     # C stops reading a path at NUL: no file is named by one.
     if path.contains("\0") {
         return problem(404, "Not Found", detail: "no such file")
     }
-    size = fastc_http_file_size(path).to(int)
-    if size < 0 {
+    opened(fastc_http_open_file(path), path)
+}
+
+# `rest`, the path after a `files` route's prefix, under `dir`; 404 for a
+# path climbing out of it, by `..` or a symbolic link, naming a hidden
+# file, or not naming a regular file.
+builtin fn file_under(dir: str, rest: str) -> Response {
+    if dir.contains("\0") or rest.split("/")
+        .any(seg => seg == "" or seg.starts_with(".") or seg.contains("\\") or controls(seg)) {
         return problem(404, "Not Found", detail: "no such file")
     }
-    mut data = [(0).to(byte)].repeat(size)
-    if not fastc_http_read_file(path, data) {
+    opened(fastc_http_open_under(dir, rest), rest)
+}
+
+# The file open on `fd` as `file` answers it, typed by `path`, closing
+# it; 404 when `fd` is -1.
+fn opened(fd: i32, path: str) -> Response {
+    if fd < 0 {
         return problem(404, "Not Found", detail: "no such file")
     }
-    changed = fastc_http_file_mtime(path)
+    size = fastc_http_fd_size(fd).to(int)
+    changed = fastc_http_fd_mtime(fd)
+    mut data = [(0).to(byte)].repeat(if size < 0 then 0 else size)
+    read = size >= 0 and fastc_http_read_fd(fd, data)
+    fastc_http_close_fd(fd)
+    if not read {
+        return problem(404, "Not Found", detail: "no such file")
+    }
     mut date = [(0).to(byte)].repeat(29)
     fastc_http_date_of(changed, date)
     modified = date.to_str() catch ""
@@ -1893,16 +1917,6 @@ export fn file(path: str) -> Response {
         ("last-modified", modified)
     ]
     Response(status: 200, headers: headers, body: data).etag("{size}-{changed}")
-}
-
-# `rest`, the path after a `files` route's prefix, under `dir`; 404 for a
-# path climbing out of it or naming a hidden file.
-builtin fn file_under(dir: str, rest: str) -> Response {
-    if rest.split("/")
-        .any(seg => seg == "" or seg.starts_with(".") or seg.contains("\\") or controls(seg)) {
-        return problem(404, "Not Found", detail: "no such file")
-    }
-    file("{dir.strip_suffix("/") catch dir}/{rest}")
 }
 
 fn content_type(path: str) -> str = fastc_http_content_type(path).to_str() catch "application/octet-stream"
