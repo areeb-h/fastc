@@ -745,6 +745,64 @@ fn a_panicking_request_is_answered_500_before_the_process_ends() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// HTTP/1.1 requires one `Host` header (RFC 9112, section 3.2); HTTP/1.0
+/// may leave it out, but not send two. A few empty lines before a request
+/// are skipped, and no more.
+#[test]
+fn requests_need_one_host_and_few_empty_lines_before_them() {
+    let server = start("host");
+    let out = exchange(server.port, b"GET /hello HTTP/1.1\r\nConnection: close\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{out}");
+    let out = exchange(server.port, b"GET /hello HTTP/1.1\r\nHost: a\r\nHost: b\r\nConnection: close\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{out}");
+    let out = exchange(server.port, b"GET /hello HTTP/1.0\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.ends_with("hi ?"), "{out}");
+    let out = exchange(server.port, b"\r\n\r\nGET /hello HTTP/1.1\r\nHost: e\r\nConnection: close\r\n\r\n");
+    assert!(out.ends_with("hi e"), "{out}");
+    let out = exchange(server.port, "\r\n".repeat(64).as_bytes());
+    assert!(out.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{out}");
+}
+
+/// Every `Connection` header counts: `close` in a later one closes the
+/// connection, and what follows on it isn't answered.
+#[test]
+fn close_in_any_connection_header_closes() {
+    let server = start("connections");
+    let out = exchange(
+        server.port,
+        b"GET /hello HTTP/1.1\r\nHost: a\r\nConnection: keep-alive\r\nConnection: close\r\n\r\nGET /hello HTTP/1.1\r\nHost: b\r\n\r\n",
+    );
+    assert!(out.contains("connection: close\r\n") && out.ends_with("hi a") && !out.contains("hi b"), "{out}");
+}
+
+/// `Expect: 100-continue` (RFC 9110, section 10.1.1): the client is told
+/// to send the body once the head has arrived; a request refused anyway
+/// is answered at once, and any other expectation gets 417.
+#[test]
+fn expect_100_continue_is_answered_before_the_body() {
+    let server = start("expect");
+    let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(b"POST /echo HTTP/1.1\r\nHost: e\r\nExpect: 100-continue\r\nContent-Length: 4\r\nConnection: close\r\n\r\n").unwrap();
+    let mut first = Vec::new();
+    let mut buf = [0u8; 256];
+    while !first.ends_with(b"\r\n\r\n") {
+        let n = s.read(&mut buf).expect("100 Continue never arrived");
+        assert!(n > 0, "closed: {}", String::from_utf8_lossy(&first));
+        first.extend_from_slice(&buf[..n]);
+    }
+    assert_eq!(String::from_utf8_lossy(&first), "HTTP/1.1 100 Continue\r\n\r\n");
+    s.write_all(b"ping").unwrap();
+    let mut rest = Vec::new();
+    let _ = s.read_to_end(&mut rest);
+    let rest = String::from_utf8_lossy(&rest);
+    assert!(rest.starts_with("HTTP/1.1 201 Created\r\n") && rest.ends_with("ping"), "{rest}");
+    let out = exchange(server.port, b"POST /echo HTTP/1.1\r\nHost: e\r\nExpect: 100-continue\r\nContent-Length: 2000000\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 413 Content Too Large\r\n"), "{out}");
+    let out = exchange(server.port, b"POST /echo HTTP/1.1\r\nHost: e\r\nExpect: something\r\nContent-Length: 4\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 417 Expectation Failed\r\n"), "{out}");
+}
+
 /// `content-length`, `transfer-encoding`, `connection` and the other
 /// headers the server writes itself can't come from a handler, in any
 /// case: such a response is answered 500, and logged as 500.

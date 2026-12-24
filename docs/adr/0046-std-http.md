@@ -71,6 +71,14 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
     501, so chunked request bodies aren't supported in v1. Both headers
     together, two different `Content-Length` values, or one that isn't
     digits give 400.
+  - (Amended 2026-12-24.) An HTTP/1.1 request without a `Host` header,
+    or any request with more than one, gives 400 (RFC 9112, section
+    3.2). At most four empty lines before the request line are skipped;
+    a fifth gives 400. Every `Connection` header counts: `close` in any
+    of them closes. An HTTP/1.1 `Expect` other than one `100-continue`
+    gives 417; with `100-continue` and a body still to come, the server
+    sends `100 Continue` once the head has arrived, and a request it
+    refuses (413, say) is answered without reading the body.
 - **Limits are fixed:** the request line and headers fit in 16 KiB (431
   otherwise), with at most 100 headers (431). A body is at most 1 MiB
   (413). These become settings when a workload needs it.

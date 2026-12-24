@@ -70,6 +70,8 @@ static inline __attribute__((unused)) void fastc_http_date(void *buf, size_t n) 
 #define FASTC_HTTP_HEAD_LIMIT 16384
 #define FASTC_HTTP_HEADER_LIMIT 100
 #define FASTC_HTTP_BODY_LIMIT 1048576
+/* Empty lines skipped before a request line. */
+#define FASTC_HTTP_BLANK_LIMIT 4
 /* Bytes of requests read but not yet answered, and of answers not yet
  * sent, that one worker holds for all its connections together. A
  * connection with more to read once they are reached is answered 503
@@ -89,6 +91,8 @@ static struct {
     size_t head_end, body_start, body_end;
     bool close;
     bool http10; /* an HTTP/1.0 request, which must be told it may keep the connection */
+    bool expects; /* an HTTP/1.1 request with Expect: 100-continue */
+    bool awaits; /* such a request whose head is read, and none of its body */
 } fastc_http_req __attribute__((unused));
 
 /* The head copied out with a NUL after it, for fastc to read as a cstr. */
@@ -131,13 +135,14 @@ static inline __attribute__((unused)) bool fastc_http_ows(unsigned char b) {
     return b == ' ' || b == '\t';
 }
 
-/* Whether the first Connection header asks to close: HTTP/1.0 closes
- * unless it lists keep-alive, HTTP/1.1 closes when it lists close. */
+/* Whether the Connection headers ask to close: HTTP/1.0 closes unless
+ * one lists keep-alive, and either version closes when one lists close.
+ * Every Connection header counts, as one list (RFC 9110, section 5.3). */
 static inline __attribute__((unused)) bool fastc_http_closes(const unsigned char *d, bool http10) {
+    bool close = false, keep = false;
     for (int k = 0; k < fastc_http_req.headers; k++) {
         FastcHttpSpan name = fastc_http_req.piece[3 + 2 * k], value = fastc_http_req.piece[4 + 2 * k];
         if (!fastc_http_is(d + name.start, name.end - name.start, "connection")) continue;
-        bool listed = false;
         size_t at = value.start;
         while (at <= value.end) {
             size_t stop = at;
@@ -145,12 +150,12 @@ static inline __attribute__((unused)) bool fastc_http_closes(const unsigned char
             size_t a = at, b = stop;
             while (a < b && fastc_http_ows(d[a])) a++;
             while (b > a && fastc_http_ows(d[b - 1])) b--;
-            if (http10 ? fastc_http_is(d + a, b - a, "keep-alive") : fastc_http_is(d + a, b - a, "close")) listed = true;
+            if (fastc_http_is(d + a, b - a, "close")) close = true;
+            if (fastc_http_is(d + a, b - a, "keep-alive")) keep = true;
             at = stop + 1;
         }
-        return http10 ? !listed : listed;
     }
-    return http10;
+    return close || (http10 && !keep);
 }
 
 /* Whether each worker has started reading requests, in memory the
@@ -174,9 +179,15 @@ static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, 
     if (fastc_http_slot >= 0) fastc_http_ready[fastc_http_slot] = 1;
     fastc_http_req.headers = 0;
     fastc_http_req.http10 = false;
-    /* Blank lines before a request are skipped (section 2.2). */
+    fastc_http_req.expects = false;
+    fastc_http_req.awaits = false;
+    /* A few blank lines before a request are skipped (section 2.2);
+     * more are refused. */
     size_t start = 0;
-    while (start + 1 < n && d[start] == '\r' && d[start + 1] == '\n') start += 2;
+    while (start + 1 < n && d[start] == '\r' && d[start + 1] == '\n') {
+        if (start == 2 * FASTC_HTTP_BLANK_LIMIT) return -400;
+        start += 2;
+    }
     /* The head ends at the first empty line; a bare LF is refused, so
      * every line below ends in CRLF. */
     size_t limit = start + FASTC_HTTP_HEAD_LIMIT, end = 0, i = start;
@@ -281,8 +292,27 @@ static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, 
         }
     }
     if (length > FASTC_HTTP_BODY_LIMIT) return -413;
+    /* One Host header, which HTTP/1.1 requires (RFC 9112, section 3.2),
+     * and no expectation but 100-continue, which HTTP/1.0 ignores (RFC
+     * 9110, section 10.1.1). */
+    int hosts = 0;
+    for (int k = 0; k < fastc_http_req.headers; k++) {
+        FastcHttpSpan name = fastc_http_req.piece[3 + 2 * k], value = fastc_http_req.piece[4 + 2 * k];
+        const unsigned char *nm = d + name.start;
+        size_t nl = name.end - name.start;
+        if (fastc_http_is(nm, nl, "host")) hosts++;
+        if (!http10 && fastc_http_is(nm, nl, "expect")) {
+            if (!fastc_http_is(d + value.start, value.end - value.start, "100-continue") || fastc_http_req.expects)
+                return -417;
+            fastc_http_req.expects = true;
+        }
+    }
+    if (hosts > 1 || (hosts == 0 && !http10)) return -400;
     size_t framed = length < 0 ? 0 : (size_t)length, body = end + 4;
-    if (n - body < framed) return 0;
+    if (n - body < framed) {
+        fastc_http_req.awaits = fastc_http_req.expects && n == body;
+        return 0;
+    }
     fastc_http_req.head_end = end;
     fastc_http_req.body_start = body;
     fastc_http_req.body_end = body + framed;
@@ -328,6 +358,12 @@ static inline __attribute__((unused)) int64_t fastc_http_body_start(void) {
 
 static inline __attribute__((unused)) int64_t fastc_http_body_end(void) {
     return (int64_t)fastc_http_req.body_end;
+}
+
+/* Whether the last scan found a whole head expecting 100-continue and
+ * none of its body yet: the client waits for 100 Continue to send it. */
+static inline __attribute__((unused)) bool fastc_http_awaits(void) {
+    return fastc_http_req.awaits;
 }
 
 static inline __attribute__((unused)) bool fastc_http_close(void) {
@@ -490,6 +526,7 @@ static inline __attribute__((unused)) const char *fastc_http_reason(int status) 
     case 413: return "Content Too Large";
     case 415: return "Unsupported Media Type";
     case 416: return "Range Not Satisfiable";
+    case 417: return "Expectation Failed";
     case 422: return "Unprocessable Content";
     case 429: return "Too Many Requests";
     case 431: return "Request Header Fields Too Large";

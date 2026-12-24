@@ -32,6 +32,7 @@ extern "time.h" {
     fn fastc_http_body_start() -> i64
     fn fastc_http_body_end() -> i64
     fn fastc_http_close() -> bool
+    fn fastc_http_awaits() -> bool
     fn fastc_http_begin(status: c_int, reason: cstr, body: i64, close: bool)
     fn fastc_http_header(name: cstr, value: cstr) -> bool
     fn fastc_http_unsendable()
@@ -931,6 +932,7 @@ fn pump(
             return (c, 0, -1)
         }
     }
+    mut arrived = false
     if readable and not c.closing and c.output.count() <= output_limit() {
         mut reading = true
         while reading and c.input.count() <= head_limit() + body_limit() {
@@ -961,6 +963,7 @@ fn pump(
                     c.input = joined_all(c.input, bytes)
                     c.input_root = 0
                     c.last_ms = now
+                    arrived = true
                     # A short read emptied the socket; the poller says
                     # when more arrives.
                     reading = bytes.count() == read_size()
@@ -1030,6 +1033,13 @@ fn pump(
                 fastc_http_panic_disarm()
             }
             Incomplete => {
+                # A head that just arrived expecting 100-continue, its
+                # body not sent: the client is told to send it (RFC 9110,
+                # section 10.1.1). One refused is answered without it.
+                if arrived and fastc_http_awaits() {
+                    c.output = joined_all(c.output, "HTTP/1.1 100 Continue\r\n\r\n".bytes())
+                    c.output_root = 0
+                }
                 parsing = false
             }
             Invalid(status) => {
