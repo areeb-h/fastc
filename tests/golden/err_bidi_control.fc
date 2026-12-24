@@ -1,0 +1,6 @@
+fn main() {
+    # access check ‮⁦ end
+    print("abc‭def")
+    x = 1‏
+    print(x)
+}

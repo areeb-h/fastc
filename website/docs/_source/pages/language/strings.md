@@ -10,7 +10,8 @@ A `str` is UTF-8 text. Strings are values: methods return new strings, and `s.pu
 @example strings/basics.fc run
 
 - `"…{expr}…"` interpolates any value that can be printed. Write `{{` and `}}` for literal braces.
-- Escapes: `\n`, `\t`, `\r`, `\0`, `\\` and `\"`.
+- Escapes: `\n`, `\t`, `\r`, `\0`, `\\`, `\"` and `\u{…}`, 1 to 6 hex digits naming a Unicode character (`"\u{e9}"` is `é`).
+- A bidirectional control character (U+202A to U+202E, U+2066 to U+2069, U+200E, U+200F, U+061C) is refused anywhere in source, in strings and comments too: it can make code display in an order other than the one it compiles in. Write it as an escape, `"\u{202E}"`.
 - A **raw string** `"""…"""` (Preview) has no escapes and no `{…}` holes, so JSON, regular expressions and paths are written as they are. It may span lines, keeping their breaks and indentation; the first `"""` closes it, so it can't contain `"""` or end with `"`.
 
 ### Formatting a hole {#formatting}

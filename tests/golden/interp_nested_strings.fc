@@ -1,0 +1,12 @@
+# A hole's string literals, their own holes included, are skipped whole
+# when looking for the hole's end and its format spec.
+fn label(s: str) -> str = "[{s}]"
+
+fn main() {
+    print("{"w{"a:b":>4}"}-")
+    print("{label("x:y")}")
+    print("{"}}"}|{"{{"}")
+    print("{label("{"q"}"):>6}|")
+    print("{label(":"):<5}|")
+    print("{':'}")
+}

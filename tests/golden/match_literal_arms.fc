@@ -1,0 +1,20 @@
+# Literal arms: each is reachable unless an arm above has its value.
+fn word(s: str) -> int = match s {
+    "a" => 1
+    "b" => 2
+    "c" => 3
+    _ => 0
+}
+
+fn digit(n: int) -> str = match n {
+    0 => "zero"
+    1 => "one"
+    2..9 => "some"
+    9 => "nine"
+    _ => "many"
+}
+
+fn main() {
+    print(word("b"), word("z"))
+    print(digit(0), digit(5), digit(9), digit(12))
+}

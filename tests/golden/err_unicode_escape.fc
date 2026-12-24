@@ -1,0 +1,7 @@
+fn main() {
+    print("\u{110000}")
+    print("\u{D800}")
+    print("\u12")
+    print("\u{}")
+    print("\u{1234567}")
+}

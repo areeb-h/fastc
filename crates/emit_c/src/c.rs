@@ -170,8 +170,16 @@ pub(crate) fn c_path(p: &str) -> String {
 }
 
 pub(crate) fn c_float(v: f64) -> String {
+    // C has no literal for these; `<math.h>`, which the runtime includes,
+    // names them.
+    if v.is_nan() {
+        return "NAN".into();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { "INFINITY".into() } else { "(-INFINITY)".into() };
+    }
     let s = format!("{v:?}");
-    if s.contains(['.', 'e', 'E']) || s.contains("inf") || s.contains("NaN") {
+    if s.contains(['.', 'e', 'E']) {
         s
     } else {
         format!("{s}.0")
@@ -304,4 +312,14 @@ pub(crate) fn bare(c: &str) -> &str {
 /// NULL when present.
 pub(crate) fn niche(t: &Ty) -> bool {
     matches!(t, Ty::Opt(inner) if matches!(**inner, Ty::Str | Ty::Array(_) | Ty::Map(..)))
+}
+
+#[test]
+fn floats_are_written_as_c_spells_them() {
+    assert_eq!(c_float(2.0), "2.0");
+    assert_eq!(c_float(0.25), "0.25");
+    assert_eq!(c_float(1e300), "1e300");
+    assert_eq!(c_float(f64::INFINITY), "INFINITY");
+    assert_eq!(c_float(f64::NEG_INFINITY), "(-INFINITY)");
+    assert_eq!(c_float(f64::NAN), "NAN");
 }

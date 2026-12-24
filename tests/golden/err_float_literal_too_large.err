@@ -1,0 +1,5 @@
+error: float literal is too large for a float
+ --> tests/golden/err_float_literal_too_large.fc:2:11
+help: the largest float is about 1.8e308
+error: float literal is too large for a float
+ --> tests/golden/err_float_literal_too_large.fc:3:12

@@ -94,10 +94,21 @@ fn caret_pad(text: str, chars: int) -> str {
     out.to_str() catch ""
 }
 
+# A bidirectional control character shown as it is would reorder the
+# line on screen; one replacement character stands for it, so the caret
+# still lines up.
+fn shown(text: str) -> str {
+    mut out = text
+    for c in ["\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}", "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}", "\u{200E}", "\u{200F}", "\u{061C}"] {
+        out = out.replace(c, "\u{FFFD}")
+    }
+    out
+}
+
 # A diagnostic as the compiler prints it.
 export fn render(sf: SourceFile, d: Diag) -> str {
     (line, col) = line_col(sf, d.start)
-    text = line_text(sf, line)
+    text = shown(line_text(sf, line))
     gutter = "{line}"
     pad = " ".repeat(gutter.byte_count())
     # The span ends one byte on at least, saturating as Rust's `u32` does.

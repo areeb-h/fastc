@@ -1,0 +1,5 @@
+fn main() {
+    print("caf\u{e9} \u{1F600} \u{41}")
+    print("\u{202E}".byte_count(), "\u{7B}x\u{7D}")
+    print("{"\u{7B}"}")
+}

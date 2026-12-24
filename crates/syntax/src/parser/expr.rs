@@ -734,17 +734,26 @@ impl Parser {
 /// Split `expr:spec` at the last top-level `:`.
 fn split_spec(src: &str) -> (&str, Option<&str>) {
     let mut depth = 0i32;
-    let mut in_str = false;
     let mut split = None;
     let b = src.as_bytes();
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b'"' => in_str = !in_str,
-            b'\\' if in_str => i += 1,
-            b'(' | b'[' | b'{' if !in_str => depth += 1,
-            b')' | b']' | b'}' if !in_str => depth -= 1,
-            b':' if !in_str && depth == 0 => split = Some(i),
+            // A string literal, its own holes included, and a byte literal
+            // are skipped whole: a `:` in them is not the spec's.
+            b'"' => match crate::lexer::string_end(b, i) {
+                Some(end) => i = end,
+                None => break,
+            },
+            b'\'' => {
+                if let Some(end) = crate::lexer::byte_literal_end(b, i) {
+                    i = end;
+                    continue;
+                }
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b':' if depth == 0 => split = Some(i),
             _ => {}
         }
         i += 1;

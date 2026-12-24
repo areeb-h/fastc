@@ -24,7 +24,7 @@ You define records and sum types with `type`: see [Records](records.html) and [S
 
 @example types/numbers.fc run
 
-- `/` always gives a `float`, even for two ints. `//` divides integers, rounding down, and `%` is its remainder; both are Euclidean, so `-7 % 2` is `1`.
+- `/` always gives a `float`, even for two ints. `//` divides integers and `%` is its remainder; both are Euclidean, so the remainder is never negative: `-7 % 2` is `1`, `-7 // 2` is `-4` and `7 // -2` is `-3`.
 - Ints and floats don't mix: convert with `x.to_float()`, `f.to_int()`, or `x.to(T)` for a fixed-width type (`b.to(int)`, `n.to(u64)`).
 - Integer literals take their type from where they're used, so `v: u64 = 0` and `v * 10` need no conversion. Hex `0x1F`, binary `0b1010` and `_` separators are allowed.
 - `a.min(b)` and `a.max(b)` are methods (Preview): `at.max(0).min(n)` clamps. The other value takes the receiver's type, ties give the receiver, and NaN panics.

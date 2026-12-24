@@ -65,7 +65,7 @@ These are keywords only where the parser expects them, and names elsewhere:
 | 9 | `<<` `>>` | shifts |
 | 10 | `..` `..=` | ranges, in `for` loops, slices and patterns |
 | 11 | `+` `-` | |
-| 12 | `*` `/` `//` `%` | `//` is integer division, rounding down; `%` follows it |
+| 12 | `*` `/` `//` `%` | `//` is Euclidean integer division (`7 // -2` is `-3`); `%` is its remainder, never negative |
 | 13 | `-x` `~x` | negation, bitwise not |
 | 14 | `f(…)` `x.y` `x[i]` `x?` | calls, fields and methods, indexing, passing an error or `none` on |
 
