@@ -38,8 +38,11 @@ For code written in Fastc, built by a release compiler:
   without `.reveal()`; SQL in `sql { }` blocks is checked against the
   schema and its values are bound, never spliced into the text; std.http
   bounds what it reads and holds (request head and body sizes, a buffer
-  budget per worker, connection limits) and refuses response headers and
-  cookies that could add lines or attributes.
+  budget per worker, connection limits), refuses response headers and
+  cookies that could add lines or attributes or contradict its own
+  framing, redirects off the site unless asked (`external: true`), and
+  serves `files` only from regular files under the folder, links not
+  followed. Query parameters are the client's text, not confined paths.
 - **Deterministic parallelism.** std.par runs functions the checker
   accepts as pure and gives the sequential result at every thread count.
   Programs have no other shared-memory threads.

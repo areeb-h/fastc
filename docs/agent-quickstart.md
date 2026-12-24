@@ -416,7 +416,9 @@ against your own list when it comes from the request), `created("/tasks/7")`,
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
 "public")` is a route serving a folder, with ranges. A path parameter decoded to a value that could climb
 (a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`;
-`files` also answers 404 for a symbolic link and anything but a regular file. A response header
+`files` also answers 404 for a symbolic link and anything but a regular file. A query parameter is not confined: it is
+the client's text (`?name=../secret` gives `"../secret"`), so never build a file path from one; take a path parameter, or
+check `fs.canonical(path)` starts with the folder's canonical path and `/`. A response header
 that can't be sent (a control character other than tab, such as a line break from the request in `redirect(next)`, a
 name the server writes itself: `content-length`, `transfer-encoding`, `connection`, `keep-alive`, `upgrade`, `te` or
 `trailer`, or a cookie whose name isn't a token or whose value isn't RFC 6265 cookie octets: no space, `"`, `,`, `;`, `\` or non-ASCII, so encode such text) is answered 500, logged as 500, and the server goes on. `routes.same_origin()` refuses unsafe requests

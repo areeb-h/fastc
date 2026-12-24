@@ -447,7 +447,9 @@ Slice 3, implemented 2026-12-12: responses (2c), browser protections
   opened in the one before it without following a symbolic link, and
   only a regular file is served, read from the descriptor opened, so
   a link out of the folder, a FIFO or a device is 404 however the
-  folder changes meanwhile.)
+  folder changes meanwhile.) Query parameters aren't confined as path
+  parameters are: they are the client's text, and a file path built
+  from one is the application's to check.
 - `same_origin()` and `cors(origins, credentials)` are table functions.
   Their rules ride in each route's specs, so `handle` applies them with
   the route. CORS is applied to every route on a path that has a rule.

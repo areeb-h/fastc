@@ -1133,7 +1133,11 @@ export builtin type AuthError = Unauthorized | Forbidden(reason: str)
 # checks the pattern against the handler's parameters and makes the route
 # with an adapter reading each from the request (ADR 0057, section 2a).
 # Called without the compiler's check, as from a function value, the
-# handler is the adapter itself.
+# handler is the adapter itself. A path parameter that could climb out of
+# a folder is answered 404 (see `params_of`); a query parameter is the
+# client's text as it is (`?name=../x` gives "../x"), so a file path is
+# never built from one: take a path parameter, or check
+# `fs.canonical(path)` starts with the folder's own and a `/`.
 export builtin fn get[S, E](
     pattern: str,
     handler: fn(S, Request, [str]) -> Response fails E
@@ -1616,7 +1620,8 @@ fn match_rank(pattern: [str], parts: [str]) -> str {
 # `/`), the decoded segments joined by `/` for `*`. A decoded value that
 # could climb out of where a handler puts it (see `confined`) is passed
 # on as "/", which `handle` answers 404, as `files` answers a path that
-# climbs, so `file("public/{name}")` stays in `public`.
+# climbs, so `file("public/{name}")` stays in `public`. Query
+# parameters aren't checked so: they are the client's text.
 fn params_of(pattern: [str], parts: [str]) -> [str] {
     mut ps: [str] = []
     for (i, seg) in pattern.enumerate() {
