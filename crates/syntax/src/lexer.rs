@@ -506,6 +506,10 @@ impl<'a> Lexer<'a> {
         let text: String = self.src[start..self.pos].chars().filter(|&c| c != '_').collect();
         if is_float {
             let v = text.parse::<f64>().unwrap_or(0.0);
+            // Too large a literal reads as infinity, which no literal is.
+            if v.is_infinite() {
+                self.err(start, self.pos, "float literal is too large for a float", "the largest float is about 1.8e308");
+            }
             self.push(Tok::Float(v), start);
         } else {
             match text.parse::<u64>() {

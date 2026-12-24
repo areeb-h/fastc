@@ -360,6 +360,11 @@ fn number(lx: mut Lx, src: str) {
     }
     lx.pos = p
     if is_float {
+        # Too large a literal reads as infinity, which no literal is.
+        v = src[start..p].replace("_", "").to_float() catch 0.0
+        if v - v != 0.0 {
+            err(lx, start, p, "float literal is too large for a float", "the largest float is about 1.8e308")
+        }
         push(lx, Float, start, p, 0)
         return
     }
