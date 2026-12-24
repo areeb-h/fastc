@@ -408,7 +408,9 @@ fn line_separators_and_direction_controls_are_escaped() {
     // Escaped: C1 controls (NEL, CSI), U+2028, U+2029, bidirectional
     // marks, embeddings, overrides and isolates. Kept: other letters,
     // punctuation and arrows, whose UTF-8 starts with the same bytes.
-    let note = "a\u{85}b\u{9b}c\u{2028}d\u{2029}e\u{202e}f\u{202a}g\u{2066}h\u{2069}i\u{200e}j\u{200f}k\u{61c}l é\u{201c}\u{2192}\u{2070}\u{600}";
+    // Written with Fastc's `\u{…}` escapes: the controls aren't allowed raw
+    // in source.
+    let note = r"a\u{85}b\u{9b}c\u{2028}d\u{2029}e\u{202e}f\u{202a}g\u{2066}h\u{2069}i\u{200e}j\u{200f}k\u{61c}l é\u{201c}\u{2192}\u{2070}\u{600}";
     std::fs::write(dir.join("shop.fc"), format!("import std.log\n\nfn main() {{\n    note = \"{note}\"\n    log.warn(\"saw {{note}}\")\n    print(\"done\")\n}}\n")).unwrap();
     let escaped = r"a\u0085b\u009bc\u2028d\u2029e\u202ef\u202ag\u2066h\u2069i\u200ej\u200fk\u061cl é\u{201c}\u{2192}\u{2070}\u{600}"
         .replace(r"\u{201c}", "\u{201c}")
