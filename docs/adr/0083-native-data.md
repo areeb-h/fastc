@@ -531,7 +531,10 @@ transfer recipe shows an idempotency key (std.sqlite's `claim`) for
   - using `db`, or any binding that may alias its connection, inside the
     block;
   - `tx` escaping the block: returned, stored, captured or deferred;
-  - closing the connection in the block.
+  - closing the connection in the block;
+  - a call that may suspend (ADR 0107) inside the block: while its task
+    waits, the transaction holds the connection, and every other task
+    using it would fail with `InTransaction`.
 - **Refused when running:**
   - any statement that doesn't come through the owner token, with
     `InTransaction`;
@@ -696,7 +699,7 @@ found = db.delete[Book](id)?
     `sql.control_statement`, `sql.database`, `sql.engine_feature`;
   - `transaction.outer_handle`, `transaction.escape`,
     `transaction.early_exit`, `transaction.read_only`,
-    `transaction.caught_statement`;
+    `transaction.caught_statement`, `transaction.suspends`;
   - `migration.destructive`.
 - **Every slice also updates** the guide's "Databases" topic, the
   recipes, the mistakes list, capabilities and the spec.
@@ -1104,7 +1107,8 @@ Refused when compiling (each help names its code):
 | --- | --- |
 | `transaction.early_exit` | `return`, `break` or `continue` leaving the block; `?` on an optional inside it |
 | `transaction.outer_handle` | the handle's root name, or a path through the same fields, used inside the block; `app.name` beside `app.db` is allowed |
-| `transaction.escape` | the handle, or a value holding it, assigned or stored in a variable declared before the block, captured by a function value, raised, or given as the block's value |
+| `transaction.escape` | the handle, or a value holding it, assigned or stored in a variable declared before the block, given to a `mut` parameter that is such a variable, captured by a function value, raised, or given as the block's value; every binding declared inside the block whose type can hold a `Db` (by `=`, a pattern, `if let`, a `for` variable, a `catch` binding or a lambda's parameter) counts as holding the handle (`err_sql_transaction_escapes.fc`) |
+| `transaction.suspends` | a call inside the block that may suspend, one that can reach std.time's `sleep` (ADR 0107): while it waits the transaction holds the connection, and every other task using it fails with `InTransaction` (`err_sql_transaction_suspends.fc`) |
 | `transaction.caught_statement` | `catch` inside a block on what can fail with `SqlError`, unless it is a nested block |
 | `transaction.read_only` | a `sql` block that inserts, updates or deletes, written inside a `read` block |
 

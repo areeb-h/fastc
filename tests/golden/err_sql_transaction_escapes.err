@@ -1,0 +1,11 @@
+error: the transaction's handle `tx` escapes the block at line 20: assigned to a variable declared before the block
+error: the transaction's handle `tx` escapes the block at line 32: assigned to a variable declared before the block
+error: the transaction's handle `tx` escapes the block at line 42: assigned to a variable declared before the block
+error: the transaction's handle `tx` escapes the block at line 52: assigned to a variable declared before the block
+error: the transaction's handle `tx` escapes the block at line 63: assigned to a variable declared before the block
+error: the transaction's handle `tx` escapes the block at line 71: assigned to a variable declared before the block
+error: the transaction's handle `tx` escapes the block at line 78: given to a `mut` parameter that is a variable declared before the block
+error: the transaction's handle `tx` escapes the block at line 86: given to a `mut` parameter that is a variable declared before the block
+error: the transaction's handle `tx` escapes the block at line 100: assigned to a variable declared before the block
+error: the transaction's handle `tx` escapes the block at line 112: assigned to a variable declared before the block
+(no other errors)

@@ -431,6 +431,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 }
                                 let mut refused = ownership::borrow_refusals(&program);
                 refused.extend(region::refusals(&program));
+                refused.extend(transaction::suspension_refusals(&program));
                 refused.extend(linear::refusals(&program));
                 if !refused.is_empty() {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {

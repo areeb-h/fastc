@@ -183,7 +183,7 @@ macro_rules! walker {
                         }
                     }
                 }
-                HExprKind::Fallible { body, value } => {
+                HExprKind::Fallible { body, value, .. } => {
                     walk_block(body, f);
                     if let Some(x) = value {
                         walk_expr(x, f);

@@ -822,6 +822,8 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   connection fails with `InTransaction` when run.
 - `tx.run(…) catch …` inside a block: the failed statement aborted the transaction; let it pass on, or put it
   in a nested `transaction tx as inner { … } catch e => …`, a savepoint.
+- `sleep(…)`, or a call reaching it, inside a `transaction` block: "may suspend inside a `transaction` block";
+  while it waits the connection is held and other requests using it fail. Sleep before or after the block.
 - `db.update[Book](id)` with no field: "`update[Book]` sets no field"; name what changes,
   `db.update[Book](id, title: t)`. Naming the key or a generated column is refused too.
 - `db.insert[Book](title: t)` leaving out a nullable column: "`insert[Book]` doesn't give `note`"; write
@@ -1025,7 +1027,8 @@ statement past it `Engine(code: "57014")`), and a nested block's are put back as
 SQLite takes `lock_timeout` as its busy timeout while the block is open and refuses `statement_timeout`. A block begun on
 `tx` is a savepoint: `transaction tx as inner { … } catch e => …` undoes only the inner block. Refused when
 compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, using `db`, `tx` escaping
-(stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.
+(stored outside, given to a `mut` parameter, captured by a function value, returned as the value), `catch` on a
+statement's error inside it, and a call that may suspend (one that reaches std.time's `sleep`) inside it.
 When running: another handle on the connection fails with `InTransaction`, `exec(tx, "COMMIT")` too, and after a
 failure a helper caught, the commit fails with `TransactionAborted(first:)`. `retryable(e)` is true for `Busy`;
 Fastc never retries by itself. Table records (ADR 0083 DB6, experimental): `type Book(id: int, title: str)

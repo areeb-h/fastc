@@ -914,8 +914,8 @@ pub enum HExprKind {
     /// of type `T fails E`, which `?` and `catch` take like a call's: a
     /// `?` or `fail` inside leaves the block, not the function, after
     /// releasing what the block made. What `transaction` blocks are made
-    /// of (ADR 0083 section 8).
-    Fallible { body: HBlock, value: Option<Box<HExpr>> },
+    /// of (ADR 0083 section 8); `site` is the block as written.
+    Fallible { body: HBlock, value: Option<Box<HExpr>>, site: FnSite },
     Field(Box<HExpr>, usize),
     Index { arr: Box<HExpr>, index: Box<HExpr>, from_end: bool },
     /// `m[k]` as a value: panics if `k` is absent.

@@ -1,0 +1,37 @@
+# A `transaction` block holds its connection until it ends, so nothing
+# inside it may suspend (ADR 0083 section 8, ADR 0107).
+import std.sqlite.{Db, open, run}
+import std.sql.{SqlError}
+import std.time.{sleep, milliseconds}
+
+fn pause() {
+    sleep(milliseconds(1))
+}
+
+fn direct(db: Db) fails SqlError {
+    transaction db as tx {
+        run(tx, sql { INSERT INTO t (id) VALUES (1) })?
+        sleep(milliseconds(1))
+    }
+}
+
+fn through_a_call(db: Db) fails SqlError {
+    transaction db as tx {
+        pause()
+        run(tx, sql { INSERT INTO t (id) VALUES (2) })?
+    }
+}
+
+fn after(db: Db) fails SqlError {
+    transaction db as tx {
+        run(tx, sql { INSERT INTO t (id) VALUES (3) })?
+    }
+    pause()
+}
+
+fn main() {
+    db = open(":memory:") catch e => panic("{e}")
+    direct(db) catch e => print(e)
+    through_a_call(db) catch e => print(e)
+    after(db) catch e => print(e)
+}

@@ -1,0 +1,3 @@
+error: the call to `sleep` at line 14 may suspend inside a `transaction` block: while it waits, the transaction holds the connection and every other task using it fails
+error: the call to `pause` at line 20 may suspend inside a `transaction` block: while it waits, the transaction holds the connection and every other task using it fails
+(no other errors)

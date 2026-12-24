@@ -354,7 +354,7 @@ impl<'a> Flow<'a> {
                     }
                 }
             }
-            HExprKind::Fallible { body, value } => {
+            HExprKind::Fallible { body, value, .. } => {
                 self.block(body);
                 if let Some(x) = value {
                     self.value(x, kept);

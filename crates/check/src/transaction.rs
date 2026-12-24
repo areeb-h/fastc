@@ -150,14 +150,14 @@ impl Checker<'_> {
         self.pop_scope(cx);
 
         let block = HBlock { stmts, end_line };
-        for (at, what) in self.escapes(&block, value.as_deref(), handle_local, first, &db_ty) {
+        for (at, what) in self.escapes(cx, &block, value.as_deref(), handle_local, first, &db_ty) {
             self.err(name_span, format!("the transaction's handle `{name}` escapes the block at line {at}: {what}"),
                 "use the handle only inside the block: it is closed when the block ends (transaction.escape)");
         }
         let ok = value.as_ref().map_or(Ty::Unit, |v| v.ty.clone());
         let mut errs = errs;
         generic::canonical_errors(&mut errs);
-        (HExprKind::Fallible { body: block, value }, Ty::Fail(Box::new(ok), errs))
+        (HExprKind::Fallible { body: block, value, site: FnSite { span, module: self.current_module } }, Ty::Fail(Box::new(ok), errs))
     }
 
     /// A `transaction` block where its value is used: its errors pass on,
@@ -241,14 +241,17 @@ fn root_local(h: &HExpr) -> Option<LocalId> {
 
 impl Checker<'_> {
     /// Every way the handle leaves the block: assigned to or stored in a local
-    /// declared before it, captured by a function value, raised, or the
-    /// block's value. A value read from the handle (or a local holding it)
+    /// declared before it, given to a function's `mut` parameter that is
+    /// such a local, captured by a function value, raised, or the block's
+    /// value. Every local declared inside the block whose type can hold a
+    /// `Db` (a `let`, a pattern, a loop variable, a `catch` binding, a
+    /// lambda's parameter) may hold the handle, and a value read from one
     /// whose type can hold a `Db` carries it.
-    fn escapes(&self, body: &HBlock, value: Option<&HExpr>, handle: LocalId, first: LocalId, db: &Ty) -> Vec<(usize, String)> {
+    fn escapes(&self, cx: &FnCx, body: &HBlock, value: Option<&HExpr>, handle: LocalId, first: LocalId, db: &Ty) -> Vec<(usize, String)> {
         use crate::visit::by_ref::{walk_block, walk_expr, Node};
         let holds = |t: &Ty| self.holds(t, &|t| t == db, &mut Vec::new());
-        // The locals that may hold the handle, to a fixed point.
         let mut carriers = vec![handle];
+        carriers.extend((first..cx.locals.len()).filter(|&l| l != handle && holds(&cx.locals[l].ty)));
         let mentions = |e: &HExpr, carriers: &[LocalId]| {
             let mut m = false;
             walk_expr(e, &mut |n| {
@@ -258,20 +261,6 @@ impl Checker<'_> {
             });
             m
         };
-        loop {
-            let mut grew = false;
-            walk_block(body, &mut |n| {
-                if let Node::Stmt(HStmt { kind: HStmtKind::Let { local, value } | HStmtKind::Assign { local, value }, .. }) = n {
-                    if *local >= first && !carriers.contains(local) && holds(&value.ty) && mentions(value, &carriers) {
-                        carriers.push(*local);
-                        grew = true;
-                    }
-                }
-            });
-            if !grew {
-                break;
-            }
-        }
         let carries = |e: &HExpr| holds(&e.ty) && mentions(e, &carriers);
         let mut out: Vec<(usize, String)> = Vec::new();
         let mut line = 0;
@@ -296,6 +285,14 @@ impl Checker<'_> {
                 HExprKind::MakeFn(l, _) if ownership::free_locals(l).iter().any(|id| carriers.contains(id)) => {
                     out.push((line, "captured by a function value".into()));
                 }
+                HExprKind::Call(g, args) if args.iter().any(carries) => {
+                    let muts = self.call_muts(*g);
+                    let outer = args.iter().enumerate().any(|(i, a)| matches!(a.kind, HExprKind::Local(id) if id < first && holds(&cx.locals[id].ty))
+                        && muts.as_ref().is_none_or(|m| m.get(i).copied().unwrap_or(false)));
+                    if outer {
+                        out.push((line, "given to a `mut` parameter that is a variable declared before the block".into()));
+                    }
+                }
                 _ => {}
             },
         });
@@ -307,4 +304,79 @@ impl Checker<'_> {
         out.dedup();
         out
     }
+
+    /// Which of call target `g`'s parameters are `mut`: a generic
+    /// instance's are its template's. None when unknown: any may be.
+    fn call_muts(&self, g: usize) -> Option<Vec<bool>> {
+        let template = match g.checked_sub(self.sigs.len()) {
+            None => Some(g),
+            Some(k) => match self.instances.keys.get(k) {
+                Some((generic::Target::Fn(f), _)) => Some(*f),
+                _ => None,
+            },
+        };
+        template.and_then(|f| self.sigs.get(f)).map(|s| s.muts.clone())
+    }
+}
+
+/// Every call inside a `transaction` block that may suspend (ADR 0107):
+/// while the task waits, the transaction holds the connection, and every
+/// other task using it fails. Refused where the block is written; the
+/// help names the call and its line.
+pub(crate) fn suspension_refusals(prog: &HProgram) -> Vec<ownership::Refusal> {
+    use crate::visit::by_ref::{walk_block, walk_expr, Node};
+    let has_block = |f: &HFn| {
+        let mut found = false;
+        walk_block(&f.body, &mut |n| found |= matches!(n, Node::Expr(HExpr { kind: HExprKind::Fallible { .. }, .. })));
+        found
+    };
+    if !prog.fns.iter().any(has_block) {
+        return Vec::new();
+    }
+    let reasons = crate::suspension::lowering(prog, false);
+    let sleep = prog.externs.iter().position(|e| e.name == crate::suspension::SLEEP_SHIM && !e.konst);
+    let mut out: Vec<ownership::Refusal> = Vec::new();
+    for f in prog.fns.iter().filter(|f| !f.is_generic()) {
+        walk_block(&f.body, &mut |n| {
+            let Node::Expr(HExpr { kind: HExprKind::Fallible { body, value, site }, .. }) = n else { return };
+            // (line, the function called), each once, in order.
+            let mut calls: Vec<(usize, String)> = Vec::new();
+            let mut line = 0;
+            let mut pending: Vec<String> = Vec::new();
+            let mut visit = |n: Node<'_>| match n {
+                Node::Expr(HExpr { kind: HExprKind::Call(g, _), .. }) if reasons.get(*g).is_some_and(Option::is_some) => {
+                    pending.push(ownership::dump::function_name(&prog.fns[*g]));
+                }
+                Node::Expr(HExpr { kind: HExprKind::ExternCall(x, _), .. }) if Some(*x) == sleep => pending.push("sleep".into()),
+                Node::Expr(_) => {}
+                Node::Stmt(s) => {
+                    line = s.line;
+                    for name in pending.drain(..) {
+                        if !calls.iter().any(|(l, n)| *l == line && *n == name) {
+                            calls.push((line, name));
+                        }
+                    }
+                }
+            };
+            walk_block(body, &mut visit);
+            if let Some(v) = value {
+                walk_expr(v, &mut visit);
+            }
+            let end = body.end_line;
+            for name in pending.drain(..) {
+                calls.push((end, name));
+            }
+            if let Some((at, callee)) = calls.first() {
+                if out.iter().any(|r| r.site.span == site.span && r.site.module == site.module) {
+                    return;
+                }
+                out.push(ownership::Refusal {
+                    site: *site,
+                    message: format!("the call to `{callee}` at line {at} may suspend inside a `transaction` block: while it waits, the transaction holds the connection and every other task using it fails"),
+                    help: "finish the transaction before the call, or make the call before the block begins (transaction.suspends)".into(),
+                });
+            }
+        });
+    }
+    out
 }

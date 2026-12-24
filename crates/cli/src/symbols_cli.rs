@@ -278,7 +278,7 @@ impl Calls {
                 for a in args { self.expr(a); }
             }
             Lambda(l) | MakeFn(l, _) => self.expr(&l.body),
-            Fallible { body, value } => {
+            Fallible { body, value, .. } => {
                 self.block(body);
                 if let std::option::Option::Some(v) = value { self.expr(v); }
             }

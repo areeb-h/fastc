@@ -706,7 +706,7 @@ impl Check<'_> {
                 let snapshot = st.clone();
                 self.raise(&snapshot, line, "?", "when `?` passes an error on");
             }
-            HExprKind::Fallible { body, value } => {
+            HExprKind::Fallible { body, value, .. } => {
                 self.attempts.push(Attempt { entry: st.clone(), fails: Vec::new() });
                 let through = match value {
                     Some(v) => self.valued(body, v, st.clone(), line, pos),

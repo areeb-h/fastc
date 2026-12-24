@@ -222,7 +222,7 @@ impl Gen<'_> {
                 self.materialize(&e.ty, some, true)
             }
             HExprKind::Try(x) => self.try_value(x, &e.ty),
-            HExprKind::Fallible { body, value } => self.fallible(body, value.as_deref(), &e.ty),
+            HExprKind::Fallible { body, value, .. } => self.fallible(body, value.as_deref(), &e.ty),
             HExprKind::Catch { value, bind, handler } => self.catch_value(value, *bind, handler, &e.ty),
             HExprKind::Field(base, i) => self.field_value(base, *i),
             HExprKind::Index { arr, index, from_end } if matches!(arr.ty, Ty::Block(_)) => {
