@@ -1083,6 +1083,9 @@ A timeout does not undo effects. Never retry a write solely because the client r
 A panic in a handler (and, in release builds, a stack overflow) answers that request 500 and ends its
 process (ADR 0121): `serve(routes: …)` and `serve_workers` start the worker again at once, but its other
 connections are closed; a one-process `serve(l, handler)` or `serve_count` ends. Fail with an error, not a panic, for bad input.
+A worker holds at most 64 MiB of requests read and answers unsent, for all its connections: past it a request is
+answered 503 with `Retry-After: 1`, also when its answer (a large `file()` or JSON body) would not fit, after its
+handler ran; while it is mostly held, connections that stop reading or sending are dropped, largest first.
 Parked slots are shared by every route of a worker: clients that keep 1,024 slow requests parked get
 others 503 until the handler timeout ends them, so a public server sets a short `handler_timeout_ms`
 and limits clients in front of it.

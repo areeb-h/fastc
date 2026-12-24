@@ -141,6 +141,31 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
   it) that makes no progress for 1 s, or arrives at under 64 KiB/s on
   average once the worker has waited 2 s for it, is dropped, in
   addition to the usual 10 s stall and 30 s request limits.
+- **Every answer is charged to the budget (amended 2026-12-24):** the
+  budget is checked wherever an answer is queued, not only before a
+  read: for each request a connection's turn answers, pipelined
+  requests left for a later turn included, and for the answer of a
+  handler that resumes after suspending (ADR 0107). A request that
+  arrives with no room left is answered 503 without running its
+  handler; an answer that doesn't fit in the room left (the handler has
+  run) is replaced by 503 with `retry-after: 1`. Either 503 takes the
+  request's place, so pipelined answers keep their order, and the
+  connection closes after it. While no other connection holds anything,
+  a connection may queue one answer larger than the whole budget, so a
+  large file is still served, one at a time. `file()` still reads a
+  whole file into memory; it is charged like any other answer.
+- **Clients that don't read (amended 2026-12-24):** while more than
+  half the budget is held, a connection's unsent output must move as a
+  partial request must: at each sweep (once a second) the worker sends
+  what the peer accepts, and a connection none of whose output was sent
+  for 1 s, or sent at under 64 KiB/s on average once it has been owed
+  for 2 s, is behind, as is a partial request too slow by the rule
+  above. Connections behind are dropped, those making no progress first
+  and then those holding the most, until the worker holds a quarter of
+  its budget, but only while together they hold at least half of what
+  the worker holds: a client that pauses while others hold the budget,
+  or an upload arriving steadily while clients that read nothing hold
+  it, is kept. A dropped connection's waiting handler is cancelled.
 - **Errors on one connection close that connection** and never fail
   `serve`. `serve` fails only when the listener or poller does.
 - **`serve` runs until the process ends.** `serve_count` returns after
