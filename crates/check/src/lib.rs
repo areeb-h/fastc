@@ -308,6 +308,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         }
         let mut refused = ownership::borrow_refusals(&program);
         refused.extend(region::refusals(&program));
+        refused.extend(transaction::suspension_refusals(&program));
         refused.extend(linear::refusals(&program));
         if !refused.is_empty() {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());

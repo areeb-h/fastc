@@ -614,6 +614,12 @@ with fault injection (section 10):
   until it ships, `CommitUnknown` reaches the program and the guide's recipe
   shows the manual pattern (a key column with a unique constraint, checked
   on retry).
+- **No suspension inside a `transaction` block.** A block holds its
+  connection's owner token until it ends, so while its task waited every
+  other task on that connection would fail with `InTransaction`. The checker
+  refuses a call inside a block that may suspend (one that can reach
+  std.time's `sleep`, by `crate::suspension`'s lowering), as ADR 0083's
+  `transaction.suspends` (`err_sql_transaction_suspends.fc`).
 - **Row locks and `lock_timeout`** (ADR 0084 *Revision 2*): a lock wait is a
   statement executing, and cancellation follows that row. A `lock_timeout`
   expiry is the server's error, not `Timeout`.

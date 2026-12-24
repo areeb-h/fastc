@@ -347,6 +347,10 @@ static atomic_int fc_par_alt_count;
 static void *fc_par_thread(void *arg) {
     /* Every thread rounds to nearest without flush-to-zero (section 4.4). */
     fesetenv(FE_DFL_ENV);
+    /* The heap, never the region a caller may be in: a region's allocator
+     * is its own thread's (ADR 0117 section 7.2). Workers allocate
+     * nothing yet. */
+    fc_rt_al = fc_heap;
     /* A stack overflow here is reported as on the main thread: its own
      * signal stack and stack top, and SIGSEGV and SIGBUS unblocked (every
      * other signal stays with the program's own threads). Without the

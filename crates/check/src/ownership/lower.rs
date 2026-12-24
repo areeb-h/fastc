@@ -412,7 +412,7 @@ impl<'a> Lower<'a> {
                 seq(vec![scrut, Node::Arms(arms)])
             }
             HExprKind::Try(e) => seq(vec![self.expr(e), Node::Branch(vec![self.raised(), nothing()])]),
-            HExprKind::Fallible { body, value } => {
+            HExprKind::Fallible { body, value, .. } => {
                 self.attempts += 1;
                 let mut nodes = vec![self.block(body)];
                 if let Some(v) = value {

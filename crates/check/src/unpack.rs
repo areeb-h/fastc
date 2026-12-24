@@ -193,6 +193,8 @@ impl Checker<'_> {
         let walk = HStmtKind::ForRange { var: Some(i), start: HExpr { kind: HExprKind::Int(0), ty: Ty::Int }, end: count, inclusive: false, body: b };
         let mut stmts: Vec<HStmt> = held.map(|value| HStmt { kind: HStmtKind::Let { local: items, value }, line }).into_iter().collect();
         stmts.push(HStmt { kind: walk, line });
+        // A block's walk is this `Seq` of one range loop to `count(b)`:
+        // the linear check lends the block to it, as to `for x in b`.
         HStmtKind::Seq(stmts)
     }
 

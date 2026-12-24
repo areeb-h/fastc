@@ -375,6 +375,29 @@ impl Check<'_> {
                 return None;
             }
             HStmtKind::Seq(stmts) => {
+                // `for (i, x) in b.enumerate()` over a block (`for_enumerate`)
+                // reads the block's storage until it ends, as `for x in b`
+                // does: the body can't free it, hand it on or replace it.
+                if let [HStmt { kind: HStmtKind::ForRange { start, end, body, .. }, line }] = stmts.as_slice() {
+                    if let HExprKind::Builtin(Builtin::BlockCount, args) = &end.kind {
+                        if let [HExpr { kind: HExprKind::Local(b), .. }] = args.as_slice() {
+                            let (b, line) = (*b, *line);
+                            self.expr(start, &mut st, line, Pos::Other("a range"));
+                            self.expr(end, &mut st, line, Pos::Read);
+                            let lent = matches!(st.get(&b), Some(St::Owned));
+                            if lent {
+                                st.insert(b, St::Lent(line));
+                            }
+                            let mut out = self.looped(body, st.clone(), st, line);
+                            if lent {
+                                if let Some(s @ St::Lent(_)) = out.get_mut(&b) {
+                                    *s = St::Owned;
+                                }
+                            }
+                            return Some(out);
+                        }
+                    }
+                }
                 for s in stmts {
                     st = self.stmt(s, st)?;
                 }
@@ -706,7 +729,7 @@ impl Check<'_> {
                 let snapshot = st.clone();
                 self.raise(&snapshot, line, "?", "when `?` passes an error on");
             }
-            HExprKind::Fallible { body, value } => {
+            HExprKind::Fallible { body, value, .. } => {
                 self.attempts.push(Attempt { entry: st.clone(), fails: Vec::new() });
                 let through = match value {
                     Some(v) => self.valued(body, v, st.clone(), line, pos),

@@ -1,0 +1,118 @@
+# The handle of a `transaction` block can't outlive the block by any
+# binding declared inside it (ADR 0083 section 8).
+import std.sqlite.{Db, open, run}
+import std.sql.{SqlError}
+
+type Held(db: Db?)
+type Refused(db: Db)
+
+fn keep(s: mut Db?, h: Db) {
+    s = h
+}
+
+fn by_match(db: Db) -> Db? fails SqlError {
+    mut saved: Db? = none
+    transaction db as tx {
+        o: Db? = tx
+        match o {
+            none => {}
+            h => {
+                saved = h
+            }
+        }
+    }
+    saved
+}
+
+fn by_if_let(db: Db) -> Db? fails SqlError {
+    mut saved: Db? = none
+    transaction db as tx {
+        o: Db? = tx
+        if let h = o {
+            saved = h
+        }
+    }
+    saved
+}
+
+fn by_loop(db: Db) -> Db? fails SqlError {
+    mut saved: Db? = none
+    transaction db as tx {
+        for h in [tx] {
+            saved = h
+        }
+    }
+    saved
+}
+
+fn by_enumerate(db: Db) -> Db? fails SqlError {
+    mut saved: Db? = none
+    transaction db as tx {
+        for (_, h) in [tx].enumerate() {
+            saved = h
+        }
+    }
+    saved
+}
+
+fn by_pattern(db: Db) -> Db? fails SqlError {
+    mut saved: Db? = none
+    transaction db as tx {
+        pair = (tx, 1)
+        (h, _) = pair
+        saved = h
+    }
+    saved
+}
+
+fn by_record(db: Db) -> Held fails SqlError {
+    mut saved = Held(db: none)
+    transaction db as tx {
+        saved = Held(db: tx)
+    }
+    saved
+}
+
+fn by_mut_parameter(db: Db) -> Db? fails SqlError {
+    mut saved: Db? = none
+    transaction db as tx {
+        keep(saved, tx)
+    }
+    saved
+}
+
+fn by_method_sugar(db: Db) -> Db? fails SqlError {
+    mut saved: Db? = none
+    transaction db as tx {
+        saved.keep(tx)
+    }
+    saved
+}
+
+fn refuse(h: Db) -> int fails Refused {
+    fail Refused(db: h)
+}
+
+fn by_catch(db: Db) -> Db? fails SqlError {
+    mut saved: Db? = none
+    transaction db as tx {
+        n = refuse(tx) catch e {
+            saved = e.db
+            0
+        }
+        print(n)
+    }
+    saved
+}
+
+fn by_lambda(db: Db) -> Db? fails SqlError {
+    mut saved: Db? = none
+    transaction db as tx {
+        hs = [tx].map(h => h)
+        saved = hs[0]
+    }
+    saved
+}
+
+fn main() {
+}

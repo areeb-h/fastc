@@ -822,6 +822,8 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   connection fails with `InTransaction` when run.
 - `tx.run(…) catch …` inside a block: the failed statement aborted the transaction; let it pass on, or put it
   in a nested `transaction tx as inner { … } catch e => …`, a savepoint.
+- `sleep(…)`, or a call reaching it, inside a `transaction` block: "may suspend inside a `transaction` block";
+  while it waits the connection is held and other requests using it fail. Sleep before or after the block.
 - `db.update[Book](id)` with no field: "`update[Book]` sets no field"; name what changes,
   `db.update[Book](id, title: t)`. Naming the key or a generated column is refused too.
 - `db.insert[Book](title: t)` leaving out a nullable column: "`insert[Book]` doesn't give `note`"; write
@@ -1025,7 +1027,8 @@ statement past it `Engine(code: "57014")`), and a nested block's are put back as
 SQLite takes `lock_timeout` as its busy timeout while the block is open and refuses `statement_timeout`. A block begun on
 `tx` is a savepoint: `transaction tx as inner { … } catch e => …` undoes only the inner block. Refused when
 compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, using `db`, `tx` escaping
-(stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.
+(stored outside, given to a `mut` parameter, captured by a function value, returned as the value), `catch` on a
+statement's error inside it, and a call that may suspend (one that reaches std.time's `sleep`) inside it.
 When running: another handle on the connection fails with `InTransaction`, `exec(tx, "COMMIT")` too, and after a
 failure a helper caught, the commit fails with `TransactionAborted(first:)`. `retryable(e)` is true for `Busy`;
 Fastc never retries by itself. Table records (ADR 0083 DB6, experimental): `type Book(id: int, title: str)
@@ -1190,7 +1193,7 @@ Regions (ADR 0067 O5, Preview, `fastc examples region`):
 - `fastc explain resources` prints a `region` line where each region starts and a `copy` line for each `.copy()`, saying where the copy is made; the summary counts both.
 
 Owned blocks (ADR 0067 O6, experimental, `fastc examples blocks`):
-- `import std.memory` and `import std.memory.{Block}`. `memory.alloc(byte, 4096)` gives a `Block[byte]` of 4,096 zeroed elements; the element type is the first argument, an integer type of any width, `byte`, `float` or `bool`. A negative count panics; exhausting memory is fatal. `memory.free(b)` frees it. `b[i]`, `b[-1]` and `b[i] = v` (on a `mut` binding) are bounds-checked; `b.count()`, `for x in b`, `for (i, x) in b.enumerate()` (on a binding) and `memory.to_array(b)` (a new array; the block stays owned) read it. There is no count of references and no copying. `fastc docs std.memory --json` lists the module; `fastc docs Block --json` lists a block's methods.
+- `import std.memory` and `import std.memory.{Block}`. `memory.alloc(byte, 4096)` gives a `Block[byte]` of 4,096 zeroed elements; the element type is the first argument, an integer type of any width, `byte`, `float` or `bool`. A negative count panics; exhausting memory is fatal. `memory.free(b)` frees it. `b[i]`, `b[-1]` and `b[i] = v` (on a `mut` binding) are bounds-checked; `b.count()`, `for x in b`, `for (i, x) in b.enumerate()` (on a binding) and `memory.to_array(b)` (a new array; the block stays owned) read it; inside either loop the block can't be freed, handed on or replaced. There is no count of references and no copying. `fastc docs std.memory --json` lists the module; `fastc docs Block --json` lists a block's methods.
 - Every path must use each block up exactly once: `memory.free(b)`, `return b`, assigning it to another binding (`mut c = b`, a move), or passing it to a parameter of type `Block[T]`. A `borrow Block[T]` parameter reads without taking it. A block can't be a `mut` parameter (ADR 0073): write `mut out = b` to change elements of a block you were given, then return `out`.
 - Refused when compiling, naming the binding and the lines: a block still held when the function ends, returns, fails, `?` passes an error on, a loop is left, or its scope ends (`` `b` still holds a block when the function returns, at line 6: it would never be freed ``); held on some paths only (`` `b` may still hold a block … it is freed at line 6 on some paths only ``); using or freeing it again (`` `b` is used at line 6 after it was freed at line 5 ``); using it up inside a loop without giving it a new block before the loop repeats; assigning over a held block; freeing, moving or returning a borrowed one; a block made and dropped (`memory.alloc(byte, 4).count()`); a block chosen by `if`, `match` or `catch`; printing one, writing it in a log, or passing it to C.
 - Also refused: a block inside a record field, array, map, tuple, optional or function type; captured by a lambda; a function value that would take or give one: a lambda with a `Block[T]` parameter (`(b: Block[byte]) => …`) or giving a block, and a function taking or giving one used as a value (`g = size`), since a block's one owner is followed through bindings and calls only (call a named function directly instead); given to a generic function's type parameter; `.copy()`; elements other than integers, `float` or `bool`.

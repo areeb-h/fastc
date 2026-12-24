@@ -139,7 +139,7 @@ struct Escapes<'a> {
 fn contained_failures(body: &HBlock) -> Vec<*const ()> {
     let mut out = Vec::new();
     walk_block(body, &mut |n| {
-        let Node::Expr(HExpr { kind: HExprKind::Fallible { body, value }, .. }) = n else { return };
+        let Node::Expr(HExpr { kind: HExprKind::Fallible { body, value, .. }, .. }) = n else { return };
         let mut mark = |n: Node<'_>| match n {
             Node::Expr(e @ HExpr { kind: HExprKind::Try(_), .. }) => out.push(e as *const HExpr as *const ()),
             Node::Stmt(s @ HStmt { kind: HStmtKind::Raise(_), .. }) => out.push(s as *const HStmt as *const ()),
