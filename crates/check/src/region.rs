@@ -204,8 +204,13 @@ impl Escapes<'_> {
             HExprKind::ExternCall(_, args) if args.iter().any(|a| a.ty.needs_drop()) => vec![Found::ToC],
             HExprKind::CallFn(_, args) | HExprKind::CallParam(_, args) if args.iter().any(|a| a.ty.needs_drop()) => vec![Found::ToFunctionValue],
             HExprKind::Call(g, args) => {
+                // A `mut` parameter changes the caller's variable. A
+                // specialized copy reads what its lambda captured by
+                // reference too, through a parameter it can't change.
+                let callee = &self.prog.fns[*g];
+                let changes = |i: usize| callee.params.get(i).is_none_or(|&p| callee.locals[p].mutable);
                 let mut found: Vec<Found> = crate::hir::mut_args(self.prog, *g, args)
-                    .filter(|&(_, id)| self.older(id)).map(|(_, id)| Found::Changed(id, "storage")).collect();
+                    .filter(|&(i, id)| changes(i) && self.older(id)).map(|(_, id)| Found::Changed(id, "storage")).collect();
                 if self.suspends[*g] {
                     found.push(Found::Suspends(named(*g)));
                 }

@@ -1,0 +1,21 @@
+# Inside a region, a `mut` parameter is older than the region: changing
+# it there is refused, also next to a lambda that only reads it.
+fn add(xs: mut [int], x: int) {
+    xs.push(x)
+}
+
+fn apply(f: fn(int) -> int) -> int = f(1)
+
+fn g(ys: mut [int]) {
+    region r {
+        print(apply(l => ys[0] + l))
+        add(ys, 2)
+        ys.push(3)
+    }
+}
+
+fn main() {
+    mut ys = [1]
+    g(ys)
+    print(ys)
+}
