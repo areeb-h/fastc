@@ -116,6 +116,47 @@ fn a_project_builds_with_path_and_git_dependencies() {
     assert_eq!(f.fastc("app", &["run"]), (0, "HELLO, FASTC! 7\n".into(), String::new()));
 }
 
+/// A lock entry's sha256 is used only for the files its url and commit
+/// were fetched as: a cached package with that hash from another
+/// repository doesn't stand in for it.
+#[test]
+fn a_locked_hash_must_come_from_its_url_and_commit() {
+    let f = Fixture::new("bound");
+    let url = f.text_repo(SHOUT);
+    let rev = f.git("text.git", &["rev-parse", "HEAD"]);
+    f.write("src/loud/lib.fc", "export fn shout(s: str) -> str = \"{s}?\"\n");
+    f.git("src/loud", &["init", "-q"]);
+    f.git("src/loud", &["add", "-A"]);
+    f.git("src/loud", &["commit", "-qm", "one"]);
+    f.git(".", &["clone", "-q", "--bare", "src/loud", "loud.git"]);
+    let loud = format!("file://{}/loud.git", f.0.display());
+    let sha = |dir: &str| f.read(&format!("{dir}/fastc.lock")).lines()
+        .find_map(|l| l.strip_prefix("sha256 = \"").map(|s| s.trim_end_matches('"').to_string())).unwrap();
+    f.write("other/fastc.toml", &format!("[package]\nname = \"other\"\n\n[dependencies]\ntext = {{ git = \"{loud}\", rev = \"{}\" }}\n",
+        &f.git("loud.git", &["rev-parse", "HEAD"])[..12]));
+    assert_eq!(f.fastc("other", &["sync"]).0, 0);
+    let main = "import text.{shout}\n\nfn main() {\n    print(shout(\"hi\"))\n}\n";
+    f.app(&format!("text = {{ git = \"{url}\", rev = \"{}\" }}\n", &rev[..12]), main);
+    assert_eq!(f.fastc("app", &["sync"]).0, 0);
+    assert_eq!(f.fastc("app", &["run"]), (0, "HI!\n".into(), String::new()));
+    let (good, other) = (sha("app"), sha("other"));
+    assert_ne!(good, other);
+    let lock = f.read("app/fastc.lock");
+    f.write("app/fastc.lock", &lock.replace(&good, &other));
+    let refused = format!("error: fastc.lock pins `text` to sha256 {other}, but the package cache has no record that {} at {} has those files\n\
+        help: run `fastc sync`: it fetches that commit and checks it against fastc.lock; if they differ, the lock was edited, so restore it from version control\n",
+        f.shown(&url), &rev[..12]);
+    assert_eq!(f.fastc("app", &["run"]), (1, String::new(), refused.clone()));
+    assert_eq!(f.fastc("app", &["verify"]), (1, String::new(), refused));
+    let (code, out, err) = f.fastc("app", &["sync"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.contains(&format!("doesn't match fastc.lock: expected sha256 {other}, found {good}")), "{err}");
+    assert_eq!(f.read("app/fastc.lock"), lock.replace(&good, &other), "a failed sync leaves the lock alone");
+    f.write("app/fastc.lock", &lock);
+    assert_eq!(f.fastc("app", &["verify"]), (0, "verified 1 package against fastc.lock\n".into(), String::new()));
+    assert_eq!(f.fastc("app", &["run"]), (0, "HI!\n".into(), String::new()));
+}
+
 #[test]
 fn new_and_add_write_the_manifest_and_lock() {
     let f = Fixture::new("add");

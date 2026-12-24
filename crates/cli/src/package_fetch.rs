@@ -53,6 +53,15 @@ pub(super) fn cached_rev(url: &str, rev: &str) -> Option<Fetched> {
     target.is_dir().then(|| Fetched { rev: name[prefix.len()..].to_string(), sha256, dir: target })
 }
 
+/// True when the cache records that commit `rev` of `url` has the files
+/// hashed `sha256`, as `fetch_git` found when it fetched them. A cached
+/// folder alone says only which files it holds, not where they came from,
+/// so a lock entry is used only when its url, commit and hash agree here.
+pub(super) fn bound(url: &str, rev: &str, sha256: &str) -> bool {
+    let full_commit = matches!(rev.len(), 40 | 64) && rev.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    full_commit && cached_rev(url, rev).is_some_and(|f| f.rev == rev && f.sha256 == sha256)
+}
+
 fn record_rev(url: &str, f: &Fetched) {
     let (dir, prefix) = rev_index(url);
     if fs::create_dir_all(&dir).is_ok() {
