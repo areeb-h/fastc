@@ -221,7 +221,7 @@ fn programs_that_cannot_suspend_have_no_frames() {
             sleepers.push(g.name);
         }
     }
-    assert_eq!(sleepers, ["std_time", "suspend", "suspend_blocks"]);
+    assert_eq!(sleepers, ["std_time", "suspend", "suspend_blocks", "suspend_match_dispatch"]);
 }
 
 #[test]

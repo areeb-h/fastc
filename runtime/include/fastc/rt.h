@@ -406,6 +406,16 @@ FcStr *fc_str_new(const char *bytes, usize len);
 void   fc_str_free(FcStr *s);
 bool   fc_str_eq(const FcStr *a, const FcStr *b);
 int    fc_str_cmp(const FcStr *a, const FcStr *b);
+/* A `match` on many string literals (crates/emit_c/src/keyed.rs): a slot of
+ * the compiler's open-addressing table of them, `region` -1 when empty. */
+typedef struct { const char *ptr; usize len; i64 region; } FcStrKey;
+/* The region of `s` in `slots` (`mask + 1` of them, every key within `probes`
+ * of its hash's slot, none longer than `longest`), or -1. */
+i64 fc_str_key_find(const FcStr *s, const FcStrKey *slots, usize mask, usize probes, usize longest);
+/* The index of the last of `n` ascending interval starts at or below `x`;
+ * `starts[0]` is the type's least value. */
+usize fc_key_bounds_i64(i64 x, const i64 *starts, usize n);
+usize fc_key_bounds_u64(u64 x, const u64 *starts, usize n);
 i64    fc_str_count(const FcStr *s); /* characters (UTF-8 code points) */
 static inline i64 fc_str_byte_count(const FcStr *s) {
     return (i64)s->len;

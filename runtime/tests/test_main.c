@@ -610,6 +610,53 @@ static void test_strings(void) {
     CHECK(BAD_AT("\xff") == 0);
 }
 
+/* A match's key tables (crates/emit_c/src/keyed.rs builds them): every
+ * key is found from its hash's slot, anything else is not, and an interval
+ * start search lands on the last start at or below the value. */
+static u64 key_hash(const char *p, usize n) {
+    u64 h = 0xcbf29ce484222325ull ^ (u64)n;
+    for (usize i = 0; i < n; i++) { h ^= (unsigned char)p[i]; h *= 0x100000001b3ull; }
+    return h;
+}
+
+static void test_match_keys(void) {
+    static const char *const words[] = { "", "a", "b", "ab", "ba", "a\0b", "a\0c", "h\xc3\xa9llo", "key", "key0", "key1" };
+    static const usize lens[] = { 0, 1, 1, 2, 2, 3, 3, 6, 3, 4, 4 };
+    enum { N = sizeof lens / sizeof lens[0], SIZE = 32 };
+    FcStrKey slots[SIZE];
+    for (usize i = 0; i < SIZE; i++) slots[i] = (FcStrKey){ NULL, 0, -1 };
+    usize longest = 0, probes = 0;
+    for (usize k = 0; k < N; k++) {
+        usize at = (usize)key_hash(words[k], lens[k]) & (SIZE - 1), probe = 1;
+        while (slots[at].region >= 0) { at = (at + 1) & (SIZE - 1); probe++; }
+        slots[at] = (FcStrKey){ words[k], lens[k], (i64)k * 10 };
+        if (probe > probes) probes = probe;
+        if (lens[k] > longest) longest = lens[k];
+    }
+    for (usize k = 0; k < N; k++)
+        CHECK(fc_str_key_find(&FC_STR_FIXED(lens[k], words[k], NULL).s, slots, SIZE - 1, probes, longest) == (i64)k * 10);
+    static const char *const others[] = { "c", "a\0", "a\0d", "abc", "key2", "hello!", "keyword" };
+    static const usize other_lens[] = { 1, 2, 3, 3, 4, 6, 7 };
+    for (usize k = 0; k < sizeof other_lens / sizeof other_lens[0]; k++)
+        CHECK(fc_str_key_find(&FC_STR_FIXED(other_lens[k], others[k], NULL).s, slots, SIZE - 1, probes, longest) == -1);
+
+    static const i64 starts[] = { INT64_MIN, -5, 0, 1, 10, INT64_MAX };
+    CHECK(fc_key_bounds_i64(INT64_MIN, starts, 6) == 0);
+    CHECK(fc_key_bounds_i64(-6, starts, 6) == 0);
+    CHECK(fc_key_bounds_i64(-5, starts, 6) == 1);
+    CHECK(fc_key_bounds_i64(0, starts, 6) == 2);
+    CHECK(fc_key_bounds_i64(9, starts, 6) == 3);
+    CHECK(fc_key_bounds_i64(10, starts, 6) == 4);
+    CHECK(fc_key_bounds_i64(INT64_MAX - 1, starts, 6) == 4);
+    CHECK(fc_key_bounds_i64(INT64_MAX, starts, 6) == 5);
+    static const u64 ustarts[] = { 0, 7, (u64)1 << 63 };
+    CHECK(fc_key_bounds_u64(6, ustarts, 3) == 0);
+    CHECK(fc_key_bounds_u64(7, ustarts, 3) == 1);
+    CHECK(fc_key_bounds_u64(((u64)1 << 63) - 1, ustarts, 3) == 1);
+    CHECK(fc_key_bounds_u64(UINT64_MAX, ustarts, 3) == 2);
+    CHECK(fc_key_bounds_i64(42, starts, 1) == 0);
+}
+
 /* find_last against a naive search, on random text over "ab" where
  * repeats (the hard case for KMP's table) are common. */
 static void test_find_last(void) {
@@ -952,6 +999,7 @@ int main(void) {
     RUN(test_maps);
     RUN(test_map_layout);
     RUN(test_split_join);
+    RUN(test_match_keys);
     RUN(test_find_last);
     RUN(test_strings);
     RUN(test_string_kinds);

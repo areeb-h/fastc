@@ -267,6 +267,42 @@ bool fc_str_eq(const FcStr *a, const FcStr *b) {
     return a->len == b->len && (a->len == 0 || memcmp(a->ptr, b->ptr, a->len) == 0);
 }
 
+i64 fc_str_key_find(const FcStr *s, const FcStrKey *slots, usize mask, usize probes, usize longest) {
+    if (s->len > longest) return -1;
+    /* FNV-1a from the length: the hash keyed.rs placed the keys by. */
+    u64 h = 0xcbf29ce484222325ull ^ (u64)s->len;
+    for (usize i = 0; i < s->len; i++) {
+        h ^= (unsigned char)s->ptr[i];
+        h *= 0x100000001b3ull;
+    }
+    usize at = (usize)h & mask;
+    for (usize q = 0; q < probes; q++) {
+        const FcStrKey *k = &slots[at];
+        if (k->region < 0) return -1;
+        if (k->len == s->len && (s->len == 0 || memcmp(k->ptr, s->ptr, s->len) == 0)) return k->region;
+        at = (at + 1) & mask;
+    }
+    return -1;
+}
+
+usize fc_key_bounds_i64(i64 x, const i64 *starts, usize n) {
+    usize lo = 0, hi = n;
+    while (hi - lo > 1) {
+        usize mid = lo + (hi - lo) / 2;
+        if (starts[mid] <= x) lo = mid; else hi = mid;
+    }
+    return lo;
+}
+
+usize fc_key_bounds_u64(u64 x, const u64 *starts, usize n) {
+    usize lo = 0, hi = n;
+    while (hi - lo > 1) {
+        usize mid = lo + (hi - lo) / 2;
+        if (starts[mid] <= x) lo = mid; else hi = mid;
+    }
+    return lo;
+}
+
 int fc_str_cmp(const FcStr *a, const FcStr *b) {
     usize n = a->len < b->len ? a->len : b->len;
     int c = n ? memcmp(a->ptr, b->ptr, n) : 0;

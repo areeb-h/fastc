@@ -4,7 +4,9 @@
 //! match ends, so names bound by patterns are borrowed views into it: an
 //! arm that reassigns the matched variable can't leave them dangling (an
 //! immutable variable is used as it is). Arms
-//! are tested in order; each one that runs jumps to the end label. `goto`
+//! are tested in order, except that a run of arms on literal keys (strings,
+//! integers and ranges, variants) is one dispatch on the value (keyed.rs)
+//! with the same order; each arm that runs jumps to the end label. `goto`
 //! rather than `break`, which would capture a `break` meant for a loop.
 
 use super::*;
@@ -40,78 +42,31 @@ impl Gen<'_> {
             self.line(format!("switch ({sn}.tag) {{"));
             self.switches += 1;
         }
-        for arm in arms {
-            let mut binds = Vec::new();
-            let test = self.pat_test(&arm.pat, &sn, &st, &mut binds);
-            self.line(match (&test, &arm.pat) {
-                (_, HPat::Variant { tag, .. }) if switched => format!("case {tag}u: {{"),
-                (Some(t), _) => format!("if ({}) {{", bare(t)),
-                (None, _) => "{".to_string(),
-            });
-            self.indent += 1;
-            for (local, path) in binds {
-                let n = self.names[local].clone();
-                self.line(format!("{} {n} = {path};", self.ctype(&self.local_tys[local])));
-                self.line(format!("(void){n};"));
+        if switched {
+            for arm in arms {
+                let mut binds = Vec::new();
+                self.pat_test(&arm.pat, &sn, &st, &mut binds);
+                let HPat::Variant { tag, .. } = &arm.pat else { unreachable!("a switched match has only variant arms") };
+                self.arm(arm, format!("case {tag}u: {{"), binds, ty, &result, &end);
             }
-            let guarded = match &arm.guard {
-                Some(g) => {
-                    let c = self.cond_value(g);
-                    self.line(format!("if ({}) {{", bare(&c)));
-                    self.indent += 1;
-                    true
-                }
-                None => false,
-            };
-            match &arm.body {
-                HArmBody::Expr(e) => {
-                    self.begin_frame();
-                    let v = self.expr(e);
-                    match &result {
-                        Some(r) => {
-                            let o = self.take(v, ty);
-                            self.line(format!("{r} = {o};"));
-                        }
-                        None if e.ty != Ty::Unit && !e.ty.needs_drop() => self.line(format!("(void)({});", v.c)),
-                        None => {}
+        } else {
+            // Runs of arms on literal keys are dispatched together
+            // (keyed.rs); every other arm is tested in turn.
+            for seg in keyed::segments(self.prog, &st, arms) {
+                match seg {
+                    keyed::Segment::Tested(i) => {
+                        let arm = &arms[i];
+                        let mut binds = Vec::new();
+                        let test = self.pat_test(&arm.pat, &sn, &st, &mut binds);
+                        let head = match &test {
+                            Some(t) => format!("if ({}) {{", bare(t)),
+                            None => "{".to_string(),
+                        };
+                        self.arm(arm, head, binds, ty, &result, &end);
                     }
-                    self.end_frame();
-                }
-                HArmBody::Block(b) => {
-                    self.indent -= 1;
-                    self.block(b, false);
-                    self.indent += 1;
-                }
-                // The statements, then the value while the block's locals
-                // are still live, then their release (ADR 0075).
-                HArmBody::Valued(b, e) => {
-                    self.scopes.push(Vec::new());
-                    for st in &b.stmts {
-                        self.stmt(st);
-                    }
-                    self.begin_frame();
-                    let v = self.expr(e);
-                    match &result {
-                        Some(r) => {
-                            let o = self.take(v, ty);
-                            self.line(format!("{r} = {o};"));
-                        }
-                        None if e.ty != Ty::Unit && !e.ty.needs_drop() => self.line(format!("(void)({});", v.c)),
-                        None => {}
-                    }
-                    self.end_frame();
-                    let depth = self.scopes.len() - 1;
-                    self.release_scopes_from(depth);
-                    self.scopes.pop();
+                    keyed::Segment::Keyed(run) => self.keyed_run(&run, arms, &sn, &st, ty, &result, &end),
                 }
             }
-            self.line(format!("goto {end};"));
-            if guarded {
-                self.indent -= 1;
-                self.line("}");
-            }
-            self.indent -= 1;
-            self.line("}");
         }
         if switched {
             // A lowered function value only holds a tag the lowering made,
@@ -145,6 +100,77 @@ impl Gen<'_> {
         }
     }
 
+    /// One arm: `head` opens its block (a test, or none), then its
+    /// bindings, its guard and its body, which jumps to `end`.
+    pub(crate) fn arm(&mut self, arm: &HArm, head: String, binds: Vec<(LocalId, String)>, ty: &Ty,
+        result: &Option<String>, end: &str) {
+        self.line(head);
+        self.indent += 1;
+        for (local, path) in binds {
+            let n = self.names[local].clone();
+            self.line(format!("{} {n} = {path};", self.ctype(&self.local_tys[local])));
+            self.line(format!("(void){n};"));
+        }
+        let guarded = match &arm.guard {
+            Some(g) => {
+                let c = self.cond_value(g);
+                self.line(format!("if ({}) {{", bare(&c)));
+                self.indent += 1;
+                true
+            }
+            None => false,
+        };
+        match &arm.body {
+            HArmBody::Expr(e) => {
+                self.begin_frame();
+                let v = self.expr(e);
+                match result {
+                    Some(r) => {
+                        let o = self.take(v, ty);
+                        self.line(format!("{r} = {o};"));
+                    }
+                    None if e.ty != Ty::Unit && !e.ty.needs_drop() => self.line(format!("(void)({});", v.c)),
+                    None => {}
+                }
+                self.end_frame();
+            }
+            HArmBody::Block(b) => {
+                self.indent -= 1;
+                self.block(b, false);
+                self.indent += 1;
+            }
+            // The statements, then the value while the block's locals
+            // are still live, then their release (ADR 0075).
+            HArmBody::Valued(b, e) => {
+                self.scopes.push(Vec::new());
+                for st in &b.stmts {
+                    self.stmt(st);
+                }
+                self.begin_frame();
+                let v = self.expr(e);
+                match result {
+                    Some(r) => {
+                        let o = self.take(v, ty);
+                        self.line(format!("{r} = {o};"));
+                    }
+                    None if e.ty != Ty::Unit && !e.ty.needs_drop() => self.line(format!("(void)({});", v.c)),
+                    None => {}
+                }
+                self.end_frame();
+                let depth = self.scopes.len() - 1;
+                self.release_scopes_from(depth);
+                self.scopes.pop();
+            }
+        }
+        self.line(format!("goto {end};"));
+        if guarded {
+            self.indent -= 1;
+            self.line("}");
+        }
+        self.indent -= 1;
+        self.line("}");
+    }
+
     /// `value` held for a `match` or `if let`: a temporary owning it, in a
     /// new scope that the caller pops. An immutable local can't change
     /// meanwhile, so it is used directly.
@@ -167,7 +193,7 @@ impl Gen<'_> {
 
     /// The C condition under which `p` matches the value at `path` (`None`:
     /// always), collecting the names it binds as (local, C path).
-    fn pat_test(&mut self, p: &HPat, path: &str, ty: &Ty, binds: &mut Vec<(LocalId, String)>) -> Option<String> {
+    pub(crate) fn pat_test(&mut self, p: &HPat, path: &str, ty: &Ty, binds: &mut Vec<(LocalId, String)>) -> Option<String> {
         match p {
             HPat::Wild => None,
             HPat::Bind(local) => {

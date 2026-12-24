@@ -1,0 +1,22 @@
+checked alpha
+checked alpha
+seen alpha: alpha after a sleep
+checked beta
+seen beta: beta after a sleep
+seen gamma: gamma
+seen delta: delta
+seen : empty
+checked zeta
+seen zeta: zeta
+checked omega-long
+seen omega-long: long
+checked x
+seen x: other
+0
+checked small 3
+1
+checked small 4
+2
+10
+-5
+-1
