@@ -636,10 +636,13 @@ bool   fc_pair_distance(const FcArr *a, i64 n, i64 lo, i64 hi, i64 *total);
 void   fc_arr_reserve_range(FcArr **slot, i64 start, i64 end, bool inclusive);
 void   fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive);
 /* Push with an inline fast path when the array is unshared and has room. */
+/* The value is computed first, before the array is read, so an operand that
+ * reads the same array (`xs.push(xs.sum())`) sees it as it was. */
 #define FC_ARR_PUSH(slot, T, v) do { \
+    T fc_t_ = (v); \
     FcArr *fc_a_ = *(slot); \
-    if (fc_a_->h.rc == 1 && fc_a_->len < fc_a_->cap && !FC_BORROWED(fc_a_)) ((T *)fc_a_->data)[fc_a_->len++] = (v); \
-    else { T fc_t_ = (v); fc_arr_push((slot), &fc_t_); } \
+    if (fc_a_->h.rc == 1 && fc_a_->len < fc_a_->cap && !FC_BORROWED(fc_a_)) { ((T *)fc_a_->data)[fc_a_->len] = fc_t_; fc_a_->len++; } \
+    else fc_arr_push((slot), &fc_t_); \
 } while (0)
 void   fc_arr_pop(FcArr **slot, void *out, const char *f, int l);
 /* Keeps the first n elements, releasing the rest; panics when n < 0. */

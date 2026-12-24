@@ -1,0 +1,27 @@
+# A value pushed onto an array is computed before the push, so an operand
+# that reads the same array sees it as it was, with and without spare room.
+type Box(xs: [int])
+
+fn main() {
+    mut b = [1, 2, 3, 4]
+    b.push(13)
+    b.push(b.sum())
+    b.push(b.count())
+    print(b)
+    mut f = [0.5, 1.5]
+    f.push(2.0)
+    f.push(f.sum())
+    print(f)
+    mut r = Box(xs: [5, 6])
+    r.xs.push(1)
+    r.xs.push(r.xs.sum())
+    print(r.xs)
+    mut aa = [[1, 2], [3]]
+    aa[0].push(4)
+    aa[0].push(aa[0].sum() + aa[1].sum())
+    print(aa)
+    mut m = {"k": [7]}
+    m["k"].push(8)
+    m["k"].push(m["k"].sum())
+    print(m["k"])
+}
