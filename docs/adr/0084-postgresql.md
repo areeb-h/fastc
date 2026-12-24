@@ -177,7 +177,8 @@ fastc check                        # offline, against db/ledger.lock
 
 - **`postgres.connect(database: "ledger", url: Secret[str])`.** The URL
   is a `Secret` and is never logged. Its options are checked: `sslmode`
-  must be `verify-full` unless the host is a Unix socket or `localhost`,
+  must be `verify-full` unless the host is a Unix socket, `localhost` or a
+  loopback address (PG1 as built says how each is judged),
   and that exception is stated by `insecure_local: true`.
 - **A pool per worker process, bounded.**
 
