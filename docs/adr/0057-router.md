@@ -211,7 +211,16 @@ ok.cookie("session", token, max_age: 3600)
   in any header value or a name that isn't a token is (RFC 9110,
   section 5.5), and a `304` is never
   made from it. Text from elsewhere goes in a cookie encoded, as
-  base64url or percent-encoding.
+  base64url or percent-encoding. (Amended 2026-12-24.) A header the
+  server writes itself, `content-length`, `transfer-encoding`,
+  `connection`, `keep-alive`, `upgrade`, `te` or `trailer`, can't be
+  sent either, and the access log gives the 500 actually sent.
+- `redirect(location)` (amended 2026-12-24) takes a path on this site,
+  as `html.local_url` checks: one `/` first, not `//`, and no
+  backslash, space or control character. Any other location is
+  answered 500, so a target read from the request (`?next=…`) can't
+  send the browser elsewhere. `redirect(url, external: true)` allows
+  another site; an application checks such a URL against its own list.
 - `.etag(tag)` sets `ETag`. On `GET` and `HEAD`, a request whose
   `If-None-Match` lists it gets `304` without the body.
 - A `file` response answers `Range` requests with `206`, and gets
@@ -434,7 +443,13 @@ Slice 3, implemented 2026-12-12: responses (2c), browser protections
 - `files("/static", "public")` is a route for `GET /static/…`. The path
   after the prefix may not climb out of the folder, have an empty
   segment or name a hidden file (404). Its prefix clashes with any
-  route under it.
+  route under it. (Amended 2026-12-24: each name below the folder is
+  opened in the one before it without following a symbolic link, and
+  only a regular file is served, read from the descriptor opened, so
+  a link out of the folder, a FIFO or a device is 404 however the
+  folder changes meanwhile.) Query parameters aren't confined as path
+  parameters are: they are the client's text, and a file path built
+  from one is the application's to check.
 - `same_origin()` and `cors(origins, credentials)` are table functions.
   Their rules ride in each route's specs, so `handle` applies them with
   the route. CORS is applied to every route on a path that has a rule.

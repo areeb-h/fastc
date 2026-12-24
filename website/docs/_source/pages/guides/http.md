@@ -29,9 +29,9 @@ Run it with `fastc run todo_api.fc --port 8080 --db todos.db`; it serves until S
 
 ## Responses
 
-`text(status, s)`, `json(status, value)`, `created("/tasks/7")`, `redirect(path)` (303), `problem(409, "Title taken", detail: …)` (RFC 9457 problem details), `file("static/app.css")`, and `files("/static", "public")`, a route serving a folder with ranges. Chain `.header(name, value)`, `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it).
+`text(status, s)`, `json(status, value)`, `created("/tasks/7")`, `redirect(path)` (303; a path on this site only, else 500, and `redirect(url, external: true)` for another site), `problem(409, "Title taken", detail: …)` (RFC 9457 problem details), `file("static/app.css")`, and `files("/static", "public")`, a route serving a folder with ranges. Chain `.header(name, value)`, `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it).
 
-A path parameter that could climb (`..`, a leading `/`, a `\`) is answered 404, so `file("public/{name}")` stays in `public`. A response header that can't be sent is answered 500.
+A path parameter that could climb (`..`, a leading `/`, a `\`) is answered 404, so `file("public/{name}")` stays in `public`; `files` also answers 404 for a symbolic link or anything but a regular file. A query parameter isn't confined: it is the client's text (`?name=../secret` gives `"../secret"`), so don't build a file path from one; take a path parameter, or check that `fs.canonical(path)` starts with the folder's canonical path and `/`. A response header that can't be sent (a control character other than tab, or a name the server writes itself, such as `content-length`, `transfer-encoding` or `connection`) is answered 500.
 
 ## Route tests
 

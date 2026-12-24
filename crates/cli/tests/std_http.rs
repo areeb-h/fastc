@@ -50,6 +50,11 @@ fn start(name: &str) -> Server {
 /// Builds and runs `source` in its own folder, which is its working
 /// directory.
 fn start_source(name: &str, source: &str) -> Server {
+    start_with(name, source, false)
+}
+
+/// As `start_source`, with its log lines, as JSON, on a pipe when `logged`.
+fn start_with(name: &str, source: &str, logged: bool) -> Server {
     let dir = std::env::temp_dir().join(format!("fastc-std-http-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (src, bin) = (dir.join("app.fc"), dir.join("app"));
@@ -58,7 +63,12 @@ fn start_source(name: &str, source: &str) -> Server {
         .arg("build").arg(&src).arg("-o").arg(&bin).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let child = Command::new(&bin).current_dir(&dir).env("PORT", port.to_string()).stdout(Stdio::null()).spawn().unwrap();
+    let mut cmd = Command::new(&bin);
+    cmd.current_dir(&dir).env("PORT", port.to_string()).stdout(Stdio::null());
+    if logged {
+        cmd.env_remove("FASTC_LOG").env("FASTC_LOG_FORMAT", "json").stderr(Stdio::piped());
+    }
+    let child = cmd.spawn().unwrap();
     let server = Server { child, port, dir };
     let deadline = Instant::now() + Duration::from_secs(10);
     while TcpStream::connect(("127.0.0.1", port)).is_err() {
@@ -733,4 +743,153 @@ fn a_panicking_request_is_answered_500_before_the_process_ends() {
     assert!(!answer.contains(" 500 "), "{answer:?}");
     assert_eq!(child.wait().unwrap().code(), Some(101));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// HTTP/1.1 requires one `Host` header (RFC 9112, section 3.2); HTTP/1.0
+/// may leave it out, but not send two. A few empty lines before a request
+/// are skipped, and no more.
+#[test]
+fn requests_need_one_host_and_few_empty_lines_before_them() {
+    let server = start("host");
+    let out = exchange(server.port, b"GET /hello HTTP/1.1\r\nConnection: close\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{out}");
+    let out = exchange(server.port, b"GET /hello HTTP/1.1\r\nHost: a\r\nHost: b\r\nConnection: close\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{out}");
+    let out = exchange(server.port, b"GET /hello HTTP/1.0\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.ends_with("hi ?"), "{out}");
+    let out = exchange(server.port, b"\r\n\r\nGET /hello HTTP/1.1\r\nHost: e\r\nConnection: close\r\n\r\n");
+    assert!(out.ends_with("hi e"), "{out}");
+    let out = exchange(server.port, "\r\n".repeat(64).as_bytes());
+    assert!(out.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{out}");
+}
+
+/// Every `Connection` header counts: `close` in a later one closes the
+/// connection, and what follows on it isn't answered.
+#[test]
+fn close_in_any_connection_header_closes() {
+    let server = start("connections");
+    let out = exchange(
+        server.port,
+        b"GET /hello HTTP/1.1\r\nHost: a\r\nConnection: keep-alive\r\nConnection: close\r\n\r\nGET /hello HTTP/1.1\r\nHost: b\r\n\r\n",
+    );
+    assert!(out.contains("connection: close\r\n") && out.ends_with("hi a") && !out.contains("hi b"), "{out}");
+}
+
+/// `Expect: 100-continue` (RFC 9110, section 10.1.1): the client is told
+/// to send the body once the head has arrived; a request refused anyway
+/// is answered at once, and any other expectation gets 417.
+#[test]
+fn expect_100_continue_is_answered_before_the_body() {
+    let server = start("expect");
+    let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(b"POST /echo HTTP/1.1\r\nHost: e\r\nExpect: 100-continue\r\nContent-Length: 4\r\nConnection: close\r\n\r\n").unwrap();
+    let mut first = Vec::new();
+    let mut buf = [0u8; 256];
+    while !first.ends_with(b"\r\n\r\n") {
+        let n = s.read(&mut buf).expect("100 Continue never arrived");
+        assert!(n > 0, "closed: {}", String::from_utf8_lossy(&first));
+        first.extend_from_slice(&buf[..n]);
+    }
+    assert_eq!(String::from_utf8_lossy(&first), "HTTP/1.1 100 Continue\r\n\r\n");
+    s.write_all(b"ping").unwrap();
+    let mut rest = Vec::new();
+    let _ = s.read_to_end(&mut rest);
+    let rest = String::from_utf8_lossy(&rest);
+    assert!(rest.starts_with("HTTP/1.1 201 Created\r\n") && rest.ends_with("ping"), "{rest}");
+    let out = exchange(server.port, b"POST /echo HTTP/1.1\r\nHost: e\r\nExpect: 100-continue\r\nContent-Length: 2000000\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 413 Content Too Large\r\n"), "{out}");
+    let out = exchange(server.port, b"POST /echo HTTP/1.1\r\nHost: e\r\nExpect: something\r\nContent-Length: 4\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 417 Expectation Failed\r\n"), "{out}");
+}
+
+/// `content-length`, `transfer-encoding`, `connection` and the other
+/// headers the server writes itself can't come from a handler, in any
+/// case: such a response is answered 500, and logged as 500.
+#[test]
+fn headers_the_server_writes_are_answered_500_and_logged_so() {
+    let mut server = start_with("owned-headers", r#"import std.http.{Request, Response, Route, get, serve, text}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+type Oops(code: int)
+
+fn named(db: str, n: str) -> Response = text(200, "ok").header(n, "0")
+fn upper(db: str) -> Response = Response(status: 200, headers: [("Content-Length", "0")], body: "ok".bytes())
+fn routes() -> [Route[str, Oops]] = [get("/named", named), get("/upper", upper)]
+fn open() -> str fails Oops = "db"
+fn refuse(e: Oops) -> Response = text(500, "")
+
+fn main() {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    at = (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+    serve(routes(), open, refuse, port: at, workers: 1, address: "127.0.0.1") catch e => panic("serve: {e}")
+}
+"#, true);
+    let get = |path: &str| exchange(server.port, format!("GET {path} HTTP/1.1\r\nHost: c\r\nConnection: close\r\n\r\n").as_bytes());
+    let out = get("/named?n=x-fine");
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.contains("x-fine: 0\r\n"), "{out}");
+    for path in ["/named?n=content-length", "/named?n=Transfer-Encoding", "/named?n=connection", "/named?n=keep-alive",
+        "/named?n=upgrade", "/named?n=te", "/named?n=trailer", "/upper"] {
+        let out = get(path);
+        assert!(out.starts_with("HTTP/1.1 500 Internal Server Error\r\n"), "{path}: {out}");
+        assert_eq!(out.to_ascii_lowercase().matches("content-length").count(), 1, "{path}: {out}");
+        assert!(!out.contains(": 0\r\n") && !out.to_ascii_lowercase().contains("transfer-encoding"), "{path}: {out}");
+    }
+    let _ = server.child.kill();
+    let mut log = String::new();
+    server.child.stderr.take().unwrap().read_to_string(&mut log).unwrap();
+    let access: Vec<&str> = log.lines().filter(|l| l.contains("\"http.request\"")).collect();
+    assert_eq!(access.len(), 9, "{log}");
+    assert_eq!(access.iter().filter(|l| l.contains("\"status\":500")).count(), 8, "{log}");
+}
+
+/// `files` serves regular files under its folder only: a symbolic link,
+/// out of the folder or not, and a FIFO are 404, and the server goes on.
+#[test]
+fn files_serves_regular_files_under_its_folder_only() {
+    let server = start_source("files-links", r#"import std.http.{Response, Route, files, serve, text}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+type Oops(code: int)
+
+fn routes() -> [Route[str, Oops]] = [files("/s", "pub")]
+fn open() -> str fails Oops = "db"
+fn refuse(e: Oops) -> Response = text(500, "")
+
+fn main() {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    at = (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+    serve(routes(), open, refuse, port: at, workers: 1, address: "127.0.0.1") catch e => panic("serve: {e}")
+}
+"#);
+    let pub_dir = server.dir.join("pub");
+    std::fs::create_dir_all(pub_dir.join("sub")).unwrap();
+    std::fs::write(pub_dir.join("a.txt"), "inside").unwrap();
+    std::fs::write(pub_dir.join("sub/b.txt"), "deeper").unwrap();
+    std::fs::write(server.dir.join("outside.txt"), "outside").unwrap();
+    std::os::unix::fs::symlink("../outside.txt", pub_dir.join("out.txt")).unwrap();
+    std::os::unix::fs::symlink("a.txt", pub_dir.join("same.txt")).unwrap();
+    std::os::unix::fs::symlink("..", pub_dir.join("up")).unwrap();
+    let fifo = Command::new("mkfifo").arg(pub_dir.join("pipe.txt")).status();
+    let get = |path: &str| exchange(server.port, format!("GET {path} HTTP/1.1\r\nHost: c\r\nConnection: close\r\n\r\n").as_bytes());
+    let out = get("/s/a.txt");
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.ends_with("inside"), "{out}");
+    let out = get("/s/sub/b.txt");
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.ends_with("deeper"), "{out}");
+    for path in ["/s/out.txt", "/s/same.txt", "/s/up/outside.txt", "/s/sub", "/s/missing.txt"] {
+        let out = get(path);
+        assert!(out.starts_with("HTTP/1.1 404 Not Found\r\n") && !out.contains("outside"), "{path}: {out}");
+    }
+    if fifo.map(|s| s.success()).unwrap_or(false) {
+        let out = get("/s/pipe.txt");
+        assert!(out.starts_with("HTTP/1.1 404 Not Found\r\n"), "{out}");
+    }
+    let out = get("/s/a.txt");
+    assert!(out.ends_with("inside"), "{out}");
 }

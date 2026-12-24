@@ -2,6 +2,7 @@
  * clock, for timeouts and the Date header, and the worker processes of
  * serve_workers (ADR 0048). */
 #include <errno.h>
+#include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -70,6 +71,8 @@ static inline __attribute__((unused)) void fastc_http_date(void *buf, size_t n) 
 #define FASTC_HTTP_HEAD_LIMIT 16384
 #define FASTC_HTTP_HEADER_LIMIT 100
 #define FASTC_HTTP_BODY_LIMIT 1048576
+/* Empty lines skipped before a request line. */
+#define FASTC_HTTP_BLANK_LIMIT 4
 /* Bytes of requests read but not yet answered, and of answers not yet
  * sent, that one worker holds for all its connections together. A
  * connection with more to read once they are reached is answered 503
@@ -89,6 +92,8 @@ static struct {
     size_t head_end, body_start, body_end;
     bool close;
     bool http10; /* an HTTP/1.0 request, which must be told it may keep the connection */
+    bool expects; /* an HTTP/1.1 request with Expect: 100-continue */
+    bool awaits; /* such a request whose head is read, and none of its body */
 } fastc_http_req __attribute__((unused));
 
 /* The head copied out with a NUL after it, for fastc to read as a cstr. */
@@ -131,13 +136,14 @@ static inline __attribute__((unused)) bool fastc_http_ows(unsigned char b) {
     return b == ' ' || b == '\t';
 }
 
-/* Whether the first Connection header asks to close: HTTP/1.0 closes
- * unless it lists keep-alive, HTTP/1.1 closes when it lists close. */
+/* Whether the Connection headers ask to close: HTTP/1.0 closes unless
+ * one lists keep-alive, and either version closes when one lists close.
+ * Every Connection header counts, as one list (RFC 9110, section 5.3). */
 static inline __attribute__((unused)) bool fastc_http_closes(const unsigned char *d, bool http10) {
+    bool close = false, keep = false;
     for (int k = 0; k < fastc_http_req.headers; k++) {
         FastcHttpSpan name = fastc_http_req.piece[3 + 2 * k], value = fastc_http_req.piece[4 + 2 * k];
         if (!fastc_http_is(d + name.start, name.end - name.start, "connection")) continue;
-        bool listed = false;
         size_t at = value.start;
         while (at <= value.end) {
             size_t stop = at;
@@ -145,12 +151,12 @@ static inline __attribute__((unused)) bool fastc_http_closes(const unsigned char
             size_t a = at, b = stop;
             while (a < b && fastc_http_ows(d[a])) a++;
             while (b > a && fastc_http_ows(d[b - 1])) b--;
-            if (http10 ? fastc_http_is(d + a, b - a, "keep-alive") : fastc_http_is(d + a, b - a, "close")) listed = true;
+            if (fastc_http_is(d + a, b - a, "close")) close = true;
+            if (fastc_http_is(d + a, b - a, "keep-alive")) keep = true;
             at = stop + 1;
         }
-        return http10 ? !listed : listed;
     }
-    return http10;
+    return close || (http10 && !keep);
 }
 
 /* Whether each worker has started reading requests, in memory the
@@ -174,9 +180,15 @@ static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, 
     if (fastc_http_slot >= 0) fastc_http_ready[fastc_http_slot] = 1;
     fastc_http_req.headers = 0;
     fastc_http_req.http10 = false;
-    /* Blank lines before a request are skipped (section 2.2). */
+    fastc_http_req.expects = false;
+    fastc_http_req.awaits = false;
+    /* A few blank lines before a request are skipped (section 2.2);
+     * more are refused. */
     size_t start = 0;
-    while (start + 1 < n && d[start] == '\r' && d[start + 1] == '\n') start += 2;
+    while (start + 1 < n && d[start] == '\r' && d[start + 1] == '\n') {
+        if (start == 2 * FASTC_HTTP_BLANK_LIMIT) return -400;
+        start += 2;
+    }
     /* The head ends at the first empty line; a bare LF is refused, so
      * every line below ends in CRLF. */
     size_t limit = start + FASTC_HTTP_HEAD_LIMIT, end = 0, i = start;
@@ -281,8 +293,27 @@ static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, 
         }
     }
     if (length > FASTC_HTTP_BODY_LIMIT) return -413;
+    /* One Host header, which HTTP/1.1 requires (RFC 9112, section 3.2),
+     * and no expectation but 100-continue, which HTTP/1.0 ignores (RFC
+     * 9110, section 10.1.1). */
+    int hosts = 0;
+    for (int k = 0; k < fastc_http_req.headers; k++) {
+        FastcHttpSpan name = fastc_http_req.piece[3 + 2 * k], value = fastc_http_req.piece[4 + 2 * k];
+        const unsigned char *nm = d + name.start;
+        size_t nl = name.end - name.start;
+        if (fastc_http_is(nm, nl, "host")) hosts++;
+        if (!http10 && fastc_http_is(nm, nl, "expect")) {
+            if (!fastc_http_is(d + value.start, value.end - value.start, "100-continue") || fastc_http_req.expects)
+                return -417;
+            fastc_http_req.expects = true;
+        }
+    }
+    if (hosts > 1 || (hosts == 0 && !http10)) return -400;
     size_t framed = length < 0 ? 0 : (size_t)length, body = end + 4;
-    if (n - body < framed) return 0;
+    if (n - body < framed) {
+        fastc_http_req.awaits = fastc_http_req.expects && n == body;
+        return 0;
+    }
     fastc_http_req.head_end = end;
     fastc_http_req.body_start = body;
     fastc_http_req.body_end = body + framed;
@@ -328,6 +359,12 @@ static inline __attribute__((unused)) int64_t fastc_http_body_start(void) {
 
 static inline __attribute__((unused)) int64_t fastc_http_body_end(void) {
     return (int64_t)fastc_http_req.body_end;
+}
+
+/* Whether the last scan found a whole head expecting 100-continue and
+ * none of its body yet: the client waits for 100 Continue to send it. */
+static inline __attribute__((unused)) bool fastc_http_awaits(void) {
+    return fastc_http_req.awaits;
 }
 
 static inline __attribute__((unused)) bool fastc_http_close(void) {
@@ -394,15 +431,27 @@ static inline __attribute__((unused)) int64_t fastc_http_max_connections(void) {
  * its headers can't be sent (a control character, often from the
  * request). The header's value is not written: it may be the client's. */
 static inline __attribute__((unused)) void fastc_http_unsendable(void) {
-    static const char line[] = "std.http: a response header can't be sent (a control character in it, or a cookie whose name or text a Set-Cookie line can't hold), so the answer is 500\n";
+    static const char line[] = "std.http: a response header can't be sent (a control character in it, a name the server writes itself such as content-length or connection, or a cookie whose name or text a Set-Cookie line can't hold), so the answer is 500\n";
     ssize_t ignored = write(2, line, sizeof line - 1);
     (void)ignored;
 }
 
-/* Adds a header line; false, adding nothing, if it can't be sent. */
+/* Whether `name` is a header the server writes itself, framing the
+ * response and managing the connection (RFC 9112, sections 6 and 9;
+ * RFC 9110, section 7.6.1): one a handler adds could contradict it. */
+static inline __attribute__((unused)) bool fastc_http_server_owned(const unsigned char *p, size_t n) {
+    return fastc_http_is(p, n, "content-length") || fastc_http_is(p, n, "transfer-encoding") ||
+           fastc_http_is(p, n, "connection") || fastc_http_is(p, n, "keep-alive") ||
+           fastc_http_is(p, n, "upgrade") || fastc_http_is(p, n, "te") || fastc_http_is(p, n, "trailer");
+}
+
+/* Adds a header line; false, adding nothing, if it can't be sent: a name
+ * that isn't a token or is one the server writes, or a value with a
+ * control character. */
 static inline __attribute__((unused)) bool fastc_http_header(const char *name, const char *value) {
     size_t nl = strlen(name), vl = strlen(value);
     if (!fastc_http_token((const unsigned char *)name, nl)) return false;
+    if (fastc_http_server_owned((const unsigned char *)name, nl)) return false;
     /* A field value holds no control character but HTAB (RFC 9110,
      * section 5.5). */
     for (size_t i = 0; i < vl; i++) {
@@ -478,6 +527,7 @@ static inline __attribute__((unused)) const char *fastc_http_reason(int status) 
     case 413: return "Content Too Large";
     case 415: return "Unsupported Media Type";
     case 416: return "Range Not Satisfiable";
+    case 417: return "Expectation Failed";
     case 422: return "Unprocessable Content";
     case 429: return "Too Many Requests";
     case 431: return "Request Header Fields Too Large";
@@ -710,26 +760,79 @@ static inline __attribute__((unused)) void fastc_http_worker_exit(int code) {
     _exit(code);
 }
 
-/* A regular file's size in bytes, or -1 when there's no such file. */
-static inline __attribute__((unused)) int64_t fastc_http_file_size(const char *path) {
+/* `fd` if it is open on a regular file, or -1, closing it: a FIFO or a
+ * device is never read, as it could block the worker. */
+static inline __attribute__((unused)) int fastc_http_regular(int fd) {
     struct stat st;
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
-    return (int64_t)st.st_size;
+    if (fd < 0) return -1;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
 }
 
-/* When a file last changed, in seconds since 1970, or 0. */
-static inline __attribute__((unused)) int64_t fastc_http_file_mtime(const char *path) {
-    struct stat st;
-    return stat(path, &st) == 0 ? (int64_t)st.st_mtime : 0;
+/* The regular file at `path` opened for reading, or -1. Opening doesn't
+ * wait, whatever is at the path. */
+static inline __attribute__((unused)) int fastc_http_open_file(const char *path) {
+    return fastc_http_regular(open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
 }
 
-/* Reads exactly `n` bytes of the file into `buf`: false when it can't. */
-static inline __attribute__((unused)) bool fastc_http_read_file(const char *path, void *buf, size_t n) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return false;
-    size_t got = n ? fread(buf, 1, n, f) : 0;
-    fclose(f);
-    return got == n;
+/* The regular file at `rest`, names split by `/`, under folder `dir`,
+ * opened for reading, or -1. Each name is opened in the folder before it
+ * without following a symbolic link, so the file is under `dir` however
+ * the folder changes meanwhile; `dir` itself may be a link. */
+static inline __attribute__((unused)) int fastc_http_open_under(const char *dir, const char *rest) {
+    int at = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (at < 0) return -1;
+    char name[256];
+    const char *p = rest;
+    for (;;) {
+        const char *slash = strchr(p, '/');
+        size_t n = slash ? (size_t)(slash - p) : strlen(p);
+        bool dots = n <= 2 && p[0] == '.' && (n == 1 || p[1] == '.');
+        if (n == 0 || n >= sizeof name || dots) {
+            close(at);
+            return -1;
+        }
+        memcpy(name, p, n);
+        name[n] = '\0';
+        int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY | (slash ? O_DIRECTORY : 0);
+        int next = openat(at, name, flags);
+        close(at);
+        if (next < 0) return -1;
+        if (!slash) return fastc_http_regular(next);
+        at = next;
+        p = slash + 1;
+    }
+}
+
+/* The size in bytes of the file open on `fd`, or -1. */
+static inline __attribute__((unused)) int64_t fastc_http_fd_size(int fd) {
+    struct stat st;
+    return fstat(fd, &st) == 0 ? (int64_t)st.st_size : -1;
+}
+
+/* When the file open on `fd` last changed, in seconds since 1970, or 0. */
+static inline __attribute__((unused)) int64_t fastc_http_fd_mtime(int fd) {
+    struct stat st;
+    return fstat(fd, &st) == 0 ? (int64_t)st.st_mtime : 0;
+}
+
+/* Reads exactly the first `n` bytes of the file open on `fd` into `buf`:
+ * false when it can't, as when the file shrank. */
+static inline __attribute__((unused)) bool fastc_http_read_fd(int fd, void *buf, size_t n) {
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = pread(fd, (char *)buf + got, n - got, (off_t)got);
+        if (r > 0) got += (size_t)r;
+        else if (!(r < 0 && errno == EINTR)) return false;
+    }
+    return true;
+}
+
+static inline __attribute__((unused)) void fastc_http_close_fd(int fd) {
+    if (fd >= 0) close(fd);
 }
 
 static inline __attribute__((unused)) int fastc_http_hex_digit(unsigned char b) {

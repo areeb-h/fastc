@@ -32,6 +32,7 @@ extern "time.h" {
     fn fastc_http_body_start() -> i64
     fn fastc_http_body_end() -> i64
     fn fastc_http_close() -> bool
+    fn fastc_http_awaits() -> bool
     fn fastc_http_begin(status: c_int, reason: cstr, body: i64, close: bool)
     fn fastc_http_header(name: cstr, value: cstr) -> bool
     fn fastc_http_unsendable()
@@ -47,10 +48,13 @@ extern "time.h" {
     fn fastc_net_group_join(slot: c_int) -> c_int
     fn fastc_net_group_close()
     fn fastc_net_group_held() -> c_int
-    fn fastc_http_file_size(path: cstr) -> i64
-    fn fastc_http_file_mtime(path: cstr) -> i64
+    fn fastc_http_open_file(path: cstr) -> c_int
+    fn fastc_http_open_under(dir: cstr, rest: cstr) -> c_int
+    fn fastc_http_fd_size(fd: c_int) -> i64
+    fn fastc_http_fd_mtime(fd: c_int) -> i64
+    fn fastc_http_read_fd(fd: c_int, buf: mut [byte]) -> bool
+    fn fastc_http_close_fd(fd: c_int)
     fn fastc_http_date_of(when: i64, buf: mut [byte])
-    fn fastc_http_read_file(path: cstr, buf: mut [byte]) -> bool
     fn fastc_http_reason(status: c_int) -> cstr
     fn fastc_http_percent_decode(s: [byte], plus: bool, out: mut [byte]) -> i64
     fn fastc_http_content_type(path: cstr) -> cstr
@@ -931,6 +935,7 @@ fn pump(
             return (c, 0, -1)
         }
     }
+    mut arrived = false
     if readable and not c.closing and c.output.count() <= output_limit() {
         mut reading = true
         while reading and c.input.count() <= head_limit() + body_limit() {
@@ -961,6 +966,7 @@ fn pump(
                     c.input = joined_all(c.input, bytes)
                     c.input_root = 0
                     c.last_ms = now
+                    arrived = true
                     # A short read emptied the socket; the poller says
                     # when more arrives.
                     reading = bytes.count() == read_size()
@@ -1030,6 +1036,13 @@ fn pump(
                 fastc_http_panic_disarm()
             }
             Incomplete => {
+                # A head that just arrived expecting 100-continue, its
+                # body not sent: the client is told to send it (RFC 9110,
+                # section 10.1.1). One refused is answered without it.
+                if arrived and fastc_http_awaits() {
+                    c.output = joined_all(c.output, "HTTP/1.1 100 Continue\r\n\r\n".bytes())
+                    c.output_root = 0
+                }
                 parsing = false
             }
             Invalid(status) => {
@@ -1120,7 +1133,11 @@ export builtin type AuthError = Unauthorized | Forbidden(reason: str)
 # checks the pattern against the handler's parameters and makes the route
 # with an adapter reading each from the request (ADR 0057, section 2a).
 # Called without the compiler's check, as from a function value, the
-# handler is the adapter itself.
+# handler is the adapter itself. A path parameter that could climb out of
+# a folder is answered 404 (see `params_of`); a query parameter is the
+# client's text as it is (`?name=../x` gives "../x"), so a file path is
+# never built from one: take a path parameter, or check
+# `fs.canonical(path)` starts with the folder's own and a `/`.
 export builtin fn get[S, E](
     pattern: str,
     handler: fn(S, Request, [str]) -> Response fails E
@@ -1154,7 +1171,9 @@ export builtin fn query[S, E](
 
 # `GET prefix/…` answered with the file under `dir`, written
 # `files("/static", "public")`: the compiler supplies `run`, which serves
-# it. A path climbing out of `dir` or naming a hidden file is 404.
+# it. A path climbing out of `dir`, by `..` or a symbolic link, naming a
+# hidden file, or naming anything but a regular file (a folder, a FIFO) is
+# 404.
 export builtin fn files[S, E](
     prefix: str,
     dir: str,
@@ -1450,7 +1469,7 @@ export fn handle[S, E](
 # asks for when it accepts ranges, 416 when none of them exist.
 fn conditional(r: Request, res: Response) -> Response {
     # One that can't be sent stays as it is, to be answered 500.
-    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") or not res.headers.all(h => token(h.0) and sendable(h.1)) {
+    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") or not sendable_headers(res) {
         return res
     }
     if let tag = response_header(res, "etag") {
@@ -1563,7 +1582,9 @@ fn worker[S, E](
 fn served[S, E](routes: [Route[S, E]], s: S, errors: fn(E) -> Response, r: Request) -> Response {
     started = fastc_http_now_us()
     fastc_log_request_begin(r.header("traceparent") catch "")
-    res = handle(routes, s, errors, r)
+    handled = handle(routes, s, errors, r)
+    # One that can't be sent is answered 500, and logged as it is sent.
+    res = if sendable_headers(handled) then handled else unsendable()
     status = res.status
     bytes = res.body.count()
     duration_us = fastc_http_now_us() - started
@@ -1599,7 +1620,8 @@ fn match_rank(pattern: [str], parts: [str]) -> str {
 # `/`), the decoded segments joined by `/` for `*`. A decoded value that
 # could climb out of where a handler puts it (see `confined`) is passed
 # on as "/", which `handle` answers 404, as `files` answers a path that
-# climbs, so `file("public/{name}")` stays in `public`.
+# climbs, so `file("public/{name}")` stays in `public`. Query
+# parameters aren't checked so: they are the client's text.
 fn params_of(pattern: [str], parts: [str]) -> [str] {
     mut ps: [str] = []
     for (i, seg) in pattern.enumerate() {
@@ -1793,6 +1815,24 @@ fn flag(on: bool, text: str) -> str = if on then text else ""
 # (RFC 9110, section 5.5), as `fastc_http_header` checks.
 fn sendable(value: str) -> bool = not value.bytes().any(c => c < 32 and c != '\t' or c == 127)
 
+# Whether every header of `res` can be sent, as `fastc_http_header`
+# checks: a token for a name, not one the server writes itself, and a
+# value with no control character but HTAB.
+fn sendable_headers(res: Response) -> bool =
+    res.headers.all(h => token(h.0) and not server_owned(h.0) and sendable(h.1))
+
+# Headers the server writes itself, framing the response and managing
+# the connection: one from a handler could contradict them.
+fn server_owned(name: str) -> bool = [
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "upgrade",
+    "te",
+    "trailer"
+].contains(name.ascii_lower())
+
 # A token (RFC 9110 section 5.6.2), as a header's or a cookie's name:
 # no `=`, `;`, space or control character, as `fastc_http_token` checks.
 fn token(name: str) -> bool {
@@ -1839,21 +1879,40 @@ export fn etag(res: Response, tag: str) -> Response = res.header("etag", "\"{tag
 
 # The file at `path`, typed by its extension, with `ETag` and
 # `Last-Modified` from its size and time, answering `Range` requests; 404
-# when there's no such file.
+# when there's no such regular file.
 export fn file(path: str) -> Response {
     # C stops reading a path at NUL: no file is named by one.
     if path.contains("\0") {
         return problem(404, "Not Found", detail: "no such file")
     }
-    size = fastc_http_file_size(path).to(int)
-    if size < 0 {
+    opened(fastc_http_open_file(path), path)
+}
+
+# `rest`, the path after a `files` route's prefix, under `dir`; 404 for a
+# path climbing out of it, by `..` or a symbolic link, naming a hidden
+# file, or not naming a regular file.
+builtin fn file_under(dir: str, rest: str) -> Response {
+    if dir.contains("\0") or rest.split("/")
+        .any(seg => seg == "" or seg.starts_with(".") or seg.contains("\\") or controls(seg)) {
         return problem(404, "Not Found", detail: "no such file")
     }
-    mut data = [(0).to(byte)].repeat(size)
-    if not fastc_http_read_file(path, data) {
+    opened(fastc_http_open_under(dir, rest), rest)
+}
+
+# The file open on `fd` as `file` answers it, typed by `path`, closing
+# it; 404 when `fd` is -1.
+fn opened(fd: i32, path: str) -> Response {
+    if fd < 0 {
         return problem(404, "Not Found", detail: "no such file")
     }
-    changed = fastc_http_file_mtime(path)
+    size = fastc_http_fd_size(fd).to(int)
+    changed = fastc_http_fd_mtime(fd)
+    mut data = [(0).to(byte)].repeat(if size < 0 then 0 else size)
+    read = size >= 0 and fastc_http_read_fd(fd, data)
+    fastc_http_close_fd(fd)
+    if not read {
+        return problem(404, "Not Found", detail: "no such file")
+    }
     mut date = [(0).to(byte)].repeat(29)
     fastc_http_date_of(changed, date)
     modified = date.to_str() catch ""
@@ -1863,16 +1922,6 @@ export fn file(path: str) -> Response {
         ("last-modified", modified)
     ]
     Response(status: 200, headers: headers, body: data).etag("{size}-{changed}")
-}
-
-# `rest`, the path after a `files` route's prefix, under `dir`; 404 for a
-# path climbing out of it or naming a hidden file.
-builtin fn file_under(dir: str, rest: str) -> Response {
-    if rest.split("/")
-        .any(seg => seg == "" or seg.starts_with(".") or seg.contains("\\") or controls(seg)) {
-        return problem(404, "Not Found", detail: "no such file")
-    }
-    file("{dir.strip_suffix("/") catch dir}/{rest}")
 }
 
 fn content_type(path: str) -> str = fastc_http_content_type(path).to_str() catch "application/octet-stream"
@@ -1995,10 +2044,35 @@ export fn problem(status: int, title: str, detail: str = "") -> Response {
 }
 
 # 303 See Other to `location`, unless `status` says otherwise.
+# `location` is a path on this site, as `html.local_url` checks: it
+# starts with one `/`, not `//`, and holds no backslash, space or control
+# character. Any other is answered 500, so a target read from the
+# request can't send the browser to another site. `external: true`
+# allows a URL elsewhere; check one from the request against a list.
 export fn redirect(
     location: str,
-    status: int = 303
-) -> Response = Response(status: status, headers: [("location", location)])
+    status: int = 303,
+    external: bool = false
+) -> Response {
+    if not external and not local_path(location) {
+        return problem(
+            500,
+            "Internal Server Error",
+            detail: "a redirect off this site without external: true"
+        )
+    }
+    Response(status: status, headers: [("location", location)])
+}
+
+# Whether `url` is a path on this site: one `/` first, not `//`, and no
+# backslash, space or control character after it.
+fn local_path(url: str) -> bool {
+    bs = url.bytes()
+    if bs.count() == 0 or bs[0] != '/' or (bs.count() > 1 and bs[1] == '/') {
+        return false
+    }
+    not bs.any(b => b <= ' ' or b == 127 or b == '\\')
+}
 
 # `res` with one more header.
 export fn header(res: Response, name: str, value: str) -> Response {

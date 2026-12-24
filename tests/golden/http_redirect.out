@@ -1,0 +1,13 @@
+[/]: 303 /
+[/tasks/7?saved=1]: 303 /tasks/7?saved=1
+[/a//b]: 303 /a//b
+[//other.example/x]: 500 without a location
+[https://other.example/]: 500 without a location
+[/\other.example]: 500 without a location
+[/\t/other.example]: 500 without a location
+[/ /x]: 500 without a location
+[]: 500 without a location
+[tasks]: 500 without a location
+[javascript:alert(1)]: 500 without a location
+302 https://login.example/start
+307 /back

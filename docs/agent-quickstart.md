@@ -408,13 +408,20 @@ open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and
 combine tables, and a table written inline under them, `.same_origin()` or `.cors(…)` takes the type of the
 table the call is expected to make (behind `.through(signed_in)`, routes taking what `signed_in` makes), so its
 handlers that can't fail are taken; a method and path routed twice, or two patterns matching the same paths, is an error
-when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created("/tasks/7")`,
+when compiled, and so is a `mut` table. Responses: `text`, `redirect("/tasks")` (303; a path on this site only, as
+`html.local_url` checks, else 500; `redirect(url, external: true)` for another site, with `url` checked
+against your own list when it comes from the request), `created("/tasks/7")`,
 `problem(409, "Title taken", detail: …)`, `file("static/app.css")`, `.header(name, value)`,
 `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
 "public")` is a route serving a folder, with ranges. A path parameter decoded to a value that could climb
-(a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`; a response header
-that can't be sent (a control character other than tab, such as a line break from the request in `redirect(next)`, or a cookie whose name isn't a token or whose value isn't RFC 6265 cookie octets: no space, `"`, `,`, `;`, `\` or non-ASCII, so encode such text) is answered 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
+(a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`;
+`files` also answers 404 for a symbolic link and anything but a regular file. A query parameter is not confined: it is
+the client's text (`?name=../secret` gives `"../secret"`), so never build a file path from one; take a path parameter, or
+check `fs.canonical(path)` starts with the folder's canonical path and `/`. A response header
+that can't be sent (a control character other than tab, such as a line break from the request in `redirect(next)`, a
+name the server writes itself: `content-length`, `transfer-encoding`, `connection`, `keep-alive`, `upgrade`, `te` or
+`trailer`, or a cookie whose name isn't a token or whose value isn't RFC 6265 cookie octets: no space, `"`, `,`, `;`, `\` or non-ASCII, so encode such text) is answered 500, logged as 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
 from other sites with 403; `routes.cors(origins: ["https://app.example"], credentials: true)` answers
 preflights.
 
