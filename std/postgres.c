@@ -2,8 +2,12 @@
  * policy of section 8, and a statement's result read one row at a time in
  * text format. std.sql's shim, pasted before this one, holds the
  * program's database table. */
+#include <arpa/inet.h>
 #include <errno.h>
 #include <libpq-fe.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -64,14 +68,48 @@ static inline int fastc_pg_socket(const char *host, const char *hostaddr) {
     return 0;
 }
 
+/* Whether the connection's peer is this machine: a Unix socket, or a
+ * loopback address (127.0.0.0/8, ::1 or ::ffff:127.0.0.0/104). Asked of
+ * the socket itself, so it holds wherever libpq took the host from (the
+ * URL, PGHOST, PGHOSTADDR or a service file). */
+static inline int fastc_pg_peer_local(PGconn *c) {
+    int fd = PQsocket(c);
+    struct sockaddr_storage peer;
+    socklen_t len = sizeof peer;
+    if (fd < 0 || getpeername(fd, (struct sockaddr *)&peer, &len) != 0) return 0;
+    if (peer.ss_family == AF_UNIX) return 1;
+    if (peer.ss_family == AF_INET) {
+        const struct sockaddr_in *a = (const struct sockaddr_in *)&peer;
+        return (ntohl(a->sin_addr.s_addr) >> 24) == 127;
+    }
+    if (peer.ss_family == AF_INET6) {
+        const struct in6_addr *a = &((const struct sockaddr_in6 *)&peer)->sin6_addr;
+        if (IN6_IS_ADDR_LOOPBACK(a)) return 1;
+        return IN6_IS_ADDR_V4MAPPED(a) && a->s6_addr[12] == 127;
+    }
+    return 0;
+}
+
+/* The value of the environment variable `name` that libpq reads for an
+ * option the URL leaves out, or NULL. */
+static inline const char *fastc_pg_env(const char *given, const char *name) {
+    if (given && *given) return given;
+    const char *v = getenv(name);
+    return v && *v ? v : NULL;
+}
+
 /* Connects to `url` (a URL or libpq's key=value text) by section 8's
  * policy: TLS `verify-full` unless `insecure_local` says this machine is
  * reached without it; SCRAM-SHA-256 only, so `password` and `md5` are
  * refused, and with `insecure_local` also no authentication at all (a
  * Unix socket's peer or trust); channel binding when the server offers it
- * over TLS. Gives 0 and the connection, 1 when the policy refused it
- * (fastc_pg_refusal says why), or 2 with a connection whose error libpq
- * reports. */
+ * over TLS. The hosts checked are the ones libpq will use: the URL's,
+ * else PGHOST's and PGHOSTADDR's; with `insecure_local` a service file
+ * (`service`, PGSERVICE) is refused, since it can name any host. Once
+ * connected, the socket is checked too: TLS in use without
+ * `insecure_local`, a peer on this machine with it. Gives 0 and the
+ * connection, 1 when the policy refused it (fastc_pg_refusal says why),
+ * or 2 with a connection whose error libpq reports. */
 static inline __attribute__((unused)) int fastc_pg_connect(const char *url, int insecure_local, PGconn **out) {
     *out = NULL;
     fastc_pg_refusal_text[0] = 0;
@@ -83,7 +121,7 @@ static inline __attribute__((unused)) int fastc_pg_connect(const char *url, int 
         fastc_pg_refuse("the URL isn't one libpq reads: write postgresql://user@host/database?sslmode=verify-full, or key=value pairs");
         return 1;
     }
-    const char *host = NULL, *hostaddr = NULL, *sslmode = NULL, *auth = NULL, *binding = NULL;
+    const char *host = NULL, *hostaddr = NULL, *sslmode = NULL, *auth = NULL, *binding = NULL, *service = NULL;
     int count = 0;
     for (PQconninfoOption *o = opts; o->keyword; o++) {
         if (!o->val) continue;
@@ -93,10 +131,16 @@ static inline __attribute__((unused)) int fastc_pg_connect(const char *url, int 
         else if (strcmp(o->keyword, "sslmode") == 0) sslmode = o->val;
         else if (strcmp(o->keyword, "require_auth") == 0) auth = o->val;
         else if (strcmp(o->keyword, "channel_binding") == 0) binding = o->val;
+        else if (strcmp(o->keyword, "service") == 0) service = o->val;
     }
+    host = fastc_pg_env(host, "PGHOST");
+    hostaddr = fastc_pg_env(hostaddr, "PGHOSTADDR");
+    service = fastc_pg_env(service, "PGSERVICE");
     int local = fastc_pg_local(host, hostaddr);
     int refused = 1;
-    if (insecure_local && !local) {
+    if (insecure_local && service) {
+        fastc_pg_refuse("`insecure_local` doesn't read a service file (`service` or PGSERVICE), which can name another host: write the socket directory or localhost in the URL");
+    } else if (insecure_local && !local) {
         fastc_pg_refuse("`insecure_local` is for a Unix socket or localhost; this URL names another host, which is reached with sslmode=verify-full");
     } else if (!insecure_local && fastc_pg_socket(host, hostaddr)) {
         fastc_pg_refuse("a Unix socket has no TLS: pass `insecure_local: true` to connect through one, or name a host to reach with sslmode=verify-full");
@@ -154,6 +198,14 @@ static inline __attribute__((unused)) int fastc_pg_connect(const char *url, int 
         return 1;
     }
     if (PQstatus(*out) != CONNECTION_OK) return 2;
+    if (insecure_local ? !fastc_pg_peer_local(*out) : !PQsslInUse(*out)) {
+        PQfinish(*out);
+        *out = NULL;
+        fastc_pg_refuse(insecure_local
+            ? "`insecure_local` is for a Unix socket or localhost, and the connection reached another host: name the socket directory or localhost in the URL"
+            : "the connection doesn't use TLS: name a host to reach with sslmode=verify-full, or pass `insecure_local: true` for a Unix socket");
+        return 1;
+    }
     /* A server's NOTICE and WARNING messages aren't printed: the program
      * didn't write them, and they can quote a statement's values. */
     PQsetNoticeProcessor(*out, fastc_pg_notice, NULL);
@@ -263,7 +315,11 @@ static inline int fastc_pg_put(FcPgParams *p, int i, const void *bytes, size_t l
     return 0;
 }
 
+/* Text, sent in text format, which libpq ends at the first NUL whatever
+ * its length says, and which PostgreSQL's text can't hold: 2 for text
+ * with a NUL byte, rather than bind a shorter value. */
 static inline __attribute__((unused)) int fastc_pg_param_text(FcPgParams *p, int i, const uint8_t *bytes, size_t len) {
+    if (len && memchr(bytes, 0, len)) return 2;
     return fastc_pg_put(p, i, bytes, len, 0);
 }
 
