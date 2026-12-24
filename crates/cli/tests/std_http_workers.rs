@@ -195,6 +195,33 @@ fn requests_that_panic_restart_workers_and_never_stop_the_server() {
     assert!(stderr.contains("index 5 out of bounds"), "{stderr}");
 }
 
+/// A worker that keeps ending soon after it starts waits longer each
+/// time before it is started again, up to a second, and its exits are
+/// logged at most once a second; the server still answers after.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_worker_that_keeps_panicking_is_started_again_after_growing_waits() {
+    let app = build_source("backoff", &APP.replace("env_int(\"PORT\"), 3, worker)", "env_int(\"PORT\"), 1, worker)"));
+    let port = free_port();
+    let parent = run(&app, port, false);
+    wait_for("the worker", || ask(port).is_some());
+    let started = Instant::now();
+    let mut panics = 0;
+    while started.elapsed() < Duration::from_secs(3) {
+        if reply(port, "/boom").is_some_and(|a| a.starts_with("HTTP/1.1 500 ")) {
+            panics += 1;
+        }
+    }
+    assert!((3..30).contains(&panics), "{panics} panics in 3 s");
+    wait_for("a worker", || ask(port).is_some());
+    signal(parent.id(), "-TERM");
+    let out = finish(parent);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && !stderr.contains("WorkersFailing"), "{stderr}");
+    assert!(stderr.contains("; starting another in 1000 ms"), "{stderr}");
+    assert!(stderr.matches("; starting another").count() <= 6, "{stderr}");
+}
+
 #[test]
 #[cfg(target_os = "linux")]
 fn a_port_in_use_fails_before_any_worker_starts() {

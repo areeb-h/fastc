@@ -98,7 +98,7 @@ What a panicking request costs, after P1:
 
 | How it serves | The panicking request | Other connections of that process | Serving |
 | --- | --- | --- | --- |
-| `serve(routes: …)`, `serve_workers` | 500 | closed | the worker restarts at once |
+| `serve(routes: …)`, `serve_workers` | 500 | closed | the worker restarts at once, or after a growing wait when it keeps ending (amended 2026-12-24) |
 | `serve(l, handler)`, `serve_count` | 500 | closed | ends (exit 101) |
 
 **P2 (planned): supervise `serve(l, handler)`** as one worker, opt-in
@@ -116,13 +116,28 @@ half done. Until then, a panic always ends its process.
 A client that can make a handler panic can end a worker with each
 request. Each costs a fork and the worker's `setup` (opening its
 database), drops that worker's other connections, and writes two lines
-to stderr (the panic and the restart). Restarts are immediate, as
-before, so the attack never stops the server (ADR 0048's fix of
-2026-12-12), and P1 adds no work for it: one non-blocking send. A
-panic reachable from input is a bug to fix; operators should alert on
-the restart lines. Limits that would slow restarts under repeated
-panics were not added: slower restarts mean fewer workers serving
-everyone else.
+to stderr (the panic and the restart). The attack never stops the
+server (ADR 0048's fix of 2026-12-12), and P1 adds no work for it: one
+non-blocking send. A panic reachable from input is a bug to fix;
+operators should alert on the restart lines.
+
+**Restart backoff (amended 2026-12-24).** Immediate restarts let one
+client end a worker thousands of times a second, flooding the logs and
+taking the CPU. Now a worker that had served and ends within 10 s of
+starting, as the one before it in its slot did, waits before it is
+started again: 100 ms for the second such exit in a row, twice as long
+for each one after, up to 1 s (`FASTC_HTTP_BACKOFF_MS`,
+`FASTC_HTTP_BACKOFF_MAX_MS` and `FASTC_HTTP_STEADY_MS` in
+`std/http.c`). The first exit is still restarted at once, a worker that
+lived 10 s starts the count again, and the other workers go on serving
+meanwhile; on Linux, connections steered to a waiting worker's socket
+wait in its queue. The supervisor logs each slot's exits at most once a
+second, with the number it left out (`starting another in 400 ms (3
+earlier exits in its slot not logged)`), and since a worker logs at
+most one panic before it ends, the panic lines are bounded the same
+way. The cost is that a worker crashed repeatedly serves less, up to a
+second at a time; the alternative was letting one client spend the
+machine's CPU on forks.
 
 ## Consequences
 
@@ -137,7 +152,9 @@ everyone else.
   shim gains the answer and its arming, std.net records the accepted
   socket. Per request, the server makes two more calls into C.
 - Not changed: the handler's code, request tasks, the 503 and 504
-  answers, the supervisor and its exit statuses.
+  answers, the supervisor and its exit statuses. (Amended 2026-12-24:
+  the supervisor now waits before restarting a worker that keeps
+  ending, and rate-limits its restart lines; see Denial of service.)
 
 ## Validation (2026-12-19)
 
@@ -155,3 +172,8 @@ everyone else.
   `requests_that_panic_restart_workers_and_never_stop_the_server`: each
   of twelve panicking requests is answered 500 and the server keeps
   answering.
+- (2026-12-24) `crates/cli/tests/std_http_workers.rs`
+  `a_worker_that_keeps_panicking_is_started_again_after_growing_waits`:
+  one worker, panicking requests for 3 s: fewer than 30 are answered
+  (thousands before), the waits reach 1 s, at most six restart lines are
+  logged, and the server answers afterwards.

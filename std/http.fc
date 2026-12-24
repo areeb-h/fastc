@@ -555,7 +555,8 @@ export fn port(w: WorkerListener) -> int = net.port(w.listener)
 # On Linux each worker has its own socket and queue, and connections are
 # steered to these sockets only; elsewhere the workers share one. Nothing
 # else is shared between workers: open databases and other handles in
-# `setup`. A worker that exits is started again. Returns once SIGTERM or
+# `setup`. A worker that exits is started again, after a wait growing to
+# a second when it keeps ending soon after starting. Returns once SIGTERM or
 # SIGINT has stopped them all. `listen_workers` and `serve_workers_on`
 # do the same in two steps.
 export fn serve_workers(address: str, port: int, workers: int, setup: fn() -> fn(Request) -> Response,

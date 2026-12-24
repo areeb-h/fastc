@@ -512,16 +512,39 @@ static __attribute__((unused)) void fastc_http_on_stop(int sig) {
     fastc_http_stopping = 1;
 }
 
-/* Restarts and how a worker's exit counts toward giving up. */
+/* Restarts and how a worker's exit counts toward giving up. A worker
+ * that had served and exits within FASTC_HTTP_STEADY_MS of starting, as
+ * the one before it in its slot did, waits before it is started again:
+ * FASTC_HTTP_BACKOFF_MS for the second such exit in a row, twice as long
+ * for each one after, up to FASTC_HTTP_BACKOFF_MAX_MS. The other workers
+ * go on serving meanwhile. Each slot logs its exits at most once each
+ * FASTC_HTTP_LOG_MS, with a count of those it left out. */
 #define FASTC_HTTP_RESTART_MS 200
 #define FASTC_HTTP_EARLY_MS 1000
 #define FASTC_HTTP_EARLY_LIMIT 3
+#define FASTC_HTTP_STEADY_MS 10000
+#define FASTC_HTTP_BACKOFF_MS 100
+#define FASTC_HTTP_BACKOFF_MAX_MS 1000
+#define FASTC_HTTP_LOG_MS 1000
 
 typedef struct {
     pid_t pid;
     int64_t started_ms;
     int early; /* exits within FASTC_HTTP_EARLY_MS of starting, in a row */
+    int quick; /* exits within FASTC_HTTP_STEADY_MS of starting, in a row */
+    int64_t restart_at; /* when to start the slot again, once its worker exited */
+    int64_t logged_ms; /* when the slot's last exit was logged */
+    int unlogged; /* exits since then that were not */
 } FastcHttpWorker;
+
+/* The wait before starting again a worker that has exited within
+ * FASTC_HTTP_STEADY_MS of starting `quick` times in a row. */
+static inline __attribute__((unused)) int fastc_http_backoff_ms(int quick) {
+    if (quick < 2) return 0;
+    int64_t ms = FASTC_HTTP_BACKOFF_MS;
+    for (int i = 2; i < quick && ms < FASTC_HTTP_BACKOFF_MAX_MS; i++) ms *= 2;
+    return ms < FASTC_HTTP_BACKOFF_MAX_MS ? (int)ms : FASTC_HTTP_BACKOFF_MAX_MS;
+}
 
 static inline __attribute__((unused)) void fastc_http_sleep_ms(int ms) {
     struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
@@ -580,11 +603,14 @@ static inline __attribute__((unused)) void fastc_http_stop_all(FastcHttpWorker *
     }
 }
 
-static inline __attribute__((unused)) void fastc_http_report(pid_t pid, int status) {
+static inline __attribute__((unused)) void fastc_http_report(pid_t pid, int status, int delay_ms, int unlogged) {
     if (WIFSIGNALED(status))
-        fprintf(stderr, "std.http: worker %d was killed by signal %d; starting another\n", (int)pid, WTERMSIG(status));
+        fprintf(stderr, "std.http: worker %d was killed by signal %d; starting another", (int)pid, WTERMSIG(status));
     else
-        fprintf(stderr, "std.http: worker %d exited with status %d; starting another\n", (int)pid, WEXITSTATUS(status));
+        fprintf(stderr, "std.http: worker %d exited with status %d; starting another", (int)pid, WEXITSTATUS(status));
+    if (delay_ms > 0) fprintf(stderr, " in %d ms", delay_ms);
+    if (unlogged > 0) fprintf(stderr, " (%d earlier exits in its slot not logged)", unlogged);
+    fputc('\n', stderr);
 }
 
 /* Runs `n` workers and replaces any that exit. Returns 1 in a worker,
@@ -611,8 +637,29 @@ static inline __attribute__((unused)) int fastc_http_supervise(int n) {
         if (pid < 0) result = -1;
     }
     while (result == 0 && !fastc_http_stopping) {
+        /* Start the workers whose wait is over, and find the next wait. */
+        int64_t now = fastc_http_now_ms(), next = -1;
+        for (int i = 0; i < n && result == 0; i++) {
+            if (ws[i].pid != 0 || ws[i].restart_at == 0) continue;
+            if (ws[i].restart_at <= now) {
+                ws[i].restart_at = 0;
+                pid_t again = fastc_http_fork(&ws[i], i);
+                if (again == 0) { free(ws); return 1; }
+                if (again < 0) result = -1;
+            } else if (next < 0 || ws[i].restart_at < next) {
+                next = ws[i].restart_at;
+            }
+        }
+        if (result != 0) break;
         int status;
-        pid_t pid = waitpid(-1, &status, 0);
+        pid_t pid = waitpid(-1, &status, next < 0 ? 0 : WNOHANG);
+        if (pid == 0 || (pid < 0 && errno == ECHILD && next >= 0)) {
+            /* A worker waits to be started, perhaps the only one: look
+             * again soon. */
+            int64_t left = next - fastc_http_now_ms();
+            fastc_http_sleep_ms(left < 1 ? 1 : left > 20 ? 20 : (int)left);
+            continue;
+        }
         if (pid < 0) {
             if (errno == EINTR) continue;
             result = -1;
@@ -622,20 +669,27 @@ static inline __attribute__((unused)) int fastc_http_supervise(int n) {
         while (i < n && ws[i].pid != pid) i++;
         if (i == n) continue; /* not a worker: a child of the program's own */
         ws[i].pid = 0;
+        now = fastc_http_now_ms();
         bool served = fastc_http_ready && fastc_http_ready[i];
-        ws[i].early = !served && fastc_http_now_ms() - ws[i].started_ms < FASTC_HTTP_EARLY_MS ? ws[i].early + 1 : 0;
+        int64_t lived = now - ws[i].started_ms;
+        ws[i].early = !served && lived < FASTC_HTTP_EARLY_MS ? ws[i].early + 1 : 0;
         if (ws[i].early >= FASTC_HTTP_EARLY_LIMIT) {
             fprintf(stderr, "std.http: worker %d exited within a second of starting, %d times in a row; stopping\n",
                     (int)pid, FASTC_HTTP_EARLY_LIMIT);
             result = -2;
             break;
         }
-        fastc_http_report(pid, status);
-        if (!served) fastc_http_sleep_ms(FASTC_HTTP_RESTART_MS);
-        if (fastc_http_stopping) break;
-        pid_t again = fastc_http_fork(&ws[i], i);
-        if (again == 0) { free(ws); return 1; }
-        if (again < 0) result = -1;
+        ws[i].quick = served && lived < FASTC_HTTP_STEADY_MS ? ws[i].quick + 1 : served ? 1 : 0;
+        int delay = served ? fastc_http_backoff_ms(ws[i].quick) : FASTC_HTTP_RESTART_MS;
+        if (ws[i].logged_ms == 0 || now - ws[i].logged_ms >= FASTC_HTTP_LOG_MS) {
+            fastc_http_report(pid, status, delay, ws[i].unlogged);
+            ws[i].logged_ms = now;
+            ws[i].unlogged = 0;
+        } else {
+            ws[i].unlogged++;
+        }
+        ws[i].restart_at = now + delay;
+        if (ws[i].restart_at == 0) ws[i].restart_at = 1;
     }
     int saved = errno;
     fastc_http_stop_all(ws, n);
