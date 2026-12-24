@@ -43,6 +43,11 @@ For code written in Fastc, built by a release compiler:
   framing, redirects off the site unless asked (`external: true`), and
   serves `files` only from regular files under the folder, links not
   followed. Query parameters are the client's text, not confined paths.
+  std.postgres logs in only over TLS that verifies the server, or, with
+  `insecure_local`, only to a Unix socket or a loopback address; where
+  it connects is settled before anything is sent and given to libpq
+  explicitly, so the environment and name lookups can't redirect it
+  (ADR 0084).
 - **Deterministic parallelism.** std.par runs functions the checker
   accepts as pure and gives the sequential result at every thread count.
   Programs have no other shared-memory threads.

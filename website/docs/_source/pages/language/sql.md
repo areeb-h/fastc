@@ -99,7 +99,7 @@ They work through `tx` in a transaction block, and `fastc explain sql` shows eac
 `[database.main] engine = "postgres"` in `fastc.toml`, then `connect` from [std.postgres](../std/postgres.html) and the same `sql { … }` blocks with `one`, `maybe`, `all` and `run`:
 
 - the URL is a `Secret[str]`, read from a file, never printed;
-- `connect` verifies the server (`sslmode=verify-full`, the only mode accepted; trust a private CA with `sslrootcert=/path`) and logs in with SCRAM-SHA-256 only; `insecure_local: true` allows a Unix socket or localhost without TLS;
+- `connect` verifies the server (`sslmode=verify-full`, the only mode accepted; trust a private CA with `sslrootcert=/path`) and logs in with SCRAM-SHA-256 only; `insecure_local: true` allows a Unix socket, localhost or a loopback address without TLS, decided before connecting; a service file is refused;
 - columns decode by type: `int` from smallint, integer and bigint; `float` from real and double precision (numeric is refused); `bool`; `[byte]` from bytea; `str` from any other type's text;
 - not yet: `table` records, `rows`, `query`, migrations, pools.
 

@@ -70,13 +70,15 @@ export type Db(conn: Conn, database: i32, owner: int = 0)
 # password; no message repeats it. By ADR 0083 section 8 and ADR 0084
 # section 8: the server's certificate is verified (`sslmode=verify-full`,
 # the only one accepted) and the login is SCRAM-SHA-256, so a server
-# asking for `password` or `md5` is refused. `insecure_local` allows a
-# Unix socket or localhost without TLS, and then also no authentication
-# (a socket's peer); it is refused for any other host, judged by the host
-# libpq will use (the URL's, else PGHOST and PGHOSTADDR), for a service
-# file (`service`, PGSERVICE), and again once connected if the socket's
-# peer isn't this machine. A connection without `insecure_local` that
-# ends up without TLS is refused the same way. A text value holding a
+# asking for `password` or `md5` is refused. Where it connects is decided
+# before anything is sent: from the URL, else the environment (PGHOST,
+# PGHOSTADDR, PGPORT…), and every option is then given to libpq
+# explicitly, so the environment can't move the connection or weaken
+# TLS; a service file (`service`, PGSERVICE) is refused. `insecure_local`
+# allows a Unix socket, localhost or a loopback address without TLS, and
+# then also no authentication (a socket's peer); every host in a list
+# must be one, `localhost` is taken as 127.0.0.1 and ::1 without a
+# lookup, and any other name is refused. A text value holding a
 # NUL byte, which PostgreSQL's text can't store, fails with `Range`
 # instead of being bound shorter. `database` names
 # which of fastc.toml's databases it is, written as text the compiler

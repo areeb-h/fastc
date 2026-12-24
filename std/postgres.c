@@ -25,28 +25,24 @@ static inline void fastc_pg_refuse(const char *why) {
     snprintf(fastc_pg_refusal_text, sizeof fastc_pg_refusal_text, "%s", why);
 }
 
-/* Whether every host the URL names is this machine: a Unix socket
- * directory, `localhost` or a loopback address. No host is libpq's
- * default, a Unix socket. */
-static inline int fastc_pg_local(const char *host, const char *hostaddr) {
-    if (hostaddr && *hostaddr) {
-        const char *p = hostaddr;
-        while (*p) {
-            size_t n = strcspn(p, ",");
-            if (!((n == 9 && strncmp(p, "127.0.0.1", 9) == 0) || (n == 3 && strncmp(p, "::1", 3) == 0))) return 0;
-            p += n + (p[n] == ',');
-        }
-    }
-    if (!host || !*host) return 1;
-    const char *p = host;
-    while (*p) {
-        size_t n = strcspn(p, ",");
-        int local = (n > 0 && (p[0] == '/' || p[0] == '@')) || (n == 9 && strncmp(p, "localhost", 9) == 0)
-            || (n == 9 && strncmp(p, "127.0.0.1", 9) == 0) || (n == 3 && strncmp(p, "::1", 3) == 0);
-        if (!local) return 0;
-        p += n + (p[n] == ',');
-    }
-    return 1;
+/* Whether the socket address `a` is this machine: 127.0.0.0/8, ::1 or
+ * ::ffff:127.0.0.0/104. */
+static inline int fastc_pg_loopback(int family, const void *a) {
+    if (family == AF_INET) return (ntohl(((const struct in_addr *)a)->s_addr) >> 24) == 127;
+    const struct in6_addr *b = (const struct in6_addr *)a;
+    return IN6_IS_ADDR_LOOPBACK(b) || (IN6_IS_ADDR_V4MAPPED(b) && b->s6_addr[12] == 127);
+}
+
+/* `text` (n bytes) as a numeric IPv4 or IPv6 address written back in its
+ * canonical form into `out`: 4 or 6 for its family, 0 if it isn't one. */
+static inline int fastc_pg_numeric(const char *text, size_t n, char out[INET6_ADDRSTRLEN], unsigned char addr[16]) {
+    char s[INET6_ADDRSTRLEN];
+    if (n == 0 || n >= sizeof s) return 0;
+    memcpy(s, text, n);
+    s[n] = 0;
+    if (inet_pton(AF_INET, s, addr) == 1) return inet_ntop(AF_INET, addr, out, INET6_ADDRSTRLEN) ? 4 : 0;
+    if (inet_pton(AF_INET6, s, addr) == 1) return inet_ntop(AF_INET6, addr, out, INET6_ADDRSTRLEN) ? 6 : 0;
+    return 0;
 }
 
 static void fastc_pg_notice(void *arg, const char *message) {
@@ -54,62 +50,165 @@ static void fastc_pg_notice(void *arg, const char *message) {
     (void)message;
 }
 
-/* Whether any host the URL names is a Unix socket, which libpq never
- * uses TLS on, whatever sslmode says: no host (libpq's default socket),
- * or a directory. */
-static inline int fastc_pg_socket(const char *host, const char *hostaddr) {
-    if (hostaddr && *hostaddr) return 0;
-    if (!host || !*host) return 1;
-    for (const char *p = host; *p;) {
-        size_t n = strcspn(p, ",");
-        if (n == 0 || p[0] == '/' || p[0] == '@') return 1;
-        p += n + (p[n] == ',');
-    }
-    return 0;
-}
-
-/* Whether the connection's peer is this machine: a Unix socket, or a
- * loopback address (127.0.0.0/8, ::1 or ::ffff:127.0.0.0/104). Asked of
- * the socket itself, so it holds wherever libpq took the host from (the
- * URL, PGHOST, PGHOSTADDR or a service file). */
+/* Whether the connection's peer is this machine: a Unix socket or a
+ * loopback address. Checked once connected, as well as the target
+ * before connecting; the target is the decision. */
 static inline int fastc_pg_peer_local(PGconn *c) {
     int fd = PQsocket(c);
     struct sockaddr_storage peer;
     socklen_t len = sizeof peer;
     if (fd < 0 || getpeername(fd, (struct sockaddr *)&peer, &len) != 0) return 0;
     if (peer.ss_family == AF_UNIX) return 1;
-    if (peer.ss_family == AF_INET) {
-        const struct sockaddr_in *a = (const struct sockaddr_in *)&peer;
-        return (ntohl(a->sin_addr.s_addr) >> 24) == 127;
-    }
-    if (peer.ss_family == AF_INET6) {
-        const struct in6_addr *a = &((const struct sockaddr_in6 *)&peer)->sin6_addr;
-        if (IN6_IS_ADDR_LOOPBACK(a)) return 1;
-        return IN6_IS_ADDR_V4MAPPED(a) && a->s6_addr[12] == 127;
-    }
+    if (peer.ss_family == AF_INET) return fastc_pg_loopback(AF_INET, &((const struct sockaddr_in *)&peer)->sin_addr);
+    if (peer.ss_family == AF_INET6) return fastc_pg_loopback(AF_INET6, &((const struct sockaddr_in6 *)&peer)->sin6_addr);
     return 0;
 }
 
-/* The value of the environment variable `name` that libpq reads for an
- * option the URL leaves out, or NULL. */
-static inline const char *fastc_pg_env(const char *given, const char *name) {
-    if (given && *given) return given;
-    const char *v = getenv(name);
-    return v && *v ? v : NULL;
+/* A growing comma-separated list. */
+typedef struct FcPgList {
+    char *s;
+    size_t n, cap;
+    int count, failed;
+} FcPgList;
+
+static inline void fastc_pg_add(FcPgList *l, const char *p, size_t n) {
+    if (l->failed) return;
+    if (l->n + n + 2 > l->cap) {
+        size_t cap = (l->n + n + 2) * 2;
+        char *s = realloc(l->s, cap);
+        if (!s) {
+            l->failed = 1;
+            return;
+        }
+        l->s = s;
+        l->cap = cap;
+    }
+    if (l->count++ > 0) l->s[l->n++] = ',';
+    memcpy(l->s + l->n, p, n);
+    l->n += n;
+    l->s[l->n] = 0;
+}
+
+/* How many items libpq reads in a comma-separated list (none when it's
+ * empty), and item `i`'s start and length. */
+static inline int fastc_pg_items(const char *s) {
+    if (!s || !*s) return 0;
+    int n = 1;
+    for (; *s; s++) n += *s == ',';
+    return n;
+}
+
+static inline const char *fastc_pg_item(const char *s, int i, size_t *n) {
+    for (; i > 0; i--) s += strcspn(s, ",") + 1;
+    *n = strcspn(s, ",");
+    return s;
+}
+
+#define FASTC_PG_NOT_LOCAL \
+    "`insecure_local` is for a Unix socket, localhost or a loopback address; the connection would go to another host " \
+    "(from the URL, PGHOST or PGHOSTADDR), which is reached with sslmode=verify-full"
+
+/* The hosts libpq will try, worked out from the host, hostaddr and port
+ * lists the way libpq's connection options are (an item of hostaddr is
+ * the address connected to, whatever host says; else a host that is
+ * empty is the default Unix socket directory, one starting with `/` or
+ * `@` a socket, and any other a name looked up), and written back into
+ * `h`, `a` and `p` with one item per host, so that libpq connects to
+ * exactly those. With `insecure_local` every host must be this machine: a
+ * socket, a loopback address, or `localhost`, which is written as
+ * 127.0.0.1 and ::1 so no lookup can send it elsewhere; any other name
+ * is refused, since DNS answers for it. Without it, a socket is refused.
+ * Gives NULL, or why the hosts are refused. */
+static inline const char *fastc_pg_target(const char *host, const char *hostaddr, const char *port, int insecure_local,
+                                          FcPgList *h, FcPgList *a, FcPgList *p) {
+    int nh = fastc_pg_items(host), na = fastc_pg_items(hostaddr), np = fastc_pg_items(port);
+    if (nh && na && nh != na) return "host and hostaddr list different numbers of hosts: write one hostaddr per host";
+    int n = nh ? nh : na ? na : 1;
+    if (np > 1 && np != n) return "port lists a different number of ports than there are hosts: write one port, or one per host";
+    for (int i = 0; i < n; i++) {
+        size_t hn = 0, an = 0, pn = 0;
+        const char *hi = nh ? fastc_pg_item(host, i, &hn) : "";
+        const char *ai = na ? fastc_pg_item(hostaddr, i, &an) : "";
+        const char *pi = np ? fastc_pg_item(port, np > 1 ? i : 0, &pn) : "";
+        char canon[INET6_ADDRSTRLEN];
+        unsigned char bytes[16];
+        int socket = an == 0 && (hn == 0 || hi[0] == '/' || hi[0] == '@');
+        if (socket && !insecure_local)
+            return "a Unix socket has no TLS: pass `insecure_local: true` to connect through one, or name a host to reach with sslmode=verify-full";
+        if (!insecure_local || socket) {
+            fastc_pg_add(h, hi, hn);
+            fastc_pg_add(a, ai, an);
+            fastc_pg_add(p, pi, pn);
+            continue;
+        }
+        /* insecure_local over TCP: the address connected to must be a
+         * loopback address libpq reads without a lookup. */
+        const char *literal = an ? ai : hi;
+        size_t ln = an ? an : hn;
+        int family = fastc_pg_numeric(literal, ln, canon, bytes);
+        if (family) {
+            if (!fastc_pg_loopback(family == 4 ? AF_INET : AF_INET6, bytes))
+                return FASTC_PG_NOT_LOCAL;
+            fastc_pg_add(h, hi, hn);
+            fastc_pg_add(a, canon, strlen(canon));
+            fastc_pg_add(p, pi, pn);
+        } else if (an) {
+            return "`insecure_local` needs hostaddr to be a numeric loopback address, such as 127.0.0.1 or ::1";
+        } else if (hn == 9 && strncasecmp(hi, "localhost", 9) == 0) {
+            fastc_pg_add(h, hi, hn);
+            fastc_pg_add(a, "127.0.0.1", 9);
+            fastc_pg_add(p, pi, pn);
+            fastc_pg_add(h, hi, hn);
+            fastc_pg_add(a, "::1", 3);
+            fastc_pg_add(p, pi, pn);
+        } else {
+            return FASTC_PG_NOT_LOCAL;
+        }
+    }
+    return NULL;
+}
+
+/* The value of `key` in libpq's options `opts`, or NULL when it has none
+ * (libpq takes an empty value as none too). */
+static inline const char *fastc_pg_option(PQconninfoOption *opts, const char *key) {
+    for (PQconninfoOption *o = opts; o && o->keyword; o++)
+        if (strcmp(o->keyword, key) == 0) return o->val && *o->val ? o->val : NULL;
+    return NULL;
+}
+
+/* Options connect sets itself (the target and the policy), so neither the
+ * URL's nor the environment's values are passed on as they are. */
+static inline int fastc_pg_owned(const char *key) {
+    static const char *const owned[] = {"host", "hostaddr", "port", "service", "sslmode", "require_auth", "channel_binding",
+                                        "gssencmode", "ssl_min_protocol_version", "client_encoding", NULL};
+    for (int i = 0; owned[i]; i++)
+        if (strcmp(key, owned[i]) == 0) return 1;
+    return 0;
 }
 
 /* Connects to `url` (a URL or libpq's key=value text) by section 8's
- * policy: TLS `verify-full` unless `insecure_local` says this machine is
- * reached without it; SCRAM-SHA-256 only, so `password` and `md5` are
- * refused, and with `insecure_local` also no authentication at all (a
- * Unix socket's peer or trust); channel binding when the server offers it
- * over TLS. The hosts checked are the ones libpq will use: the URL's,
- * else PGHOST's and PGHOSTADDR's; with `insecure_local` a service file
- * (`service`, PGSERVICE) is refused, since it can name any host. Once
- * connected, the socket is checked too: TLS in use without
- * `insecure_local`, a peer on this machine with it. Gives 0 and the
- * connection, 1 when the policy refused it (fastc_pg_refusal says why),
- * or 2 with a connection whose error libpq reports. */
+ * policy, deciding where it connects before any byte is sent:
+ *
+ * - The options libpq would use are worked out first: the URL's, else
+ *   the environment's (PGHOST, PGHOSTADDR, PGPORT, PGSSLMODE…) and
+ *   libpq's defaults, from PQconndefaults. A service file (`service` in
+ *   the URL or PGSERVICE) is refused: libpq can't be asked what one holds
+ *   without connecting.
+ * - The hosts are judged (fastc_pg_target) and every option is then
+ *   passed to libpq explicitly, the hosts as numeric addresses where
+ *   `insecure_local` needs them, so no environment variable, service
+ *   file or name lookup can send the connection anywhere else.
+ * - TLS `verify-full` unless `insecure_local`; SCRAM-SHA-256 only, so
+ *   `password` and `md5` are refused, and with `insecure_local` also no
+ *   authentication at all (a Unix socket's peer or trust); channel
+ *   binding when the server offers it over TLS; no GSSAPI encryption in
+ *   place of TLS; TLS 1.2 at least. The URL can't loosen these (it is
+ *   refused) and the environment can only tighten them.
+ *
+ * Once connected, the socket is checked too, as a second line: TLS in
+ * use without `insecure_local`, a peer on this machine with it. Gives 0
+ * and the connection, 1 when the policy refused it (fastc_pg_refusal
+ * says why), or 2 with a connection whose error libpq reports. */
 static inline __attribute__((unused)) int fastc_pg_connect(const char *url, int insecure_local, PGconn **out) {
     *out = NULL;
     fastc_pg_refusal_text[0] = 0;
@@ -121,77 +220,97 @@ static inline __attribute__((unused)) int fastc_pg_connect(const char *url, int 
         fastc_pg_refuse("the URL isn't one libpq reads: write postgresql://user@host/database?sslmode=verify-full, or key=value pairs");
         return 1;
     }
-    const char *host = NULL, *hostaddr = NULL, *sslmode = NULL, *auth = NULL, *binding = NULL, *service = NULL;
-    int count = 0;
-    for (PQconninfoOption *o = opts; o->keyword; o++) {
-        if (!o->val) continue;
-        count++;
-        if (strcmp(o->keyword, "host") == 0) host = o->val;
-        else if (strcmp(o->keyword, "hostaddr") == 0) hostaddr = o->val;
-        else if (strcmp(o->keyword, "sslmode") == 0) sslmode = o->val;
-        else if (strcmp(o->keyword, "require_auth") == 0) auth = o->val;
-        else if (strcmp(o->keyword, "channel_binding") == 0) binding = o->val;
-        else if (strcmp(o->keyword, "service") == 0) service = o->val;
-    }
-    host = fastc_pg_env(host, "PGHOST");
-    hostaddr = fastc_pg_env(hostaddr, "PGHOSTADDR");
-    service = fastc_pg_env(service, "PGSERVICE");
-    int local = fastc_pg_local(host, hostaddr);
-    int refused = 1;
-    if (insecure_local && service) {
-        fastc_pg_refuse("`insecure_local` doesn't read a service file (`service` or PGSERVICE), which can name another host: write the socket directory or localhost in the URL");
-    } else if (insecure_local && !local) {
-        fastc_pg_refuse("`insecure_local` is for a Unix socket or localhost; this URL names another host, which is reached with sslmode=verify-full");
-    } else if (!insecure_local && fastc_pg_socket(host, hostaddr)) {
-        fastc_pg_refuse("a Unix socket has no TLS: pass `insecure_local: true` to connect through one, or name a host to reach with sslmode=verify-full");
-    } else if (!insecure_local && sslmode && strcmp(sslmode, "verify-full") != 0) {
-        char why[200];
-        snprintf(why, sizeof why, "sslmode=%.20s doesn't verify the server: write sslmode=verify-full, or leave it out", sslmode);
-        fastc_pg_refuse(why);
-    } else if (auth && strcmp(auth, "scram-sha-256") != 0) {
-        fastc_pg_refuse("require_auth is set by connect: SCRAM-SHA-256 only, so `password` and `md5` are refused; leave require_auth out");
-    } else if (binding && strcmp(binding, "disable") == 0) {
-        fastc_pg_refuse("channel_binding=disable is refused: leave channel_binding out, and the server's SCRAM-SHA-256-PLUS binds the login to its TLS");
-    } else {
-        refused = 0;
-    }
-    if (refused) {
+    const char *service = getenv("PGSERVICE");
+    if (fastc_pg_option(opts, "service") || (service && *service)) {
         PQconninfoFree(opts);
+        fastc_pg_refuse("connect doesn't read a service file (`service` or PGSERVICE), which can name another host and settings: write the host in the URL");
         return 1;
     }
-    const char **keys = calloc((size_t)count + 4, sizeof *keys);
-    const char **vals = calloc((size_t)count + 4, sizeof *vals);
-    if (!keys || !vals) {
-        free(keys);
-        free(vals);
+    PQconninfoOption *defaults = PQconndefaults();
+    if (!defaults) {
         PQconninfoFree(opts);
         fastc_pg_refuse("out of memory");
         return 1;
     }
+    /* The URL's value, else the environment's or libpq's default. */
+#define FASTC_PG_GIVEN(key) (fastc_pg_option(opts, key) ? fastc_pg_option(opts, key) : fastc_pg_option(defaults, key))
+    const char *sslmode = fastc_pg_option(opts, "sslmode"), *auth = fastc_pg_option(opts, "require_auth");
+    const char *binding = FASTC_PG_GIVEN("channel_binding"), *gss = fastc_pg_option(opts, "gssencmode");
+    const char *tls_min = FASTC_PG_GIVEN("ssl_min_protocol_version");
+    const char *why = NULL;
+    char text[200];
+    FcPgList h = {0}, a = {0}, p = {0};
+    if (!insecure_local && sslmode && strcmp(sslmode, "verify-full") != 0) {
+        snprintf(text, sizeof text, "sslmode=%.20s doesn't verify the server: write sslmode=verify-full, or leave it out", sslmode);
+        why = text;
+    } else if (auth && strcmp(auth, "scram-sha-256") != 0) {
+        why = "require_auth is set by connect: SCRAM-SHA-256 only, so `password` and `md5` are refused; leave require_auth out";
+    } else if (fastc_pg_option(opts, "channel_binding") && strcmp(fastc_pg_option(opts, "channel_binding"), "disable") == 0) {
+        why = "channel_binding=disable is refused: leave channel_binding out, and the server's SCRAM-SHA-256-PLUS binds the login to its TLS";
+    } else if (gss && strcmp(gss, "require") == 0) {
+        why = "gssencmode=require is refused: connect encrypts with TLS (sslmode=verify-full), so leave gssencmode out";
+    } else {
+        why = fastc_pg_target(FASTC_PG_GIVEN("host"), FASTC_PG_GIVEN("hostaddr"), FASTC_PG_GIVEN("port"), insecure_local, &h, &a, &p);
+    }
+    if (!why && (h.failed || a.failed || p.failed)) why = "out of memory";
+    int count = 0;
+    for (PQconninfoOption *o = defaults; o->keyword; o++) count++;
+    const char **keys = why ? NULL : calloc((size_t)count + 12, sizeof *keys);
+    const char **vals = why ? NULL : calloc((size_t)count + 12, sizeof *vals);
+    if (!why && (!keys || !vals)) why = "out of memory";
+    if (why) {
+        fastc_pg_refuse(why);
+        free(keys);
+        free(vals);
+        free(h.s);
+        free(a.s);
+        free(p.s);
+        PQconninfoFree(defaults);
+        PQconninfoFree(opts);
+        return 1;
+    }
     int n = 0;
-    for (PQconninfoOption *o = opts; o->keyword; o++) {
-        if (!o->val) continue;
-        if (strcmp(o->keyword, "sslmode") == 0 || strcmp(o->keyword, "require_auth") == 0 || strcmp(o->keyword, "client_encoding") == 0) continue;
+    /* Every other option the connection would use, passed explicitly. */
+    for (PQconninfoOption *o = defaults; o->keyword; o++) {
+        const char *v = FASTC_PG_GIVEN(o->keyword);
+        if (!v || fastc_pg_owned(o->keyword)) continue;
         keys[n] = o->keyword;
-        vals[n++] = o->val;
+        vals[n++] = v;
     }
-    /* Set explicitly, so PGSSLMODE and PGREQUIREAUTH can't weaken them. */
-    if (!insecure_local) {
-        keys[n] = "sslmode";
-        vals[n++] = "verify-full";
-    } else if (sslmode) {
-        keys[n] = "sslmode";
-        vals[n++] = sslmode;
-    }
+    /* The hosts judged above, one item each. An empty list (one host, the
+     * default socket) is libpq's none: PGHOST and PGHOSTADDR, read just
+     * now, have no value either. */
+    keys[n] = "host";
+    vals[n++] = h.s ? h.s : "";
+    keys[n] = "hostaddr";
+    vals[n++] = a.s ? a.s : "";
+    keys[n] = "port";
+    vals[n++] = p.s ? p.s : "";
+    /* The policy, set explicitly so the environment can't weaken it:
+     * PGSSLMODE, PGREQUIREAUTH, PGCHANNELBINDING, PGGSSENCMODE and
+     * PGSSLMINPROTOCOLVERSION only ever make it stricter. */
+    keys[n] = "sslmode";
+    vals[n++] = !insecure_local ? "verify-full" : FASTC_PG_GIVEN("sslmode") ? FASTC_PG_GIVEN("sslmode") : "prefer";
     keys[n] = "require_auth";
     vals[n++] = insecure_local ? "scram-sha-256,none" : "scram-sha-256";
+    keys[n] = "channel_binding";
+    vals[n++] = binding && strcmp(binding, "require") == 0 ? "require" : "prefer";
+    keys[n] = "gssencmode";
+    vals[n++] = "disable";
+    keys[n] = "ssl_min_protocol_version";
+    vals[n++] = tls_min && strcmp(tls_min, "TLSv1.3") == 0 ? "TLSv1.3" : "TLSv1.2";
     keys[n] = "client_encoding";
     vals[n++] = "UTF8";
     keys[n] = NULL;
     vals[n] = NULL;
+#undef FASTC_PG_GIVEN
     *out = PQconnectdbParams(keys, vals, 0);
     free(keys);
     free(vals);
+    free(h.s);
+    free(a.s);
+    free(p.s);
+    PQconninfoFree(defaults);
     PQconninfoFree(opts);
     if (!*out) {
         fastc_pg_refuse("out of memory");
@@ -202,7 +321,7 @@ static inline __attribute__((unused)) int fastc_pg_connect(const char *url, int 
         PQfinish(*out);
         *out = NULL;
         fastc_pg_refuse(insecure_local
-            ? "`insecure_local` is for a Unix socket or localhost, and the connection reached another host: name the socket directory or localhost in the URL"
+            ? "`insecure_local` is for a Unix socket, localhost or a loopback address, and the connection reached another host"
             : "the connection doesn't use TLS: name a host to reach with sslmode=verify-full, or pass `insecure_local: true` for a Unix socket");
         return 1;
     }

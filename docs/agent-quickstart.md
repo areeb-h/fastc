@@ -957,9 +957,11 @@ never printed. The same `sql { … }` blocks run with `one`, `maybe`, `all` and 
 text without values; a literal takes `$1`, `$2`… with a `[Value]` list. `connect` verifies the server
 (`sslmode=verify-full`, the only mode accepted; trust a private CA with `sslrootcert=/path`) and logs in with
 SCRAM-SHA-256 only: a server asking for `md5` or `password` is refused, as are `require_auth` and
-`channel_binding=disable` in the URL. `insecure_local: true` allows a Unix socket or localhost without TLS (and a
-socket's peer login), and is refused for any other host (judged by the host libpq uses: the URL's, else PGHOST and
-PGHOSTADDR), for a service file, and once connected if the peer isn't this machine; a socket without it is refused.
+`channel_binding=disable` in the URL. Where it connects is settled before anything is sent, from the URL, else
+PGHOST, PGHOSTADDR and PGPORT, and passed to libpq explicitly: the environment can't move it or weaken TLS, and a
+service file is refused. `insecure_local: true` allows a Unix socket, localhost or a loopback address without TLS
+(and a socket's peer login); every host in a list must be one, `localhost` means 127.0.0.1 and ::1 without a
+lookup, and any other name is refused; a socket without it is refused.
 A text value holding a NUL byte fails with `Range` rather than being bound shorter. SQLSTATEs map to
 `Constraint` (23…), `SerializationFailure` (40001), `Deadlock` (40P01), `ReadOnly`, `Busy` (55P03), else
 `Engine(code: "SQLSTATE", message)`; only the primary message is kept. Columns decode by type: `int` from

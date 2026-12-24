@@ -24,7 +24,7 @@ struct Server {
     _watchdog: std::process::Child,
 }
 
-fn run(cmd: &mut Command) -> Output {
+fn run_ok(cmd: &mut Command) -> Output {
     let out = cmd.output().unwrap_or_else(|e| panic!("can't run {cmd:?}: {e}"));
     assert!(out.status.success(), "{cmd:?} failed:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     out
@@ -62,7 +62,7 @@ fn start() -> Server {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
 
     // A CA, and a certificate for localhost and 127.0.0.1 it signs.
-    let ssl = |args: &[&str]| run(Command::new("openssl").current_dir(&dir).args(args));
+    let ssl = |args: &[&str]| run_ok(Command::new("openssl").current_dir(&dir).args(args));
     ssl(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=fastc test CA", "-keyout", "ca.key", "-out", "ca.crt"]);
     ssl(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=other CA", "-keyout", "other.key", "-out", "other.crt"]);
     ssl(&["req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-keyout", "server.key", "-out", "server.csr"]);
@@ -71,11 +71,11 @@ fn start() -> Server {
 
     let data = dir.join("data");
     if root() {
-        run(Command::new("chown").arg("-R").arg("postgres").arg(&dir));
+        run_ok(Command::new("chown").arg("-R").arg("postgres").arg(&dir));
     }
-    run(Command::new("chmod").arg("711").arg(&dir));
-    run(Command::new("chmod").arg("600").arg(dir.join("server.key")));
-    run(as_owner(&bin.join("initdb")).arg("-D").arg(&data).args(["-U", "admin", "--auth=trust", "-E", "UTF8"]));
+    run_ok(Command::new("chmod").arg("711").arg(&dir));
+    run_ok(Command::new("chmod").arg("600").arg(dir.join("server.key")));
+    run_ok(as_owner(&bin.join("initdb")).arg("-D").arg(&data).args(["-U", "admin", "--auth=trust", "-E", "UTF8"]));
     let conf = format!("listen_addresses = '127.0.0.1'\nport = {port}\nunix_socket_directories = '{d}'\nssl = on\nssl_cert_file = '{d}/server.crt'\nssl_key_file = '{d}/server.key'\n",
         d = dir.display());
     let mut c = std::fs::read_to_string(data.join("postgresql.conf")).unwrap();
@@ -112,7 +112,7 @@ CREATE ROLE md5 LOGIN PASSWORD '{PASSWORD}';
 RESET password_encryption;
 CREATE ROLE plain LOGIN PASSWORD '{PASSWORD}';
 ");
-    run(Command::new(bin.join("psql")).arg("-h").arg(&dir).arg("-p").arg(port.to_string())
+    run_ok(Command::new(bin.join("psql")).arg("-h").arg(&dir).arg("-p").arg(port.to_string())
         .args(["-U", "admin", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-q", "-c", &sql, "-c", "CREATE DATABASE shelf OWNER scram"]));
     Server { dir, port, _watchdog: watchdog }
 }
@@ -174,8 +174,9 @@ fn main() {{
     std::fs::write(dir.join("app.fc"), app).unwrap();
     std::fs::write(dir.join("url.txt"), url).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
-    cmd.env_remove("FASTC_STRICT").env_remove("PGSSLMODE").env_remove("PGREQUIREAUTH");
-    for var in ["PGHOST", "PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE"] {
+    cmd.env_remove("FASTC_STRICT");
+    for var in ["PGHOST", "PGHOSTADDR", "PGPORT", "PGSERVICE", "PGSERVICEFILE", "PGPASSFILE", "PGPASSWORD", "PGSSLMODE", "PGREQUIREAUTH",
+        "PGCHANNELBINDING", "PGGSSENCMODE", "PGSSLMINPROTOCOLVERSION", "PGUSER", "PGDATABASE"] {
         cmd.env_remove(var);
     }
     for (k, v) in env {
@@ -238,43 +239,186 @@ fn the_login_policy_cant_be_loosened_in_the_url() {
     assert!(out.contains("the URL isn't one libpq reads"), "{out}");
 }
 
+/// A listener on one of this machine's addresses that isn't loopback,
+/// and how many connections it has had so far. A host `connect` refuses
+/// must never be connected to, so these count none.
+struct Elsewhere {
+    listener: TcpListener,
+    host: String,
+    port: u16,
+}
+
+impl Elsewhere {
+    fn new() -> Elsewhere {
+        // The address the system would send from: no packet is sent.
+        let routed = std::net::UdpSocket::bind("0.0.0.0:0").ok()
+            .and_then(|u| u.connect("198.51.100.1:9").ok().and_then(|()| u.local_addr().ok()))
+            .map(|a| a.ip());
+        let listed = || Command::new("hostname").arg("-I").output().ok()
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|w| w.parse().ok()).next());
+        let ip: std::net::IpAddr = routed.filter(|ip| !ip.is_loopback() && !ip.is_unspecified()).or_else(listed)
+            .filter(|ip: &std::net::IpAddr| ip.is_ipv4() && !ip.is_loopback())
+            .expect("these tests need an IPv4 address on this machine that isn't loopback");
+        let listener = TcpListener::bind((ip, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        Elsewhere { listener, host: ip.to_string(), port }
+    }
+
+    fn connections(&self) -> usize {
+        let mut n = 0;
+        while self.listener.accept().is_ok() {
+            n += 1;
+        }
+        n
+    }
+}
+
+const NOT_LOCAL: &str = "`insecure_local` is for a Unix socket, localhost or a loopback address";
+
+/// Prints the address the server was reached at: `socket` for a Unix
+/// socket.
+const WHERE: &str = "fn work(db: Db) fails SqlError {
+    at: str = db.one(sql { SELECT coalesce(host(inet_server_addr()), 'socket') })?
+    print(\"at {at}\")
+}";
+
 #[test]
 fn insecure_local_is_for_this_machine_only() {
     let s = server();
-    let out = program("socket", &s.socket("scram"), ", insecure_local: true", PING);
-    assert_eq!(out.trim(), "answer 42");
+    let out = program("socket", &s.socket("scram"), ", insecure_local: true", WHERE);
+    assert_eq!(out.trim(), "at socket");
     // Without it a socket is refused: libpq never uses TLS on one.
     let out = program("socket-strict", &s.socket("scram"), "", PING);
     assert!(out.contains("a Unix socket has no TLS: pass `insecure_local: true`"), "{out}");
     let out = program("remote", &format!("postgresql://scram:{PASSWORD}@db.example.com/shelf"), ", insecure_local: true", PING);
-    assert!(out.contains("`insecure_local` is for a Unix socket or localhost"), "{out}");
+    assert!(out.contains(NOT_LOCAL), "{out}");
     let out = program("wrong-password", &s.socket("scram").replace(PASSWORD, "wrong-guess-123"), ", insecure_local: true", PING);
     assert!(out.starts_with("refused: CantOpen") && !out.contains("wrong-guess-123"), "{out}");
+    // localhost is this machine's loopback address, whatever a lookup
+    // would say, and so is a loopback address written out.
+    let tcp = |host: &str| format!("postgresql://scram:{PASSWORD}@{host}:{}/shelf", s.port);
+    for host in ["localhost", "LocalHost", "127.0.0.1"] {
+        let out = program(&format!("loopback-{host}"), &tcp(host), ", insecure_local: true", WHERE);
+        assert_eq!(out.trim(), "at 127.0.0.1", "{host}");
+    }
+    // Any other name is looked up, so it is refused, even one that
+    // usually means this machine.
+    for host in ["127.1", "localhost.", "ip6-localhost"] {
+        let out = program(&format!("named-{host}"), &tcp(host), ", insecure_local: true", PING);
+        assert!(out.contains(NOT_LOCAL), "{host}: {out}");
+    }
 }
 
 #[test]
-fn insecure_local_judges_the_host_libpq_uses() {
+fn insecure_local_judges_every_host_in_a_list() {
     let s = server();
+    let far = Elsewhere::new();
+    let dir = s.dir.display().to_string();
+    let user = format!("user=scram password={PASSWORD} dbname=shelf");
+    // Every host this machine: the first that answers is used.
+    let out = program("list-local", &format!("host={dir},localhost port={} {user}", s.port), ", insecure_local: true", WHERE);
+    assert_eq!(out.trim(), "at socket");
+    let out = program("list-local-tcp", &format!("host=localhost,{dir} port={} {user}", s.port), ", insecure_local: true", WHERE);
+    assert_eq!(out.trim(), "at 127.0.0.1");
+    // One host elsewhere refuses the whole list before any is tried.
+    let out = program("list-far", &format!("host={dir},{} port={},{} {user}", far.host, s.port, far.port), ", insecure_local: true", PING);
+    assert!(out.contains(NOT_LOCAL), "{out}");
+    let out = program("list-far-addr", &format!("host=localhost,localhost hostaddr=127.0.0.1,{} port={},{} {user}", far.host, s.port, far.port),
+        ", insecure_local: true", PING);
+    assert!(out.contains(NOT_LOCAL), "{out}");
+    let out = program("addr-name", &format!("host=localhost hostaddr=localhost port={} {user}", s.port), ", insecure_local: true", PING);
+    assert!(out.contains("`insecure_local` needs hostaddr to be a numeric loopback address"), "{out}");
+    let out = program("list-uneven", &format!("host={dir},localhost hostaddr=127.0.0.1 port={} {user}", s.port), ", insecure_local: true", PING);
+    assert!(out.contains("host and hostaddr list different numbers of hosts"), "{out}");
+    let out = program("ports-uneven", &format!("host={dir},localhost,localhost port=1,2 {user}"), ", insecure_local: true", PING);
+    assert!(out.contains("port lists a different number of ports"), "{out}");
+    // An abstract socket is this machine too: libpq is asked, and finds
+    // nothing there.
+    let out = program("abstract", &format!("host=@fastc-none-{} port={} {user}", std::process::id(), s.port), ", insecure_local: true", PING);
+    assert!(out.starts_with("refused: CantOpen") && !out.contains(NOT_LOCAL), "{out}");
+    // Over TLS, a socket anywhere in the list is refused.
+    let out = program("list-tls-socket", &format!("host=localhost,{dir} port={} {user} sslrootcert={dir}/ca.crt", s.port), "", PING);
+    assert!(out.contains("a Unix socket has no TLS"), "{out}");
+    assert_eq!(far.connections(), 0, "a refused host was connected to");
+    // Over TLS the same host is tried, and counted: it never answers.
+    let out = program("tls-far", &format!("host={} port={} {user} connect_timeout=2 sslrootcert={dir}/ca.crt", far.host, far.port), "", PING);
+    assert!(out.starts_with("refused: CantOpen"), "{out}");
+    assert_eq!(far.connections(), 1, "{out}");
+}
+
+#[test]
+fn the_environment_cant_send_insecure_local_elsewhere() {
+    let s = server();
+    let far = Elsewhere::new();
+    let dir = s.dir.display().to_string();
     let hostless = format!("port={} user=scram password={PASSWORD} dbname=shelf", s.port);
-    let socket_dir = s.dir.display().to_string();
-    // The host from PGHOST, when the URL has none: a socket is local.
-    let out = program_in("env-socket", &hostless, ", insecure_local: true", "SqlError", "", PING, &[("PGHOST", &socket_dir)]);
-    assert_eq!(out.trim(), "answer 42");
-    let local_refusal = "`insecure_local` is for a Unix socket or localhost";
-    let out = program_in("env-remote", &hostless, ", insecure_local: true", "SqlError", "", PING, &[("PGHOST", "db.example.com")]);
-    assert!(out.contains(local_refusal), "{out}");
+    let run = |name: &str, url: &str, env: &[(&str, &str)]| program_in(name, url, ", insecure_local: true", "SqlError", "", WHERE, env);
+    // The host from PGHOST, and the port from PGPORT, when the URL has
+    // none: a socket is local.
+    let out = run("env-socket", &hostless, &[("PGHOST", &dir)]);
+    assert_eq!(out.trim(), "at socket");
+    let out = run("env-port", &format!("user=scram password={PASSWORD} dbname=shelf"), &[("PGHOST", &dir), ("PGPORT", &s.port.to_string())]);
+    assert_eq!(out.trim(), "at socket");
+    let far_port = far.port.to_string();
+    let out = run("env-remote", "user=scram dbname=shelf", &[("PGHOST", &far.host), ("PGPORT", &far_port)]);
+    assert!(out.contains(NOT_LOCAL), "{out}");
+    let out = run("env-name", &hostless, &[("PGHOST", "db.example.com")]);
+    assert!(out.contains(NOT_LOCAL), "{out}");
     // PGHOSTADDR is the address libpq connects to, whatever the host.
-    let out = program_in("env-addr", &format!("host=localhost {hostless}"), ", insecure_local: true", "SqlError", "", PING, &[("PGHOSTADDR", "192.0.2.1")]);
-    assert!(out.contains(local_refusal), "{out}");
-    // A service file can name any host.
-    let services = s.dir.join("services.conf");
-    std::fs::write(&services, format!("[shelf]\nhost={socket_dir}\n")).unwrap();
+    let out = run("env-addr", &format!("host=localhost user=scram password={PASSWORD} dbname=shelf"),
+        &[("PGHOSTADDR", &far.host), ("PGPORT", &far_port)]);
+    assert!(out.contains(NOT_LOCAL), "{out}");
+    // A password file gives passwords, never hosts.
+    let passfile = s.dir.join(format!("pgpass-{}", std::process::id()));
+    std::fs::write(&passfile, format!("*:*:*:scram:{PASSWORD}\n")).unwrap();
+    run_ok(Command::new("chmod").arg("600").arg(&passfile));
+    let passfile = passfile.display().to_string();
+    let out = run("passfile", &format!("port={} user=scram dbname=shelf", s.port), &[("PGHOST", &dir), ("PGPASSFILE", &passfile)]);
+    assert_eq!(out.trim(), "at socket");
+    let out = run("passfile-far", "host=localhost user=scram dbname=shelf", &[("PGPASSFILE", &passfile), ("PGHOSTADDR", &far.host), ("PGPORT", &far_port)]);
+    assert!(out.contains(NOT_LOCAL), "{out}");
+    // A service file can name any host, so connect reads none; one that
+    // nothing names is never read.
+    let services = s.dir.join(format!("services-{}.conf", std::process::id()));
+    std::fs::write(&services, format!("[shelf]\nhost={}\nport={}\n", far.host, far.port)).unwrap();
     let services = services.display().to_string();
-    let service_refusal = "`insecure_local` doesn't read a service file";
-    let out = program_in("url-service", &format!("service=shelf {hostless}"), ", insecure_local: true", "SqlError", "", PING, &[("PGSERVICEFILE", &services)]);
+    let service_refusal = "connect doesn't read a service file";
+    let out = run("url-service", "service=shelf user=scram dbname=shelf", &[("PGSERVICEFILE", &services)]);
     assert!(out.contains(service_refusal), "{out}");
-    let out = program_in("env-service", &hostless, ", insecure_local: true", "SqlError", "", PING, &[("PGSERVICEFILE", &services), ("PGSERVICE", "shelf")]);
+    let out = run("env-service", "user=scram dbname=shelf", &[("PGSERVICEFILE", &services), ("PGSERVICE", "shelf")]);
     assert!(out.contains(service_refusal), "{out}");
+    let out = run("unnamed-service", &hostless, &[("PGHOST", &dir), ("PGSERVICEFILE", &services)]);
+    assert_eq!(out.trim(), "at socket");
+    let out = program_in("tls-service", &format!("{}&service=shelf", s.tls("scram", "ca.crt", "")), "", "SqlError", "", PING,
+        &[("PGSERVICEFILE", &services)]);
+    assert!(out.contains(service_refusal), "{out}");
+    assert_eq!(far.connections(), 0, "a refused host was connected to");
+}
+
+#[test]
+fn the_environment_cant_weaken_tls() {
+    let s = server();
+    let work = "fn work(db: Db) fails SqlError {
+    tls: bool = db.one(sql { SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid() })?
+    print(\"tls {tls}\")
+}";
+    let weaker = [("PGSSLMODE", "disable"), ("PGREQUIREAUTH", "password"), ("PGCHANNELBINDING", "disable"),
+        ("PGGSSENCMODE", "require"), ("PGSSLMINPROTOCOLVERSION", "TLSv1")];
+    let out = program_in("env-weaker", &s.tls("scram", "ca.crt", ""), "", "SqlError", "", work, &weaker);
+    assert_eq!(out.trim(), "tls true");
+    // A server's certificate is still checked against the CA it names.
+    let out = program_in("env-weaker-ca", &s.tls("scram", "other.crt", ""), "", "SqlError", "", work, &weaker);
+    assert!(out.starts_with("refused: CantOpen") && out.contains("certificate"), "{out}");
+    // A server asking for a plain password is still refused.
+    let out = program_in("env-weaker-login", &s.tls("plain", "ca.crt", ""), "", "SqlError", "", work, &weaker);
+    assert!(out.starts_with("refused: CantOpen") && out.contains("scram-sha-256"), "{out}");
+    // PGHOST naming a socket when the URL has no host is refused too.
+    let hostless = format!("port={} user=scram password={PASSWORD} dbname=shelf", s.port);
+    let out = program_in("env-tls-socket", &hostless, "", "SqlError", "", work, &[("PGHOST", &s.dir.display().to_string())]);
+    assert!(out.contains("a Unix socket has no TLS"), "{out}");
+    let out = program("gss-required", &s.tls("scram", "ca.crt", "&gssencmode=require"), "", PING);
+    assert!(out.contains("gssencmode=require is refused"), "{out}");
 }
 
 #[test]

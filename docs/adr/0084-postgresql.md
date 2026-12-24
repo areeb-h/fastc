@@ -453,21 +453,59 @@ with `pg_config --includedir` and `--libdir`, so Debian's
     the login to the TLS session whenever the server offers
     SCRAM-SHA-256-PLUS;
   - `insecure_local` is accepted only when every host is a Unix socket,
-    `localhost`, `127.0.0.1` or `::1`. It allows no TLS, and also no
+    `localhost` or a loopback address. It allows no TLS, and also no
     authentication (`require_auth=scram-sha-256,none`, for a socket's
-    peer or trust). The hosts judged are the ones libpq will use: the
-    URL's, else `PGHOST`'s and `PGHOSTADDR`'s; a service file (`service`
-    in the URL, or `PGSERVICE`) is refused with it, since it can name
-    any host;
+    peer or trust);
   - without `insecure_local`, a Unix socket is refused, since libpq never
     uses TLS on one whatever `sslmode` says;
   - a URL libpq can't parse is refused with a generic message: libpq's
     own can quote the text, which can hold the password.
-- **Checked again once connected** (2026-12-24): with `insecure_local`
-  the socket's peer must be this machine (a Unix socket or a loopback
-  address, asked of the socket with `getpeername`), and without it the
-  connection must use TLS (`PQsslInUse`); otherwise it is closed and
-  `connect` fails with `CantOpen`.
+- **Where it connects is decided before connecting** (2026-12-24,
+  replacing the first version's checks of the URL's host and of the
+  connected socket). The decision is made on the exact target libpq
+  will use, and libpq is then given that target and every other option
+  explicitly:
+  - The options are worked out as libpq would: the URL's
+    (`PQconninfoParse`), else the environment's and libpq's defaults
+    (`PQconndefaults`: `PGHOST`, `PGHOSTADDR`, `PGPORT`, `PGSSLMODE`…).
+    A service file (`service` in the URL, or `PGSERVICE`) is refused in
+    both modes: it can name any host and settings, and libpq can't be
+    asked what it holds without connecting. `PGSERVICEFILE` and
+    `PGSYSCONFDIR` alone name no service, so they change nothing.
+  - The hosts are read as libpq's connection options are: a `host` list
+    and a `hostaddr` list of the same length, one port or one per host;
+    an item of `hostaddr` is the address connected to whatever `host`
+    says; else an empty `host` is the default socket directory, one
+    starting with `/` or `@` (Linux's abstract sockets) a socket, and any
+    other a name looked up. Lists of different lengths are refused.
+  - With `insecure_local`, every host must be a socket or a numeric
+    loopback address (127.0.0.0/8, `::1`, `::ffff:127.0.0.0/104`) that
+    libpq reads without a lookup. `localhost`, in any case, is written as
+    two hosts with `hostaddr` 127.0.0.1 and `::1`; any other name, even
+    one that usually means this machine (`127.1`, `localhost.`,
+    `ip6-localhost`), is refused, since DNS or a hosts file answers for
+    it. A literal address is passed back in its canonical form as
+    `hostaddr`.
+  - Then every option with a value is passed to `PQconnectdbParams`
+    (`expand_dbname=0`), the hosts as worked out, so no environment
+    variable, service file or name lookup can change where it goes. A
+    single default-socket host is libpq's empty `host`, which it reads
+    as `PGHOST` again: read moments before in the same thread, it has no
+    value either.
+  - The policy options are set by `connect`, and the environment can
+    only make them stricter: `sslmode=verify-full` (without
+    `insecure_local`), `require_auth`, `channel_binding` (`require` if
+    the URL or `PGCHANNELBINDING` says so, else `prefer`),
+    `gssencmode=disable` (so GSSAPI encryption can't stand in for TLS;
+    `gssencmode=require` in the URL is refused) and
+    `ssl_min_protocol_version` (TLS 1.2, or 1.3 when asked). The CA
+    (`sslrootcert`, `PGSSLROOTCERT`), client certificate and password
+    file are still read from the URL or the environment: they say whom
+    to trust and what to send, not where.
+  - Once connected the socket is checked again, as a second line, not
+    the decision: with `insecure_local` its peer must be this machine
+    (`getpeername`), and without it the connection must use TLS
+    (`PQsslInUse`).
 - **Errors.** The SQLSTATE and the primary message only; the detail,
   which can show a row's values, is never read. `23xxx` is `Constraint`,
   `40001` `SerializationFailure`, `40P01` `Deadlock`, `25006` `ReadOnly`,
@@ -498,8 +536,14 @@ with `pg_config --includedir` and `--libdir`, so Debian's
   SCRAM over `verify-full` connects; md5 and `password` are refused;
   `require`, `verify-ca`, `prefer`, `disable` and an untrusted CA are
   refused; `require_auth` and `channel_binding=disable` in the URL are
-  refused; `insecure_local` works on the socket and is refused for a
-  remote host; a socket without it is refused; rows decode (optional,
+  refused; `insecure_local` works on the socket, `localhost` and
+  127.0.0.1, and is refused for a remote host, a name other than
+  `localhost`, a list with one host elsewhere, and a remote `PGHOST`,
+  `PGHOSTADDR` or service file, with a listener on a non-loopback
+  address of the machine counting no connection attempt (and one over
+  TLS, as a control); `PGSSLMODE`, `PGREQUIREAUTH`, `PGCHANNELBINDING`,
+  `PGGSSENCMODE` and `PGSSLMINPROTOCOLVERSION` set weaker leave the
+  connection on verified TLS; a socket without it is refused; rows decode (optional,
   `bytea`, `boolean`, `smallint`, `date`) with `NoRow`, `TooManyRows` and
   out-of-range errors; each SQLSTATE maps to its kind. No program's output
   contains the password, including a failed login. The tests fail,
