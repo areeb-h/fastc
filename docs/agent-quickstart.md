@@ -874,7 +874,9 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
 Local modules work with run, check, build and test (Preview, ADR 0041, ADR 0113): `import geo.shapes` loads geo/shapes.fc
 from the project's folder (the nearest at or above the file with fastc.toml), else from the entry file's folder, so
 a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
-settings as the project's build does. `fastc check` of a library, a file that exports and has no `main`, checks it
+settings as the project's build does. On Unix that fastc.toml (and fastc.lock beside it) must belong to the file's
+owner or root and not be writable by everyone, in a folder others can't swap it in (writable by all only with the
+sticky bit); otherwise the command stops, saying so, unless it runs from that folder and only its owner can write there. `fastc check` of a library, a file that exports and has no `main`, checks it
 as the build checks a module; the project's entry (`main.fc` beside fastc.toml, or the file `[package] entry = "src/main.fc"` names; `run`, `build` and `check` given no file use it), a file that exports nothing and
 `fastc run` still ask for `main`. Definitions are private unless written `export fn`, `export type` or `export const`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.

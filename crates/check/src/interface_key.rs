@@ -277,7 +277,7 @@ mod change_tests {
             assert!(diagnostics.is_empty());
             LoadedModule { path: path.into(), source: source.into(), program, declarations, dependencies }
         }).collect();
-        LoadedGraph { modules, order: vec![1, 0] }
+        LoadedGraph { modules, order: vec![1, 0], root: std::path::PathBuf::new() }
     }
     fn compare(a: &LoadedGraph, b: &LoadedGraph) -> Vec<SemanticChange> {
         let old = crate::check_modules(a).unwrap();

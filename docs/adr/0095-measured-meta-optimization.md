@@ -107,7 +107,9 @@ speed is GCC's to win today.
   bootstrap comparison in different directories. It is recorded as the
   first bootstrap prerequisite in the research document, not changed
   here; [ADR 0105](0105-position-independent-code.md) proposes the
-  change, with line numbers, which defeat reuse the same way.
+  change, with line numbers, which defeat reuse the same way. (Since
+  2026-12-24 the names carry the module's path from the project folder,
+  ADR 0105 stage S2; `#line` still names the absolute file.)
 
 ## Not decided here
 

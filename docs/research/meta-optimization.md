@@ -68,9 +68,11 @@ optimization), 10% in IPA passes, 5% parsing. The largest generated
 functions are the dump's 1,080-line `main` and the parser's 300–580-line
 functions; 258 functions hold 22,297 of the 25,006 lines.
 
-Every generated name carries the module's absolute path in hex
-(`fcmod_2f686f6d65…`): the same program in another directory is
-different C.
+Every generated name carried the module's absolute path in hex
+(`fcmod_2f686f6d65…`): the same program in another directory was
+different C. (Historical: since ADR 0105 stage S2's names, a project
+module's names carry its path from the project folder; `#line` still
+names the absolute file.)
 
 ## 3. What the measurements mean
 

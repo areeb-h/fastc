@@ -46,9 +46,9 @@ fn run_module_graph_and_invalidate_dependency() {
             .output().unwrap();
         assert!(output.status.success(), "{:?}", output);
         if command == "explain-c" {
-            let path = fs::canonicalize(&dependency).unwrap();
-            let encoded: String = path.as_os_str().as_encoded_bytes().iter()
-                .map(|b| format!("{b:02x}")).collect();
+            // C names carry the module's path in the project, not where
+            // the project is.
+            let encoded: String = b"./math.fc".iter().map(|b| format!("{b:02x}")).collect();
             assert!(String::from_utf8(output.stdout).unwrap()
                 .contains(&format!("fcmod_{encoded}_value_fn")));
         }
@@ -589,4 +589,32 @@ fn partitioned_semantic_history_lifecycle() {
         assert!(!root.join("cache/semantic-snapshot-v1").exists());
     }
     fs::remove_dir_all(root).unwrap();
+}
+
+/// The same project in two folders gets the same C names.
+#[test]
+fn module_names_do_not_depend_on_the_project_folder() {
+    let base = std::env::temp_dir().join(format!("fastc-module-names-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let mut names = Vec::new();
+    for folder in ["one", "elsewhere/two"] {
+        let root = base.join(folder);
+        fs::create_dir_all(root.join("geo")).unwrap();
+        fs::write(root.join("main.fc"), "import geo.shapes\nfn main() { print(shapes.area(2)) }\n").unwrap();
+        fs::write(root.join("geo/shapes.fc"), "export type Square(side: int)\nexport fn area(n: int) -> int = Square(side: n).side * n\n").unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_fastc")).arg("explain-c").arg(root.join("main.fc")).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let c = String::from_utf8(output.stdout).unwrap();
+        let canonical = fs::canonicalize(&root).unwrap();
+        let absolute: String = canonical.as_os_str().as_encoded_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        assert!(!c.contains(&absolute), "C names carry the project's folder");
+        let mut found: Vec<String> = c.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+            .filter(|w| w.starts_with("fcmod_") || w.starts_with("FCModuleType")).map(str::to_string).collect();
+        found.sort();
+        found.dedup();
+        assert!(found.iter().any(|w| w.starts_with("fcmod_") && w.contains("_area")), "{found:?}");
+        names.push(found);
+    }
+    assert_eq!(names[0], names[1]);
+    let _ = fs::remove_dir_all(&base);
 }

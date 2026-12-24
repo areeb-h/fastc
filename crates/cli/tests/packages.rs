@@ -116,6 +116,47 @@ fn a_project_builds_with_path_and_git_dependencies() {
     assert_eq!(f.fastc("app", &["run"]), (0, "HELLO, FASTC! 7\n".into(), String::new()));
 }
 
+/// A lock entry's sha256 is used only for the files its url and commit
+/// were fetched as: a cached package with that hash from another
+/// repository doesn't stand in for it.
+#[test]
+fn a_locked_hash_must_come_from_its_url_and_commit() {
+    let f = Fixture::new("bound");
+    let url = f.text_repo(SHOUT);
+    let rev = f.git("text.git", &["rev-parse", "HEAD"]);
+    f.write("src/loud/lib.fc", "export fn shout(s: str) -> str = \"{s}?\"\n");
+    f.git("src/loud", &["init", "-q"]);
+    f.git("src/loud", &["add", "-A"]);
+    f.git("src/loud", &["commit", "-qm", "one"]);
+    f.git(".", &["clone", "-q", "--bare", "src/loud", "loud.git"]);
+    let loud = format!("file://{}/loud.git", f.0.display());
+    let sha = |dir: &str| f.read(&format!("{dir}/fastc.lock")).lines()
+        .find_map(|l| l.strip_prefix("sha256 = \"").map(|s| s.trim_end_matches('"').to_string())).unwrap();
+    f.write("other/fastc.toml", &format!("[package]\nname = \"other\"\n\n[dependencies]\ntext = {{ git = \"{loud}\", rev = \"{}\" }}\n",
+        &f.git("loud.git", &["rev-parse", "HEAD"])[..12]));
+    assert_eq!(f.fastc("other", &["sync"]).0, 0);
+    let main = "import text.{shout}\n\nfn main() {\n    print(shout(\"hi\"))\n}\n";
+    f.app(&format!("text = {{ git = \"{url}\", rev = \"{}\" }}\n", &rev[..12]), main);
+    assert_eq!(f.fastc("app", &["sync"]).0, 0);
+    assert_eq!(f.fastc("app", &["run"]), (0, "HI!\n".into(), String::new()));
+    let (good, other) = (sha("app"), sha("other"));
+    assert_ne!(good, other);
+    let lock = f.read("app/fastc.lock");
+    f.write("app/fastc.lock", &lock.replace(&good, &other));
+    let refused = format!("error: fastc.lock pins `text` to sha256 {other}, but the package cache has no record that {} at {} has those files\n\
+        help: run `fastc sync`: it fetches that commit and checks it against fastc.lock; if they differ, the lock was edited, so restore it from version control\n",
+        f.shown(&url), &rev[..12]);
+    assert_eq!(f.fastc("app", &["run"]), (1, String::new(), refused.clone()));
+    assert_eq!(f.fastc("app", &["verify"]), (1, String::new(), refused));
+    let (code, out, err) = f.fastc("app", &["sync"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.contains(&format!("doesn't match fastc.lock: expected sha256 {other}, found {good}")), "{err}");
+    assert_eq!(f.read("app/fastc.lock"), lock.replace(&good, &other), "a failed sync leaves the lock alone");
+    f.write("app/fastc.lock", &lock);
+    assert_eq!(f.fastc("app", &["verify"]), (0, "verified 1 package against fastc.lock\n".into(), String::new()));
+    assert_eq!(f.fastc("app", &["run"]), (0, "HI!\n".into(), String::new()));
+}
+
 #[test]
 fn new_and_add_write_the_manifest_and_lock() {
     let f = Fixture::new("add");
@@ -217,6 +258,50 @@ fn outside_a_project_nothing_changes() {
     assert_eq!(f.fastc("solo", &["sync"]), (1, String::new(),
         "error: there's no fastc.toml in this folder\nhelp: start a project with `fastc new <name>`\n".into()));
     assert!(Path::new(&f.0.join("solo")).is_dir());
+}
+
+/// A file checked alone uses the `fastc.toml` above it only if every user
+/// but its owner is kept from changing it.
+#[cfg(unix)]
+#[test]
+fn a_manifest_others_can_change_is_not_used() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("shared");
+    f.write("top/fastc.toml", "[package]\nname = \"top\"\n");
+    f.write("top/words.fc", "export fn word() -> str = \"from the project\"\n");
+    f.write("top/sub/app.fc", "import words.{word}\n\nfn main() {\n    print(word())\n}\n");
+    assert_eq!(f.fastc("top/sub", &["run", "app.fc"]), (0, "from the project\n".into(), String::new()));
+    let mode = |path: &str, mode: u32| fs::set_permissions(f.0.join(path), fs::Permissions::from_mode(mode)).unwrap();
+    let refused_for = |file: &str, why: &str| (1, String::new(), format!("error: <root>/top/fastc.toml isn't used for {file}: {why}\n\
+        help: a fastc.toml decides which files a build reads, so fastc uses one only if it belongs to you and only you can change it; \
+        if this one is yours, fix its owner or permissions, or run fastc from <root>/top; otherwise give the file a project of its own \
+        (`fastc new`) or move it out from under <root>/top\n"));
+    let refused = |why: &str| refused_for("app.fc", why);
+    mode("top/fastc.toml", 0o666);
+    assert_eq!(f.fastc("top/sub", &["run", "app.fc"]), refused("fastc.toml can be changed by every user"));
+    assert_eq!(f.fastc("top/sub", &["check", "app.fc"]), refused("fastc.toml can be changed by every user"));
+    // Run from the project's own folder, its manifest is the one meant.
+    assert_eq!(f.fastc("top", &["run", "sub/app.fc"]), (0, "from the project\n".into(), String::new()));
+    mode("top/fastc.toml", 0o644);
+    mode("top", 0o777);
+    assert_eq!(f.fastc("top/sub", &["run", "app.fc"]), refused("its folder can be changed by every user"));
+    assert_eq!(f.fastc("top", &["run", "sub/app.fc"]), refused_for("sub/app.fc", "its folder can be changed by every user"));
+    // Writable by all but sticky, as /tmp is: others can't replace its
+    // files, but they can add a lock.
+    mode("top", 0o1777);
+    assert_eq!(f.fastc("top/sub", &["run", "app.fc"]), (0, "from the project\n".into(), String::new()));
+    f.write("top/fastc.lock", "# Generated by fastc. Do not edit.\n");
+    mode("top/fastc.lock", 0o666);
+    assert_eq!(f.fastc("top/sub", &["run", "app.fc"]), refused("fastc.lock can be changed by every user"));
+    fs::remove_file(f.0.join("top/fastc.lock")).unwrap();
+    mode("top", 0o755);
+    // Only root can give a file away; elsewhere this part has nothing to try.
+    use std::os::unix::fs::MetadataExt;
+    if fs::metadata(f.0.join("top/sub/app.fc")).unwrap().uid() == 0
+        && std::os::unix::fs::chown(f.0.join("top/fastc.toml"), Some(65534), None).is_ok() {
+        assert_eq!(f.fastc("top/sub", &["run", "app.fc"]), refused("fastc.toml belongs to another user (uid 65534)"));
+        assert_eq!(f.fastc("top", &["run", "sub/app.fc"]), (0, "from the project\n".into(), String::new()));
+    }
 }
 
 /// `[package] entry` names the file `run`, `build` and `check` use when

@@ -102,9 +102,13 @@ fastc verify    check everything against the lock, without building (CI)
   paths and contents. fastc implements SHA-256 itself, tested against the
   standard vectors. The hash, not the transport, is the trust boundary.
 - Packages live in a cache keyed by hash,
-  `$XDG_CACHE_HOME/fastc/pkg/<sha256>/` (`FASTC_PKG_CACHE` overrides). An
-  entry is moved there only after its hash checked, so a present entry is
-  a verified one, and the cache works offline.
+  `$XDG_CACHE_HOME/fastc/pkg/<sha256>/` (the build cache's `pkg/` folder,
+  so `FASTC_CACHE` moves it). An entry is moved there only after its hash
+  checked, so a present entry is a verified one, and the cache works
+  offline. A hash names files, not where they came from, so the cache
+  also records which tree each fetched commit of each repository has
+  (`pkg/revs/`); builds, `sync` and `verify` use a locked git package
+  only when that record ties the lock's url and commit to its sha256.
 - **Nothing in a package runs on `add`, `sync` or `verify`.** Packages are
   `.fc` source; `extern` blocks may link system libraries as now.
 
@@ -193,7 +197,11 @@ As of 2026-12-12, implemented and experimental:
   - The cache is the build cache's `pkg/` folder, so `FASTC_CACHE` moves
     it; `FASTC_PKG_CACHE` was dropped as a second name for one setting.
     `pkg/revs/` records which tree each fetched commit has, so syncing a
-    commit fetched before needs no network.
+    commit fetched before needs no network. Builds and `verify` refuse a
+    lock entry whose sha256 that record doesn't give for its url and
+    commit (a cached folder with that hash fetched from elsewhere is not
+    enough); `sync` then fetches the commit and checks it against the
+    lock, failing on a mismatch.
   - Builds are offline: a git package the lock pins but the cache lacks
     stops the build with "run `fastc sync`", as
     `docs/research/dependency-contract.md` asks. Only `add` and `sync`

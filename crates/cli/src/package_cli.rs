@@ -1,6 +1,6 @@
 //! `fastc new`, `add`, `sync` and `verify`, and the packages a build of a
 //! project imports (ADR 0051).
-use super::package_fetch::{cached, cached_rev, fetch_git, tree_hash, Fetched};
+use super::package_fetch::{bound, cached, cached_rev, fetch_git, tree_hash, Fetched};
 use super::project::{dependency_line, join_lexically, read_lock, read_manifest, set_dependency, valid_name,
     write_lock, Locked, Manifest, Source};
 use fastc_syntax::packages::{Package, Packages};
@@ -46,10 +46,23 @@ static PROJECT_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// or above the file's folder; else the current folder. A file checked
 /// alone from its own subfolder, as an editor does, so reads its
 /// project's databases and log settings, as the project's build does.
+/// A `fastc.toml` another user could have written stops the command
+/// (`packages::project_root_checked`).
 pub(super) fn settle_project(args: &[String]) {
     let entry = args.iter().take_while(|a| a.as_str() != "--").find(|a| a.ends_with(".fc"));
-    let folder = entry.map(|e| Path::new(e).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")));
-    let dir = folder.and_then(|f| fastc_syntax::packages::project_root(f, None)).unwrap_or_else(|| PathBuf::from("."));
+    let checked = |file: &str| match fastc_syntax::packages::project_root_checked(Path::new(file)) {
+        Ok(found) => found,
+        Err(refused) => std::process::exit(report(fail(refused.message, refused.help))),
+    };
+    let dir = match entry {
+        Some(file) => checked(file).unwrap_or_else(|| PathBuf::from(".")),
+        None => {
+            if Path::new(MANIFEST).is_file() {
+                checked("main.fc");
+            }
+            PathBuf::from(".")
+        }
+    };
     let _ = PROJECT_DIR.set(dir);
 }
 
@@ -154,12 +167,17 @@ fn package_dir(project: &Path, l: &Locked) -> Result<PathBuf, Failure> {
     match (&l.source, &l.sha256) {
         (Source::Path(p), _) => fs::canonicalize(project.join(p)).map_err(|e|
             fail(format!("package `{}` should be at {p}: {e}", l.name), "fix its path in fastc.toml, then run `fastc sync`")),
-        (Source::Git { .. }, Some(sha)) => {
+        (Source::Git { url, rev }, Some(sha)) => {
             let dir = cached(sha);
-            if dir.is_dir() {
-                return Ok(dir);
+            if !dir.is_dir() {
+                return Err(fail(format!("package `{}` isn't fetched yet", l.name), "run `fastc sync`"));
             }
-            Err(fail(format!("package `{}` isn't fetched yet", l.name), "run `fastc sync`"))
+            if !bound(url, rev, sha) {
+                return Err(fail(format!("fastc.lock pins `{}` to sha256 {sha}, but the package cache has no record that {} has those files",
+                    l.name, l.source.describe()),
+                    "run `fastc sync`: it fetches that commit and checks it against fastc.lock; if they differ, the lock was edited, so restore it from version control"));
+            }
+            Ok(dir)
         }
         (Source::Git { .. }, None) => Err(fail(format!("fastc.lock has no sha256 for `{}`", l.name), "run `fastc sync`")),
     }
@@ -194,7 +212,7 @@ fn resolve(project: &Path, manifest: &Manifest, old: &[Locked]) -> Result<Vec<Lo
                 (want.source.clone(), None, dir)
             }
             Source::Git { url, rev } => match old.iter().find(|l| l.name == want.name && l.source.satisfies(&want.source)) {
-                Some(l) if l.sha256.as_ref().is_some_and(|s| cached(s).is_dir()) =>
+                Some(l) if l.sha256.as_ref().is_some_and(|s| cached(s).is_dir() && locked_rev(&l.source).is_some_and(|r| bound(url, r, s))) =>
                     (l.source.clone(), l.sha256.clone(), cached(l.sha256.as_deref().unwrap_or_default())),
                 Some(l) => {
                     let f = fetch_named(&want.name, url, rev, l.sha256.as_deref())?;
@@ -225,6 +243,11 @@ fn resolve(project: &Path, manifest: &Manifest, old: &[Locked]) -> Result<Vec<Lo
     let mut locked: Vec<Locked> = done.into_iter().map(|(l, _)| l).collect();
     locked.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(locked)
+}
+
+/// The commit a git lock entry pins.
+fn locked_rev(source: &Source) -> Option<&str> {
+    match source { Source::Git { rev, .. } => Some(rev), Source::Path(_) => None }
 }
 
 /// A git package, from the cache when this commit was fetched before.

@@ -266,11 +266,13 @@ mod tests {
             modules: vec![make("/project/main.fc", "fn main() {}"),
                 make("/project/math.fc", "export fn square(n: int) -> int = n * n")],
             order: vec![1, 0],
+            root: "/project".into(),
         };
         let b = LoadedGraph {
             modules: vec![make("/project/math.fc", "fn other() -> int = 0\nexport fn square(n: int) -> int = n * n"),
                 make("/project/main.fc", "fn main() {}")],
             order: vec![0, 1],
+            root: "/project".into(),
         };
         let key = |g: &LoadedGraph, module, index| stable_definition_key(
             Path::new("/project"), g, DefinitionId { module, index, kind: DefinitionKind::Function });
