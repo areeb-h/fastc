@@ -53,12 +53,15 @@ pub struct UntrustedManifest {
 /// On Unix a `fastc.toml` (and the `fastc.lock` beside it) decides which
 /// files a build reads, so on a shared machine one that another user put
 /// in a folder above the file, such as `/tmp`, could take over the
-/// build. The manifest, the lock and their folder must belong to the
-/// owner of `file` (or to root), the files mustn't be writable by
-/// everyone, and the folder mustn't let everyone replace them (writable
-/// by all without the sticky bit). A manifest in the current folder that
-/// only its owner can write to is used as is: running fastc there says
-/// that project is the one meant.
+/// build. As git trusts a repository by its owner (`safe.directory`),
+/// the manifest, the lock and their folder must belong to the user
+/// running fastc ([`effective_uid`]) or to root, the files mustn't be
+/// writable by everyone, and the folder mustn't let everyone replace them
+/// (writable by all without the sticky bit). Who owns the file being
+/// built doesn't count: a project of yours may build a file someone else
+/// wrote, and theirs can't take over a file of yours. A manifest in the
+/// current folder that neither its group nor everyone can write to is
+/// used as is: running fastc there says that project is the one meant.
 pub fn project_root_checked(file: &Path) -> Result<Option<PathBuf>, UntrustedManifest> {
     let dir = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let Ok(dir) = std::fs::canonicalize(dir) else { return Ok(None) };
@@ -71,19 +74,27 @@ pub fn project_root_checked(file: &Path) -> Result<Option<PathBuf>, UntrustedMan
     Ok(None)
 }
 
+/// The effective user ID of this process, or `None` if it can't be
+/// learned. std has no `geteuid`, so it is read from something the
+/// process makes: the kernel gives a new socket the creating process's
+/// effective user ID as its owner (Linux's `sock_alloc` takes the file
+/// system user ID, which follows the effective one; the BSDs and macOS
+/// the credential's effective user ID), and `fstat` reports it. Nothing
+/// is written to the file system, and no `unsafe` code is needed.
+#[cfg(unix)]
+pub fn effective_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    static UID: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *UID.get_or_init(|| {
+        let (one, _other) = std::os::unix::net::UnixStream::pair().ok()?;
+        let file = std::fs::File::from(std::os::fd::OwnedFd::from(one));
+        file.metadata().ok().map(|m| m.uid())
+    })
+}
+
 #[cfg(unix)]
 fn trusted(file: &Path, folder: &Path) -> Result<(), UntrustedManifest> {
     use std::os::unix::fs::MetadataExt;
-    let Ok(here) = std::fs::metadata(folder) else { return Ok(()) };
-    let shared = here.mode() & 0o002 != 0;
-    let current = std::env::current_dir().ok().and_then(|d| std::fs::canonicalize(d).ok());
-    if !shared && here.mode() & 0o020 == 0 && current.as_deref() == Some(folder) {
-        return Ok(());
-    }
-    // The owner of the file being built, else of its folder.
-    let owner = std::fs::metadata(file).or_else(|_| std::fs::metadata(file.parent().filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new(".")))).map(|m| m.uid()).ok();
-    let ok = |uid: u32| uid == 0 || Some(uid) == owner;
     let manifest = folder.join(MANIFEST);
     let refuse = |what: String| Err(UntrustedManifest {
         message: format!("{} isn't used for {}: {what}", manifest.display(), file.display()),
@@ -91,6 +102,17 @@ fn trusted(file: &Path, folder: &Path) -> Result<(), UntrustedManifest> {
             if this one is yours, fix its owner or permissions, or run fastc from {}; otherwise give the file a project of its own \
             (`fastc new`) or move it out from under {}", folder.display(), folder.display()),
     });
+    let here = match std::fs::metadata(folder) {
+        Ok(here) => here,
+        Err(e) => return refuse(format!("its folder can't be inspected ({e})")),
+    };
+    let shared = here.mode() & 0o002 != 0;
+    let current = std::env::current_dir().ok().and_then(|d| std::fs::canonicalize(d).ok());
+    if !shared && here.mode() & 0o020 == 0 && current.as_deref() == Some(folder) {
+        return Ok(());
+    }
+    let me = effective_uid();
+    let ok = |uid: u32| uid == 0 || Some(uid) == me;
     if !ok(here.uid()) {
         return refuse(format!("its folder belongs to another user (uid {})", here.uid()));
     }
@@ -186,5 +208,17 @@ mod tests {
         assert_eq!(packages.visible(None), ["json"]);
         assert_eq!(packages.visible(Some("json")), ["text"]);
         assert!(packages.visible(Some("missing")).is_empty());
+    }
+
+    /// The user a file this process makes belongs to.
+    #[cfg(unix)]
+    #[test]
+    fn effective_uid_owns_what_the_process_makes() {
+        use std::os::unix::fs::MetadataExt;
+        let path = std::env::temp_dir().join(format!("fastc-euid-{}", std::process::id()));
+        std::fs::write(&path, "").unwrap();
+        let owner = std::fs::metadata(&path).unwrap().uid();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(super::effective_uid(), Some(owner));
     }
 }

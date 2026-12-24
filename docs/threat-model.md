@@ -48,6 +48,11 @@ For code written in Fastc, built by a release compiler:
   it connects is settled before anything is sent and given to libpq
   explicitly, so the environment and name lookups can't redirect it
   (ADR 0084).
+- **The compiler's inputs.** A `fastc.toml` found above a file is used
+  only if it, its lock and their folder belong to the user running
+  fastc or to root and others can't change them (ADR 0113), so a
+  manifest another user leaves in a shared folder can't choose what a
+  build reads.
 - **Deterministic parallelism.** std.par runs functions the checker
   accepts as pure and gives the sequential result at every thread count.
   Programs have no other shared-memory threads.

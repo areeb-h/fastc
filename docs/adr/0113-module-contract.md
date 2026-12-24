@@ -70,15 +70,26 @@ their reasons.
 - On Unix a `fastc.toml` found that way decides which files a build
   reads, so it is used only if another user couldn't have put it there
   (`packages::project_root_checked`, like git's `safe.directory`): it,
-  the `fastc.lock` beside it and their folder belong to the entry's
-  owner or to root, neither file is writable by everyone, and the folder
-  isn't writable by everyone without the sticky bit (`/tmp` is fine, a
-  manifest a stranger left there is not). Otherwise `check`, `run`,
-  `build`, `test` and the other commands reading the project stop with
-  an error naming the reason; the editor tools fall back to the
-  workspace root. A manifest in the current folder that only its owner
-  can write to is used as is. `crates/cli/tests/packages.rs`
-  (`a_manifest_others_can_change_is_not_used`) checks it.
+  the `fastc.lock` beside it and their folder belong to the user running
+  fastc (the effective user ID) or to root, neither file is writable by
+  everyone, and the folder isn't writable by everyone without the sticky
+  bit (`/tmp` is fine, a manifest a stranger left there is not).
+  Otherwise `check`, `run`, `build`, `test` and the other commands
+  reading the project stop with an error naming the reason; the editor
+  tools and the module loader, which ask the same function, fall back to
+  the workspace root or the file's folder. As with git, who owns the
+  file being built doesn't count: your project may build a file another
+  user wrote, and their project can't take over a file of yours. A
+  manifest in the current folder that neither its group nor everyone can
+  write to is used as is: running fastc there says that project is the
+  one meant. std has no `geteuid`, and the compiler has no dependencies
+  or `unsafe` code, so the effective user ID is read as the owner the
+  kernel gives a new socket pair (`packages::effective_uid`); if it
+  can't be read, only root's manifests are used (amended 2026-12-24:
+  the first version compared with the entry file's owner).
+  `crates/cli/tests/packages.rs` (`a_manifest_others_can_change_is_not_used`,
+  `a_manifest_is_trusted_by_the_user_running_fastc`, which runs fastc as
+  `nobody` when the tests run as root) checks it.
 - A module path is identifier segments joined by dots, at most 4096
   bytes and 64 segments (`ModulePath`). It can't name `..` or an
   absolute path.

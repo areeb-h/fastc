@@ -300,8 +300,66 @@ fn a_manifest_others_can_change_is_not_used() {
     if fs::metadata(f.0.join("top/sub/app.fc")).unwrap().uid() == 0
         && std::os::unix::fs::chown(f.0.join("top/fastc.toml"), Some(65534), None).is_ok() {
         assert_eq!(f.fastc("top/sub", &["run", "app.fc"]), refused("fastc.toml belongs to another user (uid 65534)"));
+        assert_eq!(f.fastc("top/sub", &["check", "app.fc"]), refused("fastc.toml belongs to another user (uid 65534)"));
         assert_eq!(f.fastc("top", &["run", "sub/app.fc"]), (0, "from the project\n".into(), String::new()));
+        // The file's owner doesn't count: root's own project builds a
+        // file another user wrote.
+        std::os::unix::fs::chown(f.0.join("top/fastc.toml"), Some(0), None).unwrap();
+        std::os::unix::fs::chown(f.0.join("top/sub/app.fc"), Some(65534), None).unwrap();
+        assert_eq!(f.fastc("top/sub", &["run", "app.fc"]), (0, "from the project\n".into(), String::new()));
     }
+}
+
+/// The manifest's owner is compared with the user running fastc, not
+/// with the owner of the file: run here as `nobody` (uid 65534), so the
+/// test needs root to give files away; elsewhere it has nothing to try.
+#[cfg(unix)]
+#[test]
+fn a_manifest_is_trusted_by_the_user_running_fastc() {
+    use std::os::unix::fs::{chown, MetadataExt};
+    let f = Fixture::new("runner");
+    if fs::metadata(&f.0).unwrap().uid() != 0 || !Command::new("runuser").arg("--help").output().is_ok_and(|o| o.status.success()) {
+        return;
+    }
+    let as_nobody = |dir: &str, args: &[&str]| {
+        let out = Command::new("runuser").args(["-u", "nobody", "--", env!("CARGO_BIN_EXE_fastc")]).args(args)
+            .current_dir(f.0.join(dir)).env("FASTC_CACHE", f.0.join("cache")).env_remove("FASTC_STRICT").output().unwrap();
+        let root = f.0.display().to_string();
+        let clean = |b: &[u8]| String::from_utf8_lossy(b).replace(&root, "<root>");
+        (out.status.code().unwrap_or(-1), clean(&out.stdout), clean(&out.stderr))
+    };
+    let own = |path: &str, uid: u32| chown(f.0.join(path), Some(uid), Some(uid)).unwrap();
+    fs::create_dir_all(f.0.join("cache")).unwrap();
+    own("cache", 65534);
+    let project = |top: &str| {
+        f.write(&format!("{top}/fastc.toml"), "[package]\nname = \"top\"\n");
+        f.write(&format!("{top}/words.fc"), "export fn word() -> str = \"from the project\"\n");
+        f.write(&format!("{top}/sub/app.fc"), "import words.{word}\n\nfn main() {\n    print(word())\n}\n");
+    };
+    let used = (0, String::new(), String::new());
+    // nobody's own project, holding a file root wrote: used.
+    project("mine");
+    for path in ["mine", "mine/fastc.toml", "mine/sub"] {
+        own(path, 65534);
+    }
+    assert_eq!(as_nobody("mine/sub", &["check", "app.fc"]), used);
+    // root's project, holding nobody's file: used too.
+    project("roots");
+    own("roots/sub/app.fc", 65534);
+    assert_eq!(as_nobody("roots/sub", &["check", "app.fc"]), used);
+    // Another user's project, even around a file that user wrote: not
+    // used, unless fastc runs from its folder.
+    project("theirs");
+    for path in ["theirs", "theirs/fastc.toml", "theirs/sub", "theirs/sub/app.fc", "theirs/words.fc"] {
+        own(path, 65533);
+    }
+    let (code, out, err) = as_nobody("theirs/sub", &["check", "app.fc"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.starts_with("error: <root>/theirs/fastc.toml isn't used for app.fc: its folder belongs to another user (uid 65533)\n"), "{err}");
+    assert_eq!(as_nobody("theirs", &["check", "sub/app.fc"]), used);
+    own("theirs", 65534);
+    let (_, _, err) = as_nobody("theirs/sub", &["check", "app.fc"]);
+    assert!(err.contains("fastc.toml belongs to another user (uid 65533)"), "{err}");
 }
 
 /// `[package] entry` names the file `run`, `build` and `check` use when
