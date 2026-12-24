@@ -168,7 +168,7 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
             start: first_property,
             end: first_property,
             bound: [],
-            alias: ("", 0, 0)
+            alias: ("__std_property", first_property, first_property)
         ))
     }
     mut fns: [Def] = []

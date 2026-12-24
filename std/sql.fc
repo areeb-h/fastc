@@ -39,6 +39,8 @@ export fn contains(text: str) -> str {
     out
 }
 
+# A value a statement takes or a column holds: SQLite's five kinds, which
+# PostgreSQL's parameters use too.
 export type Value = Null | Int(v: int) | Float(v: float) | Text(v: str) | Blob(v: [byte])
 
 # What running a statement fails with, whatever the engine (ADR 0083

@@ -40,7 +40,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: o.port)` with the port from `process.options()`; recipe `library_api` | `serve_workers` by hand when you have routes |
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
-| Query PostgreSQL | `[database.main] engine = "postgres"` in fastc.toml, then `db = connect(Secret(value: url))?` from std.postgres (TLS `verify-full` and SCRAM are required) and the same `one`, `maybe`, `all` and `run` with `sql { … }`; `SqlError` is std.sql's | `sslmode=require` or a password in source; `table` records, `transaction` blocks and migrations, which are SQLite's for now |
+| Query PostgreSQL | `[database.main] engine = "postgres"` in fastc.toml, then `db = connect(Secret(value: url))?` from std.postgres (TLS `verify-full` and SCRAM are required) and the same `one`, `maybe`, `all` and `run` with `sql { … }`; `SqlError` is std.sql's | `sslmode=require` or a password in source; `table` records, `rows` and migrations, which are SQLite's for now |
 | A database schema | `[database.main] migrations = "migrations/main"` in fastc.toml, `0001_name.sql` files, `db.migrate()?` at start-up and `fastc explain sql app.fc` to see what the checker proved | `CREATE TABLE IF NOT EXISTS` in code, or columns guessed by index |
 | Read, add, change or remove one row by its key | `type Book(…) table books`, then `db.get[Book](id)?`, `db.insert[Book](title:, author:)?`, `db.update[Book](id, title:)?`, `db.delete[Book](id)?`; needs the database's migrations | a `SELECT *` block per row, or an update writing every field back |
 | Several writes that must all happen or none | `transaction db as tx { … }`, every statement through `tx`, errors passed on with `?` or `fail`; recipe `transfer` | `exec(db, "BEGIN")`, `return` from inside the block, or `catch` on a statement inside it |
@@ -96,7 +96,8 @@ print AddressSanitizer's `stack-overflow` report, and `fastc test` names it in b
 `a.wrapping_mul(b)` and `a.wrapping_neg()` (experimental, ADR 0115) give the result modulo 2^bits of the receiver's type
 (two's complement for signed ones) and never panic: `h = (h ^ b.to(u64)).wrapping_mul(1099511628211)` is FNV-1a.
 Use named or positional record constructors. Do not mix them.
-Use catch for fallback from failed lookup.
+Use catch for fallback from failed lookup: `name = names.find(it != "") catch "none"`. `if let v = x { … } else { … }` runs
+its first block with an optional's value when there is one; an optional isn't compared with `none`.
 Use it or explicit lambda parameters in collection pipelines. A lambda's parameters may all carry types
 (experimental, ADR 0116): `inc = (i: int) => i + 1`, `(a: int, b: int) => a + b`; all typed or none, no return type.
 A lambda's parameters are names: read a tuple by field, `pairs.map(p => p.0)`.
@@ -664,7 +665,8 @@ written out, each hole a name or field path whose type is `Show` and `Log`, and 
 through a type that isn't `Log` (write `id = card.id`, then `{id}`). Opaque types, records with
 `visible:` rules and types declared `without(Log)` aren't `Log`, std.http's `Request` included
 (`method = r.method`, then `{method}`); `without(Show)` stops printing too.
-`panic("…")` holes need `Log`. Lines go to stderr as JSON, or text on a terminal; `FASTC_LOG=warn,billing=debug`.
+`panic("…")` holes need `Log`. Lines go to stderr as JSON, or text on a terminal;
+`FASTC_LOG_FORMAT=json` or `text` chooses. The default level is `info`; `FASTC_LOG=warn,billing=debug` sets it, by module too.
 Under `serve(routes, …)` each line also carries `request_id`, `trace_id` (from `traceparent` when
 valid), `span_id` and `route` (the pattern, never the path, its first 255 bytes); each request writes an `http.request`
 access line (`FASTC_LOG=std.http=warn` turns it off), problems include `request_id`, and a panic is an
@@ -1279,7 +1281,7 @@ expression in parentheses for a block there: `if (f() catch e { … }) > 0 {`.
 A `match` arm may be a jump directly: `2 => continue`, `_ => fail NotFound(n)`,
 `0 => return sum`, `-1 => break` (ADR 0082; a `{ … }` arm ending in one still
 works). A `catch` handler may also be a `match` whose `{ … }` arms end with
-their value (ADR 0075):
+their value (ADR 0075); arms can't stand straight in a `catch e { … }` block:
 
 ```fastc
 n = parse(t) catch e => match e {

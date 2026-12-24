@@ -11,7 +11,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Fastc is an experimental, open-source programming language: readable like a script, checked before it runs, compiled through C to small native Linux programs. Its compiler teaches AI coding assistants the language. Version 0.2.13.">
+<meta name="description" content="Fastc is an experimental, open-source programming language: readable like a script, checked before it runs, compiled through C to small native Linux programs. Its compiler teaches AI coding assistants the language. Version 0.2.14.">
 <meta name="theme-color" content="#0a0b0a" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#fafaf7" media="(prefers-color-scheme: light)">
 <meta property="og:title" content="Fastc — Less overhead. More possibilities.">
@@ -23,7 +23,7 @@
 <link rel="alternate" type="text/plain" href="/llms.txt" title="Fastc for AI agents (llms.txt)">
 <link rel="alternate" type="text/plain" href="/llms-full.txt" title="Fastc full AI context">
 <link rel="alternate" type="application/json" href="/capabilities.json" title="Fastc capabilities">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fastc","applicationCategory":"DeveloperApplication","description":"An experimental, statically typed programming language that compiles through C to native executables, with a compiler that documents itself for AI agents.","softwareVersion":"0.2.13","datePublished":"2026-12-14","dateModified":"2026-12-22","operatingSystem":"Linux x86-64","downloadUrl":"https://github.com/areeb-h/fastc/releases/download/v0.2.13/fastc-linux-x86_64.tar.gz","fileSize":"4256813 bytes","codeRepository":"https://github.com/areeb-h/fastc","softwareHelp":"https://raw.githubusercontent.com/areeb-h/fastc/v0.2.13/docs/agent-quickstart.md","releaseNotes":"https://fastc-native-lab.vercel.app/versions.html#v0-2-12","license":"https://www.apache.org/licenses/LICENSE-2.0","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fastc","applicationCategory":"DeveloperApplication","description":"An experimental, statically typed programming language that compiles through C to native executables, with a compiler that documents itself for AI agents.","softwareVersion":"0.2.14","datePublished":"2026-12-14","dateModified":"2026-12-23","operatingSystem":"Linux x86-64","downloadUrl":"https://github.com/areeb-h/fastc/releases/download/v0.2.14/fastc-linux-x86_64.tar.gz","fileSize":"4256813 bytes","codeRepository":"https://github.com/areeb-h/fastc","softwareHelp":"https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/docs/agent-quickstart.md","releaseNotes":"https://fastc-native-lab.vercel.app/versions.html#v0-2-12","license":"https://www.apache.org/licenses/LICENSE-2.0","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="site.css">
 <script type="speculationrules">{"prerender":[{"where":{"or":[{"href_matches":"/"},{"href_matches":"/index.html"},{"href_matches":"/versions.html"},{"href_matches":"/docs/*"}]},"eagerness":"moderate"}]}</script>
@@ -58,7 +58,7 @@
 
 <header class="site-head" id="top">
   <div class="wrap head-row">
-    <a class="brand" href="#top" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.2.13</span></a>
+    <a class="brand" href="#top" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.2.14</span></a>
     <nav class="nav" id="site-nav" aria-label="Sections">
       <a href="#new">New here?</a>
       <a href="#language">Language</a>
@@ -82,17 +82,17 @@
 
   <div class="hero">
     <div class="hero-bg" aria-hidden="true"></div>
-    <a class="badge" href="versions.html#v0-2-13"><i>0.2.13</i>A security release: bounded buffers, checked cookies <span aria-hidden="true">→</span></a>
+    <a class="badge" href="versions.html#v0-2-14"><i>0.2.14</i>Safety fixes, and logging in functions that only read <span aria-hidden="true">→</span></a>
     <h1>Write it like a script.<br>Ship it as a <span class="grad">native program.</span></h1>
     <p class="lead">Fastc is an open-source programming language. It checks your types, errors and memory before the program runs, then compiles through C to a small Linux executable. Your AI assistant can learn it straight from the compiler.</p>
     <div class="actions">
       <a class="btn primary" href="#start">Get started <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
       <a class="btn" href="#agents">Build with an AI assistant</a>
     </div>
-    <p class="status-line"><span><b>Experimental.</b> Version 0.2.13, released December 22, 2026, for Linux x86-64 only.</span> <span>42 of 70 language features are Preview; most of the standard library may still change. <a href="#status">What works today</a></span></p>
+    <p class="status-line"><span><b>Experimental.</b> Version 0.2.14, released December 23, 2026, for Linux x86-64 only.</span> <span>42 of 70 language features are Preview; most of the standard library may still change. <a href="#status">What works today</a></span></p>
     <div class="hero-meta">
       <span><svg aria-hidden="true"><use href="#i-check"/></svg>Apache 2.0, free</span>
-      <span><svg aria-hidden="true"><use href="#i-check"/></svg>4.38 MB download</span>
+      <span><svg aria-hidden="true"><use href="#i-check"/></svg>4.40 MB download</span>
       <span><svg aria-hidden="true"><use href="#i-check"/></svg>Works fully offline</span>
     </div>
 
@@ -135,20 +135,20 @@ travel 40</code></pre>
     </div>
   </div>
 
-  <aside class="whatsnew" aria-label="What's new in 0.2.13" data-reveal>
-    <div class="whatsnew-head"><strong>New in 0.2.13</strong><span>December 22, 2026</span></div>
+  <aside class="whatsnew" aria-label="What's new in 0.2.14" data-reveal>
+    <div class="whatsnew-head"><strong>New in 0.2.14</strong><span>December 23, 2026</span></div>
     <ul>
-      <li><b>Security fixes</b>Twelve fixes from an audit by AI agents, in the checker, the C it writes, the runtime and std.http.</li>
-      <li><b>Bounded web servers</b>Each worker holds at most 64 MiB of unanswered requests; slow senders are dropped under pressure.</li>
-      <li><b>Safer responses</b>A cookie or header that could add attributes or lines is answered 500 instead of sent.</li>
-      <li><b>Zero padding</b><code>"{7:05}"</code> is <code>00007</code>; <code>par.map</code> takes <code>chunk:</code> and <code>threads:</code>.</li>
+      <li><b>Safety fixes</b>Cancelled work frees everything it held, and generic types and number formats are bounded.</li>
+      <li><b>Logging in <code>borrow</code> functions</b>A function that only reads its input can now write a log line too.</li>
+      <li><b>Clearer mistakes</b><code>match</code> arms written straight in a <code>catch</code> block are named, with the form to write.</li>
+      <li><b>Every std function described</b><code>fastc docs std.html --json</code> and the rest now explain each export.</li>
     </ul>
-    <a class="btn small" href="versions.html#v0-2-13">All changes <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
+    <a class="btn small" href="versions.html#v0-2-14">All changes <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
   </aside>
 
   <div class="proof" data-reveal>
-    <div><strong>153<small>KiB</small></strong><p>A complete web server, stripped; 184 KiB with no system libraries at all</p><span class="src">v0.2.13 · Dec 22, 2026</span></div>
-    <div><strong>10.7<small>MB</small></strong><p>The whole compiler, installed (not counting your C compiler)</p><span class="src"><a href="https://github.com/areeb-h/fastc/releases/download/v0.2.13/footprint.json">v0.2.13 footprint.json</a></span></div>
+    <div><strong>153<small>KiB</small></strong><p>A complete web server, stripped; 184 KiB with no system libraries at all</p><span class="src">v0.2.14 · Dec 23, 2026</span></div>
+    <div><strong>10.7<small>MB</small></strong><p>The whole compiler, installed (not counting your C compiler)</p><span class="src"><a href="https://github.com/areeb-h/fastc/releases/download/v0.2.14/footprint.json">v0.2.14 footprint.json</a></span></div>
     <div><strong>285k</strong><p>Plain-text web requests a second on 2 CPUs; Rust’s Axum: 249k</p><span class="src"><a href="#performance">Dec 17, 2026 · code in 0.2.10</a></span></div>
     <div><strong>3.3×</strong><p>Faster than Go at writing JSON. Rust is still 6% faster than Fastc.</p><span class="src"><a href="#performance">Dec 15, 2026 · code in 0.2.5</a></span></div>
   </div>
@@ -195,7 +195,7 @@ travel 40</code></pre>
   <section id="language" aria-labelledby="language-title">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>02</b>Language</span><h2 id="language-title">Simple to write.<br>Hard to break.</h2></div>
-      <p>Fastc catches mistakes before your program runs, and takes care of memory for you. Levels below are from <code>fastc capabilities --json</code> in 0.2.13.</p>
+      <p>Fastc catches mistakes before your program runs, and takes care of memory for you. Levels below are from <code>fastc capabilities --json</code> in 0.2.14.</p>
     </div>
     <div class="features" data-reveal>
       <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-copy"/></svg></div><h3>No memory headaches</h3><p>Values are cleaned up for you, with no garbage collector pausing your program and no manual freeing.</p></article>
@@ -299,19 +299,19 @@ travel 40</code></pre>
 <span class="prompt">$ </span>fastc run app.fc
 ADA</code></pre></div></div>
           </div>
-          <p class="note" style="margin-top:12px">Real 0.2.13 output for <code>names = ["ada", "grace"]</code>; only the line breaks in <code>help</code> are added.</p>
+          <p class="note" style="margin-top:12px">Real 0.2.14 output for <code>names = ["ada", "grace"]</code>; only the line breaks in <code>help</code> are added.</p>
         </div>
       </div>
 
       <div class="ai-res">
         <a href="/llms.txt"><span>llms.txt</span><b>Start here</b><small>Setup, workflow and common mistakes.</small></a>
         <a href="/llms-full.txt"><span>llms-full.txt</span><b>Everything</b><small>The full guide in one file.</small></a>
-        <a href="/agent-guide.md"><span>agent-guide.md</span><b>Language guide</b><small>The text <code>fastc agent</code> prints, for 0.2.13.</small></a>
+        <a href="/agent-guide.md"><span>agent-guide.md</span><b>Language guide</b><small>The text <code>fastc agent</code> prints, for 0.2.14.</small></a>
         <a href="/capabilities.json"><span>capabilities.json</span><b>What works</b><small>Every command, feature and module, with its level.</small></a>
       </div>
 
       <div class="agent-facts">
-        <div><strong>117 KB</strong><p>The whole language guide, printed offline by <code>fastc agent</code></p><span class="src">0.2.13: 117,359 bytes</span></div>
+        <div><strong>118 KB</strong><p>The whole language guide, printed offline by <code>fastc agent</code></p><span class="src">0.2.14: 117,939 bytes</span></div>
         <div><strong>23</strong><p>Starting-point recipes, each checked, run and tested with every build</p><span class="src">fastc agent recipes</span></div>
         <div><strong>4</strong><p>Exit codes an assistant can act on: ok, source error, bad command, file error</p><span class="src">capabilities.json → diagnostics</span></div>
       </div>
@@ -454,15 +454,15 @@ ADA</code></pre></div></div>
   <section id="footprint" aria-labelledby="footprint-title">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>05</b>Footprint</span><h2 id="footprint-title">Small to install.<br>Small to ship.</h2></div>
-      <p>The compiler is about 10 MB. The programs it makes are tens of kilobytes. All measured with the 0.2.13 release.</p>
+      <p>The compiler is about 10 MB. The programs it makes are tens of kilobytes. All measured with the 0.2.14 release.</p>
     </div>
 
     <div class="foot-grid" data-reveal>
       <div class="card">
         <div class="card-head"><div><h3>The compiler</h3><p>Not counting the C compiler you already have</p></div></div>
         <div class="big-stats">
-          <div><strong>4.38 MB</strong><p>Download</p></div>
-          <div><strong>10.66 MB</strong><p>Installed</p></div>
+          <div><strong>4.40 MB</strong><p>Download</p></div>
+          <div><strong>10.72 MB</strong><p>Installed</p></div>
           <div><strong>10.92 MB</strong><p>With your first project built</p></div>
         </div>
         <div class="build-times">
@@ -477,7 +477,7 @@ ADA</code></pre></div></div>
           <div class="row"><div class="row-head"><span>Web server</span><b>152.61 KiB</b></div><div class="track"><div class="fill" style="--w:82.94%;--c:var(--bar-us)"></div></div></div>
           <div class="row"><div class="row-head"><span>Web server, fully self-contained</span><b>184.00 KiB</b></div><div class="track"><div class="fill" style="--w:100%;--c:var(--bar-us)"></div></div></div>
         </div>
-        <p class="note" style="margin-top:22px">Web servers are <code class="nw">bench/http/fastc/plain.fc</code>, stripped: 156,272 bytes built by 0.2.13 with GCC, and 188,416 bytes self-contained with <code>musl-gcc -static</code>, measured December 22, 2026. 0.2.12 built 139,696 and 180,032: the growth is std.http’s buffer budget and the new response checks.</p>
+        <p class="note" style="margin-top:22px">Web servers are <code class="nw">bench/http/fastc/plain.fc</code>, stripped: 156,272 bytes built by 0.2.14 with GCC, and 188,416 bytes self-contained with <code>musl-gcc -static</code>, measured December 23, 2026. Both are the size 0.2.13 built.</p>
       </div>
     </div>
 
@@ -488,7 +488,7 @@ ADA</code></pre></div></div>
         <table>
           <thead><tr><th>Language</th><th>Required development components</th><th>Installed size</th><th>Project storage</th></tr></thead>
           <tbody>
-            <tr class="us"><td>Fastc</td><td class="wrap-cell">Compiler + system C toolchain</td><td class="wrap-cell">10.66 MB compiler; C toolchain excluded</td><td class="wrap-cell">22,949 B sample; shared cache 513,121 B</td></tr>
+            <tr class="us"><td>Fastc</td><td class="wrap-cell">Compiler + system C toolchain</td><td class="wrap-cell">10.72 MB compiler; C toolchain excluded</td><td class="wrap-cell">22,949 B sample; shared cache 513,121 B</td></tr>
             <tr><td>Go</td><td class="wrap-cell">Go SDK</td><td>Not yet measured</td><td class="wrap-cell">Source, executable, shared build/module caches</td></tr>
             <tr><td>Rust</td><td class="wrap-cell">Rust compiler, Cargo, standard library, linker</td><td>Not yet measured</td><td class="wrap-cell">Source, target artifacts, shared dependency cache</td></tr>
             <tr><td>Python</td><td class="wrap-cell">Interpreter and standard library</td><td>Not yet measured</td><td class="wrap-cell">Source, optional virtual environment and dependencies</td></tr>
@@ -520,7 +520,7 @@ ADA</code></pre></div></div>
       <p class="note detail-note">Minimal compiler + cache + sample project: 10,917,134 bytes, excluding the system C toolchain. One cold and one warm sample.</p>
     </details>
     </div>
-    <p class="note" style="margin-top:16px">Ubuntu 24.04 x86-64, GCC 13.3, release 0.2.13 (revision 0722841), from the release build’s <a href="https://github.com/areeb-h/fastc/releases/download/v0.2.13/footprint.json">footprint.json</a>. Logical file sizes, not allocated filesystem blocks; MB is 1,000,000 bytes and KiB 1,024. <a href="https://github.com/areeb-h/fastc/actions/runs/50567619713">Release build ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md">server memory and robustness ↗</a></p>
+    <p class="note" style="margin-top:16px">Ubuntu 24.04 x86-64, GCC 13.3, release 0.2.14 (revision f91e41d), from the release build’s <a href="https://github.com/areeb-h/fastc/releases/download/v0.2.14/footprint.json">footprint.json</a>. Logical file sizes, not allocated filesystem blocks; MB is 1,000,000 bytes and KiB 1,024. <a href="https://github.com/areeb-h/fastc/actions/runs/50567619713">Release build ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md">server memory and robustness ↗</a></p>
   </section>
 
   <!-- 06 Trust -->
@@ -530,14 +530,14 @@ ADA</code></pre></div></div>
       <p>Everything here can be verified from the repository: the code, the tests, the design decisions and the release builds.</p>
     </div>
     <div class="trust" data-reveal>
-      <div class="trust-item"><strong>457</strong><h3>Golden test programs</h3><p>Each is compiled and its output compared on every change, and built in release mode under AddressSanitizer to catch memory errors.</p><span class="src"><a href="https://github.com/areeb-h/fastc/tree/main/tests/golden">tests/golden ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/.github/workflows/security.yml">workflow ↗</a></span></div>
+      <div class="trust-item"><strong>462</strong><h3>Golden test programs</h3><p>Each is compiled and its output compared on every change, and built in release mode under AddressSanitizer to catch memory errors.</p><span class="src"><a href="https://github.com/areeb-h/fastc/tree/main/tests/golden">tests/golden ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/.github/workflows/security.yml">workflow ↗</a></span></div>
       <div class="trust-item"><strong>x86-64 + AArch64</strong><h3>Tested on two architectures</h3><p>The full test suite runs on every pull request and every push to <code>main</code>, on Intel/AMD and on ARM machines. Releases are built for x86-64 only.</p><span class="src"><a href="https://github.com/areeb-h/fastc/actions/workflows/security.yml">Security gate ↗</a> · <a href="https://github.com/areeb-h/fastc/actions/workflows/aarch64.yml">AArch64 ↗</a></span></div>
       <div class="trust-item"><strong>Verified downloads</strong><h3>Checksums and build attestations</h3><p>Each archive has a SHA-256 file the installer checks, and a signed record of the GitHub build that made it:</p><pre><code>gh attestation verify fastc-linux-x86_64.tar.gz --repo areeb-h/fastc</code></pre></div>
       <div class="trust-item"><strong>128</strong><h3>Design decisions, written down</h3><p>Every language change starts as an ADR (architecture decision record) that compares the options and records the measurements.</p><span class="src"><a href="https://github.com/areeb-h/fastc/tree/main/docs/adr">docs/adr ↗</a></span></div>
-      <div class="trust-item"><strong>871</strong><h3>Rust tests behind the compiler</h3><p>Unit and integration tests in the Rust compiler, on top of the golden programs and the 23 recipes.</p><span class="src"><a href="https://github.com/areeb-h/fastc/tree/main/crates">crates ↗</a></span></div>
+      <div class="trust-item"><strong>879</strong><h3>Rust tests behind the compiler</h3><p>Unit and integration tests in the Rust compiler, on top of the golden programs and the 23 recipes.</p><span class="src"><a href="https://github.com/areeb-h/fastc/tree/main/crates">crates ↗</a></span></div>
       <div class="trust-item"><strong>Apache 2.0</strong><h3>Open source, and your programs are yours</h3><p>The runtime embedded in your programs needs no attribution. Security issues are reported privately, as the policy explains.</p><span class="src"><a href="https://github.com/areeb-h/fastc/blob/main/LICENSE">LICENSE ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/SECURITY.md">SECURITY.md ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/CHANGELOG.md">CHANGELOG ↗</a></span></div>
     </div>
-    <p class="note" style="margin-top:14px">Counts are of the repository at the 0.2.13 release: <code class="nw">tests/golden/*.fc</code>, ADR files in <code>docs/adr</code>, and <code>#[test]</code> functions in the Rust sources.</p>
+    <p class="note" style="margin-top:14px">Counts are of the repository at the 0.2.14 release: <code class="nw">tests/golden/*.fc</code>, ADR files in <code>docs/adr</code>, and <code>#[test]</code> functions in the Rust sources.</p>
   </section>
 
   <!-- 07 Status -->
@@ -578,7 +578,7 @@ ADA</code></pre></div></div>
         </ul>
       </div>
     </div>
-    <p class="note" style="margin-top:14px">From <code>fastc capabilities --json</code> of the 0.2.13 release, where <code>supported</code> means Preview. <a href="https://github.com/areeb-h/fastc/blob/main/docs/stability.md">Every item and what blocks its next level ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/docs/roadmap.md">roadmap ↗</a></p>
+    <p class="note" style="margin-top:14px">From <code>fastc capabilities --json</code> of the 0.2.14 release, where <code>supported</code> means Preview. <a href="https://github.com/areeb-h/fastc/blob/main/docs/stability.md">Every item and what blocks its next level ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/docs/roadmap.md">roadmap ↗</a></p>
   </section>
 
   <!-- 08 Architecture -->
@@ -630,9 +630,9 @@ ADA</code></pre></div></div>
           <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Docs, formatter and test runner included; the VS Code extension is on each release page</span></li>
         </ul>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/areeb-h/fastc/releases/download/v0.2.13/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download 0.2.13 <span class="meta">4.38 MB</span></a>
-          <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.2.13/fastc-linux-x86_64.tar.gz.sha256">SHA-256</a>
-          <a class="btn" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.13">Release page</a>
+          <a class="btn primary" href="https://github.com/areeb-h/fastc/releases/download/v0.2.14/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download 0.2.14 <span class="meta">4.40 MB</span></a>
+          <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.2.14/fastc-linux-x86_64.tar.gz.sha256">SHA-256</a>
+          <a class="btn" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.14">Release page</a>
         </div>
         <p class="note">Only Ubuntu 24.04 on x86-64 is tested; macOS and Windows aren’t supported. <a href="versions.html">What changed in each version</a> · <a href="https://github.com/areeb-h/fastc/blob/main/docs/implementation-history.md">build the compiler from source ↗</a></p>
       </div>
@@ -641,8 +641,8 @@ ADA</code></pre></div></div>
           <h3>Install</h3>
           <p>Open a terminal and paste these four lines. They download the installer, run it, and make the <code>fastc</code> command available.</p>
           <div class="window"><div class="window-head"><span class="window-title">Terminal</span></div>
-<pre tabindex="0" aria-label="Install commands"><code>curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.13/scripts/install.sh
-FASTC_VERSION=v0.2.13 sh install.sh
+<pre tabindex="0" aria-label="Install commands"><code>curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/scripts/install.sh
+FASTC_VERSION=v0.2.14 sh install.sh
 export PATH=<span class="str">"$HOME/.local/bin:$PATH"</span>
 fastc --help</code></pre></div>
           <p>The <code>export</code> line lasts for this terminal only. If <code class="nw">~/.local/bin</code> isn’t on your PATH, the installer prints the line to add to your shell profile.</p>
@@ -702,7 +702,7 @@ Hello, Fastc!</code></pre></div>
 
 <footer>
   <div class="wrap foot">
-    <div><a class="brand" href="#top">fastc<span>.</span></a><p>An experimental programming language that’s easy to write, compiles to small native programs, and is easy for AI assistants to learn.</p><p class="ver">Latest: 0.2.13 · December 22, 2026</p></div>
+    <div><a class="brand" href="#top">fastc<span>.</span></a><p>An experimental programming language that’s easy to write, compiles to small native programs, and is easy for AI assistants to learn.</p><p class="ver">Latest: 0.2.14 · December 23, 2026</p></div>
     <div><h4>Learn</h4><ul>
       <li><a href="#new">New to programming</a></li>
       <li><a href="docs/">Documentation</a></li>

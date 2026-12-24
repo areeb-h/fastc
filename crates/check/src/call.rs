@@ -546,7 +546,7 @@ impl Checker<'_> {
         let any_first = |c: &Self, i: usize| matches!(c.sigs[i].params.first(), Some((_, Ty::Param(_))));
         let own: Vec<_> = self.owning_modules(&rty).into_iter().flat_map(|m| m.iter()).collect();
         let mut extra: Vec<&str> = own.into_iter().chain(self.fn_index.iter())
-            .filter(|(n, &i)| !fastc_syntax::defaults::is_default_function(n) && takes(self, i) && !any_first(self, i))
+            .filter(|(n, &i)| !fastc_syntax::defaults::is_default_function(n) && !fastc_syntax::testing::is_test_function(n) && takes(self, i) && !any_first(self, i))
             .map(|(n, _)| n.as_str()).collect();
         extra.sort_unstable();
         extra.dedup();

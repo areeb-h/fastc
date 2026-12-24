@@ -130,6 +130,35 @@ fn symbols_of_a_project_list_properties() {
     assert!(!out.contains("__property") && !out.contains("gen_int"), "{out}");
 }
 
+/// The parser's import of std.property binds a name of its own, so a
+/// program's `property` is a variable, a parameter or a module.
+#[test]
+fn property_stays_a_name_programs_can_use() {
+    let f = Fixture::new("names");
+    f.write("lib/property.fc", "export fn price() -> int = 3\n");
+    f.write("a_test.fc", "import lib.property\n\ntest \"module\" (n: int) {\n    assert property.price() == 3 and n == n\n}\n");
+    f.write("b_test.fc", "test \"names\" (property: int) {\n    assert property == property\n}\n\ntest \"local\" (n: int) {\n    property = n\n    assert property == n\n}\n");
+    let (code, out, err) = f.fastc(".", &["test", "."]);
+    assert_eq!(code, 0, "{out}{err}");
+    // The generator isn't reached by its module's name.
+    f.write("c_test.fc", "test \"internals\" (n: int) {\n    property.completed()\n    assert n == n\n}\n");
+    let (code, out, err) = f.fastc(".", &["test", "c_test.fc"]);
+    assert_ne!(code, 0, "{out}{err}");
+    assert!(err.contains("`property` is not defined") && !err.contains("__"), "{err}");
+    f.write("d_test.fc", "test \"no method\" (n: int) {\n    assert n.nope()\n}\n");
+    let (_, _, err) = f.fastc(".", &["test", "d_test.fc"]);
+    assert!(err.contains("int has no method `nope`") && !err.contains("__"), "{err}");
+}
+
+/// Types that branch as they nest stay small enough to try every input.
+#[test]
+fn nested_types_dont_grow_without_bound() {
+    let f = Fixture::new("nested");
+    f.write("tree.fc", "type Tree(kids: [Tree], named: {str: [Tree]})\ntype Shape = Leaf | Many(all: [Shape]) | Keyed(by: {str: Shape})\n\ntest \"tree\" (t: Tree, s: Shape) {\n    assert \"{t}{s}\" != \"\"\n}\n");
+    let (code, out, err) = f.fastc(".", &["test", "tree.fc", "--seed", "3", "--inputs", "1000"]);
+    assert_eq!(code, 0, "{out}{err}");
+}
+
 #[test]
 fn inputs_that_dont_apply_are_skipped_but_not_most() {
     let f = Fixture::new("skips");

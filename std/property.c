@@ -59,10 +59,13 @@ static inline __attribute__((unused)) int64_t fastc_property_env(const char *nam
     return *end == '\0' ? (int64_t)v : otherwise;
 }
 
-/* How many inputs a property is called with: `fastc test --inputs`. */
+/* How many inputs a property is called with: `fastc test --inputs`, held
+ * to that option's limit here too, since the size below multiplies it. */
+#define FASTC_PROPERTY_MAX_INPUTS 1000000
+
 static inline __attribute__((unused)) int64_t fastc_property_inputs(void) {
     int64_t n = fastc_property_env("FASTC_PROPERTY_INPUTS", 100);
-    return n > 0 ? n : 100;
+    return n > 0 && n <= FASTC_PROPERTY_MAX_INPUTS ? n : 100;
 }
 
 /* The one input to replay, or -1 to try them all. */
@@ -132,10 +135,13 @@ static inline __attribute__((unused)) double fastc_property_float(void) {
 }
 
 /* A length for an array, a string or a map: often 0, at most a fifth of
- * the size and one more. */
+ * the size and one more, halved for each level it nests past the first,
+ * so a type of nested arrays doesn't grow by the power of its depth. */
 static inline __attribute__((unused)) int64_t fastc_property_len(void) {
     if (fastc_property_chance(8)) return 0;
-    return fastc_property_draw(0, 1 + fastc_property_size_now / 5);
+    int deeper = fastc_property_depth > 1 ? fastc_property_depth - 1 : 0;
+    if (deeper > FASTC_PROPERTY_DEPTH) deeper = FASTC_PROPERTY_DEPTH;
+    return fastc_property_draw(0, 1 + ((fastc_property_size_now / 5) >> deeper));
 }
 
 /* Enters a container or a sum's value, returning whether it may hold

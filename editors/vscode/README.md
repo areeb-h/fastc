@@ -18,7 +18,7 @@ integrity hash, no install scripts run), as the release workflow does:
 ```sh
 npm ci --prefix packaging --ignore-scripts --omit=optional
 packaging/node_modules/.bin/vsce package
-code --install-extension fastc-language-0.16.0.vsix
+code --install-extension fastc-language-0.17.0.vsix
 ```
 
 If fastc is in none of the places `auto` searches (below), set
@@ -66,9 +66,12 @@ PostgreSQL's transaction forms and limits (ADR 0084). 0.13.0 highlights
 `export const` and import aliases (`as`, ADR 0116). 0.14.0 is the first
 release attached to Fastc's GitHub releases, and finds a compiler the
 installer put in `~/.local/bin` when it isn't on PATH. 0.15.0 comes with
-Fastc 0.2.12, whose language server no longer reports a missing `main` in
+Fastc 0.2.12, whose language server (for other editors; this extension runs
+`fastc check` instead) no longer reports a missing `main` in
 a project's module files. 0.16.0 comes with Fastc 0.2.13, whose language
 server reports a half-typed pattern such as `Shape.` instead of stopping.
+0.17.0 comes with Fastc 0.2.14, whose checks name `match` arms written
+straight in a `catch` block as such.
 See [CHANGELOG.md](CHANGELOG.md).
 
 ## Current compiler features (experimental)

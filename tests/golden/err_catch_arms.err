@@ -1,0 +1,6 @@
+error: a `catch` block holds statements, not `match` arms
+help: match the error: `catch e => match e { … }`
+error: a `catch` block holds statements, not `match` arms
+help: match the error: `catch e => match e { … }`
+error: a `catch` block holds statements, not `match` arms
+help: match the error: `catch why => match why { … }`

@@ -227,7 +227,10 @@ performance record and the rewrite table above stand as written.
   wrong type, a fallback name undefined in a head
   (`tests/golden/err_catch_blocks.fc`); `catch { … }` as a map
   (`err_catch_map_block.fc`); `catch e => { … }`
-  (`err_catch_arrow_block.fc`, `err_catch_block.fc`).
+  (`err_catch_arrow_block.fc`, `err_catch_block.fc`); `match` arms
+  written straight in the block, which the help turns into
+  `catch e => match e { … }` (`err_catch_arms.fc`), while a block may
+  still end in a lambda (`catch_block_lambda.fc`).
 - Unambiguity, the condition of approval: in the head of an `if`,
   `x catch name {` stays the fallback and the body
   (`catch_blocks_core.fc`, and `err_catch_blocks.fc`'s help showing the

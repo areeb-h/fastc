@@ -7,6 +7,9 @@ use crate::diag::Span;
 use crate::module_decl::{ImportDecl, ImportSelection, ModuleDeclarations};
 use crate::module_path::ModulePath;
 
+/// What the generated import binds std.property to: a name no program
+/// writes, so `property` stays free for its variables and modules.
+const MODULE: &str = "__std_property";
 const PROPERTY: &str = "__property_";
 const COUNT: &str = "__property_count";
 const SKIPPED: &str = "__property_skipped";
@@ -29,7 +32,7 @@ pub fn is_property_function(name: &str) -> bool {
 pub fn property(index: usize, t: &TestDecl) -> FnDecl {
     let at = t.body.span;
     let mut stmts = t.body.stmts.clone();
-    stmts.push(stmt(ExprKind::Method { recv: Box::new(name("property", at)), name: "completed".into(), name_span: at, targs: Vec::new(), args: Vec::new(), named: Box::new([]) }, at));
+    stmts.push(stmt(ExprKind::Method { recv: Box::new(name(MODULE, at)), name: "completed".into(), name_span: at, targs: Vec::new(), args: Vec::new(), named: Box::new([]) }, at));
     FnDecl {
         generics: Vec::new(),
         synchronous: false,
@@ -50,22 +53,22 @@ pub fn property(index: usize, t: &TestDecl) -> FnDecl {
 /// counted for `property.finish`.
 ///
 /// ```text
-/// __property_count = property.inputs()
+/// __property_count = __std_property.inputs()
 /// mut __property_skipped = 0
 /// for __property_input in 0..__property_count {
-///     if property.runs(__property_input, __property_count) {
-///         xs = property.generate[[int]]()
-///         if property.replaying() { eprint("input: xs = {xs}") }
+///     if __std_property.runs(__property_input, __property_count) {
+///         xs = __std_property.generate[[int]]()
+///         if __std_property.replaying() { eprint("input: xs = {xs}") }
 ///         __property_3(xs)?
-///         if property.skipped() { __property_skipped += 1 }
+///         if __std_property.skipped() { __property_skipped += 1 }
 ///     }
 /// }
-/// property.finish(__property_skipped, __property_count)
+/// __std_property.finish(__property_skipped, __property_count)
 /// ```
 pub fn driver(index: usize, t: &TestDecl) -> Block {
     let at = t.name_span;
     let call = |method: &str, args: Vec<Expr>, targs: Vec<TypeExpr>, span: Span| expr(ExprKind::Method {
-        recv: Box::new(name("property", span)), name: method.into(), name_span: span, targs, args, named: Box::new([]),
+        recv: Box::new(name(MODULE, span)), name: method.into(), name_span: span, targs, args, named: Box::new([]),
     }, span);
     let mut each = Vec::new();
     let mut shown = vec![StrPart::Lit("input: ".into())];
@@ -138,6 +141,6 @@ pub fn property_import(prog: &Program, modules: &mut ModuleDeclarations) {
     if !imported {
         let at = t.span.start as usize;
         let path = ModulePath::parse("std.property").expect("valid std path");
-        modules.imports.push(ImportDecl { path, selection: ImportSelection::Module, span: Span::new(at, at), alias: None });
+        modules.imports.push(ImportDecl { path, selection: ImportSelection::Module, span: Span::new(at, at), alias: Some((MODULE.into(), Span::new(at, at))) });
     }
 }

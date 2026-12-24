@@ -1003,6 +1003,8 @@ export fn expr(src: str, p: mut Parser) -> int fails Stop {
     } else if kind(p) == Ident and blockable {
         t = bump(p)
         push(p, leaf(p, Param, p.toks[t].start, p.toks[t].end, 0, 0, 0))
+        name = text(src, p, t)
+        refuse_arms(src, p, name)?
         push(p, block(src, p)?)
         p.depth -= 1
         return node(p, Catch, ns(p, e), ne(p, e).max(prev_end(p)), 3, 0, 0, 0)
@@ -1019,6 +1021,57 @@ export fn expr(src: str, p: mut Parser) -> int fails Stop {
     }
     p.depth -= 1
     node(p, Catch, ns(p, e), ne(p, e).max(prev_end(p)), 3, 0, 0, 0)
+}
+
+# At the `{` of a `catch name { … }` block: refuses one written as
+# `match` arms (`NotFound(id) => …`), whose own errors would mislead.
+# `Name => …` alone in the block is a lambda the block gives.
+fn refuse_arms(src: str, p: mut Parser, name: str) fails Stop {
+    inner = p.levels[p.pos] + 1
+    mut first = p.pos + 1
+    while p.toks[first].kind == Newline {
+        first += 1
+    }
+    mut arrow = first
+    mut variant = false
+    while p.toks[arrow].kind != FatArrow or p.levels[arrow] != inner {
+        k = p.toks[arrow].kind
+        if k == Eof {
+            return
+        }
+        if p.levels[arrow] <= inner {
+            if k == Ident {
+                variant = variant or capitalized(text(src, p, arrow))
+            } else if k != Dot and k != Bar and k != LParen and k != RParen {
+                return
+            }
+        }
+        arrow += 1
+    }
+    if not variant or (arrow == first + 1 and not more_after(p, arrow, inner)) {
+        return
+    }
+    e = if name == "_" then "e" else name
+    error(
+        p,
+        p.toks[first].start,
+        p.toks[arrow - 1].end,
+        "a `catch` block holds statements, not `match` arms",
+        "match the error: `catch {e} => match {e} {{ … }}`"
+    )?
+}
+
+# Whether another statement follows the one holding token `at` in its
+# block, whose statements are at nesting `inner`.
+fn more_after(p: Parser, at: int, inner: int) -> bool {
+    mut i = at
+    while p.levels[i] >= inner and p.toks[i].kind != Eof {
+        if p.toks[i].kind == Newline and p.levels[i] == inner and p.levels[i + 1] >= inner and p.toks[i + 1].kind != Newline {
+            return true
+        }
+        i += 1
+    }
+    false
 }
 
 # A handler value starting with `{`: a map literal (`catch {}`,

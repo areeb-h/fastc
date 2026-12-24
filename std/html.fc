@@ -1,8 +1,11 @@
 # Experimental safe HTML fragments. No public raw markup constructor.
 import std.io.{read_stdin_text}
 
+# Markup that is safe to send: made only by this module's functions, which
+# escape every text and attribute value.
 export type Html(markup: str) opaque
 
+# `value` as text, with `&`, `<`, `>`, `"` and `'` escaped.
 export fn text(value: str) -> Html {
     mut out: [byte] = []
     for b in value.bytes() {
@@ -18,8 +21,10 @@ export fn text(value: str) -> Html {
     Html(markup: out.to_str() catch panic("HTML encoding invariant"))
 }
 
+# The markup itself, to send as a response's body.
 export fn render(value: Html) -> str = value.markup
 
+# `children` one after another, with no element around them.
 export fn fragment(children: [Html]) -> Html {
     mut out: [byte] = []
     for child in children {
@@ -45,14 +50,23 @@ fn wrap(tag: str, children: [Html]) -> Html {
     Html(markup: "<{tag}>{body.markup}</{tag}>")
 }
 
+# An `<h1>` heading; `value` is escaped.
 export fn h1(value: str) -> Html = wrap("h1", [text(value)])
+# An `<h2>` heading; `value` is escaped.
 export fn h2(value: str) -> Html = wrap("h2", [text(value)])
+# A `<p>` paragraph; `value` is escaped.
 export fn p(value: str) -> Html = wrap("p", [text(value)])
+# A `<div>` around `children`.
 export fn div(children: [Html]) -> Html = wrap("div", children)
+# The page's `<main>` content.
 export fn main_content(children: [Html]) -> Html = wrap("main", children)
+# A `<section>` around `children`.
 export fn section(children: [Html]) -> Html = wrap("section", children)
+# Important text, in `<strong>`; `value` is escaped.
 export fn strong(value: str) -> Html = wrap("strong", [text(value)])
 
+# A whole HTML document with an escaped `title` and `body` in its
+# `<body>`. `styled_page` adds a stylesheet.
 export fn page(title: str, body: [Html]) -> Html {
     t = render(text(title))
     content = render(fragment(body))
@@ -61,8 +75,11 @@ export fn page(title: str, body: [Html]) -> Html {
 
 # Local URLs only: reject authority-relative paths, backslashes and controls.
 export type LocalUrl(value: str) opaque
+# Why `local_url` refused a URL: it isn't a path on this site.
 export type HtmlUrlError = HtmlInvalidLocalUrl
 
+# `value` as a URL on this site: it starts with one `/`, not `//`, and
+# holds no backslash, space or control character.
 export fn local_url(value: str) -> LocalUrl fails HtmlUrlError {
     bs = value.bytes()
     if bs.count() == 0 { fail HtmlInvalidLocalUrl }
@@ -77,18 +94,22 @@ export fn local_url(value: str) -> LocalUrl fails HtmlUrlError {
     LocalUrl(value: value)
 }
 
+# A link, `<a>`, to `url` with `label`, escaped, as its text.
 export fn link(url: LocalUrl, label: str) -> Html {
     href = render(text(url.value))
     caption = render(text(label))
     Html(markup: "<a href=\"{href}\">{caption}</a>")
 }
 
+# An `<img>` showing `url`; `alt`, escaped, describes it.
 export fn image(url: LocalUrl, alt: str) -> Html {
     src = render(text(url.value))
     description = render(text(alt))
     Html(markup: "<img src=\"{src}\" alt=\"{description}\">")
 }
 
+# A `<div>` around `children` with a `class` and an `id`, both escaped
+# and both written even when empty.
 export fn container(children: [Html], class: str = "", id: str = "") -> Html {
     c = render(text(class))
     i = render(text(id))
@@ -98,12 +119,20 @@ export fn container(children: [Html], class: str = "", id: str = "") -> Html {
 
 # Semantic layout primitives accept only already-safe fragments.
 export fn header(children: [Html]) -> Html = wrap("header", children)
+# A `<footer>` around `children`.
 export fn footer(children: [Html]) -> Html = wrap("footer", children)
+# A `<nav>` around `children`.
 export fn nav(children: [Html]) -> Html = wrap("nav", children)
+# An `<aside>` around `children`.
 export fn aside(children: [Html]) -> Html = wrap("aside", children)
+# An `<article>` around `children`.
 export fn article(children: [Html]) -> Html = wrap("article", children)
+# A `<span>` of text; `value` is escaped.
 export fn span(value: str) -> Html = wrap("span", [text(value)])
+# An `<li>` around `children`, for `<ul>` and `<ol>` lists;
+# `unordered_list` makes its own.
 export fn list_item(children: [Html]) -> Html = wrap("li", children)
+# A `<ul>` with one `<li>` for each of `items`.
 export fn unordered_list(items: [[Html]]) -> Html {
     mut children: [Html] = []
     for item in items {
@@ -126,10 +155,16 @@ export fn styled_page(title: str, stylesheet: LocalUrl, body: [Html]) -> Html {
 # run time, so no caller can emit an unlisted tag, an event attribute or an
 # unbalanced fragment; every text and attribute value is escaped.
 export type View(markup: str, state: str) opaque
+# An attribute of a view's element, left out when not `present`. Made by
+# `ui_attr`, `ui_flag`, `ui_int` and `ui_url`.
 export type UiAttr(name: str, value: str, present: bool) opaque
+# A view being built: its markup so far, the elements still open and the
+# state it records.
 export type UiBuilder(out: [byte], stack: [str], state: [byte]) opaque
 
+# A view's markup as `Html`, to place among other fragments.
 export fn view_html(value: View) -> Html = Html(markup: value.markup)
+# A view's markup as text.
 export fn render_view(value: View) -> str = value.markup
 
 fn ui_tag_allowed(tag: str) -> bool {
@@ -171,6 +206,7 @@ fn ui_name_allowed(name: str) -> bool {
 
 fn ui_escape(value: str) -> str = text(value).markup
 
+# An empty builder.
 export fn ui_builder() -> UiBuilder = UiBuilder(out: [], stack: [], state: [])
 
 # An empty `class` is left out rather than written as a bare `class`.
@@ -179,16 +215,19 @@ export fn ui_attr(name: str, value: str) -> UiAttr {
     UiAttr(name: name, value: value, present: name != "class" or value != "")
 }
 
+# An attribute without a value, such as `disabled`, written when `on`.
 export fn ui_flag(name: str, on: bool) -> UiAttr {
     if not ui_name_allowed(name) { panic("UI attribute name rejected") }
     UiAttr(name: name, value: "", present: on)
 }
 
+# An attribute whose value is an integer.
 export fn ui_int(name: str, value: int) -> UiAttr {
     if not ui_name_allowed(name) { panic("UI attribute name rejected") }
     UiAttr(name: name, value: "{value}", present: true)
 }
 
+# A URL attribute, `href`, `src` or `action`; it takes only a `LocalUrl`.
 export fn ui_url(name: str, value: LocalUrl) -> UiAttr {
     match name {
         "href" | "src" | "action" => {}
@@ -237,6 +276,8 @@ fn ui_write_attrs(out: [byte], attrs: [UiAttr]) -> [byte] {
     o
 }
 
+# Opens an element, which `ui_close` ends. Panics for a tag that isn't
+# allowed and past 256 open elements.
 export fn ui_open(b: UiBuilder, tag: str, attrs: [UiAttr]) -> UiBuilder {
     if not ui_tag_allowed(tag) { panic("UI element rejected") }
     if b.stack.count() >= 256 { panic("UI nesting budget exceeded") }
@@ -250,6 +291,8 @@ export fn ui_open(b: UiBuilder, tag: str, attrs: [UiAttr]) -> UiBuilder {
     UiBuilder(out: out, stack: stack, state: b.state)
 }
 
+# Writes an element that has no content: `img`, `input`, `br` or `hr`.
+# Panics for any other tag.
 export fn ui_void(b: UiBuilder, tag: str, attrs: [UiAttr]) -> UiBuilder {
     if not ui_void_allowed(tag) { panic("UI void element rejected") }
     mut out = b.out
@@ -260,6 +303,7 @@ export fn ui_void(b: UiBuilder, tag: str, attrs: [UiAttr]) -> UiBuilder {
     UiBuilder(out: out, stack: b.stack, state: b.state)
 }
 
+# Closes the last opened element. Panics when none is open.
 export fn ui_close(b: UiBuilder) -> UiBuilder {
     if b.stack.count() == 0 { panic("UI close without open element") }
     mut stack = b.stack
@@ -279,20 +323,24 @@ export fn ui_put(value: str, b: UiBuilder) -> UiBuilder {
     UiBuilder(out: out, stack: b.stack, state: b.state)
 }
 
+# Writes an integer as text.
 export fn ui_put(value: int, b: UiBuilder) -> UiBuilder = ui_put("{value}", b)
 
+# Places another view, joining its state to this one's.
 export fn ui_put(value: View, b: UiBuilder) -> UiBuilder {
     mut out = b.out
     out.append(value.markup.bytes())
     UiBuilder(out: out, stack: b.stack, state: ui_join_state(b.state, value.state))
 }
 
+# Places a safe fragment as it is.
 export fn ui_put(value: Html, b: UiBuilder) -> UiBuilder {
     mut out = b.out
     out.append(value.markup.bytes())
     UiBuilder(out: out, stack: b.stack, state: b.state)
 }
 
+# The finished view. Panics when an element is still open.
 export fn ui_finish(b: UiBuilder) -> View {
     if b.stack.count() != 0 { panic("UI element left open") }
     View(
@@ -393,18 +441,24 @@ fn ui_lookup(r: UiRequest, key: str) -> int {
     found
 }
 
+# A `str` state variable from the request, or `initial` when it is missing
+# or over 4096 bytes.
 export fn ui_str_state(r: UiRequest, key: str, initial: str) -> str {
     i = ui_lookup(r, key)
     if i < 0 or r.values[i].bytes().count() > 4096 { return initial }
     r.values[i]
 }
 
+# An `int` state variable from the request, or `initial` when it is
+# missing or not an integer.
 export fn ui_int_state(r: UiRequest, key: str, initial: int) -> int {
     i = ui_lookup(r, key)
     if i < 0 { return initial }
     r.values[i].to_int() catch initial
 }
 
+# A `bool` state variable from the request, or `initial` when it is
+# neither `true` nor `false`.
 export fn ui_bool_state(r: UiRequest, key: str, initial: bool) -> bool {
     i = ui_lookup(r, key)
     if i < 0 { return initial }
@@ -548,8 +602,11 @@ export fn ui_local_state(b: UiBuilder, name: str, value: str, hidden: bool) -> U
 # view's local request (its parameters, state and event) as a query.
 export fn ui_client_input() -> str = read_stdin_text(65536) catch panic("the browser sent an invalid request")
 
+# The view's name, from `ui_client_input`'s first line.
 export fn ui_client_view(input: str) -> str = input.split("\n")[0]
 
+# The view's local request, from `ui_client_input`'s second line. Panics
+# unless the input is exactly two lines.
 export fn ui_client_query(input: str) -> str {
     parts = input.split("\n")
     if parts.count() != 2 { panic("the browser sent an invalid request") }
@@ -564,11 +621,13 @@ export fn ui_param_str(r: UiRequest, key: str) -> str {
     r.values[i]
 }
 
+# A client view's `int` parameter. Panics when missing or malformed.
 export fn ui_param_int(
     r: UiRequest,
     key: str
 ) -> int = ui_param_str(r, key).to_int() catch panic("a client view parameter is not an int")
 
+# A client view's `bool` parameter. Panics when missing or malformed.
 export fn ui_param_bool(r: UiRequest, key: str) -> bool {
     v = ui_param_str(r, key)
     if v != "true" and v != "false" { panic("a client view parameter is not a bool") }

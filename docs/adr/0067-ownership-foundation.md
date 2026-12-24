@@ -2688,7 +2688,10 @@ block passed by a named argument written before an earlier
 parameter's is refused. A block made in the
 call's arguments (`consume(memory.alloc(int, 4), …)`) is owned by
 nothing until the call, so no argument after it may leave: bind it
-first.
+first. (Amended 2026-12-23: a jump that stays inside the argument
+doesn't leave it: one in a lambda's body, which leaves the lambda, and
+a `break` or `continue` in a loop of the argument's own, which leaves
+that loop. A `return`, `fail` or `?` in such a loop still leaves.)
 
 ### Amendment 2026-12-21: blocks made inside a lambda's body
 The linear check follows each lambda body (`xs.map(…)`, `filter`,

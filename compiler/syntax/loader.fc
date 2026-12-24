@@ -313,7 +313,7 @@ export fn parse_source(path: str, source: str) -> LoadedModule fails Cause {
             start: first_property,
             end: first_property,
             names: [],
-            alias: "",
+            alias: "__std_property",
             aliases: []
         ))
     }

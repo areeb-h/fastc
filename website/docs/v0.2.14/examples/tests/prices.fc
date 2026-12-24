@@ -1,0 +1,41 @@
+type BadPrice(text: str)
+
+fn parse_cents(text: str) -> int fails BadPrice {
+    parts = text.split(".")
+    if parts.count() > 2 or parts[0] == "" {
+        fail BadPrice(text: text)
+    }
+    whole = parts[0].to_int() catch fail BadPrice(text: text)
+    if parts.count() == 1 {
+        return whole * 100
+    }
+    frac = parts[1].to_int() catch fail BadPrice(text: text)
+    if parts[1].count() != 2 {
+        fail BadPrice(text: text)
+    }
+    whole * 100 + frac
+}
+
+fn main() {
+    print(parse_cents("12.34") catch -1)
+}
+
+test "whole and fractional prices" {
+    assert parse_cents("12.34")? == 1234
+    assert parse_cents("7")? == 700, "a price without cents"
+}
+
+test "malformed prices fail" {
+    assert parse_cents("1.2.3") fails BadPrice
+    assert parse_cents("abc") fails BadPrice(text: "abc")
+    assert parse_cents("") fails
+}
+
+test "cents" for (text, want) in [("0.01", 1), ("1.00", 100), ("10.50", 1050)] {
+    assert parse_cents(text)? == want
+}
+
+test "indexing past the end panics" panics "out of bounds" {
+    xs = [1, 2]
+    print(xs[xs.count()])
+}

@@ -811,12 +811,39 @@ impl Check<'_> {
 
 /// Whether evaluating `e` may leave the function, or the loop it is in,
 /// before it gives a value: `?`, or a `catch` that returns, fails, breaks
-/// or continues.
+/// or continues. A jump in a lambda's body leaves only the lambda, and a
+/// `break` or `continue` in a loop inside `e` only that loop.
 fn leaves(e: &HExpr) -> bool {
+    use crate::visit::by_ref::{walk_block, walk_expr, Node};
+    // Jumps that stay inside `e`, by address.
+    let mut inner: std::collections::HashSet<*const ()> = std::collections::HashSet::new();
+    walk_expr(e, &mut |n| match n {
+        Node::Expr(HExpr { kind: HExprKind::Lambda(l) | HExprKind::MakeFn(l, _), .. }) | Node::Expr(HExpr { kind: HExprKind::Each { lambda: l, .. }, .. }) => {
+            walk_expr(&l.body, &mut |m| {
+                inner.insert(match m {
+                    Node::Expr(x) => x as *const HExpr as *const (),
+                    Node::Stmt(s) => s as *const HStmt as *const (),
+                });
+            });
+        }
+        Node::Stmt(HStmt { kind: HStmtKind::While { body, .. } | HStmtKind::ForRange { body, .. } | HStmtKind::ForArray { body, .. }, .. }) => {
+            walk_block(body, &mut |m| {
+                if let Node::Stmt(s @ HStmt { kind: HStmtKind::Break | HStmtKind::Continue, .. }) = m {
+                    inner.insert(s as *const HStmt as *const ());
+                }
+            });
+        }
+        _ => {}
+    });
     let mut found = false;
-    crate::visit::by_ref::walk_expr(e, &mut |n| {
-        found |= matches!(n, crate::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Try(_), .. })
-            | crate::visit::by_ref::Node::Stmt(HStmt { kind: HStmtKind::Return(_) | HStmtKind::Raise(_) | HStmtKind::Break | HStmtKind::Continue, .. }));
+    walk_expr(e, &mut |n| {
+        found |= match n {
+            Node::Expr(x @ HExpr { kind: HExprKind::Try(_), .. }) => !inner.contains(&(x as *const HExpr as *const ())),
+            Node::Stmt(s @ HStmt { kind: HStmtKind::Return(_) | HStmtKind::Raise(_) | HStmtKind::Break | HStmtKind::Continue, .. }) => {
+                !inner.contains(&(s as *const HStmt as *const ()))
+            }
+            _ => false,
+        };
     });
     found
 }

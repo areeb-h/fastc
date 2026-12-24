@@ -855,6 +855,10 @@ def output_window(text: str, title: str = "Output", cls: str = "") -> str:
 def _clean_out(text: str) -> str:
     # Cached-build notes and absolute scratch paths are not part of a program's output.
     text = text.replace(str(EXAMPLES) + "/", "")
+    # A std.log line's timestamp is the moment the build ran it: shown as
+    # `…`, like test durations, so a rebuild changes no page it didn't
+    # change otherwise.
+    text = re.sub(r'"ts":"\d{4}-\d{2}-\d{2}T[0-9:.]+Z"', '"ts":"…"', text)
     return text
 
 

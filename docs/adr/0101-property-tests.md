@@ -23,6 +23,16 @@
     import, so nothing in std is exposed to them (section 4);
   - there is no `docs/language-spec.md`; the agent guide
     (`docs/agent-quickstart.md`) carries the syntax.
+- **Review of `std/property.c` (2026-12-24),** before merging to main
+  (security-guidelines.md section 8). It reads three environment
+  variables, holds fixed-size static state used by the test's one thread,
+  and allocates nothing. Changed by it:
+  - the parser's import binds a name of its own, `__std_property`: it
+    bound `property`, so a test's variable or a project's module of that
+    name didn't compile, and a test could call the generator;
+  - lengths halve for each level of nesting past the first: a type that
+    branches as it nests could take longer than the timeout;
+  - the input count is held to `--inputs`' limit in C too.
 - **P2:** shrinking, then crashes and timeouts shrunk like panics.
 
 ## Context

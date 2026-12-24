@@ -5,6 +5,13 @@
 - The `testproperty` snippet writes a property test, a test with
   parameters checked on generated arguments (ADR 0101, experimental).
 
+## 0.17.0 (with Fastc 0.2.14)
+
+- Packaged with Fastc 0.2.14, whose checks name `match` arms written
+  straight in a `catch e { … }` block as such, with the form to write.
+- The README says that the extension runs `fastc check`, not the
+  language server its release notes mention.
+
 ## 0.16.0 (with Fastc 0.2.13)
 
 - Packaged with Fastc 0.2.13, whose language server reports a pattern
