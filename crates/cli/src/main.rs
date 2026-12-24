@@ -866,7 +866,9 @@ fn cflag_policy(mode: Mode) -> Vec<&'static str> {
     if optimization_flag("FASTC_SIMD_DIRECT_TUNE", true) { f.push("-DFC_SIMD_DIRECT_TUNE"); }
     if optimization_flag("FASTC_CHECK_RECOVER", true) { f.push("-DFC_CHECK_RECOVER"); }
     if strict() {
-        f.extend(["-Wall", "-Wextra", "-Werror"]);
+        // A comparison of a value with itself is valid Fastc, and the C
+        // keeps it as written.
+        f.extend(["-Wall", "-Wextra", "-Werror", "-Wno-tautological-compare"]);
     }
     f
 }

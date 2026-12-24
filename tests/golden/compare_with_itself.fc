@@ -1,0 +1,10 @@
+# A value compared with itself is valid and builds in every mode,
+# including FASTC_STRICT=1.
+fn same(x: int, s: str) -> bool = x == x and s == s and not (x > x) and x <= x
+
+fn main() {
+    x = 5
+    print(same(x, "a"), x > x, x >= x, x != x)
+    y = 2.5
+    print(y == y, y < y)
+}
