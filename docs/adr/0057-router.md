@@ -447,7 +447,17 @@ Slice 3, implemented 2026-12-12: responses (2c), browser protections
   opened in the one before it without following a symbolic link, and
   only a regular file is served, read from the descriptor opened, so
   a link out of the folder, a FIFO or a device is 404 however the
-  folder changes meanwhile.) Query parameters aren't confined as path
+  folder changes meanwhile. Amended again 2026-12-24: the answer is
+  `Response.file`, a `FileBody` naming the file opened, its identity,
+  an offset and the length `fstat` gave, with `body` empty; the
+  connection sending it takes the descriptor opened and sends the file
+  from it as the peer reads (ADR 0046, "Files are sent from the file");
+  `file(path)` answers the same way.
+  A range answers 206 with that part of the file, HEAD the head alone,
+  and a matching `If-None-Match` 304, the file then closed unread.
+  Code reading an answer's body, as a test of `handle` does, reads
+  `res.body_bytes()`, which reads a file part whole; `res.body` of a
+  file answer is empty.) Query parameters aren't confined as path
   parameters are: they are the client's text, and a file path built
   from one is the application's to check.
 - `same_origin()` and `cors(origins, credentials)` are table functions.

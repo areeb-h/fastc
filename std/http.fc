@@ -7,6 +7,7 @@ import std.net.{Conn, Listener, Poller, NetError, Event, accept, listen, read, w
 import std.net
 
 extern "time.h" {
+    type OpenFile = c_int drop close
     const FASTC_HTTP_HEAD_LIMIT: c_int
     const FASTC_HTTP_BODY_LIMIT: c_int
     const FASTC_HTTP_BUFFER_BUDGET: c_int
@@ -50,10 +51,17 @@ extern "time.h" {
     fn fastc_net_group_held() -> c_int
     fn fastc_http_open_file(path: cstr) -> c_int
     fn fastc_http_open_under(dir: cstr, rest: cstr) -> c_int
-    fn fastc_http_fd_size(fd: c_int) -> i64
-    fn fastc_http_fd_mtime(fd: c_int) -> i64
-    fn fastc_http_read_fd(fd: c_int, buf: mut [byte]) -> bool
-    fn fastc_http_close_fd(fd: c_int)
+    fn fastc_http_reopen_file(path: cstr) -> OpenFile?
+    fn fastc_http_reopen_under(dir: cstr, rest: cstr) -> OpenFile?
+    fn fastc_http_open_busy() -> bool
+    fn fastc_http_stat(fd: c_int, what: c_int) -> i64
+    fn fastc_http_file_stat(fd: OpenFile, what: c_int) -> i64
+    fn fastc_http_keep(fd: c_int) -> i64
+    fn fastc_http_take(id: i64) -> OpenFile?
+    fn fastc_http_kept_mark() -> i64
+    fn fastc_http_release_kept(mark: i64)
+    fn fastc_http_read_fd(fd: OpenFile, buf: mut [byte], at: i64) -> bool
+    fn fastc_http_send_file(sock: c_int, head: [byte], fd: OpenFile, at: i64, n: i64) -> i64
     fn fastc_http_date_of(when: i64, buf: mut [byte])
     fn fastc_http_reason(status: c_int) -> cstr
     fn fastc_http_percent_decode(s: [byte], plus: bool, out: mut [byte]) -> i64
@@ -73,8 +81,30 @@ export builtin type Request(
 
 # An answer: its status, headers and body. `text`, `json`, `file`,
 # `redirect` and `problem` make the common ones, and
-# `res.header(name, value)` adds a header.
-export builtin type Response(status: int, headers: [(str, str)] = [], body: [byte] = [])
+# `res.header(name, value)` adds a header. The body is `body`, bytes in
+# memory, or, for an answer `file` or `files` made, `file`: part of a file
+# kept open and sent from it as the peer reads, never held whole, while
+# `body` stays empty. `res.body_bytes()` reads either. One with both a
+# `file` and a `body` can't be sent: it is answered 500.
+export builtin type Response(status: int, headers: [(str, str)] = [], body: [byte] = [], file: FileBody? = none)
+
+# The part of a file an answer sends: `length` bytes from byte `offset`,
+# of the file `file` or `files` opened at `path` (under folder `dir` for
+# `files`, "" for `file`), which was `inode` on `device`. Only std.http
+# makes one, and none is read from JSON. The connection sending the
+# answer takes the descriptor opened for it (`opened` names that
+# opening); one sent after that descriptor was closed opens the path
+# again as it was opened, and is answered 503 when another file is
+# there now. The length is the file's when it was opened: a file that
+# shrinks while it is sent ends its connection, the length having been
+# promised, and one that grows is sent to the length promised.
+export type FileBody(dir: str, path: str, device: int, inode: int, opened: int, offset: int, length: int) sealed
+    json(check: not_from_json)
+
+fn not_from_json(f: FileBody) -> str? = "a file answer isn't read from JSON"
+
+# A file being sent on a connection: `length` bytes from `offset`.
+type Sending(fd: OpenFile, offset: int, length: int)
 
 # One request read from the front of the input, how many bytes it used;
 # more input needed; or the status to answer a broken request with.
@@ -87,13 +117,15 @@ fn body_limit() -> int = FASTC_HTTP_BODY_LIMIT.to(int)
 fn buffer_budget() -> int = FASTC_HTTP_BUFFER_BUDGET.to(int)
 
 # The bytes a connection holds: requests read, answers unsent, and the
-# storage its waiting handler's request keeps.
+# storage its waiting handler's request keeps. A file being sent holds
+# none: its bytes go from the file to the socket.
 fn held(c: Client) -> int = held_by(c.input, c.input_root) + held_by(c.output, c.output_root) + c.task_bytes
 
 fn held_by(data: [byte], root: int) -> int = if root > data.count() then root else data.count()
 
-# About the bytes `res` takes once queued: its body, unless `head_only`,
-# its headers and the lines the server adds.
+# About the bytes `res` takes once queued: its body in memory, unless
+# `head_only`, its headers and the lines the server adds. A body sent
+# from a file isn't held.
 fn wire_size(res: Response, head_only: bool) -> int {
     mut size = 256 + if head_only then 0 else res.body.count()
     for (name, value) in res.headers {
@@ -125,6 +157,46 @@ fn rest(data: [byte], from: int, root: int) -> ([byte], int) {
         return (data[from..].copy(), 0)
     }
     (data[from..], whole)
+}
+
+# The length of `res`'s body: its file part's for an answer sent from a
+# file.
+fn body_size(res: Response) -> int {
+    if let f = res.file {
+        return f.length
+    }
+    res.body.count()
+}
+
+# The bytes of `res`'s body: `body`, or for an answer sent from a file
+# (`file`, `files`), the bytes it sends, read from the file now, whole;
+# none when the file is gone, replaced or no longer holds them, as when
+# it shrank. For tests and small files: the server itself sends a file
+# in pieces.
+export fn body_bytes(res: Response) -> [byte]? {
+    if let f = res.file {
+        fd = taken(f) catch return none
+        mut data = [(0).to(byte)].repeat(f.length)
+        if not fastc_http_read_fd(fd, data, f.offset) {
+            return none
+        }
+        return data
+    }
+    res.body
+}
+
+# The file `f` was opened from, open: the descriptor opened for it,
+# unless that was closed; then the path opened again as it was, if the
+# same file is still there.
+fn taken(f: FileBody) -> OpenFile? {
+    if let fd = fastc_http_take(f.opened) {
+        return fd
+    }
+    fd = (if f.dir == "" then fastc_http_reopen_file(f.path) else fastc_http_reopen_under(f.dir, f.path)) catch return none
+    if fastc_http_file_stat(fd, 2) != f.device or fastc_http_file_stat(fd, 3) != f.inode {
+        return none
+    }
+    fd
 }
 
 # The first header called `name`, ignoring ASCII case (ADR 0122).
@@ -336,30 +408,54 @@ fn piece(
 # The reason phrase of `status` (RFC 9110), from std/http.c.
 fn reason(status: int) -> str = fastc_http_reason(status.to(i32)).to_str() catch "Unknown"
 
-# The bytes of `res`, the body left out for HEAD.
-fn wire_bytes(res: Response, head_only: bool, close: bool) -> [byte] {
+# The bytes of `res`, the body left out for HEAD, and the file part to
+# send after them when its body is sent from a file.
+fn wire(res: Response, head_only: bool, close: bool) -> ([byte], FileBody?) {
     if res.status < 100 or res.status > 999 {
         panic("an HTTP status is 100 to 999, not {res.status}")
     }
-    fastc_http_begin(res.status.to(i32), reason(res.status), res.body.count(), close)
+    if present(res.file) and res.body.count() > 0 {
+        return wire(unsendable(), head_only, close)
+    }
+    fastc_http_begin(res.status.to(i32), reason(res.status), body_size(res), close)
     for (name, value) in res.headers {
         if name.contains("\0") or value.contains("\0") or not fastc_http_header(name, value) {
             # A value from the request (a redirect target, an echoed name)
             # can hold a line break: answer 500 and keep serving, rather
             # than end the worker and every connection it holds.
-            return wire_bytes(unsendable(), head_only, close)
+            return wire(unsendable(), head_only, close)
         }
     }
     size = fastc_http_head_end()
     body = if head_only then 0 else res.body.count()
     mut out: [byte] = [0].repeat(size + body)
     fastc_http_take_response(out, res.body)
-    out
+    (out, if head_only or body_size(res) == 0 then none else res.file)
+}
+
+# The bytes of an answer held in memory, as `wire` gives them.
+fn wire_bytes(res: Response, head_only: bool, close: bool) -> [byte] = wire(res, head_only, close).0
+
+# `c` with `res` queued after its other answers: its bytes, and the file
+# part it sends from a file, which it then holds open. Nothing more is
+# queued until that is sent. A file that is gone or was replaced since
+# the answer was made is answered 503 in its place.
+fn queued(c: Client, res: Response, head_only: bool, close: bool) -> Client {
+    (out, file) = wire(res, head_only, close)
+    if let f = file {
+        if let fd = taken(f) {
+            sending = Sending(fd: fd, offset: f.offset, length: f.length)
+            return c with (output: joined_all(c.output, out), output_root: 0, file: sending)
+        }
+        return c with (output: joined_all(c.output, wire_bytes(busy(), head_only, close)), output_root: 0)
+    }
+    c with (output: joined_all(c.output, out), output_root: 0)
 }
 
 # The answer sent in place of a response with a header that can't be
-# sent. Plain text, so a server that never uses `problem` or `std.log`
-# doesn't link them for it; the log line is written by the C shim.
+# sent, or with both a file and a body. Plain text, so a server that
+# never uses `problem` or `std.log` doesn't link them for it; the log
+# line is written by the C shim.
 fn unsendable() -> Response {
     fastc_http_unsendable()
     Response(
@@ -380,11 +476,21 @@ fn unsendable() -> Response {
 # the input it was read from, until the handler has answered.
 # `drained_ms` is when its output was last all sent; `owed_ms` when it
 # last began to owe output (-1 while it owes none), `sent` the bytes sent
-# since then, and `sent_ms` when the last of them were sent.
+# since then, and `sent_ms` when the last of them were sent. `file` is
+# the rest of a file being sent after `output`, which is all sent first;
+# while it is, no more requests are read or answered, so answers keep
+# their order.
 type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: bool, last_ms: int,
     reading: bool, started_ms: int, fresh: bool, task: int = -1, task_head: bool = false, task_close: bool = false, fd: int = -1,
     input_root: int = 0, output_root: int = 0, task_bytes: int = 0, drained_ms: int = 0, owed_ms: int = -1, sent: int = 0,
-    sent_ms: int = 0)
+    sent_ms: int = 0, file: Sending? = none)
+
+# Whether `c` has answers still to send: bytes, or a file.
+fn owes(c: Client) -> bool = c.output.count() > 0 or present(c.file)
+
+# Bytes of a file sent to one connection in one turn of the loop, so one
+# fast reader of a large file doesn't keep the others waiting.
+fn file_turn() -> int = 1048576
 
 # Request tasks (ADR 0107, slice C2). A handler that reaches a suspension
 # point (std.time's sleep) runs as a task of its own: when it suspends,
@@ -653,7 +759,7 @@ fn run_server(
     # file descriptors for the ones being served.
     most = fastc_http_max_connections().to(int)
     while limit < 0 or answered < limit or clients.values()
-        .any(it.output.count() > 0) or task_count() > 0 {
+        .any(owes(it)) or task_count() > 0 {
         (events, spinning) = next_events(p, spin) catch e => fail cancel_waiting(parked, e)
         spin = spinning
         now = fastc_http_now_ms()
@@ -718,7 +824,10 @@ fn run_server(
             # The deadline wins a tie with a handler wakeup.
             expired = task_expired(due)
             mut response: Response? = none
-            fastc_http_panic_arm(if c.output.count() == 0 then c.fd.to(i32) else -1, c.task_head)
+            # Files this step opens and its answer doesn't send are closed
+            # once it has answered or waits again.
+            mark = fastc_http_kept_mark()
+            fastc_http_panic_arm(if owes(c) then -1 else c.fd.to(i32), c.task_head)
             if expired {
                 task_cancel(due)
                 response = text(504, "504 Gateway Timeout\n")
@@ -731,6 +840,7 @@ fn run_server(
                 source = if expired then c with (task_close: true) else c
                 queued = answer(source, res, at, buffer_budget() - holding)
                 fastc_http_panic_disarm()
+                fastc_http_release_kept(mark)
                 (
                     after,
                     served,
@@ -751,6 +861,7 @@ fn run_server(
                 holding += kept(clients, parked, after, token, task)
             } else {
                 fastc_http_panic_disarm()
+                fastc_http_release_kept(mark)
                 holding += held(c)
                 clients[token] = c
                 parked[due] = token
@@ -779,7 +890,7 @@ fn swept(clients: mut {int: Client}, parked: mut {int: int}, holding: int, now: 
     mut late_bytes = 0
     for (token, c) in clients.pairs() {
         mut d = c
-        if pressed and d.output.count() > 0 {
+        if pressed and owes(d) {
             task = d.task
             total -= held(d)
             clients.remove(token)
@@ -798,7 +909,7 @@ fn swept(clients: mut {int: Client}, parked: mut {int: int}, holding: int, now: 
             clients.remove(token)
         } else if pressed and behind(d, now) {
             # Those making no progress at all go first, then the largest.
-            still = if d.output.count() > 0 then d.sent_ms else d.last_ms
+            still = if owes(d) then d.sent_ms else d.last_ms
             first = if now - still > pressed_stall_ms() then 1000000000000000 else 0
             late.push((token, first + held(d)))
             late_bytes += held(d)
@@ -827,7 +938,8 @@ fn swept(clients: mut {int: Client}, parked: mut {int: int}, holding: int, now: 
 # bytes a second on average once it has been owed for
 # `pressed_grace_ms()`, is behind. A partial request the worker is
 # waiting to read (`waiting_to_read`) must keep arriving, by the same
-# measures.
+# measures. A file being sent holds none of the budget, so only the
+# bytes queued before it count.
 fn behind(c: Client, now: int) -> bool {
     if c.output.count() > 0 {
         owed = now - c.owed_ms
@@ -881,8 +993,7 @@ fn answer(c: Client, res: Response, now: int, room: int) -> Client {
     base = c with (task: -1, task_bytes: 0, started_ms: now)
     fit = fits(held(base), base.output.count(), wire_size(res, c.task_head), room)
     closes = c.task_close or not fit
-    out = if fit then wire_bytes(res, c.task_head, closes) else wire_bytes(busy(), c.task_head, true)
-    mut a = base with (output: joined_all(c.output, out), output_root: 0)
+    mut a = queued(base, if fit then res else busy(), c.task_head, closes)
     if closes {
         # A deadline or Connection: close discards later requests.
         # Closing TCP with unread input can reset an otherwise complete
@@ -971,7 +1082,7 @@ fn stalled(c: Client, now: int) -> bool {
     if c.input.count() > 0 and taken > request_ms() {
         return true
     }
-    if c.output.count() > 0 or c.input.count() > 0 or c.fresh {
+    if owes(c) or c.input.count() > 0 or c.fresh {
         return waited > stall_ms()
     }
     waited > idle_ms()
@@ -981,7 +1092,7 @@ fn stalled(c: Client, now: int) -> bool {
 # reads `c`, owes it no output, and holds no complete request of it yet.
 # A connection with requests left for a later turn, or answers its peer
 # has yet to read, is not held to the rules for slow senders.
-fn waiting_to_read(c: Client) -> bool = c.reading and c.output.count() == 0 and fastc_http_scan(c.input) == 0
+fn waiting_to_read(c: Client) -> bool = c.reading and not owes(c) and fastc_http_scan(c.input) == 0
 
 # Reads what `c` has sent, answers each complete request while `budget`
 # allows (-1 for no limit), and sends what it can. Gives the client back,
@@ -1004,7 +1115,7 @@ fn pump(
     # A parked handler owns this connection until its response is ready.
     # Once earlier output drains, defer any later input in the kernel.
     # The normal watch update below restores reads after the handler runs.
-    if c.task >= 0 and c.output.count() == 0 {
+    if c.task >= 0 and not owes(c) {
         if hangup {
             return (none, 0, c.task)
         }
@@ -1016,7 +1127,9 @@ fn pump(
         }
     }
     mut arrived = false
-    if readable and not c.closing and c.output.count() <= output_limit() {
+    # Nothing is read while a file is sent: the requests after it wait in
+    # the kernel, and are read once it has been sent.
+    if readable and not c.closing and c.output.count() <= output_limit() and not present(c.file) {
         mut reading = true
         while reading and c.input.count() <= head_limit() + body_limit() {
             if held(c) >= room {
@@ -1060,7 +1173,8 @@ fn pump(
     # A connection whose handler is waiting answers nothing more until it
     # has finished, so its answers keep their order.
     mut parsing = c.task < 0 and (not c.closing or c.input.count() > 0)
-    while parsing and (budget < 0 or served < budget) and served < turn_limit() and c.output.count() <= output_limit() {
+    while parsing and (budget < 0 or served < budget) and served < turn_limit() and c.output.count() <= output_limit() and
+        not present(c.file) {
         (parsed, close) = read_request(c.input)
         match parsed {
             Complete(request, used) => {
@@ -1085,7 +1199,10 @@ fn pump(
                 }
                 # A panic from here until the answer is queued answers 500,
                 # unless earlier answers still wait to be sent (ADR 0121).
-                fastc_http_panic_arm(if c.output.count() == 0 then c.fd.to(i32) else -1, head)
+                # Files the handler opens and its answer doesn't send are
+                # closed once it has answered or waits.
+                mark = fastc_http_kept_mark()
+                fastc_http_panic_arm(if owes(c) then -1 else c.fd.to(i32), head)
                 if let res = task_call(
                     handler(request),
                     limits.slots,
@@ -1098,9 +1215,7 @@ fn pump(
                     # closes after it.
                     fit = fits(held(c), c.output.count(), wire_size(res, head), room)
                     ends = close or not fit
-                    out = if fit then wire_bytes(res, head, ends) else wire_bytes(busy(), head, true)
-                    c.output = joined_all(c.output, out)
-                    c.output_root = 0
+                    c = queued(c, if fit then res else busy(), head, ends)
                     served += 1
                     if ends {
                         c.closing = true
@@ -1133,6 +1248,7 @@ fn pump(
                     }
                 }
                 fastc_http_panic_disarm()
+                fastc_http_release_kept(mark)
             }
             Incomplete => {
                 # A head that just arrived expecting 100-continue, its
@@ -1173,15 +1289,16 @@ fn pump(
     pending = parsing and c.input.count() > 0
     # A closed connection whose handler waits has gone: the handler is
     # cancelled (the peer can't read the answer).
-    if c.closing and c.output.count() == 0 and not pending {
+    if c.closing and not owes(c) and not pending {
         return (none, served, c.task)
     }
     # Read only while there is room for what reading brings: unsent output
     # under its limit and input under the request limits. Pending requests,
     # with nothing to send, are picked up when the socket is next writable,
     # which is at once.
-    reads = not c.closing and c.output.count() <= output_limit() and c.input.count() <= head_limit() + body_limit()
-    writes = c.output.count() > 0 or pending
+    reads = not c.closing and c.output.count() <= output_limit() and c.input.count() <= head_limit() + body_limit() and
+        not present(c.file)
+    writes = owes(c) or pending
     if writes != c.writing or reads != c.reading {
         watch(p, c.conn, token, writes, read: reads) catch return (none, served, c.task)
         c.writing = writes
@@ -1190,28 +1307,56 @@ fn pump(
     (c, served, -1)
 }
 
-# `c` with what its peer accepts now of its unsent output sent; fails
-# when the connection has broken.
+# `c` with what its peer accepts now of its unsent output sent, and then
+# of the file it is sending, up to `file_turn()` bytes of that; fails
+# when the connection has broken, or the file has ended before the
+# length its head promised, which leaves nothing right to send.
 fn flushed(client: Client, now: int) -> Client fails NetError {
     mut c = client
-    if c.output.count() > 0 and c.owed_ms < 0 {
+    if owes(c) and c.owed_ms < 0 {
         c.owed_ms = now
         c.sent = 0
         c.sent_ms = now
     }
-    mut sending = c.output.count() > 0
+    mut sending = owes(c)
+    mut streamed = 0
     while sending {
-        sent = write(c.conn, c.output)?
+        mut sent = 0
+        if let f = c.file {
+            if streamed >= file_turn() {
+                # The rest goes in a later turn: the socket stays watched
+                # for writing.
+                break
+            }
+            # The bytes queued before the file go with its first piece.
+            sent = fastc_http_send_file(c.fd.to(i32), c.output, f.fd, f.offset, f.length.min(file_turn() - streamed)).to(int)
+            if sent < 0 {
+                fail if sent == -2 then Other(code: 0) else Other(code: fastc_http_errno().to(int))
+            }
+            head = sent.min(c.output.count())
+            if head > 0 {
+                (left, root) = rest(c.output, head, c.output_root)
+                c.output = left
+                c.output_root = root
+            }
+            n = sent - head
+            streamed += n
+            c.file = if n == f.length then none else f with (offset: f.offset + n, length: f.length - n)
+        } else {
+            sent = write(c.conn, c.output)?
+            if sent > 0 {
+                (left, root) = rest(c.output, sent, c.output_root)
+                c.output = left
+                c.output_root = root
+            }
+        }
         if sent == 0 {
             sending = false
         } else {
-            (left, root) = rest(c.output, sent, c.output_root)
-            c.output = left
-            c.output_root = root
             c.last_ms = now
             c.sent += sent
             c.sent_ms = now
-            sending = c.output.count() > 0
+            sending = owes(c)
             if not sending {
                 c.drained_ms = now
                 c.owed_ms = -1
@@ -1585,7 +1730,7 @@ export fn handle[S, E](
 # asks for when it accepts ranges, 416 when none of them exist.
 fn conditional(r: Request, res: Response) -> Response {
     # One that can't be sent stays as it is, to be answered 500.
-    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") or not sendable_headers(res) {
+    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") or not sendable_response(res) {
         return res
     }
     if let tag = response_header(res, "etag") {
@@ -1605,9 +1750,9 @@ fn conditional(r: Request, res: Response) -> Response {
 }
 
 # `bytes=a-b`, `bytes=a-` or `bytes=-n`, one range; anything else is
-# answered whole.
+# answered whole. An answer sent from a file sends that part of it.
 fn ranged(res: Response, range: str) -> Response {
-    size = res.body.count()
+    size = body_size(res)
     spec = range.strip_prefix("bytes=") catch ""
     parts = spec.split("-")
     if spec == "" or spec.contains(",") or parts.count() != 2 {
@@ -1621,6 +1766,9 @@ fn ranged(res: Response, range: str) -> Response {
     end = if last >= size then size - 1 else last
     mut headers = res.headers
     headers.push(("content-range", "bytes {first}-{end}/{size}"))
+    if let f = res.file {
+        return res with (status: 206, headers: headers, file: f with (offset: f.offset + first, length: end + 1 - first))
+    }
     res with (status: 206, headers: headers, body: res.body[first..end + 1])
 }
 
@@ -1700,9 +1848,9 @@ fn served[S, E](routes: [Route[S, E]], s: S, errors: fn(E) -> Response, r: Reque
     fastc_log_request_begin(r.header("traceparent") catch "")
     handled = handle(routes, s, errors, r)
     # One that can't be sent is answered 500, and logged as it is sent.
-    res = if sendable_headers(handled) then handled else unsendable()
+    res = if sendable_response(handled) then handled else unsendable()
     status = res.status
-    bytes = res.body.count()
+    bytes = body_size(res)
     duration_us = fastc_http_now_us() - started
     log.info("answered {status} in {duration_us} us, {bytes} bytes", event: "http.request")
     fastc_log_request_end()
@@ -1931,11 +2079,13 @@ fn flag(on: bool, text: str) -> str = if on then text else ""
 # (RFC 9110, section 5.5), as `fastc_http_header` checks.
 fn sendable(value: str) -> bool = not value.bytes().any(c => c < 32 and c != '\t' or c == 127)
 
-# Whether every header of `res` can be sent, as `fastc_http_header`
-# checks: a token for a name, not one the server writes itself, and a
-# value with no control character but HTAB.
-fn sendable_headers(res: Response) -> bool =
-    res.headers.all(h => token(h.0) and not server_owned(h.0) and sendable(h.1))
+# Whether `res` can be sent, as `wire` checks: every header's name a
+# token, not one the server writes itself, with a value with no control
+# character but HTAB, as `fastc_http_header` checks; and one body, not
+# both a file and bytes.
+fn sendable_response(res: Response) -> bool =
+    res.headers.all(h => token(h.0) and not server_owned(h.0) and sendable(h.1)) and
+    not (present(res.file) and res.body.count() > 0)
 
 # Headers the server writes itself, framing the response and managing
 # the connection: one from a handler could contradict them.
@@ -2001,7 +2151,7 @@ export fn file(path: str) -> Response {
     if path.contains("\0") {
         return problem(404, "Not Found", detail: "no such file")
     }
-    opened(fastc_http_open_file(path), path)
+    opened(fastc_http_open_file(path), "", path)
 }
 
 # `rest`, the path after a `files` route's prefix, under `dir`; 404 for a
@@ -2012,21 +2162,24 @@ builtin fn file_under(dir: str, rest: str) -> Response {
         .any(seg => seg == "" or seg.starts_with(".") or seg.contains("\\") or controls(seg)) {
         return problem(404, "Not Found", detail: "no such file")
     }
-    opened(fastc_http_open_under(dir, rest), rest)
+    opened(fastc_http_open_under(dir, rest), dir, rest)
 }
 
-# The file open on `fd` as `file` answers it, typed by `path`, closing
-# it; 404 when `fd` is -1.
-fn opened(fd: i32, path: str) -> Response {
+# The file open on `fd`, opened at `path` (under `dir`, or "" for
+# `file`), as `file` answers it, typed by `path`: its body sent from the
+# file, whose length is its size now. The descriptor is kept for the
+# connection that sends the answer. 404 when nothing was opened, and 503
+# when the worker had no descriptor left to open it.
+fn opened(fd: i32, dir: str, path: str) -> Response {
     if fd < 0 {
-        return problem(404, "Not Found", detail: "no such file")
+        return if fastc_http_open_busy() then busy() else problem(404, "Not Found", detail: "no such file")
     }
-    size = fastc_http_fd_size(fd).to(int)
-    changed = fastc_http_fd_mtime(fd)
-    mut data = [(0).to(byte)].repeat(if size < 0 then 0 else size)
-    read = size >= 0 and fastc_http_read_fd(fd, data)
-    fastc_http_close_fd(fd)
-    if not read {
+    size = fastc_http_stat(fd, 0).to(int)
+    changed = fastc_http_stat(fd, 1)
+    device = fastc_http_stat(fd, 2).to(int)
+    inode = fastc_http_stat(fd, 3).to(int)
+    kept = fastc_http_keep(fd).to(int)
+    if size < 0 {
         return problem(404, "Not Found", detail: "no such file")
     }
     mut date = [(0).to(byte)].repeat(29)
@@ -2037,7 +2190,8 @@ fn opened(fd: i32, path: str) -> Response {
         ("accept-ranges", "bytes"),
         ("last-modified", modified)
     ]
-    Response(status: 200, headers: headers, body: data).etag("{size}-{changed}")
+    body = FileBody(dir: dir, path: path, device: device, inode: inode, opened: kept, offset: 0, length: size)
+    Response(status: 200, headers: headers, file: body).etag("{size}-{changed}")
 }
 
 fn content_type(path: str) -> str = fastc_http_content_type(path).to_str() catch "application/octet-stream"

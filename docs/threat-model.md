@@ -38,7 +38,8 @@ For code written in Fastc, built by a release compiler:
   without `.reveal()`; SQL in `sql { }` blocks is checked against the
   schema and its values are bound, never spliced into the text; std.http
   bounds what it reads and holds (request head and body sizes, a buffer
-  budget per worker, connection limits), refuses response headers and
+  budget per worker, connection limits; a file answer is sent from the
+  file in pieces, never held), refuses response headers and
   cookies that could add lines or attributes or contradict its own
   framing, redirects off the site unless asked (`external: true`), and
   serves `files` only from regular files under the folder, links not

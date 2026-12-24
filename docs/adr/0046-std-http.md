@@ -38,6 +38,8 @@ can't stop other connections.
 export type Request(method: str, path: str, query: str,
                     headers: [(str, str)], body: [byte])
 export type Response(status: int, headers: [(str, str)] = [], body: [byte] = [])   # defaults since ADR 0055
+# Amended 2026-12-24: `file: FileBody? = none` added; see "Files are
+# sent from the file".
 
 export type Parsed = Complete(request: Request, used: int) | Incomplete
                    | Invalid(status: int)
@@ -163,9 +165,60 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
   run) is replaced by 503 with `retry-after: 1`. Either 503 takes the
   request's place, so pipelined answers keep their order, and the
   connection closes after it. While no other connection holds anything,
-  a connection may queue one answer larger than the whole budget, so a
-  large file is still served, one at a time. `file()` still reads a
-  whole file into memory; it is charged like any other answer.
+  a connection may queue one answer larger than the whole budget, one
+  at a time. (Amended again 2026-12-24: an answer `file()` or `files`
+  made isn't held, so it is never charged or replaced for its size;
+  see the next bullet.)
+- **Files are sent from the file (amended 2026-12-24):** `file(path)`
+  and `files(prefix, dir)` no longer read a file into the response.
+  They open it (as ADR 0057's `files` amendment says), take its length,
+  time, device and inode from `fstat` on the descriptor, and answer
+  with `Response.file`, a `FileBody` (sealed, never decoded from JSON):
+  where it was opened (`dir`, `path`), its device and inode, the number
+  of that opening (`opened`), an offset and a length, with `body`
+  empty. `FileBody` holds no handle, so a `Response` stays data, `Eq`
+  and `Log`, and a route test's `assert res.status == 200` still reads
+  it; the descriptor is kept by std/http.c under the opening's number.
+  The connection that sends the answer takes that descriptor and holds
+  it (an ADR 0042 handle, closed on every path the connection ends by).
+  Descriptors a handler opened that its answer doesn't send (a 304, a
+  HEAD, an answer middleware replaced) are closed once it has answered
+  or suspends, and at most 16 are kept at all, the oldest closed first,
+  for answers made outside a server. An answer sent after its
+  descriptor was closed (made before serving and sent many times, or
+  made before its handler suspended) opens the path again as it was
+  opened, a `files` path name by name again, and is answered 503 with
+  `retry-after: 1` when the device or inode differ: another file is
+  there now, and its head would describe the old one. The server writes
+  the head, with the length, then sends the file from the event loop as
+  the peer reads: each time the socket is writable it reads up to
+  64 KiB with `pread` into a buffer on the stack and sends it with the
+  bytes queued before it (`sendmsg`, so a small file goes in the head's
+  packet), and what the socket doesn't take is read again next time,
+  so a connection holds none of the file and only the head is charged
+  to the budget. One connection is sent at most 1 MiB of a
+  file per turn of the loop, so a fast reader doesn't keep the others
+  waiting. While a file is being sent nothing more is read or answered
+  on its connection: the requests pipelined after it wait in the kernel
+  and are answered, in order, once it has been sent. Sending a file
+  counts as unsent output for the 10 s stall rule (a peer that reads
+  none of it for 10 s is closed); it holds none of the budget, so the
+  pressed-budget rule below leaves it alone. A closed or failed
+  connection drops its answer, and the file with it. A file that ends before the length the head
+  promised (it shrank while being sent) ends the connection, as nothing
+  right can follow; one that grew is sent to the length promised.
+  `sendfile(2)` was measured and rejected: the socket keeps the file's
+  pages, not their bytes, until they are sent, so a file cut short
+  meanwhile sends zeros it never held. Ranges, HEAD and `If-None-Match`
+  (ADR 0057) answer a file part as they answer bytes; the access log
+  counts the part's length. A worker with no descriptor left to open a
+  file answers 503 with `retry-after: 1`, not 404. `res.body_bytes()`
+  reads a response's body, whole, from either source (for tests); a
+  response with both a `file` and a `body` is answered 500, as one with
+  a header that can't be sent is. Rejected: a handle in `Response`
+  itself, the simplest owner of the descriptor, which would take `Log`,
+  `Eq` and `Data` from every response (ADR 0063 section 2: a handle has
+  no written form), and with them the route tests' assertions.
 - **Clients that don't read (amended 2026-12-24):** while more than
   half the budget is held, a connection's unsent output must move as a
   partial request must: at each sweep (once a second) the worker sends

@@ -54,7 +54,7 @@ fn ask(method: str, path: str, headers: [(str, str)] = []) {
     }
     print(line)
     if res.status == 200 or res.status == 206 {
-        print("  {res.body.to_str() catch "?"}")
+        print("  {(res.body_bytes() catch []).to_str() catch "?"}")
     }
 }
 
