@@ -209,7 +209,8 @@ static inline bool fc_arr_is_slice(const FcArr *a) { return fc_arr_owner(a) != N
 
 /* ---------------------------------------------------------------- lifecycle */
 
-extern FcAlloc fc_rt_al;
+/* Per thread: a region swaps in its allocator on the thread entering it. */
+extern _Thread_local FcAlloc fc_rt_al;
 
 /* `region name { … }` (ADR 0067 O5): what the block allocates comes from
  * r until it is left, on every path out, after the block's own values

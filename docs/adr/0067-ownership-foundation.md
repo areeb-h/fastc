@@ -1972,10 +1972,11 @@ doesn't decide them.
   That is 36 allocations and 36 frees per request for values none of
   which outlive it.
 - **One allocator.** Every string, array and map is allocated through
-  one global allocator, `fc_rt_al`: the heap, or the leak tracker in
-  debug builds. So a region can serve everything made during its block,
-  including in the functions it calls, by installing its own allocator
-  for the block's extent.
+  one allocator, `fc_rt_al`: the heap, or the leak tracker in debug
+  builds (per thread; a std.par pool thread starts with the heap, ADR
+  0117 section 7.2). So a region can serve everything made during its
+  block, including in the functions it calls, by installing its own
+  allocator for the block's extent.
 - **Counts can't simply stop.** ADR 0066 S5 says region values aren't
   reference-counted. But copy-on-write decides from the count whether
   an array may change in place (O4's test, `fc_arr_unique`). Treating

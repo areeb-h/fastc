@@ -16,7 +16,10 @@ const FcType fc_t_u16 = { .kind = FC_T_FIXED, .size = 2 };
 const FcType fc_t_u32 = { .kind = FC_T_FIXED, .size = 4 };
 const FcType fc_t_u64 = { .kind = FC_T_FIXED, .size = 8 };
 
-FcAlloc fc_rt_al;
+/* The allocator values are made with: per thread, since a `region`
+ * installs its own on the thread that enters it. A std.par pool thread
+ * starts with the heap (fc_par_thread; ADR 0117 section 7.2). */
+_Thread_local FcAlloc fc_rt_al;
 #ifdef FC_OWNERSHIP_METRICS
 FcOwnershipMetrics fc_ownership_metrics;
 #endif

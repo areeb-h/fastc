@@ -791,10 +791,10 @@ that can't change results.
 
 #### 7.2 From P4: allocation in workers
 
-- **Thread-local allocator.** In programs that import `std.par`,
-  `fc_rt_al` becomes `_Thread_local` (the runtime is compiled with
-  `FC_PAR`; programs without `std.par` compile it as today). Each pool
-  thread's allocator is the process heap: `fc_heap` is malloc, which is
+- **Thread-local allocator.** `fc_rt_al` is `_Thread_local` in every
+  program (ahead of P4; the planned `FC_PAR`-only switch
+  wasn't needed). Each pool thread's allocator is the process heap, set
+  when the thread starts (`fc_par_thread`): `fc_heap` is malloc, which is
   thread-safe. Inside a `region`, a `par` call's workers still allocate
   from the heap, not from the region, whose allocator is
   single-threaded.
