@@ -80,7 +80,11 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
 - **The server adds** `Content-Length`, a `Date` header, and
   `Connection: close` when it is closing. A handler's own headers come
   first and are sent as given. A header value holding CR or LF is a bug,
-  and panics.
+  and panics. (Amended 2026-12-24: a header that can't be sent, a value
+  with a control character other than tab or a name the server writes
+  itself, `content-length`, `transfer-encoding`, `connection`,
+  `keep-alive`, `upgrade`, `te` or `trailer`, is answered 500 instead,
+  and the access log says 500.)
 - `text` sets `content-type: text/plain; charset=utf-8`. `json` sets
   `content-type: application/json` around a body the caller has already
   written as JSON. Encoding and decoding JSON is `std.json`'s, with its

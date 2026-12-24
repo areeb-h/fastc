@@ -211,7 +211,10 @@ ok.cookie("session", token, max_age: 3600)
   in any header value or a name that isn't a token is (RFC 9110,
   section 5.5), and a `304` is never
   made from it. Text from elsewhere goes in a cookie encoded, as
-  base64url or percent-encoding.
+  base64url or percent-encoding. (Amended 2026-12-24.) A header the
+  server writes itself, `content-length`, `transfer-encoding`,
+  `connection`, `keep-alive`, `upgrade`, `te` or `trailer`, can't be
+  sent either, and the access log gives the 500 actually sent.
 - `.etag(tag)` sets `ETag`. On `GET` and `HEAD`, a request whose
   `If-None-Match` lists it gets `304` without the body.
 - A `file` response answers `Range` requests with `206`, and gets

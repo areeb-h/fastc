@@ -394,15 +394,27 @@ static inline __attribute__((unused)) int64_t fastc_http_max_connections(void) {
  * its headers can't be sent (a control character, often from the
  * request). The header's value is not written: it may be the client's. */
 static inline __attribute__((unused)) void fastc_http_unsendable(void) {
-    static const char line[] = "std.http: a response header can't be sent (a control character in it, or a cookie whose name or text a Set-Cookie line can't hold), so the answer is 500\n";
+    static const char line[] = "std.http: a response header can't be sent (a control character in it, a name the server writes itself such as content-length or connection, or a cookie whose name or text a Set-Cookie line can't hold), so the answer is 500\n";
     ssize_t ignored = write(2, line, sizeof line - 1);
     (void)ignored;
 }
 
-/* Adds a header line; false, adding nothing, if it can't be sent. */
+/* Whether `name` is a header the server writes itself, framing the
+ * response and managing the connection (RFC 9112, sections 6 and 9;
+ * RFC 9110, section 7.6.1): one a handler adds could contradict it. */
+static inline __attribute__((unused)) bool fastc_http_server_owned(const unsigned char *p, size_t n) {
+    return fastc_http_is(p, n, "content-length") || fastc_http_is(p, n, "transfer-encoding") ||
+           fastc_http_is(p, n, "connection") || fastc_http_is(p, n, "keep-alive") ||
+           fastc_http_is(p, n, "upgrade") || fastc_http_is(p, n, "te") || fastc_http_is(p, n, "trailer");
+}
+
+/* Adds a header line; false, adding nothing, if it can't be sent: a name
+ * that isn't a token or is one the server writes, or a value with a
+ * control character. */
 static inline __attribute__((unused)) bool fastc_http_header(const char *name, const char *value) {
     size_t nl = strlen(name), vl = strlen(value);
     if (!fastc_http_token((const unsigned char *)name, nl)) return false;
+    if (fastc_http_server_owned((const unsigned char *)name, nl)) return false;
     /* A field value holds no control character but HTAB (RFC 9110,
      * section 5.5). */
     for (size_t i = 0; i < vl; i++) {

@@ -50,6 +50,11 @@ fn start(name: &str) -> Server {
 /// Builds and runs `source` in its own folder, which is its working
 /// directory.
 fn start_source(name: &str, source: &str) -> Server {
+    start_with(name, source, false)
+}
+
+/// As `start_source`, with its log lines, as JSON, on a pipe when `logged`.
+fn start_with(name: &str, source: &str, logged: bool) -> Server {
     let dir = std::env::temp_dir().join(format!("fastc-std-http-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (src, bin) = (dir.join("app.fc"), dir.join("app"));
@@ -58,7 +63,12 @@ fn start_source(name: &str, source: &str) -> Server {
         .arg("build").arg(&src).arg("-o").arg(&bin).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let child = Command::new(&bin).current_dir(&dir).env("PORT", port.to_string()).stdout(Stdio::null()).spawn().unwrap();
+    let mut cmd = Command::new(&bin);
+    cmd.current_dir(&dir).env("PORT", port.to_string()).stdout(Stdio::null());
+    if logged {
+        cmd.env_remove("FASTC_LOG").env("FASTC_LOG_FORMAT", "json").stderr(Stdio::piped());
+    }
+    let child = cmd.spawn().unwrap();
     let server = Server { child, port, dir };
     let deadline = Instant::now() + Duration::from_secs(10);
     while TcpStream::connect(("127.0.0.1", port)).is_err() {
@@ -734,3 +744,47 @@ fn a_panicking_request_is_answered_500_before_the_process_ends() {
     assert_eq!(child.wait().unwrap().code(), Some(101));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `content-length`, `transfer-encoding`, `connection` and the other
+/// headers the server writes itself can't come from a handler, in any
+/// case: such a response is answered 500, and logged as 500.
+#[test]
+fn headers_the_server_writes_are_answered_500_and_logged_so() {
+    let mut server = start_with("owned-headers", r#"import std.http.{Request, Response, Route, get, serve, text}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+type Oops(code: int)
+
+fn named(db: str, n: str) -> Response = text(200, "ok").header(n, "0")
+fn upper(db: str) -> Response = Response(status: 200, headers: [("Content-Length", "0")], body: "ok".bytes())
+fn routes() -> [Route[str, Oops]] = [get("/named", named), get("/upper", upper)]
+fn open() -> str fails Oops = "db"
+fn refuse(e: Oops) -> Response = text(500, "")
+
+fn main() {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    at = (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+    serve(routes(), open, refuse, port: at, workers: 1, address: "127.0.0.1") catch e => panic("serve: {e}")
+}
+"#, true);
+    let get = |path: &str| exchange(server.port, format!("GET {path} HTTP/1.1\r\nHost: c\r\nConnection: close\r\n\r\n").as_bytes());
+    let out = get("/named?n=x-fine");
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.contains("x-fine: 0\r\n"), "{out}");
+    for path in ["/named?n=content-length", "/named?n=Transfer-Encoding", "/named?n=connection", "/named?n=keep-alive",
+        "/named?n=upgrade", "/named?n=te", "/named?n=trailer", "/upper"] {
+        let out = get(path);
+        assert!(out.starts_with("HTTP/1.1 500 Internal Server Error\r\n"), "{path}: {out}");
+        assert_eq!(out.to_ascii_lowercase().matches("content-length").count(), 1, "{path}: {out}");
+        assert!(!out.contains(": 0\r\n") && !out.to_ascii_lowercase().contains("transfer-encoding"), "{path}: {out}");
+    }
+    let _ = server.child.kill();
+    let mut log = String::new();
+    server.child.stderr.take().unwrap().read_to_string(&mut log).unwrap();
+    let access: Vec<&str> = log.lines().filter(|l| l.contains("\"http.request\"")).collect();
+    assert_eq!(access.len(), 9, "{log}");
+    assert_eq!(access.iter().filter(|l| l.contains("\"status\":500")).count(), 8, "{log}");
+}
+

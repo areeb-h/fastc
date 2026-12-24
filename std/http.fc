@@ -1450,7 +1450,7 @@ export fn handle[S, E](
 # asks for when it accepts ranges, 416 when none of them exist.
 fn conditional(r: Request, res: Response) -> Response {
     # One that can't be sent stays as it is, to be answered 500.
-    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") or not res.headers.all(h => token(h.0) and sendable(h.1)) {
+    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") or not sendable_headers(res) {
         return res
     }
     if let tag = response_header(res, "etag") {
@@ -1563,7 +1563,9 @@ fn worker[S, E](
 fn served[S, E](routes: [Route[S, E]], s: S, errors: fn(E) -> Response, r: Request) -> Response {
     started = fastc_http_now_us()
     fastc_log_request_begin(r.header("traceparent") catch "")
-    res = handle(routes, s, errors, r)
+    handled = handle(routes, s, errors, r)
+    # One that can't be sent is answered 500, and logged as it is sent.
+    res = if sendable_headers(handled) then handled else unsendable()
     status = res.status
     bytes = res.body.count()
     duration_us = fastc_http_now_us() - started
@@ -1792,6 +1794,24 @@ fn flag(on: bool, text: str) -> str = if on then text else ""
 # Whether a header value can be sent: no control character but HTAB
 # (RFC 9110, section 5.5), as `fastc_http_header` checks.
 fn sendable(value: str) -> bool = not value.bytes().any(c => c < 32 and c != '\t' or c == 127)
+
+# Whether every header of `res` can be sent, as `fastc_http_header`
+# checks: a token for a name, not one the server writes itself, and a
+# value with no control character but HTAB.
+fn sendable_headers(res: Response) -> bool =
+    res.headers.all(h => token(h.0) and not server_owned(h.0) and sendable(h.1))
+
+# Headers the server writes itself, framing the response and managing
+# the connection: one from a handler could contradict them.
+fn server_owned(name: str) -> bool = [
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "upgrade",
+    "te",
+    "trailer"
+].contains(name.ascii_lower())
 
 # A token (RFC 9110 section 5.6.2), as a header's or a cookie's name:
 # no `=`, `;`, space or control character, as `fastc_http_token` checks.
