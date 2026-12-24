@@ -408,7 +408,9 @@ open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and
 combine tables, and a table written inline under them, `.same_origin()` or `.cors(…)` takes the type of the
 table the call is expected to make (behind `.through(signed_in)`, routes taking what `signed_in` makes), so its
 handlers that can't fail are taken; a method and path routed twice, or two patterns matching the same paths, is an error
-when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created("/tasks/7")`,
+when compiled, and so is a `mut` table. Responses: `text`, `redirect("/tasks")` (303; a path on this site only, as
+`html.local_url` checks, else 500; `redirect(url, external: true)` for another site, with `url` checked
+against your own list when it comes from the request), `created("/tasks/7")`,
 `problem(409, "Title taken", detail: …)`, `file("static/app.css")`, `.header(name, value)`,
 `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",

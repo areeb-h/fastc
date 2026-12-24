@@ -1,0 +1,21 @@
+# std.http.redirect: a path on this site by default, another site only
+# with `external: true`.
+import std.http.{Response, redirect}
+
+fn shown(res: Response) -> str {
+    for (n, v) in res.headers {
+        if n == "location" {
+            return "{res.status} {v}"
+        }
+    }
+    "{res.status} without a location"
+}
+
+fn main() {
+    for to in ["/", "/tasks/7?saved=1", "/a//b", "//other.example/x", "https://other.example/", "/\\other.example",
+        "/\t/other.example", "/ /x", "", "tasks", "javascript:alert(1)"] {
+        print("[{to.replace("\t", "\\t")}]: {shown(redirect(to))}")
+    }
+    print(shown(redirect("https://login.example/start", status: 302, external: true)))
+    print(shown(redirect("/back", status: 307)))
+}

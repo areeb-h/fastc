@@ -215,6 +215,12 @@ ok.cookie("session", token, max_age: 3600)
   server writes itself, `content-length`, `transfer-encoding`,
   `connection`, `keep-alive`, `upgrade`, `te` or `trailer`, can't be
   sent either, and the access log gives the 500 actually sent.
+- `redirect(location)` (amended 2026-12-24) takes a path on this site,
+  as `html.local_url` checks: one `/` first, not `//`, and no
+  backslash, space or control character. Any other location is
+  answered 500, so a target read from the request (`?next=…`) can't
+  send the browser elsewhere. `redirect(url, external: true)` allows
+  another site; an application checks such a URL against its own list.
 - `.etag(tag)` sets `ETag`. On `GET` and `HEAD`, a request whose
   `If-None-Match` lists it gets `304` without the body.
 - A `file` response answers `Range` requests with `206`, and gets

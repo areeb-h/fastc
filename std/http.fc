@@ -2039,10 +2039,35 @@ export fn problem(status: int, title: str, detail: str = "") -> Response {
 }
 
 # 303 See Other to `location`, unless `status` says otherwise.
+# `location` is a path on this site, as `html.local_url` checks: it
+# starts with one `/`, not `//`, and holds no backslash, space or control
+# character. Any other is answered 500, so a target read from the
+# request can't send the browser to another site. `external: true`
+# allows a URL elsewhere; check one from the request against a list.
 export fn redirect(
     location: str,
-    status: int = 303
-) -> Response = Response(status: status, headers: [("location", location)])
+    status: int = 303,
+    external: bool = false
+) -> Response {
+    if not external and not local_path(location) {
+        return problem(
+            500,
+            "Internal Server Error",
+            detail: "a redirect off this site without external: true"
+        )
+    }
+    Response(status: status, headers: [("location", location)])
+}
+
+# Whether `url` is a path on this site: one `/` first, not `//`, and no
+# backslash, space or control character after it.
+fn local_path(url: str) -> bool {
+    bs = url.bytes()
+    if bs.count() == 0 or bs[0] != '/' or (bs.count() > 1 and bs[1] == '/') {
+        return false
+    }
+    not bs.any(b => b <= ' ' or b == 127 or b == '\\')
+}
 
 # `res` with one more header.
 export fn header(res: Response, name: str, value: str) -> Response {
