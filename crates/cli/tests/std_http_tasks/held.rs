@@ -48,3 +48,41 @@ fn env(name: str)"#);
     }
     assert!(answered > 0 && busy > 0, "{answered} answered, {busy} told to come back");
 }
+
+/// The answer of a handler that resumes after a sleep counts against the
+/// budget when it is queued: past it, it is answered 503 in its place.
+#[test]
+fn large_answers_of_waiting_handlers_stay_within_the_buffer_budget() {
+    let source = APP.replace("_ => nap(r)", r#""/big" => big()
+    _ => nap(r)"#).replace("fn env(name: str)", r#"fn big() -> Response {
+    sleep(milliseconds(env("NAP_MS")))
+    Response(status: 200, body: [(0).to(byte)].repeat(16000000))
+}
+
+fn env(name: str)"#);
+    let server = start_source("held-answers", &source, false, 300, -1);
+    let mut held = Vec::new();
+    for _ in 0..40 {
+        let Ok(mut s) = TcpStream::connect(("127.0.0.1", server.port)) else { continue };
+        let _ = s.write_all(b"GET /big HTTP/1.1\r\nHost: b\r\nConnection: close\r\n\r\n");
+        held.push(s);
+    }
+    // The handlers have answered; their clients read soon after, before
+    // the worker would take them for clients that never read.
+    std::thread::sleep(Duration::from_millis(700));
+    let kb = rss_kb(server.child.as_ref().unwrap().id()).expect("the server's resident size");
+    // About the 64 MiB budget, not 16 MB for each of 40 waiting handlers.
+    assert!(kb < 200 * 1024, "the server holds {kb} kB");
+    let (mut answered, mut busy) = (0, 0);
+    for s in &mut held {
+        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        if out.starts_with(b"HTTP/1.1 200") && out.len() > 16000000 {
+            answered += 1;
+        } else if out.starts_with(b"HTTP/1.1 503") {
+            busy += 1;
+        }
+    }
+    assert!(answered > 0 && busy > 0, "{answered} answered, {busy} told to come back");
+}

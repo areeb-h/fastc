@@ -64,7 +64,7 @@ An error whose type isn't `Show` and `Log` is named by its type instead of writt
 
 ## Panics
 
-A panic stops the program at once, with its location and exit status 101: integer overflow, an index or slice out of range, a missing map key, a failed `assert`, NaN in an ordering, and `panic("message")`. Panics aren't caught. Under std.http's `serve(routes: …)` or `serve_workers`, a panic in a handler answers that request 500 and its worker process is started again. Recursion too deep ends a release build with `panic: stack overflow`, exit status 101.
+A panic stops the program at once, with its location and exit status 101: integer overflow, an index or slice out of range, a missing map key, a failed `assert`, NaN in an ordering, and `panic("message")`. Panics aren't caught. Under std.http's `serve(routes: …)` or `serve_workers`, a panic in a handler answers that request 500 and its worker process is started again, after a wait of up to a second when it keeps crashing. Recursion too deep ends a release build with `panic: stack overflow`, exit status 101.
 
 :::tip Errors or panics?
 Fail with an error for anything a caller or a user could cause: bad input, a missing row, a refused request. Panic only for a broken assumption inside your program.

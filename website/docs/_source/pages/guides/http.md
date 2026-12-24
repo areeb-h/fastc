@@ -57,7 +57,8 @@ Guarded answers get `Cache-Control: no-store` and `Vary`, and `serve` refuses to
 - Read the port with `process.options()` rather than writing it into the program; `address: "0.0.0.0"` is the default.
 - Set SQLite's WAL mode once before serving, so workers read while one writes (recipe `library_api`).
 - SIGTERM or SIGINT stops the workers and `serve` returns.
-- A panic in a handler answers that request 500, ends its worker and starts a new one; its other connections are closed. Fail with an error, not a panic, for bad input.
+- A panic in a handler answers that request 500, ends its worker and starts a new one; its other connections are closed. A worker that keeps crashing waits up to a second before it starts again. Fail with an error, not a panic, for bad input.
+- A worker holds at most 64 MiB of requests read and answers not yet sent, for all its connections. Past that, a request is answered 503 with `retry-after: 1`, also when its answer (a large file or JSON body) wouldn't fit; while the budget is mostly held, clients that stop reading or sending are dropped first. Serve large downloads from a proxy or CDN in front.
 - `max_in_flight` (1–1024 parked handlers per worker, default 1024) and `handler_timeout_ms` (default 30000) bound handlers that sleep. A public server sets a short timeout and limits clients in front of it.
 - A port in use fails with `AddressInUse`. `listen_workers(address, port, workers: 0)?` binds first (learn the port chosen for port 0), then `serve(…, listener: w)`.
 

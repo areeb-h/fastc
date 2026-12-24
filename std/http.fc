@@ -92,6 +92,23 @@ fn held(c: Client) -> int = held_by(c.input, c.input_root) + held_by(c.output, c
 
 fn held_by(data: [byte], root: int) -> int = if root > data.count() then root else data.count()
 
+# About the bytes `res` takes once queued: its body, unless `head_only`,
+# its headers and the lines the server adds.
+fn wire_size(res: Response, head_only: bool) -> int {
+    mut size = 256 + if head_only then 0 else res.body.count()
+    for (name, value) in res.headers {
+        size += name.byte_count() + value.byte_count() + 4
+    }
+    size
+}
+
+# Whether a connection holding `held` bytes, `output` of them unsent
+# answers, may queue an answer of `size` bytes with `room` left before the
+# worker's buffer budget: within the room, or, while no other connection
+# holds anything, as its only answer, so a response larger than the whole
+# budget can still be sent, one at a time.
+fn fits(held: int, output: int, size: int, room: int) -> bool = held + size <= room or room >= buffer_budget() and output == 0
+
 # What is left of `data`, which keeps `root` bytes of storage, after its
 # first `from` bytes, and the storage that keeps. A slice keeps all of the
 # array it is cut from, so once less than half of that is left, the rest
@@ -361,10 +378,13 @@ fn unsendable() -> Response {
 # input or output keeps (0 when it is an array of its own): see `rest`.
 # `task_bytes` is the storage the request of its waiting handler keeps:
 # the input it was read from, until the handler has answered.
-# `drained_ms` is when its output was last all sent.
+# `drained_ms` is when its output was last all sent; `owed_ms` when it
+# last began to owe output (-1 while it owes none), `sent` the bytes sent
+# since then, and `sent_ms` when the last of them were sent.
 type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: bool, last_ms: int,
     reading: bool, started_ms: int, fresh: bool, task: int = -1, task_head: bool = false, task_close: bool = false, fd: int = -1,
-    input_root: int = 0, output_root: int = 0, task_bytes: int = 0, drained_ms: int = 0)
+    input_root: int = 0, output_root: int = 0, task_bytes: int = 0, drained_ms: int = 0, owed_ms: int = -1, sent: int = 0,
+    sent_ms: int = 0)
 
 # Request tasks (ADR 0107, slice C2). A handler that reaches a suspension
 # point (std.time's sleep) runs as a task of its own: when it suspends,
@@ -539,7 +559,8 @@ export fn port(w: WorkerListener) -> int = net.port(w.listener)
 # On Linux each worker has its own socket and queue, and connections are
 # steered to these sockets only; elsewhere the workers share one. Nothing
 # else is shared between workers: open databases and other handles in
-# `setup`. A worker that exits is started again. Returns once SIGTERM or
+# `setup`. A worker that exits is started again, after a wait growing to
+# a second when it keeps ending soon after starting. Returns once SIGTERM or
 # SIGINT has stopped them all. `listen_workers` and `serve_workers_on`
 # do the same in two steps.
 export fn serve_workers(address: str, port: int, workers: int, setup: fn() -> fn(Request) -> Response,
@@ -708,7 +729,7 @@ fn run_server(
                 answered += 1
                 budget = if limit < 0 then -1 else limit - answered - parked.count()
                 source = if expired then c with (task_close: true) else c
-                queued = answer(source, res, at)
+                queued = answer(source, res, at, buffer_budget() - holding)
                 fastc_http_panic_disarm()
                 (
                     after,
@@ -737,15 +758,88 @@ fn run_server(
         }
         if now - last_sweep >= 1000 {
             last_sweep = now
-            pressed = holding * 2 > buffer_budget()
-            for (token, c) in clients.pairs() {
-                if stalled(c, now, pressed) {
-                    holding -= held(c)
-                    clients.remove(token)
+            holding = swept(clients, parked, holding, now)
+        }
+    }
+}
+
+# Drops the connections in `clients` that have stalled, and gives what
+# the rest hold, `holding` before. While the worker holds more than half
+# its buffer budget, each connection with unsent output is first sent
+# what its peer accepts now, and the connections that keep the budget
+# without moving (`behind`) are dropped, those holding the most first,
+# until the worker holds a quarter of its budget; that is done only
+# while they hold at least half of what the worker holds, so a client
+# that pauses while others hold the budget isn't dropped for them. A
+# dropped connection's waiting handler is cancelled.
+fn swept(clients: mut {int: Client}, parked: mut {int: int}, holding: int, now: int) -> int {
+    mut total = holding
+    pressed = total * 2 > buffer_budget()
+    mut late: [(int, int)] = []
+    mut late_bytes = 0
+    for (token, c) in clients.pairs() {
+        mut d = c
+        if pressed and d.output.count() > 0 {
+            task = d.task
+            total -= held(d)
+            clients.remove(token)
+            d = flushed(d, now) catch _e {
+                if task >= 0 {
+                    parked.remove(task)
+                    task_cancel(task)
+                }
+                continue
+            }
+            total += held(d)
+            clients[token] = d
+        }
+        if stalled(d, now) {
+            total -= held(d)
+            clients.remove(token)
+        } else if pressed and behind(d, now) {
+            # Those making no progress at all go first, then the largest.
+            still = if d.output.count() > 0 then d.sent_ms else d.last_ms
+            first = if now - still > pressed_stall_ms() then 1000000000000000 else 0
+            late.push((token, first + held(d)))
+            late_bytes += held(d)
+        }
+    }
+    if pressed and late_bytes * 2 >= total {
+        for (token, _rank) in late.sort_by(it => -it.1) {
+            if total * 4 <= buffer_budget() {
+                break
+            }
+            if let c = clients.remove(token) {
+                total -= held(c)
+                if c.task >= 0 {
+                    parked.remove(c.task)
+                    task_cancel(c.task)
                 }
             }
         }
     }
+    total
+}
+
+# Whether `c` keeps part of the buffer budget without moving, while the
+# worker holds more than half of it. Unsent output must be read: none of
+# it sent for `pressed_stall_ms()`, or sent slower than `pressed_rate()`
+# bytes a second on average once it has been owed for
+# `pressed_grace_ms()`, is behind. A partial request the worker is
+# waiting to read (`waiting_to_read`) must keep arriving, by the same
+# measures.
+fn behind(c: Client, now: int) -> bool {
+    if c.output.count() > 0 {
+        owed = now - c.owed_ms
+        return now - c.sent_ms > pressed_stall_ms() or owed > pressed_grace_ms() and c.sent * 1000 < owed * pressed_rate()
+    }
+    if c.task < 0 and c.input.count() > 0 and waiting_to_read(c) {
+        # Its rate counts from when the worker began to wait for it: once
+        # the request began, and its earlier answers were sent.
+        waiting = now - c.started_ms.max(c.drained_ms)
+        return now - c.last_ms > pressed_stall_ms() or waiting > pressed_grace_ms() and c.input.count() * 1000 < waiting * pressed_rate()
+    }
+    false
 }
 
 # If polling fails, no future event can release these frames.
@@ -780,16 +874,16 @@ fn kept(
 }
 
 # `c`, whose waiting handler gave `res`: the answer queued, and its
-# requests read again.
-fn answer(c: Client, res: Response, now: int) -> Client {
-    mut a = c with (
-        output: joined_all(c.output, wire_bytes(res, c.task_head, c.task_close)),
-        output_root: 0,
-        task: -1,
-        task_bytes: 0,
-        started_ms: now
-    )
-    if c.task_close {
+# requests read again. An answer that doesn't fit in the `room` left
+# before the worker's buffer budget is replaced by 503, and the
+# connection closes after it.
+fn answer(c: Client, res: Response, now: int, room: int) -> Client {
+    base = c with (task: -1, task_bytes: 0, started_ms: now)
+    fit = fits(held(base), base.output.count(), wire_size(res, c.task_head), room)
+    closes = c.task_close or not fit
+    out = if fit then wire_bytes(res, c.task_head, closes) else wire_bytes(busy(), c.task_head, true)
+    mut a = base with (output: joined_all(c.output, out), output_root: 0)
+    if closes {
         # A deadline or Connection: close discards later requests.
         # Closing TCP with unread input can reset an otherwise complete
         # reply. Consume at most one nonblocking chunk of deferred input.
@@ -866,14 +960,8 @@ fn watched(p: Poller, c: Conn, token: int) -> bool {
 }
 
 # Whether `c` has gone too long without progress, taken too long over a
-# request, or sent nothing since it connected. While the worker holds
-# more than half its buffer budget (`pressed`), a partial request the
-# worker is waiting to read (`waiting_to_read`) must keep arriving: one
-# that makes no progress for `pressed_stall_ms()`, or arrives slower
-# than `pressed_rate()` bytes a second on average once the worker has
-# waited `pressed_grace_ms()` for it, is dropped, so connections that
-# send slowly can't keep the budget from others for long.
-fn stalled(c: Client, now: int, pressed: bool) -> bool {
+# request, or sent nothing since it connected.
+fn stalled(c: Client, now: int) -> bool {
     if c.task >= 0 {
         # A parked handler's timer already includes its deadline.
         return false
@@ -882,14 +970,6 @@ fn stalled(c: Client, now: int, pressed: bool) -> bool {
     taken = now - c.started_ms
     if c.input.count() > 0 and taken > request_ms() {
         return true
-    }
-    if pressed and c.input.count() > 0 and waiting_to_read(c) {
-        # Its rate counts from when the worker began to wait for it: once
-        # the request began, and its earlier answers were sent.
-        waiting = now - c.started_ms.max(c.drained_ms)
-        if waited > pressed_stall_ms() or waiting > pressed_grace_ms() and c.input.count() * 1000 < waiting * pressed_rate() {
-            return true
-        }
     }
     if c.output.count() > 0 or c.input.count() > 0 or c.fresh {
         return waited > stall_ms()
@@ -990,6 +1070,19 @@ fn pump(
                 c.input = left
                 c.input_root = root
                 c.started_ms = now
+                if held(c) >= room {
+                    # The worker holds all it may: this request is told to
+                    # try again later, in its place, without running its
+                    # handler, and the connection closes after it.
+                    c.output = joined_all(c.output, wire_bytes(busy(), head, true))
+                    c.output_root = 0
+                    served += 1
+                    c.closing = true
+                    c.input = []
+                    c.input_root = 0
+                    parsing = false
+                    continue
+                }
                 # A panic from here until the answer is queued answers 500,
                 # unless earlier answers still wait to be sent (ADR 0121).
                 fastc_http_panic_arm(if c.output.count() == 0 then c.fd.to(i32) else -1, head)
@@ -1000,10 +1093,16 @@ fn pump(
                     limits.request_bytes,
                     limits.worker_bytes
                 ) {
-                    c.output = joined_all(c.output, wire_bytes(res, head, close))
+                    # An answer that doesn't fit in the room left is
+                    # replaced by 503, in its place, and the connection
+                    # closes after it.
+                    fit = fits(held(c), c.output.count(), wire_size(res, head), room)
+                    ends = close or not fit
+                    out = if fit then wire_bytes(res, head, ends) else wire_bytes(busy(), head, true)
+                    c.output = joined_all(c.output, out)
                     c.output_root = 0
                     served += 1
-                    if close {
+                    if ends {
                         c.closing = true
                         c.input = []
                         c.input_root = 0
@@ -1067,22 +1166,8 @@ fn pump(
         c.input_root = 0
         parsing = false
     }
-    mut sending = c.output.count() > 0
-    while sending {
-        sent = write(c.conn, c.output) catch return (none, served, c.task)
-        if sent == 0 {
-            sending = false
-        } else {
-            (left, root) = rest(c.output, sent, c.output_root)
-            c.output = left
-            c.output_root = root
-            c.last_ms = now
-            sending = c.output.count() > 0
-            if not sending {
-                c.drained_ms = now
-            }
-        }
-    }
+    parked_task = c.task
+    c = flushed(c, now) catch return (none, served, parked_task)
     # Requests already read but left for a later turn by its limits: the
     # peer may have closed its side after sending them, and still reads.
     pending = parsing and c.input.count() > 0
@@ -1103,6 +1188,37 @@ fn pump(
         c.reading = reads
     }
     (c, served, -1)
+}
+
+# `c` with what its peer accepts now of its unsent output sent; fails
+# when the connection has broken.
+fn flushed(client: Client, now: int) -> Client fails NetError {
+    mut c = client
+    if c.output.count() > 0 and c.owed_ms < 0 {
+        c.owed_ms = now
+        c.sent = 0
+        c.sent_ms = now
+    }
+    mut sending = c.output.count() > 0
+    while sending {
+        sent = write(c.conn, c.output)?
+        if sent == 0 {
+            sending = false
+        } else {
+            (left, root) = rest(c.output, sent, c.output_root)
+            c.output = left
+            c.output_root = root
+            c.last_ms = now
+            c.sent += sent
+            c.sent_ms = now
+            sending = c.output.count() > 0
+            if not sending {
+                c.drained_ms = now
+                c.owed_ms = -1
+            }
+        }
+    }
+    c
 }
 
 # Routes as values (ADR 0057). The compiler checks each `get(…)` call

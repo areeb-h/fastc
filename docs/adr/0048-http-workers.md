@@ -66,6 +66,9 @@ fn main() {
   workers see belongs in the database.
 - **The parent supervises.** It serves nothing. A worker that exits or
   panics is started again after a short delay, with the reason on stderr.
+  (Amended 2026-12-24: one that keeps ending within 10 s of starting
+  waits longer each time, up to 1 s, and each slot logs its exits at
+  most once a second; ADR 0121, Denial of service.)
   SIGTERM or SIGINT to the parent stops every worker and returns.
 - **Starting fails early.** The parent checks the address can be bound
   before forking, and fails with `NetError` if not. A worker that exits
@@ -129,7 +132,7 @@ implementation:
   right after a restart, stopped the parent with `WorkersFailing`: a
   remote off switch. Now a worker marks itself in memory shared with the
   parent when it starts reading requests (`fastc_http_scan`); one that
-  exits after that is restarted at once and never counts. The panic still
+  exits after that is restarted at once (after a growing wait when it keeps ending, since 2026-12-24: ADR 0121) and never counts. The panic still
   ends that worker's other connections; answering it with 500 and going
   on is a separate decision. (ADR 0121, 2026-12-19: the panicking
   request is now answered 500 before the worker ends; recovering in the

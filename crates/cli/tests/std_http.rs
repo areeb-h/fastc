@@ -265,6 +265,78 @@ fn a_connection_with_answers_to_read_is_kept_while_the_budget_is_mostly_held() {
     assert!(out.ends_with("hi next"), "{}", &out[out.len().saturating_sub(200)..]);
 }
 
+/// `APP` with `/big`, a 16 MB or 30 MB answer, and `/work`, which keeps
+/// the worker busy for a moment.
+fn large_answers_app() -> String {
+    APP.replace(r#""/echo" =>"#, r#""/big" => Response(status: 200, body: [(0).to(byte)].repeat(16000000))
+    "/bigger" => Response(status: 200, body: [(0).to(byte)].repeat(30000000))
+    "/work" => text(200, "{work(40000000)}")
+    "/echo" =>"#).replace("fn main()", "fn work(n: int) -> int {\n    mut t = 0\n    for i in 0..n {\n        t = (t + i) % 1000003\n    }\n    t\n}\n\nfn main()")
+}
+
+fn rss_kb(pid: u32) -> Option<u64> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let kb = status.lines().find_map(|l| l.strip_prefix("VmRSS:"))?;
+    kb.trim().trim_end_matches(" kB").trim().parse().ok()
+}
+
+/// Answers to pipelined requests left for a later turn count against the
+/// worker's buffer budget like the others: past it, such a request is
+/// answered 503 in its place and its connection closes, and the server
+/// goes on answering new clients.
+#[test]
+fn later_pipelined_answers_stay_within_the_buffer_budget() {
+    let server = start_source("pipelined-budget", &large_answers_app());
+    let mut conns: Vec<TcpStream> = (0..40).filter_map(|_| TcpStream::connect(("127.0.0.1", server.port)).ok()).collect();
+    std::thread::sleep(Duration::from_millis(200));
+    // While the worker is busy, every connection's requests arrive, to be
+    // read together: 64 small ones, then one with a large answer.
+    let mut busy = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    busy.write_all(b"GET /work HTTP/1.1\r\nHost: w\r\n\r\n").unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    let mut payload = b"GET /hello HTTP/1.1\r\nHost: p\r\n\r\n".repeat(64);
+    payload.extend_from_slice(b"GET /big HTTP/1.1\r\nHost: p\r\n\r\n");
+    for c in &mut conns {
+        let _ = c.write_all(&payload);
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    if let Some(kb) = rss_kb(server.child.id()) {
+        // About the 64 MiB budget, not 16 MB for each of 40 connections.
+        assert!(kb < 200 * 1024, "the server holds {kb} kB");
+    }
+    let out = exchange(server.port, b"GET /hello HTTP/1.1\r\nHost: still\r\nConnection: close\r\n\r\n");
+    assert!(out.ends_with("hi still"), "{out}");
+}
+
+/// Clients that leave large answers unread don't keep the buffer budget
+/// from everyone else: while they hold most of it, they are dropped
+/// first, and an upload arriving steadily at 40 KB/s is answered, as is
+/// a new client.
+#[test]
+fn a_steady_upload_is_answered_while_unread_answers_hold_the_budget() {
+    let server = start_source("unread-answers", &large_answers_app());
+    let mut unread = Vec::new();
+    for _ in 0..2 {
+        let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        s.write_all(b"GET /bigger HTTP/1.1\r\nHost: d\r\n\r\n").unwrap();
+        unread.push(s);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let mut up = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    up.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    up.write_all(b"POST /echo HTTP/1.1\r\nHost: u\r\nContent-Length: 300000\r\nConnection: close\r\n\r\n").unwrap();
+    for _ in 0..75 {
+        up.write_all(&[b'u'; 4000]).expect("the upload was cut off");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut out = Vec::new();
+    let _ = up.read_to_end(&mut out);
+    let out = String::from_utf8_lossy(&out);
+    assert!(out.starts_with("HTTP/1.1 201 Created\r\n") && out.ends_with(&"u".repeat(300000)), "{}", &out[..out.len().min(200)]);
+    let out = exchange(server.port, b"GET /hello HTTP/1.1\r\nHost: still\r\nConnection: close\r\n\r\n");
+    assert!(out.ends_with("hi still"), "{out}");
+}
+
 /// What is left of a connection's input after a large request, the start
 /// of the next one, is kept on its own: the large request's bytes are
 /// freed once it is answered, while the connection waits for the rest.
