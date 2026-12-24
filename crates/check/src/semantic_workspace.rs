@@ -62,7 +62,7 @@ impl SemanticWorkspace {
     /// build resolves them; else the workspace root.
     pub fn module_root(&self, entry: &Path) -> PathBuf {
         let at = self.root.join(entry);
-        at.parent().and_then(|dir| fastc_syntax::packages::project_root(dir, None)).unwrap_or_else(|| self.root.clone())
+        fastc_syntax::packages::project_root(&at).unwrap_or_else(|| self.root.clone())
     }
 
     /// Resolve a document using the same containment policy as graph capture.

@@ -141,7 +141,7 @@ pub(super) fn automatic_graph(path: &str, source: &str, parsed: ParsedEntry) -> 
     let name = Path::new(entry.file_name()?);
     // A file in a project's folder, checked alone, resolves its imports
     // from the project's root as the project's build does.
-    let (root, name) = match fastc_syntax::packages::project_root(folder, None) {
+    let (root, name) = match fastc_syntax::packages::project_root(entry) {
         Some(project) => {
             let inside = std::fs::canonicalize(folder).ok()?.join(name);
             let relative = inside.strip_prefix(&project).ok()?.to_path_buf();
@@ -405,7 +405,7 @@ pub(super) fn needs_main(path: &str, parsed: &ParsedEntry) -> bool {
 fn project_entry(path: &Path) -> bool {
     let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     path.file_name() == Some("main.fc".as_ref())
-        && fastc_syntax::packages::project_root(folder, None)
+        && fastc_syntax::packages::project_root(path)
             .is_some_and(|root| std::fs::canonicalize(folder).is_ok_and(|f| f == root))
 }
 

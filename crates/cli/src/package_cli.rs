@@ -46,10 +46,23 @@ static PROJECT_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// or above the file's folder; else the current folder. A file checked
 /// alone from its own subfolder, as an editor does, so reads its
 /// project's databases and log settings, as the project's build does.
+/// A `fastc.toml` another user could have written stops the command
+/// (`packages::project_root_checked`).
 pub(super) fn settle_project(args: &[String]) {
     let entry = args.iter().take_while(|a| a.as_str() != "--").find(|a| a.ends_with(".fc"));
-    let folder = entry.map(|e| Path::new(e).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")));
-    let dir = folder.and_then(|f| fastc_syntax::packages::project_root(f, None)).unwrap_or_else(|| PathBuf::from("."));
+    let checked = |file: &str| match fastc_syntax::packages::project_root_checked(Path::new(file)) {
+        Ok(found) => found,
+        Err(refused) => std::process::exit(report(fail(refused.message, refused.help))),
+    };
+    let dir = match entry {
+        Some(file) => checked(file).unwrap_or_else(|| PathBuf::from(".")),
+        None => {
+            if Path::new(MANIFEST).is_file() {
+                checked("main.fc");
+            }
+            PathBuf::from(".")
+        }
+    };
     let _ = PROJECT_DIR.set(dir);
 }
 

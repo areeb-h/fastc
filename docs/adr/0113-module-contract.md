@@ -67,6 +67,18 @@ their reasons.
   or above the entry with `fastc.toml`), else the entry file's. Inside a
   package, they start from the package's folder (ADR 0051). The entry
   file is a module too.
+- On Unix a `fastc.toml` found that way decides which files a build
+  reads, so it is used only if another user couldn't have put it there
+  (`packages::project_root_checked`, like git's `safe.directory`): it,
+  the `fastc.lock` beside it and their folder belong to the entry's
+  owner or to root, neither file is writable by everyone, and the folder
+  isn't writable by everyone without the sticky bit (`/tmp` is fine, a
+  manifest a stranger left there is not). Otherwise `check`, `run`,
+  `build`, `test` and the other commands reading the project stop with
+  an error naming the reason; the editor tools fall back to the
+  workspace root. A manifest in the current folder that only its owner
+  can write to is used as is. `crates/cli/tests/packages.rs`
+  (`a_manifest_others_can_change_is_not_used`) checks it.
 - A module path is identifier segments joined by dots, at most 4096
   bytes and 64 segments (`ModulePath`). It can't name `..` or an
   absolute path.

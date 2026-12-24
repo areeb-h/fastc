@@ -32,21 +32,91 @@ pub const ROOT_MODULE: &str = "lib.fc";
 /// The file that makes a folder a project (ADR 0051).
 pub const MANIFEST: &str = "fastc.toml";
 
-/// The project a file in `dir` belongs to: the nearest folder at or above
-/// `dir` that holds `fastc.toml`, canonical. With `ceiling`, the search
-/// stops there. A file checked alone resolves its imports from this
-/// folder, as the project's build does.
-pub fn project_root(dir: &Path, ceiling: Option<&Path>) -> Option<PathBuf> {
-    let dir = std::fs::canonicalize(dir).ok()?;
+/// The project `file` belongs to: the nearest folder at or above the
+/// file's folder that holds `fastc.toml`, canonical. A file checked alone
+/// resolves its imports from this folder, as the project's build does.
+/// A manifest another user could have put there is not used: see
+/// [`project_root_checked`]; this gives `None` for it.
+pub fn project_root(file: &Path) -> Option<PathBuf> {
+    project_root_checked(file).ok().flatten()
+}
+
+/// Why a `fastc.toml` found for a file isn't used.
+#[derive(Debug, PartialEq)]
+pub struct UntrustedManifest {
+    pub message: String,
+    pub help: String,
+}
+
+/// [`project_root`], or why the manifest it found can't be trusted.
+///
+/// On Unix a `fastc.toml` (and the `fastc.lock` beside it) decides which
+/// files a build reads, so on a shared machine one that another user put
+/// in a folder above the file, such as `/tmp`, could take over the
+/// build. The manifest, the lock and their folder must belong to the
+/// owner of `file` (or to root), the files mustn't be writable by
+/// everyone, and the folder mustn't let everyone replace them (writable
+/// by all without the sticky bit). A manifest in the current folder that
+/// only its owner can write to is used as is: running fastc there says
+/// that project is the one meant.
+pub fn project_root_checked(file: &Path) -> Result<Option<PathBuf>, UntrustedManifest> {
+    let dir = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let Ok(dir) = std::fs::canonicalize(dir) else { return Ok(None) };
     for folder in dir.ancestors() {
         if folder.join(MANIFEST).is_file() {
-            return Some(folder.to_path_buf());
-        }
-        if ceiling.is_some_and(|c| folder == c) {
-            break;
+            trusted(file, folder)?;
+            return Ok(Some(folder.to_path_buf()));
         }
     }
-    None
+    Ok(None)
+}
+
+#[cfg(unix)]
+fn trusted(file: &Path, folder: &Path) -> Result<(), UntrustedManifest> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(here) = std::fs::metadata(folder) else { return Ok(()) };
+    let shared = here.mode() & 0o002 != 0;
+    let current = std::env::current_dir().ok().and_then(|d| std::fs::canonicalize(d).ok());
+    if !shared && here.mode() & 0o020 == 0 && current.as_deref() == Some(folder) {
+        return Ok(());
+    }
+    // The owner of the file being built, else of its folder.
+    let owner = std::fs::metadata(file).or_else(|_| std::fs::metadata(file.parent().filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new(".")))).map(|m| m.uid()).ok();
+    let ok = |uid: u32| uid == 0 || Some(uid) == owner;
+    let manifest = folder.join(MANIFEST);
+    let refuse = |what: String| Err(UntrustedManifest {
+        message: format!("{} isn't used for {}: {what}", manifest.display(), file.display()),
+        help: format!("a fastc.toml decides which files a build reads, so fastc uses one only if it belongs to you and only you can change it; \
+            if this one is yours, fix its owner or permissions, or run fastc from {}; otherwise give the file a project of its own \
+            (`fastc new`) or move it out from under {}", folder.display(), folder.display()),
+    });
+    if !ok(here.uid()) {
+        return refuse(format!("its folder belongs to another user (uid {})", here.uid()));
+    }
+    if shared && here.mode() & 0o1000 == 0 {
+        return refuse("its folder can be changed by every user".into());
+    }
+    for name in [MANIFEST, "fastc.lock"] {
+        // A link, and the file it leads to, both count.
+        let path = folder.join(name);
+        let Ok(link) = std::fs::symlink_metadata(&path) else { continue };
+        let target = if link.file_type().is_symlink() { std::fs::metadata(&path).ok() } else { None };
+        for meta in std::iter::once(&link).chain(target.as_ref()) {
+            if !ok(meta.uid()) {
+                return refuse(format!("{name} belongs to another user (uid {})", meta.uid()));
+            }
+            if !meta.file_type().is_symlink() && meta.mode() & 0o002 != 0 {
+                return refuse(format!("{name} can be changed by every user"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn trusted(_file: &Path, _folder: &Path) -> Result<(), UntrustedManifest> {
+    Ok(())
 }
 
 impl Packages {
