@@ -11,7 +11,7 @@ Physical resource exhaustion is an execution-environment failure, not a recovera
 - Do not introduce speculative allocations that cause avoidable failures on otherwise viable paths.
 - Preserve deterministic size arithmetic and bounds checks even when materialization is eliminated, unless independently proven redundant.
 - Explicit allocator callbacks, externally visible resource accounting, and user-defined limits require effect-aware treatment; do not assume they are unobservable.
-- Runtime allocation failure remains fatal through the existing panic path. OS termination under overcommit is outside the language guarantee.
+- Runtime allocation failure remains fatal through the existing panic path. A single block larger than the machine's physical memory (`_SC_PHYS_PAGES` × `_SC_PAGESIZE`, read once; no limit where the system can't say) is refused by the heap allocator and reported through the same panic, so a request that can never be met doesn't depend on overcommit. Otherwise OS termination under overcommit is outside the language guarantee.
 - Debug tracking is diagnostic, not a promise of identical physical allocation counts across optimization profiles.
 - Preserve ownership, aliasing, cleanup and failure ordering for all deterministic failures.
 

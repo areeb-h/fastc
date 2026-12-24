@@ -4,6 +4,31 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+/* ---------------------------------------------------------------- size limit
+ *
+ * No single block may be larger than the machine's physical memory. Such a
+ * request can never be met, but with overcommit the kernel grants it and
+ * the process is killed for lack of memory part way through filling it,
+ * possibly with other processes. Refusing it here turns that into the
+ * allocator's NULL, which callers report as the usual "out of memory"
+ * panic. The limit is read once; if the system can't say, there is none.
+ */
+
+static usize phys_limit(void) {
+    static usize cached; /* 0: not read yet */
+    usize limit = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+    if (limit) return limit;
+    limit = SIZE_MAX;
+#if defined(_SC_PHYS_PAGES) && defined(_SC_PAGESIZE)
+    long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGESIZE);
+    usize bytes;
+    if (pages > 0 && page > 0 && !__builtin_mul_overflow((usize)pages, (usize)page, &bytes)) limit = bytes;
+#endif
+    __atomic_store_n(&cached, limit, __ATOMIC_RELAXED);
+    return limit;
+}
 
 /* ---------------------------------------------------------------- heap
  *
@@ -82,6 +107,7 @@ static void *big_resize(void *old, usize old_size, usize new_size) {
 static void *heap_fn(void *ctx, void *old, usize old_size, usize new_size) {
     (void)ctx;
     if (!old) old_size = 0;
+    if (new_size > phys_limit()) return NULL;
     if (new_size >= BIG) return big_resize(old, old_size, new_size);
     if (old_size >= BIG) {
         void *p = NULL;
@@ -102,6 +128,7 @@ static void *heap_fn(void *ctx, void *old, usize old_size, usize new_size) {
 #else
 static void *heap_fn(void *ctx, void *old, usize old_size, usize new_size) {
     (void)ctx, (void)old_size;
+    if (new_size > phys_limit()) return NULL;
     if (new_size == 0) {
         free(old);
         return NULL;

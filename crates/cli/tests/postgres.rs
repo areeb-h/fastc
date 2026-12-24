@@ -143,6 +143,11 @@ fn program_with(name: &str, url: &str, args: &str, sql: &str, work: &str) -> Str
 
 /// As `program_with`, with more import lines before `work`.
 fn program_importing(name: &str, url: &str, args: &str, sql: &str, imports: &str, work: &str) -> String {
+    program_in(name, url, args, sql, imports, work, &[])
+}
+
+/// As `program_importing`, run with the environment variables `env`.
+fn program_in(name: &str, url: &str, args: &str, sql: &str, imports: &str, work: &str, env: &[(&str, &str)]) -> String {
     let app = format!(r#"import std.postgres.{{Db, connect}}
 import std.sql.{{{sql}}}
 {imports}import std.secret.{{Secret}}
@@ -168,8 +173,15 @@ fn main() {{
     std::fs::write(dir.join("fastc.toml"), MANIFEST).unwrap();
     std::fs::write(dir.join("app.fc"), app).unwrap();
     std::fs::write(dir.join("url.txt"), url).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").env_remove("PGSSLMODE").env_remove("PGREQUIREAUTH")
-        .current_dir(&dir).args(["run", "app.fc"]).output().unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
+    cmd.env_remove("FASTC_STRICT").env_remove("PGSSLMODE").env_remove("PGREQUIREAUTH");
+    for var in ["PGHOST", "PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE"] {
+        cmd.env_remove(var);
+    }
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.current_dir(&dir).args(["run", "app.fc"]).output().unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success(), "{name}: {text}");
     assert!(!text.contains(PASSWORD), "{name}: the output repeats the password:\n{text}");
@@ -238,6 +250,51 @@ fn insecure_local_is_for_this_machine_only() {
     assert!(out.contains("`insecure_local` is for a Unix socket or localhost"), "{out}");
     let out = program("wrong-password", &s.socket("scram").replace(PASSWORD, "wrong-guess-123"), ", insecure_local: true", PING);
     assert!(out.starts_with("refused: CantOpen") && !out.contains("wrong-guess-123"), "{out}");
+}
+
+#[test]
+fn insecure_local_judges_the_host_libpq_uses() {
+    let s = server();
+    let hostless = format!("port={} user=scram password={PASSWORD} dbname=shelf", s.port);
+    let socket_dir = s.dir.display().to_string();
+    // The host from PGHOST, when the URL has none: a socket is local.
+    let out = program_in("env-socket", &hostless, ", insecure_local: true", "SqlError", "", PING, &[("PGHOST", &socket_dir)]);
+    assert_eq!(out.trim(), "answer 42");
+    let local_refusal = "`insecure_local` is for a Unix socket or localhost";
+    let out = program_in("env-remote", &hostless, ", insecure_local: true", "SqlError", "", PING, &[("PGHOST", "db.example.com")]);
+    assert!(out.contains(local_refusal), "{out}");
+    // PGHOSTADDR is the address libpq connects to, whatever the host.
+    let out = program_in("env-addr", &format!("host=localhost {hostless}"), ", insecure_local: true", "SqlError", "", PING, &[("PGHOSTADDR", "192.0.2.1")]);
+    assert!(out.contains(local_refusal), "{out}");
+    // A service file can name any host.
+    let services = s.dir.join("services.conf");
+    std::fs::write(&services, format!("[shelf]\nhost={socket_dir}\n")).unwrap();
+    let services = services.display().to_string();
+    let service_refusal = "`insecure_local` doesn't read a service file";
+    let out = program_in("url-service", &format!("service=shelf {hostless}"), ", insecure_local: true", "SqlError", "", PING, &[("PGSERVICEFILE", &services)]);
+    assert!(out.contains(service_refusal), "{out}");
+    let out = program_in("env-service", &hostless, ", insecure_local: true", "SqlError", "", PING, &[("PGSERVICEFILE", &services), ("PGSERVICE", "shelf")]);
+    assert!(out.contains(service_refusal), "{out}");
+}
+
+#[test]
+fn text_with_a_nul_byte_is_refused_not_shortened() {
+    let s = server();
+    let work = r#"fn work(db: Db) fails SqlError {
+    name = "admin\0x"
+    n: int = db.one(sql { SELECT length($name::text) })?
+    print("bound {n}")
+}"#;
+    let out = program("nul-text", &s.socket("scram"), ", insecure_local: true", work);
+    assert_eq!(out.trim(), r#"failed: Range(name: "$1", value: "text with a NUL byte")"#);
+    // Bytes are sent with their length, NUL bytes included.
+    let work = r#"fn work(db: Db) fails SqlError {
+    raw = "h\0i".bytes()
+    n: int = db.one(sql { SELECT length($raw::bytea) })?
+    print("bound {n}")
+}"#;
+    let out = program("nul-bytes", &s.socket("scram"), ", insecure_local: true", work);
+    assert_eq!(out.trim(), "bound 3");
 }
 
 #[test]

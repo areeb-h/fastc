@@ -164,7 +164,11 @@ One JSON object per line on stderr, format `fastc.log/1`:
   the fixed keys.
 - `ts` is RFC 3339 in UTC with microseconds; `at` is the call site.
 - Strings are escaped as JSON. The text format (below) escapes control
-  characters too, so a value can't start a second line.
+  characters too, so a value can't start a second line. Both also
+  escape the C1 controls (NEL among them), U+2028, U+2029 and the
+  bidirectional marks, embeddings, overrides and isolates, which log
+  viewers and terminals can take as a line break or use to reorder a
+  line (2026-12-24).
 - When stderr is a terminal the event is written as text:
   `10:15:02.123 INFO  billing  charging 42 5000  account.id=42 amount=5000`.
   `FASTC_LOG_FORMAT=json` or `text` overrides the choice.

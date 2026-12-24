@@ -212,22 +212,54 @@ static void fastc_log_digits(unsigned long v, int width) {
     fastc_log_add(d, (size_t)width);
 }
 
-/* Whether no byte of `w` is a control character, DEL, `"` or `\`: most
- * text is checked eight bytes at a time. A byte of a UTF-8 sequence is
- * never flagged. A word it flags is checked byte by byte. */
+/* Whether no byte of `w` is a control character, DEL, `"` or `\`, or
+ * the lead byte 0xc2, 0xd8 or 0xe2 of a character that may need escaping
+ * (see fastc_log_unicode_control): most text is checked eight bytes at a
+ * time. A word it flags is checked byte by byte. */
 static inline bool fastc_log_plain8(uint64_t w) {
     const uint64_t ones = 0x0101010101010101ULL, highs = 0x8080808080808080ULL;
     uint64_t control = (w - 0x20 * ones) & ~w & highs;
     uint64_t quote = (w ^ 0x22 * ones), slash = (w ^ 0x5c * ones), del = (w ^ 0x7f * ones);
+    uint64_t c2 = (w ^ 0xc2 * ones), d8 = (w ^ 0xd8 * ones), e2 = (w ^ 0xe2 * ones);
     quote = (quote - ones) & ~quote & highs;
     slash = (slash - ones) & ~slash & highs;
     del = (del - ones) & ~del & highs;
-    return !(control | quote | slash | del);
+    c2 = (c2 - ones) & ~c2 & highs;
+    d8 = (d8 - ones) & ~d8 & highs;
+    e2 = (e2 - ones) & ~e2 & highs;
+    return !(control | quote | slash | del | c2 | d8 | e2);
+}
+
+/* The length of the UTF-8 sequence at `s` (`n` bytes left) when it is a
+ * character that can start a line or reorder text where the log is read,
+ * with the character in `*cp`; 0 otherwise. These are the C1 controls
+ * (U+0080 to U+009F, NEL among them), the line and paragraph separators
+ * U+2028 and U+2029, and the bidirectional marks, embeddings, overrides
+ * and isolates (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to
+ * U+2069). */
+static size_t fastc_log_unicode_control(const unsigned char *s, size_t n, unsigned *cp) {
+    if (n >= 2 && s[0] == 0xc2 && s[1] >= 0x80 && s[1] <= 0x9f) {
+        *cp = s[1];
+        return 2;
+    }
+    if (n >= 2 && s[0] == 0xd8 && s[1] == 0x9c) {
+        *cp = 0x061c;
+        return 2;
+    }
+    if (n >= 3 && s[0] == 0xe2 && (s[1] == 0x80 || s[1] == 0x81) && s[2] >= 0x80 && s[2] <= 0xbf) {
+        unsigned c = 0x2000 | (unsigned)(s[1] & 0x3f) << 6 | (unsigned)(s[2] & 0x3f);
+        if (c == 0x200e || c == 0x200f || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)) {
+            *cp = c;
+            return 3;
+        }
+    }
+    return 0;
 }
 
 /* `n` bytes of `s` with control characters escaped, so no value can
- * start a new line; quoted when `quoted`, with quotes and backslashes
- * escaped as JSON's, so none can end the string. Text over the field
+ * start a new line or reorder the text around it; quoted when `quoted`,
+ * with quotes and backslashes escaped as JSON's, so none can end the
+ * string. Text over the field
  * limit, or cut by the formatter's buffer, is cut at a UTF-8 boundary
  * and the event marked. */
 static void fastc_log_escaped_n(const char *s, size_t n, bool quoted) {
@@ -244,6 +276,17 @@ static void fastc_log_escaped_n(const char *s, size_t n, bool quoted) {
         if (i >= n) break;
         unsigned char c = (unsigned char)s[i];
         bool quote = quoted && (c == '"' || c == '\\');
+        unsigned cp = c;
+        size_t len = c >= 0x80 ? fastc_log_unicode_control((const unsigned char *)s + i, n - i, &cp) : 1;
+        if (len > 1) {
+            char buf[8];
+            fastc_log_add(s + plain, i - plain);
+            snprintf(buf, sizeof buf, "\\u%04x", cp);
+            fastc_log_add(buf, 6);
+            plain = i + len;
+            i += len - 1;
+            continue;
+        }
         if (!quote && c >= 0x20 && c != 0x7f) continue;
         fastc_log_add(s + plain, i - plain);
         char buf[8];

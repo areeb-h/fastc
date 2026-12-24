@@ -75,7 +75,8 @@ Treat as hostile, and bound in size, depth and count:
 
 - `Secret[T]` values never reach formatting, interpolation, logs, panics,
   JSON or HTTP responses unless the program unwraps them explicitly.
-- Logged values have newlines and control characters escaped.
+- Logged values have newlines and control characters escaped, C1
+  controls, U+2028, U+2029 and bidirectional controls included.
 - SQL text is built only from literals and checked identifiers; runtime
   values are always bound parameters. A new SQL API keeps that rule in its
   types, not in documentation.

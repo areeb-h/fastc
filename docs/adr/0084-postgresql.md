@@ -455,11 +455,19 @@ with `pg_config --includedir` and `--libdir`, so Debian's
   - `insecure_local` is accepted only when every host is a Unix socket,
     `localhost`, `127.0.0.1` or `::1`. It allows no TLS, and also no
     authentication (`require_auth=scram-sha-256,none`, for a socket's
-    peer or trust);
+    peer or trust). The hosts judged are the ones libpq will use: the
+    URL's, else `PGHOST`'s and `PGHOSTADDR`'s; a service file (`service`
+    in the URL, or `PGSERVICE`) is refused with it, since it can name
+    any host;
   - without `insecure_local`, a Unix socket is refused, since libpq never
     uses TLS on one whatever `sslmode` says;
   - a URL libpq can't parse is refused with a generic message: libpq's
     own can quote the text, which can hold the password.
+- **Checked again once connected** (2026-12-24): with `insecure_local`
+  the socket's peer must be this machine (a Unix socket or a loopback
+  address, asked of the socket with `getpeername`), and without it the
+  connection must use TLS (`PQsslInUse`); otherwise it is closed and
+  `connect` fails with `CantOpen`.
 - **Errors.** The SQLSTATE and the primary message only; the detail,
   which can show a row's values, is never read. `23xxx` is `Constraint`,
   `40001` `SerializationFailure`, `40P01` `Deadlock`, `25006` `ReadOnly`,
@@ -480,6 +488,10 @@ with `pg_config --includedir` and `--libdir`, so Debian's
   sent as its canonical text.
 - **Values** are sent in text format, except `[byte]`, sent as binary
   `bytea`. A `bool` is sent as `1` or `0`, which `boolean` accepts.
+  libpq ends a text-format value at its first NUL byte, and PostgreSQL's
+  `text` can't hold one, so a `str` value holding a NUL fails with
+  `Range(name: "$N", value: "text with a NUL byte")` before the
+  statement is sent (2026-12-24), rather than being bound shorter.
 - **Acceptance (crates/cli/tests/postgres.rs).** A private PostgreSQL
   server is started with TLS (an openssl CA and a `localhost`
   certificate) and roles for SCRAM, md5 and plain passwords. Tested:

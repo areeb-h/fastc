@@ -956,7 +956,9 @@ text without values; a literal takes `$1`, `$2`… with a `[Value]` list. `conne
 (`sslmode=verify-full`, the only mode accepted; trust a private CA with `sslrootcert=/path`) and logs in with
 SCRAM-SHA-256 only: a server asking for `md5` or `password` is refused, as are `require_auth` and
 `channel_binding=disable` in the URL. `insecure_local: true` allows a Unix socket or localhost without TLS (and a
-socket's peer login), and is refused for any other host; a socket without it is refused. SQLSTATEs map to
+socket's peer login), and is refused for any other host (judged by the host libpq uses: the URL's, else PGHOST and
+PGHOSTADDR), for a service file, and once connected if the peer isn't this machine; a socket without it is refused.
+A text value holding a NUL byte fails with `Range` rather than being bound shorter. SQLSTATEs map to
 `Constraint` (23…), `SerializationFailure` (40001), `Deadlock` (40P01), `ReadOnly`, `Busy` (55P03), else
 `Engine(code: "SQLSTATE", message)`; only the primary message is kept. Columns decode by type: `int` from
 smallint, integer, bigint; `float` from real and double precision (numeric is refused); `bool` from boolean;

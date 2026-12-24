@@ -72,7 +72,13 @@ export type Db(conn: Conn, database: i32, owner: int = 0)
 # the only one accepted) and the login is SCRAM-SHA-256, so a server
 # asking for `password` or `md5` is refused. `insecure_local` allows a
 # Unix socket or localhost without TLS, and then also no authentication
-# (a socket's peer); it is refused for any other host. `database` names
+# (a socket's peer); it is refused for any other host, judged by the host
+# libpq will use (the URL's, else PGHOST and PGHOSTADDR), for a service
+# file (`service`, PGSERVICE), and again once connected if the socket's
+# peer isn't this machine. A connection without `insecure_local` that
+# ends up without TLS is refused the same way. A text value holding a
+# NUL byte, which PostgreSQL's text can't store, fails with `Range`
+# instead of being bound shorter. `database` names
 # which of fastc.toml's databases it is, written as text the compiler
 # checks; it may be left out when there is one.
 export builtin fn connect(
@@ -231,6 +237,9 @@ fn execute(db: Db, sql: Sql, given: [Value]) -> Result fails SqlError {
             Float(f) => fastc_pg_param_float(p, at, f)
             Text(t) => fastc_pg_param_text(p, at, t.bytes())
             Blob(b) => fastc_pg_param_bytes(p, at, b)
+        }
+        if put == 2 {
+            fail Range(name: "${i + 1}", value: "text with a NUL byte")
         }
         if put != 0 {
             fail Engine(code: "53200", message: "out of memory")

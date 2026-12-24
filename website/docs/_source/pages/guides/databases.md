@@ -57,7 +57,8 @@ Set `engine = "postgres"` on the database in `fastc.toml`, then connect with a U
 @example pg/main.fc check
 
 - `connect` requires verified TLS (`sslmode=verify-full`, the only mode accepted) and SCRAM-SHA-256 authentication. A server asking for `md5` or `password` is refused, and so is `sslmode=require` in the URL ("sslmode=require doesn't verify the server"). Trust a private CA with `sslrootcert=/path`.
-- For local development without TLS: `connect(url, insecure_local: true)`, refused for any host but a Unix socket or localhost.
+- For local development without TLS: `connect(url, insecure_local: true)`, refused for any host but a Unix socket or localhost, judged by the host libpq actually uses (PGHOST and PGHOSTADDR count; a service file is refused) and checked again on the connected socket.
+- A text value holding a NUL byte fails with `Range` instead of being bound shorter: PostgreSQL's `text` can't store one.
 - The same `sql { … }` blocks run with `one`, `maybe`, `all` and `run`; `exec(db, script)` runs text without values. `transaction` blocks work, each form an isolation level, (`transaction` READ COMMITTED, `snapshot` REPEATABLE READ, `serializable` SERIALIZABLE), and `SELECT … FOR UPDATE [SKIP LOCKED | NOWAIT]` locks rows inside a write transaction block.
 - Not yet on PostgreSQL: `table` records, `rows`, `query`, migrations and pools.
 - Building needs libpq's headers, found with `pg_config` (install libpq-dev).
