@@ -793,8 +793,8 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   returns Item". Turn `none` into an error with `catch fail NotFound(id)`.
 - `find(db, 9) catch Item(…).name`: the fallback is everything after `catch`, `.name` included
   ("expected Item, found str"). Put the `catch` in parentheses: `(find(db, 9) catch Item(…)).name`.
-- `half: int = 7 / 2`: "`/` always gives a float". `//` divides integers (rounding down) and `%`
-  is its remainder.
+- `half: int = 7 / 2`: "`/` always gives a float". `//` divides integers and `%` is its
+  remainder, both Euclidean: the remainder is never negative, so `7 // -2` is `-3` and `-7 // 2` is `-4`.
 - `[items(), checks()].mount("/api")`: "`.mount` takes one array". Join route tables with
   `.flatten()` first; `.through(guard)` is the same.
 - `json(…)` is a `Response`, so `.header(…)`, `.cookie(…)` and `.etag(…)` follow it. It fails
