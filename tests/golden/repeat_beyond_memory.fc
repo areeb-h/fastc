@@ -1,0 +1,9 @@
+# A string longer than the machine's memory can hold is refused when it
+# is allocated, with the "out of memory" panic, before any of it is
+# written.
+fn main() {
+    n = 17592186044416
+    print("making {n} copies")
+    s = "ab".repeat(n)
+    print(s.byte_count())
+}
