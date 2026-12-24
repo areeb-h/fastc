@@ -1,0 +1,9 @@
+error: region `r` is in `direct`, which may suspend; a region can't be in such a function yet
+help: move the region's work into a function that doesn't suspend
+error: the call to `sleep` at line 12 may suspend, and another task would allocate in region `r`
+help: move the call outside the region
+error: region `q` is in `through_a_call`, which may suspend; a region can't be in such a function yet
+help: move the region's work into a function that doesn't suspend
+error: the call to `pause` at line 20 may suspend, and another task would allocate in region `q`
+help: move the call outside the region
+(no other errors)

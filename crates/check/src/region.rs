@@ -64,7 +64,9 @@ pub(crate) fn refusals(prog: &HProgram) -> Vec<ownership::Refusal> {
     if !prog.fns.iter().any(has_region) {
         return Vec::new();
     }
-    checked(prog, &vec![Default::default(); prog.fns.len()])
+    // Seeded with what each function does itself (a call to std.time's
+    // `sleep` suspends), so a region in a function reaching one is refused.
+    checked(prog, &crate::suspension::seeds(prog))
 }
 
 /// The refusals, given what each function is known to do when called.
@@ -81,7 +83,8 @@ fn checked(prog: &HProgram, seeds: &[crate::effects::ExecutionEffects]) -> Vec<o
             let Node::Stmt(HStmt { kind: HStmtKind::Region { name, site, body }, .. }) = n else { return };
             let mut check = Escapes { prog, f, facts: &facts, suspends: &suspends, region: name, inner: declared(body), contained: contained_failures(body), found: Vec::new() };
             if suspends[index] {
-                let message = format!("region `{name}` is in `{}`, which may suspend; a region can't be in such a function yet", f.name);
+                let shown = ownership::dump::function_name(f);
+                let message = format!("region `{name}` is in `{shown}`, which may suspend; a region can't be in such a function yet");
                 check.found.push((format!("{index} suspends"), message, "move the region's work into a function that doesn't suspend".into()));
             }
             check.body(body);

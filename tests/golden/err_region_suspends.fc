@@ -1,0 +1,36 @@
+# A region can't be in a function that may suspend: one that calls
+# std.time's `sleep`, directly or through another function.
+import std.time.{sleep, milliseconds}
+
+fn pause() {
+    sleep(milliseconds(1))
+}
+
+fn direct() -> int {
+    region r {
+        names = ["a", "b"]
+        sleep(milliseconds(1))
+        return names.count()
+    }
+}
+
+fn through_a_call() -> int {
+    region q {
+        names = ["c"]
+        pause()
+        return names.count()
+    }
+}
+
+fn after() -> int {
+    mut n = 0
+    region s {
+        names = ["d", "e", "f"]
+        n = names.count()
+    }
+    return n
+}
+
+fn main() {
+    print(direct(), through_a_call(), after())
+}
