@@ -1,7 +1,9 @@
 # ADR 0129: Every check accounted for: a check report, and certificates re-checked by an independent checker
 
-- **Status:** Proposed 2026-12-21. Nothing here is implemented; the
-  command, the certificate format and the checker below are proposed.
+- **Status:** Proposed 2026-12-21; slice C0 done 2026-12-24 (the
+  inventory in `docs/optimization-inventory.md`, and the switches, debug
+  re-checks and sabotage tests ADR 0012's facts lacked). The command, the
+  certificate format and the checker below are proposed, not implemented.
 - **Date:** 2026-12-21
 - **Builds on:**
   - ADR 0012 (checks the compiler proves can't fail), ADR 0118 (affine

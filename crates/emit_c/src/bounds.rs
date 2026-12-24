@@ -47,6 +47,9 @@ impl Gen<'_> {
     /// What a range loop over `var` can rely on once a guard passes, or
     /// nothing if the loop shouldn't be copied.
     pub(crate) fn hoist(&self, var: Option<LocalId>, body: &HBlock) -> Hoist {
+        if self.range_loops == FactUse::Off {
+            return Hoist::default();
+        }
         let mut calls = false;
         let mut inner_loop = false;
         walk_block(body, &mut |n| match n {
@@ -151,10 +154,12 @@ impl Gen<'_> {
     /// counter from overflowing, for a loop over `var` from `ts` to `te`.
     pub(crate) fn guard(&mut self, h: &Hoist, var: Option<LocalId>, ts: &str, te: &str, inclusive: bool) -> String {
         let mut conds = Vec::new();
-        if !h.trusted.is_empty() {
+        // `FASTC_RANGE_LOOPS=all` (sabotage only) leaves both tests out.
+        let tested = self.range_loops != FactUse::Unproven;
+        if tested && !h.trusted.is_empty() {
             conds.push(format!("{ts} >= 0"));
         }
-        for &(a, x) in &h.trusted {
+        for &(a, x) in h.trusted.iter().filter(|_| tested) {
             let sep = if matches!(self.local_tys[a], Ty::Block(_)) { "." } else { "->" };
             let len = format!("(int64_t){}{sep}len", self.read_local(a));
             if Some(x) == var {
@@ -164,14 +169,14 @@ impl Gen<'_> {
                 conds.push(format!("{xn} >= 0 && {xn} < {len}"));
             }
         }
-        for &(c, k) in &h.counters {
+        for &(c, k) in h.counters.iter().filter(|_| tested) {
             conds.push(format!("fc_room({}, {k}, {ts}, {te}, {inclusive})", self.names[c]));
         }
         conds.dedup();
         conds.extend(self.affine_guard(&h.affine, ts, te, inclusive));
         conds.extend(self.mask_guard(&h.masked));
         if conds.is_empty() {
-            // Only unproven affine indices (`FASTC_BOUNDS_AFFINE=all`).
+            // Only facts a sabotage value (`all`) leaves untested.
             return "1".into();
         }
         conds.join(" && ")

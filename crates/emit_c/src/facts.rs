@@ -5,6 +5,40 @@
 use super::*;
 
 impl Gen<'_> {
+    /// Whether the overflow check of `+`, `-` or `*` node `e` is left out:
+    /// its interval fits an int, or it takes a literal from a value known
+    /// not to be negative (`FASTC_RANGE_FACTS`). Written with the
+    /// `FC_RANGE_` macros of checked.h, which debug builds check.
+    pub(crate) fn omits_int(&self, e: &HExpr) -> bool {
+        let HExprKind::Arith(op @ (Arith::IntAdd | Arith::IntSub | Arith::IntMul), a, b) = &e.kind else { return false };
+        e.ty == Ty::Int && match self.range_facts {
+            FactUse::Off => false,
+            FactUse::Unproven => true,
+            FactUse::Proven => self.int_bound(e).is_some()
+                || (*op == Arith::IntSub && self.is_nonneg(a) && matches!(b.kind, HExprKind::Int(c) if c >= 0)),
+        }
+    }
+
+    /// Whether the NaN check of comparing floats `a` and `b` is left out:
+    /// neither side can be NaN (`FASTC_RANGE_FACTS`).
+    pub(crate) fn omits_nan(&self, a: &HExpr, b: &HExpr) -> bool {
+        match self.range_facts {
+            FactUse::Off => false,
+            FactUse::Unproven => true,
+            FactUse::Proven => self.float_bound(a).is_some() && self.float_bound(b).is_some(),
+        }
+    }
+
+    /// Whether `abs(e)`'s overflow check is left out: `e` can't be the
+    /// least int (`FASTC_RANGE_FACTS`).
+    pub(crate) fn omits_abs(&self, e: &HExpr) -> bool {
+        match self.range_facts {
+            FactUse::Off => false,
+            FactUse::Unproven => true,
+            FactUse::Proven => self.abs_is_safe(e),
+        }
+    }
+
     pub(crate) fn is_nonneg(&self, e: &HExpr) -> bool {
         match e.kind {
             HExprKind::Int(v) => v >= 0,
@@ -64,6 +98,9 @@ impl Gen<'_> {
     /// Prove a bounded additive recurrence by induction, then emit a
     /// private unchecked worker. The original function remains the fallback.
     pub(crate) fn recurrence_worker(&mut self, f: &HFn) -> Option<(String, i64)> {
+        if self.range_facts == FactUse::Off {
+            return None;
+        }
         let [p] = f.params.as_slice() else { return None };
         if f.ret != Ty::Int || f.errs.is_some() || f.locals[*p].ty != Ty::Int || f.locals[*p].mutable {
             return None;
@@ -109,7 +146,7 @@ impl Gen<'_> {
         }
         let worker = format!("{}_rec_proven", fn_name(f));
         self.line(format!("static int64_t {worker}(int64_t n) {{"));
-        self.line(format!("    return n < {k} ? n : {worker}(n - {a}) + {worker}(n - {b});"));
+        self.line(format!("    return n < {k} ? n : FC_RANGE_ADD({worker}(n - {a}), {worker}(n - {b}), FC_LOC);"));
         self.line("}");
         Some((worker, bound))
     }

@@ -126,6 +126,10 @@ pub struct EmitOptions {
     /// Additions of literals to array elements, unchecked behind a pass
     /// over the elements (ADR 0124).
     pub element_counters: FactUse,
+    /// Checks left out on integer ranges and float bounds (ADR 0012).
+    pub range_facts: FactUse,
+    /// Range loops' plain indices and counters checked once (ADR 0012).
+    pub range_loops: FactUse,
     /// A default `else` for if-chains of literal assignments (ADR 0124).
     pub if_chain_else: bool,
     /// Restricted literal string classifiers and non-escaping substring views.
@@ -509,6 +513,8 @@ struct Gen<'a> {
     loop_nest: FactUse,
     bounds_mask: FactUse,
     element_counters: FactUse,
+    range_facts: FactUse,
+    range_loops: FactUse,
     if_chain_else: bool,
     /// The last `if` of the chain being emitted, and the local it assigns.
     chain_tail: Option<(usize, LocalId)>,
@@ -673,6 +679,7 @@ impl<'a> Gen<'a> {
             loop_nest: options.loop_nest,
             bounds_mask: options.bounds_mask,
             element_counters: options.element_counters,
+            range_facts: options.range_facts, range_loops: options.range_loops,
             if_chain_else: options.if_chain_else,
             chain_tail: None,
             nest_ready: Vec::new(),

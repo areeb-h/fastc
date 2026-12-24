@@ -24,6 +24,8 @@ Current CLI defaults inspected at 99d372e; empty overrides rejected at f90dca3. 
 | FASTC_LOOP_NEST | on | ADR 0124: a range loop over an immutable variable whose direct children include range loops (no deeper loops, `while`, array loops or calls) is copied whole behind one guard when every trusted index of an inner loop is affine in the inner variable with a coefficient independent of the outer one and linear in the outer variable (literals, invariant ints, unchanged arrays' counts, immutable ints bound at the top of the outer body); the guard evaluates each index at the corners of the iteration rectangle and each outer-body binding's arithmetic at both ends, all with checked arithmetic; inner loops then run without their own guards and those bindings without overflow checks. Not formed when an inner loop has masked indices or element counters. Debug builds verify every elided check. `all` drops the nest guard, for the sabotage test only |
 | FASTC_BOUNDS_MASK | on | ADR 0124: in a range loop with no inner loop or call, `xs[e & m]`, or `xs[c]` where every assignment of `c` (an int declared before the loop) in the loop is `e & m`, loses its bounds check in the copy without checks when the guard finds `0 <= m < xs.count()` (and `c` in bounds on entry); `m` is built from literals and ints the loop doesn't assign. Debug builds verify. `all` drops the test, for the sabotage test only |
 | FASTC_ELEMENT_COUNTERS | on | ADR 0124: in a range loop over an immutable variable with no inner loop or call, an int array whose every change is `xs[i] += k` (literal `k` in `1..=2^31`) adds without overflow checks when `fc_counts_room` finds the OR of its elements nonnegative and at most `INT64_MAX - S*T` (`S` the sum of the `k`s, `T` the trip count); it scans only arrays no longer than the trip count, and a failed test runs the copy with these checks (other elisions kept). Debug builds verify each addition. `all` drops the test, for the sabotage test only |
+| FASTC_RANGE_FACTS | on | ADR 0012: `+`, `-` and `*` whose interval fits an int (or a literal taken from a value known not to be negative) and `abs` of a value that can't be the least int run without an overflow check, floats that can't be NaN compare without a NaN check, a sum of small nonnegative terms adds in 32-bit blocks, and a bounded recurrence such as `fib` gets a worker without checks up to the last argument whose value fits. Debug builds check every one (`FC_RANGE_` in checked.h). `all` leaves the checks out with no proof, for the sabotage test only |
+| FASTC_RANGE_LOOPS | on | ADR 0012: a range loop with no calls whose plain indices `xs[i]` and counters `n += k` one test before the loop shows safe is emitted twice, with and without their checks. Off, no loop is copied, so FASTC_BOUNDS_AFFINE, FASTC_OVERFLOW_BLOCKS, FASTC_NOALIAS, FASTC_BOUNDS_MASK and FASTC_ELEMENT_COUNTERS have nothing to act on outside a FASTC_LOOP_NEST copy. Debug builds check every index and addition. `all` drops the test, for the sabotage test only |
 | FASTC_LOOP_OUTLINE | on | ADR 0124: the copy without checks of a loop with `restrict` pointers that names two or more arrays, splits pointers per index form, or is a nest copy, becomes a helper with `restrict` parameters (GCC: `noinline`, so the parameters' `restrict` holds and the loop gets its own registers; Clang: `always_inline`). Statement and expression shapes from a fixed list; not in resumable functions |
 | FASTC_FORM_POINTERS | on | ADR 0124: when ADR 0118's run-time test found a written array's index forms apart, each form gets its own `restrict` pointer to the array's elements and each access uses its form's pointer |
 | FASTC_CHECK_RECOVER | on | ADR 0124: `fc_add` and `fc_sub` pass the wrapped result and one operand to a cold overflow handler, which recovers the other operand by wrapping subtraction for the unchanged message (debug builds also pass it and report a mismatch as a compiler bug); compiled as `-DFC_CHECK_RECOVER`, part of the executable identity through the C flags |
@@ -38,6 +40,38 @@ Current CLI defaults inspected at 99d372e; empty overrides rejected at f90dca3. 
 | FASTC_RESEARCH_FRAME_BOUNDS | off | Research builds only: `1` makes `fastc emit` of a module graph print the automatic frame bounds (docs/parallel-selfhost-execution.md); never affects build or cache identity |
 
 Canonical profile disables optional transformations and rejects explicit enables. Audit parent-disabled configurations against existing fallback contract before changing dependency behavior. Historical oracle configurations deliberately exercise disabled parents.
+
+## Checks left out, and what guards each (ADR 0129 C0)
+
+Every way generated C leaves out a run-time check the language promises,
+inventoried 2026-12-24. *Negative test*: the check stays, and fires, where
+the fact doesn't hold. *Debug re-check*: `--debug` builds test the fact and
+report a wrong one as a compiler bug. *Sabotage*: a test makes the fact
+wrong (`all`) and sees the debug build report it. Test files are in
+`crates/cli/tests/`.
+
+| Check left out | Rule | Switch | Negative test | Debug re-check | Sabotage |
+|---|---|---|---|---|---|
+| Overflow of `+ - *`, `abs` | interval, non-negative (ADR 0012) | FASTC_RANGE_FACTS | range_facts.rs | yes | range_facts.rs |
+| NaN in float `<`, `<=`, `>`, `>=` | finite bound (ADR 0012) | FASTC_RANGE_FACTS | range_facts.rs | yes | range_facts.rs |
+| Overflow in a recurrence | induction to a bound (ADR 0012) | FASTC_RANGE_FACTS | range_facts.rs checks the emitted bound | yes | none possible: passing the bound takes more calls than can run |
+| Overflow of a sum's 32-bit part | block size from the term's bound (ADR 0012) | FASTC_RANGE_FACTS and FASTC_RANGE_LOOPS | range_facts.rs checks a sum past 32 bits | yes | none: the block size is computed, not tested at run time |
+| Bounds of `xs[i]`: array reads and stores, std.memory block reads | range loop (ADR 0012) | FASTC_RANGE_LOOPS | range_facts.rs, golden hoisting | yes | range_facts.rs |
+| Overflow of a counter | room test (ADR 0012) | FASTC_RANGE_LOOPS | range_facts.rs, golden hoisting | yes | range_facts.rs |
+| Bounds and index arithmetic of `xs[c*i+k]` | affine (ADR 0118) | FASTC_BOUNDS_AFFINE | loop_facts.rs | yes | loop_facts.rs |
+| Overflow of a sum | blocks (ADR 0118) | FASTC_OVERFLOW_BLOCKS | loop_facts.rs | yes | loop_facts.rs |
+| Overlap of arrays | `restrict` (ADR 0118) | FASTC_NOALIAS | loop_facts.rs | yes | loop_facts.rs |
+| Bounds and arithmetic in a loop nest | corners (ADR 0124) | FASTC_LOOP_NEST | loop_shapes.rs | yes | loop_shapes.rs |
+| Bounds of `xs[e & m]` | mask (ADR 0124) | FASTC_BOUNDS_MASK | loop_shapes.rs | yes | loop_shapes.rs |
+| Overflow of `xs[i] += k` | element room (ADR 0124) | FASTC_ELEMENT_COUNTERS | loop_shapes.rs | yes | loop_shapes.rs |
+| Overflow in a fused or vector integer pipeline | stage intervals (ADRs 0018, 0022–0028) | FASTC_SIMD and its variants, FASTC_PREDICATE | oracle tests in golden.rs, predicate_default.rs, vector_default.rs | stage arithmetic only, not the accumulator or vector lanes | **gap**, next-batches 10.7b |
+| Overflow in a symbolic or periodic sum | closed form (ADRs 0015, 0016, 0019–0021) | FASTC_SYMBOLIC | oracle tests in golden.rs, symbolic_default.rs | **gap**, next-batches 10.7b | **gap**, next-batches 10.7b |
+| Width of a narrowed array's elements | whole-function interval (ADR 0029) | FASTC_PIPELINE_LAYOUT covers pipelines only | unit tests in analysis.rs, layout_default.rs | **gap**, next-batches 10.7c | **gap**, next-batches 10.7c |
+
+A narrowed element isn't a check the language promises, but a wrong
+interval there would change a value silently, so it is listed. Ownership
+facts (FASTC_OWNERSHIP_*, FASTC_REGION_CHECK, FASTC_LINEAR_CHECK) leave out
+copies and reference counts, not checks; ADR 0129 C4 covers them.
 
 ## Validation checkpoints
 

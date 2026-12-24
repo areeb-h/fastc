@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed
+
+- `--debug` builds check every fact ADR 0012 leaves a check out on: integer
+  ranges, floats that can't be NaN, and a range loop's plain indices (also
+  into std.memory blocks) and counters. A wrong one is reported as a
+  compiler bug. Release builds keep the same checks. The research switches
+  `FASTC_RANGE_FACTS` and `FASTC_RANGE_LOOPS` turn them off, and
+  docs/optimization-inventory.md lists every kind of check left out and
+  what guards it (ADR 0129 C0).
+
 ## 0.2.14 — 2026-12-23
 
 ### Security
