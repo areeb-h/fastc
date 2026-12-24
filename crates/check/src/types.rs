@@ -97,8 +97,9 @@ impl Checker<'_> {
         // A type can't contain itself by value: it would be infinitely
         // large. Through an array is fine.
         let mut sized = Vec::new();
+        let cyclic = self.self_containing(decls.len());
         for (i, t) in decls.iter().enumerate() {
-            if self.contains_by_value(i, i, &mut vec![false; decls.len()]) {
+            if cyclic[i] {
                 self.err(
                     t.name_span,
                     format!("`{}` contains itself, so it would be infinitely large", t.name),
@@ -137,23 +138,65 @@ impl Checker<'_> {
         }
     }
 
-    fn contains_by_value(&self, from: usize, target: usize, seen: &mut Vec<bool>) -> bool {
-        for v in &self.types[from].variants {
-            for (_, ty) in &v.fields {
-                for id in held_by_value(ty) {
-                    if id == target {
-                        return true;
+    /// Which of the first `n` types contain themselves by value: those on
+    /// a cycle of the graph of types holding types by value. One pass of
+    /// Tarjan's strongly connected components, with a stack of its own
+    /// rather than recursion, so a long chain of types costs linear time.
+    fn self_containing(&self, n: usize) -> Vec<bool> {
+        let edges: Vec<Vec<usize>> = (0..n)
+            .map(|i| self.types[i].variants.iter().flat_map(|v| &v.fields).flat_map(|(_, t)| held_by_value(t)).filter(|&j| j < n).collect())
+            .collect();
+        const NONE: usize = usize::MAX;
+        let (mut index, mut low, mut on) = (vec![NONE; n], vec![0; n], vec![false; n]);
+        let (mut stack, mut out, mut next) = (Vec::new(), vec![false; n], 0);
+        for root in 0..n {
+            if index[root] != NONE {
+                continue;
+            }
+            let mut work = vec![(root, 0usize)];
+            index[root] = next;
+            low[root] = next;
+            next += 1;
+            stack.push(root);
+            on[root] = true;
+            while let Some(top) = work.last_mut() {
+                let v = top.0;
+                if let Some(&w) = edges[v].get(top.1) {
+                    top.1 += 1;
+                    if index[w] == NONE {
+                        index[w] = next;
+                        low[w] = next;
+                        next += 1;
+                        stack.push(w);
+                        on[w] = true;
+                        work.push((w, 0));
+                    } else if on[w] {
+                        low[v] = low[v].min(index[w]);
                     }
-                    if !seen[id] {
-                        seen[id] = true;
-                        if self.contains_by_value(id, target, seen) {
-                            return true;
+                    continue;
+                }
+                work.pop();
+                if let Some(&(u, _)) = work.last() {
+                    low[u] = low[u].min(low[v]);
+                }
+                if low[v] == index[v] {
+                    let mut component = Vec::new();
+                    while let Some(w) = stack.pop() {
+                        on[w] = false;
+                        component.push(w);
+                        if w == v {
+                            break;
+                        }
+                    }
+                    if component.len() > 1 || edges[v].contains(&v) {
+                        for w in component {
+                            out[w] = true;
                         }
                     }
                 }
             }
         }
-        false
+        out
     }
 
     pub(crate) fn user_ty(&self, id: usize) -> Ty {
@@ -574,9 +617,10 @@ impl Checker<'_> {
             }
         }
         self.settle_error_params();
+        let cyclic = self.self_containing(decls.len());
         for (i, &(module, t)) in decls.iter().enumerate() {
             self.current_module = module;
-            if self.contains_by_value(i, i, &mut vec![false; decls.len()]) {
+            if cyclic[i] {
                 self.err(t.name_span, "type contains itself by value", "use an array for recursive storage");
             }
         }

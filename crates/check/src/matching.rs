@@ -71,12 +71,21 @@ impl Checker<'_> {
         let mut harms = Vec::new();
         // A pattern with an error says nothing reliable about coverage.
         let mut sound = !sty.has_error();
+        // While every row is an int or string literal, a literal arm is
+        // reachable exactly when no row above has its value: a set answers
+        // that without walking the rows, so a long list of literal arms
+        // checks in linear time.
+        let mut literals: Option<HashSet<Ctor>> = Some(HashSet::new());
         for arm in arms {
             cx.scopes.push(Vec::new());
             let before = self.diags.len();
             let pat = self.pattern(cx, &arm.pat, &sty);
             sound &= self.diags.len() == before;
-            if sound && !self.useful(&rows, &pat, &sty) {
+            let reachable = || match (&literals, literal(&pat)) {
+                (Some(seen), Some(c)) => !seen.contains(&c),
+                _ => self.useful(&rows, &pat, &sty),
+            };
+            if sound && !reachable() {
                 self.err(arm.pat.span, "this arm can never match", "the arms above already match everything it would; remove it or move it up");
             }
             let guard = arm.guard.as_ref().map(|g| self.cond(cx, g));
@@ -99,6 +108,12 @@ impl Checker<'_> {
             };
             self.pop_scope(cx);
             if guard.is_none() {
+                match (literals.as_mut(), literal(&pat)) {
+                    (Some(seen), Some(c)) => {
+                        seen.insert(c);
+                    }
+                    _ => literals = None,
+                }
                 rows.push(pat.clone());
             }
             harms.push(HArm { pat, guard, body });
@@ -594,7 +609,7 @@ impl Checker<'_> {
 }
 
 /// The head of a pattern, for comparing patterns column by column.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Ctor {
     Tag(usize),
     Bool(bool),
@@ -621,6 +636,11 @@ fn ctor_of(p: &HPat) -> Option<Ctor> {
         HPat::Member(k, _) => Ctor::Member(*k),
         HPat::Wild | HPat::Bind(_) | HPat::Or(_) => return None,
     })
+}
+
+/// An int or string literal pattern's constructor.
+fn literal(p: &HPat) -> Option<Ctor> {
+    matches!(p, HPat::Int(_) | HPat::Str(_)).then(|| ctor_of(p)).flatten()
 }
 
 fn is_wild(p: &HPat) -> bool {
