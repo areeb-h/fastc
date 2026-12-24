@@ -1,0 +1,59 @@
+# ADR 0067 O6: a loop over a block reads its storage until the loop ends,
+# whether it walks the values or their positions with `enumerate`: the
+# body can change its elements but can't free the block, hand it on or
+# give the binding a new block.
+import std.memory
+import std.memory.{Block}
+
+fn consume(b: Block[int]) {
+    memory.free(b)
+}
+
+fn values_freed() {
+    mut b = memory.alloc(int, 4)
+    for x in b {
+        if x == 0 {
+            memory.free(b)
+            b = memory.alloc(int, 1)
+        }
+    }
+    memory.free(b)
+}
+
+fn positions_freed() {
+    mut b = memory.alloc(int, 4)
+    for (i, x) in b.enumerate() {
+        if i == 1 {
+            memory.free(b)
+            b = memory.alloc(int, x + 1)
+        }
+    }
+    memory.free(b)
+}
+
+fn positions_handed_on() {
+    mut b = memory.alloc(int, 4)
+    for (i, _) in b.enumerate() {
+        if i == 1 {
+            consume(b)
+            b = memory.alloc(int, 1)
+        }
+    }
+    memory.free(b)
+}
+
+fn positions_written() {
+    mut b = memory.alloc(int, 4)
+    for (i, x) in b.enumerate() {
+        b[i] = x + i
+    }
+    print(b[3])
+    memory.free(b)
+}
+
+fn main() {
+    values_freed()
+    positions_freed()
+    positions_handed_on()
+    positions_written()
+}

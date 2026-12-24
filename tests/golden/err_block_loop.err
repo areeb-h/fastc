@@ -1,0 +1,4 @@
+error: `b` is looped over by the loop at line 14, so it can't be freed inside it, at line 16
+error: `b` is looped over by the loop at line 25, so it can't be freed inside it, at line 27
+error: `b` is looped over by the loop at line 36, so it can't be handed to `consume` inside it, at line 38
+(no other errors)

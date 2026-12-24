@@ -2520,7 +2520,10 @@ the std modules).
   - **Loops.** A body runs once from its entry state. Each block from
     before the loop must be in the same state at the end of the body
     and at each `continue`. After the loop, the state is the entry
-    state joined with each `break`'s.
+    state joined with each `break`'s. A loop over a block, `for x in b`
+    or `for (i, x) in b.enumerate()`, lends it to the body: the body can
+    change its elements but can't free it, hand it on or give `b` a new
+    block (`err_block_loop.fc`).
   - **Exits.** Every way out of a function, a loop or a scope reports
     the blocks still held.
   - **Positions.** Every value position is classified:
