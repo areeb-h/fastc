@@ -106,7 +106,7 @@ impl Gen<'_> {
         self.indent -= 1;
         self.line("}");
         match (terminal, each) {
-            (Terminal::Sum, _) if e.ty == Ty::Float => V::plain(format!("({r} + {rc})")),
+            (Terminal::Sum, _) if e.ty == Ty::Float => V::plain(format!("fc_sum_float_end({r}, {rc})")),
             (Terminal::Each(Each::Reduce), Some((_, l))) => V { c: self.names[l.params[0]].clone(), owned: e.ty.needs_drop() },
             (Terminal::Each(Each::Find), _) => V { c: r, owned: e.ty.needs_drop() },
             _ => V::plain(r),

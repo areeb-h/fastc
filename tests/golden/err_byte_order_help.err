@@ -1,0 +1,7 @@
+error: a `H`'s bytes are little-endian, so `.push_be()` can't read or write it
+help: write a big-endian format's fields one at a time: `data.push_be(header.field)`
+error: a `H`'s bytes are little-endian, so `.write_be()` can't read or write it
+help: write a big-endian format's fields one at a time: `data.write_be(at, header.field)`
+error: a `H`'s bytes are little-endian, so `.read_be()` can't read or write it
+help: read a big-endian format's fields one at a time: `data.read_be(u32, at)`
+(no other errors)

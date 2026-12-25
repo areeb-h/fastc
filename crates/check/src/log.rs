@@ -166,8 +166,20 @@ impl Checker<'_> {
             HPiece::Hole(v, _) => Some(v),
             HPiece::Lit(_) => None,
         });
+        // A test's `assert v.balance == 5` names the part it reads, and
+        // what it prints goes to who runs the tests: the part's own type
+        // decides. A value that isn't `Log` itself is refused there too.
+        let test = fastc_syntax::testing::is_test_function(&self.fn_names[cx.index]);
         for (h, v) in holes.zip(values) {
-            self.loggable(cx, h, v);
+            if test && self.missing_bounds(&v.ty, bound::LOG).is_none() {
+                continue;
+            }
+            let before = self.diags.len();
+            if !self.loggable(cx, h, v) {
+                for d in &mut self.diags[before..] {
+                    d.help = d.help.take().map(|t| t.replace("so a log line takes", "so a panic's or an `assert`'s message takes"));
+                }
+            }
         }
     }
 

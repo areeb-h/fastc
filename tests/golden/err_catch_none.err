@@ -1,0 +1,6 @@
+error: `none` isn't int
+help: only an optional can be `none`: declare it `int?`
+error: expected str?, found int (`b` is declared as str?)
+error: `none` isn't int
+help: only an optional can be `none`: declare it `int?`
+(no other errors)

@@ -183,6 +183,8 @@ impl Gen<'_> {
                 self.line("} else {");
                 let ok = match &value.ty {
                     Ty::Opt(_) => self.retain_if_needed(ty, &format!("({}).v", v.c)),
+                    // `none` for an error makes the value an optional.
+                    Ty::Fail(ok, _) if matches!(ty, Ty::Opt(t) if t == ok) => self.opt_some(ty, &format!("{}.u.ok", v.c)),
                     _ => format!("{}.u.ok", v.c),
                 };
                 self.line(format!("    {r} = {ok};"));

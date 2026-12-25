@@ -961,7 +961,7 @@ f64 fc_arr_sum_float(const FcArr *a) {
     /* Neumaier compensated summation: order-independent to within rounding. */
     f64 s = 0, c = 0;
     for (usize i = 0; i < a->len; i++) fc_sum_float_step(&s, &c, ((const f64 *)a->data)[i]);
-    return s + c;
+    return fc_sum_float_end(s, c);
 }
 
 /* ---------------------------------------------------------------- errors */

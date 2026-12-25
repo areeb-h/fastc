@@ -27,6 +27,9 @@ pub(crate) struct TxScope {
     /// the connection.
     pub path: Vec<String>,
     pub kind: TransactionKind,
+    /// How many blocks on the same connection enclose it: 0 begins a
+    /// transaction, more a savepoint in it.
+    pub depth: u32,
     /// The block's own handle, `tx` in `transaction db as tx`.
     pub handle: LocalId,
     /// Its `lock_timeout` and `statement_timeout` (ADR 0084 PG3c).
@@ -43,6 +46,11 @@ impl FnCx {
     /// The kind of the innermost transaction block, lambdas included.
     pub(crate) fn transaction_kind(&self) -> Option<TransactionKind> {
         self.transactions.last().map(|t| t.kind)
+    }
+
+    /// The innermost transaction block's depth, 0 outside one.
+    pub(crate) fn transaction_depth(&self) -> u32 {
+        self.transactions.last().map_or(0, |t| t.depth)
     }
 
     /// The `lock_timeout` and `statement_timeout`, in milliseconds, a
@@ -88,7 +96,9 @@ impl Checker<'_> {
         // that transaction. PostgreSQL sets the isolation once, at BEGIN,
         // so a savepoint can't be stronger or read-only: refused rather
         // than run weaker than written.
-        let enclosing = root_local(&h).and_then(|l| cx.transactions.iter().rev().find(|t| t.handle == l)).map(|t| t.kind);
+        let enclosing = root_local(&h).and_then(|l| cx.transactions.iter().rev().find(|t| t.handle == l)).map(|t| (t.kind, t.depth));
+        let depth = enclosing.map_or(0, |(_, d)| d + 1);
+        let enclosing = enclosing.map(|(k, _)| k);
         if let Some(outer) = enclosing.filter(|o| engine == "postgres" && kind != TransactionKind::Write && kind != *o) {
             self.err(e.span, format!("`transaction {}` is nested in a `transaction{}{}` block on the same connection, so it would be a savepoint at the outer block's isolation",
                 kind.words(), if outer.words().is_empty() { "" } else { " " }, outer.words()),
@@ -103,7 +113,7 @@ impl Checker<'_> {
         let first = cx.locals.len();
         cx.scopes.push(Vec::new());
         let handle_local = self.declare(cx, name, name_span, db_ty.clone(), LocalKind::Var, false);
-        cx.transactions.push(TxScope { lambdas: cx.lambdas.len(), outer: root_local(&h), path: ast_path(handle).unwrap_or_default(), kind, handle: handle_local, limits });
+        cx.transactions.push(TxScope { lambdas: cx.lambdas.len(), outer: root_local(&h), path: ast_path(handle).unwrap_or_default(), kind, depth, handle: handle_local, limits });
         cx.lambda_errs.push(Some(LambdaErrs { errs: begin_errs.clone(), open: true }));
         let loops = std::mem::replace(&mut cx.loops, 0);
 

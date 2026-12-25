@@ -155,7 +155,7 @@ pub struct EmitOptions {
 /// a shim may read them.
 fn prelude(prog: &HProgram, options: EmitOptions) -> String {
     let defaults = if prog.shims.is_empty() { "" } else { options.log_defaults };
-    format!("{defaults}{}", extern_call::extern_prelude(prog))
+    extern_call::extern_prelude(prog, defaults)
 }
 
 pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) -> String {

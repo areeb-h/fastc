@@ -788,6 +788,9 @@ static inline void fc_sum_float_step(f64 *s, f64 *c, f64 x) {
     else *c += (x - t) + *s;
     *s = t;
 }
+/* Its result. Once the sum is infinite or NaN, the correction is NaN and
+ * says nothing: the sum alone is the answer, as adding in order gives. */
+static inline f64 fc_sum_float_end(f64 s, f64 c) { return isfinite(s) ? s + c : s; }
 static inline FcStr *fc_str_moved(FcStr **v) { FcStr *p = *v; *v = NULL; return p; }
 static inline FcArr *fc_arr_moved(FcArr **v) { FcArr *p = *v; *v = NULL; return p; }
 static inline FcMap *fc_map_moved(FcMap **v) { FcMap *p = *v; *v = NULL; return p; }

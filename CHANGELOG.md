@@ -2,8 +2,42 @@
 
 ## Unreleased
 
+### Security
+
+- std.http refuses an HTTP/1.1 request without a `Host` header, and any
+  request with two (400, RFC 9112 section 3.2): a proxy in front and the
+  program could each act on another host.
+- std.auth's `unsign` cuts what it is given in at most three parts; text
+  of many dots made a string for each before it was refused.
+
+### Changed
+
+- A client that sends HTTP/1.1 requests by hand must send `Host`.
+
 ### Fixed
 
+- `[float].sum()` past the largest float is an infinity; it was NaN, for
+  an array and for a pipeline run as one loop.
+- std.http reads every `Connection` header, not the first alone: `close`
+  in any of them closes.
+- A project with a `[log]` table builds again when it uses `std.par`,
+  std.sqlite or another module with C of its own: the log defaults were
+  written before the lines the driver reads, so the thread pool and the
+  library weren't linked.
+- `x: T? = f() catch none` is accepted: the error becomes `none`, in a
+  `catch e =>`, a `catch e { … }` block, and an `if` or `match` handler
+  too. A `transaction` block's value is checked against the type written
+  for it: `s: str = transaction … { … ; "" } catch …` was refused.
+- A test's `assert a.balance == 5` may read a field of a record that
+  isn't written in logs, like one with `visible:` rules; a value that
+  isn't written in logs itself, like a `Secret`, is still refused.
+  Elsewhere the message talks of an `assert`, not of a log line.
+- `fastc explain layout`, `resources` and `sql` read a library module,
+  one with exports and no `main`; `layout` writes a generic type's
+  arguments (`Secret[str]`); `sql` says a nested `transaction` block
+  begins with `SAVEPOINT`, where it said `BEGIN IMMEDIATE`.
+- The help for `push_be` and `write_be` of a layout record says how to
+  write its fields; it showed a read.
 - `decode` refuses a JSON number past the largest `float`, like `1e400`,
   as out of range. It gave an infinity, which `encode` then refused, so a
   route answering what it was sent gave 500 instead of 400. Forms and

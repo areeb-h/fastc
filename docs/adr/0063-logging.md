@@ -608,3 +608,16 @@ writes the name. Tests: goldens `fail_main_unshown` and
 `fail_main_unlogged`;
 `an_error_leaving_a_test_or_main_is_named_when_it_cant_be_shown` in
 `crates/cli/tests/testing.rs`.
+
+### What an `assert` in a test may read (2026-12-25)
+
+`assert a.balance == 5` becomes a panic whose message holds `a.balance`,
+so section 9's rule refused it when `a`'s type isn't `Log`, one with
+`visible:` rules for example, and the help spoke of a log line. In a
+`test` block the message goes to who runs the tests, on data the test
+made, so there the value's own type decides: a `str` or an `int` read
+out of such a record is shown, a `Secret` or another value that isn't
+`Log` is refused as before. In every other function, an `assert` there
+included, the rule is unchanged, and the help names the panic or
+`assert`. Test: `assert_reads_parts_of_records_left_out_of_logs` in
+`crates/cli/tests/testing.rs`.

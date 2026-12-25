@@ -109,7 +109,7 @@ impl Checker<'_> {
             self.type_params.clear();
             self.unused_type_params(t, &variants);
             self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(), function: false, entries: None,
-                template: !t.generics.is_empty() || self.type_iface[id], copy_of: None, layout: None, show: None, ordered: false });
+                template: !t.generics.is_empty() || self.type_iface[id], copy_of: None, args: Vec::new(), layout: None, show: None, ordered: false });
             if let ast::TypeBody::Interface(fs) = &t.body {
                 self.declare_interface(id, &t.name, fs, 0);
             }
@@ -593,7 +593,7 @@ impl Checker<'_> {
             self.type_params.clear();
             self.unused_type_params(t, &variants);
             self.types.push(HType { name: self.type_names[id].clone(), c: self.type_c[id].clone(),
-                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(), function: false, entries: None, template: !t.generics.is_empty() || self.type_iface[id], copy_of: None, layout: None, show: None, ordered: false });
+                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(), function: false, entries: None, template: !t.generics.is_empty() || self.type_iface[id], copy_of: None, args: Vec::new(), layout: None, show: None, ordered: false });
             if let ast::TypeBody::Interface(fs) = &t.body {
                 self.declare_interface(id, &t.name, fs, module);
             }

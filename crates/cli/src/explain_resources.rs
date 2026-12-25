@@ -72,7 +72,20 @@ fn checked(file: &str) -> Result<Checked, i32> {
     let (path, src) = crate::read_source(file)?;
     let parsed = fastc_syntax::parser::parse_module(&src);
     if crate::has_modules(&parsed) {
-        let (prog, c, own) = crate::module_cli::automatic_explained(&path, &src, parsed).expect("module entry")?;
+        // A library module is explained as a program that does nothing
+        // with it: an empty `main` after its last line, left out below.
+        let library = parsed.2.is_empty() && !crate::module_cli::needs_main(&path, &parsed);
+        let (whole, parsed) = if library {
+            let whole = format!("{src}\nfn main() {{\n}}\n");
+            let parsed = fastc_syntax::parser::parse_module(&whole);
+            (whole, parsed)
+        } else {
+            (src.clone(), parsed)
+        };
+        let (prog, c, mut own) = crate::module_cli::automatic_explained(&path, &whole, parsed).expect("module entry")?;
+        if library {
+            own[prog.main] = false;
+        }
         return Ok((path, src, prog, c, own));
     }
     let sf = fastc_syntax::SourceFile::new(path.clone(), src.clone());

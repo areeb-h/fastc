@@ -40,6 +40,13 @@ Held until the owner takes the hold off, in this order:
 | Decimals past 38 digits; in path parameters and arrays of query parameters | ADR 0086 DE2; the rest undecided | Not built |
 | Exact `split` and `allocate`, minor units | ADR 0086 Revision 2 | Proposed |
 | Shrinking a failed property test's input | ADR 0101 P2 | Not built |
+| A `transaction` in a function called from inside another block (a savepoint of its own), its errors caught by the caller; refused today (`transaction.caught_statement`) | ADR 0084; needs a revision: the checker must see that the callee's block undoes what failed | Not built; write the nested block where it is called |
+| std's own C functions (`std.crypto`'s `same`, `sha256`) called inside a `region`; refused today, as C may keep what it is given | ADR 0067 O5; needs a declaration that a C function keeps nothing, and a security review | Not built; call them outside the region |
+| Secrets wiped from memory when freed (`Secret[T]`, std.auth's derived keys, their base64 text). Today only std.crypto's own buffers are wiped, as [ADR 0061](adr/0061-authorization.md) says | A later ADR (`SecureBytes`): every copy, growth and early exit must be covered | Not built |
+| TLS and mutual TLS in std.http; until then a proxy ends TLS | None yet | Not built |
+| Authenticated encryption, SHA-3 and constant-time selection in std.crypto | None yet; needs an independent review | Not built |
+| `i128`, `u128`, `f32`, arrays of a fixed size, generic operators | [numerical-computation-roadmap.md](numerical-computation-roadmap.md) for the numeric types; the rest undecided | Not built |
+| Files read and written in parts | [standard-library-roadmap.md](standard-library-roadmap.md) | Not built |
 | Units and dimensions: money by currency, quantities by unit | None yet; money is row 9.3 of [next-batches.md](next-batches.md) | Idea; needs an ADR |
 | A double-entry ledger package, replay and audit | Rows 9.6 to 9.8 | Not built |
 | Function contracts | ADR 0128 | Proposed |

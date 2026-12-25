@@ -110,6 +110,9 @@ fn main() {
     }
     transaction snapshot db as tx lock_timeout 2s {
         _d = tx.run(sql { DELETE FROM books WHERE year < 1900 })?
+        transaction tx as sp {
+            _e = sp.run(sql { DELETE FROM books WHERE year < 1800 })?
+        }
     } catch _ {
         return
     }
@@ -137,6 +140,9 @@ fn main() {
     // A block's form, and what the engine runs for it (ADR 0084 Revision 2):
     // SQLite has one writer, so `snapshot` begins as `transaction` does.
     assert!(t.contains("  in a `transaction snapshot` block, begun with BEGIN IMMEDIATE"), "{t}");
+    // A nested block is a savepoint.
+    assert!(t.contains(" block, begun with SAVEPOINT fastc_1"), "{t}");
+    assert!(j.contains("\"isolation\":\"SAVEPOINT fastc_1\""), "{j}");
     // Its `lock_timeout` (ADR 0084 PG3c), SQLite's busy timeout there.
     assert!(t.contains("  limits: lock_timeout 2000ms (until the block ends)"), "{t}");
     assert!(j.contains("\"transaction\":\"snapshot\",\"isolation\":\"BEGIN IMMEDIATE\",\"locks\":[],\"lock_timeout_ms\":2000,\"statement_timeout_ms\":null,\"text\":\"DELETE"), "{j}");

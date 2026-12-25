@@ -675,3 +675,24 @@ test "lone" {
         }
     }
 }
+
+/// An `assert` in a test may read a part of a record that isn't written
+/// in logs; a value that isn't written in logs itself is still refused.
+#[test]
+fn assert_reads_parts_of_records_left_out_of_logs() {
+    let dir = std::env::temp_dir().join(format!("fastc-assert-parts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let head = "import std.auth.{new_key}\nimport std.secret.{Secret}\n\ntype V(id: int)\n\ntype A(id: int, balance: int) json(visible: [balance: mine])\n\ntype K(key: Secret[[byte]])\n\nfn mine(v: V, a: A) -> bool = v.id == a.id\n\n";
+    let run = |body: &str| {
+        std::fs::write(dir.join("t.fc"), format!("{head}{body}")).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(&dir).args(["test", "t.fc"]).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let (ok, text) = run("test \"parts\" {\n    a = A(1, 5)\n    assert a.balance == 5\n    assert a.balance == 6\n}\n");
+    assert!(!ok && text.contains("left:  5") && text.contains("right: 6"), "{text}");
+    let (ok, text) = run("test \"key\" {\n    k = K(new_key())\n    panic(\"{k.key}\")\n}\n");
+    assert!(!ok && text.contains("isn't written in logs"), "{text}");
+    let (ok, text) = run("fn check(a: A) {\n    assert a.balance == 5\n}\n\ntest \"outside\" {\n    check(A(1, 5))\n}\n");
+    assert!(!ok && text.contains("so a panic's or an `assert`'s message takes nothing out of it"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

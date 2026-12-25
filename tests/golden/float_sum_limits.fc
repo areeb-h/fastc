@@ -1,0 +1,10 @@
+# Summing floats past the largest: an infinity, not a NaN, from an array
+# and from a pipeline run as one loop. Rounding errors are corrected.
+fn main() {
+    big = 1e308
+    inf = big * 10.0
+    print([inf, 1.0].sum(), [1.0, -inf].sum(), [big, big].sum())
+    print([1.0, inf].map(x => x * 2.0).sum(), [big, big].map(x => x + 1.0).sum())
+    print([inf, -inf].sum() == [inf, -inf].sum(), [0.0].filter(it > 1.0).sum())
+    print([1e16, 1.0, 1.0, 1.0, 1.0, -1e16].sum())
+}

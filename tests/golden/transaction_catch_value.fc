@@ -1,0 +1,26 @@
+# A `transaction` block's value, and its `catch` block's, where a type
+# is written.
+import std.sql.{SqlError}
+import std.sqlite.{open, Db}
+
+type Bad(why: str)
+
+fn go(db: Db, bad: bool) -> str fails Bad | SqlError {
+    outcome: str = transaction db as _tx {
+        if bad {
+            fail Bad("no")
+        }
+        ""
+    } catch e {
+        match e {
+            Bad(why) => why
+            _ => fail e
+        }
+    }
+    outcome
+}
+
+fn main() fails Bad | SqlError {
+    db = open(":memory:")?
+    print("[{go(db, true)?}] [{go(db, false)?}]")
+}

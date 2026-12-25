@@ -1,0 +1,38 @@
+# `x: T? = f() catch none`: an error becomes `none`.
+type E(n: int)
+
+fn f(n: int) -> int fails E {
+    if n > 0 {
+        return n
+    }
+    fail E(n)
+}
+
+fn name(n: int) -> str fails E {
+    if n > 0 {
+        return "n{n}"
+    }
+    fail E(n)
+}
+
+fn found(n: int) -> str? = name(n) catch none
+
+fn main() {
+    a: int? = f(1) catch none
+    b: int? = f(0) catch none
+    c: int? = f(0) catch _ => none
+    d: int? = f(0) catch e {
+        print(e)
+        none
+    }
+    # A handler that gives the value itself still does.
+    x: int? = f(0) catch 7
+    # `none` for some errors, a value for others.
+    y: int? = f(0) catch e => match e {
+        E(n) if n > 5 => none
+        E(n) => n + 40
+    }
+    z: int? = f(-9) catch e => if e.n < 0 then none else 1
+    print(a, b, c, d, x, y, z)
+    print(found(1), found(0))
+}

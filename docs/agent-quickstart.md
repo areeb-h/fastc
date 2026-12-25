@@ -1231,7 +1231,7 @@ Record layouts and byte order (ADR 0069, experimental, `fastc examples wav-heade
 - On `[byte]` (and slices of one): `data.read_le(u32, at)` and `data.read_be(T, at)` give a value; on a `mut` binding, `data.write_le(at, value)` and `write_be` overwrite in place, and `data.push_le(value)` and `push_be` append. `T` is `i16`, `u16`, `i32`, `u32`, `int` (8 bytes), `u64` or `float` (8 bytes); a single byte is `data[i]`. `Block[byte]` has the reads and writes, not the pushes.
 - A layout record is read and written with the `_le` methods: its fields in its layout, each little-endian, padding written as zeros; a `bool` reads as true for any byte but 0. `read_be` of a record is refused: read a big-endian format's fields one at a time. `memory.size(Header)` (from `std.memory`) is its size in bytes, a constant.
 - Out of range panics, with one check per value: `index 6 out of bounds (count 6)`, naming the first byte past the end.
-- `fastc explain layout FILE [Type] [--json]` prints each record's fields with offset, size and padding; records without a layout say "compiler's choice (not a contract)". The generated C asserts the C compiler agrees with every offset.
+- `fastc explain layout FILE [Type] [--json]` (FILE may be a library module, for `explain resources` and `sql` too) prints each record's fields with offset, size and padding; records without a layout say "compiler's choice (not a contract)". The generated C asserts the C compiler agrees with every offset.
 
 ## Built-in API discovery (experimental)
 `fastc docs std.MODULE --json` lists a std module's exports, overloads included, each with its signature and the
@@ -1264,6 +1264,7 @@ A `catch` handler is a value, a jump (`return …`, `continue`, `break`,
 and runs the block when the call fails; the block leaves (`return`, `fail`,
 `break`, `continue`) or ends with the value, as a `{ … }` match arm does. As a statement, whose value
 nothing reads, the block is plain statements: `save(x) catch e { eprint("{e}") }` (ADR 0094).
+Where an optional is expected, the handler may give `none`: `n: int? = parse(t) catch none`.
 `catch _ { … }` when the error isn't used:
 
 ```fastc

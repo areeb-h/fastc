@@ -1,0 +1,9 @@
+type H(a: u32, b: u16) layout(packed)
+
+fn main() {
+    mut out: [byte] = []
+    out.push_be(H(1, 2))
+    out.write_be(0, H(1, 2))
+    h = out.read_be(H, 0)
+    print(h.a)
+}

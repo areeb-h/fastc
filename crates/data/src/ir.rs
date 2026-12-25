@@ -113,6 +113,9 @@ pub struct Statement {
     pub cardinality: Option<Cardinality>,
     pub effect: Effect,
     pub transaction: Option<TransactionKind>,
+    /// How deep that block is nested on its connection: 0 begins the
+    /// transaction, more is a savepoint in it.
+    pub savepoint: u32,
     /// The row locks it takes (ADR 0084 Revision 2), as written.
     pub locks: Vec<crate::shape::Lock>,
     /// The `lock_timeout` and `statement_timeout` its `transaction`

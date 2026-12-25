@@ -44,23 +44,28 @@ fn response(c: Conn) -> str {
 fn main() {
     print(verdict("GET /x?y=1&z HTTP/1.1\r\nHost:  a.test \r\nX-Two: b\r\n\r\n"))
     print(verdict("POST /p HTTP/1.0\r\nContent-Length: 5\r\n\r\nhelloGET"))
-    print(verdict("\r\n\r\nGET / HTTP/1.1\r\n\r\n"))
+    print(verdict("\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n"))
     print(verdict("GET / HTTP/1.1\r\nHost: a\r\n"))
-    print(verdict("POST / HTTP/1.1\r\nContent-Length: 9\r\n\r\nhalf"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 9\r\n\r\nhalf"))
     print(verdict("GET / HTTP/1.1\nHost: a\r\n\r\n"))
     print(verdict("GET / HTTP/1.1\r\nHost: a\r\n  folded\r\n\r\n"))
     print(verdict("GET / HTTP/1.1\r\nHost : a\r\n\r\n"))
     print(verdict("GET / HTTP/2\r\n\r\n"))
-    print(verdict("GET * HTTP/1.1\r\n\r\n"))
-    print(verdict("GET /a b HTTP/1.1\r\n\r\n"))
-    print(verdict("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"))
-    print(verdict("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n"))
-    print(verdict("POST / HTTP/1.1\r\nContent-Length: +3\r\n\r\nabc"))
-    print(verdict("POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd"))
-    print(verdict("POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc"))
-    print(verdict("POST / HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n"))
+    print(verdict("GET * HTTP/1.1\r\nHost: a\r\n\r\n"))
+    print(verdict("GET /a b HTTP/1.1\r\nHost: a\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: +3\r\n\r\nabc"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2000000\r\n\r\n"))
     print(verdict("GET / HTTP/1.1\r\nX: {"a".repeat(17000)}"))
     print(verdict("GET / HTTP/1.1\r\n{"X: 1\r\n".repeat(101)}\r\n"))
+    # One Host, always in HTTP/1.1 (RFC 9112 section 3.2).
+    print(verdict("GET / HTTP/1.1\r\n\r\n"))
+    print(verdict("GET / HTTP/1.0\r\n\r\n"))
+    print(verdict("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n"))
+    print(verdict("GET / HTTP/1.1\r\nHost: a\r\nhost: a\r\n\r\n"))
     bad: [byte] = [71, 69, 84, 32, 47, 255, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10, 13, 10]
     print(match parse(bad) {
         Invalid(status) => "invalid {status}"
@@ -72,7 +77,7 @@ fn main() {
     # Two pipelined requests on one connection, kept alive.
     a = client(
         at,
-        "GET /hello HTTP/1.1\r\nHost: a.test\r\n\r\nPOST /echo HTTP/1.1\r\nContent-Length: 4\r\n\r\nping"
+        "GET /hello HTTP/1.1\r\nHost: a.test\r\n\r\nPOST /echo HTTP/1.1\r\nHost: a.test\r\nContent-Length: 4\r\n\r\nping"
     )
     b = client(at, "HEAD /hello HTTP/1.1\r\nHost: b.test\r\nConnection: close\r\n\r\n")
     c = client(at, "NONSENSE\r\n\r\n")
