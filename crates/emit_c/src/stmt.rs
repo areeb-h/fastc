@@ -583,7 +583,7 @@ impl Gen<'_> {
                 let name = self.names[*local].clone();
                 let e = if self.counted.contains(local) {
                     // The loop's guard showed it can't overflow.
-                    format!("{name} + {}", v.c)
+                    format!("FC_RANGE_ADD({name}, {}, FC_LOC)", v.c)
                 } else {
                     arith(*op, &self.local_tys[*local], &value.ty, &name, &v.c)
                 };

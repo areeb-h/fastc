@@ -681,7 +681,9 @@ fn range_proven_pipeline_reference() {
     let fused = &first[..finish];
     assert!(fused.trim_end().ends_with("else"), "missing capacity fallback");
     let fallback = first[finish..].split("/* fused integer pipeline */").next().unwrap();
-    assert!(fused.contains("((int64_t)((int32_t)"), "{fused}");
+    // Proven 32-bit arithmetic (checked.h), only in the fused arm.
+    let narrow = |c: &str| ["FC_RANGE_ADD32(", "FC_RANGE_SUB32(", "FC_RANGE_MUL32("].iter().any(|m| c.contains(m));
+    assert!(narrow(fused), "{fused}");
     assert!(!fused.contains("fc_mul("), "{fused}");
     assert!(fused.contains("fc_add("), "reduction must remain checked: {fused}");
     assert!(fallback.contains("fc_mul("), "{fallback}");
