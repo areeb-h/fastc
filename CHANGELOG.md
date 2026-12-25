@@ -2,28 +2,66 @@
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-25
+
 ### Security
 
-- std.http refuses an HTTP/1.1 request without a `Host` header, and any
-  request with two or with one that can't be a host, like `a/b@c` (400,
-  RFC 9112 section 3.2): a proxy in front and the program could each act
-  on another host.
+- Compiler- and runtime-enforced `Secret[T]` zeroization: `Secret[T]`
+  and any record, sum, optional, tuple, error set or closure holding one
+  wipes stack slots, by-value parameters, temporaries, borrowed bindings
+  and resumable task frames via an un-eliminable `fc_wipe` barrier, and
+  tracks heap allocations so drop, resize, COW clone, slicing, `region`
+  exit and task cancellation erase secret memory before release. Debug
+  builds (`--debug`) assert zero live secret allocations at exit, and
+  failing `assert` comparisons touching a `Secret[T]` (including through
+  `.reveal()`) redact the secret side instead of printing its value.
+  Derived subkeys in `std.auth` and `std.action` are wrapped in
+  `Secret[[byte]]`, and `std.process.env_secret` wraps raw environment
+  bytes in `Secret` before UTF-8 decoding. Browser/WASM builds wipe
+  linear memory with volatile byte stores (WASM value stack and JS host
+  copies remain outside it).
+- `std.auth` hardens `sign` expiry addition with 64-bit saturation,
+  validates `unsign` tag length before HMAC, caps `phc` input at 256
+  bytes before splitting on `$` or `,`, and wraps `key_of` decoded bytes
+  in `Secret` before checking length so rejected short keys are wiped.
+- `std.http` streams file responses without buffering whole files,
+  counts file-sending descriptors against connection limits, defaults
+  `http.redirect` to same-site paths unless `external: true` is passed,
+  and refuses HTTP/1.1 requests without a valid single `Host` header
+  (400, RFC 9112 section 3.2).
+- `std.postgres` decides its target before connecting, refuses service
+  files, and no longer treats `localhost.` or `127.1` as local.
+- Raw Unicode bidirectional control characters in source are refused
+  (write them with `\u{…}`). `sleep` is refused inside `transaction`
+  blocks and functions containing a `region`. Every manifest reader
+  (including `fastc test DIR`, `fastc add` and the LSP) enforces the
+  manifest trust rule and refuses manifests writable by other users.
 - `assert load().email == "x"` follows the rule for what a panic may
   show: with a call in it, a field its type keeps from logs was printed.
   So do an `assert`'s own message, `assert ok, "bad {p.value}"`, and a
   message that is only a field, `panic(p.value)`.
   An `assert` inside a side of another no longer takes its names, which
   refused valid programs with "`_assert_left` is immutable".
-- std.auth's `unsign` cuts what it is given in at most three parts; text
-  of many dots made a string for each before it was refused.
+- `std.auth`'s `unsign` cuts what it is given in at most three parts;
+  text of many dots made a string for each before it was refused.
 
 ### Changed
 
+- On a file response, `res.body` is empty; read the whole file with
+  `res.body_bytes()`.
+- `http.redirect` allows same-site paths only unless the caller passes
+  `external: true`.
 - A client that sends HTTP/1.1 requests by hand must send `Host`.
 - Spreading a record into another type, `Row(...view)`, is refused when
   it takes a field with a `visible:` rule and `Row` has no rule for it:
   the rule was dropped without a word. Give `Row` a rule, or write the
   field out where showing it is meant.
+- `.copy()` now accepts `opaque` types (including `Secret[T]`), while
+  refusing handles, blocks and function values even through generic type
+  arguments.
+- `write_le`, `write_be`, `push_le` and `push_be` now accept any mutable
+  place (`packet.data`, `rows[i]`), evaluating indices first and
+  preserving copy-on-write uniqueness on nested shared arrays.
 
 ### Fixed
 

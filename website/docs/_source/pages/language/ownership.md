@@ -64,7 +64,7 @@ Each optimization can be turned off to compare (`FASTC_OWNERSHIP_BORROW=0`, `FAS
 
 `region name { … }` is a statement (Preview): every value made while it runs, in the block or the functions it calls, comes from the region's memory and is freed at once when the block ends, by any path. Counts are still kept, for copy-on-write; what goes away is the allocator call and the free for each value.
 
-- Values that need no freeing (`int`, `float`, `bool`, records of scalars) leave freely. `value.copy()` takes anything else out: a deep copy, made outside the region.
+- Values that need no freeing (`int`, `float`, `bool`, records of scalars) leave freely. `value.copy()` takes anything else out: a deep copy made outside the region (including `opaque` records and `Secret[T]`, while refusing handles, blocks and function values even through generic type arguments).
 - Refused, at the region's name with the line: changing a binding declared before the region whose type needs freeing (unless the value is exactly `….copy()`), `return v` of such a value (write `return v.copy()`), failing with an error that needs freeing, passing such a value to C or to a function that keeps it, and any call that may suspend.
 - Debug builds give each value in a region its own block, so AddressSanitizer reports a use after the region.
 

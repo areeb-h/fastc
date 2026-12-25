@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.18.0 (with Fastc 0.3.0)
+
+- Packaged with Fastc 0.3.0 (exact decimals, property tests, compiler-enforced
+  `Secret[T]` zeroization, and security hardening).
 - Highlights the `decimal` type and `1.25d` literals (ADR 0086,
   experimental).
 - The `testproperty` snippet writes a property test, a test with

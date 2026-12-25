@@ -44,6 +44,6 @@ The generated C asserts that the C compiler agrees with every offset. A record w
 On `[byte]` (and slices of one):
 
 - `data.read_le(u32, at)` and `data.read_be(T, at)` give a value;
-- on a `mut` binding, `data.write_le(at, value)` and `write_be` overwrite in place, and `data.push_le(value)` and `push_be` append.
+- on any place of a `mut` binding (`data`, `packet.data`, `rows[i]`), `write_le(at, value)` and `write_be` overwrite in place (copying first if the array is shared), and `push_le(value)` and `push_be` append.
 
 `T` is `i16`, `u16`, `i32`, `u32`, `int` (8 bytes), `u64` or `float` (8 bytes); a single byte is `data[i]`. A layout record is read and written with the `_le` methods, its fields in its layout, each little-endian, padding written as zeros. `Block[byte]` has the reads and writes, not the pushes. Out of range panics, naming the first byte past the end.
