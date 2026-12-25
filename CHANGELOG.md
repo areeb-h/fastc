@@ -13,6 +13,10 @@
 ### Changed
 
 - A client that sends HTTP/1.1 requests by hand must send `Host`.
+- Spreading a record into another type, `Row(...view)`, is refused when
+  it takes a field with a `visible:` rule and `Row` has no rule for it:
+  the rule was dropped without a word. Give `Row` a rule, or write the
+  field out where showing it is meant.
 
 ### Fixed
 

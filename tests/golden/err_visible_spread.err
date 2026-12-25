@@ -1,0 +1,7 @@
+error: `email` of View has a `visible:` rule, and Exposed has none for it: the spread would drop it
+help: give Exposed a rule, `json(visible: [email: …])`, or, where showing it is meant, write it out: `Exposed(...u, email: u.email)`
+error: `email` of View has a `visible:` rule, and Other has none for it: the spread would drop it
+help: give Other a rule, `json(visible: [email: …])`, or, where showing it is meant, write it out: `Other(...u, email: u.email)`
+error: `email` of View has a `visible:` rule, and Box has none for it: the spread would drop it
+help: give Box a rule, `json(visible: [email: …])`, or, where showing it is meant, write it out: `Box(...u, email: u.email)`
+(no other errors)

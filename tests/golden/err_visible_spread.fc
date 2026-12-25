@@ -1,0 +1,21 @@
+type Viewer(id: int)
+
+type View(id: int, email: str, note: str) json(visible: [email: mine])
+
+fn mine(v: Viewer, u: View) -> bool = v.id == u.id
+
+type Exposed(id: int, email: str)
+
+type Other(id: int, email: str) json(visible: [id: any])
+
+fn any(v: Viewer) -> bool = v.id > 0
+
+type Box[T](id: int, email: T)
+
+fn main() {
+    u = View(id: 2, email: "a@x", note: "n")
+    print(Exposed(...u).id)
+    print(Other(...u).id)
+    b: Box[str] = Box(...u)
+    print(b.id)
+}

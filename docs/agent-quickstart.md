@@ -551,7 +551,8 @@ fields) and `deny_unknown` (decoding refuses other keys); the clause may start o
 indented. `visible: [email: owner_or_admin]` (ADR 0061) names a function per field, `fn(v: Viewer) ->
 bool` or `fn(v: Viewer, u: UserView) -> bool`; such a type, or one holding it, is sent as
 `json(200, view, viewer: v)` or `encode(view, viewer: v)` (an error without), a refused field left out
-and unknown to `only:`; a data handler sends it with its state as the viewer. `writable: [role: admin]`
+and unknown to `only:`; a spread into another type takes such a field only when that type has a rule for
+it (write it out, `Row(...u, email: u.email)`, to show it); a data handler sends it with its state as the viewer. `writable: [role: admin]`
 on a body's type answers 403 when the body sets `role` (even to `null`) and the rule, `fn(v: Viewer) ->
 bool`, refuses the handler's state; outside a route, `decode(text, viewer: v)` fails with std.json's
 `NotWritable(field)`. `json(200, view, only: fields)` with a
