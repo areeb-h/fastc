@@ -14,7 +14,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="../assets/docs.css?v=a607710fc6ec">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=f207694a5987" defer></script>
+<script src="../assets/docs.js?v=7ea1888c5afc" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -218,7 +218,7 @@ busy 42</code></pre></div></div>
   at main-error.fc:9</code></pre></div></div>
 <p>An error whose type isn't <code>Show</code> and <code>Log</code> is named by its type instead of written out. In a test, <code>?</code> works the same way: an error fails the test.</p>
 <h2 id="panics"><a class="anchor" href="#panics" aria-hidden="true" tabindex="-1">#</a>Panics</h2>
-<p>A panic stops the program at once, with its location and exit status 101: integer overflow, an index or slice out of range, a missing map key, a failed <code>assert</code>, NaN in an ordering, and <code>panic("message")</code>. Panics aren't caught. Under std.http's <code>serve(routes: …)</code> or <code>serve_workers</code>, a panic in a handler answers that request 500 and its worker process is started again. Recursion too deep ends a release build with <code>panic: stack overflow</code>, exit status 101.</p>
+<p>A panic stops the program at once, with its location and exit status 101: integer overflow, an index or slice out of range, a missing map key, a failed <code>assert</code>, NaN in an ordering, and <code>panic("message")</code>. Panics aren't caught. Under std.http's <code>serve(routes: …)</code> or <code>serve_workers</code>, a panic in a handler answers that request 500 and its worker process is started again, after a wait of up to a second when it keeps crashing. Recursion too deep ends a release build with <code>panic: stack overflow</code>, exit status 101.</p>
 <div class="callout tip" role="note"><p class="callout-title">Errors or panics?</p><p>Fail with an error for anything a caller or a user could cause: bad input, a missing row, a refused request. Panic only for a broken assumption inside your program.</p></div>
     </article>
     <div class="doc-foot"><a class="ext edit" href="https://github.com/areeb-h/fastc/edit/main/website/docs/_source/pages/language/errors.md"><svg aria-hidden="true"><use href="#i-edit"/></svg>Edit this page on GitHub</a><span class="built">Built from fastc 0.2.14 and main</span></div>
