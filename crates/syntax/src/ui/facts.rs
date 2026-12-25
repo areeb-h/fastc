@@ -19,6 +19,7 @@ pub const SECTIONS: &[&str] = &["params", "state", "derived", "events", "fields"
 fn type_text(t: &TypeExpr) -> String {
     match t {
         TypeExpr::Name(n, _) => n.clone(),
+        TypeExpr::Size(n, _) => n.to_string(),
         TypeExpr::Applied(n, args, _) => format!("{n}[{}]", args.iter().map(type_text).collect::<Vec<_>>().join(", ")),
         TypeExpr::Array(t, _) => format!("[{}]", type_text(t)),
         TypeExpr::Opt(t, _) => format!("{}?", type_text(t)),

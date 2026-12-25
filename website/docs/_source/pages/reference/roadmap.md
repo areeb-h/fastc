@@ -10,7 +10,7 @@ Everything on this page is a proposal or planned work. None of it works in fastc
 
 | Topic | State |
 |---|---|
-| Exact decimal arithmetic ([ADR 0086](https://github.com/areeb-h/fastc/blob/main/docs/adr/0086-decimal.md)) | accepted in direction; not implemented |
+| Decimals past 38 digits, and in JSON and SQL ([ADR 0086](https://github.com/areeb-h/fastc/blob/main/docs/adr/0086-decimal.md)) | planned; [decimals up to 38 digits](../language/types.html#exact-decimals) exist |
 | An XML module, `std.xml` | proposed |
 | Format blocks | proposed |
 | Type aliases | proposed |

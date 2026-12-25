@@ -427,7 +427,7 @@ export fn map_key(c: mut C, t: mut Types, key: int, start: int, end: int) {
             start,
             end,
             "{name(t, key)} can't be a map key: {why}",
-            "keys are integers, `str`, `bool`, and tuples and records of those"
+            "keys are integers, decimals, `str`, `bool`, and tuples and records of those"
         )
     }
 }
@@ -462,16 +462,16 @@ export fn missing_bounds(c: C, t: mut Types, ty: int, bits: int) -> int {
 
 export fn bound_help(missing: int) -> str {
     if missing & 2 != 0 {
-        return "ints, floats, strs and tuples of them have an order"
+        return "ints, floats, decimals, strs and tuples of them have an order"
     }
     if missing & 4 != 0 {
-        return "keys are integers, `str`, `bool`, and tuples and records of those"
+        return "keys are integers, decimals, `str`, `bool`, and tuples and records of those"
     }
     if missing & 1 != 0 {
         return "functions and handles can't be compared"
     }
     if missing & 48 != 0 {
-        return "data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions or handles"
+        return "data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions, handles or (so far) decimals"
     }
     if missing & 64 != 0 {
         return "logs take numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps of those; not functions or handles; a type parameter needs the constraint, like `[T: Show + Log]`"
@@ -831,7 +831,7 @@ fn other_help(c: C, nm: str) -> str {
     if k >= 0 {
         return "`{nm}` is a variant of `{c.type_names[k]}`; use that type"
     }
-    mut candidates = ["int", "float", "bool", "str"]
+    mut candidates = ["int", "float", "decimal", "bool", "str"]
     candidates.append(fixed_names())
     candidates.append(c.type_names)
     match near_match(nm, candidates) {

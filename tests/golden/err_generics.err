@@ -10,7 +10,7 @@ help: `T` is used by neither its arguments nor its result, so it is written in t
 error: unknown constraint `Sortable`
 help: the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data`, the operators `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`, and the interfaces you declare
 error: `largest` needs `T` to be Ordered, and Point isn't
-help: ints, floats, strs and tuples of them have an order
+help: ints, floats, decimals, strs and tuples of them have an order
 error: expected int, found str (argument 2 of `same`)
 error: can't tell the element type of `[]`
 help: annotate it, like `mut xs: [int] = []`

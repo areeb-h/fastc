@@ -1,0 +1,52 @@
+# Money without floats: exact decimals (experimental, ADR 0086). `+`, `-`
+# and `*` are exact, and every rounding names its scale and its mode.
+type Line(item: str, price: decimal[18, 2], count: int)
+
+type Invoice(net: decimal[18, 2], tax: decimal[18, 2], total: decimal[18, 2])
+
+const RATE = 0.075d
+
+# `fit` checks that an amount still has at most 18 digits; it panics if not.
+fn invoice(lines: [Line]) -> Invoice {
+    net = lines.map(l => l.price * l.count).sum().fit(18, 2)
+    tax = (net * RATE).round(scale: 2, mode: HalfEven).fit(18, 2)
+    Invoice(net, tax, (net + tax).fit(18, 2))
+}
+
+# Text from outside: `none` for more than 2 digits after the point, too
+# many digits, an exponent or anything that isn't a number. Never rounded.
+fn amount(text: str) -> decimal[18, 2]? = text.to_decimal(18, 2)
+
+# A bill in equal shares; the first person pays what rounding down left.
+fn shares(total: decimal[18, 2], people: int) -> [decimal[18, 2]] {
+    each = total.div(people, scale: 2, mode: Down).fit(18, 2)
+    rest = (total - each * people).fit(18, 2)
+    mut parts = [each].repeat(people)
+    parts[0] = (each + rest).fit(18, 2)
+    parts
+}
+
+fn main() {
+    lines = [Line("tea", 4.50, 3), Line("kettle", 136.45, 1)]
+    bill = invoice(lines)
+    print("net {bill.net:>10}")
+    print("tax {bill.tax:>10}")
+    print("due {bill.total:>10}")
+    print(shares(bill.total, 3))
+    print(amount("12.5"), amount("12.505"))
+}
+
+test "tax rounds half to even" {
+    # 0.075 of 3.00 is 0.225, a tie: to the even 0.22.
+    assert invoice([Line("pen", 3, 1)]) == Invoice(3, 0.22, 3.22)
+}
+
+# Checked on 100 generated bills, the largest and negative ones too.
+test "shares add up to the bill" (total: decimal[18, 2], extra: byte) {
+    assert shares(total, extra.to(int) + 1).sum() == total
+}
+
+test "text is exact or refused" {
+    assert amount("007.50") == amount("7.5")
+    assert (amount("7.505") catch -1) == -1
+}

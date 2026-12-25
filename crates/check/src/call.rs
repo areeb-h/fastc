@@ -375,6 +375,13 @@ impl Checker<'_> {
             }
             _ => {}
         }
+        if ufcs.is_none() {
+            let parts: Vec<_> = args.iter().map(|value| decimal::Part { label: None, value })
+                .chain(named.iter().map(|n| decimal::Part { label: Some((n.label, n.span)), value: n.value })).collect();
+            if let Some(result) = self.decimal_method(cx, r.clone(), name, &parts, span) {
+                return result;
+            }
+        }
         if let Some(n) = named.first().filter(|_| ufcs.is_none()) {
             self.err(n.span, format!("`.{name}()` takes its arguments by position"), "names are for functions declared with `fn`");
             for a in args {
@@ -479,7 +486,7 @@ impl Checker<'_> {
             }
             return (HExprKind::Builtin(Builtin::ArrContains, vec![r, x]), Ty::Bool);
         }
-        if (rty.is_integer() || rty == Ty::Float) && matches!(name, "min" | "max") {
+        if (rty.is_integer() || matches!(rty, Ty::Float | Ty::Decimal(_))) && matches!(name, "min" | "max") {
             if args.len() != 1 {
                 self.err(span, format!("`.{name}()` takes the other value"), format!("like `a.{name}(b)`"));
                 return err;
@@ -716,6 +723,7 @@ fn receiver_methods(t: &Ty) -> Vec<&'static str> {
         Ty::Str => text::text_methods(t).to_vec(),
         Ty::Int => vec!["abs", "max", "min", "to", "to_float", "wrap", "wrapping_add", "wrapping_mul", "wrapping_neg", "wrapping_sub"],
         Ty::Fixed(_) => vec!["max", "min", "to", "to_float", "wrap", "wrapping_add", "wrapping_mul", "wrapping_neg", "wrapping_sub"],
+        Ty::Decimal(_) => vec!["abs", "checked_div", "checked_fit", "div", "fit", "max", "min", "round", "to_float", "units"],
         Ty::Float => vec!["abs", "ceil", "floor", "max", "min", "round", "sqrt", "to_int", "trunc"],
         _ => vec![],
     }

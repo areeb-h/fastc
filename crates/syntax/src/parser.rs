@@ -178,7 +178,7 @@ impl Parser {
     fn describe(tok: &Tok) -> String {
         match tok {
             Tok::Int(_) => "a number".into(),
-            Tok::Float(_) => "a number".into(),
+            Tok::Float(..) => "a number".into(),
             Tok::Byte(_) => "a byte".into(),
             Tok::Str(_) => "a string".into(),
             Tok::Sql(..) => "a `sql` block".into(),
@@ -845,7 +845,12 @@ impl Parser {
             // `Page[int]`: a generic type with its type arguments.
             let mut args = Vec::new();
             while !self.is_sym(Sym::RBracket) {
-                args.push(self.type_or_union()?);
+                if let Tok::Int(n) = *self.peek() {
+                    args.push(TypeExpr::Size(n, self.span()));
+                    self.bump();
+                } else {
+                    args.push(self.type_or_union()?);
+                }
                 if !self.eat_sym(Sym::Comma) {
                     break;
                 }

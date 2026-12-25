@@ -1,0 +1,5 @@
+fn main() {
+    print("before")
+    amount = 149.95d * 1000
+    print(amount.fit(7, 2))
+}

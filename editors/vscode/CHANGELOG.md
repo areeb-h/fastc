@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Highlights the `decimal` type and `1.25d` literals (ADR 0086,
+  experimental).
 - The `testproperty` snippet writes a property test, a test with
   parameters checked on generated arguments (ADR 0101, experimental).
 

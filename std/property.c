@@ -134,6 +134,11 @@ static inline __attribute__((unused)) double fastc_property_float(void) {
     return (unit * 2.0 - 1.0) * scale;
 }
 
+/* How many digits a decimal of at most `most` has, bounded by the size. */
+static inline __attribute__((unused)) int64_t fastc_property_digits(int64_t most) {
+    return fastc_property_draw(1, 1 + (most - 1) * fastc_property_size_now / 100);
+}
+
 /* A length for an array, a string or a map: often 0, at most a fifth of
  * the size and one more, halved for each level it nests past the first,
  * so a type of nested arrays doesn't grow by the power of its depth. */

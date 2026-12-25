@@ -230,6 +230,7 @@
     "number_min_max": "supported",
     "wrapping_arithmetic": "experimental",
     "module_constants": "experimental",
+    "exact_decimals": "experimental",
     "import_aliases": "experimental",
     "typed_lambda_parameters": "experimental",
     "operators_for_user_types": "experimental",

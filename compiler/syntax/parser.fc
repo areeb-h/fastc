@@ -66,6 +66,7 @@ export type N = IntLit
     | Missing
     | TName
     | TApplied
+    | TSize
     | TArray
     | TOpt
     | TTuple
@@ -634,7 +635,13 @@ fn type_inner(src: str, p: mut Parser) -> int fails Stop {
         # `Page[int]`: a generic type with its type arguments.
         mut n = 0
         while kind(p) != RBracket {
-            push(p, type_or_union(src, p)?)
+            if kind(p) == Int {
+                # `18` in `decimal[18, 2]` (ADR 0086).
+                t = bump(p)
+                push(p, leaf(p, TSize, p.toks[t].start, p.toks[t].end, 0, 0, p.toks[t].value))
+            } else {
+                push(p, type_or_union(src, p)?)
+            }
             n += 1
             if not eat(p, Comma) {
                 break
@@ -865,13 +872,9 @@ fn pattern_one(src: str, p: mut Parser) -> int fails Stop {
         return leaf(p, PByte, start, prev_end(p), lo, 0, 0)
     }
     if k == Float {
-        return error(
-            p,
-            start,
-            cur_end(p),
-            "floats can't be matched exactly",
-            "use a guard instead: `x if x < 0.5 => …`"
-        )?
+        e = cur_end(p)
+        what = if src[start..e].ends_with("d") then "decimals can't be patterns" else "floats can't be matched exactly"
+        return error(p, start, e, what, "use a guard instead: `x if x < 0.5 => …`")?
     }
     if k == KwTrue or k == KwFalse {
         bump(p)

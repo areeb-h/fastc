@@ -12,6 +12,7 @@ fn ty(t: &Ty) -> String {
         Ty::Int => "int".into(),
         Ty::Fixed(f) => f.name().into(),
         Ty::Float => "float".into(),
+        Ty::Decimal(d) => d.name(),
         Ty::Bool => "bool".into(),
         Ty::Str => "str".into(),
         Ty::Unit => "unit".into(),
@@ -236,6 +237,7 @@ fn fields(fs: &[(usize, HExpr)]) -> String {
 fn expr(e: &HExpr) -> String {
     let inner = match &e.kind {
         HExprKind::Int(v) => format!("int {v}"),
+        HExprKind::Decimal(v) => format!("decimal {v}"),
         HExprKind::Float(v) => format!("float {}", v.to_bits()),
         HExprKind::Bool(b) => format!("bool {b}"),
         HExprKind::Str(s) => format!("str \"{}\"", esc_str(s)),

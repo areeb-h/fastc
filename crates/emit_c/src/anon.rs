@@ -46,6 +46,7 @@ fn abi_key(t: &Ty) -> String {
             Ty::Bool => out.push('b'),
             Ty::Str => out.push('s'),
             Ty::Unit => out.push('u'),
+            Ty::Decimal(d) => { let _ = write!(out, "d{},{};", d.digits, d.scale); }
             Ty::Fixed(w) => { let _ = write!(out, "w{};", w.name()); }
             Ty::Record(r) | Ty::Sum(r) => {
                 let tag = if matches!(t, Ty::Record(_)) { 'r' } else { 'v' };
@@ -397,7 +398,7 @@ impl Gen<'_> {
         fn direct(g: &Gen<'_>, ty: &Ty, a: &str, b: &str, budget: &mut usize) -> Option<String> {
             *budget = budget.checked_sub(1)?;
             match ty {
-                Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool => Some(format!("({a} == {b})")),
+                Ty::Int | Ty::Fixed(_) | Ty::Decimal(_) | Ty::Float | Ty::Bool => Some(format!("({a} == {b})")),
                 Ty::Record(r) if !r.drop => {
                     let fields = &g.prog.types[r.id].variants[0].fields;
                     if fields.is_empty() { return None; }

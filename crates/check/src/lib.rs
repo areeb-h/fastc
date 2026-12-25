@@ -24,6 +24,7 @@ pub mod ownership;
 pub mod symbolic;
 pub mod semantic;
 pub mod semantic_workspace;
+mod decimal;
 mod periodic_pipeline;
 mod slots;
 mod polynomial;
@@ -550,7 +551,7 @@ impl FnCx {
 }
 
 use fastc_syntax::module_symbols::BUILTIN_FUNCTIONS as BUILTIN_FNS;
-const BUILTIN_TYPES: [&str; 11] = ["int", "float", "bool", "str", "i8", "i16", "i32", "byte", "u16", "u32", "u64"];
+const BUILTIN_TYPES: [&str; 12] = ["int", "float", "decimal", "bool", "str", "i8", "i16", "i32", "byte", "u16", "u32", "u64"];
 
 impl<'a> Checker<'a> {
     /// `main` takes nothing and gives nothing; both checkers say so alike.
@@ -718,7 +719,12 @@ impl<'a> Checker<'a> {
                 }
                 t => Ty::Opt(Box::new(t)),
             },
+            TypeExpr::Applied(name, args, span) if name == "decimal" => self.decimal_type(args, *span),
             TypeExpr::Applied(name, args, span) => self.applied_type(name, args, *span),
+            TypeExpr::Size(n, span) => {
+                self.err(*span, format!("`{n}` isn't a type"), "only `decimal[18, 2]` is written with numbers");
+                Ty::Error
+            }
             TypeExpr::Union(members, span) => {
                 let set = self.error_set(&ast::Fails { errs: members.clone(), span: *span }, &Ty::Unit);
                 if set.len() < members.len() {
@@ -738,6 +744,10 @@ impl<'a> Checker<'a> {
                     Ty::Param(self.type_params.iter().find(|p| p.name == other).cloned().expect("found")),
                 "int" => Ty::Int,
                 "float" => Ty::Float,
+                "decimal" => {
+                    self.err(*span, "`decimal` takes its digits and its scale, two numbers", "like `decimal[18, 2]`: 18 digits, 2 of them after the point");
+                    Ty::Error
+                }
                 "bool" => Ty::Bool,
                 "str" => Ty::Str,
                 other if Fixed::ALL.iter().any(|f| f.name() == other) => Ty::Fixed(*Fixed::ALL.iter().find(|f| f.name() == other).unwrap()),

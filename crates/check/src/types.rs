@@ -129,6 +129,7 @@ impl Checker<'_> {
     fn drops_syntactically(&self, t: &TypeExpr, drop: &[bool]) -> bool {
         match t {
             TypeExpr::Array(..) | TypeExpr::Map(..) => true,
+            TypeExpr::Size(..) => false,
             TypeExpr::Opt(inner, _) => self.drops_syntactically(inner, drop),
             TypeExpr::Tuple(items, _) | TypeExpr::Union(items, _) => items.iter().any(|t| self.drops_syntactically(t, drop)),
             TypeExpr::Applied(n, args, _) => self.type_id_of(n).is_some_and(|id| drop[id]) || args.iter().any(|t| self.drops_syntactically(t, drop)),

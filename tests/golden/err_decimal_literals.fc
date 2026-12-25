@@ -1,0 +1,9 @@
+type Size(d: [7])
+
+fn main() {
+    print(1.5e2d, 123456789012345678901234567890123456789d)
+    match 1.5d {
+        1.5d => print("no")
+        _ => print("yes")
+    }
+}

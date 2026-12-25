@@ -278,6 +278,15 @@ impl Checker<'_> {
                     HStmtKind::PlaceSet { place, value: v }
                 }
             }
+            Some(op) if matches!(slot_ty, Ty::Decimal(_)) && !v.ty.has_error() => {
+                // The result has more digits than the target, so a
+                // compound assignment would hide a check.
+                let Ty::Decimal(d) = &slot_ty else { unreachable!() };
+                let sym = op.text();
+                self.err(target.span, format!("`{sym}=` on a decimal gives more digits than {} holds", slot_ty.name()),
+                    format!("write the check: `x = (x {sym} y).fit({}, {})`", d.digits, d.scale));
+                return None;
+            }
             Some(op) => {
                 let arith = self.arith_op(op, &slot_ty, &v.ty, target.span, value.span)?;
                 if (arith == Arith::IntDivFloat) && slot_ty == Ty::Int {

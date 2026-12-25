@@ -23,7 +23,7 @@ fn main() {
             continue;
         };
         let (prog, decls, diags) = parse_module(&src);
-        if let Some(why) = file_skip::skip(&prog, decls.imports.len(), decls.exports.len(), diags.len()) {
+        if let Some(why) = file_skip::skip(&prog, decls.imports.len(), decls.exports.len(), diags.len()).or_else(|| file_skip::decimals(&src)) {
             out.push_str(&format!("skip {why}\n"));
             continue;
         }

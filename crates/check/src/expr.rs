@@ -106,7 +106,7 @@ impl Checker<'_> {
             ExprKind::Int(v) => self.int_literal(*v, expected, e.span),
             // Always a `byte`, whatever is expected: `'a'` is not a number.
             ExprKind::Byte(v) => (HExprKind::Int(i64::from(*v)), Ty::Fixed(Fixed::Byte)),
-            ExprKind::Float(v) => (HExprKind::Float(*v), Ty::Float),
+            ExprKind::Float(v, exact) => self.point_literal(*v, *exact, false, expected, e.span),
             ExprKind::Bool(b) => (HExprKind::Bool(*b), Ty::Bool),
             ExprKind::Error => (HExprKind::Int(0), Ty::Error),
             ExprKind::None => match expected {
@@ -175,7 +175,7 @@ impl Checker<'_> {
                                     if sp.prec.is_some() {
                                         self.err(h.span, format!("a precision like `:.2` applies to floats, not {}", v.ty.name()), "");
                                     }
-                                    if sp.align == Some('0') && !v.ty.is_integer() {
+                                    if sp.align == Some('0') && !v.ty.is_integer() && !matches!(v.ty, Ty::Decimal(_)) {
                                         self.err(h.span, format!("zero padding like `:06` applies to numbers, not {}", v.ty.name()), "pad with spaces instead: `:6`, `:<6` or `:^6`");
                                     }
                                 }
@@ -284,6 +284,10 @@ impl Checker<'_> {
                 let ExprKind::Int(v) = inner.kind else { unreachable!() };
                 self.int_literal(-v, expected, e.span)
             }
+            ExprKind::Unary(UnOp::Neg, inner) if matches!((&inner.kind, expected), (ExprKind::Float(_, x), t) if x.suffix || matches!(t, Some(Ty::Decimal(_)))) => {
+                let ExprKind::Float(v, exact) = inner.kind else { unreachable!() };
+                self.point_literal(v, exact, true, expected, e.span)
+            }
             ExprKind::Unary(op, inner) => {
                 let v = self.expr(cx, inner, expected.filter(|t| t.is_integer() || **t == Ty::Float));
                 match (op, &v.ty) {
@@ -297,6 +301,7 @@ impl Checker<'_> {
                         (HExprKind::IntNeg(Box::new(v)), t)
                     }
                     (UnOp::Neg, Ty::Float) => (HExprKind::FloatNeg(Box::new(v)), Ty::Float),
+                    (UnOp::Neg, Ty::Decimal(_)) => self.decimal_neg(v),
                     (UnOp::Neg, t) if Self::takes_operator(t) => self.operator_call(crate::operator::Op::Neg, vec![v], e.span),
                     (UnOp::Not, Ty::Bool) => (HExprKind::Not(Box::new(v)), Ty::Bool),
                     (UnOp::BitNot, t) if t.is_integer() => {
@@ -582,6 +587,7 @@ impl Checker<'_> {
     /// expects if the value fits it.
     fn int_literal(&mut self, v: i128, expected: Option<&Ty>, span: Span) -> (HExprKind, Ty) {
         match expected {
+            Some(Ty::Decimal(d)) => self.whole_literal(v, *d, span),
             Some(Ty::Fixed(f)) => {
                 if !f.holds(v) {
                     let (lo, hi) = if f.signed() { (-(1i128 << (f.bits() - 1)), (1i128 << (f.bits() - 1)) - 1) } else { (0, (1i128 << f.bits()) - 1) };
@@ -608,12 +614,37 @@ impl Checker<'_> {
             ExprKind::Unary(UnOp::Neg, x) => matches!(x.kind, ExprKind::Int(_)),
             _ => false,
         };
+        // A literal beside a decimal is the smallest decimal holding it.
+        let point = |e: &Expr| match &e.kind {
+            ExprKind::Float(..) => true,
+            ExprKind::Unary(UnOp::Neg, x) => matches!(x.kind, ExprKind::Float(..)),
+            _ => false,
+        };
+        if point(l) && !point(r) && !literal(r) {
+            let b = self.expr(cx, r, Some(&Ty::Float));
+            if let Ty::Decimal(_) = b.ty {
+                if let Some(a) = self.literal_beside(l) {
+                    return (a, b);
+                }
+            }
+            return (self.expr(cx, l, hint), b);
+        }
         if literal(l) && !literal(r) {
             let b = self.expr(cx, r, hint);
+            if let Ty::Decimal(_) = b.ty {
+                if let Some(a) = self.literal_beside(l) {
+                    return (a, b);
+                }
+            }
             let a = self.expr(cx, l, Some(&b.ty));
             (a, b)
         } else {
             let a = self.expr(cx, l, hint);
+            if let Ty::Decimal(_) = a.ty {
+                if let Some(b) = self.literal_beside(r) {
+                    return (a, b);
+                }
+            }
             let b = self.expr(cx, r, Some(&a.ty));
             (a, b)
         }
@@ -644,6 +675,10 @@ impl Checker<'_> {
                 if a.ty.has_error() || b.ty.has_error() {
                     return err;
                 }
+                let (a, b) = self.decimals_compared(a, b, span);
+                if a.ty.has_error() {
+                    return err;
+                }
                 if a.ty != b.ty {
                     let help = conversion_help(&b.ty, &a.ty);
                     self.err(span, format!("can't compare {} with {}", a.ty.name(), b.ty.name()), help);
@@ -665,7 +700,7 @@ impl Checker<'_> {
                         return err;
                     }
                     t if ordering && !t.ordered_in(&self.types) => {
-                        self.err(span, format!("{} values have no order", t.name()), "ints, floats, strs and tuples of them can be compared with `<`");
+                        self.err(span, format!("{} values have no order", t.name()), "ints, floats, decimals, strs and tuples of them can be compared with `<`");
                         return err;
                     }
                     _ => {}
@@ -696,6 +731,9 @@ impl Checker<'_> {
                     if (Self::takes_operator(&a.ty) || Self::takes_operator(&b.ty)) && !a.ty.has_error() && !b.ty.has_error() {
                         return self.operator_call(o, vec![a, b], span);
                     }
+                }
+                if !a.ty.has_error() && !b.ty.has_error() && (matches!(a.ty, Ty::Decimal(_)) || matches!(b.ty, Ty::Decimal(_))) {
+                    return self.decimal_binary(op, a, b, span);
                 }
                 match self.arith_op(op, &a.ty, &b.ty, l.span, r.span) {
                     Some(Arith::IntDiv | Arith::IntMod) if matches!(b.kind, HExprKind::Int(0)) => {
@@ -735,6 +773,9 @@ impl Checker<'_> {
 }
 
 pub(crate) fn conversion_help(found: &Ty, expected: &Ty) -> String {
+    if let Some(help) = crate::decimal::decimal_help(found, expected) {
+        return help;
+    }
     match (found, expected) {
         (Ty::Opt(t), _) if **t == *expected => "it may be `none`: use `?`, `catch`, `if let` or `match`".into(),
         (Ty::Int, Ty::Float) => "convert with `.to_float()`".into(),

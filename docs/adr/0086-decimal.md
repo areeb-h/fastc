@@ -3,7 +3,8 @@
 - **Status:** Accepted in direction 2026-12-14 (the owner's review),
   with *Revision 1*'s rules as acceptance tests. *Revision 2*
   (2026-12-20, banking) and *Revision 3* (2026-12-21, contracts and
-  remaining gaps) are Proposed. Nothing is implemented.
+  remaining gaps) are Proposed. Slice DE1 is implemented, experimental
+  (2026-12-25): see *DE1 as built* at the end. DE2 to DE4 are not.
 - **Date:** 2026-12-14
 - **Builds on:**
   - integer arithmetic as it is today: overflow panics, naming the
@@ -520,7 +521,7 @@ written with `d` directly after it is an exact decimal wherever it
 appears, with the type the sixth review's table gives.
 
 ```fastc
-# Proposed syntax (ADR 0086): not implemented.
+# As designed; `const` and literals are implemented, a policy like `cents` isn't.
 const rate = 0.075d          # decimal[3, 3], exact, with no declared type
 const fee = 2.50d            # decimal[3, 2]: the written scale is kept
 const count = 12d            # decimal[2, 0]
@@ -564,3 +565,59 @@ Open questions for the owner:
 
 1. (Settled by the third review: the caller chooses, with no default.)
 2. (Settled 2026-12-21: the `d` suffix is added; see above.)
+
+## DE1 as built (2026-12-25, experimental)
+
+Implemented: `decimal[P, S]` with P up to 38 (64-bit up to 18 digits,
+128-bit past that); `d` literals and unsuffixed literals where a decimal
+is expected or beside one; `+`, `-`, `*` and comparisons, with integers
+too; `round`, `div`, `checked_div`, `fit`, `checked_fit`, `to_float`,
+`units`, `abs`, `min`, `max`, `[decimal].sum()`; printing with width and
+zero padding; reading text; constants, sorting, map keys, generics,
+operational logs (as text, so no reader rounds them), `assert`, and
+property tests' inputs (ADR 0101).
+
+Where it differs from the text above:
+
+- **Limits are 38, not 76,** wherever a rule says 76: literals, result
+  types and `sum`, whose type is `decimal[min(P + 19, 38), S]`.
+- **Reading text** is `text.to_decimal(P, S)`, giving an optional, instead
+  of `decimal.parse[P, S]` and `ParseError`; `n.to_decimal(P, S)` converts
+  an integer and panics when it doesn't fit.
+- **Rounding modes are words after `mode:`,** read when compiling, with
+  no import and no `RoundingMode` value. `Rounding` policies, and `round`
+  taking one, aren't built.
+- **`D(n)` for an immutable binding of a literal** is its type's digits
+  (19 for `int`), not the value's. Only a literal written there counts
+  its own digits. A constant is a literal.
+- **Constants** hold decimal literals and their negation; decimal
+  arithmetic in a `const` is refused.
+- **`x += y` is refused** on a decimal, since the sum is wider than `x`;
+  the error shows `x = (x + y).fit(P, S)`.
+- **Not built:** `mul`, `add` and `sub` with a stated result, the other
+  `checked_` forms and every `try_` form, `split`, `allocate`,
+  `from_units`, `float.to_decimal`, `format`, and all of Revision 3 except
+  integer literals and logs. JSON, SQL, routes, forms, `extern`, layouts and
+  std.memory blocks refuse decimals when compiling.
+
+Evidence: `scripts/decimal-differential.py` generates programs over
+random and boundary types and values, runs each as a debug and as an
+optimized build, and compares every result with Python's `decimal`
+(`crates/cli/tests/decimal.rs` runs a part of it, and also holds the
+log, `assert`, property-test and refusal cases);
+tests/golden/decimals.fc and its rejection cases. The
+browser build is compared with the native one on wasm32
+(`decimals_are_the_same_in_the_browser` in crates/cli/tests/ui_views.rs).
+Not run on AArch64 or a big-endian machine. The self-hosted
+lexer and parser read decimals; the self-hosted checker skips files that
+use them, on both sides of the comparison.
+
+Security review of the runtime code (guidelines, section 8) by its
+author, 2026-12-25; a reviewer who didn't write it is still wanted before
+`main`. What was looked at: every power of ten's exponent is bounded by
+the types the checker accepts (at most 38); `fc_dec_read` refuses a digit
+before it could wrap, does no work past the text's length, and takes no
+exponent; the text buffer (48 bytes) holds 39 digits, a sign and a point;
+`fc_dec_div` returns before dividing by zero; `fc_dec_sum` counts wraps
+instead of losing them. Magnitudes are unsigned, so nothing overflows a
+signed integer except through the checked built-in.

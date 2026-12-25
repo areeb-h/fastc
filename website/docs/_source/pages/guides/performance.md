@@ -33,7 +33,7 @@ The last lines count what the compiler kept and what it removed. Add `--facts` f
 
 ## Writing fast code
 
-- Use `int` minor units for money and counts; `float` for measurements.
+- Use `decimal[18, 2]` (experimental) or `int` minor units for money, `int` for counts, `float` for measurements. A decimal of up to 18 digits is stored as a 64-bit integer.
 - Prefer pipelines and `for` loops over building arrays one element at a time in a `while`.
 - Pass large values to functions that only read them as they are: the parameter is read, not copied. `name: borrow T` asks the checker to prove that.
 - Use a `region name { … }` for many short-lived values, and [std.par](parallelism.html) for pure work on large arrays.

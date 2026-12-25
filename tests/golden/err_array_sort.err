@@ -3,9 +3,9 @@ declare it with `mut fixed = …`
 error: `.sort()` changes its array, so it needs a variable
 bind it first: `mut x = …` then `x.sort()`; `xs.sort_by(x => x)` gives a sorted copy
 error: `.sort()` orders elements with `<`, and Point can't be compared that way
-ints, floats, strs and tuples of them can; for others, sort a copy by a key: `xs = xs.sort_by(x => key)`
+ints, floats, decimals, strs and tuples of them can; for others, sort a copy by a key: `xs = xs.sort_by(x => key)`
 error: `.sort()` orders elements with `<`, and [int] can't be compared that way
-ints, floats, strs and tuples of them can; for others, sort a copy by a key: `xs = xs.sort_by(x => key)`
+ints, floats, decimals, strs and tuples of them can; for others, sort a copy by a key: `xs = xs.sort_by(x => key)`
 error: `.sort()` takes a range that leaves out its end
 write `xs.sort(a..b)`, which sorts the elements at a up to b - 1
 error: `.sort()` takes nothing, or the range of elements to sort

@@ -1089,7 +1089,7 @@ fn positional_count(b: B, id: int) -> int {
     mut count = 0
     for i in 1..n.count {
         k = node(b, child(b, id, i)).kind
-        if k != Named and k != TName and k != TApplied and k != TArray and k != TOpt and k != TTuple and k != TMap and k != TFn and k != TUnion {
+        if k != Named and k != TName and k != TApplied and k != TSize and k != TArray and k != TOpt and k != TTuple and k != TMap and k != TFn and k != TUnion {
             count += 1
         }
     }
@@ -3555,7 +3555,7 @@ fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
             n.start,
             n.end,
             "{name(t, xt)} values have no order",
-            "ints, floats, strs and tuples of them can be compared with `<`"
+            "ints, floats, decimals, strs and tuples of them can be compared with `<`"
         )
         return broken(b)
     }
@@ -6844,7 +6844,7 @@ fn array_sort(b: mut B, t: mut Types, recv: int, args: [int], start: int, end: i
             rn.start,
             rn.end,
             "`.sort()` orders elements with `<`, and {name(t, e)} can't be compared that way",
-            "ints, floats, strs and tuples of them can; for others, sort a copy by a key: `xs = xs.sort_by(x => key)`"
+            "ints, floats, decimals, strs and tuples of them can; for others, sort a copy by a key: `xs = xs.sort_by(x => key)`"
         )
         for a in args {
             expr(b, t, a, -1)
@@ -7352,7 +7352,7 @@ fn each(
             first.start,
             first.end,
             "`.sort_by()` needs a key that can be compared with `<`, not {name(t, got)}",
-            "ints, floats, strs and tuples of them can be compared"
+            "ints, floats, decimals, strs and tuples of them can be compared"
         )
         return broken(b)
     }

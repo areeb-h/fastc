@@ -297,7 +297,7 @@ impl<'a> Lower<'a> {
 
     fn expr_kind(&mut self, kind: &'a HExprKind) -> Node {
         match kind {
-            HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)
+            HExprKind::Int(_) | HExprKind::Decimal(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)
             | HExprKind::ApiDoc(_) | HExprKind::None => nothing(),
             HExprKind::Interp(ps) => seq(self.pieces(ps)),
             HExprKind::LogWrite(w) => {

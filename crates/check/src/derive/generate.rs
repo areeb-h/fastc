@@ -18,6 +18,12 @@ impl Writer<'_> {
                 HExpr { kind: HExprKind::Builtin(Builtin::IntTo, vec![v]), ty }
             }
             Ty::Float => self.helper(Known::GenFloat, vec![], vec![]),
+            // Its text, which always fits the type, then read (ADR 0086).
+            Ty::Decimal(d) => {
+                let text = self.helper(Known::GenDecimal, vec![int(d.digits as usize), int(d.scale as usize)], vec![]);
+                let read = HExpr { kind: HExprKind::Builtin(Builtin::Decimal(DecOp::Read), vec![text]), ty: Ty::Opt(Box::new(ty.clone())) };
+                self.helper(Known::GenRead, vec![read], vec![ty])
+            }
             Ty::Bool => self.helper(Known::GenBool, vec![], vec![]),
             Ty::Str => self.helper(Known::GenStr, vec![], vec![]),
             Ty::Array(x) => self.helper(Known::GenArray, vec![], vec![(**x).clone()]),

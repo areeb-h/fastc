@@ -239,6 +239,28 @@ void fc_buf_int(FcBuf *b, i64 v) { fmt_int(b, v < 0, (u64)v); }
  * `layout(packed)` record is read through its bytes. */
 #define LOAD(T, p) ({ T load_v_; memcpy(&load_v_, (p), sizeof load_v_); load_v_; })
 
+/* `x` units of 10^-scale, at most 39 digits: every digit of the scale is
+ * written, and at least one before the point. Returns the length. */
+usize fc_dec_text(char *out, fc_i128 x, int scale) {
+    char rev[FC_DEC_TEXT];
+    int n = 0;
+    unsigned __int128 m = x < 0 ? (unsigned __int128)0 - (unsigned __int128)x : (unsigned __int128)x;
+    while (m || n <= scale) {
+        /* 19 digits at a time, so that most divisions are of 64 bits. */
+        const u64 chunk = UINT64_C(10000000000000000000);
+        u64 part = m >> 64 ? (u64)(m % chunk) : (u64)m % chunk;
+        m = m >> 64 ? m / chunk : (unsigned __int128)((u64)m / chunk);
+        for (int i = 0; i < 19 && (m || part || n <= scale); i++, part /= 10) rev[n++] = (char)('0' + part % 10);
+    }
+    usize w = 0;
+    if (x < 0) out[w++] = '-';
+    while (n > 0) {
+        out[w++] = rev[--n];
+        if (n == scale && n > 0) out[w++] = '.';
+    }
+    return w;
+}
+
 /* repr = true quotes strings (used for elements inside arrays). */
 static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool repr) {
     switch (t->kind) {
@@ -258,6 +280,11 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
         break;
     }
     case FC_T_FLOAT: fmt_float(b, LOAD(f64, val), prec); break;
+    case FC_T_DEC: {
+        char text[FC_DEC_TEXT];
+        fc_buf_add(b, text, fc_dec_text(text, t->size == 8 ? (fc_i128)LOAD(i64, val) : LOAD(fc_i128, val), t->scale));
+        break;
+    }
     case FC_T_BOOL:  add_cstr(b, LOAD(bool, val) ? "true" : "false"); break;
     case FC_T_STR: {
         const FcStr *s = LOAD(FcStr *, val);
@@ -351,7 +378,7 @@ void fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec) {
     for (usize i = start; i < b->len; i++)
         if (((unsigned char)b->ptr[i] & 0xC0) != 0x80) chars++;
     usize pad = (usize)spec->width > chars ? (usize)spec->width - chars : 0;
-    char align = spec->align ? spec->align : (t->kind == FC_T_INT || t->kind == FC_T_FIXED || t->kind == FC_T_FLOAT ? '>' : '<');
+    char align = spec->align ? spec->align : (t->kind == FC_T_INT || t->kind == FC_T_FIXED || t->kind == FC_T_FLOAT || t->kind == FC_T_DEC ? '>' : '<');
     /* `0` (numbers only, refused for other types by the checker) puts the
      * zeros after a sign: "-0042". `nan` and `inf` have no digits to pad,
      * so they are right-aligned with spaces. */

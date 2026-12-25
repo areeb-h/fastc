@@ -173,6 +173,10 @@ pub(crate) fn projection_scoped(p: &HProgram, include_locals: bool, tests: &str,
             HExprKind::Int(n) if k.ty == fastc_check::hir::Ty::Fixed(fastc_check::hir::Fixed::U64) => (*n as u64).to_string(),
             HExprKind::Int(n) => n.to_string(),
             HExprKind::Float(f) => format!("{f:?}"),
+            HExprKind::Decimal(n) => match k.ty {
+                fastc_check::hir::Ty::Decimal(d) => quote(&decimal_text(*n, d.scale)),
+                _ => n.to_string(),
+            },
             HExprKind::Bool(b) => b.to_string(),
             HExprKind::Str(s) => quote(s),
             _ => "null".into(),
@@ -245,7 +249,7 @@ impl Calls {
         use fastc_check::hir::{HArmBody, HHandler};
         use fastc_check::hir::HExprKind::*;
         match &e.kind {
-            Int(_) | Float(_) | Bool(_) | Str(_) | ApiDoc(_) | Local(_) | None => {},
+            Int(_) | Decimal(_) | Float(_) | Bool(_) | Str(_) | ApiDoc(_) | Local(_) | None => {},
             Interp(p) => self.pieces(p),
             LogWrite(log) => {
                 self.pieces(&log.message);
@@ -672,4 +676,12 @@ fn symbols_name_operator_constraints() {
     let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
     let out = projection(&p, false, "");
     assert!(out.contains("\"type_parameters\":[{\"name\":\"T\",\"bounds\":[\"Show\",\"Add\",\"Neg\"]}]"), "{out}");
+}
+
+/// `units` of 10^-`scale`, as a program prints it.
+fn decimal_text(units: i128, scale: u32) -> String {
+    let scale = scale as usize;
+    let digits = format!("{:0>width$}", units.unsigned_abs(), width = scale + 1);
+    let (whole, part) = digits.split_at(digits.len() - scale);
+    format!("{}{whole}{}{part}", if units < 0 { "-" } else { "" }, if scale > 0 { "." } else { "" })
 }

@@ -13,6 +13,11 @@ impl Checker<'_> {
     /// `v` where a `want` is expected: a T becomes a `T?` if that's what is
     /// wanted; otherwise the types must match.
     pub(crate) fn fit(&mut self, v: HExpr, want: &Ty, span: Span, ctx: impl FnOnce() -> String) -> HExpr {
+        let v = match want {
+            Ty::Decimal(d) => self.decimal_fit(v, *d),
+            Ty::Opt(t) => if let Ty::Decimal(d) = **t { self.decimal_fit(v, d) } else { v },
+            _ => v,
+        };
         if let Ty::Opt(inner) = want {
             if v.ty == **inner {
                 return HExpr { kind: HExprKind::Some(Box::new(v)), ty: want.clone() };

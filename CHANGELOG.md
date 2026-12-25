@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added (ADR 0086 DE1)
+
+- Exact decimals (experimental): `decimal[P, S]` holds P digits, up to
+  38, S of them after the point. `0.075d` is an exact literal, and an
+  unsuffixed one is exact where a decimal is expected. `+`, `-`, `*` and
+  comparisons are exact, their result types wide enough for every value;
+  a result past 38 digits is refused when compiling. `/` is refused:
+  `.round(scale:, mode:)`, `.div(b, scale:, mode:)` and `.checked_div`
+  name how to round (seven modes, no default), `.fit(P, S)` and
+  `.checked_fit` narrow, `text.to_decimal(P, S)` reads text without
+  rounding, and `to_float`, `units`, `abs`, `min`, `max` and an array's
+  `sum` complete them. Floats never convert to decimals. JSON, SQL, route
+  parameters, `extern` and std.memory blocks refuse decimals for now.
+  Property tests generate them, and `assert` and std.log show them
+  (a log field is their exact text). `scripts/decimal-differential.py` compares generated
+  programs with Python's `decimal`. New recipe `invoice`; new
+  capability `exact_decimals`; `fastc docs decimal`.
+
 ### Added (ADR 0101 P1)
 
 - Property tests (experimental): a test with parameters, `test

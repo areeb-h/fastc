@@ -5,12 +5,12 @@ help: write them in brackets, like `Box[int]`
 error: `Box` takes 1 type argument, but 2 are given
 error: `Point` takes no type arguments, but 1 is given
 error: `Keyed` needs `K` to be Hash, and float isn't
-help: keys are integers, `str`, `bool`, and tuples and records of those
+help: keys are integers, decimals, `str`, `bool`, and tuples and records of those
 error: T can't be shown: a type parameter here has no `Show`
 help: add the constraint: `[T: Show]`
 error: can't tell what `T` is in this `Leaf`
 help: say which type it builds, like `x: Tree[int] = …`
 error: `Keyed` needs `K` to be Hash, and float isn't
-help: keys are integers, `str`, `bool`, and tuples and records of those
+help: keys are integers, decimals, `str`, `bool`, and tuples and records of those
 error: expected int, found str (field `second` of Pair)
 error: expected int, found str (field `value` of Box)

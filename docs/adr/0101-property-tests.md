@@ -83,7 +83,7 @@ test "a price survives a round trip" (cents: int, label: str) {
 ### 2. Values come from the parameters' types
 
 The compiler generates any value built from `int` and the other integer
-types, `float`, `bool`, `byte`, `str`, arrays, tuples, maps, optionals,
+types, `float`, `decimal` (ADR 0086), `bool`, `byte`, `str`, arrays, tuples, maps, optionals,
 records and sums of these, from a seed:
 
 - **Small values first, then larger.** The *n*th of 100 inputs has a

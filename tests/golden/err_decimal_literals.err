@@ -1,0 +1,6 @@
+error: expected a type, found a number
+error: a decimal literal takes no exponent
+help: write the digits out, like `150d`
+error: a decimal literal has at most 38 digits
+error: decimals can't be patterns
+help: use a guard instead: `x if x < 0.5 => …`

@@ -414,9 +414,9 @@ impl Parser {
                 self.bump();
                 ExprKind::Int(v)
             }
-            Tok::Float(v) => {
+            Tok::Float(v, exact) => {
                 self.bump();
-                ExprKind::Float(v)
+                ExprKind::Float(v, exact)
             }
             Tok::Byte(v) => {
                 self.bump();

@@ -84,6 +84,7 @@ static u64 sip_finish(Sip *s) {
 static void feed(Sip *s, const FcType *t, const void *v, bool whole) {
     switch (t->kind) {
     case FC_T_INT:   sip_write(s, v, 8); break;
+    case FC_T_DEC: /* one type's equal values have equal units */
     case FC_T_FIXED: sip_write(s, v, t->size); break;
     case FC_T_BOOL:  sip_write(s, v, 1); break;
     case FC_T_STR: {

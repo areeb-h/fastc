@@ -12,7 +12,7 @@ impl Checker<'_> {
             return;
         }
         if let Some(why) = self.key_problem(key) {
-            self.err(span, format!("{} can't be a map key: {why}", key.name()), "keys are integers, `str`, `bool`, and tuples and records of those");
+            self.err(span, format!("{} can't be a map key: {why}", key.name()), "keys are integers, decimals, `str`, `bool`, and tuples and records of those");
         }
     }
 
@@ -30,7 +30,7 @@ impl Checker<'_> {
         match t {
             Ty::Param(p) if p.bounds & bound::HASH != 0 => None,
             Ty::Param(p) => Some(format!("type parameter `{0}` has no `Hash`; add `[{0}: Hash]`", p.name)),
-            Ty::Int | Ty::Fixed(_) | Ty::Str | Ty::Bool | Ty::Error => None,
+            Ty::Int | Ty::Fixed(_) | Ty::Decimal(_) | Ty::Str | Ty::Bool | Ty::Error => None,
             Ty::Record(r) if self.given_up(r.id) & bound::HASH != 0 => Some(format!("{} is declared `without(Hash)`", self.type_names[r.id])),
             Ty::Float => Some("a float can be NaN, which equals nothing, itself included".into()),
             Ty::Tuple(ts) => ts.iter().find_map(|t| self.key_problem(t)),

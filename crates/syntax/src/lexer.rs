@@ -12,7 +12,8 @@ use crate::diag::{Diagnostic, Span};
 pub enum Tok {
     /// Wide enough for every integer type; the checker decides if it fits.
     Int(i128),
-    Float(f64),
+    /// Also `1.25d`, an exact decimal (ADR 0086): see `Exact`.
+    Float(f64, Exact),
     /// `'a'`, `'\n'`, `'\x7f'`: one byte (ADR 0082).
     Byte(u8),
     Str(Vec<StrPiece>),
@@ -24,6 +25,33 @@ pub enum Tok {
     Sym(Sym),
     Newline,
     Eof,
+}
+
+/// The digits a number literal with a point or a `d` is written with, for
+/// an exact decimal (ADR 0086): never read through a binary float.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Exact {
+    /// The digits without the point; none for an exponent, or for more
+    /// than `Exact::MAX` digits.
+    pub units: Option<i128>,
+    /// How many digits follow the point.
+    pub scale: u32,
+    /// Written with a `d`: always a decimal.
+    pub suffix: bool,
+}
+
+impl Exact {
+    /// The most digits a decimal holds (ADR 0086 DE1).
+    pub const MAX: u32 = 38;
+
+    /// `text`, digits with an optional point.
+    fn read(text: &str, suffix: bool) -> Exact {
+        let (whole, part) = text.split_once('.').unwrap_or((text, ""));
+        let digits = format!("{whole}{part}");
+        let short = digits.trim_start_matches('0').len() <= Exact::MAX as usize && part.len() <= Exact::MAX as usize;
+        let units = if short { digits.parse().ok() } else { None };
+        Exact { units, scale: u32::try_from(part.len()).unwrap_or(u32::MAX), suffix }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -504,9 +532,22 @@ impl<'a> Lexer<'a> {
             digits(self);
         }
         let text: String = self.src[start..self.pos].chars().filter(|&c| c != '_').collect();
-        if is_float {
+        // `1.25d`, `12d`: an exact decimal (ADR 0086).
+        let suffix = !index && self.peek(0) == b'd' && !(self.peek(1).is_ascii_alphanumeric() || self.peek(1) == b'_');
+        if suffix {
+            self.pos += 1;
+        }
+        if is_float || suffix {
             let v = text.parse::<f64>().unwrap_or(0.0);
-            self.push(Tok::Float(v), start);
+            let exact = Exact::read(&text, suffix);
+            if suffix && exact.units.is_none() {
+                if text.contains(['e', 'E']) {
+                    self.err(start, self.pos, "a decimal literal takes no exponent", "write the digits out, like `150d`");
+                } else {
+                    self.err(start, self.pos, "a decimal literal has at most 38 digits", "");
+                }
+            }
+            self.push(Tok::Float(v, exact), start);
         } else {
             match text.parse::<u64>() {
                 Ok(v) => self.push(Tok::Int(v as i128), start),

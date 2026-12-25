@@ -98,6 +98,7 @@ fn is_type(k: N) -> bool {
     match k {
         TName => true
         TApplied => true
+        TSize => true
         TArray => true
         TOpt => true
         TTuple => true
@@ -323,6 +324,7 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             out.push("(Fail {head}")
             rest(src, p, n, 0, out)
         }
+        TSize => out.push("(TSize {head} {n.value}")
         TApplied => {
             out.push("(TApplied {head} {q(type_name(src, n))}")
             rest(src, p, n, 0, out)

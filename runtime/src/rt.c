@@ -117,6 +117,7 @@ usize fc_type_size(const FcType *t) {
     case FC_T_MAP:   return sizeof(FcMap *);
     case FC_T_HANDLE: return sizeof(FcHandle *);
     case FC_T_FIXED:
+    case FC_T_DEC:
     case FC_T_REC:
     case FC_T_SUM:   return t->size;
     }
@@ -823,7 +824,8 @@ bool fc_val_eq(const FcType *t, const void *a, const void *b) {
     /* Read through their bytes: a field of a `layout(packed)` record
      * may be misaligned. */
     case FC_T_INT:   { i64 x, y; memcpy(&x, a, sizeof x); memcpy(&y, b, sizeof y); return x == y; }
-    case FC_T_FIXED: return memcmp(a, b, t->size) == 0;
+    case FC_T_FIXED:
+    case FC_T_DEC:   return memcmp(a, b, t->size) == 0;
     case FC_T_FLOAT: { f64 x, y; memcpy(&x, a, sizeof x); memcpy(&y, b, sizeof y); return x == y; }
     case FC_T_BOOL:  { bool x, y; memcpy(&x, a, sizeof x); memcpy(&y, b, sizeof y); return x == y; }
     case FC_T_STR:   return fc_str_eq(*(FcStr *const *)a, *(FcStr *const *)b);

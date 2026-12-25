@@ -47,6 +47,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; a BLOB column, recipe `uuid_keys`; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
 | Timestamps, timing, waiting | std.time (experimental): `now()` for when something happened, written with `.rfc3339()` and read with `parse(text)?`; `start = monotonic()` then `elapsed(start)` for how long it took; `sleep(milliseconds(200))`; recipe `timing` | measure with two `now()`s (the wall clock moves when it's set); store an `Instant`; `extern` `clock_gettime` |
+| Money, tax, rates, doses, anything that must be exact | `price: decimal[18, 2] = 149.95`, `RATE = 0.075d` (experimental): 18 digits, 2 after the point; `+ - *` never lose a digit, `(price * RATE).round(scale: 2, mode: HalfEven).fit(18, 2)`; recipe `invoice`, section Exact decimals | `float`, which can't hold 0.1; `int` cents with the scale in your head |
 | Math on floats (`sin`, `exp`, `ln`, `pow`, `atan2`, π) | std.math (experimental): `import std.math` then `math.sin(x)`, `math.pow(b, e)`, `math.pi()`; results outside a domain are NaN or infinite, never a panic, so test them with `math.is_nan(x)`, `is_inf`, `is_finite`; compare inexact results with a tolerance | an `extern` block declaring libm; `math.log` (natural log is `math.ln`); `math.pi` without `()`; `<` on a value that may be NaN, which panics |
 | Arithmetic on your own types (complex numbers, vectors, numbers modulo p) | `fn add(a: Complex, b: Complex) -> Complex` (and `sub`, `mul`, `div`, `rem`, `neg`) in the type's module gives `a + b`, `a - b`, `-a`, `x += y` (experimental); `fn sum[T: Add](…)` for generic code; section Operators for your types | `add(mul(z, z), c)` everywhere, a hand-expanded formula on the fields, or `v * 2.0` (both operands have one type: write `v.scale(2.0)`) |
 | Hashes and random number generators that overflow on purpose | `h.wrapping_mul(1099511628211)`, `x.wrapping_add(y)`, `wrapping_sub`, `wrapping_neg` (experimental): modulo 2^bits of the receiver's type, never a panic | `+` and `*`, which panic on overflow; masking with `&` to avoid it |
@@ -102,7 +103,7 @@ Use it or explicit lambda parameters in collection pipelines. A lambda's paramet
 (experimental, ADR 0116): `inc = (i: int) => i + 1`, `(a: int, b: int) => a + b`; all typed or none, no return type.
 A lambda's parameters are names: read a tuple by field, `pairs.map(p => p.0)`.
 Module constants (experimental, ADR 0116): `const QUBITS = 3`, `const TOL: float = 1e-9`, `export const BASES = "ACGT"`
-at the top level; an `int`, `float`, `bool` or `str`, or with its type written an exact-width integer
+at the top level; an `int`, `float`, decimal (`0.075d`; literals only, no arithmetic), `bool` or `str`, or with its type written an exact-width integer
 (`const K: u64 = 13787848793156543929`, for hash multipliers past `int`), computed when compiling from literals, other constants
 and operators, used as the value in place. Not assignable, not a pattern (use a guard `x if x == N`), and no local
 may take its name.
@@ -597,6 +598,22 @@ functions fit it, and so do functions failing with fewer errors or none; a lambd
 and `fail`. Calls through it need `?` or `catch`, like direct calls. Refused for now: a module's function
 as a value (`x => m.f(x)` instead), and a function holding another of its own type, like
 `x => f(x) + 1` with `f: fn(int) -> int`.
+
+### Exact decimals (experimental)
+`decimal[P, S]` (ADR 0086) holds P digits (1 to 38), S of them after the point, exactly; never through a float.
+- Literals: `0.075d`, `12d` (no exponent, no `.5d`); without the `d` where a decimal is expected or beside one:
+  `price: decimal[18, 2] = 149.95`, `price * 3`, `price > 100`. A bare `rate = 0.075` is a `float`.
+- `a + b`, `a - b`, `a * b` with decimals and integers are exact, and the result's type is wide enough to hold them
+  (`decimal[18, 2] * decimal[3, 3]` is `decimal[21, 5]`); past 38 digits is a compile error: narrow a side first.
+- Fewer digits after the point always name how: `x.round(scale: 2, mode: HalfEven)` (or `HalfUp`, `HalfDown`, `Up`,
+  `Down`, `Ceiling`, `Floor`). There is no `/`: `x.div(3, scale: 2, mode: HalfUp)`; `checked_div` gives an optional.
+- A wide result into a narrower type: `x.fit(18, 2)` panics when it doesn't fit, `x.checked_fit(18, 2)` gives `none`.
+  So an accumulator is `total = (total + x).fit(18, 2)`, not `total += x`; `xs.sum()` adds an array exactly.
+- `text.to_decimal(18, 2)` gives an optional: `none` for too many digits, an exponent, spaces or no number.
+  `n.to_decimal(18, 2)` from an int, `d.units()` the int count of 10^-S (at most 18 digits), `d.to_float()` (inexact),
+  `abs`, `min`, `max`. Printing keeps the scale: `2.50`. Map keys, sorting, records and generics work.
+- Refused: a float with a decimal in any operator (`x.to_float()` first), and for now JSON, SQL parameters and rows, route
+  parameters, `extern` and std.memory blocks: carry a `str` with `to_decimal`, or `units()`.
 
 ## Tests (Preview)
 ```fastc

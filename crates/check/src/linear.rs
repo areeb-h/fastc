@@ -738,7 +738,7 @@ impl Check<'_> {
                     }
                 }
             }
-            HExprKind::Local(_) | HExprKind::Int(_) | HExprKind::Float(_)
+            HExprKind::Local(_) | HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Decimal(_)
             | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::ApiDoc(_) | HExprKind::None => {}
         }
     }

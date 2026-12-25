@@ -3,6 +3,6 @@ help: add `?` to pass the error up, or `catch` to handle it here
 error: say what `decode` produces
 help: give the result a type where it goes, like `todo: Todo = decode(…)?`, or name it: `decode[Todo](…)`
 error: `encode` needs `T` to be Encode, and Job isn't
-help: data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions or handles
+help: data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions, handles or (so far) decimals
 error: `encode` needs `T` to be Encode, and {int: str} isn't
-help: data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions or handles
+help: data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions, handles or (so far) decimals
