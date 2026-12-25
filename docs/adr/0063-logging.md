@@ -626,5 +626,8 @@ included, the rule is unchanged, and the help names the panic or
 written, not by its name: one declared as `__test_7` follows the rule.
 A side holding a call, `assert load().email == "x"`, follows it too; it
 is bound to a name before the report is written, which hid what it read.
+So do an `assert`'s own message, which went into the report as one
+finished string, a string written inside another, and a message that is
+only a field, `panic(p.value)` (golden `err_panic_message_log`).
 The rule is about fields read directly: a value computed from one,
 `p.value.upper()`, is the program's own and is shown, as in a log line.

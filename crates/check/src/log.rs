@@ -155,39 +155,45 @@ impl Checker<'_> {
         })
     }
 
-    /// A `panic` message written out, checked as `checked`: its holes go
-    /// to operational diagnostics, so each must be `Log` (section 9).
+    /// A `panic` message, or a value shown in one, checked as `checked`: it
+    /// goes to operational diagnostics, so what it is written from must be
+    /// `Log` (section 9). A string written out is looked into, as an
+    /// `assert`'s own message is a hole of its report.
     pub(crate) fn check_panic_holes(&mut self, cx: &FnCx, message: &Expr, checked: &HExpr) {
-        let (ExprKind::Str(parts), HExprKind::Interp(pieces)) = (&message.kind, &checked.kind) else { return };
-        let holes = parts.iter().filter_map(|p| match p {
-            StrPart::Hole(h, _) => Some(&**h),
-            StrPart::Lit(_) => None,
-        });
-        let values = pieces.iter().filter_map(|p| match p {
-            HPiece::Hole(v, _) => Some(v),
-            HPiece::Lit(_) => None,
-        });
+        // `assert load().email == "x"` shows a name bound to the side: the
+        // rule is about what was written.
+        let side = match &checked.kind {
+            HExprKind::Local(l) => cx.asserted.iter().find(|(id, ..)| id == l),
+            _ => None,
+        };
+        let (h, v) = side.map_or((message, checked), |(_, h, v)| (h, v));
+        if let ExprKind::Str(parts) = &h.kind {
+            let HExprKind::Interp(pieces) = &v.kind else { return };
+            let holes = parts.iter().filter_map(|p| match p {
+                StrPart::Hole(h, _) => Some(&**h),
+                StrPart::Lit(_) => None,
+            });
+            let values = pieces.iter().filter_map(|p| match p {
+                HPiece::Hole(v, _) => Some(v),
+                HPiece::Lit(_) => None,
+            });
+            for (h, v) in holes.zip(values) {
+                self.check_panic_holes(cx, h, v);
+            }
+            return;
+        }
         // A test's `assert v.balance == 5` names the part it reads, and
         // what it prints goes to who runs the tests: the part's own type
         // decides. A value that isn't `Log` itself is refused there too,
         // and a part of a type declared `without(Log)`: test output is
         // kept by CI, and its author said it holds what no log may.
-        for (h, v) in holes.zip(values) {
-            // `assert load().email == "x"` shows a name bound to the side:
-            // the rule is about what was written.
-            let side = match &v.kind {
-                HExprKind::Local(l) => cx.asserted.iter().find(|(id, ..)| id == l),
-                _ => None,
-            };
-            let (h, v) = side.map_or((h, v), |(_, h, v)| (h, v));
-            if cx.test && self.missing_bounds(&v.ty, bound::LOG).is_none() && !self.reads_unlogged(h, v) {
-                continue;
-            }
-            let before = self.diags.len();
-            if !self.loggable(h, v) {
-                for d in &mut self.diags[before..] {
-                    d.help = d.help.take().map(|t| t.replace("so a log line takes", "so a panic's or an `assert`'s message takes"));
-                }
+        if cx.test && self.missing_bounds(&v.ty, bound::LOG).is_none() && !self.reads_unlogged(h, v) {
+            return;
+        }
+        let before = self.diags.len();
+        if !self.loggable(h, v) {
+            for d in &mut self.diags[before..] {
+                d.help = d.help.take().map(|t| t.replace("so a log line takes", "so a panic's or an `assert`'s message takes"));
             }
         }
     }

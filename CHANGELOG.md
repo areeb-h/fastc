@@ -10,6 +10,8 @@
   on another host.
 - `assert load().email == "x"` follows the rule for what a panic may
   show: with a call in it, a field its type keeps from logs was printed.
+  So do an `assert`'s own message, `assert ok, "bad {p.value}"`, and a
+  message that is only a field, `panic(p.value)`.
   An `assert` inside a side of another no longer takes its names, which
   refused valid programs with "`_assert_left` is immutable".
 - std.auth's `unsign` cuts what it is given in at most three parts; text
