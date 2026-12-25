@@ -7,6 +7,10 @@ reported the same day (its release-build crash is 0.5).
 Every item is checked on `main` before work starts: some were fixed
 after the preview and only needed the release.
 
+**On hold since 2026-12-25 (owner):** new features wait while what exists
+is stabilized; [roadmap.md](roadmap.md) lists what continues and what is
+held. Defect and assurance rows go on.
+
 Each batch follows the [language change contract](language-change-contract.md)
 and its documentation integrity gate. A change to the Rust lexer's or
 parser's output changes its Fastc port in `compiler/` in the same batch
