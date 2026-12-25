@@ -6,7 +6,7 @@
 //! `[log]`, then the environment when the program runs. The build floor
 //! is `fastc build --log`, else `[log] remove_below`; a call under it is
 //! checked and then left out, so nothing at run time brings it back.
-use super::project::{read_manifest, LogTable};
+use super::project::LogTable;
 use std::sync::OnceLock;
 
 /// std.log's levels, numbered as std/log.c numbers them.
@@ -48,9 +48,7 @@ fn project() -> &'static Project {
         if !path.is_file() {
             return Project::default();
         }
-        let name = super::package_cli::project_file(super::package_cli::MANIFEST);
-        let read = std::fs::read_to_string(&path).map_err(|e| format!("can't read {name}: {e}"))
-            .and_then(|text| read_manifest(&text, &name));
+        let read = super::package_cli::project_manifest(super::package_cli::project_dir()).map_err(super::package_cli::with_help);
         match read {
             Ok(m) => Project { floor: m.log.remove_below, defines: defines(&m.log) },
             Err(message) => {

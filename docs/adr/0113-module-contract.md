@@ -75,14 +75,17 @@ their reasons.
   everyone, and the folder isn't writable by everyone without the sticky
   bit (`/tmp` is fine, a manifest a stranger left there is not).
   Otherwise `check`, `run`, `build`, `test` and the other commands
-  reading the project stop with an error naming the reason; the editor
-  tools and the module loader, which ask the same function, fall back to
-  the workspace root or the file's folder. As with git, who owns the
+  reading the project stop with an error naming the reason. Every reader
+  of a project's manifest or lock (packages, databases, `[log]`, `sync`,
+  `verify`, the editor tools, `fastc test DIR`) asks the same rule
+  (`packages::project_trusted`) where it reads it, however it found the
+  folder, so a refused manifest is never read by a fallback. As with git, who owns the
   file being built doesn't count: your project may build a file another
   user wrote, and their project can't take over a file of yours. A
   manifest in the current folder that neither its group nor everyone can
-  write to is used as is: running fastc there says that project is the
-  one meant. std has no `geteuid`, and the compiler has no dependencies
+  write to is used whoever owns it: running fastc there says that project
+  is the one meant. The files' own modes still count there: a manifest or
+  lock its group or everyone can write is refused (amended 2026-12-25). std has no `geteuid`, and the compiler has no dependencies
   or `unsafe` code, so the effective user ID is read as the owner the
   kernel gives a new socket pair (`packages::effective_uid`); if it
   can't be read, only root's manifests are used (amended 2026-12-24:

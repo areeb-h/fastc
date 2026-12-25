@@ -34,7 +34,7 @@ pub(super) fn project_entry() -> Result<Option<&'static str>, &'static str> {
         if !Path::new(MANIFEST).is_file() {
             return Ok(None);
         }
-        let manifest = manifest_at(Path::new(".")).map_err(|(message, _)| message)?;
+        let manifest = project_manifest(Path::new(".")).map_err(|(message, _)| message)?;
         Ok(Some(manifest.entry.unwrap_or_else(|| "main.fc".into())))
     }).as_ref().map(Option::as_deref).map_err(String::as_str)
 }
@@ -85,6 +85,19 @@ fn shown(dir: &Path, file: &str) -> String {
     if dir == Path::new(".") { file.into() } else { dir.join(file).display().to_string() }
 }
 
+/// A project's own manifest, once the project is trusted
+/// (`packages::project_trusted`). A package's manifest, read by
+/// `manifest_at`, is trusted as the project that depends on it is.
+pub(super) fn project_manifest(dir: &Path) -> Result<Manifest, Failure> {
+    fastc_syntax::packages::project_trusted(dir).map_err(|u| (u.message, u.help))?;
+    manifest_at(dir)
+}
+
+/// A failure as one message, its help on a line of its own.
+pub(super) fn with_help((message, help): Failure) -> String {
+    if help.is_empty() { message } else { format!("{message}\nhelp: {help}") }
+}
+
 fn manifest_at(dir: &Path) -> Result<Manifest, Failure> {
     read_manifest(&read_text(&dir.join(MANIFEST))?, &shown(dir, MANIFEST)).map_err(|m| fail(m, ""))
 }
@@ -100,7 +113,7 @@ fn lock_at(dir: &Path) -> Result<Vec<Locked>, Failure> {
 /// The lock, checked against the manifest: every dependency locked as the
 /// manifest asks.
 fn checked_lock(dir: &Path) -> Result<(Manifest, Vec<Locked>), Failure> {
-    let manifest = manifest_at(dir)?;
+    let manifest = project_manifest(dir)?;
     let lock = lock_at(dir)?;
     for d in &manifest.dependencies {
         match lock.iter().find(|l| l.name == d.name) {
@@ -260,7 +273,7 @@ fn fetch_named(name: &str, url: &str, rev: &str, expect: Option<&str>) -> Result
 }
 
 fn sync_in(project: &Path) -> Result<usize, Failure> {
-    let manifest = manifest_at(project)?;
+    let manifest = project_manifest(project)?;
     let old = lock_at(project)?;
     let locked = resolve(project, &manifest, &old)?;
     let text = write_lock(&locked);

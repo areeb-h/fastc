@@ -59,19 +59,30 @@ pub struct UntrustedManifest {
 /// writable by everyone, and the folder mustn't let everyone replace them
 /// (writable by all without the sticky bit). Who owns the file being
 /// built doesn't count: a project of yours may build a file someone else
-/// wrote, and theirs can't take over a file of yours. A manifest in the
-/// current folder that neither its group nor everyone can write to is
-/// used as is: running fastc there says that project is the one meant.
+/// wrote, and theirs can't take over a file of yours. In the current
+/// folder, if neither its group nor everyone can write to it, the owner
+/// doesn't count: running fastc there says that project is the one meant;
+/// the manifest and lock still mustn't be writable by its group or by all.
 pub fn project_root_checked(file: &Path) -> Result<Option<PathBuf>, UntrustedManifest> {
     let dir = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let Ok(dir) = std::fs::canonicalize(dir) else { return Ok(None) };
     for folder in dir.ancestors() {
         if folder.join(MANIFEST).is_file() {
-            trusted(file, folder)?;
+            trusted(Some(file), folder)?;
             return Ok(Some(folder.to_path_buf()));
         }
     }
     Ok(None)
+}
+
+/// Whether the project whose `fastc.toml` is in `folder` may be used, by
+/// [`project_root_checked`]'s rule: every command that reads a project's
+/// manifest or lock asks this first, however it found the folder.
+pub fn project_trusted(folder: &Path) -> Result<(), UntrustedManifest> {
+    let Ok(canonical) = std::fs::canonicalize(folder) else {
+        return Err(UntrustedManifest { message: format!("{} can't be inspected", folder.display()), help: String::new() });
+    };
+    trusted(None, &canonical)
 }
 
 /// The effective user ID of this process, or `None` if it can't be
@@ -93,31 +104,37 @@ pub fn effective_uid() -> Option<u32> {
 }
 
 #[cfg(unix)]
-fn trusted(file: &Path, folder: &Path) -> Result<(), UntrustedManifest> {
+fn trusted(file: Option<&Path>, folder: &Path) -> Result<(), UntrustedManifest> {
     use std::os::unix::fs::MetadataExt;
     let manifest = folder.join(MANIFEST);
-    let refuse = |what: String| Err(UntrustedManifest {
-        message: format!("{} isn't used for {}: {what}", manifest.display(), file.display()),
+    // Running fastc from the folder helps only when its owner is the problem.
+    let refuse_as = |what: String, owner: bool| Err(UntrustedManifest {
+        message: match file {
+            Some(file) => format!("{} isn't used for {}: {what}", manifest.display(), file.display()),
+            None => format!("{} isn't used: {what}", manifest.display()),
+        },
         help: format!("a fastc.toml decides which files a build reads, so fastc uses one only if it belongs to you and only you can change it; \
-            if this one is yours, fix its owner or permissions, or run fastc from {}; otherwise give the file a project of its own \
-            (`fastc new`) or move it out from under {}", folder.display(), folder.display()),
+            if this one is yours, fix its {}; otherwise give the file a project of its own \
+            (`fastc new`) or move it out from under {}",
+            if owner { format!("owner or permissions, or run fastc from {}", folder.display()) } else { "permissions".into() }, folder.display()),
     });
+    let refuse = |what: String| refuse_as(what, true);
     let here = match std::fs::metadata(folder) {
         Ok(here) => here,
         Err(e) => return refuse(format!("its folder can't be inspected ({e})")),
     };
     let shared = here.mode() & 0o002 != 0;
     let current = std::env::current_dir().ok().and_then(|d| std::fs::canonicalize(d).ok());
-    if !shared && here.mode() & 0o020 == 0 && current.as_deref() == Some(folder) {
-        return Ok(());
-    }
+    // In the current folder, one that neither its group nor everyone can
+    // change, the owner doesn't count; the files' modes still do.
+    let chosen = !shared && here.mode() & 0o020 == 0 && current.as_deref() == Some(folder);
     let me = effective_uid();
-    let ok = |uid: u32| uid == 0 || Some(uid) == me;
+    let ok = |uid: u32| chosen || uid == 0 || Some(uid) == me;
     if !ok(here.uid()) {
         return refuse(format!("its folder belongs to another user (uid {})", here.uid()));
     }
     if shared && here.mode() & 0o1000 == 0 {
-        return refuse("its folder can be changed by every user".into());
+        return refuse_as("its folder can be changed by every user".into(), false);
     }
     for name in [MANIFEST, "fastc.lock"] {
         // A link, and the file it leads to, both count.
@@ -129,7 +146,10 @@ fn trusted(file: &Path, folder: &Path) -> Result<(), UntrustedManifest> {
                 return refuse(format!("{name} belongs to another user (uid {})", meta.uid()));
             }
             if !meta.file_type().is_symlink() && meta.mode() & 0o002 != 0 {
-                return refuse(format!("{name} can be changed by every user"));
+                return refuse_as(format!("{name} can be changed by every user"), false);
+            }
+            if chosen && !meta.file_type().is_symlink() && meta.mode() & 0o020 != 0 {
+                return refuse_as(format!("{name} can be changed by its group"), false);
             }
         }
     }
@@ -137,7 +157,7 @@ fn trusted(file: &Path, folder: &Path) -> Result<(), UntrustedManifest> {
 }
 
 #[cfg(not(unix))]
-fn trusted(_file: &Path, _folder: &Path) -> Result<(), UntrustedManifest> {
+fn trusted(_file: Option<&Path>, _folder: &Path) -> Result<(), UntrustedManifest> {
     Ok(())
 }
 

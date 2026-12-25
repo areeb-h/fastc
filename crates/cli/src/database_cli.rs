@@ -2,7 +2,6 @@
 //! `fastc.toml`, each database's migrations run on a closed-off schema
 //! database before checking, so its `sql` blocks are described against
 //! the schema they make.
-use super::project::read_manifest;
 use fastc_data::project::{self, Databases};
 
 /// Reads the databases of the project's `fastc.toml` (the entry file's
@@ -16,8 +15,7 @@ pub(super) fn load() -> Result<(), String> {
         return Ok(());
     }
     let name = super::package_cli::project_file(super::package_cli::MANIFEST);
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("can't read {name}: {e}"))?;
-    let manifest = read_manifest(&text, &name)?;
+    let manifest = super::package_cli::project_manifest(project).map_err(super::package_cli::with_help)?;
     if manifest.databases.is_empty() {
         return Ok(());
     }
