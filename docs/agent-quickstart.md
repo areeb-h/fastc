@@ -990,8 +990,8 @@ text without values; a literal takes `$1`, `$2`… with a `[Value]` list. `conne
 (`sslmode=verify-full`, the only mode accepted; trust a private CA with `sslrootcert=/path`) and logs in with
 SCRAM-SHA-256 only: a server asking for `md5` or `password` is refused, as are `require_auth` and
 `channel_binding=disable` in the URL. Where it connects is settled before anything is sent, from the URL, else
-PGHOST, PGHOSTADDR and PGPORT, and passed to libpq explicitly: the environment can't move it or weaken TLS, and a
-service file is refused. `insecure_local: true` allows a Unix socket, localhost or a loopback address without TLS
+PGHOST, PGHOSTADDR and PGPORT, and passed to libpq explicitly: the environment can't move it, turn TLS off or loosen
+the login rules (it still names the trusted CA and client certificate, PGSSLROOTCERT and the like), and a service file is refused. `insecure_local: true` allows a Unix socket, localhost or a loopback address without TLS
 (and a socket's peer login); every host in a list must be one, `localhost` means 127.0.0.1 and ::1 without a
 lookup, and any other name is refused; a socket without it is refused.
 A text value holding a NUL byte fails with `Range` rather than being bound shorter. SQLSTATEs map to

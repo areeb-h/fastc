@@ -73,8 +73,11 @@ export type Db(conn: Conn, database: i32, owner: int = 0)
 # asking for `password` or `md5` is refused. Where it connects is decided
 # before anything is sent: from the URL, else the environment (PGHOST,
 # PGHOSTADDR, PGPORT…), and every option is then given to libpq
-# explicitly, so the environment can't move the connection or weaken
-# TLS; a service file (`service`, PGSERVICE) is refused. `insecure_local`
+# explicitly, so the environment can't move the connection, turn TLS
+# off or loosen the login rules; a service file (`service`, PGSERVICE)
+# is refused. Which CA is trusted and which client certificate is sent
+# (`sslrootcert`, PGSSLROOTCERT, `sslcert`, `sslkey`) still come from
+# the URL or the environment, so the environment is trusted for those. `insecure_local`
 # allows a Unix socket, localhost or a loopback address without TLS, and
 # then also no authentication (a socket's peer); every host in a list
 # must be one, `localhost` is taken as 127.0.0.1 and ::1 without a
