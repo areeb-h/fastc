@@ -692,6 +692,8 @@ fn assert_reads_parts_of_records_left_out_of_logs() {
     assert!(!ok && text.contains("left:  5") && text.contains("right: 6"), "{text}");
     let (ok, text) = run("test \"key\" {\n    k = K(new_key())\n    panic(\"{k.key}\")\n}\n");
     assert!(!ok && text.contains("isn't written in logs"), "{text}");
+    let (ok, text) = run("fn __test_7(a: A) {\n    assert a.balance == 5\n}\n\ntest \"named like one\" {\n    __test_7(A(1, 5))\n}\n");
+    assert!(!ok && text.contains("takes nothing out of it"), "{text}");
     let (ok, text) = run("fn check(a: A) {\n    assert a.balance == 5\n}\n\ntest \"outside\" {\n    check(A(1, 5))\n}\n");
     assert!(!ok && text.contains("so a panic's or an `assert`'s message takes nothing out of it"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);

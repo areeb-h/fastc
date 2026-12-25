@@ -169,9 +169,8 @@ impl Checker<'_> {
         // A test's `assert v.balance == 5` names the part it reads, and
         // what it prints goes to who runs the tests: the part's own type
         // decides. A value that isn't `Log` itself is refused there too.
-        let test = fastc_syntax::testing::is_test_function(&self.fn_names[cx.index]);
         for (h, v) in holes.zip(values) {
-            if test && self.missing_bounds(&v.ty, bound::LOG).is_none() {
+            if cx.test && self.missing_bounds(&v.ty, bound::LOG).is_none() {
                 continue;
             }
             let before = self.diags.len();

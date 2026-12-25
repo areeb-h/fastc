@@ -45,7 +45,7 @@
 - `decode` refuses a JSON number past the largest `float`, like `1e400`,
   as out of range. It gave an infinity, which `encode` then refused, so a
   route answering what it was sent gave 500 instead of 400. Forms and
-  command-line options too.
+  command-line options too, and a route's float query parameters.
 - A decimal compares with an integer variable (`price * qty > qty`), and
   an integer or negative literal is read where an optional decimal is
   expected.

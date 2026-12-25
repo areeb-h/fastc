@@ -151,7 +151,13 @@ impl Checker<'_> {
                 match from.iter().position(|(n, _)| n == fname) {
                     Some(j) if self.drops_rule(&value.ty, j, id, fi) => {
                         self.err(spread_span, format!("`{fname}` of {} has a `visible:` rule, and {name} has none for it: the spread would drop it", value.ty.name()),
-                            format!("give {name} a rule, `json(visible: [{fname}: …])`, or, where showing it is meant, write it out: `{name}(...{shown}, {fname}: {shown}.{fname})`"));
+                            // A skipped field can't have a rule: it's kept
+                            // from JSON alone, not from `print` or a log.
+                            if self.json_shapes.get(&id).is_some_and(|s| s.keys[0][fi].is_none()) {
+                                format!("`skip:` keeps it out of JSON only; write it out where that is meant: `{name}(...{shown}, {fname}: …)`")
+                            } else {
+                                format!("give {name} a rule, `json(visible: [{fname}: …])`, or, where showing it is meant, write it out: `{name}(...{shown}, {fname}: {shown}.{fname})`")
+                            });
                         ok = false;
                     }
                     Some(j) if generic::unify(fty, &from[j].1, &mut binding) => taken.push((fi, j, from[j].1.clone())),

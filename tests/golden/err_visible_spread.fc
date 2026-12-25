@@ -10,12 +10,15 @@ type Other(id: int, email: str) json(visible: [id: any])
 
 fn any(v: Viewer) -> bool = v.id > 0
 
+type Skips(id: int, email: str = "") json(skip: [email])
+
 type Box[T](id: int, email: T)
 
 fn main() {
     u = View(id: 2, email: "a@x", note: "n")
     print(Exposed(...u).id)
     print(Other(...u).id)
+    print(Skips(...u).id)
     b: Box[str] = Box(...u)
     print(b.id)
 }

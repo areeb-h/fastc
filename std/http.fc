@@ -1682,9 +1682,16 @@ fn present[T](v: T?) -> bool = match v {
     _ => true
 }
 
+# A float a request may send: `1e999` rounds to an infinity, which isn't
+# the number written, as in std.json.
+fn finite(v: float?) -> bool = match v {
+    none => false
+    x => x - x == 0.0
+}
+
 fn fits(v: str, kind: str) -> bool = match kind {
     "int" => present(v.to_int())
-    "float" => present(v.to_float())
+    "float" => finite(v.to_float())
     "bool" => v == "true" or v == "false"
     _ => not kind.starts_with("decimal") or fits_decimal(v, kind)
 }

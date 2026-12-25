@@ -620,4 +620,5 @@ out of such a record is shown, a `Secret` or another value that isn't
 `Log` is refused as before. In every other function, an `assert` there
 included, the rule is unchanged, and the help names the panic or
 `assert`. Test: `assert_reads_parts_of_records_left_out_of_logs` in
-`crates/cli/tests/testing.rs`.
+`crates/cli/tests/testing.rs`. A function is a test's by where it was
+written, not by its name: one declared as `__test_7` follows the rule.
