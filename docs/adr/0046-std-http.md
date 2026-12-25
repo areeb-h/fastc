@@ -216,7 +216,10 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
   connections making no progress (a file or answer not read, by the
   pressed-budget measures below; a request that stopped arriving; one
   idle for a second) are dropped, those waiting longest first, until
-  they hold half. A connection whose handler is working is left alone. A closed or failed
+  they hold half. A connection whose handler is working is left alone;
+  a client reading slower than those measures (64 KiB a second after
+  2 s) can be dropped while the worker is short of descriptors, as it
+  can while the budget is pressed. A closed or failed
   connection drops its answer, and the file with it. A file that ends before the length the head
   promised (it shrank while being sent) ends the connection, as nothing
   right can follow; one that grew is sent to the length promised.

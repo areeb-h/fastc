@@ -373,6 +373,8 @@ fn add_inner(args: &[String]) -> Result<(), Failure> {
         }
         _ => return Err(fail("give either --git (with an optional --rev) or --path", usage)),
     };
+    // Refused before it is changed, not only by the sync after.
+    fastc_syntax::packages::project_trusted(&project).map_err(|u| (u.message, u.help))?;
     let manifest_path = project.join(MANIFEST);
     let before = read_text(&manifest_path)?;
     let after = set_dependency(&before, &name, &dependency_line(&name, &source, note.as_deref()));
