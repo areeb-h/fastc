@@ -721,10 +721,7 @@ impl<'a> Checker<'a> {
             },
             TypeExpr::Applied(name, args, span) if name == "decimal" => self.decimal_type(args, *span),
             TypeExpr::Applied(name, args, span) => self.applied_type(name, args, *span),
-            TypeExpr::Size(n, span) => {
-                self.err(*span, format!("`{n}` isn't a type"), "only `decimal[18, 2]` is written with numbers");
-                Ty::Error
-            }
+            TypeExpr::Size(n, span) => self.size_type(*n, *span),
             TypeExpr::Union(members, span) => {
                 let set = self.error_set(&ast::Fails { errs: members.clone(), span: *span }, &Ty::Unit);
                 if set.len() < members.len() {
@@ -744,37 +741,13 @@ impl<'a> Checker<'a> {
                     Ty::Param(self.type_params.iter().find(|p| p.name == other).cloned().expect("found")),
                 "int" => Ty::Int,
                 "float" => Ty::Float,
-                "decimal" => {
-                    self.err(*span, "`decimal` takes its digits and its scale, two numbers", "like `decimal[18, 2]`: 18 digits, 2 of them after the point");
-                    Ty::Error
-                }
+                "decimal" => self.decimal_type(&[], *span),
                 "bool" => Ty::Bool,
                 "str" => Ty::Str,
                 other if Fixed::ALL.iter().any(|f| f.name() == other) => Ty::Fixed(*Fixed::ALL.iter().find(|f| f.name() == other).unwrap()),
                 other if self.type_ids.contains_key(other) => self.bare_user_ty(self.type_ids[other], *span),
                 other if self.handle_id(other).is_some() => self.handle_ty(self.handle_id(other).unwrap_or_default()),
-                other => {
-                    let help = match other {
-                        "string" | "String" => "the string type is `str`".to_string(),
-                        "number" => "fastc has `int` and `float`".to_string(),
-                        "integer" | "i64" | "isize" | "long" => "`int` is the 64-bit integer".to_string(),
-                        "u8" | "uint8_t" | "char" => "the unsigned 8-bit integer is `byte`".to_string(),
-                        "usize" => "sizes and indexes are `int`".to_string(),
-                        "double" | "f64" | "f32" => "use `float`".to_string(),
-                        "boolean" | "Bool" => "use `bool`".to_string(),
-                        "void" | "None" | "unit" | "Unit" | "()" => "leave out `-> …` for a function that returns nothing".to_string(),
-                        "Array" | "Vec" | "list" | "List" => "arrays are written `[T]`, like `[int]`".to_string(),
-                        _ if self.ctors.contains_key(other) => {
-                            let (id, _) = self.ctors[other];
-                            format!("`{other}` is a variant of `{}`; use that type", self.type_names[id])
-                        }
-                        _ => near_match(other, BUILTIN_TYPES.iter().copied().chain(self.type_names.iter().map(|s| s.as_str())))
-                            .map(|m| format!("did you mean `{m}`?"))
-                            .unwrap_or_default(),
-                    };
-                    self.err(*span, format!("unknown type `{other}`"), help);
-                    Ty::Error
-                }
+                other => self.unknown_type(other, *span),
             },
         }
     }

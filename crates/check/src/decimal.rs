@@ -82,6 +82,12 @@ impl Checker<'_> {
         }
     }
 
+    /// A number written where a type is expected.
+    pub(crate) fn size_type(&mut self, n: i128, span: Span) -> Ty {
+        self.err(span, format!("`{n}` isn't a type"), "only `decimal[18, 2]` is written with numbers");
+        Ty::Error
+    }
+
     fn dec(&mut self, p: i128, s: i128, at: Span, scale_at: Span) -> Option<Dec> {
         if !(1..=i128::from(Dec::MAX)).contains(&p) {
             self.err(at, format!("a decimal has 1 to {} digits, not {p}", Dec::MAX), "like `decimal[18, 2]`: 18 digits, 2 of them after the point");

@@ -6,7 +6,11 @@ pub use fastc_data::ir::DatabaseFacts;
 use fastc_syntax::ast::FmtSpec;
 use fastc_syntax::diag::Span;
 
+/// The builtin interfaces a type parameter can require (ADR 0058).
+pub mod bound;
 mod boundary;
+mod decimal;
+pub use decimal::{Dec, DecOp, Rounding};
 mod declared;
 pub use boundary::{CKind, CType, HExtern};
 mod wrap;
@@ -73,45 +77,6 @@ pub struct TyParam {
     pub ifaces: Vec<usize>,
 }
 
-/// The builtin interfaces a type parameter can require (ADR 0058).
-pub mod bound {
-    pub const EQ: u8 = 1;
-    pub const ORDERED: u8 = 2;
-    pub const HASH: u8 = 4;
-    pub const SHOW: u8 = 8;
-    /// Written as JSON (ADR 0062).
-    pub const ENCODE: u8 = 16;
-    /// Read from JSON (ADR 0062).
-    pub const DECODE: u8 = 32;
-    /// Converts to and from JSON (ADR 0056): both.
-    pub const DATA: u8 = ENCODE | DECODE;
-    /// Written in operational logs and panic messages (ADR 0063).
-    pub const LOG: u8 = 64;
-
-    /// The builtin interface named `name`.
-    pub fn named(name: &str) -> Option<u8> {
-        Some(match name {
-            "Eq" => EQ,
-            "Ordered" => ORDERED,
-            "Hash" => HASH,
-            "Show" => SHOW,
-            "Encode" => ENCODE,
-            "Decode" => DECODE,
-            "Data" => DATA,
-            "Log" => LOG,
-            _ => return None,
-        })
-    }
-
-    /// The names of the interfaces in `bits`, for messages, `Data` for
-    /// both of its halves.
-    pub fn names(bits: u8) -> Vec<&'static str> {
-        let halves = if bits & DATA == DATA { DATA } else { 0 };
-        [(EQ, "Eq"), (ORDERED, "Ordered"), (HASH, "Hash"), (SHOW, "Show"), (DATA, "Data"), (ENCODE, "Encode"), (DECODE, "Decode"), (LOG, "Log")].into_iter()
-            .filter(|&(b, _)| if b == DATA { halves == DATA } else { bits & b != 0 && halves & b == 0 }).map(|(_, n)| n).collect()
-    }
-}
-
 /// The exact-width integer types (ADR 0006). `int` is the 64-bit one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fixed {
@@ -174,55 +139,6 @@ pub struct TyRef {
     /// A generic type's type arguments, while checking: `Page[int]` is
     /// `Page` with `[int]`. Compiled types have none (ADR 0058).
     pub args: Vec<Ty>,
-}
-
-/// A decimal type's precision (significant digits) and scale (digits
-/// after the point), `scale <= digits <= Dec::MAX`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Dec {
-    pub digits: u32,
-    pub scale: u32,
-}
-
-impl Dec {
-    pub const MAX: u32 = fastc_syntax::lexer::Exact::MAX;
-    /// The digits before the point.
-    pub fn whole(self) -> u32 { self.digits - self.scale }
-    /// Held in 128 bits, not 64.
-    pub fn wide(self) -> bool { self.digits > 18 }
-    pub fn name(self) -> String { format!("decimal[{}, {}]", self.digits, self.scale) }
-}
-
-/// How a decimal is rounded: `mode:`, always written out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rounding { HalfEven, HalfUp, HalfDown, Up, Down, Ceiling, Floor }
-
-impl Rounding {
-    /// In the order the runtime numbers them (`FcRounding` in dec.h).
-    pub const ALL: [(&'static str, Rounding); 7] = [("HalfEven", Rounding::HalfEven), ("HalfUp", Rounding::HalfUp), ("HalfDown", Rounding::HalfDown),
-        ("Up", Rounding::Up), ("Down", Rounding::Down), ("Ceiling", Rounding::Ceiling), ("Floor", Rounding::Floor)];
-}
-
-/// An operation on decimals. Operands are decimals or, where it says so,
-/// integers; the result's type gives its digits and scale.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DecOp {
-    /// A decimal or an integer, exactly, in a type that always holds it.
-    Widen,
-    /// Both operands already have the result's scale; the checker made
-    /// the result wide enough, so none of the three can overflow.
-    Add, Sub, Mul,
-    Neg, Abs,
-    Round(Rounding),
-    /// `a.div(b, …)`; `checked`: none for a zero divisor.
-    Div { mode: Rounding, checked: bool },
-    /// To a type that may not hold the value; `checked` gives an optional.
-    Fit { checked: bool },
-    /// A string's text; an optional.
-    Read,
-    ToFloat,
-    Units,
-    Sum,
 }
 
 impl Ty {

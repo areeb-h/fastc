@@ -4,6 +4,30 @@
 use super::*;
 
 impl Checker<'_> {
+    /// Reports that `other` names no type, with the likely one.
+    pub(crate) fn unknown_type(&mut self, other: &str, span: Span) -> Ty {
+        let help = match other {
+            "string" | "String" => "the string type is `str`".to_string(),
+            "number" => "fastc has `int` and `float`".to_string(),
+            "integer" | "i64" | "isize" | "long" => "`int` is the 64-bit integer".to_string(),
+            "u8" | "uint8_t" | "char" => "the unsigned 8-bit integer is `byte`".to_string(),
+            "usize" => "sizes and indexes are `int`".to_string(),
+            "double" | "f64" | "f32" => "use `float`".to_string(),
+            "boolean" | "Bool" => "use `bool`".to_string(),
+            "void" | "None" | "unit" | "Unit" | "()" => "leave out `-> …` for a function that returns nothing".to_string(),
+            "Array" | "Vec" | "list" | "List" => "arrays are written `[T]`, like `[int]`".to_string(),
+            _ if self.ctors.contains_key(other) => {
+                let (id, _) = self.ctors[other];
+                format!("`{other}` is a variant of `{}`; use that type", self.type_names[id])
+            }
+            _ => near_match(other, BUILTIN_TYPES.iter().copied().chain(self.type_names.iter().map(|s| s.as_str())))
+                .map(|m| format!("did you mean `{m}`?"))
+                .unwrap_or_default(),
+        };
+        self.err(span, format!("unknown type `{other}`"), help);
+        Ty::Error
+    }
+
     /// Declares every type before functions are resolved, so types can be
     /// used in any order.
     pub(crate) fn collect_types(&mut self, prog: &ast::Program) {
