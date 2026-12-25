@@ -1094,6 +1094,44 @@ fn clients_that_read_no_file_hold_no_more_than_their_descriptors() {
     assert_eq!(open_fds(pid), before, "descriptors left open after the clients went");
 }
 
+/// A connection sending a file holds two descriptors, and the worker
+/// counts both: with few descriptors, connections that take a file and
+/// don't read it can't use them all, and once they've made no progress
+/// for a while they're dropped for the clients that come after.
+#[test]
+fn connections_sending_files_are_counted_by_their_descriptors() {
+    let (mut server, _big) = start_files("file-descriptors", 8_000_000);
+    let _ = server.child.kill();
+    let _ = server.child.wait();
+    server.child = Command::new("sh").args(["-c", "ulimit -n 128 && exec ./app"]).current_dir(&server.dir)
+        .env("PORT", server.port.to_string()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(("127.0.0.1", server.port)).is_err() {
+        assert!(Instant::now() < deadline, "the server never listened");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pid = server.child.id();
+    let mut idle = Vec::new();
+    for _ in 0..150 {
+        let Ok(s) = TcpStream::connect(("127.0.0.1", server.port)) else { continue };
+        let _ = (&s).write_all(b"GET /s/big.bin HTTP/1.1\r\nHost: f\r\n\r\n");
+        idle.push(s);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    // 64 for connections and their files, the rest kept for the worker.
+    assert!(open_fds(pid) <= 64 + 16, "{} descriptors", open_fds(pid));
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let out = exchange(server.port, b"GET /s/small.txt HTTP/1.1\r\nHost: f\r\nConnection: close\r\n\r\n");
+        if out.starts_with("HTTP/1.1 200 OK\r\n") && out.ends_with("small") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no answer while the others hold their files: {out}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    drop(idle);
+}
+
 /// Ranges, HEAD and `If-None-Match` answer a file sent from the file as
 /// they answer one in memory.
 #[test]

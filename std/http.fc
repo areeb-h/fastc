@@ -442,13 +442,16 @@ fn wire_bytes(res: Response, head_only: bool, close: bool) -> [byte] = wire(res,
 # `c` with `res` queued after its other answers: its bytes, and the file
 # part it sends from a file, which it then holds open. Nothing more is
 # queued until that is sent. A file that is gone or was replaced since
-# the answer was made is answered 503 in its place.
-fn queued(c: Client, res: Response, head_only: bool, close: bool) -> Client {
+# the answer was made, or one the worker has no descriptor to `spare`
+# for (see `swept`), is answered 503 in its place.
+fn queued(c: Client, res: Response, head_only: bool, close: bool, spare: bool) -> Client {
     (out, file) = wire(res, head_only, close)
     if let f = file {
-        if let fd = taken(f) {
-            sending = Sending(fd: fd, offset: f.offset, length: f.length)
-            return c with (output: joined_all(c.output, out), output_root: 0, file: sending)
+        if spare {
+            if let fd = taken(f) {
+                sending = Sending(fd: fd, offset: f.offset, length: f.length)
+                return c with (output: joined_all(c.output, out), output_root: 0, file: sending)
+            }
         }
         return c with (output: joined_all(c.output, wire_bytes(busy(), head_only, close)), output_root: 0)
     }
@@ -758,8 +761,11 @@ fn run_server(
     mut spin = true
     # What every connection holds together, kept under `buffer_budget()`.
     mut holding = 0
-    # Connections beyond this are accepted and closed at once, keeping
-    # file descriptors for the ones being served.
+    # Descriptors connections hold beyond their sockets: the files they
+    # send. A connection is accepted only while sockets and files
+    # together stay under `most`; beyond it one is accepted and closed at
+    # once, keeping file descriptors for the ones being served.
+    mut files = 0
     most = fastc_http_max_connections().to(int)
     while limit < 0 or answered < limit or clients.values()
         .any(owes(it)) or task_count() > 0 {
@@ -775,7 +781,7 @@ fn run_server(
                 while more and accepted < turn_limit() {
                     waiting = accept(l) catch none
                     if let c = waiting {
-                        if clients.count() < most and watched(p, c, next_token) {
+                        if clients.count() + files < most and watched(p, c, next_token) {
                             clients[next_token] = Client(conn: c, input: [], output: [], closing: false, writing: false, last_ms: now,
                                 reading: true, started_ms: now, fresh: true, fd: fastc_net_last_accepted().to(int))
                             next_token += 1
@@ -788,6 +794,7 @@ fn run_server(
                 }
             } else if let c = clients.remove(e.token) {
                 holding -= held(c)
+                files -= sends(c)
                 budget = if limit < 0 then -1 else limit - answered - parked.count()
                 (
                     after,
@@ -803,10 +810,12 @@ fn run_server(
                     now,
                     handler,
                     limits,
-                    buffer_budget() - holding
+                    buffer_budget() - holding,
+                    clients.count() + files + 2 <= most
                 )
                 answered += served
                 holding += kept(clients, parked, after, e.token, task)
+                files += sends_at(clients, e.token)
             }
         }
         # Handlers whose timers are due run on; one that finishes is
@@ -823,6 +832,7 @@ fn run_server(
             token = parked.remove(due) catch panic("missing request task")
             c = clients.remove(token) catch panic("missing request connection")
             holding -= held(c)
+            files -= sends(c)
             at = fastc_http_now_ms()
             # The deadline wins a tie with a handler wakeup.
             expired = task_expired(due)
@@ -841,7 +851,7 @@ fn run_server(
                 answered += 1
                 budget = if limit < 0 then -1 else limit - answered - parked.count()
                 source = if expired then c with (task_close: true) else c
-                queued = answer(source, res, at, buffer_budget() - holding)
+                queued = answer(source, res, at, buffer_budget() - holding, clients.count() + files + 2 <= most)
                 fastc_http_panic_disarm()
                 fastc_http_release_kept(mark)
                 (
@@ -858,21 +868,26 @@ fn run_server(
                     at,
                     handler,
                     limits,
-                    buffer_budget() - holding
+                    buffer_budget() - holding,
+                    clients.count() + files + 2 <= most
                 )
                 answered += served
                 holding += kept(clients, parked, after, token, task)
+                files += sends_at(clients, token)
             } else {
                 fastc_http_panic_disarm()
                 fastc_http_release_kept(mark)
                 holding += held(c)
+                files += sends(c)
                 clients[token] = c
                 parked[due] = token
             }
         }
         if now - last_sweep >= 1000 {
             last_sweep = now
-            holding = swept(clients, parked, holding, now)
+            sweep = swept(clients, parked, holding, now, most)
+            holding = sweep.0
+            files = sweep.1
         }
     }
 }
@@ -886,7 +901,13 @@ fn run_server(
 # while they hold at least half of what the worker holds, so a client
 # that pauses while others hold the budget isn't dropped for them. A
 # dropped connection's waiting handler is cancelled.
-fn swept(clients: mut {int: Client}, parked: mut {int: int}, holding: int, now: int) -> int {
+#
+# Descriptors are kept the same way: a connection holds its socket, and
+# the file it sends. While they pass three quarters of `most`, the
+# connections making no progress (`lagging`) are dropped, those waiting
+# longest first, until they hold half; one whose handler is working is
+# left alone. Gives the bytes held and the files sent from, after.
+fn swept(clients: mut {int: Client}, parked: mut {int: int}, holding: int, now: int, most: int) -> (int, int) {
     mut total = holding
     pressed = total * 2 > buffer_budget()
     mut late: [(int, int)] = []
@@ -932,7 +953,55 @@ fn swept(clients: mut {int: Client}, parked: mut {int: int}, holding: int, now: 
             }
         }
     }
-    total
+    mut open = 0
+    mut idle: [(int, int)] = []
+    for (token, c) in clients.pairs() {
+        open += 1 + sends(c)
+        if c.task < 0 and lagging(c, now) {
+            still = if owes(c) then c.sent_ms else c.last_ms
+            idle.push((token, now - still))
+        }
+    }
+    if open * 4 > most * 3 {
+        for (token, _waited) in idle.sort_by(it => -it.1) {
+            if open * 2 <= most {
+                break
+            }
+            if let c = clients.remove(token) {
+                total -= held(c)
+                open -= 1 + sends(c)
+            }
+        }
+    }
+    (total, open - clients.count())
+}
+
+# Descriptors `c` holds beyond its socket: the file it sends, if any.
+fn sends(c: Client) -> int = if present(c.file) then 1 else 0
+
+fn sends_at(clients: {int: Client}, token: int) -> int {
+    if let c = clients.get(token) {
+        return sends(c)
+    }
+    0
+}
+
+# Whether `c` holds descriptors without moving, when the worker runs
+# short of them: answers or a file owed but not read, by `behind`'s
+# measures; a request that stopped arriving; or a connection idle for
+# `pressed_stall_ms()`, between requests or before its first.
+fn lagging(c: Client, now: int) -> bool {
+    if owes(c) {
+        if c.owed_ms < 0 {
+            return false
+        }
+        owed = now - c.owed_ms
+        return now - c.sent_ms > pressed_stall_ms() or owed > pressed_grace_ms() and c.sent * 1000 < owed * pressed_rate()
+    }
+    if c.input.count() > 0 {
+        return behind(c, now)
+    }
+    now - c.last_ms > pressed_stall_ms()
 }
 
 # Whether `c` keeps part of the buffer budget without moving, while the
@@ -992,11 +1061,11 @@ fn kept(
 # requests read again. An answer that doesn't fit in the `room` left
 # before the worker's buffer budget is replaced by 503, and the
 # connection closes after it.
-fn answer(c: Client, res: Response, now: int, room: int) -> Client {
+fn answer(c: Client, res: Response, now: int, room: int, spare: bool) -> Client {
     base = c with (task: -1, task_bytes: 0, started_ms: now)
     fit = fits(held(base), base.output.count(), wire_size(res, c.task_head), room)
     closes = c.task_close or not fit
-    mut a = queued(base, if fit then res else busy(), c.task_head, closes)
+    mut a = queued(base, if fit then res else busy(), c.task_head, closes, spare)
     if closes {
         # A deadline or Connection: close discards later requests.
         # Closing TCP with unread input can reset an otherwise complete
@@ -1112,7 +1181,8 @@ fn pump(
     now: int,
     handler: fn(Request) -> Response,
     limits: RequestLimits,
-    room: int
+    room: int,
+    spare: bool
 ) -> (Client?, int, int) {
     mut c = client
     # A parked handler owns this connection until its response is ready.
@@ -1218,7 +1288,7 @@ fn pump(
                     # closes after it.
                     fit = fits(held(c), c.output.count(), wire_size(res, head), room)
                     ends = close or not fit
-                    c = queued(c, if fit then res else busy(), head, ends)
+                    c = queued(c, if fit then res else busy(), head, ends, spare)
                     served += 1
                     if ends {
                         c.closing = true

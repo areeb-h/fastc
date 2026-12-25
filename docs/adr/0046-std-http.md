@@ -206,7 +206,17 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
   and are answered, in order, once it has been sent. Sending a file
   counts as unsent output for the 10 s stall rule (a peer that reads
   none of it for 10 s is closed); it holds none of the budget, so the
-  pressed-budget rule below leaves it alone. A closed or failed
+  pressed-budget rule below leaves it alone. It holds a second
+  descriptor, though, and descriptors are kept as the budget is
+  (amended 2026-12-25): a connection is accepted only while sockets and
+  the files being sent stay under the worker's limit (its descriptor
+  limit less 64), a file is taken for a connection only if that leaves
+  room, else it is answered 503 with `retry-after: 1`, and once a
+  second's sweep finds them past three quarters of the limit the
+  connections making no progress (a file or answer not read, by the
+  pressed-budget measures below; a request that stopped arriving; one
+  idle for a second) are dropped, those waiting longest first, until
+  they hold half. A connection whose handler is working is left alone. A closed or failed
   connection drops its answer, and the file with it. A file that ends before the length the head
   promised (it shrank while being sent) ends the connection, as nothing
   right can follow; one that grew is sent to the length promised.
