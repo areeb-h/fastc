@@ -1,0 +1,17 @@
+# A decimal beside integer variables in comparisons, and literals where
+# an optional decimal is expected (ADR 0086).
+type Limit(low: decimal[4, 2]? = -1.5, high: decimal[4, 2]? = 10)
+
+fn main() {
+    price: decimal[18, 2] = 5
+    qty = 3
+    small: i8 = -5
+    big: u64 = 18446744073709551615
+    print(price * qty > qty, qty < price, price == 5, qty == price, price != small)
+    print(-price == small, price < big, 18446744073709551615.00d == big)
+    print(Limit(), Limit(low: 2, high: none))
+    a: decimal[4, 2]? = 1
+    b: decimal[4, 2]? = -1
+    rates: {str: decimal[4, 2]?} = {"x": 3, "y": -0.25}
+    print(a, b, rates)
+}

@@ -1,43 +1,11 @@
 //! `fastc test` (ADR 0052): what it finds, how each test is judged, and
 //! that it never passes by running nothing.
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
+use fixture::Fixture;
 use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("fastc-testing-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(fs::canonicalize(dir).unwrap())
-    }
-
-    fn write(&self, path: &str, text: &str) {
-        let path = self.0.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    /// Exit code, stdout with the closing time as `(…)`, and stderr.
-    fn fastc(&self, dir: &str, args: &[&str]) -> (i32, String, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_fastc")).args(args).current_dir(self.0.join(dir))
-            .env("FASTC_CACHE", self.0.join(".cache")).env_remove("FASTC_STRICT").output().unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout).lines().map(|l| match l.rfind(" (") {
-            Some(i) if l.ends_with(" s)") => format!("{} (…)", &l[..i]),
-            _ => l.to_string(),
-        }).collect::<Vec<_>>().join("\n");
-        (out.status.code().unwrap_or(-1), stdout, String::from_utf8_lossy(&out.stderr).into_owned())
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 const PRICES: &str = r#"type BadPrice(text: str)
 
@@ -465,8 +433,8 @@ FAIL math.fc:13 picks [2]
     let (_, out, _) = f.fastc(".", &["test", "--json", "--filter", "adds"]);
     assert!(out.contains("{\"file\":\"math.fc\",\"line\":8,\"name\":\"adds [3]\",\"case\":3,\"result\":\"pass\""), "{out}");
     let (_, out, _) = f.fastc(".", &["symbols", "math.fc", "--json"]);
-    assert!(out.contains("{\"name\":\"adds\",\"line\":5,\"panics\":null,\"cases\":3}"), "{out}");
-    assert!(out.contains("{\"name\":\"out of range\",\"line\":17,\"panics\":\"out of bounds\",\"cases\":2}"), "{out}");
+    assert!(out.contains("{\"name\":\"adds\",\"line\":5,\"panics\":null,\"cases\":3,\"params\":null}"), "{out}");
+    assert!(out.contains("{\"name\":\"out of range\",\"line\":17,\"panics\":\"out of bounds\",\"cases\":2,\"params\":null}"), "{out}");
     // A test without cases has no "case" key.
     f.write("plain.fc", "test \"plain\" {\n    assert true\n}\n");
     let (_, out, _) = f.fastc(".", &["test", "--json", "plain.fc"]);
@@ -706,4 +674,43 @@ test "lone" {
             assert!(!err.contains("hidden-text"), "{mode:?} {n}: {err}");
         }
     }
+}
+
+/// An `assert` in a test may read a part of a record that isn't written
+/// in logs; a value that isn't written in logs itself is still refused.
+#[test]
+fn assert_reads_parts_of_records_left_out_of_logs() {
+    let dir = std::env::temp_dir().join(format!("fastc-assert-parts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let head = "import std.auth.{new_key}\nimport std.secret.{Secret}\n\ntype V(id: int)\n\ntype A(id: int, balance: int) json(visible: [balance: mine])\n\ntype K(key: Secret[[byte]])\n\nfn mine(v: V, a: A) -> bool = v.id == a.id\n\n";
+    let run = |body: &str| {
+        std::fs::write(dir.join("t.fc"), format!("{head}{body}")).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(&dir).args(["test", "t.fc"]).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let (ok, text) = run("test \"parts\" {\n    a = A(1, 5)\n    assert a.balance == 5\n    assert a.balance == 6\n}\n");
+    assert!(!ok && text.contains("left:  5") && text.contains("right: 6"), "{text}");
+    let (ok, text) = run("test \"key\" {\n    k = K(new_key())\n    panic(\"{k.key}\")\n}\n");
+    assert!(!ok && text.contains("isn't written in logs"), "{text}");
+    // A side that holds a call is bound to a name first; the rule is the same.
+    let (ok, text) = run("fn load() -> A = A(1, 5)\n\nfn check() {\n    assert load().balance == 5\n}\n\ntest \"call\" {\n    check()\n}\n");
+    assert!(!ok && text.contains("`load().balance` is read out of A"), "{text}");
+    let (ok, text) = run("type Pw(value: str) without(Log)\n\nfn pw() -> Pw = Pw(\"hunter2\")\n\ntest \"call\" {\n    assert pw().value == \"zz\"\n}\n");
+    assert!(!ok && text.contains("Pw is declared `without(Log)`") && !text.contains("left:"), "{text}");
+    let (ok, text) = run("fn load() -> A = A(1, 5)\n\ntest \"call\" {\n    assert load().balance == 5\n}\n");
+    assert!(ok, "{text}");
+    // `.reveal()` is the named step itself.
+    let (ok, text) = run("import std.secret.{reveal}\n\ntype Keyed(s: Secret[str])\n\nfn k() -> Keyed = Keyed(Secret(\"k\"))\n\nfn check() {\n    s = Secret(\"k\")\n    assert s.reveal() == \"k\"\n    assert reveal(s) == \"k\"\n    assert k().s.reveal() == \"k\"\n}\n\ntest \"revealed\" {\n    check()\n    assert k().s.reveal() == \"k\"\n}\n");
+    assert!(ok, "{text}");
+    // Also with a variable of the name the side had once.
+    let (ok, text) = run("type Pw(value: str) without(Log)\n\nfn pw() -> Pw = Pw(\"hunter2\")\n\ntest \"named\" {\n    mut _assert_left = \"\"\n    _assert_left = \"a\"\n    assert pw().value == \"zz\"\n    assert _assert_left == \"a\"\n}\n");
+    assert!(!ok && text.contains("Pw is declared `without(Log)`") && !text.contains("left:"), "{text}");
+    // Test output is kept by CI: a type that says it stays out of logs does.
+    let (ok, text) = run("type Pw(value: str) without(Log)\n\ntest \"declared\" {\n    p = Pw(\"hunter2\")\n    assert p.value == \"zz\"\n}\n");
+    assert!(!ok && text.contains("Pw is declared `without(Log)`") && !text.contains("left:"), "{text}");
+    let (ok, text) = run("fn __test_7(a: A) {\n    assert a.balance == 5\n}\n\ntest \"named like one\" {\n    __test_7(A(1, 5))\n}\n");
+    assert!(!ok && text.contains("takes nothing out of it"), "{text}");
+    let (ok, text) = run("fn check(a: A) {\n    assert a.balance == 5\n}\n\ntest \"outside\" {\n    check(A(1, 5))\n}\n");
+    assert!(!ok && text.contains("so a panic's or an `assert`'s message takes nothing out of it"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

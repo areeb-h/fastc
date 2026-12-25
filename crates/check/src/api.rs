@@ -24,6 +24,8 @@ pub struct ApiRoute {
     /// The schemes a request must carry, from `through(…)`: `bearer`,
     /// `cookie.session`, `header.x-api-key`.
     pub security: Vec<String>,
+    /// Behind an `allow` rule, which answers 403.
+    pub ruled: bool,
     pub operation: Operation,
 }
 
@@ -63,6 +65,8 @@ pub enum Schema {
     Any,
     Integer(Option<(i128, i128)>),
     Number,
+    /// An exact decimal (ADR 0086): the range its digits give.
+    Decimal { digits: usize, scale: usize },
     Boolean,
     String,
     /// A string matching the pattern.
@@ -174,6 +178,7 @@ impl Checker<'_> {
                 Schema::Integer(Some(range))
             }
             Ty::Float => Schema::Number,
+            Ty::Decimal(d) => Schema::Decimal { digits: d.digits as usize, scale: d.scale as usize },
             Ty::Bool => Schema::Boolean,
             Ty::Str => Schema::String,
             Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => Schema::Base64,
@@ -249,7 +254,7 @@ pub(crate) struct Wanted {
     version: String,
 }
 
-const UNFOLLOWED: &str = "build it from route calls, `mount`, `through`, `flatten`, `same_origin`, `cors` and functions returning a table, given one or not: one filtered or built in a loop is known only when the program runs";
+const UNFOLLOWED: &str = "build it from route calls, `mount`, `through`, `allow`, `flatten`, `same_origin`, `cors` and functions returning a table, given one or not: one filtered or built in a loop is known only when the program runs";
 
 impl Checker<'_> {
     /// `openapi(routes, title:, version:)`: the routes checked here, the
@@ -345,7 +350,7 @@ impl Checker<'_> {
     fn api_of(&self, entries: &[Entry]) -> Api {
         let routes = entries.iter().filter_map(|e| {
             let op = self.operations.get(&(e.site.module, e.site.span.start, e.site.span.end))?;
-            Some(ApiRoute { method: e.method.clone(), segments: e.segments.clone(), security: e.security.clone(), operation: op.clone() })
+            Some(ApiRoute { method: e.method.clone(), segments: e.segments.clone(), security: e.security.clone(), ruled: e.ruled, operation: op.clone() })
         }).collect();
         Api { routes }
     }

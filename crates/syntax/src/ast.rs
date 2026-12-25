@@ -63,6 +63,9 @@ pub struct TestDecl {
     /// `for pattern in [ … ]`: each element is a case run as a test of its
     /// own (ADR 0093 T3).
     pub cases: Option<Cases>,
+    /// `(xs: [int])`: a property, called with generated arguments
+    /// (ADR 0101). Empty for a plain test.
+    pub params: Vec<Param>,
     pub body: Block,
     pub span: Span,
 }
@@ -338,12 +341,15 @@ pub enum TypeExpr {
     /// `SqlError | AuthError`: a set of errors, as a type argument standing
     /// for one (ADR 0058).
     Union(Vec<TypeExpr>, Span),
+    /// `18` in `decimal[18, 2]`, the one type written with numbers (ADR
+    /// 0086).
+    Size(i128, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Applied(_, _, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) | TypeExpr::Tuple(_, s) | TypeExpr::Map(_, _, s) | TypeExpr::Fn(_, _, _, s) | TypeExpr::Union(_, s) => *s,
+            TypeExpr::Name(_, s) | TypeExpr::Applied(_, _, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) | TypeExpr::Tuple(_, s) | TypeExpr::Map(_, _, s) | TypeExpr::Fn(_, _, _, s) | TypeExpr::Union(_, s) | TypeExpr::Size(_, s) => *s,
         }
     }
 }
@@ -408,7 +414,9 @@ pub struct Expr {
 pub enum ExprKind {
     /// Wide enough for every integer type; the checker decides if it fits.
     Int(i128),
-    Float(f64),
+    /// The digits as written too: an exact decimal where one is expected,
+    /// or with a `d` (ADR 0086).
+    Float(f64, crate::lexer::Exact),
     /// `'a'`: a `byte` (ADR 0082).
     Byte(u8),
     Bool(bool),

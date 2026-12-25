@@ -39,7 +39,7 @@ A **view** is a record listing what an API sends (experimental). `T(...value, fi
 
 Experimental (ADR 0061):
 
-- `visible: [email: owner_or_admin]` names a function per field, `fn(v: Viewer) -> bool` or `fn(v: Viewer, u: UserView) -> bool`. Such a type is sent as `json(200, view, viewer: v)` or `encode(view, viewer: v)`; a refused field is left out.
+- `visible: [email: owner_or_admin]` names a function per field, `fn(v: Viewer) -> bool` or `fn(v: Viewer, u: UserView) -> bool`. Such a type is sent as `json(200, view, viewer: v)` or `encode(view, viewer: v)`; a refused field is left out. Spreading it into another type, `Row(...view)`, is refused when that type has no rule for the field; writing the field out, `email: view.email`, shows it on purpose.
 - `writable: [role: admin]` on a request body's type answers 403 when the body sets `role` and the rule refuses the handler's state; outside a route, `decode(text, viewer: v)` fails with std.json's `NotWritable(field)`.
 
 ## Checked decoding

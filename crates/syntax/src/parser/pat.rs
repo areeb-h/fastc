@@ -205,8 +205,9 @@ impl Parser {
                     PatKind::Byte(lo)
                 }
             }
-            Tok::Float(_) => {
-                return self.error(start, "floats can't be matched exactly", "use a guard instead: `x if x < 0.5 => …`");
+            Tok::Float(_, exact) => {
+                let what = if exact.suffix { "decimals can't be patterns" } else { "floats can't be matched exactly" };
+                return self.error(start, what, "use a guard instead: `x if x < 0.5 => …`");
             }
             Tok::Kw(Kw::True) => {
                 self.bump();

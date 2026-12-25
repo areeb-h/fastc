@@ -1,0 +1,45 @@
+error: `decimal` takes its digits and its scale, two numbers
+help: like `decimal[18, 2]`: 18 digits, 2 of them after the point
+error: a decimal has 1 to 38 digits, not 39
+help: like `decimal[18, 2]`: 18 digits, 2 of them after the point
+error: a decimal of 3 digits has 0 to 3 of them after the point, not 5
+help: the first number counts every digit, the second those after the point
+error: can't mix decimal[18, 2] and float in `*`
+help: a float isn't exact, so it never becomes a decimal by itself: write an exact literal, like `0.08d`
+error: `/` on decimals must say how to round
+help: write `a.div(b, scale: 2, mode: HalfEven)`
+error: `%` doesn't work on decimal[18, 2] and decimal[1, 0]
+error: expected decimal[3, 1], found decimal[18, 2] (`b` is declared as decimal[3, 1])
+help: it has more digits after the point: round it, `.round(scale: 1, mode: HalfEven)`, then `.fit(3, 1)`
+error: this has 3 digits after the point, and decimal[4, 2] holds 2
+help: write at most 2 digits after the point, or round a `d` literal: `1.2345d.round(scale: 2, mode: HalfEven)`
+error: this has 3 digits before the point, and decimal[4, 2] holds 2
+help: declare a decimal with more digits
+error: expected decimal[10, 2], found decimal[18, 2] (`e` is declared as decimal[10, 2])
+help: it may have too many digits: `.fit(10, 2)` checks
+error: expected float, found decimal[2, 1] (`x` is declared as float)
+help: convert with `.to_float()`, which isn't exact
+error: expected decimal[4, 2], found float (`y` is declared as decimal[4, 2])
+help: a float isn't exact, so it never becomes a decimal by itself: write exact literals, like `0.08d`
+error: expected int, found decimal[18, 2] (`n` is declared as int)
+help: round it to a scale of 0 and take `.units()`
+error: `+=` on a decimal gives more digits than decimal[18, 2] holds
+help: write the check: `x = (x + y).fit(18, 2)`
+error: this product would need decimal[60, 4], and a decimal holds 38 digits
+help: narrow a side first: `.fit(18, 2)` checks that a value fits, and `.round(scale: 2, mode: HalfEven)` drops digits
+error: `.round()` on a decimal takes `scale:` and `mode:`, each once
+help: write `x.round(scale: 2, mode: HalfEven)`
+error: `.round()` on a decimal must say `scale:` and `mode:`: there is no default rounding
+help: write `x.round(scale: 2, mode: HalfEven)`
+error: `mode:` names a rounding
+help: one of `HalfEven`, `HalfUp`, `HalfDown`, `Up`, `Down`, `Ceiling` and `Floor`
+error: decimal[18, 2] has 2 digits after the point, so it can't be rounded to 3
+help: a decimal with fewer digits is accepted as it is where more are expected
+error: `scale:` decides the result's type, so it is a number written here or a constant
+error: dividing by zero always panics
+error: this quotient would need decimal[48, 30], and a decimal holds 38 digits
+help: narrow a side first: `.fit(18, 2)` checks that a value fits, and `.round(scale: 2, mode: HalfEven)` drops digits
+error: the units of decimal[30, 2] may not fit an int
+help: narrow it to at most 18 digits first: `.fit(18, 2)`
+error: `.fit()` takes the digits and the scale of the result
+help: like `x.fit(18, 2)`

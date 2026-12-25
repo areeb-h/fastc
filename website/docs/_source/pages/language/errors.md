@@ -21,6 +21,7 @@ Fastc has no exceptions. A function that can fail says what it fails with, in it
 | Form | Meaning |
 |---|---|
 | `x catch fallback` | the fallback value when `x` fails |
+| `n: T? = x catch none` | an optional, `none` when `x` fails; the type is written, or known from where the value goes |
 | `x catch e => expr` | an expression that sees the error |
 | `x catch e => match e { … }` | a handler per error case |
 | `x catch fail Other(…)` / `x catch e => fail Wrap(e)` | turn it into your own error |

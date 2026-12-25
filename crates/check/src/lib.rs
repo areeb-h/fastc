@@ -24,6 +24,7 @@ pub mod ownership;
 pub mod symbolic;
 pub mod semantic;
 pub mod semantic_workspace;
+mod decimal;
 mod periodic_pipeline;
 mod slots;
 mod polynomial;
@@ -89,6 +90,7 @@ mod types;
 mod viewer;
 mod unpack;
 mod tuple_assign;
+mod property;
 mod rows;
 mod unread;
 mod uuid_literal;
@@ -510,6 +512,12 @@ struct FnCx {
     scopes: Vec<Vec<LocalId>>,
     /// The function being checked.
     index: usize,
+    /// It is a `test` block's: its place is the test's name, a string,
+    /// where a declared function's, whatever it is called, is that name.
+    test: bool,
+    /// The sides of `assert`s bound to a name because they hold a call,
+    /// as written and as checked, for what their report may show (`log.rs`).
+    asserted: Vec<(LocalId, Expr, HExpr)>,
     ret: Ty,
     loops: usize,
     /// For each lambda being checked, inside out: its first local.
@@ -550,7 +558,7 @@ impl FnCx {
 }
 
 use fastc_syntax::module_symbols::BUILTIN_FUNCTIONS as BUILTIN_FNS;
-const BUILTIN_TYPES: [&str; 11] = ["int", "float", "bool", "str", "i8", "i16", "i32", "byte", "u16", "u32", "u64"];
+const BUILTIN_TYPES: [&str; 12] = ["int", "float", "decimal", "bool", "str", "i8", "i16", "i32", "byte", "u16", "u32", "u64"];
 
 impl<'a> Checker<'a> {
     /// `main` takes nothing and gives nothing; both checkers say so alike.
@@ -718,7 +726,9 @@ impl<'a> Checker<'a> {
                 }
                 t => Ty::Opt(Box::new(t)),
             },
+            TypeExpr::Applied(name, args, span) if name == "decimal" => self.decimal_type(args, *span),
             TypeExpr::Applied(name, args, span) => self.applied_type(name, args, *span),
+            TypeExpr::Size(n, span) => self.size_type(*n, *span),
             TypeExpr::Union(members, span) => {
                 let set = self.error_set(&ast::Fails { errs: members.clone(), span: *span }, &Ty::Unit);
                 if set.len() < members.len() {
@@ -738,33 +748,13 @@ impl<'a> Checker<'a> {
                     Ty::Param(self.type_params.iter().find(|p| p.name == other).cloned().expect("found")),
                 "int" => Ty::Int,
                 "float" => Ty::Float,
+                "decimal" => self.decimal_type(&[], *span),
                 "bool" => Ty::Bool,
                 "str" => Ty::Str,
                 other if Fixed::ALL.iter().any(|f| f.name() == other) => Ty::Fixed(*Fixed::ALL.iter().find(|f| f.name() == other).unwrap()),
                 other if self.type_ids.contains_key(other) => self.bare_user_ty(self.type_ids[other], *span),
                 other if self.handle_id(other).is_some() => self.handle_ty(self.handle_id(other).unwrap_or_default()),
-                other => {
-                    let help = match other {
-                        "string" | "String" => "the string type is `str`".to_string(),
-                        "number" => "fastc has `int` and `float`".to_string(),
-                        "integer" | "i64" | "isize" | "long" => "`int` is the 64-bit integer".to_string(),
-                        "u8" | "uint8_t" | "char" => "the unsigned 8-bit integer is `byte`".to_string(),
-                        "usize" => "sizes and indexes are `int`".to_string(),
-                        "double" | "f64" | "f32" => "use `float`".to_string(),
-                        "boolean" | "Bool" => "use `bool`".to_string(),
-                        "void" | "None" | "unit" | "Unit" | "()" => "leave out `-> …` for a function that returns nothing".to_string(),
-                        "Array" | "Vec" | "list" | "List" => "arrays are written `[T]`, like `[int]`".to_string(),
-                        _ if self.ctors.contains_key(other) => {
-                            let (id, _) = self.ctors[other];
-                            format!("`{other}` is a variant of `{}`; use that type", self.type_names[id])
-                        }
-                        _ => near_match(other, BUILTIN_TYPES.iter().copied().chain(self.type_names.iter().map(|s| s.as_str())))
-                            .map(|m| format!("did you mean `{m}`?"))
-                            .unwrap_or_default(),
-                    };
-                    self.err(*span, format!("unknown type `{other}`"), help);
-                    Ty::Error
-                }
+                other => self.unknown_type(other, *span),
             },
         }
     }
@@ -845,7 +835,9 @@ impl<'a> Checker<'a> {
     fn function_body(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         let ret = self.sigs[index].ret.clone();
         let fails = self.sigs[index].errs.is_some();
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), par_lambdas: Vec::new(), hoisted: Vec::new(), statement_at: None, transactions: Vec::new(), unrelated: Vec::new(), must_fail: None };
+        let test = fastc_syntax::testing::is_test_function(&f.name)
+            && self.files[self.current_module].text.as_bytes().get(f.name_span.start as usize) == Some(&b'"');
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, test, asserted: Vec::new(), ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), par_lambdas: Vec::new(), hoisted: Vec::new(), statement_at: None, transactions: Vec::new(), unrelated: Vec::new(), must_fail: None };
         let mut params = Vec::new();
         let mut borrowed = Vec::new();
         let mut by_ref = Vec::new();

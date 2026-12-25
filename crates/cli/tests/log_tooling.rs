@@ -120,3 +120,30 @@ fn docs_logs_lists_every_event_without_running() {
     assert!(!String::from_utf8_lossy(&c.stdout).contains("fastc_log"), "a program without std.log carries none of it");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The driver finds what to link in the first lines of the C (the thread
+/// pool, a shim's compiler flags), so `[log]`'s defaults come after them.
+#[test]
+fn the_log_table_works_with_threads_and_shims() {
+    let dir = scratch("shims");
+    std::fs::write(dir.join("fastc.toml"), "[package]\nname = \"app\"\n\n[log]\nlevel = \"warn\"\n").unwrap();
+    std::fs::write(dir.join("main.fc"), r#"import std.log
+import std.par
+import std.sql.{SqlError}
+import std.sqlite.{open}
+
+fn main() fails SqlError {
+    _db = open(":memory:")?
+    total = par.map([1, 2, 3], x => x * 2).sum()
+    log.info("left out {total}")
+    log.warn("ran {total}", event: "app.ran")
+    print(total)
+}
+"#).unwrap();
+    for args in [&["build", "-o", "app"][..], &["build", "--fast", "-o", "app"]] {
+        let built = fastc(&dir, args);
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        assert_eq!(levels(&dir.join("app"), &[]), ["warn"]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

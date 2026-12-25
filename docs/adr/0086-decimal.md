@@ -3,7 +3,9 @@
 - **Status:** Accepted in direction 2026-12-14 (the owner's review),
   with *Revision 1*'s rules as acceptance tests. *Revision 2*
   (2026-12-20, banking) and *Revision 3* (2026-12-21, contracts and
-  remaining gaps) are Proposed. Nothing is implemented.
+  remaining gaps) are Proposed. Slice DE1 is implemented, experimental
+  (2026-12-25), and so is DE2's JSON: see *DE1 as built* and *DE2: JSON
+  as built* at the end. The rest of DE2, DE3 and DE4 are not.
 - **Date:** 2026-12-14
 - **Builds on:**
   - integer arithmetic as it is today: overflow panics, naming the
@@ -520,7 +522,7 @@ written with `d` directly after it is an exact decimal wherever it
 appears, with the type the sixth review's table gives.
 
 ```fastc
-# Proposed syntax (ADR 0086): not implemented.
+# As designed; `const` and literals are implemented, a policy like `cents` isn't.
 const rate = 0.075d          # decimal[3, 3], exact, with no declared type
 const fee = 2.50d            # decimal[3, 2]: the written scale is kept
 const count = 12d            # decimal[2, 0]
@@ -564,3 +566,109 @@ Open questions for the owner:
 
 1. (Settled by the third review: the caller chooses, with no default.)
 2. (Settled 2026-12-21: the `d` suffix is added; see above.)
+
+## DE1 as built (2026-12-25, experimental)
+
+Implemented: `decimal[P, S]` with P up to 38 (64-bit up to 18 digits,
+128-bit past that); `d` literals and unsuffixed literals where a decimal
+is expected or beside one; `+`, `-`, `*` and comparisons, with integers
+too; `round`, `div`, `checked_div`, `fit`, `checked_fit`, `to_float`,
+`units`, `abs`, `min`, `max`, `[decimal].sum()`; printing with width and
+zero padding; reading text; constants, sorting, map keys, generics,
+operational logs (as text, so no reader rounds them), `assert`, and
+property tests' inputs (ADR 0101).
+
+Where it differs from the text above:
+
+- **Limits are 38, not 76,** wherever a rule says 76: literals, result
+  types and `sum`, whose type is `decimal[min(P + 19, 38), S]`.
+- **Reading text** is `text.to_decimal(P, S)`, giving an optional, instead
+  of `decimal.parse[P, S]` and `ParseError`; `n.to_decimal(P, S)` converts
+  an integer and panics when it doesn't fit.
+- **Rounding modes are words after `mode:`,** read when compiling, with
+  no import and no `RoundingMode` value. `Rounding` policies, and `round`
+  taking one, aren't built.
+- **`D(n)` for an immutable binding of a literal** is its type's digits
+  (19 for `int`), not the value's. Only a literal written there counts
+  its own digits. A constant is a literal.
+- **Constants** hold decimal literals and their negation; decimal
+  arithmetic in a `const` is refused.
+- **`x += y` is refused** on a decimal, since the sum is wider than `x`;
+  the error shows `x = (x + y).fit(P, S)`.
+- **Not built:** `mul`, `add` and `sub` with a stated result, the other
+  `checked_` forms and every `try_` form, `split`, `allocate`,
+  `from_units`, `float.to_decimal`, `format`, and all of Revision 3 except
+  integer literals and logs. SQL, `extern`, layouts and
+  std.memory blocks refuse decimals when compiling.
+
+Evidence: `scripts/decimal-differential.py` generates programs over
+random and boundary types and values, runs each as a debug and as an
+optimized build, and compares every result with Python's `decimal`
+(`crates/cli/tests/decimal.rs` runs a part of it, and also holds the
+log, `assert`, property-test and refusal cases);
+tests/golden/decimals.fc and its rejection cases. The
+browser build is compared with the native one on wasm32
+(`decimals_are_the_same_in_the_browser` in crates/cli/tests/ui_views.rs).
+Not run on AArch64 or a big-endian machine. The self-hosted
+lexer and parser read decimals; the self-hosted checker skips files that
+use them, on both sides of the comparison.
+
+Security review of the runtime code (guidelines, section 8) by its
+author, 2026-12-25; a reviewer who didn't write it is still wanted before
+`main`. What was looked at: every power of ten's exponent is bounded by
+the types the checker accepts (at most 38); `fc_dec_read` refuses a digit
+before it could wrap, does no work past the text's length, and takes no
+exponent; the text buffer (48 bytes) holds 39 digits, a sign and a point;
+`fc_dec_div` returns before dividing by zero; `fc_dec_sum` counts wraps
+instead of losing them. Magnitudes are unsigned, so nothing overflows a
+signed integer except through the checked built-in.
+
+## DE2: JSON as built (2026-12-25, experimental)
+
+- **Written** as a JSON number with exactly the type's scale: `1.50`.
+  That can't fail, so a type whose only numbers are decimals and
+  integers encodes without an error.
+- **Read** from the number's text, never through a float, in both of
+  std.json's decoders. An exponent moves the point (`15e-1` is `1.5`).
+  Zeros that don't count are free; any other digit the type has no place
+  for is a `JsonError`. Nothing is rounded. The error gives the number
+  and its byte position, as every JSON type error does; the table above
+  asked for the field's name too, which std.json fills in only for forms.
+- **A JSON string is refused** as a decimal: reading and writing amounts
+  as strings is Revision 2's proposal, still undecided. A reader in a
+  language whose JSON numbers are floats loses digits past about 15, so
+  such a client needs a `str` field meanwhile.
+- **Forms, `json(…)` clauses, `process.options()`, HTTP bodies and
+  answers** follow, being the same code. **Query parameters** take what
+  `text.to_decimal(P, S)` takes, optional or with a default; path
+  parameters and arrays of decimals don't.
+- **Forms take an exponent,** since they use JSON's grammar for every
+  number. Revision 3's proposed rule for forms (`decimal.parse`, which
+  has none) isn't what was built.
+- **OpenAPI** gives `number` with the type's `minimum` and `maximum`, and
+  no `multipleOf`: validators compute it in floats, where 0.07 isn't a
+  multiple of 0.01.
+- **Not built:** P past 38, SQLite's mapping, SQL parameters and rows
+  (refused when compiling).
+
+Evidence: 4,000 random JSON numbers with signs, fractions and exponents
+against Python's `decimal`, and a property test that every value of four
+types comes back equal through records, optionals, arrays and maps
+(`crates/cli/tests/decimal.rs`); `tests/golden/decimals_json.fc` and
+`decimals_routes.fc`, which also holds the query reader to
+`to_decimal`'s answers.
+
+Security notes on the reader (guidelines, section 8), by its author: an
+exponent is compared with the 38 digits a type can hold before any digit
+is written, so `1e999999999` allocates nothing; exponents past an `int`,
+and sums that could pass one, are refused first; the text comes from the
+grammar both decoders already check.
+
+A second review, by an agent that hadn't seen the first (2026-12-25),
+compared 1.38 million runtime operations with exact fractions under
+UBSan, GCC and Clang, and 13,200 decoded numbers with Python's `decimal`,
+with no difference; it found no memory, overflow or denial-of-service
+defect. It found, and this batch fixed: a comparison of a decimal with an
+integer variable was refused, and so was an integer or negative literal
+where an optional decimal is expected. A review by a person is still
+wanted before `main`.

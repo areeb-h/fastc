@@ -11,7 +11,7 @@
     drop bounds checks, which contracts add to;
   - ADR 0052 and ADR 0093 (`assert` and its messages), ADR 0062
     (`sealed` records), ADR 0117 section 4 (what a pure function may do),
-    ADR 0101 (property tests, proposed);
+    ADR 0101 (property tests; its P1 is implemented);
   - the security guidelines, section 4 (a check is dropped only where it
     provably can't fail) and section 8 (code that omits checks is
     reviewed).

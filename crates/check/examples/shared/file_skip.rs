@@ -46,3 +46,10 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
     }
     None
 }
+
+/// Decimals (ADR 0086) are outside SH4 so far: any mention of the type,
+/// `.to_decimal`, or a literal with a `d`. Checked after `skip`.
+pub fn decimals(src: &str) -> Option<&'static str> {
+    let literal = || fastc_syntax::lexer::lex(src, 0).0.iter().any(|t| matches!(t.tok, fastc_syntax::lexer::Tok::Float(_, x) if x.suffix));
+    (src.contains("decimal") || literal()).then_some("decimal")
+}

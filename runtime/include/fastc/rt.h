@@ -62,7 +62,7 @@ static inline double fc_f64_from_f32(float value) { return (double)value; }
 #define FC_GAP(S, a, b) (offsetof(struct S, b) - offsetof(struct S, a) - sizeof(((struct S *)0)->a))
 #define FC_TAIL(S, a) (sizeof(struct S) - offsetof(struct S, a) - sizeof(((struct S *)0)->a))
 
-typedef enum { FC_T_INT, FC_T_FIXED, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC, FC_T_SUM, FC_T_MAP, FC_T_HANDLE } FcKind;
+typedef enum { FC_T_INT, FC_T_FIXED, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC, FC_T_SUM, FC_T_MAP, FC_T_HANDLE, FC_T_DEC } FcKind;
 
 typedef struct FcField FcField;
 typedef struct FcVariant FcVariant;
@@ -86,6 +86,7 @@ typedef struct FcType {
                                 * tag, present when the pointer isn't NULL (ADR 0080) */
     void (*show)(void *buf, const void *val); /* FC_T_REC: writes the value's text into the
                                 * FcBuf `buf` in place of its fields (std.uuid's `Uuid`) */
+    int scale;                 /* FC_T_DEC, `size` 8 or 16: digits after the point */
 } FcType;
 
 /* Offsets are from the start of the whole value, also for a variant's fields. */
@@ -801,6 +802,9 @@ static inline void fc_sum_float_step(f64 *s, f64 *c, f64 x) {
     else *c += (x - t) + *s;
     *s = t;
 }
+/* Its result. Once the sum is infinite or NaN, the correction is NaN and
+ * says nothing: the sum alone is the answer, as adding in order gives. */
+static inline f64 fc_sum_float_end(f64 s, f64 c) { return isfinite(s) ? s + c : s; }
 static inline FcStr *fc_str_moved(FcStr **v) { FcStr *p = *v; *v = NULL; return p; }
 static inline FcArr *fc_arr_moved(FcArr **v) { FcArr *p = *v; *v = NULL; return p; }
 static inline FcMap *fc_map_moved(FcMap **v) { FcMap *p = *v; *v = NULL; return p; }
@@ -935,6 +939,22 @@ static inline void fc_buf_add(FcBuf *b, const char *s, usize n) {
     fc_buf_add_slow(b, s, n);
 }
 void   fc_buf_int(FcBuf *b, i64 v); /* `{v}` for an int, without a spec */
+/* Exact decimals (ADR 0086, dec.c): units of 10^-scale. `fc_dec` is how a
+ * decimal of 19 to 38 digits is stored: 8-byte alignment is what every
+ * container gives. */
+typedef fc_i128 fc_dec __attribute__((aligned(8)));
+typedef enum { FC_HALF_EVEN, FC_HALF_UP, FC_HALF_DOWN, FC_UP, FC_DOWN, FC_CEILING, FC_FLOOR } FcRounding;
+#define FC_DEC(hi, lo) ((fc_i128)(((unsigned __int128)(hi) << 64) | (lo)))
+enum { FC_DEC_TEXT = 48 }; /* 39 digits, a sign and a point fit */
+usize  fc_dec_text(char *out, fc_i128 x, int scale);
+fc_i128 fc_dec_round(fc_i128 x, int drop, int mode);
+bool   fc_dec_div(fc_i128 a, fc_i128 b, int e, int mode, fc_i128 *out);
+fc_i128 fc_dec_quotient(fc_i128 a, fc_i128 b, int e, int mode, const char *f, int l);
+bool   fc_dec_fit(fc_i128 x, int from, int digits, int scale, fc_i128 *out);
+fc_i128 fc_dec_fitted(fc_i128 x, int from, int digits, int scale, const char *f, int l);
+bool   fc_dec_read(const FcStr *s, int digits, int scale, fc_i128 *out);
+double fc_dec_to_float(fc_i128 x, int scale);
+fc_i128 fc_dec_sum(const FcArr *a, int digits, int scale, const char *f, int l);
 /* Appends val (of type t), laid out by spec (NULL for none). */
 void   fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec);
 void   fc_fmt_repr(FcBuf *b, const FcType *t, const void *val); /* strings quoted */

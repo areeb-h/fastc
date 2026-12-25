@@ -1,0 +1,15 @@
+# Two routes for one path clash behind `allow` too.
+import std.http.{get, handle, problem, Request, Route}
+
+type Db(open: bool)
+
+type Missing(id: int)
+
+fn show(_db: Db) -> int = 1
+
+fn main() {
+    ruled: [Route[Db, Missing]] = [get("/a", show)].allow(db => db.open)
+    free: [Route[Db, Missing]] = [get("/a", show)]
+    r = Request(method: "GET", path: "/a", query: "", headers: [], body: [])
+    print(handle([ruled, free].flatten(), Db(true), _ => problem(404, "no"), r).status)
+}

@@ -51,15 +51,18 @@ export fn sign(key: Secret[[byte]], value: str, purpose: str, lasts: int) -> str
 # The value `sign` signed with `key` for `purpose`, or none when it was
 # changed, signed with another key or for another purpose, or has expired.
 export fn unsign(key: Secret[[byte]], signed: str, purpose: str) -> str? {
-    parts = signed.split(".")
-    if parts.count() != 3 or not same(mac(key, purpose, "{parts[0]}.{parts[1]}"), parts[2]) {
+    # Cut in at most three, never at every dot: this text comes from
+    # whoever sends it, before anything about it is known to be true.
+    (value, rest) = signed.split_once(".") catch return none
+    (until, tag) = rest.split_once(".") catch return none
+    if not same(mac(key, purpose, "{value}.{until}"), tag) {
         return none
     }
-    expires = parts[1].to_int() catch 0
+    expires = until.to_int() catch 0
     if expires <= now() {
         return none
     }
-    if let bytes = unbase64(parts[0], url: true) {
+    if let bytes = unbase64(value, url: true) {
         text = bytes.to_str() catch return none
         return text
     }

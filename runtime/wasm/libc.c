@@ -883,3 +883,57 @@ __int128 __multi3(__int128 a, __int128 b) {
     hi += al * bh + ah * bl;
     return (__int128)(((unsigned __int128)hi << 64) | lo);
 }
+
+/* The halves of a 128-bit integer: the shifts below may not use one. */
+typedef union { __int128 all; struct { unsigned long long lo, hi; } half; } Halves;
+
+/* 128-bit shifts, for 0 <= n < 128, also for the division below. */
+__int128 __ashlti3(__int128 a, int n) {
+    Halves x = { .all = a };
+    if (n >= 64) {
+        x.half.hi = x.half.lo << (n - 64);
+        x.half.lo = 0;
+    } else if (n > 0) {
+        x.half.hi = x.half.hi << n | x.half.lo >> (64 - n);
+        x.half.lo <<= n;
+    }
+    return x.all;
+}
+
+__int128 __lshrti3(__int128 a, int n) {
+    Halves x = { .all = a };
+    if (n >= 64) {
+        x.half.lo = x.half.hi >> (n - 64);
+        x.half.hi = 0;
+    } else if (n > 0) {
+        x.half.lo = x.half.lo >> n | x.half.hi << (64 - n);
+        x.half.hi >>= n;
+    }
+    return x.all;
+}
+
+/* Division for exact decimals (runtime dec.c, fmt.c), one bit at a time. */
+static unsigned __int128 udivmod(unsigned __int128 a, unsigned __int128 b, unsigned __int128 *rem) {
+    unsigned __int128 q = 0, r = 0;
+    for (int i = 127; i >= 0; i--) {
+        int carry = (int)(r >> 127);
+        r = (r << 1) | ((a >> i) & 1);
+        if (carry || r >= b) {
+            r -= b;
+            q |= (unsigned __int128)1 << i;
+        }
+    }
+    *rem = r;
+    return q;
+}
+
+unsigned __int128 __udivti3(unsigned __int128 a, unsigned __int128 b) {
+    unsigned __int128 r;
+    return udivmod(a, b, &r);
+}
+
+unsigned __int128 __umodti3(unsigned __int128 a, unsigned __int128 b) {
+    unsigned __int128 r;
+    (void)udivmod(a, b, &r);
+    return r;
+}

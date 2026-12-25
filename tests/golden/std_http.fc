@@ -44,36 +44,60 @@ fn response(c: Conn) -> str {
 fn main() {
     print(verdict("GET /x?y=1&z HTTP/1.1\r\nHost:  a.test \r\nX-Two: b\r\n\r\n"))
     print(verdict("POST /p HTTP/1.0\r\nContent-Length: 5\r\n\r\nhelloGET"))
-    print(verdict("\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\n\r\n"))
+    print(verdict("\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n"))
     print(verdict("GET / HTTP/1.1\r\nHost: a\r\n"))
-    print(verdict("POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 9\r\n\r\nhalf"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 9\r\n\r\nhalf"))
     print(verdict("GET / HTTP/1.1\nHost: a\r\n\r\n"))
     print(verdict("GET / HTTP/1.1\r\nHost: a\r\n  folded\r\n\r\n"))
     print(verdict("GET / HTTP/1.1\r\nHost : a\r\n\r\n"))
     print(verdict("GET / HTTP/2\r\n\r\n"))
-    print(verdict("GET * HTTP/1.1\r\n\r\n"))
-    print(verdict("GET /a b HTTP/1.1\r\n\r\n"))
-    print(verdict("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"))
-    print(verdict("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n"))
-    print(verdict("POST / HTTP/1.1\r\nContent-Length: +3\r\n\r\nabc"))
-    print(verdict("POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd"))
-    print(verdict("POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc"))
-    print(verdict("POST / HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n"))
+    print(verdict("GET * HTTP/1.1\r\nHost: a\r\n\r\n"))
+    print(verdict("GET /a b HTTP/1.1\r\nHost: a\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: +3\r\n\r\nabc"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2000000\r\n\r\n"))
     print(verdict("GET / HTTP/1.1\r\nX: {"a".repeat(17000)}"))
     print(verdict("GET / HTTP/1.1\r\n{"X: 1\r\n".repeat(101)}\r\n"))
-    # Host: one, and required in HTTP/1.1.
-    print(verdict("GET / HTTP/1.1\r\nX: 1\r\n\r\n"))
+    # One Host, always in HTTP/1.1 (RFC 9112 section 3.2).
+    print(verdict("GET / HTTP/1.1\r\n\r\n"))
+    print(verdict("GET / HTTP/1.0\r\n\r\n"))
     print(verdict("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n"))
-    print(verdict("GET / HTTP/1.0\r\nHost: a\r\nhost: a\r\n\r\n"))
+    print(verdict("GET / HTTP/1.1\r\nHost: a\r\nhost: a\r\n\r\n"))
+    # And one that can be a host.
+    hosts = [
+        "",
+        "a.test:80",
+        "a.test:",
+        "127.0.0.1:8080",
+        "[::1]:443",
+        "x%20y",
+        "a/b",
+        "u@a",
+        "a b",
+        "a:b",
+        "[::1",
+        "[]",
+        "[::1]x",
+        "a%2",
+        "é"
+    ]
+    print(hosts.map(h => match parse("GET / HTTP/1.1\r\nHost: {h}\r\n\r\n".bytes()) {
+        Complete(_, _) => "{h} ok"
+        Invalid(status) => "{h} {status}"
+        _ => "{h} incomplete"
+    }))
     # A few empty lines before a request are skipped, and no more.
-    print(verdict("{"\r\n".repeat(4)}GET / HTTP/1.1\r\nHost: h\r\n\r\n"))
-    print(verdict("{"\r\n".repeat(5)}GET / HTTP/1.1\r\nHost: h\r\n\r\n"))
+    print(verdict("{"\r\n".repeat(4)}GET / HTTP/1.1\r\nHost: a\r\n\r\n"))
+    print(verdict("{"\r\n".repeat(5)}GET / HTTP/1.1\r\nHost: a\r\n\r\n"))
     print(verdict("\r\n".repeat(5000)))
     # Expect: only 100-continue, and HTTP/1.0 ignores it.
-    print(verdict("POST / HTTP/1.1\r\nHost: h\r\nExpect: 100-Continue\r\nContent-Length: 2\r\n\r\nok"))
-    print(verdict("POST / HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n"))
-    print(verdict("POST / HTTP/1.1\r\nHost: h\r\nExpect: fly\r\nContent-Length: 2\r\n\r\n"))
-    print(verdict("POST / HTTP/1.1\r\nHost: h\r\nExpect: 100-continue\r\nExpect: 100-continue\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nExpect: 100-Continue\r\nContent-Length: 2\r\n\r\nok"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nExpect: fly\r\nContent-Length: 2\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nExpect: 100-continue\r\n\r\n"))
     print(verdict("POST / HTTP/1.0\r\nExpect: fly\r\nContent-Length: 2\r\n\r\nok"))
     bad: [byte] = [71, 69, 84, 32, 47, 255, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10, 13, 10]
     print(match parse(bad) {

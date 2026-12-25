@@ -56,8 +56,8 @@ fn main() {
     seeds = [
         "GET /a?b=c HTTP/1.1\r\nHost: x\r\nAccept: */*\r\n\r\n",
         "POST /todos HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 17\r\n\r\n{{\"title\": \"milk\"}}",
-        "PUT /todos/1 HTTP/1.0\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nokGET / HTTP/1.1\r\n\r\n",
-        "\r\nDELETE /todos/1 HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+        "PUT /todos/1 HTTP/1.0\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nokGET / HTTP/1.1\r\nHost: x\r\n\r\n",
+        "\r\nDELETE /todos/1 HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
     ]
     mut r = 7
     mut complete = 0

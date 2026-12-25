@@ -27,6 +27,7 @@ impl Encoder<'_> {
             Ty::Bool => self.tag(b'b'),
             Ty::Str => self.tag(b's'),
             Ty::Unit => self.tag(b'u'),
+            Ty::Decimal(d) => { self.tag(b'd'); self.number(d.digits as usize); self.number(d.scale as usize); }
             Ty::Fixed(w) => { self.tag(b'w'); self.blob(w.name().as_bytes()); }
             Ty::Array(e) => { self.tag(b'a'); self.ty(e)?; }
             Ty::Opt(e) => { self.tag(b'o'); self.ty(e)?; }

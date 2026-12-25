@@ -430,6 +430,50 @@ fn the_browser_build_renders_exactly_what_the_server_does() {
     assert!(!refused.status.success() && text(&refused.stderr).contains("--wasm-url"));
 }
 
+/// Exact decimals (ADR 0086) in a client view: 128-bit products, division
+/// and reading give the server's text on wasm32, where dividing 128 bits
+/// is runtime/wasm/libc.c's.
+#[test]
+fn decimals_are_the_same_in_the_browser() {
+    let root = dir("client-decimal");
+    if !wasm_tools(&root) {
+        return;
+    }
+    let view = r#"import std.html
+
+fn worth(text: str) -> str {
+    a = text.to_decimal(30, 6) catch -1
+    tax = (a.fit(30, 6) * 0.075d).round(scale: 6, mode: HalfEven)
+    third = a.div(7, scale: 7, mode: HalfUp)
+    whole = a.div(0.000003d, scale: 0, mode: Floor)
+    "{a} {tax} {third} {whole} {[a, a, -1].sum()} {a.to_float()} {99999999999999999999.999999999999999999d.div(-3, scale: 17, mode: Up)}"
+}
+
+client view Price {
+    state amount = "AMOUNT"
+    input(type: "text", value: bind amount)
+    p { "{worth(amount)}" }
+}
+"#;
+    for amount in ["149.95", "-123456789012345678901234.567891", "0.000001", "999999999999999999999999.999999", "1e3"] {
+        let app = format!("{}\nfn main() {{\n    print(html.render_view(Price()))\n}}\n", view.replace("AMOUNT", amount));
+        std::fs::write(root.join("app.fc"), app).unwrap();
+        let native = fastc(&root, &["run", "app.fc"]);
+        assert!(native.status.success(), "{}", text(&native.stderr));
+        let built = fastc(&root, &["ui", "wasm", "app.fc", "-o", "app.wasm"]);
+        assert!(built.status.success(), "{}", text(&built.stderr));
+        std::fs::write(root.join("inputs.txt"), "\"Price\\n\"").unwrap();
+        std::fs::write(root.join("run.js"), RUN_WASM).unwrap();
+        let run = Command::new("node").args(["run.js", "app.wasm", "inputs.txt"]).current_dir(&root).output().unwrap();
+        assert!(run.status.success(), "{}", text(&run.stderr));
+        // The rendered paragraph: the page around it differs by where it runs.
+        let shown = |s: &str| s.split_once("<p>").and_then(|(_, r)| r.split_once("</p>")).map(|(p, _)| p.to_string());
+        let want = shown(&text(&native.stdout));
+        assert!(want.is_some(), "{}", text(&native.stdout));
+        assert_eq!(shown(&text(&run.stdout)), want, "{amount}");
+    }
+}
+
 #[test]
 fn the_browser_c_library_formats_like_the_system_one() {
     let root = dir("client-libc");

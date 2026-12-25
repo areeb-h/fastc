@@ -2,7 +2,7 @@
 //! (docs/next-batches.md 6.9): each module's own declarations, checked
 //! with the modules it imports, in `fastc.symbols.v1`'s members.
 use crate::module_cli::ParsedEntry;
-use super::{failure, fits_budget, projection_scoped, quote, revision, tests_json, Scope};
+use super::{failure, fits_budget, leave_properties, projection_scoped, quote, revision, tests_json, Scope};
 use fastc_syntax::SourceFile;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,9 +15,11 @@ const MAX_DEPTH: usize = 32;
 /// The members (`"functions":…,"tests":[…]`, no braces) of the file at
 /// `path`, checked with what it imports; its diagnostics (JSON objects,
 /// one per diagnostic, as `check --json-v1` writes them) when it, or a
-/// module it imports, doesn't check.
-pub(super) fn module_members(path: &str, src: &str, parsed: ParsedEntry, include_locals: bool, selected: Option<&str>) -> Result<String, Vec<String>> {
-    let tests = if selected.is_some() { String::new() } else { tests_json(src, &parsed.0) };
+/// module it imports, doesn't check. `tests` is its `tests_json`, taken
+/// from the whole file: `parsed` may already be without its properties.
+pub(super) fn module_members(path: &str, src: &str, mut parsed: ParsedEntry, tests: &str, include_locals: bool, selected: Option<&str>) -> Result<String, Vec<String>> {
+    let tests = if selected.is_some() { "" } else { tests };
+    leave_properties(&mut parsed);
     if !parsed.2.is_empty() {
         return Err(items(&SourceFile::new(path, src), &parsed.2));
     }
@@ -31,7 +33,7 @@ pub(super) fn module_members(path: &str, src: &str, parsed: ParsedEntry, include
         let p = fastc_check::check(&program, &sf).map_err(|d| items(&sf, &d))?;
         let prelude = fastc_check::prelude_type_count();
         let scope = Scope { fn_names: p.fns.iter().map(|f| Some(f.name.clone())).collect(), types: (0..p.types.len()).map(|i| i >= prelude).collect() };
-        return Ok(members(projection_scoped(&p, include_locals, &tests, selected, false, BTreeSet::new(), Some(&scope))));
+        return Ok(members(projection_scoped(&p, include_locals, tests, selected, false, BTreeSet::new(), Some(&scope))));
     }
     let unreadable = || vec![SourceFile::new(path, src).diagnostic_json(&fastc_syntax::Diagnostic::new(Default::default(), "the file's folder can't be read"))];
     let graph = match crate::module_cli::automatic_graph(path, src, parsed).ok_or_else(unreadable)? {
@@ -50,7 +52,7 @@ pub(super) fn module_members(path: &str, src: &str, parsed: ParsedEntry, include
     let names = graph.modules[0].program.fns.iter().map(|f| f.name.clone());
     let fn_names = fn_modules.iter().zip(names.map(Some).chain(std::iter::repeat(None))).map(|(&m, n)| n.filter(|_| m == 0)).collect();
     let scope = Scope { fn_names, types: type_modules.iter().map(|m| *m == Some(0)).collect() };
-    Ok(members(projection_scoped(&p, include_locals, &tests, selected, false, BTreeSet::new(), Some(&scope))))
+    Ok(members(projection_scoped(&p, include_locals, tests, selected, false, BTreeSet::new(), Some(&scope))))
 }
 
 fn items(sf: &SourceFile, diagnostics: &[fastc_syntax::Diagnostic]) -> Vec<String> {
@@ -111,7 +113,8 @@ pub(super) fn run_project(target: &Path, include_locals: bool, selected: Option<
         let module = relative.with_extension("").components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join(".");
         let file = relative.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
         let parsed = fastc_syntax::parser::parse_module(&src);
-        match module_members(&shown, &src, parsed, include_locals, selected) {
+        let tests = tests_json(&src, &parsed.0);
+        match module_members(&shown, &src, parsed, &tests, include_locals, selected) {
             Ok(members) => modules.push(format!("{{\"module\":{},\"file\":{},\"revision\":{},{members}}}", quote(&module), quote(&file), quote(&revision(&src)))),
             Err(found) => {
                 for d in found {

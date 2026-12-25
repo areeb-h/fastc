@@ -101,4 +101,66 @@ static inline i64 fc_iabs(i64 a, const char *f, int l) {
     return a < 0 ? -a : a;
 }
 
+/* ------------------------------------------------ checks left out (ADR 0012) */
+
+/* What emit_c writes where a range fact shows a check can't fail: plain C
+ * in release builds. Debug builds check the fact and report a wrong one as
+ * a compiler bug. The `32` forms also hold operands and result to 32 bits. */
+#ifdef FC_DEBUG
+static inline i64 fc_range_int(bool bad, i64 r, const char *f, int l) {
+    if (bad) fc_panic(f, l, "overflow fact violated (compiler bug): arithmetic proven not to overflow overflowed");
+    return r;
+}
+static inline bool fc_range_wide(i64 x) { return x < INT32_MIN || x > INT32_MAX; }
+#define FC_RANGE_FN(name) \
+    static inline i64 fc_range_##name(i64 a, i64 b, const char *f, int l) { \
+        i64 r; \
+        bool bad = __builtin_##name##_overflow(a, b, &r); \
+        return fc_range_int(bad, r, f, l); \
+    } \
+    static inline i64 fc_range_##name##32(i64 a, i64 b, const char *f, int l) { \
+        i64 r = fc_range_##name(a, b, f, l); \
+        return fc_range_int(fc_range_wide(a) || fc_range_wide(b) || fc_range_wide(r), r, f, l); \
+    }
+FC_RANGE_FN(add)
+FC_RANGE_FN(sub)
+FC_RANGE_FN(mul)
+#undef FC_RANGE_FN
+static inline i64 fc_range_abs(i64 a, bool narrow, const char *f, int l) {
+    bool bad = a == INT64_MIN || (narrow && (fc_range_wide(a) || a == INT32_MIN));
+    return fc_range_int(bad, bad ? 0 : a < 0 ? -a : a, f, l);
+}
+static inline double fc_range_float(double x, const char *f, int l) {
+    if (x != x) fc_panic(f, l, "float fact violated (compiler bug): a value proven not to be NaN is NaN");
+    return x;
+}
+static inline usize fc_range_idx(usize len, i64 i, const char *f, int l) {
+    if (i < 0 || (u64)i >= len) fc_panic(f, l, "bounds fact violated (compiler bug): index %lld was proven in bounds (count %zu)", (long long)i, len);
+    return (usize)i;
+}
+#define FC_RANGE_ADD(a, b, f, l) fc_range_add((a), (b), (f), (l))
+#define FC_RANGE_SUB(a, b, f, l) fc_range_sub((a), (b), (f), (l))
+#define FC_RANGE_MUL(a, b, f, l) fc_range_mul((a), (b), (f), (l))
+#define FC_RANGE_ADD32(a, b, f, l) fc_range_add32((a), (b), (f), (l))
+#define FC_RANGE_SUB32(a, b, f, l) fc_range_sub32((a), (b), (f), (l))
+#define FC_RANGE_MUL32(a, b, f, l) fc_range_mul32((a), (b), (f), (l))
+#define FC_RANGE_PART(a, b, f, l) ((int32_t)fc_range_add32((a), (b), (f), (l)))
+#define FC_RANGE_ABS(a, f, l) fc_range_abs((a), false, (f), (l))
+#define FC_RANGE_ABS32(a, f, l) fc_range_abs((a), true, (f), (l))
+#define FC_RANGE_FLOAT(x, f, l) fc_range_float((x), (f), (l))
+#define FC_RANGE_IDX(n, i, f, l) fc_range_idx((n), (i), (f), (l))
+#else
+#define FC_RANGE_ADD(a, b, f, l) ((a) + (b))
+#define FC_RANGE_SUB(a, b, f, l) ((a) - (b))
+#define FC_RANGE_MUL(a, b, f, l) ((a) * (b))
+#define FC_RANGE_ADD32(a, b, f, l) ((int64_t)((int32_t)(a) + (int32_t)(b)))
+#define FC_RANGE_SUB32(a, b, f, l) ((int64_t)((int32_t)(a) - (int32_t)(b)))
+#define FC_RANGE_MUL32(a, b, f, l) ((int64_t)((int32_t)(a) * (int32_t)(b)))
+#define FC_RANGE_PART(a, b, f, l) ((a) + (int32_t)(b))
+#define FC_RANGE_ABS(a, f, l) ((int64_t)__builtin_llabs((long long)(a)))
+#define FC_RANGE_ABS32(a, f, l) ((int64_t)__builtin_abs((int)(a)))
+#define FC_RANGE_FLOAT(x, f, l) (x)
+#define FC_RANGE_IDX(n, i, f, l) (i)
+#endif
+
 #endif

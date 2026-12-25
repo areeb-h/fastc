@@ -55,9 +55,9 @@ fn app() -> [Route[Db, Missing]] = [
 ].flatten()
 
 # The routes `openapi` describes: a bearer token, a session cookie, and
-# a handler that refuses by itself.
+# a handler that refuses by itself. `allow` keeps the routes followed.
 fn described() -> [Route[Db, Missing]] = [
-    admins().through(by_token),
+    admins().allow(admin).through(by_token),
     sessions().through(by_session),
     [delete("/tasks/{id}", remove)].through(by_session)
 ].flatten()

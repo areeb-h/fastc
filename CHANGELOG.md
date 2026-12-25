@@ -2,6 +2,132 @@
 
 ## Unreleased
 
+### Security
+
+- std.http refuses an HTTP/1.1 request without a `Host` header, and any
+  request with two or with one that can't be a host, like `a/b@c` (400,
+  RFC 9112 section 3.2): a proxy in front and the program could each act
+  on another host.
+- `assert load().email == "x"` follows the rule for what a panic may
+  show: with a call in it, a field its type keeps from logs was printed.
+  So do an `assert`'s own message, `assert ok, "bad {p.value}"`, and a
+  message that is only a field, `panic(p.value)`.
+  An `assert` inside a side of another no longer takes its names, which
+  refused valid programs with "`_assert_left` is immutable".
+- std.auth's `unsign` cuts what it is given in at most three parts; text
+  of many dots made a string for each before it was refused.
+
+### Changed
+
+- A client that sends HTTP/1.1 requests by hand must send `Host`.
+- Spreading a record into another type, `Row(...view)`, is refused when
+  it takes a field with a `visible:` rule and `Row` has no rule for it:
+  the rule was dropped without a word. Give `Row` a rule, or write the
+  field out where showing it is meant.
+
+### Fixed
+
+- `[float].sum()` past the largest float is an infinity; it was NaN, for
+  an array and for a pipeline run as one loop.
+- std.http reads every `Connection` header, not the first alone: `close`
+  in any of them closes.
+- A project with a `[log]` table builds again when it uses `std.par`,
+  std.sqlite or another module with C of its own: the log defaults were
+  written before the lines the driver reads, so the thread pool and the
+  library weren't linked.
+- `x: T? = f() catch none` is accepted: the error becomes `none`, in a
+  `catch e =>`, a `catch e { … }` block, and an `if` or `match` handler
+  too. A `transaction` block's value is checked against the type written
+  for it: `s: str = transaction … { … ; "" } catch …` was refused.
+- A test's `assert a.balance == 5` may read a field of a record that
+  isn't written in logs, like one with `visible:` rules; a value that
+  isn't written in logs itself, like a `Secret`, is still refused.
+  Elsewhere the message talks of an `assert`, not of a log line.
+- `fastc explain layout`, `resources` and `sql` read a library module,
+  one with exports and no `main`; `layout` writes a generic type's
+  arguments (`Secret[str]`); `sql` says a nested `transaction` block
+  begins with `SAVEPOINT`, where it said `BEGIN IMMEDIATE`.
+- The help for `push_be` and `write_be` of a layout record says how to
+  write its fields; it showed a read.
+- `decode` refuses a JSON number past the largest `float`, like `1e400`,
+  as out of range. It gave an infinity, which `encode` then refused, so a
+  route answering what it was sent gave 500 instead of 400. Forms and
+  command-line options too, and a route's float query parameters.
+- A decimal compares with an integer variable (`price * qty > qty`), and
+  an integer or negative literal is read where an optional decimal is
+  expected.
+- A property test's input holds at most 5,000 elements, characters and
+  containers, so a type that holds many arrays of itself no longer runs
+  out of time.
+- std.json's errors show at most 64 bytes of a value they refuse; a 400
+  could be as long as the number sent.
+- `routes.allow(rule)` no longer hides a table from `openapi`, `fastc docs
+  --openapi` and the check for routes that clash: the document lists the
+  route with its 403, and two routes for one method and path behind
+  `allow` are refused when compiling, where the second was never served.
+
+### Added (ADR 0086 DE2, JSON)
+
+- Exact decimals in JSON (experimental): `encode` writes a decimal as a
+  JSON number with all its digits, `"net":149.90`, and `decode` reads a
+  number's text, never through a float: `1.5e2` is 150, and a number the
+  type can't hold exactly is an error at its position, not rounded.
+  Forms, `json(…)` clauses, `process.options()` and `std.http` bodies,
+  answers and query parameters take decimals the same way; OpenAPI gives
+  a number with the type's range. A JSON string isn't read as a decimal.
+  SQL parameters and rows still refuse them.
+
+### Added (ADR 0086 DE1)
+
+- Exact decimals (experimental): `decimal[P, S]` holds P digits, up to
+  38, S of them after the point. `0.075d` is an exact literal, and an
+  unsuffixed one is exact where a decimal is expected. `+`, `-`, `*` and
+  comparisons are exact, their result types wide enough for every value;
+  a result past 38 digits is refused when compiling. `/` is refused:
+  `.round(scale:, mode:)`, `.div(b, scale:, mode:)` and `.checked_div`
+  name how to round (seven modes, no default), `.fit(P, S)` and
+  `.checked_fit` narrow, `text.to_decimal(P, S)` reads text without
+  rounding, and `to_float`, `units`, `abs`, `min`, `max` and an array's
+  `sum` complete them. Floats never convert to decimals. SQL, `extern` and
+  std.memory blocks refuse decimals for now (JSON: next entry).
+  Property tests generate them, and `assert` and std.log show them
+  (a log field is their exact text). `scripts/decimal-differential.py` compares generated
+  programs with Python's `decimal`. New recipe `invoice`; new
+  capability `exact_decimals`; `fastc docs decimal`.
+
+### Added (ADR 0101 P1)
+
+- Property tests (experimental): a test with parameters, `test
+  "reverses" (xs: [int]) { … }`, runs on 100 generated arguments in one
+  process, small values first and edges often (0, -1, each type's ends,
+  `""`, `[]`, `none`, characters of two to four bytes, `-0.0`; never NaN
+  or an infinity). Numbers, `bool`, `str`, arrays, tuples, maps,
+  optionals, records and sums can be generated; functions, handles,
+  memory blocks and sealed or opaque types are refused where they're
+  written. A bare `return` skips an input, and skipping more than 90%
+  fails. A failure shows `input: xs = [3, 1]` and `after 12 inputs;
+  replay with --seed S`; `fastc test` gains `--seed n` and `--inputs n`,
+  `--json` gains `"seed"` and `"input"`, and `fastc symbols` lists a
+  test's `params`. The generator (SplitMix64 seeding xoshiro256**) is
+  checked against the published reference outputs; `std.property`
+  holds it and can't be imported by programs. Shrinking is P2: the
+  input shown is the first that failed. `panics` on a property is
+  refused for now, and a `u64` is generated up to `i64`'s maximum.
+  Containers get shorter as they nest, so a type of trees stays small,
+  and `property` stays free for a program's own names. The
+  self-hosted parser and loader ports read parameters and add the
+  import the same way. New VS Code snippet `testproperty`.
+
+### Changed
+
+- `--debug` builds check every fact ADR 0012 leaves a check out on: integer
+  ranges, floats that can't be NaN, and a range loop's plain indices (also
+  into std.memory blocks) and counters. A wrong one is reported as a
+  compiler bug. Release builds keep the same checks. The research switches
+  `FASTC_RANGE_FACTS` and `FASTC_RANGE_LOOPS` turn them off, and
+  docs/optimization-inventory.md lists every kind of check left out and
+  what guards it (ADR 0129 C0).
+
 ## 0.2.14 — 2026-12-23
 
 ### Security

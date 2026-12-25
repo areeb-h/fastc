@@ -272,6 +272,12 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
             let from_std = std_library::is_std(&modules[index].path);
             let target = (|| {
                 if let Some(name) = std_name {
+                    // Property tests' generator: the parser imports it,
+                    // with an empty span, and nothing else may (ADR 0101).
+                    if name.as_deref() == Some("property") && !from_std && span.start != span.end {
+                        return Err(LoadError::Std { message: "`std.property` is for property tests, which import it themselves".into(),
+                            help: "give a test parameters: test \"name\" (xs: [int]) { … }".into() });
+                    }
                     let (path, source) = std_module(&root, overlays, std, &module, name)?;
                     if let Some(&id) = ids.get(&path) {
                         return Ok(id);

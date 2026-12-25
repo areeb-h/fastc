@@ -22,7 +22,9 @@ fn main() fails CryptoError {
         unsign(new_key(), signed, purpose: "session"),
         unsign(key, "{signed}x", purpose: "session"),
         unsign(key, old, purpose: "session"),
-        unsign(key, "a.b", purpose: "session")
+        unsign(key, "a.b", purpose: "session"),
+        unsign(key, "{signed}.x", purpose: "session"),
+        unsign(key, ".".repeat(100000), purpose: "session")
     )
     # Signed for one purpose, refused for another; rotated keys tried in turn.
     print(unsign(key, signed, purpose: "reset"), unsign([

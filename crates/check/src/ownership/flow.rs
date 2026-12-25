@@ -177,7 +177,7 @@ impl<'a> Flow<'a> {
     fn value(&mut self, e: &HExpr, dest: Dest) {
         let kept = if self.carries(e) { dest } else { Dest::None };
         match &e.kind {
-            HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)
+            HExprKind::Int(_) | HExprKind::Decimal(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)
             | HExprKind::ApiDoc(_) | HExprKind::None => {}
             HExprKind::Interp(ps) => self.pieces(ps),
             HExprKind::LogWrite(w) => {

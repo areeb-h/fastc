@@ -1,0 +1,41 @@
+# An `assert` inside a side of another: each has its own sides, and the
+# names it binds them to are never a program's.
+type R(n: int)
+
+type Bad(why: str)
+
+fn may(n: int) -> R fails Bad {
+    if n < 0 {
+        fail Bad("negative")
+    }
+    R(n)
+}
+
+fn made(n: int) -> R = R(n)
+
+fn main() {
+    assert (may(-1) catch _ {
+        assert made(2).n == 2
+        assert 2 == made(2).n
+        R(1)
+    }).n == 1
+    assert made(1).n == (may(-1) catch _ {
+        assert made(2).n == made(2).n
+        R(1)
+    }).n
+    pick = [1].map(x => match x {
+        1 => {
+            assert made(3).n == 3
+            R(1)
+        }
+        _ => R(0)
+    })
+    assert pick[0].n == made(1).n
+    mut _assert_left = "mine"
+    assert made(1).n == 1
+    _assert_left = "still {_assert_left}"
+    print(_assert_left)
+    _assert_error = "mine too"
+    assert may(-1) fails Bad(_)
+    print(_assert_error)
+}

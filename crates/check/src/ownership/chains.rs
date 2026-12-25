@@ -252,7 +252,7 @@ fn scalar(t: &Ty) -> bool {
 fn pure_in(e: &HExpr, nan_ok: bool) -> Result<(), Impure> {
     let pure = |x: &HExpr| pure_in(x, nan_ok);
     match &e.kind {
-        HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::Local(_) => Ok(()),
+        HExprKind::Int(_) | HExprKind::Decimal(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::Local(_) => Ok(()),
         HExprKind::Field(x, _) | HExprKind::Not(x) | HExprKind::FloatNeg(x) | HExprKind::BitNot(x) => pure(x),
         HExprKind::And(a, b) | HExprKind::Or(a, b) => pure(a).and(pure(b)),
         // An ordering comparison of floats panics on NaN (`fc_flt` and the

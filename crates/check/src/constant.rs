@@ -8,6 +8,7 @@
 //! so the generated C holds no global and no initialization runs.
 
 use super::*;
+use crate::hir::Dec;
 
 /// A computed constant.
 #[derive(Clone, Debug)]
@@ -17,6 +18,8 @@ enum V {
     /// its value in range.
     Fixed(i128, Fixed),
     Float(f64),
+    /// A decimal's units and type (ADR 0086).
+    Decimal(i128, Dec),
     Bool(bool),
     Str(String),
 }
@@ -27,6 +30,7 @@ impl V {
             V::Int(_) => Ty::Int,
             V::Fixed(_, f) => Ty::Fixed(*f),
             V::Float(_) => Ty::Float,
+            V::Decimal(_, d) => Ty::Decimal(*d),
             V::Bool(_) => Ty::Bool,
             V::Str(_) => Ty::Str,
         }
@@ -140,7 +144,15 @@ impl Checker<'_> {
             _ => None,
         };
         let mut eval = Eval { names, states, module, hint };
-        let v = self.eval(&mut eval, &decl.value);
+        let decimal = match declared {
+            Some((_, Some(Ty::Decimal(d)))) => Some(d),
+            _ => None,
+        };
+        let v = match decimal.and_then(|d| self.constant_literal(&decl.value, Some(d))) {
+            Some((HExprKind::Decimal(n), Ty::Decimal(d))) => Some(V::Decimal(n, d)),
+            Some(_) => None,
+            None => self.eval(&mut eval, &decl.value),
+        };
         let v = v.and_then(|v| {
             self.current_module = module;
             match declared {
@@ -166,9 +178,10 @@ impl Checker<'_> {
     fn const_type(&mut self, t: &ast::TypeExpr) -> Option<Ty> {
         let exact = |n: &str| Fixed::ALL.iter().any(|f| f.name() == n);
         match t {
+            ast::TypeExpr::Applied(n, ..) if n == "decimal" => Some(self.resolve_type(t)).filter(|t| !t.has_error()),
             ast::TypeExpr::Name(n, _) if matches!(n.as_str(), "int" | "float" | "bool" | "str") || exact(n) => Some(self.resolve_type(t)),
             _ => {
-                self.err(t.span(), "a constant is an int, an exact-width integer (u64, i32, byte, …), a float, a bool or a str", "compute other values in a function");
+                self.err(t.span(), "a constant is an int, an exact-width integer (u64, i32, byte, …), a float, a decimal, a bool or a str", "compute other values in a function");
                 None
             }
         }
@@ -181,6 +194,12 @@ impl Checker<'_> {
             c.err(e.span, msg, "a constant's value is computed when compiling, from literals, other constants and operators");
             None
         };
+        if let Some((kind, ty)) = self.constant_literal(e, None) {
+            return match (kind, ty) {
+                (HExprKind::Decimal(n), Ty::Decimal(d)) => Some(V::Decimal(n, d)),
+                _ => None,
+            };
+        }
         match &e.kind {
             ExprKind::Int(v) => match ev.hint {
                 Some(f) if f.holds(*v) => Some(V::Fixed(*v, f)),
@@ -194,7 +213,7 @@ impl Checker<'_> {
                     }
                 },
             },
-            ExprKind::Float(v) => Some(V::Float(*v)),
+            ExprKind::Float(v, _) => Some(V::Float(*v)),
             ExprKind::Bool(b) => Some(V::Bool(*b)),
             ExprKind::Str(parts) => {
                 let mut s = String::new();
@@ -385,6 +404,7 @@ fn literal(v: &V) -> HExprKind {
         // `int`'s range as the negative `i64` of the same bits.
         V::Fixed(n, _) => HExprKind::Int(*n as i64),
         V::Float(f) => HExprKind::Float(*f),
+        V::Decimal(n, _) => HExprKind::Decimal(*n),
         V::Bool(b) => HExprKind::Bool(*b),
         V::Str(s) => HExprKind::Str(s.clone().into()),
     }

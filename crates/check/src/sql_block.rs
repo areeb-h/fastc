@@ -118,7 +118,7 @@ impl Checker<'_> {
         }
         let Some(db) = db else { return (HExprKind::Int(0), Ty::Error) };
         if scanned && values.len() == params.len() {
-            self.describe_block(db, text.trim(), &values, span, &spliced, (cx.transaction_kind(), cx.transaction_limits()));
+            self.describe_block(db, text.trim(), &values, span, &spliced, (cx.transaction_kind(), cx.transaction_limits(), cx.transaction_depth()));
         }
         let refused = match refusals.len() {
             0 => HExpr { kind: HExprKind::Str(String::new().into()), ty: Ty::Str },
@@ -268,9 +268,9 @@ impl Checker<'_> {
     /// (ADR 0083 section 7): refuses what the engine refuses, a name the
     /// schema doesn't have, and a value that can never go into its
     /// column; records the statement and its result columns' facts.
-    fn describe_block(&mut self, db: &Database, text: &str, values: &[(DataType, Span, String)], span: Span, spliced: &[(String, usize)], block: (Option<fastc_data::engine::TransactionKind>, (Option<u32>, Option<u32>))) {
+    fn describe_block(&mut self, db: &Database, text: &str, values: &[(DataType, Span, String)], span: Span, spliced: &[(String, usize)], block: (Option<fastc_data::engine::TransactionKind>, (Option<u32>, Option<u32>), u32)) {
         // The block the statement is written in, and its limits as written.
-        let (transaction, limits) = block;
+        let (transaction, limits, savepoint) = block;
         let mark = self.diags.len();
         let site = (self.current_module, span.start);
         let known = self.sql.by_site.contains_key(&site);
@@ -380,6 +380,7 @@ impl Checker<'_> {
             cardinality: None,
             effect,
             transaction,
+            savepoint,
             locks: shape.locks.clone(),
             lock_timeout_ms: limits.0,
             statement_timeout_ms: limits.1,

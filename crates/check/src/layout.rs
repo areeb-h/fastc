@@ -59,6 +59,7 @@ impl Checker<'_> {
             }
             let (why, help) = match ty {
                 Ty::Record(_) => (format!("`{}` has no layout", ty.name()), format!("add `layout(c)` or `layout(packed)` to `{}` too", ty.name())),
+                Ty::Decimal(_) => ("its bytes aren't fixed yet".to_string(), "store its `.units()`, an `int`".to_string()),
                 _ => (format!("a `{}` is a reference or a tag, with no meaning as bytes", ty.name()),
                     "a layout record's fields are integers, `float`, `bool` or layout records".to_string()),
             };

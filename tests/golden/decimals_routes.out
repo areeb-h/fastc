@@ -1,0 +1,27 @@
+{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/pay":{"post":{"operationId":"pay","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Pay"}}}},"responses":{"200":{"description":"OK","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Pay"}}}},"400":{"description":"Bad Request","content":{"application/problem+json":{}}},"415":{"description":"Unsupported Media Type","content":{"application/problem+json":{}}}}}},"/quote":{"get":{"operationId":"quote","parameters":[{"name":"amount","in":"query","required":true,"schema":{"type":"number","minimum":-99.99,"maximum":99.99}},{"name":"extra","in":"query","required":false,"schema":{"type":"number","minimum":-99,"maximum":99}},{"name":"rate","in":"query","required":false,"schema":{"type":"number","minimum":-0.999,"maximum":0.999}}],"responses":{"200":{"description":"OK","content":{"application/json":{"schema":{"type":"string"}}}},"400":{"description":"Bad Request","content":{"application/problem+json":{}}}}}}},"components":{"schemas":{"Pay":{"type":"object","properties":{"net":{"type":"number","minimum":-99.99,"maximum":99.99},"fee":{"type":"number","minimum":-0.999,"maximum":0.999}},"required":["net","fee"]}}}}
+200 {"net":2.50,"fee":0.001}
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"at 8: 1.255 isn't exactly a decimal[4, 2]"}
+amount=1.25
+200 1.25 0.075 none
+amount=01.250&rate=.5
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"query parameter `rate` must be a number a decimal[3, 3] holds exactly"}
+amount=99.99&rate=0.5&extra=12
+200 99.99 0.500 12
+amount=100
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"query parameter `amount` must be a number a decimal[4, 2] holds exactly"}
+amount=1.255
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"query parameter `amount` must be a number a decimal[4, 2] holds exactly"}
+amount=1e1
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"query parameter `amount` must be a number a decimal[4, 2] holds exactly"}
+amount=
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"query parameter `amount` must be a number a decimal[4, 2] holds exactly"}
+amount=-
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"query parameter `amount` must be a number a decimal[4, 2] holds exactly"}
+amount=-1
+422 {"type":"about:blank","title":"negative","status":422}
+amount=%2B1&extra=1.0
+200 1.00 0.075 1
+amount=1.
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"query parameter `amount` must be a number a decimal[4, 2] holds exactly"}
+extra=1
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"missing query parameter `amount`"}

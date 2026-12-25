@@ -1,7 +1,7 @@
 ---
 title: Tests
-description: Test blocks, assert, testing that a call fails, testing panics, test cases, and running tests with fastc test.
-status: tests_and_assert, assert_fails, test_cases, cmd:test
+description: Test blocks, assert, testing that a call fails, testing panics, test cases, property tests, and running tests with fastc test.
+status: tests_and_assert, assert_fails, test_cases, property_tests, cmd:test
 ---
 Tests live in the same file as the code, or in a file of their own, and see its private functions.
 
@@ -29,6 +29,17 @@ A failing assertion shows both sides:
 ## Test cases
 
 `test "adds" for (a, b, want) in [(1, 2, 3), (2, 2, 4)] { … }` runs each element as a test of its own, in its own process, named `adds [2]` and located at its row (Preview). Its failure ends with `case: (2, 2, 4)`, and `--filter "adds [2]"` runs one. The cases are an array literal written there, at least one, bound as a `for` binds; `panics "text"` may follow.
+
+## Property tests
+
+A test with parameters runs on 100 generated arguments, small ones first and edges often (0, -1, each type's ends, `""`, `[]`, `none`; never NaN) (experimental):
+
+@example tests/properties.fc test
+
+- Arguments can be numbers, `bool`, `str`, and arrays, tuples, maps, optionals, records and sums of them. Functions, handles, memory blocks and sealed or opaque types are refused: take what they're made from and make them in the body.
+- A bare `return` skips an input that doesn't apply; skipping more than 90% fails.
+- A failure shows the input, `input: xs = [3, 1]`, and the seed that repeats the run. `--seed n` repeats it and `--inputs n` changes how many are tried.
+- Not yet: shrinking (the input shown is the first that failed, not the smallest), `panics` on a property, and `u64` values above `i64`'s maximum.
 
 ## Running tests
 

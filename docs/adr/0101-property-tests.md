@@ -1,10 +1,45 @@
 # ADR 0101: Property tests: tests with parameters, checked over generated arguments (T4)
 
-- **Status:** Proposed 2026-12-15.
+- **Status:** Accepted 2026-12-18 (proposed 2026-12-15).
 - **Continues:** [ADR 0093](0093-test-failures-cases-output.md), whose
   "Later slices" names this one T4, and
   [ADR 0052](0052-tests.md). Additions only: a test without parameters
   runs as it does today.
+
+## Implementation status
+
+- **P1 (2026-12-18):** parameters, generation, the search and the report,
+  `--seed`, `--inputs`, `--json`'s `seed` and `input`, `fastc symbols`'
+  `params`, the snippet, the agent topic, and the self-hosted parser and
+  loader. Each property runs in one process; on a failure the runner
+  runs the failing input once more, alone, to print its arguments.
+  Differences from the decision below, to settle in P2:
+  - no shrinking yet: the input shown is the first that failed;
+  - `panics` on a property is refused ("a test with parameters can't
+    expect a panic yet"), because every input shares one process;
+  - a `u64` is generated only up to `i64`'s maximum;
+  - the generator lives in a std module, `std.property`, which the
+    parser imports for a file with a property and which programs can't
+    import, so nothing in std is exposed to them (section 4);
+  - there is no `docs/language-spec.md`; the agent guide
+    (`docs/agent-quickstart.md`) carries the syntax.
+- **Review of `std/property.c` (2026-12-24),** before merging to main
+  (security-guidelines.md section 8). It reads three environment
+  variables, holds fixed-size static state used by the test's one thread,
+  and allocates nothing. Changed by it:
+  - the parser's import binds a name of its own, `__std_property`: it
+    bound `property`, so a test's variable or a project's module of that
+    name didn't compile, and a test could call the generator;
+  - lengths halve for each level of nesting past the first: a type that
+    branches as it nests could take longer than the timeout;
+  - (2026-12-25, a second review) an input holds at most 5,000 elements
+    and characters in all, since a record of four arrays of itself still
+    passed the timeout; (third review) containers count too, as a record
+    of sixteen arrays of itself holds mostly empty ones, and
+    `FASTC_PROPERTY_INPUT` past the last input fails rather than running
+    none;
+  - the input count is held to `--inputs`' limit in C too.
+- **P2:** shrinking, then crashes and timeouts shrunk like panics.
 
 ## Context
 
@@ -54,7 +89,7 @@ test "a price survives a round trip" (cents: int, label: str) {
 ### 2. Values come from the parameters' types
 
 The compiler generates any value built from `int` and the other integer
-types, `float`, `bool`, `byte`, `str`, arrays, tuples, maps, optionals,
+types, `float`, `decimal` (ADR 0086), `bool`, `byte`, `str`, arrays, tuples, maps, optionals,
 records and sums of these, from a seed:
 
 - **Small values first, then larger.** The *n*th of 100 inputs has a

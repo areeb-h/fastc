@@ -1,0 +1,4 @@
+true true true false true
+true true true
+Limit(low: -1.50, high: 10.00) Limit(low: 2.00, high: none)
+1.00 -1.00 {"x": 3.00, "y": -0.25}

@@ -29,6 +29,7 @@ mod keyed;
 mod bounds;
 mod c;
 mod dispatch;
+mod decimal;
 mod each;
 mod expr;
 mod extern_call;
@@ -127,6 +128,10 @@ pub struct EmitOptions {
     /// Additions of literals to array elements, unchecked behind a pass
     /// over the elements (ADR 0124).
     pub element_counters: FactUse,
+    /// Checks left out on integer ranges and float bounds (ADR 0012).
+    pub range_facts: FactUse,
+    /// Range loops' plain indices and counters checked once (ADR 0012).
+    pub range_loops: FactUse,
     /// A default `else` for if-chains of literal assignments (ADR 0124).
     pub if_chain_else: bool,
     /// Restricted literal string classifiers and non-escaping substring views.
@@ -151,7 +156,7 @@ pub struct EmitOptions {
 /// a shim may read them.
 fn prelude(prog: &HProgram, options: EmitOptions) -> String {
     let defaults = if prog.shims.is_empty() { "" } else { options.log_defaults };
-    format!("{defaults}{}", extern_call::extern_prelude(prog))
+    extern_call::extern_prelude(prog, defaults)
 }
 
 pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) -> String {
@@ -510,6 +515,8 @@ struct Gen<'a> {
     loop_nest: FactUse,
     bounds_mask: FactUse,
     element_counters: FactUse,
+    range_facts: FactUse,
+    range_loops: FactUse,
     if_chain_else: bool,
     /// The last `if` of the chain being emitted, and the local it assigns.
     chain_tail: Option<(usize, LocalId)>,
@@ -677,6 +684,7 @@ impl<'a> Gen<'a> {
             loop_nest: options.loop_nest,
             bounds_mask: options.bounds_mask,
             element_counters: options.element_counters,
+            range_facts: options.range_facts, range_loops: options.range_loops,
             if_chain_else: options.if_chain_else,
             chain_tail: None,
             nest_ready: Vec::new(),
@@ -791,17 +799,18 @@ impl Gen<'_> {
             Ty::Str => "&fc_t_str".into(),
             Ty::Record(r) | Ty::Sum(r) | Ty::Handle(r) => format!("&{}_ty", r.c),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("&{}_ty", self.anon(t)),
-            Ty::Array(_) | Ty::Map(..) => {
+            Ty::Decimal(_) | Ty::Array(_) | Ty::Map(..) => {
                 if let Some(d) = self.ty_descs.get(t) {
                     return d.clone();
                 }
                 let shape = match t {
                     Ty::Map(k, v) => format!(".kind = FC_T_MAP, .key = {}, .elem = {}", self.desc(k), self.desc(v)),
                     Ty::Array(e) => format!(".kind = FC_T_ARR, .elem = {}", self.desc(e)),
+                    Ty::Decimal(d) => format!(".kind = FC_T_DEC, .size = sizeof({}), .scale = {}", self.ctype(t), d.scale),
                     _ => unreachable!(),
                 };
                 let name = format!("ty{}", self.ty_descs.len());
-                let _ = writeln!(self.statics, "static const FcType {name} = {{ {shape}, .drop = true }}; /* {} */", t.name());
+                let _ = writeln!(self.statics, "static const FcType {name} = {{ {shape}, .drop = {} }}; /* {} */", t.needs_drop(), t.name());
                 let d = format!("&{name}");
                 self.ty_descs.insert(t.clone(), d.clone());
                 d

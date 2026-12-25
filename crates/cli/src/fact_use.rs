@@ -10,7 +10,11 @@
 //! (all three ADR 0118), and `FASTC_LOOP_NEST`, two-level loop nests
 //! checked once, `FASTC_BOUNDS_MASK`, indices masked into bounds, and
 //! `FASTC_ELEMENT_COUNTERS`, array elements growing by literals checked
-//! by one pass (all three ADR 0124). `1` or unset: where the facts prove it safe,
+//! by one pass (all three ADR 0124), and `FASTC_RANGE_FACTS`, checks left
+//! out on integer ranges and float bounds, and `FASTC_RANGE_LOOPS`, range
+//! loops' plain indices and counters checked once (both ADR 0012; without
+//! it only `FASTC_LOOP_NEST` copies loops, and the other loop switches act
+//! only in its copies). `1` or unset: where the facts prove it safe,
 //! except under the canonical profile; `0`: off; `all`: wherever the form
 //! allows, with no proof, which is unsound and exists only for the tests
 //! showing a wrong fact is caught, and is refused under the canonical
@@ -39,6 +43,7 @@ pub(crate) fn emit_options() -> fastc_emit_c::EmitOptions {
         bounds_affine: mode("FASTC_BOUNDS_AFFINE"), overflow_blocks: mode("FASTC_OVERFLOW_BLOCKS"), noalias: mode("FASTC_NOALIAS"),
         loop_outline: crate::optimization_flag("FASTC_LOOP_OUTLINE", true), form_pointers: crate::optimization_flag("FASTC_FORM_POINTERS", true),
         loop_nest: mode("FASTC_LOOP_NEST"), bounds_mask: mode("FASTC_BOUNDS_MASK"),
+        range_facts: mode("FASTC_RANGE_FACTS"), range_loops: mode("FASTC_RANGE_LOOPS"),
         element_counters: mode("FASTC_ELEMENT_COUNTERS"), if_chain_else: crate::optimization_flag("FASTC_IF_CHAIN_ELSE", true),
         string_match: crate::optimization_flag("FASTC_STRING_MATCH", true),
         tests: false,

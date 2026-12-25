@@ -26,7 +26,7 @@ impl Checker<'_> {
         cx.locals[place.local].used = true;
         if !elem.ordered_in(&self.types) {
             self.err(recv.span, format!("`.sort()` orders elements with `<`, and {} can't be compared that way", elem.name()),
-                "ints, floats, strs and tuples of them can; for others, sort a copy by a key: `xs = xs.sort_by(x => key)`");
+                "ints, floats, decimals, strs and tuples of them can; for others, sort a copy by a key: `xs = xs.sort_by(x => key)`");
             for a in args {
                 self.expr(cx, a, None);
             }

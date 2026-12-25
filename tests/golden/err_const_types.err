@@ -1,6 +1,6 @@
 error: expected float, found int (`RATE` is declared as float)
 help: write `3.0`
-error: a constant is an int, an exact-width integer (u64, i32, byte, …), a float, a bool or a str
+error: a constant is an int, an exact-width integer (u64, i32, byte, …), a float, a decimal, a bool or a str
 help: compute other values in a function
 error: expected bool, found str (`FLAG` is declared as bool)
 (no other errors)

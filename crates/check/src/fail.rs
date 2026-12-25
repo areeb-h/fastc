@@ -13,6 +13,11 @@ impl Checker<'_> {
     /// `v` where a `want` is expected: a T becomes a `T?` if that's what is
     /// wanted; otherwise the types must match.
     pub(crate) fn fit(&mut self, v: HExpr, want: &Ty, span: Span, ctx: impl FnOnce() -> String) -> HExpr {
+        let v = match want {
+            Ty::Decimal(d) => self.decimal_fit(v, *d),
+            Ty::Opt(t) => if let Ty::Decimal(d) = **t { self.decimal_fit(v, d) } else { v },
+            _ => v,
+        };
         if let Ty::Opt(inner) = want {
             if v.ty == **inner {
                 return HExpr { kind: HExprKind::Some(Box::new(v)), ty: want.clone() };
@@ -224,7 +229,12 @@ impl Checker<'_> {
         if asserted {
             cx.must_fail = None;
         }
-        let want = expected.map(|t| Ty::Opt(Box::new(t.clone())));
+        // A `transaction` block's last line is checked against what is
+        // expected, so it is told the value's type, not an optional of it.
+        let want = match value.kind {
+            ExprKind::Transaction { .. } => expected.cloned(),
+            _ => expected.map(|t| Ty::Opt(Box::new(t.clone()))),
+        };
         let v = self.expr_any(cx, value, want.as_ref());
         self.check_caught_statement(cx, value, &v.ty);
         let (ok, err) = match &v.ty {
@@ -251,6 +261,10 @@ impl Checker<'_> {
                 (Ty::Error, None)
             }
         };
+        // `x: T? = f() catch none`: a handler that gives an optional where
+        // one is expected makes the whole an optional.
+        let mut gives = ok.clone();
+        let optional = expected.filter(|t| matches!(t, Ty::Opt(o) if **o == ok) && err.is_some());
         cx.scopes.push(Vec::new());
         let bound = match (bind, &err) {
             (Some((n, s)), Some(e)) => Some(self.declare(cx, n, *s, e.clone(), LocalKind::Caught, false)),
@@ -279,8 +293,11 @@ impl Checker<'_> {
                     cx.scopes.push(Vec::new());
                     let n = b.stmts.len() - 1;
                     let stmts = b.stmts[..n].iter().filter_map(|s| self.stmt(cx, s)).collect();
-                    let v = self.expr(cx, e, Some(&ok));
-                    let v = self.fit(v, &ok, e.span, || "`catch` gives the value the expression would have".into());
+                    let v = self.expr(cx, e, Some(optional.filter(|_| may_be_none(e)).unwrap_or(&ok)));
+                    if let Some(t) = optional.filter(|t| v.ty == **t) {
+                        gives = t.clone();
+                    }
+                    let v = self.fit(v, &gives, e.span, || "`catch` gives the value the expression would have".into());
                     self.pop_scope(cx);
                     let end_line = self.line(Span::new(b.span.end as usize - 1, b.span.end as usize));
                     Some(HHandler::Block(HBlock { stmts, end_line }, Some(Box::new(v))))
@@ -302,7 +319,10 @@ impl Checker<'_> {
             }
             Handler::Value(e) => {
                 let before = self.diags.len();
-                let h = self.expr(cx, e, Some(&ok));
+                let h = self.expr(cx, e, Some(optional.filter(|_| may_be_none(e)).unwrap_or(&ok)));
+                if let Some(t) = optional.filter(|t| h.ty == **t) {
+                    gives = t.clone();
+                }
                 // In an `if`, `while`, `for` or `match` head, `catch e {`
                 // is the value `e`, then the body (ADR 0082): say so when
                 // `e` was meant as the error's name.
@@ -331,13 +351,13 @@ impl Checker<'_> {
                         return (HExprKind::Int(0), Ty::Error);
                     }
                 }
-                let h = self.fit(h, &ok, e.span, || "`catch` gives the value the expression would have".into());
+                let h = self.fit(h, &gives, e.span, || "`catch` gives the value the expression would have".into());
                 Some(HHandler::Value(h))
             }
         };
         self.pop_scope(cx);
         match h {
-            Some(h) if !ok.has_error() => (HExprKind::Catch { value: Box::new(v), bind: bound, handler: Box::new(h) }, ok),
+            Some(h) if !ok.has_error() => (HExprKind::Catch { value: Box::new(v), bind: bound, handler: Box::new(h) }, gives),
             _ => (HExprKind::Int(0), Ty::Error),
         }
     }
@@ -418,4 +438,17 @@ fn misplaced_fails(t: &Ty) -> Option<(Ty, &Vec<Ty>)> {
     let Ty::Fn(ps, r) = t else { return None };
     let Ty::Fail(ok, errs) = &**r else { return None };
     Some((Ty::Fn(ps.clone(), ok.clone()), errs))
+}
+
+/// Whether `none` is written as a value `e` may give.
+fn may_be_none(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::None => true,
+        ExprKind::IfElse(_, a, b) => may_be_none(a) || may_be_none(b),
+        ExprKind::Match { arms, .. } => arms.iter().any(|a| match &a.body {
+            ast::ArmBody::Expr(e) => may_be_none(e),
+            ast::ArmBody::Block(b) => matching::block_value(b).is_some_and(may_be_none),
+        }),
+        _ => false,
+    }
 }

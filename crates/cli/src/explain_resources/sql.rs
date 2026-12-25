@@ -97,9 +97,10 @@ fn transaction(t: TransactionKind) -> &'static str {
 
 /// What the engine runs to begin the block a statement is in, which may
 /// be weaker-sounding than the word written: SQLite runs every write form
-/// as `BEGIN IMMEDIATE` (ADR 0084 Revision 2).
-fn isolation(engine: fastc_data::engine::EngineKind, t: TransactionKind) -> String {
-    fastc_data::engine(engine.name()).map_or(String::new(), |e| e.transaction(t).begin.join("; "))
+/// as `BEGIN IMMEDIATE` (ADR 0084 Revision 2). A nested block is a
+/// savepoint, at `depth` in its transaction.
+fn isolation(engine: fastc_data::engine::EngineKind, t: TransactionKind, depth: u32) -> String {
+    fastc_data::engine(engine.name()).map_or(String::new(), |e| if depth > 0 { e.savepoint(depth) } else { e.transaction(t) }.begin.join("; "))
 }
 
 /// A row lock as written: `FOR UPDATE OF a, b SKIP LOCKED`.
@@ -150,7 +151,7 @@ fn to_text(sf: &SourceFile, statements: &[Statement], databases: &[DatabaseFacts
         let _ = writeln!(out, "  checked: {}", s.checked);
         if let Some(t) = s.transaction {
             let words = if t.words().is_empty() { String::new() } else { format!(" {}", t.words()) };
-            let _ = writeln!(out, "  in a `transaction{words}` block, begun with {}", isolation(s.engine, t));
+            let _ = writeln!(out, "  in a `transaction{words}` block, begun with {}", isolation(s.engine, t, s.savepoint));
         }
         if s.lock_timeout_ms.is_some() || s.statement_timeout_ms.is_some() {
             let set: Vec<String> = [("lock_timeout", s.lock_timeout_ms), ("statement_timeout", s.statement_timeout_ms)].iter()
@@ -206,7 +207,7 @@ fn to_json(path: &str, sf: &SourceFile, statements: &[Statement], databases: &[D
         format!("{{\"database\":{},\"engine\":{},\"number\":{},\"line\":{},\"run_as\":{},\"effect\":{},\"transaction\":{},\"isolation\":{},\"locks\":[{}],\"lock_timeout_ms\":{},\"statement_timeout_ms\":{},\"text\":{},\"checked\":{},\"parameters\":[{}],\"result\":[{}],\"features\":[{}]}}",
             quote(&s.database), quote(s.engine.name()), s.number, line.map_or("null".into(), |l| l.to_string()), quote(cardinality(s.cardinality)),
             quote(effect(&s.effect)), s.transaction.map_or("null".into(), |t| quote(transaction(t))),
-            s.transaction.map_or("null".into(), |t| quote(&isolation(s.engine, t))),
+            s.transaction.map_or("null".into(), |t| quote(&isolation(s.engine, t, s.savepoint))),
             s.locks.iter().map(|l| format!("{{\"strength\":{},\"of\":[{}],\"wait\":{}}}", quote(&l.strength),
                 l.of.iter().map(|t| quote(t)).collect::<Vec<_>>().join(","), quote(&l.wait))).collect::<Vec<_>>().join(","),
             s.lock_timeout_ms.map_or("null".into(), |ms| ms.to_string()), s.statement_timeout_ms.map_or("null".into(), |ms| ms.to_string()),

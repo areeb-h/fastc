@@ -47,6 +47,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; a BLOB column, recipe `uuid_keys`; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
 | Timestamps, timing, waiting | std.time (experimental): `now()` for when something happened, written with `.rfc3339()` and read with `parse(text)?`; `start = monotonic()` then `elapsed(start)` for how long it took; `sleep(milliseconds(200))`; recipe `timing` | measure with two `now()`s (the wall clock moves when it's set); store an `Instant`; `extern` `clock_gettime` |
+| Money, tax, rates, doses, anything that must be exact | `price: decimal[18, 2] = 149.95`, `RATE = 0.075d` (experimental): 18 digits, 2 after the point; `+ - *` never lose a digit, `(price * RATE).round(scale: 2, mode: HalfEven).fit(18, 2)`; recipe `invoice`, section Exact decimals | `float`, which can't hold 0.1; `int` cents with the scale in your head |
 | Math on floats (`sin`, `exp`, `ln`, `pow`, `atan2`, π) | std.math (experimental): `import std.math` then `math.sin(x)`, `math.pow(b, e)`, `math.pi()`; results outside a domain are NaN or infinite, never a panic, so test them with `math.is_nan(x)`, `is_inf`, `is_finite`; compare inexact results with a tolerance | an `extern` block declaring libm; `math.log` (natural log is `math.ln`); `math.pi` without `()`; `<` on a value that may be NaN, which panics |
 | Arithmetic on your own types (complex numbers, vectors, numbers modulo p) | `fn add(a: Complex, b: Complex) -> Complex` (and `sub`, `mul`, `div`, `rem`, `neg`) in the type's module gives `a + b`, `a - b`, `-a`, `x += y` (experimental); `fn sum[T: Add](…)` for generic code; section Operators for your types | `add(mul(z, z), c)` everywhere, a hand-expanded formula on the fields, or `v * 2.0` (both operands have one type: write `v.scale(2.0)`) |
 | Hashes and random number generators that overflow on purpose | `h.wrapping_mul(1099511628211)`, `x.wrapping_add(y)`, `wrapping_sub`, `wrapping_neg` (experimental): modulo 2^bits of the receiver's type, never a panic | `+` and `*`, which panic on overflow; masking with `&` to avoid it |
@@ -104,7 +105,7 @@ Use it or explicit lambda parameters in collection pipelines. A lambda's paramet
 (experimental, ADR 0116): `inc = (i: int) => i + 1`, `(a: int, b: int) => a + b`; all typed or none, no return type.
 A lambda's parameters are names: read a tuple by field, `pairs.map(p => p.0)`.
 Module constants (experimental, ADR 0116): `const QUBITS = 3`, `const TOL: float = 1e-9`, `export const BASES = "ACGT"`
-at the top level; an `int`, `float`, `bool` or `str`, or with its type written an exact-width integer
+at the top level; an `int`, `float`, decimal (`0.075d`; literals only, no arithmetic), `bool` or `str`, or with its type written an exact-width integer
 (`const K: u64 = 13787848793156543929`, for hash multipliers past `int`), computed when compiling from literals, other constants
 and operators, used as the value in place. Not assignable, not a pattern (use a guard `x if x == N`), and no local
 may take its name.
@@ -395,14 +396,14 @@ fn main() {
 Expected output: 200, 404, 200, one per line
 
 A handler takes the state first; each other parameter comes from the path (named in the pattern:
-`str` or `int`), the query (`str`, `int`, `float`, `bool`, optional, default or array), a `Header`,
+`str` or `int`), the query (`str`, `int`, `float`, `decimal[P, S]`, `bool`, optional, default or array), a `Header`,
 a `Cookie`, the `Request`, or, last in a `post`, `put`, `patch` or `query` route, the body: a data
 type decoded from JSON (415 for another content type, 400 when it doesn't decode), or `body: str` /
 `body: [byte]` raw; each checked when compiled. It returns a `Response`, a data value (200 JSON), or
 nothing (204), e.g. `fn create(db: Db, input: NewTask) -> TaskView fails SqlError`.
 `openapi(routes, title: "Tasks")` is the OpenAPI 3.1 description of a table as served (paths with
 mounts, parameters, bodies, results and their schemas with `json(…)` options), written when compiled:
-the table must be built from route calls, `mount`, `through`, `flatten`, `same_origin()`, `cors(…)` and
+the table must be built from route calls, `mount`, `through`, `allow`, `flatten`, `same_origin()`, `cors(…)` and
 functions returning one (a function taking a table and wrapping it is followed into), and the title written out.
 `fastc docs --openapi app.fc` prints it for the routes `app.fc` passes to `serve`, from checking alone: nothing runs.
 A table's type lists every error its routes can fail with. Serve with `serve(routes: …, state: () =>
@@ -561,7 +562,8 @@ fields) and `deny_unknown` (decoding refuses other keys); the clause may start o
 indented. `visible: [email: owner_or_admin]` (ADR 0061) names a function per field, `fn(v: Viewer) ->
 bool` or `fn(v: Viewer, u: UserView) -> bool`; such a type, or one holding it, is sent as
 `json(200, view, viewer: v)` or `encode(view, viewer: v)` (an error without), a refused field left out
-and unknown to `only:`; a data handler sends it with its state as the viewer. `writable: [role: admin]`
+and unknown to `only:`; a spread into another type takes such a field only when that type has a rule for
+it (write it out, `Row(...u, email: u.email)`, to show it); a data handler sends it with its state as the viewer. `writable: [role: admin]`
 on a body's type answers 403 when the body sets `role` (even to `null`) and the rule, `fn(v: Viewer) ->
 bool`, refuses the handler's state; outside a route, `decode(text, viewer: v)` fails with std.json's
 `NotWritable(field)`. `json(200, view, only: fields)` with a
@@ -609,6 +611,24 @@ and `fail`. Calls through it need `?` or `catch`, like direct calls. Refused for
 as a value (`x => m.f(x)` instead), and a function holding another of its own type, like
 `x => f(x) + 1` with `f: fn(int) -> int`.
 
+### Exact decimals (experimental)
+`decimal[P, S]` (ADR 0086) holds P digits (1 to 38), S of them after the point, exactly; never through a float.
+- Literals: `0.075d`, `12d` (no exponent, no `.5d`); without the `d` where a decimal is expected or beside one:
+  `price: decimal[18, 2] = 149.95`, `price * 3`, `price > 100`. A bare `rate = 0.075` is a `float`.
+- `a + b`, `a - b`, `a * b` with decimals and integers are exact, and the result's type is wide enough to hold them
+  (`decimal[18, 2] * decimal[3, 3]` is `decimal[21, 5]`); past 38 digits is a compile error: narrow a side first.
+- Fewer digits after the point always name how: `x.round(scale: 2, mode: HalfEven)` (or `HalfUp`, `HalfDown`, `Up`,
+  `Down`, `Ceiling`, `Floor`). There is no `/`: `x.div(3, scale: 2, mode: HalfUp)`; `checked_div` gives an optional.
+- A wide result into a narrower type: `x.fit(18, 2)` panics when it doesn't fit, `x.checked_fit(18, 2)` gives `none`.
+  So an accumulator is `total = (total + x).fit(18, 2)`, not `total += x`; `xs.sum()` adds an array exactly.
+- `text.to_decimal(18, 2)` gives an optional: `none` for too many digits, an exponent, spaces or no number.
+  `n.to_decimal(18, 2)` from an int, `d.units()` the int count of 10^-S (at most 18 digits), `d.to_float()` (inexact),
+  `abs`, `min`, `max`. Printing keeps the scale: `2.50`. Map keys, sorting, records and generics work.
+- JSON (also forms, `process.options()`, HTTP bodies and query parameters) is exact: `encode` writes the number `149.90`,
+  `decode` reads a number's text, `1.5e2` too, and fails when the type can't hold it exactly. A JSON string is refused.
+- Refused: a float with a decimal in any operator (`x.to_float()` first), and for now SQL parameters and rows, path
+  parameters, `extern` and std.memory blocks: carry a `str` with `to_decimal`, or `units()`.
+
 ## Tests (Preview)
 ```fastc
 fn add(a: int, b: int) -> int = a + b
@@ -648,6 +668,15 @@ failure ending with `case: (2, 2, 4)`; `--filter "adds [2]"` runs one. The cases
 written there, at least one, bound as a `for` binds (names, `_`, tuples and records); `panics "text"` may follow.
 An empty `[]` in one row takes its type from the first row that says it: `[([1], 1), ([], 0)]`, as in
 any array literal; a later row that disagrees is refused where it does.
+Properties (experimental, ADR 0101): a test with parameters, `test "reverses" (xs: [int]) { assert
+rev(rev(xs)) == xs }`, runs on 100 generated arguments (`--inputs n` for more), small ones first and
+edges often (0, -1, the type's ends, `""`, `[]`, `none`, characters of two to four bytes; no NaN). Any
+type built from numbers, `bool`, `str`, arrays, tuples, maps, optionals, records and sums works;
+functions, handles, memory blocks and sealed or opaque types (`Secret`) are refused: take what they're
+made from and make them in the body. A bare `return` skips an input; skipping over 90% fails. A failure
+shows `input: xs = [3, 1]` and `after 12 inputs; replay with --seed 9183746`; `--seed n` repeats a
+run, and `--json` adds `"seed"` and `"input"`. Not yet: shrinking, so the input shown is the first
+that failed, not the smallest; `panics` on a property; `u64` above `i64`'s maximum.
 Finding no tests is a failure. `assert` is a keyword; `test`, `panics` and `fails` are not.
 Tests may live in their own file (`books_test.fc` importing `books.{routes, errors, Book}`, no `main`);
 `fastc test .` runs every file under the folder.
@@ -1158,7 +1187,7 @@ Index loops (ADR 0118; no syntax, nothing in the report):
 - A loop whose body is only `s += xs[i]` (int sums) adds in blocks and checks each block once; results and overflow panics (message, line, addition) are unchanged.
 - A loop writing arrays of numbers while reading others (`out[i] = a[i] + b[i]`) is told to the C compiler as free of aliasing after one overlap test before it, so many arrays in one loop still vectorize; keep such loops free of calls and index arrays directly by local name (not `r.xs[i]` or `m[i][j]`) to get it.
 - Since ADR 0124: a loop nest (`for k { row = k * n; for j { z[row + j] … } }`) whose inner indices are affine in both variables is tested once before the outer loop; an index masked into range (`counts[code & mask]`, or `counts[code]` where every assignment of `code` in the loop is `… & mask`) is trusted once `mask` is tested; `counts[i] += 1` (positive literal increments) adds unchecked after one pass over the elements shows they have room, when the array is no longer than the loop.
-- Kept checked: an index read from data (`xs[idx[i]]`), changed in the loop, the square of the loop variable, a multiplier the loop assigns or reads from data (`xs[i * idx[0]]`), arithmetic in a name bound in the body, an array the loop resizes or reassigns, and any loop calling a function of the program. `--debug` builds verify each check left out; a failure there is a compiler bug. `FASTC_BOUNDS_AFFINE=0`, `FASTC_OVERFLOW_BLOCKS=0`, `FASTC_NOALIAS=0`, `FASTC_LOOP_NEST=0`, `FASTC_BOUNDS_MASK=0` and `FASTC_ELEMENT_COUNTERS=0` turn them off to compare.
+- Kept checked: an index read from data (`xs[idx[i]]`), changed in the loop, the square of the loop variable, a multiplier the loop assigns or reads from data (`xs[i * idx[0]]`), arithmetic in a name bound in the body, an array the loop resizes or reassigns, and any loop calling a function of the program. `--debug` builds verify each check left out; a failure there is a compiler bug. `FASTC_BOUNDS_AFFINE=0`, `FASTC_OVERFLOW_BLOCKS=0`, `FASTC_NOALIAS=0`, `FASTC_LOOP_NEST=0`, `FASTC_BOUNDS_MASK=0` and `FASTC_ELEMENT_COUNTERS=0` turn them off to compare, `FASTC_RANGE_LOOPS=0` turns them all off outside the loop nests `FASTC_LOOP_NEST` copies, and `FASTC_RANGE_FACTS=0` keeps the checks left out on integer ranges and float bounds.
 
 Moves (ADR 0067 O3, `fastc examples moves`):
 - Write ordinary code; there is no move syntax and no move semantics. A program means what it meant, and every binding can still be read until its last use. Only the counts change.
@@ -1228,7 +1257,7 @@ Record layouts and byte order (ADR 0069, experimental, `fastc examples wav-heade
 - On `[byte]` (and slices of one): `data.read_le(u32, at)` and `data.read_be(T, at)` give a value; on a `mut` binding, `data.write_le(at, value)` and `write_be` overwrite in place, and `data.push_le(value)` and `push_be` append. `T` is `i16`, `u16`, `i32`, `u32`, `int` (8 bytes), `u64` or `float` (8 bytes); a single byte is `data[i]`. `Block[byte]` has the reads and writes, not the pushes.
 - A layout record is read and written with the `_le` methods: its fields in its layout, each little-endian, padding written as zeros; a `bool` reads as true for any byte but 0. `read_be` of a record is refused: read a big-endian format's fields one at a time. `memory.size(Header)` (from `std.memory`) is its size in bytes, a constant.
 - Out of range panics, with one check per value: `index 6 out of bounds (count 6)`, naming the first byte past the end.
-- `fastc explain layout FILE [Type] [--json]` prints each record's fields with offset, size and padding; records without a layout say "compiler's choice (not a contract)". The generated C asserts the C compiler agrees with every offset.
+- `fastc explain layout FILE [Type] [--json]` (FILE may be a library module, for `explain resources` and `sql` too) prints each record's fields with offset, size and padding; records without a layout say "compiler's choice (not a contract)". The generated C asserts the C compiler agrees with every offset.
 
 ## Built-in API discovery (experimental)
 `fastc docs std.MODULE --json` lists a std module's exports, overloads included, each with its signature and the
@@ -1261,6 +1290,7 @@ A `catch` handler is a value, a jump (`return …`, `continue`, `break`,
 and runs the block when the call fails; the block leaves (`return`, `fail`,
 `break`, `continue`) or ends with the value, as a `{ … }` match arm does. As a statement, whose value
 nothing reads, the block is plain statements: `save(x) catch e { eprint("{e}") }` (ADR 0094).
+Where an optional is expected, the handler may give `none`: `n: int? = parse(t) catch none`.
 `catch _ { … }` when the error isn't used:
 
 ```fastc

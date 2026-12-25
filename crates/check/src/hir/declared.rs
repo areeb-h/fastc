@@ -32,6 +32,8 @@ pub struct HType {
     pub template: bool,
     /// The generic type this is a copy of, for its type arguments.
     pub copy_of: Option<usize>,
+    /// The type arguments this copy was made for, `[int]` for `Page[int]`.
+    pub args: Vec<Ty>,
     /// A record whose type asks for a layout (ADR 0069).
     pub layout: Option<RecordLayout>,
     /// The C function, in its module's shim, that writes the value's text

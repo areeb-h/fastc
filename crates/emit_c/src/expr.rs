@@ -16,6 +16,7 @@ impl Gen<'_> {
         match &e.kind {
             HExprKind::Int(v) => V::plain(int_lit(*v, &e.ty)),
             HExprKind::Float(v) => V::plain(c_float(*v)),
+            HExprKind::Decimal(v) => V::plain(crate::decimal::literal(*v, &e.ty)),
             HExprKind::Bool(b) => V::plain(if *b { "true" } else { "false" }),
             HExprKind::ApiDoc(_) => unreachable!("the checker writes every OpenAPI document before emission"),
             HExprKind::Str(s) => {
@@ -77,36 +78,34 @@ impl Gen<'_> {
             HExprKind::Arith(op, a, b) => {
                 let x = self.operand(a, b);
                 let y = self.expr(b);
-                if matches!(op, Arith::IntAdd | Arith::IntSub | Arith::IntMul) && self.int_bound(e).is_some() {
-                    let symbol = match op {
-                        Arith::IntAdd => "+",
-                        Arith::IntSub => "-",
-                        Arith::IntMul => "*",
-                        _ => unreachable!("only proven arithmetic has an interval"),
+                if self.omits_int(e) {
+                    let op = match op {
+                        Arith::IntAdd => "ADD",
+                        Arith::IntSub => "SUB",
+                        Arith::IntMul => "MUL",
+                        _ => unreachable!("omits_int takes only these"),
                     };
                     // Narrow the operation only when both inputs and its
                     // result fit signed 32 bits; widen before any consumer.
                     let fits = |e: &HExpr| self.int_bound(e).is_some_and(|b|
                         b.lo >= i64::from(i32::MIN) && b.hi <= i64::from(i32::MAX));
                     if fits(a) && fits(b) && fits(e) {
-                        return V::plain(format!("((int64_t)((int32_t)({}) {symbol} (int32_t)({})))", x.c, y.c));
+                        return V::plain(format!("FC_RANGE_{op}32({}, {}, FC_LOC)", x.c, y.c));
                     }
-                    return V::plain(format!("(({}) {symbol} ({}))", x.c, y.c));
+                    return V::plain(format!("FC_RANGE_{op}({}, {}, FC_LOC)", x.c, y.c));
                 }
                 if let Some(c) = self.proven_arith(e, *op, &x.c, &y.c) {
                     return V::plain(c);
-                }
-                if *op == Arith::IntSub && a.ty == Ty::Int && self.is_nonneg(a) && matches!(b.kind, HExprKind::Int(c) if c >= 0) {
-                    return V::plain(format!("(({}) - ({}))", x.c, y.c));
                 }
                 V::plain(arith(*op, &a.ty, &b.ty, &x.c, &y.c))
             }
             HExprKind::Cmp(op, a, b) => {
                 let x = self.operand(a, b);
                 let y = self.expr(b);
-                if a.ty == Ty::Float && self.float_bound(a).is_some() && self.float_bound(b).is_some() {
+                if a.ty == Ty::Float && !matches!(op, Cmp::Eq | Cmp::Ne) && self.omits_nan(a, b) {
                     // Neither side can be NaN: C's plain comparison, as for ints.
-                    return V::plain(self.compare(*op, &Ty::Int, &x.c, &y.c));
+                    let side = |x: &str| format!("FC_RANGE_FLOAT({x}, FC_LOC)");
+                    return V::plain(self.compare(*op, &Ty::Int, &side(&x.c), &side(&y.c)));
                 }
                 V::plain(self.compare(*op, &a.ty, &x.c, &y.c))
             }
@@ -231,7 +230,7 @@ impl Gen<'_> {
                 let ct = self.ctype(&e.ty);
                 if let (HExprKind::Local(x), HExprKind::Local(y), false) = (&arr.kind, &index.kind, from_end) {
                     if self.trusted.contains(&(*x, *y)) {
-                        return V::plain(format!("(({ct} *)({a}).ptr)[{}]", i.c, a = a.c));
+                        return V::plain(format!("(({ct} *)({a}).ptr)[FC_RANGE_IDX(({a}).len, {}, FC_LOC)]", i.c, a = a.c));
                     }
                 }
                 V::plain(format!("(({ct} *)({a}).ptr)[fc_block_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c))
@@ -425,7 +424,7 @@ impl Gen<'_> {
 
     /// Operand `a`, evaluated now when `later`, evaluated after it, must
     /// see it finished (see `must_follow`).
-    fn operand(&mut self, a: &HExpr, later: &HExpr) -> V {
+    pub(crate) fn operand(&mut self, a: &HExpr, later: &HExpr) -> V {
         let v = self.expr(a);
         if self.must_follow(a, later) { self.snapshot(v, a) } else { v }
     }
@@ -450,7 +449,7 @@ impl Gen<'_> {
     /// Conservative: anything else is assumed to panic or act.
     fn quiet(&self, e: &HExpr) -> bool {
         match &e.kind {
-            HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)
+            HExprKind::Int(_) | HExprKind::Decimal(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)
             | HExprKind::Local(_) | HExprKind::None => true,
             HExprKind::Not(x) | HExprKind::BitNot(x) | HExprKind::FloatNeg(x) | HExprKind::Field(x, _) => self.quiet(x),
             HExprKind::Arith(op, a, b) => {
@@ -458,14 +457,14 @@ impl Gen<'_> {
                     Arith::FloatAdd | Arith::FloatSub | Arith::FloatMul | Arith::FloatDiv | Arith::IntDivFloat
                     | Arith::BitAnd | Arith::BitOr | Arith::BitXor => true,
                     // Emitted without a check when its interval is proven.
-                    Arith::IntAdd | Arith::IntSub | Arith::IntMul => self.int_bound(e).is_some(),
+                    Arith::IntAdd | Arith::IntSub | Arith::IntMul => self.omits_int(e),
                     Arith::IntDiv | Arith::IntMod | Arith::Shl | Arith::Shr => false,
                 };
                 cant_fail && self.quiet(a) && self.quiet(b)
             }
             // Ordering floats panics on NaN, unless neither side can be NaN.
             HExprKind::Cmp(op, a, b) if a.ty == Ty::Float && !matches!(op, Cmp::Eq | Cmp::Ne)
-                && (self.float_bound(a).is_none() || self.float_bound(b).is_none()) => false,
+                && !self.omits_nan(a, b) => false,
             HExprKind::Cmp(_, a, b) | HExprKind::And(a, b) | HExprKind::Or(a, b) => self.quiet(a) && self.quiet(b),
             // An array's count reads its header.
             HExprKind::Builtin(Builtin::ArrCount, args) => args.iter().all(|a| self.quiet(a)),
@@ -488,7 +487,7 @@ impl Gen<'_> {
         let Some(last) = (1..args.len()).rev()
             .find(|&j| args[..j].iter().any(|a| self.must_follow(a, &args[j]))) else { return mark };
         for (i, a) in args[..last].iter().enumerate() {
-            if matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
+            if matches!(a.kind, HExprKind::Int(_) | HExprKind::Decimal(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
                 continue;
             }
             // Only an argument that a later one must follow is read now; the
@@ -515,7 +514,7 @@ impl Gen<'_> {
     /// owned temporary already is one; anything else is copied (retained
     /// when it needs freeing).
     pub(crate) fn snapshot(&mut self, v: V, a: &HExpr) -> V {
-        if v.owned || matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
+        if v.owned || matches!(a.kind, HExprKind::Int(_) | HExprKind::Decimal(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
             return v;
         }
         let owned = a.ty.needs_drop();
@@ -611,6 +610,9 @@ impl Gen<'_> {
             let op = if b == Builtin::Min { Cmp::Lt } else { Cmp::Gt };
             return V::plain(format!("({} ? {tb} : {ta})", self.compare(op, ty, &tb, &ta)));
         }
+        if let Builtin::Decimal(op) = b {
+            return self.decimal(op, args, ty);
+        }
         if let Builtin::Wrapping(op @ (Wrap::Add | Wrap::Sub | Wrap::Mul)) = b {
             // ADR 0115: in unsigned 64-bit arithmetic, which wraps without
             // undefined behavior, then converted back to the type, keeping
@@ -703,8 +705,8 @@ impl Gen<'_> {
             Builtin::IntWrap => format!("(({})({x}))", self.ctype(ty)),
             Builtin::Wrapping(Wrap::Neg) => format!("(({})(UINT64_C(0) - (uint64_t)({x})))", self.ctype(ty)),
             Builtin::FloatToInt => format!("fc_to_int({x}, FC_LOC)"),
-            Builtin::IntAbs if self.int_bound(&args[0]).is_some_and(|b| b.lo > i64::from(i32::MIN) && b.hi <= i64::from(i32::MAX)) => format!("((int64_t)__builtin_abs((int)({x})))"),
-            Builtin::IntAbs if self.abs_is_safe(&args[0]) => format!("((int64_t)__builtin_llabs((long long)({x})))"),
+            Builtin::IntAbs if self.range_facts != FactUse::Off && self.int_bound(&args[0]).is_some_and(|b| b.lo > i64::from(i32::MIN) && b.hi <= i64::from(i32::MAX)) => format!("FC_RANGE_ABS32({x}, FC_LOC)"),
+            Builtin::IntAbs if self.omits_abs(&args[0]) => format!("FC_RANGE_ABS({x}, FC_LOC)"),
             Builtin::IntAbs => format!("fc_iabs({x}, FC_LOC)"),
             Builtin::FloatAbs => format!("fabs({x})"),
             Builtin::Sqrt => format!("sqrt({x})"),
@@ -717,7 +719,7 @@ impl Gen<'_> {
             | Builtin::ScratchMark | Builtin::ScratchPush | Builtin::ScratchTake
             | Builtin::TaskCall | Builtin::TaskLast | Builtin::TaskResume | Builtin::TaskCancel
             | Builtin::TaskDue | Builtin::TaskExpired | Builtin::TaskWait | Builtin::TaskCount
-            | Builtin::Wrapping(_) | Builtin::Par(_) => unreachable!(),
+            | Builtin::Wrapping(_) | Builtin::Par(_) | Builtin::Decimal(_) => unreachable!(),
         };
         V::plain(c)
     }

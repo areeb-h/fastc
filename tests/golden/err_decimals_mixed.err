@@ -1,0 +1,6 @@
+error: comparing these would need decimal[49, 30], and a decimal holds 38 digits
+help: narrow a side first: `.fit(18, 2)` checks that a value fits, and `.round(scale: 2, mode: HalfEven)` drops digits
+error: can't compare decimal[38, 30] with float
+error: this has 3 digits before the point, and decimal[4, 2] holds 2
+help: declare a decimal with more digits
+(no other errors)

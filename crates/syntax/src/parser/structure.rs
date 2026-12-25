@@ -43,7 +43,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
         match node {
             Node::Block(b) => for s in &b.stmts { push(Node::Stmt(s)); },
             Node::Ty(t) => match t {
-                TypeExpr::Name(..) => {},
+                TypeExpr::Name(..) | TypeExpr::Size(..) => {},
                 TypeExpr::Array(t, _) | TypeExpr::Opt(t, _) => push(Node::Ty(t)),
                 TypeExpr::Tuple(ts, _) | TypeExpr::Applied(_, ts, _) | TypeExpr::Union(ts, _) => for t in ts { push(Node::Ty(t)); },
                 TypeExpr::Map(k,v,_) => { push(Node::Ty(k)); push(Node::Ty(v)); },
@@ -69,7 +69,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
                 StmtKind::Region { body, .. } => push(Node::Block(body)),
             },
             Node::Expr(e) => match &e.kind {
-                ExprKind::Int(_) | ExprKind::Byte(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::None | ExprKind::Error => {},
+                ExprKind::Int(_) | ExprKind::Byte(_) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::None | ExprKind::Error => {},
                 ExprKind::Str(ps) => for p in ps { if let StrPart::Hole(e,_) = p { push(Node::Expr(e)); } },
                 ExprKind::Sql { parts, .. } => for p in parts { sql_part(p, &mut push); },
                 ExprKind::Array(es) | ExprKind::Tuple(es) | ExprKind::CaseRow { rows: es, .. } => for e in es { push(Node::Expr(e)); },

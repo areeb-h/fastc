@@ -149,6 +149,17 @@ impl Checker<'_> {
                 }
                 let want = generic::subst(fty, &binding);
                 match from.iter().position(|(n, _)| n == fname) {
+                    Some(j) if self.drops_rule(&value.ty, j, id, fi) => {
+                        self.err(spread_span, format!("`{fname}` of {} has a `visible:` rule, and {name} has none for it: the spread would drop it", value.ty.name()),
+                            // A skipped field can't have a rule: it's kept
+                            // from JSON alone, not from `print` or a log.
+                            if self.json_shapes.get(&id).is_some_and(|s| s.keys[0][fi].is_none()) {
+                                format!("`skip:` keeps it out of JSON only; write it out where that is meant: `{name}(...{shown}, {fname}: …)`")
+                            } else {
+                                format!("give {name} a rule, `json(visible: [{fname}: …])`, or, where showing it is meant, write it out: `{name}(...{shown}, {fname}: {shown}.{fname})`")
+                            });
+                        ok = false;
+                    }
                     Some(j) if generic::unify(fty, &from[j].1, &mut binding) => taken.push((fi, j, from[j].1.clone())),
                     Some(j) => {
                         self.err(spread_span, format!("`{fname}` of {} is {}, but {name}'s is {}", value.ty.name(), from[j].1.name(), want.name()),
@@ -203,6 +214,15 @@ impl Checker<'_> {
         } else {
             (HExprKind::Record { spread, fields }, ty)
         }
+    }
+
+    /// Whether field `j` of the record `from` is shown by a `visible:`
+    /// rule and field `fi` of record type `to` isn't: taking it by a
+    /// spread would drop the rule unseen (ADR 0061 section 4).
+    fn drops_rule(&self, from: &Ty, j: usize, to: usize, fi: usize) -> bool {
+        let ruled = |id: usize, i: usize| self.json_shapes.get(&id)
+            .is_some_and(|s| s.visible.first().and_then(|fields| fields.get(i)).is_some_and(Option::is_some));
+        matches!(from, Ty::Record(r) if ruled(r.id, j)) && !ruled(to, fi)
     }
 
     /// A field's value. While the field's type mentions a type parameter

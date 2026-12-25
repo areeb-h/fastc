@@ -459,6 +459,25 @@ fn number(lx: mut Lx, src: str) {
         is_float = true
         p = skip_digits(src, p + 2)
     }
+    # `1.25d`, `12d`: an exact decimal (ADR 0086), a Float token whose text
+    # ends in `d`. The language allows 38 digits, leading zeros aside.
+    if not index and at(src, p) == 'd' and not is_word(at(src, p + 1)) {
+        lx.pos = p + 1
+        text = src[start..p].replace("_", "")
+        if "e" in text or "E" in text {
+            err(
+                lx,
+                start,
+                p + 1,
+                "a decimal literal takes no exponent",
+                "write the digits out, like `150d`"
+            )
+        } else if too_long(text) {
+            err(lx, start, p + 1, "a decimal literal has at most 38 digits", "")
+        }
+        push(lx, Float, start, p + 1, 0)
+        return
+    }
     lx.pos = p
     if is_float {
         # Too large a literal reads as infinity, which no literal is.
@@ -481,6 +500,17 @@ fn number(lx: mut Lx, src: str) {
         "the largest is u64's 18446744073709551615"
     )
     push(lx, Int, start, p, 0)
+}
+
+# Whether a decimal literal has more digits than a decimal holds.
+fn too_long(text: str) -> bool {
+    (whole, part) = text.split_once(".") catch (text, "")
+    digits = "{whole}{part}"
+    mut zeros = 0
+    while at(digits, zeros) == '0' {
+        zeros += 1
+    }
+    digits.byte_count() - zeros > 38 or part.byte_count() > 38
 }
 
 fn escaped(c: byte) -> str? = match c {

@@ -17,7 +17,7 @@ pub(crate) enum Known {
     MapJsonFor, PresentJsonFor, ArrayOnlyJson, OptionalOnlyJson, ArrayOnlyJsonFor,
     OptionalOnlyJsonFor, PresentMembersJson, MembersJson, NodeI8, NodeI16, NodeI32, NodeByte,
     NodeU16, NodeU32, NodeU64, Json, ReadJson, JsonFor, Through, RouteThrough, RouteValue,
-    RouteUnit, Cookie, Cors, SameOrigin, Denied, FileUnder, RoutePath, RouteBody, RouteBytes, RouteText,
+    RouteUnit, Cookie, Cors, SameOrigin, Allow, Denied, FileUnder, RoutePath, RouteBody, RouteBytes, RouteText,
     RoutePass, RouteJson, RouteJsonFor, RouteDone, RouteNoCookie, RouteNoBearer, RouteNoHeader,
     Mount, Flatten, RoutePathInt, RouteHeader, RouteCookie, RouteBearer, RouteQueryInts,
     RouteQueries, RouteQueryInt, RouteQueryFloat, RouteQueryBool, RouteQuery, Get, Post, Put, Patch,
@@ -30,6 +30,8 @@ pub(crate) enum Known {
     SqlBlock, ParamInt, ParamU64, ParamFloat, ParamBool, ParamText, ParamBlob, ParamNull,
     RefusedU64, RefusedFloat, Refused, FromRow, Shape, RowShape, ColumnIndex, ColumnOnly, RowNull, RowInt, RowRanged,
     RowFloat, RowBool, RowStr, RowBytes, SqlOne, SqlMaybe, SqlAll, SqlRows, RowsNext, SqlRun, SqlOpen, TxBegin, TxHandle, TxCommit, SqlKeyChanged,
+    Generate, GenInt, GenFloat, GenBool, GenStr, GenArray, GenOptional, GenMap, GenVariant, GenLeave, GenDecimal, GenRead,
+    NodeDecimal, NodeExact, ReadDecimal, ReadExact,
 }
 
 /// A std type the compiler knows.
@@ -53,7 +55,19 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 222] = [
+const FUNCTIONS: [Entry; 239] = [
+    Entry(Known::Generate, "property", "generate", 0, Compiler),
+    Entry(Known::GenInt, "property", "gen_int", 2, Std),
+    Entry(Known::GenFloat, "property", "gen_float", 0, Std),
+    Entry(Known::GenBool, "property", "gen_bool", 0, Std),
+    Entry(Known::GenStr, "property", "gen_str", 0, Std),
+    Entry(Known::GenArray, "property", "gen_array", 0, Std),
+    Entry(Known::GenOptional, "property", "gen_optional", 0, Std),
+    Entry(Known::GenMap, "property", "gen_map", 0, Std),
+    Entry(Known::GenVariant, "property", "gen_variant", 2, Std),
+    Entry(Known::GenLeave, "property", "gen_leave", 1, Std),
+    Entry(Known::GenDecimal, "property", "gen_decimal", 2, Std),
+    Entry(Known::GenRead, "property", "gen_read", 1, Std),
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -68,6 +82,10 @@ const FUNCTIONS: [Entry; 222] = [
     Entry(Known::ReadValue, "json", "read_value", 3, Compiler),
     Entry(Known::ReadInt, "json", "read_int", 3, Std),
     Entry(Known::ReadFloat, "json", "read_float", 3, Std),
+    Entry(Known::ReadDecimal, "json", "read_decimal", 3, Std),
+    Entry(Known::ReadExact, "json", "read_exact", 3, Std),
+    Entry(Known::NodeDecimal, "json", "node_decimal", 1, Std),
+    Entry(Known::NodeExact, "json", "node_exact", 4, Std),
     Entry(Known::ReadBool, "json", "read_bool", 3, Std),
     Entry(Known::ReadStr, "json", "read_str", 3, Std),
     Entry(Known::ReadOptional, "json", "read_optional", 3, Std),
@@ -150,6 +168,7 @@ const FUNCTIONS: [Entry; 222] = [
     Entry(Known::RouteValue, "http", "route_value", 4, Std),
     Entry(Known::RouteUnit, "http", "route_unit", 4, Std),
     Entry(Known::Cookie, "http", "cookie", 10, Std),
+    Entry(Known::Allow, "http", "allow", 2, Std),
     Entry(Known::Cors, "http", "cors", 3, Std),
     Entry(Known::SameOrigin, "http", "same_origin", 1, Std),
     Entry(Known::Denied, "http", "denied", 2, Std),

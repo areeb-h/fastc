@@ -53,4 +53,4 @@ jobs:
           --test golden --test golden_modules --test record_layouts --test layout_default
           --test resources --test blocks --test regions --test slice_panics
           --test borrow_parameters --test testing --test embedded_examples
-          --test std_files --test std_net --test databases
+          --test std_files --test std_net --test databases --test decimal --test property

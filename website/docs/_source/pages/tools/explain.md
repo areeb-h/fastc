@@ -15,6 +15,8 @@ The `explain` commands are experimental; their text may change. Use `--json` whe
 
 Add `--facts` (after the file) for each name's aliases and last use, and `--json` for a tool. [Ownership and memory](../language/ownership.html) explains what the lines mean.
 
+The file may be a program or a library module, one with exports and no `main`; the other commands on this page read both too.
+
 ## Layout
 
 `fastc explain layout FILE` shows each record's size, alignment and field offsets, for records with a `layout(c)` or `layout(packed)` clause:

@@ -84,6 +84,7 @@ impl Dump<'_> {
     fn ty(&mut self, t: &TypeExpr) {
         match t {
             TypeExpr::Name(n, s) => { self.open("TName", *s); self.word(&q(n)); }
+            TypeExpr::Size(n, s) => { self.open("TSize", *s); self.word(&n.to_string()); }
             TypeExpr::Applied(n, args, s) => {
                 self.open("TApplied", *s);
                 self.word(&q(n));
@@ -158,7 +159,7 @@ impl Dump<'_> {
         match &e.kind {
             ExprKind::Int(v) => { self.open("Int", s); self.word(&v.to_string()); }
             ExprKind::Byte(v) => { self.open("Byte", s); self.word(&v.to_string()); }
-            ExprKind::Float(_) => {
+            ExprKind::Float(..) => {
                 self.open("Float", s);
                 let text = self.src[s.start as usize..s.end as usize].replace('_', "");
                 self.word(&text);
@@ -720,6 +721,7 @@ impl Dump<'_> {
     fn test(&mut self, t: &TestDecl) {
         self.open("Test", t.span);
         self.name(&t.name, t.name_span);
+        if t.params.is_empty() { self.out.push_str(" -") } else { self.params_list(&t.params) }
         match &t.panics { Some(p) => self.word(&q(p)), None => self.word("-") }
         self.out.push(' ');
         match &t.cases {

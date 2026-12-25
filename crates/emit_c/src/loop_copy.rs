@@ -145,6 +145,9 @@ impl Gen<'_> {
     /// blocks, then widen each partial sum (ADR 0012).
     #[allow(clippy::too_many_arguments)]
     fn bounded_reduction(&mut self, body: &HBlock, hoist: &bounds::Hoist, trusted: usize, v: &str, ts: &str, te: &str, inclusive: bool) -> bool {
+        if self.range_facts == FactUse::Off {
+            return false;
+        }
         let reduction = match body.stmts.as_slice() {
             [HStmt { kind: HStmtKind::Compound { local, op: Arith::IntAdd, value }, .. }] if !inclusive && self.trusted.len() > trusted => {
                 let mut pure = true;
@@ -179,13 +182,14 @@ impl Gen<'_> {
         self.line(format!("int32_t {part} = 0;"));
         self.line(format!("for (int64_t {v} = {base}; {v} < {stop}; {v}++) {{"));
         self.indent += 1;
+        self.src_line(body.stmts[0].line);
         self.begin_frame();
         let x = self.expr(value);
-        self.line(format!("{part} += (int32_t)({});", x.c));
+        self.line(format!("{part} = FC_RANGE_PART({part}, {}, FC_LOC);", x.c));
         self.end_frame();
         self.indent -= 1;
         self.line("}");
-        self.line(format!("{total} += (int64_t){part};"));
+        self.line(format!("{total} = FC_RANGE_ADD({total}, {part}, FC_LOC);"));
         self.line(format!("{base} = {stop};"));
         self.indent -= 1;
         self.line("}");

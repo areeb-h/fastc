@@ -99,7 +99,7 @@ use audited crypto/TLS, never bespoke primitives. Integrate std.task,
 std.channel, std.sync, std.atomic with existing concurrency milestones;
 no stable suspension claims before production validation.
 std.test, std.log, std.trace, std.cli, std.bench;
-std.decimal (exact financial arithmetic; proposed as a built-in `decimal[P, S]` in [ADR 0086](adr/0086-decimal.md)), statistics (mean, median,
+std.decimal (exact financial arithmetic; built in as `decimal[P, S]`, experimental, by [ADR 0086](adr/0086-decimal.md)), statistics (mean, median,
 variance, stddev, percentile), std.compress (gzip, zstd, deflate).
 SQLite ships as `std.sqlite` ([ADR 0043](adr/0043-std-modules.md)),
 linked only when imported. PostgreSQL, image processing and AI integrations
