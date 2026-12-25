@@ -6,10 +6,11 @@ use crate::diag::Span;
 use crate::lexer::{Kw, Sym, Tok};
 
 /// Names an `assert` binds for a side it must not evaluate twice.
-pub(crate) const LEFT: &str = "_assert_left";
-pub(crate) const RIGHT: &str = "_assert_right";
+/// Names no program can write, so an `assert` never meets one of its own.
+pub(crate) const LEFT: &str = "_assert.left";
+pub(crate) const RIGHT: &str = "_assert.right";
 /// The error an `assert … fails` caught.
-const ERROR: &str = "_assert_error";
+const ERROR: &str = "_assert.error";
 
 impl Parser {
     pub(super) fn at_test_decl(&self) -> bool {
@@ -137,10 +138,10 @@ impl Parser {
     ///
     /// ```text
     /// for _ in 0..1 {
-    ///     panic("assert …\n  returned: {value catch _assert_error {
-    ///         match _assert_error {
+    ///     panic("assert …\n  returned: {value catch _assert.error {
+    ///         match _assert.error {
     ///             pattern if true => {}
-    ///             _ => { panic("assert …\n  failed with: {_assert_error}") }
+    ///             _ => { panic("assert …\n  failed with: {_assert.error}") }
     ///         }
     ///         break
     ///     }}")

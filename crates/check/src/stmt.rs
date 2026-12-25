@@ -19,7 +19,7 @@ impl Checker<'_> {
                 if name == "_" {
                     let v = self.expr(cx, value, None);
                     HStmtKind::Expr(v)
-                } else if self.lookup(cx, name).is_some() {
+                } else if !fastc_syntax::testing::is_assert_side(name) && self.lookup(cx, name).is_some() {
                     let (id, ty) = self.set_target(cx, name, *name_span)?;
                     let v = self.expr(cx, value, Some(&ty));
                     let v = self.fit(v, &ty, value.span, || format!("`{name}` holds {}", ty.name()));
@@ -32,7 +32,7 @@ impl Checker<'_> {
                     };
                     let id = self.declare(cx, name, *name_span, ty, LocalKind::Var, false);
                     if fastc_syntax::testing::is_assert_side(name) {
-                        cx.asserted.push((id, value.clone()));
+                        cx.asserted.push((id, value.clone(), v.clone()));
                     }
                     HStmtKind::Let { local: id, value: v }
                 }

@@ -200,7 +200,8 @@ pub(crate) fn fn_name(f: &HFn) -> String {
 }
 
 pub(crate) fn local_name(f: &HFn, id: LocalId) -> String {
-    format!("{}_{id}", f.locals[id].name)
+    // The names an `assert` binds have a `.`, which C doesn't take.
+    format!("{}_{id}", f.locals[id].name.replace('.', "_"))
 }
 
 /// The C type of an exact-width integer.

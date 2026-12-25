@@ -509,8 +509,8 @@ fn asserted(src: str, p: Parser, n: Node) -> str {
     mut cond = ""
     op = c.value.to(int)
     if c.kind == Binary and op >= 6 and op <= 11 {
-        left = once(src, p, kid(p, c, 0), "_assert_left", sets)
-        right = once(src, p, kid(p, c, 1), "_assert_right", sets)
+        left = once(src, p, kid(p, c, 0), "_assert.left", sets)
+        right = once(src, p, kid(p, c, 1), "_assert.right", sets)
         parts.push(" (Lit {q("\n  left:  ")})")
         parts.push(" (Hole {left} -)")
         parts.push(" (Lit {q("\n  right: ")})")
@@ -547,10 +547,10 @@ fn assert_failed(src: str, p: Parser, n: Node) -> str {
     if p.nodes[pat].kind == Missing {
         caught = "(Catch {h} {shown(src, p, value)} - (Break {h}))"
     } else {
-        error = "(Name {h} {q("_assert_error")})"
+        error = "(Name {h} {q("_assert.error")})"
         failed = failure(n, prefix, "{text}\n  failed with", "(Shown {h} false {error})")
         arms = "(Arm {h} {shown(src, p, pat)} (Bool {h} true) (Block {h})) (Arm {h} (PWild {h}) - (Block {h} {failed}))"
-        caught = "(Catch {h} {shown(src, p, value)}{named("_assert_error", n.start, n.end)} (Block {h} (Do {h} (Match {h} {error} {arms})) (Break {h})))"
+        caught = "(Catch {h} {shown(src, p, value)}{named("_assert.error", n.start, n.end)} (Block {h} (Do {h} (Match {h} {error} {arms})) (Break {h})))"
     }
     returned = failure(n, prefix, "{text}\n  returned", "(Shown {h} true {caught})")
     "(For {h} (PWild {h}) (Range {h} false (Int {h} 0) (Int {h} 1)) (Block {h} {returned}))"

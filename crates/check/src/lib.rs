@@ -515,8 +515,8 @@ struct FnCx {
     /// where a declared function's, whatever it is called, is that name.
     test: bool,
     /// The sides of `assert`s bound to a name because they hold a call,
-    /// as written, for what their report may show (`log.rs`).
-    asserted: Vec<(LocalId, Expr)>,
+    /// as written and as checked, for what their report may show (`log.rs`).
+    asserted: Vec<(LocalId, Expr, HExpr)>,
     ret: Ty,
     loops: usize,
     /// For each lambda being checked, inside out: its first local.

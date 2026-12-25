@@ -699,6 +699,12 @@ fn assert_reads_parts_of_records_left_out_of_logs() {
     assert!(!ok && text.contains("Pw is declared `without(Log)`") && !text.contains("left:"), "{text}");
     let (ok, text) = run("fn load() -> A = A(1, 5)\n\ntest \"call\" {\n    assert load().balance == 5\n}\n");
     assert!(ok, "{text}");
+    // `.reveal()` is the named step itself.
+    let (ok, text) = run("import std.secret.{reveal}\n\ntype Keyed(s: Secret[str])\n\nfn k() -> Keyed = Keyed(Secret(\"k\"))\n\nfn check() {\n    s = Secret(\"k\")\n    assert s.reveal() == \"k\"\n    assert reveal(s) == \"k\"\n    assert k().s.reveal() == \"k\"\n}\n\ntest \"revealed\" {\n    check()\n    assert k().s.reveal() == \"k\"\n}\n");
+    assert!(ok, "{text}");
+    // Also with a variable of the name the side had once.
+    let (ok, text) = run("type Pw(value: str) without(Log)\n\nfn pw() -> Pw = Pw(\"hunter2\")\n\ntest \"named\" {\n    mut _assert_left = \"\"\n    _assert_left = \"a\"\n    assert pw().value == \"zz\"\n    assert _assert_left == \"a\"\n}\n");
+    assert!(!ok && text.contains("Pw is declared `without(Log)`") && !text.contains("left:"), "{text}");
     // Test output is kept by CI: a type that says it stays out of logs does.
     let (ok, text) = run("type Pw(value: str) without(Log)\n\ntest \"declared\" {\n    p = Pw(\"hunter2\")\n    assert p.value == \"zz\"\n}\n");
     assert!(!ok && text.contains("Pw is declared `without(Log)`") && !text.contains("left:"), "{text}");
