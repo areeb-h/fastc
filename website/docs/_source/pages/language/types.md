@@ -60,8 +60,9 @@ For hashes and random number generators that overflow on purpose, `a.wrapping_ad
 - **Narrowing is checked.** `x.fit(18, 2)` panics when the value has too many digits; `x.checked_fit(18, 2)` gives `none`.
 - **From text.** `text.to_decimal(18, 2)` gives an optional, `none` for anything it would have to round.
 - **Floats don't mix in.** A float value beside a decimal is an error. `x.to_float()` converts, inexactly.
+- **JSON is exact.** `encode` writes a number with all its digits, `149.90`. `decode` reads the digits, never a float, and fails when the type can't hold them exactly. Forms, command-line options and query parameters work the same way.
 
-JSON, SQL, route parameters and C declarations don't take decimals yet: the compiler refuses them. Send text, or `x.units()`, the integer count of the last digit.
+SQL, path parameters and C declarations don't take decimals yet: the compiler refuses them. Send text, or `x.units()`, the integer count of the last digit.
 
 ## Constants
 

@@ -762,6 +762,59 @@ builtin fn read_float(s: str, at: int, _depth: int) -> (float, int) fails Miss {
     (s[at..end].to_float() catch fail Miss(at: at), end)
 }
 
+# A decimal's digits (ADR 0086), which the compiler reads as its type.
+builtin fn read_decimal(s: str, at: int, _depth: int) -> (str, int) fails Miss {
+    end = numeral(s, at)?
+    (plain(s[at..end]), end)
+}
+
+# The decimal read, or `Miss` when its type can't hold the number exactly.
+builtin fn read_exact[T](value: T?, at: int, end: int) -> (T, int) fails Miss {
+    if let v = value {
+        return (v, end)
+    }
+    fail Miss(at: at)
+}
+
+# JSON number `text` written without an exponent: `1.5e2` is `150`. One
+# with an exponent no decimal type holds keeps it, and is refused as one
+# with too many digits is. The sizes are compared before any digit is
+# written, so `1e999999999` costs nothing.
+fn plain(text: str) -> str {
+    (mantissa, power) = text.split_once("e") catch (text.split_once("E") catch (text, ""))
+    if power == "" {
+        return text
+    }
+    negative = mantissa.starts_with("-")
+    size = if negative then mantissa[1..mantissa.byte_count()] else mantissa
+    (whole, part) = size.split_once(".") catch (size, "")
+    digits = "{whole}{part}"
+    mut from = 0
+    while from < digits.byte_count() and digits.byte_at(from) == '0' {
+        from += 1
+    }
+    if from == digits.byte_count() {
+        return "0"
+    }
+    mut to = digits.byte_count()
+    while digits.byte_at(to - 1) == '0' {
+        to -= 1
+    }
+    e = (power.strip_prefix("+") catch power).to_int() catch return text
+    if e > 1000000000 or e < -1000000000 {
+        return text
+    }
+    # Where the point goes, counted from the first digit that isn't 0.
+    point = whole.byte_count() - from + e
+    if point > 38 or point < -38 or to - from > 38 {
+        return text
+    }
+    kept = digits[from..to]
+    count = to - from
+    out = if point <= 0 then "0.{"0".repeat(-point)}{kept}" else if point >= count then "{kept}{"0".repeat(point - count)}" else "{kept[0..point]}.{kept[point..count]}"
+    if negative then "-{out}" else out
+}
+
 # The end of the number at `at`, by JSON's grammar.
 fn numeral(s: str, at: int) -> int fails Miss {
     if at >= s.byte_count() {
@@ -1079,6 +1132,33 @@ builtin fn node_float(n: Node) -> float fails JsonError {
     }
     text = node_number(n, "a number")?
     text.to_float() catch fail bad(n, "{text} is out of range")
+}
+
+# A decimal's digits (ADR 0086), which the compiler reads as its type,
+# and the value read, refused at its node when the type can't hold it.
+builtin fn node_decimal(n: Node) -> str fails JsonError {
+    match n.value {
+        Whole(v) => return "{v}"
+        _ => {}
+    }
+    plain(node_number(n, "a number")?)
+}
+
+builtin fn node_exact[T](
+    value: T?,
+    n: Node,
+    digits: int,
+    scale: int
+) -> T fails JsonError = value catch fail bad(
+    n,
+    "{node_number_text(n)} isn't exactly a decimal[{digits}, {scale}]"
+)
+
+fn node_number_text(n: Node) -> str = match n.value {
+    Whole(v) => "{v}"
+    Number(text) => text
+    Field(text:) => text
+    _ => "the number"
 }
 
 builtin fn node_bool(n: Node) -> bool fails JsonError {

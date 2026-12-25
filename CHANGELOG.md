@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added (ADR 0086 DE2, JSON)
+
+- Exact decimals in JSON (experimental): `encode` writes a decimal as a
+  JSON number with all its digits, `"net":149.90`, and `decode` reads a
+  number's text, never through a float: `1.5e2` is 150, and a number the
+  type can't hold exactly is an error at its position, not rounded.
+  Forms, `json(…)` clauses, `process.options()` and `std.http` bodies,
+  answers and query parameters take decimals the same way; OpenAPI gives
+  a number with the type's range. A JSON string isn't read as a decimal.
+  SQL parameters and rows still refuse them.
+
 ### Added (ADR 0086 DE1)
 
 - Exact decimals (experimental): `decimal[P, S]` holds P digits, up to
@@ -13,8 +24,8 @@
   name how to round (seven modes, no default), `.fit(P, S)` and
   `.checked_fit` narrow, `text.to_decimal(P, S)` reads text without
   rounding, and `to_float`, `units`, `abs`, `min`, `max` and an array's
-  `sum` complete them. Floats never convert to decimals. JSON, SQL, route
-  parameters, `extern` and std.memory blocks refuse decimals for now.
+  `sum` complete them. Floats never convert to decimals. SQL, `extern` and
+  std.memory blocks refuse decimals for now (JSON: next entry).
   Property tests generate them, and `assert` and std.log show them
   (a log field is their exact text). `scripts/decimal-differential.py` compares generated
   programs with Python's `decimal`. New recipe `invoice`; new

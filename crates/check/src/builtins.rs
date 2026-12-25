@@ -31,6 +31,7 @@ pub(crate) enum Known {
     RefusedU64, RefusedFloat, Refused, FromRow, Shape, RowShape, ColumnIndex, ColumnOnly, RowNull, RowInt, RowRanged,
     RowFloat, RowBool, RowStr, RowBytes, SqlOne, SqlMaybe, SqlAll, SqlRows, RowsNext, SqlRun, SqlOpen, TxBegin, TxHandle, TxCommit, SqlKeyChanged,
     Generate, GenInt, GenFloat, GenBool, GenStr, GenArray, GenOptional, GenMap, GenVariant, GenLeave, GenDecimal, GenRead,
+    NodeDecimal, NodeExact, ReadDecimal, ReadExact,
 }
 
 /// A std type the compiler knows.
@@ -54,7 +55,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 234] = [
+const FUNCTIONS: [Entry; 238] = [
     Entry(Known::Generate, "property", "generate", 0, Compiler),
     Entry(Known::GenInt, "property", "gen_int", 2, Std),
     Entry(Known::GenFloat, "property", "gen_float", 0, Std),
@@ -81,6 +82,10 @@ const FUNCTIONS: [Entry; 234] = [
     Entry(Known::ReadValue, "json", "read_value", 3, Compiler),
     Entry(Known::ReadInt, "json", "read_int", 3, Std),
     Entry(Known::ReadFloat, "json", "read_float", 3, Std),
+    Entry(Known::ReadDecimal, "json", "read_decimal", 3, Std),
+    Entry(Known::ReadExact, "json", "read_exact", 3, Std),
+    Entry(Known::NodeDecimal, "json", "node_decimal", 1, Std),
+    Entry(Known::NodeExact, "json", "node_exact", 4, Std),
     Entry(Known::ReadBool, "json", "read_bool", 3, Std),
     Entry(Known::ReadStr, "json", "read_str", 3, Std),
     Entry(Known::ReadOptional, "json", "read_optional", 3, Std),

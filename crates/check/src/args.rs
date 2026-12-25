@@ -500,7 +500,7 @@ impl Checker<'_> {
             missing |= bound::SHOW;
         }
         for half in [bound::ENCODE, bound::DECODE, bound::LOG] {
-            if bits & half != 0 && (*t == Ty::Unit || self.holds_non_data(t) || half != bound::LOG && self.holds_decimal(t) || lacks(t, half) || self.gives_up(t, half).is_some()) {
+            if bits & half != 0 && (*t == Ty::Unit || self.holds_non_data(t) || lacks(t, half) || self.gives_up(t, half).is_some()) {
                 missing |= half;
             }
         }
@@ -587,7 +587,7 @@ pub(crate) fn bound_help(missing: u8) -> &'static str {
     } else if missing & bound::EQ != 0 {
         "functions and handles can't be compared"
     } else if missing & bound::DATA != 0 {
-        "data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions, handles or (so far) decimals"
+        "data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions or handles"
     } else if missing & bound::LOG != 0 {
         "logs take numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps of those; not functions or handles; a type parameter needs the constraint, like `[T: Show + Log]`"
     } else {

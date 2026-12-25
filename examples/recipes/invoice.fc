@@ -1,5 +1,7 @@
 # Money without floats: exact decimals (experimental, ADR 0086). `+`, `-`
 # and `*` are exact, and every rounding names its scale and its mode.
+import std.json.{decode, encode, JsonError}
+
 type Line(item: str, price: decimal[18, 2], count: int)
 
 type Invoice(net: decimal[18, 2], tax: decimal[18, 2], total: decimal[18, 2])
@@ -16,6 +18,14 @@ fn invoice(lines: [Line]) -> Invoice {
 # Text from outside: `none` for more than 2 digits after the point, too
 # many digits, an exponent or anything that isn't a number. Never rounded.
 fn amount(text: str) -> decimal[18, 2]? = text.to_decimal(18, 2)
+
+# JSON numbers are exact both ways: read from their text, never a float.
+fn line(json: str) -> Line fails JsonError = decode(json)?
+
+fn reads(json: str) -> bool {
+    _ = line(json) catch return false
+    true
+}
 
 # A bill in equal shares; the first person pays what rounding down left.
 fn shares(total: decimal[18, 2], people: int) -> [decimal[18, 2]] {
@@ -34,6 +44,7 @@ fn main() {
     print("due {bill.total:>10}")
     print(shares(bill.total, 3))
     print(amount("12.5"), amount("12.505"))
+    print(encode(bill))
 }
 
 test "tax rounds half to even" {
@@ -44,6 +55,11 @@ test "tax rounds half to even" {
 # Checked on 100 generated bills, the largest and negative ones too.
 test "shares add up to the bill" (total: decimal[18, 2], extra: byte) {
     assert shares(total, extra.to(int) + 1).sum() == total
+}
+
+test "JSON is exact or refused" {
+    assert line("""{"item": "tea", "price": 4.5, "count": 3}""")? == Line("tea", 4.50, 3)
+    assert not reads("""{"item": "tea", "price": 4.505, "count": 3}""")
 }
 
 test "text is exact or refused" {

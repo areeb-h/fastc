@@ -84,7 +84,10 @@ fn buffer_budget() -> int = FASTC_HTTP_BUFFER_BUDGET.to(int)
 
 # The bytes a connection holds: requests read, answers unsent, and the
 # storage its waiting handler's request keeps.
-fn held(c: Client) -> int = held_by(c.input, c.input_root) + held_by(c.output, c.output_root) + c.task_bytes
+fn held(c: Client) -> int = held_by(
+    c.input,
+    c.input_root
+) + held_by(c.output, c.output_root) + c.task_bytes
 
 fn held_by(data: [byte], root: int) -> int = if root > data.count() then root else data.count()
 
@@ -1672,7 +1675,7 @@ fn route_check(r: Request, ps: [str], specs: str) -> Response? {
     none
 }
 
-fn kind_text(kind: str) -> str = if kind == "int" then "an int" else if kind == "float" then "a float" else "true or false"
+fn kind_text(kind: str) -> str = if kind == "int" then "an int" else if kind == "float" then "a float" else if kind.starts_with("decimal") then "a number a {kind} holds exactly" else "true or false"
 
 fn present[T](v: T?) -> bool = match v {
     none => false
@@ -1683,7 +1686,28 @@ fn fits(v: str, kind: str) -> bool = match kind {
     "int" => present(v.to_int())
     "float" => present(v.to_float())
     "bool" => v == "true" or v == "false"
-    _ => true
+    _ => not kind.starts_with("decimal") or fits_decimal(v, kind)
+}
+
+# Whether `v` is exactly a `kind`, like `decimal[18, 2]` (ADR 0086), by
+# the rules of `to_decimal`: a sign, digits, and a point between digits,
+# none too many once zeros that don't count are left out.
+fn fits_decimal(v: str, kind: str) -> bool {
+    sizes = kind[8..kind.byte_count() - 1].split(", ").map(n => n.to_int() catch 0)
+    size = v.strip_prefix("-") catch (v.strip_prefix("+") catch v)
+    (whole, part) = size.split_once(".") catch (size, "0")
+    if whole == "" or part == "" or "{whole}{part}".bytes().any(b => b < '0' or b > '9') {
+        return false
+    }
+    mut from = 0
+    while from < whole.byte_count() and whole.byte_at(from) == '0' {
+        from += 1
+    }
+    mut to = part.byte_count()
+    while to > 0 and part.byte_at(to - 1) == '0' {
+        to -= 1
+    }
+    whole.byte_count() - from <= sizes[0] - sizes[1] and to <= sizes[1]
 }
 
 # The handler's parameters, read after `route_check` accepted them.

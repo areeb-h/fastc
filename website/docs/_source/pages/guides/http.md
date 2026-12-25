@@ -22,7 +22,7 @@ Run it with `fastc run todo_api.fc --port 8080 --db todos.db`; it serves until S
 ## Route tables
 
 - `get(pattern, handler)`, `post`, `put`, `patch`, `delete` and `query` make routes; a table is an array of them, `[Route[State, Error]]`.
-- A handler takes the state first. Each other parameter comes from the path (named in the pattern: `str` or `int`), the query (`str`, `int`, `float`, `bool`, optional, default or array), a `Header`, a `Cookie`, the `Request`, or, last in a `post`, `put`, `patch` or `query` route, the body: a data type decoded from JSON (415 for another content type, 400 when it doesn't decode), or `body: str` / `body: [byte]` raw. Each is checked when compiling.
+- A handler takes the state first. Each other parameter comes from the path (named in the pattern: `str` or `int`), the query (`str`, `int`, `float`, `decimal[P, S]`, `bool`, optional, default or array), a `Header`, a `Cookie`, the `Request`, or, last in a `post`, `put`, `patch` or `query` route, the body: a data type decoded from JSON (415 for another content type, 400 when it doesn't decode), or `body: str` / `body: [byte]` raw. Each is checked when compiling.
 - A handler returns a `Response`, a data value (200 JSON), or nothing (204).
 - `.mount("/p")` prefixes a table, `[a, b].flatten()` joins tables, `.through(guard)` puts them behind a guard. A method and path routed twice, or two patterns matching the same paths, is an error when compiling.
 - A table's type lists every error its routes can fail with; `errors: respond` turns each into a response.

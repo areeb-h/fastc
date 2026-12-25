@@ -270,11 +270,6 @@ impl Checker<'_> {
         self.holds(t, &non_data, &mut Vec::new())
     }
 
-    /// Holds a decimal, which JSON can't carry yet (ADR 0086 DE2).
-    pub(crate) fn holds_decimal(&self, t: &Ty) -> bool {
-        self.holds(t, &|t| matches!(t, Ty::Decimal(_)), &mut Vec::new())
-    }
-
     /// Holds a float, or a type parameter that might be one.
     pub(crate) fn holds_float(&self, t: &Ty) -> bool {
         self.holds(t, &|t| matches!(t, Ty::Float | Ty::Param(_)), &mut Vec::new())

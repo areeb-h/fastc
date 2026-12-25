@@ -296,7 +296,7 @@ impl Checker<'_> {
             } else if pname == "body" && (*pty == Ty::Str || *pty == Ty::Array(Box::new(Ty::Fixed(Fixed::Byte)))) {
                 self.body_allowed(method, hname, pname, k == last, span, &mut ok);
                 Source::RawBody
-            } else if matches!(inner, Ty::Str | Ty::Int | Ty::Float | Ty::Bool) || matches!(pty, Ty::Array(t) if matches!(**t, Ty::Str | Ty::Int)) {
+            } else if matches!(inner, Ty::Str | Ty::Int | Ty::Float | Ty::Decimal(_) | Ty::Bool) || matches!(pty, Ty::Array(t) if matches!(**t, Ty::Str | Ty::Int)) {
                 Source::Query
             } else if self.missing_bounds(pty, bound::DECODE).is_none() {
                 self.body_allowed(method, hname, pname, k == last, span, &mut ok);
@@ -308,7 +308,7 @@ impl Checker<'_> {
                 Source::Body
             } else {
                 self.err(span, format!("`{hname}`'s parameter `{pname}` is {}, which a request doesn't carry", pty.name()),
-                    "a parameter comes from the path, the query (str, int, float, bool, optional or array), a `Header`, a `Cookie`, a `Bearer` token, the `Request`, or the body (a data type, last)");
+                    "a parameter comes from the path, the query (str, int, float, decimal, bool, optional or array), a `Header`, a `Cookie`, a `Bearer` token, the `Request`, or the body (a data type, last)");
                 ok = false;
                 Source::Query
             };
@@ -471,7 +471,15 @@ impl Checker<'_> {
                     if matches!(inner, Ty::Array(_)) {
                         self.known_call(helper, read, pty.clone())
                     } else {
-                        let found = self.known_call(helper, read, Ty::Opt(Box::new(inner.clone())));
+                        let found = match &inner {
+                            // Its text, which `route_check` has checked, read as the type.
+                            Ty::Decimal(_) => {
+                                let sent = self.known_call(helper, read, Ty::Opt(Box::new(Ty::Str)));
+                                let sent = HExpr { kind: HExprKind::Catch { value: Box::new(sent), bind: None, handler: Box::new(HHandler::Value(text(""))) }, ty: Ty::Str };
+                                HExpr { kind: HExprKind::Builtin(Builtin::Decimal(DecOp::Read), vec![sent]), ty: Ty::Opt(Box::new(inner.clone())) }
+                            }
+                            _ => self.known_call(helper, read, Ty::Opt(Box::new(inner.clone()))),
+                        };
                         let fallback = match (pty, self.param_defaults.get(&(h, j))) {
                             (Ty::Opt(_), _) => None,
                             (_, Some(&d)) => Some(HExpr { kind: HExprKind::Call(d, Vec::new()), ty: pty.clone() }),
@@ -563,6 +571,7 @@ impl Checker<'_> {
         let kind = match t {
             Ty::Int => HExprKind::Int(0),
             Ty::Float => HExprKind::Float(0.0),
+            Ty::Decimal(_) => HExprKind::Decimal(0),
             Ty::Bool => HExprKind::Bool(false),
             Ty::Str => HExprKind::Str(String::new().into()),
             t if self.is_known_type(t, KnownType::Cookie) => return self.known_call(Known::RouteNoCookie, Vec::new(), t.clone()),

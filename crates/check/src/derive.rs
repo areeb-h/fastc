@@ -160,7 +160,8 @@ impl Writer<'_> {
     fn encode(&mut self, t: &Ty, value: HExpr) -> HExpr {
         match t {
             t if self.shown(t) => self.helper(Known::UuidJson, vec![value], vec![]),
-            Ty::Int | Ty::Fixed(_) | Ty::Bool => HExpr { kind: HExprKind::Interp(vec![HPiece::Hole(value, None)]), ty: Ty::Str },
+            // A decimal's text is a JSON number with exactly its digits (ADR 0086).
+            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Decimal(_) => HExpr { kind: HExprKind::Interp(vec![HPiece::Hole(value, None)]), ty: Ty::Str },
             Ty::Float => self.helper(Known::FloatJson, vec![value], vec![]),
             Ty::Str => self.helper(Known::Quote, vec![value], vec![]),
             Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => self.helper(Known::BytesJson, vec![value], vec![]),
@@ -414,6 +415,11 @@ impl Writer<'_> {
             Ty::Int => self.helper(Known::NodeInt, vec![node], vec![]),
             Ty::Fixed(f) => self.helper(crate::builtins::node_fixed(*f), vec![node], vec![]),
             Ty::Float => self.helper(Known::NodeFloat, vec![node], vec![]),
+            Ty::Decimal(d) => {
+                // Read from the number's text, never through a float.
+                let digits = self.helper(Known::NodeDecimal, vec![node.clone()], vec![]);
+                self.helper(Known::NodeExact, vec![read_decimal(digits, t), node, int(d.digits as usize), int(d.scale as usize)], vec![ty])
+            }
             Ty::Bool => self.helper(Known::NodeBool, vec![node], vec![]),
             Ty::Str => self.helper(Known::NodeStr, vec![node], vec![]),
             t if self.shown(t) => {
@@ -483,6 +489,14 @@ impl Writer<'_> {
         let read = match t {
             Ty::Int => self.helper(Known::ReadInt, args, vec![]),
             Ty::Float => self.helper(Known::ReadFloat, args, vec![]),
+            Ty::Decimal(_) => {
+                let digits = self.helper(Known::ReadDecimal, args, vec![]);
+                let pair_ty = digits.ty.clone();
+                let id = self.local("digits", &pair_ty);
+                let part = |i: usize, t: &Ty| field(&local(id, &pair_ty), i, t);
+                let kept = self.helper(Known::ReadExact, vec![read_decimal(part(0, &Ty::Str), t), at.clone(), part(1, &Ty::Int)], vec![t.clone()]);
+                inline(id, digits, kept)
+            }
             Ty::Bool => self.helper(Known::ReadBool, args, vec![]),
             Ty::Str => self.helper(Known::ReadStr, args, vec![]),
             Ty::Array(x) if **x != Ty::Fixed(Fixed::Byte) => self.helper(Known::ReadArray, args, vec![(**x).clone()]),
@@ -932,6 +946,11 @@ fn node_ty(items: &Ty) -> Ty {
     }
 }
 
+/// `text.to_decimal(P, S)` for decimal type `t`.
+fn read_decimal(text: HExpr, t: &Ty) -> HExpr {
+    HExpr { kind: HExprKind::Builtin(Builtin::Decimal(DecOp::Read), vec![text]), ty: Ty::Opt(Box::new(t.clone())) }
+}
+
 fn inline(id: LocalId, value: HExpr, body: HExpr) -> HExpr {
     let ty = body.ty.clone();
     HExpr { kind: HExprKind::Inline { binds: vec![(id, value)], body: Box::new(body), at: At::NONE }, ty }
@@ -952,6 +971,7 @@ fn zero(t: &Ty) -> Option<HExpr> {
     let kind = match t {
         Ty::Int => HExprKind::Int(0),
         Ty::Float => HExprKind::Float(0.0),
+        Ty::Decimal(_) => HExprKind::Decimal(0),
         Ty::Bool => HExprKind::Bool(false),
         Ty::Str => HExprKind::Str(String::new().into()),
         Ty::Opt(_) => HExprKind::None,

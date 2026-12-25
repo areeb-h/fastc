@@ -101,8 +101,8 @@ fn option_kind(t: &Ty) -> i64 {
 /// `bool` and `str`, and arrays of them.
 fn shown_default(t: &Ty) -> bool {
     match t {
-        Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Fixed(_) => true,
-        Ty::Array(x) => matches!(**x, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Fixed(_)),
+        Ty::Int | Ty::Float | Ty::Decimal(_) | Ty::Bool | Ty::Str | Ty::Fixed(_) => true,
+        Ty::Array(x) => matches!(**x, Ty::Int | Ty::Float | Ty::Decimal(_) | Ty::Bool | Ty::Str | Ty::Fixed(_)),
         _ => false,
     }
 }

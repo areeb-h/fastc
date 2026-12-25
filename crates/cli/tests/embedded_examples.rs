@@ -147,7 +147,7 @@ fn embedded_recipes_check_run_and_pass_their_tests() {
         ("route_tests", Some("200\n")),
         ("cli_options", Some("8080 library.db 0\n")),
         ("library_api", None),
-        ("invoice", Some("net     149.95\ntax      11.25\ndue     161.20\n[53.74, 53.73, 53.73]\n12.50 none\n")),
+        ("invoice", Some("net     149.95\ntax      11.25\ndue     161.20\n[53.74, 53.73, 53.73]\n12.50 none\n{\"net\":149.95,\"tax\":11.25,\"total\":161.20}\n")),
         ("transfer", Some("true 70 35\nfalse 70 35\nrefused: InsufficientFunds(have: 70)\nfalse 70 35\n")),
         ("uuid_keys", Some("milk eggs bread true\nmilk not a UUID no order\ntrue\n")),
         ("timing", Some("sum true\n2026-12-15T08:00:00Z 30m0s\n")),

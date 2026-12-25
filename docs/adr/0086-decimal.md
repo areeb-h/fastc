@@ -4,7 +4,8 @@
   with *Revision 1*'s rules as acceptance tests. *Revision 2*
   (2026-12-20, banking) and *Revision 3* (2026-12-21, contracts and
   remaining gaps) are Proposed. Slice DE1 is implemented, experimental
-  (2026-12-25): see *DE1 as built* at the end. DE2 to DE4 are not.
+  (2026-12-25), and so is DE2's JSON: see *DE1 as built* and *DE2: JSON
+  as built* at the end. The rest of DE2, DE3 and DE4 are not.
 - **Date:** 2026-12-14
 - **Builds on:**
   - integer arithmetic as it is today: overflow panics, naming the
@@ -597,7 +598,7 @@ Where it differs from the text above:
 - **Not built:** `mul`, `add` and `sub` with a stated result, the other
   `checked_` forms and every `try_` form, `split`, `allocate`,
   `from_units`, `float.to_decimal`, `format`, and all of Revision 3 except
-  integer literals and logs. JSON, SQL, routes, forms, `extern`, layouts and
+  integer literals and logs. SQL, `extern`, layouts and
   std.memory blocks refuse decimals when compiling.
 
 Evidence: `scripts/decimal-differential.py` generates programs over
@@ -621,3 +622,41 @@ exponent; the text buffer (48 bytes) holds 39 digits, a sign and a point;
 `fc_dec_div` returns before dividing by zero; `fc_dec_sum` counts wraps
 instead of losing them. Magnitudes are unsigned, so nothing overflows a
 signed integer except through the checked built-in.
+
+## DE2: JSON as built (2026-12-25, experimental)
+
+- **Written** as a JSON number with exactly the type's scale: `1.50`.
+  That can't fail, so a type whose only numbers are decimals and
+  integers encodes without an error.
+- **Read** from the number's text, never through a float, in both of
+  std.json's decoders. An exponent moves the point (`15e-1` is `1.5`).
+  Zeros that don't count are free; any other digit the type has no place
+  for is a `JsonError`. Nothing is rounded. The error gives the number
+  and its byte position, as every JSON type error does; the table above
+  asked for the field's name too, which std.json fills in only for forms.
+- **A JSON string is refused** as a decimal: reading and writing amounts
+  as strings is Revision 2's proposal, still undecided. A reader in a
+  language whose JSON numbers are floats loses digits past about 15, so
+  such a client needs a `str` field meanwhile.
+- **Forms, `json(…)` clauses, `process.options()`, HTTP bodies and
+  answers** follow, being the same code. **Query parameters** take what
+  `text.to_decimal(P, S)` takes, optional or with a default; path
+  parameters and arrays of decimals don't.
+- **OpenAPI** gives `number` with the type's `minimum` and `maximum`, and
+  no `multipleOf`: validators compute it in floats, where 0.07 isn't a
+  multiple of 0.01.
+- **Not built:** P past 38, SQLite's mapping, SQL parameters and rows
+  (refused when compiling).
+
+Evidence: 4,000 random JSON numbers with signs, fractions and exponents
+against Python's `decimal`, and a property test that every value of four
+types comes back equal through records, optionals, arrays and maps
+(`crates/cli/tests/decimal.rs`); `tests/golden/decimals_json.fc` and
+`decimals_routes.fc`, which also holds the query reader to
+`to_decimal`'s answers.
+
+Security notes on the reader (guidelines, section 8), by its author: an
+exponent is compared with the 38 digits a type can hold before any digit
+is written, so `1e999999999` allocates nothing; exponents past an `int`,
+and sums that could pass one, are refused first; the text comes from the
+grammar both decoders already check.

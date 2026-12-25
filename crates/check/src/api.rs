@@ -63,6 +63,8 @@ pub enum Schema {
     Any,
     Integer(Option<(i128, i128)>),
     Number,
+    /// An exact decimal (ADR 0086): the range its digits give.
+    Decimal { digits: usize, scale: usize },
     Boolean,
     String,
     /// A string matching the pattern.
@@ -174,6 +176,7 @@ impl Checker<'_> {
                 Schema::Integer(Some(range))
             }
             Ty::Float => Schema::Number,
+            Ty::Decimal(d) => Schema::Decimal { digits: d.digits as usize, scale: d.scale as usize },
             Ty::Bool => Schema::Boolean,
             Ty::Str => Schema::String,
             Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => Schema::Base64,

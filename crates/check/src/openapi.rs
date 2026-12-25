@@ -141,6 +141,13 @@ fn members(s: &Schema) -> String {
         Schema::Integer(None) => r#""type":"integer""#.into(),
         Schema::Integer(Some((lo, hi))) => format!(r#""type":"integer","minimum":{lo},"maximum":{hi}"#),
         Schema::Number => r#""type":"number""#.into(),
+        // No `multipleOf`: validators compute it in floats, and refuse
+        // numbers such as 0.07 that are exact here.
+        Schema::Decimal { digits, scale } => {
+            let whole = if digits == scale { "0".to_string() } else { "9".repeat(digits - scale) };
+            let most = if *scale == 0 { whole } else { format!("{whole}.{}", "9".repeat(*scale)) };
+            format!(r#""type":"number","minimum":-{most},"maximum":{most}"#)
+        }
         Schema::Boolean => r#""type":"boolean""#.into(),
         Schema::String => r#""type":"string""#.into(),
         Schema::Pattern(p) => format!(r#""type":"string","pattern":{}"#, quote(p)),

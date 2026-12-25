@@ -394,7 +394,7 @@ fn main() {
 Expected output: 200, 404, 200, one per line
 
 A handler takes the state first; each other parameter comes from the path (named in the pattern:
-`str` or `int`), the query (`str`, `int`, `float`, `bool`, optional, default or array), a `Header`,
+`str` or `int`), the query (`str`, `int`, `float`, `decimal[P, S]`, `bool`, optional, default or array), a `Header`,
 a `Cookie`, the `Request`, or, last in a `post`, `put`, `patch` or `query` route, the body: a data
 type decoded from JSON (415 for another content type, 400 when it doesn't decode), or `body: str` /
 `body: [byte]` raw; each checked when compiled. It returns a `Response`, a data value (200 JSON), or
@@ -612,7 +612,9 @@ as a value (`x => m.f(x)` instead), and a function holding another of its own ty
 - `text.to_decimal(18, 2)` gives an optional: `none` for too many digits, an exponent, spaces or no number.
   `n.to_decimal(18, 2)` from an int, `d.units()` the int count of 10^-S (at most 18 digits), `d.to_float()` (inexact),
   `abs`, `min`, `max`. Printing keeps the scale: `2.50`. Map keys, sorting, records and generics work.
-- Refused: a float with a decimal in any operator (`x.to_float()` first), and for now JSON, SQL parameters and rows, route
+- JSON (also forms, `process.options()`, HTTP bodies and query parameters) is exact: `encode` writes the number `149.90`,
+  `decode` reads a number's text, `1.5e2` too, and fails when the type can't hold it exactly. A JSON string is refused.
+- Refused: a float with a decimal in any operator (`x.to_float()` first), and for now SQL parameters and rows, path
   parameters, `extern` and std.memory blocks: carry a `str` with `to_decimal`, or `units()`.
 
 ## Tests (Preview)

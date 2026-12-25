@@ -471,7 +471,7 @@ export fn bound_help(missing: int) -> str {
         return "functions and handles can't be compared"
     }
     if missing & 48 != 0 {
-        return "data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions, handles or (so far) decimals"
+        return "data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions or handles"
     }
     if missing & 64 != 0 {
         return "logs take numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps of those; not functions or handles; a type parameter needs the constraint, like `[T: Show + Log]`"
