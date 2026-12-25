@@ -14,7 +14,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="../assets/docs.css?v=a607710fc6ec">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=7889e8615a32" defer></script>
+<script src="../assets/docs.js?v=7b0296c6bd3d" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -630,8 +630,10 @@
     bad: <span class="ty">Options</span> <span class="op">=</span> <span class="fn">options_from</span>([<span class="str">"--verbose"</span>, <span class="str">"1"</span>]) <span class="kw">catch</span> e <span class="op">=&gt;</span> <span class="ty">Options</span>(db: e.message)
     <span class="kw">assert</span> bad.db <span class="op">==</span> <span class="str">"unknown option `--verbose`"</span>
 }</code></pre></div></details></section>
-<section class="api" id="recipe-invoice" aria-labelledby="recipe-invoice-h"><div class="api-head"><h3 id="recipe-invoice-h"><a class="anchor" href="#recipe-invoice" aria-hidden="true" tabindex="-1">#</a><code>invoice</code></h3><span class="api-kind">1909 bytes · checked_run_tested</span></div><p>Money with exact decimals (experimental, ADR 0086): <code>decimal[18, 2]</code> fields, a <code>0.075d</code> rate, tax rounded with a named mode, a bill split into shares that add up to it, amounts read from text without rounding — prints net 149.95, tax 11.25, due 161.20, <code>[53.74, 53.73, 53.73]</code>, <code>12.50 none</code>; three tests pass</p><details class="recipe-src"><summary>Source: <code>fastc agent recipe invoice</code></summary><div class="code" data-lang="fastc"><div class="code-head"><span class="code-title">invoice.fc</span><span class="verified">checked</span></div><pre tabindex="0"><code><span class="com"># Money without floats: exact decimals (experimental, ADR 0086). `+`, `-`</span>
+<section class="api" id="recipe-invoice" aria-labelledby="recipe-invoice-h"><div class="api-head"><h3 id="recipe-invoice-h"><a class="anchor" href="#recipe-invoice" aria-hidden="true" tabindex="-1">#</a><code>invoice</code></h3><span class="api-kind">2390 bytes · checked_run_tested</span></div><p>Money with exact decimals (experimental, ADR 0086): <code>decimal[18, 2]</code> fields, a <code>0.075d</code> rate, tax rounded with a named mode, exact JSON, a bill split into shares that add up to it, amounts read from text without rounding — prints net 149.95, tax 11.25, due 161.20, <code>[53.74, 53.73, 53.73]</code>, <code>12.50 none</code>; three tests pass</p><details class="recipe-src"><summary>Source: <code>fastc agent recipe invoice</code></summary><div class="code" data-lang="fastc"><div class="code-head"><span class="code-title">invoice.fc</span><span class="verified">checked</span></div><pre tabindex="0"><code><span class="com"># Money without floats: exact decimals (experimental, ADR 0086). `+`, `-`</span>
 <span class="com"># and `*` are exact, and every rounding names its scale and its mode.</span>
+<span class="kw">import</span> std.json.{decode, encode, <span class="ty">JsonError</span>}
+
 <span class="kw">type</span> <span class="ty">Line</span>(item: <span class="ty">str</span>, price: <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>], count: <span class="ty">int</span>)
 
 <span class="kw">type</span> <span class="ty">Invoice</span>(net: <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>], tax: <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>], total: <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>])
@@ -648,6 +650,14 @@
 <span class="com"># Text from outside: `none` for more than 2 digits after the point, too</span>
 <span class="com"># many digits, an exponent or anything that isn't a number. Never rounded.</span>
 <span class="kw">fn</span> <span class="fn">amount</span>(text: <span class="ty">str</span>) <span class="op">-&gt;</span> <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>]<span class="op">?</span> <span class="op">=</span> text.<span class="fn">to_decimal</span>(<span class="num">18</span>, <span class="num">2</span>)
+
+<span class="com"># JSON numbers are exact both ways: read from their text, never a float.</span>
+<span class="kw">fn</span> <span class="fn">line</span>(json: <span class="ty">str</span>) <span class="op">-&gt;</span> <span class="ty">Line</span> <span class="kw">fails</span> <span class="ty">JsonError</span> <span class="op">=</span> <span class="fn">decode</span>(json)<span class="op">?</span>
+
+<span class="kw">fn</span> <span class="fn">reads</span>(json: <span class="ty">str</span>) <span class="op">-&gt;</span> <span class="ty">bool</span> {
+    _ <span class="op">=</span> <span class="fn">line</span>(json) <span class="kw">catch</span> <span class="kw">return</span> <span class="cst">false</span>
+    <span class="cst">true</span>
+}
 
 <span class="com"># A bill in equal shares; the first person pays what rounding down left.</span>
 <span class="kw">fn</span> <span class="fn">shares</span>(total: <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>], people: <span class="ty">int</span>) <span class="op">-&gt;</span> [<span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>]] {
@@ -666,6 +676,7 @@
     <span class="fn">print</span>(<span class="str">"due <span class="interp">{</span></span>bill.total:<span class="op">&gt;</span><span class="num">10</span><span class="str"><span class="interp">}</span>"</span>)
     <span class="fn">print</span>(<span class="fn">shares</span>(bill.total, <span class="num">3</span>))
     <span class="fn">print</span>(<span class="fn">amount</span>(<span class="str">"12.5"</span>), <span class="fn">amount</span>(<span class="str">"12.505"</span>))
+    <span class="fn">print</span>(<span class="fn">encode</span>(bill))
 }
 
 <span class="kw">test</span> <span class="str">"tax rounds half to even"</span> {
@@ -676,6 +687,11 @@
 <span class="com"># Checked on 100 generated bills, the largest and negative ones too.</span>
 <span class="kw">test</span> <span class="str">"shares add up to the bill"</span> (total: <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>], extra: <span class="ty">byte</span>) {
     <span class="kw">assert</span> <span class="fn">shares</span>(total, extra.<span class="fn">to</span>(<span class="ty">int</span>) <span class="op">+</span> <span class="num">1</span>).<span class="fn">sum</span>() <span class="op">==</span> total
+}
+
+<span class="kw">test</span> <span class="str">"JSON is exact or refused"</span> {
+    <span class="kw">assert</span> <span class="fn">line</span>(<span class="str">"""{"item": "tea", "price": 4.5, "count": 3}"""</span>)<span class="op">?</span> <span class="op">==</span> <span class="ty">Line</span>(<span class="str">"tea"</span>, <span class="num">4.50</span>, <span class="num">3</span>)
+    <span class="kw">assert</span> <span class="kw">not</span> <span class="fn">reads</span>(<span class="str">"""{"item": "tea", "price": 4.505, "count": 3}"""</span>)
 }
 
 <span class="kw">test</span> <span class="str">"text is exact or refused"</span> {
