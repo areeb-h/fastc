@@ -1,0 +1,21 @@
+# A route's float query parameter is a number that a float holds.
+import std.http.{Request, Response, Route, get, handle, text}
+
+type Never(why: str)
+
+fn show(_db: int, x: float) -> Response = text(200, "x is {x}")
+
+fn respond(e: Never) -> Response = text(500, e.why)
+
+fn main() {
+    routes: [Route[int, Never]] = [get("/", show)]
+    for q in ["x=1.5", "x=-1e308", "x=1e999", "x=-1e999", "x=nan", "x=inf", "x="] {
+        r = handle(
+            routes,
+            1,
+            respond,
+            Request(method: "GET", path: "/", query: q, headers: [], body: [])
+        )
+        print(q, r.status)
+    }
+}

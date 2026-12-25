@@ -11,7 +11,7 @@ help: remove one of them
 error: Point has no field `yy`
 help: did you mean `y`?
 error: Point values have no order
-help: ints, floats, strs and tuples of them can be compared with `<`
+help: ints, floats, decimals, strs and tuples of them can be compared with `<`
 error: `p` is immutable
 help: declare it with `mut p = …` to change it
 error: `print` takes its arguments by position

@@ -7,6 +7,10 @@ reported the same day (its release-build crash is 0.5).
 Every item is checked on `main` before work starts: some were fixed
 after the preview and only needed the release.
 
+**On hold since 2026-12-25 (owner):** new features wait while what exists
+is stabilized; [roadmap.md](roadmap.md) lists what continues and what is
+held. Defect and assurance rows go on.
+
 Each batch follows the [language change contract](language-change-contract.md)
 and its documentation integrity gate. A change to the Rust lexer's or
 parser's output changes its Fastc port in `compiler/` in the same batch
@@ -213,7 +217,7 @@ are std or packages that build on it.
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 9.1 | Exact decimals, `decimal[P, S]`, as already decided in [ADR 0086](adr/0086-decimal.md) (accepted in direction 2026-12-14), plus its proposed Revision 2: exact `split` and `allocate`, minor units, checked arithmetic, exact `sum`, and JSON amounts as strings. PostgreSQL `numeric` comes with ADR 0084 PG2; SQL Server `DECIMAL` waits for a SQL Server engine, which no ADR proposes yet | Revision 2 decided; slices DE1–DE3 land with the differential test against Python's `decimal` and a security review of the runtime code |
+| 9.1 | Exact decimals, `decimal[P, S]`, as already decided in [ADR 0086](adr/0086-decimal.md) (accepted in direction 2026-12-14), plus its proposed Revision 2: exact `split` and `allocate`, minor units, checked arithmetic, exact `sum`, and JSON amounts as strings. PostgreSQL `numeric` comes with ADR 0084 PG2; SQL Server `DECIMAL` waits for a SQL Server engine, which no ADR proposes yet | DE1 and DE2's exact JSON are implemented (experimental, 2026-12-25; ADR 0086, *DE1 as built* and *DE2: JSON as built*). Remaining: Revision 2 decided; slices DE1–DE3 land with the differential test against Python's `decimal` and a security review of the runtime code |
 | 9.2 | Database transaction guarantees. Transaction blocks with isolation levels, retryable `SerializationFailure` and `Deadlock`, `CommitUnknown` and std.sqlite's idempotency `claim` exist (ADR 0083). Missing: ADR 0085's `retry N`, allowed only when the body's effects are proven safe to repeat; effect classes that tell database-local, idempotent external and irreversible external effects apart, so a body that sends a payment is never retried; a transactional outbox for effects that must follow a commit; and the same guarantees on PostgreSQL | ADR 0085's retry slice with the effect classes; an outbox recipe; a transfer recipe run against both engines with injected serialization failures and a lost connection during `COMMIT` |
 | 9.3 | Money and currencies: `Money[MVR]`, with `salary + payment` refused across currencies and conversion only through an explicit rate typed by both currencies (`FxRate[USD, MVR]`, so an inverse or unrelated rate is refused), `fx.convert(payment, rate, policy:)`; a rate carries its source, time and validity where the application needs them | An ADR after B8.2 (`Self` or generic operators); a std package with ISO 4217 codes and scales; error goldens for a mixed-currency sum and a wrong-direction rate |
 | 9.4 | Financial messages: std.xml ([ADR 0125](adr/0125-std-xml.md), consolidated after five reviews and refined after a sixth), then an ISO 20022 package (pacs.008, pacs.002, camt.053) on its typed decoding, with record types generated from the version-pinned XSDs (element order, choices, occurrence limits, restricted types, version namespaces) and the usage guidelines' cross-field and market rules checked separately; signatures need XML canonicalization (9.12) | ADR 0125 X1–X4 (X7 for generated types), with control totals and counts checked in the import recipe; the package validates against the pinned schemas, decodes and encodes the published samples and refuses invalid ones; typed decoding alone isn't called compliance |

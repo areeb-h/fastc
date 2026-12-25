@@ -1,0 +1,28 @@
+# What a panic or an `assert` prints is written from values logs may hold,
+# however it is written: in a message, a message's own string, or alone.
+type Pw(value: str) without(Log)
+
+type Bad(why: str)
+
+fn pw() -> Pw = Pw("hunter2")
+
+fn may(n: int) -> int fails Bad {
+    if n < 0 {
+        fail Bad("negative")
+    }
+    n
+}
+
+fn main() {
+    p = pw()
+    n = 1
+    assert n == 2, "one {p.value} {p}"
+    assert n > 0, p.value
+    assert may(1) fails Bad(_), "two {p.value}"
+    assert "x {p.value}" == "y"
+    assert "x {pw().value}" == "y"
+    if n == 3 {
+        panic(p.value)
+    }
+    panic("{"three {pw().value}"}")
+}

@@ -1,0 +1,185 @@
+# std.property (ADR 0101): the values property tests are called with.
+# A test with parameters imports it without saying so; the compiler
+# writes `generate` for each parameter's type, and the rest are the
+# pieces it calls. Experimental. Not for programs: its numbers are
+# reproducible, not secret (std.crypto makes those).
+
+extern "stdint.h" {
+    fn fastc_property_inputs() -> i64
+    fn fastc_property_only() -> i64
+    fn fastc_property_begin(input: i64, count: i64)
+    fn fastc_property_draw(lo: i64, hi: i64) -> i64
+    fn fastc_property_chance(n: i64) -> bool
+    fn fastc_property_int(lo: i64, hi: i64) -> i64
+    fn fastc_property_float() -> c_double
+    fn fastc_property_len() -> i64
+    fn fastc_property_digits(most: i64) -> i64
+    fn fastc_property_enter() -> bool
+    fn fastc_property_leave()
+    fn fastc_property_variant(count: i64, base: i64) -> i64
+    fn fastc_property_complete()
+    fn fastc_property_completed() -> bool
+}
+
+# How many inputs each property is called with.
+export fn inputs() -> int = fastc_property_inputs().to(int)
+
+# Whether input `input` of `count` runs, starting it if so: every input,
+# or the one being replayed.
+export fn runs(input: int, count: int) -> bool {
+    only = fastc_property_only().to(int)
+    if only >= 0 and only != input {
+        return false
+    }
+    fastc_property_begin(input, count)
+    true
+}
+
+# The end of a property's body: reaching it means the input wasn't
+# skipped by a `return` (ADR 0101, section 1).
+export fn completed() {
+    fastc_property_complete()
+}
+
+# Whether the property just called returned before its end.
+export fn skipped() -> bool = not fastc_property_completed()
+
+# Whether one input is being replayed, so its arguments are shown.
+export fn replaying() -> bool = fastc_property_only() >= 0
+
+# The end of a property's inputs: a failure when it skipped so many that
+# it checked almost nothing, or when the one to replay isn't among them,
+# so none ran.
+export fn finish(skipped: int, count: int) {
+    if fastc_property_only() >= count {
+        panic("there is no input {fastc_property_only()} to replay: this test has {count}, numbered from 0")
+    }
+    if fastc_property_only() < 0 and skipped * 10 > count * 9 {
+        panic("most inputs were skipped ({skipped} of {count}): generate fewer that don't apply")
+    }
+}
+
+# A string as it would be written in source, for showing an argument.
+export fn quoted(s: str) -> str {
+    mut out = ""
+    for c in s.chars() {
+        piece = match c {
+            "\"" => "\\\""
+            "\\" => "\\\\"
+            "\n" => "\\n"
+            "\t" => "\\t"
+            _ => c
+        }
+        out = "{out}{piece}"
+    }
+    "\"{out}\""
+}
+
+# A value of type `T`, written by the compiler for each type (ADR 0101,
+# section 2).
+export fn generate[T]() -> T = builtin
+
+builtin fn gen_int(lo: int, hi: int) -> int = fastc_property_int(lo, hi).to(int)
+
+builtin fn gen_float() -> float = fastc_property_float()
+
+# The text of a decimal of `digits` digits, `scale` after the point
+# (ADR 0086): often 0, one unit or the largest of the type, otherwise
+# one with more digits as the size grows; either sign.
+builtin fn gen_decimal(digits: int, scale: int) -> str {
+    mut units = ""
+    kind = fastc_property_draw(0, 17)
+    if kind == 0 {
+        units = "0"
+    } else if kind == 1 {
+        units = "1"
+    } else if kind == 2 {
+        units = "9".repeat(digits)
+    } else {
+        # Up to 18 digits at a time: a draw after a `1`, which is left out.
+        mut left = fastc_property_digits(digits).to(int)
+        while left > 0 {
+            some = left.min(18)
+            drawn = "{fastc_property_draw(1000000000000000000, 1999999999999999999)}"
+            units = "{units}{drawn[1..some + 1]}"
+            left -= some
+        }
+    }
+    if units.byte_count() <= scale {
+        units = "{"0".repeat(scale + 1 - units.byte_count())}{units}"
+    }
+    at = units.byte_count() - scale
+    sign = if fastc_property_chance(2) then "-" else ""
+    if scale == 0 {
+        return "{sign}{units}"
+    }
+    "{sign}{units[0..at]}.{units[at..units.byte_count()]}"
+}
+
+builtin fn gen_read[T](value: T?) -> T = value catch panic("std.property made a decimal its type can't hold")
+
+builtin fn gen_bool() -> bool = fastc_property_chance(2)
+
+# The characters most strings are made of; one in six is one of `rare`.
+builtin fn gen_str() -> str {
+    common = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,-_!?#%&*+/:;<=>@^|~()[]'"
+    rare = ["é", "€", "😀", "\n", "\t", "\"", "\\", ""]
+    n = fastc_property_len().to(int)
+    mut out = ""
+    for _ in 0..n {
+        if fastc_property_chance(6) {
+            out = "{out}{rare[fastc_property_draw(0, 6).to(int)]}"
+        } else {
+            i = fastc_property_draw(0, (common.byte_count() - 1)).to(int)
+            out = "{out}{common[i..i + 1]}"
+        }
+    }
+    out
+}
+
+builtin fn gen_array[T]() -> [T] {
+    mut out: [T] = []
+    if fastc_property_enter() {
+        n = fastc_property_len().to(int)
+        for _ in 0..n {
+            out.push(generate[T]())
+        }
+    }
+    fastc_property_leave()
+    out
+}
+
+builtin fn gen_optional[T]() -> T? {
+    mut out: T? = none
+    if fastc_property_enter() and not fastc_property_chance(4) {
+        out = generate[T]()
+    }
+    fastc_property_leave()
+    out
+}
+
+builtin fn gen_map[K: Hash, V]() -> {K: V} {
+    mut out: {K: V} = {}
+    if fastc_property_enter() {
+        n = fastc_property_len().to(int)
+        for _ in 0..n {
+            out[generate[K]()] = generate[V]()
+        }
+    }
+    fastc_property_leave()
+    out
+}
+
+# Which of `count` variants a sum's value is, entering one level of
+# nesting: `base`, which doesn't hold the sum again, once values nest as
+# deep as they may. The compiler's `generate` for a sum passes the value
+# it made to `gen_leave`, which leaves that level.
+builtin fn gen_variant(count: int, base: int) -> int {
+    _ = fastc_property_enter()
+    fastc_property_variant(count, base).to(int)
+}
+
+builtin fn gen_leave[T](value: T) -> T {
+    fastc_property_leave()
+    value
+}

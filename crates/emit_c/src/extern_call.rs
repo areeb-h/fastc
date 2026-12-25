@@ -159,7 +159,11 @@ pub(crate) fn handle_defs(prog: &HProgram) -> String {
 ///   constant, and one `// fastc-drop: close handle header path:line` per
 ///   handle, so a failed compile can be reported at the declaration;
 /// - each header once.
-pub(crate) fn extern_prelude(prog: &HProgram) -> String {
+///
+/// The driver reads the `// fastc-` lines only while nothing else has
+/// come (`header_lines`), so they are first in the file; `defaults`,
+/// std.log's from the project's `[log]`, follow them, before the shims.
+pub(crate) fn extern_prelude(prog: &HProgram, defaults: &str) -> String {
     let mut out = String::new();
     // std.par's runtime (ADR 0117): the driver compiles the runtime with
     // FC_PAR and links its pool for this program only.
@@ -182,6 +186,7 @@ pub(crate) fn extern_prelude(prog: &HProgram) -> String {
         .chain(prog.handles.iter().map(|h| h.header.as_str())).collect();
     headers.sort_unstable();
     headers.dedup();
+    out.push_str(defaults);
     out.push_str("#include <sys/types.h>\n");
     for h in headers {
         out.push_str(&format!("#include <{h}>\n"));

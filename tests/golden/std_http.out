@@ -1,6 +1,6 @@
 GET /x ?y=1&z [("host", "a.test"), ("x-two", "b")] body 0 used 51
 POST /p ? [("content-length", "5")] body 5 used 44
-GET / ? [] body 0 used 22
+GET / ? [("host", "a")] body 0 used 31
 incomplete
 incomplete
 invalid 400
@@ -13,10 +13,15 @@ invalid 501
 invalid 400
 invalid 400
 invalid 400
-POST / ? [("content-length", "3"), ("content-length", "3")] body 3 used 60
+POST / ? [("host", "a"), ("content-length", "3"), ("content-length", "3")] body 3 used 69
 invalid 413
 invalid 431
 invalid 431
+invalid 400
+GET / ? [] body 0 used 18
+invalid 400
+invalid 400
+[" ok", "a.test:80 ok", "a.test: ok", "127.0.0.1:8080 ok", "[::1]:443 ok", "x%20y ok", "a/b 400", "u@a 400", "a b 400", "a:b 400", "[::1 400", "[] 400", "[::1]x 400", "a%2 400", "é 400"]
 invalid 400
 a:
   HTTP/1.1 200 OK

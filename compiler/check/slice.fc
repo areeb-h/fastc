@@ -4,6 +4,7 @@
 # shared/file_skip.rs and bodies_dump.rs hold the same rules for the
 # Rust dumps; a skip is printed and compared like any other line.
 
+import syntax.lexer.{K}
 import syntax.parser.{Parser, Node, N}
 import syntax.loader.{Parsed}
 
@@ -32,7 +33,7 @@ fn names_operator(src: str, p: Parser, params: Node) -> bool {
 # Why a file is outside SH4, checked in this order: a view, an import or
 # export, a syntax error, an `extern` block, a database or predicate, a
 # constant, an interface, an operator constraint, a `builtin` mark, a
-# type clause. Empty when it is in.
+# type clause, a decimal. Empty when it is in.
 export fn file_skip(src: str, parsed: Parsed) -> str {
     p = parsed.p
     top = p.nodes[parsed.root]
@@ -43,7 +44,8 @@ export fn file_skip(src: str, parsed: Parsed) -> str {
     if decls.any(d => d.kind == View or (d.kind == Export and kid(p, d, 0).kind == View)) {
         return "view"
     }
-    if decls.any(d => d.kind == Import or d.kind == Export) {
+    # A test with parameters imports std.property (ADR 0101).
+    if decls.any(d => d.kind == Import or d.kind == Export or (d.kind == Test and kid(p, d, 4).kind != Missing)) {
         return "module"
     }
     if parsed.diagnostics.count() > 0 {
@@ -85,6 +87,11 @@ export fn file_skip(src: str, parsed: Parsed) -> str {
         if kid(p, d, 4).count > 0 {
             return "clause"
         }
+    }
+    # Decimals (ADR 0086) are outside SH4 so far: any mention of the type,
+    # `.to_decimal`, or a literal with a `d`.
+    if src.contains("decimal") or p.toks.any(t => t.kind == Float and src[t.start..t.end].ends_with("d")) {
+        return "decimal"
     }
     ""
 }
@@ -134,7 +141,7 @@ fn method_ok(w: W, nm: str) -> bool {
     not w.names.fns.contains(nm) or w.names.plain.contains(nm)
 }
 
-fn is_type(k: N) -> bool = k == TName or k == TApplied or k == TArray or k == TOpt or k == TTuple or k == TMap or k == TFn or k == TUnion
+fn is_type(k: N) -> bool = k == TName or k == TApplied or k == TSize or k == TArray or k == TOpt or k == TTuple or k == TMap or k == TFn or k == TUnion
 
 # A field's type that is one of the declaring type's parameters.
 fn may_hold_fn(src: str, p: Parser, ty: Node, params: Node) -> bool {

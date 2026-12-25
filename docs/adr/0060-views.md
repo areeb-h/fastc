@@ -62,7 +62,8 @@ fn view(t: Task) -> TaskView = TaskView(...t, url: "/tasks/{t.id}", owner: view(
 extended to any record: each field of `T` not written out is taken from
 the field of `value` with the same name, which must exist and have the
 same type, or the error names the field. Fields of `value` that `T`
-doesn't have are left behind. Written-out fields compute, rename or
+doesn't have are left behind. A field with a `visible:` rule is taken
+only by a type with a rule for it (ADR 0061 section 4). Written-out fields compute, rename or
 convert (`created: u.created.to_iso()`).
 
 The check is at compile time, so renaming a field of `User` that a view

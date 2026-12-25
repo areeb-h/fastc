@@ -1,6 +1,7 @@
 /* The std.http shim (ADR 0046; ADR 0042, section 8): the C library's
  * clock, for timeouts and the Date header, and the worker processes of
  * serve_workers (ADR 0048). */
+#include <ctype.h>
 #include <errno.h>
 #include <sched.h>
 #include <signal.h>
@@ -131,13 +132,41 @@ static inline __attribute__((unused)) bool fastc_http_ows(unsigned char b) {
     return b == ' ' || b == '\t';
 }
 
-/* Whether the first Connection header asks to close: HTTP/1.0 closes
- * unless it lists keep-alive, HTTP/1.1 closes when it lists close. */
+/* Whether `p[0..n)` can be a Host (RFC 9110 section 7.2): a name or an
+ * address, an IPv6 one in brackets, then `:` and a port perhaps. Empty
+ * is allowed, for a target without a host. */
+static inline __attribute__((unused)) bool fastc_http_host(const unsigned char *p, size_t n) {
+    size_t i = 0;
+    if (n > 0 && p[0] == '[') {
+        for (i = 1; i < n && p[i] != ']'; i++)
+            if (!isxdigit(p[i]) && p[i] != ':' && p[i] != '.') return false;
+        if (i >= n || i == 1) return false;
+        i++;
+    } else {
+        for (; i < n && p[i] != ':'; i++) {
+            if (p[i] == '%') {
+                if (n - i < 3 || !isxdigit(p[i + 1]) || !isxdigit(p[i + 2])) return false;
+                i += 2;
+            } else if (p[i] >= 128 || !(isalnum(p[i]) || strchr("-._~!$&'()*+,;=", p[i]))) {
+                return false;
+            }
+        }
+    }
+    if (i < n && p[i++] != ':') return false;
+    for (; i < n; i++)
+        if (p[i] < '0' || p[i] > '9') return false;
+    return true;
+}
+
+/* Whether the connection closes after this request (RFC 9112 section
+ * 9.3): the Connection headers are one list, however many there are, and
+ * `close` in it closes; without it HTTP/1.1 stays open and HTTP/1.0
+ * only when it lists keep-alive. */
 static inline __attribute__((unused)) bool fastc_http_closes(const unsigned char *d, bool http10) {
+    bool keep = false;
     for (int k = 0; k < fastc_http_req.headers; k++) {
         FastcHttpSpan name = fastc_http_req.piece[3 + 2 * k], value = fastc_http_req.piece[4 + 2 * k];
         if (!fastc_http_is(d + name.start, name.end - name.start, "connection")) continue;
-        bool listed = false;
         size_t at = value.start;
         while (at <= value.end) {
             size_t stop = at;
@@ -145,12 +174,12 @@ static inline __attribute__((unused)) bool fastc_http_closes(const unsigned char
             size_t a = at, b = stop;
             while (a < b && fastc_http_ows(d[a])) a++;
             while (b > a && fastc_http_ows(d[b - 1])) b--;
-            if (http10 ? fastc_http_is(d + a, b - a, "keep-alive") : fastc_http_is(d + a, b - a, "close")) listed = true;
+            if (fastc_http_is(d + a, b - a, "close")) return true;
+            if (fastc_http_is(d + a, b - a, "keep-alive")) keep = true;
             at = stop + 1;
         }
-        return http10 ? !listed : listed;
     }
-    return http10;
+    return http10 && !keep;
 }
 
 /* Whether each worker has started reading requests, in memory the
@@ -258,6 +287,7 @@ static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, 
     /* The body's length from Content-Length; Transfer-Encoding isn't
      * supported, and with a Content-Length too it is refused outright. */
     int64_t length = -1;
+    int hosts = 0;
     for (int k = 0; k < fastc_http_req.headers; k++) {
         FastcHttpSpan name = fastc_http_req.piece[3 + 2 * k], value = fastc_http_req.piece[4 + 2 * k];
         const unsigned char *nm = d + name.start;
@@ -269,6 +299,9 @@ static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, 
             }
             return -501;
         }
+        /* One Host, in HTTP/1.1 always (RFC 9112 section 3.2): with two,
+         * a proxy and this server may each believe another one. */
+        if (fastc_http_is(nm, nl, "host") && (++hosts > 1 || !fastc_http_host(d + value.start, vl))) return -400;
         if (fastc_http_is(nm, nl, "content-length")) {
             if (vl == 0 || vl > 18) return -400;
             int64_t v = 0;
@@ -281,6 +314,7 @@ static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, 
         }
     }
     if (length > FASTC_HTTP_BODY_LIMIT) return -413;
+    if (hosts == 0 && !http10) return -400;
     size_t framed = length < 0 ? 0 : (size_t)length, body = end + 4;
     if (n - body < framed) return 0;
     fastc_http_req.head_end = end;

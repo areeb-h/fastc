@@ -6,10 +6,11 @@ use crate::diag::Span;
 use crate::lexer::{Kw, Sym, Tok};
 
 /// Names an `assert` binds for a side it must not evaluate twice.
-const LEFT: &str = "_assert_left";
-const RIGHT: &str = "_assert_right";
+/// Names no program can write, so an `assert` never meets one of its own.
+pub(crate) const LEFT: &str = "_assert.left";
+pub(crate) const RIGHT: &str = "_assert.right";
 /// The error an `assert … fails` caught.
-const ERROR: &str = "_assert_error";
+const ERROR: &str = "_assert.error";
 
 impl Parser {
     pub(super) fn at_test_decl(&self) -> bool {
@@ -22,8 +23,19 @@ impl Parser {
         if name.trim().is_empty() {
             return self.error(name_span, "a test needs a name", "test \"adds two numbers\" { … }");
         }
+        let params = if self.eat_sym(Sym::LParen) { self.property_params()? } else { Vec::new() };
+        if !params.is_empty() && self.is_kw(Kw::For) {
+            let span = self.span();
+            return self.error(span, "a test takes parameters or cases, not both",
+                "list the cases' values as a test with cases, or let the parameters be generated");
+        }
         let cases = if self.eat_kw(Kw::For) { Some(self.test_cases()?) } else { None };
         let panics = if matches!(self.peek(), Tok::Ident(n) if n == "panics") {
+            if !params.is_empty() {
+                let span = self.span();
+                return self.error(span, "a test with parameters can't expect a panic yet",
+                    "check for the failure in the body: `assert f(x) fails Bad(_)`");
+            }
             self.bump();
             Some(self.plain_string("the text the panic must contain")?.0)
         } else {
@@ -34,7 +46,27 @@ impl Parser {
             return self.error(span, "expected `{` to start the test", "test \"name\" { … } or test \"name\" panics \"text\" { … }");
         }
         let body = self.block()?;
-        Ok(TestDecl { name, name_span, panics, cases, span: start.to(body.span), body })
+        Ok(TestDecl { name, name_span, panics, cases, params, span: start.to(body.span), body })
+    }
+
+    /// A property's parameters (ADR 0101), after its `(`: plain types,
+    /// each argument generated.
+    fn property_params(&mut self) -> PResult<Vec<Param>> {
+        let params = self.params("parameter")?;
+        self.expect_sym(Sym::RParen, "to close the test's parameters")?;
+        for p in &params {
+            let refused = [(p.default.as_ref().map(|d| d.span), "have a default value"), (p.borrow, "be `borrow`"), (p.mutable, "be `mut`")];
+            if let Some((Some(at), what)) = refused.into_iter().find(|(s, _)| s.is_some()) {
+                return self.error(at, format!("a test's parameter can't {what}"),
+                    "give each parameter a plain type; every argument is generated");
+            }
+        }
+        if params.is_empty() {
+            let span = self.prev_span();
+            return self.error(span, "a test's parameters can't be empty",
+                "remove the `()`, or name what is generated: test \"name\" (xs: [int]) { … }");
+        }
+        Ok(params)
     }
 
     /// `for pattern in [ … ]` after a test's name (ADR 0093 T3): an array
@@ -106,10 +138,10 @@ impl Parser {
     ///
     /// ```text
     /// for _ in 0..1 {
-    ///     panic("assert …\n  returned: {value catch _assert_error {
-    ///         match _assert_error {
+    ///     panic("assert …\n  returned: {value catch _assert.error {
+    ///         match _assert.error {
     ///             pattern if true => {}
-    ///             _ => { panic("assert …\n  failed with: {_assert_error}") }
+    ///             _ => { panic("assert …\n  failed with: {_assert.error}") }
     ///         }
     ///         break
     ///     }}")
@@ -189,7 +221,7 @@ fn once(e: Expr, name: &str, stmts: &mut Vec<Stmt>) -> Expr {
 /// No calls, so no effects: evaluating it twice gives the same value.
 fn pure(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Byte(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::None => true,
+        ExprKind::Int(_) | ExprKind::Byte(_) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::None => true,
         ExprKind::Str(parts) => parts.iter().all(|p| match p {
             StrPart::Lit(_) => true,
             StrPart::Hole(e, _) => pure(e),

@@ -62,6 +62,8 @@ STD_MODULES_ORDER = [
     "auth", "crypto", "sql", "sqlite", "postgres", "uuid", "time", "math",
     "par", "memory", "net",
 ]
+# Modules programs can't import, described on another page.
+STD_ELSEWHERE = {"property": "{ROOT}language/tests.html#property-tests"}
 STD_BLURB = {
     "action": "HTML form actions: tokens that tie a form to a session",
     "auth": "Passwords, random tokens and values signed for a purpose",
@@ -84,7 +86,7 @@ STD_BLURB = {
     "time": "Wall clock, monotonic clock, durations and RFC 3339",
     "uuid": "UUIDs of every RFC 9562 version, held by value",
 }
-RECEIVERS = ["str", "int", "float", "byte", "array", "map", "Block"]
+RECEIVERS = ["str", "int", "float", "decimal", "byte", "array", "map", "Block"]
 
 # Examples of each std module shown on its reference page, after the API.
 # mode: run (check, run, show output), check (check only), test.
@@ -103,7 +105,7 @@ def std_nav() -> list[tuple[str, str]]:
 
 
 def builtin_nav() -> list[tuple[str, str]]:
-    names = {"str": "str", "int": "int", "float": "float", "byte": "byte",
+    names = {"str": "str", "int": "int", "float": "float", "decimal": "decimal", "byte": "byte",
              "array": "Arrays [T]", "map": "Maps {K: V}", "Block": "Block[T]"}
     return [(f"builtins/{r.lower()}", names[r]) for r in RECEIVERS]
 
@@ -216,7 +218,7 @@ FASTC_CONTEXT = {"test", "panics", "as", "sealed", "opaque", "literal", "without
                  "layout", "table", "borrow", "database", "read", "serializable",
                  "snapshot", "view", "client", "state", "bind", "drop", "ptr", "out",
                  "lock_timeout", "statement_timeout"}
-FASTC_TYPES = {"int", "float", "bool", "str", "byte", "i8", "i16", "i32", "i64",
+FASTC_TYPES = {"int", "float", "decimal", "bool", "str", "byte", "i8", "i16", "i32", "i64",
                "u16", "u32", "u64", "cstr", "c_int", "c_uint", "c_long",
                "c_ulong", "c_double", "size_t", "ssize_t"}
 FASTC_CONST = {"true", "false", "none", "it", "self"}
@@ -232,7 +234,7 @@ TOKEN_RE = re.compile(r"""
 |(?P<str>"(?:\\.|[^"\\\n])*")
 |(?P<com>\#[^\n]*)
 |(?P<byte>'(?:\\x[0-9A-Fa-f]{2}|\\.|[^'\\\n])')
-|(?P<num>\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9_]+)?)\b)
+|(?P<num>\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:d|[eE][+-]?[0-9_]+)?)\b)
 |(?P<id>[A-Za-z_][A-Za-z0-9_]*)
 |(?P<op>\.\.\.|\.\.=|\.\.|=>|->|//=?|<<=?|>>=?|[+\-*/%&|^=<>!]=?|[?~@])
 |(?P<ws>\s+)
@@ -1327,7 +1329,7 @@ def status_page(ctx: Ctx) -> Page:
         rows = []
         for name, v in caps[key].items():
             lvl = v if isinstance(v, str) else v["status"]
-            where = FEATURE_PAGES.get(name) if key == "features" else (f"{{ROOT}}std/{name}.html" if key == "std_modules" else f"{{ROOT}}tools/cli.html#cmd-{name}")
+            where = FEATURE_PAGES.get(name) if key == "features" else (STD_ELSEWHERE.get(name, f"{{ROOT}}std/{name}.html") if key == "std_modules" else f"{{ROOT}}tools/cli.html#cmd-{name}")
             link = f'<a href="{where}">{esc(name)}</a>' if where else esc(name)
             rows.append(f'<tr data-level="{lvl}"><td><code>{link}</code></td><td>{status_badge(lvl, True)}</td></tr>')
         parts.append(f'<div class="table-wrap" tabindex="0"><table class="status-table" data-filterable><thead><tr><th scope="col">Name</th><th scope="col">Level</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>')

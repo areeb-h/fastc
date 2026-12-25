@@ -154,8 +154,8 @@ Implemented 2026-12-12, experimental:
 - The parser reads `test "name" [panics "text"] { … }` at the top level
   (`test` and `panics` stay ordinary names elsewhere) and `assert`, now a
   keyword. `assert` becomes `if cond {} else { panic(report) }`; a side of
-  a comparison with a call in it is bound once to `_assert_left` or
-  `_assert_right` in a scope of its own, and a side without one is used
+  a comparison with a call in it is bound once to `_assert.left` or
+  `_assert.right`, names no program can write, in a scope of its own, and a side without one is used
   directly, so literals keep their types. The message may be any value
   `print` prints.
 - `fastc_syntax::testing::include` adds a file's tests as functions no

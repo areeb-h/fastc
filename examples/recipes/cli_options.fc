@@ -4,6 +4,7 @@
 # to `options_from`; `fastc run cli_options.fc --port 9000` (or a build)
 # reads the program's own. `--port 9000` and `--port=9000` both work,
 # `--verbose` is a flag, and anything else is refused, naming the option.
+# The last test is a property (ADR 0101): it runs on 100 generated ports.
 import std.process.{options, options_from, usage, OptionError}
 
 type Options(port: int = 8080, db: str = "library.db", workers: int = 0, verbose: bool = false)
@@ -46,4 +47,9 @@ test "help is the usage text" {
     h: Options = options_from(["--help"]) catch e => Options(db: e.option)
     assert h.db == "--help"
     assert usage[Options]("app").contains("  --port <int>     default 8080\n")
+}
+
+test "any port is read back" (port: int) {
+    o: Options = options_from(["--port={port}"])?
+    assert o.port == port
 }

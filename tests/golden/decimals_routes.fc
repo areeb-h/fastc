@@ -1,0 +1,108 @@
+import std.http.{get, handle, openapi, post, problem, Request, Response, Route}
+
+type Pay(net: decimal[4, 2], fee: decimal[3, 3])
+
+type Bad(why: str)
+
+fn routes() -> [Route[int, Bad]] = [post("/pay", pay), get("/quote", quote)]
+
+fn pay(_state: int, p: Pay) -> Pay = p with (net: (p.net * 2).fit(4, 2))
+
+fn quote(
+    _state: int,
+    amount: decimal[4, 2],
+    extra: decimal[2, 0]?,
+    rate: decimal[3, 3] = 0.075
+) -> str fails Bad {
+    if amount < 0 {
+        fail Bad("negative")
+    }
+    "{amount} {rate} {extra}"
+}
+
+fn call(method: str, path: str, query: str, body: str) {
+    r = handle(
+        routes(),
+        0,
+        e => problem(422, e.why),
+        Request(
+            method: method,
+            path: path,
+            query: query,
+            body: body.bytes(),
+            headers: [("content-type", "application/json")]
+        )
+    )
+    print(r.status, r.body.to_str() catch "")
+}
+
+fn main() {
+    print(openapi(routes(), title: "t", version: "1"))
+    call("POST", "/pay", "", """{"net": 1.25, "fee": 0.001}""")
+    call("POST", "/pay", "", """{"net": 1.255, "fee": 0.001}""")
+    for q in [
+        "amount=1.25",
+        "amount=01.250&rate=.5",
+        "amount=99.99&rate=0.5&extra=12",
+        "amount=100",
+        "amount=1.255",
+        "amount=1e1",
+        "amount=",
+        "amount=-",
+        "amount=-1",
+        "amount=%2B1&extra=1.0",
+        "amount=1.",
+        "extra=1"
+    ] {
+        print(q)
+        call("GET", "/quote", q, "")
+    }
+    agree()
+}
+
+# A query parameter takes exactly the texts `to_decimal` does, but for
+# `+`, which a query writes as `%2B`.
+fn agree() {
+    texts = [
+        "0",
+        "00",
+        "-0",
+        "0.0",
+        "00.10",
+        "99.990",
+        "99.991",
+        "099.99",
+        "100.00",
+        ".5",
+        "5.",
+        "-",
+        "",
+        "1.2.3",
+        "1 ",
+        "1e1",
+        "-99.99",
+        "-100",
+        "0.0000000000000000000000000000000000000000001",
+        "0.0000000000000000000000000000000000000000000",
+        "00000000000000000000000000000000000000000000001",
+        "é",
+        "--1"
+    ]
+    for t in texts {
+        r = handle(
+            routes(),
+            0,
+            e => problem(422, e.why),
+            Request("GET", "/quote", "amount={t.replace(" ", "%20")}", [], [])
+        )
+        read = reads(t)
+        if (r.status != 400) != read {
+            print("differs: {t} {r.status} {read}")
+        }
+    }
+}
+
+fn reads(t: str) -> bool {
+    _ = t.to_decimal(4, 2) catch return false
+    true
+}

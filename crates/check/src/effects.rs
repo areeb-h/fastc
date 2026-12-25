@@ -47,7 +47,7 @@ impl Effects {
         use HExprKind::*;
         match &e.kind {
             Local(id) => { self.reads.insert(*id); }
-            Int(_) | Float(_) | Bool(_) | Str(_) | ApiDoc(_) | None | Tuple(_) |
+            Int(_) | Decimal(_) | Float(_) | Bool(_) | Str(_) | ApiDoc(_) | None | Tuple(_) |
             Record { .. } | Variant { .. } | Some(_) | Field(..) |
             BitNot(_) | Not(_) | And(..) | Or(..) | IfElse(..) => {}
             Array(_) | Map(_) | Interp(_) => {
@@ -95,7 +95,7 @@ impl Effects {
                 }
                 crate::hir::Builtin::ArrCount | crate::hir::Builtin::IntWrap | crate::hir::Builtin::BlockCount | crate::hir::Builtin::ArrContains => {}
                 crate::hir::Builtin::Wrapping(_) => {}
-                crate::hir::Builtin::SumInt | crate::hir::Builtin::SumFloat |
+                crate::hir::Builtin::Decimal(_) | crate::hir::Builtin::SumInt | crate::hir::Builtin::SumFloat |
                 crate::hir::Builtin::IntToFloat | crate::hir::Builtin::FloatToInt |
                 crate::hir::Builtin::IntAbs | crate::hir::Builtin::FloatAbs |
                 crate::hir::Builtin::Sqrt | crate::hir::Builtin::Trunc |

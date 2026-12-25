@@ -13,6 +13,49 @@ The five features it needs are strings, maps, C interop, modules and
 concurrency. Each phase settles its semantics in an ADR before code, names
 the Helix lesson it answers, and ends with checks that can fail.
 
+## Stabilization, and the work it holds (owner decision, 2026-12-25)
+
+New language and library features are on hold: what exists is stabilized
+first. Work that continues is fixing defects, reviews, tests,
+documentation, and the "Blocks the next level" column of
+[stability.md](stability.md). Nothing in the tables below exists unless
+its row says so.
+
+To finish on what was built last (exact decimals, ADR 0086 DE1 and DE2's
+JSON; property tests, ADR 0101 P1):
+
+| Work | Done when |
+| --- | --- |
+| Security review by someone who didn't write it: `runtime/src/dec.c`, `std/json.fc`, `std/http.fc`, `std/property.c` | Recorded as [security-guidelines.md](security-guidelines.md) section 8 asks, before the merge to `main` |
+| AArch64 | The `aarch64` workflow passes with decimals and property tests |
+| Decimals in the self-hosted checker, which skips files that use them | `scripts/self-host-bodies.sh` skips none for decimals |
+
+Held until the owner takes the hold off, in this order:
+
+| Work | Where it is decided | State |
+| --- | --- | --- |
+| Decimals as JSON strings, where a type asks for it | ADR 0086 Revision 2 | Proposed; the owner decides |
+| The field's name in a JSON type error, for every type | ADR 0086's table asks for it; std.json gives the byte position | Not built |
+| PostgreSQL `numeric` and SQLite's mapping, both exact | ADR 0086 DE3, DE2 | Accepted; refused when compiling today |
+| Decimals past 38 digits; in path parameters and arrays of query parameters | ADR 0086 DE2; the rest undecided | Not built |
+| Exact `split` and `allocate`, minor units | ADR 0086 Revision 2 | Proposed |
+| Shrinking a failed property test's input | ADR 0101 P2 | Not built |
+| A `transaction` in a function called from inside another block (a savepoint of its own), its errors caught by the caller; refused today (`transaction.caught_statement`) | ADR 0084; needs a revision: the checker must see that the callee's block undoes what failed | Not built; write the nested block where it is called |
+| std's own C functions (`std.crypto`'s `same`, `sha256`) called inside a `region`; refused today, as C may keep what it is given | ADR 0067 O5; needs a declaration that a C function keeps nothing, and a security review | Not built; call them outside the region |
+| Secrets wiped from memory when freed (`Secret[T]`, std.auth's derived keys, their base64 text). Today only std.crypto's own buffers are wiped, as [ADR 0061](adr/0061-authorization.md) says | A later ADR (`SecureBytes`): every copy, growth and early exit must be covered | Not built |
+| TLS and mutual TLS in std.http; until then a proxy ends TLS | None yet | Not built |
+| Authenticated encryption, SHA-3 and constant-time selection in std.crypto | None yet; needs an independent review | Not built |
+| `i128`, `u128`, `f32`, arrays of a fixed size, generic operators | [numerical-computation-roadmap.md](numerical-computation-roadmap.md) for the numeric types; the rest undecided | Not built |
+| Files read and written in parts | [standard-library-roadmap.md](standard-library-roadmap.md) | Not built |
+| Units and dimensions: money by currency, quantities by unit | None yet; money is row 9.3 of [next-batches.md](next-batches.md) | Idea; needs an ADR |
+| A double-entry ledger package, replay and audit | Rows 9.6 to 9.8 | Not built |
+| Function contracts | ADR 0128 | Proposed |
+| Uncertainty and tolerances, and floating-point results that repeat across machines, for science, medicine and aerospace | None yet | Idea; no certification of any kind is claimed |
+| Post-quantum cryptography | None yet | Idea; needs an ADR and an independent review |
+
+The rest of the queue in [next-batches.md](next-batches.md) (B8 to B12)
+is held with it, except its defect and assurance rows.
+
 ## Standard library expansion (SL0–SL12)
 
 The [standard library and agent-native roadmap](standard-library-roadmap.md)
@@ -342,8 +385,8 @@ Next:
 
 - PG2 and the rest of PG3 (pools, single-row mode, cancellation), PostgreSQL's remaining slices;
 - DB7, prepared statement slots, which must beat the text cache;
-- T4, property tests ([ADR 0101](adr/0101-property-tests.md)), pending
-  acceptance;
+- T4, property tests ([ADR 0101](adr/0101-property-tests.md)): P1 is built
+  (unreleased, experimental); P2, shrinking, is next;
 - SH4c's last steps, calls of overloaded and generic functions, and
   SH4d's inferred error sets;
 - time zones for std.time;

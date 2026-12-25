@@ -1,5 +1,5 @@
 error: float can't be a map key: a float can be NaN, which equals nothing, itself included
-help: keys are integers, `str`, `bool`, and tuples and records of those
+help: keys are integers, decimals, `str`, `bool`, and tuples and records of those
 error: Shape can't be a map key: sum types aren't hashed
 error: P can't be a map key: field `at` is float, and a float can be NaN, which equals nothing, itself included
 error: [int] can't be a map key: its contents can change

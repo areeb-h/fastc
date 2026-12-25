@@ -207,6 +207,12 @@ fn show(v: Viewer, id: int) -> Response fails SqlError = json(200, view(users.fi
 - Fields decided while building the view (ADR 0060 section 3) remain
   the way to compute a value per viewer; `visible:` is for hiding, and
   can't be forgotten when the view is reused.
+- Since 2026-12-25 that holds for a spread into another type (ADR 0060
+  section 2) too: `Row(...view)` taking a field with a rule is refused
+  when `Row` has no rule for that field. Any rule of `Row`'s own will
+  do, as its viewer may be another type. A field written out,
+  `Row(...view, email: view.email)`, is a disclosure a reviewer can see,
+  and is allowed. Goldens: `visible_spread`, `err_visible_spread`.
 
 ### 5. Input rules refuse; secrets can't leave
 

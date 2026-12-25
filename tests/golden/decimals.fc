@@ -1,0 +1,88 @@
+# Exact decimals (ADR 0086): literals, arithmetic, rounding, narrowing.
+const rate = 0.075d
+const cap: decimal[18, 2] = 1000
+
+type Line(item: str, price: decimal[18, 2], count: int)
+
+fn tax(amount: decimal[18, 2]) -> decimal[18, 2] = (amount * rate).round(scale: 2, mode: HalfEven)
+    .fit(18, 2)
+
+fn number(text: str) -> decimal[38, 6] = text.to_decimal(38, 6) catch panic("not a number: {text}")
+
+fn main() {
+    price: decimal[18, 2] = 149.95
+    print(price, tax(price), cap, -price, -0.5d, 12d, 0.00d)
+    print(price * 0.075d, price.div(3, scale: 2, mode: HalfUp), (price + tax(price)).fit(18, 2))
+    line = Line("tea", 4.5, 3)
+    print(line, line.price * line.count, line == Line("tea", 4.50, 3))
+    print("{price + 1} {1 - price} {price * 0.08}|{price:>10}|{price:<10}|{price:010}|{-price:010}|")
+    print(0.1d + 0.2d == 0.3d, price > 100, price == 149.950d, price < 149.95, 1.5d != 1.50d)
+    a = number("2.5")
+    b = number("-2.5")
+    print(
+        a.round(scale: 0, mode: HalfEven),
+        a.round(scale: 0, mode: HalfUp),
+        a.round(scale: 0, mode: HalfDown),
+        a.round(scale: 0, mode: Ceiling)
+    )
+    print(
+        b.round(scale: 0, mode: HalfEven),
+        b.round(scale: 0, mode: HalfUp),
+        b.round(scale: 0, mode: Up),
+        b.round(scale: 0, mode: Down)
+    )
+    print(
+        b.round(scale: 0, mode: Ceiling),
+        b.round(scale: 0, mode: Floor),
+        9.99d.round(scale: 1, mode: HalfUp)
+    )
+    print(
+        9.99d.div(1, scale: 0, mode: HalfEven),
+        1d.div(-3, scale: 30, mode: Floor),
+        1d.checked_div(number("0"), scale: 2, mode: Up)
+    )
+    xs: [decimal[18, 2]] = [1.10, 2.20, -3]
+    print(xs, xs.sum(), xs.map(x => x * 2), 2.2 in xs)
+    most = 99999999999999999999999999999999999999d
+    print([most, most, -most].sum() == most, -most, most.checked_fit(20, 0))
+    mut total: decimal[18, 2] = 0
+    for x in xs {
+        total = (total + x).fit(18, 2)
+    }
+    print(total)
+    mut names: {decimal[38, 4]: str} = {1.5: "a"}
+    names[1.5] = "b"
+    names[2] = "c"
+    print(names, 1.5 in names)
+    print(
+        "2.50".to_decimal(6, 2),
+        "2.5000".to_decimal(6, 2),
+        "007.5".to_decimal(6, 2),
+        "-0".to_decimal(6, 2)
+    )
+    for bad in [
+        "2.501",
+        "12345",
+        "",
+        ".5",
+        "5.",
+        "1e2",
+        " 1",
+        "1.2.3",
+        "-",
+        "99999999999999999999999999999999999999999999"
+    ] {
+        print(bad, bad.to_decimal(6, 2))
+    }
+    print(
+        price.to_float(),
+        price.units(),
+        (-price).abs(),
+        price.min(3),
+        price.max(200),
+        7.to_decimal(5, 2)
+    )
+    mut sorted: [decimal[38, 3]] = [3.5, -1.25, 2]
+    sorted.sort()
+    print(sorted, (1, sorted[0]) < (1, sorted[1]))
+}

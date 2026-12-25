@@ -437,7 +437,7 @@
         },
         {
           "name": "storage.type.fastc",
-          "match": "\\b(int|float|bool|str|byte|i8|i16|i32|i64|u16|u32|u64|cstr|c_int|c_uint|c_long|c_ulong|c_double|size_t|ssize_t)\\b"
+          "match": "\\b(int|float|decimal|bool|str|byte|i8|i16|i32|i64|u16|u32|u64|cstr|c_int|c_uint|c_long|c_ulong|c_double|size_t|ssize_t)\\b"
         },
         {
           "name": "variable.language.fastc",
@@ -445,7 +445,7 @@
         },
         {
           "name": "constant.numeric.fastc",
-          "match": "\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9_]+)?)\\b"
+          "match": "\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:d|[eE][+-]?[0-9_]+)?)\\b"
         },
         {
           "name": "entity.name.type.fastc",

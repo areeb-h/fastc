@@ -65,7 +65,7 @@ impl Checker<'_> {
                     };
                     let v = self.expr(cx, h, None);
                     self.printable(&v, h.span);
-                    if !self.loggable(cx, h, &v) {
+                    if !self.loggable(h, &v) {
                         return err;
                     }
                     template.push_str(&format!("{{{key}}}"));
@@ -121,20 +121,13 @@ impl Checker<'_> {
     /// Whether hole `h`, checked as `v`, may be written in operational
     /// diagnostics: its type is `Log`, and so is every value its path
     /// passes through, so taking a value out of one is a named step.
-    pub(crate) fn loggable(&mut self, cx: &mut FnCx, h: &Expr, v: &HExpr) -> bool {
+    pub(crate) fn loggable(&mut self, h: &Expr, v: &HExpr) -> bool {
         if v.ty.has_error() {
             return true;
         }
-        let mut through = Vec::new();
-        let mut at = h;
-        while let ExprKind::Field { base, .. } = &at.kind {
-            through.push(&**base);
-            at = base;
-        }
-        for base in through.into_iter().rev() {
-            let t = self.expr(cx, base, None).ty;
+        for t in read_through(h, v).into_iter().rev() {
             if self.missing_bounds(&t, bound::LOG).is_some() {
-                let path = show_path(h);
+                let path = hole_path(h).unwrap_or_else(|| self.files[self.current_module].text.get(h.span.start as usize..h.span.end as usize).unwrap_or("this").to_string());
                 let help = match &h.kind {
                     // The part itself can be logged: taking it out is the
                     // named step ADR 0063 asks for, so show it.
@@ -154,20 +147,54 @@ impl Checker<'_> {
         true
     }
 
-    /// A `panic` message written out, checked as `checked`: its holes go
-    /// to operational diagnostics, so each must be `Log` (section 9).
-    pub(crate) fn check_panic_holes(&mut self, cx: &mut FnCx, message: &Expr, checked: &HExpr) {
-        let (ExprKind::Str(parts), HExprKind::Interp(pieces)) = (&message.kind, &checked.kind) else { return };
-        let holes = parts.iter().filter_map(|p| match p {
-            StrPart::Hole(h, _) => Some(&**h),
-            StrPart::Lit(_) => None,
-        });
-        let values = pieces.iter().filter_map(|p| match p {
-            HPiece::Hole(v, _) => Some(v),
-            HPiece::Lit(_) => None,
-        });
-        for (h, v) in holes.zip(values) {
-            self.loggable(cx, h, v);
+    /// Whether `h`, checked as `v`, is read out of a type declared `without(Log)`.
+    fn reads_unlogged(&self, h: &Expr, v: &HExpr) -> bool {
+        read_through(h, v).iter().any(|t| match t {
+            Ty::Record(r) | Ty::Sum(r) => self.type_without.get(r.id).is_some_and(|w| w & bound::LOG != 0),
+            _ => false,
+        })
+    }
+
+    /// A `panic` message, or a value shown in one, checked as `checked`: it
+    /// goes to operational diagnostics, so what it is written from must be
+    /// `Log` (section 9). A string written out is looked into, as an
+    /// `assert`'s own message is a hole of its report.
+    pub(crate) fn check_panic_holes(&mut self, cx: &FnCx, message: &Expr, checked: &HExpr) {
+        // `assert load().email == "x"` shows a name bound to the side: the
+        // rule is about what was written.
+        let side = match &checked.kind {
+            HExprKind::Local(l) => cx.asserted.iter().find(|(id, ..)| id == l),
+            _ => None,
+        };
+        let (h, v) = side.map_or((message, checked), |(_, h, v)| (h, v));
+        if let ExprKind::Str(parts) = &h.kind {
+            let HExprKind::Interp(pieces) = &v.kind else { return };
+            let holes = parts.iter().filter_map(|p| match p {
+                StrPart::Hole(h, _) => Some(&**h),
+                StrPart::Lit(_) => None,
+            });
+            let values = pieces.iter().filter_map(|p| match p {
+                HPiece::Hole(v, _) => Some(v),
+                HPiece::Lit(_) => None,
+            });
+            for (h, v) in holes.zip(values) {
+                self.check_panic_holes(cx, h, v);
+            }
+            return;
+        }
+        // A test's `assert v.balance == 5` names the part it reads, and
+        // what it prints goes to who runs the tests: the part's own type
+        // decides. A value that isn't `Log` itself is refused there too,
+        // and a part of a type declared `without(Log)`: test output is
+        // kept by CI, and its author said it holds what no log may.
+        if cx.test && self.missing_bounds(&v.ty, bound::LOG).is_none() && !self.reads_unlogged(h, v) {
+            return;
+        }
+        let before = self.diags.len();
+        if !self.loggable(h, v) {
+            for d in &mut self.diags[before..] {
+                d.help = d.help.take().map(|t| t.replace("so a log line takes", "so a panic's or an `assert`'s message takes"));
+            }
         }
     }
 
@@ -206,6 +233,19 @@ fn json_kind(t: &Ty) -> &'static str {
     }
 }
 
+/// The types whose fields `h`, checked as `v`, is read out of, the nearest
+/// first. `s.reveal()` is a field when checked, but a named step (ADR 0063)
+/// as written, so it ends the path.
+fn read_through(h: &Expr, v: &HExpr) -> Vec<Ty> {
+    let mut types = Vec::new();
+    let (mut written, mut at) = (h, v);
+    while let (ExprKind::Field { base: from, .. }, HExprKind::Field(base, _)) = (&written.kind, &at.kind) {
+        types.push(base.ty.clone());
+        (written, at) = (from, base);
+    }
+    types
+}
+
 /// The key of a hole written as a name or a field path.
 fn hole_path(e: &Expr) -> Option<String> {
     match &e.kind {
@@ -213,10 +253,6 @@ fn hole_path(e: &Expr) -> Option<String> {
         ExprKind::Field { base, name, .. } => Some(format!("{}.{name}", hole_path(base)?)),
         _ => None,
     }
-}
-
-fn show_path(e: &Expr) -> String {
-    hole_path(e).unwrap_or_else(|| "this".into())
 }
 
 /// `payment.charge.started`: lowercase words joined by dots.

@@ -4,6 +4,9 @@
 
 use crate::ast::{Block, Expr, ExprKind, Fails, FnBody, FnDecl, PatKind, Program, Stmt, StmtKind, TestDecl};
 
+mod property;
+pub use property::{is_property_function, property_function, property_import};
+
 const PREFIX: &str = "__test_";
 
 pub fn test_function(index: usize) -> String {
@@ -19,8 +22,15 @@ pub fn runs(tests: &[TestDecl]) -> Vec<(usize, Option<usize>)> {
     }).collect()
 }
 
+/// Whether `name` is a function `include` adds: a test, or a property a
+/// test calls.
 pub fn is_test_function(name: &str) -> bool {
-    test_index(name).is_some()
+    test_index(name).is_some() || is_property_function(name)
+}
+
+/// Whether `name` is what an `assert` binds a side holding a call to.
+pub fn is_assert_side(name: &str) -> bool {
+    [crate::parser::ASSERT_LEFT, crate::parser::ASSERT_RIGHT].contains(&name)
 }
 
 /// Which test a function is, under its own name or the one module
@@ -39,7 +49,8 @@ pub fn test_index(name: &str) -> Option<usize> {
 
 /// Adds each run as a function that may fail with any error, and an empty
 /// `main` to a file of only tests. A case's function binds the pattern to
-/// its row, typed with all the test's rows, then runs the body.
+/// its row, typed with all the test's rows, then runs the body; a test
+/// with parameters calls its property with generated arguments.
 pub fn include(prog: &mut Program) {
     if prog.tests.is_empty() {
         return;
@@ -60,12 +71,21 @@ pub fn include(prog: &mut Program) {
                 stmts.extend(t.body.stmts.iter().cloned());
                 Block { stmts, span: t.body.span }
             }
+            _ if !t.params.is_empty() => {
+                prog.fns.push(property::property(test, t));
+                property::driver(test, t)
+            }
             _ => t.body.clone(),
         };
         prog.fns.push(test_fn(test_function(i), t, body));
     }
+    let span = prog.tests[0].name_span;
+    add_main(prog, span);
+}
+
+/// An empty `main`, at `span`, for a file of only tests.
+pub fn add_main(prog: &mut Program, span: crate::diag::Span) {
     if !prog.fns.iter().any(|f| f.name == "main") {
-        let span = prog.tests[0].name_span;
         prog.fns.push(FnDecl {
             generics: Vec::new(),
             synchronous: false,

@@ -28,7 +28,13 @@ impl Checker<'_> {
                     return true;
                 }
                 (format!("a `{}`'s bytes are little-endian, so `.{name}()` can't read or write it", t.name()),
-                    format!("read a big-endian format's fields one at a time: `data.{name}(u32, at)`"))
+                    if name.starts_with("push") {
+                        format!("write a big-endian format's fields one at a time: `data.{name}(header.field)`")
+                    } else if name.starts_with("write") {
+                        format!("write a big-endian format's fields one at a time: `data.{name}(at, header.field)`")
+                    } else {
+                        format!("read a big-endian format's fields one at a time: `data.{name}(u32, at)`")
+                    })
             }
             Ty::Record(_) => (format!("`{}` has no layout, so it has no bytes to read or write", t.name()),
                 format!("add `layout(c)` or `layout(packed)` to `{}`", t.name())),

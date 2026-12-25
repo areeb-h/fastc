@@ -33,6 +33,7 @@ impl Gen<'_> {
             Ty::Int => "int64_t".into(),
             Ty::Fixed(f) => fixed_c(*f).into(),
             Ty::Float => "double".into(),
+            Ty::Decimal(d) => if d.wide() { "fc_dec" } else { "int64_t" }.into(),
             Ty::Bool => "bool".into(),
             Ty::Str => "FcStr *".into(),
             Ty::Array(_) => "FcArr *".into(),
@@ -48,7 +49,7 @@ impl Gen<'_> {
 
     pub(crate) fn zero(&self, t: &Ty) -> String {
         match t {
-            Ty::Int | Ty::Fixed(_) => "0".into(),
+            Ty::Int | Ty::Fixed(_) | Ty::Decimal(_) => "0".into(),
             Ty::Float => "0.0".into(),
             Ty::Bool => "false".into(),
             Ty::Record(r) | Ty::Sum(r) => format!("{}_zero", r.c),
@@ -94,7 +95,7 @@ impl Gen<'_> {
             Cmp::Ge => ">=",
         };
         match t {
-            Ty::Int | Ty::Fixed(_) | Ty::Bool => format!("(({a}) {sym} ({b}))"),
+            Ty::Int | Ty::Fixed(_) | Ty::Decimal(_) | Ty::Bool => format!("(({a}) {sym} ({b}))"),
             Ty::Float => match op {
                 Cmp::Eq | Cmp::Ne => format!("(({a}) {sym} ({b}))"),
                 Cmp::Lt => format!("fc_flt({a}, {b}, FC_LOC)"),
@@ -199,7 +200,8 @@ pub(crate) fn fn_name(f: &HFn) -> String {
 }
 
 pub(crate) fn local_name(f: &HFn, id: LocalId) -> String {
-    format!("{}_{id}", f.locals[id].name)
+    // The names an `assert` binds have a `.`, which C doesn't take.
+    format!("{}_{id}", f.locals[id].name.replace('.', "_"))
 }
 
 /// The C type of an exact-width integer.

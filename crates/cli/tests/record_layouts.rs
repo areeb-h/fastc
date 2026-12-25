@@ -51,6 +51,28 @@ fn explain_layout_json_gives_offsets_and_none_without_a_layout() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `fastc explain` reads a library module, one with exports and no
+/// `main`, and a generic type's arguments are written.
+#[test]
+fn explain_reads_library_modules() {
+    let dir = std::env::temp_dir().join(format!("fastc-explain-library-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("wire.fc");
+    std::fs::write(&src, "import std.secret.{Secret}\n\nexport type Header(a: u32, b: u16) layout(packed)\n\nexport type Keys(all: [Secret[[byte]]], one: {str: Secret[int]?})\n\nexport fn total(h: Header, xs: [int]) -> int = xs.map(x => x + 1).sum() + h.b.to(int)\n").unwrap();
+    let path = src.to_str().unwrap();
+    let layout = stdout(&fastc(&["explain", "layout", path], &[]));
+    assert!(layout.contains("Header  layout(packed)  size 6  align 1"), "{layout}");
+    assert!(layout.contains("[Secret[[byte]]]") && layout.contains("{str: Secret[int]?}"), "{layout}");
+    let resources = stdout(&fastc(&["explain", "resources", path], &[]));
+    assert!(resources.contains("fn total (line 7)") && !resources.contains("fn main"), "{resources}");
+    assert!(stdout(&fastc(&["explain", "sql", path], &[])).contains("no sql blocks"));
+    // A file without exports is a program: it still needs `main`.
+    std::fs::write(&src, "type A(x: int)\n").unwrap();
+    let refused = fastc(&["explain", "layout", path], &[]);
+    assert_eq!(refused.status.code(), Some(1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn layouts_build_strictly_under_gcc_and_clang() {
     let want = std::fs::read_to_string(root().join("tests/golden/layouts.out")).unwrap();

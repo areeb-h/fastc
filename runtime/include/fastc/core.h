@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 typedef int64_t  i64;
+__extension__ typedef __int128 fc_i128;
 typedef uint64_t u64;
 typedef size_t   usize;
 typedef double   f64;

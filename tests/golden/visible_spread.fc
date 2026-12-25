@@ -1,0 +1,26 @@
+# A record with `visible:` rules spread into other types: one with a rule
+# of its own, one without the field, and one it is written out for.
+import std.json.{encode, JsonError}
+
+type Viewer(id: int)
+
+type View(id: int, email: str, note: str) json(visible: [email: mine])
+
+fn mine(v: Viewer, u: View) -> bool = v.id == u.id
+
+# Another rule on the same field.
+type Card(email: str, kind: str = "card") json(visible: [email: first])
+
+fn first(v: Viewer) -> bool = v.id == 1
+
+type Row(id: int, note: str)
+
+type Public(id: int, email: str)
+
+fn main() fails JsonError {
+    u = View(id: 2, email: "a@x", note: "n")
+    print(encode(View(...u, note: "m"), viewer: Viewer(3)))
+    print(encode(Card(...u), viewer: Viewer(1)), encode(Card(...u), viewer: Viewer(2)))
+    print(encode(Row(...u)))
+    print(encode(Public(...u, email: u.email)))
+}

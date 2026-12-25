@@ -50,10 +50,29 @@ struct Shown<'a> {
 }
 
 fn shown<'a>(prog: &HProgram, t: &'a HType) -> Shown<'a> {
-    let fields = t.variants[0].fields.iter().map(|(n, ty)| (n.as_str(), ty.name())).collect();
+    let fields = t.variants[0].fields.iter().map(|(n, ty)| (n.as_str(), type_name(prog, ty))).collect();
     let kind = t.layout.as_ref().map(|l| l.kind);
     let bytes = t.layout.clone().or_else(|| present(prog, t, 0));
     Shown { name: &t.name, kind, bytes, fields }
+}
+
+/// `t` as written: a generic type's copy with its type arguments, which
+/// a compiled type's own name leaves out.
+fn type_name(prog: &HProgram, t: &Ty) -> String {
+    let name = |t: &Ty| type_name(prog, t);
+    let names = |ts: &[Ty]| ts.iter().map(name).collect::<Vec<_>>().join(", ");
+    match t {
+        Ty::Array(x) => format!("[{}]", name(x)),
+        Ty::Block(x) => format!("Block[{}]", name(x)),
+        Ty::Opt(x) => format!("{}?", name(x)),
+        Ty::Map(k, v) => format!("{{{}: {}}}", name(k), name(v)),
+        Ty::Tuple(ts) => format!("({})", names(ts)),
+        Ty::Record(r) | Ty::Sum(r) => match prog.types.get(r.id) {
+            Some(h) if !h.args.is_empty() => format!("{}[{}]", r.name, names(&h.args)),
+            _ => t.name(),
+        },
+        _ => t.name(),
+    }
 }
 
 /// A record without a layout, as it is emitted today: declaration order

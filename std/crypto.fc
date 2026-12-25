@@ -38,7 +38,9 @@ export fn random_bytes(n: int) -> [byte] {
 }
 
 # Whether `a` and `b` are equal, in time that depends only on their
-# lengths: compare anything secret this way.
+# lengths: compare anything secret this way. Different lengths are told
+# apart at once, so when the length is a secret too, as a password-like
+# key's is, compare the `sha256` of each.
 export fn same(a: [byte], b: [byte]) -> bool = fastc_crypto_same(a, b)
 
 # The same comparison of two texts' bytes.

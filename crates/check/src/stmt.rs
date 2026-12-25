@@ -19,7 +19,7 @@ impl Checker<'_> {
                 if name == "_" {
                     let v = self.expr(cx, value, None);
                     HStmtKind::Expr(v)
-                } else if self.lookup(cx, name).is_some() {
+                } else if !fastc_syntax::testing::is_assert_side(name) && self.lookup(cx, name).is_some() {
                     let (id, ty) = self.set_target(cx, name, *name_span)?;
                     let v = self.expr(cx, value, Some(&ty));
                     let v = self.fit(v, &ty, value.span, || format!("`{name}` holds {}", ty.name()));
@@ -31,6 +31,9 @@ impl Checker<'_> {
                         return None;
                     };
                     let id = self.declare(cx, name, *name_span, ty, LocalKind::Var, false);
+                    if fastc_syntax::testing::is_assert_side(name) {
+                        cx.asserted.push((id, value.clone(), v.clone()));
+                    }
                     HStmtKind::Let { local: id, value: v }
                 }
             }
@@ -277,6 +280,15 @@ impl Checker<'_> {
                 } else {
                     HStmtKind::PlaceSet { place, value: v }
                 }
+            }
+            Some(op) if matches!(slot_ty, Ty::Decimal(_)) && !v.ty.has_error() => {
+                // The result has more digits than the target, so a
+                // compound assignment would hide a check.
+                let Ty::Decimal(d) = &slot_ty else { unreachable!() };
+                let sym = op.text();
+                self.err(target.span, format!("`{sym}=` on a decimal gives more digits than {} holds", slot_ty.name()),
+                    format!("write the check: `x = (x {sym} y).fit({}, {})`", d.digits, d.scale));
+                return None;
             }
             Some(op) => {
                 let arith = self.arith_op(op, &slot_ty, &v.ty, target.span, value.span)?;

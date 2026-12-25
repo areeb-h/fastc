@@ -16,6 +16,7 @@ impl Gen<'_> {
         match &e.kind {
             HExprKind::Int(v) => V::plain(int_lit(*v, &e.ty)),
             HExprKind::Float(v) => V::plain(c_float(*v)),
+            HExprKind::Decimal(v) => V::plain(crate::decimal::literal(*v, &e.ty)),
             HExprKind::Bool(b) => V::plain(if *b { "true" } else { "false" }),
             HExprKind::ApiDoc(_) => unreachable!("the checker writes every OpenAPI document before emission"),
             HExprKind::Str(s) => {
@@ -423,7 +424,7 @@ impl Gen<'_> {
 
     /// Operand `a`, evaluated now when `later`, evaluated after it, must
     /// see it finished (see `must_follow`).
-    fn operand(&mut self, a: &HExpr, later: &HExpr) -> V {
+    pub(crate) fn operand(&mut self, a: &HExpr, later: &HExpr) -> V {
         let v = self.expr(a);
         if self.must_follow(a, later) { self.snapshot(v, a) } else { v }
     }
@@ -448,7 +449,7 @@ impl Gen<'_> {
     /// Conservative: anything else is assumed to panic or act.
     fn quiet(&self, e: &HExpr) -> bool {
         match &e.kind {
-            HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)
+            HExprKind::Int(_) | HExprKind::Decimal(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)
             | HExprKind::Local(_) | HExprKind::None => true,
             HExprKind::Not(x) | HExprKind::BitNot(x) | HExprKind::FloatNeg(x) | HExprKind::Field(x, _) => self.quiet(x),
             HExprKind::Arith(op, a, b) => {
@@ -486,7 +487,7 @@ impl Gen<'_> {
         let Some(last) = (1..args.len()).rev()
             .find(|&j| args[..j].iter().any(|a| self.must_follow(a, &args[j]))) else { return mark };
         for (i, a) in args[..last].iter().enumerate() {
-            if matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
+            if matches!(a.kind, HExprKind::Int(_) | HExprKind::Decimal(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
                 continue;
             }
             // Only an argument that a later one must follow is read now; the
@@ -513,7 +514,7 @@ impl Gen<'_> {
     /// owned temporary already is one; anything else is copied (retained
     /// when it needs freeing).
     pub(crate) fn snapshot(&mut self, v: V, a: &HExpr) -> V {
-        if v.owned || matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
+        if v.owned || matches!(a.kind, HExprKind::Int(_) | HExprKind::Decimal(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
             return v;
         }
         let owned = a.ty.needs_drop();
@@ -608,6 +609,9 @@ impl Gen<'_> {
             self.line(format!("{ct} {tb} = {};", y.c));
             let op = if b == Builtin::Min { Cmp::Lt } else { Cmp::Gt };
             return V::plain(format!("({} ? {tb} : {ta})", self.compare(op, ty, &tb, &ta)));
+        }
+        if let Builtin::Decimal(op) = b {
+            return self.decimal(op, args, ty);
         }
         if let Builtin::Wrapping(op @ (Wrap::Add | Wrap::Sub | Wrap::Mul)) = b {
             // ADR 0115: in unsigned 64-bit arithmetic, which wraps without
@@ -715,7 +719,7 @@ impl Gen<'_> {
             | Builtin::ScratchMark | Builtin::ScratchPush | Builtin::ScratchTake
             | Builtin::TaskCall | Builtin::TaskLast | Builtin::TaskResume | Builtin::TaskCancel
             | Builtin::TaskDue | Builtin::TaskExpired | Builtin::TaskWait | Builtin::TaskCount
-            | Builtin::Wrapping(_) | Builtin::Par(_) => unreachable!(),
+            | Builtin::Wrapping(_) | Builtin::Par(_) | Builtin::Decimal(_) => unreachable!(),
         };
         V::plain(c)
     }

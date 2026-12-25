@@ -1,11 +1,12 @@
 //! Discover method names from the checker's diagnostic registry.
-use fastc_check::hir::{bound, Fixed, Ty, TyParam};
+use fastc_check::hir::{bound, Dec, Fixed, Ty, TyParam};
 
 fn receiver(name: &str) -> Option<Ty> {
     Some(match name {
         "str" => Ty::Str,
         "int" => Ty::Int,
         "float" => Ty::Float,
+        "decimal" => Ty::Decimal(Dec { digits: 18, scale: 2 }),
         "byte" => Ty::Fixed(Fixed::Byte),
         // Any element type: `T`, as able as an element can be, so every
         // method is listed with what it needs of `T`.
@@ -38,7 +39,7 @@ fn methods(ty: &Ty) -> Vec<&'static str> {
 
 fn signature_coverage(ty: &Ty) -> &'static str {
     match ty {
-        Ty::Array(_) => "registered_method_names",
+        Ty::Array(_) | Ty::Decimal(_) => "registered_method_names",
         Ty::Str => "simple_text_and_mutation_subset",
         _ => "zero_argument_builtin_subset",
     }
@@ -103,7 +104,7 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
     }
-    println!("{{\"schema\":\"fastc.docs.v1\",\"status\":\"invocation_error\",\"receivers\":[\"str\",\"int\",\"float\",\"byte\",\"array\",\"[int]\",\"[float]\",\"[str]\",\"[byte]\",\"map\",\"Block\"],\"modules\":[{}]}}",
+    println!("{{\"schema\":\"fastc.docs.v1\",\"status\":\"invocation_error\",\"receivers\":[\"str\",\"int\",\"float\",\"decimal\",\"byte\",\"array\",\"[int]\",\"[float]\",\"[str]\",\"[byte]\",\"map\",\"Block\"],\"modules\":[{}]}}",
         crate::std_docs::module_names().iter().map(|m| format!("\"{m}\"")).collect::<Vec<_>>().join(","));
     2
 }
@@ -161,6 +162,24 @@ fn map_signature_registry_is_complete() {
     assert!(map_signatures().contains(r#""returns":"int?""#));
 }
 
+/// A decimal's methods (ADR 0086), on `n`: `[P, S]` is the result the
+/// arguments decide, written out in the language reference.
+fn decimal_signature(name: &str, n: &str) -> String {
+    let (parameters, returns, args) = match name {
+        "round" => ("scale: S, mode: MODE", "decimal[P, S]", "scale: 1, mode: HalfEven"),
+        "div" => ("by: decimal, scale: S, mode: MODE", "decimal[P, S]", "3, scale: 2, mode: HalfEven"),
+        "checked_div" => ("by: decimal, scale: S, mode: MODE", "decimal[P, S]?", "3, scale: 2, mode: HalfEven"),
+        "fit" => ("P, S", "decimal[P, S]", "10, 2"),
+        "checked_fit" => ("P, S", "decimal[P, S]?", "10, 2"),
+        "min" | "max" => ("other: SELF", "SELF", "y"),
+        "to_float" => ("", "float", ""),
+        "units" => ("", "int", ""),
+        _ => ("", "SELF", ""),
+    };
+    let own = |s: &str| s.replace("SELF", n);
+    format!(r#"{{"name":"{name}","parameters":"{}","returns":"{}","mutable":false,"example":"x.{name}({args})"}}"#, own(parameters), own(returns))
+}
+
 fn simple_signatures(ty: &Ty) -> String {
     methods(ty).iter().filter_map(|name| {
         if *name == "copy" {
@@ -169,6 +188,9 @@ fn simple_signatures(ty: &Ty) -> String {
         if matches!(*name, "min" | "max") && (ty.is_integer() || *ty == Ty::Float) || matches!(*name, "wrapping_add" | "wrapping_sub" | "wrapping_mul") && ty.is_integer() {
             let n = ty.name();
             return Some(format!(r#"{{"name":"{name}","parameters":"other: {n}","returns":"{n}","mutable":false,"example":"x.{name}(y)"}}"#));
+        }
+        if let Ty::Decimal(_) = ty {
+            return Some(decimal_signature(name, &ty.name()));
         }
         if let Ty::Array(elem) = ty {
             if *name == "take" {

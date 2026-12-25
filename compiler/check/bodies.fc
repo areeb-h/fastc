@@ -1089,7 +1089,7 @@ fn positional_count(b: B, id: int) -> int {
     mut count = 0
     for i in 1..n.count {
         k = node(b, child(b, id, i)).kind
-        if k != Named and k != TName and k != TApplied and k != TArray and k != TOpt and k != TTuple and k != TMap and k != TFn and k != TUnion {
+        if k != Named and k != TName and k != TApplied and k != TSize and k != TArray and k != TOpt and k != TTuple and k != TMap and k != TFn and k != TUnion {
             count += 1
         }
     }
@@ -3555,7 +3555,7 @@ fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
             n.start,
             n.end,
             "{name(t, xt)} values have no order",
-            "ints, floats, strs and tuples of them can be compared with `<`"
+            "ints, floats, decimals, strs and tuples of them can be compared with `<`"
         )
         return broken(b)
     }
@@ -6844,7 +6844,7 @@ fn array_sort(b: mut B, t: mut Types, recv: int, args: [int], start: int, end: i
             rn.start,
             rn.end,
             "`.sort()` orders elements with `<`, and {name(t, e)} can't be compared that way",
-            "ints, floats, strs and tuples of them can; for others, sort a copy by a key: `xs = xs.sort_by(x => key)`"
+            "ints, floats, decimals, strs and tuples of them can; for others, sort a copy by a key: `xs = xs.sort_by(x => key)`"
         )
         for a in args {
             expr(b, t, a, -1)
@@ -7352,7 +7352,7 @@ fn each(
             first.start,
             first.end,
             "`.sort_by()` needs a key that can be compared with `<`, not {name(t, got)}",
-            "ints, floats, strs and tuples of them can be compared"
+            "ints, floats, decimals, strs and tuples of them can be compared"
         )
         return broken(b)
     }
@@ -8086,6 +8086,28 @@ fn has_block_arm(b: B, e: int) -> bool {
     false
 }
 
+# fail.rs's `may_be_none`: whether `none` is written as a value `e` may
+# give.
+fn may_be_none(b: B, e: int) -> bool {
+    n = node(b, e)
+    if n.kind == NoneLit {
+        return true
+    }
+    if n.kind == IfElse {
+        return may_be_none(b, child(b, e, 1)) or may_be_none(b, child(b, e, 2))
+    }
+    if n.kind == Match {
+        for i in 1..n.count {
+            body = child(b, child(b, e, i), 2)
+            given = if node(b, body).kind == Block then block_value(b, body) else body
+            if given >= 0 and may_be_none(b, given) {
+                return true
+            }
+        }
+    }
+    false
+}
+
 # fail.rs's `catch_expr`: `x catch fallback`, `x catch e => fallback`,
 # `x catch return` (and the other jumps) and `x catch e {{ … }}`. The
 # node's `a` is the error's local (-1 for none) and `b` the handler's
@@ -8119,6 +8141,13 @@ fn catch_expr(b: mut B, t: mut Types, id: int, expected: int, statement: bool) -
             help
         )
     }
+    # `x: T? = f() catch none`: a handler that gives an optional where one
+    # is expected makes the whole an optional.
+    mut gives = ok
+    optional = if k == KFail and expected >= 0 and kind(
+        t,
+        expected
+    ) == KOpt and kid(t, expected, 0) == ok then expected else -1
     push_scope(b)
     mut bound = -1
     bn = node(b, child(b, id, 1))
@@ -8166,12 +8195,20 @@ fn catch_expr(b: mut B, t: mut Types, id: int, expected: int, statement: bool) -
                     }
                 }
                 ln_ = node(b, last)
-                given = expr(b, t, last, ok)
+                given = expr(
+                    b,
+                    t,
+                    last,
+                    if optional >= 0 and may_be_none(b, last) then optional else ok
+                )
+                if optional >= 0 and ty_of(b, given) == optional {
+                    gives = optional
+                }
                 fitted = fit(
                     b,
                     t,
                     given,
-                    ok,
+                    gives,
                     ln_.start,
                     ln_.end,
                     "`catch` gives the value the expression would have"
@@ -8197,7 +8234,10 @@ fn catch_expr(b: mut B, t: mut Types, id: int, expected: int, statement: bool) -
         parts.push(stmt_node(b, SExpr, 0, 0, line(b, hn.start), [p]))
     } else {
         before = b.c.diags.count()
-        h = expr(b, t, hid, ok)
+        h = expr(b, t, hid, if optional >= 0 and may_be_none(b, hid) then optional else ok)
+        if optional >= 0 and ty_of(b, h) == optional {
+            gives = optional
+        }
         # In an `if`, `while`, `for` or `match` head, `catch e {{` is the
         # value `e`, then the body (ADR 0082): say so when `e` was meant
         # as the error's name.
@@ -8244,7 +8284,7 @@ fn catch_expr(b: mut B, t: mut Types, id: int, expected: int, statement: bool) -
             b,
             t,
             h,
-            ok,
+            gives,
             hn.start,
             hn.end,
             "`catch` gives the value the expression would have"
@@ -8254,5 +8294,5 @@ fn catch_expr(b: mut B, t: mut Types, id: int, expected: int, statement: bool) -
     if form < 0 or has_error(t, ok) {
         return broken(b)
     }
-    mk(b, XCatch, ok, bound, form, 0, 0, parts)
+    mk(b, XCatch, gives, bound, form, 0, 0, parts)
 }

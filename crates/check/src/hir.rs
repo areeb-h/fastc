@@ -6,7 +6,11 @@ pub use fastc_data::ir::DatabaseFacts;
 use fastc_syntax::ast::FmtSpec;
 use fastc_syntax::diag::Span;
 
+/// The builtin interfaces a type parameter can require (ADR 0058).
+pub mod bound;
 mod boundary;
+mod decimal;
+pub use decimal::{Dec, DecOp, Rounding};
 mod declared;
 pub use boundary::{CKind, CType, HExtern};
 mod wrap;
@@ -20,6 +24,9 @@ pub enum Ty {
     Int,
     /// An integer of an exact width other than `int`'s 64 bits.
     Fixed(Fixed),
+    /// `decimal[P, S]` (ADR 0086): an integer count of 10^-S, held in 64
+    /// bits up to 18 digits and in 128 up to 38.
+    Decimal(Dec),
     Float,
     Bool,
     Str,
@@ -68,45 +75,6 @@ pub struct TyParam {
     pub bounds: u8,
     /// The interfaces it requires, by type number.
     pub ifaces: Vec<usize>,
-}
-
-/// The builtin interfaces a type parameter can require (ADR 0058).
-pub mod bound {
-    pub const EQ: u8 = 1;
-    pub const ORDERED: u8 = 2;
-    pub const HASH: u8 = 4;
-    pub const SHOW: u8 = 8;
-    /// Written as JSON (ADR 0062).
-    pub const ENCODE: u8 = 16;
-    /// Read from JSON (ADR 0062).
-    pub const DECODE: u8 = 32;
-    /// Converts to and from JSON (ADR 0056): both.
-    pub const DATA: u8 = ENCODE | DECODE;
-    /// Written in operational logs and panic messages (ADR 0063).
-    pub const LOG: u8 = 64;
-
-    /// The builtin interface named `name`.
-    pub fn named(name: &str) -> Option<u8> {
-        Some(match name {
-            "Eq" => EQ,
-            "Ordered" => ORDERED,
-            "Hash" => HASH,
-            "Show" => SHOW,
-            "Encode" => ENCODE,
-            "Decode" => DECODE,
-            "Data" => DATA,
-            "Log" => LOG,
-            _ => return None,
-        })
-    }
-
-    /// The names of the interfaces in `bits`, for messages, `Data` for
-    /// both of its halves.
-    pub fn names(bits: u8) -> Vec<&'static str> {
-        let halves = if bits & DATA == DATA { DATA } else { 0 };
-        [(EQ, "Eq"), (ORDERED, "Ordered"), (HASH, "Hash"), (SHOW, "Show"), (DATA, "Data"), (ENCODE, "Encode"), (DECODE, "Decode"), (LOG, "Log")].into_iter()
-            .filter(|&(b, _)| if b == DATA { halves == DATA } else { bits & b != 0 && halves & b == 0 }).map(|(_, n)| n).collect()
-    }
 }
 
 /// The exact-width integer types (ADR 0006). `int` is the 64-bit one.
@@ -223,6 +191,7 @@ impl Ty {
             Ty::Int => "int".into(),
             Ty::Fixed(f) => f.name().into(),
             Ty::Float => "float".into(),
+            Ty::Decimal(d) => d.name(),
             Ty::Bool => "bool".into(),
             Ty::Str => "str".into(),
             Ty::Unit => "nothing".into(),
@@ -249,7 +218,7 @@ impl Ty {
     /// ordered types (compared element by element).
     pub fn ordered(&self) -> bool {
         match self {
-            Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Str => true,
+            Ty::Int | Ty::Fixed(_) | Ty::Decimal(_) | Ty::Float | Ty::Str => true,
             Ty::Tuple(ts) => ts.iter().all(|t| t.ordered()),
             Ty::Param(p) => p.bounds & bound::ORDERED != 0,
             _ => false,
@@ -670,6 +639,8 @@ pub enum Builtin {
     ArrCount,
     SumInt,
     SumFloat,
+    /// An operation on decimals (ADR 0086, `decimal.rs`).
+    Decimal(DecOp),
     IntToFloat,
     FloatToInt,
     IntAbs,
@@ -830,6 +801,8 @@ pub struct HExpr {
 #[derive(Clone, Debug)]
 pub enum HExprKind {
     Int(i64),
+    /// A decimal's units: its value times 10^scale.
+    Decimal(i128),
     Float(f64),
     Bool(bool),
     /// Text, shared: a constant's uses and a generic function's copies

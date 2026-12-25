@@ -1,0 +1,14 @@
+type E(n: int)
+
+fn f(n: int) -> int fails E {
+    if n > 0 {
+        return n
+    }
+    fail E(n)
+}
+
+fn main() {
+    a: int = f(0) catch none
+    b: str? = f(0) catch none
+    print(a, b)
+}

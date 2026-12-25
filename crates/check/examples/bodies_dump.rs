@@ -247,7 +247,7 @@ impl Walk<'_> {
 
     fn expr(&self, e: &Expr, why: &mut BTreeSet<&'static str>) {
         let later = match &e.kind {
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Byte(_) | ExprKind::Bool(_) | ExprKind::Error => return,
+            ExprKind::Int(_) | ExprKind::Float(..) | ExprKind::Byte(_) | ExprKind::Bool(_) | ExprKind::Error => return,
             ExprKind::Str(parts) => {
                 for p in parts {
                     if let StrPart::Hole(h, _) = p {
@@ -415,7 +415,7 @@ fn main() {
             continue;
         };
         let (prog, decls, diags) = parse_module(&src);
-        if let Some(why) = file_skip::skip(&prog, decls.imports.len(), decls.exports.len(), diags.len()) {
+        if let Some(why) = file_skip::skip(&prog, decls.imports.len(), decls.exports.len(), diags.len()).or_else(|| file_skip::decimals(&src)) {
             out.push_str(&format!("skip {why}\n"));
             continue;
         }

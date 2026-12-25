@@ -88,7 +88,9 @@ export fn tabulate[R](
 # combined as ((a0 + a1) + (a2 + a3)) + ((a4 + a5) + (a6 + a7)), and the
 # block sums combined pairwise, level by level (an odd last value moves
 # up). The bits are the same at any thread count, and generally differ in
-# the last places from `xs.sum()`, which adds left to right. Integers are
+# the last places from `xs.sum()`, which adds in order and keeps the
+# rounding errors to correct the total (Neumaier): for values that cancel,
+# like 1e16 and -1e16, it is the more accurate one. Integers are
 # summed exactly and panic only when the total doesn't fit the type,
 # whatever the order (`xs.sum()` panics at the first prefix that
 # overflows).

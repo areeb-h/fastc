@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Highlights the `decimal` type and `1.25d` literals (ADR 0086,
+  experimental).
+- The `testproperty` snippet writes a property test, a test with
+  parameters checked on generated arguments (ADR 0101, experimental).
+
 ## 0.17.0 (with Fastc 0.2.14)
 
 - Packaged with Fastc 0.2.14, whose checks name `match` arms written

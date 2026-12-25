@@ -1,0 +1,54 @@
+import std.json.{decode, encode, encode_only, JsonError}
+
+type Pay(id: int, net: decimal[18, 2], rate: decimal[38, 20]?, all: [decimal[5, 2]] = [])
+
+type Kind = Fee(amount: decimal[4, 2]) | Free
+
+fn read(text: str) -> str {
+    p: Pay = decode(text) catch e {
+        return e.message
+    }
+    "{p} {encode(p)}"
+}
+
+fn one(text: str) -> str {
+    d: decimal[38, 20] = decode(text) catch e {
+        return e.message
+    }
+    "{d}"
+}
+
+fn main() {
+    print(encode(1.50d), encode([1.5d, -2.5d]), encode(Fee(1)), encode({"a": 0.1d}))
+    print(read("""{"id": 1, "net": 149.95}"""))
+    print(read("""{"id": 1, "net": 9999999999999999.99, "rate": 0.00000000000000000001, "all": [1, 2.5, -999.99]}"""))
+    print(read("""{"id": 1, "net": 149.955}"""))
+    print(read("""{"id": 1, "net": 10000000000000000}"""))
+    print(read("""{"id": 1, "net": "149.95"}"""))
+    print(read("""{"id": 1}"""))
+    for t in [
+        "1.5e2",
+        "-1.5E+2",
+        "15e-1",
+        "1e-20",
+        "1e-21",
+        "1e999999999",
+        "1e99999999999999999999",
+        "0e99999999999",
+        "-0",
+        "0.10000e1",
+        "100000000000000000000000000000000000000e-20",
+        "123456789012345678.12345678901234567890",
+        "1.200000000000000000000000000000000000000000",
+        "1e17",
+        "1e18",
+        "NaN",
+        "01",
+        "1.",
+        "true"
+    ] {
+        print(t, one(t))
+    }
+    kind: Kind = decode("""{"type": "Fee", "amount": 99.99}""") catch Free
+    print(kind)
+}

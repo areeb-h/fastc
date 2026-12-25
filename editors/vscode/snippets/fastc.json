@@ -145,6 +145,15 @@
     ],
     "description": "Test run once per case, each in its own process (Preview, ADR 0093)"
   },
+  "Property test": {
+    "prefix": "testproperty",
+    "body": [
+      "test \"${1:what holds}\" (${2:xs}: ${3:[int]}) {",
+      "    assert ${0:f(f($2)) == $2}",
+      "}"
+    ],
+    "description": "Test run on 100 generated arguments; a failure shows its input and seed (experimental, ADR 0101)"
+  },
   "Assert a failure": {
     "prefix": "assertfails",
     "body": [

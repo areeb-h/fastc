@@ -13,7 +13,7 @@ help: `T` is used by neither its arguments nor its result, so it is written in t
 error: expected str, found int (array element)
 help: use interpolation: "{x}"
 error: `largest` needs `T` to be Ordered, and Box[int] isn't
-help: ints, floats, strs and tuples of them have an order
+help: ints, floats, decimals, strs and tuples of them have an order
 error: unknown type `Nope`
 error: `Box` is generic, so it needs type arguments
 help: write them in brackets, like `Box[int]`

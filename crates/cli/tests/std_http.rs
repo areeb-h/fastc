@@ -116,6 +116,21 @@ fn many_clients_at_once_are_all_answered() {
     }
 }
 
+/// Several `Connection` headers are one list (RFC 9110, section 5.3):
+/// `close` in any of them ends the connection after the answer.
+#[test]
+fn close_in_any_connection_header_closes() {
+    let server = start("close-list");
+    for headers in ["Connection: x-note\r\nConnection: close", "Connection: keep-alive\r\nconnection: x, Close"] {
+        // `exchange` reads until the server closes: the second request
+        // isn't answered.
+        let one = "GET /hello HTTP/1.1\r\nHost: a\r\n";
+        let out = exchange(server.port, format!("{one}{headers}\r\n\r\n{one}\r\n").as_bytes());
+        assert_eq!(out.matches("HTTP/1.1 200 OK\r\n").count(), 1, "{out}");
+        assert!(out.contains("connection: close"), "{out}");
+    }
+}
+
 /// An HTTP/1.0 client keeps a connection only when the answer says so
 /// (RFC 9112, section 9.3): without the header, `ab -k` waited for a
 /// close that never came. One that doesn't ask has its connection closed.
@@ -146,9 +161,9 @@ fn http10_keep_alive_is_confirmed_and_otherwise_closed() {
 #[test]
 fn broken_and_oversized_requests_are_refused_and_closed() {
     let server = start("refused");
-    let out = exchange(server.port, b"POST /echo HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n");
+    let out = exchange(server.port, b"POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 2000000\r\n\r\n");
     assert!(out.starts_with("HTTP/1.1 413 Content Too Large\r\n") && out.contains("connection: close"), "{out}");
-    let out = exchange(server.port, b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n");
+    let out = exchange(server.port, b"GET / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n");
     assert!(out.starts_with("HTTP/1.1 501 Not Implemented\r\n"), "{out}");
 }
 
