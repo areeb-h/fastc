@@ -14,7 +14,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="../assets/docs.css?v=a607710fc6ec">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=02579b3085c5" defer></script>
+<script src="../assets/docs.js?v=74cf743fc6dc" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -90,6 +90,7 @@ fn main (line 3)
 6 retains, 4 releases, 2 new values, 1 copy-if-shared checks; loops without a snapshot: 0; moves: 0; fused chains: 0; reused in place: 0; regions: 0; copies: 0
 removable: 0 snapshots by O2, 0 retains by O3, 0 arrays by RI1, 0 arrays by O4</code></pre></div>
 <p>Add <code>--facts</code> (after the file) for each name's aliases and last use, and <code>--json</code> for a tool. <a href="../language/ownership.html">Ownership and memory</a> explains what the lines mean.</p>
+<p>The file may be a program or a library module, one with exports and no <code>main</code>; the other commands on this page read both too.</p>
 <h2 id="layout"><a class="anchor" href="#layout" aria-hidden="true" tabindex="-1">#</a>Layout</h2>
 <p><code>fastc explain layout FILE</code> shows each record's size, alignment and field offsets, for records with a <code>layout(c)</code> or <code>layout(packed)</code> clause:</p>
 <div class="code out term"><div class="code-head"><span class="code-title">Terminal</span></div><pre tabindex="0"><code><span class="prompt">$ </span>fastc explain layout systems/layout.fc
