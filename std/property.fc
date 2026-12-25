@@ -92,8 +92,13 @@ builtin fn gen_decimal(digits: int, scale: int) -> str {
     } else if kind == 2 {
         units = "9".repeat(digits)
     } else {
-        for _ in 0..fastc_property_digits(digits).to(int) {
-            units = "{units}{fastc_property_draw(0, 9)}"
+        # Up to 18 digits at a time: a draw after a `1`, which is left out.
+        mut left = fastc_property_digits(digits).to(int)
+        while left > 0 {
+            some = left.min(18)
+            drawn = "{fastc_property_draw(1000000000000000000, 1999999999999999999)}"
+            units = "{units}{drawn[1..some + 1]}"
+            left -= some
         }
     }
     if units.byte_count() <= scale {

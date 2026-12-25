@@ -284,7 +284,7 @@ impl Checker<'_> {
                 let ExprKind::Int(v) = inner.kind else { unreachable!() };
                 self.int_literal(-v, expected, e.span)
             }
-            ExprKind::Unary(UnOp::Neg, inner) if matches!((&inner.kind, expected), (ExprKind::Float(_, x), t) if x.suffix || matches!(t, Some(Ty::Decimal(_)))) => {
+            ExprKind::Unary(UnOp::Neg, inner) if matches!(&inner.kind, ExprKind::Float(_, x) if x.suffix || expected.is_some_and(crate::decimal::wants)) => {
                 let ExprKind::Float(v, exact) = inner.kind else { unreachable!() };
                 self.point_literal(v, exact, true, expected, e.span)
             }
@@ -588,6 +588,7 @@ impl Checker<'_> {
     fn int_literal(&mut self, v: i128, expected: Option<&Ty>, span: Span) -> (HExprKind, Ty) {
         match expected {
             Some(Ty::Decimal(d)) => self.whole_literal(v, *d, span),
+            Some(Ty::Opt(t)) if matches!(**t, Ty::Decimal(_)) => self.int_literal(v, Some(t), span),
             Some(Ty::Fixed(f)) => {
                 if !f.holds(v) {
                     let (lo, hi) = if f.signed() { (-(1i128 << (f.bits() - 1)), (1i128 << (f.bits() - 1)) - 1) } else { (0, (1i128 << f.bits()) - 1) };

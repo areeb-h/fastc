@@ -759,7 +759,11 @@ builtin fn read_float(s: str, at: int, _depth: int) -> (float, int) fails Miss {
     if let v = whole(s, at, end) {
         return (v.to_float(), end)
     }
-    (s[at..end].to_float() catch fail Miss(at: at), end)
+    v = s[at..end].to_float() catch fail Miss(at: at)
+    if not finite(v) {
+        fail Miss(at: at)
+    }
+    (v, end)
 }
 
 # A decimal's digits (ADR 0086), which the compiler reads as its type.
@@ -1131,8 +1135,16 @@ builtin fn node_float(n: Node) -> float fails JsonError {
         _ => {}
     }
     text = node_number(n, "a number")?
-    text.to_float() catch fail bad(n, "{text} is out of range")
+    v = text.to_float() catch fail bad(n, "{text} is out of range")
+    if not finite(v) {
+        fail bad(n, "{text} is out of range")
+    }
+    v
 }
+
+# `to_float` rounds a number past the largest float to an infinity, which
+# isn't the number sent, and which `encode` refuses.
+fn finite(v: float) -> bool = v - v == 0.0
 
 # A decimal's digits (ADR 0086), which the compiler reads as its type,
 # and the value read, refused at its node when the type can't hold it.

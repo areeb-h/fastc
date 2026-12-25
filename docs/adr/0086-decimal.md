@@ -642,6 +642,9 @@ signed integer except through the checked built-in.
   answers** follow, being the same code. **Query parameters** take what
   `text.to_decimal(P, S)` takes, optional or with a default; path
   parameters and arrays of decimals don't.
+- **Forms take an exponent,** since they use JSON's grammar for every
+  number. Revision 3's proposed rule for forms (`decimal.parse`, which
+  has none) isn't what was built.
 - **OpenAPI** gives `number` with the type's `minimum` and `maximum`, and
   no `multipleOf`: validators compute it in floats, where 0.07 isn't a
   multiple of 0.01.
@@ -660,3 +663,12 @@ exponent is compared with the 38 digits a type can hold before any digit
 is written, so `1e999999999` allocates nothing; exponents past an `int`,
 and sums that could pass one, are refused first; the text comes from the
 grammar both decoders already check.
+
+A second review, by an agent that hadn't seen the first (2026-12-25),
+compared 1.38 million runtime operations with exact fractions under
+UBSan, GCC and Clang, and 13,200 decoded numbers with Python's `decimal`,
+with no difference; it found no memory, overflow or denial-of-service
+defect. It found, and this batch fixed: a comparison of a decimal with an
+integer variable was refused, and so was an integer or negative literal
+where an optional decimal is expected. A review by a person is still
+wanted before `main`.

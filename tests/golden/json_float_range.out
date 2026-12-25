@@ -1,0 +1,6 @@
+1e400 is out of range
+-1e400 is out of range
+true
+{"v":1.7976931348623157e+308} {"v":0.0} {"v":-0.0}
+1e999 is out of range
+v 1e400 is out of range

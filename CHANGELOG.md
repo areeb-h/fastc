@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- `decode` refuses a JSON number past the largest `float`, like `1e400`,
+  as out of range. It gave an infinity, which `encode` then refused, so a
+  route answering what it was sent gave 500 instead of 400. Forms and
+  command-line options too.
+- A decimal compares with an integer variable (`price * qty > qty`), and
+  an integer or negative literal is read where an optional decimal is
+  expected.
+- A property test's input holds at most 5,000 elements and characters, so
+  a type that holds many arrays of itself no longer runs out of time.
 - `routes.allow(rule)` no longer hides a table from `openapi`, `fastc docs
   --openapi` and the check for routes that clash: the document lists the
   route with its 403, and two routes for one method and path behind

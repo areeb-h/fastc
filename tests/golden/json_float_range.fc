@@ -1,0 +1,31 @@
+# A number past the largest float is refused, never read as an infinity.
+import std.json.{decode, decode_form, encode, JsonError}
+
+type G(v: float)
+
+fn read(text: str) -> str {
+    g: G = decode(text) catch e {
+        return e.message
+    }
+    encode(g) catch "not written"
+}
+
+fn main() {
+    print(read("""{"v": 1e400}"""))
+    print(read("""{"v": -1e400}"""))
+    print(read("{{\"v\": 1{"0".repeat(400)}}}").byte_count() > 400)
+    print(
+        read("""{"v": 1.7976931348623157e308}"""),
+        read("""{"v": 1e-400}"""),
+        read("""{"v": -0.0}""")
+    )
+    m: {str: float} = decode("""{"a": 1e999}""") catch e {
+        print(e.message)
+        {}
+    }
+    f: G = decode_form([("v", "1e400")]) catch e {
+        print(e.field, e.message)
+        return
+    }
+    print(m, f)
+}

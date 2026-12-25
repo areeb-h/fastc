@@ -159,6 +159,16 @@ fn nested_types_dont_grow_without_bound() {
     assert_eq!(code, 0, "{out}{err}");
 }
 
+/// A record of four arrays of itself: bounded by what an input may hold
+/// in all, which its depth doesn't bound.
+#[test]
+fn types_that_branch_many_times_end_in_time() {
+    let f = Fixture::new("branching");
+    f.write("wide.fc", "type N(a: [N], b: [N], v: decimal[38, 38], c: [N], d: [N])\n\ntest \"four\" (n: N) {\n    assert n == n\n}\n");
+    let (code, out, err) = f.fastc(".", &["test", "wide.fc"]);
+    assert_eq!(code, 0, "{out}{err}");
+}
+
 #[test]
 fn inputs_that_dont_apply_are_skipped_but_not_most() {
     let f = Fixture::new("skips");

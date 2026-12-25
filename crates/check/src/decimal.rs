@@ -51,6 +51,14 @@ fn holds(outer: Dec, inner: Dec) -> bool {
     inner.scale <= outer.scale && inner.whole() <= outer.whole()
 }
 
+/// A literal here is read as a decimal: one, or an optional one, is expected.
+pub(crate) fn wants(expected: &Ty) -> bool {
+    match expected {
+        Ty::Opt(t) => matches!(**t, Ty::Decimal(_)),
+        t => matches!(t, Ty::Decimal(_)),
+    }
+}
+
 fn op(o: DecOp, args: Vec<HExpr>, ty: Ty) -> HExpr {
     HExpr { kind: HExprKind::Builtin(Builtin::Decimal(o), args), ty }
 }
@@ -245,14 +253,21 @@ impl Checker<'_> {
         (e.kind, e.ty)
     }
 
-    /// Two decimals of different types, for a comparison: both in the
-    /// type that holds them. None when they aren't, or after a refusal.
+    /// A comparison's sides when one is a decimal and the other a decimal
+    /// or an integer: both in the type that holds them. Other sides are
+    /// given back as they are.
     pub(crate) fn decimals_compared(&mut self, a: HExpr, b: HExpr, span: Span) -> (HExpr, HExpr) {
-        let (Ty::Decimal(da), Ty::Decimal(db)) = (&a.ty, &b.ty) else { return (a, b) };
-        if da == db {
+        let (da, db) = match (&a.ty, &b.ty) {
+            (Ty::Decimal(da), Ty::Decimal(db)) => (Some(*da), Some(*db)),
+            (Ty::Decimal(da), t) => (Some(*da), of_integer(t)),
+            (t, Ty::Decimal(db)) => (of_integer(t), Some(*db)),
+            _ => return (a, b),
+        };
+        let (Some(da), Some(db)) = (da, db) else { return (a, b) };
+        if a.ty == b.ty {
             return (a, b);
         }
-        let d = joined(*da, *db, 0);
+        let d = joined(da, db, 0);
         if !self.within(d, "comparing these", span) {
             let e = HExpr { kind: REFUSED.0, ty: REFUSED.1 };
             return (e.clone(), e);

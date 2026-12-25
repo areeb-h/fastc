@@ -17,6 +17,11 @@
 #define FASTC_PROPERTY_DEPTH 4
 
 static uint64_t fastc_property_state[4] __attribute__((unused));
+/* How many elements and characters one input holds in all: what bounds
+ * a type that branches many times over, like a record of four arrays of
+ * itself, whose size the depth alone doesn't. */
+#define FASTC_PROPERTY_ELEMENTS 5000
+static int64_t fastc_property_left __attribute__((unused));
 /* From 0 for the first input to 100 for the last: bounds magnitudes,
  * lengths and nesting. */
 static int64_t fastc_property_size_now __attribute__((unused));
@@ -82,6 +87,7 @@ static inline __attribute__((unused)) void fastc_property_begin(int64_t input, i
     fastc_property_size_now = count > 1 ? input * 100 / (count - 1) : 0;
     if (fastc_property_size_now > 100) fastc_property_size_now = 100;
     fastc_property_depth = 0;
+    fastc_property_left = FASTC_PROPERTY_ELEMENTS;
     fastc_property_reached = 0;
     fprintf(stderr, "\001property-input %lld\n", (long long)input);
     fflush(stderr);
@@ -141,12 +147,16 @@ static inline __attribute__((unused)) int64_t fastc_property_digits(int64_t most
 
 /* A length for an array, a string or a map: often 0, at most a fifth of
  * the size and one more, halved for each level it nests past the first,
- * so a type of nested arrays doesn't grow by the power of its depth. */
+ * so a type of nested arrays doesn't grow by the power of its depth; and
+ * never past what is left of the input's FASTC_PROPERTY_ELEMENTS. */
 static inline __attribute__((unused)) int64_t fastc_property_len(void) {
     if (fastc_property_chance(8)) return 0;
     int deeper = fastc_property_depth > 1 ? fastc_property_depth - 1 : 0;
     if (deeper > FASTC_PROPERTY_DEPTH) deeper = FASTC_PROPERTY_DEPTH;
-    return fastc_property_draw(0, 1 + ((fastc_property_size_now / 5) >> deeper));
+    int64_t n = fastc_property_draw(0, 1 + ((fastc_property_size_now / 5) >> deeper));
+    if (n > fastc_property_left) n = fastc_property_left;
+    fastc_property_left -= n;
+    return n;
 }
 
 /* Enters a container or a sum's value, returning whether it may hold
