@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- `routes.allow(rule)` no longer hides a table from `openapi`, `fastc docs
+  --openapi` and the check for routes that clash: the document lists the
+  route with its 403, and two routes for one method and path behind
+  `allow` are refused when compiling, where the second was never served.
+
 ### Added (ADR 0086 DE2, JSON)
 
 - Exact decimals in JSON (experimental): `encode` writes a decimal as a

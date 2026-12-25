@@ -1,0 +1,15 @@
+# `openapi` and the clash check follow `allow`; a route behind a rule
+# lists the 403, with or without a guard's security.
+import std.http.{get, openapi, Route}
+
+type Db(open: bool)
+
+type Missing(id: int)
+
+fn show(_db: Db) -> int = 1
+
+fn main() {
+    ruled: [Route[Db, Missing]] = [get("/ruled", show)].allow(db => db.open)
+    free: [Route[Db, Missing]] = [get("/free", show)]
+    print(openapi([ruled, free].flatten().mount("/api"), title: "Rules", version: "1"))
+}

@@ -52,7 +52,7 @@ fn write_3_1(api: &Api, title: &str, api_version: &str) -> String {
         let path = format!("/{}", route.segments.join("/"));
         // OpenAPI 3.1 has no `query` operation: it's an extension there.
         let method = if route.method == "QUERY" { "x-query".to_string() } else { route.method.to_lowercase() };
-        let op = format!("{}:{}", quote(&method), operation(&route.operation, &route.security));
+        let op = format!("{}:{}", quote(&method), operation(&route.operation, &route.security, route.ruled));
         match paths.iter_mut().find(|(p, _)| *p == path) {
             Some((_, ops)) => ops.push(op),
             None => paths.push((path, vec![op])),
@@ -78,8 +78,9 @@ fn write_3_1(api: &Api, title: &str, api_version: &str) -> String {
 }
 
 /// An operation object. One that needs `security` lists its schemes,
-/// and the 401 and 403 a request without them gets.
-fn operation(op: &Operation, security: &[String]) -> String {
+/// and the 401 and 403 a request without them gets; one behind an
+/// `allow` rule (`ruled`) lists the 403.
+fn operation(op: &Operation, security: &[String], ruled: bool) -> String {
     let mut out = format!(r#"{{"operationId":{}"#, quote(&op.id));
     if !op.params.is_empty() {
         let params: Vec<String> = op.params.iter().map(|p| {
@@ -97,9 +98,9 @@ fn operation(op: &Operation, security: &[String]) -> String {
     let mut responses: Vec<Reply> = Vec::new();
     if !security.is_empty() && !has("401") {
         responses.push(problem("401", "Unauthorized"));
-        if !has("403") {
-            responses.push(problem("403", "Forbidden"));
-        }
+    }
+    if (ruled || !security.is_empty() && !has("401")) && !has("403") {
+        responses.push(problem("403", "Forbidden"));
     }
     responses.extend(op.responses.iter().cloned());
     let replies: Vec<String> = responses.iter().map(reply).collect();

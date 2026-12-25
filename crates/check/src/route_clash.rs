@@ -17,6 +17,8 @@ pub(crate) struct Entry {
     pub segments: Vec<String>,
     pub site: FnSite,
     pub security: Vec<String>,
+    /// Behind an `allow` rule, which answers 403.
+    pub ruled: bool,
 }
 
 /// Each function's body as a table, when it is one.
@@ -208,7 +210,7 @@ impl Checker<'_> {
                 if self.is_known(target, Known::RouteValue) || self.is_known(target, Known::RouteUnit) {
                     let (HExprKind::MakeFn(_, site), HExprKind::Str(method), HExprKind::Str(pattern)) =
                         (&args.first()?.kind, &args.get(1)?.kind, &args.get(2)?.kind) else { return None };
-                    return Some(vec![Entry { method: method.to_string(), segments: segments(pattern), site: *site, security: Vec::new() }]);
+                    return Some(vec![Entry { method: method.to_string(), segments: segments(pattern), site: *site, security: Vec::new(), ruled: false }]);
                 }
                 if self.is_known(target, Known::Mount) {
                     let HExprKind::Str(prefix) = &args.get(1)?.kind else { return None };
@@ -232,6 +234,13 @@ impl Checker<'_> {
                         let mut both: Vec<String> = security.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
                         both.append(&mut entry.security);
                         entry.security = both;
+                    }
+                    return Some(entries);
+                }
+                if self.is_known(target, Known::Allow) {
+                    let mut entries = self.table_in(fns, scope, args.first()?, known, calls)?;
+                    for entry in &mut entries {
+                        entry.ruled = true;
                     }
                     return Some(entries);
                 }

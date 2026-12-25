@@ -24,6 +24,8 @@ pub struct ApiRoute {
     /// The schemes a request must carry, from `through(…)`: `bearer`,
     /// `cookie.session`, `header.x-api-key`.
     pub security: Vec<String>,
+    /// Behind an `allow` rule, which answers 403.
+    pub ruled: bool,
     pub operation: Operation,
 }
 
@@ -252,7 +254,7 @@ pub(crate) struct Wanted {
     version: String,
 }
 
-const UNFOLLOWED: &str = "build it from route calls, `mount`, `through`, `flatten`, `same_origin`, `cors` and functions returning a table, given one or not: one filtered or built in a loop is known only when the program runs";
+const UNFOLLOWED: &str = "build it from route calls, `mount`, `through`, `allow`, `flatten`, `same_origin`, `cors` and functions returning a table, given one or not: one filtered or built in a loop is known only when the program runs";
 
 impl Checker<'_> {
     /// `openapi(routes, title:, version:)`: the routes checked here, the
@@ -348,7 +350,7 @@ impl Checker<'_> {
     fn api_of(&self, entries: &[Entry]) -> Api {
         let routes = entries.iter().filter_map(|e| {
             let op = self.operations.get(&(e.site.module, e.site.span.start, e.site.span.end))?;
-            Some(ApiRoute { method: e.method.clone(), segments: e.segments.clone(), security: e.security.clone(), operation: op.clone() })
+            Some(ApiRoute { method: e.method.clone(), segments: e.segments.clone(), security: e.security.clone(), ruled: e.ruled, operation: op.clone() })
         }).collect();
         Api { routes }
     }
