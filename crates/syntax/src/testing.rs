@@ -28,6 +28,11 @@ pub fn is_test_function(name: &str) -> bool {
     test_index(name).is_some() || is_property_function(name)
 }
 
+/// Whether `name` is what an `assert` binds a side holding a call to.
+pub fn is_assert_side(name: &str) -> bool {
+    [crate::parser::ASSERT_LEFT, crate::parser::ASSERT_RIGHT].contains(&name)
+}
+
 /// Which test a function is, under its own name or the one module
 /// compilation gives it (`fcmod_<path>___test_3`).
 pub fn test_index(name: &str) -> Option<usize> {

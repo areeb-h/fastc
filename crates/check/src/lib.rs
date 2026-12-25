@@ -514,6 +514,9 @@ struct FnCx {
     /// It is a `test` block's: its place is the test's name, a string,
     /// where a declared function's, whatever it is called, is that name.
     test: bool,
+    /// The sides of `assert`s bound to a name because they hold a call,
+    /// as written, for what their report may show (`log.rs`).
+    asserted: Vec<(LocalId, Expr)>,
     ret: Ty,
     loops: usize,
     /// For each lambda being checked, inside out: its first local.
@@ -833,7 +836,7 @@ impl<'a> Checker<'a> {
         let fails = self.sigs[index].errs.is_some();
         let test = fastc_syntax::testing::is_test_function(&f.name)
             && self.files[self.current_module].text.as_bytes().get(f.name_span.start as usize) == Some(&b'"');
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, test, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), par_lambdas: Vec::new(), hoisted: Vec::new(), statement_at: None, transactions: Vec::new(), unrelated: Vec::new(), must_fail: None };
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, test, asserted: Vec::new(), ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), par_lambdas: Vec::new(), hoisted: Vec::new(), statement_at: None, transactions: Vec::new(), unrelated: Vec::new(), must_fail: None };
         let mut params = Vec::new();
         let mut borrowed = Vec::new();
         let mut by_ref = Vec::new();

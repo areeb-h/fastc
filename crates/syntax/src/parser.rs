@@ -15,6 +15,7 @@ mod stmt;
 mod structure;
 mod extern_decl;
 mod test_decl;
+pub(crate) use test_decl::{LEFT as ASSERT_LEFT, RIGHT as ASSERT_RIGHT};
 mod view;
 mod fragment;
 mod interface;

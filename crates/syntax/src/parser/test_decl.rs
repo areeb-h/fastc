@@ -6,8 +6,8 @@ use crate::diag::Span;
 use crate::lexer::{Kw, Sym, Tok};
 
 /// Names an `assert` binds for a side it must not evaluate twice.
-const LEFT: &str = "_assert_left";
-const RIGHT: &str = "_assert_right";
+pub(crate) const LEFT: &str = "_assert_left";
+pub(crate) const RIGHT: &str = "_assert_right";
 /// The error an `assert … fails` caught.
 const ERROR: &str = "_assert_error";
 

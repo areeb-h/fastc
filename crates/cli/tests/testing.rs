@@ -692,6 +692,13 @@ fn assert_reads_parts_of_records_left_out_of_logs() {
     assert!(!ok && text.contains("left:  5") && text.contains("right: 6"), "{text}");
     let (ok, text) = run("test \"key\" {\n    k = K(new_key())\n    panic(\"{k.key}\")\n}\n");
     assert!(!ok && text.contains("isn't written in logs"), "{text}");
+    // A side that holds a call is bound to a name first; the rule is the same.
+    let (ok, text) = run("fn load() -> A = A(1, 5)\n\nfn check() {\n    assert load().balance == 5\n}\n\ntest \"call\" {\n    check()\n}\n");
+    assert!(!ok && text.contains("`load().balance` is read out of A"), "{text}");
+    let (ok, text) = run("type Pw(value: str) without(Log)\n\nfn pw() -> Pw = Pw(\"hunter2\")\n\ntest \"call\" {\n    assert pw().value == \"zz\"\n}\n");
+    assert!(!ok && text.contains("Pw is declared `without(Log)`") && !text.contains("left:"), "{text}");
+    let (ok, text) = run("fn load() -> A = A(1, 5)\n\ntest \"call\" {\n    assert load().balance == 5\n}\n");
+    assert!(ok, "{text}");
     // Test output is kept by CI: a type that says it stays out of logs does.
     let (ok, text) = run("type Pw(value: str) without(Log)\n\ntest \"declared\" {\n    p = Pw(\"hunter2\")\n    assert p.value == \"zz\"\n}\n");
     assert!(!ok && text.contains("Pw is declared `without(Log)`") && !text.contains("left:"), "{text}");

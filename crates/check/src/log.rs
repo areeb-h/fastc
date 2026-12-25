@@ -134,7 +134,7 @@ impl Checker<'_> {
         for base in through.into_iter().rev() {
             let t = self.expr(cx, base, None).ty;
             if self.missing_bounds(&t, bound::LOG).is_some() {
-                let path = show_path(h);
+                let path = hole_path(h).unwrap_or_else(|| self.files[self.current_module].text.get(h.span.start as usize..h.span.end as usize).unwrap_or("this").to_string());
                 let help = match &h.kind {
                     // The part itself can be logged: taking it out is the
                     // named step ADR 0063 asks for, so show it.
@@ -186,6 +186,13 @@ impl Checker<'_> {
         // and a part of a type declared `without(Log)`: test output is
         // kept by CI, and its author said it holds what no log may.
         for (h, v) in holes.zip(values) {
+            // `assert load().email == "x"` shows a name bound to the side:
+            // the rule is about what was written.
+            let side = match &v.kind {
+                HExprKind::Local(l) => cx.asserted.iter().rev().find(|(id, _)| id == l).map(|(_, e)| e.clone()),
+                _ => None,
+            };
+            let h = side.as_ref().unwrap_or(h);
             if cx.test && self.missing_bounds(&v.ty, bound::LOG).is_none() && !self.reads_unlogged(cx, h) {
                 continue;
             }
@@ -240,10 +247,6 @@ fn hole_path(e: &Expr) -> Option<String> {
         ExprKind::Field { base, name, .. } => Some(format!("{}.{name}", hole_path(base)?)),
         _ => None,
     }
-}
-
-fn show_path(e: &Expr) -> String {
-    hole_path(e).unwrap_or_else(|| "this".into())
 }
 
 /// `payment.charge.started`: lowercase words joined by dots.

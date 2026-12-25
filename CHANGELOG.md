@@ -8,6 +8,8 @@
   request with two or with one that can't be a host, like `a/b@c` (400,
   RFC 9112 section 3.2): a proxy in front and the program could each act
   on another host.
+- `assert load().email == "x"` follows the rule for what a panic may
+  show: with a call in it, a field its type keeps from logs was printed.
 - std.auth's `unsign` cuts what it is given in at most three parts; text
   of many dots made a string for each before it was refused.
 

@@ -1057,7 +1057,7 @@ builtin fn node_int(n: Node) -> int fails JsonError {
     }
     text = node_number(n, "an integer")?
     if text.contains(".") or text.contains("e") or text.contains("E") {
-        fail bad(n, "expected an integer, found {text}")
+        fail bad(n, "expected an integer, found {short(text)}")
     }
     text.to_int() catch fail bad(n, "{short(text)} is out of range")
 }
@@ -1099,7 +1099,7 @@ builtin fn node_u64(n: Node) -> u64 fails JsonError {
     }
     text = node_number(n, "an integer")?
     if text.starts_with("-") or text.contains(".") or text.contains("e") or text.contains("E") {
-        fail bad(n, "expected an integer from 0, found {text}")
+        fail bad(n, "expected an integer from 0, found {short(text)}")
     }
     mut v: u64 = 0
     for i in 0..text.byte_count() {

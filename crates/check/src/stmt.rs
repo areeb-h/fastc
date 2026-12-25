@@ -31,6 +31,9 @@ impl Checker<'_> {
                         return None;
                     };
                     let id = self.declare(cx, name, *name_span, ty, LocalKind::Var, false);
+                    if fastc_syntax::testing::is_assert_side(name) {
+                        cx.asserted.push((id, value.clone()));
+                    }
                     HStmtKind::Let { local: id, value: v }
                 }
             }
