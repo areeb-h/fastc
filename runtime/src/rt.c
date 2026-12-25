@@ -1016,6 +1016,7 @@ FcArr *fc_arr_sort_by(const FcArr *a, const FcArr *keys, FcKeyCmp cmp, const cha
         usize *t = idx; idx = tmp; tmp = t;
     }
     FcArr *r = fc_arr_new(fc_arr_et(a), n);
+    if (fc_secret_arr_is_tracked(a)) fc_secret_track_arr(r);
     usize es = fc_type_size(fc_arr_et(a));
     bool drops = fc_type_drops(fc_arr_et(a));
     for (usize i = 0; i < n; i++) {
@@ -1047,6 +1048,7 @@ FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l) {
     if (n < 0) fc_panic(f, l, "take(%lld): the count can't be negative", (long long)n);
     usize k = (u64)n < a->len ? (usize)n : a->len, es = fc_type_size(fc_arr_et(a));
     FcArr *r = fc_arr_new(fc_arr_et(a), k);
+    if (fc_secret_arr_is_tracked(a)) fc_secret_track_arr(r);
     if (k) memcpy(r->data, a->data, k * es);
     r->len = k;
     if (fc_type_drops(fc_arr_et(a)))
@@ -1060,11 +1062,14 @@ FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l) {
 FcArr *fc_arr_flatten(const FcArr *a, const FcType *et, const char *f, int l) {
     FcArr *const *inner = (FcArr *const *)a->data;
     usize total = 0;
+    bool secret = fc_secret_arr_is_tracked(a);
     for (usize i = 0; i < a->len; i++) {
         if (inner[i]->len > SIZE_MAX - total) fc_panic(f, l, "flatten(): the array would be too large");
         total += inner[i]->len;
+        if (!secret && fc_secret_arr_is_tracked(inner[i])) secret = true;
     }
     FcArr *r = fc_arr_new(et, total);
+    if (secret) fc_secret_track_arr(r);
     usize es = fc_type_size(et), at = 0;
     for (usize i = 0; i < a->len; i++) {
         usize n = inner[i]->len;
@@ -1083,6 +1088,7 @@ FcArr *fc_arr_repeat(const FcArr *a, i64 n, const char *f, int l) {
     if (a->len && (u64)n > (SIZE_MAX / es) / a->len) fc_panic(f, l, "repeat(%lld): the array would be too large", (long long)n);
     usize k = a->len * (usize)n;
     FcArr *r = fc_arr_new(fc_arr_et(a), k);
+    if (fc_secret_arr_is_tracked(a)) fc_secret_track_arr(r);
     /* One copy, then the filled part doubles: log2(n) copies, not n. */
     usize total = k * es, done = k ? a->len * es : 0;
     if (done) memcpy(r->data, a->data, done);

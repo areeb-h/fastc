@@ -129,6 +129,24 @@ pub(crate) fn run(prog: &mut HProgram) -> Result<(), Vec<Refused>> {
             *ty = lower_ty(ty);
         }
     }
+    // Propagate `secret` (and `drop`) through lowered function-value fields to
+    // nested closures and records/sums holding closures that capture a Secret.
+    loop {
+        let mut changed = false;
+        for i in 0..prog.types.len() {
+            if prog.types[i].template || prog.types[i].secret {
+                continue;
+            }
+            if prog.types[i].variants.iter().flat_map(|v| &v.fields).any(|(_, ty)| ty.is_secret(&prog.types)) {
+                prog.types[i].secret = true;
+                prog.types[i].drop = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
     for i in live.iter().copied().chain(first_fn..prog.fns.len()) {
         let f = &mut prog.fns[i];
         f.locals.iter_mut().for_each(|l| l.ty = lower_ty(&l.ty));

@@ -50,7 +50,11 @@ export fn env(name: str) -> str? fails EnvError {
 # printed, logged or compared with `==` (std.secret), and is read with
 # `.reveal()` where it is used.
 export fn env_secret(name: str) -> Secret[str]? fails EnvError {
-    value = env(name)? catch return none
+    if name == "" or name.contains("=") or name.bytes().contains(0) {
+        fail InvalidName(name)
+    }
+    raw = Secret(value: fastc_process_env(name) catch return none)
+    value = raw.reveal().to_str() catch fail ValueNotUtf8(name)
     Secret(value:)
 }
 

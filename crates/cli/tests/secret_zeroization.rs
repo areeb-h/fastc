@@ -544,3 +544,158 @@ fn wasm_target_fc_wipe_compiles_cleanly() {
     assert!(body.contains("i32.store8"), "wasm fc_wipe missing volatile byte stores:\n{body}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn hardening_auth_process_region_and_place_cow() {
+    let d = temp_dir("hardening");
+    let src = d.join("hardening.fc");
+    std::fs::write(&src, r#"import std.auth.{new_key, key_of, sign, unsign, verify_password, needs_rehash}
+import std.process.{env_secret}
+import std.secret.{Secret}
+
+type Holder(buf: [byte])
+
+fn main() {
+    # 1. std.auth sign() saturating expiry (no signed 64-bit overflow panic)
+    k = new_key()
+    max_tok = sign(k, "long-lived", purpose: "session", lasts: 9223372036854775807)
+    min_tok = sign(k, "already-expired", purpose: "session", lasts: -9223372036854775807)
+    got_max = unsign(k, max_tok, purpose: "session") catch ""
+    got_min = unsign(k, min_tok, purpose: "session") catch "none"
+    got_dots = unsign(k, ".".repeat(100000), purpose: "session") catch "none"
+    got_extra = unsign(k, "{max_tok}.extra", purpose: "session") catch "none"
+
+    # 2. std.auth key_of() rejects short keys cleanly while still zeroizing them
+    mut short_rejected = true
+    short_k: Secret[[byte]]? = key_of("AAAAAAAAAAAAAAAAAAAA") catch none
+    if let _ = short_k {
+        short_rejected = false
+    }
+
+    # 3. std.auth phc() rejects oversized `$`-flood and `,`-flood inputs in O(1)
+    dollar_flood = "$".repeat(100000)
+    commas = ",m=1".repeat(25000)
+    comma_flood = "$argon2id$v=19${commas}$aaaaaaaaaaaaaaaa$bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    phc_ok = (not verify_password("pw", dollar_flood)) and needs_rehash(dollar_flood) and (not verify_password("pw", comma_flood)) and needs_rehash(comma_flood)
+
+    # 4. Secret[str].copy() escaping a region (opaque .copy() + secret tracking)
+    mut escaped = Secret(value: "")
+    region scratch {
+        local_sec = Secret(value: "region-secret-42")
+        escaped = local_sec.copy()
+    }
+    esc_len = escaped.reveal().byte_count()
+
+    # 5. std.process.env_secret wraps raw bytes in Secret before UTF-8 decode
+    mut env_ok = false
+    if let s = (env_secret("FASTC_TEST_HARDEN_SECRET") catch none) {
+        env_ok = s.reveal() == "env-secret-value-99"
+    }
+    mut env_missing = true
+    if let _ = (env_secret("FASTC_TEST_HARDEN_MISSING") catch none) {
+        env_missing = false
+    }
+
+    # 6. Nested place write_le/push_be preserves COW on shared secret-derived bytes
+    mut h = Holder(buf: k.reveal())
+    h.buf.write_le(0, 0x1122.to(u16))
+    h.buf.push_be(0x3344.to(u16))
+    cow_ok = k.reveal().count() == 32 and h.buf.count() == 34
+
+    print(got_max, got_min, got_dots, got_extra, short_rejected, phc_ok, esc_len, env_ok, env_missing, cow_ok)
+}
+"#).unwrap();
+
+    for mode in [&["run", src.to_str().unwrap()][..], &["run", "--debug", src.to_str().unwrap()][..]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fastc"))
+            .current_dir(root())
+            .args(mode)
+            .env("FASTC_CACHE", d.join("cache"))
+            .env("FASTC_TEST_HARDEN_SECRET", "env-secret-value-99")
+            .env_remove("FASTC_TEST_HARDEN_MISSING")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "mode {mode:?} failed:\n{}", text(&out.stderr));
+        assert_eq!(
+            text(&out.stdout),
+            "long-lived none none none true true 16 true true true\n",
+            "mode {mode:?} output mismatch"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn security_review_regressions() {
+    let d = temp_dir("secrev");
+
+    // 1. Generic uncopyable check: `Secret[fn() -> int].copy()` and a tuple
+    //    `(Secret[int], Secret[fn() -> int]).copy()` must be refused at check time.
+    for (name, code) in [
+        (
+            "copy_secret_fn",
+            "import std.secret.{Secret}\nfn main() {\n    f: fn() -> int = () => 1\n    s = Secret(value: f)\n    _ = s.copy()\n}\n",
+        ),
+        (
+            "copy_tuple_secret_fn",
+            "import std.secret.{Secret}\nfn main() {\n    f: fn() -> int = () => 1\n    p = (Secret(value: 1), Secret(value: f))\n    _ = p.copy()\n}\n",
+        ),
+    ] {
+        let f = d.join(format!("{name}.fc"));
+        std::fs::write(&f, code).unwrap();
+        let out = fastc(&["check", f.to_str().unwrap()], &d);
+        assert!(!out.status.success(), "{name} unexpectedly compiled");
+        let err = text(&out.stderr);
+        assert!(err.contains("function value"), "{name} missing expected error:\n{err}");
+    }
+
+    // 2. Nested secret-capturing closures + record holding a secret closure
+    //    must propagate `secret = true` after defunctionalization, and a
+    //    resumable function whose body uses a temporary Secret across sleep
+    //    must wipe its frame.
+    let nested = d.join("nested_closures_and_resumable.fc");
+    std::fs::write(&nested, r#"import std.secret.{Secret}
+import std.time.{sleep, milliseconds}
+
+type Callback(run: fn(int) -> int)
+
+fn make_cb(x: int) -> Callback {
+    s = Secret(value: x)
+    inner: fn() -> int = () => s.reveal()
+    outer: fn(int) -> int = b => inner() + b + 1
+    Callback(run: outer)
+}
+
+fn secret_temp_across_sleep() -> int {
+    combine(Secret(value: 40).reveal(), wait_two())
+}
+
+fn wait_two() -> int {
+    sleep(milliseconds(1))
+    2
+}
+
+fn combine(a: int, b: int) -> int = a + b
+
+fn main() {
+    cb = make_cb(10)
+    print(cb.run(5), secret_temp_across_sleep())
+}
+"#).unwrap();
+
+    let emitted = fastc(&["explain-c", nested.to_str().unwrap()], &d);
+    assert!(emitted.status.success(), "explain-c failed:\n{}", text(&emitted.stderr));
+    let c = text(&emitted.stdout);
+    assert!(c.contains("Callback_ty = {") && c.contains(".name = \"Callback\"") && c.contains(".secret = true"), "Callback missing .secret = true:\n{c}");
+    assert!(c.contains("secret_temp_across_sleep_fn__frame"), "expected resumable frame:\n{c}");
+    assert!(c.contains("fc_wipe(fc_fr, sizeof *fc_fr);"), "missing frame wipe for body-temp secret:\n{c}");
+
+    for mode in [&["run", nested.to_str().unwrap()][..], &["run", "--debug", nested.to_str().unwrap()][..]] {
+        let out = fastc(mode, &d);
+        assert!(out.status.success(), "mode {mode:?} failed:\n{}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), "16 42\n");
+    }
+
+    let _ = std::fs::remove_dir_all(&d);
+}
+

@@ -100,6 +100,10 @@ impl Gen<'_> {
     /// the value, then the array made unique and the bytes stored.
     pub(crate) fn write_bytes(&mut self, place: &Place, order: ByteOrder, at: Option<&HExpr>, value: &HExpr) -> V {
         self.begin_frame();
+        // The place's indices first, then the position and the value,
+        // as `place_push` does.
+        let later: Vec<&HExpr> = at.into_iter().chain([value]).collect();
+        let idx = self.place_indices_before(place, &later);
         let at = at.map(|a| {
             let v = self.expr(a).c;
             let t = self.tmp();
@@ -110,12 +114,14 @@ impl Gen<'_> {
         let t = self.tmp();
         self.line(format!("{} {t} = {v};", self.ctype(&value.ty)));
         let n = self.byte_size(&value.ty);
-        let (lv, ty) = self.place_walk(place, &[]);
+        let (lv, ty) = self.place_walk(place, &idx);
         let p = self.tmp();
         match (&ty, at) {
             (Ty::Block(_), Some(at)) => self.line(format!("uint8_t *{p} = fc_block_bytes_at({lv}, {at}, {n}, FC_LOC);")),
             (_, Some(at)) => {
-                if !self.unique.contains(&place.local) {
+                // A unique binding says nothing of an array in one of its
+                // fields or elements, which another value may share.
+                if !(place.path.is_empty() && self.unique.contains(&place.local)) {
                     self.line(format!("fc_arr_unique(&({lv}));"));
                 }
                 self.line(format!("uint8_t *{p} = fc_bytes_at({lv}, {at}, {n}, FC_LOC);"));

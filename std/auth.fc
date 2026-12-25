@@ -27,10 +27,11 @@ export fn new_key() -> Secret[[byte]] = Secret(value: random_bytes(32))
 # environment or a secrets store. It has at least 32 bytes.
 export fn key_of(text: str) -> Secret[[byte]] fails KeyError {
     if let bytes = unbase64(text, url: true) {
-        if bytes.count() < 32 {
-            fail KeyError(message: "a key has at least 32 bytes, and this one has {bytes.count()}")
+        sk = Secret(value: bytes)
+        if sk.reveal().count() < 32 {
+            fail KeyError(message: "a key has at least 32 bytes, and this one has {sk.reveal().count()}")
         }
-        return Secret(value: bytes)
+        return sk
     }
     fail KeyError(message: "a key is base64url text")
 }
@@ -44,7 +45,11 @@ export fn key_text(key: Secret[[byte]]) -> str = base64(key.reveal(), url: true)
 # signed too, so a value signed for one can't be used for another. For
 # session cookies and links. It isn't encrypted: anyone can read the value.
 export fn sign(key: Secret[[byte]], value: str, purpose: str, lasts: int) -> str {
-    body = "{base64(value.bytes(), url: true)}.{now() + lasts}"
+    now_s = now()
+    max_int = 9223372036854775807
+    min_int = -max_int - 1
+    expires = if lasts > 0 and now_s > max_int - lasts then max_int else if lasts < 0 and now_s < min_int - lasts then min_int else now_s + lasts
+    body = "{base64(value.bytes(), url: true)}.{expires}"
     "{body}.{mac(key, purpose, body)}"
 }
 
@@ -55,7 +60,9 @@ export fn unsign(key: Secret[[byte]], signed: str, purpose: str) -> str? {
     # whoever sends it, before anything about it is known to be true.
     (value, rest) = signed.split_once(".") catch return none
     (until, tag) = rest.split_once(".") catch return none
-    if not same(mac(key, purpose, "{value}.{until}"), tag) {
+    # An unpadded base64url HMAC-SHA256 tag is always 43 bytes and never
+    # contains a dot; reject malformed tags before deriving the subkey.
+    if tag.byte_count() != 43 or not same(mac(key, purpose, "{value}.{until}"), tag) {
         return none
     }
     expires = until.to_int() catch 0
@@ -145,6 +152,11 @@ export fn needs_rehash(hash: str) -> bool {
 type Phc(m: int, t: int, lanes: int, salt: [byte], tag: [byte])
 
 fn phc(hash: str) -> Phc? {
+    # A valid Argon2id PHC string within our limits (64-byte salt, 64-byte tag)
+    # is at most 204 bytes; reject oversized inputs before splitting on `$`.
+    if hash.byte_count() > 256 {
+        return none
+    }
     f = hash.split("$")
     if f.count() != 6 or f[0] != "" or f[1] != "argon2id" or f[2] != "v=19" {
         return none

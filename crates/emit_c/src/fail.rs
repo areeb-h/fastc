@@ -230,7 +230,8 @@ impl Gen<'_> {
         let n = self.names[local].clone();
         self.line(format!("    {} {n} = {t}.v;", self.ctype(&self.local_tys[local])));
         self.line(format!("    (void){n};"));
-        self.block(then, false);
+        let wipes = if self.is_secret(&self.local_tys[local]) { vec![n] } else { Vec::new() };
+        self.block_with_wipes(then, false, &wipes);
         if let Some(b) = els {
             self.line("} else {");
             self.block(b, false);

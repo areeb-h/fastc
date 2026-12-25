@@ -421,7 +421,11 @@ impl Gen<'_> {
     }
 
     pub(crate) fn block(&mut self, b: &HBlock, loop_body: bool) {
-        self.scopes.push(Vec::new());
+        self.block_with_wipes(b, loop_body, &[]);
+    }
+
+    pub(crate) fn block_with_wipes(&mut self, b: &HBlock, loop_body: bool, wipes: &[String]) {
+        self.scopes.push(wipes.iter().map(|w| (w.clone(), Ty::Error)).collect());
         if loop_body {
             self.loops.push((self.scopes.len() - 1, self.frames.len()));
             self.loop_exits.push((self.switches, None));
@@ -824,6 +828,7 @@ impl Gen<'_> {
                 }
                 let ti = self.tmp();
                 self.line(format!("for (size_t {ti} = 0; {ti} < {ta}->len; {ti}++) {{"));
+                let mut loop_wipes = Vec::new();
                 if let Some(id) = var {
                     let elem = match &arr.ty {
                         Ty::Array(e) => (**e).clone(),
@@ -832,8 +837,11 @@ impl Gen<'_> {
                     let n = self.names[*id].clone();
                     let ct = self.ctype(&elem);
                     self.line(format!("    {ct} {n} = (({ct} *){ta}->data)[{ti}];"));
+                    if self.is_secret(&elem) {
+                        loop_wipes.push(n);
+                    }
                 }
-                self.block(body, true);
+                self.block_with_wipes(body, true, &loop_wipes);
                 self.line("}");
                 let depth = self.scopes.len() - 1;
                 self.release_scopes_from(depth);

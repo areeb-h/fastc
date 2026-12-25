@@ -68,16 +68,24 @@ impl Checker<'_> {
         Some((HExprKind::Builtin(Builtin::ReadBytes(order(name)), vec![r, at]), ty))
     }
 
-    /// `data.write_le(at, v)` and `data.push_le(v)` on a `mut` binding of
-    /// a `[byte]` or `Block[byte]`; `None` when `recv` isn't one.
+    /// `data.write_le(at, v)` and `data.push_le(v)` on a place of a `mut`
+    /// binding (`data`, `packet.data`, `rows[i]`) holding a `[byte]` or a
+    /// `Block[byte]`; `None` when `recv` isn't one.
     pub(crate) fn byte_write(&mut self, cx: &mut FnCx, recv: &Expr, name: &str, args: &[Expr], span: Span) -> Option<(HExprKind, Ty)> {
         let err = (HExprKind::Int(0), Ty::Error);
-        let ExprKind::Name(n) = &recv.kind else { return None };
-        let local = self.lookup(cx, n)?;
-        let ty = cx.locals[local].ty.clone();
+        if !Self::is_place(recv) {
+            return None;
+        }
+        let Some((place, ty)) = self.place(cx, recv) else {
+            for a in args {
+                self.expr(cx, a, None);
+            }
+            return Some(err);
+        };
         if !bytes(&ty) {
             return None;
         }
+        let local = place.local;
         let push = name.starts_with("push");
         if push && matches!(ty, Ty::Block(_)) {
             self.err(span, format!("a block has a fixed size, so it has no `.{name}()`"), format!("write in place with `.write_{}(at, value)`", &name[5..]));
@@ -106,7 +114,6 @@ impl Checker<'_> {
         if !self.byte_value(&v.ty, name, value.span) || v.ty.has_error() {
             return Some(err);
         }
-        let place = Place { local, path: Vec::new() };
         Some((HExprKind::WriteBytes { place, order: order(name), at, value: Box::new(v) }, Ty::Unit))
     }
 }

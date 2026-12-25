@@ -101,8 +101,11 @@ impl Gen<'_> {
         }
         if v.owned {
             for frame in self.frames.iter_mut().rev() {
-                if let Some(i) = frame.iter().position(|(c, _)| *c == v.c) {
-                    frame.remove(i);
+                if let Some(i) = frame.iter().position(|(c, ty)| *c == v.c && *ty != Ty::Error) {
+                    let (c, ty) = frame.remove(i);
+                    if ty.is_secret(&self.prog.types) {
+                        frame.push((c, Ty::Error));
+                    }
                     return v.c;
                 }
             }
@@ -163,6 +166,8 @@ impl Gen<'_> {
         self.line(format!("{} {n} = {c};", self.ctype(t)));
         if owned && t.needs_drop() {
             self.pend(&n, t);
+        } else if self.is_secret(t) {
+            self.pend(&n, &Ty::Error);
         }
         V { c: n, owned: owned && t.needs_drop() }
     }

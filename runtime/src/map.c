@@ -461,6 +461,7 @@ const char *fc_map_next(const FcMap *m, usize *i) {
  * `pt` describes the (K, V) tuple. */
 static FcArr *collect(const FcMap *m, const FcType *et, int what) {
     FcArr *a = fc_arr_new(et, m->len);
+    if (map_is_secret(m)) fc_secret_track_arr(a);
     usize es = fc_type_size(et), ks = fc_type_size(m->kt), vs = fc_type_size(m->vt);
     usize i = 0;
     for (const char *e; (e = fc_map_next(m, &i));) {

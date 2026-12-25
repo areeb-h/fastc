@@ -32,12 +32,20 @@ impl Checker<'_> {
             Ty::Map(k, v) => self.uncopyable(k, seen).or_else(|| self.uncopyable(v, seen)),
             Ty::Errs(ts) | Ty::Tuple(ts) => ts.iter().find_map(|t| self.uncopyable(t, seen)),
             Ty::Record(r) | Ty::Sum(r) => {
+                // Check generic type arguments (e.g. `Secret[Handle]` or
+                // `Secret[fn() -> int]`) before `seen` deduplicates the
+                // template type id `r.id`.
+                if let Some(why) = r.args.iter().find_map(|a| self.uncopyable(a, seen)) {
+                    return Some(why);
+                }
                 if seen.contains(&r.id) {
                     return None;
                 }
                 seen.push(r.id);
                 let ty = self.types.get(r.id)?;
-                if ty.opaque {
+                // The function values `defunc.rs` makes, not a type
+                // declared `opaque`, whose values copy as any record's.
+                if ty.function {
                     return Some("a function value".into());
                 }
                 ty.variants.iter().flat_map(|v| &v.fields).find_map(|(_, t)| self.uncopyable(t, seen))

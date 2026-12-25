@@ -134,6 +134,9 @@ impl Gen<'_> {
         let o = self.take(v, &value.ty);
         let t = self.tmp();
         self.line(format!("{} {t} = {o};", self.ctype(&value.ty)));
+        if self.is_secret(&value.ty) {
+            self.pend(&t, &Ty::Error);
+        }
         let (m, _) = self.walk_steps(place, n, &idx);
         match owned {
             Some(held) => {
@@ -165,6 +168,9 @@ impl Gen<'_> {
         let o = self.take(v, &value.ty);
         let t = self.tmp();
         self.line(format!("{} {t} = {o};", self.ctype(&value.ty)));
+        if self.is_secret(&value.ty) {
+            self.pend(&t, &Ty::Error);
+        }
         if let Some(Step::Key(_)) = place.path.last() {
             let (m, _) = self.walk_steps(place, place.path.len() - 1, &idx);
             let k = idx.last().expect("the key's temporary");

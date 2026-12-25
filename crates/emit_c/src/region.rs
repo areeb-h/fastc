@@ -72,6 +72,9 @@ impl Gen<'_> {
         let n = self.tmp();
         self.line(format!("{} {n};", self.ctype(ty)));
         self.line(format!("fc_val_copy({desc}, &{n}, &{src}, {allocator});"));
+        if self.is_secret(ty) {
+            self.line(format!("fc_wipe(&{src}, sizeof({src}));"));
+        }
         self.pend(&n, ty);
         V { c: n, owned: true }
     }

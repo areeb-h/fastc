@@ -86,6 +86,9 @@ impl Gen<'_> {
             }
             // A formatting buffer still being filled (`pend_buf`).
             Ty::Unit => format!("fc_buf_drop(&{c});"),
+            // A moved-out temporary or borrowed binding holding a `Secret[T]`:
+            // wipe its stack slot without releasing refcounts.
+            Ty::Error => format!("fc_wipe(&({c}), sizeof({c}));"),
             _ => unreachable!(),
         }
     }

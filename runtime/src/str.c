@@ -167,11 +167,14 @@ FcStr *fc_str_repeat(const FcStr *s, i64 k, const char *f, int l) {
 FcStr *fc_str_join(const FcArr *parts, const FcStr *sep) {
     FcStr *const *p = parts->data;
     usize total = 0;
+    bool secret = fc_secret_arr_is_tracked(parts) || fc_secret_str_is_tracked(sep);
     for (usize i = 0; i < parts->len; i++) {
         usize add = p[i]->len + (i ? sep->len : 0);
         if (__builtin_add_overflow(total, add, &total)) fc_panic(FC_LOC, "string too large");
+        if (!secret && fc_secret_str_is_tracked(p[i])) secret = true;
     }
     FcStr *r = str_alloc(total);
+    if (secret) fc_secret_track_str(r);
     char *d = str_data(r);
     for (usize i = 0; i < parts->len; i++) {
         if (i) {
@@ -200,6 +203,7 @@ FcStr *fc_str_replace(const FcStr *s, const FcStr *old, const FcStr *new, const 
         len -= count * (old->len - new->len);
     }
     FcStr *r = str_alloc(len);
+    if (fc_secret_str_is_tracked(s) || fc_secret_str_is_tracked(new)) fc_secret_track_str(r);
     char *d = str_data(r);
     const char *at = s->ptr, *end = s->ptr + s->len;
     for (const char *hit; (hit = memmem(at, (usize)(end - at), old->ptr, old->len)); at = hit + old->len) {
@@ -229,12 +233,14 @@ static inline __attribute__((always_inline)) unsigned char ascii_cased(char *d, 
  * else the string holds (ADR 0122). */
 FcStr *fc_str_ascii_lower(const FcStr *s) {
     FcStr *r = fc_str_new(s->ptr, s->len);
+    if (fc_secret_str_is_tracked(s)) fc_secret_track_str(r);
     ascii_cased(str_data(r), r->len, 'A', 'a' - 'A');
     return r;
 }
 
 FcStr *fc_str_ascii_upper(const FcStr *s) {
     FcStr *r = fc_str_new(s->ptr, s->len);
+    if (fc_secret_str_is_tracked(s)) fc_secret_track_str(r);
     ascii_cased(str_data(r), r->len, 'a', 'A' - 'a');
     return r;
 }
@@ -406,7 +412,9 @@ static usize case_map(const FcStr *s, usize from, bool upper, char *d) {
 static FcStr *cased(const FcStr *s, bool upper) {
     /* Most text is ASCII: mapped as ASCII, and kept unless a byte had
      * its top bit set (one loop, which vectorizes). */
+    bool secret = fc_secret_str_is_tracked(s);
     FcStr *r = fc_str_new(s->ptr, s->len);
+    if (secret) fc_secret_track_str(r);
     char *d = str_data(r);
     if ((upper ? ascii_cased(d, r->len, 'a', 'A' - 'a') : ascii_cased(d, r->len, 'A', 'a' - 'A')) < 0x80) return r;
     fc_str_release(r);
@@ -415,6 +423,7 @@ static FcStr *cased(const FcStr *s, bool upper) {
     usize rest = case_map(s, ascii, upper, NULL);
     if (rest > STR_MAX - ascii) fc_panic(FC_LOC, "string too large: %zu + %zu bytes", ascii, rest);
     r = str_alloc(ascii + rest);
+    if (secret) fc_secret_track_str(r);
     d = str_data(r);
     memcpy(d, s->ptr, ascii);
     if (upper) ascii_cased(d, ascii, 'a', 'A' - 'a');
@@ -505,12 +514,14 @@ bool fc_str_ends_with(const FcStr *s, const FcStr *p) {
 bool fc_str_strip_prefix(const FcStr *s, const FcStr *p, FcStr **out) {
     if (!fc_str_starts_with(s, p)) return false;
     *out = fc_str_new(s->ptr + p->len, s->len - p->len);
+    if (fc_secret_str_is_tracked(s)) fc_secret_track_str(*out);
     return true;
 }
 
 bool fc_str_strip_suffix(const FcStr *s, const FcStr *p, FcStr **out) {
     if (!fc_str_ends_with(s, p)) return false;
     *out = fc_str_new(s->ptr, s->len - p->len);
+    if (fc_secret_str_is_tracked(s)) fc_secret_track_str(*out);
     return true;
 }
 

@@ -240,7 +240,7 @@ static usize sec_slot(const void *p, usize cap) {
     return (usize)(((uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull) & (cap - 1);
 }
 
-static void sec_rehash_locked(usize new_cap) {
+static bool sec_rehash_locked(usize new_cap) {
     if (new_cap <= SEC_INLINE_CAP && sec_tab == sec_inline) {
         void *tmp[SEC_INLINE_CAP];
         usize count = 0;
@@ -254,10 +254,10 @@ static void sec_rehash_locked(usize new_cap) {
             sec_inline[j] = tmp[i];
             sec_used++;
         }
-        return;
+        return true;
     }
     void **next = calloc(new_cap, sizeof *next);
-    if (!next) fc_panic(FC_LOC, "out of memory tracking secret allocations");
+    if (!next) return false;
     usize used = 0;
     for (usize i = 0; i < sec_cap; i++) {
         void *p = sec_tab[i];
@@ -271,6 +271,7 @@ static void sec_rehash_locked(usize new_cap) {
     sec_tab = next;
     sec_cap = new_cap;
     sec_used = used;
+    return true;
 }
 
 static void sec_reset_if_empty_locked(void) {
@@ -291,8 +292,17 @@ void fc_secret_track(void *ptr) {
     if (!ptr || ptr == SEC_GONE) return;
     SEC_LOCK();
     if ((sec_used + 1) * 2 >= sec_cap) {
-        usize next_cap = (sec_live + 1) * 4 <= sec_cap ? sec_cap : fc_mul_size(sec_cap, 2);
-        sec_rehash_locked(next_cap);
+        usize next_cap = sec_cap;
+        if ((sec_live + 1) * 4 > sec_cap) {
+            if (__builtin_mul_overflow(sec_cap, (usize)2, &next_cap)) {
+                SEC_UNLOCK();
+                fc_panic(FC_LOC, "secret tracking table size overflow");
+            }
+        }
+        if (!sec_rehash_locked(next_cap)) {
+            SEC_UNLOCK();
+            fc_panic(FC_LOC, "out of memory tracking secret allocations");
+        }
     }
     usize mask = sec_cap - 1;
     usize first_gone = SIZE_MAX;

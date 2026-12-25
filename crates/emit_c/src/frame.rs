@@ -229,8 +229,21 @@ impl Gen<'_> {
         let plist = params.iter().map(|(t, n)| format!("{t} {n}")).collect::<Vec<_>>().join(", ");
         let plist = if plist.is_empty() { "void".to_owned() } else { plist };
         let stores: String = params.iter().map(|(_, n)| format!(" fc_fr->{n} = {n};")).collect();
-        let _ = writeln!(out, "static void *{name}__start({plist}) {{\n    {name}__frame *fc_fr = fc_frame_alloc(sizeof *fc_fr);\n    fc_fr->pc = 0;{stores}\n    return fc_fr;\n}}");
-        let has_secret = f.locals.iter().any(|l| self.is_secret(&l.ty))
+        let param_wipes: String = f.params.iter().copied()
+            .filter(|&p| !f.locals[p].by_ref && f.locals[p].ty != Ty::Unit && self.is_secret(&f.locals[p].ty))
+            .map(|p| format!("    fc_wipe(&({0}), sizeof({0}));\n", local_name(f, p)))
+            .collect();
+        let _ = writeln!(out, "static void *{name}__start({plist}) {{\n    {name}__frame *fc_fr = fc_frame_alloc(sizeof *fc_fr);\n    fc_fr->pc = 0;{stores}\n{param_wipes}    return fc_fr;\n}}");
+        let mut body_has_secret = false;
+        fastc_check::visit::by_ref::walk_block(&f.body, &mut |n| {
+            if let fastc_check::visit::by_ref::Node::Expr(e) = n {
+                if self.is_secret(&e.ty) {
+                    body_has_secret = true;
+                }
+            }
+        });
+        let has_secret = body_has_secret
+            || f.locals.iter().any(|l| self.is_secret(&l.ty))
             || self.is_secret(&f.ret)
             || f.errs.as_ref().is_some_and(|es| es.iter().any(|e| self.is_secret(e)));
         let wipe_fr = if has_secret { "    fc_wipe(fc_fr, sizeof *fc_fr);\n" } else { "" };
@@ -265,10 +278,6 @@ impl Gen<'_> {
         // the code before it ran, and would warn about fields it thinks
         // uninitialized once the step is inlined here.
         let _ = writeln!(out, "{} {{\n    {name}__frame fc_f;\n    fc_f.pc = 0;{stores}\n    __asm__(\"\" : : \"r\"(&fc_f) : \"memory\");", self.signature(f));
-        let param_wipes: String = f.params.iter().copied()
-            .filter(|&p| !f.locals[p].by_ref && f.locals[p].ty != Ty::Unit && self.is_secret(&f.locals[p].ty))
-            .map(|p| format!("    fc_wipe(&({0}), sizeof({0}));\n", local_name(f, p)))
-            .collect();
         if has_ret {
             // Unwound, it gives its type's zero value, in which a function
             // value's entry is never NULL (dispatch.rs).

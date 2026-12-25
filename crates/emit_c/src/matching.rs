@@ -106,11 +106,21 @@ impl Gen<'_> {
         result: &Option<String>, end: &str) {
         self.line(head);
         self.indent += 1;
+        let mut secret_binds = Vec::new();
         for (local, path) in binds {
             let n = self.names[local].clone();
             self.line(format!("{} {n} = {path};", self.ctype(&self.local_tys[local])));
             self.line(format!("(void){n};"));
+            if self.is_secret(&self.local_tys[local]) {
+                secret_binds.push((n, Ty::Error));
+            }
         }
+        let bind_scope = if secret_binds.is_empty() {
+            None
+        } else {
+            self.scopes.push(secret_binds);
+            Some(self.scopes.len() - 1)
+        };
         let guarded = match &arm.guard {
             Some(g) => {
                 let c = self.cond_value(g);
@@ -162,10 +172,19 @@ impl Gen<'_> {
                 self.scopes.pop();
             }
         }
+        if let Some(depth) = bind_scope {
+            self.release_scopes_from(depth);
+        }
         self.line(format!("goto {end};"));
         if guarded {
             self.indent -= 1;
             self.line("}");
+            if let Some(depth) = bind_scope {
+                self.release_scopes_from(depth);
+            }
+        }
+        if bind_scope.is_some() {
+            self.scopes.pop();
         }
         self.indent -= 1;
         self.line("}");

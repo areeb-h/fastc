@@ -52,7 +52,8 @@ impl Gen<'_> {
                     let v = self.expr(it);
                     let o = self.take(v, &elem);
                     let t = self.tmp();
-                    self.line(format!("{{ {} {t} = {o}; fc_arr_push(&{}, &{t}); }}", self.ctype(&elem), a.c));
+                    let wipe = if self.is_secret(&elem) { format!(" fc_wipe(&{t}, sizeof({t}));") } else { String::new() };
+                    self.line(format!("{{ {} {t} = {o}; fc_arr_push(&{}, &{t});{wipe} }}", self.ctype(&elem), a.c));
                 }
                 a
             }

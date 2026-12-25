@@ -1,7 +1,12 @@
 # ADR 0067 O5: regions the checker accepts. Every value made in a region,
 # in it or in what it calls, is freed when it ends by any path; `.copy()`
-# is the one way out, and values needing no freeing leave freely.
+# is the one way out, and values needing no freeing leave freely. A type
+# declared `opaque` copies as any record does.
 type Missing(name: str)
+
+type Token(text: str) opaque
+
+fn shown(t: Token) -> str = t.text
 
 type Order(id: int, items: [str], notes: {str: str})
 
@@ -63,4 +68,10 @@ fn main() {
     print(copied.items == order.items, copied.notes)
     empty: [int] = []
     print(empty.copy(), "plain".copy(), 5.copy())
+    mut token = Token(text: "")
+    region issue {
+        made = Token(text: "t-{total}")
+        token = made.copy()
+    }
+    print(shown(token))
 }
