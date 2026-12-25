@@ -83,20 +83,22 @@ export fn unsign(keys: [Secret[[byte]]], signed: str, purpose: str) -> str? {
 # The MAC of `body` for `purpose`, its length first, so no purpose and
 # body can be read as another. It is keyed with a key derived from `key`
 # for `sign` alone, never with `key` itself.
-fn mac(key: Secret[[byte]], purpose: str, body: str) -> str =
+fn mac(key: Secret[[byte]], purpose: str, body: str) -> str {
+    sk = subkey(key, "fastc.auth.sign")
     base64(
-    hmac_sha256(subkey(key, "fastc.auth.sign"), "{purpose.byte_count()}:{purpose}.{body}".bytes()),
-    url: true
-)
+        hmac_sha256(sk.reveal(), "{purpose.byte_count()}:{purpose}.{body}".bytes()),
+        url: true
+    )
+}
 
 # The key `label`'s format signs with: HMAC-SHA256 of `label` under
 # `key`, so each format std signs has its own key and `key` itself keys
 # no MAC. std.action derives its own with another label.
-fn subkey(key: Secret[[byte]], label: str) -> [byte] {
+fn subkey(key: Secret[[byte]], label: str) -> Secret[[byte]] {
     if key.reveal().count() < 32 {
         panic("a signing key has at least 32 bytes: make one with `new_key` or `key_of`")
     }
-    hmac_sha256(key.reveal(), label.bytes())
+    Secret(value: hmac_sha256(key.reveal(), label.bytes()))
 }
 
 fn now() -> int = fastc_auth_now()

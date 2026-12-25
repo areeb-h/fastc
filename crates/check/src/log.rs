@@ -198,6 +198,63 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether an `assert` comparison operand `checked` references a
+    /// `Secret[T]` (directly or through a compiler-bound `_assert_left` /
+    /// `_assert_right` local in `cx.asserted`), so its failure diagnostic
+    /// must redact the value rather than printing the revealed secret.
+    pub(crate) fn assert_touches_secret(&self, cx: &FnCx, checked: &HExpr) -> bool {
+        if checked.ty.has_error() {
+            return false;
+        }
+        let target = match &checked.kind {
+            HExprKind::Local(id) => cx.asserted.iter().find(|(l, ..)| l == id).map_or(checked, |(_, _, v)| v),
+            _ => checked,
+        };
+        let mut touches_secret = false;
+        crate::visit::by_ref::walk_expr(target, &mut |n| {
+            if let crate::visit::by_ref::Node::Expr(e) = n {
+                if self.is_known_type(&e.ty, crate::builtins::KnownType::Secret) || e.ty.is_secret(&self.types) {
+                    touches_secret = true;
+                }
+            }
+        });
+        touches_secret
+    }
+
+    /// Checks a compiler-synthesized `assert` panic message string: custom
+    /// message holes and ordinary comparison operands keep full `Log`
+    /// enforcement via `check_panic_holes`, while synthesized `left:`/`right:`
+    /// comparison operands that touch a `Secret[T]` (for example through
+    /// `.reveal()`) are redacted so revealed secrets never appear in panic or
+    /// CI test output.
+    pub(crate) fn check_assert_panic_message(&mut self, cx: &mut FnCx, parts: &[StrPart]) -> HExpr {
+        let mut pieces = Vec::new();
+        let mut after_cmp_label = false;
+        for p in parts {
+            match p {
+                StrPart::Lit(s) => {
+                    after_cmp_label = s == "\n  left:  " || s == "\n  right: ";
+                    pieces.push(HPiece::Lit(s.clone()));
+                }
+                StrPart::Hole(h, spec) => {
+                    let is_cmp_side = after_cmp_label;
+                    after_cmp_label = false;
+                    let v = self.expr(cx, h, None);
+                    if is_cmp_side && self.assert_touches_secret(cx, &v) {
+                        pieces.push(HPiece::Lit("a secret value, which can't be shown".into()));
+                    } else {
+                        self.printable(&v, h.span);
+                        if !v.ty.has_error() {
+                            self.check_panic_holes(cx, h, &v);
+                        }
+                        pieces.push(HPiece::Hole(v, *spec));
+                    }
+                }
+            }
+        }
+        HExpr { kind: HExprKind::Interp(pieces), ty: Ty::Str }
+    }
+
     /// Calls naming the same event write the same fields (section 4).
     fn check_schema(&mut self, module: &str, event: &str, fields: &[(String, HExpr)], site: FnSite) {
         let schema: Vec<(String, Ty)> = fields.iter().map(|(k, v)| (k.clone(), v.ty.clone())).collect();

@@ -57,13 +57,25 @@ impl Checker<'_> {
             }
         }
 
-        // Which types hold reference-counted parts, decided before any
-        // field type is built (field types carry the answer).
+        // Which types hold reference-counted parts (or Secret values that
+        // must be zeroized on drop), decided before any field type is built.
         let mut drop = vec![false; decls.len()];
+        let mut secret = vec![false; decls.len()];
+        if let Some(&sid) = self.known_types.get(&crate::builtins::KnownType::Secret) {
+            if sid < decls.len() {
+                drop[sid] = true;
+                secret[sid] = true;
+            }
+        }
         loop {
             let mut changed = false;
             for (i, t) in decls.iter().enumerate() {
                 if !drop[i] && variants_of(t).iter().flat_map(|(_, _, f)| f.iter()).any(|f| self.drops_syntactically(&f.ty, &drop)) {
+                    drop[i] = true;
+                    changed = true;
+                }
+                if !secret[i] && variants_of(t).iter().flat_map(|(_, _, f)| f.iter()).any(|f| self.secrets_syntactically(&f.ty, &secret)) {
+                    secret[i] = true;
                     drop[i] = true;
                     changed = true;
                 }
@@ -73,6 +85,7 @@ impl Checker<'_> {
             }
         }
         self.type_drop = drop;
+        self.type_secret = secret;
         self.type_iface = decls.iter().map(|t| matches!(t.body, ast::TypeBody::Interface(_))).collect();
         self.type_modules = vec![0; decls.len()];
         self.declare_type_params(decls.iter().copied());
@@ -108,7 +121,7 @@ impl Checker<'_> {
             }
             self.type_params.clear();
             self.unused_type_params(t, &variants);
-            self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(), function: false, entries: None,
+            self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id], secret: self.type_secret[id], opaque: t.access.opaque.is_some(), function: false, entries: None,
                 template: !t.generics.is_empty() || self.type_iface[id], copy_of: None, args: Vec::new(), layout: None, show: None, ordered: false });
             if let ast::TypeBody::Interface(fs) = &t.body {
                 self.declare_interface(id, &t.name, fs, 0);
@@ -160,6 +173,16 @@ impl Checker<'_> {
             TypeExpr::Applied(n, args, _) => self.type_id_of(n).is_some_and(|id| drop[id]) || args.iter().any(|t| self.drops_syntactically(t, drop)),
             TypeExpr::Name(n, _) => n == "str" || self.handle_id(n).is_some() || self.type_id_of(n).is_some_and(|id| drop[id]),
             TypeExpr::Fn(..) => true,
+        }
+    }
+
+    fn secrets_syntactically(&self, t: &TypeExpr, secret: &[bool]) -> bool {
+        match t {
+            TypeExpr::Opt(inner, _) => self.secrets_syntactically(inner, secret),
+            TypeExpr::Tuple(items, _) | TypeExpr::Union(items, _) => items.iter().any(|t| self.secrets_syntactically(t, secret)),
+            TypeExpr::Applied(n, args, _) => self.type_id_of(n).is_some_and(|id| secret[id]) || args.iter().any(|t| self.secrets_syntactically(t, secret)),
+            TypeExpr::Name(n, _) => self.type_id_of(n).is_some_and(|id| secret[id]),
+            _ => false,
         }
     }
 
@@ -591,6 +614,13 @@ impl Checker<'_> {
         self.type_access = decls.iter().map(|(_, t)| t.access.clone()).collect();
         self.type_without = vec![0; decls.len()];
         let mut drop = vec![false; decls.len()];
+        let mut secret = vec![false; decls.len()];
+        if let Some(&sid) = self.known_types.get(&crate::builtins::KnownType::Secret) {
+            if sid < decls.len() {
+                drop[sid] = true;
+                secret[sid] = true;
+            }
+        }
         loop {
             let mut changed = false;
             for (i, &(module, t)) in decls.iter().enumerate() {
@@ -602,10 +632,17 @@ impl Checker<'_> {
                     drop[i] = true;
                     changed = true;
                 }
+                if !secret[i] && variants_of(t).iter().flat_map(|(_, _, fields)| fields.iter())
+                    .any(|f| self.secrets_syntactically(&f.ty, &secret)) {
+                    secret[i] = true;
+                    drop[i] = true;
+                    changed = true;
+                }
             }
             if !changed { break; }
         }
         self.type_drop = drop;
+        self.type_secret = secret;
         self.type_iface = decls.iter().map(|(_, t)| matches!(t.body, ast::TypeBody::Interface(_))).collect();
         self.type_modules = decls.iter().map(|(module, _)| *module).collect();
         self.declare_type_params(decls.iter().map(|(_, t)| *t));
@@ -636,7 +673,7 @@ impl Checker<'_> {
             self.type_params.clear();
             self.unused_type_params(t, &variants);
             self.types.push(HType { name: self.type_names[id].clone(), c: self.type_c[id].clone(),
-                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(), function: false, entries: None, template: !t.generics.is_empty() || self.type_iface[id], copy_of: None, args: Vec::new(), layout: None, show: None, ordered: false });
+                sum: self.type_sum[id], variants, drop: self.type_drop[id], secret: self.type_secret[id], opaque: t.access.opaque.is_some(), function: false, entries: None, template: !t.generics.is_empty() || self.type_iface[id], copy_of: None, args: Vec::new(), layout: None, show: None, ordered: false });
             if let ast::TypeBody::Interface(fs) = &t.body {
                 self.declare_interface(id, &t.name, fs, module);
             }

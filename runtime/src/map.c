@@ -157,7 +157,13 @@ FcMap *fc_map_new(const FcType *kt, const FcType *vt) {
     m->voff = (uint32_t)(8 + round8(ks));
     m->esize = (uint32_t)(m->voff + round8(vs));
     m->pads = (uint8_t)((round8(ks) - ks) | (round8(vs) - vs) << 4);
+    if (kt->secret || vt->secret) fc_secret_track(m);
     return m;
+}
+
+static bool map_is_secret(const FcMap *m) {
+    return m->kt->secret || m->vt->secret
+        || (fc_secret_any_live() && (fc_secret_is_tracked(m) || (m->entries && fc_secret_is_tracked(m->entries))));
 }
 
 /* Rebuilds the index for the entries, with room for `cap` of them. */
@@ -168,6 +174,7 @@ static void reindex(FcMap *m, bool promote) {
     usize n = (usize)1 << bits;
     fc_free(fc_rt_al, m->index, nidx(m) * sizeof(uint32_t));
     m->index = fc_alloc(fc_rt_al, fc_mul_size(n, sizeof(uint32_t)));
+    if (map_is_secret(m)) fc_secret_track(m->index);
     m->ibits = bits;
     for (usize i = 0; i < m->used; i++) {
         u64 h = entry_hash(entry(m, i));
@@ -180,13 +187,16 @@ static void reindex(FcMap *m, bool promote) {
 
 /* Drops the dead entries, keeping the live ones in order. */
 static void compact(FcMap *m) {
+    usize old_used = m->used;
     usize k = 0;
-    for (usize i = 0; i < m->used; i++) {
+    for (usize i = 0; i < old_used; i++) {
         char *e = entry(m, i);
         if (entry_hash(e) == DEAD) continue;
         if (k != i) memcpy(entry(m, k), e, m->esize);
         k++;
     }
+    if (k < old_used && map_is_secret(m))
+        fc_wipe(entry(m, k), (old_used - k) * m->esize);
     m->used = k;
     reindex(m, false);
 }
@@ -200,7 +210,9 @@ static void make_room(FcMap *m, const char *f, int l) {
     }
     if (m->used >= MAP_MAX) fc_panic(f, l, "a map can hold at most %u entries", MAP_MAX);
     usize cap = !m->cap ? FIRST_CAP : m->cap > MAP_MAX / 2 ? MAP_MAX : (usize)m->cap * 2;
+    void *old_entries = m->entries;
     m->entries = fc_grow(fc_rt_al, m->entries, (usize)m->cap * m->esize, fc_mul_size(cap, m->esize));
+    if (!old_entries && m->entries && map_is_secret(m)) fc_secret_track(m->entries);
     m->cap = (uint32_t)cap;
     reindex(m, false);
 }
@@ -258,9 +270,14 @@ void fc_map_unique_slow(FcMap **slot) {
     }
     if (m->h.rc == 1) return;
     if (!m->h.rc) fc_panic(FC_LOC, "invalid reference count on map copy (runtime bug)");
+    bool secret = map_is_secret(m);
     FcMap *c = fc_map_new(m->kt, m->vt);
     c->cap = m->len < FIRST_CAP ? FIRST_CAP : m->len;
     c->entries = fc_grow(fc_rt_al, NULL, 0, fc_mul_size(c->cap, c->esize));
+    if (secret) {
+        fc_secret_track(c);
+        fc_secret_track(c->entries);
+    }
     for (usize i = 0; i < m->used; i++) {
         char *e = entry(m, i);
         if (entry_hash(e) == DEAD) continue;
@@ -279,10 +296,13 @@ void fc_map_unique_slow(FcMap **slot) {
 }
 
 FcMap *fc_map_copy(const FcMap *m) {
+    bool secret = map_is_secret(m);
     FcMap *c = fc_map_new(m->kt, m->vt);
+    if (secret) fc_secret_track(c);
     if (!m->len) return c;
     c->cap = m->len < FIRST_CAP ? FIRST_CAP : m->len;
     c->entries = fc_grow(fc_rt_al, NULL, 0, fc_mul_size(c->cap, c->esize));
+    if (secret) fc_secret_track(c->entries);
     for (usize i = 0; i < m->used; i++) {
         char *e = entry(m, i);
         if (entry_hash(e) == DEAD) continue;
@@ -422,6 +442,7 @@ bool fc_map_remove(FcMap **slot, const void *key, void *out) {
     char *e = entry(m, i);
     if (m->kdrop) fc_val_release(m->kt, e + 8);
     memcpy(out, e + m->voff, vsize(m)); /* ownership moves to out */
+    if (map_is_secret(m)) fc_wipe(e + 8, m->esize - 8);
     *(u64 *)e = DEAD;
     m->len--;
     if (!m->ibits || (m->used >= 16 && m->len <= m->used / 2)) compact(m);

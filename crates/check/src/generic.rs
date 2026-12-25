@@ -563,9 +563,10 @@ impl Concrete<'_> {
         let t = &self.types[template];
         let args = key.1.clone();
         // Printed as it's built, `Page(items: …)`; the C name tells copies apart.
-        let drop = t.drop || args.iter().any(Ty::needs_drop);
+        let secret = t.secret || args.iter().any(|a| a.is_secret(self.types));
+        let drop = t.drop || secret || args.iter().any(Ty::needs_drop);
         let c = format!("{}__t{id}", t.c);
-        let copy = HType { name: t.name.clone(), c, sum: t.sum, variants: Vec::new(), drop, opaque: t.opaque, function: t.function, entries: t.entries.clone(), template: false, copy_of: Some(template), args: args.clone(), layout: None, show: t.show.clone(), ordered: t.ordered };
+        let copy = HType { name: t.name.clone(), c, sum: t.sum, variants: Vec::new(), drop, secret, opaque: t.opaque, function: t.function, entries: t.entries.clone(), template: false, copy_of: Some(template), args: args.clone(), layout: None, show: t.show.clone(), ordered: t.ordered };
         self.types.push(copy);
         self.ids.insert(key, id);
         self.pending.push((id, template, args));

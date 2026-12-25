@@ -17,6 +17,14 @@ impl Gen<'_> {
         self.local_tys = f.locals.iter().map(|l| l.ty.clone()).collect();
         self.local_mut = f.locals.iter().map(|l| l.mutable).collect();
         self.local_unread = f.locals.iter().map(|l| l.name.starts_with('_')).collect();
+        self.secret_params = if self.frame_mode {
+            Vec::new()
+        } else {
+            f.params.iter().copied()
+                .filter(|&p| !f.locals[p].by_ref && f.locals[p].ty != Ty::Unit && self.is_secret(&f.locals[p].ty))
+                .map(|p| self.names[p].clone())
+                .collect()
+        };
         self.nonneg.clear();
         self.float_bounds.clear();
         self.int_bounds.clear();
@@ -572,6 +580,9 @@ impl Gen<'_> {
                     let r = self.release(&value.ty, &name);
                     self.line(r);
                     self.line(format!("{name} = {t};"));
+                    if self.is_secret(&value.ty) {
+                        self.line(format!("fc_wipe(&{t}, sizeof({t}));"));
+                    }
                 } else {
                     self.line(format!("{name} = {o};"));
                 }

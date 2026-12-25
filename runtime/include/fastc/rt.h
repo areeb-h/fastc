@@ -82,6 +82,7 @@ typedef struct FcType {
     const FcVariant *variants;
     bool drop;                 /* has reference-counted parts */
     bool opaque;               /* FC_T_SUM: prints as its name alone (a function value) */
+    bool secret;               /* Secret[T] or holds one: zeroize storage on release */
     bool niche;                /* FC_T_SUM for a `T?` stored as T's pointer alone: no
                                 * tag, present when the pointer isn't NULL (ADR 0080) */
     void (*show)(void *buf, const void *val); /* FC_T_REC: writes the value's text into the
@@ -996,5 +997,15 @@ static inline void fc_trace_start(const char *file, int line) {
 }
 /* An error reached the end of `main`: print it and the trace, exit 1. */
 _Noreturn void fc_trace_fail(const FcType *t, const void *err);
+
+/* ---------------------------------------------------------------- secrets */
+
+/* Recursively marks all non-immortal heap allocations owned by val (of type t)
+ * so resizing, copying, region exit, and freeing securely zeroize them. */
+void fc_secret_mark(const void *val, const FcType *t);
+bool fc_secret_str_is_tracked(const FcStr *s);
+void fc_secret_track_str(const FcStr *s);
+bool fc_secret_arr_is_tracked(const FcArr *a);
+void fc_secret_track_arr(const FcArr *a);
 
 #endif

@@ -14,6 +14,9 @@ pub struct HType {
     pub sum: bool,
     pub variants: Vec<HVariant>,
     pub drop: bool,
+    /// `Secret[T]` or a type containing one: zeroized on drop and tracked in the
+    /// runtime secret heap registry.
+    pub secret: bool,
     /// Prints as its name alone: the sum type a function type is lowered
     /// to (ADR 0008), whose variants are the program's lambdas, and a type
     /// declared `opaque` (ADR 0062).

@@ -348,9 +348,10 @@ impl Gen<'_> {
                 let _ = writeln!(self.statics, "static const FcField {n}_fields[] = {{ {} }};", fields.join(", "));
                 let _ = writeln!(
                     self.statics,
-                    "static const __attribute__((unused)) FcType {n}_ty = {{ .kind = FC_T_REC, .nfields = {}, .fields = {n}_fields, .name = NULL, .size = sizeof({n}_t), .drop = {} }};",
+                    "static const __attribute__((unused)) FcType {n}_ty = {{ .kind = FC_T_REC, .nfields = {}, .fields = {n}_fields, .name = NULL, .size = sizeof({n}_t), .drop = {}, .secret = {} }};",
                     ts.len(),
-                    t.needs_drop()
+                    t.needs_drop(),
+                    self.is_secret(t)
                 );
                 self.helpers(t);
                 if t.ordered_in(&self.prog.types) {
@@ -376,9 +377,10 @@ impl Gen<'_> {
         let _ = writeln!(self.statics, "static const FcVariant {n}_variants[] = {{ {variants} }};");
         let _ = writeln!(
             self.statics,
-            "static const __attribute__((unused)) FcType {n}_ty = {{ .kind = FC_T_SUM, .nvariants = {nvariants}, .variants = {n}_variants, .name = {}, .size = sizeof({n}_t), .drop = {}, .niche = {} }};",
+            "static const __attribute__((unused)) FcType {n}_ty = {{ .kind = FC_T_SUM, .nvariants = {nvariants}, .variants = {n}_variants, .name = {}, .size = sizeof({n}_t), .drop = {}, .secret = {}, .niche = {} }};",
             c_str(&t.name()),
             t.needs_drop(),
+            self.is_secret(t),
             niche(t)
         );
         self.helpers(t);

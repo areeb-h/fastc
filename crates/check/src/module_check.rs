@@ -109,7 +109,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
         grew: false, fn_index: HashMap::new(), modules: HashMap::new(), consts: Vec::new(), const_index: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
-        ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
+        ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(), type_secret: Vec::new(),
         type_sum: Vec::new(), type_access: Vec::new(), type_without: Vec::new(), type_literal: Default::default(), known_fns: HashMap::new(), known_idx: HashMap::new(), known_in: HashMap::new(), known_std: HashMap::new(), known_types: HashMap::new(), operations: HashMap::new(), api_docs: Vec::new(), log_events: HashMap::new(), log_sites: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(), unit_calls: Vec::new(),
         param_defaults: HashMap::new(), field_defaults: HashMap::new(), type_methods: HashMap::new(), handle_methods: HashMap::new(),
         type_params: Vec::new(), instances: Default::default(), type_generics: Vec::new(), overloads: HashMap::new(), type_iface: Vec::new(), type_modules: Vec::new(), json_shapes: HashMap::new(), ifaces: HashMap::new(),
@@ -190,9 +190,13 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     // before the signatures that name it are read.
     for (id, &(module, t)) in types.iter().enumerate() {
         let path = &graph.modules[module].path;
-        if t.builtin.is_some() && t.name == "Block" && fastc_syntax::std_library::is_std(path)
-            && path.file_stem().and_then(|s| s.to_str()) == Some("memory") {
-            c.known_types.insert(crate::builtins::KnownType::Block, id);
+        if t.builtin.is_some() && fastc_syntax::std_library::is_std(path) {
+            let stem = path.file_stem().and_then(|s| s.to_str());
+            if t.name == "Block" && stem == Some("memory") {
+                c.known_types.insert(crate::builtins::KnownType::Block, id);
+            } else if t.name == "Secret" && stem == Some("secret") {
+                c.known_types.insert(crate::builtins::KnownType::Secret, id);
+            }
         }
     }
     c.collect_module_types(&types, &type_scopes, &qualified, &module_keys);

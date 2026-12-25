@@ -230,12 +230,17 @@ impl Gen<'_> {
         let plist = if plist.is_empty() { "void".to_owned() } else { plist };
         let stores: String = params.iter().map(|(_, n)| format!(" fc_fr->{n} = {n};")).collect();
         let _ = writeln!(out, "static void *{name}__start({plist}) {{\n    {name}__frame *fc_fr = fc_frame_alloc(sizeof *fc_fr);\n    fc_fr->pc = 0;{stores}\n    return fc_fr;\n}}");
+        let has_secret = f.locals.iter().any(|l| self.is_secret(&l.ty))
+            || self.is_secret(&f.ret)
+            || f.errs.as_ref().is_some_and(|es| es.iter().any(|e| self.is_secret(e)));
+        let wipe_fr = if has_secret { "    fc_wipe(fc_fr, sizeof *fc_fr);\n" } else { "" };
+        let wipe_p = if has_secret { format!("    fc_wipe(fc_p, sizeof({name}__frame));\n") } else { String::new() };
         if has_ret {
-            let _ = writeln!(out, "static {ret} {name}__take(void *fc_p) {{\n    {name}__frame *fc_fr = fc_p;\n    {ret} fc_r = fc_fr->ret;\n    fc_frame_free(fc_fr, sizeof *fc_fr);\n    return fc_r;\n}}");
+            let _ = writeln!(out, "static {ret} {name}__take(void *fc_p) {{\n    {name}__frame *fc_fr = fc_p;\n    {ret} fc_r = fc_fr->ret;\n{wipe_fr}    fc_frame_free(fc_fr, sizeof *fc_fr);\n    return fc_r;\n}}");
         } else {
-            let _ = writeln!(out, "static void {name}__take(void *fc_p) {{\n    fc_frame_free(fc_p, sizeof({name}__frame));\n}}");
+            let _ = writeln!(out, "static void {name}__take(void *fc_p) {{\n{wipe_p}    fc_frame_free(fc_p, sizeof({name}__frame));\n}}");
         }
-        let _ = writeln!(out, "static void {name}__free(void *fc_p) {{\n    fc_frame_free(fc_p, sizeof({name}__frame));\n}}");
+        let _ = writeln!(out, "static void {name}__free(void *fc_p) {{\n{wipe_p}    fc_frame_free(fc_p, sizeof({name}__frame));\n}}");
         // A task started with `task_call` borrows its parameters while its
         // first step runs and owns them once it is parked (C2).
         let (mut drops, mut holds) = (String::new(), String::new());
@@ -260,12 +265,23 @@ impl Gen<'_> {
         // the code before it ran, and would warn about fields it thinks
         // uninitialized once the step is inlined here.
         let _ = writeln!(out, "{} {{\n    {name}__frame fc_f;\n    fc_f.pc = 0;{stores}\n    __asm__(\"\" : : \"r\"(&fc_f) : \"memory\");", self.signature(f));
+        let param_wipes: String = f.params.iter().copied()
+            .filter(|&p| !f.locals[p].by_ref && f.locals[p].ty != Ty::Unit && self.is_secret(&f.locals[p].ty))
+            .map(|p| format!("    fc_wipe(&({0}), sizeof({0}));\n", local_name(f, p)))
+            .collect();
         if has_ret {
             // Unwound, it gives its type's zero value, in which a function
             // value's entry is never NULL (dispatch.rs).
-            let _ = writeln!(out, "    if (fc_task_run({name}__step, &fc_f) != FC_DONE) fc_f.ret = {};\n    return fc_f.ret;", self.ret_zero(f));
+            if has_secret {
+                let _ = writeln!(out, "    if (fc_task_run({name}__step, &fc_f) != FC_DONE) fc_f.ret = {};\n    {ret} fc_r = fc_f.ret;\n    fc_wipe(&fc_f, sizeof fc_f);\n{param_wipes}    return fc_r;", self.ret_zero(f));
+            } else {
+                let _ = writeln!(out, "    if (fc_task_run({name}__step, &fc_f) != FC_DONE) fc_f.ret = {};\n    return fc_f.ret;", self.ret_zero(f));
+            }
         } else {
             let _ = writeln!(out, "    (void)fc_task_run({name}__step, &fc_f);");
+            if has_secret {
+                let _ = write!(out, "    fc_wipe(&fc_f, sizeof fc_f);\n{param_wipes}");
+            }
         }
         out.push_str("}\n\n");
         self.out.push_str(&out);

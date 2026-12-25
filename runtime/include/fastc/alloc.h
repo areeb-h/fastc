@@ -87,4 +87,23 @@ void fc_region_free(FcRegion *r);
  * Returns true when nothing leaked. */
 bool fc_tracker_report(const FcTracker *t);
 
+/* Erase n bytes at p in a way the C compiler may not eliminate as a dead store. */
+void fc_wipe(void *p, usize n);
+
+/* Secret heap tracking: when no Secret[T] is live, fc_secret_any_live() is a
+ * single predicted-not-taken branch with zero locking or table lookups. */
+extern usize fc_secret_live_hint;
+
+static inline bool fc_secret_any_live(void) {
+#ifdef FC_PAR
+    return __builtin_expect(__atomic_load_n(&fc_secret_live_hint, __ATOMIC_ACQUIRE) != 0, 0);
+#else
+    return __builtin_expect(fc_secret_live_hint != 0, 0);
+#endif
+}
+
+void  fc_secret_track(void *ptr);
+bool  fc_secret_is_tracked(const void *ptr);
+usize fc_secret_live(void);
+
 #endif

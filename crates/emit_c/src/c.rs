@@ -59,14 +59,31 @@ impl Gen<'_> {
         }
     }
 
+    pub(crate) fn is_secret(&self, t: &Ty) -> bool {
+        t.is_secret(&self.prog.types)
+    }
+
     pub(crate) fn release(&self, t: &Ty, c: &str) -> String {
         match t {
             Ty::Str => format!("fc_str_release({c});"),
             Ty::Array(_) => format!("fc_arr_release({c});"),
             Ty::Map(..) => format!("fc_map_release({c});"),
             Ty::Handle(_) => format!("fc_handle_release({c});"),
-            Ty::Record(r) | Ty::Sum(r) => format!("{}_rel({c});", r.c),
-            Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("{}_rel({c});", self.anon(t)),
+            Ty::Record(r) | Ty::Sum(r) => {
+                if self.is_secret(t) {
+                    format!("{}_rel({c}); fc_wipe(&({c}), sizeof({c}));", r.c)
+                } else {
+                    format!("{}_rel({c});", r.c)
+                }
+            }
+            Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => {
+                let n = self.anon(t);
+                if self.is_secret(t) {
+                    format!("{n}_rel({c}); fc_wipe(&({c}), sizeof({c}));")
+                } else {
+                    format!("{n}_rel({c});")
+                }
+            }
             // A formatting buffer still being filled (`pend_buf`).
             Ty::Unit => format!("fc_buf_drop(&{c});"),
             _ => unreachable!(),

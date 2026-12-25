@@ -39,7 +39,7 @@ impl Gen<'_> {
             format!(".kind = FC_T_REC, .nfields = {}, .fields = {}", t.variants[0].fields.len(), fields_of(&t.variants[0]))
         };
         let show = t.show.as_ref().map(|f| format!(", .show = {f}")).unwrap_or_default();
-        let _ = writeln!(self.statics, "static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{}\", .size = sizeof({n}_t), .drop = {}, .opaque = {}{show} }};", t.name, t.drop, t.opaque);
+        let _ = writeln!(self.statics, "static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{}\", .size = sizeof({n}_t), .drop = {}, .opaque = {}, .secret = {}{show} }};", t.name, t.drop, t.opaque, t.secret);
         self.layout_codecs(t);
         let id = self.prog.types.iter().position(|x| x.c == t.c).expect("a program type");
         let r = TyRef { id, name: t.name.clone(), c: t.c.clone(), drop: t.drop, args: Vec::new() };
@@ -74,7 +74,7 @@ impl Gen<'_> {
             let v = self.expr(s);
             if fields.iter().any(|(_, x)| self.changes_state(x)) { self.snapshot(v, s) } else { v }
         });
-        let vals = self.field_temps(rec.fields().len(), fields);
+        let (vals, wipes) = self.field_temps(rec.fields().len(), fields, rec.secret);
         let inits: Vec<String> = rec
             .fields()
             .iter()
@@ -96,24 +96,41 @@ impl Gen<'_> {
         if let Some(b) = base.as_ref().filter(|_| fields.len() == rec.fields().len()) {
             self.line(format!("(void)({});", b.c));
         }
-        self.materialize(ty, format!("({}_t){{ {} }}", rec.c, inits.join(", ")), true)
+        let v = self.materialize(ty, format!("({}_t){{ {} }}", rec.c, inits.join(", ")), true);
+        for t in wipes {
+            self.line(format!("fc_wipe(&{t}, sizeof({t}));"));
+        }
+        if rec.secret {
+            self.line(format!("fc_secret_mark(&{}, &{}_ty);", v.c, rec.c));
+        }
+        v
     }
 
     /// `Circle(r: …)` or `Red`.
     pub(crate) fn variant_value(&mut self, ty: &Ty, tag: usize, fields: &[(usize, HExpr)]) -> V {
         let Ty::Sum(r) = ty else { unreachable!() };
-        let v = self.prog.types[r.id].variants[tag].clone();
-        let vals = self.field_temps(v.fields.len(), fields);
+        let sum = &self.prog.types[r.id];
+        let is_secret = sum.secret;
+        let v = sum.variants[tag].clone();
+        let (vals, wipes) = self.field_temps(v.fields.len(), fields, false);
         let args: Vec<String> = vals.into_iter().map(|x| x.expect("checker requires every field")).collect();
-        self.materialize(ty, format!("{}_new({})", v.c, args.join(", ")), true)
+        let out = self.materialize(ty, format!("{}_new({})", v.c, args.join(", ")), true);
+        for t in wipes {
+            self.line(format!("fc_wipe(&{t}, sizeof({t}));"));
+        }
+        if is_secret {
+            self.line(format!("fc_secret_mark(&{}, &{}_ty);", out.c, r.c));
+        }
+        out
     }
 
     /// Field values, evaluated in source order into owned temporaries and
     /// placed by field index. Each stays pending until all are made, so a
     /// later field leaving with an error releases the earlier ones.
-    fn field_temps(&mut self, n: usize, fields: &[(usize, HExpr)]) -> Vec<Option<String>> {
+    fn field_temps(&mut self, n: usize, fields: &[(usize, HExpr)], wipe_all: bool) -> (Vec<Option<String>>, Vec<String>) {
         let mut vals: Vec<Option<String>> = vec![None; n];
         let mut made = Vec::new();
+        let mut wipes = Vec::new();
         for (fi, x) in fields {
             let v = self.expr(x);
             let o = self.take(v, &x.ty);
@@ -123,20 +140,27 @@ impl Gen<'_> {
                 self.pend(&t, &x.ty);
                 made.push((t.clone(), x.ty.clone()));
             }
+            if wipe_all || self.is_secret(&x.ty) {
+                wipes.push(t.clone());
+            }
             vals[*fi] = Some(t);
         }
         for (t, ty) in made {
             self.take(V { c: t, owned: true }, &ty);
         }
-        vals
+        (vals, wipes)
     }
 
     /// `(a, b)`: like a record, values in order into temporaries first.
     pub(crate) fn tuple_value(&mut self, ty: &Ty, items: &[HExpr]) -> V {
         let fields: Vec<(usize, HExpr)> = items.iter().cloned().enumerate().collect();
-        let vals = self.field_temps(items.len(), &fields);
+        let (vals, wipes) = self.field_temps(items.len(), &fields, false);
         let inits: Vec<String> = vals.into_iter().enumerate().map(|(i, v)| format!(".f{i} = {}", v.expect("every element"))).collect();
-        self.materialize(ty, format!("({}){{ {} }}", self.ctype(ty), inits.join(", ")), true)
+        let out = self.materialize(ty, format!("({}){{ {} }}", self.ctype(ty), inits.join(", ")), true);
+        for t in wipes {
+            self.line(format!("fc_wipe(&{t}, sizeof({t}));"));
+        }
+        out
     }
 
     /// `base.field` or `base.0`, borrowed from the base.

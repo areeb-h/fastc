@@ -152,6 +152,7 @@ fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a
         type_names: Vec::new(),
         type_c: Vec::new(),
         type_drop: Vec::new(),
+        type_secret: Vec::new(),
         type_sum: Vec::new(),
         type_access: Vec::new(),
         type_without: Vec::new(),
@@ -403,6 +404,7 @@ struct Checker<'a> {
     /// Each type's C identifier stem: its name, made unique across modules.
     type_c: Vec<String>,
     type_drop: Vec<bool>,
+    type_secret: Vec<bool>,
     type_sum: Vec<bool>,
     /// Each type's `sealed` and `opaque` (ADR 0062).
     type_access: Vec<ast::Access>,

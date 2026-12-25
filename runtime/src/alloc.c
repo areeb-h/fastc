@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef FC_PAR
+#include <pthread.h>
+#endif
 
 /* ---------------------------------------------------------------- size limit
  *
@@ -182,6 +185,214 @@ const FcAlloc fc_heap = { metered_heap, NULL };
 const FcAlloc fc_heap = { heap_fn, NULL };
 #endif
 
+/* ---------------------------------------------------------------- secret wipe
+ *
+ * Un-eliminable memory erasure and zero-overhead heap secret tracking.
+ * When no Secret[T] is live (fc_secret_live_hint == 0), fc_free / fc_grow /
+ * fc_realloc / fc_region_free take a single predicted-not-taken branch and
+ * touch neither locks nor tables.
+ */
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void fc_wipe(void *p, usize n) {
+    if (!p || !n) return;
+#if defined(__wasm__)
+    volatile unsigned char *bytes = (volatile unsigned char *)p;
+    for (usize i = 0; i < n; i++) bytes[i] = 0;
+#elif defined(__GNUC__) || defined(__clang__)
+    memset(p, 0, n);
+    __asm__ __volatile__("" : : "r"(p) : "memory");
+#else
+    volatile unsigned char *bytes = (volatile unsigned char *)p;
+    for (usize i = 0; i < n; i++) bytes[i] = 0;
+#endif
+}
+
+usize fc_secret_live_hint = 0;
+
+#define SEC_INLINE_CAP 256u
+#define SEC_GONE ((void *)1)
+
+static void *sec_inline[SEC_INLINE_CAP];
+static void **sec_tab = sec_inline;
+static usize sec_cap = SEC_INLINE_CAP;
+static usize sec_used = 0;
+static usize sec_live = 0;
+
+#ifdef FC_PAR
+static pthread_mutex_t sec_lock = PTHREAD_MUTEX_INITIALIZER;
+#define SEC_LOCK()   pthread_mutex_lock(&sec_lock)
+#define SEC_UNLOCK() pthread_mutex_unlock(&sec_lock)
+static inline void sec_publish_live(usize n) {
+    __atomic_store_n(&fc_secret_live_hint, n, __ATOMIC_RELEASE);
+}
+#else
+#define SEC_LOCK()   ((void)0)
+#define SEC_UNLOCK() ((void)0)
+static inline void sec_publish_live(usize n) {
+    fc_secret_live_hint = n;
+}
+#endif
+
+static usize sec_slot(const void *p, usize cap) {
+    return (usize)(((uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull) & (cap - 1);
+}
+
+static void sec_rehash_locked(usize new_cap) {
+    if (new_cap <= SEC_INLINE_CAP && sec_tab == sec_inline) {
+        void *tmp[SEC_INLINE_CAP];
+        usize count = 0;
+        for (usize i = 0; i < sec_cap; i++)
+            if (sec_tab[i] && sec_tab[i] != SEC_GONE) tmp[count++] = sec_tab[i];
+        memset(sec_inline, 0, sizeof sec_inline);
+        sec_used = 0;
+        for (usize i = 0; i < count; i++) {
+            usize j = sec_slot(tmp[i], SEC_INLINE_CAP);
+            while (sec_inline[j]) j = (j + 1) & (SEC_INLINE_CAP - 1);
+            sec_inline[j] = tmp[i];
+            sec_used++;
+        }
+        return;
+    }
+    void **next = calloc(new_cap, sizeof *next);
+    if (!next) fc_panic(FC_LOC, "out of memory tracking secret allocations");
+    usize used = 0;
+    for (usize i = 0; i < sec_cap; i++) {
+        void *p = sec_tab[i];
+        if (!p || p == SEC_GONE) continue;
+        usize j = sec_slot(p, new_cap);
+        while (next[j]) j = (j + 1) & (new_cap - 1);
+        next[j] = p;
+        used++;
+    }
+    if (sec_tab != sec_inline) free(sec_tab);
+    sec_tab = next;
+    sec_cap = new_cap;
+    sec_used = used;
+}
+
+static void sec_reset_if_empty_locked(void) {
+    if (sec_live != 0) return;
+    if (sec_tab != sec_inline) {
+        free(sec_tab);
+        sec_tab = sec_inline;
+        sec_cap = SEC_INLINE_CAP;
+        memset(sec_inline, 0, sizeof sec_inline);
+        sec_used = 0;
+    } else if (sec_used >= 64) {
+        memset(sec_inline, 0, sizeof sec_inline);
+        sec_used = 0;
+    }
+}
+
+void fc_secret_track(void *ptr) {
+    if (!ptr || ptr == SEC_GONE) return;
+    SEC_LOCK();
+    if ((sec_used + 1) * 2 >= sec_cap) {
+        usize next_cap = (sec_live + 1) * 4 <= sec_cap ? sec_cap : fc_mul_size(sec_cap, 2);
+        sec_rehash_locked(next_cap);
+    }
+    usize mask = sec_cap - 1;
+    usize first_gone = SIZE_MAX;
+    for (usize j = sec_slot(ptr, sec_cap);; j = (j + 1) & mask) {
+        void *cur = sec_tab[j];
+        if (cur == ptr) {
+            SEC_UNLOCK();
+            return;
+        }
+        if (cur == SEC_GONE) {
+            if (first_gone == SIZE_MAX) first_gone = j;
+        } else if (!cur) {
+            usize dst = first_gone != SIZE_MAX ? first_gone : j;
+            if (first_gone == SIZE_MAX) sec_used++;
+            sec_tab[dst] = ptr;
+            sec_live++;
+            sec_publish_live(sec_live);
+            SEC_UNLOCK();
+            return;
+        }
+    }
+}
+
+bool fc_secret_is_tracked(const void *ptr) {
+    if (!ptr || ptr == SEC_GONE || !fc_secret_any_live()) return false;
+    SEC_LOCK();
+    usize mask = sec_cap - 1;
+    bool found = false;
+    for (usize j = sec_slot(ptr, sec_cap); sec_tab[j]; j = (j + 1) & mask) {
+        if (sec_tab[j] == ptr) {
+            found = true;
+            break;
+        }
+    }
+    SEC_UNLOCK();
+    return found;
+}
+
+static bool sec_take(void *ptr) {
+    if (!ptr || ptr == SEC_GONE || !fc_secret_any_live()) return false;
+    SEC_LOCK();
+    usize mask = sec_cap - 1;
+    bool found = false;
+    for (usize j = sec_slot(ptr, sec_cap); sec_tab[j]; j = (j + 1) & mask) {
+        if (sec_tab[j] == ptr) {
+            sec_tab[j] = SEC_GONE;
+            sec_live--;
+            sec_reset_if_empty_locked();
+            sec_publish_live(sec_live);
+            found = true;
+            break;
+        }
+    }
+    SEC_UNLOCK();
+    return found;
+}
+
+static bool sec_untrack_range(const void *base, usize len) {
+    if (!base || !len || !fc_secret_any_live()) return false;
+    SEC_LOCK();
+    uintptr_t lo = (uintptr_t)base;
+    bool found = false;
+    for (usize i = 0; i < sec_cap; i++) {
+        void *p = sec_tab[i];
+        if (!p || p == SEC_GONE) continue;
+        uintptr_t addr = (uintptr_t)p;
+        if (addr >= lo && addr - lo < len) {
+            sec_tab[i] = SEC_GONE;
+            sec_live--;
+            found = true;
+        }
+    }
+    if (found) {
+        sec_reset_if_empty_locked();
+        sec_publish_live(sec_live);
+    }
+    SEC_UNLOCK();
+    return found;
+}
+
+usize fc_secret_live(void) {
+    SEC_LOCK();
+    usize n = sec_live;
+    SEC_UNLOCK();
+    return n;
+}
+
+static void *secret_resize(FcAlloc a, void *old, usize old_size, usize new_size, bool zero_tail) {
+    unsigned char *p = a.fn(a.ctx, NULL, 0, new_size);
+    if (!p) fc_panic(FC_LOC, "out of memory resizing %zu -> %zu bytes", old_size, new_size);
+    usize keep = old_size < new_size ? old_size : new_size;
+    if (keep) memcpy(p, old, keep);
+    if (zero_tail && new_size > old_size) memset(p + old_size, 0, new_size - old_size);
+    fc_secret_track(p);
+    sec_take(old);
+    fc_wipe(old, old_size);
+    a.fn(a.ctx, old, old_size, 0);
+    return p;
+}
+
 void *fc_alloc(FcAlloc a, usize size) {
     if (size == 0) return NULL;
     void *p = a.fn(a.ctx, NULL, 0, size);
@@ -196,6 +407,8 @@ void *fc_realloc(FcAlloc a, void *old, usize old_size, usize new_size) {
         fc_free(a, old, old_size);
         return NULL;
     }
+    if (old && fc_secret_any_live() && fc_secret_is_tracked(old))
+        return secret_resize(a, old, old_size, new_size, true);
     unsigned char *p = a.fn(a.ctx, old, old_size, new_size);
     if (!p) fc_panic(FC_LOC, "out of memory resizing %zu -> %zu bytes", old_size, new_size);
     if (new_size > old_size) memset(p + old_size, 0, new_size - old_size);
@@ -208,13 +421,18 @@ void *fc_grow(FcAlloc a, void *old, usize old_size, usize new_size) {
         fc_free(a, old, old_size);
         return NULL;
     }
+    if (old && fc_secret_any_live() && fc_secret_is_tracked(old))
+        return secret_resize(a, old, old_size, new_size, false);
     void *p = a.fn(a.ctx, old, old_size, new_size);
     if (!p) fc_panic(FC_LOC, "out of memory resizing %zu -> %zu bytes", old_size, new_size);
     return p;
 }
 
 void fc_free(FcAlloc a, void *ptr, usize size) {
-    if (ptr) a.fn(a.ctx, ptr, size, 0);
+    if (ptr) {
+        if (fc_secret_any_live() && sec_take(ptr)) fc_wipe(ptr, size);
+        a.fn(a.ctx, ptr, size, 0);
+    }
 }
 
 /* ---------------------------------------------------------------- tracker
@@ -472,12 +690,20 @@ FcAlloc fc_region_alloc(FcRegion *r, FcAlloc parent) {
 }
 
 void fc_region_free(FcRegion *r) {
-    for (usize i = 0; i < r->taken_cap; i++)
-        if (r->taken[i].ptr && r->taken[i].ptr != GONE) r->root.fn(r->root.ctx, r->taken[i].ptr, r->taken[i].size, 0);
+    bool check_secret = fc_secret_any_live();
+    for (usize i = 0; i < r->taken_cap; i++) {
+        if (r->taken[i].ptr && r->taken[i].ptr != GONE) {
+            if (check_secret && sec_take(r->taken[i].ptr))
+                fc_wipe(r->taken[i].ptr, r->taken[i].size);
+            r->root.fn(r->root.ctx, r->taken[i].ptr, r->taken[i].size, 0);
+        }
+    }
     if (r->taken) r->root.fn(r->root.ctx, r->taken, r->taken_cap * sizeof(FcTaken), 0);
     static bool registered;
     for (FcChunk *c = r->chunks, *next; c; c = next) {
         next = c->next;
+        if (check_secret && sec_untrack_range(c->data, c->used))
+            fc_wipe(c->data, c->used);
         usize total = c->size + sizeof(FcChunk);
         if (total == CHUNK_FIRST && !spare && r->root.fn == fc_heap.fn) {
             if (!registered && atexit(spare_free) != 0) abort();

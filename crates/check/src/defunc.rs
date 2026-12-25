@@ -111,7 +111,8 @@ pub(crate) fn run(prog: &mut HProgram) -> Result<(), Vec<Refused>> {
     }
 
     for (k, t) in types.iter().enumerate() {
-        prog.types.push(sum_type(k, t));
+        let ty = sum_type(k, t, &prog.types);
+        prog.types.push(ty);
         prog.fns.push(dispatch(&format!("{prefix}_call{k}"), t, None));
     }
     // After every dispatch function, which keep their indices.
@@ -222,7 +223,7 @@ fn lower(t: &Ty, index: &HashMap<Ty, usize>, refs: &[TyRef]) -> Ty {
 /// The sum type for function type `k`: one variant per function, holding
 /// what it reads. A type nothing is ever made into gets one variant that
 /// is never built, since C has no empty unions.
-fn sum_type(k: usize, t: &FnType) -> HType {
+fn sum_type(k: usize, t: &FnType, known_types: &[HType]) -> HType {
     let name = t.ty.name();
     let mut variants: Vec<HVariant> = t.variants.iter().enumerate().map(|(tag, (b, _))| HVariant {
         name: name.clone(),
@@ -232,7 +233,8 @@ fn sum_type(k: usize, t: &FnType) -> HType {
     if variants.is_empty() {
         variants.push(HVariant { name: name.clone(), c: format!("fcfn{k}_unused"), fields: Vec::new() });
     }
-    HType { name, c: format!("fcfn{k}"), sum: true, variants, drop: true, opaque: true, function: true, entries: None, template: false, copy_of: None, args: Vec::new(), layout: None, show: None, ordered: false }
+    let secret = variants.iter().any(|v| v.fields.iter().any(|(_, ty)| ty.is_secret(known_types)));
+    HType { name, c: format!("fcfn{k}"), sum: true, variants, drop: true, secret, opaque: true, function: true, entries: None, template: false, copy_of: None, args: Vec::new(), layout: None, show: None, ordered: false }
 }
 
 /// Whether `f` is a dispatch function: its first parameter is a lowered

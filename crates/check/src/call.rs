@@ -157,6 +157,15 @@ impl Checker<'_> {
                 }
                 return err;
             }
+            let is_assert = self.files[self.current_module].text
+                .get(name_span.start as usize..name_span.end as usize)
+                .is_some_and(|s| s == "assert");
+            if is_assert {
+                if let ExprKind::Str(parts) = &args[0].kind {
+                    let v = self.check_assert_panic_message(cx, parts);
+                    return (HExprKind::Builtin(Builtin::Panic, vec![v]), Ty::Unit);
+                }
+            }
             let v = self.expr(cx, args[0], Some(&Ty::Str));
             let v = self.fit(v, &Ty::Str, args[0].span, || "`panic` takes a message".into());
             if !v.ty.has_error() {

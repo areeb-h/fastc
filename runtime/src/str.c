@@ -49,7 +49,12 @@ static FcStr *str_part(const FcStr *s, usize lo, usize n) {
     FcStr *owner = fc_str_owner(s);
     bool on_stack = s->h.rc < 0 && owner;
     if (lo == 0 && n == s->len && !on_stack) return fc_str_retain((FcStr *)s);
-    if (n < 64) return fc_str_new(s->ptr + lo, n);
+    bool secret = fc_secret_str_is_tracked(s);
+    if (n < 64) {
+        FcStr *r = fc_str_new(s->ptr + lo, n);
+        if (secret) fc_secret_track_str(r);
+        return r;
+    }
     FcStr *root = owner ? owner : (FcStr *)s;
     FcStrX *v = fc_alloc(fc_rt_al, sizeof(FcStrX));
     v->s.h.rc = 1;
@@ -57,6 +62,7 @@ static FcStr *str_part(const FcStr *s, usize lo, usize n) {
     v->s.ptr = s->ptr + lo;
     v->cap = 0;
     v->owner = fc_str_retain(root);
+    if (secret) fc_secret_track(&v->s);
     return &v->s;
 }
 
@@ -106,6 +112,7 @@ void fc_str_push(FcStr **slot, const FcStr *x) {
     usize len = s->len, n = x->len;
     if (n == 0) return;
     if (n > STR_MAX - len) fc_panic(FC_LOC, "string too large: %zu + %zu bytes", len, n);
+    bool secret = fc_secret_str_is_tracked(s) || fc_secret_str_is_tracked(x);
     usize need = len + n;
     /* Appended in place only to a string with room it alone holds. A plain
      * string has none, so its first push gives it room, as an FcStrX. */
@@ -129,6 +136,7 @@ void fc_str_push(FcStr **slot, const FcStr *x) {
             memcpy(c + 1, s->ptr, len);
             memcpy((char *)(c + 1) + len, x->ptr, n);
             c->s.h.rc = 1;
+            if (secret) fc_secret_track(&c->s);
             fc_str_release(s);
             x = NULL;
         }
@@ -137,6 +145,7 @@ void fc_str_push(FcStr **slot, const FcStr *x) {
         c->owner = NULL;
         s = &c->s;
     }
+    if (secret && s->h.rc > 0) fc_secret_track(s);
     char *data = (char *)s->ptr;
     if (x) memcpy(data + len, x->ptr, n);
     data[need] = '\0';
@@ -150,6 +159,7 @@ FcStr *fc_str_repeat(const FcStr *s, i64 k, const char *f, int l) {
     if (__builtin_mul_overflow(s->len, (usize)k, &len) || len > STR_MAX)
         fc_panic(f, l, "repeat would make a string of %zu x %lld bytes, which is too large", s->len, (long long)k);
     FcStr *r = str_alloc(len);
+    if (fc_secret_str_is_tracked(s)) fc_secret_track_str(r);
     for (i64 i = 0; i < k; i++) memcpy(str_data(r) + (usize)i * s->len, s->ptr, s->len);
     return r;
 }
@@ -604,6 +614,7 @@ FcArr *fc_str_bytes(const FcStr *s) {
     FcArr *a = fc_arr_new(&fc_t_byte, s->len);
     if (s->len) memcpy(a->data, s->ptr, s->len);
     a->len = s->len;
+    if (fc_secret_str_is_tracked(s)) fc_secret_track_arr(a);
     return a;
 }
 
@@ -614,6 +625,7 @@ const char *fc_cstr_borrow(const FcStr *s, const char *f, int l) {
     char *p = fc_alloc(fc_rt_al, s->len + 1);
     memcpy(p, s->ptr, s->len);
     p[s->len] = '\0';
+    if (fc_secret_str_is_tracked(s)) fc_secret_track(p);
     return p;
 }
 

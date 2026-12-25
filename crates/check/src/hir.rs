@@ -153,6 +153,19 @@ impl Ty {
             _ => false,
         }
     }
+    /// Holds a `Secret[T]` by value (directly or nested in a record, sum,
+    /// optional, tuple, or error set) and must be zeroized on release.
+    pub fn is_secret(&self, types: &[HType]) -> bool {
+        match self {
+            Ty::Record(r) | Ty::Sum(r) => {
+                types.get(r.id).is_some_and(|t| t.secret) || r.args.iter().any(|a| a.is_secret(types))
+            }
+            Ty::Opt(t) => t.is_secret(types),
+            Ty::Errs(ts) | Ty::Tuple(ts) => ts.iter().any(|t| t.is_secret(types)),
+            Ty::Fail(ok, es) => ok.is_secret(types) || es.iter().any(|t| t.is_secret(types)),
+            _ => false,
+        }
+    }
     /// Names a type parameter anywhere inside: `T`, `[T]`, `Page[T]`.
     pub fn mentions_type_param(&self) -> bool {
         match self {

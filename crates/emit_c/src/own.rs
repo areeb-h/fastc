@@ -122,6 +122,11 @@ impl Gen<'_> {
             }
             lines.extend(self.leaves(i));
         }
+        if depth == 0 {
+            for p in &self.secret_params {
+                lines.push(format!("fc_wipe(&({p}), sizeof({p}));"));
+            }
+        }
         for l in lines {
             self.line(l);
         }

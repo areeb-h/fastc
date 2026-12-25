@@ -101,8 +101,7 @@ export fn allowed(r: Request, key: Secret[[byte]], session: Secret[str]) fails F
 
 # What a token binds: a MAC of the session, so it names no session. Its
 # key is derived from `key` for this alone, as `sign` derives its own.
-fn bound(key: Secret[[byte]], session: Secret[str]) -> str =
-    hex(hmac_sha256(
-    hmac_sha256(key.reveal(), "fastc.action.session".bytes()),
-    session.reveal().bytes()
-))
+fn bound(key: Secret[[byte]], session: Secret[str]) -> str {
+    sk = Secret(value: hmac_sha256(key.reveal(), "fastc.action.session".bytes()))
+    hex(hmac_sha256(sk.reveal(), session.reveal().bytes()))
+}

@@ -79,6 +79,11 @@ int fc_rt_finish(int code) {
         fc_tracker_report(&tracker);
         _exit(70);
     }
+    if (debug_mode && fc_secret_live() != 0) {
+        fprintf(stderr, "fastc runtime: %zu secret allocation(s) still tracked at exit (this is a compiler bug)\n",
+                fc_secret_live());
+        _exit(70);
+    }
     return code;
 }
 
@@ -174,6 +179,88 @@ void fc_val_release(const FcType *t, const void *slot) {
         const char *name;
         const FcField *f = fc_fields_of(t, slot, &n, &name);
         for (usize i = 0; i < n; i++) fc_val_release(f[i].type, (const char *)slot + f[i].offset);
+        if (t->secret) fc_wipe((void *)slot, fc_type_size(t));
+        break;
+    }
+    default: break;
+    }
+}
+
+bool fc_secret_str_is_tracked(const FcStr *s) {
+    if (!s || !fc_secret_any_live()) return false;
+    if (fc_secret_is_tracked(s)) return true;
+    const FcStr *owner = fc_str_owner(s);
+    return owner && fc_secret_is_tracked(owner);
+}
+
+void fc_secret_track_str(const FcStr *s) {
+    if (!s) return;
+    if (s->h.rc > 0) fc_secret_track((void *)s);
+    const FcStr *owner = fc_str_owner(s);
+    if (owner && owner->h.rc > 0) fc_secret_track((void *)owner);
+}
+
+bool fc_secret_arr_is_tracked(const FcArr *a) {
+    if (!a || !fc_secret_any_live()) return false;
+    if (fc_secret_is_tracked(a)) return true;
+    if (fc_arr_is_slice(a)) {
+        const FcArr *owner = fc_arr_owner(a);
+        return owner && (fc_secret_is_tracked(owner) || (owner->data && fc_secret_is_tracked(owner->data)));
+    }
+    return !fc_arr_inline(a) && a->data && fc_secret_is_tracked(a->data);
+}
+
+void fc_secret_track_arr(const FcArr *a) {
+    if (!a || a->h.rc <= 0) return;
+    fc_secret_track((void *)a);
+    if (fc_arr_is_slice(a)) {
+        const FcArr *owner = fc_arr_owner(a);
+        if (owner) fc_secret_track_arr(owner);
+        return;
+    }
+    if (!fc_arr_inline(a) && a->data) fc_secret_track(a->data);
+}
+
+void fc_secret_mark(const void *val, const FcType *t) {
+    if (!val || !t) return;
+    switch (t->kind) {
+    case FC_T_STR: {
+        const FcStr *s = *(FcStr *const *)val;
+        fc_secret_track_str(s);
+        break;
+    }
+    case FC_T_ARR: {
+        const FcArr *a = *(FcArr *const *)val;
+        if (!a) break;
+        fc_secret_track_arr(a);
+        const FcType *et = fc_arr_et(a);
+        if (fc_type_drops(et)) {
+            usize es = fc_type_size(et);
+            for (usize i = 0; i < a->len; i++) fc_secret_mark((const char *)a->data + i * es, et);
+        }
+        break;
+    }
+    case FC_T_MAP: {
+        const FcMap *m = *(FcMap *const *)val;
+        if (!m || m->h.rc <= 0) break;
+        fc_secret_track((void *)m);
+        if (m->entries) fc_secret_track(m->entries);
+        if (m->index) fc_secret_track(m->index);
+        if (m->kdrop || m->vdrop) {
+            usize i = 0;
+            for (const char *e; (e = fc_map_next(m, &i));) {
+                if (m->kdrop) fc_secret_mark(e + 8, m->kt);
+                if (m->vdrop) fc_secret_mark(e + m->voff, m->vt);
+            }
+        }
+        break;
+    }
+    case FC_T_REC:
+    case FC_T_SUM: {
+        usize n;
+        const char *name;
+        const FcField *f = fc_fields_of(t, val, &n, &name);
+        for (usize i = 0; i < n; i++) fc_secret_mark((const char *)val + f[i].offset, f[i].type);
         break;
     }
     default: break;
@@ -184,7 +271,9 @@ void fc_val_copy_here(const FcType *t, void *dst, const void *src) {
     switch (t->kind) {
     case FC_T_STR: {
         const FcStr *s = *(FcStr *const *)src;
-        *(FcStr **)dst = s ? fc_str_new(s->ptr, s->len) : NULL;
+        FcStr *c = s ? fc_str_new(s->ptr, s->len) : NULL;
+        if (c && fc_secret_str_is_tracked(s)) fc_secret_track_str(c);
+        *(FcStr **)dst = c;
         break;
     }
     case FC_T_ARR: {
@@ -194,6 +283,7 @@ void fc_val_copy_here(const FcType *t, void *dst, const void *src) {
             break;
         }
         FcArr *c = fc_arr_new(fc_arr_et(a), a->len);
+        if (fc_secret_arr_is_tracked(a)) fc_secret_track_arr(c);
         usize size = fc_type_size(fc_arr_et(a));
         bool deep = fc_type_drops(fc_arr_et(a));
         for (usize i = 0; i < a->len; i++) {
@@ -222,6 +312,7 @@ void fc_val_copy_here(const FcType *t, void *dst, const void *src) {
         const FcField *f = fc_fields_of(t, src, &n, &name);
         for (usize i = 0; i < n; i++)
             fc_val_copy_here(f[i].type, (char *)dst + f[i].offset, (const char *)src + f[i].offset);
+        if (t->secret) fc_secret_mark(dst, t);
         break;
     }
     default: memcpy(dst, src, fc_type_size(t)); break;
@@ -352,6 +443,7 @@ FcArr *fc_arr_new(const FcType *et, usize cap) {
         a->data = fc_grow(fc_rt_al, NULL, 0, bytes);
         a->cap = cap;
     }
+    if (et->secret) fc_secret_track_arr(a);
     return a;
 }
 
@@ -360,17 +452,24 @@ FcArr *fc_arr_new(const FcType *et, usize cap) {
  * FcArrX fields; the header never moves. */
 static void arr_resize(FcArr *a, usize cap) {
     usize es = fc_type_size(fc_arr_et(a)), bytes = fc_mul_size(cap, es);
+    bool tracked = fc_secret_arr_is_tracked(a);
     if (fc_arr_inline(a)) {
         usize room = a->cap * es;
         void *p = fc_grow(fc_rt_al, NULL, 0, bytes);
         memcpy(p, a->data, (a->len < cap ? a->len : cap) * es);
+        if (tracked) {
+            fc_wipe(a->data, room);
+            fc_secret_track(p);
+        }
         a->data = p;
         a->et_tagged = (a->et_tagged & ~FC_ARR_INLINE) | FC_ARR_EXT;
         FcArrX *x = (FcArrX *)a;
         x->room = room;
         x->owner = NULL;
     } else {
+        void *old_data = a->data;
         a->data = fc_grow(fc_rt_al, a->data, a->cap * es, bytes);
+        if (!old_data && a->data && tracked) fc_secret_track(a->data);
     }
     a->cap = cap;
 }
@@ -441,6 +540,7 @@ void fc_arr_free(FcArr *a) {
 static FcArr *arr_copy(const FcArr *a, usize lo, usize n) {
     usize es = fc_type_size(fc_arr_et(a));
     FcArr *c = fc_arr_new(fc_arr_et(a), n);
+    if (fc_secret_arr_is_tracked(a)) fc_secret_track_arr(c);
     if (n) memcpy(c->data, (const char *)a->data + lo * es, n * es);
     c->len = n;
     if (fc_type_drops(fc_arr_et(a)))
@@ -470,6 +570,7 @@ FcArr *fc_arr_slice(FcArr *a, i64 lo, i64 hi, const char *f, int l) {
     v->a.data = (char *)a->data + (usize)lo * es;
     v->a.len = v->a.cap = n;
     v->owner = fc_arr_retain(root);
+    if (fc_secret_arr_is_tracked(root)) fc_secret_track(&v->a);
     return &v->a;
 }
 
@@ -480,6 +581,7 @@ FcArr *fc_arr_slice_from(FcArr *a, i64 lo, const char *f, int l) {
 void fc_arr_append(FcArr **slot, const FcArr *xs) {
     usize n = xs->len;
     if (n == 0) return;
+    bool xs_secret = fc_secret_arr_is_tracked(xs);
     FcArr *keep = fc_arr_retain((FcArr *)xs); /* xs may be *slot itself */
     fc_arr_unique(slot);
     FcArr *a = *slot;
@@ -490,6 +592,7 @@ void fc_arr_append(FcArr **slot, const FcArr *xs) {
         while (cap < a->len + n) cap = fc_mul_size(cap, 2);
         arr_resize(a, cap);
     }
+    if (xs_secret) fc_secret_track_arr(a);
     memcpy((char *)a->data + a->len * es, keep->data, n * es);
     if (fc_type_drops(fc_arr_et(a)))
         for (usize i = 0; i < n; i++) fc_val_retain(fc_arr_et(a), (char *)a->data + (a->len + i) * es);
@@ -843,7 +946,9 @@ void fc_arr_pop(FcArr **slot, void *out, const char *f, int l) {
     FcArr *a = *slot;
     usize es = fc_type_size(fc_arr_et(a));
     a->len--;
-    memcpy(out, (char *)a->data + a->len * es, es); /* ownership moves to out */
+    void *elem = (char *)a->data + a->len * es;
+    memcpy(out, elem, es); /* ownership moves to out */
+    if (fc_arr_et(a)->secret || fc_secret_arr_is_tracked(a)) fc_wipe(elem, es);
 }
 
 void fc_arr_truncate(FcArr **slot, i64 n, const char *f, int l) {
@@ -854,6 +959,8 @@ void fc_arr_truncate(FcArr **slot, i64 n, const char *f, int l) {
     usize es = fc_type_size(fc_arr_et(a));
     if (fc_type_drops(fc_arr_et(a)))
         for (usize i = (usize)n; i < a->len; i++) fc_val_release(fc_arr_et(a), (char *)a->data + i * es);
+    if (fc_arr_et(a)->secret || fc_secret_arr_is_tracked(a))
+        fc_wipe((char *)a->data + (usize)n * es, (a->len - (usize)n) * es);
     a->len = (usize)n;
 }
 

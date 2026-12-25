@@ -344,10 +344,14 @@ The algorithms, parameters and public error contracts are unchanged.
   [ADR 0062](0062-foundations.md) slice 1, declare it
   `type Viewer(…) sealed` in the guard's module and no other module can
   build, rebuild or decode one.
-- **Memory.** `Secret[T]` stops accidental sending, printing and `==`;
-  it doesn't zero memory, prevent copies or survive a memory dump, and
-  a revealed value is ordinary data. A `SecureBytes` with zeroing is a
-  later ADR, once the runtime can promise it.
+- **Memory.** `Secret[T]` stops accidental sending, printing, logging, and
+  `==`, and enforces compiler- and runtime-level zeroization (`fc_wipe`)
+  on drop, early return, error propagation, buffer resize/COW/slice/pop,
+  region exit, and resumable task cancellation. Remaining physical and
+  platform limits: CPU registers, compiler spills, OS swap/core dumps,
+  immutable `.rodata` string literals, unrelated plain copies made after
+  `.reveal()`, and Browser/WASM value stacks/host JS copies outside
+  linear memory.
 - **An audited provider.** std.crypto stays self-contained. An
   independent review by an agent (vectors, differential tests against
   hashlib and libargon2, sanitizers, a measurement of the constant-time

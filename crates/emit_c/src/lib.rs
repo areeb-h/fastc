@@ -573,6 +573,9 @@ struct Gen<'a> {
     local_mut: Vec<bool>,
     /// Locals named `_x`, which the checker lets the program leave unread.
     local_unread: Vec<bool>,
+    /// By-value secret parameters of the current non-resumable function,
+    /// wiped on function exit without releasing caller-owned references.
+    secret_params: Vec<String>,
     /// Immutable int locals known to be >= 0 here (from guards and ranges).
     /// `x - c` with such an x and a literal c >= 0 can't overflow, so it
     /// needs no check.
@@ -719,6 +722,7 @@ impl<'a> Gen<'a> {
             local_tys: Vec::new(),
             local_mut: Vec::new(),
             local_unread: Vec::new(),
+            secret_params: Vec::new(),
             nonneg: Vec::new(),
             float_bounds: HashMap::new(),
             int_bounds: HashMap::new(),
