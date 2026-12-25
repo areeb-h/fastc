@@ -14,7 +14,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="../assets/docs.css?v=a607710fc6ec">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=74cf743fc6dc" defer></script>
+<script src="../assets/docs.js?v=f207694a5987" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -124,7 +124,7 @@ dark</code></pre></div></div>
 <h2 id="field-rules"><a class="anchor" href="#field-rules" aria-hidden="true" tabindex="-1">#</a>Field rules</h2>
 <div class="feats" aria-label="Status in fastc capabilities --json"><span class="feat"><span class="badge experimental sm">Experimental</span><code>field_rules</code></span></div>
 <p>Experimental (ADR 0061):</p>
-<ul><li><code>visible: [email: owner_or_admin]</code> names a function per field, <code>fn(v: Viewer) -&gt; bool</code> or <code>fn(v: Viewer, u: UserView) -&gt; bool</code>. Such a type is sent as <code>json(200, view, viewer: v)</code> or <code>encode(view, viewer: v)</code>; a refused field is left out.</li><li><code>writable: [role: admin]</code> on a request body's type answers 403 when the body sets <code>role</code> and the rule refuses the handler's state; outside a route, <code>decode(text, viewer: v)</code> fails with std.json's <code>NotWritable(field)</code>.</li></ul>
+<ul><li><code>visible: [email: owner_or_admin]</code> names a function per field, <code>fn(v: Viewer) -&gt; bool</code> or <code>fn(v: Viewer, u: UserView) -&gt; bool</code>. Such a type is sent as <code>json(200, view, viewer: v)</code> or <code>encode(view, viewer: v)</code>; a refused field is left out. Spreading it into another type, <code>Row(...view)</code>, is refused when that type has no rule for the field; writing the field out, <code>email: view.email</code>, shows it on purpose.</li><li><code>writable: [role: admin]</code> on a request body's type answers 403 when the body sets <code>role</code> and the rule refuses the handler's state; outside a route, <code>decode(text, viewer: v)</code> fails with std.json's <code>NotWritable(field)</code>.</li></ul>
 <h2 id="checked-decoding"><a class="anchor" href="#checked-decoding" aria-hidden="true" tabindex="-1">#</a>Checked decoding</h2>
 <div class="example"><div class="code" data-lang="fastc"><div class="code-head"><span class="code-title">json_check.fc</span><span class="verified" title="Checked by the docs build with fastc 0.2.14">checked · run</span><a class="dl" href="../examples/guides/json_check.fc" download aria-label="Download json_check.fc">Download</a></div><pre tabindex="0"><code><span class="kw">import</span> std.json.{encode, decode, encode_only, <span class="ty">JsonError</span>, <span class="ty">Refusal</span>}
 
