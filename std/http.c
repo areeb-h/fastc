@@ -131,13 +131,15 @@ static inline __attribute__((unused)) bool fastc_http_ows(unsigned char b) {
     return b == ' ' || b == '\t';
 }
 
-/* Whether the first Connection header asks to close: HTTP/1.0 closes
- * unless it lists keep-alive, HTTP/1.1 closes when it lists close. */
+/* Whether the Connection headers ask to close: HTTP/1.0 closes unless
+ * keep-alive is listed and close isn't; HTTP/1.1 closes when any Connection
+ * header lists close. */
 static inline __attribute__((unused)) bool fastc_http_closes(const unsigned char *d, bool http10) {
+    bool keep_alive = false;
+    bool close = false;
     for (int k = 0; k < fastc_http_req.headers; k++) {
         FastcHttpSpan name = fastc_http_req.piece[3 + 2 * k], value = fastc_http_req.piece[4 + 2 * k];
         if (!fastc_http_is(d + name.start, name.end - name.start, "connection")) continue;
-        bool listed = false;
         size_t at = value.start;
         while (at <= value.end) {
             size_t stop = at;
@@ -145,12 +147,13 @@ static inline __attribute__((unused)) bool fastc_http_closes(const unsigned char
             size_t a = at, b = stop;
             while (a < b && fastc_http_ows(d[a])) a++;
             while (b > a && fastc_http_ows(d[b - 1])) b--;
-            if (http10 ? fastc_http_is(d + a, b - a, "keep-alive") : fastc_http_is(d + a, b - a, "close")) listed = true;
+            if (fastc_http_is(d + a, b - a, "close")) close = true;
+            if (fastc_http_is(d + a, b - a, "keep-alive")) keep_alive = true;
             at = stop + 1;
         }
-        return http10 ? !listed : listed;
     }
-    return http10;
+    if (close) return true;
+    return http10 ? !keep_alive : false;
 }
 
 /* Whether each worker has started reading requests, in memory the
@@ -256,12 +259,18 @@ static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, 
         at = stop + 2;
     }
     /* The body's length from Content-Length; Transfer-Encoding isn't
-     * supported, and with a Content-Length too it is refused outright. */
+     * supported, and with a Content-Length too it is refused outright.
+     * Multiple Host headers are refused (RFC 9112 section 3.2). */
     int64_t length = -1;
+    bool seen_host = false;
     for (int k = 0; k < fastc_http_req.headers; k++) {
         FastcHttpSpan name = fastc_http_req.piece[3 + 2 * k], value = fastc_http_req.piece[4 + 2 * k];
         const unsigned char *nm = d + name.start;
         size_t nl = name.end - name.start, vl = value.end - value.start;
+        if (fastc_http_is(nm, nl, "host")) {
+            if (seen_host) return -400;
+            seen_host = true;
+        }
         if (fastc_http_is(nm, nl, "transfer-encoding")) {
             for (int j = 0; j < fastc_http_req.headers; j++) {
                 FastcHttpSpan other = fastc_http_req.piece[3 + 2 * j];

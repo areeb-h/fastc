@@ -224,7 +224,11 @@ impl Checker<'_> {
         if asserted {
             cx.must_fail = None;
         }
-        let want = expected.map(|t| Ty::Opt(Box::new(t.clone())));
+        let want = if matches!(value.kind, ExprKind::Transaction { .. }) {
+            expected.cloned()
+        } else {
+            expected.map(|t| Ty::Opt(Box::new(t.clone())))
+        };
         let v = self.expr_any(cx, value, want.as_ref());
         self.check_caught_statement(cx, value, &v.ty);
         let (ok, err) = match &v.ty {
@@ -251,6 +255,10 @@ impl Checker<'_> {
                 (Ty::Error, None)
             }
         };
+        let result_ty = match expected {
+            Some(exp @ Ty::Opt(inner)) if matches!(v.ty, Ty::Fail(..)) && **inner == ok => exp.clone(),
+            _ => ok.clone(),
+        };
         cx.scopes.push(Vec::new());
         let bound = match (bind, &err) {
             (Some((n, s)), Some(e)) => Some(self.declare(cx, n, *s, e.clone(), LocalKind::Caught, false)),
@@ -273,14 +281,14 @@ impl Checker<'_> {
             // leaves, the expression gives nothing or the whole is a
             // statement, whose value nothing reads; otherwise its last
             // line is the value, in the block's scope.
-            Handler::Block(b) if matching::leaves(b) || ok == Ty::Unit || statement => Some(HHandler::Block(self.block(cx, b), None)),
+            Handler::Block(b) if matching::leaves(b) || result_ty == Ty::Unit || statement => Some(HHandler::Block(self.block(cx, b), None)),
             Handler::Block(b) => match matching::block_value(b) {
                 Some(e) => {
                     cx.scopes.push(Vec::new());
                     let n = b.stmts.len() - 1;
                     let stmts = b.stmts[..n].iter().filter_map(|s| self.stmt(cx, s)).collect();
-                    let v = self.expr(cx, e, Some(&ok));
-                    let v = self.fit(v, &ok, e.span, || "`catch` gives the value the expression would have".into());
+                    let v = self.expr(cx, e, Some(&result_ty));
+                    let v = self.fit(v, &result_ty, e.span, || "`catch` gives the value the expression would have".into());
                     self.pop_scope(cx);
                     let end_line = self.line(Span::new(b.span.end as usize - 1, b.span.end as usize));
                     Some(HHandler::Block(HBlock { stmts, end_line }, Some(Box::new(v))))
@@ -289,7 +297,7 @@ impl Checker<'_> {
                     let end = Span::new(b.span.end as usize - 1, b.span.end as usize);
                     self.err(
                         end,
-                        format!("this `catch` block ends without a value; it must give {} or leave", ok.name()),
+                        format!("this `catch` block ends without a value; it must give {} or leave", result_ty.name()),
                         "end it with the value the expression takes, or leave with `return`, `fail`, `break` or `continue`",
                     );
                     self.block(cx, b);
@@ -302,7 +310,7 @@ impl Checker<'_> {
             }
             Handler::Value(e) => {
                 let before = self.diags.len();
-                let h = self.expr(cx, e, Some(&ok));
+                let h = self.expr(cx, e, Some(&result_ty));
                 // In an `if`, `while`, `for` or `match` head, `catch e {`
                 // is the value `e`, then the body (ADR 0082): say so when
                 // `e` was meant as the error's name.
@@ -324,20 +332,20 @@ impl Checker<'_> {
                 // `f() catch Item(…).name`: the fallback is all of it, so a
                 // field read meant for the result needs parentheses.
                 if let (ExprKind::Field { name, .. }, HExprKind::Field(base, _)) = (&e.kind, &h.kind) {
-                    if base.ty == ok && h.ty != ok && !h.ty.has_error() {
-                        self.err(e.span, format!("expected {}, found {} (`catch` gives the value the expression would have)", ok.name(), h.ty.name()),
+                    if base.ty == result_ty && h.ty != result_ty && !h.ty.has_error() {
+                        self.err(e.span, format!("expected {}, found {} (`catch` gives the value the expression would have)", result_ty.name(), h.ty.name()),
                             format!("the fallback is everything after `catch`, `.{name}` included: to read `.{name}` of the result, write `(… catch fallback).{name}`"));
                         self.pop_scope(cx);
                         return (HExprKind::Int(0), Ty::Error);
                     }
                 }
-                let h = self.fit(h, &ok, e.span, || "`catch` gives the value the expression would have".into());
+                let h = self.fit(h, &result_ty, e.span, || "`catch` gives the value the expression would have".into());
                 Some(HHandler::Value(h))
             }
         };
         self.pop_scope(cx);
         match h {
-            Some(h) if !ok.has_error() => (HExprKind::Catch { value: Box::new(v), bind: bound, handler: Box::new(h) }, ok),
+            Some(h) if !result_ty.has_error() => (HExprKind::Catch { value: Box::new(v), bind: bound, handler: Box::new(h) }, result_ty),
             _ => (HExprKind::Int(0), Ty::Error),
         }
     }

@@ -120,3 +120,23 @@ fn docs_logs_lists_every_event_without_running() {
     assert!(!String::from_utf8_lossy(&c.stdout).contains("fastc_log"), "a program without std.log carries none of it");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn log_table_preserves_fastc_prelude_for_par_and_linked_std_modules() {
+    let dir = scratch("log-par-sqlite");
+    std::fs::write(dir.join("fastc.toml"), "[package]\nname = \"app\"\n\n[log]\nlevel = \"info\"\nformat = \"json\"\n").unwrap();
+    std::fs::write(
+        dir.join("main.fc"),
+        "import std.log\nimport std.par\nimport std.sqlite.{open, one}\nimport std.sql.{SqlError}\n\n\
+         fn main() fails SqlError {\n    db = open(\":memory:\")?\n    n: int = one(db, sql { SELECT 40 })?\n    \
+         s = par.sum([n, 2], threads: 2)\n    log.info(\"sum {s}\", event: \"app.sum\")\n    print(s)\n}\n",
+    ).unwrap();
+    let built = fastc(&dir, &["build", "-o", "app"]);
+    assert!(built.status.success(), "build failed with [log] + std.par + std.sqlite:\n{}", String::from_utf8_lossy(&built.stderr));
+    let out = Command::new(dir.join("app")).env("FASTC_PAR_CUTOFF", "0").output().unwrap();
+    assert!(out.status.success(), "run failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "42\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("\"event\":\"app.sum\""));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+

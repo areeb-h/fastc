@@ -1368,7 +1368,7 @@ builtin fn route_pass[T, E](
 
 # Routes refusing with 403 the requests whose state fails `rule`, like
 # `.allow(v => v.can(ManageUsers))` after a guard made the state.
-export fn allow[S, E](
+export builtin fn allow[S, E](
     routes: [Route[S, E]],
     rule: fn(S) -> bool
 ) -> [Route[S, E]] = routes.map(r => r with (rules: joined_all(r.rules, [rule])))

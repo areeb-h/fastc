@@ -236,8 +236,8 @@ impl Checker<'_> {
                     return Some(entries);
                 }
                 // These keep the routes, methods and paths as they are:
-                // `same_origin` and `cors` change only how they're answered.
-                if [Known::Through, Known::Flatten, Known::SameOrigin, Known::Cors].iter().any(|&k| self.is_known(target, k)) {
+                // `allow`, `same_origin` and `cors` change only how they're answered.
+                if [Known::Through, Known::Allow, Known::Flatten, Known::SameOrigin, Known::Cors].iter().any(|&k| self.is_known(target, k)) {
                     return self.table_in(fns, scope, args.first()?, known, calls);
                 }
                 self.function_table(fns, scope, target, args, known, calls)

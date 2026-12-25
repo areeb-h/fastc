@@ -181,8 +181,11 @@ impl Gen<'_> {
         match &result {
             Some(r) => {
                 self.line("} else {");
-                let ok = match &value.ty {
-                    Ty::Opt(_) => self.retain_if_needed(ty, &format!("({}).v", v.c)),
+                let ok = match (&value.ty, ty) {
+                    (Ty::Opt(_), _) => self.retain_if_needed(ty, &format!("({}).v", v.c)),
+                    (Ty::Fail(inner, _), Ty::Opt(opt_inner)) if inner == opt_inner => {
+                        self.opt_some(ty, &format!("{}.u.ok", v.c))
+                    }
                     _ => format!("{}.u.ok", v.c),
                 };
                 self.line(format!("    {r} = {ok};"));

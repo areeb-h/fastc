@@ -27,8 +27,13 @@ impl Checker<'_> {
                 if order(name) == ByteOrder::Le {
                     return true;
                 }
+                let example = match name {
+                    "push_be" => "write a big-endian format's fields one at a time: `data.push_be(value)`",
+                    "write_be" => "write a big-endian format's fields one at a time: `data.write_be(at, value)`",
+                    _ => "read a big-endian format's fields one at a time: `data.read_be(u32, at)`",
+                };
                 (format!("a `{}`'s bytes are little-endian, so `.{name}()` can't read or write it", t.name()),
-                    format!("read a big-endian format's fields one at a time: `data.{name}(u32, at)`"))
+                    example.to_string())
             }
             Ty::Record(_) => (format!("`{}` has no layout, so it has no bytes to read or write", t.name()),
                 format!("add `layout(c)` or `layout(packed)` to `{}`", t.name())),

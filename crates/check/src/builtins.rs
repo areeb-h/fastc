@@ -16,7 +16,7 @@ pub(crate) enum Known {
     NodeHas, ArrayJson, OptionalJson, MapJson, PresentJson, ArrayJsonFor, OptionalJsonFor,
     MapJsonFor, PresentJsonFor, ArrayOnlyJson, OptionalOnlyJson, ArrayOnlyJsonFor,
     OptionalOnlyJsonFor, PresentMembersJson, MembersJson, NodeI8, NodeI16, NodeI32, NodeByte,
-    NodeU16, NodeU32, NodeU64, Json, ReadJson, JsonFor, Through, RouteThrough, RouteValue,
+    NodeU16, NodeU32, NodeU64, Json, ReadJson, JsonFor, Through, Allow, RouteThrough, RouteValue,
     RouteUnit, Cookie, Cors, SameOrigin, Denied, FileUnder, RoutePath, RouteBody, RouteBytes, RouteText,
     RoutePass, RouteJson, RouteJsonFor, RouteDone, RouteNoCookie, RouteNoBearer, RouteNoHeader,
     Mount, Flatten, RoutePathInt, RouteHeader, RouteCookie, RouteBearer, RouteQueryInts,
@@ -53,7 +53,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 222] = [
+const FUNCTIONS: [Entry; 223] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -146,6 +146,7 @@ const FUNCTIONS: [Entry; 222] = [
     Entry(Known::ActionReadFor, "action", "read_for", 4, Std),
     Entry(Known::JsonFor, "http", "json_for", 4, Std),
     Entry(Known::Through, "http", "through", 2, Std),
+    Entry(Known::Allow, "http", "allow", 2, Std),
     Entry(Known::RouteThrough, "http", "route_through", 5, Std),
     Entry(Known::RouteValue, "http", "route_value", 4, Std),
     Entry(Known::RouteUnit, "http", "route_unit", 4, Std),

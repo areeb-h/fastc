@@ -150,11 +150,10 @@ pub struct EmitOptions {
     pub force_resumable: ForceResumable,
 }
 
-/// The headers and std shims, after the project's std.log defaults when
-/// a shim may read them.
+/// The `// fastc-*` driver directives, then the project's std.log defaults
+/// when a shim may read them, then the headers and std shims.
 fn prelude(prog: &HProgram, options: EmitOptions) -> String {
-    let defaults = if prog.shims.is_empty() { "" } else { options.log_defaults };
-    format!("{defaults}{}", extern_call::extern_prelude(prog))
+    extern_call::extern_prelude(prog, options.log_defaults)
 }
 
 pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) -> String {

@@ -159,7 +159,7 @@ pub(crate) fn handle_defs(prog: &HProgram) -> String {
 ///   constant, and one `// fastc-drop: close handle header path:line` per
 ///   handle, so a failed compile can be reported at the declaration;
 /// - each header once.
-pub(crate) fn extern_prelude(prog: &HProgram) -> String {
+pub(crate) fn extern_prelude(prog: &HProgram, log_defaults: &str) -> String {
     let mut out = String::new();
     // std.par's runtime (ADR 0117): the driver compiles the runtime with
     // FC_PAR and links its pool for this program only.
@@ -170,6 +170,9 @@ pub(crate) fn extern_prelude(prog: &HProgram) -> String {
         out.push_str(&format!("// fastc-link: {lib}\n"));
     }
     if prog.externs.is_empty() && prog.handles.is_empty() {
+        if !prog.shims.is_empty() {
+            out.push_str(log_defaults);
+        }
         return out;
     }
     for e in &prog.externs {
@@ -177,6 +180,9 @@ pub(crate) fn extern_prelude(prog: &HProgram) -> String {
     }
     for h in &prog.handles {
         out.push_str(&format!("// fastc-drop: {} {} {} {}:{}\n", h.drop, h.name, h.header, h.path, h.line));
+    }
+    if !prog.shims.is_empty() {
+        out.push_str(log_defaults);
     }
     let mut headers: Vec<&str> = prog.externs.iter().map(|e| e.header.as_str())
         .chain(prog.handles.iter().map(|h| h.header.as_str())).collect();

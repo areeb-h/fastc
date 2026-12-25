@@ -44,24 +44,32 @@ export fn key_text(key: Secret[[byte]]) -> str = base64(key.reveal(), url: true)
 # signed too, so a value signed for one can't be used for another. For
 # session cookies and links. It isn't encrypted: anyone can read the value.
 export fn sign(key: Secret[[byte]], value: str, purpose: str, lasts: int) -> str {
-    body = "{base64(value.bytes(), url: true)}.{now() + lasts}"
+    now_s = now()
+    max_int = 9223372036854775807
+    min_int = -max_int - 1
+    expires = if lasts > 0 and now_s > max_int - lasts then max_int else if lasts < 0 and now_s < min_int - lasts then min_int else now_s + lasts
+    body = "{base64(value.bytes(), url: true)}.{expires}"
     "{body}.{mac(key, purpose, body)}"
 }
 
 # The value `sign` signed with `key` for `purpose`, or none when it was
 # changed, signed with another key or for another purpose, or has expired.
 export fn unsign(key: Secret[[byte]], signed: str, purpose: str) -> str? {
-    parts = signed.split(".")
-    if parts.count() != 3 or not same(mac(key, purpose, "{parts[0]}.{parts[1]}"), parts[2]) {
-        return none
-    }
-    expires = parts[1].to_int() catch 0
-    if expires <= now() {
-        return none
-    }
-    if let bytes = unbase64(parts[0], url: true) {
-        text = bytes.to_str() catch return none
-        return text
+    if let p1 = signed.split_once(".") {
+        if let p2 = p1.1.split_once(".") {
+            sig = p2.1
+            if sig.byte_count() != 43 or sig.contains(".") or not same(mac(key, purpose, "{p1.0}.{p2.0}"), sig) {
+                return none
+            }
+            expires = p2.0.to_int() catch 0
+            if expires <= now() {
+                return none
+            }
+            if let bytes = unbase64(p1.0, url: true) {
+                text = bytes.to_str() catch return none
+                return text
+            }
+        }
     }
     none
 }
