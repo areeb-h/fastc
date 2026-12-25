@@ -617,7 +617,9 @@ so section 9's rule refused it when `a`'s type isn't `Log`, one with
 `test` block the message goes to who runs the tests, on data the test
 made, so there the value's own type decides: a `str` or an `int` read
 out of such a record is shown, a `Secret` or another value that isn't
-`Log` is refused as before. In every other function, an `assert` there
+`Log` is refused as before, and so is a part of a type declared
+`without(Log)`: CI keeps test output, and that type's author said it
+holds what no log may. In every other function, an `assert` there
 included, the rule is unchanged, and the help names the panic or
 `assert`. Test: `assert_reads_parts_of_records_left_out_of_logs` in
 `crates/cli/tests/testing.rs`. A function is a test's by where it was

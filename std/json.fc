@@ -1059,7 +1059,7 @@ builtin fn node_int(n: Node) -> int fails JsonError {
     if text.contains(".") or text.contains("e") or text.contains("E") {
         fail bad(n, "expected an integer, found {text}")
     }
-    text.to_int() catch fail bad(n, "{text} is out of range")
+    text.to_int() catch fail bad(n, "{short(text)} is out of range")
 }
 
 fn node_ranged(n: Node, low: int, high: int) -> int fails JsonError {
@@ -1105,7 +1105,7 @@ builtin fn node_u64(n: Node) -> u64 fails JsonError {
     for i in 0..text.byte_count() {
         d = (text.byte_at(i) - '0').to(u64)
         if v > 1844674407370955161 or (v == 1844674407370955161 and d > 5) {
-            fail bad(n, "{text} is out of range")
+            fail bad(n, "{short(text)} is out of range")
         }
         v = v * 10 + d
     }
@@ -1135,9 +1135,9 @@ builtin fn node_float(n: Node) -> float fails JsonError {
         _ => {}
     }
     text = node_number(n, "a number")?
-    v = text.to_float() catch fail bad(n, "{text} is out of range")
+    v = text.to_float() catch fail bad(n, "{short(text)} is out of range")
     if not finite(v) {
-        fail bad(n, "{text} is out of range")
+        fail bad(n, "{short(text)} is out of range")
     }
     v
 }
@@ -1163,7 +1163,7 @@ builtin fn node_exact[T](
     scale: int
 ) -> T fails JsonError = value catch fail bad(
     n,
-    "{node_number_text(n)} isn't exactly a decimal[{digits}, {scale}]"
+    "{short(node_number_text(n))} isn't exactly a decimal[{digits}, {scale}]"
 )
 
 fn node_number_text(n: Node) -> str = match n.value {
@@ -1381,6 +1381,27 @@ builtin fn node_variant[T: Decode](n: Node, name: str) -> T fails JsonError {
     )
 }
 
+# Text a client sent, for an error: its start when it is long, so an
+# answer isn't as long as what it refuses.
+fn short(text: str) -> str {
+    if text.byte_count() <= 64 {
+        return text
+    }
+    head = text.bytes()[..64]
+    # A character cut in two is left out.
+    for n in 0..4 {
+        if let kept = whole_text(head[..64 - n]) {
+            return "{kept}…"
+        }
+    }
+    "…"
+}
+
+fn whole_text(b: [byte]) -> str? {
+    text = b.to_str() catch return none
+    text
+}
+
 # A form value in an error: quoted, or said to be empty, as a blank input
 # sends it.
-fn found(text: str) -> str = if text == "" then "an empty value" else "`{text}`"
+fn found(text: str) -> str = if text == "" then "an empty value" else "`{short(text)}`"

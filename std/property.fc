@@ -48,8 +48,12 @@ export fn skipped() -> bool = not fastc_property_completed()
 export fn replaying() -> bool = fastc_property_only() >= 0
 
 # The end of a property's inputs: a failure when it skipped so many that
-# it checked almost nothing.
+# it checked almost nothing, or when the one to replay isn't among them,
+# so none ran.
 export fn finish(skipped: int, count: int) {
+    if fastc_property_only() >= count {
+        panic("there is no input {fastc_property_only()} to replay: this test has {count}, numbered from 0")
+    }
     if fastc_property_only() < 0 and skipped * 10 > count * 9 {
         panic("most inputs were skipped ({skipped} of {count}): generate fewer that don't apply")
     }

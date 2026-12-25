@@ -1,6 +1,7 @@
 /* The std.http shim (ADR 0046; ADR 0042, section 8): the C library's
  * clock, for timeouts and the Date header, and the worker processes of
  * serve_workers (ADR 0048). */
+#include <ctype.h>
 #include <errno.h>
 #include <sched.h>
 #include <signal.h>
@@ -129,6 +130,32 @@ static inline __attribute__((unused)) bool fastc_http_is_n(const unsigned char *
 
 static inline __attribute__((unused)) bool fastc_http_ows(unsigned char b) {
     return b == ' ' || b == '\t';
+}
+
+/* Whether `p[0..n)` can be a Host (RFC 9110 section 7.2): a name or an
+ * address, an IPv6 one in brackets, then `:` and a port perhaps. Empty
+ * is allowed, for a target without a host. */
+static inline __attribute__((unused)) bool fastc_http_host(const unsigned char *p, size_t n) {
+    size_t i = 0;
+    if (n > 0 && p[0] == '[') {
+        for (i = 1; i < n && p[i] != ']'; i++)
+            if (!isxdigit(p[i]) && p[i] != ':' && p[i] != '.') return false;
+        if (i >= n || i == 1) return false;
+        i++;
+    } else {
+        for (; i < n && p[i] != ':'; i++) {
+            if (p[i] == '%') {
+                if (n - i < 3 || !isxdigit(p[i + 1]) || !isxdigit(p[i + 2])) return false;
+                i += 2;
+            } else if (p[i] >= 128 || !(isalnum(p[i]) || strchr("-._~!$&'()*+,;=", p[i]))) {
+                return false;
+            }
+        }
+    }
+    if (i < n && p[i++] != ':') return false;
+    for (; i < n; i++)
+        if (p[i] < '0' || p[i] > '9') return false;
+    return true;
 }
 
 /* Whether the connection closes after this request (RFC 9112 section
@@ -274,7 +301,7 @@ static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, 
         }
         /* One Host, in HTTP/1.1 always (RFC 9112 section 3.2): with two,
          * a proxy and this server may each believe another one. */
-        if (fastc_http_is(nm, nl, "host") && ++hosts > 1) return -400;
+        if (fastc_http_is(nm, nl, "host") && (++hosts > 1 || !fastc_http_host(d + value.start, vl))) return -400;
         if (fastc_http_is(nm, nl, "content-length")) {
             if (vl == 0 || vl > 18) return -400;
             int64_t v = 0;

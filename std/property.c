@@ -17,8 +17,8 @@
 #define FASTC_PROPERTY_DEPTH 4
 
 static uint64_t fastc_property_state[4] __attribute__((unused));
-/* How many elements and characters one input holds in all: what bounds
- * a type that branches many times over, like a record of four arrays of
+/* How many elements, characters and containers one input holds in all,
+ * after which containers are made empty: what bounds a type that branches many times over, like a record of four arrays of
  * itself, whose size the depth alone doesn't. */
 #define FASTC_PROPERTY_ELEMENTS 5000
 static int64_t fastc_property_left __attribute__((unused));
@@ -163,6 +163,8 @@ static inline __attribute__((unused)) int64_t fastc_property_len(void) {
  * more nesting; every call is matched by fastc_property_leave. */
 static inline __attribute__((unused)) _Bool fastc_property_enter(void) {
     fastc_property_depth++;
+    if (fastc_property_left <= 0) return 0;
+    fastc_property_left--;
     return fastc_property_depth <= FASTC_PROPERTY_DEPTH;
 }
 
@@ -174,7 +176,7 @@ static inline __attribute__((unused)) void fastc_property_leave(void) {
  * `base`, a variant that doesn't hold the sum again, once values nest as
  * deep as they may, so a recursive type ends. */
 static inline __attribute__((unused)) int64_t fastc_property_variant(int64_t count, int64_t base) {
-    if (fastc_property_depth > FASTC_PROPERTY_DEPTH) return base;
+    if (fastc_property_depth > FASTC_PROPERTY_DEPTH || fastc_property_left <= 0) return base;
     return fastc_property_draw(0, count - 1);
 }
 

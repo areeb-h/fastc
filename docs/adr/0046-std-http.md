@@ -68,7 +68,7 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
     header's colon, or a request line that isn't `METHOD target
     HTTP/1.1` or `HTTP/1.0` gives 400.
   - Since 2026-12-25: HTTP/1.1 without a `Host` header, and two `Host`
-    headers in either version, give 400 (RFC 9112 section 3.2); several
+    headers in either version or one that isn't a host and port, give 400 (RFC 9112 section 3.2); several
     `Connection` headers are read as one list, where `close` wins.
   - A body is read only from `Content-Length`. `Transfer-Encoding` gives
     501, so chunked request bodies aren't supported in v1. Both headers

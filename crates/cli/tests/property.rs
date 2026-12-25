@@ -167,6 +167,9 @@ fn types_that_branch_many_times_end_in_time() {
     f.write("wide.fc", "type N(a: [N], b: [N], v: decimal[38, 38], c: [N], d: [N])\n\ntest \"four\" (n: N) {\n    assert n == n\n}\n");
     let (code, out, err) = f.fastc(".", &["test", "wide.fc"]);
     assert_eq!(code, 0, "{out}{err}");
+    f.write("wider.fc", "type W(a: [W], b: [W], c: [W], d: [W], e: [W], f: [W], g: [W], h: [W], i: [W], j: [W], k: [W], l: [W], m: [W], n: [W], o: [W], p: [W])\n\ntest \"sixteen\" (w: W) {\n    assert w == w\n}\n");
+    let (code, out, err) = f.fastc(".", &["test", "wider.fc", "--inputs", "300"]);
+    assert_eq!(code, 0, "{out}{err}");
 }
 
 #[test]

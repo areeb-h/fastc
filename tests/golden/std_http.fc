@@ -66,6 +66,29 @@ fn main() {
     print(verdict("GET / HTTP/1.0\r\n\r\n"))
     print(verdict("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n"))
     print(verdict("GET / HTTP/1.1\r\nHost: a\r\nhost: a\r\n\r\n"))
+    # And one that can be a host.
+    hosts = [
+        "",
+        "a.test:80",
+        "a.test:",
+        "127.0.0.1:8080",
+        "[::1]:443",
+        "x%20y",
+        "a/b",
+        "u@a",
+        "a b",
+        "a:b",
+        "[::1",
+        "[]",
+        "[::1]x",
+        "a%2",
+        "é"
+    ]
+    print(hosts.map(h => match parse("GET / HTTP/1.1\r\nHost: {h}\r\n\r\n".bytes()) {
+        Complete(_, _) => "{h} ok"
+        Invalid(status) => "{h} {status}"
+        _ => "{h} incomplete"
+    }))
     bad: [byte] = [71, 69, 84, 32, 47, 255, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10, 13, 10]
     print(match parse(bad) {
         Invalid(status) => "invalid {status}"

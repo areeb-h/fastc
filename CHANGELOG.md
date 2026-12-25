@@ -5,8 +5,9 @@
 ### Security
 
 - std.http refuses an HTTP/1.1 request without a `Host` header, and any
-  request with two (400, RFC 9112 section 3.2): a proxy in front and the
-  program could each act on another host.
+  request with two or with one that can't be a host, like `a/b@c` (400,
+  RFC 9112 section 3.2): a proxy in front and the program could each act
+  on another host.
 - std.auth's `unsign` cuts what it is given in at most three parts; text
   of many dots made a string for each before it was refused.
 
@@ -49,8 +50,11 @@
 - A decimal compares with an integer variable (`price * qty > qty`), and
   an integer or negative literal is read where an optional decimal is
   expected.
-- A property test's input holds at most 5,000 elements and characters, so
-  a type that holds many arrays of itself no longer runs out of time.
+- A property test's input holds at most 5,000 elements, characters and
+  containers, so a type that holds many arrays of itself no longer runs
+  out of time.
+- std.json's errors show at most 64 bytes of a value they refuse; a 400
+  could be as long as the number sent.
 - `routes.allow(rule)` no longer hides a table from `openapi`, `fastc docs
   --openapi` and the check for routes that clash: the document lists the
   route with its 403, and two routes for one method and path behind

@@ -34,7 +34,10 @@
     branches as it nests could take longer than the timeout;
   - (2026-12-25, a second review) an input holds at most 5,000 elements
     and characters in all, since a record of four arrays of itself still
-    passed the timeout;
+    passed the timeout; (third review) containers count too, as a record
+    of sixteen arrays of itself holds mostly empty ones, and
+    `FASTC_PROPERTY_INPUT` past the last input fails rather than running
+    none;
   - the input count is held to `--inputs`' limit in C too.
 - **P2:** shrinking, then crashes and timeouts shrunk like panics.
 

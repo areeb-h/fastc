@@ -13,7 +13,8 @@ fn read(text: str) -> str {
 fn main() {
     print(read("""{"v": 1e400}"""))
     print(read("""{"v": -1e400}"""))
-    print(read("{{\"v\": 1{"0".repeat(400)}}}").byte_count() > 400)
+    # A long one is shown by its start.
+    print(read("{{\"v\": 1{"0".repeat(400)}}}"))
     print(
         read("""{"v": 1.7976931348623157e308}"""),
         read("""{"v": 1e-400}"""),

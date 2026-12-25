@@ -692,6 +692,9 @@ fn assert_reads_parts_of_records_left_out_of_logs() {
     assert!(!ok && text.contains("left:  5") && text.contains("right: 6"), "{text}");
     let (ok, text) = run("test \"key\" {\n    k = K(new_key())\n    panic(\"{k.key}\")\n}\n");
     assert!(!ok && text.contains("isn't written in logs"), "{text}");
+    // Test output is kept by CI: a type that says it stays out of logs does.
+    let (ok, text) = run("type Pw(value: str) without(Log)\n\ntest \"declared\" {\n    p = Pw(\"hunter2\")\n    assert p.value == \"zz\"\n}\n");
+    assert!(!ok && text.contains("Pw is declared `without(Log)`") && !text.contains("left:"), "{text}");
     let (ok, text) = run("fn __test_7(a: A) {\n    assert a.balance == 5\n}\n\ntest \"named like one\" {\n    __test_7(A(1, 5))\n}\n");
     assert!(!ok && text.contains("takes nothing out of it"), "{text}");
     let (ok, text) = run("fn check(a: A) {\n    assert a.balance == 5\n}\n\ntest \"outside\" {\n    check(A(1, 5))\n}\n");

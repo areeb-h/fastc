@@ -154,6 +154,20 @@ impl Checker<'_> {
         true
     }
 
+    /// Whether field path `h` passes through a type declared `without(Log)`.
+    fn reads_unlogged(&mut self, cx: &mut FnCx, h: &Expr) -> bool {
+        let mut at = h;
+        while let ExprKind::Field { base, .. } = &at.kind {
+            if let Ty::Record(r) | Ty::Sum(r) = self.expr(cx, base, None).ty {
+                if self.type_without.get(r.id).is_some_and(|w| w & bound::LOG != 0) {
+                    return true;
+                }
+            }
+            at = base;
+        }
+        false
+    }
+
     /// A `panic` message written out, checked as `checked`: its holes go
     /// to operational diagnostics, so each must be `Log` (section 9).
     pub(crate) fn check_panic_holes(&mut self, cx: &mut FnCx, message: &Expr, checked: &HExpr) {
@@ -168,9 +182,11 @@ impl Checker<'_> {
         });
         // A test's `assert v.balance == 5` names the part it reads, and
         // what it prints goes to who runs the tests: the part's own type
-        // decides. A value that isn't `Log` itself is refused there too.
+        // decides. A value that isn't `Log` itself is refused there too,
+        // and a part of a type declared `without(Log)`: test output is
+        // kept by CI, and its author said it holds what no log may.
         for (h, v) in holes.zip(values) {
-            if cx.test && self.missing_bounds(&v.ty, bound::LOG).is_none() {
+            if cx.test && self.missing_bounds(&v.ty, bound::LOG).is_none() && !self.reads_unlogged(cx, h) {
                 continue;
             }
             let before = self.diags.len();
