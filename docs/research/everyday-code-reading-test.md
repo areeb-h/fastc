@@ -61,6 +61,7 @@ settings = {...defaults, "port": 8080}
 ```fastc
 save(account)
 close(mut account, reason)
+parser.advance()
 ```
 
 **H.** What could go wrong on this line, and what happens in each case?
@@ -82,7 +83,7 @@ written differently?
 | D | 2, 1, 0 | 3, 2, 1 |
 | E | `{"a": 1}`, then `{"a": 2}` | "still empty", or "1 both times" |
 | F | port 8080, host x; `defaults` hasn't changed | "`defaults` changed", or two ports |
-| G | `account`, at the second call only | "`reason` too", or "can't tell" |
+| G | `account`, at the second call only; `parser` may have, as a method can change what is before its dot | "`reason` too"; "`parser` can't have, there is no `mut`" |
 | H | reading fails: the error goes to the caller; not two fields: `none` is returned | one answer for both |
 
 ## Results

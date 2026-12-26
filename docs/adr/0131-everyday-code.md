@@ -155,7 +155,7 @@ In a function's parameters and in `for`, only patterns that always match
 are allowed: `pairs.map((name, age) => …)` is, and `for [a, b] in rows` is
 not, so no element is skipped unseen.
 
-## 2. A range is a value
+## 2. A range is an expression
 
 *From Kotlin, Ruby and Ada.*
 
@@ -190,7 +190,10 @@ Rules, those for `for` and `match` as they behave today:
   10, 8, 6, 4, 2.
 - `in` asks whether the range *gives* that value, as it does for an
   array: `4 in (1..=10).step(2)` is false.
-- A range has no written type yet, so it can't be a field or a parameter.
+- **A range is not a value of a type a program can name.** It can be
+  tested with `in`, looped over, sent through methods and given a name in
+  the same function. It can't be a field, a parameter, an element or a
+  result until it has a type, which is a later decision.
 
 ## 3. Start a map entry where it is changed
 
@@ -396,12 +399,9 @@ Python, Go and Swift don't, and this ADR shouldn't delay them:
 | 4. Spread | shorter, not safer | no |
 | `todo` | only after its trial | one with a function of that name |
 
-The fixes agreed on 2026-12-26 come first. Two of them are needed here:
-`in` must read its left side first (idea 2), and `x += f(x)` must mean
-`x = x + f(x)` (idea 3).
-
-Found on the way, and a defect of its own: a `match` refuses `1` after
-`1`, but accepts `2..=5` after `1..=10`, which can never run.
+The fixes of [ADR 0133](0133-consistency-fixes.md) come first. Two of them
+are needed here: `in` must read its left side first (idea 2), and
+`x += f(x)` must mean `x = x + f(x)` (idea 3).
 
 ## Exit
 

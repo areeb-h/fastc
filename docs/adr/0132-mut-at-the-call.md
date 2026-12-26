@@ -89,8 +89,9 @@ absence would mean nothing.
 2. The next release refuses calls without it.
 3. The ports change with the Rust compiler, in the same batch.
 
-## Open questions
+## Settled by review
 
-1. Is the exception for the value before the dot right?
-2. Should the ports write their state calls as methods, `b.kid_of(hn, i)`,
-   which need no mark? That would shrink the cost, and hide the change.
+- The value before the dot stays unmarked. The reading test checks that
+  people understand the difference; if they don't, this ADR is reopened.
+- The ports are not rewritten into method calls to avoid the word. That
+  would keep the letter of the rule and lose its purpose.
