@@ -1,8 +1,12 @@
 name: Binary distribution
+# Builds the release files on every push to main. A release is published by
+# running this workflow by hand on main with `release_tag`, once `qualify`
+# and `full-gate` pass on that commit; it makes the tag. Pushing a tag
+# publishes nothing. Run by hand without a tag, on any branch, it is a
+# rehearsal: everything but qualify and publish.
 on:
   push:
     branches: [main]
-    tags: ['v*']
     paths: ['crates/**', 'runtime/**', 'std/**', 'Cargo*', 'editors/vscode/**', 'scripts/release-footprint.py', 'scripts/install.sh', '.github/workflows/distribution.yml']
   workflow_dispatch:
     inputs:
@@ -77,10 +81,65 @@ jobs:
         with:
           name: fastc-vscode
           path: dist/
+  # A release is a commit of main, named by its own version, whose checks
+  # all passed: what a pull request had to pass, on the commit itself. It
+  # waits for checks still running.
+  qualify:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: bash scripts/release-qualify.sh "$TAG" "$GITHUB_SHA"
+  full-gate:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.5'
+      - name: Toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --component clippy
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libsqlite3-dev postgresql libpq-dev
+      # The access log cost stage's load generator, checked before it runs.
+      - name: Load generator
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          curl -fsSL -o "$RUNNER_TEMP/tools/oha" https://github.com/hatoo/oha/releases/download/v1.17.0/oha-linux-amd64
+          echo "85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2  $RUNNER_TEMP/tools/oha" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/tools/oha"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      # std_http_workers runs a server as PID 1 (security.yml, boundaries).
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Every stage of the gate
+        run: bash scripts/gate.sh --full
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gate-logs
+          path: target/gate/
+          retention-days: 14
   publish:
     concurrency: fastc-preview-publication
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != '')
-    needs: [linux, vscode]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != ''
+    needs: [linux, vscode, qualify, full-gate]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -106,7 +165,7 @@ jobs:
             dist/fastc-language.vsix
       - env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag || (github.ref == 'refs/heads/main' && 'v0.1.0-preview.1') || github.ref_name }}
+          TAG: ${{ inputs.release_tag }}
         run: |
           # vX.Y.Z is a release (ADR 0070 section 6); vX.Y.Z-preview.N a prerelease.
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]]

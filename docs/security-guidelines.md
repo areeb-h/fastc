@@ -97,6 +97,9 @@ Treat as hostile, and bound in size, depth and count:
   hashes, installed without their install scripts (the VS Code extension's
   `npm ci --ignore-scripts` from `editors/vscode/packaging/`), with a fixed
   toolchain version.
+- A release is published only from a commit of `main` on which every check
+  a pull request must pass has passed (`scripts/release-qualify.sh`) and
+  the release workflow's own full gate has too.
 - Changes to `scripts/install.sh` and the release workflow get a security
   review. The installer must not run binaries it did not verify, and
   installs nothing but the compiler: for the VS Code extension it only
@@ -138,3 +141,18 @@ Treat as hostile, and bound in size, depth and count:
 - `scripts/install.sh`, `.github/workflows/`, release packaging;
 - new concurrency (ADR 0107): shared state, reference counts, thread
   start-up.
+
+The review is done by an AI agent, since the project has one maintainer
+(2026-12-26). It counts only when:
+
+- the reviewer starts fresh: it did not write the change, and is given the
+  change and these guidelines, not the author's conclusion that it is safe;
+- it tries to break the change by building and running programs, and says
+  what it ran and what it did not check;
+- it reviews the commit that merges. A fix made after it is reviewed too,
+  at least as its own diff;
+- its verdict and the reviewed commit are written in the pull request. The
+  details of an unfixed vulnerability are not (section 1).
+
+A review adds to the required checks and never replaces one. It is not an
+independent audit, and no document calls it one.
