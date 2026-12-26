@@ -51,6 +51,7 @@ Held until the owner takes the hold off, in this order:
 | A double-entry ledger package, replay and audit | Rows 9.6 to 9.8 | Not built |
 | Function contracts | ADR 0128 | Proposed |
 | Everyday code: ranges with `in`, the missing array methods, map defaults, patterns with `else`, spread in arrays and maps; `todo` after a trial | [ADR 0131](adr/0131-everyday-code.md) | Proposed; each form passes a reading test before it is built |
+| `mut` written at the call, for an argument the call may change | [ADR 0132](adr/0132-mut-at-the-call.md) | Proposed; breaks programs, so before 1.0 or not at all |
 | Uncertainty and tolerances, and floating-point results that repeat across machines, for science, medicine and aerospace | None yet | Idea; no certification of any kind is claimed |
 | Post-quantum cryptography | None yet | Idea; needs an ADR and an independent review |
 

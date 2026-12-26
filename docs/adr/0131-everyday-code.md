@@ -6,8 +6,8 @@
   idea by idea.
 - **Revised** the same day: after two outside design reviews (`else` for a
   shape that doesn't match, a rule for each edge case), then against the
-  Fastc code in this repository, which removed three forms that code
-  doesn't need and corrected one rule.
+  Fastc code in this repository, by counting and then by rewriting real
+  functions, which removed four forms and corrected two rules.
 - **Builds on:** ADR 0055 (patterns, `with`), ADR 0040 (`catch`),
   ADR 0013 (maps), ADR 0060 (`...` in records), ADR 0067 RI1 (pipelines
   run as one loop), ADR 0128 (contracts, proposed).
@@ -53,8 +53,8 @@ evidence and a high one strong.
 | Count down with `while` | about 30 loops in 14 files | idea 2 |
 | Start an array from others (`mut x = [a]`, then `append`) | about 41 | idea 4 |
 | Check a length, leave, then index | 26 in 13 files | idea 1 |
-| A `match` with one useful arm, the rest leaving | 7 in 6 files | idea 1 |
-| Start a map entry if it is missing | 14 in 10 files, most of them the examples that count or group | idea 3 |
+| A `match` with one useful arm that binds a name, the rest leaving | none; 7 looked like it, and reading them showed otherwise | variants with `else` dropped |
+| Start a map entry if it is missing | 10 in 9 examples and guides; 4 more in one port, where it wouldn't help | idea 3 |
 | Loop over indexes | 104 in 20 files; some need `zip` or `reverse` | methods |
 | A comparison as a `match` arm (`n if n > 5`) | 2 | dropped |
 | `with` inside `with` | 1, and a path wouldn't help it | dropped |
@@ -72,7 +72,7 @@ Kept as it is, and not to be weakened by anything below:
 - **Any function is a method** (as in D and Nim): `"a".shout()`.
 - **Unused names are errors**, so most misspelled ones are too.
 
-## 1. "This shape, or else leave"
+## 1. Take an array apart, or leave
 
 *From Rust's `let else`, Swift's `guard`, Elixir's matching.*
 
@@ -80,7 +80,7 @@ Kept as it is, and not to be weakened by anything below:
 
 ```fastc
 [command, ...rest] = args else return usage()
-Circle(radius) = shape else continue
+[level, service, ms] = line.words() else fail BadLine(line)
 ["Bearer", token] = header.split(" ") else fail Unauthorized
 ```
 
@@ -100,8 +100,7 @@ if f.count() != 6 or f[0] != "" or f[1] != "argon2id" or f[2] != "v=19" {
 
 The names are used on the lines below, not in a nested block, and nothing
 can read them where the shape didn't match. It replaces length checks
-before indexing, a `match` with one useful arm, and Python's unpacking
-that fails while running.
+before indexing, and Python's unpacking that fails while running.
 
 **`catch` and `else` answer different questions**, so each keeps one
 meaning:
@@ -109,12 +108,12 @@ meaning:
 | Word | Asks | Example |
 | --- | --- | --- |
 | `catch` | did this fail, or is it absent? | `user = find(id) catch return` (works today) |
-| `else` | is it another shape than the one I wrote? | `Circle(r) = shape else return` |
+| `else` | is it another shape than the one I wrote? | `[a, b] = parts else return` |
 
 A value that can do both says both, and neither hides the other:
 
 ```fastc
-Circle(radius) = load_shape()? else return none
+[name, port] = read_fields()? else return none
 ```
 
 Rules:
@@ -123,16 +122,18 @@ Rules:
   is bound or assigned, so a pattern that doesn't match changes nothing.
 - Names follow the rule `(a, b) = pair` has today: a new name is declared,
   a `mut` variable of the same type is assigned, and any other name in
-  use is an error. So with `mut radius = 10` above it,
-  `Circle(radius) = shape else continue` assigns `radius`.
+  use is an error.
+- An entry is a name, `_`, a literal, a tuple of these, or one `...`,
+  named or not, at any place.
 - `else` starts on the line where the value ends, as `catch` does. A
   handler too long for the line is a block.
 - What follows `else` must leave: `return`, `fail`, `break`, `continue`,
-  or a block that ends in one. A replacement value isn't allowed; that is
-  what `match` is for.
-- A pattern that may not match needs an `else`. One that always matches,
-  such as a name or `(a, b)`, refuses it, and for a `T?` the help says to
-  write `catch`.
+  or a block that ends in one. `else {` always starts a block. A
+  replacement value isn't allowed; that is what `match` is for.
+- An array pattern needs its `else`. One that always matches, such as a
+  name or `(a, b)`, refuses it, and for a `T?` the help says to write
+  `catch`. For a variant, `Circle(r) = shape` stays refused with the help
+  it has: use `match`.
 - A right side holding its own `catch` or `if … then … else` goes on a
   line before.
 - `x = if c then a else b` and `Point(x, y) = if c then a else b` keep
@@ -140,12 +141,19 @@ Rules:
 - `...rest` is a value like any other, as `xs[1..]` is. The compiler may
   share its storage; no program can tell.
 
-Array patterns work in `match` too, which must cover every length, and
-`if let Circle(radius) = shape { … }` does something only when the shape
-matches. In a function's parameters and in `for`, only patterns that
-always match are allowed: `pairs.map((name, age) => …)` is, and
-`for Circle(r) in shapes` stays refused, as today, so no element is
-skipped unseen.
+Array patterns work in `match` too, which must cover every length:
+
+```fastc
+match import_path {
+    ["std", name] => "std/{name}.fc"
+    ["std", ...] => fail BadStdImport
+    _ => "{folder}/{import_path.join("/")}.fc"
+}
+```
+
+In a function's parameters and in `for`, only patterns that always match
+are allowed: `pairs.map((name, age) => …)` is, and `for [a, b] in rows` is
+not, so no element is skipped unseen.
 
 ## 2. A range is a value
 
@@ -156,7 +164,7 @@ Ranges exist today in `for`, slices and `match`. *Proposed:*
 ```fastc
 if c in '0'..='9' { … }                       # c >= '0' and c <= '9'
 if size not in 1..=64 { … }                   # size < 1 or size > 64
-for i in (0..n).reverse() { … }               # i = n - 1, while i >= 0, i -= 1
+for i in (0..n).reverse() { … }               # from n - 1 down to 0
 squares = (1..=10).map(it * it)
 ```
 
@@ -291,6 +299,8 @@ best = sales.filter(it.approved).max_by(it.amount)
   above zero, and its last chunk may be shorter.
 - Steps join into one loop only under RI1's rule: when no program could
   see a difference in effects, order or failures.
+- A `for` over `xs.reverse()` or `xs.zip(ys)` makes no array. Most loops
+  that count down today only want the elements backwards.
 - `group_by` is settled together with ADR 0064's `group_by` for tables.
 
 ## The ideas together
@@ -319,6 +329,29 @@ fn report(args: [str], sales: [Sale]) -> str {
 No nesting, no value that might be missing, and each way out is on the
 line that causes it: `else` for the wrong shape, `catch` for no answer.
 
+## Real functions, rewritten
+
+Twelve places from the counts above, rewritten on paper. Nothing was
+compiled, since the forms don't exist.
+
+| Place | With the new forms | Better? |
+| --- | --- | --- |
+| `std/auth.fc` `phc` | array pattern: 4 lines to 1, no `f[3]` to `f[5]` | yes |
+| `examples/tour/logs/parse.fc` `parse` | array pattern: 4 lines to 1, no `parts[2]` before `parts[0]` | yes |
+| `compiler/loader_dump.fc` `main` | `[command, ...rest] = words else continue`: 4 lines to 1 | yes |
+| `compiler/symbols_dump.fc`, import paths | `match` on `["std", name]`: nested `if`s to three arms | yes |
+| `std/http.fc` `local_path` | `match` on `['/', '/', ...]` and `['/', ...]`: the rule reads as its comment does | yes |
+| `compiler/check/bodies.fc` `useful_vec` | `[kid_of(b, hn, i), ...q[1..]]`: 2 lines to 1, no `mut` | yes |
+| `compiler/check/decls.fc`, joining forms | `[...a.ps, ...b.ps]`: 3 lines to 1, no `mut` | yes |
+| `compiler/check/frame_graph.fc` | `j not in 0..n` | yes, a little |
+| `compiler/check/bodies.fc` `lookup` | two `while` loops to `for id in scope.reverse()`: 4 lines and both counters gone | yes |
+| `compiler/syntax/modules.fc` `std_name` | already clear | no |
+| `compiler/syntax/symbols.fc`, overloads | it must also know whether the entry was new, which `default:` doesn't say | no |
+| `std/json.fc` `space` | the `match` moves on or leaves, and binds nothing | no |
+
+Two rules came from this: `else {` is always a block, and a loop over
+`reverse()` makes no array.
+
 ## Where the deeper lead is
 
 Short code is the smaller prize. Two proposals already written go where
@@ -339,7 +372,8 @@ Python, Go and Swift don't, and this ADR shouldn't delay them:
 | Comparison patterns, `>= 90 => …` | C# | `n if n >= 90 => …` works, and code hardly uses it |
 | Paths in `with`, `(city.zip: 2)` | F# | one use in 292 files, not helped; `v.city.zip = 2` on a `mut` copy works |
 | `sum_by` | Kotlin | `map(…).sum()` is as short and already one loop |
-| `if let … and …` | Rust | idea 1 covers it |
+| `Circle(r) = shape else …`, `if let Circle(r) = …` | Rust, Swift | no place here needs it, it was the form reviewers found hardest to read, and `match` does it |
+| `if let … and …` | Rust | `match`, or two lines |
 | Open ranges, `90..` | Rust | hard to read; a guard is clear |
 | Tuples with field names | C#, Swift | a one-line `type` does it, with a name |
 | `count_by`, `defaultdict`, `Counter` | Python | idea 3 is one line for each |
@@ -411,9 +445,9 @@ time.
 
 ## Still open
 
-Only people can answer these, in the reading test:
+Only people can answer these, in the [reading test](../research/everyday-code-reading-test.md):
 
-1. Is `Circle(radius) = shape else continue` read as a test, or as an
-   assignment? If as an assignment, `let` in front (as `if let` has it)
-   is the first alternative to try.
+1. Is `[a, b] = parts else return` read as "exactly two", or as "at least
+   two"?
 2. Is it clear that `...rest` may be empty?
+3. Is it clear that `counts[word, default: 0] += 1` stores the entry?
