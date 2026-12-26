@@ -1,0 +1,87 @@
+# ADR 0133: the value of any expression that is a function is called: the
+# function is found first, then the arguments run left to right.
+import std.math
+import std.math.{pow}
+
+type Handler(name: str, run: fn(int) -> int)
+type Table(ops: [fn(int, int) -> int], first: (fn(int) -> int, str))
+type Zero(at: int)
+
+fn add(a: int, b: int) -> int = a + b
+fn double(x: int) -> int = x * 2
+fn multiplier(n: int) -> fn(int) -> int = x => x * n
+fn curry(a: int) -> fn(int) -> fn(int) -> int = b => c => a * 100 + b * 10 + c
+
+fn say(label: str, n: int) -> int {
+    print(label)
+    n
+}
+
+fn pick(fs: [fn(int) -> int], i: int) -> fn(int) -> int {
+    print("pick {i}")
+    fs[i]
+}
+
+fn swap(fs: mut [fn(int) -> int]) -> int {
+    fs[0] = x => x + 1000
+    fs.push(double)
+    7
+}
+
+fn inverse(n: int) -> int fails Zero {
+    if n == 0 {
+        fail Zero(at: 9)
+    }
+    100 // n
+}
+
+fn risky(fs: [fn(int) -> int fails Zero], n: int) -> int fails Zero {
+    fs[0](n)? + 1
+}
+
+fn choose(up: bool) -> (fn(int) -> int)? {
+    if up {
+        return double
+    }
+    none
+}
+
+fn main() {
+    ops = {"add": add, "times": (a: int, b: int) => a * b}
+    print(ops["add"](2, 3), ops["times"](2, 3))
+    key = "times"
+    print(ops[key](4, 5))
+
+    fs = [double, multiplier(5), x => x - 1]
+    print(fs[0](21), fs[1](21), fs[-1](21))
+    i = 1
+    print(fs[i](3), fs[i + 1](3))
+    print(multiplier(10)(5), curry(1)(2)(3))
+    print(pick(fs, say("index", 2))(say("argument", 50)))
+
+    pair = (double, "twice")
+    print(pair.0(4))
+    table = Table(ops: [add], first: pair)
+    j = 0
+    print(table.ops[0](1, 2), table.ops[j](3, 4), table.first.0(8))
+    h = [Handler(name: "h", run: multiplier(3))]
+    print(h[0].run(7), (h[0].run)(7))
+    print((double)(6), (if i == 1 then double else fs[1])(9), ((n: int) => n + 1)(1))
+    grid = [[double], [multiplier(4)]]
+    print(grid[i][0](2), grid[1][j](2))
+    by_pair = {(1, 0): double}
+    print(by_pair[(i, j)](30))
+
+    # The function is held before the arguments run.
+    mut held = [multiplier(2)]
+    print(held[0](swap(held)), held[0](1), held.count())
+
+    print(risky([inverse], 4) catch _e => -1, risky([inverse], 0) catch e => e.at)
+    print((choose(true) catch multiplier(0))(11), (choose(false) catch multiplier(0))(11))
+
+    # A function of a module, wherever a value goes.
+    print([1.0, 4.0].map(math.sqrt), [2.0].map(x => pow(x, 3.0)))
+    root = math.sqrt
+    roots = {"sqrt": math.sqrt, "floor": math.floor}
+    print(root(9.0), roots["floor"](2.5))
+}

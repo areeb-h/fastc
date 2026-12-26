@@ -5,6 +5,8 @@
   "Implementation status". Exit benchmark met 2026-12-18, slices 2 and 3
   deferred (see "Revision, 2026-12-18"). Preview since 2026-12-19
   (ADR 0119, ADR 0070 batch 5).
+- **Revised by:** ADR 0133 section 4 (2026-12-26): a module's function is
+  a value, and the value of any expression can be called.
 - **Date:** 2026-12-06
 
 ## Context

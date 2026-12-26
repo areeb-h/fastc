@@ -1,0 +1,7 @@
+export type Box(f: fn(int) -> int, fs: [fn(int) -> int]) opaque
+export fn make() -> Box = Box(f: x => x + 1, fs: [x => x])
+export fn first[T](xs: [T]) -> T = xs[0]
+export fn bump(x: mut int) -> int {
+    x += 1
+    x
+}

@@ -1,7 +1,9 @@
 # ADR 0133: Four consistency fixes
 
 - **Status:** Accepted 2026-12-26, its rules settled after review the same
-  day. Sections 1 to 3 and the dead range arms are implemented; section 4 is not yet.
+  day. Implemented 2026-12-26. Section 4 was widened the
+  same day at the owner's request: any expression giving a function can be
+  called, `make(1)(2)` included.
 - **Would revise:** the evaluation order in the
   [language spec](../language-spec.md); ADR 0120 section 3 (`+=`);
   `docs/design.md` ("`x == none` is a compile error"); ADR 0008 (what can
@@ -101,12 +103,25 @@ What is refused for a local function stays refused, with its own help: a
 generic one, one that changes a `mut` parameter, and one that can fail
 where that isn't accepted.
 
-**And calling one held in a collection:** `ops["add"](2, 3)`, `fs[0](x)`
-and `pair.0(x)`. The function is found first, then the arguments run left
-to right, then it is called. The `(` must be on the same line.
+**And calling the value of any expression that gives a function:**
+`ops["add"](2, 3)`, `fs[0](x)`, `pair.0(x)` and `multiplier(10)(5)`. The
+function is found first, then the arguments run left to right, then it is
+called; arguments that change the collection don't change which function
+that is. They go by position. The `(` must be on the same line.
 
-`make(1)(2)` stays refused. Two calls side by side are hard to read, and a
-name between them says what the first one gave.
+`fs[i](x)` reads like a call with a type argument, `first[int](x)`. The
+parser can't tell, so the checker does, by what `fs` is: a function
+declared with `fn` takes a type, anything else is indexed.
+
+This section first kept `make(1)(2)` refused, since a name between the two
+calls says what the first one gave. A reader who knows what a function
+value is knows what it means, though, and a refusal here has to be learned.
+
+**Found on the way.** Calling a function held in a field of an `opaque`
+type from outside its module was accepted; reading that field is refused
+there, so the call now is too. And an optional function is written
+`(fn(int) -> int)?` in messages, not `fn(int) -> int?`, which is a
+function giving an optional.
 
 **Need.** Small: one lambda in the code here exists only to work around
 it. It is done because the refusal has no reason a reader could guess.

@@ -1,0 +1,43 @@
+error: this is int, not a function
+help: only a function can be called
+error: this is int, not a function
+help: only a function can be called
+error: this is int, not a function
+help: only a function can be called
+error: this is str, not a function
+help: only a function can be called
+error: this function takes 1 argument(s), but 2 were given
+error: expected int, found str (argument 1 of this function)
+error: this function takes 1 argument(s), but 0 were given
+error: this function takes its arguments by position
+help: a function value takes its arguments by position
+error: this function takes its arguments by position
+help: a function value takes its arguments by position
+error: this is (fn(int) -> int)?, not a function
+help: it may be `none`: take the function out first, with `if let f = …`
+error: this can fail, so its result must be handled
+help: add `?` to pass the error up, or `catch` to handle it here
+error: `int` is not defined
+error: `nope` is not defined
+error: `found` takes no type arguments, not 1
+help: `found` has no type parameters: remove the brackets
+error: unknown type `i`
+error: this is int, not a function
+help: only a function can be called
+error: (fn(int) -> int, int) has no method `2`
+error: Box is opaque, so its fields are read only in its own module
+help: use the functions its module exports
+error: Box is opaque, so its fields are read only in its own module
+help: use the functions its module exports
+error: Box is opaque, so its fields are read only in its own module
+help: use the functions its module exports
+error: module `math` exports no `nope`
+error: `fnbox.first` is generic, so it can't be a function value yet
+help: wrap it in a lambda, which fixes its types: `x => fnbox.first(x)`
+error: `fnbox.bump` changes a `mut` parameter, so it can't be a function value
+help: call `fnbox.bump` directly, with a `mut` variable
+error: expected fn(int) -> int, found `math.sqrt`: fn(float) -> float
+error: expected fn(int) -> float, found `math.sqrt`: fn(float) -> float
+error: `bump` changes its `mut` parameter `x`, so it must be given a `mut` variable
+help: put the value in a variable first, `mut x = …`, and pass `x`
+(no other errors)

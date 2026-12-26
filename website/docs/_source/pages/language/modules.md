@@ -25,7 +25,7 @@ Everything is private unless written `export`: `export fn`, `export type`, `expo
 - One level only: no nested groups, no `import { … }`.
 - A file imports one module whole under one name, and one export under one name.
 - Importing a variant alone is refused: import its type.
-- `m.f` isn't a value: write `x => m.f(x)`. A function imported by name is a value as a local one is.
+- `m.f` without a call is the function as a value, as a local one's name is: `xs.map(shapes.area)`.
 
 ## What the checker refuses
 

@@ -216,7 +216,7 @@ impl Checker<'_> {
                         return HExpr { kind: HExprKind::ExternCall(idx, Vec::new()), ty };
                     }
                     if self.fn_index.contains_key(name.as_str()) {
-                        return self.named_fn_value(cx, name, e.span);
+                        return self.named_fn_value(cx, self.fn_index[name], name, e.span);
                     }
                     let help = self.unknown_name_help(cx, name);
                     self.err(e.span, format!("`{name}` is not defined"), help);
@@ -344,28 +344,9 @@ impl Checker<'_> {
             }
             ExprKind::Index(base, idx) => {
                 let a = self.expr(cx, base, None);
-                if let Some((k, v)) = a.ty.map_parts().map(|(k, v)| (k.clone(), v.clone())) {
-                    let key = self.expr(cx, idx, Some(&k));
-                    let key = self.fit(key, &k, idx.span, || "map key".into());
-                    return HExpr { kind: HExprKind::Key { map: Box::new(a), key: Box::new(key) }, ty: v };
-                }
-                let (i, from_end) = self.index_expr(cx, idx);
-                match &a.ty {
-                    Ty::Array(t) | Ty::Block(t) => {
-                        let t = (**t).clone();
-                        (HExprKind::Index { arr: Box::new(a), index: Box::new(i), from_end }, t)
-                    }
-                    Ty::Error => (HExprKind::Int(0), Ty::Error),
-                    Ty::Str => {
-                        self.err(e.span, "strings can't be indexed by position", "for a byte, use `s.byte_at(i)`; for characters, `s.chars()`; for text, a slice: `s[a..b]`");
-                        (HExprKind::Int(0), Ty::Error)
-                    }
-                    other => {
-                        self.err(e.span, format!("{} can't be indexed", other.name()), "");
-                        (HExprKind::Int(0), Ty::Error)
-                    }
-                }
+                self.index_into(cx, a, idx, e.span)
             }
+            ExprKind::CallValue(f, args) => self.call_expr(cx, f, args, e.span),
             ExprKind::Slice { base, start, end } => self.slice(cx, base, start.as_deref(), end.as_deref(), e.span),
             ExprKind::IfElse(c, a, b) => {
                 let cv = self.cond(cx, c);

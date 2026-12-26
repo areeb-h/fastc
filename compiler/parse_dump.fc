@@ -238,6 +238,13 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
                 i += 1
             }
         }
+        CallValue => {
+            out.push("(CallValue {head} ")
+            dump(src, p, kid(p, n, 0), out)
+            for i in 1..n.count {
+                arg(src, p, kid(p, n, i), out)
+            }
+        }
         Method => {
             mut name = src[n.a..n.b]
             if n.value == 1 {

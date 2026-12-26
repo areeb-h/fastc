@@ -7,6 +7,9 @@
 - `x == none` and `x != none` ask whether an optional holds a value, for
   any `T?`, one without `==` included. They unwrap nothing: use
   `if let v = x` for the value. `assert x == none` shows what it found.
+- The value of any expression that is a function can be called:
+  `ops["add"](2, 3)`, `fs[i](x)`, `pair.0(x)`, `multiplier(10)(5)`.
+- A module's function is a value: `xs.map(math.sqrt)`.
 
 ### Changed
 
@@ -22,6 +25,9 @@
 - **Can refuse a program it accepted:** a `match` arm whose numbers the
   arms above already cover is an error, "this arm can never match", as a
   repeated literal was: `2..=5` after `1..=10`.
+- **Can refuse a program it accepted:** calling a function held in a field
+  of an `opaque` type from outside its module is refused, as reading the
+  field was.
 
 ## 0.3.2 — 2026-12-26
 

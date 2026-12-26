@@ -214,6 +214,8 @@ impl Ty {
             Ty::Record(r) | Ty::Sum(r) if !r.args.is_empty() =>
                 format!("{}[{}]", r.name, r.args.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")),
             Ty::Record(r) | Ty::Sum(r) | Ty::Handle(r) => r.name.clone(),
+            // `(fn(int) -> int)?`: without the parentheses the result is optional.
+            Ty::Opt(t) if matches!(**t, Ty::Fn(..)) => format!("({})?", t.name()),
             Ty::Opt(t) => format!("{}?", t.name()),
             Ty::Tuple(ts) => format!("({})", ts.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")),
             Ty::Errs(ts) => ts.iter().map(|t| t.name()).collect::<Vec<_>>().join(" | "),

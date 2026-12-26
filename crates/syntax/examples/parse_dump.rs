@@ -141,6 +141,17 @@ impl Dump<'_> {
         match e { Some(e) => self.expr(e), None => self.out.push('-') }
     }
 
+    fn args(&mut self, args: &[Arg]) {
+        for a in args {
+            self.out.push_str(" (Arg ");
+            match &a.label { Some((l, sp)) => self.out.push_str(&format!("({} {} {})", q(l), sp.start, sp.end)), None => self.out.push('-') }
+            self.word(&a.spread.to_string());
+            self.out.push(' ');
+            self.expr(&a.value);
+            self.out.push(')');
+        }
+    }
+
     /// Explicit type arguments (ADR 0058), only when given.
     fn targs(&mut self, targs: &[TypeExpr]) {
         if targs.is_empty() {
@@ -229,14 +240,13 @@ impl Dump<'_> {
                 self.open("Call", s);
                 self.name(name, *name_span);
                 self.targs(targs);
-                for a in args {
-                    self.out.push_str(" (Arg ");
-                    match &a.label { Some((l, sp)) => self.out.push_str(&format!("({} {} {})", q(l), sp.start, sp.end)), None => self.out.push('-') }
-                    self.word(&a.spread.to_string());
-                    self.out.push(' ');
-                    self.expr(&a.value);
-                    self.out.push(')');
-                }
+                self.args(args);
+            }
+            ExprKind::CallValue(f, args) => {
+                self.open("CallValue", s);
+                self.out.push(' ');
+                self.expr(f);
+                self.args(args);
             }
             ExprKind::Method { recv, name, name_span, targs, args, named } => {
                 self.open("Method", s);
@@ -452,6 +462,7 @@ impl Harvest<'_> {
             }
             ExprKind::Array(xs) | ExprKind::Tuple(xs) | ExprKind::CaseRow { rows: xs, .. } => for x in xs { self.inner_blocks(x) },
             ExprKind::Call { args, .. } => for a in args { self.inner_blocks(&a.value) },
+            ExprKind::CallValue(f, args) => { self.inner_blocks(f); for a in args { self.inner_blocks(&a.value) } }
             ExprKind::Method { recv, args, .. } => { self.inner_blocks(recv); for a in args { self.inner_blocks(a) } }
             ExprKind::Lambda { body, .. } | ExprKind::Unary(_, body) | ExprKind::Try(body) | ExprKind::Shown { value: body, .. } => self.inner_blocks(body),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => { self.inner_blocks(a); self.inner_blocks(b) }

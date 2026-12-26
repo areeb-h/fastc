@@ -53,7 +53,8 @@ n = json.decode[int]("42")?           # explicit, when nothing else says
   error asking for them.
 - `name[T](…)` gives them explicitly. Calls through function values
   can't, so the ambiguity with indexing never arises (ADR 0008 already
-  requires binding `xs[i]` before calling it).
+  requires binding `xs[i]` before calling it). *Since ADR 0133 `xs[i](x)`
+  is a call; what `xs` is decides between the two.*
 
 ### 3. Compiled by copying
 

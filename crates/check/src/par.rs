@@ -197,6 +197,7 @@ impl Checker<'_> {
     /// made into one, as a `MakeFn`, with its ok type; its errors are added
     /// to `errs`. A function value is refused (section 4.1).
     fn par_work(&mut self, cx: &mut FnCx, arg: &Expr, params: &[Ty], name: &str, errs: &mut Vec<Ty>) -> Option<(HExpr, Ty)> {
+        let named = self.fn_named(cx, arg);
         let f = match &arg.kind {
             ExprKind::Lambda { params: names, .. } => {
                 let given = names.len();
@@ -217,7 +218,10 @@ impl Checker<'_> {
                 }
                 f?
             }
-            ExprKind::Name(n) if self.lookup(cx, n).is_none() && self.fn_index.contains_key(n) => self.named_fn_value(cx, n, arg.span),
+            _ if named.is_some() => {
+                let (idx, n) = named?;
+                self.named_fn_value(cx, idx, &n, arg.span)
+            }
             _ => {
                 let what = match &arg.kind {
                     ExprKind::Name(n) => format!("`{n}` is a function value"),

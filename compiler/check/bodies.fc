@@ -2445,6 +2445,7 @@ fn expr_plain(b: mut B, t: mut Types, id: int, expected: int) -> int {
         Tuple => tuple(b, t, id, expected)
         NoneLit => none_expr(b, t, id, expected)
         Index => index(b, t, id)
+        CallValue => call_expr(b, t, id)
         With => with_fields(b, t, id, expected)
         Match => match_expr(b, t, id, expected)
         Map => map_literal(b, t, id, expected)
@@ -6671,6 +6672,24 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
         return mk(b, XBuiltin, sty, builtin(simple), 0, 0, 0, [r])
     }
+    # A part of a tuple holding a function: `pair.0(x)` calls it.
+    if rk == KTuple {
+        parts = kids(t, rty)
+        for i in 0..parts.count() {
+            if "{i}" == nm and kind(t, parts[i]) == KFn {
+                f = mk(b, XField, parts[i], i, 0, 0, 0, [r])
+                return call_value(b, t, f, "`.{nm}`", args, n.start, n.end)
+            }
+            if "{i}" == nm and ufcs < 0 {
+                what = "this is {name(t, parts[i])}, not a function"
+                report(b, n.a, n.b, what, "only a function can be called")
+                for a in args {
+                    expr(b, t, a, -1)
+                }
+                return broken(b)
+            }
+        }
+    }
     # A field holding a function: `r.handler(req)` calls it.
     if rk == KRecord {
         fields = b.col.types[t.nodes[rty].a].variants[0].fields
@@ -7814,6 +7833,47 @@ fn call_value(b: mut B, t: mut Types, f: int, what: str, args: [int], start: int
         parts.push(fit(b, t, v, ps[i], an.start, an.end, "argument {i + 1} of {what}"))
     }
     mk(b, XCallFn, fn_ret(t, ty), 0, 0, 0, 0, parts)
+}
+
+# call_value.rs's `call_expr` (ADR 0133): `f(args)` where `f` is an
+# expression, not a name or a field: `ops["add"](2, 3)`, `make(1)(2)`.
+fn call_expr(b: mut B, t: mut Types, id: int) -> int {
+    n = node(b, id)
+    fid = child(b, id, 0)
+    fnode = node(b, fid)
+    f = expr(b, t, fid, -1)
+    ty = ty_of(b, f)
+    mut args: [int] = []
+    mut labeled = -1
+    for i in 1..n.count {
+        a = child(b, id, i)
+        an = node(b, a)
+        if labeled < 0 and (an.a >= 0 or an.value != 0) {
+            labeled = a
+        }
+        args.push(child(b, a, 0))
+    }
+    if kind(t, ty) == KFn and labeled < 0 {
+        return call_value(b, t, f, "this function", args, n.start, n.end)
+    }
+    if kind(t, ty) == KFn {
+        an = node(b, labeled)
+        what = "this function takes its arguments by position"
+        if an.a >= 0 {
+            report(b, an.a, an.b, what, "a function value takes its arguments by position")
+        } else {
+            report(b, an.start, an.end, what, "`...` is for building records")
+        }
+    } else if not has_error(t, ty) {
+        k = kind(t, ty)
+        maybe = k == KOpt and kind(t, kid(t, ty, 0)) == KFn
+        help = if maybe then "it may be `none`: take the function out first, with `if let f = …`" else "only a function can be called"
+        report(b, fnode.start, fnode.end, "this is {name(t, ty)}, not a function", help)
+    }
+    for a in args {
+        expr(b, t, a, -1)
+    }
+    broken(b)
 }
 
 # lambda.rs's `refuse_fn_value` for a function whose calls are checked:

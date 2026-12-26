@@ -1,0 +1,47 @@
+import modlib.fnbox
+import std.math
+
+type Off(at: int)
+
+fn double(x: int) -> int = x * 2
+fn multiplier(n: int) -> fn(int) -> int = x => x * n
+fn first[T](xs: [T]) -> T = xs[0]
+fn bump(x: mut int) -> int {
+    x += 1
+    x
+}
+fn found(up: bool) -> (fn(int) -> int)? {
+    if up {
+        return double
+    }
+    none
+}
+fn made(n: int) -> (fn(int) -> int) fails Off {
+    if n == 0 {
+        fail Off(at: n)
+    }
+    double
+}
+
+fn main() {
+    fs = [double]
+    ns = [1, 2]
+    i = 0
+    print(ns[0](1), ns[i](1), 5(3), "a"(1))
+    print(fs[0](1, 2), fs[i]("x"), multiplier(2)())
+    print(fs[0](x: 1), fs[i](x: 1))
+    print(found(true)(1))
+    print(made(1)(1))
+    print(fs[int](1), fs[nope](1))
+    print(found[i](1))
+    pair = (double, 1)
+    print(pair.1(2), pair.2(2))
+    b = fnbox.make()
+    print(b.f(i), b.fs[i](2), b.fs[0](2))
+    _g = math.nope
+    _h = fnbox.first
+    _k = fnbox.bump
+    _m: fn(int) -> int = math.sqrt
+    print(ns.map(math.sqrt))
+    print(first(ns), bump(2))
+}

@@ -439,6 +439,9 @@ pub enum ExprKind {
     /// `targs` are explicit type arguments, `f[int](…)` (ADR 0058); empty
     /// when inferred.
     Call { name: String, name_span: Span, targs: Vec<TypeExpr>, args: Vec<Arg> },
+    /// `f(…)` where `f` is written as an expression that isn't a name or a
+    /// field: `ops["add"](2, 3)`, `multiplier(10)(5)` (ADR 0133).
+    CallValue(Box<Expr>, Vec<Arg>),
     /// `named` holds `label: value` arguments, after the positional ones;
     /// `targs` the explicit type arguments of `x.f[T](…)`.
     Method { recv: Box<Expr>, name: String, name_span: Span, targs: Vec<TypeExpr>, args: Vec<Expr>, named: Box<[(String, Span, Expr)]> },

@@ -265,7 +265,7 @@ impl Parser {
     pub(super) fn postfix(&mut self, mut e: Expr) -> PResult<Expr> {
         let mut chain = 0;
         loop {
-            if chain >= 64 && matches!(self.peek(), Tok::Sym(Sym::Question | Sym::Dot | Sym::LBracket)) {
+            if chain >= 64 && matches!(self.peek(), Tok::Sym(Sym::Question | Sym::Dot | Sym::LBracket | Sym::LParen)) {
                 return self.error(self.span(), "postfix chain budget exceeded", "split the chain into bindings");
             }
             chain += 1;
@@ -325,9 +325,11 @@ impl Parser {
             } else if self.is_sym(Sym::LBracket) {
                 self.bump();
                 e = self.index_or_slice(e)?;
-            } else if self.is_sym(Sym::LParen) && !matches!(e.kind, ExprKind::Name(_)) {
-                let span = self.span();
-                return self.error(span, "only a name or a field can be called", "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`");
+            } else if self.is_sym(Sym::LParen) && (!matches!(e.kind, ExprKind::Name(_)) || self.toks[self.pos - 1].tok == Tok::Sym(Sym::RParen)) {
+                // The value of `ops["add"]`, `make(1)` or `(f)`, called.
+                let args = self.call_args()?;
+                let span = e.span.to(self.prev_span());
+                e = Expr { kind: ExprKind::CallValue(Box::new(e), args), span };
             } else {
                 return Ok(e);
             }
@@ -335,9 +337,10 @@ impl Parser {
     }
 
     /// `[T, U]` directly after a name and directly before `(`: explicit
-    /// type arguments (ADR 0058). Calling an indexed value isn't allowed
-    /// (ADR 0008), so a `[…](` there can't be indexing; when what's inside
-    /// isn't types, nothing is consumed and it is read as indexing.
+    /// type arguments (ADR 0058). `fs[i](x)` calls an element (ADR 0133) and
+    /// reads the same: the checker, knowing what `fs` is, tells them apart.
+    /// When what's inside isn't types, nothing is consumed and it is read
+    /// as indexing here.
     pub(super) fn type_args(&mut self) -> Option<Vec<TypeExpr>> {
         if !self.is_sym(Sym::LBracket) || self.span().start != self.prev_span().end {
             return None;

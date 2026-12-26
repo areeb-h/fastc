@@ -76,6 +76,10 @@ pub fn reads(e: &Expr, out: &mut BTreeSet<String>) {
                 work.push(end);
             }
             ExprKind::Call { args, .. } => work.extend(args.iter().map(|a| &a.value)),
+            ExprKind::CallValue(f, args) => {
+                work.push(f);
+                work.extend(args.iter().map(|a| &a.value));
+            }
             ExprKind::Method { recv, args, named, .. } => {
                 work.push(recv);
                 work.extend(args);

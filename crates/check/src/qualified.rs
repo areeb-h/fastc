@@ -86,9 +86,10 @@ impl Checker<'_> {
         }
     }
 
-    /// `module.x` used as a value: a variant without fields, like `shapes.Dot`.
+    /// `module.x` used as a value: a constant, a variant without fields,
+    /// like `shapes.Dot`, or a function (ADR 0133).
     /// None when `alias` isn't an imported module (or is shadowed by a local).
-    pub(crate) fn qualified_value(&mut self, cx: &FnCx, alias: &str, name: &str, span: Span, expected: Option<&Ty>) -> Option<(HExprKind, Ty)> {
+    pub(crate) fn qualified_value(&mut self, cx: &mut FnCx, alias: &str, name: &str, span: Span, expected: Option<&Ty>) -> Option<(HExprKind, Ty)> {
         if self.lookup(cx, alias).is_some() {
             return None;
         }
@@ -111,9 +112,9 @@ impl Checker<'_> {
             self.err(span, format!("`{alias}.{name}` needs its fields"), format!("write `{alias}.{name}({example})`"));
             return Some(err);
         }
-        if scope.fns.contains_key(name) {
-            self.err(span, format!("`{alias}.{name}` can't be a function value yet"), format!("call it, or wrap it in a lambda: `x => {alias}.{name}(x)`"));
-            return Some(err);
+        if let Some(&idx) = scope.fns.get(name) {
+            let v = self.named_fn_value(cx, idx, &format!("{alias}.{name}"), span);
+            return Some((v.kind, v.ty));
         }
         let help = self.not_exported_help(alias, name);
         self.err(span, format!("module `{alias}` exports no `{name}`"), help);

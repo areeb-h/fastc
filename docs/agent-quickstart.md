@@ -609,15 +609,16 @@ Expected output:
 `fn(A) -> R` types work in locals, fields, arrays, maps, optionals (`(fn(int) -> int)?`) and returns.
 A lambda or a function's name becomes a value where that type is expected; `f = double` also works.
 Lambdas read the variables around them, copied when the value is made (a `mut` parameter's value
-too), and can't change them. Call a value through a name or a field: `f(x)`, `r.handler(x)`; bind
-anything else first. The arguments are evaluated left to right, then the function runs. Function values
+too), and can't change them. Any expression giving a function can be called: `f(x)`, `r.handler(x)`,
+`ops["add"](2, 3)`, `pair.0(x)`, `multiplier(10)(5)`, the `(` on the same line. The function is found
+first, then the arguments are evaluated left to right, then it runs; it takes them by position.
+A module's function is a value as a local one is: `xs.map(math.sqrt)`. Function values
 print as their type and can't be compared, copied with `.copy()` or used as map keys; what they capture
 is released with them (`fastc examples handlers`). A function type can fail:
 `fn(str) -> int fails ParseError` (Preview, ADR 0054). Failing
 functions fit it, and so do functions failing with fewer errors or none; a lambda made for it may use `?`
-and `fail`. Calls through it need `?` or `catch`, like direct calls. Refused for now: a module's function
-as a value (`x => m.f(x)` instead), and a function holding another of its own type, like
-`x => f(x) + 1` with `f: fn(int) -> int`.
+and `fail`. Calls through it need `?` or `catch`, like direct calls. Refused for now: a function
+holding another of its own type, like `x => f(x) + 1` with `f: fn(int) -> int`.
 
 ### Exact decimals (experimental)
 `decimal[P, S]` (ADR 0086) holds P digits (1 to 38), S of them after the point, exactly; never through a float.
@@ -937,8 +938,8 @@ redefining print, eprint or panic are compile errors, and so is a name both defi
 local or parameter named like a module hides it in its scope. Named arguments work through a module,
 `geo.area(h: 3, w: 2)`, and a default is evaluated in its own module after the arguments written.
 Importing runs nothing: only the entry's `main` runs, another module's `main` is an ordinary function, and
-a module's `extern` declarations stay private (export a Fastc function calling them). `m.f` isn't a value:
-write `x => m.f(x)`. A graph holds at most 256 modules, 64 deep, 8 MiB of source in all. The
+a module's `extern` declarations stay private (export a Fastc function calling them). `m.f`
+without a call is the function as a value: `xs.map(geo.area)`. A graph holds at most 256 modules, 64 deep, 8 MiB of source in all. The
 run-modules, check-modules, explain-modules and build-modules commands are experimental, with no
 promotion planned: use run, check and build.
 `import std.name` is reserved for standard library modules shipped inside the compiler; a project's own

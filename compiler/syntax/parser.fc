@@ -45,6 +45,7 @@ export type N = IntLit
     | Range
     | Call
     | CallQualified
+    | CallValue
     | Arg
     | Method
     | Named
@@ -1224,7 +1225,7 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
     mut chain = 0
     while true {
         k = kind(p)
-        if chain >= 64 and (k == Question or k == Dot or k == LBracket) {
+        if chain >= 64 and (k == Question or k == Dot or k == LBracket or k == LParen) {
             error(
                 p,
                 cur_start(p),
@@ -1350,14 +1351,12 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
         } else if k == LBracket {
             bump(p)
             e = index_or_slice(src, p, e)?
-        } else if k == LParen and p.nodes[e].kind != Name {
-            error(
-                p,
-                cur_start(p),
-                cur_end(p),
-                "only a name or a field can be called",
-                "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`"
-            )?
+        } else if k == LParen and (p.nodes[e].kind != Name or p.toks[p.pos - 1].kind == RParen) {
+            # The value of `ops["add"]`, `make(1)` or `(f)`, called: the
+            # function, then its `Arg`s.
+            push(p, e)
+            n = call_args(src, p)?
+            e = node(p, CallValue, ns(p, e), ne(p, e).max(prev_end(p)), n + 1, 0, 0, 0)
         } else {
             return e
         }
@@ -1367,8 +1366,8 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
 
 # `[T, U]` directly after a name (no space before `[`) and directly
 # before `(`: explicit type arguments (ADR 0058), pushed on the stack.
-# Returns how many. Calling an indexed value isn't allowed (ADR 0008), so
-# a `[…](` there can't be indexing; when what's inside isn't a list of
+# Returns how many. `fs[i](x)` calls an element (ADR 0133) and reads the
+# same: the checker tells them apart. When what's inside isn't a list of
 # types ending at the matching `]`, or gave diagnostics, nothing is
 # consumed and it returns 0, to be read as indexing.
 fn type_args(src: str, p: mut Parser) -> int {
@@ -5497,6 +5496,13 @@ fn expr_children(p: Parser, n: Node, depth: int, work: mut [Work]) {
                 a = p.nodes[p.kids[n.first + i]]
                 item(p, VExpr, p.kids[a.first], depth, work)
                 i += 1
+            }
+        }
+        CallValue => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            for i in 1..n.count {
+                a = p.nodes[p.kids[n.first + i]]
+                item(p, VExpr, p.kids[a.first], depth, work)
             }
         }
         Method | With => {

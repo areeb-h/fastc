@@ -15,23 +15,18 @@ impl Checker<'_> {
         let Callee { name, name_span, targs } = callee;
         let err = (HExprKind::Int(0), Ty::Error);
         // `xs[i](1)` reads like a call with a type argument, but `xs` is a
-        // value that isn't a function: it indexes, and an indexed value
-        // can't be called, as the parser says for `xs[0](1)`.
+        // value that isn't a function: it indexes, and the element is
+        // called (ADR 0133). So does a constant's.
         if let (Some(id), false) = (self.lookup(cx, name), targs.is_empty()) {
             if !matches!(cx.locals[id].ty, Ty::Fn(..) | Ty::Error) {
                 cx.locals[id].used = true;
-                for t in targs {
-                    if let Some(i) = if let TypeExpr::Name(n, _) = t { self.lookup(cx, n) } else { None } {
-                        cx.locals[i].used = true;
-                    }
-                }
-                let at = targs.last().map_or(span, |t| Span { start: t.span().end + 1, end: t.span().end + 2 });
-                self.err(at, "only a name or a field can be called", "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`");
-                for a in args {
-                    self.expr(cx, &a.value, None);
-                }
-                return err;
+                let base = HExpr { kind: HExprKind::Local(id), ty: cx.locals[id].ty.clone() };
+                return self.call_indexed(cx, base, name_span.start as usize, targs, args, span);
             }
+        }
+        if let (None, false, Some(&g)) = (self.lookup(cx, name), targs.is_empty(), self.const_index.get(name)) {
+            let base = self.const_expr(g);
+            return self.call_indexed(cx, base, name_span.start as usize, targs, args, span);
         }
         let targs = self.explicit_targs(targs);
         // Only a function declared with `fn` takes type arguments.
@@ -278,6 +273,10 @@ impl Checker<'_> {
                         }
                         return self.call_resolved(cx, idx, &format!("{alias}.{name}"), None, &given, span);
                     }
+                    if let (true, Some(&g)) = (given_targs, scope.consts.get(name)) {
+                        let base = self.const_expr(g);
+                        return self.call_indexed(cx, base, span.start as usize, written, &by_position(args, &named), span);
+                    }
                     let help = self.not_exported_help(alias, name);
                     self.err(name_span, format!("module `{alias}` has no exported function `{name}`"), help);
                     for a in args {
@@ -368,14 +367,10 @@ impl Checker<'_> {
             (true, None) => {
                 let (first, last) = (&written[0], &written[written.len() - 1]);
                 // `r.items[i](1)`: a field that isn't a function, indexed.
-                if self.field_lookup(&rty, name).is_some_and(|(_, t)| !matches!(t, Ty::Fn(..))) {
-                    for t in written {
-                        if let Some(i) = if let TypeExpr::Name(n, _) = t { self.lookup(cx, n) } else { None } {
-                            cx.locals[i].used = true;
-                        }
-                    }
-                    let at = Span { start: last.span().end + 1, end: last.span().end + 2 };
-                    self.err(at, "only a name or a field can be called", "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`");
+                if let Some((i, t)) = self.field_lookup(&rty, name).filter(|(_, t)| !matches!(t, Ty::Fn(..))) {
+                    let t = if self.hidden_fields(&rty, name_span) { Ty::Error } else { t };
+                    let base = HExpr { kind: HExprKind::Field(Box::new(r), i), ty: t };
+                    return self.call_indexed(cx, base, span.start as usize, written, &by_position(args, &named), span);
                 } else {
                     let at = Span { start: first.span().start.saturating_sub(1), end: last.span().end + 1 };
                     self.err(at, format!("`.{name}()` takes no type arguments"), "only a function declared with `fn` and type parameters takes them");
@@ -535,12 +530,26 @@ impl Checker<'_> {
             }
             return (HExprKind::Builtin(b, vec![r]), ty);
         }
-        // A field holding a function: `r.handler(req)` calls it.
-        if let Ty::Record(_) = &rty {
+        // A field or part holding a function: `r.handler(req)` calls it,
+        // where the field may be read.
+        if let Ty::Record(_) | Ty::Tuple(_) = &rty {
             if let Some((i, ty @ Ty::Fn(..))) = self.field_lookup(&rty, name) {
+                if self.hidden_fields(&rty, name_span) {
+                    for a in args {
+                        self.expr(cx, a, None);
+                    }
+                    return err;
+                }
                 let args: Vec<&Expr> = args.iter().collect();
                 return self.call_value(cx, HExpr { kind: HExprKind::Field(Box::new(r), i), ty }, &format!("`.{name}`"), &args, span);
             }
+        }
+        if let (Ty::Tuple(_), None, Some((_, t))) = (&rty, ufcs, self.field_lookup(&rty, name)) {
+            self.err(name_span, format!("this is {}, not a function", t.name()), "only a function can be called");
+            for a in args {
+                self.expr(cx, a, None);
+            }
+            return err;
         }
         // UFCS: `x.f(a)` calls a free function `f(x, a)` whose first parameter is x's type.
         if let Some(idx) = ufcs {
@@ -788,4 +797,10 @@ impl Checker<'_> {
         let at = Span { start: first.span().start.saturating_sub(1), end: last.span().end + 1 };
         Some((targs.iter().map(|t| self.resolve_type(t)).collect(), at))
     }
+}
+
+/// A method call's arguments as a call's.
+fn by_position(args: &[Expr], named: &[Named]) -> Vec<ast::Arg> {
+    let plain = args.iter().map(|a| ast::Arg { label: None, spread: false, value: a.clone() });
+    plain.chain(named.iter().map(|n| ast::Arg { label: Some((n.label.to_string(), n.span)), spread: false, value: n.value.clone() })).collect()
 }

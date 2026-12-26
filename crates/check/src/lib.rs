@@ -38,6 +38,7 @@ mod module_check;
 pub use module_check::{validate_modules, check_modules, check_modules_for_symbols, declared_modules, scalar_exports, execution_exports, ExecutionExport, function_exports, FunctionExport, ModuleDiagnostic, ScalarExport};
 mod args;
 mod call;
+mod call_value;
 pub mod defunc;
 pub use call::{methods_of, simple_method_result, mutation_signature};
 mod expr;

@@ -77,6 +77,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
                 ExprKind::Lambda { body,.. } | ExprKind::Unary(_,body) | ExprKind::Try(body) | ExprKind::Shown { value:body,.. } | ExprKind::Field { base:body,.. } => push(Node::Expr(body)),
                 ExprKind::Binary(_,a,b) | ExprKind::Index(a,b) | ExprKind::Range { start:a,end:b,.. } => { push(Node::Expr(a)); push(Node::Expr(b)); },
                 ExprKind::Call { args,.. } => for a in args { push(Node::Expr(&a.value)); },
+                ExprKind::CallValue(f,args) => { push(Node::Expr(f)); for a in args { push(Node::Expr(&a.value)); } },
                 ExprKind::Method { recv,args,named,.. } => { push(Node::Expr(recv)); for a in args { push(Node::Expr(a)); } for (_, _, a) in named { push(Node::Expr(a)); } },
                 ExprKind::With { base,fields } => { push(Node::Expr(base)); for (_, _, v) in fields { push(Node::Expr(v)); } },
                 ExprKind::Slice { base,start,end } => { push(Node::Expr(base)); if let Some(e)=start { push(Node::Expr(e)); }

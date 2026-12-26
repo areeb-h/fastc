@@ -477,6 +477,12 @@ fn expr(w: mut W, id: int) {
                 expr(w, kid_id(p, n, i))
             }
         }
+        CallValue => {
+            expr(w, kid_id(p, n, 0))
+            for i in 1..n.count {
+                expr(w, kid_id(p, kid(p, n, i), 0))
+            }
+        }
         Index => {
             expr(w, kid_id(p, n, 0))
             expr(w, kid_id(p, n, 1))

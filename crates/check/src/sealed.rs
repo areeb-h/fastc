@@ -61,6 +61,11 @@ impl Checker<'_> {
         true
     }
 
+    /// Refuses reading a field of `ty` where its type is opaque.
+    pub(crate) fn hidden_fields(&mut self, ty: &Ty, span: Span) -> bool {
+        matches!(ty, Ty::Record(r) if self.refuse_look(r.id, "its fields are read", span))
+    }
+
     /// The constraints type `id` gives up here (section 2): those it
     /// declares `without(…)`; outside its module, JSON both ways when
     /// opaque, and decoding when sealed without a `json(check:)`.

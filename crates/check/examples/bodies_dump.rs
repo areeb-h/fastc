@@ -313,6 +313,13 @@ impl Walk<'_> {
                 }
                 return;
             }
+            ExprKind::CallValue(f, args) => {
+                self.expr(f, why);
+                for a in args {
+                    self.expr(&a.value, why);
+                }
+                return;
+            }
             ExprKind::Index(a, b) => {
                 self.expr(a, why);
                 return self.expr(b, why);

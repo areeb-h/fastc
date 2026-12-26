@@ -1,16 +1,17 @@
 error: this arm can never match
- --> tests/golden/err_match_range.fc:5:5
+help: the arms above already match everything it would; remove it or move it up
 error: this arm can never match
- --> tests/golden/err_match_range.fc:6:5
+help: the arms above already match everything it would; remove it or move it up
 error: this arm can never match
- --> tests/golden/err_match_range.fc:7:5
+help: the arms above already match everything it would; remove it or move it up
 error: this arm can never match
- --> tests/golden/err_match_range.fc:9:5
+help: the arms above already match everything it would; remove it or move it up
 error: this arm can never match
-  --> tests/golden/err_match_range.fc:25:5
+help: the arms above already match everything it would; remove it or move it up
 error: this arm can never match
-  --> tests/golden/err_match_range.fc:34:9
+help: the arms above already match everything it would; remove it or move it up
 error: this arm can never match
-  --> tests/golden/err_match_range.fc:37:9
+help: the arms above already match everything it would; remove it or move it up
 error: this arm can never match
-  --> tests/golden/err_match_range.fc:43:9
+help: the arms above already match everything it would; remove it or move it up
+(no other errors)

@@ -21,6 +21,9 @@ impl Checker<'_> {
     pub(crate) fn fn_arg(&mut self, cx: &mut FnCx, arg: &Expr, params: &[Ty], ret: Option<&Ty>, what: &str) -> Option<FnArg> {
         let n = params.len();
         let s = if n == 1 { "" } else { "s" };
+        if let Some((idx, name)) = self.fn_named(cx, arg) {
+            return self.named_fn(cx, idx, &name, arg.span, params, ret, what);
+        }
         match &arg.kind {
             ExprKind::Lambda { params: names, types, body } => {
                 if names.len() != n {
@@ -48,7 +51,6 @@ impl Checker<'_> {
                 // A function value passed on is called through: `x => f(x)`.
                 Some(self.call_through(cx, id, &ty))
             }
-            ExprKind::Name(name) if self.lookup(cx, name).is_none() && self.fn_index.contains_key(name) => self.named_fn(cx, name, arg.span, params, ret, what),
             _ if n == 1 => self.implicit_it(cx, arg, &params[0], ret, what),
             _ => {
                 let want = ret.map(|r| Ty::Fn(params.to_vec(), Box::new(r.clone())));
@@ -265,13 +267,16 @@ impl Checker<'_> {
     pub(crate) fn make_fn(&mut self, cx: &mut FnCx, e: &Expr, params: &[Ty], ret: &Ty) -> Option<HExpr> {
         let ty = Ty::Fn(params.to_vec(), Box::new(ret.clone()));
         let what = ty.name();
+        let named = self.fn_named(cx, e);
         let lambda = match &e.kind {
+            _ if named.is_some() => {
+                let (idx, name) = named?;
+                self.named_fn(cx, idx, &name, e.span, params, Some(ret), &what)
+            }
             ExprKind::Lambda { .. } => self.fn_arg(cx, e, params, Some(ret), &what),
             ExprKind::Name(name) => match self.lookup(cx, name) {
                 Some(id) if self.specialized_param(cx, id) => self.fn_arg(cx, e, params, Some(ret), &what),
-                Some(_) => return None,
-                None if self.fn_index.contains_key(name) => self.named_fn(cx, name, e.span, params, Some(ret), &what),
-                None => return None,
+                _ => return None,
             },
             _ => return None,
         };
@@ -284,10 +289,24 @@ impl Checker<'_> {
         })
     }
 
+    /// The function `e` names: `area`, or `shapes.area` of an imported
+    /// module (ADR 0133), with the name as written.
+    pub(crate) fn fn_named(&self, cx: &FnCx, e: &Expr) -> Option<(usize, String)> {
+        match &e.kind {
+            ExprKind::Name(name) if self.lookup(cx, name).is_none() => self.fn_index.get(name).map(|&i| (i, name.clone())),
+            ExprKind::Field { base, name, .. } => match &base.kind {
+                ExprKind::Name(alias) if self.lookup(cx, alias).is_none() => {
+                    self.modules.get(alias)?.fns.get(name).map(|&i| (i, format!("{alias}.{name}")))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// A generic function, or a name several functions share, isn't a
     /// function value: reports that, and says so.
-    fn refuse_fn_value(&mut self, name: &str, span: Span) -> bool {
-        let idx = self.fn_index[name];
+    fn refuse_fn_value(&mut self, idx: usize, name: &str, span: Span) -> bool {
         if self.overloads.contains_key(&idx) {
             self.err(span, format!("`{name}` is a function for each of {}, so it can't be one function value", self.overload_types(idx, "and")),
                 format!("wrap it in a lambda, which chooses by the argument: `x => {name}(x)`"));
@@ -313,24 +332,25 @@ impl Checker<'_> {
     }
 
     /// A named function used as a value with no expected type: `f = double`.
-    pub(crate) fn named_fn_value(&mut self, cx: &mut FnCx, name: &str, span: Span) -> HExpr {
-        if self.refuse_fn_value(name, span) {
-            return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+    pub(crate) fn named_fn_value(&mut self, cx: &mut FnCx, idx: usize, name: &str, span: Span) -> HExpr {
+        let err = HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+        if self.refuse_fn_value(idx, name, span) {
+            return err;
         }
-        let idx = self.fn_index[name];
         let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
         // A function that can fail gives a failing function type (ADR 0054).
         let ret = self.call_ty(idx);
-        let e = Expr { kind: ExprKind::Name(name.to_string()), span };
-        self.make_fn(cx, &e, &params, &ret).expect("a named function")
+        let ty = Ty::Fn(params.clone(), Box::new(ret.clone()));
+        let Some(l) = self.named_fn(cx, idx, name, span, &params, Some(&ret), &ty.name()) else { return err };
+        let l = self.as_lambda(cx, l);
+        HExpr { kind: HExprKind::MakeFn(Box::new(l), FnSite { span, module: self.current_module }), ty }
     }
 
     /// A named function passed as an argument: `p => f(p)`.
-    fn named_fn(&mut self, cx: &mut FnCx, name: &str, span: Span, params: &[Ty], ret: Option<&Ty>, what: &str) -> Option<FnArg> {
-        if self.refuse_fn_value(name, span) {
+    fn named_fn(&mut self, cx: &mut FnCx, idx: usize, name: &str, span: Span, params: &[Ty], ret: Option<&Ty>, what: &str) -> Option<FnArg> {
+        if self.refuse_fn_value(idx, name, span) {
             return None;
         }
-        let idx = self.fn_index[name];
         let sig = &self.sigs[idx];
         let ps: Vec<Ty> = sig.params.iter().map(|(_, t)| t.clone()).collect();
         let errs = sig.errs.clone();

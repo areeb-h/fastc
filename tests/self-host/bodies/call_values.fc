@@ -1,0 +1,48 @@
+# ADR 0133: calling the value of an expression, right and refused.
+type Off(at: int)
+type R(run: fn(int) -> int, runs: [fn(int) -> int])
+
+fn double(x: int) -> int = x * 2
+fn multiplier(n: int) -> fn(int) -> int = x => x * n
+fn found(up: bool) -> (fn(int) -> int)? {
+    if up {
+        return double
+    }
+    none
+}
+fn made(n: int) -> (fn(int) -> int) fails Off {
+    if n == 0 {
+        fail Off(at: n)
+    }
+    double
+}
+fn good(r: R) -> int {
+    fs = [double, x => x + 1]
+    ops = {"a": double}
+    pair = (double, 1)
+    a = fs[0](1) + ops["a"](2) + multiplier(3)(4) + pair.0(5)
+    b = r.runs[0](1) + (r.run)(2) + (double)(3) + ((n: int) => n + 1)(4)
+    a + b + (found(true) catch double)(3)
+}
+fn wrong() {
+    ns = [1, 2]
+    fs = [double]
+    print(ns[0](1))
+    print(5(3))
+    print("a"(1))
+    print(fs[0](1, 2))
+    print(fs[0]("x"))
+    print(multiplier(2)())
+    print(fs[0](x: 1))
+    print(fs[0](...fs))
+    print(found(true)(1))
+    print(made(1)(1))
+    pair = (double, 1)
+    print(pair.1(2))
+    print(pair.2(2))
+    print(nope(1)(2))
+}
+fn main() {
+    print(good(R(run: double, runs: [double])))
+    wrong()
+}

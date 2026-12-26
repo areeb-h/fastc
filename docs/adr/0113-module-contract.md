@@ -186,6 +186,9 @@ program), and refusing it would break nothing while gaining nothing.
 
 ### 7. A module's function as a value
 
+*Revised by ADR 0133 (2026-12-26): `m.f` is a value wherever a local
+function's name is.*
+
 `m.f` written without a call is refused, with a help suggesting
 `x => m.f(x)` (ADR 0008 slice 1, ADR 0054 section 4). A function
 imported by name belongs to the importing module's scope and is a value

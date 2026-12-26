@@ -18,9 +18,10 @@ status: defaults_and_named_arguments, function_values, failing_function_values, 
 - `fn(A, B) -> R` is a type like any other: locals, fields, arrays, maps, optionals (`(fn(int) -> int)?`) and results (Preview).
 - A lambda (`x => x * 2`, `(a, b) => a + b`) or a function's name becomes a value where a function type is expected; `f = double` works too.
 - A lambda reads the variables around it, copied when the value is made, and can't change them.
-- Call a value through a name or a field: `f(x)`, `r.handler(x)`. Bind anything else to a name first.
+- Call the value of any expression that is a function: `f(x)`, `r.handler(x)`, `ops["add"](2, 3)`, `pair.0(x)`, `multiplier(10)(5)`. The `(` goes on the same line. The function is found first, then the arguments run left to right, by position.
+- A function of a module is a value too: `xs.map(math.sqrt)`.
 - Function values print as their type and can't be compared, copied with `.copy()` or used as map keys. What they capture is released with them.
-- Refused for now: a module's function as a value (write `x => m.f(x)`), a generic function or a shared name as a value (wrap it: `x => first(x)`), a function with a `mut` parameter, and a lambda holding a value of its own type.
+- Refused for now: a generic function or a shared name as a value (wrap it: `x => first(x)`), a function with a `mut` parameter, and a lambda holding a value of its own type.
 
 ### Typed lambda parameters
 
