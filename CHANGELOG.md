@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `x == none` and `x != none` ask whether an optional holds a value, for
+  any `T?`, one without `==` included. They unwrap nothing: use
+  `if let v = x` for the value. `assert x == none` shows what it found.
+
 ## 0.3.2 — 2026-12-26
 
 A security release. Programs that use `Secret`, `std.auth` or `std.action`

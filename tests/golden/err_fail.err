@@ -6,8 +6,14 @@ error: this can fail, so its result must be handled
 help: add `?` to pass the error up, or `catch` to handle it here
 error: `?` passes `none` up, but `opt_up` returns int
 help: handle it here with `catch`, `if let` or `match`, or make `opt_up` return a `T?`
-error: an optional isn't compared with `none`
-help: use `if let x = opt { … }`, `opt catch fallback`, or `match`
+error: this is never `none`: it is int
+help: only a `T?` is compared with `none`
+error: `none` compared with itself says nothing
+help: compare an optional with it: `x == none`
+error: `none` has no order
+help: `x == none` asks whether a value is there
+error: can't compare int? with int
+help: it may be `none`: use `?`, `catch`, `if let` or `match`
 error: `+` doesn't work on int? and int
 help: it may be `none`: use `?`, `catch`, `if let` or `match`
 error: expected int, found int? (`n` is declared as int)

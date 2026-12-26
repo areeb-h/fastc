@@ -233,23 +233,34 @@ impl Checker<'_> {
     pub(crate) fn check_assert_panic_message(&mut self, cx: &mut FnCx, parts: &[StrPart]) -> HExpr {
         let checked: Vec<Option<HExpr>> = parts.iter().map(|p| match p {
             StrPart::Lit(_) => None,
+            // `assert x == none` (ADR 0133): it has no type of its own.
+            StrPart::Hole(h, _) if matches!(h.kind, ExprKind::None) => None,
             StrPart::Hole(h, _) => Some(self.expr(cx, h, None)),
         }).collect();
         let side = |k: usize| k > 0 && matches!(&parts[k - 1], StrPart::Lit(s) if s == "\n  left:  " || s == "\n  right: ");
         let secret = checked.iter().enumerate().any(|(k, v)| v.as_ref().is_some_and(|v| side(k) && self.assert_touches_secret(cx, v)));
+        // Asking only whether a value is there works for any `T?`, so one
+        // that can't be shown is named by its type.
+        let presence = parts.iter().zip(&checked).any(|(p, v)| matches!(p, StrPart::Hole(..)) && v.is_none());
         let mut pieces = Vec::new();
         for (k, (p, v)) in parts.iter().zip(checked).enumerate() {
             match (p, v) {
                 (StrPart::Hole(..), Some(_)) if secret && side(k) => pieces.push(HPiece::Lit(NO_SECRET.into())),
                 (StrPart::Hole(h, spec), Some(v)) => {
+                    let before = self.diags.len();
                     self.printable(&v, h.span);
                     if !v.ty.has_error() {
                         self.check_panic_holes(cx, h, &v);
                     }
+                    if presence && side(k) && !v.ty.has_error() && self.diags.len() > before {
+                        self.diags.truncate(before);
+                        pieces.push(HPiece::Lit(format!("a value of type {}, which can't be shown", v.ty.name())));
+                        continue;
+                    }
                     pieces.push(HPiece::Hole(v, *spec));
                 }
                 (StrPart::Lit(s), _) => pieces.push(HPiece::Lit(s.clone())),
-                (StrPart::Hole(..), None) => unreachable!("every hole is checked above"),
+                (StrPart::Hole(..), None) => pieces.push(HPiece::Lit("none".into())),
             }
         }
         HExpr { kind: HExprKind::Interp(pieces), ty: Ty::Str }

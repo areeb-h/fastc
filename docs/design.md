@@ -256,8 +256,8 @@ fn status(code: int) -> str = match code {
 - Optionals unwrap with `if let u = find(id) { }`, `?`, `catch` or `match`. In a `match` on
   a `T?`, `none` is the absent case and any other pattern (a binding too) matches a present
   value.
-- `x == none` is a compile error with a fix: use `if let`, `catch` or `match` (Helix ADR 0001's
-  "never `== missing`").
+- `x == none` asks only whether a value is there (ADR 0133). It narrows nothing: the value is
+  reached through `if let`, `catch` or `match`. Until 2026-12-26 it was a compile error.
 
 **Indexing:**
 

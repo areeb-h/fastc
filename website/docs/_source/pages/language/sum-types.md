@@ -37,4 +37,4 @@ A sum type is one of several variants, each with its own fields (or none):
 
 ## Optionals in conditions
 
-`if let x = optional { … } else { … }` runs the first block with the value when there is one. It is the form the checker suggests for an optional, which isn't compared with `none`. See [Errors and optionals](errors.html#optionals).
+`if let x = optional { … } else { … }` runs the first block with the value when there is one. Use it when the value is wanted; `optional == none` only asks whether there is one. See [Errors and optionals](errors.html#optionals).

@@ -714,3 +714,38 @@ fn assert_reads_parts_of_records_left_out_of_logs() {
     assert!(!ok && text.contains("so a panic's or an `assert`'s message takes nothing out of it"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `assert x == none` shows what it found, and names the type of a value
+/// that can't be shown or came from a secret (ADR 0133).
+#[test]
+fn assert_against_none() {
+    let f = Fixture::new("against-none");
+    f.write("none.fc", r#"import std.secret.{Secret}
+
+type Op(run: fn(int) -> int)
+
+test "found" {
+    assert "41".to_int() == none
+}
+
+test "absent" {
+    assert "x".to_int() != none, "a number"
+}
+
+test "function" {
+    op: Op? = Op(run: x => x + 1)
+    assert op == none
+}
+
+test "secret" {
+    assert none == Secret("4111").reveal().to_int()
+}
+"#);
+    let (code, out, _) = f.fastc(".", &["test"]);
+    assert_eq!(code, 1, "{out}");
+    for part in ["left:  41\n    right: none", "a number\n    assert \"x\".to_int() != none\n    left:  none\n    right: none",
+        "left:  a value of type Op?, which can't be shown\n    right: none", "left:  none\n    right: a secret value, which can't be shown"] {
+        assert!(out.contains(part), "{part}\n---\n{out}");
+    }
+    assert!(!out.contains("right: 4111"), "{out}");
+}

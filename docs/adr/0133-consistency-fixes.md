@@ -1,7 +1,7 @@
 # ADR 0133: Four consistency fixes
 
-- **Status:** Proposed 2026-12-26, its rules settled after review the same
-  day. Nothing here is implemented; work starts when the owner says so.
+- **Status:** Accepted 2026-12-26, its rules settled after review the same
+  day. Section 3 is implemented; the others are not yet.
 - **Would revise:** the evaluation order in the
   [language spec](../language-spec.md); ADR 0120 section 3 (`+=`);
   `docs/design.md` ("`x == none` is a compile error"); ADR 0008 (what can
@@ -75,12 +75,12 @@ fails` even suggests `assert x == none`, which is then refused.
 
 - They ask only whether a value is there. So they work for every `T?`,
   also where `T` has no `==`, such as a record holding a function.
-- `x` that isn't optional is refused: "`x` is always there; it is an
-  int". `none == none` is refused too.
+- `x` that isn't optional is refused: "this is never `none`: it is int".
+  `none == none` and `x < none` are refused too.
 - **Nothing is narrowed.** After `if x != none`, `x` is still a `T?`. When
   the body then uses `x` as a `T`, the help says `if let v = x { … }`.
-- `assert x == none` shows the value it found, except where a value is
-  hidden today, such as a `Secret`.
+- `assert x == none` shows the value it found. One made from a `Secret`,
+  or that can't be shown or logged, is named by its type instead.
 - `x == 3` for an `int?` stays refused: a missing value there is easy to
   overlook.
 

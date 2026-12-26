@@ -46,7 +46,7 @@ A block handler runs when the call fails; it leaves (`return`, `fail`, `break`, 
 - `?` on an optional passes `none` up, from a function returning an optional.
 - `catch` gives a fallback: `nick catch "anonymous"`.
 - `if let x = opt { … } else { … }` runs with the value when there is one.
-- An optional isn't compared with `== none`: the checker suggests `if let`, `catch` or `match`.
+- `x == none` and `x != none` ask only whether a value is there, for any `T?`. Neither unwraps it: to use the value, write `if let`, `catch` or `match`.
 - In a function that fails with an error, turn `none` into the error: `item = db.items.find(it.id == id) catch fail NotFound(id)`. `x = list.find(…)?` there is refused: `?` would pass `none` up, but the function returns an `Item`.
 
 ## Sets of errors as type parameters

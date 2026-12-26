@@ -30,7 +30,7 @@ Never invent a method or module name. Discover in one call:
 | `func f()` / `def f():` | `fn f(x: int) -> int { … }` |
 | `&&` / `\|\|` / `!x` | `and` / `or` / `not x` |
 | `null` / `nil` / `None` / `x ?? 0` | `none` (in `T?`) and `x catch 0` |
-| `if x == none` / `if x != none` | `if let v = x { … } else { … }` or `x catch fallback` |
+| `if x != none { use(x) }` | `if let v = x { use(v) }` or `x catch fallback`; `x == none` only asks, it unwraps nothing |
 | `xs.len()` / `s.length` / `xs.size()` | `xs.count()` / `s.count()` |
 | `x -> x + 1` | `x => x + 1` (or `it + 1` in `.map(it + 1)`) |
 | `elif cond` / `switch x` | `else if cond` / `match x { 1 => … }` |

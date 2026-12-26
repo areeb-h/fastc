@@ -279,5 +279,9 @@ fn loop_refusals() {
 fn compared(s: str) -> bool {
     a = s.to_int() == none
     b = none != s.find_last("x")
-    a or b
+    c = s.count() == none
+    d = none == none
+    e = s.to_int() >= none
+    f = missing == none
+    a or b or c or d or e or f
 }

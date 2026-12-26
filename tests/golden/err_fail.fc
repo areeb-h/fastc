@@ -26,8 +26,11 @@ fn opt_up(s: str) -> int {
     s.to_int()?
 }
 
-fn compared(s: str) -> bool {
-    s.to_int() == none
+fn compared(n: int, s: str) -> bool {
+    a = n == none
+    b = none != none
+    c = s.to_int() < none
+    a or b or c or s.to_int() == 3
 }
 
 fn unwrapped(s: str) -> int {

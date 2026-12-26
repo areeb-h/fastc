@@ -102,7 +102,7 @@ print AddressSanitizer's `stack-overflow` report, and `fastc test` names it in b
 (two's complement for signed ones) and never panic: `h = (h ^ b.to(u64)).wrapping_mul(1099511628211)` is FNV-1a.
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup: `name = names.find(it != "") catch "none"`. `if let v = x { … } else { … }` runs
-its first block with an optional's value when there is one; an optional isn't compared with `none`.
+its first block with an optional's value when there is one; `x == none` and `x != none` ask only whether a value is there and unwrap nothing.
 Use it or explicit lambda parameters in collection pipelines. A lambda's parameters may all carry types
 (experimental, ADR 0116): `inc = (i: int) => i + 1`, `(a: int, b: int) => a + b`; all typed or none, no return type.
 A lambda's parameters are names: read a tuple by field, `pairs.map(p => p.0)`.

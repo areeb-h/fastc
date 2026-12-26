@@ -675,10 +675,7 @@ impl Checker<'_> {
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 if matches!(l.kind, ExprKind::None) || matches!(r.kind, ExprKind::None) {
-                    let other = if matches!(l.kind, ExprKind::None) { r } else { l };
-                    self.expr(cx, other, None);
-                    self.err(span, "an optional isn't compared with `none`", "use `if let x = opt { … }`, `opt catch fallback`, or `match`");
-                    return err;
+                    return self.compare_none(cx, op, l, r, span);
                 }
                 let (a, b) = self.operands(cx, l, r, None);
                 if a.ty.has_error() || b.ty.has_error() {
@@ -689,7 +686,8 @@ impl Checker<'_> {
                     return err;
                 }
                 if a.ty != b.ty {
-                    let help = conversion_help(&b.ty, &a.ty);
+                    let left_absent = matches!(&a.ty, Ty::Opt(t) if **t == b.ty);
+                    let help = if left_absent { conversion_help(&a.ty, &b.ty) } else { conversion_help(&b.ty, &a.ty) };
                     self.err(span, format!("can't compare {} with {}", a.ty.name(), b.ty.name()), help);
                     return err;
                 }
@@ -766,6 +764,32 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// `x == none` or `x != none`, either way round (ADR 0133): whether a
+    /// value is there, read from the optional alone, so its `T` needs no
+    /// `==`. It is the `match` a program could write.
+    fn compare_none(&mut self, cx: &mut FnCx, op: BinOp, l: &Expr, r: &Expr, span: Span) -> (HExprKind, Ty) {
+        let err = (HExprKind::Int(0), Ty::Error);
+        let other = if matches!(l.kind, ExprKind::None) { r } else { l };
+        if matches!(other.kind, ExprKind::None) {
+            self.err(span, "`none` compared with itself says nothing", "compare an optional with it: `x == none`");
+            return err;
+        }
+        let x = self.expr(cx, other, None);
+        if x.ty.has_error() {
+            return err;
+        }
+        if !matches!(op, BinOp::Eq | BinOp::Ne) {
+            self.err(span, "`none` has no order", "`x == none` asks whether a value is there");
+            return err;
+        }
+        if !matches!(x.ty, Ty::Opt(_)) {
+            self.err(other.span, format!("this is never `none`: it is {}", x.ty.name()), "only a `T?` is compared with `none`");
+            return err;
+        }
+        let arm = |pat, absent: bool| HArm { pat, guard: None, body: HArmBody::Expr(HExpr { kind: HExprKind::Bool(absent == (op == BinOp::Eq)), ty: Ty::Bool }) };
+        (HExprKind::Match { scrut: Box::new(x), arms: vec![arm(HPat::None, true), arm(HPat::Wild, false)] }, Ty::Bool)
+    }
+
     /// A `Secret[T]` given where its `T` is wanted: interpolating it
     /// writes `Secret(…)`, never the value, so the help names `.reveal()`.
     fn secret_help(&self, found: &Ty, expected: &Ty) -> Option<String> {

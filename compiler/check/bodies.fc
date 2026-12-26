@@ -3482,20 +3482,62 @@ fn binary(b: mut B, t: mut Types, id: int, expected: int) -> int {
     mk(b, XArith, ty, arith, 0, 0, 0, [x, y])
 }
 
+# expr.rs's `compare_none`: `x == none` or `x != none` is the `match` a
+# program could write.
+fn compare_none(b: mut B, t: mut Types, id: int, cmp: int, other: int) -> int {
+    n = node(b, id)
+    on = node(b, other)
+    if on.kind == NoneLit {
+        report(
+            b,
+            n.start,
+            n.end,
+            "`none` compared with itself says nothing",
+            "compare an optional with it: `x == none`"
+        )
+        return broken(b)
+    }
+    x = expr(b, t, other, -1)
+    xt = ty_of(b, x)
+    if has_error(t, xt) {
+        return broken(b)
+    }
+    if cmp >= 2 {
+        report(
+            b,
+            n.start,
+            n.end,
+            "`none` has no order",
+            "`x == none` asks whether a value is there"
+        )
+        return broken(b)
+    }
+    if kind(t, xt) != KOpt {
+        report(
+            b,
+            on.start,
+            on.end,
+            "this is never `none`: it is {name(t, xt)}",
+            "only a `T?` is compared with `none`"
+        )
+        return broken(b)
+    }
+    absent = if cmp == 0 then 1 else 0
+    pat = pat_node(b, PtNone, 0, 0, 0, [])
+    first = leaf(b, XBool, t_bool(), absent)
+    second = leaf(b, XBool, t_bool(), 1 - absent)
+    wild = b.wild
+    there = mk(b, XArm, 0, 0, 0, 0, 0, [wild, second])
+    missing = mk(b, XArm, 0, 0, 0, 0, 0, [pat, first])
+    mk(b, XMatch, t_bool(), 0, 0, 0, 0, [x, missing, there])
+}
+
 fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
     n = node(b, id)
     l = child(b, id, 0)
     r = child(b, id, 1)
     if node(b, l).kind == NoneLit or node(b, r).kind == NoneLit {
-        expr(b, t, if node(b, l).kind == NoneLit then r else l, -1)
-        report(
-            b,
-            n.start,
-            n.end,
-            "an optional isn't compared with `none`",
-            "use `if let x = opt {{ … }}`, `opt catch fallback`, or `match`"
-        )
-        return broken(b)
+        return compare_none(b, t, id, cmp, if node(b, l).kind == NoneLit then r else l)
     }
     (x, y) = operands(b, t, child(b, id, 0), child(b, id, 1), -1)
     xt = ty_of(b, x)
@@ -3504,12 +3546,13 @@ fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
         return broken(b)
     }
     if xt != yt {
+        left_absent = kind(t, xt) == KOpt and kid(t, xt, 0) == yt
         report(
             b,
             n.start,
             n.end,
             "can't compare {name(t, xt)} with {name(t, yt)}",
-            conversion_help(t, yt, xt)
+            if left_absent then conversion_help(t, xt, yt) else conversion_help(t, yt, xt)
         )
         return broken(b)
     }

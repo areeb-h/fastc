@@ -1,0 +1,48 @@
+# ADR 0133: `x == none` and `x != none` ask whether a value is there,
+# whatever the optional holds, and evaluate `x` once.
+import std.secret.{Secret}
+
+type Op(run: fn(int) -> int, n: int)
+type User(name: str, nick: str?)
+
+fn find(xs: [int], k: int) -> int? {
+    print("find {k}")
+    for x in xs {
+        if x == k {
+            return x
+        }
+    }
+    none
+}
+
+fn user(there: bool) -> User? = if there then User(name: "ann {1 + 1}", nick: none) else none
+
+fn missing[T](x: T?) -> bool = x == none
+
+fn main() {
+    print("{find([1, 2], 2) == none} {find([1, 2], 3) == none}")
+    print("{none != find([1], 1)} {none == find([1], 4)}")
+    # A type without `==`: only whether it is there is asked.
+    op: Op? = Op(run: x => x + 1, n: 2)
+    print("{op == none} {op != none}")
+    key: Secret[str]? = Secret("k")
+    print("{key == none} {missing(key)} {missing(user(false))}")
+    # Values made for the question are freed after it.
+    print("{user(true) != none and user(false) == none}")
+    # Nothing is narrowed, and the optional is still there to use.
+    u = user(true)
+    if u != none {
+        if let v = u {
+            print("{v.name} {v.nick == none}")
+        }
+    }
+    xs: [int?] = [1, none, 3]
+    print("{xs.filter(x => x != none).count()} {xs[1] == none}")
+    mut left = user(true)
+    mut turns = 0
+    while left != none {
+        turns += 1
+        left = user(turns < 3)
+    }
+    print("{turns}")
+}
