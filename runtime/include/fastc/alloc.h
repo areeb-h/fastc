@@ -106,4 +106,8 @@ void  fc_secret_track(void *ptr);
 bool  fc_secret_is_tracked(const void *ptr);
 usize fc_secret_live(void);
 
+/* A record, sum, optional or tuple handed over (ADR 0067, O7): its bytes,
+ * and zeros in its place, which its release accepts. */
+#define FC_VALUE_MOVED(p) ({ __typeof__(*(p)) fc_moved_v = *(p); memset((p), 0, sizeof *(p)); fc_moved_v; })
+
 #endif

@@ -8,6 +8,7 @@ use super::lower::Definition;
 use super::{root_binding, Use};
 use crate::hir::*;
 use crate::visit::by_ref::{walk_block, Node as Walked};
+use std::collections::{HashMap, HashSet};
 
 /// Why a last use doesn't move.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,13 +78,16 @@ pub fn movable_type(types: &[HType], ty: &Ty) -> bool {
 /// facts. `Err` when following the fields takes more than the budget.
 pub(super) fn field_facts(prog: &HProgram, f: &HFn, definitions: &[Definition], budget: &super::Budget) -> Result<Vec<MoveFact>, String> {
     let (borrowed, read) = (borrowed(f), parts_read(f));
+    let shared: HashSet<LocalId> = definitions.iter().filter(|d| !d.plain).map(|d| d.local).collect();
     let mut parts: Vec<(LocalId, usize)> = Vec::new();
+    let mut seen = HashSet::new();
     walk_block(&f.body, &mut |n| {
         let Walked::Expr(e @ HExpr { kind: HExprKind::Field(base, i), .. }) = n else { return };
         let HExprKind::Local(id) = base.kind else { return };
-        if !parts.contains(&(id, *i)) && !f.locals[id].by_ref && borrowed[id].is_none()
+        if !seen.contains(&(id, *i)) && !f.locals[id].by_ref && borrowed[id].is_none()
             && movable_type(&prog.types, &e.ty) && movable_type(&prog.types, &f.locals[id].ty)
-            && !read.contains(&(e as *const HExpr as usize)) && definitions.iter().all(|d| d.local != id || d.plain) {
+            && !read.contains(&(e as *const HExpr as usize)) && !shared.contains(&id) {
+            seen.insert((id, *i));
             parts.push((id, *i));
         }
     });
@@ -101,18 +105,38 @@ pub(super) fn field_facts(prog: &HProgram, f: &HFn, definitions: &[Definition], 
     let locals = first + parts.len();
     let empty = super::live::Set::empty(locals);
     super::live::Live { uses: &mut uses, locals, iterations: budget.iterations, fails: Vec::new() }.live(&root, &empty, &empty, &empty)?;
-    let alone = |u: &Use| !uses.iter().any(|o| o.local == u.local && ((o.stmt == u.stmt && o != u) || holders[u.stmt].contains(&o.stmt)));
-    Ok(uses.iter().filter(|u| u.last && u.address != 0 && !read.contains(&u.address) && alone(u)).map(|u| {
+    let per_stmt = uses_per_statement(&uses);
+    Ok(uses.iter().filter(|u| u.last && u.address != 0 && !read.contains(&u.address) && alone(u, &per_stmt, &holders)).map(|u| {
         let (local, i) = parts[u.local - first];
         MoveFact { local, field: Some(i), stmt: u.stmt, occurrence: u.occurrence, line: u.line, address: u.address, rejected: None }
     }).collect())
 }
 
+/// How often each statement uses each local.
+fn uses_per_statement(uses: &[Use]) -> HashMap<(LocalId, usize), usize> {
+    let mut out = HashMap::new();
+    for u in uses {
+        *out.entry((u.local, u.stmt)).or_insert(0) += 1;
+    }
+    out
+}
+
+/// Whether `u` is its local's only use in its statement and in the ones
+/// holding it.
+fn alone(u: &Use, per_stmt: &HashMap<(LocalId, usize), usize>, holders: &[Vec<usize>]) -> bool {
+    per_stmt.get(&(u.local, u.stmt)).is_none_or(|&n| n == 1) && holders[u.stmt].iter().all(|&s| !per_stmt.contains_key(&(u.local, s)))
+}
+
 pub(super) fn facts(prog: &HProgram, f: &HFn, uses: &[Use], definitions: &[Definition], holders: &[Vec<usize>]) -> Vec<MoveFact> {
     let borrowed = borrowed(f);
     let in_place = mut_arg_addresses(prog, f);
+    let per_stmt = uses_per_statement(uses);
+    let mut of_local: HashMap<LocalId, Vec<&Definition>> = HashMap::new();
+    for d in definitions {
+        of_local.entry(d.local).or_default().push(d);
+    }
     uses.iter().filter(|u| u.last && u.address != 0 && f.locals[u.local].ty.needs_drop()).map(|u| {
-        let defs = || definitions.iter().filter(|d| d.local == u.local);
+        let defs = || of_local.get(&u.local).into_iter().flatten();
         let rejected = if f.locals[u.local].by_ref {
             Some(NoMove::Parameter)
         } else if in_place.contains(&u.address) {
@@ -123,8 +147,7 @@ pub(super) fn facts(prog: &HProgram, f: &HFn, uses: &[Use], definitions: &[Defin
             Some(NoMove::Definition)
         } else if let Some(why) = borrowed[u.local].clone() {
             Some(why)
-        } else if uses.iter().filter(|o| o.local == u.local && o.stmt == u.stmt).count() > 1
-            || uses.iter().any(|o| o.local == u.local && holders[u.stmt].contains(&o.stmt)) {
+        } else if !alone(u, &per_stmt, holders) {
             Some(NoMove::Occurrences)
         } else {
             None
@@ -154,12 +177,14 @@ pub(super) fn owned_params(f: &HFn, params: &[super::ParamSummary], moves: &mut 
 
 /// The addresses of the values only a part of is read: a field's or an
 /// index's base, a method's receiver.
-fn parts_read(f: &HFn) -> Vec<usize> {
-    let mut out = Vec::new();
+fn parts_read(f: &HFn) -> HashSet<usize> {
+    let mut out = HashSet::new();
     walk_block(&f.body, &mut |n| {
         let Walked::Expr(e) = n else { return };
         match &e.kind {
-            HExprKind::Field(base, _) | HExprKind::Index { arr: base, .. } | HExprKind::Key { map: base, .. } => out.push(&**base as *const HExpr as usize),
+            HExprKind::Field(base, _) | HExprKind::Index { arr: base, .. } | HExprKind::Key { map: base, .. } => {
+                out.insert(&**base as *const HExpr as usize);
+            }
             HExprKind::Builtin(_, args) => out.extend(args.first().map(|a| a as *const HExpr as usize)),
             _ => {}
         }

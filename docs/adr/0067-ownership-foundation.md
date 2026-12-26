@@ -810,6 +810,9 @@ its counts change.
 
 ### Not in O3
 
+O7 (2026-12-26) later added the owned-parameter convention, and moves of
+records; this section is O3's decision as it was.
+
 - The owned-parameter calling convention ("Not decided here"): decided
   against for O3. The one large count it targets, `errors`' 1,000,000,
   wouldn't fall. The caller passes `xs[i]`, an element of an array it

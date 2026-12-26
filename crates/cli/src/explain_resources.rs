@@ -287,6 +287,16 @@ fn reuse_temporary(f: &HFn, r: &ownership::ReuseFact) -> (String, Option<Removab
     }
 }
 
+/// Whether `m` moves what the C `operand` names: a local, or its field
+/// (`s_0.xs_`, `p_0.f1`).
+fn moves_operand(prog: &HProgram, f: &HFn, m: &MoveFact, operand: &str) -> bool {
+    match (m.field, operand.rsplit_once('.').map(|(_, c)| c)) {
+        (Some(i), Some(c)) => c == format!("f{i}") || dump::moved_name(prog, f, m).ends_with(&format!(".{}", c.trim_end_matches('_'))),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// Why the emitter wrote `ops[i]`, and which slice could remove it.
 fn reason<'o>(prog: &HProgram, f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, stages: &HashMap<&str, (&str, usize)>,
     temps: &mut HashMap<&'o str, (String, usize)>) -> (String, Option<Removable>) {
@@ -342,14 +352,7 @@ fn reason<'o>(prog: &HProgram, f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, 
         OpKind::Move => {
             let Some(id) = binding else { return ("hands over a value".into(), None) };
             let name = &f.locals[id].name;
-            // `s_0.xs_` or `p_0.f1` in C: the field moved out of the local.
-            let member = op.operand.rsplit_once('.').map(|(_, m)| m);
-            let field = |m: &MoveFact| match (m.field, member) {
-                (Some(i), Some(c)) => c == format!("f{i}") || dump::moved_name(prog, f, m).ends_with(&format!(".{}", c.trim_end_matches('_'))),
-                (None, None) => true,
-                _ => false,
-            };
-            let here = ff.moves.iter().find(|m| m.local == id && m.line == op.line && m.rejected.is_none() && field(m));
+            let here = ff.moves.iter().find(|m| m.local == id && m.line == op.line && m.rejected.is_none() && moves_operand(prog, f, m, &op.operand));
             if let Some(m) = here {
                 let name = dump::moved_name(prog, f, m);
                 (format!("hands over `{name}` at its last use: no count changes"), None)
@@ -381,6 +384,14 @@ fn reason<'o>(prog: &HProgram, f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, 
             }
             if !complete {
                 return (format!("shares `{name}`"), None);
+            }
+            // Keeping one field, or each field a spread keeps, isn't a use
+            // of the whole value.
+            if let Some((_, member)) = op.operand.rsplit_once('.') {
+                return match ff.moves.iter().find(|m| m.local == id && m.line == op.line && m.rejected.is_none() && moves_operand(prog, f, m, &op.operand)) {
+                    Some(m) => (format!("shares `{}` at its last use: a move would do (O3 is switched off)", dump::moved_name(prog, f, m)), Some(Removable::O3)),
+                    None => (format!("shares the {} it takes from `{name}`", if member.ends_with('_') { format!("`{}`", member.trim_end_matches('_')) } else { "part".into() }), None),
+                };
             }
             let mut here = ff.moves.iter().filter(|m| m.local == id && m.field.is_none() && m.line == op.line);
             if let Some(m) = here.clone().find(|m| m.rejected.is_none()).or_else(|| here.next()) {

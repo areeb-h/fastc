@@ -27,6 +27,7 @@ import glob
 import json
 import os
 import platform
+import re
 import shutil
 import statistics
 import subprocess
@@ -76,6 +77,9 @@ int main(int argc, char **argv) {
 }
 """
 MEASURE = None
+# Growth programs that copy their array each time round without O7 and O8,
+# as the canonical profile does: they run with this `n` instead of theirs.
+SMALLER = {"param_owned": 20000, "field_moved": 20000}
 
 
 def workloads():
@@ -270,6 +274,12 @@ def main():
 
     for name, source, cwd in chosen:
         entry = summary["workloads"][name] = {}
+        if name in SMALLER:
+            text, changed = re.subn(r"(?m)^    n = \d+$", f"    n = {SMALLER[name]}", source.read_text())
+            if changed != 1:
+                raise SystemExit(f"{source}: no single line `    n = <number>`")
+            source = out / source.name
+            source.write_text(text)
         outputs = {}
         for profile in PROFILES:
             plain, metered = out / f"{name}-{profile}", out / f"{name}-{profile}-metered"
