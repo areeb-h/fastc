@@ -99,9 +99,11 @@ Treat as hostile, and bound in size, depth and count:
   toolchain version.
 - A release is published only from a commit of `main` on which every check
   a pull request must pass has passed, the full gate among them
-  (`scripts/release-qualify.sh`). Only a repository
-  administrator may create a `v*` tag, and none may be moved or deleted: the
-  workflows of older tags have no such checks.
+  (`scripts/release-qualify.sh`). The `production-release` environment requires the owner's approval and
+  allows only `main`. Only the owner and the dedicated release App may
+  create `v*` tags; no actor bypasses the separate tag immutability rule.
+  The App token is minted only inside the approved job. See
+  [release setup](release-approval.md).
 - Changes to `scripts/install.sh` and the release workflow get a security
   review. The installer must not run binaries it did not verify, and
   installs nothing but the compiler: for the VS Code extension it only
