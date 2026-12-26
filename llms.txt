@@ -1,54 +1,61 @@
 # Fastc
 
-> Fastc is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership, typed failures (`fails`, `fail`, `catch`), and an experimental web stack (typed HTTP routes, JSON, SQLite, views). The compiler carries its own documentation, so a coding agent can learn the language offline from the installed `fastc` binary. Current release: v0.2.14 (still experimental outside its Preview items; see "New in v0.2.14" below), for Linux x86-64 that needs GCC or Clang.
+> Fastc is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership (no tracing garbage collector), exact fixed-point decimals (`decimal[P, S]`), compiler-enforced `Secret[T]` zeroization, typed failures (`fails`, `fail`, `catch`), property tests, and an experimental web/database stack (HTTP routes, JSON, SQLite, PostgreSQL, views). The compiler carries its own offline documentation and a 1-page cheat sheet so any coding agent — even small or fast models — can write verified Fastc from the installed `fastc` binary. Current release: v0.3.1, for Linux x86-64 (also runs on Windows via WSL 2; needs GCC or Clang).
 
 You probably have little or no training data about Fastc. Do not assume Rust, Go, Python or TypeScript syntax or library names. The installed compiler is the authority: when this file, a web page and the compiler disagree, believe the compiler.
 
 ## Start here (for AI agents)
 
-1. Install (Ubuntu 24.04 x86-64 with GCC or Clang; other platforms are not yet qualified). Do this even when a `fastc` is already installed, unless `fastc --version` prints `fastc 0.2.8` or later: an older one (such as 0.1.0 from `cargo install`, in `~/.cargo/bin`) lacks most of what this file describes, including `fastc agent`. Never fall back to an older compiler or to a checkout's build.
+1. Install (Ubuntu 24.04 x86-64 or Windows WSL 2 Ubuntu 24.04 with GCC or Clang; other platforms are not yet qualified). Do this even when a `fastc` is already installed, unless `fastc --version` prints `fastc 0.3.1` or later:
 
    ```sh
-   curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/scripts/install.sh
-   FASTC_VERSION=v0.2.14 sh install.sh
+   curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/scripts/install.sh
+   FASTC_VERSION=v0.3.1 sh install.sh
    export PATH="$HOME/.local/bin:$PATH"
    ```
 
    The `export` line lasts for the current shell only. If `~/.local/bin` is not on your PATH, the installer prints the line to add to your shell profile (`~/.bashrc`, `~/.zshrc` or `~/.profile`) so new shells find `fastc`.
 
-   Then confirm the one your shell runs: `command -v fastc` and `fastc --version` must show the new one. The installer warns when another `fastc` comes first on PATH; remove that one (`cargo uninstall fastc` for `~/.cargo/bin`) or call `~/.local/bin/fastc` by its full path.
+   Confirm `command -v fastc` and `fastc --version` show `fastc 0.3.1`. The installer verifies the archive SHA-256 checksum (add `FASTC_VERIFY=attestation` to verify the GitHub build attestation too). Release: https://github.com/areeb-h/fastc/releases/tag/v0.3.1
 
-   The installer verifies the archive checksum. Release: https://github.com/areeb-h/fastc/releases/tag/v0.2.14
-
-2. Read the whole language reference once, from the compiler (about 118 KB of Markdown at v0.2.14, with checked examples and expected output):
+2. Read the 1-page cheat sheet first (4.4 KB, ~1,100 tokens — fits any model context window):
 
    ```sh
-   fastc agent
+   fastc agent cheatsheet
    ```
 
-   If you cannot run the compiler yet, the same text for this release is at https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/docs/agent-quickstart.md
+   Then pick the closest verified starting scaffold instead of writing boilerplate from scratch:
 
-3. Write code, then loop until the check is clean:
+   ```sh
+   fastc agent recipes
+   fastc agent recipe NAME > app.fc
+   ```
+
+   For the full offline reference (~127 KB of Markdown with checked examples and expected output), run `fastc agent` or query by section (`fastc agent topic syntax`, `fastc agent topic tests`, `fastc agent topic mistakes`). If you cannot run the compiler yet, the full reference for this release is at https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/docs/agent-quickstart.md
+
+3. Write code and tests, then loop until every check is clean:
 
    ```sh
    fastc check app.fc --json-v1   # exit 0 ok, 1 source_error, 2 invocation_error, 3 io_error
    fastc fmt app.fc
-   fastc run app.fc               # then verify the output is what you expected
+   fastc test app.fc              # unit + property tests (debug sanitizers + secret leak check)
+   fastc run app.fc               # verify output matches expectations
    fastc build app.fc -o app      # native executable
-   fastc test app.fc              # test blocks (experimental)
    ```
 
-   Never treat a failed check as permission to remove validation or change the requirements.
+   Never treat a failed check as permission to remove validation or weaken requirements.
 
 ## Discover instead of guessing
 
+- `fastc agent cheatsheet` prints the 1-page syntax, anti-pattern table, working mini-system and recipe picker.
 - `fastc --help` lists the real commands and their arguments.
-- `fastc capabilities --json` lists commands with a `supported` or `experimental` status.
-- `fastc docs RECEIVER --json [--signatures]` lists methods. Receivers: `str`, `int`, `float`, `decimal`, `byte`, `array`, `[int]`, `[float]`, `[str]`, `[byte]`, `map`; modules: `std.action`, `std.auth`, `std.crypto`, `std.fs`, `std.html`, `std.http`, `std.io`, `std.json`, `std.log`, `std.math`, `std.memory`, `std.net`, `std.par`, `std.postgres`, `std.process`, `std.secret`, `std.sql`, `std.sqlite`, `std.time`, `std.uuid`. An unknown receiver answers with this list.
-- `fastc examples` lists built-in example programs; `fastc examples NAME` prints one.
+- `fastc capabilities --json` lists every command, feature and std module (`supported` = Preview, `experimental`, `in_progress`, `not_available`).
+- `fastc docs RECEIVER --json [--signatures]` lists methods. Receivers: `str`, `int`, `float`, `decimal`, `byte`, `array`, `[int]`, `[float]`, `[str]`, `[byte]`, `map`, `Block`; modules: `std.action`, `std.auth`, `std.crypto`, `std.fs`, `std.html`, `std.http`, `std.io`, `std.json`, `std.log`, `std.math`, `std.memory`, `std.net`, `std.par`, `std.postgres`, `std.process`, `std.secret`, `std.sql`, `std.sqlite`, `std.time`, `std.uuid`.
+- `fastc agent recipes` lists 26 checked, run and tested recipes (`fastc agent recipe NAME`).
+- `fastc examples` lists 22 built-in example programs (`fastc examples NAME`).
 - `fastc symbols app.fc --json [--locals]` shows checked declarations and inferred local types.
-- `fastc explain resources app.fc --facts` shows ownership observations (experimental).
-- When a method does not exist, the `--json-v1` diagnostic's `help` field lists the methods that do. Use it.
+- `fastc explain resources app.fc --facts` shows compiler ownership observations (experimental).
+- Every `--json-v1` diagnostic carries a `help` field with the exact Fastc fix (including cross-language mistakes like `let mut`, `//`, `struct`, `enum`, `try`, `elif`, `->` lambdas, `.length`, and `import std.foo.Bar`).
 
 ## A first program
 
@@ -89,7 +96,7 @@ fn main() {
 }
 ```
 
-Handling a typed failure where you call it. A handler after `=>` is one expression, which may leave (`return`, `continue`, `break`, `fail`). For statements, write a block without `=>`: `catch e { … }` (`catch _ { … }` if the error is unused; since v0.2.3). `catch e => { … }` is refused, since `{ … }` there would be a map:
+Handling a typed failure where you call it. A handler after `=>` is one expression, which may leave (`return`, `continue`, `break`, `fail`). For statements, write a block without `=>`: `catch e { … }` (`catch _ { … }` if the error is unused). `catch e => { … }` is refused, since `{ … }` there would be a map:
 
 ```fastc
 type InputError = Negative(n: int) | TooBig
@@ -125,52 +132,39 @@ fn main() {
 
 Output: `5`, `clamped: TooBig`, `100`, `3`, then `rejected ok 7`. Use `?` to pass the error up, or `catch e => fail Other` to translate it.
 
-New in v0.3.0: exact fixed-point `decimal[P, S]` (1 to 38 digits, exact `+ - *` and comparisons, explicit rounding modes via `.round`/`.div`/`.checked_div`, JSON/form/HTTP/OpenAPI encoding & decoding, recipe `invoice`, `fastc docs decimal`); property-based tests `test "name" (xs: [int]) { … }` with `--seed`/`--inputs` replay (ADR 0101); compiler- and runtime-enforced `Secret[T]` zeroization across stack, parameters, temporaries, closures, resumable frames, regions, resizing, COW and task cancellation with debug `fc_secret_live() == 0` checks and `assert` secret redaction; hardened `std.auth` (saturating `sign` expiry, bounded `phc` parsing, O(1) `unsign` tag length check, short-key wiping in `key_of`) and `std.process.env_secret` (raw buffer wiping); streamed file responses (`res.body_bytes()`), `http.redirect` same-origin default (`external: true` opt-in), strict `Host`/`Connection`/`Expect` HTTP handling, stricter `std.postgres` target/service-file checks, raw bidi control character refusal, `sleep` refusal inside `transaction`/`region`, universal manifest trust checks, opaque `.copy()` (refusing handles/functions through generics), and mutable place `write_le`/`push_be` with nested COW uniqueness.
+## Recent releases
 
-In v0.2.14: a fix release. Cancelled resumable functions free arrays and std.memory blocks they held in the middle of a call; a std.memory block in a std.log message is refused; format spec width and precision are at most 65535; copies of generic types are bounded in number; a C call given only numbers and strings leaves `borrow` parameters alone, so such a function may log; an argument after a block may hold jumps that stay inside it; panics in lambdas name the lambda's line; `match` arms written straight in a `catch e { … }` block are reported as such (write `catch e => match e { … }`); `fastc docs std.NAME --json` describes every export.
+New in v0.3.1: `fastc agent cheatsheet` (compact 4.4 KB / ~1,100-token one-page syntax, anti-pattern card, working mini-system and recipe picker designed for small and fast models); two new embedded tested recipes (`secure_ledger` combining `decimal[18, 2]` + `Secret[str]` + property tests, and `parallel_stats` demonstrating deterministic `std.par`, bringing the catalog to 26); and 14 upgraded cross-language compiler diagnostics (`//` comments, `let mut`, `fn f(mut x: T)`, `struct`, `enum`, `trait`, `class`, `try`, `switch`, `elif`, `x -> …` lambdas, `.length`/`.len`/`.size` fields, and `import std.module.Symbol`).
 
-In v0.2.13: a security release. std.memory blocks passed to a call are handed over when the call is made, and blocks made in lambda bodies are checked; std.http holds a 64 MiB buffer budget per worker and refuses cookie and header text that could add attributes or lines (answered 500); values hold at most 10,000 values in place and types have bounded size, so short programs can't exhaust the compiler; packed records print through their bytes; std.par work lambdas must take the right number of parameters; `chunk:` and `threads:` for std.par calls (ADR 0117 amendment); `-fstack-clash-protection` on Linux; `fastc build -o` writes into an existing device such as `/dev/null`. Fixed: zero-padded format specs (`"{7:05}"`), argument evaluation order in `reduce`, named arguments, index and key lookups, `print` arguments evaluated once, floats with a precision written in full.
+In v0.3.0: exact fixed-point `decimal[P, S]` (1 to 38 digits, exact `+ - *` and comparisons, explicit rounding modes via `.round`/`.div`/`.checked_div`, JSON/form/HTTP/OpenAPI encoding & decoding, recipe `invoice`, `fastc docs decimal`); property-based tests `test "name" (xs: [int]) { … }` with `--seed`/`--inputs` replay (ADR 0101); compiler- and runtime-enforced `Secret[T]` zeroization across stack, parameters, temporaries, closures, resumable frames, regions, resizing, COW and task cancellation with debug `fc_secret_live() == 0` checks and `assert` secret redaction; hardened `std.auth` (saturating `sign` expiry, bounded `phc` parsing, O(1) `unsign` tag length check, short-key wiping in `key_of`) and `std.process.env_secret` (raw buffer wiping); streamed file responses (`res.body_bytes()`), `http.redirect` same-origin default (`external: true` opt-in), strict `Host`/`Connection`/`Expect` HTTP handling, stricter `std.postgres` target/service-file checks, raw bidi control character refusal, `sleep` refusal inside `transaction`/`region`, universal manifest trust checks, opaque `.copy()` (refusing handles/functions through generics), and mutable place `write_le`/`push_be` with nested COW uniqueness.
 
-In v0.2.12: `std.par` (ADR 0117, experimental): `par.map`, `par.tabulate`, `par.reduce`, `par.map_reduce`, `par.map_indexed` and `par.sum` run pure functions on a pool of threads with results identical to sequential code at any thread count (`FASTC_THREADS`, cgroup `cpu.max` respected); operators for user types (ADR 0120, experimental): `a + b`, `-a` and compound assignments call `add`, `neg` and the others declared in the type's module, with the constraints `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`; `upper()` and `lower()` follow Unicode case mapping, with `ascii_upper()` and `ascii_lower()` for protocol text (ADR 0122); a stack overflow prints `panic: stack overflow` and exits 101; std.http answers 500 when a handler panics (ADR 0121); `fastc fmt` wraps lines past 100 columns; `fastc symbols` reads a folder or `fastc.toml`; match patterns may name an imported module's variants qualified; JSON decoding reports the refused field; loop nests, masked indices and histogram counters lose checks after one test before the loop (ADR 0124). Fixed: interface constraints on generic types named inside functions are checked.
+In v0.2.14: cancelled resumable functions free arrays and `std.memory` blocks held mid-call; `std.memory` blocks in logs refused; format width/precision capped at 65535; generic instantiations bounded; C calls given only numbers/strings leave `borrow` parameters alone so `borrow` functions may log; clearer diagnostics for `match` arms in `catch e { … }`; `fastc docs std.NAME --json` describes every export.
 
-In v0.2.11: generic functions and types, explicit type arguments, interfaces, sets of errors as type parameters and function values are Preview (ADR 0119); a type parameter standing for errors takes only error types (`[Route[Db, str]]` is refused: name an error record); constants with an exact-width type are computed in it (`const K: u64 = 13787848793156543929`); range loops at affine indices lose bounds and overflow checks after one test before the loop, sum ints in checked blocks and use C `restrict` after an overlap test (ADR 0118); `fastc symbols` lists generic functions as declared with their type parameters; the VS Code extension is attached to each release. Fixed: a function value whose lambda reads a `mut` parameter holds its copy of it.
+In v0.2.13: security release — `std.http` 64 MiB worker buffer budget, checked cookies/headers, bounded type sizes, `-fstack-clash-protection`, `chunk:`/`threads:` for `std.par`, and evaluation-order fixes.
 
-In v0.2.10: module constants `const NAME = value` and `export const`, used as `m.NAME` or imported (ADR 0116, experimental); import aliases `import a.b as c` and `import a.b.{x as y}`; typed lambda parameters `(i: int) => i + 1`; patterns naming an imported module's variants (`Circle(r)` against `shapes.Shape`); `std.math` (`sqrt`, `exp`, `ln`, `sin`, `pow`, `pi()` and others) and wrapping integer arithmetic (ADR 0115, experimental); raw strings and positional patterns in `for` and `=` (Preview), with batches 3 and 4 of Preview including the module contract (ADR 0113); lambdas given to generic functions may come before the arguments that give their types; bounded HTTP request tasks (ADR 0107 C2, experimental); faster calls through function values of five or more functions. Fixed: an uncaught error leaving `main` or a test whose type can't be shown is named by its type, not written out; a name or text spelled `FC_LOC` is no longer rewritten in the generated C; points the checker proved unreachable panic in debug builds and trap in release builds.
+In v0.2.12: `std.par` deterministic parallelism (ADR 0117), user-defined arithmetic operators (ADR 0120), Unicode case mapping (ADR 0122), stack overflow reporting (exit 101), and HTTP handler panic recovery (500).
 
-In v0.2.9: `xs.sort()` and `xs.sort(a..b)` sort a `mut` array, or a range of it, in place by `<` with no copy (ADR 0110, experimental; not stable, a range outside the array or a NaN panics); grouped module imports `import std.{http, json, time}` and `import geo.{shapes, units}` for a folder (ADR 0111, experimental; one level, and after a module the braces still name its exports); `--help` for `std.process.options()` and `usage[T](program)`. Hardened: std.sqlite connections reach only their own database (no ATTACH, DETACH, VACUUM INTO or extensions); releases are pinned and carry a build attestation. Fixed: a `std.memory` block read by a loop is freed when the task is cancelled at `sleep`.
+## Mistakes agents commonly make
 
-In v0.2.8: `xs.first()`, `xs.last()` and `xs.flatten()` on arrays (ADR 0108, experimental); PostgreSQL `transaction` blocks with isolation forms (`transaction`, `snapshot`, `serializable`, `read`, `read serializable`), checked row locks (`FOR UPDATE` … `SKIP LOCKED`, only inside a write block) and per-block `lock_timeout` and `statement_timeout`, with `SqlError.CommitUnknown` when a COMMIT's outcome can't be known (ADR 0084 PG3); `[package] entry` in fastc.toml; `std.process.env(name)` and `env_secret(name)`; `fastc test main.fc` tests the modules it imports. Functions that can reach `sleep` compile to resumable frames with no new syntax (ADR 0107 C1; there is still one task, so nothing runs concurrently yet). Hardened: std.http answers a path parameter that could climb out of a folder with 404, a NUL file path with 404 and an unsendable header with 500 instead of ending the worker, and bounds each connection (256 KiB of unsent output, 64 requests per turn, 30 s per request, 10 s for a silent new connection, connections below the descriptor limit); std.fs refuses NUL paths with an error; package revs must name commits.
-
-In v0.2.7: std.time (ADR 0106, experimental): `now()` for the wall clock as a `Time`, written with `.rfc3339()` and read strictly with `parse`; `monotonic()` then `elapsed(start)` for how long something took, with `Duration`s made by `milliseconds`, `seconds` … and `sleep(d)`; UTC calendar fields with `utc`; recipe `timing`. Large release builds use every core (ADR 0104): from 1 MiB of a program's own C, GCC optimizes at link time with `-flto=auto`. Stores in range loops lose their bounds check like reads did. Fixed: a file in a project's subfolder checked alone (as VS Code does) resolves imports from the project root; `fastc check` of a library file without `main` checks it; `fastc docs --openapi` follows tables through `same_origin()`, `cors(…)` and the program's own wrapping functions; inline tables under `.same_origin()`, `.cors(…)`, `.mount(…)` and `.through(guard)` accept handlers that can't fail; `cors(routes, origins)` and `cookie(res, …)` work as functions; an empty `[]` in test cases takes its type from the other rows; `SqlError`'s old `Other(code: …)` says it was renamed to `Engine(code:, message:)`.
-
-In v0.2.6 (experimental): std.uuid with every RFC 9562 version (`v4()`, the time-ordered `v7()` recommended for keys, `v1`, `v3`, `v5`, `v6`, `v8`), strict `parse`, canonical text in print, logs and JSON, literals checked when compiling, and `Uuid` columns in SQLite (16-byte BLOB) and PostgreSQL (`uuid`); std.postgres, `connect(url: Secret[str])` over verified TLS and SCRAM only, with `sql { … }` blocks, `one`, `maybe`, `all` and `run`, for a database declared `engine = "postgres"` (table records, transactions and migrations there come later); std.sql holds the engine-neutral `Sql`, values and `SqlError`; `std.process.options()` reads `--name value` options into a record; tests run each element of a table as its own case (`test "adds" for (a, b, want) in [ … ] { … }`) and `assert call fails Pattern` checks a failure; tuple assignment `(a, b) = (b, a + b)`; `fastc run --fast` and `build --fast` for quick iteration builds. Operands are now evaluated left to right even when an earlier one can panic.
-
-In v0.2.5: native data (ADR 0083, experimental): `sql { … }` blocks with `$` values bound once and checked against their columns; rows decoded into records whose fields must match the result's columns exactly; `[database.NAME]` in fastc.toml with migrations, so every block is checked against the schema they make, and `fastc explain sql` and `fastc db`; `predicate` declarations spliced with `@{…}`; `transaction db as tx { … }` blocks that commit at their end and roll back on any failure; and `table` records with `db.get[T](id)`, `insert`, `update` (only the fields named) and `delete`. Also: 15 items are Preview (ADR 0070); `fastc test --verbose` and `fastc test module.name`; `a.min(b)`, `a.max(b)` and `x in xs`; explicit type arguments `f[int](…)`; arrays use less memory (ADR 0080).
-
-In v0.2.4: transactions and other generic calls whose body returns nothing compile (they produced C the C compiler rejected), std.net and std.http build statically with musl again, and a `Secret` given where its value is wanted points to `.reveal()`. Agent tooling: `fastc agent topic start` is a discovery checklist and a table of the best approach for common tasks; recipes `route_tests`, `cli_options` and `library_api` show route tests with `handle`, command-line options and a SQLite API served by workers; `fastc docs std.MODULE --source` prints a std module's shipped source and C shim, and `fastc docs std.http --json` lists overloads such as the route-table `serve(…, workers:)` (v0.2.3 and earlier showed one twice and hid the other).
-
-New in v0.2.3 (ADR 0082, experimental; v0.2.2 and earlier refuse these): `catch e { … }` runs a block when the call fails, which leaves or ends with the value; a `match` arm may jump directly (`2 => continue`, `_ => fail NotFound(n)`); `'a'` is a `byte` literal (`s.byte_at(i) == '{'`), with escapes `\n \t \r \0 \\ \'` and `\xNN`, ASCII only. Check `fastc capabilities --json` for `catch_blocks`, `match_arm_jumps` and `byte_literals` before using them.
-
-## Mistakes agents commonly make (each checked against v0.2.1)
-
-- Comments start with `#`, not `//`.
-- Bindings are immutable: write `mut x = 1` to reassign `x`.
+- Comments start with `#`, not `//` (`//` is integer division).
+- Bindings are immutable: write `x = 1` or `mut x = 1` (never `let`, `var`, `const` inside functions, or `let mut`).
+- Mutable parameters put `mut` after the colon: `fn f(xs: mut [int])`, never `fn f(mut xs: [int])`.
+- Records use `type User(name: str)` and sum types use `type Color = Red | Blue` (not `struct` or `enum`).
+- Import symbols from std modules with braces: `import std.secret.{Secret}` (not `import std.secret.Secret`).
+- Logical operators are `and`, `or`, `not` (not `&&`, `||`, `!`). Lambdas use `=>` (not `->`).
+- Collection/string length is `.count()` (not `.len()`, `.length`, or `.size()`).
 - An expression cannot continue on the next line after `=` or before an operator such as `+`. Keep it on one line or wrap it in parentheses on the same line.
-- There is no `null` and no `??`. Optionals are `T?` with `none`; take a default with `value catch 0`, or unwrap with `if let v = value { … } else { … }`.
-- Map lookups return an optional: `m.get(key) catch 0`.
-- `/` on two ints returns a float (`7 / 2` is `3.5`). Use `//` for integer division (`7 // 2` is `3`, `-7 // 2` is `-4`) and `%` for the remainder.
-- An optional is never compared with `== none`; use `if let`, `catch` or `match`.
-- A name in a pattern declares a new variable and cannot reuse an existing local: write `Neg(n: k)` to bind the field `n` as `k`.
-- `catch` attaches to the failing call, not to a field after it: write `(f() catch _ => fallback).name`.
-- `std.json`'s `encode(x)` needs no `?` unless the type holds a float, even though its signature says `fails JsonError`.
+- There is no `null` and no `??`. Optionals are `T?` with `none`; take a default with `value catch 0`, or unwrap with `if let v = value { … } else { … }`. Never compare with `== none`.
+- `/` on two ints returns a float (`7 / 2` is `3.5`). Use `//` for integer division (`7 // 2` is `3`, `-7 // 2` is `-4`).
+- `decimal[P, S]` arithmetic widens precision on `+`, `-`, `*`: use `.round(scale: S, mode: HalfEven)` and `.fit(P, S)` before storing back into `decimal[P, S]`.
+- `catch` attaches to the failing call, not to a field after it: write `(f() catch _ => fallback).name`. For statements, use `catch e { … }` without `=>`.
 - Record constructors take all-positional or all-named fields, never a mix.
-- Strings interpolate with `"{name}"`; write `{{` and `}}` for literal braces. For JSON or any text with quotes or braces, use a raw string, `"""{"title": "Emma"}"""`: no escapes, no interpolation, may span lines (checked against v0.2.2).
-- To check JSON, decode it into its record and compare with `==` (records compare field by field, and a failing `assert` shows both sides); don't compare JSON text. Test HTTP routes in process with `std.http.handle(routes(), state, errors, request)` in a `test` block, not with a running server (checked against v0.2.2).
+- Strings interpolate with `"{name}"`; write `{{` and `}}` for literal braces. For JSON or text with quotes/braces, use a raw string: `"""{"title": "Emma"}"""`.
+- To check JSON, decode into its record and compare with `==`. Test HTTP routes in process with `std.http.handle(routes(), state, errors, request)` in a `test` block.
 - Do not assume a package registry, async/await or stable concurrency APIs exist.
-- Experimental features may change between versions; prefer what `fastc capabilities --json` marks `supported`.
-- `fastc docs` is per element type: `fastc docs "[int]" --json` lists `sum`, `fastc docs array --json` does not. For a module, `fastc docs std.json --json` lists every export with its signature and the comment written above it (`doc`); `--signatures` gives the same listing.
+- `fastc docs` is per element type: `fastc docs "[int]" --json` lists `sum`, `fastc docs array --json` does not.
 
-Read diagnostics closely: most carry a `help` field with the exact fix. `fastc agent` and `fastc examples` are the practical references; the language specification and syntax documents below are background, not a tutorial.
+Read diagnostics closely: most carry a `help` field with the exact fix.
 
 ## Machine-readable resources (generated from a release binary; each file names its release)
 
@@ -178,20 +172,24 @@ Read diagnostics closely: most carry a `help` field with the exact fix. `fastc a
 - [Agent guide](https://fastc-native-lab.vercel.app/agent-guide.md): install header plus exactly what `fastc agent` prints for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/agent-guide.md
 - [Capabilities](https://fastc-native-lab.vercel.app/capabilities.json): `fastc capabilities --json` for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/capabilities.json
 
-## Docs (pinned to v0.2.14)
+## Docs (pinned to v0.3.1)
 
-- [Agent quick reference](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/docs/agent-quickstart.md): the text `fastc agent` prints: workflow, syntax, routes, JSON, views, tests, boundaries.
-- [Language specification](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/docs/language-spec.md)
-- [Canonical syntax and migration status](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/docs/syntax-consolidation.md)
-- [Standard library](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/std/README.md)
-- [Examples index](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/examples/README.md)
-- [README](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/README.md)
+- [1-page agent cheat sheet](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/docs/agent-cheatsheet.md): compact (~4.4 KB) syntax, anti-pattern card, mini-system and recipe table.
+- [Agent quick reference](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/docs/agent-quickstart.md): the full text `fastc agent` prints.
+- [Language specification](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/docs/language-spec.md)
+- [Canonical syntax and migration status](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/docs/syntax-consolidation.md)
+- [Standard library](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/std/README.md)
+- [Examples index](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/examples/README.md)
+- [README](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/README.md)
 
-## Example applications
+## Example applications & flagship recipes
 
-- [Todo HTTP server](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/examples/applications/todo_server.fc)
-- [Ledger](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/examples/applications/ledger.fc)
-- [Expense report](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/examples/applications/expense_report.fc)
+- [Secure ledger (decimals + Secret + property tests)](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/examples/recipes/secure_ledger.fc)
+- [Parallel stats (`std.par` + property tests)](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/examples/recipes/parallel_stats.fc)
+- [Invoice (`decimal[18, 2]` + exact JSON)](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/examples/recipes/invoice.fc)
+- [Todo HTTP server](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/examples/applications/todo_server.fc)
+- [Ledger](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/examples/applications/ledger.fc)
+- [Expense report](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/examples/applications/expense_report.fc)
 
 ## License
 
@@ -200,5 +198,5 @@ Apache License 2.0 with the Runtime Library Exception. Programs compiled with Fa
 ## Optional
 
 - [Repository](https://github.com/areeb-h/fastc): the default branch moves ahead of the release; its docs can describe features your installed compiler does not have.
-- [Contributor instructions](https://raw.githubusercontent.com/areeb-h/fastc/main/AGENTS.md): its first section points application authors to `fastc agent topic start`; the rest is for changing the compiler itself.
-- [Website](https://fastc-native-lab.vercel.app): landing page, benchmarks and a live native UI showcase.
+- [Contributor instructions](https://raw.githubusercontent.com/areeb-h/fastc/main/AGENTS.md): its first section points application authors to `fastc agent cheatsheet` and `fastc agent topic start`; the rest is for changing the compiler itself.
+- [Website](https://fastc-native-lab.vercel.app): landing page, benchmarks, documentation and a live native UI showcase.

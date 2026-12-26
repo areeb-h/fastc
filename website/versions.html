@@ -13,6 +13,7 @@
 <link rel="alternate" type="text/plain" href="/llms.txt" title="Fastc for AI agents (llms.txt)">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="site.css">
+<script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
 <script type="speculationrules">{"prerender":[{"where":{"or":[{"href_matches":"/"},{"href_matches":"/index.html"},{"href_matches":"/versions.html"},{"href_matches":"/docs/*"}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -24,16 +25,20 @@
     <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M6 11l6 6 6-6M5 20h14"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
     <symbol id="i-github" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
   </defs>
 </svg>
 
 <header class="site-head" id="top">
   <div class="wrap head-row">
-    <a class="brand" href="/" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.2.14</span></a>
+    <a class="brand" href="/" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.3.1</span></a>
     <nav class="nav" id="site-nav" aria-label="Site">
       <a href="/#new">New here?</a>
       <a href="/#language">Language</a>
+      <a href="/#memory">Why no GC</a>
       <a href="/#agents">AI agents</a>
       <a href="/#performance">Speed</a>
       <a href="/#footprint">Size</a>
@@ -43,6 +48,7 @@
     </nav>
     <div class="head-actions">
       <a class="gh" href="https://github.com/areeb-h/fastc"><svg width="18" height="18" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span></a>
+      <button class="theme-btn" type="button" aria-label="Theme: system"><svg class="ti ti-auto" aria-hidden="true"><use href="#i-auto"/></svg><svg class="ti ti-light" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ti ti-dark" aria-hidden="true"><use href="#i-moon"/></svg></button>
       <a class="btn primary small" href="/#start">Install</a>
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu"><span></span></button>
     </div>
@@ -61,16 +67,24 @@
       <span class="kind new">New</span><span class="kind-text">something you couldn’t do before</span>
       <span class="kind better">Better</span><span class="kind-text">clearer messages, faster, smaller</span>
     </div>
-    <p class="vnote">Every complete example below was checked and run with the 0.2.14 release, and prints what is shown. A pane labelled with an older version, such as “0.2.6”, shows what that version printed. Files marked “excerpt” are parts of a program.</p>
+    <p class="vnote">Every complete example below was checked and run with the 0.3.1 release, and prints what is shown. A pane labelled with an older version, such as “0.2.6”, shows what that version printed. Files marked “excerpt” are parts of a program.</p>
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-3-1">
+      <span class="vrow"><span class="vnum">0.3.1</span> <span class="pill latest">Latest</span> <span class="vdate">Dec 26, 2026</span></span>
+      <span class="vsum">1-page <code class="nw">fastc agent cheatsheet</code>, 14 upgraded cross-language diagnostics, <code class="nw">secure_ledger</code> &amp; <code class="nw">parallel_stats</code> recipes</span>
+    </a>
+    <a href="#v0-3-0">
+      <span class="vrow"><span class="vnum">0.3.0</span> <span class="pill">Previous</span> <span class="vdate">Dec 25, 2026</span></span>
+      <span class="vsum">Exact <code class="nw">decimal[P, S]</code>, property tests with shrinking, compiler-enforced <code class="nw">Secret[T]</code> zeroization, HTTP/PostgreSQL/auth hardening</span>
+    </a>
     <a href="#v0-2-14">
-      <span class="vrow"><span class="vnum">0.2.14</span> <span class="pill latest">Latest</span> <span class="vdate">Dec 23, 2026</span></span>
+      <span class="vrow"><span class="vnum">0.2.14</span> <span class="vdate">Dec 23, 2026</span></span>
       <span class="vsum">Safety fixes, logging in <code class="nw">borrow</code> functions, clearer <code class="nw">catch</code> errors, every std function described</span>
     </a>
     <a href="#v0-2-13">
-      <span class="vrow"><span class="vnum">0.2.13</span> <span class="pill">Previous</span> <span class="vdate">Dec 22, 2026</span></span>
+      <span class="vrow"><span class="vnum">0.2.13</span> <span class="vdate">Dec 22, 2026</span></span>
       <span class="vsum">A security release: twelve fixes, bounded std.http buffers, checked cookies and headers, limits on type sizes</span>
     </a>
     <a href="#v0-2-12">
@@ -127,14 +141,123 @@
     </a>
   </nav>
 
+  <!-- 0.3.1 -->
+  <section class="release" id="v0-3-1" aria-labelledby="v0-3-1-title">
+    <div class="release-meta">
+      <h2 id="v0-3-1-title">0.3.1</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 26, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.3.1/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.3.1">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> drop-in upgrade from 0.3.0. VS Code extension is 0.19.0.</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>1-page <code>fastc agent cheatsheet</code> for small and fast AI models</h3></div>
+        <p>The full offline guide (<code>fastc agent</code>) is 126 KB. <code>fastc agent cheatsheet</code> prints a 4.4 KB (~1,100-token) single-screen reference with the 5-step verification loop, 20 do-not-write / write-instead traps, a complete tested mini-system, and a task-to-recipe table — small enough for any model to hold in working memory.</p>
+        <div class="window"><div class="window-head"><span class="window-title">Terminal</span></div>
+<pre tabindex="0"><code><span class="prompt">$ </span>fastc agent cheatsheet
+<span class="prompt">$ </span>fastc agent recipe secure_ledger &gt; ledger.fc
+<span class="prompt">$ </span>fastc test ledger.fc</code></pre></div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind better">Better</span><h3>14 upgraded cross-language compiler diagnostics</h3></div>
+        <p>Humans and coding models coming from Rust, Go, Python or TypeScript now get exact Fastc replacements in <code>fastc check --json-v1</code> for <code>//</code> comments, <code>let mut</code>, <code>fn f(mut x: T)</code>, <code>struct</code>, <code>enum</code>, <code>trait</code>, <code>class</code>, <code>try { … }</code>, <code>switch</code>, <code>elif</code>, <code>x -&gt; …</code> lambdas, <code>.length</code>/<code>.len</code>/<code>.size</code> field reads, and <code>import std.module.Symbol</code>.</p>
+        <div class="ba">
+          <div class="ba-pane before"><span class="ba-label">Written from Rust / Python / JS habits</span><pre class="wrapped" tabindex="0"><code>import std.secret.Secret
+struct User { name: str }
+let mut total = s.length</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">fastc 0.3.1 diagnostics</span><pre class="wrapped" tabindex="0"><code>help: to import `Secret` from `std.secret`, write `import std.secret.{Secret}`
+help: records are declared with `type Name(field: T)`
+help: write `mut x = 1` for a mutable binding (fastc has no `let`)
+help: use `.count()`</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Two new tested recipes: <code>secure_ledger</code> and <code>parallel_stats</code></h3></div>
+        <p>The embedded recipe catalog now ships 26 verified programs (<code>fastc agent recipes</code>): <code>secure_ledger</code> combines <code>decimal[18, 2]</code>, <code>Secret[str]</code> operator verification and a balance-conservation property test; <code>parallel_stats</code> demonstrates deterministic <code>std.par.map_reduce</code> and <code>par.sum</code>.</p>
+      </article>
+
+    </div>
+  </section>
+
+  <!-- 0.3.0 -->
+  <section class="release" id="v0-3-0" aria-labelledby="v0-3-0-title">
+    <div class="release-meta">
+      <h2 id="v0-3-0-title">0.3.0</h2>
+      <span class="pill">Previous</span>
+      <p>Released December 25, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/download/v0.3.0/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.3.0">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> on a file response, read the body with <code>res.body_bytes()</code>; <code>http.redirect</code> defaults to same-origin (pass <code>external: true</code> for external URLs); HTTP/1.1 requests require a valid single <code>Host</code> header; raw Unicode bidirectional control characters in source are refused.</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Exact fixed-point decimals: <code>decimal[P, S]</code></h3></div>
+        <p>Fixed-point decimal numbers with 1 to 38 digits (experimental, ADR 0086). <code>+</code>, <code>-</code> and <code>*</code> are exact and widen precision at compile time so digits cannot silently overflow; rounding names its scale and mode explicitly (<code>HalfEven</code>, <code>Down</code>, <code>Up</code>, …), and <code>std.json</code> encodes and decodes them without passing through floats.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">invoice.fc</span></div>
+<pre tabindex="0"><code><span class="kw">fn</span> main() {
+    net: <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>] = <span class="num">149.95d</span>
+    rate = <span class="num">0.075d</span>
+    tax = (net * rate).round(scale: <span class="num">2</span>, mode: HalfEven)
+    due = net + tax
+    print(<span class="str">"net {net}  tax {tax}  due {due}"</span>)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>net 149.95  tax 11.25  due 161.20</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Property-based tests with shrinking and <code>--seed</code> replay</h3></div>
+        <p>Write parameters on a <code>test</code> block (experimental, ADR 0101) to generate 100 inputs including edge cases — integers, arrays, strings, records and <code>decimal[P, S]</code>. Failing inputs shrink automatically and print a reproducible <code>--seed</code>.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">reverse_prop.fc</span></div>
+<pre tabindex="0"><code><span class="kw">fn</span> reverse(xs: [<span class="ty">int</span>]) -&gt; [<span class="ty">int</span>] {
+    <span class="kw">mut</span> out: [<span class="ty">int</span>] = []
+    <span class="kw">mut</span> i = xs.count()
+    <span class="kw">while</span> i &gt; <span class="num">0</span> {
+        i -= <span class="num">1</span>
+        out.push(xs[i])
+    }
+    out
+}
+
+<span class="kw">test</span> <span class="str">"reverse twice is identity"</span> (xs: [<span class="ty">int</span>]) {
+    <span class="kw">assert</span> reverse(reverse(xs)) == xs
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">fastc test reverse_prop.fc</span><pre class="wrapped" tabindex="0"><code>1 passed, 0 failed, in 1 file</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><span class="kind fixed">Fixed</span><h3>Compiler-enforced <code>Secret[T]</code> zeroization and security hardening</h3></div>
+        <p><code>Secret[T]</code> — and any record, sum, tuple, optional, closure or resumable frame containing one — now erases stack and heap memory through an un-eliminable <code>fc_wipe</code> barrier on drop, resize, COW clone, slicing, <code>region</code> exit, error propagation and task cancellation. Debug builds assert zero live secret allocations at exit, and failing <code>assert</code> comparisons redact secrets instead of printing them.</p>
+        <ul class="ticks">
+          <li><b>HTTP hardening:</b> streamed file responses (<code>res.body_bytes()</code>), file descriptor accounting under load, same-origin default on <code>http.redirect</code>, strict RFC 9112 <code>Host</code>/<code>Connection</code>/<code>Expect</code> handling.</li>
+          <li><b>Auth &amp; env:</b> saturating <code>std.auth.sign</code> expiry, bounded 256-byte PHC parsing, O(1) tag length checks, short-key wiping in <code>key_of</code>, and raw buffer wiping in <code>std.process.env_secret</code>.</li>
+          <li><b>PostgreSQL &amp; manifests:</b> pre-connect target resolution, service-file refusal, universal manifest trust checks across every command and LSP, raw bidi character refusal, and <code>sleep</code> refusal inside <code>transaction</code>/<code>region</code>.</li>
+        </ul>
+      </article>
+
+    </div>
+  </section>
+
   <!-- 0.2.14 -->
   <section class="release" id="v0-2-14" aria-labelledby="v0-2-14-title">
     <div class="release-meta">
       <h2 id="v0-2-14-title">0.2.14</h2>
-      <span class="pill latest">Latest</span>
       <p>Released December 23, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.14/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.14/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.14">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> a format width or precision over 65535, and a program needing more than 10,000 copies of generic types, are refused when compiling.</p>
@@ -1506,7 +1629,7 @@ total: 42</code></pre></div>
 
 <footer>
   <div class="wrap foot">
-    <div><a class="brand" href="/">fastc<span>.</span></a><p>An experimental programming language that’s easy to write, compiles to small native programs, and is easy for AI assistants to learn.</p><p class="ver">Latest: 0.2.14 · December 23, 2026</p></div>
+    <div><a class="brand" href="/">fastc<span>.</span></a><p>An experimental programming language that’s easy to write, compiles to small native programs, and is easy for AI assistants to learn.</p><p class="ver">Latest: 0.3.1 · December 26, 2026</p></div>
     <div><h4>Learn</h4><ul>
       <li><a href="docs/">Documentation</a></li>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/docs/agent-quickstart.md">Language guide</a></li>

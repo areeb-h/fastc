@@ -39,8 +39,28 @@
   if(menu){
     menu.addEventListener('click',()=>setMenu(!head.classList.contains('open')));
     head.querySelectorAll('.nav a').forEach(a=>a.addEventListener('click',()=>setMenu(false)));
+    document.addEventListener('click',e=>{if(head.classList.contains('open')&&!head.contains(e.target))setMenu(false)});
     addEventListener('keydown',e=>{if(e.key==='Escape'&&head.classList.contains('open')){setMenu(false);menu.focus()}});
-    matchMedia('(min-width:1061px)').addEventListener('change',e=>{if(e.matches)setMenu(false)});
+    matchMedia('(min-width:1101px)').addEventListener('change',e=>{if(e.matches)setMenu(false)});
+  }
+  // Theme toggle (cycles system -> light -> dark, synced with docs via fastc-theme)
+  const themeBtn=document.querySelector('.theme-btn');
+  if(themeBtn){
+    const order=['','light','dark'];
+    const labels={'':'Theme: system (click for light)','light':'Theme: light (click for dark)','dark':'Theme: dark (click for system)'};
+    const applyTheme=t=>{
+      if(t){document.documentElement.dataset.theme=t;try{localStorage.setItem('fastc-theme',t)}catch{}}
+      else{delete document.documentElement.dataset.theme;try{localStorage.removeItem('fastc-theme')}catch{}}
+      themeBtn.setAttribute('aria-label',labels[t]||labels['']);
+      themeBtn.title=labels[t]||labels[''];
+    };
+    const cur=document.documentElement.dataset.theme||'';
+    themeBtn.setAttribute('aria-label',labels[cur]||labels['']);
+    themeBtn.title=labels[cur]||labels[''];
+    themeBtn.addEventListener('click',()=>{
+      const now=document.documentElement.dataset.theme||'';
+      applyTheme(order[(order.indexOf(now)+1)%order.length]);
+    });
   }
   const onScroll=()=>head.classList.toggle('scrolled',scrollY>8);
   addEventListener('scroll',onScroll,{passive:true});onScroll();

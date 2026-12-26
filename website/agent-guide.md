@@ -1,12 +1,12 @@
 # Fastc release onboarding
 
-Release: v0.2.14. Source revision: f91e41d5d3e719052ed947b88c2bf383d2cda706.
+Release: v0.3.1. Source revision: 6ef089d2e0b8ed34632991c825d907072653fa58.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/scripts/install.sh
-FASTC_VERSION=v0.2.14 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/scripts/install.sh
+FASTC_VERSION=v0.3.1 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
@@ -33,8 +33,10 @@ Start with a standalone .fc file. No network or package installation is needed f
 ## Start here
 Small app path, for a web API, a command-line tool or a service over HTTP, JSON and SQLite, in modules,
 with tests: read these, in order, and use the rest of the guide as reference.
+0. `fastc agent cheatsheet`: one-page syntax & anti-pattern card (~4 KB, fits any context window) with a
+   working mini-system and a starter table of verified scaffolds. Start here before reading longer sections.
 1. `fastc agent recipe library_api > main.fc`: a route table, typed JSON bodies, SQLite through `sql { … }`,
-   `serve` and route tests. `route_tests` shows tests alone, `cli_options` flags, `transfer` transactions.
+   `serve` and route tests. `route_tests` shows tests alone, `cli_options` flags, `secure_ledger` exact decimals + `Secret[str]` + property tests, `parallel_stats` `std.par`, `transfer` transactions.
 2. `fastc agent topic syntax`: bindings, records, sums, `match`, `fails`, `?` and `catch`, routes and JSON.
 3. `fastc agent topic tests`, then `fastc agent topic mistakes` (forms trial agents got wrong).
 4. `fastc agent topic logging`: `print`, `eprint` and std.log in a server.
@@ -73,6 +75,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; a BLOB column, recipe `uuid_keys`; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
 | Timestamps, timing, waiting | std.time (experimental): `now()` for when something happened, written with `.rfc3339()` and read with `parse(text)?`; `start = monotonic()` then `elapsed(start)` for how long it took; `sleep(milliseconds(200))`; recipe `timing` | measure with two `now()`s (the wall clock moves when it's set); store an `Instant`; `extern` `clock_gettime` |
+| Money, tax, rates, doses, anything that must be exact | `price: decimal[18, 2] = 149.95`, `RATE = 0.075d` (experimental): 18 digits, 2 after the point; `+ - *` never lose a digit, `(price * RATE).round(scale: 2, mode: HalfEven).fit(18, 2)`; recipe `invoice`, section Exact decimals | `float`, which can't hold 0.1; `int` cents with the scale in your head |
 | Math on floats (`sin`, `exp`, `ln`, `pow`, `atan2`, π) | std.math (experimental): `import std.math` then `math.sin(x)`, `math.pow(b, e)`, `math.pi()`; results outside a domain are NaN or infinite, never a panic, so test them with `math.is_nan(x)`, `is_inf`, `is_finite`; compare inexact results with a tolerance | an `extern` block declaring libm; `math.log` (natural log is `math.ln`); `math.pi` without `()`; `<` on a value that may be NaN, which panics |
 | Arithmetic on your own types (complex numbers, vectors, numbers modulo p) | `fn add(a: Complex, b: Complex) -> Complex` (and `sub`, `mul`, `div`, `rem`, `neg`) in the type's module gives `a + b`, `a - b`, `-a`, `x += y` (experimental); `fn sum[T: Add](…)` for generic code; section Operators for your types | `add(mul(z, z), c)` everywhere, a hand-expanded formula on the fields, or `v * 2.0` (both operands have one type: write `v.scale(2.0)`) |
 | Hashes and random number generators that overflow on purpose | `h.wrapping_mul(1099511628211)`, `x.wrapping_add(y)`, `wrapping_sub`, `wrapping_neg` (experimental): modulo 2^bits of the receiver's type, never a panic | `+` and `*`, which panic on overflow; masking with `&` to avoid it |
@@ -100,7 +103,9 @@ Never interpret a failed check as permission to remove validation or change requ
 Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
-`"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. A hole may end with a
+`"{expr}"` interpolates; write `{{` and `}}` for literal braces in it. String escapes are
+`\n \t \r \0 \\ \"` and `\u{…}` (1 to 6 hex digits, `"\u{e9}"`); a bidirectional control character
+(U+202A–U+202E, U+2066–U+2069, U+200E, U+200F, U+061C) is refused raw anywhere in source, so write it as `\u{202E}`. A hole may end with a
 spec `[<>^ or 0][width][.precision]`: `{name:<10}`, `{n:>6}`, `{n:06}` (zeros after the sign, numbers only), `{x:.2}`; width and precision are at most 65535. A raw string `"""…"""` has no
 escapes and no `{…}` holes, so JSON, regexes and paths are written as they are:
 `"""{"title": "Emma"}"""`. It may span lines, keeping their breaks and indentation (and the `\r` of a CRLF line end), and the
@@ -128,7 +133,7 @@ Use it or explicit lambda parameters in collection pipelines. A lambda's paramet
 (experimental, ADR 0116): `inc = (i: int) => i + 1`, `(a: int, b: int) => a + b`; all typed or none, no return type.
 A lambda's parameters are names: read a tuple by field, `pairs.map(p => p.0)`.
 Module constants (experimental, ADR 0116): `const QUBITS = 3`, `const TOL: float = 1e-9`, `export const BASES = "ACGT"`
-at the top level; an `int`, `float`, `bool` or `str`, or with its type written an exact-width integer
+at the top level; an `int`, `float`, decimal (`0.075d`; literals only, no arithmetic), `bool` or `str`, or with its type written an exact-width integer
 (`const K: u64 = 13787848793156543929`, for hash multipliers past `int`), computed when compiling from literals, other constants
 and operators, used as the value in place. Not assignable, not a pattern (use a guard `x if x == N`), and no local
 may take its name.
@@ -419,14 +424,14 @@ fn main() {
 Expected output: 200, 404, 200, one per line
 
 A handler takes the state first; each other parameter comes from the path (named in the pattern:
-`str` or `int`), the query (`str`, `int`, `float`, `bool`, optional, default or array), a `Header`,
+`str` or `int`), the query (`str`, `int`, `float`, `decimal[P, S]`, `bool`, optional, default or array), a `Header`,
 a `Cookie`, the `Request`, or, last in a `post`, `put`, `patch` or `query` route, the body: a data
 type decoded from JSON (415 for another content type, 400 when it doesn't decode), or `body: str` /
 `body: [byte]` raw; each checked when compiled. It returns a `Response`, a data value (200 JSON), or
 nothing (204), e.g. `fn create(db: Db, input: NewTask) -> TaskView fails SqlError`.
 `openapi(routes, title: "Tasks")` is the OpenAPI 3.1 description of a table as served (paths with
 mounts, parameters, bodies, results and their schemas with `json(…)` options), written when compiled:
-the table must be built from route calls, `mount`, `through`, `flatten`, `same_origin()`, `cors(…)` and
+the table must be built from route calls, `mount`, `through`, `allow`, `flatten`, `same_origin()`, `cors(…)` and
 functions returning one (a function taking a table and wrapping it is followed into), and the title written out.
 `fastc docs --openapi app.fc` prints it for the routes `app.fc` passes to `serve`, from checking alone: nothing runs.
 A table's type lists every error its routes can fail with. Serve with `serve(routes: …, state: () =>
@@ -434,13 +439,22 @@ open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and
 combine tables, and a table written inline under them, `.same_origin()` or `.cors(…)` takes the type of the
 table the call is expected to make (behind `.through(signed_in)`, routes taking what `signed_in` makes), so its
 handlers that can't fail are taken; a method and path routed twice, or two patterns matching the same paths, is an error
-when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created("/tasks/7")`,
+when compiled, and so is a `mut` table. Responses: `text`, `redirect("/tasks")` (303; a path on this site only, as
+`html.local_url` checks, else 500; `redirect(url, external: true)` for another site, with `url` checked
+against your own list when it comes from the request), `created("/tasks/7")`,
 `problem(409, "Title taken", detail: …)`, `file("static/app.css")`, `.header(name, value)`,
 `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
-"public")` is a route serving a folder, with ranges. A path parameter decoded to a value that could climb
-(a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`; a response header
-that can't be sent (a control character other than tab, such as a line break from the request in `redirect(next)`, or a cookie whose name isn't a token or whose value isn't RFC 6265 cookie octets: no space, `"`, `,`, `;`, `\` or non-ASCII, so encode such text) is answered 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
+"public")` is a route serving a folder, with ranges. Both send the file from disk as the client reads, never holding it:
+the answer's `file` names the file opened and `res.body` is empty, so a test reads `res.body_bytes()` (the file, whole).
+A path parameter decoded to a value that could climb
+(a `.` or `..` segment, a leading `/`, a `\`, a control character) is answered 404, so `file("public/{name}")` stays in `public`;
+`files` also answers 404 for a symbolic link and anything but a regular file. A query parameter is not confined: it is
+the client's text (`?name=../secret` gives `"../secret"`), so never build a file path from one; take a path parameter, or
+check `fs.canonical(path)` starts with the folder's canonical path and `/`. A response header
+that can't be sent (a control character other than tab, such as a line break from the request in `redirect(next)`, a
+name the server writes itself: `content-length`, `transfer-encoding`, `connection`, `keep-alive`, `upgrade`, `te` or
+`trailer`, or a cookie whose name isn't a token or whose value isn't RFC 6265 cookie octets: no space, `"`, `,`, `;`, `\` or non-ASCII, so encode such text) is answered 500, logged as 500, and the server goes on. `routes.same_origin()` refuses unsafe requests
 from other sites with 403; `routes.cors(origins: ["https://app.example"], credentials: true)` answers
 preflights.
 
@@ -517,14 +531,20 @@ fn main() fails CryptoError {
 Expected output: `true User(id: 1, password_hash: Secret(…))`, then `user:1`
 
 std.auth (ADR 0061): `token()` (32 random bytes, base64url; `bytes:` at least 16), `hash_password(p)?`
-(fails with `CryptoError` without memory)/`verify_password` (false for a hash over 64 MiB, 8 passes or
-8 lanes)/`needs_rehash` (Argon2id, PHC strings), `sign(key, value, purpose: "session", lasts: seconds)`/
-`unsign(key, s, purpose:) -> str?` (HMAC-SHA256 over the purpose too, under a key derived from `key`;
-`unsign([new, old], …)` for rotated keys; `new_key()`, `key_of(text)`, `key_text(key)`). std.crypto:
+(fails with `CryptoError` without memory)/`verify_password` (false for a hash over 64 MiB, 8 passes,
+8 lanes or 256 bytes)/`needs_rehash` (Argon2id, PHC strings), `sign(key, value, purpose: "session", lasts: seconds)`
+(saturating expiry arithmetic)/`unsign(key, s, purpose:) -> str?` (HMAC-SHA256 over the purpose too, under a
+`Secret[[byte]]` subkey derived from `key`, rejecting malformed tag lengths before HMAC;
+`unsign([new, old], …)` for rotated keys; `new_key()`, `key_of(text)` which zeroizes even rejected short keys,
+`key_text(key)`). std.crypto:
 `same(a, b)` (constant time: compare secrets with it), `sha256(x)`, `hmac_sha256(key, data)`, `blake2b(x, size: 64)`, `argon2id(password, salt,
 memory_kib:, passes:, lanes: 1, size: 32)`, `random_bytes(n)`, `hex(b)`, `unhex(s) -> [byte]?`; `x` is
 `[byte]` or `str`; bad parameters fail with `CryptoError`. `Secret[T]` isn't data, so a record holding one can't be
-encoded or sent; `==` on it is an error; print shows `Secret(…)`; read it with `.reveal()`.
+encoded or sent; `==` on it is an error; print shows `Secret(…)`; read it with `.reveal()`. In native builds the
+compiler and runtime zeroize `Secret[T]` stack slots, parameters, temporaries, resumable task frames and tracked
+heap buffers (on drop, resize, COW clone, slice, region exit and task cancellation) via an un-eliminable wipe,
+assert zero live secret allocations at exit in `--debug`, and redact `Secret` operands in failing `assert` output;
+in Browser/WASM builds linear memory is wiped with volatile byte stores (WASM value stack and JS host copies are outside it).
 
 ### JSON (experimental)
 ```fastc
@@ -576,7 +596,8 @@ fields) and `deny_unknown` (decoding refuses other keys); the clause may start o
 indented. `visible: [email: owner_or_admin]` (ADR 0061) names a function per field, `fn(v: Viewer) ->
 bool` or `fn(v: Viewer, u: UserView) -> bool`; such a type, or one holding it, is sent as
 `json(200, view, viewer: v)` or `encode(view, viewer: v)` (an error without), a refused field left out
-and unknown to `only:`; a data handler sends it with its state as the viewer. `writable: [role: admin]`
+and unknown to `only:`; a spread into another type takes such a field only when that type has a rule for
+it (write it out, `Row(...u, email: u.email)`, to show it); a data handler sends it with its state as the viewer. `writable: [role: admin]`
 on a body's type answers 403 when the body sets `role` (even to `null`) and the rule, `fn(v: Viewer) ->
 bool`, refuses the handler's state; outside a route, `decode(text, viewer: v)` fails with std.json's
 `NotWritable(field)`. `json(200, view, only: fields)` with a
@@ -624,6 +645,24 @@ and `fail`. Calls through it need `?` or `catch`, like direct calls. Refused for
 as a value (`x => m.f(x)` instead), and a function holding another of its own type, like
 `x => f(x) + 1` with `f: fn(int) -> int`.
 
+### Exact decimals (experimental)
+`decimal[P, S]` (ADR 0086) holds P digits (1 to 38), S of them after the point, exactly; never through a float.
+- Literals: `0.075d`, `12d` (no exponent, no `.5d`); without the `d` where a decimal is expected or beside one:
+  `price: decimal[18, 2] = 149.95`, `price * 3`, `price > 100`. A bare `rate = 0.075` is a `float`.
+- `a + b`, `a - b`, `a * b` with decimals and integers are exact, and the result's type is wide enough to hold them
+  (`decimal[18, 2] * decimal[3, 3]` is `decimal[21, 5]`); past 38 digits is a compile error: narrow a side first.
+- Fewer digits after the point always name how: `x.round(scale: 2, mode: HalfEven)` (or `HalfUp`, `HalfDown`, `Up`,
+  `Down`, `Ceiling`, `Floor`). There is no `/`: `x.div(3, scale: 2, mode: HalfUp)`; `checked_div` gives an optional.
+- A wide result into a narrower type: `x.fit(18, 2)` panics when it doesn't fit, `x.checked_fit(18, 2)` gives `none`.
+  So an accumulator is `total = (total + x).fit(18, 2)`, not `total += x`; `xs.sum()` adds an array exactly.
+- `text.to_decimal(18, 2)` gives an optional: `none` for too many digits, an exponent, spaces or no number.
+  `n.to_decimal(18, 2)` from an int, `d.units()` the int count of 10^-S (at most 18 digits), `d.to_float()` (inexact),
+  `abs`, `min`, `max`. Printing keeps the scale: `2.50`. Map keys, sorting, records and generics work.
+- JSON (also forms, `process.options()`, HTTP bodies and query parameters) is exact: `encode` writes the number `149.90`,
+  `decode` reads a number's text, `1.5e2` too, and fails when the type can't hold it exactly. A JSON string is refused.
+- Refused: a float with a decimal in any operator (`x.to_float()` first), and for now SQL parameters and rows, path
+  parameters, `extern` and std.memory blocks: carry a `str` with `to_decimal`, or `units()`.
+
 ## Tests (Preview)
 ```fastc
 fn add(a: int, b: int) -> int = a + b
@@ -663,6 +702,15 @@ failure ending with `case: (2, 2, 4)`; `--filter "adds [2]"` runs one. The cases
 written there, at least one, bound as a `for` binds (names, `_`, tuples and records); `panics "text"` may follow.
 An empty `[]` in one row takes its type from the first row that says it: `[([1], 1), ([], 0)]`, as in
 any array literal; a later row that disagrees is refused where it does.
+Properties (experimental, ADR 0101): a test with parameters, `test "reverses" (xs: [int]) { assert
+rev(rev(xs)) == xs }`, runs on 100 generated arguments (`--inputs n` for more), small ones first and
+edges often (0, -1, the type's ends, `""`, `[]`, `none`, characters of two to four bytes; no NaN). Any
+type built from numbers, `bool`, `str`, arrays, tuples, maps, optionals, records and sums works;
+functions, handles, memory blocks and sealed or opaque types (`Secret`) are refused: take what they're
+made from and make them in the body. A bare `return` skips an input; skipping over 90% fails. A failure
+shows `input: xs = [3, 1]` and `after 12 inputs; replay with --seed 9183746`; `--seed n` repeats a
+run, and `--json` adds `"seed"` and `"input"`. Not yet: shrinking, so the input shown is the first
+that failed, not the smallest; `panics` on a property; `u64` above `i64`'s maximum.
 Finding no tests is a failure. `assert` is a keyword; `test`, `panics` and `fails` are not.
 Tests may live in their own file (`books_test.fc` importing `books.{routes, errors, Book}`, no `main`);
 `fastc test .` runs every file under the folder.
@@ -817,8 +865,8 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   returns Item". Turn `none` into an error with `catch fail NotFound(id)`.
 - `find(db, 9) catch Item(…).name`: the fallback is everything after `catch`, `.name` included
   ("expected Item, found str"). Put the `catch` in parentheses: `(find(db, 9) catch Item(…)).name`.
-- `half: int = 7 / 2`: "`/` always gives a float". `//` divides integers (rounding down) and `%`
-  is its remainder.
+- `half: int = 7 / 2`: "`/` always gives a float". `//` divides integers and `%` is its
+  remainder, both Euclidean: the remainder is never negative, so `7 // -2` is `-3` and `-7 // 2` is `-4`.
 - `[items(), checks()].mount("/api")`: "`.mount` takes one array". Join route tables with
   `.flatten()` first; `.through(guard)` is the same.
 - `json(…)` is a `Response`, so `.header(…)`, `.cookie(…)` and `.etag(…)` follow it. It fails
@@ -848,6 +896,8 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   connection fails with `InTransaction` when run.
 - `tx.run(…) catch …` inside a block: the failed statement aborted the transaction; let it pass on, or put it
   in a nested `transaction tx as inner { … } catch e => …`, a savepoint.
+- `sleep(…)`, or a call reaching it, inside a `transaction` block: "may suspend inside a `transaction` block";
+  while it waits the connection is held and other requests using it fail. Sleep before or after the block.
 - `db.update[Book](id)` with no field: "`update[Book]` sets no field"; name what changes,
   `db.update[Book](id, title: t)`. Naming the key or a generated column is refused too.
 - `db.insert[Book](title: t)` leaving out a nullable column: "`insert[Book]` doesn't give `note`"; write
@@ -891,7 +941,10 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
 Local modules work with run, check, build and test (Preview, ADR 0041, ADR 0113): `import geo.shapes` loads geo/shapes.fc
 from the project's folder (the nearest at or above the file with fastc.toml), else from the entry file's folder, so
 a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
-settings as the project's build does. `fastc check` of a library, a file that exports and has no `main`, checks it
+settings as the project's build does. On Unix that fastc.toml (and fastc.lock beside it) must belong to you (the user
+running fastc) or root and not be writable by everyone, in a folder of yours or root's that others can't swap it in
+(writable by all only with the sticky bit); otherwise the command stops, saying so, unless it runs from that folder
+and only its owner can write there. Who owns the file being built doesn't matter, as with git's safe.directory. `fastc check` of a library, a file that exports and has no `main`, checks it
 as the build checks a module; the project's entry (`main.fc` beside fastc.toml, or the file `[package] entry = "src/main.fc"` names; `run`, `build` and `check` given no file use it), a file that exports nothing and
 `fastc run` still ask for `main`. Definitions are private unless written `export fn`, `export type` or `export const`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
@@ -970,8 +1023,12 @@ never printed. The same `sql { … }` blocks run with `one`, `maybe`, `all` and 
 text without values; a literal takes `$1`, `$2`… with a `[Value]` list. `connect` verifies the server
 (`sslmode=verify-full`, the only mode accepted; trust a private CA with `sslrootcert=/path`) and logs in with
 SCRAM-SHA-256 only: a server asking for `md5` or `password` is refused, as are `require_auth` and
-`channel_binding=disable` in the URL. `insecure_local: true` allows a Unix socket or localhost without TLS (and a
-socket's peer login), and is refused for any other host; a socket without it is refused. SQLSTATEs map to
+`channel_binding=disable` in the URL. Where it connects is settled before anything is sent, from the URL, else
+PGHOST, PGHOSTADDR and PGPORT, and passed to libpq explicitly: the environment can't move it, turn TLS off or loosen
+the login rules (it still names the trusted CA and client certificate, PGSSLROOTCERT and the like), and a service file is refused. `insecure_local: true` allows a Unix socket, localhost or a loopback address without TLS
+(and a socket's peer login); every host in a list must be one, `localhost` means 127.0.0.1 and ::1 without a
+lookup, and any other name is refused; a socket without it is refused.
+A text value holding a NUL byte fails with `Range` rather than being bound shorter. SQLSTATEs map to
 `Constraint` (23…), `SerializationFailure` (40001), `Deadlock` (40P01), `ReadOnly`, `Busy` (55P03), else
 `Engine(code: "SQLSTATE", message)`; only the primary message is kept. Columns decode by type: `int` from
 smallint, integer, bigint; `float` from real and double precision (numeric is refused); `bool` from boolean;
@@ -1051,7 +1108,8 @@ statement past it `Engine(code: "57014")`), and a nested block's are put back as
 SQLite takes `lock_timeout` as its busy timeout while the block is open and refuses `statement_timeout`. A block begun on
 `tx` is a savepoint: `transaction tx as inner { … } catch e => …` undoes only the inner block. Refused when
 compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, using `db`, `tx` escaping
-(stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.
+(stored outside, given to a `mut` parameter, captured by a function value, returned as the value), `catch` on a
+statement's error inside it, and a call that may suspend (one that reaches std.time's `sleep`) inside it.
 When running: another handle on the connection fails with `InTransaction`, `exec(tx, "COMMIT")` too, and after a
 failure a helper caught, the commit fails with `TransactionAborted(first:)`. `retryable(e)` is true for `Busy`;
 Fastc never retries by itself. Table records (ADR 0083 DB6, experimental): `type Book(id: int, title: str)
@@ -1107,8 +1165,12 @@ Insufficient room or an unbounded recursive suspension chain gives 503 with `Ret
 Expiry while parked cancels the handler and attempts a 504 before closing. Running steps cannot be interrupted.
 A timeout does not undo effects. Never retry a write solely because the client received a timeout.
 A panic in a handler (and, in release builds, a stack overflow) answers that request 500 and ends its
-process (ADR 0121): `serve(routes: …)` and `serve_workers` start the worker again at once, but its other
+process (ADR 0121): `serve(routes: …)` and `serve_workers` start the worker again at once (after a wait growing to
+1 s when it keeps ending within 10 s of starting, and with restart lines logged at most once a second), but its other
 connections are closed; a one-process `serve(l, handler)` or `serve_count` ends. Fail with an error, not a panic, for bad input.
+A worker holds at most 64 MiB of requests read and answers unsent, for all its connections: past it a request is
+answered 503 with `Retry-After: 1`, also when its answer (a large JSON body) would not fit, after its
+handler ran (a `file()` answer is sent from the file and never counts); while it is mostly held, connections that stop reading or sending are dropped, largest first.
 Parked slots are shared by every route of a worker: clients that keep 1,024 slow requests parked get
 others 503 until the handler timeout ends them, so a public server sets a short `handler_timeout_ms`
 and limits clients in front of it.
@@ -1159,7 +1221,7 @@ Index loops (ADR 0118; no syntax, nothing in the report):
 - A loop whose body is only `s += xs[i]` (int sums) adds in blocks and checks each block once; results and overflow panics (message, line, addition) are unchanged.
 - A loop writing arrays of numbers while reading others (`out[i] = a[i] + b[i]`) is told to the C compiler as free of aliasing after one overlap test before it, so many arrays in one loop still vectorize; keep such loops free of calls and index arrays directly by local name (not `r.xs[i]` or `m[i][j]`) to get it.
 - Since ADR 0124: a loop nest (`for k { row = k * n; for j { z[row + j] … } }`) whose inner indices are affine in both variables is tested once before the outer loop; an index masked into range (`counts[code & mask]`, or `counts[code]` where every assignment of `code` in the loop is `… & mask`) is trusted once `mask` is tested; `counts[i] += 1` (positive literal increments) adds unchecked after one pass over the elements shows they have room, when the array is no longer than the loop.
-- Kept checked: an index read from data (`xs[idx[i]]`), changed in the loop, the square of the loop variable, a multiplier the loop assigns or reads from data (`xs[i * idx[0]]`), arithmetic in a name bound in the body, an array the loop resizes or reassigns, and any loop calling a function of the program. `--debug` builds verify each check left out; a failure there is a compiler bug. `FASTC_BOUNDS_AFFINE=0`, `FASTC_OVERFLOW_BLOCKS=0`, `FASTC_NOALIAS=0`, `FASTC_LOOP_NEST=0`, `FASTC_BOUNDS_MASK=0` and `FASTC_ELEMENT_COUNTERS=0` turn them off to compare.
+- Kept checked: an index read from data (`xs[idx[i]]`), changed in the loop, the square of the loop variable, a multiplier the loop assigns or reads from data (`xs[i * idx[0]]`), arithmetic in a name bound in the body, an array the loop resizes or reassigns, and any loop calling a function of the program. `--debug` builds verify each check left out; a failure there is a compiler bug. `FASTC_BOUNDS_AFFINE=0`, `FASTC_OVERFLOW_BLOCKS=0`, `FASTC_NOALIAS=0`, `FASTC_LOOP_NEST=0`, `FASTC_BOUNDS_MASK=0` and `FASTC_ELEMENT_COUNTERS=0` turn them off to compare, `FASTC_RANGE_LOOPS=0` turns them all off outside the loop nests `FASTC_LOOP_NEST` copies, and `FASTC_RANGE_FACTS=0` keeps the checks left out on integer ranges and float bounds.
 
 Moves (ADR 0067 O3, `fastc examples moves`):
 - Write ordinary code; there is no move syntax and no move semantics. A program means what it meant, and every binding can still be read until its last use. Only the counts change.
@@ -1216,7 +1278,7 @@ Regions (ADR 0067 O5, Preview, `fastc examples region`):
 - `fastc explain resources` prints a `region` line where each region starts and a `copy` line for each `.copy()`, saying where the copy is made; the summary counts both.
 
 Owned blocks (ADR 0067 O6, experimental, `fastc examples blocks`):
-- `import std.memory` and `import std.memory.{Block}`. `memory.alloc(byte, 4096)` gives a `Block[byte]` of 4,096 zeroed elements; the element type is the first argument, an integer type of any width, `byte`, `float` or `bool`. A negative count panics; exhausting memory is fatal. `memory.free(b)` frees it. `b[i]`, `b[-1]` and `b[i] = v` (on a `mut` binding) are bounds-checked; `b.count()`, `for x in b`, `for (i, x) in b.enumerate()` (on a binding) and `memory.to_array(b)` (a new array; the block stays owned) read it. There is no count of references and no copying. `fastc docs std.memory --json` lists the module; `fastc docs Block --json` lists a block's methods.
+- `import std.memory` and `import std.memory.{Block}`. `memory.alloc(byte, 4096)` gives a `Block[byte]` of 4,096 zeroed elements; the element type is the first argument, an integer type of any width, `byte`, `float` or `bool`. A negative count panics; exhausting memory is fatal. `memory.free(b)` frees it. `b[i]`, `b[-1]` and `b[i] = v` (on a `mut` binding) are bounds-checked; `b.count()`, `for x in b`, `for (i, x) in b.enumerate()` (on a binding) and `memory.to_array(b)` (a new array; the block stays owned) read it; inside either loop the block can't be freed, handed on or replaced. There is no count of references and no copying. `fastc docs std.memory --json` lists the module; `fastc docs Block --json` lists a block's methods.
 - Every path must use each block up exactly once: `memory.free(b)`, `return b`, assigning it to another binding (`mut c = b`, a move), or passing it to a parameter of type `Block[T]`. A `borrow Block[T]` parameter reads without taking it. A block can't be a `mut` parameter (ADR 0073): write `mut out = b` to change elements of a block you were given, then return `out`.
 - Refused when compiling, naming the binding and the lines: a block still held when the function ends, returns, fails, `?` passes an error on, a loop is left, or its scope ends (`` `b` still holds a block when the function returns, at line 6: it would never be freed ``); held on some paths only (`` `b` may still hold a block … it is freed at line 6 on some paths only ``); using or freeing it again (`` `b` is used at line 6 after it was freed at line 5 ``); using it up inside a loop without giving it a new block before the loop repeats; assigning over a held block; freeing, moving or returning a borrowed one; a block made and dropped (`memory.alloc(byte, 4).count()`); a block chosen by `if`, `match` or `catch`; printing one, writing it in a log, or passing it to C.
 - Also refused: a block inside a record field, array, map, tuple, optional or function type; captured by a lambda; a function value that would take or give one: a lambda with a `Block[T]` parameter (`(b: Block[byte]) => …`) or giving a block, and a function taking or giving one used as a value (`g = size`), since a block's one owner is followed through bindings and calls only (call a named function directly instead); given to a generic function's type parameter; `.copy()`; elements other than integers, `float` or `bool`.
@@ -1229,7 +1291,7 @@ Record layouts and byte order (ADR 0069, experimental, `fastc examples wav-heade
 - On `[byte]` (and slices of one): `data.read_le(u32, at)` and `data.read_be(T, at)` give a value; on a `mut` binding, `data.write_le(at, value)` and `write_be` overwrite in place, and `data.push_le(value)` and `push_be` append. `T` is `i16`, `u16`, `i32`, `u32`, `int` (8 bytes), `u64` or `float` (8 bytes); a single byte is `data[i]`. `Block[byte]` has the reads and writes, not the pushes.
 - A layout record is read and written with the `_le` methods: its fields in its layout, each little-endian, padding written as zeros; a `bool` reads as true for any byte but 0. `read_be` of a record is refused: read a big-endian format's fields one at a time. `memory.size(Header)` (from `std.memory`) is its size in bytes, a constant.
 - Out of range panics, with one check per value: `index 6 out of bounds (count 6)`, naming the first byte past the end.
-- `fastc explain layout FILE [Type] [--json]` prints each record's fields with offset, size and padding; records without a layout say "compiler's choice (not a contract)". The generated C asserts the C compiler agrees with every offset.
+- `fastc explain layout FILE [Type] [--json]` (FILE may be a library module, for `explain resources` and `sql` too) prints each record's fields with offset, size and padding; records without a layout say "compiler's choice (not a contract)". The generated C asserts the C compiler agrees with every offset.
 
 ## Built-in API discovery (experimental)
 `fastc docs std.MODULE --json` lists a std module's exports, overloads included, each with its signature and the
@@ -1262,6 +1324,7 @@ A `catch` handler is a value, a jump (`return …`, `continue`, `break`,
 and runs the block when the call fails; the block leaves (`return`, `fail`,
 `break`, `continue`) or ends with the value, as a `{ … }` match arm does. As a statement, whose value
 nothing reads, the block is plain statements: `save(x) catch e { eprint("{e}") }` (ADR 0094).
+Where an optional is expected, the handler may give `none`: `n: int? = parse(t) catch none`.
 `catch _ { … }` when the error isn't used:
 
 ```fastc

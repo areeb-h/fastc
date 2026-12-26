@@ -2,7 +2,7 @@
 <!--
   AI agents: everything needed to start writing Fastc is in /llms.txt
   (mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt).
-  Then run `fastc agent` with the installed compiler; it is the authority.
+  Then run `fastc agent cheatsheet` with the installed compiler; it is the authority.
 
   Editors: every number on this page names its source and the release it
   was measured with. Follow website/COPY.md when changing anything.
@@ -11,11 +11,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Fastc is an experimental, open-source programming language: readable like a script, checked before it runs, compiled through C to small native Linux programs. Its compiler teaches AI coding assistants the language. Version 0.2.14.">
+<meta name="description" content="Fastc is an experimental, open-source programming language: readable like a script, checked before it runs, with no tracing garbage collector, exact decimals, compiler-enforced Secret[T] zeroization, and offline tooling built for humans and AI coding assistants. Version 0.3.1.">
 <meta name="theme-color" content="#0a0b0a" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#fafaf7" media="(prefers-color-scheme: light)">
 <meta property="og:title" content="Fastc — Less overhead. More possibilities.">
-<meta property="og:description" content="An experimental, open-source language: readable like a script, compiled to small native programs, and built so coding assistants can learn it from the compiler.">
+<meta property="og:description" content="An experimental, open-source language: readable like a script, compiled to small native programs with no tracing GC, exact decimals, and compiler-enforced secrets.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://fastc-native-lab.vercel.app/">
 <title>Fastc — Less overhead. More possibilities.</title>
@@ -23,9 +23,10 @@
 <link rel="alternate" type="text/plain" href="/llms.txt" title="Fastc for AI agents (llms.txt)">
 <link rel="alternate" type="text/plain" href="/llms-full.txt" title="Fastc full AI context">
 <link rel="alternate" type="application/json" href="/capabilities.json" title="Fastc capabilities">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fastc","applicationCategory":"DeveloperApplication","description":"An experimental, statically typed programming language that compiles through C to native executables, with a compiler that documents itself for AI agents.","softwareVersion":"0.2.14","datePublished":"2026-12-14","dateModified":"2026-12-23","operatingSystem":"Linux x86-64","downloadUrl":"https://github.com/areeb-h/fastc/releases/download/v0.2.14/fastc-linux-x86_64.tar.gz","fileSize":"4256813 bytes","codeRepository":"https://github.com/areeb-h/fastc","softwareHelp":"https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/docs/agent-quickstart.md","releaseNotes":"https://fastc-native-lab.vercel.app/versions.html#v0-2-12","license":"https://www.apache.org/licenses/LICENSE-2.0","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fastc","applicationCategory":"DeveloperApplication","description":"An experimental, statically typed programming language that compiles through C to native executables without a tracing garbage collector, with a compiler that documents itself for AI agents.","softwareVersion":"0.3.1","datePublished":"2026-12-14","dateModified":"2026-12-26","operatingSystem":"Linux x86-64 (Windows via WSL 2)","downloadUrl":"https://github.com/areeb-h/fastc/releases/download/v0.3.1/fastc-linux-x86_64.tar.gz","fileSize":"4633841 bytes","codeRepository":"https://github.com/areeb-h/fastc","softwareHelp":"https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/docs/agent-quickstart.md","releaseNotes":"https://fastc-native-lab.vercel.app/versions.html#v0-3-1","license":"https://www.apache.org/licenses/LICENSE-2.0","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="site.css">
+<script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
 <script type="speculationrules">{"prerender":[{"where":{"or":[{"href_matches":"/"},{"href_matches":"/index.html"},{"href_matches":"/versions.html"},{"href_matches":"/docs/*"}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -52,16 +53,20 @@
     <symbol id="i-git" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10 6.5"/></symbol>
     <symbol id="i-repeat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
     <symbol id="i-github" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
   </defs>
 </svg>
 
 <header class="site-head" id="top">
   <div class="wrap head-row">
-    <a class="brand" href="#top" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.2.14</span></a>
+    <a class="brand" href="#top" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.3.1</span></a>
     <nav class="nav" id="site-nav" aria-label="Sections">
       <a href="#new">New here?</a>
       <a href="#language">Language</a>
+      <a href="#memory">Why no GC</a>
       <a href="#agents">AI agents</a>
       <a href="#performance">Speed</a>
       <a href="#footprint">Size</a>
@@ -71,6 +76,7 @@
     </nav>
     <div class="head-actions">
       <a class="gh" href="https://github.com/areeb-h/fastc"><svg width="18" height="18" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span></a>
+      <button class="theme-btn" type="button" aria-label="Theme: system"><svg class="ti ti-auto" aria-hidden="true"><use href="#i-auto"/></svg><svg class="ti ti-light" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ti ti-dark" aria-hidden="true"><use href="#i-moon"/></svg></button>
       <a class="btn primary small" href="#start">Install</a>
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu"><span></span></button>
     </div>
@@ -82,38 +88,41 @@
 
   <div class="hero">
     <div class="hero-bg" aria-hidden="true"></div>
-    <a class="badge" href="versions.html#v0-2-14"><i>0.2.14</i>Safety fixes, and logging in functions that only read <span aria-hidden="true">→</span></a>
+    <a class="badge" href="versions.html#v0-3-1"><i>0.3.1</i><span>Exact decimals, property tests, Secret[T] zeroization, and 1-page AI <span class="nw">cheatsheet <span aria-hidden="true">→</span></span></span></a>
     <h1>Write it like a script.<br>Ship it as a <span class="grad">native program.</span></h1>
-    <p class="lead">Fastc is an open-source programming language. It checks your types, errors and memory before the program runs, then compiles through C to a small Linux executable. Your AI assistant can learn it straight from the compiler.</p>
+    <p class="lead">Fastc is an open-source programming language. It checks your types, errors and memory before the program runs — without a tracing garbage collector — then compiles through C to a small native executable. Even small AI assistants can learn it straight from the compiler.</p>
     <div class="actions">
       <a class="btn primary" href="#start">Get started <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
       <a class="btn" href="#agents">Build with an AI assistant</a>
+      <a class="btn" href="docs/">Read the docs</a>
     </div>
-    <p class="status-line"><span><b>Experimental.</b> Version 0.2.14, released December 23, 2026, for Linux x86-64 only.</span> <span>42 of 70 language features are Preview; most of the standard library may still change. <a href="#status">What works today</a></span></p>
+    <p class="status-line"><span><b>Experimental.</b> Version 0.3.1, released December 26, 2026, for Linux x86-64 (works on Windows via WSL 2).</span> <span>42 of 72 language features are Preview; most of the standard library may still change. <a href="#status">What works today</a></span></p>
     <div class="hero-meta">
       <span><svg aria-hidden="true"><use href="#i-check"/></svg>Apache 2.0, free</span>
-      <span><svg aria-hidden="true"><use href="#i-check"/></svg>4.40 MB download</span>
-      <span><svg aria-hidden="true"><use href="#i-check"/></svg>Works fully offline</span>
+      <span><svg aria-hidden="true"><use href="#i-check"/></svg>4.63 MB download</span>
+      <span><svg aria-hidden="true"><use href="#i-check"/></svg>No tracing GC</span>
+      <span><svg aria-hidden="true"><use href="#i-check"/></svg>VS Code extension included</span>
     </div>
 
     <div class="editor" data-reveal>
       <div class="editor-body">
         <div class="pane window" style="border:0;border-radius:0;box-shadow:none">
           <div class="window-head"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><span class="window-title file">ledger.fc</span></div>
-<pre class="numbered" tabindex="0" aria-label="Example program ledger.fc"><code><span class="ln"><span class="kw">type</span> Expense(category: <span class="ty">str</span>, amount: <span class="ty">int</span>)</span>
+<pre class="numbered" tabindex="0" aria-label="Example program ledger.fc"><code><span class="ln"><span class="kw">type</span> Entry(account: <span class="ty">str</span>, amount: <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>])</span>
 <span class="ln"></span>
 <span class="ln"><span class="kw">fn</span> main() {</span>
-<span class="ln">    expenses = [</span>
-<span class="ln">        Expense(category: <span class="str">"food"</span>, amount: <span class="num">25</span>),</span>
-<span class="ln">        Expense(category: <span class="str">"travel"</span>, amount: <span class="num">40</span>),</span>
-<span class="ln">        Expense(category: <span class="str">"food"</span>, amount: <span class="num">15</span>)</span>
+<span class="ln">    entries = [</span>
+<span class="ln">        Entry(account: <span class="str">"checking"</span>, amount: <span class="num">1250.00d</span>),</span>
+<span class="ln">        Entry(account: <span class="str">"payroll"</span>,  amount: -<span class="num">410.25d</span>),</span>
+<span class="ln">        Entry(account: <span class="str">"checking"</span>, amount: <span class="num">89.50d</span>)</span>
 <span class="ln">    ]</span>
-<span class="ln">    <span class="kw">mut</span> totals: {<span class="ty">str</span>: <span class="ty">int</span>} = {}</span>
-<span class="ln">    <span class="kw">for</span> e <span class="kw">in</span> expenses {</span>
-<span class="ln">        totals[e.category] = (totals.get(e.category) <span class="kw">catch</span> <span class="num">0</span>) + e.amount</span>
+<span class="ln">    <span class="kw">mut</span> balances: {<span class="ty">str</span>: <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>]} = {}</span>
+<span class="ln">    <span class="kw">for</span> e <span class="kw">in</span> entries {</span>
+<span class="ln">        prev = balances.get(e.account) <span class="kw">catch</span> <span class="num">0.00d</span></span>
+<span class="ln">        balances[e.account] = (prev + e.amount).fit(<span class="num">18</span>, <span class="num">2</span>)</span>
 <span class="ln">    }</span>
-<span class="ln">    <span class="kw">for</span> (k, v) <span class="kw">in</span> totals.pairs().sort_by(p =&gt; p.<span class="num">0</span>) {</span>
-<span class="ln">        print(k, v)</span>
+<span class="ln">    <span class="kw">for</span> (acct, bal) <span class="kw">in</span> balances.pairs().sort_by(p =&gt; p.<span class="num">0</span>) {</span>
+<span class="ln">        print(<span class="str">"{acct}: {bal}"</span>)</span>
 <span class="ln">    }</span>
 <span class="ln">}</span></code></pre>
         </div>
@@ -123,41 +132,41 @@
 <span class="dim">{"schema_version":1,"status":</span><span class="ok">"ok"</span><span class="dim">,"diagnostics":[]}</span>
 
 <span class="prompt">$ </span>fastc run ledger.fc
-food 40
-travel 40
+checking: 1339.50
+payroll: -410.25
 
 <span class="prompt">$ </span>fastc build ledger.fc -o ledger
 <span class="prompt">$ </span>./ledger
-food 40
-travel 40</code></pre>
+checking: 1339.50
+payroll: -410.25</code></pre>
         </div>
       </div>
     </div>
   </div>
 
-  <aside class="whatsnew" aria-label="What's new in 0.2.14" data-reveal>
-    <div class="whatsnew-head"><strong>New in 0.2.14</strong><span>December 23, 2026</span></div>
+  <aside class="whatsnew" aria-label="What's new in 0.3.1" data-reveal>
+    <div class="whatsnew-head"><strong>New in 0.3</strong><span>0.3.1 · Dec 26, 2026</span></div>
     <ul>
-      <li><b>Safety fixes</b>Cancelled work frees everything it held, and generic types and number formats are bounded.</li>
-      <li><b>Logging in <code>borrow</code> functions</b>A function that only reads its input can now write a log line too.</li>
-      <li><b>Clearer mistakes</b><code>match</code> arms written straight in a <code>catch</code> block are named, with the form to write.</li>
-      <li><b>Every std function described</b><code>fastc docs std.html --json</code> and the rest now explain each export.</li>
+      <li><b>Exact decimals</b><code>decimal[P, S]</code> (1–38 digits) with exact <code>+ - *</code>, named rounding modes and exact JSON.</li>
+      <li><b><code>Secret[T]</code> zeroization</b>Compiler- and runtime-enforced wiping across stack, closures, resizes, regions and cancellation.</li>
+      <li><b>Property tests</b><code>test "…" (xs: [int])</code> generates inputs, shrinks failures and replays with <code>--seed</code>.</li>
+      <li><b>1-page AI cheatsheet</b><code>fastc agent cheatsheet</code> (~4.4 KB), 26 verified recipes and 14 upgraded diagnostics.</li>
     </ul>
-    <a class="btn small" href="versions.html#v0-2-14">All changes <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
+    <a class="btn small" href="versions.html#v0-3-1">All changes <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
   </aside>
 
   <div class="proof" data-reveal>
-    <div><strong>153<small>KiB</small></strong><p>A complete web server, stripped; 184 KiB with no system libraries at all</p><span class="src">v0.2.14 · Dec 23, 2026</span></div>
-    <div><strong>10.7<small>MB</small></strong><p>The whole compiler, installed (not counting your C compiler)</p><span class="src"><a href="https://github.com/areeb-h/fastc/releases/download/v0.2.14/footprint.json">v0.2.14 footprint.json</a></span></div>
+    <div><strong>201<small>KiB</small></strong><p>A complete HTTP server, stripped (GCC); Hello World is 22.8 KiB</p><span class="src">v0.3.1 · Dec 26, 2026</span></div>
+    <div><strong>11.37<small>MB</small></strong><p>The whole compiler, installed (not counting your C compiler)</p><span class="src"><a href="https://github.com/areeb-h/fastc/releases/download/v0.3.1/footprint.json">v0.3.1 footprint.json</a></span></div>
     <div><strong>285k</strong><p>Plain-text web requests a second on 2 CPUs; Rust’s Axum: 249k</p><span class="src"><a href="#performance">Dec 17, 2026 · code in 0.2.10</a></span></div>
     <div><strong>3.3×</strong><p>Faster than Go at writing JSON. Rust is still 6% faster than Fastc.</p><span class="src"><a href="#performance">Dec 15, 2026 · code in 0.2.5</a></span></div>
   </div>
   <p class="note proof-note">Each figure comes from a report in the repository. Speed tests are not rerun for every release, so each says which release’s code it measured.</p>
 
   <nav class="paths" aria-label="Where to start" data-reveal>
-    <a class="path" href="#new"><span class="who-tag">New to programming</span><h3>What is this, and why would I want it?</h3><p>A plain-words explanation, a short glossary, and your first program in three steps.</p><span class="go">Start gently <svg aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
-    <a class="path" href="#language"><span class="who-tag">Experienced developer</span><h3>Show me the code and the numbers.</h3><p>Syntax next to Rust and Go, benchmarks with their methods, and where other languages still win.</p><span class="go">See the language <svg aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
-    <a class="path" href="#agents"><span class="who-tag">Building with AI</span><h3>Can my coding assistant write it?</h3><p>Paste one prompt. The compiler gives the assistant the guide, the API list and a fix for every mistake.</p><span class="go">Set up your assistant <svg aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
+    <a class="path" href="#new"><span class="who-tag">New to programming</span><h3>What is this, and why would I want it?</h3><p>A plain-words explanation, a short glossary, and your first program in four steps.</p><span class="go">Start gently <svg aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
+    <a class="path" href="#memory"><span class="who-tag">Experienced developer</span><h3>Why no GC? Show me the code and numbers.</h3><p>How value semantics replace tracing GC, compared honestly against Go, Python and Rust.</p><span class="go">See the design <svg aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
+    <a class="path" href="#agents"><span class="who-tag">Building with AI</span><h3>Can even a small AI model write it?</h3><p>One 4.4 KB cheatsheet, 26 verified recipes, and JSON diagnostics that hand back exact fixes.</p><span class="go">Set up your assistant <svg aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
   </nav>
 
   <!-- 01 New here -->
@@ -172,20 +181,20 @@ travel 40</code></pre>
         <p>A program is a list of instructions for a computer. You write them in a programming language, in a text file. Fastc is one such language: you write a file ending in <code class="nw">.fc</code>, and the Fastc <dfn title="A program that turns code you write into a program the computer can run.">compiler</dfn> turns it into a program.</p>
         <p>Before it does, it checks your file for whole kinds of mistakes, such as adding text to a number or forgetting to handle an error, and tells you how to fix each one. The program you get is <dfn title="Machine code the processor runs directly, with no interpreter or runtime to install.">native</dfn>: a single small file that runs on its own.</p>
         <ol>
-          <li><b>Install</b> the compiler by pasting four lines into a terminal.</li>
+          <li><b>Install</b> the compiler on Linux (or Windows WSL 2) and add the VS Code extension.</li>
           <li><b>Write</b> a three-line file that prints a greeting.</li>
           <li><b>Run</b> it, then change it and run it again.</li>
         </ol>
-        <p>Fastc is still experimental: good for learning and side projects, not yet for anything that must not break.</p>
-        <div class="actions"><a class="btn primary" href="#start">Your first program <svg aria-hidden="true"><use href="#i-arrow"/></svg></a><a class="btn" href="https://github.com/areeb-h/fastc/blob/main/docs/agent-quickstart.md">Language guide ↗</a></div>
+        <p>Fastc is still experimental: good for learning, tools and side projects, not yet for systems that must never break.</p>
+        <div class="actions"><a class="btn primary" href="#start">Your first program <svg aria-hidden="true"><use href="#i-arrow"/></svg></a><a class="btn" href="docs/">Browse the docs</a></div>
       </div>
       <dl class="glossary">
         <div class="glossary-title">Words on this page</div>
         <div><dt>Compiler</dt><dd>The tool that checks your code and turns it into a program. Fastc’s is the <code>fastc</code> command.</dd></div>
         <div><dt>C compiler</dt><dd>GCC or Clang. Fastc writes C code and hands it to one of these to finish the job. Most Linux systems already have one.</dd></div>
         <div><dt>Native program</dt><dd>A file the processor runs directly, with nothing else to install. Python and JavaScript programs need an interpreter; Fastc programs don’t.</dd></div>
-        <div><dt>Type</dt><dd>What kind of value something is: a number (<code>int</code>), text (<code>str</code>), a list (<code>[int]</code>). Fastc checks that they fit together.</dd></div>
-        <div><dt>Terminal</dt><dd>The window where you type commands such as <code>fastc run main.fc</code>.</dd></div>
+        <div><dt>Garbage collector</dt><dd>A background routine in languages like Go or Python that pauses or scans memory to find unused objects. Fastc frees memory immediately instead. <a class="text-link" href="#memory">Why</a></dd></div>
+        <div><dt>Type</dt><dd>What kind of value something is: a number (<code>int</code>, <code>decimal[18, 2]</code>), text (<code>str</code>), a list (<code>[int]</code>). Fastc checks that they fit together.</dd></div>
         <div><dt>Preview, experimental</dt><dd>How settled a feature is. Preview changes only with written notice; experimental can change in any version. <a class="text-link" href="#status">More</a></dd></div>
       </dl>
     </div>
@@ -195,30 +204,33 @@ travel 40</code></pre>
   <section id="language" aria-labelledby="language-title">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>02</b>Language</span><h2 id="language-title">Simple to write.<br>Hard to break.</h2></div>
-      <p>Fastc catches mistakes before your program runs, and takes care of memory for you. Levels below are from <code>fastc capabilities --json</code> in 0.2.14.</p>
+      <p>Fastc catches mistakes before your program runs, and manages memory deterministically without a tracing GC. Levels below are from <code>fastc capabilities --json</code> in 0.3.1.</p>
     </div>
     <div class="features" data-reveal>
-      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-copy"/></svg></div><h3>No memory headaches</h3><p>Values are cleaned up for you, with no garbage collector pausing your program and no manual freeing.</p></article>
+      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-copy"/></svg></div><h3>No tracing garbage collector</h3><p>Value semantics, copy-on-write and static ownership elision free values deterministically with no GC pauses and no manual <code>free</code>.</p></article>
       <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-branch"/></svg></div><h3>Errors you can’t ignore</h3><p>A function says how it can fail (<code>fails AmountError</code>), and the compiler makes sure someone handles it.</p></article>
-      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-layers"/></svg></div><h3>Generics and interfaces <span class="lvl preview">Preview</span></h3><p>Generic functions and types, interfaces and function values, settled in 0.2.11 (ADR 0119).</p></article>
-      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-shield"/></svg></div><h3>Safe by default</h3><p>Out-of-range reads and integer overflow stop the program with a message instead of corrupting memory.</p></article>
-      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-globe"/></svg></div><h3>Web apps built in <span class="lvl exp">Experimental</span></h3><p>Routes, JSON, sign-in, and SQL checked against your schema on SQLite or PostgreSQL.</p></article>
-      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-term"/></svg></div><h3>Everything in one tool</h3><p>Formatter, test runner, docs and quick <code class="nw">--fast</code> builds come with the compiler.</p></article>
+      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-layers"/></svg></div><h3>Exact decimals &amp; safe math <span class="lvl exp">Experimental</span></h3><p><code>decimal[P, S]</code> up to 38 digits with explicit rounding, checked integer overflow and strict IEEE 754 floats.</p></article>
+      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-shield"/></svg></div><h3>Compiler-enforced secrets <span class="lvl exp">Experimental</span></h3><p><code>Secret[T]</code> blocks printing, logging, JSON and <code>==</code>, and wipes memory on drop, resize, error and cancellation.</p></article>
+      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-globe"/></svg></div><h3>Web apps &amp; SQL built in <span class="lvl exp">Experimental</span></h3><p>Routes, JSON, sign-in, and <code>sql { … }</code> blocks checked against your schema on SQLite or PostgreSQL.</p></article>
+      <article class="feature"><div class="icon"><svg aria-hidden="true"><use href="#i-term"/></svg></div><h3>Everything in one tool</h3><p>Formatter, unit &amp; property tests, docs, <code>explain resources</code>, <code>--fast</code> builds and a VS Code extension.</p></article>
     </div>
 
     <div class="compare" data-reveal>
       <div>
         <span class="label">Side by side</span>
         <h3>No surprise crashes from hidden errors.</h3>
-        <p>If a function can fail, it says so up front — and the compiler makes sure someone handles it. Same idea in Rust and Go, for comparison.</p>
-        <p class="note">Illustrative fragments. <a href="https://github.com/areeb-h/fastc/blob/main/docs/syntax-consolidation.md">Canonical syntax and migration status ↗</a></p>
+        <p>If a function can fail, it says so up front — and the compiler makes sure someone handles it. Same idea in Rust and Go, plus Fastc’s exact decimals, secrets and property tests.</p>
+        <p class="note">Every Fastc tab below compiles and passes on 0.3.1. <a href="docs/latest/language/errors.html">Error handling docs →</a></p>
       </div>
       <div class="window" data-tabs>
         <div class="window-head">
-          <div class="tabs" role="tablist" aria-label="Language">
+          <div class="tabs" role="tablist" aria-label="Language examples">
             <button class="tab" role="tab" id="tab-fc" aria-controls="p-fc" aria-selected="true">Fastc</button>
             <button class="tab" role="tab" id="tab-rs" aria-controls="p-rs" aria-selected="false" tabindex="-1">Rust</button>
             <button class="tab" role="tab" id="tab-go" aria-controls="p-go" aria-selected="false" tabindex="-1">Go</button>
+            <button class="tab" role="tab" id="tab-dec" aria-controls="p-dec" aria-selected="false" tabindex="-1">Decimals</button>
+            <button class="tab" role="tab" id="tab-sec" aria-controls="p-sec" aria-selected="false" tabindex="-1">Secrets</button>
+            <button class="tab" role="tab" id="tab-prop" aria-controls="p-prop" aria-selected="false" tabindex="-1">Property test</button>
           </div>
         </div>
         <div class="panel" id="p-fc" role="tabpanel" aria-labelledby="tab-fc">
@@ -247,6 +259,113 @@ travel 40</code></pre>
 <span class="ln">    <span class="kw">return</span> n, <span class="kw">nil</span></span>
 <span class="ln">}</span></code></pre>
         </div>
+        <div class="panel" id="p-dec" role="tabpanel" aria-labelledby="tab-dec">
+<pre class="numbered" tabindex="0"><code><span class="ln"><span class="kw">fn</span> main() {</span>
+<span class="ln">    net: <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>] = <span class="num">149.95d</span></span>
+<span class="ln">    rate = <span class="num">0.075d</span></span>
+<span class="ln">    tax = (net * rate).round(scale: <span class="num">2</span>, mode: HalfEven)</span>
+<span class="ln">    due = net + tax</span>
+<span class="ln">    print(<span class="str">"net {net}  tax {tax}  due {due}"</span>)</span>
+<span class="ln">}</span></code></pre>
+        </div>
+        <div class="panel" id="p-sec" role="tabpanel" aria-labelledby="tab-sec">
+<pre class="numbered" tabindex="0"><code><span class="ln"><span class="kw">import</span> std.secret.{Secret}</span>
+<span class="ln"><span class="kw">import</span> std.crypto</span>
+<span class="ln"></span>
+<span class="ln"><span class="kw">fn</span> main() {</span>
+<span class="ln">    a = Secret(<span class="str">"token-42"</span>)   <span class="com"># wiped on drop, resize, error</span></span>
+<span class="ln">    b = Secret(<span class="str">"token-42"</span>)</span>
+<span class="ln">    print(a, crypto.same(a.reveal(), b.reveal()))</span>
+<span class="ln">}</span></code></pre>
+        </div>
+        <div class="panel" id="p-prop" role="tabpanel" aria-labelledby="tab-prop">
+<pre class="numbered" tabindex="0"><code><span class="ln"><span class="kw">fn</span> reverse(xs: [<span class="ty">int</span>]) -&gt; [<span class="ty">int</span>] {</span>
+<span class="ln">    <span class="kw">mut</span> out: [<span class="ty">int</span>] = []</span>
+<span class="ln">    <span class="kw">mut</span> i = xs.count()</span>
+<span class="ln">    <span class="kw">while</span> i &gt; <span class="num">0</span> {</span>
+<span class="ln">        i -= <span class="num">1</span></span>
+<span class="ln">        out.push(xs[i])</span>
+<span class="ln">    }</span>
+<span class="ln">    out</span>
+<span class="ln">}</span>
+<span class="ln"><span class="kw">test</span> <span class="str">"reverse twice"</span> (xs: [<span class="ty">int</span>]) {</span>
+<span class="ln">    <span class="kw">assert</span> reverse(reverse(xs)) == xs</span>
+<span class="ln">}</span></code></pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- Why no tracing GC -->
+    <div class="memory-band" id="memory" data-reveal>
+      <div class="memory-head">
+        <div>
+          <span class="label">Memory model</span>
+          <h3>Why Fastc needs no tracing garbage collector.</h3>
+        </div>
+        <p>Go and Python run a background collector because arbitrary mutable pointers can form reference cycles. Fastc’s value semantics rule out those cycles by construction, so the compiler frees memory deterministically — without Rust’s lifetime annotations.</p>
+      </div>
+
+      <div class="memory-pillars">
+        <article class="memory-pillar">
+          <span class="pill-kicker">01 · Value semantics + COW</span>
+          <h4>No reference cycles to trace</h4>
+          <p>Records, strings, arrays and maps behave as independent values forming acyclic trees. Because a value cannot point back to itself, deterministic reference counting frees each block the instant its last owner leaves scope.</p>
+        </article>
+        <article class="memory-pillar">
+          <span class="pill-kicker">02 · Static ownership elision</span>
+          <h4>Compiler removes most refcounts</h4>
+          <p>Static analysis proves read-only loops need no snapshot, moves values at their last use, fuses <code>filter</code>/<code>map</code> chains into one loop, and reuses unique buffers in place. Inspect every decision with <code>fastc explain resources</code>.</p>
+        </article>
+        <article class="memory-pillar">
+          <span class="pill-kicker">03 · Regions &amp; deterministic secrets</span>
+          <h4>Bulk arenas and guaranteed wiping</h4>
+          <p>Scoped <code>region</code> blocks reclaim temporary allocations in O(1) on exit with compile-time escape checks; <code>Block[T]</code> gives uncounted buffers. Immediate cleanup also lets the compiler wipe <code>Secret[T]</code> memory on drop, resize, error or cancellation.</p>
+        </article>
+      </div>
+
+      <div class="memory-table-card">
+        <div class="memory-table-head">
+          <h4>Honest comparison: Fastc vs Go, Python and Rust</h4>
+          <span>Architecture and real trade-offs — where each language wins today</span>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Memory model comparison">
+          <table class="mem-table">
+            <thead>
+              <tr><th>Language</th><th>Memory management</th><th>Pause &amp; memory predictability</th><th>Ergonomics</th><th>Where it wins today</th></tr>
+            </thead>
+            <tbody>
+              <tr class="us">
+                <td>Fastc</td>
+                <td>Value semantics + COW + compiler elision (read loops, last-use moves, in-place reuse) + <code>region</code> arenas &amp; <code>Block[T]</code></td>
+                <td>No tracing GC pauses; immediate cleanup and deterministic <code>Secret[T]</code> zeroization</td>
+                <td>Reads like a script; no lifetime annotations or manual <code>free</code></td>
+                <td>Small predictable binaries, exact decimals, deterministic secrets, script-like readability</td>
+              </tr>
+              <tr>
+                <td>Go</td>
+                <td>Concurrent mark-and-sweep tracing GC with write barriers and escape analysis</td>
+                <td>Sub-millisecond GC pauses, higher heap headroom (often 1.5–2× live data), non-deterministic finalization</td>
+                <td>Simple pointer sharing and cyclic graphs; goroutines built in</td>
+                <td>Mature cloud ecosystem, goroutines/channels, cross-compilation, direct cyclic pointer graphs</td>
+              </tr>
+              <tr>
+                <td>Python</td>
+                <td>Reference counting + cyclic tracing GC (CPython) with dynamic object headers</td>
+                <td>Per-object boxing overhead and cyclic GC scans; interpreter runtime required</td>
+                <td>Zero compile step, interactive REPL, fastest prototyping</td>
+                <td>Unmatched scientific, data-science, ML and scripting ecosystems</td>
+              </tr>
+              <tr>
+                <td>Rust</td>
+                <td>Compile-time ownership, lifetimes and borrow checking (RAII, zero runtime GC)</td>
+                <td>Zero runtime overhead, deterministic <code>Drop</code>, smallest predictable memory footprint</td>
+                <td>Steeper learning curve (lifetimes, <code>Rc</code>/<code>RefCell</code>, explicit borrows)</td>
+                <td>Mature <code>Stable</code> ecosystem, zero-overhead arbitrary graph mutation, fastest JSON decode (1.6× Fastc)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="memory-foot"><b>Honest trade-offs:</b> Fastc’s acyclic value model avoids tracing GC and lifetime annotations, but cyclic graphs use integer indices (arenas or tables) instead of self-referential pointers, and mutating a value shared with another binding copies on write. <a class="text-link" href="docs/latest/language/ownership.html">Read the ownership guide →</a></p>
       </div>
     </div>
   </section>
@@ -257,62 +376,52 @@ travel 40</code></pre>
       <div class="agent-grid">
         <div>
           <span class="label"><b>03</b>Built for AI assistants</span>
-          <h2 id="agents-title">Your AI assistant can learn Fastc on the spot.</h2>
-          <p class="agent-intro">AI models have seen almost no Fastc, so the compiler teaches them: it prints the whole guide, lists what exists, and answers every mistake with what to write instead.</p>
+          <h2 id="agents-title">Even small AI models can write verified Fastc.</h2>
+          <p class="agent-intro">Most models have almost no Fastc training data. So the compiler ships a 4.4 KB 1-page cheatsheet, 26 tested starter recipes, and JSON diagnostics that translate Rust, Go, Python and JS habits straight into valid Fastc.</p>
           <ol class="loop">
-            <li><span class="n">01</span><div><h3>Read the guide</h3><span class="cmd">fastc agent</span> <span class="cmd">fastc agent topic start</span></div></li>
-            <li><span class="n">02</span><div><h3>Look things up</h3><span class="cmd">fastc capabilities <span class="nb">--json</span></span> <span class="cmd">fastc docs str <span class="nb">--json</span></span> <span class="cmd">fastc agent recipes</span></div></li>
-            <li><span class="n">03</span><div><h3>Check and fix</h3><span class="cmd">fastc check app.fc <span class="nb">--json-v1</span></span><br><span class="repeat"><svg aria-hidden="true"><use href="#i-repeat"/></svg>repeat until "status": "ok"</span></div></li>
-            <li><span class="n">04</span><div><h3>Run and test</h3><span class="cmd">fastc test</span> <span class="cmd">fastc run app.fc</span></div></li>
+            <li><span class="n">01</span><div><h3>Read the 1-page cheatsheet</h3><span class="cmd">fastc agent cheatsheet</span> <span class="cmd">fastc agent topic start</span></div></li>
+            <li><span class="n">02</span><div><h3>Start from a tested recipe</h3><span class="cmd">fastc agent recipes</span> <span class="cmd">fastc agent recipe secure_ledger</span> <span class="cmd">fastc docs std.http <span class="nb">--json</span></span></div></li>
+            <li><span class="n">03</span><div><h3>Check and auto-fix from JSON</h3><span class="cmd">fastc check app.fc <span class="nb">--json-v1</span></span><br><span class="repeat"><svg aria-hidden="true"><use href="#i-repeat"/></svg>repeat until "status": "ok"</span></div></li>
+            <li><span class="n">04</span><div><h3>Format, test and run</h3><span class="cmd">fastc fmt app.fc</span> <span class="cmd">fastc test app.fc</span> <span class="cmd">fastc run app.fc</span></div></li>
           </ol>
         </div>
 
         <div class="session">
           <div class="prompt-card">
             <div class="prompt-head"><strong><svg aria-hidden="true"><use href="#i-term"/></svg>Paste this into your AI assistant</strong><button class="copy" type="button" data-copy="#agent-prompt"><svg width="13" height="13" aria-hidden="true"><use href="#i-copy"/></svg>Copy</button></div>
-            <q id="agent-prompt">Use Fastc. Read https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt, then run `fastc agent` and treat it as the authority on syntax. After every edit, run `fastc check app.fc --json-v1` and fix diagnostics until status is ok, then run the program and verify its output.</q>
+            <q id="agent-prompt">Use Fastc. Read https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt, run `fastc agent cheatsheet`, and start from the closest scaffold in `fastc agent recipes`. After every edit, run `fastc check app.fc --json-v1` and fix diagnostics until status is ok, then run `fastc test app.fc` and `fastc run app.fc` to verify output.</q>
           </div>
           <div class="window" style="margin-top:16px">
             <div class="window-head"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><span class="window-title">What the assistant sees</span></div>
-            <div class="turn"><span class="who">AI</span><div><p>Guesses a method that doesn’t exist</p>
-<pre><code>print(names.head().upper())</code></pre></div></div>
-            <div class="turn"><span class="who fc">FASTC</span><div><p>Says it’s wrong, and lists what does exist</p>
+            <div class="turn"><span class="who">AI</span><div><p>Writes Rust/JS habits by mistake</p>
+<pre><code>let mut n = names.length</code></pre></div></div>
+            <div class="turn"><span class="who fc">FASTC</span><div><p>Hands back the exact Fastc replacement</p>
 <pre class="json"><code><span class="jp">{</span>
   <span class="jk">"status"</span><span class="jp">: </span><span class="err">"source_error"</span><span class="jp">,</span>
   <span class="jk">"diagnostics"</span><span class="jp">: [{</span>
-    <span class="jk">"line"</span><span class="jp">: </span><span class="num">3</span><span class="jp">, </span><span class="jk">"col"</span><span class="jp">: </span><span class="num">17</span><span class="jp">,</span>
-    <span class="jk">"message"</span><span class="jp">: </span><span class="js">"[str] has no method `head`"</span><span class="jp">,</span>
-    <span class="jk">"help"</span><span class="jp">: </span><span class="js">"[str] has: .all(), .any(),</span>
-<span class="js">      .append(), .contains(), .copy(),</span>
-<span class="js">      .count(), .enumerate(), .filter(),</span>
-<span class="js">      .find(), </span><span class="hl">.first()</span><span class="js">, .join(), .last(),</span>
-<span class="js">      .map(), .pop(), .push(), .reduce(),</span>
-<span class="js">      .repeat(), .sort(), .sort_by(),</span>
-<span class="js">      .take(), .truncate()"</span>
+    <span class="jk">"message"</span><span class="jp">: </span><span class="js">"`let` is not a keyword in fastc"</span><span class="jp">,</span>
+    <span class="jk">"help"</span><span class="jp">: </span><span class="hl">"write `mut x = 1` for a mutable binding (fastc has no `let`)"</span>
   <span class="jp">}]</span>
 <span class="jp">}</span></code></pre></div></div>
-            <div class="turn fix"><span class="who">AI</span><div><p>Fixes it from the error alone</p>
-<pre><code>print((names.first() <span class="kw">catch</span> <span class="str">""</span>).upper())</code></pre></div></div>
-            <div class="turn"><span class="who fc">FASTC</span><div><p>Checks clean, and it runs</p>
-<pre class="json"><code><span class="jp">{</span><span class="jk">"status"</span><span class="jp">: </span><span class="ok">"ok"</span><span class="jp">, </span><span class="jk">"diagnostics"</span><span class="jp">: []}</span>
-
-<span class="prompt">$ </span>fastc run app.fc
-ADA</code></pre></div></div>
+            <div class="turn fix"><span class="who">AI</span><div><p>Fixes both from diagnostics alone</p>
+<pre><code><span class="kw">mut</span> n = names.count()</code></pre></div></div>
+            <div class="turn"><span class="who fc">FASTC</span><div><p>Checks clean, and runs</p>
+<pre class="json"><code><span class="jp">{</span><span class="jk">"status"</span><span class="jp">: </span><span class="ok">"ok"</span><span class="jp">, </span><span class="jk">"diagnostics"</span><span class="jp">: []}</span></code></pre></div></div>
           </div>
-          <p class="note" style="margin-top:12px">Real 0.2.14 output for <code>names = ["ada", "grace"]</code>; only the line breaks in <code>help</code> are added.</p>
+          <p class="note" style="margin-top:12px">Real 0.3.1 output. Cross-language diagnostics also cover <code>//</code>, <code>struct</code>, <code>enum</code>, <code>trait</code>, <code>try</code>, <code>elif</code>, <code>switch</code>, <code>-&gt;</code> lambdas, <code>fn f(mut x: T)</code>, <code>.length</code> and <code>import std.foo.Bar</code>.</p>
         </div>
       </div>
 
       <div class="ai-res">
-        <a href="/llms.txt"><span>llms.txt</span><b>Start here</b><small>Setup, workflow and common mistakes.</small></a>
-        <a href="/llms-full.txt"><span>llms-full.txt</span><b>Everything</b><small>The full guide in one file.</small></a>
-        <a href="/agent-guide.md"><span>agent-guide.md</span><b>Language guide</b><small>The text <code>fastc agent</code> prints, for 0.2.14.</small></a>
+        <a href="/llms.txt"><span>llms.txt</span><b>Start here</b><small>Setup, cheatsheet loop and common mistakes.</small></a>
+        <a href="https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/docs/agent-cheatsheet.md"><span>agent-cheatsheet.md</span><b>1-page card (4.4 KB)</b><small>Fits any small model’s context window.</small></a>
+        <a href="/agent-guide.md"><span>agent-guide.md</span><b>Full guide (127 KB)</b><small>Everything <code>fastc agent</code> prints, for 0.3.1.</small></a>
         <a href="/capabilities.json"><span>capabilities.json</span><b>What works</b><small>Every command, feature and module, with its level.</small></a>
       </div>
 
       <div class="agent-facts">
-        <div><strong>118 KB</strong><p>The whole language guide, printed offline by <code>fastc agent</code></p><span class="src">0.2.14: 117,939 bytes</span></div>
-        <div><strong>23</strong><p>Starting-point recipes, each checked, run and tested with every build</p><span class="src">fastc agent recipes</span></div>
+        <div><strong>4.4 KB</strong><p>1-page cheatsheet (~1,100 tokens) printed offline by <code>fastc agent cheatsheet</code></p><span class="src">0.3.1: 4,426 bytes (full guide: 126,539 bytes)</span></div>
+        <div><strong>26</strong><p>Starting-point recipes, each checked, run and tested with every build</p><span class="src">fastc agent recipes</span></div>
         <div><strong>4</strong><p>Exit codes an assistant can act on: ok, source error, bad command, file error</p><span class="src">capabilities.json → diagnostics</span></div>
       </div>
       <p class="note">An early trial on December 14, 2026, before 0.2.0, had one AI model build an inventory app from the compiler alone (8 of 8 tests passing in under three minutes). It was one model and one task, and its log isn’t published, so treat it as an anecdote.</p>
@@ -454,30 +563,30 @@ ADA</code></pre></div></div>
   <section id="footprint" aria-labelledby="footprint-title">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>05</b>Footprint</span><h2 id="footprint-title">Small to install.<br>Small to ship.</h2></div>
-      <p>The compiler is about 10 MB. The programs it makes are tens of kilobytes. All measured with the 0.2.14 release.</p>
+      <p>The compiler is 11.4 MB. The programs it makes are tens to hundreds of kilobytes. All measured with the 0.3.1 release.</p>
     </div>
 
     <div class="foot-grid" data-reveal>
       <div class="card">
         <div class="card-head"><div><h3>The compiler</h3><p>Not counting the C compiler you already have</p></div></div>
         <div class="big-stats">
-          <div><strong>4.40 MB</strong><p>Download</p></div>
-          <div><strong>10.72 MB</strong><p>Installed</p></div>
-          <div><strong>10.92 MB</strong><p>With your first project built</p></div>
+          <div><strong>4.63 MB</strong><p>Download</p></div>
+          <div><strong>11.37 MB</strong><p>Installed</p></div>
+          <div><strong>11.97 MB</strong><p>With your first project built</p></div>
         </div>
         <div class="build-times">
-          <div><strong>45.04 ms</strong><p>To rebuild Hello World</p></div>
-          <div><strong>0.914 s</strong><p>First build</p></div>
+          <div><strong>61.25 ms</strong><p>To rebuild Hello World</p></div>
+          <div><strong>1.370 s</strong><p>First build</p></div>
         </div>
       </div>
       <div class="card">
-        <div class="card-head"><div><h3>What you ship</h3><p>Size of the finished program</p></div></div>
+        <div class="card-head"><div><h3>What you ship</h3><p>Size of the finished stripped executable (GCC 13.3)</p></div></div>
         <div class="sizes">
-          <div class="row"><div class="row-head"><span>Hello World</span><b>22.38 KiB</b></div><div class="track"><div class="fill" style="--w:12.16%;--c:var(--bar-us)"></div></div></div>
-          <div class="row"><div class="row-head"><span>Web server</span><b>152.61 KiB</b></div><div class="track"><div class="fill" style="--w:82.94%;--c:var(--bar-us)"></div></div></div>
-          <div class="row"><div class="row-head"><span>Web server, fully self-contained</span><b>184.00 KiB</b></div><div class="track"><div class="fill" style="--w:100%;--c:var(--bar-us)"></div></div></div>
+          <div class="row"><div class="row-head"><span>Hello World</span><b>22.84 KiB</b></div><div class="track"><div class="fill" style="--w:7.69%;--c:var(--bar-us)"></div></div></div>
+          <div class="row"><div class="row-head"><span>HTTP server (plain.fc)</span><b>200.70 KiB</b></div><div class="track"><div class="fill" style="--w:67.55%;--c:var(--bar-us)"></div></div></div>
+          <div class="row"><div class="row-head"><span>Full HTTP + JSON + SQLite app (todo_server.fc)</span><b>297.13 KiB</b></div><div class="track"><div class="fill" style="--w:100%;--c:var(--bar-us)"></div></div></div>
         </div>
-        <p class="note" style="margin-top:22px">Web servers are <code class="nw">bench/http/fastc/plain.fc</code>, stripped: 156,272 bytes built by 0.2.14 with GCC, and 188,416 bytes self-contained with <code>musl-gcc -static</code>, measured December 23, 2026. Both are the size 0.2.13 built.</p>
+        <p class="note" style="margin-top:22px">Measured December 26, 2026 with 0.3.1 and GCC 13.3 on Ubuntu 24.04 x86-64, stripped: Hello World is 23,392 bytes, <code class="nw">bench/http/fastc/plain.fc</code> is 205,512 bytes (up from 156,272 in 0.2.14 after adding streamed file responses, descriptor budgets and HTTP/runtime hardening), and <code class="nw">examples/applications/todo_server.fc</code> is 304,264 bytes.</p>
       </div>
     </div>
 
@@ -488,7 +597,7 @@ ADA</code></pre></div></div>
         <table>
           <thead><tr><th>Language</th><th>Required development components</th><th>Installed size</th><th>Project storage</th></tr></thead>
           <tbody>
-            <tr class="us"><td>Fastc</td><td class="wrap-cell">Compiler + system C toolchain</td><td class="wrap-cell">10.72 MB compiler; C toolchain excluded</td><td class="wrap-cell">22,949 B sample; shared cache 513,121 B</td></tr>
+            <tr class="us"><td>Fastc</td><td class="wrap-cell">Compiler + system C toolchain</td><td class="wrap-cell">11.37 MB compiler; C toolchain excluded</td><td class="wrap-cell">23,429 B sample; shared cache 577,190 B</td></tr>
             <tr><td>Go</td><td class="wrap-cell">Go SDK</td><td>Not yet measured</td><td class="wrap-cell">Source, executable, shared build/module caches</td></tr>
             <tr><td>Rust</td><td class="wrap-cell">Rust compiler, Cargo, standard library, linker</td><td>Not yet measured</td><td class="wrap-cell">Source, target artifacts, shared dependency cache</td></tr>
             <tr><td>Python</td><td class="wrap-cell">Interpreter and standard library</td><td>Not yet measured</td><td class="wrap-cell">Source, optional virtual environment and dependencies</td></tr>
@@ -504,23 +613,23 @@ ADA</code></pre></div></div>
         <table>
           <thead><tr><th>Metric</th><th class="r">Measured value</th></tr></thead>
           <tbody>
-            <tr><td>Download (archive)</td><td class="r">4,256,813 bytes</td></tr>
-            <tr><td>Installed compiler</td><td class="r">10,385,688 bytes</td></tr>
-            <tr><td>Shared runtime cache</td><td class="r">508,497 bytes</td></tr>
+            <tr><td>Download (archive)</td><td class="r">4,633,841 bytes</td></tr>
+            <tr><td>Installed compiler</td><td class="r">11,365,528 bytes</td></tr>
+            <tr><td>Shared runtime cache</td><td class="r">577,190 bytes</td></tr>
             <tr><td>Hello World source</td><td class="r">37 bytes</td></tr>
-            <tr><td>Final executable</td><td class="r">22,912 bytes</td></tr>
-            <tr><td>Entire sample project</td><td class="r">22,949 bytes</td></tr>
-            <tr><td>Building the compiler from source (Cargo target folder)</td><td class="r">257.90 MB</td></tr>
-            <tr><td>Cold build</td><td class="r">0.914 s</td></tr>
-            <tr><td>Warm build</td><td class="r">45.040 ms</td></tr>
+            <tr><td>Final executable</td><td class="r">23,392 bytes</td></tr>
+            <tr><td>Entire sample project</td><td class="r">23,429 bytes</td></tr>
+            <tr><td>Building the compiler from source (Cargo target folder)</td><td class="r">279.75 MB</td></tr>
+            <tr><td>Cold build</td><td class="r">1.370 s</td></tr>
+            <tr><td>Warm build</td><td class="r">61.246 ms</td></tr>
             <tr><td>Additional retained bytes after rebuild</td><td class="r">0</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="note detail-note">Minimal compiler + cache + sample project: 10,917,134 bytes, excluding the system C toolchain. One cold and one warm sample.</p>
+      <p class="note detail-note">Minimal compiler + cache + sample project: 11,966,147 bytes, excluding the system C toolchain. One cold and one warm sample.</p>
     </details>
     </div>
-    <p class="note" style="margin-top:16px">Ubuntu 24.04 x86-64, GCC 13.3, release 0.2.14 (revision f91e41d), from the release build’s <a href="https://github.com/areeb-h/fastc/releases/download/v0.2.14/footprint.json">footprint.json</a>. Logical file sizes, not allocated filesystem blocks; MB is 1,000,000 bytes and KiB 1,024. <a href="https://github.com/areeb-h/fastc/actions/runs/50567619713">Release build ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md">server memory and robustness ↗</a></p>
+    <p class="note" style="margin-top:16px">Ubuntu 24.04 x86-64, GCC 13.3, release 0.3.1 (revision 6ef089d), from the release build’s <a href="https://github.com/areeb-h/fastc/releases/download/v0.3.1/footprint.json">footprint.json</a>. Logical file sizes, not allocated filesystem blocks; MB is 1,000,000 bytes and KiB 1,024. <a href="https://github.com/areeb-h/fastc/actions/runs/51868520384">Release build ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md">server memory and robustness ↗</a></p>
   </section>
 
   <!-- 06 Trust -->
@@ -530,27 +639,27 @@ ADA</code></pre></div></div>
       <p>Everything here can be verified from the repository: the code, the tests, the design decisions and the release builds.</p>
     </div>
     <div class="trust" data-reveal>
-      <div class="trust-item"><strong>462</strong><h3>Golden test programs</h3><p>Each is compiled and its output compared on every change, and built in release mode under AddressSanitizer to catch memory errors.</p><span class="src"><a href="https://github.com/areeb-h/fastc/tree/main/tests/golden">tests/golden ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/.github/workflows/security.yml">workflow ↗</a></span></div>
-      <div class="trust-item"><strong>x86-64 + AArch64</strong><h3>Tested on two architectures</h3><p>The full test suite runs on every pull request and every push to <code>main</code>, on Intel/AMD and on ARM machines. Releases are built for x86-64 only.</p><span class="src"><a href="https://github.com/areeb-h/fastc/actions/workflows/security.yml">Security gate ↗</a> · <a href="https://github.com/areeb-h/fastc/actions/workflows/aarch64.yml">AArch64 ↗</a></span></div>
-      <div class="trust-item"><strong>Verified downloads</strong><h3>Checksums and build attestations</h3><p>Each archive has a SHA-256 file the installer checks, and a signed record of the GitHub build that made it:</p><pre><code>gh attestation verify fastc-linux-x86_64.tar.gz --repo areeb-h/fastc</code></pre></div>
+      <div class="trust-item"><strong>506</strong><h3>Golden test programs</h3><p>Each is compiled and its output compared on every change, and built in release mode under AddressSanitizer to catch memory errors.</p><span class="src"><a href="https://github.com/areeb-h/fastc/tree/main/tests/golden">tests/golden ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/.github/workflows/security.yml">workflow ↗</a></span></div>
+      <div class="trust-item"><strong>x86-64 + AArch64</strong><h3>Tested on two architectures</h3><p>The full test suite runs on every pull request and every push to <code>main</code>, on Intel/AMD and on ARM machines. Releases ship for Linux x86-64 (and run on Windows via WSL 2).</p><span class="src"><a href="https://github.com/areeb-h/fastc/actions/workflows/security.yml">Security gate ↗</a> · <a href="https://github.com/areeb-h/fastc/actions/workflows/aarch64.yml">AArch64 ↗</a></span></div>
+      <div class="trust-item"><strong>Verified downloads</strong><h3>Checksums and build attestations</h3><p>Each release archive and VS Code <code>.vsix</code> has a SHA-256 file and a signed GitHub build attestation:</p><pre><code>gh attestation verify fastc-linux-x86_64.tar.gz --repo areeb-h/fastc</code></pre></div>
       <div class="trust-item"><strong>128</strong><h3>Design decisions, written down</h3><p>Every language change starts as an ADR (architecture decision record) that compares the options and records the measurements.</p><span class="src"><a href="https://github.com/areeb-h/fastc/tree/main/docs/adr">docs/adr ↗</a></span></div>
-      <div class="trust-item"><strong>879</strong><h3>Rust tests behind the compiler</h3><p>Unit and integration tests in the Rust compiler, on top of the golden programs and the 23 recipes.</p><span class="src"><a href="https://github.com/areeb-h/fastc/tree/main/crates">crates ↗</a></span></div>
+      <div class="trust-item"><strong>955</strong><h3>Rust tests behind the compiler</h3><p>Unit and integration tests in the Rust compiler, on top of the 506 golden programs, 26 recipes and 46 VS Code tests.</p><span class="src"><a href="https://github.com/areeb-h/fastc/tree/main/crates">crates ↗</a></span></div>
       <div class="trust-item"><strong>Apache 2.0</strong><h3>Open source, and your programs are yours</h3><p>The runtime embedded in your programs needs no attribution. Security issues are reported privately, as the policy explains.</p><span class="src"><a href="https://github.com/areeb-h/fastc/blob/main/LICENSE">LICENSE ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/SECURITY.md">SECURITY.md ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/CHANGELOG.md">CHANGELOG ↗</a></span></div>
     </div>
-    <p class="note" style="margin-top:14px">Counts are of the repository at the 0.2.14 release: <code class="nw">tests/golden/*.fc</code>, ADR files in <code>docs/adr</code>, and <code>#[test]</code> functions in the Rust sources.</p>
+    <p class="note" style="margin-top:14px">Counts are of the repository at the 0.3.1 release: <code class="nw">tests/golden/*.fc</code>, ADR files in <code>docs/adr</code>, and <code>#[test]</code> functions in the Rust sources.</p>
   </section>
 
   <!-- 07 Status -->
   <section id="status" aria-labelledby="status-title">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>07</b>Status</span><h2 id="status-title">What works today,<br>and what doesn’t yet.</h2></div>
-      <p>Every feature has a level, listed by <code>fastc capabilities --json</code>. Nothing is Stable yet; that needs a release that commits to it and a second platform.</p>
+      <p>Every feature has a level, listed by <code>fastc capabilities --json</code>. Nothing is Stable yet; that needs a release that commits to it and a second native platform.</p>
     </div>
     <div class="status-grid" data-reveal>
       <div class="status-col">
         <h3><span class="lvl preview">Preview</span> Settled</h3>
         <p>Changes only through a written decision (ADR) with migration notes.</p>
-        <span class="status-count">42<small>of 70 language features</small></span>
+        <span class="status-count">42<small>of 72 language features</small></span>
         <ul>
           <li><b>Language:</b> records, pattern matching, typed errors, generics, interfaces, function values, tests, <code>mut</code> and <code>borrow</code> parameters, regions, modules</li>
           <li><b>Commands:</b> <code>check</code>, <code>fmt</code>, <code>run</code>, <code>build</code>, <code>test</code>, <code>agent</code> and 5 more</li>
@@ -560,11 +669,11 @@ ADA</code></pre></div></div>
       <div class="status-col">
         <h3><span class="lvl exp">Experimental</span> Working, may change</h3>
         <p>Implemented and tested, but may change or be removed in any version.</p>
-        <span class="status-count">24<small>features, 18 of 20 std modules</small></span>
+        <span class="status-count">26<small>features, 19 of 21 std modules</small></span>
         <ul>
-          <li><b>Web:</b> <code class="nw">std.http</code>, routes, views, <code class="nw">std.json</code>, sign-in</li>
-          <li><b>Data:</b> SQL blocks, SQLite, PostgreSQL, UUIDs, time, math</li>
-          <li><b>Systems:</b> <code class="nw">std.memory</code> blocks, record layouts, wrapping arithmetic, module constants</li>
+          <li><b>Finance &amp; security:</b> exact <code>decimal[P, S]</code>, property tests, compiler-enforced <code>Secret[T]</code> zeroization, <code>std.auth</code></li>
+          <li><b>Web &amp; data:</b> <code class="nw">std.http</code>, routes, views, <code class="nw">std.json</code>, SQL blocks, SQLite, PostgreSQL, UUIDs, time</li>
+          <li><b>Parallel &amp; systems:</b> <code class="nw">std.par</code>, <code class="nw">std.memory</code> blocks, record layouts, wrapping arithmetic, user operators</li>
         </ul>
       </div>
       <div class="status-col">
@@ -574,22 +683,22 @@ ADA</code></pre></div></div>
         <ul>
           <li><b>In progress:</b> C interoperability; the syntax consolidation</li>
           <li><b>Not available:</b> a package registry; a stable concurrency API</li>
-          <li><b>Platforms:</b> macOS, Windows and ARM releases aren’t available</li>
+          <li><b>Platforms:</b> Linux x86-64 release binary (works on Windows via WSL 2); native Windows, macOS and ARM releases are planned</li>
         </ul>
       </div>
     </div>
-    <p class="note" style="margin-top:14px">From <code>fastc capabilities --json</code> of the 0.2.14 release, where <code>supported</code> means Preview. <a href="https://github.com/areeb-h/fastc/blob/main/docs/stability.md">Every item and what blocks its next level ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/docs/roadmap.md">roadmap ↗</a></p>
+    <p class="note" style="margin-top:14px">From <code>fastc capabilities --json</code> of the 0.3.1 release, where <code>supported</code> means Preview. <a href="docs/latest/reference/status.html">Every item and what blocks its next level →</a> · <a href="https://github.com/areeb-h/fastc/blob/main/docs/roadmap.md">roadmap ↗</a></p>
   </section>
 
   <!-- 08 Architecture -->
   <section id="architecture" aria-labelledby="architecture-title">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>08</b>Architecture</span><h2 id="architecture-title">How it works.</h2></div>
-      <p>Fastc checks your code, then turns it into C so a proven C compiler can build it. You can look at every step: <code>fastc explain-c</code> prints the C.</p>
+      <p>Fastc checks your code, then turns it into C so a proven C compiler can build it. You can look at every step: <code>fastc explain-c</code> prints the C, and <code>fastc explain resources</code> prints ownership decisions.</p>
     </div>
     <div class="pipeline" data-reveal>
       <div class="step"><b>01</b><div class="icon"><svg aria-hidden="true"><use href="#i-file"/></svg></div><h3>You write Fastc</h3><p>Plain, readable code in <code class="nw">.fc</code> files.</p></div>
-      <div class="step"><b>02</b><div class="icon"><svg aria-hidden="true"><use href="#i-check-circle"/></svg></div><h3>Fastc checks it</h3><p>Types, errors, memory and SQL.</p></div>
+      <div class="step"><b>02</b><div class="icon"><svg aria-hidden="true"><use href="#i-check-circle"/></svg></div><h3>Fastc checks it</h3><p>Types, errors, ownership, secrets and SQL.</p></div>
       <div class="step"><b>03</b><div class="icon"><svg aria-hidden="true"><use href="#i-zap"/></svg></div><h3>Fastc writes C</h3><p>With checks it can prove unneeded removed.</p></div>
       <div class="step"><b>04</b><div class="icon"><svg aria-hidden="true"><use href="#i-box"/></svg></div><h3>You get a program</h3><p>Built by GCC or Clang.</p></div>
     </div>
@@ -600,20 +709,19 @@ ADA</code></pre></div></div>
   <section id="examples" aria-labelledby="examples-title">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>09</b>Examples</span><h2 id="examples-title">See it in action.</h2></div>
-      <p>Click around a live demo, or read the code of real apps. <code>fastc examples</code> lists 22 more that ship with the compiler.</p>
+      <p>Click around a live demo, or inspect real checked programs. <code>fastc agent recipes</code> ships 26 verified scaffolds and <code>fastc examples</code> lists 22 more.</p>
     </div>
     <div class="examples" data-reveal>
       <a class="ex featured" href="/api/app"><span class="tag"><span class="live" aria-hidden="true"></span>Live demo</span><div class="mini-ui" aria-hidden="true"><div class="mini-bar"><i></i><i></i><i></i><b></b></div><div class="mini-tiles"><span></span><span></span><span></span></div><div class="mini-rows"><span style="--w:52%"></span><span style="--w:38%"></span></div></div><h3 class="after-code">Interactive web app</h3><p>Runs on the server and in your browser, from the same code.</p><span class="go">Open the demo <svg aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
+      <a class="ex" href="https://github.com/areeb-h/fastc/blob/main/examples/recipes/secure_ledger.fc"><span class="tag">Recipe · secure_ledger.fc</span><code class="ex-code" aria-hidden="true"><span class="kw">type</span> Posting(from: <span class="ty">str</span>, to: <span class="ty">str</span>, amount: <span class="ty">decimal</span>[<span class="num">18</span>, <span class="num">2</span>])
+<span class="kw">if</span> <span class="kw">not</span> crypto.same(key.reveal(), expected.reveal()) {
+    <span class="kw">fail</span> Unauthorized
+}</code><h3 class="after-code">Secure double-entry ledger</h3><p>Exact decimals, <code>Secret[str]</code> auth and balance-conservation property tests.</p><span class="go">Read the code <svg aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
       <a class="ex" href="https://github.com/areeb-h/fastc/blob/main/bench/http/fastc/app.fc"><span class="tag">Source · app.fc</span><code class="ex-code" aria-hidden="true"><span class="kw">fn</span> app(db: Db, r: Request) -&gt; Response = <span class="kw">match</span> r.path {
     <span class="str">"/plaintext"</span> =&gt; text(<span class="num">200</span>, <span class="str">"Hello, World!"</span>)
     <span class="str">"/db"</span> =&gt; row(db, r.query)
     _ =&gt; text(<span class="num">404</span>, <span class="str">"not found"</span>)
 }</code><h3 class="after-code">Web API</h3><p>Requests, JSON and a database.</p><span class="go">Read the code <svg aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
-      <a class="ex" href="https://github.com/areeb-h/fastc/blob/main/examples/applications/ledger.fc"><span class="tag">Source · ledger.fc</span><code class="ex-code" aria-hidden="true"><span class="kw">type</span> Entry(account: <span class="ty">str</span>, amount: <span class="ty">int</span>)
-
-<span class="kw">fn</span> main() {
-    <span class="kw">mut</span> balances: {<span class="ty">str</span>: <span class="ty">int</span>} = {}
-    …</code><h3 class="after-code">Money ledger</h3><p>Accounts and transactions.</p><span class="go">Read the code <svg aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
     </div>
   </section>
 
@@ -622,30 +730,59 @@ ADA</code></pre></div></div>
     <div class="start">
       <div class="start-intro" data-reveal>
         <span class="label"><b>10</b>Get started</span>
-        <h2 id="start-title">Up and running<br>in three steps.</h2>
-        <p>Free, for Linux on x86-64. You need a C compiler, GCC or Clang, which most Linux systems already have (<code>gcc --version</code> tells you).</p>
+        <h2 id="start-title">Up and running<br>in four steps.</h2>
+        <p>Free, for Linux on x86-64 — and Windows 10/11 via WSL 2. You need GCC or Clang, which most Linux systems already have (<code>gcc --version</code> tells you).</p>
         <ul class="checks">
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>The installer checks the download’s SHA-256, and its build attestation with <code>FASTC_VERIFY=attestation</code></span></li>
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>No runtime, virtual machine or package manager to install</span></li>
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Docs, formatter and test runner included; the VS Code extension is on each release page</span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>The installer checks the archive’s SHA-256, and its GitHub build attestation with <code>FASTC_VERIFY=attestation</code></span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>No language VM, garbage collector runtime or package manager to install</span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Formatter, unit &amp; property test runner, 26 recipes and VS Code extension included on each release</span></li>
         </ul>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/areeb-h/fastc/releases/download/v0.2.14/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download 0.2.14 <span class="meta">4.40 MB</span></a>
-          <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.2.14/fastc-linux-x86_64.tar.gz.sha256">SHA-256</a>
-          <a class="btn" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.14">Release page</a>
+          <a class="btn primary" href="https://github.com/areeb-h/fastc/releases/download/v0.3.1/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download 0.3.1 <span class="meta">4.63 MB</span></a>
+          <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.3.1/fastc-language.vsix">VS Code .vsix</a>
+          <a class="btn" href="https://github.com/areeb-h/fastc/releases/tag/v0.3.1">Release page</a>
         </div>
-        <p class="note">Only Ubuntu 24.04 on x86-64 is tested; macOS and Windows aren’t supported. <a href="versions.html">What changed in each version</a> · <a href="https://github.com/areeb-h/fastc/blob/main/docs/implementation-history.md">build the compiler from source ↗</a></p>
+        <p class="note">Tested on Ubuntu 24.04 x86-64 (including Windows WSL 2). Native Windows and macOS releases are planned separately. <a href="versions.html">What changed in each version</a> · <a href="docs/latest/getting-started/install.html">Full install guide</a></p>
       </div>
       <ol class="steps" data-reveal>
         <li>
-          <h3>Install</h3>
-          <p>Open a terminal and paste these four lines. They download the installer, run it, and make the <code>fastc</code> command available.</p>
-          <div class="window"><div class="window-head"><span class="window-title">Terminal</span></div>
-<pre tabindex="0" aria-label="Install commands"><code>curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.14/scripts/install.sh
-FASTC_VERSION=v0.2.14 sh install.sh
+          <h3>Install the compiler</h3>
+          <p>Paste these lines into a Linux or WSL 2 (Ubuntu 24.04) terminal. They verify the SHA-256 checksum and install <code>fastc</code> into <code class="nw">~/.local/bin</code>.</p>
+          <div class="window" data-tabs>
+            <div class="window-head">
+              <div class="tabs" role="tablist" aria-label="Operating system">
+                <button class="tab" role="tab" id="tab-linux" aria-controls="p-linux" aria-selected="true">Linux x86-64</button>
+                <button class="tab" role="tab" id="tab-wsl" aria-controls="p-wsl" aria-selected="false" tabindex="-1">Windows (WSL 2)</button>
+              </div>
+            </div>
+            <div class="panel" id="p-linux" role="tabpanel" aria-labelledby="tab-linux">
+<pre tabindex="0" aria-label="Linux install commands"><code>curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/scripts/install.sh
+FASTC_VERSION=v0.3.1 sh install.sh
 export PATH=<span class="str">"$HOME/.local/bin:$PATH"</span>
-fastc --help</code></pre></div>
-          <p>The <code>export</code> line lasts for this terminal only. If <code class="nw">~/.local/bin</code> isn’t on your PATH, the installer prints the line to add to your shell profile.</p>
+fastc --version</code></pre>
+            </div>
+            <div class="panel" id="p-wsl" role="tabpanel" aria-labelledby="tab-wsl">
+<pre tabindex="0" aria-label="Windows WSL 2 install commands"><code><span class="com"># 1. In PowerShell (Administrator, once):</span>
+wsl --install -d Ubuntu-24.04
+
+<span class="com"># 2. Inside Ubuntu 24.04:</span>
+sudo apt-get update &amp;&amp; sudo apt-get install -y gcc curl
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/scripts/install.sh
+FASTC_VERSION=v0.3.1 sh install.sh
+export PATH=<span class="str">"$HOME/.local/bin:$PATH"</span>
+fastc --version</code></pre>
+            </div>
+          </div>
+          <p>Add the <code>export PATH</code> line to your <code class="nw">~/.bashrc</code> or <code class="nw">~/.zshrc</code> so every new terminal finds <code>fastc</code>.</p>
+        </li>
+        <li>
+          <h3>Add the VS Code extension (optional)</h3>
+          <p>Downloads <code>fastc-language.vsix</code> (0.19.0), checks its SHA-256 digest and installs syntax highlighting, snippets, formatting and check-on-save diagnostics. Run inside WSL 2 to install onto VS Code’s WSL side.</p>
+          <div class="window"><div class="window-head"><span class="window-title">Terminal</span></div>
+<pre tabindex="0" aria-label="VS Code extension install commands"><code>base=<span class="str">"https://github.com/areeb-h/fastc/releases/download/v0.3.1"</span>
+curl -fLsS --proto <span class="str">'=https'</span> -O <span class="str">"$base/fastc-language.vsix"</span> -O <span class="str">"$base/fastc-language.vsix.sha256"</span>
+d=$(cut -d<span class="str">' '</span> -f1 fastc-language.vsix.sha256)
+[ <span class="str">"$(sha256sum fastc-language.vsix | cut -d' ' -f1)"</span> = <span class="str">"$d"</span> ] &amp;&amp; code --install-extension fastc-language.vsix</code></pre></div>
         </li>
         <li>
           <h3>Write your first program</h3>
@@ -656,15 +793,15 @@ fastc --help</code></pre></div>
 }</code></pre></div>
         </li>
         <li>
-          <h3>Run it</h3>
-          <p><code>fastc run</code> checks and runs the file in one go. <code>fastc build</code> makes a program you can keep and share.</p>
+          <h3>Run and build it</h3>
+          <p><code>fastc run</code> checks and runs the file in one go. <code>fastc build</code> produces a standalone native executable.</p>
           <div class="window"><div class="window-head"><span class="window-title">Terminal</span></div>
 <pre tabindex="0" aria-label="Run commands"><code><span class="prompt">$ </span>fastc run main.fc
 Hello, Fastc!
 <span class="prompt">$ </span>fastc build main.fc -o hello
 <span class="prompt">$ </span>./hello
 Hello, Fastc!</code></pre></div>
-          <p>Next: <code>fastc agent topic start</code> for a tour, or <code>fastc examples</code> for programs to read.</p>
+          <p>Next: <code>fastc agent cheatsheet</code> for a 1-page reference, or <code>fastc agent recipes</code> for 26 complete programs.</p>
         </li>
       </ol>
     </div>
@@ -674,24 +811,25 @@ Hello, Fastc!</code></pre></div>
   <section id="docs" aria-labelledby="docs-title">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>11</b>Resources</span><h2 id="docs-title">Learn more.</h2></div>
-      <p>Guides and reference live next to the code, so they change with it.</p>
+      <p>Organized documentation, checked examples and offline references live next to the compiler, so they stay in sync.</p>
     </div>
     <div class="resources" data-reveal>
-      <a class="res internal" href="docs/"><span class="icon"><svg aria-hidden="true"><use href="#i-book"/></svg></span><div><h3>Documentation</h3><p>Getting started, the language, every std module and the tools, with checked examples.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/blob/main/docs/agent-quickstart.md"><span class="icon"><svg aria-hidden="true"><use href="#i-book"/></svg></span><div><h3>Language guide</h3><p>Syntax, examples and commands. Start here.</p></div></a>
+      <a class="res internal" href="docs/"><span class="icon"><svg aria-hidden="true"><use href="#i-book"/></svg></span><div><h3>Documentation</h3><p>Getting started, language basics, task guides, 21 std modules and tooling — searchable with <kbd>/</kbd>.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/blob/main/docs/agent-cheatsheet.md"><span class="icon"><svg aria-hidden="true"><use href="#i-term"/></svg></span><div><h3>1-page agent cheatsheet</h3><p>4.4 KB syntax, anti-patterns, mini-system and recipe table for humans and AI models.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/blob/main/examples/README.md"><span class="icon"><svg aria-hidden="true"><use href="#i-box"/></svg></span><div><h3>Examples &amp; recipes</h3><p>Finance, security, web APIs, SQL, parallelism and systems examples.</p></div></a>
       <a class="res" href="https://github.com/areeb-h/fastc/blob/main/docs/language-spec.md"><span class="icon"><svg aria-hidden="true"><use href="#i-file"/></svg></span><div><h3>Specification</h3><p>What every construct means, precisely.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/blob/main/std/README.md"><span class="icon"><svg aria-hidden="true"><use href="#i-box"/></svg></span><div><h3>Standard library</h3><p>What’s built in, module by module.</p></div></a>
       <a class="res" href="https://github.com/areeb-h/fastc/blob/main/docs/stability.md"><span class="icon"><svg aria-hidden="true"><use href="#i-layers"/></svg></span><div><h3>Stability</h3><p>The level of every command, feature and module.</p></div></a>
-      <a class="res internal" href="versions.html"><span class="icon"><svg aria-hidden="true"><use href="#i-tag"/></svg></span><div><h3>Versions</h3><p>What changed in each release, with examples.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/issues"><span class="icon"><svg aria-hidden="true"><use href="#i-git"/></svg></span><div><h3>Get involved</h3><p>Report a bug or suggest an idea.</p></div></a>
+      <a class="res internal" href="versions.html"><span class="icon"><svg aria-hidden="true"><use href="#i-tag"/></svg></span><div><h3>Versions</h3><p>What changed in each release, with checked examples.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/issues"><span class="icon"><svg aria-hidden="true"><use href="#i-git"/></svg></span><div><h3>Get involved</h3><p>Report a bug, benchmark or suggestion.</p></div></a>
     </div>
 
     <div class="cta" data-reveal>
       <span class="label">Free and open source</span>
       <h2>Small, fast programs,<br><span class="grad">without the hard parts.</span></h2>
-      <p>Install it yourself, or hand it to your AI assistant. Then tell us what worked and what didn’t.</p>
+      <p>Install it yourself, or hand the 1-page cheatsheet to your AI assistant. Then tell us what worked and what didn’t.</p>
       <div class="actions">
         <a class="btn primary" href="#start">Install Fastc <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="btn" href="docs/">Browse documentation</a>
         <a class="btn" href="https://github.com/areeb-h/fastc"><svg aria-hidden="true"><use href="#i-github"/></svg>Source on GitHub</a>
       </div>
     </div>
@@ -702,18 +840,18 @@ Hello, Fastc!</code></pre></div>
 
 <footer>
   <div class="wrap foot">
-    <div><a class="brand" href="#top">fastc<span>.</span></a><p>An experimental programming language that’s easy to write, compiles to small native programs, and is easy for AI assistants to learn.</p><p class="ver">Latest: 0.2.14 · December 23, 2026</p></div>
+    <div><a class="brand" href="#top">fastc<span>.</span></a><p>An experimental programming language that’s easy to write, compiles to small native programs without a tracing GC, and teaches itself to AI assistants.</p><p class="ver">Latest: 0.3.1 · December 26, 2026</p></div>
     <div><h4>Learn</h4><ul>
       <li><a href="#new">New to programming</a></li>
+      <li><a href="#memory">Why no garbage collector</a></li>
       <li><a href="docs/">Documentation</a></li>
-      <li><a href="https://github.com/areeb-h/fastc/blob/main/docs/agent-quickstart.md">Language guide</a></li>
-      <li><a href="https://github.com/areeb-h/fastc/blob/main/README.md">Installation guide</a></li>
+      <li><a href="https://github.com/areeb-h/fastc/blob/main/examples/README.md">Examples &amp; recipes</a></li>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/std/README.md">Standard library</a></li>
     </ul></div>
     <div><h4>For AI agents</h4><ul>
       <li><a href="#agents">How it works</a></li>
       <li><a href="/llms.txt">llms.txt</a></li>
-      <li><a href="/llms-full.txt">llms-full.txt</a></li>
+      <li><a href="https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/docs/agent-cheatsheet.md">agent-cheatsheet.md</a></li>
       <li><a href="/agent-guide.md">agent-guide.md</a></li>
       <li><a href="/capabilities.json">capabilities.json</a></li>
     </ul></div>
