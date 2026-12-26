@@ -1,7 +1,7 @@
 # ADR 0133: Four consistency fixes
 
 - **Status:** Accepted 2026-12-26, its rules settled after review the same
-  day. Section 3 is implemented; the others are not yet.
+  day. Sections 1 and 3 are implemented; the others are not yet.
 - **Would revise:** the evaluation order in the
   [language spec](../language-spec.md); ADR 0120 section 3 (`+=`);
   `docs/design.md` ("`x == none` is a compile error"); ADR 0008 (what can

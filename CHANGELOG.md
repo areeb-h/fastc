@@ -8,6 +8,13 @@
   any `T?`, one without `==` included. They unwrap nothing: use
   `if let v = x` for the value. `assert x == none` shows what it found.
 
+### Changed
+
+- **Can change what a program does:** `x in c` and `x not in c` run `x`
+  first, then `c`, as they are written; `c` ran first until now. It shows
+  only where both sides act or can panic. `c.contains(x)` still runs `c`
+  first.
+
 ## 0.3.2 — 2026-12-26
 
 A security release. Programs that use `Secret`, `std.auth` or `std.action`

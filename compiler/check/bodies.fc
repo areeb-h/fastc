@@ -2446,7 +2446,10 @@ fn expr_plain(b: mut B, t: mut Types, id: int, expected: int) -> int {
         Unary => unary(b, t, id, expected)
         Binary => binary(b, t, id, expected)
         Call => call(b, t, id, expected)
-        Method => method(b, t, id, expected)
+        Method => {
+            made = method(b, t, id, expected)
+            if n.value & 1 == 1 then left_first(b, made) else made
+        }
         Array => array(b, t, id, expected)
         Tuple => tuple(b, t, id, expected)
         NoneLit => none_expr(b, t, id, expected)
@@ -6374,6 +6377,46 @@ fn builtin(nm: str) -> int {
     }
     panic("no builtin {nm}")
     -1
+}
+
+# expr.rs's `left_first`: `x in c` is checked as `c.contains(x)`, and `x`
+# is bound before it, so that it runs first, unless the order can't show.
+fn left_first(b: mut B, made: int) -> int {
+    m = b.nodes[made]
+    if (m.kind != XBuiltin and m.kind != XCall) or m.count != 2 {
+        return made
+    }
+    c = b.hkids[m.first]
+    x = b.hkids[m.first + 1]
+    sc = steadiness(b, c)
+    sx = steadiness(b, x)
+    if sx == 0 or sc == 0 or (sx != 3 and sc != 3 and (sx == 1 or sc != 2)) {
+        return made
+    }
+    xt = ty_of(b, x)
+    held = hidden(b, "_x", xt)
+    again = leaf(b, XLocal, xt, held)
+    call = mk(b, m.kind, m.ty, m.a, m.b, m.c, m.line, [c, again])
+    bind = mk(b, XBind, xt, held, 0, 0, 0, [x])
+    mk(b, XInline, m.ty, 0, 0, 0, 0, [bind, call])
+}
+
+# expr.rs's `steadiness`, what running a value can show: 0 nothing, 1 it
+# reads a variable that may change, 2 it may also panic, 3 anything.
+fn steadiness(b: B, id: int) -> int {
+    n = b.nodes[id]
+    mut most = match n.kind {
+        XInt | XFloat | XBool | XStr | XNone | XField | XSome | XArray | XTuple => 0
+        XLocal => if b.locals[n.a].mutable then 1 else 0
+        XIndex | XArith | XCmp => 2
+        _ => 3
+    }
+    if most < 3 {
+        for i in 0..n.count {
+            most = most.max(steadiness(b, b.hkids[n.first + i]))
+        }
+    }
+    most
 }
 
 # call.rs's `method`, for every method but those slice.fc leaves to

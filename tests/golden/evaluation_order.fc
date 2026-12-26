@@ -1,8 +1,8 @@
 # The language spec's evaluation-order rule (ADR 0070): operands,
 # arguments, fields, spread parts, `with` changes and slice bounds are
 # each evaluated once, left to right as written. A method's receiver is
-# evaluated before its arguments; `x in c` is `c.contains(x)`, so `c`
-# comes first.
+# evaluated before its arguments; `x in c` runs `x`, then `c`
+# (ADR 0133).
 type Pair(a: int, b: int)
 type Bad(x: int)
 

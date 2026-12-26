@@ -3,6 +3,8 @@
 - **Status:** Accepted 2026-12-14; implemented; Preview since 2026-12-18
   (`array_contains`, ADR 0070 batch 3; exit checks below)
 - **Date:** 2026-12-14
+- **Revised by:** ADR 0133 (2026-12-26): `x in xs` evaluates `x` first;
+  `xs.contains(x)` keeps the order below
 - **Builds on:** ADR 0008 (equality), ADR 0072 (SH2c, the self-hosted
   declaration parser, which found the gap)
 

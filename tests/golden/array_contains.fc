@@ -33,7 +33,7 @@ fn main() {
     zero = 0.0
     nan = zero / zero
     print(nan in [nan], [nan].contains(nan), nan not in [1.0, nan])
-    # The array is evaluated, then the value, in both spellings.
+    # Left to right as written: `in` reads the value first (ADR 0133).
     print(noisy("array", [1, 2]).contains(value("value", 2)))
     print(value("value", 3) in noisy("array", [1, 2]))
 }

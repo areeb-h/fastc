@@ -1,0 +1,54 @@
+# ADR 0133: `x in c` and `x not in c` run `x`, then `c`, each once, for
+# arrays, strings and maps; `c.contains(x)` runs `c` first, as written.
+type Stop(at: str)
+
+fn say[T](label: str, v: T) -> T {
+    print(label)
+    v
+}
+
+fn stop(label: str) -> int fails Stop {
+    print(label)
+    fail Stop(at: label)
+}
+
+fn grow(xs: mut [int]) -> [int] {
+    xs.push(9)
+    xs
+}
+
+fn next(n: mut int) -> [int] {
+    n += 1
+    [n]
+}
+
+fn last(xs: mut [int]) -> int {
+    xs.push(7)
+    7
+}
+
+fn rename(s: mut str) -> [str] {
+    s = "new {1}"
+    ["old 1"]
+}
+
+fn either(xs: [int]) -> bool fails Stop = stop("value")? in say("never", xs)
+
+fn main() {
+    print(say("x", 1) in say("array", [1, 2]))
+    print(say("x", 3) not in say("array", [1, 2]))
+    print(say("x", "b") in say("text", "abc"))
+    print(say("x", "k") in say("map", {"k": 1}))
+    print(say("array", [1, 2]).contains(say("x", 2)))
+    # A variable keeps the value it had when it was read.
+    mut n = 1
+    print(n in next(n), n)
+    mut s = "old {1}"
+    print(s in rename(s), s)
+    # What the left side changes is seen by the right.
+    mut xs = [1]
+    print(last(xs) in xs, xs)
+    print(xs.count() in grow(xs), xs)
+    print([1, 2].filter(x => say("x", x) in say("c", [2])))
+    print(either([1]) catch e { e.at == "value" })
+}

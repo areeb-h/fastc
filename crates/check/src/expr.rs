@@ -334,7 +334,14 @@ impl Checker<'_> {
             ExprKind::Call { name, name_span, targs, args } => self.call(cx, crate::call::Callee { name, name_span: *name_span, targs }, args, e.span, expected),
             ExprKind::Field { base, name, name_span } => self.field(cx, base, name, *name_span, expected),
             ExprKind::With { base, fields } => self.with_fields(cx, base, fields, expected),
-            ExprKind::Method { recv, name, name_span, targs, args, named } => self.method(cx, recv, (name, *name_span, targs), (args, named), e.span, expected),
+            ExprKind::Method { recv, name, name_span, targs, args, named } => {
+                let made = self.method(cx, recv, (name, *name_span, targs), (args, named), e.span, expected);
+                // `x in c` is `c.contains(x)` with `x` written first.
+                match args.first() {
+                    Some(x) if name == "contains" && x.span.start < recv.span.start => self.left_first(cx, made),
+                    _ => made,
+                }
+            }
             ExprKind::Index(base, idx) => {
                 let a = self.expr(cx, base, None);
                 if let Some((k, v)) = a.ty.map_parts().map(|(k, v)| (k.clone(), v.clone())) {
@@ -764,6 +771,27 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// `x in c`, checked as `c.contains(x)`, so that `x` runs first (ADR
+    /// 0133): it is bound before the call, unless the order can't show.
+    fn left_first(&mut self, cx: &mut FnCx, (kind, ty): (HExprKind, Ty)) -> (HExprKind, Ty) {
+        let (HExprKind::Builtin(_, sides) | HExprKind::Call(_, sides)) = &kind else { return (kind, ty) };
+        let [c, x] = sides.as_slice() else { return (kind, ty) };
+        let (sc, sx) = (steadiness(cx, c), steadiness(cx, x));
+        if sx == Steady::Fixed || sc == Steady::Fixed || (sx != Steady::Acts && sc != Steady::Acts && (sx == Steady::Reads || sc != Steady::MayPanic)) {
+            return (kind, ty);
+        }
+        let (HExprKind::Builtin(_, mut sides) | HExprKind::Call(_, mut sides)) = kind.clone() else { return (kind, ty) };
+        let x = sides.pop().expect("two sides");
+        let id = self.hidden(cx, "_x", x.ty.clone());
+        sides.push(HExpr { kind: HExprKind::Local(id), ty: x.ty.clone() });
+        let call = match kind {
+            HExprKind::Builtin(b, _) => HExprKind::Builtin(b, sides),
+            HExprKind::Call(f, _) => HExprKind::Call(f, sides),
+            _ => unreachable!("matched above"),
+        };
+        (HExprKind::Inline { binds: vec![(id, x)], body: Box::new(HExpr { kind: call, ty: ty.clone() }), at: At::NONE }, ty)
+    }
+
     /// `x == none` or `x != none`, either way round (ADR 0133): whether a
     /// value is there, read from the optional alone, so its `T` needs no
     /// `==`. It is the `match` a program could write.
@@ -816,6 +844,32 @@ pub(crate) fn conversion_help(found: &Ty, expected: &Ty) -> String {
         (Ty::Float, Ty::Int) => "convert with `.to_int()` (it truncates)".into(),
         (_, Ty::Str) if *found != Ty::Unit => "use interpolation: \"{x}\"".into(),
         _ => String::new(),
+    }
+}
+
+/// What running a value can show, from least to most.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Steady {
+    /// The same wherever it runs: literals and variables never changed.
+    Fixed,
+    /// It reads a variable something else may change.
+    Reads,
+    /// It may also panic.
+    MayPanic,
+    /// It may do anything, such as print or change a variable.
+    Acts,
+}
+
+fn steadiness(cx: &FnCx, e: &HExpr) -> Steady {
+    let of = |xs: &[&HExpr], least: Steady| xs.iter().map(|x| steadiness(cx, x)).max().unwrap_or(least).max(least);
+    match &e.kind {
+        HExprKind::Int(_) | HExprKind::Decimal(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::None => Steady::Fixed,
+        HExprKind::Local(id) => if cx.locals[*id].mutable { Steady::Reads } else { Steady::Fixed },
+        HExprKind::Field(x, _) | HExprKind::Some(x) => of(&[x], Steady::Fixed),
+        HExprKind::Array(xs) | HExprKind::Tuple(xs) => of(&xs.iter().collect::<Vec<_>>(), Steady::Fixed),
+        HExprKind::Index { arr, index, .. } => of(&[arr, index], Steady::MayPanic),
+        HExprKind::Arith(_, a, b) | HExprKind::Cmp(_, a, b) => of(&[a, b], Steady::MayPanic),
+        _ => Steady::Acts,
     }
 }
 
