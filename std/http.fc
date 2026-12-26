@@ -86,7 +86,12 @@ export builtin type Request(
 # kept open and sent from it as the peer reads, never held whole, while
 # `body` stays empty. `res.body_bytes()` reads either. One with both a
 # `file` and a `body` can't be sent: it is answered 500.
-export builtin type Response(status: int, headers: [(str, str)] = [], body: [byte] = [], file: FileBody? = none)
+export builtin type Response(
+    status: int,
+    headers: [(str, str)] = [],
+    body: [byte] = [],
+    file: FileBody? = none
+)
 
 # The part of a file an answer sends: `length` bytes from byte `offset`,
 # of the file `file` or `files` opened at `path` (under folder `dir` for
@@ -98,7 +103,15 @@ export builtin type Response(status: int, headers: [(str, str)] = [], body: [byt
 # there now. The length is the file's when it was opened: a file that
 # shrinks while it is sent ends its connection, the length having been
 # promised, and one that grows is sent to the length promised.
-export type FileBody(dir: str, path: str, device: int, inode: int, opened: int, offset: int, length: int) sealed
+export type FileBody(
+    dir: str,
+    path: str,
+    device: int,
+    inode: int,
+    opened: int,
+    offset: int,
+    length: int
+) sealed
     json(check: not_from_json)
 
 fn not_from_json(f: FileBody) -> str? = "a file answer isn't read from JSON"
@@ -142,7 +155,12 @@ fn wire_size(res: Response, head_only: bool) -> int {
 # worker's buffer budget: within the room, or, while no other connection
 # holds anything, as its only answer, so a response larger than the whole
 # budget can still be sent, one at a time.
-fn fits(held: int, output: int, size: int, room: int) -> bool = held + size <= room or room >= buffer_budget() and output == 0
+fn fits(
+    held: int,
+    output: int,
+    size: int,
+    room: int
+) -> bool = held + size <= room or room >= buffer_budget() and output == 0
 
 # What is left of `data`, which keeps `root` bytes of storage, after its
 # first `from` bytes, and the storage that keeps. A slice keeps all of the
@@ -195,7 +213,10 @@ fn taken(f: FileBody) -> OpenFile? {
     if let fd = fastc_http_take(f.opened) {
         return fd
     }
-    fd = (if f.dir == "" then fastc_http_reopen_file(f.path) else fastc_http_reopen_under(f.dir, f.path)) catch return none
+    fd = (if f.dir == "" then fastc_http_reopen_file(f.path) else fastc_http_reopen_under(
+        f.dir,
+        f.path
+    )) catch return none
     if fastc_http_file_stat(fd, 2) != f.device or fastc_http_file_stat(fd, 3) != f.inode {
         return none
     }
@@ -453,7 +474,10 @@ fn queued(c: Client, res: Response, head_only: bool, close: bool, spare: bool) -
                 return c with (output: joined_all(c.output, out), output_root: 0, file: sending)
             }
         }
-        return c with (output: joined_all(c.output, wire_bytes(busy(), head_only, close)), output_root: 0)
+        return c with (
+            output: joined_all(c.output, wire_bytes(busy(), head_only, close)),
+            output_root: 0
+        )
     }
     c with (output: joined_all(c.output, out), output_root: 0)
 }
@@ -851,7 +875,13 @@ fn run_server(
                 answered += 1
                 budget = if limit < 0 then -1 else limit - answered - parked.count()
                 source = if expired then c with (task_close: true) else c
-                queued = answer(source, res, at, buffer_budget() - holding, clients.count() + files + 2 <= most)
+                queued = answer(
+                    source,
+                    res,
+                    at,
+                    buffer_budget() - holding,
+                    clients.count() + files + 2 <= most
+                )
                 fastc_http_panic_disarm()
                 fastc_http_release_kept(mark)
                 (
@@ -907,7 +937,13 @@ fn run_server(
 # connections making no progress (`lagging`) are dropped, those waiting
 # longest first, until they hold half; one whose handler is working is
 # left alone. Gives the bytes held and the files sent from, after.
-fn swept(clients: mut {int: Client}, parked: mut {int: int}, holding: int, now: int, most: int) -> (int, int) {
+fn swept(
+    clients: mut {int: Client},
+    parked: mut {int: int},
+    holding: int,
+    now: int,
+    most: int
+) -> (int, int) {
     mut total = holding
     pressed = total * 2 > buffer_budget()
     mut late: [(int, int)] = []
@@ -1247,7 +1283,7 @@ fn pump(
     # has finished, so its answers keep their order.
     mut parsing = c.task < 0 and (not c.closing or c.input.count() > 0)
     while parsing and (budget < 0 or served < budget) and served < turn_limit() and c.output.count() <= output_limit() and
-        not present(c.file) {
+    not present(c.file) {
         (parsed, close) = read_request(c.input)
         match parsed {
             Complete(request, used) => {
@@ -1370,7 +1406,7 @@ fn pump(
     # with nothing to send, are picked up when the socket is next writable,
     # which is at once.
     reads = not c.closing and c.output.count() <= output_limit() and c.input.count() <= head_limit() + body_limit() and
-        not present(c.file)
+    not present(c.file)
     writes = owes(c) or pending
     if writes != c.writing or reads != c.reading {
         watch(p, c.conn, token, writes, read: reads) catch return (none, served, c.task)
@@ -1402,7 +1438,13 @@ fn flushed(client: Client, now: int) -> Client fails NetError {
                 break
             }
             # The bytes queued before the file go with its first piece.
-            sent = fastc_http_send_file(c.fd.to(i32), c.output, f.fd, f.offset, f.length.min(file_turn() - streamed)).to(int)
+            sent = fastc_http_send_file(
+                c.fd.to(i32),
+                c.output,
+                f.fd,
+                f.offset,
+                f.length.min(file_turn() - streamed)
+            ).to(int)
             if sent < 0 {
                 fail if sent == -2 then Other(code: 0) else Other(code: fastc_http_errno().to(int))
             }
@@ -1414,7 +1456,10 @@ fn flushed(client: Client, now: int) -> Client fails NetError {
             }
             n = sent - head
             streamed += n
-            c.file = if n == f.length then none else f with (offset: f.offset + n, length: f.length - n)
+            c.file = if n == f.length then none else f with (
+                offset: f.offset + n,
+                length: f.length - n
+            )
         } else {
             sent = write(c.conn, c.output)?
             if sent > 0 {
@@ -1840,7 +1885,11 @@ fn ranged(res: Response, range: str) -> Response {
     mut headers = res.headers
     headers.push(("content-range", "bytes {first}-{end}/{size}"))
     if let f = res.file {
-        return res with (status: 206, headers: headers, file: f with (offset: f.offset + first, length: end + 1 - first))
+        return res with (
+            status: 206,
+            headers: headers,
+            file: f with (offset: f.offset + first, length: end + 1 - first)
+        )
     }
     res with (status: 206, headers: headers, body: res.body[first..end + 1])
 }
@@ -2186,7 +2235,7 @@ fn sendable(value: str) -> bool = not value.bytes().any(c => c < 32 and c != '\t
 # both a file and bytes.
 fn sendable_response(res: Response) -> bool =
     res.headers.all(h => token(h.0) and not server_owned(h.0) and sendable(h.1)) and
-    not (present(res.file) and res.body.count() > 0)
+not (present(res.file) and res.body.count() > 0)
 
 # Headers the server writes itself, framing the response and managing
 # the connection: one from a handler could contradict them.
@@ -2273,7 +2322,11 @@ builtin fn file_under(dir: str, rest: str) -> Response {
 # when the worker had no descriptor left to open it.
 fn opened(fd: i32, dir: str, path: str) -> Response {
     if fd < 0 {
-        return if fastc_http_open_busy() then busy() else problem(404, "Not Found", detail: "no such file")
+        return if fastc_http_open_busy() then busy() else problem(
+            404,
+            "Not Found",
+            detail: "no such file"
+        )
     }
     size = fastc_http_stat(fd, 0).to(int)
     changed = fastc_http_stat(fd, 1)
@@ -2291,7 +2344,15 @@ fn opened(fd: i32, dir: str, path: str) -> Response {
         ("accept-ranges", "bytes"),
         ("last-modified", modified)
     ]
-    body = FileBody(dir: dir, path: path, device: device, inode: inode, opened: kept, offset: 0, length: size)
+    body = FileBody(
+        dir: dir,
+        path: path,
+        device: device,
+        inode: inode,
+        opened: kept,
+        offset: 0,
+        length: size
+    )
     Response(status: 200, headers: headers, file: body).etag("{size}-{changed}")
 }
 

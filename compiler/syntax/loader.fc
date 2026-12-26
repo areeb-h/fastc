@@ -484,10 +484,15 @@ fn std_module(
     name: str?
 ) -> (str, str) fails Cause {
     n = match name {
-        none => fail StdRule(
-            message: "`{module}` can't name a std module",
-            help: "std modules have one-level names, like `std.net`"
-        )
+        none => {
+            parts = module.split(".")
+            fail StdRule(
+                message: "`{module}` can't name a std module",
+                help: if parts.count() == 3 and parts[0] == "std" then
+                "std modules have one-level names; to import `{parts[2]}` from `std.{parts[1]}`, write `import std.{parts[1]}.{{{parts[2]}}}`"
+                else "std modules have one-level names, like `std.net`"
+            )
+        }
         x => x
     }
     local = join(join(root, "std"), "{n}.fc")

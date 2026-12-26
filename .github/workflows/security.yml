@@ -106,3 +106,30 @@ jobs:
         run: timeout 240s python3 scripts/test-ownership-model.py
       - name: Crypto vectors and authentication checks
         run: python3 scripts/test-crypto-diff.py --goldens
+  # What the full gate checks and no other job here does: the Fastc sources'
+  # formatting, and the compiler's Fastc ports against the Rust ones.
+  self-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libsqlite3-dev
+      - name: Fastc source formatting
+        run: |
+          cargo build --release --locked --quiet -p fastc
+          target/release/fastc fmt --check std/*.fc tests/golden/*.fc tests/growth/*.fc tests/ownership/*.fc tests/fusion/*.fc tests/reuse/*.fc bench/*.fc bench/resources/*.fc compiler/*.fc compiler/syntax/*.fc compiler/check/*.fc
+      - name: Fastc ports give what the Rust compiler gives
+        run: |
+          failed=0
+          for script in scripts/self-host-*.sh; do
+            echo "== $script"
+            bash "$script" || failed=1
+          done
+          exit $failed

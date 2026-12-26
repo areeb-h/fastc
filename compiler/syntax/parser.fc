@@ -3765,6 +3765,16 @@ fn params(src: str, p: mut Parser, what: str) -> int fails Stop {
     mut defaulted = -1
     skip_newlines(p)
     while kind(p) != RParen {
+        if kind(p) == KwMut and kind_at(p, 1) == Ident {
+            name = text(src, p, p.pos + 1)
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "`mut` goes after the colon on a parameter",
+                "write `{name}: mut T`"
+            )?
+        }
         t = ident(src, p, "a {what} name")?
         pname = text(src, p, t)
         if kind(p) != Colon {
