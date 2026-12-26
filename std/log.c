@@ -188,6 +188,16 @@ static inline __attribute__((unused)) FcBuf *fastc_log_text(void) {
     return &fastc_log.scratch;
 }
 
+/* Inlined, so a literal's bytes are stored without a call to memcpy. */
+static inline __attribute__((always_inline)) void fastc_log_add_literal(const char *s, size_t n) {
+    if (fastc_log.used + n > FASTC_LOG_LINE - FASTC_LOG_CLOSING) {
+        fastc_log.over = true;
+        return;
+    }
+    memcpy(fastc_log.line + fastc_log.used, s, n);
+    fastc_log.used += n;
+}
+
 static void fastc_log_add(const char *s, size_t n) {
     if (fastc_log.used + n > FASTC_LOG_LINE - FASTC_LOG_CLOSING) {
         fastc_log.over = true;
@@ -200,7 +210,7 @@ static void fastc_log_add(const char *s, size_t n) {
 static void fastc_log_put(const char *s) { fastc_log_add(s, strlen(s)); }
 
 /* A string literal, its length known when compiled. */
-#define FASTC_LOG_LIT(s) fastc_log_add(s, sizeof(s) - 1)
+#define FASTC_LOG_LIT(s) fastc_log_add_literal(s, sizeof(s) - 1)
 
 /* `v` in `width` digits, zero-padded. */
 static void fastc_log_digits(unsigned long v, int width) {
@@ -218,8 +228,13 @@ static void fastc_log_digits(unsigned long v, int width) {
  * time. A word it flags is checked byte by byte. */
 static inline bool fastc_log_plain8(uint64_t w) {
     const uint64_t ones = 0x0101010101010101ULL, highs = 0x8080808080808080ULL;
-    uint64_t control = (w - 0x20 * ones) & ~w & highs;
     uint64_t quote = (w ^ 0x22 * ones), slash = (w ^ 0x5c * ones), del = (w ^ 0x7f * ones);
+    if (!(w & highs)) {
+        /* ASCII, the usual text: with its high bit set, a byte keeps it
+         * after a subtraction unless it was smaller. */
+        return (((w | highs) - 0x20 * ones) & ((quote | highs) - ones) & ((slash | highs) - ones) & ((del | highs) - ones) & highs) == highs;
+    }
+    uint64_t control = (w - 0x20 * ones) & ~w & highs;
     uint64_t c2 = (w ^ 0xc2 * ones), d8 = (w ^ 0xd8 * ones), e2 = (w ^ 0xe2 * ones);
     quote = (quote - ones) & ~quote & highs;
     slash = (slash - ones) & ~slash & highs;
@@ -228,6 +243,18 @@ static inline bool fastc_log_plain8(uint64_t w) {
     d8 = (d8 - ones) & ~d8 & highs;
     e2 = (e2 - ones) & ~e2 & highs;
     return !(control | quote | slash | del | c2 | d8 | e2);
+}
+
+/* The last `n` bytes of a text, fewer than eight, as a word filled up with
+ * spaces, which need no escaping: names of modules, routes and fields are
+ * mostly this short. */
+static inline uint64_t fastc_log_tail(const char *s, size_t n) {
+    uint64_t w = 0x2020202020202020ULL;
+    char *at = (char *)&w;
+    if (n & 4) { memcpy(at, s, 4); at += 4; s += 4; }
+    if (n & 2) { memcpy(at, s, 2); at += 2; s += 2; }
+    if (n & 1) *at = *s;
+    return w;
 }
 
 /* The length of the UTF-8 sequence at `s` (`n` bytes left) when it is a
@@ -268,12 +295,12 @@ static void fastc_log_escaped_n(const char *s, size_t n, bool quoted) {
         while (n > 0 && ((unsigned char)s[n] & 0xc0) == 0x80) n--;
         fastc_log.truncated = true;
     }
-    if (quoted) fastc_log_add("\"", 1);
+    if (quoted) FASTC_LOG_LIT("\"");
     size_t plain = 0;
     for (size_t i = 0; i < n; i++) {
         uint64_t w;
         while (i + 8 <= n && (memcpy(&w, s + i, 8), fastc_log_plain8(w))) i += 8;
-        if (i >= n) break;
+        if (i >= n || (n - i < 8 && fastc_log_plain8(fastc_log_tail(s + i, n - i)))) break;
         unsigned char c = (unsigned char)s[i];
         bool quote = quoted && (c == '"' || c == '\\');
         unsigned cp = c;
@@ -301,7 +328,7 @@ static void fastc_log_escaped_n(const char *s, size_t n, bool quoted) {
         plain = i + 1;
     }
     fastc_log_add(s + plain, n - plain);
-    if (quoted) fastc_log_add("\"", 1);
+    if (quoted) FASTC_LOG_LIT("\"");
 }
 
 static void fastc_log_escaped(const char *s, bool quoted) { fastc_log_escaped_n(s, strlen(s), quoted); }

@@ -323,6 +323,12 @@ const void *fc_map_find(const FcMap *m, const void *key) {
 }
 
 _Noreturn static void missing(const FcMap *m, const void *key, const char *f, int l) {
+    /* Text, and what may hold it, isn't written in a diagnostic
+     * (docs/security-guidelines.md section 3): numbers are. */
+    switch (m->kt->kind) {
+    case FC_T_INT: case FC_T_FIXED: case FC_T_FLOAT: case FC_T_BOOL: case FC_T_DEC: break;
+    default: fc_panic(f, l, "the key is not in the map");
+    }
     FcBuf b = { 0 };
     fc_fmt_repr(&b, m->kt, key);
     fc_panic(f, l, "key %.*s is not in the map", (int)b.len, b.ptr);

@@ -341,7 +341,7 @@ impl Gen<'_> {
         }
         let v = self.expr(h);
         if spec.is_none() && h.ty == Ty::Str {
-            self.line(format!("{{ FcStr *fc_s = {}; fc_buf_add(&{buf}, fc_s->ptr, fc_s->len); }}", v.c));
+            self.line(format!("fc_buf_str(&{buf}, {});", v.c));
             return;
         }
         if spec.is_none() && h.ty == Ty::Int {

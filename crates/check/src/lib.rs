@@ -543,6 +543,8 @@ struct FnCx {
     /// The call an `assert … fails` catches, while it is checked: it must
     /// be a call that can fail (ADR 0093 T2).
     must_fail: Option<Span>,
+    /// Whether that call was given a `Secret`: its error may hold it.
+    fails_secret: bool,
 }
 
 /// The errors a lambda may fail with: its function type's, or, when its
@@ -839,7 +841,7 @@ impl<'a> Checker<'a> {
         let fails = self.sigs[index].errs.is_some();
         let test = fastc_syntax::testing::is_test_function(&f.name)
             && self.files[self.current_module].text.as_bytes().get(f.name_span.start as usize) == Some(&b'"');
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, test, asserted: Vec::new(), ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), par_lambdas: Vec::new(), hoisted: Vec::new(), statement_at: None, transactions: Vec::new(), unrelated: Vec::new(), must_fail: None };
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, test, asserted: Vec::new(), ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), par_lambdas: Vec::new(), hoisted: Vec::new(), statement_at: None, transactions: Vec::new(), unrelated: Vec::new(), must_fail: None, fails_secret: false };
         let mut params = Vec::new();
         let mut borrowed = Vec::new();
         let mut by_ref = Vec::new();

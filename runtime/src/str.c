@@ -69,7 +69,8 @@ static FcStr *str_part(const FcStr *s, usize lo, usize n) {
 /* ---------------------------------------------------------------- slices */
 
 /* Checks that byte offset i is a place s can be cut: in 0..=len and not
- * inside a character. The message names the character it would split. */
+ * inside a character. The message says where the character it would split
+ * is, never what it is: s may hold what no log may. */
 static usize cut(const FcStr *s, i64 i, const char *what, const char *f, int l) {
     if (i < 0 || (u64)i > s->len)
         fc_panic(f, l, "slice %s %lld is out of range for a string of %zu bytes", what, (long long)i, s->len);
@@ -79,8 +80,7 @@ static usize cut(const FcStr *s, i64 i, const char *what, const char *f, int l) 
         while (start > 0 && is_cont(s->ptr[start])) start--;
         usize end = start + 1;
         while (end < s->len && is_cont(s->ptr[end])) end++;
-        fc_panic(f, l, "slice %s %lld is inside the character \"%.*s\" at bytes %zu to %zu", what, (long long)i,
-                 (int)(end - start), s->ptr + start, start, end - 1);
+        fc_panic(f, l, "slice %s %lld is inside the character at bytes %zu to %zu", what, (long long)i, start, end - 1);
     }
     return at;
 }

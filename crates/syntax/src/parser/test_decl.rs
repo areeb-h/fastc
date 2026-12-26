@@ -10,7 +10,7 @@ use crate::lexer::{Kw, Sym, Tok};
 pub(crate) const LEFT: &str = "_assert.left";
 pub(crate) const RIGHT: &str = "_assert.right";
 /// The error an `assert … fails` caught.
-const ERROR: &str = "_assert.error";
+pub const ERROR: &str = "_assert.error";
 
 impl Parser {
     pub(super) fn at_test_decl(&self) -> bool {

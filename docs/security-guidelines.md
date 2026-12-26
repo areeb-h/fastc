@@ -120,7 +120,9 @@ Treat as hostile, and bound in size, depth and count:
   ownership, block, region and fusion suites in a debug compiler,
   generated ownership comparisons and rejection diagnostics, the std
   boundary suites, HTTP parser fuzz, JSON mutations, cryptographic
-  buffer cleanup, digest comparisons and authentication goldens. A new
+  buffer cleanup, digest comparisons and authentication goldens. It also
+  checks the Fastc sources' formatting and the compiler's Fastc ports
+  against the Rust ones, which nothing outside the full gate did. A new
   security test joins one of its jobs once it can be public.
 
 ## 8. Changes that need a security review before merging to `main`

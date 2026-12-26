@@ -633,5 +633,12 @@ is bound to a name before the report is written, which hid what it read.
 So do an `assert`'s own message, which went into the report as one
 finished string, a string written inside another, and a message that is
 only a field, `panic(p.value)` (golden `err_panic_message_log`).
-The rule is about fields read directly: a value computed from one,
-`p.value.upper()`, is the program's own and is shown, as in a log line.
+An index, a slice, `?` and `catch` give what they read as it is, so the
+rule follows them, and it looks into the branches of an `if` and a
+`match` and the items of an array, a tuple and a map written there,
+also where a path starts at one (`[p.value][0]`), and at the fields of a
+record or a variant built there, by its name or by `with` (golden
+`err_panic_message_through`). A value computed from a field,
+`p.value.upper()`, a function call's result and a name are the program's
+own and
+are shown, as in a log line.

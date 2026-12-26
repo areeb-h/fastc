@@ -295,8 +295,8 @@ mod tests {
 
     #[test]
     fn every_runtime_constructor_is_classified() {
-        let header = include_str!("../../../runtime/include/fastc/rt.h");
-        for line in header.lines() {
+        let headers = [include_str!("../../../runtime/include/fastc/rt.h"), include_str!("../../../runtime/include/fastc/scratch.h")];
+        for line in headers.iter().flat_map(|h| h.lines()) {
             let decl = line.trim_start_matches("static inline ");
             let Some(rest) = ["FcArr", "FcStr", "FcMap"].iter().find_map(|t| decl.strip_prefix(t)) else { continue };
             // A view returned by value isn't a managed value.

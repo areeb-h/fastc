@@ -32,7 +32,7 @@ a `mut` place, as `push` does.
 
 | Operation | Gives | Cost | Fails how |
 |---|---|---|---|
-| `m[k]` | `V` | O(1) | panics if `k` is absent; the message shows the key |
+| `m[k]` | `V` | O(1) | panics if `k` is absent; the message shows a number or `bool` key, and no other, which may hold text a client sent (2026-12-26) |
 | `m[k] = v` | — | O(1) amortized | — ; inserts, or replaces in place, keeping the entry's position |
 | `m[k] += 1`, `m[k].f = x`, `m[k].push(x)` | — | O(1) | panics if `k` is absent (ADR 0003) |
 | `m.get(k)` | `V?` | O(1) | `none` if absent |

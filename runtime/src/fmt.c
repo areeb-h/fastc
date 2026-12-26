@@ -45,6 +45,10 @@ void fc_buf_add_slow(FcBuf *b, const char *s, usize n) {
             } else {
                 char *block = fc_grow(fc_rt_al, NULL, 0, buf_block(cap));
                 if (b->len) memcpy(block + BUF_HDR, b->ptr, b->len);
+                if (b->secret) {
+                    fc_secret_track(block);
+                    fc_wipe(b->small, sizeof b->small);
+                }
                 b->ptr = block + BUF_HDR;
             }
             b->cap = cap;
@@ -62,14 +66,25 @@ static void add_cstr(FcBuf *b, const char *s) {
     fc_buf_add(b, s, strlen(s));
 }
 
+/* Marks what b holds as secret: its heap block, now or once it has one,
+ * is tracked, and its inline bytes are wiped when it leaves them. A fixed
+ * buffer's memory is its owner's. */
+void fc_buf_seal(FcBuf *b) {
+    if (b->fixed) return;
+    b->secret = true;
+    if (buf_heap(b)) fc_secret_track(b->ptr - BUF_HDR);
+}
+
 void fc_buf_drop(FcBuf *b) {
     if (buf_heap(b)) fc_free(fc_rt_al, b->ptr - BUF_HDR, buf_block(b->cap));
+    else if (b->secret) fc_wipe(b->small, sizeof b->small);
     *b = (FcBuf){ 0 };
 }
 
 FcStr *fc_buf_finish(FcBuf *b) {
     if (!buf_heap(b)) {
         FcStr *s = fc_str_new(b->ptr ? b->ptr : "", b->len);
+        if (b->secret) fc_secret_track_str(s);
         fc_buf_drop(b);
         return s;
     }
@@ -210,6 +225,7 @@ static void fmt_float(FcBuf *b, f64 x, int prec) {
 }
 
 static void fmt_repr_str(FcBuf *b, const FcStr *s) {
+    if (fc_secret_any_live() && fc_secret_str_is_tracked(s)) fc_buf_seal(b);
     add_char(b, '"');
     for (usize i = 0; i < s->len; i++) {
         char c = s->ptr[i];
@@ -289,7 +305,7 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
     case FC_T_STR: {
         const FcStr *s = LOAD(FcStr *, val);
         if (repr) fmt_repr_str(b, s);
-        else fc_buf_add(b, s->ptr, s->len);
+        else fc_buf_str(b, s);
         break;
     }
     case FC_T_ARR: {

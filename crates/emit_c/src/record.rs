@@ -15,6 +15,13 @@
 
 use super::*;
 
+/// Whether `t` is `Secret[T]` itself. Building one marks what it holds as
+/// secret; a type holding a `Secret` needs no mark of its own, since that
+/// part is marked already and its other fields aren't secret.
+fn seals(t: &HType) -> bool {
+    t.secret && !t.sum && t.name == "Secret"
+}
+
 impl Gen<'_> {
     /// A user type's runtime descriptor, helpers and constructors.
     pub(crate) fn describe(&mut self, t: &HType) {
@@ -38,8 +45,9 @@ impl Gen<'_> {
         } else {
             format!(".kind = FC_T_REC, .nfields = {}, .fields = {}", t.variants[0].fields.len(), fields_of(&t.variants[0]))
         };
+        let seals = if seals(t) { ", .seals = true" } else { "" };
         let show = t.show.as_ref().map(|f| format!(", .show = {f}")).unwrap_or_default();
-        let _ = writeln!(self.statics, "static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{}\", .size = sizeof({n}_t), .drop = {}, .opaque = {}, .secret = {}{show} }};", t.name, t.drop, t.opaque, t.secret);
+        let _ = writeln!(self.statics, "static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{}\", .size = sizeof({n}_t), .drop = {}, .opaque = {}, .secret = {}{seals}{show} }};", t.name, t.drop, t.opaque, t.secret);
         self.layout_codecs(t);
         let id = self.prog.types.iter().position(|x| x.c == t.c).expect("a program type");
         let r = TyRef { id, name: t.name.clone(), c: t.c.clone(), drop: t.drop, args: Vec::new() };
@@ -100,7 +108,7 @@ impl Gen<'_> {
         for t in wipes {
             self.line(format!("fc_wipe(&{t}, sizeof({t}));"));
         }
-        if rec.secret {
+        if seals(&rec) {
             self.line(format!("fc_secret_mark(&{}, &{}_ty);", v.c, rec.c));
         }
         v
@@ -109,17 +117,12 @@ impl Gen<'_> {
     /// `Circle(r: …)` or `Red`.
     pub(crate) fn variant_value(&mut self, ty: &Ty, tag: usize, fields: &[(usize, HExpr)]) -> V {
         let Ty::Sum(r) = ty else { unreachable!() };
-        let sum = &self.prog.types[r.id];
-        let is_secret = sum.secret;
-        let v = sum.variants[tag].clone();
+        let v = self.prog.types[r.id].variants[tag].clone();
         let (vals, wipes) = self.field_temps(v.fields.len(), fields, false);
         let args: Vec<String> = vals.into_iter().map(|x| x.expect("checker requires every field")).collect();
         let out = self.materialize(ty, format!("{}_new({})", v.c, args.join(", ")), true);
         for t in wipes {
             self.line(format!("fc_wipe(&{t}, sizeof({t}));"));
-        }
-        if is_secret {
-            self.line(format!("fc_secret_mark(&{}, &{}_ty);", out.c, r.c));
         }
         out
     }

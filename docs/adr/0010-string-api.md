@@ -35,7 +35,7 @@ string being read, m of the argument, r of the result.
 |---|---|---|---|
 | `s.count()` | `int`, characters | O(n) | — |
 | `s.byte_count()` | `int`, bytes | O(1) | — |
-| `s[a..b]`, `s[a..]`, `s[..b]` | `str`, a copy | O(b - a) | panics if a bound is outside `0..=byte_count()`, `a > b`, or a cut falls inside a character; the message names the offset and the character. `s[a..=b]` is refused: the end is exclusive |
+| `s[a..b]`, `s[a..]`, `s[..b]` | `str`, a copy | O(b - a) | panics if a bound is outside `0..=byte_count()`, `a > b`, or a cut falls inside a character; the message names the offset and the bytes of the character, not the character (2026-12-26). `s[a..=b]` is refused: the end is exclusive |
 | `s.byte_at(i)` | `byte` | O(1) | panics outside `0..byte_count()` |
 | `s.find(x)`, `s.find_from(x, at)` | `int?`, the first offset at or after `at` | O(n + m) | `none` if absent; `at` outside `0..=byte_count()` panics |
 | `s.find_last(x)` | `int?` | O(n + m) | `none` if absent |

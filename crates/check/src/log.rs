@@ -5,12 +5,16 @@ use super::*;
 use crate::args::Args;
 use crate::builtins::Known;
 use crate::route::literal;
+use fastc_syntax::ast::{ArmBody, Handler};
 
 /// An event's fields, by key, and where it was first written.
 pub(crate) type Schema = (Vec<(String, Ty)>, FnSite);
 
 /// The level of each std.log function, as std.log numbers them.
 const LEVELS: [(Known, i64); 4] = [(Known::LogDebug, 0), (Known::LogInfo, 1), (Known::LogWarn, 2), (Known::LogError, 3)];
+
+/// What a failed `assert` shows in place of a value made from a `Secret`.
+pub(crate) const NO_SECRET: &str = "a secret value, which can't be shown";
 
 impl Checker<'_> {
     /// The level of std.log's function `idx`, when it's one of them.
@@ -131,8 +135,11 @@ impl Checker<'_> {
                 let help = match &h.kind {
                     // The part itself can be logged: taking it out is the
                     // named step ADR 0063 asks for, so show it.
-                    ExprKind::Field { name, .. } if self.missing_bounds(&v.ty, bound::LOG).is_none() || v.ty.has_error() => format!(
+                    ExprKind::Field { name, .. } if name.parse::<usize>().is_err() && (self.missing_bounds(&v.ty, bound::LOG).is_none() || v.ty.has_error()) => format!(
                         "{}, so a log line takes nothing out of it by itself: name the part first, `{name} = {path}`, then write `{{{name}}}`",
+                        self.gives_up_why(&t, bound::LOG).unwrap_or_else(|| format!("{} isn't `Log`", t.name()))),
+                    _ if self.missing_bounds(&v.ty, bound::LOG).is_none() => format!(
+                        "{}, so a log line takes nothing out of it by itself: name the value first, `value = {path}`, then write `{{value}}`",
                         self.gives_up_why(&t, bound::LOG).unwrap_or_else(|| format!("{} isn't `Log`", t.name()))),
                     _ => self.missing_help(&v.ty, bound::LOG),
                 };
@@ -167,19 +174,17 @@ impl Checker<'_> {
             _ => None,
         };
         let (h, v) = side.map_or((message, checked), |(_, h, v)| (h, v));
-        if let ExprKind::Str(parts) = &h.kind {
-            let HExprKind::Interp(pieces) = &v.kind else { return };
-            let holes = parts.iter().filter_map(|p| match p {
-                StrPart::Hole(h, _) => Some(&**h),
-                StrPart::Lit(_) => None,
-            });
-            let values = pieces.iter().filter_map(|p| match p {
-                HPiece::Hole(v, _) => Some(v),
-                HPiece::Lit(_) => None,
-            });
-            for (h, v) in holes.zip(values) {
+        if let ExprKind::Str(_) = &h.kind {
+            for (h, v) in holes(h, v) {
                 self.check_panic_holes(cx, h, v);
             }
+            return;
+        }
+        let before = self.diags.len();
+        for (h, v) in given(h, v) {
+            self.check_panic_holes(cx, h, v);
+        }
+        if self.diags.len() > before {
             return;
         }
         // A test's `assert v.balance == 5` names the part it reads, and
@@ -190,7 +195,6 @@ impl Checker<'_> {
         if cx.test && self.missing_bounds(&v.ty, bound::LOG).is_none() && !self.reads_unlogged(h, v) {
             return;
         }
-        let before = self.diags.len();
         if !self.loggable(h, v) {
             for d in &mut self.diags[before..] {
                 d.help = d.help.take().map(|t| t.replace("so a log line takes", "so a panic's or an `assert`'s message takes"));
@@ -223,33 +227,29 @@ impl Checker<'_> {
 
     /// Checks a compiler-synthesized `assert` panic message string: custom
     /// message holes and ordinary comparison operands keep full `Log`
-    /// enforcement via `check_panic_holes`, while synthesized `left:`/`right:`
-    /// comparison operands that touch a `Secret[T]` (for example through
-    /// `.reveal()`) are redacted so revealed secrets never appear in panic or
-    /// CI test output.
+    /// enforcement via `check_panic_holes`. When either side of a comparison
+    /// touches a `Secret[T]` (for example through `.reveal()`), neither side
+    /// is shown: a failed `!=` says they are equal.
     pub(crate) fn check_assert_panic_message(&mut self, cx: &mut FnCx, parts: &[StrPart]) -> HExpr {
+        let checked: Vec<Option<HExpr>> = parts.iter().map(|p| match p {
+            StrPart::Lit(_) => None,
+            StrPart::Hole(h, _) => Some(self.expr(cx, h, None)),
+        }).collect();
+        let side = |k: usize| k > 0 && matches!(&parts[k - 1], StrPart::Lit(s) if s == "\n  left:  " || s == "\n  right: ");
+        let secret = checked.iter().enumerate().any(|(k, v)| v.as_ref().is_some_and(|v| side(k) && self.assert_touches_secret(cx, v)));
         let mut pieces = Vec::new();
-        let mut after_cmp_label = false;
-        for p in parts {
-            match p {
-                StrPart::Lit(s) => {
-                    after_cmp_label = s == "\n  left:  " || s == "\n  right: ";
-                    pieces.push(HPiece::Lit(s.clone()));
-                }
-                StrPart::Hole(h, spec) => {
-                    let is_cmp_side = after_cmp_label;
-                    after_cmp_label = false;
-                    let v = self.expr(cx, h, None);
-                    if is_cmp_side && self.assert_touches_secret(cx, &v) {
-                        pieces.push(HPiece::Lit("a secret value, which can't be shown".into()));
-                    } else {
-                        self.printable(&v, h.span);
-                        if !v.ty.has_error() {
-                            self.check_panic_holes(cx, h, &v);
-                        }
-                        pieces.push(HPiece::Hole(v, *spec));
+        for (k, (p, v)) in parts.iter().zip(checked).enumerate() {
+            match (p, v) {
+                (StrPart::Hole(..), Some(_)) if secret && side(k) => pieces.push(HPiece::Lit(NO_SECRET.into())),
+                (StrPart::Hole(h, spec), Some(v)) => {
+                    self.printable(&v, h.span);
+                    if !v.ty.has_error() {
+                        self.check_panic_holes(cx, h, &v);
                     }
+                    pieces.push(HPiece::Hole(v, *spec));
                 }
+                (StrPart::Lit(s), _) => pieces.push(HPiece::Lit(s.clone())),
+                (StrPart::Hole(..), None) => unreachable!("every hole is checked above"),
             }
         }
         HExpr { kind: HExprKind::Interp(pieces), ty: Ty::Str }
@@ -290,17 +290,184 @@ fn json_kind(t: &Ty) -> &'static str {
     }
 }
 
-/// The types whose fields `h`, checked as `v`, is read out of, the nearest
-/// first. `s.reveal()` is a field when checked, but a named step (ADR 0063)
-/// as written, so it ends the path.
+/// The types whose fields `h`, checked as `v`, is read out of, through an
+/// index, a slice, `?` and `catch` too: each gives what it read as it is.
+/// Where the path starts at a value written there, a branch, an array's
+/// item or a record's field, it goes on through the part it takes.
+/// `s.reveal()` is a field when checked, but a named step (ADR 0063) as
+/// written, so it ends the path, as any call does.
 fn read_through(h: &Expr, v: &HExpr) -> Vec<Ty> {
     let mut types = Vec::new();
-    let (mut written, mut at) = (h, v);
-    while let (ExprKind::Field { base: from, .. }, HExprKind::Field(base, _)) = (&written.kind, &at.kind) {
-        types.push(base.ty.clone());
-        (written, at) = (from, base);
-    }
+    read_from(h, v, Vec::new(), &mut types);
     types
+}
+
+/// A step a path takes out of the value before it.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Field(usize),
+    /// Any item: which one an index names is known when it runs.
+    Item,
+}
+
+/// `read_through` of `h`, of which only the part `path` names, its last
+/// step first, is used.
+fn read_from<'e>(mut h: &'e Expr, mut v: &'e HExpr, mut path: Vec<Step>, types: &mut Vec<Ty>) {
+    loop {
+        let next: (&Expr, &HExpr) = match (&h.kind, &v.kind) {
+            (_, HExprKind::Some(inner)) => (h, inner),
+            (ExprKind::Field { base: from, .. }, HExprKind::Field(base, i)) => {
+                types.push(base.ty.clone());
+                path.push(Step::Field(*i));
+                (from, base)
+            }
+            (ExprKind::Index(from, _), HExprKind::Index { arr: base, .. } | HExprKind::Key { map: base, .. }) => {
+                path.push(Step::Item);
+                (from, base)
+            }
+            (ExprKind::Try(from), HExprKind::Try(base)) => (from, base),
+            (ExprKind::Catch { value: from, .. }, HExprKind::Catch { value: base, .. }) => {
+                for (h, v) in given(h, v) {
+                    read_from(h, v, path.clone(), types);
+                }
+                (from, base)
+            }
+            (ExprKind::Index(from, _) | ExprKind::Slice { base: from, .. }, HExprKind::Builtin(_, args)) if !args.is_empty() => (from, &args[0]),
+            (ExprKind::Str(_), HExprKind::Interp(_)) => {
+                for (h, v) in holes(h, v) {
+                    read_from(h, v, Vec::new(), types);
+                }
+                return;
+            }
+            (ExprKind::IfElse(..) | ExprKind::Match { .. }, _) => {
+                for (h, v) in given(h, v) {
+                    read_from(h, v, path.clone(), types);
+                }
+                return;
+            }
+            (ExprKind::Map(hs), HExprKind::Map(vs)) if path.last() == Some(&Step::Item) => {
+                path.pop();
+                for ((_, h), (_, v)) in hs.iter().zip(vs) {
+                    read_from(h, v, path.clone(), types);
+                }
+                return;
+            }
+            (ExprKind::Array(_), HExprKind::Array(_)) if path.last() == Some(&Step::Item) => {
+                path.pop();
+                for (h, v) in given(h, v) {
+                    read_from(h, v, path.clone(), types);
+                }
+                return;
+            }
+            _ => {
+                let Some(b) = built(h, v) else {
+                    for (h, v) in given(h, v) {
+                        read_from(h, v, Vec::new(), types);
+                    }
+                    return;
+                };
+                let taken = match path.last() {
+                    Some(Step::Field(i)) => b.fields.iter().find(|(k, ..)| k == i),
+                    _ => None,
+                };
+                if let Some(&(_, h, v)) = taken {
+                    path.pop();
+                    read_from(h, v, path, types);
+                    return;
+                }
+                if path.is_empty() {
+                    for (_, h, v) in b.fields {
+                        read_from(h, v, Vec::new(), types);
+                    }
+                }
+                let Some((from, base)) = b.base else { return };
+                if base.ty != v.ty {
+                    // Its fields are read by name into another type's.
+                    types.push(base.ty.clone());
+                    path.clear();
+                }
+                (from, base)
+            }
+        };
+        (h, v) = next;
+    }
+}
+
+/// A record, a variant or a tuple built where it is written: the fields
+/// given, by index, and the record the rest come from.
+struct Built<'e> {
+    fields: Vec<(usize, &'e Expr, &'e HExpr)>,
+    base: Option<(&'e Expr, &'e HExpr)>,
+}
+
+fn built<'e>(h: &'e Expr, v: &'e HExpr) -> Option<Built<'e>> {
+    fn pair<'e>(written: impl Iterator<Item = &'e Expr>, fields: &'e [(usize, HExpr)]) -> Vec<(usize, &'e Expr, &'e HExpr)> {
+        // Defaults and what a spread gives come after the fields written.
+        written.zip(fields).map(|(h, (i, v))| (*i, h, v)).collect()
+    }
+    let (fields, spread) = match &v.kind {
+        HExprKind::Tuple(vs) => {
+            let ExprKind::Tuple(hs) = &h.kind else { return None };
+            return Some(Built { fields: hs.iter().zip(vs).enumerate().map(|(i, (h, v))| (i, h, v)).collect(), base: None });
+        }
+        HExprKind::Record { spread, fields } => (fields, spread.as_deref()),
+        HExprKind::Variant { fields, .. } => (fields, None),
+        HExprKind::Inline { binds, body, .. } => match (&binds[..], &body.kind) {
+            ([(_, from)], HExprKind::Record { spread: None, fields }) => (fields, Some(from)),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    match &h.kind {
+        ExprKind::With { base, fields: given } => Some(Built { fields: pair(given.iter().map(|(.., x)| x), fields), base: spread.map(|b| (&**base, b)) }),
+        ExprKind::Call { args, .. } => {
+            let from = args.first().filter(|a| a.spread).map(|a| &a.value);
+            Some(Built { fields: pair(args.iter().filter(|a| !a.spread).map(|a| &a.value), fields), base: from.zip(spread) })
+        }
+        ExprKind::Method { args, named, .. } if spread.is_none() => Some(Built { fields: pair(args.iter().chain(named.iter().map(|(.., x)| x)), fields), base: None }),
+        _ => None,
+    }
+}
+
+/// The holes of the string written as `h`, checked as `v`.
+fn holes<'e>(h: &'e Expr, v: &'e HExpr) -> Vec<(&'e Expr, &'e HExpr)> {
+    let (ExprKind::Str(parts), HExprKind::Interp(pieces)) = (&h.kind, &v.kind) else { return Vec::new() };
+    let written = parts.iter().filter_map(|p| match p {
+        StrPart::Hole(h, _) => Some(&**h),
+        StrPart::Lit(_) => None,
+    });
+    let values = pieces.iter().filter_map(|p| match p {
+        HPiece::Hole(v, _) => Some(v),
+        HPiece::Lit(_) => None,
+    });
+    written.zip(values).collect()
+}
+
+/// The values `h`, checked as `v`, gives one of or holds as they are: an
+/// `if`'s and a `match`'s branches, a `catch`'s other value, an array's
+/// and a tuple's items.
+fn given<'e>(h: &'e Expr, v: &'e HExpr) -> Vec<(&'e Expr, &'e HExpr)> {
+    let last = |b: &'e fastc_syntax::ast::Block, v: &'e HExpr| match b.stmts.last().map(|s| &s.kind) {
+        Some(StmtKind::Expr(e)) => Some((e, v)),
+        _ => None,
+    };
+    match (&h.kind, &v.kind) {
+        (_, HExprKind::Some(inner)) => given(h, inner),
+        (ExprKind::IfElse(_, a, b), HExprKind::IfElse(_, x, y)) => vec![(a, x), (b, y)],
+        (ExprKind::Array(hs), HExprKind::Array(vs)) | (ExprKind::Tuple(hs), HExprKind::Tuple(vs)) => hs.iter().zip(vs).collect(),
+        (ExprKind::Map(hs), HExprKind::Map(vs)) => hs.iter().zip(vs).flat_map(|((a, b), (x, y))| [(a, x), (b, y)]).collect(),
+        (ExprKind::Catch { handler, .. }, HExprKind::Catch { handler: checked, .. }) => match (&**handler, &**checked) {
+            (Handler::Value(h), HHandler::Value(v)) => vec![(h, v)],
+            (Handler::Block(b), HHandler::Block(_, Some(v))) => last(b, v).into_iter().collect(),
+            _ => Vec::new(),
+        },
+        (ExprKind::Match { arms, .. }, HExprKind::Match { arms: checked, .. }) => arms.iter().zip(checked).filter_map(|(a, c)| match (&a.body, &c.body) {
+            (ArmBody::Expr(h), HArmBody::Expr(v)) => Some((h, v)),
+            (ArmBody::Block(b), HArmBody::Valued(_, v)) => last(b, v),
+            _ => None,
+        }).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The key of a hole written as a name or a field path.

@@ -479,7 +479,7 @@ test "fn reveal secret" {
     let out = fastc(&["test", sec_test_fail.to_str().unwrap()], &d);
     assert_eq!(out.status.code(), Some(1));
     let combined = format!("{}{}", text(&out.stdout), text(&out.stderr));
-    assert_eq!(combined.matches("a secret value, which can't be shown").count(), 2, "unexpected test output:\n{combined}");
+    assert_eq!(combined.matches("a secret value, which can't be shown").count(), 4, "unexpected test output:\n{combined}");
     assert!(!combined.contains("SUPER-SECRET-CALL-999"), "SECRET LEAKED INTO TEST OUTPUT:\n{combined}");
     assert!(!combined.contains("SUPER-SECRET-FN-888"), "SECRET LEAKED INTO TEST OUTPUT:\n{combined}");
 
@@ -699,3 +699,66 @@ fn main() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// A record holding a `Secret` is not marked itself: its secret part is
+/// already. Marking walked what the record shares once per path to it, so
+/// this chain, whose links each hold the last one twice, never finished.
+#[test]
+fn a_record_holding_a_secret_is_built_in_one_step() {
+    let d = temp_dir("shared");
+    let src = d.join("shared.fc");
+    std::fs::write(&src, r#"import std.secret.{Secret}
+type Tree(kids: [Tree], s: Secret[int])
+fn main() {
+    mut t = Tree(kids: [], s: Secret(value: 1))
+    for _ in 0..64 {
+        t = Tree(kids: [t, t], s: Secret(value: 2))
+    }
+    print(t.kids.count())
+}
+"#).unwrap();
+    let out = fastc(&["run", src.to_str().unwrap()], &d);
+    assert_eq!(text(&out.stdout), "2\n", "{}", text(&out.stderr));
+}
+
+/// A failed comparison with a secret on one side shows neither side, and an
+/// `assert … fails` on a call made with one doesn't show what it returned.
+#[test]
+fn a_failed_assert_shows_neither_side_of_a_secret_comparison() {
+    let d = temp_dir("sides");
+    for (name, check) in [
+        ("ne", "assert guess != s.reveal()"),
+        ("ne_flipped", "assert s.reveal() != guess"),
+        ("fails", "assert load(s) fails"),
+        ("other_error", "assert check(s, 1) fails Late"),
+        ("one_error", "assert one(s) fails Bad(\"no\")"),
+    ] {
+        let src = d.join(format!("{name}.fc"));
+        std::fs::write(&src, format!(r#"import std.secret.{{Secret}}
+type Bad(why: str)
+type Late(why: str)
+fn check(s: Secret[str], n: int) -> int fails Bad | Late {{
+    if n == 1 {{ fail Bad(s.reveal()) }}
+    if n == 2 {{ fail Late(s.reveal()) }}
+    n
+}}
+fn one(s: Secret[str]) -> int fails Bad {{
+    if s.reveal() != "" {{ fail Bad(s.reveal()) }}
+    1
+}}
+fn load(s: Secret[str]) -> str fails Bad {{
+    if s.reveal() == "" {{ fail Bad("empty") }}
+    s.reveal()
+}}
+fn main() {{
+    guess = "hunter{{2}}"
+    s = Secret(value: "hunter{{2}}")
+    print(guess.byte_count())
+    {check}
+}}
+"#)).unwrap();
+        let out = fastc(&["run", src.to_str().unwrap()], &d);
+        let err = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(101), "{name}: {err}");
+        assert!(err.contains(if name.ends_with("error") { "a value of type Bad, made from a secret" } else { "a secret value, which can't be shown" }) && !err.contains("hunter2"), "{name}: {err}");
+    }
+}
