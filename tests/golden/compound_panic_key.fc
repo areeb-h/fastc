@@ -1,0 +1,11 @@
+# ADR 0133: a missing key panics before the right side runs.
+fn say(label: str) -> int {
+    print(label)
+    1
+}
+
+fn main() {
+    mut m = {"a": 1}
+    m["a"] += say("runs")
+    m["b"] += say("never")
+}

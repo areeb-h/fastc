@@ -300,8 +300,14 @@ impl Check<'_> {
             HStmtKind::PlaceSet { place, value } | HStmtKind::PlaceCompound { place, value, .. } => {
                 self.held(&value.ty, line);
                 self.steps(&place.path, &mut st, line);
+                let block = matches!(self.f.locals[place.local].ty, Ty::Block(_));
+                // `b[i] += v` reads the element before `v` runs.
+                if let (true, HStmtKind::PlaceCompound { .. }, Some(s @ (St::Gone(..) | St::Maybe(..)))) = (block, &s.kind, st.get(&place.local)) {
+                    self.used(place.local, s.clone(), line);
+                    return Some(st);
+                }
                 self.expr(value, &mut st, line, Pos::Other("a field or element"));
-                if matches!(self.f.locals[place.local].ty, Ty::Block(_)) {
+                if block {
                     self.write(place.local, &st, line);
                 }
             }

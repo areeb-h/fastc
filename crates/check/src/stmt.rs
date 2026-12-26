@@ -252,23 +252,16 @@ impl Checker<'_> {
                         format!("write it out: `x = x {} y`", o.symbol()));
                     return None;
                 }
-                // As for numbers, the value first, then the target read.
-                let held = self.declare(cx, "_operand", value.span, v.ty.clone(), LocalKind::Var, false);
-                cx.locals[held].used = true;
-                cx.scopes.last_mut().expect("a scope").retain(|&l| l != held);
-                let operand = HExpr { kind: HExprKind::Local(held), ty: v.ty.clone() };
                 let read = if place.path.is_empty() {
                     HExpr { kind: HExprKind::Local(id), ty: slot_ty.clone() }
                 } else {
                     self.expr(cx, target, None)
                 };
                 let span = target.span.to(value.span);
-                let (kind, ty) = self.operator_call(o, vec![read, operand], span);
+                let (kind, ty) = self.operator_call(o, vec![read, v], span);
                 if ty.has_error() {
                     return None;
                 }
-                let call = HExpr { kind, ty: ty.clone() };
-                let kind = HExprKind::Inline { binds: vec![(held, v)], body: Box::new(call), at: At::NONE };
                 if ty != slot_ty {
                     self.err(span, format!("`{}=` can't pass on a failure: {}'s `{}` can fail", o.symbol(), slot_ty.name(), o.function()),
                         format!("write it out: `x = (x {} y)?`", o.symbol()));

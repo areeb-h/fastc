@@ -594,13 +594,21 @@ impl Gen<'_> {
             }
             HStmtKind::Compound { local, op, value } => {
                 self.begin_frame();
-                let v = self.expr(value);
                 let name = self.names[*local].clone();
+                // The old value is read first (ADR 0133).
+                let old = if self.changes_state(value) {
+                    let t = self.tmp();
+                    self.line(format!("{} {t} = {name};", self.ctype(&self.local_tys[*local].clone())));
+                    t
+                } else {
+                    name.clone()
+                };
+                let v = self.expr(value);
                 let e = if self.counted.contains(local) {
                     // The loop's guard showed it can't overflow.
-                    format!("FC_RANGE_ADD({name}, {}, FC_LOC)", v.c)
+                    format!("FC_RANGE_ADD({old}, {}, FC_LOC)", v.c)
                 } else {
-                    arith(*op, &self.local_tys[*local], &value.ty, &name, &v.c)
+                    arith(*op, &self.local_tys[*local], &value.ty, &old, &v.c)
                 };
                 self.line(format!("{name} = {e};"));
                 self.end_frame();

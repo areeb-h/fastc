@@ -897,17 +897,10 @@ fn compound_operator(
         )
         return -1
     }
-    # As for numbers, the value first, then the target read.
     vn = node(b, value)
-    vt = ty_of(b, v)
-    held = declare(b, "_operand", vn.start, vn.end, vt, 1, false)
-    b.locals[held].used = true
-    last = b.scopes.count() - 1
-    b.scopes[last] = b.scopes[last].filter(l => l != held)
-    operand = leaf(b, XLocal, vt, held)
     read = if steps.count() == 0 then leaf(b, XLocal, slot, local) else expr(b, t, target, -1)
-    call0 = operator_call(b, t, op, [read, operand], tn.start, vn.end)
-    ty = ty_of(b, call0)
+    call = operator_call(b, t, op, [read, v], tn.start, vn.end)
+    ty = ty_of(b, call)
     if has_error(t, ty) {
         return -1
     }
@@ -921,8 +914,6 @@ fn compound_operator(
         )
         return -1
     }
-    bound = mk(b, XBind, vt, held, 0, 0, 0, [v])
-    call = mk(b, XInline, ty, 0, 0, 0, 0, [bound, call0])
     if steps.count() == 0 {
         return stmt_node(b, SAssign, local, 0, ln, [call])
     }

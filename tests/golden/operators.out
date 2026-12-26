@@ -6,7 +6,7 @@ Complex(re: 4.0, im: 1.0) Complex(re: 6.0, im: -2.0)
 eval left
 eval right
 Complex(re: 4.0, im: 1.0)
-Complex(re: 21.0, im: 0.0) 4.0
+Complex(re: 3.0, im: 0.0) 4.0
 Mod7(v: 1) Mod7(v: 1) Mod7(v: 2)
 Mod7(v: 2)
 Mod7(v: -3)

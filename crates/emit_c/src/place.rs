@@ -214,13 +214,26 @@ impl Gen<'_> {
         true
     }
 
+    /// `place op= value` is `place = place op value` (ADR 0133): the old
+    /// value is read first, so a missing key or an index out of bounds
+    /// panics before `value` runs.
     pub(crate) fn place_compound(&mut self, place: &Place, op: Arith, value: &HExpr) {
         self.begin_frame();
         let idx = self.place_indices_before(place, &[value]);
+        if self.changes_state(value) {
+            return self.place_compound_again(place, op, value, &idx);
+        }
+        // `value` changes no variable, so the place stays where it is.
+        let (mut lv, slot) = self.place_walk(place, &idx);
+        if matches!(self.local_tys[place.local], Ty::Block(_)) {
+            // A block's index is checked where its element is named: now.
+            let p = self.tmp();
+            self.line(format!("{} *{p} = &{lv};", self.ctype(&slot)));
+            lv = format!("(*{p})");
+        }
         let v = self.expr(value);
         let t = self.tmp();
         self.line(format!("{} {t} = {};", self.ctype(&value.ty), v.c));
-        let (lv, slot) = self.place_walk(place, &idx);
         // An element counter's addition, proven not to overflow (incr.rs).
         let e = match self.proven_ops.contains(&(value as *const HExpr as usize)) {
             true if op == Arith::IntAdd && slot == Ty::Int => {
@@ -230,6 +243,28 @@ impl Gen<'_> {
             _ => arith(op, &slot, &value.ty, &lv, &t),
         };
         self.line(format!("{lv} = {e};"));
+        self.end_frame();
+    }
+
+    /// `place_compound` when `value` may change the variable: the old value
+    /// is held while it runs, then the place is found again and set as `=`
+    /// sets it, adding a map's key again if it was removed.
+    fn place_compound_again(&mut self, place: &Place, op: Arith, value: &HExpr, idx: &[String]) {
+        let (lv, slot) = self.place_walk(place, idx);
+        let ct = self.ctype(&slot);
+        let old = self.tmp();
+        self.line(format!("{ct} {old} = {lv};"));
+        let v = self.expr(value);
+        let t = self.tmp();
+        self.line(format!("{ct} {t} = {};", arith(op, &slot, &value.ty, &old, &v.c)));
+        if let Some(Step::Key(_)) = place.path.last() {
+            let (m, _) = self.walk_steps(place, place.path.len() - 1, idx);
+            let k = idx.last().expect("the key's temporary");
+            self.line(format!("fc_map_set(&({m}), &{k}, &{t}, FC_LOC);"));
+        } else {
+            let (lv, _) = self.place_walk(place, idx);
+            self.line(format!("{lv} = {t};"));
+        }
         self.end_frame();
     }
 

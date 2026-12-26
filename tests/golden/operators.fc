@@ -43,8 +43,8 @@ fn add(a: Amount, b: Amount) -> Amount {
     }
 }
 
-# Changes its argument in place (ADR 0073): `x += scaled(x)` evaluates
-# the right side first, then reads `x`, as for numbers.
+# Changes its argument in place (ADR 0073): `x += scaled(x)` is
+# `x = x + scaled(x)`, so it reads `x` first (ADR 0133).
 fn scaled(c: mut Complex) -> Complex {
     c = c * Complex(10.0, 0.0)
     Complex(1.0, 0.0)

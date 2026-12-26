@@ -110,6 +110,9 @@ the constraint and a rule for which side's module provides the function.
 
 ### 3. `+=` and the other compound assignments
 
+*Revised by ADR 0133 (2026-12-26): `x += y` reads `x` before it runs `y`,
+as `x = x + y` does. The order below is the one until then.*
+
 `x += y` on a record, sum or type parameter evaluates `y`, then calls
 the function on the current `x` and that value and stores the result in
 `x`, the order compound assignment has on numbers (so `x += f(x)` with

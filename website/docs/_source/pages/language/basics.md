@@ -12,7 +12,7 @@ Fastc reads like a script: no semicolons, types inferred where they're obvious, 
 - Types are inferred; write one after a colon when you want to, `year: int = 1843`, or when nothing else says it, as for an empty array (`xs: [int] = []`).
 - An unused binding is an error, unless its name starts with `_`.
 - Comments start with `#` and run to the end of the line. There are no block comments.
-- `+=`, `-=`, `*=` and the other compound assignments work on `mut` bindings, fields and elements.
+- `+=`, `-=`, `*=` and the other compound assignments work on `mut` bindings, fields and elements. `x += y` is `x = x + y`, reading `x` first.
 
 ## Functions
 

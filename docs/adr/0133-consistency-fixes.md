@@ -1,7 +1,7 @@
 # ADR 0133: Four consistency fixes
 
 - **Status:** Accepted 2026-12-26, its rules settled after review the same
-  day. Sections 1 and 3 are implemented; the others are not yet.
+  day. Sections 1 to 3 are implemented; the others are not yet.
 - **Would revise:** the evaluation order in the
   [language spec](../language-spec.md); ADR 0120 section 3 (`+=`);
   `docs/design.md` ("`x == none` is a compile error"); ADR 0008 (what can
@@ -52,13 +52,13 @@ element, a map entry, and a type with its own operator.
    - **array:** if the right side made the array too short, this panics
      with the usual out-of-bounds message.
 
-No pointer into an array or a map is kept across step 3. Plain `=` and
-`.push` don't read an old value, so they keep their order.
+No pointer into an array or a map is kept across step 3 when the right
+side can change a variable. Plain `=` and `.push` don't read an old value, so they keep their order.
 
-**Cost.** None where the right side can't change the target, which is
-nearly always: the C must stay the same there, and a test compares it.
-Where it can, the old value is held during step 3, so a large value with
-its own operator may be copied.
+**Cost.** None where the right side can't change a variable, which is
+nearly always: the place is found once, as before, only earlier. Where it
+can, the old value is held during step 3 and the place is found twice, so
+a large value with its own operator may be copied.
 
 **What it could break.** Programs whose right side changes the target, and
 those that count on the right side running before a missing key panics. Of

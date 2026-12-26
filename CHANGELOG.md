@@ -14,6 +14,11 @@
   first, then `c`, as they are written; `c` ran first until now. It shows
   only where both sides act or can panic. `c.contains(x)` still runs `c`
   first.
+- **Can change what a program does:** `x += f(x)` is `x = x + f(x)`, for
+  every compound assignment and target: the old value is read before the
+  right side runs, not after. It shows only where the right side changes
+  the target. A missing key or an index out of bounds now panics before
+  the right side runs, and a key it removed is added again.
 
 ## 0.3.2 — 2026-12-26
 

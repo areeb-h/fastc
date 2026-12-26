@@ -1,0 +1,118 @@
+# ADR 0133: `x += f(x)` is `x = x + f(x)`: the target's indices and keys
+# once, the old value, the right side, the calculation, then the place is
+# found again and set as `=` sets it.
+type Point(x: int, y: int)
+type Stop(why: str)
+type Vec2(x: int, y: int)
+
+fn add(a: Vec2, b: Vec2) -> Vec2 = Vec2(x: a.x + b.x, y: a.y + b.y)
+
+type Body(pos: Vec2, n: int)
+
+fn bump(x: mut int) -> int {
+    x += 10
+    2
+}
+
+fn halve(x: mut float) -> float {
+    x = x / 2.0
+    4.0
+}
+
+fn stop(x: mut int) -> int fails Stop {
+    x += 100
+    fail Stop(why: "stopped")
+}
+
+fn moved(v: mut Vec2) -> Vec2 {
+    v = Vec2(x: 100, y: 100)
+    Vec2(x: 1, y: 1)
+}
+
+fn moved_in(b: mut Body) -> Vec2 {
+    b.pos = Vec2(x: 50, y: 50)
+    b.n += 1
+    Vec2(x: 1, y: 1)
+}
+
+fn say(label: str, n: int) -> int {
+    print(label)
+    n
+}
+
+fn drop_key(m: mut {str: int}, k: str) -> int {
+    m.remove(k)
+    5
+}
+
+fn set_first(xs: mut [int]) -> int {
+    xs[0] = 1000
+    xs.push(7)
+    1
+}
+
+fn shorter(grid: mut [[int]]) -> int {
+    grid.pop()
+    4
+}
+
+fn widen(p: mut Point) -> int {
+    p.x = 70
+    3
+}
+
+fn stops() -> int fails Stop {
+    mut x = 1
+    x += stop(x) catch e {
+        print("{e.why} {x}")
+        0
+    }
+    print(x)
+    x += stop(x)?
+    x
+}
+
+fn main() {
+    mut a = 10
+    a += bump(a)
+    mut b = 10
+    b -= bump(b)
+    mut c = 10
+    c *= bump(c)
+    mut d = 10
+    d += bump(d) + bump(d)
+    mut half = 10.0
+    half /= halve(half)
+    print("{a} {b} {c} {d} {half}")
+    mut plain = 10
+    plain = plain + bump(plain)
+    print(plain)
+
+    mut p = Point(x: 1, y: 2)
+    p.x += widen(p)
+    print(p)
+    mut xs = [1, 2]
+    xs[0] += set_first(xs)
+    xs[say("index", 1)] += say("right", 1)
+    print(xs)
+    mut grid = [[1, 2], [3]]
+    grid[0][1] *= shorter(grid)
+    print(grid)
+
+    # A key the right side removes is added again, at the end.
+    mut m = {"a": 1, "b": 2}
+    m["a"] += drop_key(m, "a")
+    print(m)
+    mut deep = {"k": Point(x: 1, y: 1)}
+    deep["k"].y += say("y", 6)
+    print(deep)
+
+    # A type with its own operator.
+    mut v = Vec2(x: 1, y: 2)
+    v += moved(v)
+    print(v)
+    mut body = Body(pos: Vec2(x: 1, y: 2), n: 0)
+    body.pos += moved_in(body)
+    print(body)
+    print(stops() catch _s => 0)
+}

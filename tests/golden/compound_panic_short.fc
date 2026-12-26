@@ -1,0 +1,14 @@
+# ADR 0133: the place is found again after the right side, which here
+# made the array too short.
+fn cut(xs: mut [int]) -> int {
+    xs.truncate(1)
+    print("cut")
+    1
+}
+
+fn main() {
+    mut xs = [1, 2, 3]
+    for i in 0..2 {
+        xs[1 - i] += cut(xs)
+    }
+}
