@@ -64,6 +64,9 @@ pub(super) struct Definition {
     pub local: LocalId,
     /// A `let` or an assignment, which stores a counted reference.
     pub plain: bool,
+    /// An argument a call binds before a later one (args.rs): the emitter
+    /// gives the binding a count of its own when the value has one to give.
+    pub argument: bool,
 }
 
 pub(super) struct Lower<'a> {
@@ -71,6 +74,7 @@ pub(super) struct Lower<'a> {
     /// second item up, instead of the locals (moves.rs, O8).
     pub parts: Option<(&'a [(LocalId, usize)], LocalId)>,
     budget: &'a Budget,
+    arguments: std::collections::HashSet<LocalId>,
     pub uses: Vec<Use>,
     pub definitions: Vec<Definition>,
     /// Each `for` over an array, with its statement's pre-order index.
@@ -98,8 +102,9 @@ pub(super) struct Lower<'a> {
 
 impl<'a> Lower<'a> {
     pub fn new(f: &'a HFn, budget: &'a Budget) -> Self {
+        let arguments = (0..f.locals.len()).filter(|&l| ["_argument", "_receiver"].contains(&f.locals[l].name.as_str())).collect();
         Self {
-            parts: None, budget, uses: Vec::new(), definitions: Vec::new(), array_loops: Vec::new(), holders: Vec::new(), held_by: Vec::new(), in_expr: false, stmt: 0, next_stmt: 0,
+            parts: None, budget, arguments, uses: Vec::new(), definitions: Vec::new(), array_loops: Vec::new(), holders: Vec::new(), held_by: Vec::new(), in_expr: false, stmt: 0, next_stmt: 0,
             occurrence: 0, line: f.line, depth: 0, loops: Vec::new(), next_loop: 0, attempts: 0, error: None,
         }
     }
@@ -178,7 +183,7 @@ impl<'a> Lower<'a> {
     }
 
     fn def(&mut self, local: LocalId, plain: bool) -> Node {
-        self.definitions.push(Definition { local, plain });
+        self.definitions.push(Definition { local, plain, argument: false });
         let Some((parts, first)) = self.parts else { return Node::Def(local) };
         seq((0..parts.len()).filter(|&k| parts[k].0 == local).map(|k| Node::Def(first + k)).collect())
     }
@@ -384,7 +389,15 @@ impl<'a> Lower<'a> {
             }
             HExprKind::Inline { binds, body, .. } => {
                 let mut nodes: Vec<Node> = binds.iter().map(|(_, e)| self.expr(e)).collect();
-                let defs: Vec<Node> = binds.iter().map(|(id, _)| self.def(*id, false)).collect();
+                let defs: Vec<Node> = binds.iter().map(|(id, _)| {
+                    let def = self.def(*id, false);
+                    // By how it's bound, not its name alone: a loop or a
+                    // pattern may bind a variable called `_argument`.
+                    if self.arguments.contains(id) {
+                        self.definitions.last_mut().expect("just added").argument = true;
+                    }
+                    def
+                }).collect();
                 nodes.extend(defs);
                 nodes.push(self.expr(body));
                 seq(nodes)

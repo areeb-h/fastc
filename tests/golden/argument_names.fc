@@ -1,0 +1,54 @@
+# Variables with the names the compiler gives a call's bound arguments: a
+# loop, a pattern and a lambda lend them, so a call that changes a copy
+# must not take them (ADR 0067, O7).
+type K = A(xs: [int]) | B
+
+fn put(a: [int], x: int) -> [int] {
+    mut t = a
+    t.push(x)
+    t
+}
+
+fn add(xs: [int], x: int, f: fn(int, int) -> int) -> [int] {
+    mut t = xs
+    t.push(f(x, 1))
+    t
+}
+
+fn mk(k: int) -> fn(int, int) -> int = (a, b) => a * k + b
+
+fn kind(x: int) -> K = if x > 0 then A(xs: [x].repeat(2)) else B
+
+fn some(x: int) -> [int]? = if x > 0 then [x].repeat(2) else none
+
+fn main() {
+    k = kind(3)
+    r = match k {
+        A(_argument) => put(_argument, 1)
+        B => []
+    }
+    print(r, k)
+    s = match k {
+        A(_receiver) => add(x: 3, xs: _receiver, f: mk(2))
+        B => []
+    }
+    print(s, k)
+    g = [[1].repeat(2), [2].repeat(2)]
+    for _argument in g {
+        print(put(_argument, 5), add(x: 3, xs: _argument, f: mk(2)))
+    }
+    for _receiver in g {
+        print(_receiver.put(6), add(_receiver, 4, mk(3)))
+    }
+    print(g.map(_argument => put(_argument, 7)), g)
+    o = some(2)
+    if let _argument = o {
+        print(put(_argument, 8))
+    }
+    print(o)
+    mut _argument = [9].repeat(2)
+    for i in 0..3 {
+        _argument = add(x: i, xs: _argument, f: mk(i))
+    }
+    print(_argument)
+}

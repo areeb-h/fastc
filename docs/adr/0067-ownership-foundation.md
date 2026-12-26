@@ -2816,6 +2816,11 @@ has none of it.
   same with moves on and off in debug builds, a quarter also with Clang:
   no sanitizer report, no leak.
 - `tests/growth/param_owned.fc`, which the gate runs at n and 4n.
+- An argument bound before a computed function, or by name out of order,
+  moves too: its binding owns the value when that takes no count of its
+  own (`tests/growth/argument_owned.fc`). 180 random programs calling with
+  named, reordered and computed arguments print the same with moves on and
+  off.
 - Linear: 20,000 and 80,000 calls take 7 and 14 ms for an array
   parameter, 10 and 12 ms for a record (one run each, same machine).
 

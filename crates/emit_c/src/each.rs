@@ -39,6 +39,18 @@ impl Gen<'_> {
             if x.ty == Ty::Unit {
                 continue;
             }
+            // An argument moved into the call owns its value here, when
+            // that takes no count of its own.
+            if self.moved.contains(id) {
+                if v.owned || self.pending_moves.contains_key(&v.c) {
+                    let (n, c) = (self.names[*id].clone(), self.take(v, &x.ty));
+                    self.line(format!("{} {n} = {c}; (void){n};", self.ctype(&x.ty)));
+                    self.pend(&n, &x.ty);
+                    self.clear_flags(vec![format!("{n}_mv")]);
+                    continue;
+                }
+                self.moved.remove(id);
+            }
             let later = binds[i + 1..].iter().any(|(_, l)| self.changes_state(l)) || self.changes_state(body);
             let v = if later { self.snapshot(v, x) } else { v };
             let n = self.names[*id].clone();

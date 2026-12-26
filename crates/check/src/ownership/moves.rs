@@ -143,7 +143,7 @@ pub(super) fn facts(prog: &HProgram, f: &HFn, uses: &[Use], definitions: &[Defin
             Some(NoMove::MutArgument)
         } else if !movable_type(&prog.types, &f.locals[u.local].ty) {
             Some(NoMove::Type)
-        } else if defs().any(|d| !d.plain) {
+        } else if defs().any(|d| !d.plain && !d.argument) {
             Some(NoMove::Definition)
         } else if let Some(why) = borrowed[u.local].clone() {
             Some(why)

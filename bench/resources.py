@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
 MEASURE = None
 # Growth programs that copy their array each time round without O7 and O8,
 # as the canonical profile does: they run with this `n` instead of theirs.
-SMALLER = {"param_owned": 20000, "field_moved": 20000}
+SMALLER = {"param_owned": 20000, "field_moved": 20000, "argument_owned": 20000}
 
 
 def workloads():

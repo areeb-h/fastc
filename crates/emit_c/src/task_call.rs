@@ -52,6 +52,8 @@ impl Gen<'_> {
         // locals first.
         if let HExprKind::Inline { binds, body, .. } = &call.kind {
             for (id, x) in binds {
+                // Lent here, as `inline` does without a count to give.
+                self.moved.remove(id);
                 let v = self.expr(x);
                 if x.ty != Ty::Unit {
                     let n = self.names[*id].clone();

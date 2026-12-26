@@ -1,0 +1,27 @@
+# An array changed by the function it is given to, before a computed
+# function and by name out of order (ADR 0067, O7; scripts/growth.sh runs
+# it at n and 4n).
+fn step(k: int) -> fn(int, int) -> int = (a, b) => a + b * k
+
+fn added(xs: [int], f: fn(int, int) -> int) -> [int] {
+    mut ys = xs
+    ys.push(f(ys.count(), 1))
+    ys
+}
+
+fn put(xs: [int], x: int) -> [int] {
+    mut ys = xs
+    ys.push(x)
+    ys
+}
+
+fn main() {
+    n = 1000000
+    mut xs: [int] = []
+    mut zs: [int] = []
+    for i in 0..n {
+        xs = added(xs, step(i))
+        zs = put(x: i, xs: zs)
+    }
+    print(xs.count() + zs.count() - n)
+}
