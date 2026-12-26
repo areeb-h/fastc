@@ -41,9 +41,13 @@
 
 - A function given before the argument that says what a type parameter is,
   as in `ap(math.sqrt, 4.0)` for `fn ap[T](f: fn(T) -> T, x: T)`, stopped
-  the compiler with an internal error; only a lambda worked there.
-- Named arguments given in another order than the parameters run as they are
-  written also when a type parameter is a function type.
+  the compiler with an internal error; only a lambda worked there. So did a
+  function as the receiver of a call, `inc.first(5)`. One that can fail is
+  refused there with the message it gets elsewhere.
+- Arguments of a call to a function run as they are written also when one
+  is a computed function, `use(say(1), make(2))`, or a type parameter is a
+  function type; the function used to be computed first. An array method's
+  array and starting value run before a computed function as well.
 - A generic function whose type parameter is a function type, like
   `id(multiplier(2))`, crashed the compiler; it now holds the function as a
   value.

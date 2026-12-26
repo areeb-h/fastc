@@ -228,19 +228,28 @@ impl Checker<'_> {
         self.call_through(cx, tmp, &ty)
     }
 
-    /// A function argument checked as a value, because its type decides a
-    /// type parameter (`ap(math.sqrt, 4.0)`), as the call takes it.
-    pub(crate) fn fn_value_arg(&mut self, cx: &mut FnCx, a: &Expr, v: HExpr) -> HExpr {
-        if v.ty.has_error() {
+    /// A function argument or receiver already checked as a value, because
+    /// its type decides a type parameter (`ap(math.sqrt, 4.0)`), as the
+    /// call takes it. `name` is what it's written as, when it has a name.
+    pub(crate) fn fn_value_arg(&mut self, cx: &mut FnCx, v: HExpr, name: Option<&str>, span: Span, what: &str) -> HExpr {
+        let ty = v.ty.clone();
+        let Ty::Fn(_, r) = &ty else { return v };
+        if ty.has_error() {
             return v;
         }
-        let ty = v.ty.clone();
-        let named = self.fn_named(cx, a).is_some();
+        if let Ty::Fail(_, errs) = &**r {
+            let (it, call) = name.map_or(("this function".to_string(), "f"), |n| (format!("`{n}`"), n));
+            self.err(span, format!("{it} can fail, so it can't be passed to {what}"),
+                format!("pass a lambda that handles the error: `x => {call}(x) catch …`, or take a failing function type: `fn(…) -> … fails {}`", Ty::Errs(errs.clone()).name()));
+            return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+        }
+        // `x => f(x)` for a named function captures nothing.
+        let plain = |l: &HLambda| matches!(&l.body.kind, HExprKind::Call(_, args) if args.len() == l.params.len()
+            && args.iter().zip(&l.params).all(|(a, p)| matches!(a.kind, HExprKind::Local(id) if id == *p)));
         let arg = match v.kind {
             HExprKind::Local(id) if self.specialized_param(cx, id) => FnArg::Param(id),
             HExprKind::Local(id) => self.call_through(cx, id, &ty),
-            // A named function captures nothing.
-            HExprKind::MakeFn(l, _) if named => FnArg::Lambda(*l),
+            HExprKind::MakeFn(l, _) if plain(&l) => FnArg::Lambda(*l),
             kind => self.hoist(cx, HExpr { kind, ty: ty.clone() }),
         };
         match arg {
@@ -505,7 +514,7 @@ impl Checker<'_> {
     }
 
     /// The array builtins that take a function: `xs.map(…)` and the rest.
-    pub(crate) fn each(&mut self, cx: &mut FnCx, arr: HExpr, elem: &Ty, name: &str, args: &[Expr], span: Span) -> (HExprKind, Ty) {
+    pub(crate) fn each(&mut self, cx: &mut FnCx, mut arr: HExpr, elem: &Ty, name: &str, args: &[Expr], span: Span) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
         let (op, takes) = each_operation(name).expect("registered array method");
         if args.len() != takes {
@@ -517,7 +526,7 @@ impl Checker<'_> {
             return err;
         }
         let what = format!("`.{name}()`");
-        let init = if op == Each::Reduce { Some(self.expr(cx, &args[0], None)) } else { None };
+        let mut init = if op == Each::Reduce { Some(self.expr(cx, &args[0], None)) } else { None };
         if init.as_ref().is_some_and(|i| i.ty.has_error()) {
             return err;
         }
@@ -526,7 +535,22 @@ impl Checker<'_> {
             (Each::Map | Each::SortBy, _) => (vec![elem.clone()], None),
             _ => (vec![elem.clone()], Some(Ty::Bool)),
         };
+        let mark = cx.hoisted.len();
         let Some(f) = self.fn_arg(cx, &args[takes - 1], &params, ret.as_ref(), &what) else { return err };
+        if cx.hoisted.len() > mark {
+            // A computed function is bound before the loop, so the array
+            // and the starting value, written before it, are too.
+            let computed = cx.hoisted.split_off(mark);
+            for v in std::iter::once(&mut arr).chain(init.as_mut()) {
+                if args::steady(cx, v) {
+                    continue;
+                }
+                let local = self.hidden(cx, "arg", v.ty.clone());
+                let bound = HExpr { kind: HExprKind::Local(local), ty: v.ty.clone() };
+                cx.hoisted.push((local, std::mem::replace(v, bound)));
+            }
+            cx.hoisted.extend(computed);
+        }
         let lambda = self.as_lambda(cx, f);
         let got = lambda.body.ty.clone();
         if got.has_error() {

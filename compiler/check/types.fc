@@ -263,7 +263,10 @@ export fn name(t: Types, id: int) -> str {
         KSum => user_name(t, id)
         KHandle => t.names[n.a]
         # `(fn(int) -> int)?`: without the parentheses the result is optional.
-        KOpt => if kind(t, kid(t, id, 0)) == KFn then "({name(t, kid(t, id, 0))})?" else "{name(t, kid(t, id, 0))}?"
+        KOpt => if kind(
+            t,
+            kid(t, id, 0)
+        ) == KFn then "({name(t, kid(t, id, 0))})?" else "{name(t, kid(t, id, 0))}?"
         KTuple => "({joined(t, kids(t, id), ", ")})"
         KErrs => joined(t, kids(t, id), " | ")
         KFail => {

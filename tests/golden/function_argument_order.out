@@ -1,0 +1,46 @@
+say 1
+mk 2
+2
+mk 3
+say 2
+6
+say 3
+mk 4
+12
+mk 5
+say 4
+20
+mk 2
+say 5
+mk 3
+30
+mk 2
+say 5
+mk 3
+30
+mk 2
+11
+say 1
+risky 2
+risky 1
+say 7
+3 -7
+9 [1, 2, 9]
+6 7 8
+mk 6
+say 8
+48
+say 9
+mk 2
+18
+mk 7
+14 21 147 19
+say 1
+mk 2
+mk 3
+mk 4
+[2, 4] [6, 27] [4, 8, 36]
+say 1
+say 2
+mk2 5
+7

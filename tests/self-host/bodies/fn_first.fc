@@ -1,0 +1,100 @@
+# A function given before the argument that types it, as the receiver of a
+# call, or computed among other arguments (args.rs, `fn_value_arg`), and
+# the refusals of one that can fail.
+type E(at: int)
+
+fn say(x: int) -> int {
+    print("say {x}")
+    x
+}
+
+fn mk(k: int) -> fn(int) -> int {
+    print("mk {k}")
+    n => n * k
+}
+
+fn capped(n: int, k: int) -> int fails E {
+    if n > k {
+        fail E(at: n)
+    }
+    n + k
+}
+
+fn risky(k: int) -> fn(int) -> int fails E {
+    print("risky {k}")
+    n => capped(n, k)?
+}
+
+fn mk2(k: int) -> fn(int, int) -> int {
+    print("mk2 {k}")
+    (a, b) => a + b * k
+}
+
+fn inc(x: int) -> int = x + 1
+
+fn grow(xs: mut [int]) -> fn(int, int) -> int {
+    xs.push(9)
+    c = xs.count()
+    (a, b) => a + b + c
+}
+
+fn use(x: int, f: fn(int) -> int) -> int = f(x)
+
+fn first(f: fn(int) -> int, x: int) -> int = f(x)
+
+fn ap[T](f: fn(T) -> T, x: T) -> T = f(x)
+
+fn both(f: fn(int) -> int, x: int, g: fn(int) -> int) -> int = g(f(x))
+
+fn total(xs: [int], f: fn(int, int) -> int) -> int = xs.reduce(0, (a, b) => f(a, b))
+
+fn tried(x: int, f: fn(int) -> int fails E) -> int = f(x) catch e => -e.at
+
+fn passed(f: fn(int) -> int) -> int = f.first(20) + f.ap(1)
+
+fn ar[A, B](f: fn(A) -> B, x: A) -> B = f(x)
+
+fn pick[T](a: T, b: T) -> T = a
+
+fn bad(x: int) -> int fails E {
+    fail E(at: x)
+}
+
+fn plus(a: int, b: int) -> int = a + b
+
+fn own(f: fn(int) -> int) -> int {
+    g = f
+    ap(f, 1) + ap(g, 2) + f.ap(3) + g.ar(4)
+}
+
+type P(n: int, f: fn(int) -> int)
+
+fn main() {
+    print(ap(inc, 1), ap(mk(2), 1), ap(x => x + 1, 2), ar(inc, 3), own(inc))
+    print(ap(x: 1, f: mk(3)), pick(b: mk(1), a: mk(2))(1), mk(1).pick(b: mk(2))(3))
+    p = P(n: 4, f: inc)
+    mut q = 5
+    print(ap(p.f, p.n), use(p.n, mk(q)), use(q, mk(2)), both(mk(1), q, mk(3)))
+    q += 1
+    print(use((1, 2).0, mk(2)), plus.ar(1), ar(bad, 1), ar(x: 1, f: bad), bad.ar(1))
+    h = bad
+    print(ar(h, 1), ar(ar, 1), 5.ap(5), inc.first("a"), use(say(1), 5), first(mk(1), mk(2)))
+    print(tried(say(1), inc), tried(f: mk(1), x: say(2)), tried(say(3), x => x + 1))
+    print(use(say(1), mk(2)))
+    print(use(f: mk(3), x: say(2)))
+    print(first(x: say(3), f: mk(4)))
+    print(first(mk(5), say(4)))
+    print(both(mk(2), say(5), mk(3)))
+    print(both(g: mk(2), x: say(5), f: mk(3)))
+    print(both(mk(2), 5, x => x + 1))
+    print(tried(say(1), risky(2)), tried(f: risky(1), x: say(7)))
+    mut xs = [1, 2]
+    print(total(xs, grow(xs)), xs)
+    print(inc.first(5), inc.ap(6))
+    print(mk(6).first(say(8)))
+    print(say(9).use(mk(2)))
+    held = mk(7)
+    print(held.first(2), held.ap(3), passed(held), passed(x => x - 1))
+    print([say(1), 2].map(mk(2)), xs.filter(x => x > 1).map(mk(3)), xs.map(mk(4)))
+    print([say(1)].reduce(say(2), mk2(5)))
+}

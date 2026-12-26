@@ -3919,6 +3919,15 @@ fn call_resolved(
         slots.push(-1)
     }
     mut ok = true
+    mut receiver = recv
+    # Functions computed for a parameter of function type are bound before
+    # the call: where each argument's start, and whose they are (0 the
+    # receiver's, `k + 1` argument `k`'s).
+    mut computed = [(b.hoisted.count(), 0)]
+    if recv >= 0 and params.count() > 0 and is_specialized_fn(t, params[0].ty) {
+        receiver = fn_value_arg(b, t, recv, "", start, end, "argument 1 of `{nm}`")
+        ok = not has_error(t, ty_of(b, receiver))
+    }
     if skip + args.count() > params.count() {
         report(
             b,
@@ -4009,6 +4018,7 @@ fn call_resolved(
     mut widened: [int] = []
     for k in check_order(b, sources, generic) {
         j = slot_of[k]
+        computed.push((b.hoisted.count(), k + 1))
         what = if k < args.count() then "argument {j + 1} of `{nm}`" else "argument `{params[j].name}` of `{nm}`"
         pty = params[j].ty
         # A function value adds its errors to the set; a lambda is
@@ -4106,12 +4116,20 @@ fn call_resolved(
             continue
         }
         want = subst(t, pty, binding)
-        checked[k] = fit(b, t, v, want, sn.start, sn.end, what)
+        fitted = fit(b, t, v, want, sn.start, sn.end, what)
+        if is_specialized_fn(t, pty) {
+            named_as = if sn.kind == Name then text(b, sn.a, sn.b) else ""
+            checked[k] = fn_value_arg(b, t, fitted, named_as, sn.start, sn.end, what)
+            ok = ok and not has_error(t, ty_of(b, checked[k]))
+        } else {
+            checked[k] = fitted
+        }
     }
     if not expected_used {
         bind_expected(b, t, idx, expected, binding)
     }
     for k in widened {
+        computed.push((b.hoisted.count(), k + 1))
         want = subst(t, params[slot_of[k]].ty, binding)
         v = checked[k]
         vt = ty_of(b, v)
@@ -4145,43 +4163,85 @@ fn call_resolved(
     for q in params {
         ptys.push(subst(t, q.ty, binding))
     }
-    # Reordered named arguments are bound first, in the order written; a
-    # `mut` argument is the caller's variable itself (ADR 0073), and
-    # function arguments have no effects and stay in place.
-    mut binds: [int] = []
+    # Arguments run as they are written. Reordered named ones are bound
+    # first; so are those before a function computed for a parameter of
+    # function type, which is bound before the call. `x: T` and a failing
+    # function type take a function as a value, computed like any other.
+    specialized = params.map(q => is_specialized_fn(t, q.ty))
     mut reordered = false
     for k in 1..slot_of.count() {
         reordered = reordered or slot_of[k - 1] > slot_of[k]
     }
-    mut receiver = recv
-    if reordered {
+    mut fns: [[int]] = [[]]
+    for _ in 0..sources.count() {
+        fns.push([])
+    }
+    mut in_order = true
+    mut next = sources.count() + 1
+    for i in 0..computed.count() {
+        (from, whose) = computed[computed.count() - 1 - i]
+        mut own = b.hoisted[from..]
+        b.hoisted.truncate(from)
+        if own.count() > 0 {
+            in_order = in_order and whose <= next
+            next = whose
+            own.append(fns[whose])
+            fns[whose] = own
+        }
+    }
+    mut last = 0
+    for i in 0..fns.count() {
+        if fns[i].count() > 0 {
+            last = i
+        }
+    }
+    free_receiver = receiver >= 0 and not (sig.muts.count() > 0 and sig.muts[0])
+    mut moved = reordered or last > 0 and (not in_order or free_receiver and late(
+        b,
+        t,
+        receiver
+    ))
+    for k in 0..checked.count() {
+        moved = moved or k + 1 < last and not sig.muts[slot_of[k]] and late(b, t, checked[k])
+    }
+    mut binds: [int] = []
+    if moved {
         # The receiver is written first, so it is read first, unless it is
         # the caller's variable itself (a `mut` receiver).
-        if receiver >= 0 {
+        if free_receiver {
             rt = ty_of(b, receiver)
-            mut_receiver = sig.muts.count() > 0 and sig.muts[0]
-            if rt != t_unit() and kind(t, rt) != KFn and not mut_receiver {
+            if rt != t_unit() and not specialized[0] and (reordered or late(b, t, receiver)) {
                 local = declare(b, "_receiver", start, end, rt, 1, false)
                 b.locals[local].used = true
-                last = b.scopes.count() - 1
-                b.scopes[last] = b.scopes[last].filter(l => l != local)
+                scope = b.scopes.count() - 1
+                b.scopes[scope] = b.scopes[scope].filter(l => l != local)
                 binds.push(mk(b, XBind, rt, local, 0, 0, 0, [receiver]))
                 receiver = leaf(b, XLocal, rt, local)
             }
         }
+        binds.append(fns[0])
         for k in 0..checked.count() {
+            binds.append(fns[k + 1])
             j = slot_of[k]
-            if sig.muts[j] or kind(t, ptys[j]) == KFn {
+            # A `mut` argument is the caller's variable itself (ADR 0073).
+            if specialized[j] or sig.muts[j] {
+                continue
+            }
+            if not reordered and (k + 1 >= last or not late(b, t, checked[k])) {
                 continue
             }
             ty = ptys[j]
             sn = node(b, sources[k])
             local = declare(b, "_argument", sn.start, sn.end, ty, 1, false)
             b.locals[local].used = true
-            last = b.scopes.count() - 1
-            b.scopes[last] = b.scopes[last].filter(l => l != local)
+            scope = b.scopes.count() - 1
+            b.scopes[scope] = b.scopes[scope].filter(l => l != local)
             binds.push(mk(b, XBind, ty, local, 0, 0, 0, [checked[k]]))
             checked[k] = leaf(b, XLocal, ty, local)
+        }
+    } else {
+        for own in fns {
+            b.hoisted.append(own)
         }
     }
     mut hargs: [int] = []
@@ -4221,6 +4281,24 @@ fn call_resolved(
     }
     binds.push(call)
     mk(b, XInline, ty, 0, 0, 0, 0, binds)
+}
+
+# Whether argument `v` must run before a function computed after it
+# (args.rs's `late`): it isn't a lambda, or `steady`.
+fn late(b: B, t: Types, v: int) -> bool = b.nodes[v].kind != XLambdaArg and not steady(b, t, v)
+
+# args.rs's `steady`: the same value, with nothing seen to happen,
+# wherever it is read in a call: a constant, or a variable that can't
+# change.
+fn steady(b: B, t: Types, v: int) -> bool {
+    n = b.nodes[v]
+    if n.kind == XLocal {
+        return not b.locals[n.a].mutable or kind(t, n.ty) == KBlock
+    }
+    if n.kind == XField {
+        return steady(b, t, b.hkids[n.first])
+    }
+    n.kind == XInt or n.kind == XFloat or n.kind == XBool or n.kind == XStr
 }
 
 # args.rs's `lambda_binding`: a function argument whose parameter types
@@ -7448,6 +7526,17 @@ fn lambda_node(b: mut B, ids: [int], body: int) -> int {
     mk(b, XLambda, ty_of(b, body), 0, 0, 0, 0, parts)
 }
 
+# `v` bound before the statement's function values, unless it is `steady`.
+fn bound_first(b: mut B, t: Types, v: int) -> int {
+    if steady(b, t, v) {
+        return v
+    }
+    ty = ty_of(b, v)
+    local = hidden(b, "arg", ty)
+    b.hoisted.push(mk(b, XBind, ty, local, 0, 0, 0, [v]))
+    leaf(b, XLocal, ty, local)
+}
+
 # lambda.rs's `each`: `xs.map(…)` and the rest.
 fn each(
     b: mut B,
@@ -7485,9 +7574,22 @@ fn each(
     } else if op != 0 and op != 6 {
         ret = t_bool()
     }
+    mark = b.hoisted.count()
     f = fn_arg(b, t, args[takes - 1], params, ret, "`.{nm}()`")
     if f < 0 {
         return broken(b)
+    }
+    mut arr = r
+    if b.hoisted.count() > mark {
+        # A computed function is bound before the loop, so the array and
+        # the starting value, written before it, are too.
+        computed = b.hoisted[mark..]
+        b.hoisted.truncate(mark)
+        arr = bound_first(b, t, r)
+        if init >= 0 {
+            init = bound_first(b, t, init)
+        }
+        b.hoisted.append(computed)
     }
     lam = as_lambda(b, t, f)
     got = ty_of(b, lam)
@@ -7523,7 +7625,7 @@ fn each(
         5 => opt_of(t, elem)
         _ => ty_of(b, r)
     }
-    parts = if init >= 0 then [r, init, lam] else [r, lam]
+    parts = if init >= 0 then [arr, init, lam] else [arr, lam]
     mk(b, XEach, ty, op, if init >= 0 then 1 else 0, 0, 0, parts)
 }
 
@@ -7725,6 +7827,69 @@ fn hoist(b: mut B, t: Types, v: int) -> int {
     tmp = hidden(b, "fn", ty)
     b.hoisted.push(mk(b, XBind, ty, tmp, 0, 0, 0, [v]))
     call_through(b, tmp, ty, t)
+}
+
+# lambda.rs's `fn_value_arg`: a function argument or receiver already
+# checked as a value, because its type decides a type parameter, as the
+# call takes it. `named` is what it's written as, "" when it has no name.
+fn fn_value_arg(
+    b: mut B,
+    t: mut Types,
+    v: int,
+    named: str,
+    start: int,
+    end: int,
+    what: str
+) -> int {
+    ty = ty_of(b, v)
+    if kind(t, ty) != KFn or has_error(t, ty) {
+        return v
+    }
+    r = fn_ret(t, ty)
+    if kind(t, r) == KFail {
+        it_ = if named == "" then "this function" else "`{named}`"
+        f = if named == "" then "f" else named
+        errs = kids(t, r)[1..]
+        report(
+            b,
+            start,
+            end,
+            "{it_} can fail, so it can't be passed to {what}",
+            "pass a lambda that handles the error: `x => {f}(x) catch …`, or take a failing function type: `fn(…) -> … fails {errs_name(t, errs)}`"
+        )
+        return broken(b)
+    }
+    n = b.nodes[v]
+    if n.kind == XLocal and specialized_param(b, t, n.a) {
+        return v
+    }
+    mut l = -1
+    if n.kind == XLocal {
+        l = call_through(b, n.a, ty, t)
+    } else if n.kind == XMakeFn and calls_only(b, b.hkids[n.first]) {
+        l = b.hkids[n.first]
+    } else {
+        l = hoist(b, t, v)
+    }
+    mk(b, XLambdaArg, ty, 0, 0, 0, 0, [l])
+}
+
+# Whether lambda `l` is `x => f(x)` for a named function, which captures
+# nothing.
+fn calls_only(b: B, l: int) -> bool {
+    n = b.nodes[l]
+    c = b.nodes[b.hkids[n.first + n.count - 1]]
+    if c.kind != XCall or c.count != n.count - 1 {
+        return false
+    }
+    for i in 0..c.count {
+        p = b.nodes[b.hkids[n.first + i]]
+        a = b.nodes[b.hkids[c.first + i]]
+        if a.kind != XLocal or a.a != p.a {
+            return false
+        }
+    }
+    true
 }
 
 # lambda.rs's `call_through`: `x => f(x)`, where local `f` holds a

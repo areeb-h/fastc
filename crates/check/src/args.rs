@@ -121,6 +121,15 @@ impl Checker<'_> {
         let (shown, method) = (usize::from(given.first), skip == 1 && !given.first);
         let mut slots: Vec<Option<usize>> = vec![None; params.len()];
         let mut ok = true;
+        // Functions computed for a parameter of function type are bound
+        // before the call: where each argument's start, and whose they are
+        // (0 the receiver's, `k + 1` argument `k`'s).
+        let mut computed: Vec<(usize, usize)> = vec![(cx.hoisted.len(), 0)];
+        if let Some(r) = recv.take_if(|_| params.first().is_some_and(|(_, p)| p.is_specialized_fn())) {
+            let v = self.fn_value_arg(cx, r, None, span, &format!("argument 1 of `{name}`"));
+            ok = !v.ty.has_error();
+            recv = Some(v);
+        }
         if skip + args.len() > params.len() {
             self.err(span, count_message(name, params.len() - skip + shown, args.len() + shown, method), "");
             ok = false;
@@ -179,6 +188,7 @@ impl Checker<'_> {
         for k in check_order(&sources, !generics.is_empty()) {
             let a = sources[k];
             let j = slot_of[k];
+            computed.push((cx.hoisted.len(), k + 1));
             let (pname, pty) = &params[j];
             let what = if k < args.len() { format!("argument {} of `{name}`", j + 1) } else { format!("argument `{pname}` of `{name}`") };
             // A function value adds its errors to the set; a lambda is
@@ -251,12 +261,23 @@ impl Checker<'_> {
             }
             let want = generic::subst(pty, &binding);
             let v = self.fit(v, &want, a.span, || what.clone());
-            checked[k] = Some(if pty.is_specialized_fn() { self.fn_value_arg(cx, a, v) } else { v });
+            if pty.is_specialized_fn() {
+                let named = match &a.kind {
+                    ExprKind::Name(n) => Some(n.clone()),
+                    _ => self.fn_named(cx, a).map(|(_, n)| n),
+                };
+                let v = self.fn_value_arg(cx, v, named.as_deref(), a.span, &what);
+                ok &= !v.ty.has_error();
+                checked[k] = Some(v);
+            } else {
+                checked[k] = Some(v);
+            }
         }
         if !expected_used {
             self.bind_expected(idx, given.expected.as_ref(), &mut binding);
         }
         for k in widened {
+            computed.push((cx.hoisted.len(), k + 1));
             let want = generic::subst(&params[slot_of[k]].1, &binding);
             let v = checked[k].take().expect("checked");
             checked[k] = Some(if v.ty != want && v.ty.fn_fits(&want) { self.widen_fn(cx, v, &want, sources[k].span) } else { v });
@@ -274,16 +295,35 @@ impl Checker<'_> {
         let Some(target) = self.instance_for(idx, name, &binding, span) else {
             return (HExprKind::Int(0), Ty::Error);
         };
-        // `x: T` takes a function as a value, computed like any other.
-        let specialized: Vec<bool> = params.iter().map(|(_, t)| matches!(t, Ty::Fn(..))).collect();
+        // `x: T` and a failing function type take a function as a value,
+        // computed like any other.
+        let specialized: Vec<bool> = params.iter().map(|(_, t)| t.is_specialized_fn()).collect();
         let params: Vec<(String, Ty)> = params.iter().map(|(n, t)| (n.clone(), generic::subst(t, &binding))).collect();
-        // Reordered named arguments are bound first, in the order written.
-        // One for a parameter of function type stays in place.
+        let muts = self.sigs[idx].muts.clone();
+        let is_mut = |j: usize| muts.get(j).copied().unwrap_or(false);
+        // Arguments run as they are written. Reordered named ones are bound
+        // first; so are those before a function computed for a parameter of
+        // function type, which is bound before the call.
+        let reordered = slot_of.windows(2).any(|w| w[0] > w[1]);
+        let mut fns: Vec<Vec<(LocalId, HExpr)>> = vec![Vec::new(); sources.len() + 1];
+        let (mut in_order, mut next) = (true, usize::MAX);
+        for &(from, whose) in computed.iter().rev() {
+            let own = cx.hoisted.split_off(from);
+            if !own.is_empty() {
+                in_order &= whose <= next;
+                next = whose;
+                fns[whose].splice(0..0, own);
+            }
+        }
+        let last = fns.iter().rposition(|f| !f.is_empty()).unwrap_or(0);
+        let late = |cx: &FnCx, v: &HExpr| !matches!(v.kind, HExprKind::Lambda(_)) && !steady(cx, v);
+        let moved = reordered || last > 0 && (!in_order || recv.as_ref().is_some_and(|r| !is_mut(0) && late(cx, r))
+            || checked[..last - 1].iter().enumerate().any(|(k, v)| !is_mut(slot_of[k]) && v.as_ref().is_some_and(|v| late(cx, v))));
         let mut binds = Vec::new();
-        if slot_of.windows(2).any(|w| w[0] > w[1]) {
+        if moved {
             // The receiver is written first, so it is read first, unless it
             // is the caller's variable itself (a `mut` receiver).
-            if let Some(r) = recv.take_if(|r| r.ty != Ty::Unit && !specialized[0] && !self.sigs[idx].muts.first().copied().unwrap_or(false)) {
+            if let Some(r) = recv.take_if(|r| r.ty != Ty::Unit && !specialized[0] && !is_mut(0) && (reordered || late(cx, r))) {
                 let ty = r.ty.clone();
                 let local = self.declare(cx, "_receiver", span, ty.clone(), LocalKind::Var, false);
                 cx.locals[local].used = true;
@@ -291,11 +331,13 @@ impl Checker<'_> {
                 binds.push((local, r));
                 recv = Some(HExpr { kind: HExprKind::Local(local), ty });
             }
+            binds.append(&mut fns[0]);
             for (k, v) in checked.iter_mut().enumerate() {
+                binds.append(&mut fns[k + 1]);
                 let ty = params[slot_of[k]].1.clone();
                 // A `mut` argument is the caller's variable itself (ADR 0073);
                 // reading a variable has no effect to order.
-                if specialized[slot_of[k]] || self.sigs[idx].muts.get(slot_of[k]).copied().unwrap_or(false) {
+                if specialized[slot_of[k]] || is_mut(slot_of[k]) || !reordered && (k + 1 >= last || !late(cx, v.as_ref().expect("checked"))) {
                     continue;
                 }
                 let value = v.take().expect("checked once");
@@ -306,6 +348,8 @@ impl Checker<'_> {
                 binds.push((local, value));
                 *v = Some(HExpr { kind: HExprKind::Local(local), ty });
             }
+        } else {
+            cx.hoisted.extend(fns.into_iter().flatten());
         }
         let mut hargs: Vec<HExpr> = recv.into_iter().collect();
         for (j, slot) in slots.iter().enumerate().skip(skip) {
@@ -644,4 +688,15 @@ fn mentions_local(e: &HExpr, id: LocalId) -> bool {
         }
     });
     found
+}
+
+/// Whether `v` is the same value, with nothing seen to happen, wherever
+/// it is read in a call: a constant, or a variable that can't change.
+pub(crate) fn steady(cx: &FnCx, v: &HExpr) -> bool {
+    match &v.kind {
+        HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_) => true,
+        HExprKind::Local(id) => !cx.locals[*id].mutable || matches!(v.ty, Ty::Block(_)),
+        HExprKind::Field(base, _) => steady(cx, base),
+        _ => false,
+    }
 }
