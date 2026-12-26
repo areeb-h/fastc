@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Whether commit SHA may be published as TAG (.github/workflows/distribution.yml):
-# it is on main, TAG is its version and isn't another commit's, and each
-# check a pull request must pass has passed on it. Every run of a check
-# counts, so one that failed isn't hidden by another that passed; a run that
-# was cancelled or skipped has not passed: re-run it. Waits for runs that
+# it is on main, TAG is its version and is on it, and each check a pull
+# request must pass has passed on it. Of runs started separately every one
+# counts, so one that failed isn't hidden by another that passed; of one run
+# started again, the last attempt. A run that was cancelled or skipped has
+# not passed: run it again. Waits for runs that
 # haven't finished, up to WAIT_MINUTES (default 90).
 # usage: scripts/release-qualify.sh TAG SHA   (needs gh and GITHUB_REPOSITORY)
 set -euo pipefail
@@ -16,7 +17,7 @@ fail() { printf 'not publishable: %s\n' "$1" >&2; exit 1; }
 [[ $sha =~ ^[0-9a-f]{40}$ ]] || fail "not a full commit id"
 git merge-base --is-ancestor "$sha" refs/remotes/origin/main || fail "$sha is not on main"
 at=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)
-[[ -z $at || $at == "$sha" ]] || fail "$tag is already commit $at"
+[[ $at == "$sha" ]] || fail "$tag is ${at:-no tag yet: an administrator creates it}, not $sha"
 
 cargo=$(git show "$sha:Cargo.toml")
 changelog=$(git show "$sha:CHANGELOG.md")

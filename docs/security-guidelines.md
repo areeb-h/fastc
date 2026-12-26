@@ -99,7 +99,9 @@ Treat as hostile, and bound in size, depth and count:
   toolchain version.
 - A release is published only from a commit of `main` on which every check
   a pull request must pass has passed (`scripts/release-qualify.sh`) and
-  the release workflow's own full gate has too.
+  the release workflow's own full gate has too. Only a repository
+  administrator may create a `v*` tag, and none may be moved or deleted: the
+  workflows of older tags have no such checks.
 - Changes to `scripts/install.sh` and the release workflow get a security
   review. The installer must not run binaries it did not verify, and
   installs nothing but the compiler: for the VS Code extension it only

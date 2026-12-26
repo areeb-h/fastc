@@ -1,9 +1,11 @@
 name: Binary distribution
-# Builds the release files on every push to main. A release is published by
-# running this workflow by hand on main with `release_tag`, once `qualify`
-# and `full-gate` pass on that commit; it makes the tag. Pushing a tag
-# publishes nothing. Run by hand without a tag, on any branch, it is a
-# rehearsal: everything but qualify and publish.
+# Builds the release files on every push to main. To publish a release, a
+# repository administrator tags the commit of main, then runs this workflow
+# by hand on main with that `release_tag`: it publishes once `qualify` and
+# `full-gate` pass on the commit. Pushing a tag publishes nothing by itself.
+# Only administrators may create v* tags (a repository rule), or a workflow
+# of an older tag, without these checks, could be run. Run by hand without a
+# tag, on any branch, this is a rehearsal: everything but qualify and publish.
 on:
   push:
     branches: [main]
@@ -11,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release (vX.Y.Z) or preview (vX.Y.Z-preview.N) tag to publish (empty means build only)'
+        description: 'Existing release (vX.Y.Z) or preview (vX.Y.Z-preview.N) tag to publish (empty means build only)'
         required: false
         type: string
 permissions:
@@ -143,10 +145,15 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      checks: read
       # The attestation is signed with this workflow's OIDC identity.
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: fastc-linux-x86_64
@@ -156,6 +163,14 @@ jobs:
           name: fastc-vscode
           path: dist
       - run: cd dist && sha256sum -c fastc-linux-x86_64.tar.gz.sha256 fastc-language.vsix.sha256
+      # Again, now: the full gate takes long enough for a check to be run
+      # again, or the tag made elsewhere, since `qualify`.
+      - name: Still publishable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          WAIT_MINUTES: 0
+        run: bash scripts/release-qualify.sh "$TAG" "$GITHUB_SHA"
       # Users check it with `gh attestation verify fastc-linux-x86_64.tar.gz --repo areeb-h/fastc`
       # or FASTC_VERIFY=attestation in scripts/install.sh.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -177,4 +192,4 @@ jobs:
             echo "Release already exists; leaving it unchanged."
             exit 0
           fi
-          gh release create "$TAG" *.tar.gz *.vsix *.sha256 footprint.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "$kind" --generate-notes
+          gh release create "$TAG" *.tar.gz *.vsix *.sha256 footprint.json --repo "$GITHUB_REPOSITORY" --verify-tag "$kind" --generate-notes
