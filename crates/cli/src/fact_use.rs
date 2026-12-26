@@ -51,6 +51,7 @@ pub(crate) fn emit_options() -> fastc_emit_c::EmitOptions {
         log_defaults: crate::log_build::defaults(),
         explain: false,
         force_resumable: force_resumable(),
+        force_secret: force_secret(),
     }
 }
 
@@ -68,6 +69,23 @@ fn force_resumable() -> fastc_emit_c::ForceResumable {
         Ok("yield") => Yield,
         Ok(other) => {
             eprintln!("error: FASTC_FORCE_RESUMABLE is `{other}`; it must be 0, 1 or yield");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// `FASTC_FORCE_SECRET=1` (research controls only): every record, sum,
+/// tuple, optional and error set is wiped as one holding a `Secret` is, so
+/// each golden program tests that code (`crates/cli/tests/force_secret.rs`).
+fn force_secret() -> bool {
+    if !cfg!(feature = "research-controls") {
+        return false;
+    }
+    match std::env::var("FASTC_FORCE_SECRET").as_deref() {
+        Err(_) | Ok("" | "0") => false,
+        Ok("1") => true,
+        Ok(other) => {
+            eprintln!("error: FASTC_FORCE_SECRET is `{other}`; it must be 0 or 1");
             std::process::exit(2);
         }
     }

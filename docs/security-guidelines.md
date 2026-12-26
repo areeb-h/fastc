@@ -133,6 +133,16 @@ Treat as hostile, and bound in size, depth and count:
   on `main`, its stages split into jobs that run at the same time
   (`scripts/gate-jobs.sh` fails if a stage is in none). Its last job,
   `gate`, passes only when all of them have.
+- `crates/cli/tests/force_secret.rs`, part of the gate, runs every golden
+  program with every record, sum, tuple, optional and error set wiped as a
+  `Secret` is (`FASTC_FORCE_SECRET`), so a feature is tested with secrets
+  before anyone combines them.
+- `.github/workflows/nightly.yml` runs on `main` every night: `std.par`
+  under ThreadSanitizer, random programs compared between GCC, Clang,
+  sanitizers, the research lowerings and WebAssembly
+  (`scripts/fuzz-programs.py`), and long HTTP and JSON fuzzing. A failure is
+  a bug to fix before the next release. Its log is public, so it gives the
+  seed to run again, not the crash or the input.
 
 ## 8. Changes that need a security review before merging to `main`
 
