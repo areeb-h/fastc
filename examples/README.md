@@ -1,35 +1,72 @@
-# Fastc examples
+# Fastc Examples
 
-Run from the repository root with a freshly built compiler:
+Every example in this directory is validated against the compiler. Run the full example check suite from the repository root:
 
 ```sh
 cargo build -p fastc
 bash examples/check.sh
 ```
 
-| Category | Entry points |
+The compiler also embeds **26 self-contained recipes** (`fastc agent recipes`, `fastc agent recipe NAME > app.fc`) and **22 built-in examples** (`fastc examples`, `fastc examples NAME`) that work completely offline.
+
+## Core language & basics
+
+| Example | What it demonstrates |
 | --- | --- |
-| Collections | collections/word_frequency.fc, collections/pipelines.fc, collections/slices.fc (array slices and `append`) |
-| Types and ownership | types/ownership.fc, types/shapes.fc |
-| Function values (Preview) | types/handlers.fc (a route table of stored handlers, ADR 0008; `fastc examples handlers`) |
-| Typed errors | errors/validation.fc |
-| Tests | testing/prices.fc (`test` blocks and `assert` beside the code; `fastc test examples/testing/prices.fc`) |
-| Text parsing | text/request_line.fc |
-| Numeric and bytes | numeric/bytes.fc |
-| Modules | modules/catalog/main.fc, modules/specialization/main.fc, modules/shapes/main.fc |
-| C interop | interop/libc.fc |
-| Sockets | applications/echo.fc (an echo server on one readiness loop, with `std.net`) |
-| A web API | applications/todo_server.fc (CRUD over HTTP and SQLite, one worker process per core; runs until stopped, then `curl localhost:8080/todos`) |
-| A database | applications/todos.fc (CRUD with `std.sqlite`'s `sql { … }` blocks and typed rows, a duplicate answered as 409) |
-| Everything together | tour/report.fc (modules, a C library, a sum type, typed failures, a map, pipelines) |
-| Experimental concurrency | concurrency/README.md |
+| `basics/control_flow.fc` | Concise loops, conditionals and expressions |
+| `basics/tuples.fc` | Tuple destructuring and parallel assignment (`(a, b) = (b, a + b)`) |
+| `collections/word_frequency.fc` | Maps, string splitting and deterministic sorting |
+| `collections/pipelines.fc` | Fused `filter` / `map` / `sum` collection pipelines |
+| `collections/slices.fc` | Array slices (`xs[a..b]`) and `append` |
+| `collections/membership.fc` | `in` / `not in` membership on arrays, maps and strings |
+| `collections/inventory.fc` | Record grouping and aggregation |
+| `types/shapes.fc` | Sum types and exhaustive `match` |
+| `types/match_values.fc` | `match` expressions with block arms and `truncate` |
+| `types/handlers.fc` | Stored function values in a route table (Preview, ADR 0008) |
+| `errors/validation.fc` | Typed failures (`fails`, `fail`, `catch`) |
+| `testing/prices.fc` | Inline `test` blocks and `assert` (`fastc test examples/testing/prices.fc`) |
+| `text/request_line.fc` | Byte/string parsing of an HTTP request line |
+| `modules/catalog/main.fc`, `modules/shapes/main.fc`, `modules/specialization/main.fc` | Multi-file modules, imports and generic specialization |
+| `tour/report.fc` | End-to-end tour: modules, C interop, sum types, typed errors, maps and pipelines |
 
-The ordinary examples use documented language features and local module
-imports. A package needs a folder of its own, so packages (ADR 0051) are
-shown in the README and tested end to end in `crates/cli/tests/packages.rs`
-rather than in this collection of single files. Run the check script to
-validate this collection.
+## Finance, exact math & security
 
-Start with `basics/control_flow.fc` for concise loops and conditionals, then `collections/membership.fc` for map and string membership. `applications/ledger.fc` demonstrates integer minor-unit accounting aggregation (not a complete transactional ledger).
+| Example / Recipe | What it demonstrates |
+| --- | --- |
+| `recipes/secure_ledger.fc` | Double-entry postings with exact `decimal[18, 2]` + `HalfEven` rounding, `Secret[str]` operator keys checked via `std.crypto.same`, typed `LedgerError` failures, and a property test verifying balance conservation |
+| `recipes/invoice.fc` | Exact `decimal[18, 2]` invoicing, named rounding modes, exact JSON, and fair bill splitting with property tests |
+| `recipes/transfer.fc` | Atomic multi-statement SQLite `transaction` blocks with rollback on `fail` and idempotency keys |
+| `recipes/reconciliation.fc` | Signed difference aggregation across ledger extracts |
+| `recipes/risk_rules.fc` | Pure rule evaluation separated from I/O |
+| `recipes/credentials.fc` | Argon2id password hashing and signed tokens (`std.auth`) with `Secret[str]` |
+| `recipes/authorization.fc` | Capability-based route guards (`sealed` principals + `.through(guard)`) |
+| `applications/ledger.fc` | Integer minor-unit account aggregation |
+| `applications/expense_report.fc` | Category totals with map lookups and `catch` |
 
-Additional examples: `basics/tuples.fc` (tuple assignment to existing `mut` names: a gcd, a Fibonacci loop and a swap), `collections/inventory.fc`, `ownership/nested_values.fc`, `ownership/loops.fc` (which loops read their array in place and which keep a snapshot), `ownership/moves.fc` (values handed over at their last use, with no new syntax), `ownership/chains.fc` (pipelines run as one loop with no temporary arrays, and the chain kept because a stage can fail), `ownership/reuse.fc` (a `map` or `filter` writing into the array it replaces, and the copy when another binding holds it), `ownership/borrow.fc` (a Preview `borrow` parameter the checker proves only read, and one it refuses), `ownership/region.fc` (Preview regions: values made in a block freed together when it ends, and `.copy()` taking one out), `ownership/blocks.fc` (experimental owned blocks from `std.memory`: allocated and freed by the program, written in place, each freed exactly once on every path), `systems/wav_header.fc` (experimental record layouts: a packed WAV header written and read back with `push_le` and `read_le`, and a big-endian length read with `read_be`), `types/match_values.fc` (Preview values from `match` block arms, and `truncate` keeping an array's first elements), and `applications/expense_report.fc`.
+## Web APIs, databases & CLI tools
+
+| Example / Recipe | What it demonstrates |
+| --- | --- |
+| `applications/todo_server.fc` | Full CRUD HTTP + SQLite server with per-core workers (`curl localhost:8080/todos`) |
+| `applications/todos.fc` | Compile-time checked `sql { … }` queries, typed rows, and unique-constraint handling |
+| `applications/echo.fc` | Non-blocking TCP echo server on `std.net` |
+| `recipes/library_api.fc` | Production-style SQLite WAL HTTP API with `serve`, `log.info`, and in-process route tests |
+| `recipes/route_tests.fc` | In-process route testing with `std.http.handle` and typed JSON assertions |
+| `recipes/typed_routes.fc` | Typed path/query/JSON route handlers |
+| `recipes/json_roundtrip.fc` | Typed JSON encoding, decoding and field defaults |
+| `recipes/api_views.fc` | `visible:` field-level JSON projections |
+| `recipes/cli_options.fc` | Typed `--flags` + generated `--help` (`std.process.options()`) with property tests |
+| `recipes/uuid_keys.fc` | Time-ordered RFC 9562 `v7()` UUID primary keys stored as 16-byte BLOBs |
+| `recipes/timing.fc` | Wall clock (`now().rfc3339()`), monotonic timers (`monotonic`/`elapsed`), and retry deadlines |
+
+## Parallelism, ownership & systems
+
+| Example / Recipe | What it demonstrates |
+| --- | --- |
+| `recipes/parallel_stats.fc` | Deterministic data parallelism (`std.par.map_reduce` and `par.sum`) with unit and property tests |
+| `ownership/loops.fc`, `ownership/moves.fc`, `ownership/chains.fc`, `ownership/reuse.fc` | Compiler static ownership elision (borrowed loops, last-use moves, pipeline fusion, in-place reuse) |
+| `ownership/borrow.fc`, `ownership/region.fc`, `ownership/blocks.fc`, `ownership/nested_values.fc` | `borrow` parameters, scoped `region` arenas, and `std.memory.Block[T]` owned buffers |
+| `types/ownership.fc`, `recipes/memory_values.fc`, `recipes/memory_slices.fc`, `recipes/resource_scan.fc` | Value semantics, copy-on-write isolation, and `fastc explain resources` |
+| `systems/wav_header.fc`, `numeric/bytes.fc`, `recipes/byte_buffer.fc`, `recipes/byte_scanner.fc`, `recipes/bucket_counts.fc` | `layout(packed)` wire structs, endian reads/writes (`read_le`, `read_be`, `push_le`), byte literals, and in-place range sorting |
+| `interop/libc.fc` | Calling C functions via `extern` |
+| `concurrency/README.md` | Experimental concurrency notes |

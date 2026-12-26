@@ -23,6 +23,8 @@ const RECIPES: &[(&str, &str)] = &[
     ("cli_options", include_str!("../../../examples/recipes/cli_options.fc")),
     ("library_api", include_str!("../../../examples/recipes/library_api.fc")),
     ("invoice", include_str!("../../../examples/recipes/invoice.fc")),
+    ("secure_ledger", include_str!("../../../examples/recipes/secure_ledger.fc")),
+    ("parallel_stats", include_str!("../../../examples/recipes/parallel_stats.fc")),
     ("transfer", include_str!("../../../examples/recipes/transfer.fc")),
     ("uuid_keys", include_str!("../../../examples/recipes/uuid_keys.fc")),
     ("timing", include_str!("../../../examples/recipes/timing.fc")),
@@ -42,6 +44,7 @@ pub fn cmd_version(args: &[String]) -> i32 {
 }
 
 const AGENT_GUIDE: &str = include_str!("../../../docs/agent-quickstart.md");
+const AGENT_CHEATSHEET: &str = include_str!("../../../docs/agent-cheatsheet.md");
 
 const TOPICS: &[(&str, &str)] = &[
     ("start", "Start here"),
@@ -149,6 +152,7 @@ fn context_packet(budget: usize, names: &[String]) -> Result<String, i32> {
 pub(super) fn cmd_agent(args: &[String]) -> i32 {
     match args {
         [] => { print!("{AGENT_GUIDE}"); 0 }
+        [command] if command == "cheatsheet" => { print!("{AGENT_CHEATSHEET}"); 0 }
         [command, flag] if command == "recipes" && flag == "--json" => {
             use super::protocol_json::{Json, encode};
             use std::collections::BTreeMap;
@@ -179,7 +183,7 @@ pub(super) fn cmd_agent(args: &[String]) -> i32 {
             Ok(json) => { println!("{json}"); 0 }
             Err(()) => { eprintln!("error: invalid embedded agent registry"); 3 }
         },
-        [flag] if flag == "--help" || flag == "-h" => { println!("usage: fastc agent [--json | topics [--json] | topic NAME | query SECTION [KEY] | context BYTES TOPIC... | recipes [--json] | recipe NAME]"); 0 }
+        [flag] if flag == "--help" || flag == "-h" => { println!("usage: fastc agent [cheatsheet | --json | topics [--json] | topic NAME | query SECTION [KEY] | context BYTES TOPIC... | recipes [--json] | recipe NAME]"); 0 }
         [command, budget, names @ ..] if command == "context" => {
             match budget.parse::<usize>().ok().and_then(|n| context_packet(n, names).ok()) {
                 Some(json) => { println!("{json}"); 0 }
@@ -206,7 +210,7 @@ pub(super) fn cmd_agent(args: &[String]) -> i32 {
             Some(section) => { println!("## {section}"); 0 }
             None => { eprintln!("error: unknown agent topic"); 2 }
         },
-        _ => { eprintln!("error: expected fastc agent [--json | topics [--json] | topic NAME | query SECTION [KEY] | context BYTES TOPIC... | recipes [--json] | recipe NAME]"); 2 }
+        _ => { eprintln!("error: expected fastc agent [cheatsheet | --json | topics [--json] | topic NAME | query SECTION [KEY] | context BYTES TOPIC... | recipes [--json] | recipe NAME]"); 2 }
     }
 }
 
@@ -256,6 +260,16 @@ fn embedded_recipes_parse() {
         assert!(diagnostics.is_empty(), "recipe {name}: {diagnostics:?}");
     }
     assert_eq!(cmd_agent(&["recipe".into(), "../secret".into()]), 2);
+}
+
+#[test]
+fn agent_cheatsheet_is_compact_and_valid_fastc() {
+    assert_eq!(cmd_agent(&["cheatsheet".into()]), 0);
+    assert!(AGENT_CHEATSHEET.len() <= 6000, "cheatsheet grew to {} bytes", AGENT_CHEATSHEET.len());
+    let start = AGENT_CHEATSHEET.find("```fastc\n").expect("cheatsheet fastc example") + "```fastc\n".len();
+    let end = AGENT_CHEATSHEET[start..].find("\n```").expect("closing fence") + start;
+    let (_, _, diagnostics) = fastc_syntax::parser::parse_module(&AGENT_CHEATSHEET[start..end]);
+    assert!(diagnostics.is_empty(), "cheatsheet example: {diagnostics:?}");
 }
 
 #[test]

@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## 0.3.1 — 2026-12-26
+
+### Added
+
+- `fastc agent cheatsheet`: a compact (~4.4 KB, ~1,100-token) one-page reference
+  designed so small and fast AI coding models can hold the entire Fastc mental
+  model in working memory, with a 5-step verification loop, 20-row
+  do-not-write / write-instead table, complete tested mini-system (records,
+  `fails`, `decimal[18, 2]`, `Secret[str]`, unit and property tests), and a
+  task-to-recipe picker.
+- Two new verified embedded recipes (`fastc agent recipe`): `secure_ledger`
+  (double-entry postings with `decimal[18, 2]` + `HalfEven`, `Secret[str]`
+  operator keys via `std.crypto.same`, typed `LedgerError` failures, and a
+  property test verifying balance conservation) and `parallel_stats`
+  (deterministic `std.par.map_reduce` and `par.sum` with unit and property
+  tests), bringing the embedded catalog to 26 recipes.
+
+### Improved
+
+- Diagnostics now give exact Fastc replacement hints for 14 additional
+  cross-language mistakes commonly written by both humans and coding assistants:
+  top-level and statement `//` comments (`#`), `let mut x = …` (`mut x = …`),
+  `fn f(mut x: T)` (`x: mut T`), `struct` (`type Name(field: T)`), `enum`
+  (`type Name = A | B`), `trait` (`interface Name { … }`), `class`, `try { … }`
+  (`expr catch …`), `switch` (`match`), `elif` / `elsif` (`else if`), `x -> …`
+  and `() -> …` lambdas (`=>`), `.length` / `.len` / `.size` field access
+  (`.count()`), and 3-segment `import std.module.Symbol` (`import std.module.{Symbol}`).
+
 ## 0.3.0 — 2026-12-25
 
 ### Security

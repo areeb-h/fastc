@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.19.0 (with Fastc 0.3.1)
+
+- Packaged with Fastc 0.3.1 (`fastc agent cheatsheet`, 26 verified embedded
+  recipes including `secure_ledger` and `parallel_stats`, and 14 upgraded
+  cross-language compiler diagnostics for faster AI and human iteration).
+
 ## 0.18.0 (with Fastc 0.3.0)
 
 - Packaged with Fastc 0.3.0 (exact decimals, property tests, compiler-enforced

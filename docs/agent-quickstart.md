@@ -7,8 +7,10 @@ Start with a standalone .fc file. No network or package installation is needed f
 ## Start here
 Small app path, for a web API, a command-line tool or a service over HTTP, JSON and SQLite, in modules,
 with tests: read these, in order, and use the rest of the guide as reference.
+0. `fastc agent cheatsheet`: one-page syntax & anti-pattern card (~4 KB, fits any context window) with a
+   working mini-system and a starter table of verified scaffolds. Start here before reading longer sections.
 1. `fastc agent recipe library_api > main.fc`: a route table, typed JSON bodies, SQLite through `sql { … }`,
-   `serve` and route tests. `route_tests` shows tests alone, `cli_options` flags, `transfer` transactions.
+   `serve` and route tests. `route_tests` shows tests alone, `cli_options` flags, `secure_ledger` exact decimals + `Secret[str]` + property tests, `parallel_stats` `std.par`, `transfer` transactions.
 2. `fastc agent topic syntax`: bindings, records, sums, `match`, `fails`, `?` and `catch`, routes and JSON.
 3. `fastc agent topic tests`, then `fastc agent topic mistakes` (forms trial agents got wrong).
 4. `fastc agent topic logging`: `print`, `eprint` and std.log in a server.

@@ -450,6 +450,10 @@ impl Parser {
                 if self.lambda_arrow() {
                     return self.lambda(vec![(name, start)], Vec::new(), start);
                 }
+                if self.is_sym(Sym::Arrow) {
+                    let span = self.span();
+                    return self.error(span, "lambdas use `=>`, not `->`", format!("write `{name} => …`"));
+                }
                 let targs = self.type_args();
                 if self.is_sym(Sym::LParen) {
                     let args = self.call_args()?;
@@ -464,6 +468,10 @@ impl Parser {
                 if self.is_sym(Sym::RParen) && matches!(self.peek_at(1), Tok::Sym(Sym::FatArrow)) && self.guard_level != Some(self.levels[self.pos + 1]) {
                     self.bump();
                     return self.lambda(Vec::new(), Vec::new(), start);
+                }
+                if self.is_sym(Sym::RParen) && matches!(self.peek_at(1), Tok::Sym(Sym::Arrow)) {
+                    let span = self.toks[self.pos + 1].span;
+                    return self.error(span, "lambdas use `=>`, not `->`", "write `() => …`");
                 }
                 // `(a: int, b: int) => …`: typed parameters (ADR 0116).
                 if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Sym(Sym::Colon)) {

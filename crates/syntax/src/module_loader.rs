@@ -425,8 +425,13 @@ fn package_target(root: &Path, packages: &Packages, from: &Path, segments: &[Str
 fn std_module(root: &Path, overlays: &BTreeMap<PathBuf, String>, std: &[StdSource], module: &str,
     name: Option<String>) -> Result<(PathBuf, &'static str), LoadError> {
     let Some(name) = name else {
-        return Err(LoadError::Std { message: format!("`{module}` can't name a std module"),
-            help: "std modules have one-level names, like `std.net`".into() });
+        let parts: Vec<&str> = module.split('.').collect();
+        let help = if parts.len() == 3 && parts[0] == "std" {
+            format!("std modules have one-level names; to import `{}` from `std.{}`, write `import std.{}.{{{}}}`", parts[2], parts[1], parts[1], parts[2])
+        } else {
+            "std modules have one-level names, like `std.net`".into()
+        };
+        return Err(LoadError::Std { message: format!("`{module}` can't name a std module"), help });
     };
     let local = root.join("std").join(&name).with_extension("fc");
     if local.exists() || overlays.contains_key(&local) {

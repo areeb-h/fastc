@@ -55,4 +55,8 @@ if [[ "$tested" != "4 passed, 0 failed, in 1 file ("* ]]; then
     printf 'Mismatch: fastc test %s\nActual: %s\n' "$base/testing/prices.fc" "$tested" >&2
     exit 1
 fi
+check "$base/recipes/secure_ledger.fc" $'fees: 6.00\nmerchant: 234.00\ntreasury: 760.00\nsum: 1000.00'
+"$compiler" test "$base/recipes/secure_ledger.fc" >/dev/null
+check "$base/recipes/parallel_stats.fc" '36 204'
+"$compiler" test "$base/recipes/parallel_stats.fc" >/dev/null
 echo 'Example checks passed'

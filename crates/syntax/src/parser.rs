@@ -345,6 +345,23 @@ impl Parser {
                     let _: PResult<()> = self.error(span, format!("`{n}` is not a keyword in fastc"), "functions are declared with `fn`");
                     self.synchronize_top();
                 }
+                Tok::Ident(n) if matches!(n.as_str(), "struct" | "enum" | "class" | "trait") => {
+                    let span = self.span();
+                    let n = n.clone();
+                    let help = match n.as_str() {
+                        "struct" => "records are declared with `type Name(field: T)`",
+                        "enum" => "sum types are declared with `type Name = A | B`",
+                        "trait" => "interfaces are declared with `interface Name { … }`",
+                        _ => "fastc has no classes; declare a record with `type Name(field: T)` and functions",
+                    };
+                    let _: PResult<()> = self.error(span, format!("`{n}` is not a keyword in fastc"), help);
+                    self.synchronize_top();
+                }
+                Tok::Sym(Sym::SlashSlash) => {
+                    let span = self.span();
+                    let _: PResult<()> = self.error(span, "`//` is integer division in fastc, not a comment", "comments start with `#`");
+                    while !matches!(self.peek(), Tok::Newline | Tok::Eof) { self.bump(); }
+                }
                 _ => {
                     let span = self.span();
                     let _: PResult<()> = self.error(
@@ -520,6 +537,11 @@ impl Parser {
         let mut params = Vec::new();
         self.skip_newlines();
         while !self.is_sym(Sym::RParen) {
+            if self.is_kw(Kw::Mut) && matches!(self.peek_at(1), Tok::Ident(_)) {
+                let span = self.span();
+                let name = match self.peek_at(1) { Tok::Ident(n) => n.clone(), _ => String::new() };
+                return self.error(span, "`mut` goes after the colon on a parameter", format!("write `{name}: mut T`"));
+            }
             let (pname, pspan) = self.ident(&format!("a {what} name"))?;
             if !self.is_sym(Sym::Colon) {
                 let span = self.span();

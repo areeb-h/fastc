@@ -428,7 +428,14 @@ impl Checker<'_> {
                 None
             }
             other => {
-                let help = if methods_of(other).contains(&name) { format!("`{name}` is a method: write `.{name}()`") } else { String::new() };
+                let methods = methods_of(other);
+                let help = if methods.contains(&name) {
+                    format!("`{name}` is a method: write `.{name}()`")
+                } else if matches!(name, "length" | "len" | "size") && methods.contains(&"count") {
+                    "use `.count()`".to_string()
+                } else {
+                    String::new()
+                };
                 self.err(span, format!("{} has no field `{name}`", other.name()), help);
                 None
             }

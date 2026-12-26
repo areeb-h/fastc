@@ -71,9 +71,26 @@ impl Parser {
                 let value = self.expr()?;
                 StmtKind::Let { name, name_span, mutable: true, ty, value }
             }
-            Tok::Ident(name) if matches!(name.as_str(), "let" | "var" | "const") && matches!(self.peek_at(1), Tok::Ident(_)) => {
+            Tok::Ident(name) if matches!(name.as_str(), "let" | "var" | "const") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Kw(Kw::Mut)) => {
                 let span = self.span();
-                return self.error(span, format!("`{name}` is not a keyword in fastc"), "write `x = 1` for a binding, `mut x = 1` for a mutable one");
+                let help = if *self.peek_at(1) == Tok::Kw(Kw::Mut) {
+                    "write `mut x = 1` for a mutable binding (fastc has no `let`)"
+                } else {
+                    "write `x = 1` for a binding, `mut x = 1` for a mutable one"
+                };
+                return self.error(span, format!("`{name}` is not a keyword in fastc"), help);
+            }
+            Tok::Ident(name) if name == "try" && *self.peek_at(1) == Tok::Sym(Sym::LBrace) => {
+                let span = self.span();
+                return self.error(span, "`try` is not a keyword in fastc", "handle failures on the call: `expr catch fallback` or `expr catch e { … }`");
+            }
+            Tok::Ident(name) if name == "switch" && !matches!(self.peek_at(1), Tok::Sym(Sym::LParen | Sym::Eq | Sym::Dot | Sym::Colon) | Tok::Newline | Tok::Eof) => {
+                let span = self.span();
+                return self.error(span, "`switch` is not a keyword in fastc", "use `match`: `match x { 1 => … }`");
+            }
+            Tok::Sym(Sym::SlashSlash) => {
+                let span = self.span();
+                return self.error(span, "`//` is integer division in fastc, not a comment", "comments start with `#`");
             }
             Tok::Ident(name) if *self.peek_at(1) == Tok::Sym(Sym::Colon) => {
                 let name_span = self.bump().span;
@@ -261,6 +278,10 @@ impl Parser {
             } else {
                 Some(Box::new(Else::Block(self.inline_body()?)))
             }
+        } else if matches!(self.peek(), Tok::Ident(w) if matches!(w.as_str(), "elif" | "elsif")) {
+            let span = self.span();
+            let word = match self.peek() { Tok::Ident(w) => w.clone(), _ => String::new() };
+            return self.error(span, format!("`{word}` is not a keyword in fastc"), "write `else if`");
         } else {
             self.pos = saved;
             None

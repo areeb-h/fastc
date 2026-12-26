@@ -1,0 +1,33 @@
+# Deterministic data parallelism with std.par: map_reduce and sum
+# produce identical results at any thread count.
+
+import std.par
+
+fn sum_squares(xs: [int]) -> int {
+    par.map_reduce(xs, 0, x => x * x, (a, b) => a + b)
+}
+
+fn total(xs: [int]) -> int {
+    par.sum(xs)
+}
+
+fn main() {
+    data = [1, 2, 3, 4, 5, 6, 7, 8]
+    print(total(data), sum_squares(data))
+}
+
+test "parallel sum_squares matches sequential loop" {
+    xs = [3, -4, 5, 10, -2]
+    mut seq = 0
+    for x in xs {
+        seq += x * x
+    }
+    assert sum_squares(xs) == seq
+    assert total(xs) == xs.sum()
+}
+
+test "parallel sum matches sequential sum for generated arrays" (xs: [int]) {
+    if xs.all(x => x >= -10000 and x <= 10000) {
+        assert total(xs) == xs.sum()
+    }
+}

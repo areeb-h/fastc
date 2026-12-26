@@ -1,0 +1,68 @@
+# Double-entry postings with exact decimals, Secret[str] API keys,
+# typed failures and a property test checking balance conservation.
+
+import std.secret.{Secret}
+import std.crypto
+
+type LedgerError = Unauthorized | NonPositive | SameAccount
+
+type Posting(from: str, to: str, amount: decimal[18, 2])
+
+fn post(
+    key: Secret[str],
+    expected: Secret[str],
+    balances: {str: decimal[18, 2]},
+    p: Posting
+) -> {str: decimal[18, 2]} fails LedgerError {
+    if not crypto.same(key.reveal(), expected.reveal()) { fail Unauthorized }
+    if p.amount <= 0.00d { fail NonPositive }
+    if p.from == p.to { fail SameAccount }
+    mut out = balances
+    from_bal = out.get(p.from) catch 0.00d
+    to_bal = out.get(p.to) catch 0.00d
+    out[p.from] = (from_bal - p.amount).fit(18, 2)
+    out[p.to] = (to_bal + p.amount).fit(18, 2)
+    out
+}
+
+fn net_sum(balances: {str: decimal[18, 2]}) -> decimal[18, 2] {
+    mut total: decimal[18, 2] = 0.00d
+    for (_, v) in balances.pairs() {
+        total = (total + v).fit(18, 2)
+    }
+    total
+}
+
+fn main() {
+    operator_key = Secret("op_demo_key")
+    mut book: {str: decimal[18, 2]} = {"treasury": 1000.00d, "merchant": 0.00d, "fees": 0.00d}
+    fee_rate = 0.025d
+    gross: decimal[18, 2] = 240.00d
+    fee = (gross * fee_rate).round(scale: 2, mode: HalfEven).fit(18, 2)
+    net = (gross - fee).fit(18, 2)
+
+    book = post(operator_key, operator_key, book, Posting(from: "treasury", to: "merchant", amount: net)) catch _ => book
+    book = post(operator_key, operator_key, book, Posting(from: "treasury", to: "fees", amount: fee)) catch _ => book
+
+    for (acct, bal) in book.pairs().sort_by(p => p.0) {
+        print("{acct}: {bal}")
+    }
+    print("sum: {net_sum(book)}")
+}
+
+test "double-entry postings reject bad credentials and invalid amounts" {
+    key = Secret("op_demo_key")
+    book: {str: decimal[18, 2]} = {"a": 100.00d, "b": 0.00d}
+    assert post(Secret("wrong"), key, book, Posting(from: "a", to: "b", amount: 10.00d)) fails Unauthorized
+    assert post(key, key, book, Posting(from: "a", to: "b", amount: 0.00d)) fails NonPositive
+    assert post(key, key, book, Posting(from: "a", to: "a", amount: 10.00d)) fails SameAccount
+}
+
+test "transfers conserve total ledger value" (amt: decimal[18, 2]) {
+    if amt > 0.00d and amt <= 1000000.00d {
+        key = Secret("op_demo_key")
+        start: {str: decimal[18, 2]} = {"a": 50000.00d, "b": 25000.00d}
+        after = post(key, key, start, Posting(from: "a", to: "b", amount: amt)) catch _ => start
+        assert net_sum(after) == net_sum(start)
+    }
+}
