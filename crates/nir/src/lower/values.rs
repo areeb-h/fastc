@@ -209,7 +209,9 @@ impl Lower<'_> {
             (Some((i, check)), None) => self.def(et, Op::ArrGet(target, i, from_end, check)),
             (Some((i, check)), Some(k)) => {
                 let elt = self.def(whole, Op::ArrGet(target, i, from_end, check));
-                self.def(et, Op::Field(elt, k))
+                let old = self.def(et, Op::Field(elt, k));
+                self.emit(None, Op::Release(elt));
+                old
             }
             (None, Some(k)) => self.def(et, Op::Field(target, k)),
             (None, None) => unreachable!("a path has a step"),
