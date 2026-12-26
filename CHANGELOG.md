@@ -34,7 +34,7 @@ should be rebuilt with it: 0.3.0 and 0.3.1 are affected by the first item.
   in it, which was slow for a record with much data and could take
   exponential time for one sharing its parts. Leaving a `region` no longer
   scans every live secret.
-- A line of the access log takes 42% fewer instructions to write.
+- A line of the access log takes 55% fewer instructions to write.
 
 ## 0.3.1 — 2026-12-26
 
