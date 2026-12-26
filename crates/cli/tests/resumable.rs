@@ -247,7 +247,7 @@ fn a_minimal_suspended_frame_is_under_256_bytes() {
     let exe = test_cache().join("minimal_probe");
     let mut cc = Command::new(cc());
     cc.args(["-std=gnu11", "-O0", "-I"]).arg(rt.join("include")).arg("-I").arg(root().join("std")).arg(&file);
-    for s in ["alloc.c", "rt.c", "fmt.c", "out.c", "str.c", "map.c", "stack.c", "dec.c"] { cc.arg(rt.join("src").join(s)); }
+    for s in ["alloc.c", "rt.c", "scratch.c", "reduce.c", "fmt.c", "out.c", "str.c", "map.c", "stack.c", "dec.c"] { cc.arg(rt.join("src").join(s)); }
     cc.arg("-lm").arg("-o").arg(&exe);
     let built = run(cc, Duration::from_secs(120));
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));

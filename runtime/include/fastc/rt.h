@@ -83,6 +83,7 @@ typedef struct FcType {
     bool drop;                 /* has reference-counted parts */
     bool opaque;               /* FC_T_SUM: prints as its name alone (a function value) */
     bool secret;               /* Secret[T] or holds one: zeroize storage on release */
+    bool seals;                /* Secret[T] itself: what it holds is marked secret */
     bool niche;                /* FC_T_SUM for a `T?` stored as T's pointer alone: no
                                 * tag, present when the pointer isn't NULL (ADR 0080) */
     void (*show)(void *buf, const void *val); /* FC_T_REC: writes the value's text into the
@@ -588,26 +589,7 @@ typedef struct { void *ptr; usize len; } FcBlock;
 FcBlock fc_block_alloc(usize elem_size, i64 n, const char *f, int l);
 void    fc_block_free(FcBlock b, usize elem_size, const char *f, int l);
 FcArr  *fc_block_to_array(const FcType *et, FcBlock b);
-/* Internal scheduler context: the scratch buffers have one owner. A
- * zero-initialized state is empty; exchange moves ownership in both
- * directions without changing the decoder's hot path. Never copy a live
- * state, and dispose only a detached, empty stack. */
-typedef struct FcScratchFrame FcScratchFrame;
-typedef struct {
-    char *base;
-    usize used, cap;
-    FcScratchFrame *frames;
-    usize depth, room;
-} FcScratchState;
-void fc_scratch_exchange(FcScratchState *state);
-void fc_scratch_dispose(FcScratchState *state);
-
-/* The JSON decoder's scratch stack (ADR 0080, L3). */
-usize  fc_scratch_mark(void);                                  /* opens an array */
-void   fc_scratch_push(const FcType *et, const void *elem);     /* moves the element in */
-FcArr *fc_scratch_take(const FcType *et, usize mark);          /* closes it: exact size */
-usize  fc_scratch_depth(void);                                 /* the arrays open */
-void   fc_scratch_unwind(usize depth);                         /* closes and releases those above depth */
+#include "fastc/scratch.h"
 _Noreturn void fc_block_bounds_panic(FcBlock b, i64 index, const char *f, int l);
 static inline usize fc_block_idx(FcBlock b, i64 index, bool from_end, const char *f, int l) {
     i64 i = from_end ? (i64)b.len + index : index;
@@ -923,6 +905,7 @@ typedef struct {
     char *ptr;
     usize len, cap;
     bool fixed, cut;
+    bool secret; /* holds text of a tracked string: wiped, and so is the result */
     char small[48];
 } FcBuf;
 
@@ -938,6 +921,13 @@ static inline void fc_buf_add(FcBuf *b, const char *s, usize n) {
         return;
     }
     fc_buf_add_slow(b, s, n);
+}
+bool   fc_secret_str_is_tracked(const FcStr *s);
+void   fc_buf_seal(FcBuf *b);
+/* Appends a string. A secret one makes the buffer and its result secret. */
+static inline void fc_buf_str(FcBuf *b, const FcStr *s) {
+    if (fc_secret_any_live() && !b->secret && fc_secret_str_is_tracked(s)) fc_buf_seal(b);
+    fc_buf_add(b, s->ptr, s->len);
 }
 void   fc_buf_int(FcBuf *b, i64 v); /* `{v}` for an int, without a spec */
 /* Exact decimals (ADR 0086, dec.c): units of 10^-scale. `fc_dec` is how a
@@ -1003,7 +993,6 @@ _Noreturn void fc_trace_fail(const FcType *t, const void *err);
 /* Recursively marks all non-immortal heap allocations owned by val (of type t)
  * so resizing, copying, region exit, and freeing securely zeroize them. */
 void fc_secret_mark(const void *val, const FcType *t);
-bool fc_secret_str_is_tracked(const FcStr *s);
 void fc_secret_track_str(const FcStr *s);
 bool fc_secret_arr_is_tracked(const FcArr *a);
 void fc_secret_track_arr(const FcArr *a);
