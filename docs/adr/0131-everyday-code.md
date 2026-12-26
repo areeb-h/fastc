@@ -82,7 +82,14 @@ Circle(radius) = load_shape()? else return none
 
 Rules:
 
-- The value is evaluated once. Either every name is bound or none is.
+- The value is evaluated once. The whole shape is tested before anything
+  is bound or assigned, so a pattern that doesn't match changes nothing.
+- Names follow the rule `(a, b) = pair` has today: a new name is declared,
+  a `mut` variable of the same type is assigned, and any other name in
+  use is an error. So with `mut radius = 10` above it,
+  `Circle(radius) = shape else continue` assigns `radius`.
+- `else` starts on the line where the value ends, as `catch` does. A
+  handler too long for the line is a block.
 - What follows `else` must leave: `return`, `fail`, `break`, `continue`,
   or a block that ends in one. A replacement value isn't allowed; that is
   what `match` is for.
@@ -136,6 +143,9 @@ Rules, the first three as `for` behaves today:
 - `count()` that doesn't fit an `int` panics, as other arithmetic does.
 - `.step(n)` needs `n` above zero, and panics otherwise. Counting down is
   `.reverse()`, so a wrong sign can't make a loop that never runs.
+- Each method works on what is before it, as on an array. Of `1..=10`,
+  `.step(2).reverse()` gives 9, 7, 5, 3, 1 and `.reverse().step(2)` gives
+  10, 8, 6, 4, 2.
 - `in` asks whether the range *gives* that value, as it does for an
   array: `4 in (1..=10).step(2)` is false.
 - Comparison patterns are for `int` first. An arm that can never run is
@@ -165,10 +175,14 @@ Rules:
   read inserts: `n = counts[word, default: 0]` is refused, with that help.
 - The order is as written: key, then the default if the key is missing,
   then the rest of the line.
-- **The map changes last.** If anything on the line fails or panics, no
-  half-made entry is left behind.
-- If the line changes the same map elsewhere, the key is looked up again;
-  otherwise once. Nothing holds a place inside the map meanwhile.
+- **The entry is written last.** If the rest of the line fails, this line
+  adds no entry. That is all it promises: what a called function already
+  changed stays changed, as everywhere in Fastc. Nothing is rolled back.
+- If the rest of the line changes the same entry, `+=` here does what it
+  does on any variable: it adds to the value the entry has *then*, as
+  `x += f(x)` does today (ADR 0120). The default is used only if the
+  entry is still missing. The key is then looked up again; otherwise
+  once. Nothing holds a place inside the map meanwhile.
 - `counts[word] += 1` on a missing key still panics.
 
 ## 4. Change something deep inside
@@ -351,7 +365,10 @@ it would aim at the wrong thing.
 Each slice follows the [language change contract](../language-change-contract.md),
 with a golden for every rule above, refusals included.
 
-## Settled by the review
+## Settled by review
+
+The design stops changing here. What is left is evidence: the reading
+test, then one slice at a time.
 
 | Question | Answer |
 | --- | --- |
@@ -359,6 +376,8 @@ with a golden for every rule above, refusals included.
 | One handler for failing and not matching? | No, one word for each |
 | Does `...rest` copy or borrow? | It is a value; storage is the compiler's business |
 | A type for groups that are never empty? | No, a new concept for one case |
+| Does a pattern declare or assign? | As `(a, b) = pair` does today |
+| Does a failed line undo what its calls did? | No; only its own entry isn't written |
 | `default:` or `catch 0`? | `default:`, and only where the entry is changed |
 
 ## Still open
