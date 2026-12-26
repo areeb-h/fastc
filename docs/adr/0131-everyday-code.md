@@ -4,6 +4,9 @@
   marked *proposed* is one no compiler accepts. Held with the other new
   features ([roadmap](../roadmap.md)) until the owner takes the hold off,
   idea by idea.
+- **Revised** the same day after an outside design review: `else` for a
+  shape that doesn't match, the edge cases of each idea, `todo` against
+  the build commands that exist, and what counts as success.
 - **Builds on:** ADR 0055 (patterns, `with`), ADR 0040 (`catch`),
   ADR 0013 (maps), ADR 0060 (`...` in records), ADR 0067 RI1 (pipelines
   run as one loop), ADR 0128 (contracts, proposed).
@@ -32,7 +35,7 @@ A form is added only if it reads that way, and it also:
 4. **makes a mistake impossible or refused**, not only code shorter;
 5. **costs nothing** that the loop written by hand wouldn't.
 
-Most ideas fail this. The last section lists them.
+Most ideas fail this; those are under "Considered and not taken".
 
 ## What is already the best of its kind
 
@@ -46,50 +49,75 @@ Kept as it is, and not to be weakened by anything below:
 - **Any function is a method** (as in D and Nim): `"a".shout()`.
 - **Unused names are errors**, so most misspelled ones are too.
 
-## 1. One way to say "this shape, or leave"
+## 1. "This shape, or else leave"
 
 *From Rust's `let else`, Swift's `guard`, Elixir's matching.*
 
-`catch` already means "or else" for a call that fails and a value that may
-be absent. *Proposed:* it means the same for a pattern that may not match.
+*Proposed:*
 
 ```fastc
-[command, ...rest] = args catch return usage()
-Circle(r) = shape catch continue
-["Bearer", token] = header.split(" ") catch fail Unauthorized
-user = find(id) catch return NotFound        # works today
+[command, ...rest] = args else return usage()
+Circle(radius) = shape else continue
+["Bearer", token] = header.split(" ") else fail Unauthorized
 ```
 
 The names are used on the lines below, not in a nested block, and nothing
-can read them where the shape didn't match. One word, already known,
-replaces `guard`, `let else`, narrowing after a `none` check, length
-checks before indexing, and unpacking that fails while running.
+can read them where the shape didn't match. It replaces length checks
+before indexing, a `match` with one useful arm, and Python's unpacking
+that fails while running.
 
-The same patterns work wherever a value is named: `match`, `if let`,
-`for`, and a function's parameters (`pairs.map((name, age) => …)`).
-`...rest` is the sign records already use. The compiler checks that array
-patterns in a `match` cover every length. A pattern that may not match,
-without a `catch`, is refused.
+**`catch` and `else` answer different questions**, so each keeps one
+meaning:
 
-## 2. A range is a value, and a set
+| Word | Asks | Example |
+| --- | --- | --- |
+| `catch` | did this fail, or is it absent? | `user = find(id) catch return` (works today) |
+| `else` | is it another shape than the one I wrote? | `Circle(r) = shape else return` |
+
+A value that can do both says both, and neither hides the other:
+
+```fastc
+Circle(radius) = load_shape()? else return none
+```
+
+Rules:
+
+- The value is evaluated once. Either every name is bound or none is.
+- What follows `else` must leave: `return`, `fail`, `break`, `continue`,
+  or a block that ends in one. A replacement value isn't allowed; that is
+  what `match` is for.
+- A pattern that may not match needs an `else`. One that always matches,
+  such as a name or `(a, b)`, refuses it, and for a `T?` the help says to
+  write `catch`.
+- A right side holding its own `catch` or `if … then … else` goes on a
+  line before.
+- `...rest` is a value like any other, as `xs[1..]` is. The compiler may
+  share its storage; no program can tell.
+
+Array patterns work in `match` too, which must cover every length, and
+`if let Circle(radius) = shape { … }` does something only when the shape
+matches. In a function's parameters and in `for`, only patterns that
+always match are allowed: `pairs.map((name, age) => …)` is, and
+`for Circle(r) in shapes` stays refused, as today, so no element is
+skipped unseen.
+
+## 2. A range is a value
 
 *From Kotlin, Ruby and Ada.*
 
-Ranges exist today in `for` and `match`, and nowhere else. *Proposed:*
+Ranges exist today in `for`, slices and `match`. *Proposed:*
 
 ```fastc
 if port in 1..=65535 { … }
 squares = (1..=10).map(it * it)
+for i in (0..10).reverse() { … }
 ```
 
-`in` replaces `0 < x and x < 10` and Python's chained comparison, and
-says which ends count. `map` and
-the others run the range as a loop: no array is made. Counting down is
-`.reverse()`, and steps are `.step(n)` with `n` positive, so a wrong sign
-can't make a loop that silently never runs.
+`in` replaces `1 <= port and port <= 65535` and Python's chained
+comparison, and says which ends count. `map` and the others run the range
+as a loop: no array is made.
 
-In a `match`, a limit with one end is written as a comparison, as in C#.
-An open range (`90..`) was considered and is harder to read:
+In a `match`, a limit with one end is a comparison, as in C#:
 
 ```fastc
 grade = match score {
@@ -99,7 +127,22 @@ grade = match score {
 }
 ```
 
-## 3. Start a map entry where it is used
+Rules, the first three as `for` behaves today:
+
+- Ranges are made of `int`. Floats stay refused: repeated steps round,
+  and the end is hit or missed by luck. A `byte` converts first.
+- A range whose start is past its end is empty.
+- `..=` reaches the largest `int` without overflowing.
+- `count()` that doesn't fit an `int` panics, as other arithmetic does.
+- `.step(n)` needs `n` above zero, and panics otherwise. Counting down is
+  `.reverse()`, so a wrong sign can't make a loop that never runs.
+- `in` asks whether the range *gives* that value, as it does for an
+  array: `4 in (1..=10).step(2)` is false.
+- Comparison patterns are for `int` first. An arm that can never run is
+  refused. Today that is so for `1` after `1`, but **not for `2..=5`
+  after `1..=10`**, which is accepted silently; this closes that too.
+
+## 3. Start a map entry where it is changed
 
 *From Swift's `dictionary[key, default: 0]`.*
 
@@ -113,9 +156,20 @@ totals[sale.region, default: 0] += sale.amount
 
 This replaces Python's `defaultdict`, `Counter` and `setdefault`, Java's
 `computeIfAbsent` and Rust's `entry` with one form, and any other kind of
-collecting works the same way. The default is visible where it matters,
-is evaluated only when the key is missing, and finds the key once instead
-of twice. Reading a missing key without a default still panics.
+collecting works the same way.
+
+Rules:
+
+- **It is written only where the entry is changed.** Reading keeps the
+  form it has, `counts.get(word) catch 0`. So nobody has to ask whether a
+  read inserts: `n = counts[word, default: 0]` is refused, with that help.
+- The order is as written: key, then the default if the key is missing,
+  then the rest of the line.
+- **The map changes last.** If anything on the line fails or panics, no
+  half-made entry is left behind.
+- If the line changes the same map elsewhere, the key is looked up again;
+  otherwise once. Nothing holds a place inside the map meanwhile.
+- `counts[word] += 1` on a missing key still panics.
 
 ## 4. Change something deep inside
 
@@ -129,8 +183,27 @@ moved = user with (city.zip: 2, city.name: "Male")
 # today: user with (city: user.city with (zip: 2, name: "Male"))
 ```
 
-`...` builds arrays and maps as it builds records: `[0, ...xs]`,
-`{...defaults, "port": 8080}`. The later entry wins, as written.
+Rules:
+
+- The changes are separate, not a sequence. The same field twice is
+  refused today; `city:` together with `city.zip:` is refused too.
+- Values are evaluated in the order written, and all see the original.
+- A path goes through records only, not optionals, arrays or maps.
+- Every step obeys the rules it would alone: visibility, `sealed`,
+  `writable:` and `Secret`. A path can't reach what `with` couldn't.
+
+### 4b. Spread, on its own
+
+A separate slice, since it allocates:
+
+```fastc
+all = [0, ...xs, 100]
+settings = {...defaults, "port": 8080}
+```
+
+- Parts are evaluated in the order written, then copied once.
+- In a map, a later entry wins and keeps the key's first place, as
+  `m[k] = v` does. The same key *written* twice stays refused.
 
 ## 5. Unfinished work the compiler knows about
 
@@ -144,21 +217,45 @@ fn refund(order: Order) -> Receipt fails PaymentError {
 }
 ```
 
-It fits any type, so the rest of the program is checked and can run.
-`fastc check` lists each one with the type it must have and the names in
-scope; reaching one panics with its line; **`fastc build --release`
-refuses a program that has any**. Today people write a wrong value to
-make the checker quiet, and nothing remembers it. This matters most when
-an agent writes the code: "finished" becomes something a tool can answer.
+`todo` is known to the compiler, not a library function. It never makes
+up a value: it ends the function, so it fits where any type is expected.
+Today people write a wrong value to quiet the checker, and nothing
+remembers it.
+
+| Command | What it does |
+| --- | --- |
+| `fastc check` | passes, and lists each one: its place, message and the type it stands for |
+| `fastc check --json-v1` | the same as `unfinished`, apart from errors |
+| `fastc run`, `fastc test` | work; reaching one panics with its message and line |
+| `fastc build` | **refuses**, listing them |
+| `fastc build --debug` | builds |
+
+The plain `fastc build` refuses, so nobody ships one by forgetting a
+flag. All of the project's own code counts, functions nobody calls
+included. An imported package with one is refused too, naming the package.
+
+This matters most when an agent writes the code: "finished" becomes
+something a tool can answer.
 
 ## Methods, not syntax
 
 `min`, `max`, `min_by`, `max_by`, `sum_by`, `group_by`, `zip`, `reverse`,
 `unique`, `chunks` and `flat_map` are missing from arrays, and are most of
-what a Python programmer notices. They need no design beyond three rules:
-an empty array's `max` is a `T?`; `zip` of different lengths panics
-instead of dropping the rest; and `group_by` is settled together with
-ADR 0064's `group_by` for tables.
+what a Python programmer notices.
+
+```fastc
+revenue = sales.filter(it.approved).sum_by(it.amount)
+```
+
+- An empty array's `max` is a `T?`. Of equal ones, `max_by` and `min_by`
+  give the first.
+- `zip` of different lengths panics instead of dropping the rest.
+- `group_by` and `unique` keep the order first met. `chunks(n)` needs `n`
+  above zero, and its last chunk may be shorter.
+- Sums are checked for overflow, as `sum()` is.
+- Steps join into one loop only under RI1's rule: when no program could
+  see a difference in effects, order or failures.
+- `group_by` is settled together with ADR 0064's `group_by` for tables.
 
 ## The ideas together
 
@@ -167,7 +264,7 @@ group, and an index and a length check for the arguments.
 
 ```fastc
 fn report(args: [str], sales: [Sale]) -> str {
-    [region, ...] = args catch return "usage: report REGION"
+    [region, ...] = args else return "usage: report REGION"
     mut by_rep: {str: int} = {}
     for s in sales.filter(it.region == region) {
         by_rep[s.rep, default: 0] += s.amount
@@ -183,8 +280,8 @@ fn report(args: [str], sales: [Sale]) -> str {
 }
 ```
 
-No nesting, no value that might be missing, and both ways out are on the
-line that causes them.
+No nesting, no value that might be missing, and each way out is on the
+line that causes it: `else` for the wrong shape, `catch` for no answer.
 
 ## Where the deeper lead is
 
@@ -208,7 +305,7 @@ Python, Go and Swift don't, and this ADR shouldn't delay them:
 | Tuples with field names | C#, Swift | a one-line `type` does it, with a name |
 | `count_by`, `defaultdict`, `Counter` | Python | idea 3 is one line for each |
 | Named loops for `break` | Java, Go | a function and `return` read better |
-| Narrowing by `if x != none` | Kotlin, TypeScript | idea 1, without rules about when it stops |
+| Narrowing by `if x != none` | Kotlin, TypeScript | `user = find(id) catch return` does it today, without rules about when it stops |
 | A pipe operator | F#, Elixir | `x.f().g()` is one already |
 | Macros, compile-time code | Rust, Zig | what a line means would depend on code elsewhere |
 | Operator overloading by any type | C++, Scala | hides cost and meaning |
@@ -221,42 +318,54 @@ Python, Go and Swift don't, and this ADR shouldn't delay them:
 | --- | --- |
 | Methods | no |
 | 3. Map defaults | no |
-| 1. Patterns with `catch` | no |
-| 2. Ranges as values | no |
-| 5. `todo` | a program with a function of that name |
-| 4. Deep `with`, spread | no |
+| 2. Ranges, comparison patterns | one with an arm that can never run |
+| 4. Deep `with` | no |
+| 1. Patterns with `else` | no |
+| 5. `todo` | one with a function of that name |
+| 4b. Spread | no |
 
 The four fixes agreed on 2026-12-26 come first, and idea 2 needs one of
 them: `in` must read its left side first.
 
 ## Exit
 
-- `bench/everyday/` holds 30 tasks chosen before anything is built, each
-  in Fastc and Python with equal output checked in the gate.
-- **Length,** never at the cost of reading: Fastc's program has no more tokens than Python's in at
-  least 24 of 30, imports left out.
-- **Mistakes:** each task has three planted mistakes. The compiler
-  refuses at least two of the three, and none gives a wrong answer
-  silently.
-- **Cost:** chains allocate no array between steps.
-- **Reading, the first gate:** before a form is built, at least five
-  programmers who don't know Fastc are shown it in a short program and say
-  what it does. If more than one gets it wrong, it is redesigned. Agents
-  may be asked too, but don't count in place of people.
-- A slice that moves none of these isn't built. Each follows the
-  [language change contract](../language-change-contract.md).
+A form ships when all four hold, each with its evidence recorded here:
 
-## Open questions
+1. **People read it right.** Before it is built, at least five programmers
+   who don't know Fastc see it in a short program and say what it does. If
+   more than one gets it wrong, it is redesigned. Agents may be asked too,
+   but don't count in place of people.
+2. **It catches mistakes.** `bench/everyday/` holds 30 tasks chosen before
+   anything is built, in Fastc and Python, with equal output checked in
+   the gate. Each has three planted mistakes. The compiler refuses at
+   least two, and none gives a wrong answer silently.
+3. **It costs nothing.** Speed and allocations equal the loop written by
+   hand, within the noise of the measurement.
+4. **It is simpler than Fastc without it:** fewer lines or less nesting in
+   the tasks that use it, and longer in none.
 
-1. `Circle(r) = load() catch …` where `load` can also fail: one handler
-   for both, or must the failure be handled first? A handler that names
-   its error (`catch e`) has no error to name when only the shape differs.
-2. Does `...rest` copy, as `xs[1..]` does, or borrow?
-3. `{str: [T]}` groups are never empty, but `max_by` can't know. Is that
-   worth a type?
-4. Does `catch` read well for a shape that doesn't match, or does `else`
-   (`[command, ...rest] = args else return usage()`), as Rust and Swift
-   write it? `catch` is one word for every "or else"; `else` may be
-   guessed more easily. The reading test decides.
-5. Is `default:` right, or would `counts[word] catch 0 += 1` stretch one
-   known word instead of adding another?
+Length against Python is recorded, not a target. A type, a currency or a
+rounding mode makes a program longer and better, and a rule that punished
+it would aim at the wrong thing.
+
+Each slice follows the [language change contract](../language-change-contract.md),
+with a golden for every rule above, refusals included.
+
+## Settled by the review
+
+| Question | Answer |
+| --- | --- |
+| `catch` or `else` for a shape? | `else`; `catch` keeps failure and absence |
+| One handler for failing and not matching? | No, one word for each |
+| Does `...rest` copy or borrow? | It is a value; storage is the compiler's business |
+| A type for groups that are never empty? | No, a new concept for one case |
+| `default:` or `catch 0`? | `default:`, and only where the entry is changed |
+
+## Still open
+
+Only people can answer these, in the reading test:
+
+1. Is `Circle(radius) = shape else continue` read as a test, or as an
+   assignment? If as an assignment, `let` in front (as `if let` has it)
+   is the first alternative to try.
+2. Is it clear that `...rest` may be empty?
