@@ -1,0 +1,8 @@
+fn main() {
+    print(1 + 2 * 3, 7 // 2, -7 // 2, -7 % 3)        # integer division and % are Euclidean
+    print(6 & 3 == 2, 1 << 4 + 1)                     # bitwise binds tighter than comparison
+    print(2 in [1, 2], 5 not in [1, 2])               # membership is a comparison
+    print(not 1 > 2 and 3 > 2 or false)
+    m = "x".to_int() catch -1                         # catch applies to all of its left side
+    print(m)
+}

@@ -1,0 +1,25 @@
+import std.memory
+import std.memory.{Block}
+
+fn fill(b: Block[int], v: int) -> Block[int] {
+    mut out = b                       # take the block, change it, give it back
+    for i in 0..out.count() {
+        out[i] = v * i
+    }
+    out
+}
+
+fn total(b: borrow Block[int]) -> int {
+    mut s = 0
+    for x in b {
+        s += x
+    }
+    s
+}
+
+fn main() {
+    b = memory.alloc(int, 5)          # 5 zeroed ints, owned by this function
+    c = fill(b, 10)                   # b is handed on: using it again is refused
+    print(total(c), memory.to_array(c))
+    memory.free(c)                    # every path must use the block up once
+}

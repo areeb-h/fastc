@@ -1,0 +1,29 @@
+type Shape = Circle(r: float) | Rect(w: float, h: float) | Dot
+
+fn area(s: Shape) -> float {
+    match s {
+        Circle(r) => 3.14159 * r * r
+        Rect(w, h) => w * h
+        Dot => 0.0
+    }
+}
+
+fn size(n: int) -> str {
+    match n {
+        0 => "none"
+        1 | 2 => "a couple"
+        3..=9 => "a few"
+        x if x < 0 => "negative"
+        _ => "many"
+    }
+}
+
+fn main() {
+    shapes = [Circle(r: 1.0), Rect(w: 2.0, h: 3.0), Dot]
+    for s in shapes {
+        print(s, area(s))
+    }
+    for n in [0, 2, 5, -1, 40] {
+        print(n, size(n))
+    }
+}

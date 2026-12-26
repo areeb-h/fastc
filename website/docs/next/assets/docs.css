@@ -329,25 +329,28 @@ details.recipe-src[open] summary{margin-bottom:8px}
   .mtoc{display:block}
 }
 @media (max-width:900px){
-  .side-btn{display:inline-grid}
+  .side-btn{display:inline-grid;min-width:44px;min-height:44px}
   .layout{grid-template-columns:minmax(0,1fr)}
-  .sidebar{position:fixed;top:var(--head-h);left:0;bottom:0;height:auto;width:min(320px,86vw);z-index:60;background:var(--bg);transform:translateX(-102%);transition:transform .22s ease;border-right:1px solid var(--line-strong);visibility:hidden}
+  .sidebar{position:fixed;top:var(--head-h);left:0;bottom:0;height:auto;width:min(320px,86vw);z-index:60;background:var(--bg);transform:translateX(-102%);transition:transform .22s ease;border-right:1px solid var(--line-strong);visibility:hidden;-webkit-overflow-scrolling:touch}
+  .sidebar a{min-height:40px;display:flex;align-items:center}
   body.side-open .sidebar{transform:none;visibility:visible}
   .scrim{display:block;position:fixed;inset:var(--head-h) 0 0 0;z-index:55;background:rgb(0 0 0/.45)}
   .scrim[hidden]{display:none}
   .dh-links a:not(.gh){display:none}
   .search-btn{flex:1 1 auto}
-  .content{padding-top:20px}
+  .content{padding-top:20px;min-width:0}
 }
 @media (max-width:620px){
+  html,body{overflow-x:clip}
   .dh-row{padding:0 10px;gap:6px}
   .brand-docs{display:none}
   .search-ph,.kbd-hint{display:none}
-  .search-btn{flex:0 0 38px;width:38px;padding:0;justify-content:center;margin-left:auto}
+  .search-btn{flex:0 0 40px;width:40px;height:40px;padding:0;justify-content:center;margin-left:auto}
   .dh-links{display:none}
   .doc-head h1{font-size:28px}
   .pager{grid-template-columns:1fr}
-  .code pre{font-size:12.5px}
+  .code pre,pre.sig{font-size:12.5px;-webkit-overflow-scrolling:touch}
+  .table-wrap{-webkit-overflow-scrolling:touch}
   .search{padding:8px}
   .search-box{max-height:92vh}
   .anchor{display:none}

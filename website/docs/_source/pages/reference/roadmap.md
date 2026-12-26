@@ -3,7 +3,7 @@ title: Roadmap
 description: Proposals and planned work. Nothing on this page exists in the shipped compiler.
 ---
 :::danger Not shipped
-Everything on this page is a proposal or planned work. None of it works in fastc 0.2.14: don't write this syntax, and don't expect these APIs. The rest of these docs describe only what ships.
+Everything on this page is a proposal or planned work. None of it works in fastc {VERSION}: don't write this syntax, and don't expect these APIs. The rest of these docs describe only what ships.
 :::
 
 New features are on hold while what already ships is made stable: fixes, reviews, tests and documentation come first.

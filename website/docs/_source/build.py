@@ -124,7 +124,7 @@ def make_nav(releases: list[str]) -> None:
             ("getting-started/projects", "Projects and fastc.toml"),
             ("getting-started/tour", "A tour in ten programs"),
         ]),
-        ("Language", [
+        ("Language basics", [
             ("language/basics", "Basics"),
             ("language/types", "Values and types"),
             ("language/strings", "Strings and bytes"),
@@ -133,20 +133,20 @@ def make_nav(releases: list[str]) -> None:
             ("language/sum-types", "Sum types and match"),
             ("language/errors", "Errors, optionals and catch"),
             ("language/functions", "Functions and lambdas"),
+            ("language/modules", "Modules and imports"),
+        ]),
+        ("Advanced language", [
             ("language/generics", "Generics"),
             ("language/interfaces", "Interfaces and operators"),
-            ("language/modules", "Modules and imports"),
-            ("language/tests", "Tests"),
-            ("language/type-clauses", "Sealed, opaque and JSON views"),
-            ("language/output", "Output and panics"),
+            ("language/tests", "Tests and property tests"),
             ("language/ownership", "Ownership and memory"),
             ("language/systems", "Blocks, layouts and bytes"),
+            ("language/type-clauses", "Sealed, opaque and JSON views"),
             ("language/sql", "SQL and databases"),
             ("language/c-interop", "Calling C"),
             ("language/views", "Declarative views"),
+            ("language/output", "Output and panics"),
         ]),
-        ("Standard library", std_nav()),
-        ("Built-in types", builtin_nav()),
         ("Guides", [
             ("guides/http", "HTTP servers and route tests"),
             ("guides/json", "Working with JSON"),
@@ -159,13 +159,15 @@ def make_nav(releases: list[str]) -> None:
             ("guides/performance", "Performance"),
             ("guides/recipes", "Recipe catalog"),
         ]),
-        ("Tooling", [
+        ("Standard library", std_nav()),
+        ("Built-in types", builtin_nav()),
+        ("Tooling & AI agents", [
+            ("tools/agents", "AI agents"),
             ("tools/cli", "Command reference"),
             ("tools/diagnostics", "Diagnostics and --json-v1"),
+            ("tools/editors", "Editor support (VS Code)"),
             ("tools/explain", "Inspecting the compiler"),
             ("tools/symbols-docs", "Symbols and API discovery"),
-            ("tools/editors", "Editor support"),
-            ("tools/agents", "AI agents"),
             ("tools/packages", "Packages"),
             ("tools/environment", "Environment variables"),
         ]),
@@ -1528,7 +1530,7 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
         edit = ""
     versions_json = json.dumps([{k: v for k, v in x.items()} for x in versions], separators=(",", ":"))
     desc = page.description or f"Fastc {SHOWN} documentation: {page.title}."
-    body = page.body.replace("{ROOT}", root)
+    body = page.body.replace("{ROOT}", root).replace("{VERSION}", SHOWN)
     title = f"{page.title} — Fastc {SHOWN} docs" if page.id != "index" else f"Fastc {SHOWN} documentation"
     canonical = f"{SITE}/docs/{DIR}/{page_url(page.id)}"
     return f"""<!doctype html>

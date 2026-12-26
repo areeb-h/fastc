@@ -1,0 +1,13 @@
+# docs: run | Events with checked holes; under `serve` each line also gets request and trace IDs.
+import std.log
+
+type Account(id: int, owner: str)
+
+fn main() {
+    a = Account(id: 42, owner: "ada")
+    id = a.id
+    log.info("charging account {id}", event: "payment.charge")
+    log.debug("not shown at the default level")
+    log.warn("balance low for {a.owner}", event: "payment.low")
+    print("done")
+}
