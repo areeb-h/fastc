@@ -290,53 +290,142 @@ fn json_kind(t: &Ty) -> &'static str {
     }
 }
 
-/// The types whose fields `h`, checked as `v`, is read out of, the nearest
-/// first, through an index, a slice, `?` and `catch` too: each gives what
-/// it read as it is. Where the path starts at a value written there, a
-/// branch, an array's item or a `with`'s base, it goes on through that.
+/// The types whose fields `h`, checked as `v`, is read out of, through an
+/// index, a slice, `?` and `catch` too: each gives what it read as it is.
+/// Where the path starts at a value written there, a branch, an array's
+/// item or a record's field, it goes on through the part it takes.
 /// `s.reveal()` is a field when checked, but a named step (ADR 0063) as
 /// written, so it ends the path, as any call does.
 fn read_through(h: &Expr, v: &HExpr) -> Vec<Ty> {
     let mut types = Vec::new();
-    let (mut written, mut at) = (h, v);
-    // The item of a tuple written there that the path takes.
-    let mut item = None;
+    read_from(h, v, Vec::new(), &mut types);
+    types
+}
+
+/// A step a path takes out of the value before it.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Field(usize),
+    /// Any item: which one an index names is known when it runs.
+    Item,
+}
+
+/// `read_through` of `h`, of which only the part `path` names, its last
+/// step first, is used.
+fn read_from<'e>(mut h: &'e Expr, mut v: &'e HExpr, mut path: Vec<Step>, types: &mut Vec<Ty>) {
     loop {
-        let next: (&Expr, &HExpr) = match (&written.kind, &at.kind) {
-            (_, HExprKind::Some(inner)) => (written, inner),
+        let next: (&Expr, &HExpr) = match (&h.kind, &v.kind) {
+            (_, HExprKind::Some(inner)) => (h, inner),
             (ExprKind::Field { base: from, .. }, HExprKind::Field(base, i)) => {
                 types.push(base.ty.clone());
-                item = Some(*i);
+                path.push(Step::Field(*i));
                 (from, base)
             }
+            (ExprKind::Index(from, _), HExprKind::Index { arr: base, .. } | HExprKind::Key { map: base, .. }) => {
+                path.push(Step::Item);
+                (from, base)
+            }
+            (ExprKind::Try(from), HExprKind::Try(base)) => (from, base),
             (ExprKind::Catch { value: from, .. }, HExprKind::Catch { value: base, .. }) => {
-                types.extend(given(written, at).into_iter().flat_map(|(h, v)| read_through(h, v)));
+                for (h, v) in given(h, v) {
+                    read_from(h, v, path.clone(), types);
+                }
                 (from, base)
             }
-            (ExprKind::Index(from, _), HExprKind::Index { arr: base, .. } | HExprKind::Key { map: base, .. })
-            | (ExprKind::Try(from), HExprKind::Try(base)) => (from, base),
             (ExprKind::Index(from, _) | ExprKind::Slice { base: from, .. }, HExprKind::Builtin(_, args)) if !args.is_empty() => (from, &args[0]),
-            (ExprKind::With { base: from, fields }, HExprKind::Record { spread: Some(base), fields: values }) => {
-                types.extend(fields.iter().zip(values).flat_map(|((.., h), (_, v))| read_through(h, v)));
-                (from, base)
-            }
             (ExprKind::Str(_), HExprKind::Interp(_)) => {
-                types.extend(holes(written, at).into_iter().flat_map(|(h, v)| read_through(h, v)));
-                return types;
+                for (h, v) in holes(h, v) {
+                    read_from(h, v, Vec::new(), types);
+                }
+                return;
             }
-            (ExprKind::Tuple(hs), HExprKind::Tuple(vs)) if item.is_some_and(|i| i < hs.len()) => {
-                let i = item.unwrap_or(0);
-                (&hs[i], &vs[i])
+            (ExprKind::IfElse(..) | ExprKind::Match { .. }, _) => {
+                for (h, v) in given(h, v) {
+                    read_from(h, v, path.clone(), types);
+                }
+                return;
+            }
+            (ExprKind::Map(hs), HExprKind::Map(vs)) if path.last() == Some(&Step::Item) => {
+                path.pop();
+                for ((_, h), (_, v)) in hs.iter().zip(vs) {
+                    read_from(h, v, path.clone(), types);
+                }
+                return;
+            }
+            (ExprKind::Array(_), HExprKind::Array(_)) if path.last() == Some(&Step::Item) => {
+                path.pop();
+                for (h, v) in given(h, v) {
+                    read_from(h, v, path.clone(), types);
+                }
+                return;
             }
             _ => {
-                types.extend(given(written, at).into_iter().flat_map(|(h, v)| read_through(h, v)));
-                return types;
+                let Some(b) = built(h, v) else {
+                    for (h, v) in given(h, v) {
+                        read_from(h, v, Vec::new(), types);
+                    }
+                    return;
+                };
+                let taken = match path.last() {
+                    Some(Step::Field(i)) => b.fields.iter().find(|(k, ..)| k == i),
+                    _ => None,
+                };
+                if let Some(&(_, h, v)) = taken {
+                    path.pop();
+                    read_from(h, v, path, types);
+                    return;
+                }
+                if path.is_empty() {
+                    for (_, h, v) in b.fields {
+                        read_from(h, v, Vec::new(), types);
+                    }
+                }
+                let Some((from, base)) = b.base else { return };
+                if base.ty != v.ty {
+                    // Its fields are read by name into another type's.
+                    types.push(base.ty.clone());
+                    path.clear();
+                }
+                (from, base)
             }
         };
-        if !matches!(written.kind, ExprKind::Field { .. }) && !matches!(at.kind, HExprKind::Some(_)) {
-            item = None;
+        (h, v) = next;
+    }
+}
+
+/// A record, a variant or a tuple built where it is written: the fields
+/// given, by index, and the record the rest come from.
+struct Built<'e> {
+    fields: Vec<(usize, &'e Expr, &'e HExpr)>,
+    base: Option<(&'e Expr, &'e HExpr)>,
+}
+
+fn built<'e>(h: &'e Expr, v: &'e HExpr) -> Option<Built<'e>> {
+    fn pair<'e>(written: impl Iterator<Item = &'e Expr>, fields: &'e [(usize, HExpr)]) -> Vec<(usize, &'e Expr, &'e HExpr)> {
+        // Defaults and what a spread gives come after the fields written.
+        written.zip(fields).map(|(h, (i, v))| (*i, h, v)).collect()
+    }
+    let (fields, spread) = match &v.kind {
+        HExprKind::Tuple(vs) => {
+            let ExprKind::Tuple(hs) = &h.kind else { return None };
+            return Some(Built { fields: hs.iter().zip(vs).enumerate().map(|(i, (h, v))| (i, h, v)).collect(), base: None });
         }
-        (written, at) = next;
+        HExprKind::Record { spread, fields } => (fields, spread.as_deref()),
+        HExprKind::Variant { fields, .. } => (fields, None),
+        HExprKind::Inline { binds, body, .. } => match (&binds[..], &body.kind) {
+            ([(_, from)], HExprKind::Record { spread: None, fields }) => (fields, Some(from)),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    match &h.kind {
+        ExprKind::With { base, fields: given } => Some(Built { fields: pair(given.iter().map(|(.., x)| x), fields), base: spread.map(|b| (&**base, b)) }),
+        ExprKind::Call { args, .. } => {
+            let from = args.first().filter(|a| a.spread).map(|a| &a.value);
+            Some(Built { fields: pair(args.iter().filter(|a| !a.spread).map(|a| &a.value), fields), base: from.zip(spread) })
+        }
+        ExprKind::Method { args, named, .. } if spread.is_none() => Some(Built { fields: pair(args.iter().chain(named.iter().map(|(.., x)| x)), fields), base: None }),
+        _ => None,
     }
 }
 

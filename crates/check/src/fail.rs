@@ -236,6 +236,9 @@ impl Checker<'_> {
             _ => expected.map(|t| Ty::Opt(Box::new(t.clone()))),
         };
         let v = self.expr_any(cx, value, want.as_ref());
+        if asserted {
+            cx.fails_secret = self.assert_touches_secret(cx, &v);
+        }
         self.check_caught_statement(cx, value, &v.ty);
         let (ok, err) = match &v.ty {
             Ty::Error => (Ty::Error, None),

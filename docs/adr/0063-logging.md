@@ -636,7 +636,9 @@ only a field, `panic(p.value)` (golden `err_panic_message_log`).
 An index, a slice, `?` and `catch` give what they read as it is, so the
 rule follows them, and it looks into the branches of an `if` and a
 `match` and the items of an array, a tuple and a map written there,
-also where a path starts at one (`[p.value][0]`), and through a `with`
-to its base and the fields it gives (golden `err_panic_message_through`). A value computed from a field,
-`p.value.upper()`, a call's result and a name are the program's own and
+also where a path starts at one (`[p.value][0]`), and at the fields of a
+record or a variant built there, by its name or by `with` (golden
+`err_panic_message_through`). A value computed from a field,
+`p.value.upper()`, a function call's result and a name are the program's
+own and
 are shown, as in a log line.

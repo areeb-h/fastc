@@ -84,7 +84,7 @@ impl Gen<'_> {
             t.used = true;
             (t.depth, t.frames, t.errs.clone(), t.ty.clone(), t.result.clone(), t.label.clone())
         };
-        let e = self.held_err(err, from, &errs);
+        let e = self.held_err(err, from, &errs, frames);
         self.release_frames_from(frames);
         self.release_scopes_from(depth);
         self.line(if start { "fc_trace_start(FC_LOC);" } else { "fc_trace_push(FC_LOC);" });

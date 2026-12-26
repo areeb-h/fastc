@@ -22,6 +22,7 @@ mod interface;
 mod transaction;
 
 pub use fragment::{parse_fragment, Fragment};
+pub use test_decl::ERROR as ASSERT_ERROR;
 
 pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
     let (prog, modules, mut diags) = parse_module(src);

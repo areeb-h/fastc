@@ -192,6 +192,22 @@ static void test_secret_zeroization(void) {
         CHECK(spy.dirty_frees == 0);
         fc_rt_al = saved;
     }
+    /* A string shown inside a container too. */
+    spy = (SecretSpy){ .parent = fc_heap };
+    fc_rt_al = (FcAlloc){ secret_spy_fn, &spy };
+    FcType strs = { .kind = FC_T_ARR, .elem = &fc_t_str, .drop = true };
+    FcArr *keys = fc_arr_new(&fc_t_str, 1);
+    ((FcStr **)keys->data)[0] = fc_str_retain(key);
+    keys->len = 1;
+    FcBuf listed = { 0 };
+    fc_fmt(&listed, &strs, &keys, NULL);
+    CHECK(listed.secret);
+    FcStr *list = fc_buf_finish(&listed);
+    CHECK(list->len == 20 && fc_secret_str_is_tracked(list));
+    fc_str_release(list);
+    CHECK(spy.dirty_frees == 0);
+    fc_arr_release(keys);
+    fc_rt_al = saved;
     fc_str_release(plain);
     fc_str_release(key);
     CHECK(fc_secret_live() == 0);

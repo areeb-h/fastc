@@ -6,6 +6,8 @@ type Bad(why: str)
 
 type Item(value: str, n: int)
 type Held(i: Item) without(Log)
+type Pass(value: str)
+type Choice = Shown(text: str) | Hidden
 
 fn pw() -> Pw = Pw("hunter2", ["hunter3"], {"a": "hunter5"}, "hunter4")
 
@@ -46,7 +48,14 @@ fn main() {
         18 => panic("{h.i with (n: 2)}")
         19 => panic("{Item("", 1) with (value: p.value)}")
         20 => panic("{"{p.value}!"[0..2]}")
-        21 => panic("{(1, p.value).0} {[1, 2][0]} {(if c then "a" else "b")[0..1]}")
+        21 => panic("{Item(p.value, 1)}")
+        22 => panic("{Item(n: 1, value: p.value).value}")
+        23 => panic("{Shown(p.value)}")
+        24 => panic("{[(p.value, 1)][0].0}")
+        25 => panic("{Pass(...p).value}")
+        # Only the part read counts.
+        26 => panic("{Item(p.value, 1).n} {[(p.value, 1)][0].1} {(Item("", 1) with (value: p.value)).n}")
+        27 => panic("{(1, p.value).0} {[1, 2][0]} {(if c then "a" else "b")[0..1]}")
         _ => {}
     }
     v = p.xs[0]

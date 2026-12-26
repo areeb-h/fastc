@@ -225,6 +225,7 @@ static void fmt_float(FcBuf *b, f64 x, int prec) {
 }
 
 static void fmt_repr_str(FcBuf *b, const FcStr *s) {
+    if (fc_secret_any_live() && fc_secret_str_is_tracked(s)) fc_buf_seal(b);
     add_char(b, '"');
     for (usize i = 0; i < s->len; i++) {
         char c = s->ptr[i];

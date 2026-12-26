@@ -458,7 +458,13 @@ impl Checker<'_> {
             cx.must_fail = Some(call.span);
         }
         let v = self.expr(cx, value, None);
-        if let (Ty::Errs(members), true) = (&v.ty, self.unshown(&v.ty)) {
+        // The error of a call given a secret may hold it: its type is named.
+        let secret = cx.fails_secret && !must_fail && matches!(&value.kind, ExprKind::Name(n) if n == fastc_syntax::parser::ASSERT_ERROR);
+        let unseen = |c: &Self, t: &Ty| match secret && !c.unshown(t) {
+            true => format!("a value of type {}, made from a secret, which can't be shown", t.name()),
+            false => format!("a value of type {}, which can't be shown", t.name()),
+        };
+        if let (Ty::Errs(members), true) = (&v.ty, secret || self.unshown(&v.ty)) {
             // One of several errors: each is shown, or named by its type,
             // on its own.
             let members = members.clone();
@@ -466,8 +472,8 @@ impl Checker<'_> {
             for (k, member) in members.iter().enumerate() {
                 let id = self.declare(cx, "_shown", value.span, member.clone(), LocalKind::Pattern, false);
                 cx.locals[id].used = true;
-                let body = if self.unshown(member) {
-                    HExprKind::Str(format!("a value of type {}, which can't be shown", member.name()).into())
+                let body = if secret || self.unshown(member) {
+                    HExprKind::Str(unseen(self, member).into())
                 } else {
                     HExprKind::Interp(vec![HPiece::Hole(HExpr { kind: HExprKind::Local(id), ty: member.clone() }, None)])
                 };
@@ -477,10 +483,10 @@ impl Checker<'_> {
         }
         let instead = if v.ty == Ty::Unit {
             "nothing".to_string()
-        } else if self.unshown(&v.ty) {
+        } else if secret || self.unshown(&v.ty) {
             // A panic's report is an operational diagnostic: what isn't
             // `Log` is named by its type, never written out.
-            format!("a value of type {}, which can't be shown", v.ty.name())
+            unseen(self, &v.ty)
         } else if must_fail && self.assert_touches_secret(cx, &v) {
             crate::log::NO_SECRET.to_string()
         } else {

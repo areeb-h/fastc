@@ -729,10 +729,22 @@ fn a_failed_assert_shows_neither_side_of_a_secret_comparison() {
         ("ne", "assert guess != s.reveal()"),
         ("ne_flipped", "assert s.reveal() != guess"),
         ("fails", "assert load(s) fails"),
+        ("other_error", "assert check(s, 1) fails Late"),
+        ("one_error", "assert one(s) fails Bad(\"no\")"),
     ] {
         let src = d.join(format!("{name}.fc"));
         std::fs::write(&src, format!(r#"import std.secret.{{Secret}}
 type Bad(why: str)
+type Late(why: str)
+fn check(s: Secret[str], n: int) -> int fails Bad | Late {{
+    if n == 1 {{ fail Bad(s.reveal()) }}
+    if n == 2 {{ fail Late(s.reveal()) }}
+    n
+}}
+fn one(s: Secret[str]) -> int fails Bad {{
+    if s.reveal() != "" {{ fail Bad(s.reveal()) }}
+    1
+}}
 fn load(s: Secret[str]) -> str fails Bad {{
     if s.reveal() == "" {{ fail Bad("empty") }}
     s.reveal()
@@ -747,6 +759,6 @@ fn main() {{
         let out = fastc(&["run", src.to_str().unwrap()], &d);
         let err = text(&out.stderr);
         assert_eq!(out.status.code(), Some(101), "{name}: {err}");
-        assert!(err.contains("a secret value, which can't be shown") && !err.contains("hunter2"), "{name}: {err}");
+        assert!(err.contains(if name.ends_with("error") { "a value of type Bad, made from a secret" } else { "a secret value, which can't be shown" }) && !err.contains("hunter2"), "{name}: {err}");
     }
 }

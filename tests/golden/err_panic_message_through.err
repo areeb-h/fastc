@@ -42,4 +42,14 @@ error: `Item("", 1) with (value: p.value)` is read out of Pw, which isn't writte
 help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = Item("", 1) with (value: p.value)`, then write `{value}`
 error: `"{p.value}!"[0..2]` is read out of Pw, which isn't written in logs
 help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = "{p.value}!"[0..2]`, then write `{value}`
+error: `Item(p.value, 1)` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = Item(p.value, 1)`, then write `{value}`
+error: `Item(n: 1, value: p.value).value` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = Item(n: 1, value: p.value).value`, then write `{value}`
+error: `Shown(p.value)` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = Shown(p.value)`, then write `{value}`
+error: `[(p.value, 1)][0].0` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = [(p.value, 1)][0].0`, then write `{value}`
+error: `Pass(...p).value` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = Pass(...p).value`, then write `{value}`
 (no other errors)
