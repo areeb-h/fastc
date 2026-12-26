@@ -137,8 +137,9 @@ Treat as hostile, and bound in size, depth and count:
   program with every record, sum, tuple, optional and error set wiped as a
   `Secret` is (`FASTC_FORCE_SECRET`), so a feature is tested with secrets
   before anyone combines them. It finds a value wiped too early, not one
-  never wiped: `crates/cli/tests/secret_zeroization.rs` looks for those, in
-  the cases it lists.
+  never wiped. `crates/cli/tests/secret_zeroization.rs` checks that some
+  wipes are in the generated C; no test yet checks that every value is
+  wiped, so a change to that code needs a review that does.
 - `.github/workflows/nightly.yml` runs on `main` every night: `std.par`
   under ThreadSanitizer, random programs compared between GCC, Clang,
   sanitizers, the research lowerings and WebAssembly
