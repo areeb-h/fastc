@@ -94,6 +94,19 @@
       "headers": [
         {
           "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        }
+      ]
+    },
+    {
+      "source": "/site.:hash([0-9a-f]{12}).:ext(css|js)",
+      "headers": [
+        {
+          "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
         },
         {

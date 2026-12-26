@@ -96,9 +96,9 @@ p code,li>code,h3 code,dd code,td code,.feature p code,q code,.note code{color:v
 .head-actions{display:flex;align-items:center;gap:6px}
 .gh{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--muted);text-decoration:none;padding:7px 10px;border-radius:8px}
 .gh:hover{color:var(--ink);background:var(--tint-2)}
-.theme-btn{display:inline-grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--line-strong);border-radius:9px;background:var(--tint-1);color:var(--muted);cursor:pointer;transition:color .15s,background .15s,border-color .15s}
+.theme-btn{display:inline-grid;place-items:center;width:36px;height:36px;flex:0 0 36px;padding:0;border:1px solid var(--line-strong);border-radius:9px;background:var(--tint-1);color:var(--muted);cursor:pointer;transition:color .15s,background .15s,border-color .15s}
 .theme-btn:hover{color:var(--ink);background:var(--tint-3);border-color:var(--line-hover)}
-.theme-btn svg{width:16px;height:16px}
+.theme-btn svg{width:16px;height:16px;max-width:16px;max-height:16px}
 .theme-btn .ti{display:none}
 :root:not([data-theme]) .theme-btn .ti-auto,:root[data-theme="light"] .theme-btn .ti-light,:root[data-theme="dark"] .theme-btn .ti-dark{display:block}
 
@@ -651,15 +651,18 @@ footer{margin-top:110px;border-top:1px solid var(--line);background:var(--surfac
   .turn{grid-template-columns:1fr;gap:10px}
   .cta{padding:48px 22px;margin-top:84px}
   .gh span{display:none}
+  .head-actions .gh{justify-content:center;width:36px;height:36px;flex:0 0 36px;padding:0}
+  .head-actions .menu-btn{width:36px;height:36px;flex:0 0 36px;margin-left:0;border-radius:9px}
+  .head-actions .menu-btn span{left:8px;top:16px}
   .foot{grid-template-columns:1fr 1fr}
   .window-head{height:auto;min-height:42px;flex-wrap:wrap;gap:6px 8px;padding:6px 8px 6px 12px}
   .window-head .tabs{scrollbar-width:none}
   .window-head .tabs::-webkit-scrollbar{display:none}
   .window-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   p code,li>code,td code{padding:0 4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
-  .badge{display:inline-flex;align-items:flex-start;gap:8px;font-size:12.5px;text-align:left;max-width:100%;flex-wrap:nowrap;border-radius:14px;padding:8px 12px;line-height:1.45}
+  .badge{display:inline-flex;align-items:center;gap:7px;font-size:12px;text-align:left;max-width:100%;flex-wrap:nowrap;border-radius:999px;padding:5px 9px 5px 5px;line-height:1.4}
   .badge>span{color:var(--muted);min-width:0}
-  .badge i{flex-shrink:0;margin-top:1px}
+  .badge i{flex-shrink:0}
   pre{font-size:12.5px;padding:16px;-webkit-overflow-scrolling:touch}
   th,td{padding:10px 14px}
   summary{padding:15px 18px}

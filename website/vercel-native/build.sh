@@ -24,15 +24,22 @@ cp ../index.html ../versions.html ../site.css ../site.js public/
 for page in index.html versions.html site.css site.js; do
  test -s "public/$page"
 done
-# Content hashes in the stylesheet and script URLs, which vercel.json
-# serves with a year's cache: a page never meets a stale copy.
+# Use fingerprinted filenames, not query strings, for immutable caching.
+# Retain the unhashed aliases for older pages, but require revalidation.
 css_v="$(sha256sum public/site.css | cut -c1-12)"
 js_v="$(sha256sum public/site.js | cut -c1-12)"
+css_asset="site.$css_v.css"
+js_asset="site.$js_v.js"
+cp public/site.css "public/$css_asset"
+cp public/site.js "public/$js_asset"
 for page in public/index.html public/versions.html; do
- sed -i -e "s#href=\"site.css\"#href=\"site.css?v=$css_v\"#" -e "s#src=\"site.js\"#src=\"site.js?v=$js_v\"#" "$page"
- grep -q "site.css?v=$css_v" "$page"
- grep -q "site.js?v=$js_v" "$page"
+ sed -i -e "s#href=\"site.css\"#href=\"$css_asset\"#" -e "s#src=\"site.js\"#src=\"$js_asset\"#" "$page"
+ grep -qF "href=\"$css_asset\"" "$page"
+ grep -qF "src=\"$js_asset\"" "$page"
+ ! grep -qE '(href="site\.css"|src="site\.js")' "$page" || exit 1
 done
+test "$(sha256sum "public/$css_asset" | cut -c1-12)" = "$css_v"
+test "$(sha256sum "public/$js_asset" | cut -c1-12)" = "$js_v"
 grep -q 'id="v0-2-7"' public/versions.html
 # Machine-readable entry points for AI agents and crawlers. The
 # release-pinned files come from website/agent-resources.sh.
