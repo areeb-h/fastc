@@ -1,5 +1,5 @@
-# A module's function, written `m.f`, isn't a value (ADR 0008, ADR 0113):
-# a lambda calls it instead.
+# A module's function, written `m.f`, is a value of all its parameters, one
+# with a default included (ADR 0133); a lambda leaves those out.
 import modlib.geometry
 
 fn main() {

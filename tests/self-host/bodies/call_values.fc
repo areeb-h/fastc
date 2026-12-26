@@ -46,3 +46,9 @@ fn main() {
     print(good(R(run: double, runs: [double])))
     wrong()
 }
+
+fn pi() -> float = 3.14
+
+fn half() -> float = pi / 2.0
+
+fn sum(p: fn() -> int) -> int = 1 + p

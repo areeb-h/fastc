@@ -2069,13 +2069,12 @@ fn arith_op(
         report(b, s, e, "arrays don't support `+`", "add elements with `xs.push(x)`")
         return -1
     }
-    help = if kind(
-        t,
-        l
-    ) == KOpt or kind(
-        t,
-        r
-    ) == KOpt then "it may be `none`: use `?`, `catch`, `if let` or `match`" else ""
+    mut help = ""
+    if kind(t, l) == KOpt or kind(t, r) == KOpt {
+        help = "it may be `none`: use `?`, `catch`, `if let` or `match`"
+    } else if gives_value(t, l) or gives_value(t, r) {
+        help = "a function is called for its value: `f()`"
+    }
     report(b, s, e, "`{sym}` doesn't work on {name(t, l)} and {name(t, r)}", help)
     -1
 }
@@ -7337,6 +7336,9 @@ fn fn_params(t: Types, ty: int) -> [int] {
 }
 
 fn fn_ret(t: Types, ty: int) -> int = kid(t, ty, t.nodes[ty].count - 1)
+
+# Is `ty` a function that takes nothing?
+fn gives_value(t: Types, ty: int) -> bool = kind(t, ty) == KFn and fn_params(t, ty).count() == 0
 
 # hir.rs's `is_specialized_fn`: a function type whose arguments are
 # specialized at each call, one that doesn't fail.

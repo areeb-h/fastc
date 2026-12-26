@@ -577,7 +577,13 @@ impl Checker<'_> {
                 return None;
             }
             _ => {
-                let help = if matches!(l, Ty::Opt(_)) || matches!(r, Ty::Opt(_)) { "it may be `none`: use `?`, `catch`, `if let` or `match`" } else { "" };
+                let help = if matches!(l, Ty::Opt(_)) || matches!(r, Ty::Opt(_)) {
+                    "it may be `none`: use `?`, `catch`, `if let` or `match`"
+                } else if [l, r].iter().any(|t| matches!(t, Ty::Fn(ps, _) if ps.is_empty())) {
+                    "a function is called for its value: `f()`"
+                } else {
+                    ""
+                };
                 self.err(span, format!("`{sym}` doesn't work on {} and {}", l.name(), r.name()), help);
                 return None;
             }
