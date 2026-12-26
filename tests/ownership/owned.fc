@@ -1,0 +1,32 @@
+# Owned parameters (ADR 0067, O7): a function that changes its own copy of a
+# parameter takes the caller's count; every other parameter stays borrowed.
+type Bag(items: [int], name: str)
+
+fn add(b: Bag, x: int) -> Bag {
+    mut t = b
+    t.items.push(x)
+    return t
+}
+
+fn same(b: Bag) -> Bag {
+    return b
+}
+
+fn twice(b: Bag) -> int {
+    mut t = b
+    t.items.push(1)
+    return t.items.count() + b.items.count()
+}
+
+fn size(b: borrow Bag) -> int {
+    return b.items.count()
+}
+
+fn main() {
+    mut b = Bag(items: [1].repeat(2), name: "b".repeat(2))
+    for i in 0..3 {
+        b = add(b, i)
+    }
+    c = add(b, 9)
+    print(size(b), size(c), size(same(c)), twice(c))
+}

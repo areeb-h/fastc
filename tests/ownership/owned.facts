@@ -1,0 +1,26 @@
+fn add
+  param b: returned, mutated
+  b: param; escapes: returned at line 8; aliases t; mutated; uses 6 last
+  t: owned; escapes: returned at line 8; aliases b; mutated; uses 7, 8 last
+  last use line 6 of b: proven, `b` isn't used again
+  last use line 8 of t: proven, `t` isn't used again
+fn same
+  param b: returned
+  b: param; escapes: returned at line 12; uses 12 last
+  last use line 12 of b: not moved, `b` is a parameter: the caller owns it
+fn twice
+  param b: read, mutated
+  b: param; aliases t; mutated; uses 16, 18 last
+  t: owned; aliases b; mutated; uses 17, 18 last
+  last use line 18 of t: proven, `t` isn't used again
+  last use line 18 of b: not moved, `b` is a parameter: the caller owns it
+fn size
+  param b: read (borrow)
+  b: param; uses 22 last
+  last use line 22 of b: not moved, `b` is a parameter: the caller owns it
+fn main
+  b: owned; aliases c; mutated; uses 28 last, 30, 31 last
+  c: owned; aliases b; mutated; uses 31, 31, 31 last
+  last use line 28 of b: proven, `b` isn't used again
+  last use line 31 of b: proven, `b` isn't used again
+  last use line 31 of c: not moved, `c` occurs more than once in the statement, or in the one holding it

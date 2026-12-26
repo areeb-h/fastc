@@ -7,6 +7,6 @@ fn main
   xs: owned; aliases c; uses 11, 13, 14 last
   c: owned; aliases xs; uses 14 last
   s: owned; uses 13 last
-  last use line 13 of s: not moved, `s` isn't a string, array or map of plain values
-  last use line 14 of c: not moved, `c` isn't a string, array or map of plain values
+  last use line 13 of s: not moved, `s` may hold a function, a handle or a `Secret`
+  last use line 14 of c: not moved, `c` may hold a function, a handle or a `Secret`
   last use line 14 of xs: proven, `xs` isn't used again

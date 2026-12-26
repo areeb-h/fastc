@@ -19,7 +19,7 @@ Fastc compiles to C and links only the C library. Optimizations are selected aut
 ## What the compiler does by itself
 
 - **Pipelines run as one loop.** `xs.filter(…).map(…).sum()` makes no temporary arrays.
-- **Moves at the last use.** A value passed on at its last use isn't retained and released.
+- **Moves at the last use.** A value passed on at its last use isn't retained and released. A function that changes its own copy of a parameter and returns it works in place, so `b = add(b, x)` in a loop doesn't copy `b` each time.
 - **No snapshot for loops that can't change their array.**
 - **Reuse in place.** An array that isn't shared is changed where it is.
 

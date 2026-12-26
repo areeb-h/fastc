@@ -1,0 +1,56 @@
+# Owned parameters and moves of records (ADR 0067, O7): a value handed to a
+# function that changes its own copy is moved at its last use, and only there.
+type S(xs: [int], name: str)
+
+fn add(s: S, x: int) -> S {
+    mut t = s
+    t.xs.push(x)
+    t
+}
+
+fn put(a: [int], x: int) -> [int] {
+    mut t = a
+    t.push(x)
+    t
+}
+
+fn many(a: [int], n: int) -> [[int]] {
+    [0, 1, 2].map(i => put(a, i + n))
+}
+
+fn early(a: [int], n: int) -> [int] {
+    for i in 0..n {
+        if i == 2 {
+            return put(a, i)
+        }
+    }
+    a
+}
+
+fn main() {
+    s = S(xs: [1].repeat(2), name: "n".repeat(2))
+    a = [7].repeat(2)
+    print([0, 1, 2].map(i => add(s, i).xs.count()))
+    print([0, 1, 2].map(i => add(s, i)))
+    print([1, 2, 3].filter(i => put(a, i).count() == 3))
+    print([1, 2, 3].reduce(0, (acc, i) => acc + put(a, i).count()))
+    print([1, 2, 3].any(i => put(a, i).count() == 9), many([5].repeat(2), 3))
+    print(early([1].repeat(2), 5), early([1].repeat(2), 1))
+    b = [1].repeat(2)
+    mut k = 0
+    while put(b, k).count() + k < 6 {
+        k += 1
+    }
+    c = [2].repeat(2)
+    mut out: [int] = []
+    for i in 0..3 {
+        if i == 1 {
+            continue
+        }
+        out = put(c, i)
+    }
+    print(k, out)
+    d = put(put([3].repeat(2), 1), 2)
+    e = [d, put(d, 4), d]
+    print(e)
+}

@@ -6,9 +6,10 @@ impl Gen<'_> {
     pub(crate) fn function(&mut self, f: &HFn) {
         self.moved = match self.ownership_move {
             FactUse::Off => HashSet::new(),
-            FactUse::Proven => self.proofs.moved_locals.get(&(f as *const HFn as usize)).into_iter().flatten().copied().collect(),
+            FactUse::Proven => self.proofs.moved_locals.get(&(f as *const HFn as usize)).into_iter().flatten().copied()
+                .filter(|l| f.params.iter().position(|p| p == l).is_none_or(|i| self.owns_param(f, i))).collect(),
             FactUse::Unproven => (0..f.locals.len())
-                .filter(|&l| !f.params.contains(&l) && fastc_check::ownership::movable_type(&f.locals[l].ty)).collect(),
+                .filter(|&l| !f.params.contains(&l) && fastc_check::ownership::movable_type(&self.prog.types, &f.locals[l].ty)).collect(),
         };
         self.pending_moves.clear();
         // A `mut` parameter is read and written through its pointer (ADR 0073).
@@ -40,7 +41,9 @@ impl Gen<'_> {
         self.errs = f.errs.clone();
         self.fail_targets.clear();
         self.temp = 0;
-        self.scopes = vec![Vec::new()];
+        // What it owns of its parameters it releases, unless moved (O7).
+        self.scopes = vec![(0..f.params.len()).filter(|&i| self.owns_param(f, i))
+            .map(|i| (self.names[f.params[i]].clone(), f.locals[f.params[i]].ty.clone())).collect()];
         self.frames.clear();
         self.loops.clear();
         self.loop_exits.clear();

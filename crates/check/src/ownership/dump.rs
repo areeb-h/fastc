@@ -92,12 +92,11 @@ pub fn no_move_reason(f: &HFn, m: &MoveFact) -> String {
     match m.rejected.as_ref() {
         None => format!("`{name}` isn't used again"),
         Some(NoMove::Parameter) => format!("`{name}` is a parameter: the caller owns it"),
-        Some(NoMove::Type) => format!("`{name}` isn't a string, array or map of plain values"),
+        Some(NoMove::Type) => format!("`{name}` may hold a function, a handle or a `Secret`"),
         Some(NoMove::Definition) => format!("`{name}` gets a value other than by `let` or assignment"),
         Some(NoMove::Iterated(line)) => format!("the loop at line {line} iterates `{name}`"),
         Some(NoMove::Bound(line)) => format!("line {line} binds a value read from `{name}`"),
         Some(NoMove::Occurrences) => format!("`{name}` occurs more than once in the statement, or in the one holding it"),
-        Some(NoMove::Loop) => format!("the use is in a loop `{name}` isn't defined in"),
         Some(NoMove::MutArgument) => format!("`{name}` is given to a `mut` parameter, which changes it in place"),
     }
 }

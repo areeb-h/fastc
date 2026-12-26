@@ -99,9 +99,10 @@ fn the_switch_moves_only_where_the_facts_prove() {
     assert_eq!(on, off);
     let off = c(Some("0"));
     // make's return, bags' record field, names' key and value and its
-    // return, main's `ys = a`, `zs = zs`, `kept = b` and `Bag(items: ys)`,
-    // and tail's array element.
-    assert_eq!(on.matches("FC_MOVE(").count(), 10, "{on}");
+    // return, main's `ys = a`, `zs = zs`, `kept = b`, `[acc, "b"]` in a
+    // loop, `Bag(items: ys)` and the record `b2 = b1`, and tail's array
+    // element.
+    assert_eq!(on.matches("FC_MOVE(").count(), 13, "{on}");
     assert_eq!(on.matches("fc_map_set_owned_key(").count(), 1, "{on}");
     // `m[same] = same`: two occurrences.
     assert_eq!(on.matches("fc_map_set(").count(), 1, "{on}");
@@ -134,11 +135,25 @@ fn explain_shows_both_settings() {
     for want in [
         "retain         `vs`         shares `vs` at its last use, not moved: the loop at line 68 iterates `vs`",
         "retain         `tag`        shares `tag` at its last use, not moved: line 73 binds a value read from `tag`",
-        "retain         `acc`        shares `acc` at its last use, not moved: the use is in a loop `acc` isn't defined in",
-        "retain         `files`      shares `files` at its last use, not moved: `files` isn't a string, array or map of plain values",
+        "move           `acc`        hands over `acc` at its last use: no count changes",
+        "retain         `files`      shares `files` at its last use, not moved: `files` may hold a function, a handle or a `Secret`",
     ] {
         assert!(rejected.contains(want), "`{want}` missing in\n{rejected}");
     }
+}
+
+/// O7: only `add` changes a copy of its parameter and hands it on, so only
+/// its callers hand over a count; `twice` reads its parameter again after
+/// the copy, and `same` and `size` change nothing.
+#[test]
+fn a_changed_parameter_is_the_functions_own() {
+    let cache = cache("owned");
+    let c = String::from_utf8(fastc(&["explain-c", "tests/ownership/owned.fc"], None, &cache).stdout).unwrap();
+    assert_eq!(c.matches("FC_MOVE(").count(), 3, "{c}");
+    assert_eq!(c.matches("add_fn(FC_MOVE(FC_VALUE_MOVED, b_0").count(), 1, "{c}");
+    assert!(c.contains("Bag_t t_2 = FC_MOVE(FC_VALUE_MOVED, b_0"), "{c}");
+    assert!(c.contains("Bag_t t_1 = Bag_ret(b_0)"), "{c}");
+    let _ = std::fs::remove_dir_all(cache);
 }
 
 /// Sabotage: `all` moves at every take of an eligible local, proven or

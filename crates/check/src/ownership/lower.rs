@@ -64,7 +64,6 @@ pub(super) struct Definition {
     pub local: LocalId,
     /// A `let` or an assignment, which stores a counted reference.
     pub plain: bool,
-    pub loop_id: Option<usize>,
 }
 
 pub(super) struct Lower<'a> {
@@ -150,7 +149,7 @@ impl<'a> Lower<'a> {
     }
 
     fn def(&mut self, local: LocalId, plain: bool) -> Node {
-        self.definitions.push(Definition { local, plain, loop_id: self.loops.last().copied() });
+        self.definitions.push(Definition { local, plain });
         Node::Def(local)
     }
 

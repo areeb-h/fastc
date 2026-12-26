@@ -20,7 +20,8 @@
   proposed (see "O5 as accepted"), and implemented the same day (see
   "O5 as implemented"). O6 accepted 2026-12-14 as proposed
   (see "O6 as accepted"), and implemented the same day (see "O6 as
-  implemented").
+  implemented"). O7 accepted and implemented 2026-12-26 (see "O7:
+  owned parameters, and moves of records and in loops").
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -298,6 +299,7 @@ Each slice enters as Experimental (ADR 0065).
 | O4 | Exclusivity and reuse in place (section 6) | ADR 0064 section 4's exits: `t = t.map(f)` 1,000 times over 1M floats makes one allocation in total; `t.set` constant in n; peak live bytes not above canonical |
 | O5 | Escape as a checker rule: scoped values (ADR 0062 section 6) and ADR 0066's regions | An escaping value is refused, with the path it escapes by |
 | O6 | Live at exit as a checker rule: ADR 0066's owned blocks | A path dropping a block, using it after `free` or freeing it twice is refused |
+| O7 | Owned parameters; moves of records, sums, optionals and tuples, and of a local from outside the loop | `s = add(s, x)`, where `add` changes its copy of `s` and returns it, called n times takes time linear in n |
 
 RI1 follows O3 rather than waiting for the rest, so the record pipeline
 improves early, on the shared facts rather than a second model. O1 to
@@ -2726,13 +2728,97 @@ the repository's examples and golden programs (263) generates different
 C; `err_borrow.fc` and `tests/ownership/borrow.fc` keep their
 invalidating C call by giving it a `[byte]`.
 
+## O7: owned parameters, and moves of records and in loops
+
+Accepted and implemented 2026-12-26.
+
+### The case
+
+"Not in O3" left the owned-parameter convention until a workload showed
+it. This one does, and it is how code with value semantics is written:
+
+```
+fn add(b: Bag, x: int) -> Bag {
+    mut t = b
+    t.items.push(x)
+    return t
+}
+…
+b = add(b, i)
+```
+
+The caller held one count of `items` and `t` another, so each `push`
+copied the array: n calls took time in n². At 80,000 calls that was 2.0 s
+for a record and 2.2 s for an array, against 5 ms for a `mut` parameter
+(one run each, one machine). Three rules of O3 each kept the copy: a
+parameter never moves, a record never moves, and a local from outside
+the loop never moves in it.
+
+### Decision
+
+1. **A function owns a parameter it changes a copy of.** The facts say so
+   per parameter (`FnFacts::owned`) when its summary has it changed
+   (through another binding, as a parameter itself can't change) and its
+   whole value has a use that may move. The caller then hands over a
+   count: its own by a move at the argument's last use, a temporary's, or
+   a new one. The function releases what it still owns at each exit, as
+   it does for a local. The C signature is unchanged. Every other
+   parameter stays borrowed, one that is only read, kept or returned
+   among them.
+2. **When the count is taken.** After every argument has been evaluated,
+   directly before the call. Evaluation and failure order are as before,
+   and an argument that fails leaves the earlier ones with their owner.
+3. **Who still borrows.** A function reached other than by a call the
+   emitter writes with the callee known: a function value's dispatch and
+   its entries (one C pointer type, ADR 0008), whatever a `std.par`
+   worker runs (it writes no count, ADR 0117), and a function compiled to
+   a frame (ADR 0107). They retain as before.
+4. **Records, sums, optionals and tuples move** when all they hold,
+   recursively, is strings, scalars and such values. The moved-from state
+   is all zero bytes (`FC_VALUE_MOVED`): a release of NULL does nothing
+   and a zero tag is a variant or a `none` whose fields are zero too.
+   Nothing that may hold a function, a handle or a `Secret` moves, so
+   destructors run where they ran and a secret is wiped where it was.
+5. **A use in a loop moves a local from outside it** when it is the last
+   on every path. Liveness already follows the loop's back edge, so this
+   is a use the local is assigned after, or one that leaves the loop.
+   O3 asked for a definition in the same loop body so that no loop over
+   the binding could be active; the rule that a binding some loop
+   iterates never moves covers that by itself. A lambda's body counts as
+   a loop with no assignment to a local outside it, so nothing it
+   captures moves.
+
+`FASTC_OWNERSHIP_MOVE=0` turns all of it off, and the canonical profile
+has none of it.
+
+### Not in O7
+
+- **A field moved out of a record that lives on**: `mut xs = s.xs`, then
+  `s = S(...s, xs: xs)`, copies still. It needs liveness per field.
+- Moving two occurrences in one statement: `f(b, b)` moves neither.
+- A parameter that is only kept or returned (see "Not decided here").
+
+### Checks
+
+- `tests/golden/owned_params.fc`: moves in and out of loops, lambdas,
+  early returns, `continue` and nested calls, in debug and release
+  builds and with every function compiled to a frame.
+- `tests/ownership/owned.fc` (facts) and
+  `a_changed_parameter_is_the_functions_own` (the generated C). The
+  facts of the older fixtures that changed were checked by hand.
+- 410 random programs (records, sums, optionals, tuples, arrays and maps
+  handed through functions, some failing, in and out of loops) print the
+  same with moves on and off in debug builds, a quarter also with Clang:
+  no sanitizer report, no leak.
+- `tests/growth/param_owned.fc`, which the gate runs at n and 4n.
+- Linear: 20,000 and 80,000 calls take 7 and 14 ms for an array
+  parameter, 10 and 12 ms for a record (one run each, same machine).
+
 ## Not decided here
 
-- An owned-parameter calling convention, where a caller passing a value
-  at its last use hands it over and the callee keeps it with no retain.
-  It changes generated C signatures (not covered by any compatibility
-  promise, ADR 0065). O3's revision decides against it until a workload
-  shows the case (see "O3 as accepted", "Not in O3").
+- An owned parameter for a function that only keeps or returns it, and
+  changes no copy of it: one retain a call, no copy. O7 decides the case
+  that copies.
 - Facts across separately compiled modules.
 - Atomic reference counts. Counts stay non-atomic while fastc runs one
   thread per worker process. The concurrency contract decides what

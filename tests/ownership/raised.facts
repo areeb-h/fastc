@@ -9,5 +9,5 @@ fn relay
 fn main
   xs: owned; aliases e; uses 18, 19 last
   e: owned; aliases xs; uses 18 last
-  last use line 18 of e: not moved, `e` isn't a string, array or map of plain values
+  last use line 18 of e: not moved, `e` gets a value other than by `let` or assignment
   last use line 19 of xs: not moved, line 18 binds a value read from `xs`

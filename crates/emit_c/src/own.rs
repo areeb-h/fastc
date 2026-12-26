@@ -70,12 +70,32 @@ impl Gen<'_> {
     pub(crate) fn note_move(&mut self, e: &HExpr, id: LocalId, c: &str) {
         let proven = match self.ownership_move {
             FactUse::Off => false,
-            FactUse::Proven => self.proofs.moves.contains(&(e as *const HExpr as usize)),
+            FactUse::Proven => self.moved.contains(&id) && self.proofs.moves.contains(&(e as *const HExpr as usize)),
             FactUse::Unproven => self.moved.contains(&id),
         };
         if proven {
             self.pending_moves.insert(c.to_string(), id);
         }
+    }
+
+    /// Whether `f` owns its `i`th parameter (O7): its callers hand over a
+    /// count and it releases it. A resumable function's frame borrows its
+    /// parameters, as a task takes its own count when it parks.
+    pub(crate) fn owns_param(&self, f: &HFn, i: usize) -> bool {
+        let Some(idx) = self.fn_number(f) else { return false };
+        self.owns_param_of(idx, i)
+    }
+
+    pub(crate) fn owns_param_of(&self, idx: usize, i: usize) -> bool {
+        !self.resumable.get(idx).copied().unwrap_or(false)
+            && self.proofs.owned.get(idx).is_some_and(|o| o.get(i).copied().unwrap_or(false))
+    }
+
+    /// `f`'s number, when it is one of the program's functions as they are.
+    fn fn_number(&self, f: &HFn) -> Option<usize> {
+        let (first, at) = (self.prog.fns.as_ptr() as usize, f as *const HFn as usize);
+        let i = at.checked_sub(first)? / std::mem::size_of::<HFn>();
+        self.prog.fns.get(i).filter(|g| std::ptr::eq(*g, f)).map(|_| i)
     }
 
     /// The local's count, handed over, and the local cleared.
@@ -84,7 +104,7 @@ impl Gen<'_> {
             Ty::Str => "fc_str_moved",
             Ty::Array(_) => "fc_arr_moved",
             Ty::Map(..) => "fc_map_moved",
-            _ => unreachable!("only strings, arrays and maps move"),
+            _ => "FC_VALUE_MOVED",
         };
         let n = &self.names[id];
         format!("FC_MOVE({take}, {n}, {n}_mv, {})", c_str(&self.source_name(id)))

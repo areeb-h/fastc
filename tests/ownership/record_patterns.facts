@@ -6,9 +6,9 @@ fn main
   held: owned; aliases books, item, title, tags, name; uses 11 last
   name: owned; aliases books, item, title, tags, held; uses 12 last
   loop line 8 over books: no snapshot needed, nothing in the loop writes `books`
-  last use line 8 of item: not moved, `item` isn't a string, array or map of plain values
+  last use line 8 of item: not moved, `item` gets a value other than by `let` or assignment
   last use line 9 of title: proven, `title` isn't used again
   last use line 9 of tags: proven, `tags` isn't used again
-  last use line 11 of books: not moved, `books` isn't a string, array or map of plain values
-  last use line 11 of held: not moved, `held` isn't a string, array or map of plain values
+  last use line 11 of books: not moved, the loop at line 8 iterates `books`
+  last use line 11 of held: proven, `held` isn't used again
   last use line 12 of name: proven, `name` isn't used again

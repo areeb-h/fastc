@@ -60,6 +60,10 @@ fn the_switch_changes_only_the_loops_the_facts_prove() {
     assert_eq!(off.matches("/* borrowed:").count(), 0, "{off}");
     assert_eq!(off.matches("/* snapshot: the loop sees the array as it was */").count(), 10, "{off}");
     assert_eq!(on.matches("fc_borrow_begin(").count(), on.matches("/* borrowed:").count());
+    // The canonical profile moves nothing either.
+    let off = String::from_utf8(Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(root())
+        .args(["explain-c", "tests/ownership/borrow.fc"]).env_remove("FASTC_OPT_PROFILE")
+        .env("FASTC_OWNERSHIP_BORROW", "0").env("FASTC_OWNERSHIP_MOVE", "0").output().unwrap().stdout).unwrap();
     let canonical = Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(root())
         .args(["explain-c", "tests/ownership/borrow.fc"]).env("FASTC_OPT_PROFILE", "canonical")
         .env_remove("FASTC_OWNERSHIP_BORROW").output().unwrap();

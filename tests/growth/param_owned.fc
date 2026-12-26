@@ -1,0 +1,26 @@
+# An array and a record changed by the function they are given to and
+# returned from it (ADR 0067, O7; scripts/growth.sh runs it at n and 4n).
+type Bag(items: [int], name: str)
+
+fn put(xs: [int], x: int) -> [int] {
+    mut t = xs
+    t.push(x)
+    return t
+}
+
+fn add(b: Bag, x: int) -> Bag {
+    mut t = b
+    t.items.push(x)
+    return t
+}
+
+fn main() {
+    n = 1000000
+    mut xs: [int] = []
+    mut b = Bag(items: [], name: "b".repeat(2))
+    for i in 0..n {
+        xs = put(xs, i)
+        b = add(b, i)
+    }
+    print(xs.count() + b.items.count() - n)
+}

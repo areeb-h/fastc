@@ -14,7 +14,7 @@ fn bags
   out: owned; escapes: returned at line 30; aliases items; mutated; uses 28, 30 last
   items: owned; escapes: returned at line 30; aliases out; mutated; uses 28 last
   last use line 28 of items: proven, `items` isn't used again
-  last use line 30 of out: not moved, `out` isn't a string, array or map of plain values
+  last use line 30 of out: proven, `out` isn't used again
 fn names
   m: owned; escapes: returned at line 42; aliases v, same; mutated; uses 38, 41, 42 last
   k: owned; uses 38 last
@@ -52,19 +52,19 @@ fn main
   last use line 62 of other: proven, `other` isn't used again
   last use line 62 of kept: proven, `kept` isn't used again
   last use line 62 of zs: proven, `zs` isn't used again
-  last use line 65 of acc: not moved, the use is in a loop `acc` isn't defined in
+  last use line 65 of acc: proven, `acc` isn't used again
   last use line 71 of vs: not moved, the loop at line 68 iterates `vs`
   last use line 77 of tag: not moved, line 73 binds a value read from `tag`
   last use line 79 of w: not moved, `w` occurs more than once in the statement, or in the one holding it
   last use line 80 of ys: proven, `ys` isn't used again
-  last use line 81 of b1: not moved, `b1` isn't a string, array or map of plain values
-  last use line 83 of files: not moved, `files` isn't a string, array or map of plain values
+  last use line 81 of b1: proven, `b1` isn't used again
+  last use line 83 of files: not moved, `files` may hold a function, a handle or a `Secret`
   last use line 84 of acc: proven, `acc` isn't used again
   last use line 84 of held: proven, `held` isn't used again
   last use line 84 of tags: proven, `tags` isn't used again
   last use line 84 of pair: proven, `pair` isn't used again
-  last use line 84 of b2: not moved, `b2` isn't a string, array or map of plain values
-  last use line 84 of hold: not moved, `hold` isn't a string, array or map of plain values
+  last use line 84 of b2: proven, `b2` isn't used again
+  last use line 84 of hold: not moved, `hold` may hold a function, a handle or a `Secret`
 fn tail
   param a: returned
   a: param; escapes: returned at line 104; uses 104 last

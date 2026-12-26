@@ -69,7 +69,7 @@ Discover the installed compiler with `fastc capabilities --json`,
 for available APIs and `fastc symbols FILE --json --locals` for checked
 source, a file's or each module's of a project. Do not assume proposed commands or ADR syntax exist.
 Use `fastc explain resources FILE --facts` for ownership observations;
-O2's snapshot elimination, O3's moves at the last use, RI1's pipelines run
+O2's snapshot elimination, O3's moves at the last use, O7's owned parameters, RI1's pipelines run
 as one loop and O4's reuse in place are automatic, not move, fusion or reuse
 annotations. The Preview `name: borrow T` parameter (O2b) only asks the
 checker to prove a function reads the parameter; it changes no code.

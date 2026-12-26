@@ -145,6 +145,8 @@ pub struct FnFacts {
     /// Something it calls may release or replace storage it can see.
     pub invalidates: bool,
     pub params: Vec<ParamSummary>,
+    /// Per parameter, whether the function takes ownership of it (O7).
+    pub owned: Vec<bool>,
     /// Per parameter, the lines behind its summary.
     pub evidence: Vec<ParamEvidence>,
     pub uses: Vec<Use>,
@@ -220,6 +222,7 @@ pub fn analyze_with(prog: &HProgram, budget: &Budget) -> Facts {
                     analysis: Analysis::Pessimistic(why.clone()),
                     invalidates: true,
                     params: summaries.params[i].clone(),
+                    owned: vec![false; prog.fns[i].params.len()],
                     evidence: Vec::new(),
                     uses: Vec::new(),
                     bindings: Vec::new(),
@@ -311,12 +314,13 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
     }
     let of = |p: &LocalId| params.iter().find(|(id, ..)| id == p);
     let evidence = f.params.iter().map(|p| of(p).map(|(.., e)| e.clone()).unwrap_or_default()).collect();
-    let params = f.params.iter().map(|p| of(p).map(|(_, s, _)| *s).unwrap_or_default()).collect();
+    let params: Vec<ParamSummary> = f.params.iter().map(|p| of(p).map(|(_, s, _)| *s).unwrap_or_default()).collect();
     let loops = array_loops.into_iter().map(|(stmt, s)| loops::fact(prog, &summaries.invalidates, stmt, s)).collect();
-    let moves = moves::facts(prog, f, &uses, &definitions, &holders);
+    let mut moves = moves::facts(prog, f, &uses, &definitions, &holders);
+    let owned = moves::owned_params(f, &params, &mut moves);
     let chains = chains::facts(prog, f);
     let reuses = reuse::facts(f, &moves, &definitions);
-    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, evidence, uses, bindings, loops, moves, chains, reuses })
+    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, owned, evidence, uses, bindings, loops, moves, chains, reuses })
 }
 
 /// The flow nodes and sinks reachable from `start` along value edges.

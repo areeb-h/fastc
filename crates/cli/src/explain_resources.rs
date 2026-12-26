@@ -367,7 +367,7 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, stages: &HashMap<
         OpKind::Retain => {
             let Some(id) = binding else { return ("shares a temporary".into(), None) };
             let name = &f.locals[id].name;
-            if f.params.contains(&id) {
+            if f.params.iter().position(|&p| p == id).is_some_and(|i| !ff.owned.get(i).copied().unwrap_or(false)) {
                 return (format!("`{name}` is borrowed from the caller, so keeping it takes a reference of its own"), None);
             }
             if !complete {

@@ -209,6 +209,8 @@ struct Proofs {
     moves: HashSet<usize>,
     /// Per function, by its address, the locals with a proven move.
     moved_locals: HashMap<usize, Vec<LocalId>>,
+    /// Per function, by number, the parameters it owns, by place.
+    owned: Vec<Vec<bool>>,
     /// Chains to fuse, by their terminal's address.
     chains: HashSet<usize>,
     /// `map` and `filter` to reuse their source, by address.
@@ -232,6 +234,17 @@ impl Proofs {
             return out;
         }
         let facts = fastc_check::ownership::analyze(prog);
+        if moving {
+            // A worker writes no count, and a function value's dispatch and
+            // entries are called through one pointer type (dispatch.rs).
+            let mut lends = fastc_check::par_lift::worker_functions(prog);
+            for e in prog.types.iter().filter_map(|t| t.entries.as_ref()) {
+                lends[e.dispatch] = true;
+                e.fns.iter().for_each(|&f| lends[f] = true);
+            }
+            out.owned = facts.fns.iter().enumerate()
+                .map(|(i, ff)| ff.as_ref().filter(|_| !lends[i]).map(|ff| ff.owned.clone()).unwrap_or_default()).collect();
+        }
         for (f, ff) in prog.fns.iter().zip(&facts.fns) {
             let Some(ff) = ff else { continue };
             if borrow {

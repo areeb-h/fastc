@@ -24,4 +24,8 @@ FcArr *fc_scratch_take(const FcType *et, usize mark);          /* closes it: exa
 usize  fc_scratch_depth(void);                                 /* the arrays open */
 void   fc_scratch_unwind(usize depth);                         /* closes and releases those above depth */
 
+/* A record, sum, optional or tuple handed over (ADR 0067, O7): its bytes,
+ * and zeros in its place, which its release accepts. */
+#define FC_VALUE_MOVED(p) ({ __typeof__(*(p)) fc_moved_v = *(p); memset((p), 0, sizeof *(p)); fc_moved_v; })
+
 #endif

@@ -37,6 +37,13 @@
   the compiler writes where they are called can't be function values. One
   imported by its name could be, and panicked when called.
 
+- `b = add(b, x)`, where `add` changes its own copy of `b` and returns it,
+  no longer copies `b` on each call: a function owns a parameter it changes
+  a copy of, and records, sums, optionals and tuples of plain values are
+  handed over at their last use as strings, arrays and maps are, in loops
+  too (ADR 0067, O7). 80,000 calls that add to an array took 2 s and take
+  about 12 ms. No result changes.
+
 ### Fixed
 
 - A function given before the argument that says what a type parameter is,

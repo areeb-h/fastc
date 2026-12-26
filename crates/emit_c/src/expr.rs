@@ -417,8 +417,12 @@ impl Gen<'_> {
             }
         // An argument of type nothing is evaluated, in its place, and not
         // passed: the copy taking it has no such parameter.
-        }).zip(args).filter(|(_, a)| a.ty != Ty::Unit).map(|(v, _)| v).collect();
-        // Every argument has run: the call takes the blocks.
+        }).collect();
+        // Every argument has run, so nothing can fail before the call: it
+        // takes the counts it owns (O7),
+        let vals = vals.into_iter().zip(args).enumerate().filter(|(_, (_, a))| a.ty != Ty::Unit)
+            .map(|(i, (v, a))| if self.owns_param_of(idx, i) { V::plain(self.take(v, &a.ty)) } else { v }).collect();
+        // and the blocks.
         self.pending_blocks.truncate(pending);
         vals
     }
