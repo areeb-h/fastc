@@ -369,7 +369,10 @@ with migration notes.
 release (marked latest) and a `vX.Y.Z-preview.N` tag as a prerelease,
 as before. Section 6.1's second target is still missing, so nothing
 becomes Stable with this release: Stable still needs both targets, item
-by item, in its own batch.
+by item, in its own batch. Since 2026-12-26 it publishes only a commit of
+`main` that passed every required check, the full gate among them,
+and it is run by hand on `main` with a tag an administrator has made:
+pushing a tag publishes nothing by itself.
 
 ## Amendment, 2026-12-18: batch 3
 

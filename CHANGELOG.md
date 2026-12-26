@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+## 0.3.2 — 2026-12-26
+
+A security release. Programs that use `Secret`, `std.auth` or `std.action`
+should be rebuilt with it: 0.3.0 and 0.3.1 are affected by the first item.
+
+### Security
+
+- `?` on a call whose result or error holds a `Secret` passed on an error
+  that had already been wiped, so the program crashed or saw another error
+  of the set than the one that failed. The error is now copied first, in
+  functions and in `transaction` blocks.
+- A failed `assert` comparing with a revealed secret shows neither side: a
+  failed `!=` printed the other side, which was equal. What `assert …
+  fails` prints of a call given a secret no longer shows its result or its
+  error's text.
+- A missing map key's panic shows a number or `bool` key and no other,
+  since a text key may come from a client, and a slice that cuts a
+  character names the character's bytes, not the character.
+- The rule for what a `panic` or `assert` message may show follows an
+  index, a slice, `?`, `catch` and `with`, and looks into branches and the
+  arrays, tuples, maps, records and variants written in the message. A
+  message refused by this names the value first: `value = p.xs[0]`, then
+  `{value}`.
+- Text interpolated from a revealed secret is wiped when it is freed, as
+  the results of string methods are.
+
+### Fixed
+
+- Building a record that holds a `Secret` no longer walks everything else
+  in it, which was slow for a record with much data and could take
+  exponential time for one sharing its parts. Leaving a `region` no longer
+  scans every live secret.
+- A line of the access log takes 55% fewer instructions to write.
+
 ## 0.3.1 — 2026-12-26
 
 ### Added

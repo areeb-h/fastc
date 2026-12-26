@@ -18,7 +18,7 @@ integrity hash, no install scripts run), as the release workflow does:
 ```sh
 npm ci --prefix packaging --ignore-scripts --omit=optional
 packaging/node_modules/.bin/vsce package
-code --install-extension fastc-language-0.19.0.vsix
+code --install-extension fastc-language-0.19.1.vsix
 ```
 
 If fastc is in none of the places `auto` searches (below), set

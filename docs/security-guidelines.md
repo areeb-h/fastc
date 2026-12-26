@@ -97,6 +97,11 @@ Treat as hostile, and bound in size, depth and count:
   hashes, installed without their install scripts (the VS Code extension's
   `npm ci --ignore-scripts` from `editors/vscode/packaging/`), with a fixed
   toolchain version.
+- A release is published only from a commit of `main` on which every check
+  a pull request must pass has passed, the full gate among them
+  (`scripts/release-qualify.sh`). Only a repository
+  administrator may create a `v*` tag, and none may be moved or deleted: the
+  workflows of older tags have no such checks.
 - Changes to `scripts/install.sh` and the release workflow get a security
   review. The installer must not run binaries it did not verify, and
   installs nothing but the compiler: for the VS Code extension it only
@@ -122,8 +127,12 @@ Treat as hostile, and bound in size, depth and count:
   boundary suites, HTTP parser fuzz, JSON mutations, cryptographic
   buffer cleanup, digest comparisons and authentication goldens. It also
   checks the Fastc sources' formatting and the compiler's Fastc ports
-  against the Rust ones, which nothing outside the full gate did. A new
-  security test joins one of its jobs once it can be public.
+  against the Rust ones. A new security test joins one of its jobs once
+  it can be public.
+- `.github/workflows/gate.yml` runs the full gate on every pull request and
+  on `main`, its stages split into jobs that run at the same time
+  (`scripts/gate-jobs.sh` fails if a stage is in none). Its last job,
+  `gate`, passes only when all of them have.
 
 ## 8. Changes that need a security review before merging to `main`
 
@@ -138,3 +147,18 @@ Treat as hostile, and bound in size, depth and count:
 - `scripts/install.sh`, `.github/workflows/`, release packaging;
 - new concurrency (ADR 0107): shared state, reference counts, thread
   start-up.
+
+The review is done by an AI agent, since the project has one maintainer
+(2026-12-26). It counts only when:
+
+- the reviewer starts fresh: it did not write the change, and is given the
+  change and these guidelines, not the author's conclusion that it is safe;
+- it tries to break the change by building and running programs, and says
+  what it ran and what it did not check;
+- it reviews the commit that merges. A fix made after it is reviewed too,
+  at least as its own diff;
+- its verdict and the reviewed commit are written in the pull request. The
+  details of an unfixed vulnerability are not (section 1).
+
+A review adds to the required checks and never replaces one. It is not an
+independent audit, and no document calls it one.

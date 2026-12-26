@@ -188,7 +188,8 @@ static inline __attribute__((unused)) FcBuf *fastc_log_text(void) {
     return &fastc_log.scratch;
 }
 
-/* Inlined, so a literal's bytes are stored without a call to memcpy. */
+/* Inlined, so bytes whose number is known when compiled, a literal's or
+ * an ID's, are stored without a call to memcpy. */
 static inline __attribute__((always_inline)) void fastc_log_add_literal(const char *s, size_t n) {
     if (fastc_log.used + n > FASTC_LOG_LINE - FASTC_LOG_CLOSING) {
         fastc_log.over = true;
@@ -628,18 +629,52 @@ static inline __attribute__((unused)) void fastc_log_idle(void) {
     if (fastc_log.queued) fastc_log_flush();
 }
 
+/* `name` as fastc_log_escaped writes it, quoted. A program's event names,
+ * modules and call sites come back line after line, so the last one of
+ * each `kind` is kept escaped. It is found by its text: a panic's is made
+ * on the stack. One too long to keep, or cut, is written anew. */
+enum { FASTC_LOG_EVENT, FASTC_LOG_MODULE, FASTC_LOG_AT, FASTC_LOG_KEPT };
+static void fastc_log_name(int kind, const char *name) {
+    static struct { size_t len; char name[64], text[80]; } kept[FASTC_LOG_KEPT];
+    if (kept[kind].len && strcmp(kept[kind].name, name) == 0) {
+        fastc_log_add(kept[kind].text, kept[kind].len);
+        return;
+    }
+    size_t from = fastc_log.used, n = strlen(name);
+    fastc_log_escaped_n(name, n, true);
+    size_t len = fastc_log.used - from;
+    if (n < sizeof kept[kind].name && n <= fastc_log.max_field && len <= sizeof kept[kind].text && !fastc_log.over) {
+        memcpy(kept[kind].name, name, n + 1);
+        memcpy(kept[kind].text, fastc_log.line + from, len);
+        kept[kind].len = len;
+    }
+}
+
+/* A field's key: a name or a path of names, which are ASCII letters,
+ * digits, `_` and `.`, so nothing in it needs escaping. */
+static void fastc_log_key(const char *key) {
+    size_t n = strlen(key);
+    if (n > fastc_log.max_field) {
+        fastc_log_escaped_n(key, n, true);
+        return;
+    }
+    FASTC_LOG_LIT("\"");
+    fastc_log_add(key, n);
+    FASTC_LOG_LIT("\"");
+}
+
 /* The request's keys, after the fixed ones. */
 static void fastc_log_context(void) {
     if (!fastc_ctx.on) return;
     FASTC_LOG_LIT(",\"request_id\":\"");
-    fastc_log_add(fastc_ctx.request_id, 32);
+    fastc_log_add_literal(fastc_ctx.request_id, 32);
     FASTC_LOG_LIT("\",\"trace_id\":\"");
-    fastc_log_add(fastc_ctx.trace_id, 32);
+    fastc_log_add_literal(fastc_ctx.trace_id, 32);
     FASTC_LOG_LIT("\",\"span_id\":\"");
-    fastc_log_add(fastc_ctx.span_id, 16);
+    fastc_log_add_literal(fastc_ctx.span_id, 16);
     if (fastc_ctx.parent_span_id[0]) {
         FASTC_LOG_LIT("\",\"parent_span_id\":\"");
-        fastc_log_add(fastc_ctx.parent_span_id, 16);
+        fastc_log_add_literal(fastc_ctx.parent_span_id, 16);
     }
     FASTC_LOG_LIT("\",\"route\":");
     fastc_log_escaped(fastc_ctx.route, true);
@@ -681,13 +716,13 @@ static inline __attribute__((unused)) void fastc_log_begin(int level, const char
         FASTC_LOG_LIT("Z\",\"level\":\"");
         fastc_log_put(fastc_log_names[level]);
         FASTC_LOG_LIT("\",\"event\":");
-        fastc_log_escaped(event, true);
+        fastc_log_name(FASTC_LOG_EVENT, event);
         FASTC_LOG_LIT(",\"msg\":");
         fastc_log_formatted(message, true);
         FASTC_LOG_LIT(",\"module\":");
-        fastc_log_escaped(module, true);
+        fastc_log_name(FASTC_LOG_MODULE, module);
         FASTC_LOG_LIT(",\"at\":");
-        fastc_log_escaped(at, true);
+        fastc_log_name(FASTC_LOG_AT, at);
         fastc_log_context();
         FASTC_LOG_LIT(",\"fields\":{");
     }
@@ -709,7 +744,7 @@ static inline __attribute__((unused)) void fastc_log_field(int first, const char
         return;
     }
     if (!first) FASTC_LOG_LIT(",");
-    fastc_log_escaped(key, true);
+    fastc_log_key(key);
     FASTC_LOG_LIT(":");
     if (raw) fastc_log_add(text->ptr, text->len); else fastc_log_formatted(text, true);
 }
