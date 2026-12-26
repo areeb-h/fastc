@@ -19,6 +19,9 @@
   right side runs, not after. It shows only where the right side changes
   the target. A missing key or an index out of bounds now panics before
   the right side runs, and a key it removed is added again.
+- **Can refuse a program it accepted:** a `match` arm whose numbers the
+  arms above already cover is an error, "this arm can never match", as a
+  repeated literal was: `2..=5` after `1..=10`.
 
 ## 0.3.2 — 2026-12-26
 

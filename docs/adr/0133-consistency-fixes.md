@@ -1,7 +1,7 @@
 # ADR 0133: Four consistency fixes
 
 - **Status:** Accepted 2026-12-26, its rules settled after review the same
-  day. Sections 1 to 3 are implemented; the others are not yet.
+  day. Sections 1 to 3 and the dead range arms are implemented; section 4 is not yet.
 - **Would revise:** the evaluation order in the
   [language spec](../language-spec.md); ADR 0120 section 3 (`+=`);
   `docs/design.md` ("`x == none` is a compile error"); ADR 0008 (what can
@@ -138,7 +138,8 @@ which division promises what:
 
 A `match` refuses a second arm `1`, but accepts `2..=5` after `1..=10`,
 which can never run. Ranges get the check that literals have, and the
-message they have: "this arm can never match". This can refuse an existing
+message they have: "this arm can never match", also inside a tuple or a
+variant, and where several arms together cover the range. This can refuse an existing
 program, one with a dead arm.
 
 ## Order and evidence

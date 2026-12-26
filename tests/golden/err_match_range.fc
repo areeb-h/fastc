@@ -1,0 +1,52 @@
+type Shape = Circle(r: int) | Box(w: int, h: int)
+
+fn dead(n: int) -> str = match n {
+    1..=10 => "a"
+    2..=5 => "inside"
+    7 => "one of them"
+    10 | 3..5 => "both"
+    11..20 => "b"
+    5..=19 => "across two"
+    20 => "just past"
+    _ => "rest"
+}
+
+fn alive(n: int) -> str = match n {
+    1..=10 => "a"
+    5..=11 => "one more"
+    0..=20 if n % 2 == 0 => "guarded"
+    0..=20 => "the odd ones"
+    9 | 21 => "one new"
+    _ => "rest"
+}
+
+fn letter(b: byte) -> str = match b {
+    'a'..='z' => "lower"
+    'q' => "dead"
+    'A'..'Z' => "upper"
+    'Z' => "last"
+    _ => "other"
+}
+
+fn nested(s: Shape, p: (int, int)?) -> int {
+    a = match s {
+        Circle(r: 0..=9) => 1
+        Circle(r: 4) => 2
+        Box(w: 0..=5, h: 0..=5) => 3
+        Box(w: 6..=9, h: 0..=9) => 4
+        Box(w: 2..=8, h: 1..=5) => 5
+        Box(w: 2..=8, h: 1..=6) => 6
+        _ => 7
+    }
+    b = match p {
+        (0..=9, _) => 1
+        (3, 4) => 2
+        (3..=10, 4) => 3
+        _ => 4
+    }
+    a + b
+}
+
+fn main() {
+    print(dead(1), alive(2), letter('c'), nested(Circle(r: 1), none))
+}

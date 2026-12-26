@@ -73,18 +73,17 @@ impl Checker<'_> {
         let mut sound = !sty.has_error();
         // While every row is an int or string literal, a range, or `|` of
         // those, an arm of them is reachable exactly when one of its
-        // alternatives is no row's: a row only covers its own constructors
-        // (a range covers that range, as `useful` compares them). A set
-        // answers that without walking the rows, so a long list of literal
-        // arms checks in linear time.
-        let mut literals: Option<HashSet<Ctor>> = Some(HashSet::new());
+        // alternatives holds a value no row has. `Covered` answers that
+        // without walking the rows, so a long list of literal arms checks
+        // in near-linear time.
+        let mut literals: Option<Covered> = Some(Covered::default());
         for arm in arms {
             cx.scopes.push(Vec::new());
             let before = self.diags.len();
             let pat = self.pattern(cx, &arm.pat, &sty);
             sound &= self.diags.len() == before;
             let reachable = || match (&literals, literal_ctors(&pat)) {
-                (Some(seen), Some(cs)) => cs.iter().any(|c| !seen.contains(c)),
+                (Some(seen), Some(cs)) => cs.iter().any(|c| !seen.covers(c)),
                 _ => self.useful(&rows, &pat, &sty),
             };
             if sound && !reachable() {
@@ -111,7 +110,7 @@ impl Checker<'_> {
             self.pop_scope(cx);
             if guard.is_none() {
                 match (literals.as_mut(), literal_ctors(&pat)) {
-                    (Some(seen), Some(cs)) => seen.extend(cs),
+                    (Some(seen), Some(cs)) => cs.into_iter().for_each(|c| seen.add(c)),
                     _ => literals = None,
                 }
                 rows.push(pat.clone());
@@ -482,7 +481,7 @@ impl Checker<'_> {
             }
             _ => {
                 let c = ctor_of(head).expect("a constructor pattern");
-                self.useful_vec(&self.specialize(rows, &c, &tys[0]), &self.spec_row(q, &c, &tys[0]).unwrap(), &self.spec_tys(tys, &c))
+                pieces(rows, c).iter().any(|c| self.useful_vec(&self.specialize(rows, c, &tys[0]), &self.spec_row(q, c, &tys[0]).unwrap(), &self.spec_tys(tys, c)))
             }
         }
     }
@@ -505,7 +504,7 @@ impl Checker<'_> {
             }
             HPat::Some(p) if *c == Ctor::Some => vec![(**p).clone()],
             HPat::Member(k, p) if *c == Ctor::Member(*k) => vec![(**p).clone()],
-            other if ctor_of(other).as_ref() == Some(c) => Vec::new(),
+            other if ctor_of(other).is_some_and(|o| o.covers(c)) => Vec::new(),
             _ => return None,
         };
         out.extend_from_slice(&r[1..]);
@@ -613,9 +612,10 @@ impl Checker<'_> {
 enum Ctor {
     Tag(usize),
     Bool(bool),
-    Int(i64),
     Str(String),
-    Range(i64, i64, bool),
+    /// The numbers from the first to the last, both included; a number is
+    /// a range of one.
+    Range(i64, i64),
     /// An absent `T?`.
     None,
     /// A present `T?`; its one column is the value.
@@ -624,13 +624,72 @@ enum Ctor {
     Member(usize),
 }
 
+impl Ctor {
+    /// Does this hold every value `c` does? `c` is no wider than the
+    /// constructors it is compared with (`pieces`), unless both are ranges.
+    fn covers(&self, c: &Ctor) -> bool {
+        match (self, c) {
+            (Ctor::Range(lo, hi), Ctor::Range(a, b)) => lo <= a && b <= hi,
+            _ => self == c,
+        }
+    }
+}
+
+/// `c` cut where a row's number or range starts or stops, so each row
+/// matches all of a piece or none of it. Only a range has several.
+fn pieces(rows: &[Vec<HPat>], c: Ctor) -> Vec<Ctor> {
+    let Ctor::Range(lo, hi) = c else { return vec![c] };
+    let mut starts = std::collections::BTreeSet::from([lo]);
+    for row in head_ctors(rows) {
+        let Ctor::Range(a, b) = row else { continue };
+        if lo < a && a <= hi {
+            starts.insert(a);
+        }
+        if lo <= b && b < hi {
+            starts.insert(b + 1);
+        }
+    }
+    let starts: Vec<i64> = starts.into_iter().collect();
+    starts.iter().enumerate().map(|(i, &a)| Ctor::Range(a, starts.get(i + 1).map_or(hi, |n| n - 1))).collect()
+}
+
+/// The values literal arms match: the strings, and the numbers as ranges
+/// that neither overlap nor touch, each start with its end.
+#[derive(Default)]
+struct Covered {
+    strs: HashSet<Ctor>,
+    ranges: std::collections::BTreeMap<i64, i64>,
+}
+
+impl Covered {
+    fn covers(&self, c: &Ctor) -> bool {
+        match c {
+            Ctor::Range(lo, hi) => self.ranges.range(..=lo).next_back().is_some_and(|(_, end)| hi <= end),
+            _ => self.strs.contains(c),
+        }
+    }
+
+    fn add(&mut self, c: Ctor) {
+        let Ctor::Range(mut lo, mut hi) = c else {
+            self.strs.insert(c);
+            return;
+        };
+        // Joined with every range it overlaps or touches.
+        while let Some((&a, &b)) = self.ranges.range(..=hi.saturating_add(1)).next_back().filter(|(_, &b)| b >= lo.saturating_sub(1)) {
+            self.ranges.remove(&a);
+            (lo, hi) = (lo.min(a), hi.max(b));
+        }
+        self.ranges.insert(lo, hi);
+    }
+}
+
 fn ctor_of(p: &HPat) -> Option<Ctor> {
     Some(match p {
         HPat::Variant { tag, .. } => Ctor::Tag(*tag),
         HPat::Bool(b) => Ctor::Bool(*b),
-        HPat::Int(v) => Ctor::Int(*v),
+        HPat::Int(v) => Ctor::Range(*v, *v),
         HPat::Str(s) => Ctor::Str(s.clone()),
-        HPat::Range { lo, hi, inclusive } => Ctor::Range(*lo, *hi, *inclusive),
+        HPat::Range { lo, hi, inclusive } => Ctor::Range(*lo, if *inclusive { *hi } else { hi.saturating_sub(1) }),
         HPat::None => Ctor::None,
         HPat::Some(_) => Ctor::Some,
         HPat::Member(k, _) => Ctor::Member(*k),

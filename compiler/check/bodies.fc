@@ -5131,18 +5131,54 @@ fn pattern_binds(b: B, id: int, out: mut [(str, int, int)]) {
 
 # ----------------------------------------------------------- usefulness
 
-# The head of a pattern: a variant's tag (0), a bool (1), an int (2), a
-# string (3), a range (4), `none` (5) or a present value (6).
+# The head of a pattern: a variant's tag (0), a bool (1), a string (3),
+# the numbers from `a` to `bb`, both included (4), `none` (5), a present
+# value (6) or an error union's member (7).
 type Ctor(k: int, a: int, bb: int, c: int, s: str)
+
+# Does `h` hold every value `c` does? `c` is no wider than the heads it is
+# compared with (`pieces`), unless both are ranges.
+fn covers(h: Ctor, c: Ctor) -> bool {
+    if h.k == 4 and c.k == 4 {
+        return h.a <= c.a and c.bb <= h.bb
+    }
+    h == c
+}
+
+# `c` cut where a row's number or range starts or stops, so each row
+# matches all of a piece or none of it. Only a range has several.
+fn pieces(b: B, rows: [[int]], c: Ctor) -> [Ctor] {
+    if c.k != 4 {
+        return [c]
+    }
+    mut starts = [c.a]
+    for h in head_ctors(b, rows) {
+        if h.k == 4 and c.a < h.a and h.a <= c.bb {
+            starts.push(h.a)
+        }
+        if h.k == 4 and c.a <= h.bb and h.bb < c.bb {
+            starts.push(h.bb + 1)
+        }
+    }
+    starts.sort()
+    mut out: [Ctor] = []
+    for i in 0..starts.count() {
+        last = if i + 1 < starts.count() then starts[i + 1] - 1 else c.bb
+        if last >= starts[i] {
+            out.push(Ctor(k: 4, a: starts[i], bb: last, c: 0, s: ""))
+        }
+    }
+    out
+}
 
 fn ctor_of_pat(b: B, p: int) -> Ctor? {
     n = b.nodes[p]
     match n.kind {
         PtVariant => Ctor(k: 0, a: n.a, bb: 0, c: 0, s: "")
         PtBool => Ctor(k: 1, a: n.a, bb: 0, c: 0, s: "")
-        PtInt => Ctor(k: 2, a: n.a, bb: 0, c: 0, s: "")
+        PtInt => Ctor(k: 4, a: n.a, bb: n.a, c: 0, s: "")
         PtStr => Ctor(k: 3, a: 0, bb: 0, c: 0, s: b.strs[n.a])
-        PtRange => Ctor(k: 4, a: n.a, bb: n.b, c: n.c, s: "")
+        PtRange => Ctor(k: 4, a: n.a, bb: if n.c == 1 or n.a >= n.b then n.b else n.b - 1, c: 0, s: "")
         PtNone => Ctor(k: 5, a: 0, bb: 0, c: 0, s: "")
         PtSome => Ctor(k: 6, a: 0, bb: 0, c: 0, s: "")
         PtMember => Ctor(k: 7, a: n.a, bb: 0, c: 0, s: "")
@@ -5201,11 +5237,16 @@ fn useful_vec(b: mut B, t: mut Types, rows: [[int]], q: [int], tys: [int]) -> bo
         }
         return useful_vec(b, t, rest, q[1..], tys[1..])
     }
-    c = ctor_of_pat(b, head) catch Ctor(k: -1, a: 0, bb: 0, c: 0, s: "")
-    rows2 = specialize(b, t, rows, c, tys[0])
-    q2 = spec_row(b, t, q, c, tys[0]).0
-    tys2 = spec_tys(b, t, tys, c)
-    useful_vec(b, t, rows2, q2, tys2)
+    whole = ctor_of_pat(b, head) catch Ctor(k: -1, a: 0, bb: 0, c: 0, s: "")
+    for c in pieces(b, rows, whole) {
+        rows2 = specialize(b, t, rows, c, tys[0])
+        q2 = spec_row(b, t, q, c, tys[0]).0
+        tys2 = spec_tys(b, t, tys, c)
+        if useful_vec(b, t, rows2, q2, tys2) {
+            return true
+        }
+    }
+    false
 }
 
 fn kid_of(b: B, n: HN, i: int) -> int = b.hkids[n.first + i]
@@ -5248,7 +5289,7 @@ fn spec_row(b: mut B, t: mut Types, r: [int], c: Ctor, ty: int) -> ([int], bool)
     } else {
         same = match ctor_of_pat(b, r[0]) {
             none => false
-            h => h == c
+            h => covers(h, c)
         }
         if not same {
             return ([], false)

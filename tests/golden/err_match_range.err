@@ -1,0 +1,16 @@
+error: this arm can never match
+ --> tests/golden/err_match_range.fc:5:5
+error: this arm can never match
+ --> tests/golden/err_match_range.fc:6:5
+error: this arm can never match
+ --> tests/golden/err_match_range.fc:7:5
+error: this arm can never match
+ --> tests/golden/err_match_range.fc:9:5
+error: this arm can never match
+  --> tests/golden/err_match_range.fc:25:5
+error: this arm can never match
+  --> tests/golden/err_match_range.fc:34:9
+error: this arm can never match
+  --> tests/golden/err_match_range.fc:37:9
+error: this arm can never match
+  --> tests/golden/err_match_range.fc:43:9
