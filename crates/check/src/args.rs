@@ -282,6 +282,11 @@ impl Checker<'_> {
             let v = checked[k].take().expect("checked");
             checked[k] = Some(if v.ty != want && v.ty.fn_fits(&want) { self.widen_fn(cx, v, &want, sources[k].span) } else { v });
         }
+        if let (Some(r), Some((_, p))) = (recv.take_if(|r| matches!(r.ty, Ty::Fn(..))), params.first()) {
+            let want = generic::subst(p, &binding);
+            computed.push((cx.hoisted.len(), 0));
+            recv = Some(if r.ty != want && r.ty.fn_fits(&want) { self.widen_fn(cx, r, &want, span) } else { r });
+        }
         // Generic code may copy a value of its type parameter, which a block
         // can't be (ADR 0067 O6).
         if let Some((p, t)) = generics.iter().zip(&binding).find_map(|(p, t)| t.as_ref().filter(|t| matches!(t, Ty::Block(_)) || block::holds_block(t)).map(|t| (p, t))) {
@@ -305,7 +310,7 @@ impl Checker<'_> {
         // first; so are those before a function computed for a parameter of
         // function type, which is bound before the call.
         let reordered = slot_of.windows(2).any(|w| w[0] > w[1]);
-        let mut fns: Vec<Vec<(LocalId, HExpr)>> = vec![Vec::new(); sources.len() + 1];
+        let mut fns: Vec<Vec<(LocalId, HExpr)>> = vec![Vec::new(); sources.len() + 2];
         let (mut in_order, mut next) = (true, usize::MAX);
         for &(from, whose) in computed.iter().rev() {
             let own = cx.hoisted.split_off(from);
@@ -315,12 +320,23 @@ impl Checker<'_> {
                 fns[whose].splice(0..0, own);
             }
         }
+        // A default for a parameter of function type is computed after the
+        // arguments given.
+        let mut defaults: HashMap<usize, HExpr> = HashMap::new();
+        for j in (skip..params.len()).filter(|&j| slots[j].is_none() && specialized[j]) {
+            let at = cx.hoisted.len();
+            let v = self.default_arg(idx, j, &params[j].1, &binding);
+            let v = self.fn_value_arg(cx, v, None, span, &format!("argument `{}` of `{name}`", params[j].0));
+            defaults.insert(j, v);
+            fns.last_mut().expect("one for the defaults").extend(cx.hoisted.split_off(at));
+        }
         let last = fns.iter().rposition(|f| !f.is_empty()).unwrap_or(0);
         let late = |cx: &FnCx, v: &HExpr| !matches!(v.kind, HExprKind::Lambda(_)) && !steady(cx, v);
         let moved = reordered || last > 0 && (!in_order || recv.as_ref().is_some_and(|r| !is_mut(0) && late(cx, r))
-            || checked[..last - 1].iter().enumerate().any(|(k, v)| !is_mut(slot_of[k]) && v.as_ref().is_some_and(|v| late(cx, v))));
+            || checked[..(last - 1).min(checked.len())].iter().enumerate().any(|(k, v)| !is_mut(slot_of[k]) && v.as_ref().is_some_and(|v| late(cx, v))));
         let mut binds = Vec::new();
         if moved {
+            binds.append(&mut fns[0]);
             // The receiver is written first, so it is read first, unless it
             // is the caller's variable itself (a `mut` receiver).
             if let Some(r) = recv.take_if(|r| r.ty != Ty::Unit && !specialized[0] && !is_mut(0) && (reordered || late(cx, r))) {
@@ -331,7 +347,6 @@ impl Checker<'_> {
                 binds.push((local, r));
                 recv = Some(HExpr { kind: HExprKind::Local(local), ty });
             }
-            binds.append(&mut fns[0]);
             for (k, v) in checked.iter_mut().enumerate() {
                 binds.append(&mut fns[k + 1]);
                 let ty = params[slot_of[k]].1.clone();
@@ -348,6 +363,7 @@ impl Checker<'_> {
                 binds.push((local, value));
                 *v = Some(HExpr { kind: HExprKind::Local(local), ty });
             }
+            binds.append(fns.last_mut().expect("one for the defaults"));
         } else {
             cx.hoisted.extend(fns.into_iter().flatten());
         }
@@ -356,14 +372,7 @@ impl Checker<'_> {
             hargs.push(match slot {
                 Some(k) => checked[*k].take().expect("each argument used once"),
                 None => {
-                    let d = self.param_defaults[&(idx, j)];
-                    // The default of a generic function's parameter takes
-                    // its type parameters, all known once the call is.
-                    let d = if generics.is_empty() { d } else {
-                        let args = binding.iter().map(|t| t.clone().expect("bound once the copy is known")).collect();
-                        self.instances.id(self.sigs.len(), generic::Target::Fn(d), args)
-                    };
-                    HExpr { kind: HExprKind::Call(d, Vec::new()), ty: params[j].1.clone() }
+                    defaults.remove(&j).unwrap_or_else(|| self.default_arg(idx, j, &params[j].1, &binding))
                 }
             });
         }
@@ -559,6 +568,18 @@ impl Checker<'_> {
             }
         }
         (missing != 0).then_some(missing)
+    }
+
+    /// The default of function `idx`'s parameter `j`, of type `ty`, as a
+    /// call. A generic function's takes its type parameters, all known
+    /// once the call is.
+    fn default_arg(&mut self, idx: usize, j: usize, ty: &Ty, binding: &[Option<Ty>]) -> HExpr {
+        let d = self.param_defaults[&(idx, j)];
+        let d = if binding.is_empty() { d } else {
+            let args = binding.iter().map(|t| t.clone().expect("bound once the copy is known")).collect();
+            self.instances.id(self.sigs.len(), generic::Target::Fn(d), args)
+        };
+        HExpr { kind: HExprKind::Call(d, Vec::new()), ty: ty.clone() }
     }
 
     /// The default for field `fi` of a constructor, as a call.

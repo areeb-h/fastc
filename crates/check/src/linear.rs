@@ -29,6 +29,9 @@ impl How {
     }
 }
 
+/// The name of a local a call binds an argument to (args.rs).
+const ARGUMENT: &str = "_argument";
+
 #[derive(Clone, Debug, PartialEq)]
 enum St {
     Owned,
@@ -231,6 +234,8 @@ impl Check<'_> {
             }
             let name = self.name(l).to_string();
             match s {
+                St::Owned if name == ARGUMENT => self.refuse(Some(l), format!("a block made in a call's argument is still held {when}, at line {line}: it would never be freed"),
+                    "bind the block to a name before the call, then free it with `memory.free(…)` or hand it on, on every path"),
                 St::Owned | St::Lent(_) | St::Passed(..) => self.refuse(Some(l), format!("`{name}` still holds a block {when}, at line {line}: it would never be freed"),
                     format!("free it with `memory.free({name})`, return it or hand it on before line {line}")),
                 St::Maybe(at, how) => self.refuse(Some(l), format!("`{name}` may still hold a block {when}, at line {line}: it is {} at line {at} on some paths only", how.past()),
@@ -681,14 +686,20 @@ impl Check<'_> {
                 for (_, v) in fields { self.expr(v, st, line, other); }
             }
             HExprKind::Inline { binds, body, .. } => {
-                // Named arguments written out of their parameters' order
-                // are bound first, in the order written.
+                // Named arguments written out of their parameters' order,
+                // and those before a computed function, are bound first, in
+                // the order written.
                 let reordered = match &body.kind {
                     HExprKind::Call(g, _) => Some(crate::ownership::dump::function_name(&self.prog.fns[*g])),
                     _ => None,
                 };
-                for (_, v) in binds {
+                for (to, v) in binds {
                     match (&reordered, &v.kind) {
+                        // A block the argument makes: the call takes it.
+                        (Some(_), HExprKind::Call(..) | HExprKind::Builtin(Builtin::BlockAlloc, _)) if matches!(v.ty, Ty::Block(_)) => {
+                            self.expr(v, st, line, Pos::Take(&|| How::Assigned("an argument".into())));
+                            st.insert(*to, St::Owned);
+                        }
                         (Some(g), HExprKind::Local(b)) if matches!(v.ty, Ty::Block(_)) && st.contains_key(b) => {
                             let name = self.name(*b).to_string();
                             self.refuse(Some(*b), format!("`{name}` is a block, so it can't be passed to `{g}` by a named argument written before an earlier parameter's (line {line})"),

@@ -1,0 +1,28 @@
+# A block made in an argument written before a computed function is handed
+# to the call.
+import std.memory
+import std.memory.{Block}
+
+fn made() -> Block[int] {
+    mut b = memory.alloc(int, 2)
+    b[0] = 7
+    b
+}
+
+fn eat(b: Block[int], f: fn(int) -> int) -> int {
+    r = f(b[0])
+    memory.free(b)
+    r
+}
+
+fn times(k: int) -> fn(int) -> int = n => n * k
+
+fn risky(k: int) -> fn(int) -> int {
+    print("risky {k}")
+    n => n + k
+}
+
+fn main() {
+    print(eat(made(), times(3)))
+    print(eat(f: risky(3), b: made()))
+}

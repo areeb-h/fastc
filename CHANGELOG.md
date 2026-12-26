@@ -48,6 +48,11 @@
   is a computed function, `use(say(1), make(2))`, or a type parameter is a
   function type; the function used to be computed first. An array method's
   array and starting value run before a computed function as well.
+- A computed function is taken wherever a function of one parameter is, as
+  in `d(id(make(3)))`, `use(n, change(n))` with a `mut` parameter and
+  `use(1, make(2)?)`; those were refused. A left-out argument whose default
+  is a function, and a receiver failing with fewer errors than the
+  parameter lists, stopped the build.
 - A generic function whose type parameter is a function type, like
   `id(multiplier(2))`, crashed the compiler; it now holds the function as a
   value.

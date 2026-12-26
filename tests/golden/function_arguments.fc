@@ -1,0 +1,57 @@
+# A computed function as an argument wherever a function is taken: through
+# a generic function, with `?`, changing a `mut` variable, as a default,
+# and with fewer errors than the parameter's.
+type E(at: int)
+type G(n: int)
+
+fn mk(k: int) -> fn(int) -> int {
+    print("mk {k}")
+    n => n * k
+}
+
+fn made(k: int) -> (fn(int) -> int) fails E {
+    if k == 0 {
+        fail E(at: k)
+    }
+    mk(k)
+}
+
+fn say(x: int) -> int {
+    print("say {x}")
+    x
+}
+
+fn id[T](x: T) -> T = x
+
+fn d(f: fn(int) -> int) -> int = f(1)
+
+fn use(x: int, f: fn(int) -> int) -> int = f(x)
+
+fn incr(n: mut int) -> fn(int) -> int {
+    n += 1
+    mk(n)
+}
+
+fn with_default(x: int, f: fn(int) -> int = v => v + 1) -> int = f(x)
+
+fn computed(x: int, f: fn(int) -> int = mk(5), g: fn(int) -> int = v => v) -> int = g(f(x))
+
+fn typed[T](x: T, f: fn(T) -> T = v => v) -> T = f(x)
+
+fn bad(x: int) -> int fails E {
+    fail E(at: x)
+}
+
+fn tried(f: fn(int) -> int fails E | G, x: int) -> int = f(x) catch _e => -x
+
+fn go() -> int fails E = use(say(3), made(2)?) + use(say(3), made(0)?)
+
+fn main() {
+    print(d(id(mk(3))), [1, 2].map(id(mk(2))))
+    mut n = 1
+    print(use(n, incr(n)), n)
+    print(go() catch e => e.at)
+    print(with_default(2), with_default(2, mk(3)), with_default(f: mk(4), x: say(2)))
+    print(computed(say(2)), computed(say(2), g: mk(3)), 7.computed(mk(2)), typed("a"), typed(3))
+    print(bad.tried(1), tried(mk(2), say(4)), tried(bad, 3))
+}

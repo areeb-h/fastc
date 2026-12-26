@@ -643,21 +643,28 @@ fn main() {
     let dir = std::env::temp_dir().join(format!("fastc-docs-openapi-guards-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("app.fc");
-    std::fs::write(&src, app).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").args(["docs", "--openapi"]).arg(&src).output().unwrap();
-    let doc = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    for needle in [
-        r#""paths":{"/api/notes":{"get":{"operationId":"list""#,
-        r#""post":{"operationId":"create""#,
-        r#""/health":{"get":{"operationId":"list""#,
-        r#""Note":{"type":"object""#,
-    ] {
-        assert!(doc.contains(needle), "{needle} in {doc}");
+    // An error function computed by a call doesn't hide the table before it.
+    let computed = app.replace("e => problem(500, \"no {e.id}\")", "shown(500)")
+        .replace("fn main() {", "fn shown(status: int) -> fn(Missing) -> Response = e => problem(status, \"no {e.id}\")\n\nfn main() {")
+        .replace("problem, Route}", "problem, Route, Response}");
+    assert!(computed.contains("shown(500)") && computed.contains("Route, Response}"));
+    for app in [app, &computed] {
+        std::fs::write(&src, app).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").args(["docs", "--openapi"]).arg(&src).output().unwrap();
+        let doc = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        for needle in [
+            r#""paths":{"/api/notes":{"get":{"operationId":"list""#,
+            r#""post":{"operationId":"create""#,
+            r#""/health":{"get":{"operationId":"list""#,
+            r#""Note":{"type":"object""#,
+        ] {
+            assert!(doc.contains(needle), "{needle} in {doc}");
+        }
+        // `openapi(…)` in the program follows them too, when compiling.
+        let run = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").args(["check"]).arg(&src).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     }
-    // `openapi(…)` in the program follows them too, when compiling.
-    let run = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").args(["check"]).arg(&src).output().unwrap();
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

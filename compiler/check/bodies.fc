@@ -3883,6 +3883,14 @@ fn param_default(b: B, idx: int, j: int) -> int {
     b.c.fn_index.get(nm) catch -1
 }
 
+# args.rs's `default_arg`: the default of function `idx`'s parameter `j`,
+# of type `ty`, as a call. A generic function's takes its type
+# parameters, all known once the call is.
+fn default_arg(b: mut B, idx: int, j: int, ty: int, binding: [int]) -> int {
+    d = param_default(b, idx, j)
+    leaf(b, XCall, ty, if binding.count() > 0 then instance(b, d, binding) else d)
+}
+
 # args.rs's `call_resolved` for a function slice.fc lets through
 # (`is_plain`), called by name, or by UFCS with the checked receiver `recv` (-1 for none). A
 # generic function's type parameters are bound by the receiver, the
@@ -4137,6 +4145,14 @@ fn call_resolved(
             checked[k] = widen_fn(b, t, v, want)
         }
     }
+    if receiver >= 0 and kind(t, ty_of(b, receiver)) == KFn {
+        want = subst(t, params[0].ty, binding)
+        rt = ty_of(b, receiver)
+        computed.push((b.hoisted.count(), 0))
+        if rt != want and fn_fits(t, rt, want) {
+            receiver = widen_fn(b, t, receiver, want)
+        }
+    }
     # Generic code may copy a value of its type parameter, which a block
     # can't be (ADR 0067 O6).
     for i in 0..binding.count() {
@@ -4173,7 +4189,7 @@ fn call_resolved(
         reordered = reordered or slot_of[k - 1] > slot_of[k]
     }
     mut fns: [[int]] = [[]]
-    for _ in 0..sources.count() {
+    for _ in 0..=sources.count() {
         fns.push([])
     }
     mut in_order = true
@@ -4187,6 +4203,26 @@ fn call_resolved(
             next = whose
             own.append(fns[whose])
             fns[whose] = own
+        }
+    }
+    # A default for a parameter of function type is computed after the
+    # arguments given.
+    mut defaults = params.map(_ => -1)
+    for j in skip..params.count() {
+        if slots[j] < 0 and specialized[j] {
+            mark = b.hoisted.count()
+            v = default_arg(b, idx, j, ptys[j], binding)
+            defaults[j] = fn_value_arg(
+                b,
+                t,
+                v,
+                "",
+                start,
+                end,
+                "argument `{params[j].name}` of `{nm}`"
+            )
+            fns[sources.count() + 1].append(b.hoisted[mark..])
+            b.hoisted.truncate(mark)
         }
     }
     mut last = 0
@@ -4206,6 +4242,7 @@ fn call_resolved(
     }
     mut binds: [int] = []
     if moved {
+        binds.append(fns[0])
         # The receiver is written first, so it is read first, unless it is
         # the caller's variable itself (a `mut` receiver).
         if free_receiver {
@@ -4219,7 +4256,6 @@ fn call_resolved(
                 receiver = leaf(b, XLocal, rt, local)
             }
         }
-        binds.append(fns[0])
         for k in 0..checked.count() {
             binds.append(fns[k + 1])
             j = slot_of[k]
@@ -4239,6 +4275,7 @@ fn call_resolved(
             binds.push(mk(b, XBind, ty, local, 0, 0, 0, [checked[k]]))
             checked[k] = leaf(b, XLocal, ty, local)
         }
+        binds.append(fns[sources.count() + 1])
     } else {
         for own in fns {
             b.hoisted.append(own)
@@ -4254,8 +4291,13 @@ fn call_resolved(
         } else {
             # The default of a generic function's parameter takes its
             # type parameters, all known once the call is.
-            d = param_default(b, idx, j)
-            hargs.push(leaf(b, XCall, ptys[j], if generic then instance(b, d, binding) else d))
+            hargs.push(if defaults[j] >= 0 then defaults[j] else default_arg(
+                b,
+                idx,
+                j,
+                ptys[j],
+                binding
+            ))
         }
     }
     # The aliasing check sees through the bindings to what was written.
@@ -7671,7 +7713,7 @@ fn fn_arg(b: mut B, t: mut Types, arg: int, params: [int], ret: int, what: str) 
             return named_fn(b, t, nm, an.start, an.end, params, ret, what)
         }
     }
-    if c == 1 {
+    if c == 1 and names_it(text(b, an.start, an.end)) {
         return implicit_it(b, t, arg, params[0], ret, what)
     }
     want = if ret >= 0 then fn_of(t, params, ret) else -1
@@ -7680,7 +7722,9 @@ fn fn_arg(b: mut B, t: mut Types, arg: int, params: [int], ret: int, what: str) 
     if kind(t, vt) == KFn and fn_params(t, vt) == params and (ret < 0 or ret == fn_ret(t, vt)) {
         return hoist(b, t, v)
     }
-    if not has_error(t, vt) {
+    if c == 1 and not has_error(t, vt) {
+        not_a_function(b, t, an.start, an.end, what, vt)
+    } else if not has_error(t, vt) {
         report(
             b,
             an.start,
@@ -7766,6 +7810,37 @@ fn open_lambda(b: mut B, t: mut Types, e: int, params: [int]) -> int {
     mk(b, XMakeFn, ty, 0, 0, 0, 0, [l])
 }
 
+# lambda.rs's `names_it`: whether `s` has the word `it`; without it, a
+# function argument that isn't a lambda is a computed function.
+fn names_it(s: str) -> bool {
+    mut from = 0
+    for i in 0..=s.count() {
+        if i == s.count() or not word_byte(s, i) {
+            if s[from..i] == "it" {
+                return true
+            }
+            from = i + 1
+        }
+    }
+    false
+}
+
+# A byte past ASCII is counted as part of a word.
+fn word_byte(s: str, i: int) -> bool {
+    c = s.byte_at(i)
+    c >= 128 or c == 95 or (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+}
+
+fn not_a_function(b: mut B, t: Types, start: int, end: int, what: str, ty: int) {
+    report(
+        b,
+        start,
+        end,
+        "{what} takes a function, not {name(t, ty)}",
+        "like `x => x * 2`, or `it` for the value: `it * 2`"
+    )
+}
+
 # lambda.rs's `implicit_it`: `xs.filter(it > 0)`, an argument naming
 # `it` is a function of it.
 fn implicit_it(b: mut B, t: mut Types, arg: int, param: int, ret: int, what: str) -> int {
@@ -7803,13 +7878,7 @@ fn implicit_it(b: mut B, t: mut Types, arg: int, param: int, ret: int, what: str
             return hoist(b, t, body)
         }
         if not has_error(t, bt) {
-            report(
-                b,
-                an.start,
-                an.end,
-                "{what} takes a function, not {name(t, bt)}",
-                "like `x => x * 2`, or `it` for the value: `it * 2`"
-            )
+            not_a_function(b, t, an.start, an.end, what, bt)
         }
         return -1
     }

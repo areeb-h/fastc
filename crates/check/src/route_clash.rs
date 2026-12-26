@@ -372,11 +372,18 @@ fn same_paths(a: &[String], b: &[String]) -> bool {
     }
 }
 
-/// Each local's value where a `let` binds it, for following a table
-/// through a name.
+/// Each local's value where a `let` binds it, or a call binds an argument
+/// before a function computed after it, for following a table through a
+/// name.
 pub(crate) fn lets_of(body: &HBlock) -> HashMap<LocalId, HExpr> {
-    body.stmts.iter().filter_map(|s| match &s.kind {
+    let mut lets: HashMap<LocalId, HExpr> = body.stmts.iter().filter_map(|s| match &s.kind {
         HStmtKind::Let { local, value } => Some((*local, value.clone())),
         _ => None,
-    }).collect()
+    }).collect();
+    crate::visit::by_ref::walk_block(body, &mut |n| {
+        if let crate::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Inline { binds, .. }, .. }) = n {
+            lets.extend(binds.iter().cloned());
+        }
+    });
+    lets
 }

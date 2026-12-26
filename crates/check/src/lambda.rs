@@ -51,13 +51,17 @@ impl Checker<'_> {
                 // A function value passed on is called through: `x => f(x)`.
                 Some(self.call_through(cx, id, &ty))
             }
-            _ if n == 1 => self.implicit_it(cx, arg, &params[0], ret, what),
+            _ if n == 1 && self.names_it(arg.span) => self.implicit_it(cx, arg, &params[0], ret, what),
             _ => {
                 let want = ret.map(|r| Ty::Fn(params.to_vec(), Box::new(r.clone())));
                 let v = self.expr(cx, arg, want.as_ref());
                 match &v.ty {
                     Ty::Fn(ps, r) if ps.as_slice() == params && ret.is_none_or(|t| t == &**r) => Some(self.hoist(cx, v)),
                     t if t.has_error() => None,
+                    t if n == 1 => {
+                        self.not_a_function(arg.span, what, t);
+                        None
+                    }
                     _ => {
                         self.err(arg.span, format!("{what} takes a function of {n} parameters"), "name them: `(a, b) => …`");
                         None
@@ -181,6 +185,17 @@ impl Checker<'_> {
         Some(v)
     }
 
+    /// Whether the text at `span` has the word `it`; without it, a
+    /// function argument that isn't a lambda is a computed function.
+    fn names_it(&self, span: Span) -> bool {
+        let text = self.files[self.current_module].text.get(span.start as usize..span.end as usize).unwrap_or("it");
+        text.split(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric() && c != '_').any(|w| w == "it")
+    }
+
+    fn not_a_function(&mut self, span: Span, what: &str, ty: &Ty) {
+        self.err(span, format!("{what} takes a function, not {}", ty.name()), "like `x => x * 2`, or `it` for the value: `it * 2`");
+    }
+
     /// `xs.filter(it > 0)`: an argument that names `it` is a function of it.
     fn implicit_it(&mut self, cx: &mut FnCx, arg: &Expr, param: &Ty, ret: Option<&Ty>, what: &str) -> Option<FnArg> {
         if self.lookup(cx, "it").is_some() {
@@ -208,7 +223,7 @@ impl Checker<'_> {
                 }
             }
             if !body.ty.has_error() {
-                self.err(arg.span, format!("{what} takes a function, not {}", body.ty.name()), "like `x => x * 2`, or `it` for the value: `it * 2`");
+                self.not_a_function(arg.span, what, &body.ty);
             }
             return None;
         }

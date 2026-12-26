@@ -1,0 +1,21 @@
+# A route table given before a computed function is still followed.
+import std.http
+import std.http.{Route, Request, Response, get}
+
+type App(n: int)
+type Bad(n: int)
+
+fn a(s: App, r: Request) -> Response = http.text(200, "a")
+fn b(s: App, r: Request) -> Response = http.text(200, "b")
+
+fn base() -> [Route[App, Bad]] = [get("/x", b)]
+
+fn times(k: int) -> fn(int) -> int = n => n * k
+
+fn joined(rs: [Route[App, Bad]], f: fn(int) -> int) -> [Route[App, Bad]] = [rs, base()].flatten()
+
+fn all() -> [Route[App, Bad]] = joined([get("/x", a)], times(2))
+
+fn main() {
+    print(all().count())
+}
