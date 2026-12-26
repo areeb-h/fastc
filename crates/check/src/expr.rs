@@ -481,6 +481,8 @@ impl Checker<'_> {
             // A panic's report is an operational diagnostic: what isn't
             // `Log` is named by its type, never written out.
             format!("a value of type {}, which can't be shown", v.ty.name())
+        } else if must_fail && self.assert_touches_secret(cx, &v) {
+            crate::log::NO_SECRET.to_string()
         } else {
             return (HExprKind::Interp(vec![HPiece::Hole(v, None)]), Ty::Str);
         };

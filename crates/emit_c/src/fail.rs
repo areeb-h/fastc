@@ -32,12 +32,21 @@ impl Gen<'_> {
             return self.fail_to_block(err, from, start);
         }
         let to = self.errs.clone().expect("checker: only a function that can fail passes errors on");
-        let e = self.convert_err(err, from, &to);
+        let e = self.held_err(err, from, &to);
         self.release_all_frames();
         self.release_scopes_from(0);
         self.line(if start { "fc_trace_start(FC_LOC);" } else { "fc_trace_push(FC_LOC);" });
         let res = self.res_ctype(&to);
         self.line(format!("return ({res}){{ .tag = 1u, .u.err = {e} }};"));
+    }
+
+    /// `convert_err`, in a temporary of its own: what is released before
+    /// the error is used may include the value it is read out of.
+    pub(crate) fn held_err(&mut self, err: &str, from: &[Ty], to: &[Ty]) -> String {
+        let e = self.convert_err(err, from, to);
+        let t = self.tmp();
+        self.line(format!("{} {t} = {e};", self.ctype(&error_of(to))));
+        t
     }
 
     /// An error of one of `from` as one of `to`, which includes all of

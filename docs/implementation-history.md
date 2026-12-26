@@ -173,7 +173,7 @@ total = xs.reduce(0, (acc, x) => acc + x)
 - Hex and binary literals: `0xFF`, `0b1010`, with `_` separators.
 - Strings by byte offset: `s.byte_count()`, `s.byte_at(i)`, and slices
   `s[a..b]`, `s[a..]`, `s[..b]`. A cut inside a character panics and
-  names it. A slice is a value; one of 64 bytes or more, like a long
+  names it (since 2026-12-26 only the bytes it is at). A slice is a value; one of 64 bytes or more, like a long
   piece from `trim`, `split`, `lines` or `words`, shares its source's
   bytes instead of copying them, and keeps that source alive
   (experimental, [ADR 0050](docs/adr/0050-string-views.md)).

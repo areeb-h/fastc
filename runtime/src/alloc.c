@@ -185,6 +185,9 @@ const FcAlloc fc_heap = { metered_heap, NULL };
 const FcAlloc fc_heap = { heap_fn, NULL };
 #endif
 
+/* A region hands out blocks at multiples of this. */
+#define ALIGN (_Alignof(max_align_t))
+
 /* ---------------------------------------------------------------- secret wipe
  *
  * Un-eliminable memory erasure and zero-overhead heap secret tracking.
@@ -360,19 +363,38 @@ static bool sec_take(void *ptr) {
     return found;
 }
 
+static bool sec_drop_locked(usize i) {
+    sec_tab[i] = SEC_GONE;
+    sec_live--;
+    return true;
+}
+
+/* Untracks the blocks in a region chunk's used bytes; false when none was
+ * tracked. Blocks start at multiples of ALIGN from `base`, so a chunk
+ * holding few is looked up block by block, and one holding more than the
+ * table has slots by reading the table: leaving a region costs no more
+ * than what it allocated, however many secrets are live elsewhere. */
 static bool sec_untrack_range(const void *base, usize len) {
     if (!base || !len || !fc_secret_any_live()) return false;
     SEC_LOCK();
     uintptr_t lo = (uintptr_t)base;
+    usize mask = sec_cap - 1;
     bool found = false;
-    for (usize i = 0; i < sec_cap; i++) {
-        void *p = sec_tab[i];
-        if (!p || p == SEC_GONE) continue;
-        uintptr_t addr = (uintptr_t)p;
-        if (addr >= lo && addr - lo < len) {
-            sec_tab[i] = SEC_GONE;
-            sec_live--;
-            found = true;
+    if (len / ALIGN < sec_cap) {
+        for (usize at = 0; at < len; at += ALIGN) {
+            const void *p = (const char *)base + at;
+            for (usize j = sec_slot(p, sec_cap); sec_tab[j]; j = (j + 1) & mask) {
+                if (sec_tab[j] != p) continue;
+                found = sec_drop_locked(j);
+                break;
+            }
+        }
+    } else {
+        for (usize i = 0; i < sec_cap; i++) {
+            void *p = sec_tab[i];
+            if (!p || p == SEC_GONE) continue;
+            uintptr_t addr = (uintptr_t)p;
+            if (addr >= lo && addr - lo < len) found = sec_drop_locked(i);
         }
     }
     if (found) {
@@ -572,7 +594,6 @@ struct FcTaken {
 
 #define CHUNK_FIRST ((usize)4096)
 #define CHUNK_MAX ((usize)1 << 20)
-#define ALIGN (_Alignof(max_align_t))
 #define GONE ((void *)1)
 
 static FcChunk *spare;

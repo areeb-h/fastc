@@ -351,7 +351,11 @@ The algorithms, parameters and public error contracts are unchanged.
   platform limits: CPU registers, compiler spills, OS swap/core dumps,
   immutable `.rodata` string literals, unrelated plain copies made after
   `.reveal()`, and Browser/WASM value stacks/host JS copies outside
-  linear memory.
+  linear memory. Text built from a revealed string, by a string method
+  or by interpolation, is a copy that is tracked and wiped too
+  (2026-12-26). A failed `assert` comparing one shows neither side. A
+  std.par worker can't take a `Secret` from outside it, as it can take
+  no counted value: do the work that needs one on the calling thread.
 - **An audited provider.** std.crypto stays self-contained. An
   independent review by an agent (vectors, differential tests against
   hashlib and libargon2, sanitizers, a measurement of the constant-time

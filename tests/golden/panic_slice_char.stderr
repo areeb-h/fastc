@@ -1,1 +1,1 @@
-panic_slice_char.fc:4: slice end 3 is inside the character "ï" at bytes 2 to 3
+panic_slice_char.fc:4: slice end 3 is inside the character at bytes 2 to 3

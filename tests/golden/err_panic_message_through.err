@@ -26,4 +26,20 @@ error: `p.value` is read out of Pw, which isn't written in logs
 help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = p.value`, then write `{value}`
 error: `p.value` is read out of Pw, which isn't written in logs
 help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = p.value`, then write `{value}`
+error: `[p.value][0]` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = [p.value][0]`, then write `{value}`
+error: `(if c then p.xs else [""])[0]` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = (if c then p.xs else [""])[0]`, then write `{value}`
+error: `(p.value, 1).0` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = (p.value, 1).0`, then write `{value}`
+error: `{"k": p.value}["k"]` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = {"k": p.value}["k"]`, then write `{value}`
+error: `(h.i with (n: 2)).value` is read out of Held, which isn't written in logs
+help: Held is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = (h.i with (n: 2)).value`, then write `{value}`
+error: `h.i with (n: 2)` is read out of Held, which isn't written in logs
+help: Held is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = h.i with (n: 2)`, then write `{value}`
+error: `Item("", 1) with (value: p.value)` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = Item("", 1) with (value: p.value)`, then write `{value}`
+error: `"{p.value}!"[0..2]` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = "{p.value}!"[0..2]`, then write `{value}`
 (no other errors)

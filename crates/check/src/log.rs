@@ -13,6 +13,9 @@ pub(crate) type Schema = (Vec<(String, Ty)>, FnSite);
 /// The level of each std.log function, as std.log numbers them.
 const LEVELS: [(Known, i64); 4] = [(Known::LogDebug, 0), (Known::LogInfo, 1), (Known::LogWarn, 2), (Known::LogError, 3)];
 
+/// What a failed `assert` shows in place of a value made from a `Secret`.
+pub(crate) const NO_SECRET: &str = "a secret value, which can't be shown";
+
 impl Checker<'_> {
     /// The level of std.log's function `idx`, when it's one of them.
     pub(crate) fn log_level(&self, idx: usize) -> Option<i64> {
@@ -132,7 +135,7 @@ impl Checker<'_> {
                 let help = match &h.kind {
                     // The part itself can be logged: taking it out is the
                     // named step ADR 0063 asks for, so show it.
-                    ExprKind::Field { name, .. } if self.missing_bounds(&v.ty, bound::LOG).is_none() || v.ty.has_error() => format!(
+                    ExprKind::Field { name, .. } if name.parse::<usize>().is_err() && (self.missing_bounds(&v.ty, bound::LOG).is_none() || v.ty.has_error()) => format!(
                         "{}, so a log line takes nothing out of it by itself: name the part first, `{name} = {path}`, then write `{{{name}}}`",
                         self.gives_up_why(&t, bound::LOG).unwrap_or_else(|| format!("{} isn't `Log`", t.name()))),
                     _ if self.missing_bounds(&v.ty, bound::LOG).is_none() => format!(
@@ -171,17 +174,8 @@ impl Checker<'_> {
             _ => None,
         };
         let (h, v) = side.map_or((message, checked), |(_, h, v)| (h, v));
-        if let ExprKind::Str(parts) = &h.kind {
-            let HExprKind::Interp(pieces) = &v.kind else { return };
-            let holes = parts.iter().filter_map(|p| match p {
-                StrPart::Hole(h, _) => Some(&**h),
-                StrPart::Lit(_) => None,
-            });
-            let values = pieces.iter().filter_map(|p| match p {
-                HPiece::Hole(v, _) => Some(v),
-                HPiece::Lit(_) => None,
-            });
-            for (h, v) in holes.zip(values) {
+        if let ExprKind::Str(_) = &h.kind {
+            for (h, v) in holes(h, v) {
                 self.check_panic_holes(cx, h, v);
             }
             return;
@@ -233,33 +227,29 @@ impl Checker<'_> {
 
     /// Checks a compiler-synthesized `assert` panic message string: custom
     /// message holes and ordinary comparison operands keep full `Log`
-    /// enforcement via `check_panic_holes`, while synthesized `left:`/`right:`
-    /// comparison operands that touch a `Secret[T]` (for example through
-    /// `.reveal()`) are redacted so revealed secrets never appear in panic or
-    /// CI test output.
+    /// enforcement via `check_panic_holes`. When either side of a comparison
+    /// touches a `Secret[T]` (for example through `.reveal()`), neither side
+    /// is shown: a failed `!=` says they are equal.
     pub(crate) fn check_assert_panic_message(&mut self, cx: &mut FnCx, parts: &[StrPart]) -> HExpr {
+        let checked: Vec<Option<HExpr>> = parts.iter().map(|p| match p {
+            StrPart::Lit(_) => None,
+            StrPart::Hole(h, _) => Some(self.expr(cx, h, None)),
+        }).collect();
+        let side = |k: usize| k > 0 && matches!(&parts[k - 1], StrPart::Lit(s) if s == "\n  left:  " || s == "\n  right: ");
+        let secret = checked.iter().enumerate().any(|(k, v)| v.as_ref().is_some_and(|v| side(k) && self.assert_touches_secret(cx, v)));
         let mut pieces = Vec::new();
-        let mut after_cmp_label = false;
-        for p in parts {
-            match p {
-                StrPart::Lit(s) => {
-                    after_cmp_label = s == "\n  left:  " || s == "\n  right: ";
-                    pieces.push(HPiece::Lit(s.clone()));
-                }
-                StrPart::Hole(h, spec) => {
-                    let is_cmp_side = after_cmp_label;
-                    after_cmp_label = false;
-                    let v = self.expr(cx, h, None);
-                    if is_cmp_side && self.assert_touches_secret(cx, &v) {
-                        pieces.push(HPiece::Lit("a secret value, which can't be shown".into()));
-                    } else {
-                        self.printable(&v, h.span);
-                        if !v.ty.has_error() {
-                            self.check_panic_holes(cx, h, &v);
-                        }
-                        pieces.push(HPiece::Hole(v, *spec));
+        for (k, (p, v)) in parts.iter().zip(checked).enumerate() {
+            match (p, v) {
+                (StrPart::Hole(..), Some(_)) if secret && side(k) => pieces.push(HPiece::Lit(NO_SECRET.into())),
+                (StrPart::Hole(h, spec), Some(v)) => {
+                    self.printable(&v, h.span);
+                    if !v.ty.has_error() {
+                        self.check_panic_holes(cx, h, &v);
                     }
+                    pieces.push(HPiece::Hole(v, *spec));
                 }
+                (StrPart::Lit(s), _) => pieces.push(HPiece::Lit(s.clone())),
+                (StrPart::Hole(..), None) => unreachable!("every hole is checked above"),
             }
         }
         HExpr { kind: HExprKind::Interp(pieces), ty: Ty::Str }
@@ -302,26 +292,66 @@ fn json_kind(t: &Ty) -> &'static str {
 
 /// The types whose fields `h`, checked as `v`, is read out of, the nearest
 /// first, through an index, a slice, `?` and `catch` too: each gives what
-/// it read as it is. `s.reveal()` is a field when checked, but a named step
-/// (ADR 0063) as written, so it ends the path, as any call does.
+/// it read as it is. Where the path starts at a value written there, a
+/// branch, an array's item or a `with`'s base, it goes on through that.
+/// `s.reveal()` is a field when checked, but a named step (ADR 0063) as
+/// written, so it ends the path, as any call does.
 fn read_through(h: &Expr, v: &HExpr) -> Vec<Ty> {
     let mut types = Vec::new();
     let (mut written, mut at) = (h, v);
+    // The item of a tuple written there that the path takes.
+    let mut item = None;
     loop {
         let next: (&Expr, &HExpr) = match (&written.kind, &at.kind) {
             (_, HExprKind::Some(inner)) => (written, inner),
-            (ExprKind::Field { base: from, .. }, HExprKind::Field(base, _)) => {
+            (ExprKind::Field { base: from, .. }, HExprKind::Field(base, i)) => {
                 types.push(base.ty.clone());
+                item = Some(*i);
+                (from, base)
+            }
+            (ExprKind::Catch { value: from, .. }, HExprKind::Catch { value: base, .. }) => {
+                types.extend(given(written, at).into_iter().flat_map(|(h, v)| read_through(h, v)));
                 (from, base)
             }
             (ExprKind::Index(from, _), HExprKind::Index { arr: base, .. } | HExprKind::Key { map: base, .. })
-            | (ExprKind::Try(from), HExprKind::Try(base))
-            | (ExprKind::Catch { value: from, .. }, HExprKind::Catch { value: base, .. }) => (from, base),
+            | (ExprKind::Try(from), HExprKind::Try(base)) => (from, base),
             (ExprKind::Index(from, _) | ExprKind::Slice { base: from, .. }, HExprKind::Builtin(_, args)) if !args.is_empty() => (from, &args[0]),
-            _ => return types,
+            (ExprKind::With { base: from, fields }, HExprKind::Record { spread: Some(base), fields: values }) => {
+                types.extend(fields.iter().zip(values).flat_map(|((.., h), (_, v))| read_through(h, v)));
+                (from, base)
+            }
+            (ExprKind::Str(_), HExprKind::Interp(_)) => {
+                types.extend(holes(written, at).into_iter().flat_map(|(h, v)| read_through(h, v)));
+                return types;
+            }
+            (ExprKind::Tuple(hs), HExprKind::Tuple(vs)) if item.is_some_and(|i| i < hs.len()) => {
+                let i = item.unwrap_or(0);
+                (&hs[i], &vs[i])
+            }
+            _ => {
+                types.extend(given(written, at).into_iter().flat_map(|(h, v)| read_through(h, v)));
+                return types;
+            }
         };
+        if !matches!(written.kind, ExprKind::Field { .. }) && !matches!(at.kind, HExprKind::Some(_)) {
+            item = None;
+        }
         (written, at) = next;
     }
+}
+
+/// The holes of the string written as `h`, checked as `v`.
+fn holes<'e>(h: &'e Expr, v: &'e HExpr) -> Vec<(&'e Expr, &'e HExpr)> {
+    let (ExprKind::Str(parts), HExprKind::Interp(pieces)) = (&h.kind, &v.kind) else { return Vec::new() };
+    let written = parts.iter().filter_map(|p| match p {
+        StrPart::Hole(h, _) => Some(&**h),
+        StrPart::Lit(_) => None,
+    });
+    let values = pieces.iter().filter_map(|p| match p {
+        HPiece::Hole(v, _) => Some(v),
+        HPiece::Lit(_) => None,
+    });
+    written.zip(values).collect()
 }
 
 /// The values `h`, checked as `v`, gives one of or holds as they are: an

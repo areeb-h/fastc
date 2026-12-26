@@ -4,6 +4,9 @@ type Pw(value: str, xs: [str], m: {str: str}, o: str?) without(Log)
 
 type Bad(why: str)
 
+type Item(value: str, n: int)
+type Held(i: Item) without(Log)
+
 fn pw() -> Pw = Pw("hunter2", ["hunter3"], {"a": "hunter5"}, "hunter4")
 
 fn may(p: Pw) -> str? {
@@ -14,6 +17,7 @@ fn may(p: Pw) -> str? {
 
 fn main() {
     p = pw()
+    h = Held(Item("x", 1))
     c = p.xs.count() == 1
     n = 1
     assert p.xs[0] == "z"
@@ -34,6 +38,15 @@ fn main() {
         })
         11 => panic("{ {"k": p.value} }")
         12 => panic("{may(p) catch p.value}")
+        13 => panic("{[p.value][0]}")
+        14 => panic("{(if c then p.xs else [""])[0]}")
+        15 => panic("{(p.value, 1).0}")
+        16 => panic("{ {"k": p.value}["k"] }")
+        17 => panic("{(h.i with (n: 2)).value}")
+        18 => panic("{h.i with (n: 2)}")
+        19 => panic("{Item("", 1) with (value: p.value)}")
+        20 => panic("{"{p.value}!"[0..2]}")
+        21 => panic("{(1, p.value).0} {[1, 2][0]} {(if c then "a" else "b")[0..1]}")
         _ => {}
     }
     v = p.xs[0]
