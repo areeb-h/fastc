@@ -17,6 +17,12 @@ if ! difference=$(diff <(bash scripts/gate.sh --list | sort) <(printf '%s\n' "$s
     printf 'scripts/gate-jobs.sh does not run each gate stage once:\n%s\n' "$difference" >&2
     exit 1
 fi
+# As gate.sh counts them for a whole run, which nothing in CI is.
+total=$(sed -n 's/^total=\([0-9]*\)$/\1/p' scripts/gate.sh)
+if [[ $(wc -l <<<"$stages") != "$total" ]]; then
+    printf 'scripts/gate.sh declares %s stages, and its jobs run %s\n' "$total" "$(wc -l <<<"$stages")" >&2
+    exit 1
+fi
 printf '{"include":['
 comma=''
 for job in "${jobs[@]}"; do

@@ -48,10 +48,12 @@ jobs:
           rustup toolchain install 1.97.0 --profile minimal --component clippy
           rustup override set 1.97.0
           # std.postgres's tests start a private server; the browser
-          # build's need wasm-ld, and say "skipped" without it.
+          # build's need wasm-ld, and a static server's musl-gcc: without
+          # them those tests pass and check nothing.
           sudo apt-get update
-          sudo apt-get install -y build-essential clang lld libsqlite3-dev postgresql libpq-dev
+          sudo apt-get install -y build-essential clang lld libsqlite3-dev musl-tools postgresql libpq-dev
           wasm-ld --version
+          musl-gcc --version
       - name: Load generator
         if: contains(matrix.stages, 'log_cost')
         run: |

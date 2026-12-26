@@ -14,7 +14,7 @@ case ${1:-} in
     --quick) profile=quick ;;
     --dev) profile=dev ;;
     --stage) shift; (( $# )) || { printf -- '--stage needs a stage (see --list)\n' >&2; exit 2; }; only=("$@") ;;
-    --list) sed -nE 's/^ *stage ([a-z_]+) .*/\1/p' "$0"; exit 0 ;;
+    --list) sed -nE 's/^ *stage ([^ ]+) .*/\1/p' "$0"; exit 0 ;;
     *) printf 'Usage: bash scripts/gate.sh [--full|--quick|--dev|--list|--stage KEY...]\n' >&2; exit 2 ;;
 esac
 if (( $# > 1 && ${#only[@]} == 0 )); then exit 2; fi
