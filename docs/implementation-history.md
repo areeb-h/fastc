@@ -213,7 +213,7 @@ Maps, as [ADR 0013](docs/adr/0013-map-operations.md) lists them:
 
 - `{K: V}`, written `{"a": 1}`, with `{}` taking its type from where it
   goes. Keys are integers, `str`, `bool`, and tuples and records of those.
-- `m[k]` panics if `k` is absent and names the key; `m[k] = v` inserts or
+- `m[k]` panics if `k` is absent and names the key (since 2026-12-26 only a number or `bool`); `m[k] = v` inserts or
   replaces; `m[k] += 1` and `m[k].f = x` need the key there.
 - `get` gives a `V?`, `remove` gives the removed `V?`, and `contains`,
   `count`, `keys`, `values` and `pairs` do what they say. Entries stay in

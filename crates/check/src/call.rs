@@ -161,9 +161,12 @@ impl Checker<'_> {
                 .get(name_span.start as usize..name_span.end as usize)
                 .is_some_and(|s| s == "assert");
             if is_assert {
+                // One that shows no value is checked as any message.
                 if let ExprKind::Str(parts) = &args[0].kind {
-                    let v = self.check_assert_panic_message(cx, parts);
-                    return (HExprKind::Builtin(Builtin::Panic, vec![v]), Ty::Unit);
+                    if parts.iter().any(|p| matches!(p, StrPart::Hole(..))) {
+                        let v = self.check_assert_panic_message(cx, parts);
+                        return (HExprKind::Builtin(Builtin::Panic, vec![v]), Ty::Unit);
+                    }
                 }
             }
             let v = self.expr(cx, args[0], Some(&Ty::Str));

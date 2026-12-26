@@ -5,6 +5,7 @@ use super::*;
 use crate::args::Args;
 use crate::builtins::Known;
 use crate::route::literal;
+use fastc_syntax::ast::{ArmBody, Handler};
 
 /// An event's fields, by key, and where it was first written.
 pub(crate) type Schema = (Vec<(String, Ty)>, FnSite);
@@ -134,6 +135,9 @@ impl Checker<'_> {
                     ExprKind::Field { name, .. } if self.missing_bounds(&v.ty, bound::LOG).is_none() || v.ty.has_error() => format!(
                         "{}, so a log line takes nothing out of it by itself: name the part first, `{name} = {path}`, then write `{{{name}}}`",
                         self.gives_up_why(&t, bound::LOG).unwrap_or_else(|| format!("{} isn't `Log`", t.name()))),
+                    _ if self.missing_bounds(&v.ty, bound::LOG).is_none() => format!(
+                        "{}, so a log line takes nothing out of it by itself: name the value first, `value = {path}`, then write `{{value}}`",
+                        self.gives_up_why(&t, bound::LOG).unwrap_or_else(|| format!("{} isn't `Log`", t.name()))),
                     _ => self.missing_help(&v.ty, bound::LOG),
                 };
                 self.err(h.span, format!("`{path}` is read out of {}, which isn't written in logs", t.name()), help);
@@ -182,6 +186,13 @@ impl Checker<'_> {
             }
             return;
         }
+        let before = self.diags.len();
+        for (h, v) in given(h, v) {
+            self.check_panic_holes(cx, h, v);
+        }
+        if self.diags.len() > before {
+            return;
+        }
         // A test's `assert v.balance == 5` names the part it reads, and
         // what it prints goes to who runs the tests: the part's own type
         // decides. A value that isn't `Log` itself is refused there too,
@@ -190,7 +201,6 @@ impl Checker<'_> {
         if cx.test && self.missing_bounds(&v.ty, bound::LOG).is_none() && !self.reads_unlogged(h, v) {
             return;
         }
-        let before = self.diags.len();
         if !self.loggable(h, v) {
             for d in &mut self.diags[before..] {
                 d.help = d.help.take().map(|t| t.replace("so a log line takes", "so a panic's or an `assert`'s message takes"));
@@ -291,16 +301,54 @@ fn json_kind(t: &Ty) -> &'static str {
 }
 
 /// The types whose fields `h`, checked as `v`, is read out of, the nearest
-/// first. `s.reveal()` is a field when checked, but a named step (ADR 0063)
-/// as written, so it ends the path.
+/// first, through an index, a slice, `?` and `catch` too: each gives what
+/// it read as it is. `s.reveal()` is a field when checked, but a named step
+/// (ADR 0063) as written, so it ends the path, as any call does.
 fn read_through(h: &Expr, v: &HExpr) -> Vec<Ty> {
     let mut types = Vec::new();
     let (mut written, mut at) = (h, v);
-    while let (ExprKind::Field { base: from, .. }, HExprKind::Field(base, _)) = (&written.kind, &at.kind) {
-        types.push(base.ty.clone());
-        (written, at) = (from, base);
+    loop {
+        let next: (&Expr, &HExpr) = match (&written.kind, &at.kind) {
+            (_, HExprKind::Some(inner)) => (written, inner),
+            (ExprKind::Field { base: from, .. }, HExprKind::Field(base, _)) => {
+                types.push(base.ty.clone());
+                (from, base)
+            }
+            (ExprKind::Index(from, _), HExprKind::Index { arr: base, .. } | HExprKind::Key { map: base, .. })
+            | (ExprKind::Try(from), HExprKind::Try(base))
+            | (ExprKind::Catch { value: from, .. }, HExprKind::Catch { value: base, .. }) => (from, base),
+            (ExprKind::Index(from, _) | ExprKind::Slice { base: from, .. }, HExprKind::Builtin(_, args)) if !args.is_empty() => (from, &args[0]),
+            _ => return types,
+        };
+        (written, at) = next;
     }
-    types
+}
+
+/// The values `h`, checked as `v`, gives one of or holds as they are: an
+/// `if`'s and a `match`'s branches, a `catch`'s other value, an array's
+/// and a tuple's items.
+fn given<'e>(h: &'e Expr, v: &'e HExpr) -> Vec<(&'e Expr, &'e HExpr)> {
+    let last = |b: &'e fastc_syntax::ast::Block, v: &'e HExpr| match b.stmts.last().map(|s| &s.kind) {
+        Some(StmtKind::Expr(e)) => Some((e, v)),
+        _ => None,
+    };
+    match (&h.kind, &v.kind) {
+        (_, HExprKind::Some(inner)) => given(h, inner),
+        (ExprKind::IfElse(_, a, b), HExprKind::IfElse(_, x, y)) => vec![(a, x), (b, y)],
+        (ExprKind::Array(hs), HExprKind::Array(vs)) | (ExprKind::Tuple(hs), HExprKind::Tuple(vs)) => hs.iter().zip(vs).collect(),
+        (ExprKind::Map(hs), HExprKind::Map(vs)) => hs.iter().zip(vs).flat_map(|((a, b), (x, y))| [(a, x), (b, y)]).collect(),
+        (ExprKind::Catch { handler, .. }, HExprKind::Catch { handler: checked, .. }) => match (&**handler, &**checked) {
+            (Handler::Value(h), HHandler::Value(v)) => vec![(h, v)],
+            (Handler::Block(b), HHandler::Block(_, Some(v))) => last(b, v).into_iter().collect(),
+            _ => Vec::new(),
+        },
+        (ExprKind::Match { arms, .. }, HExprKind::Match { arms: checked, .. }) => arms.iter().zip(checked).filter_map(|(a, c)| match (&a.body, &c.body) {
+            (ArmBody::Expr(h), HArmBody::Expr(v)) => Some((h, v)),
+            (ArmBody::Block(b), HArmBody::Valued(_, v)) => last(b, v),
+            _ => None,
+        }).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The key of a hole written as a name or a field path.

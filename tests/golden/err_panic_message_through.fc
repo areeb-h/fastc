@@ -1,0 +1,41 @@
+# A field read by an index, a slice, `?` or `catch`, or given by a branch or
+# held in a value written here, is what a panic or an `assert` shows too.
+type Pw(value: str, xs: [str], m: {str: str}, o: str?) without(Log)
+
+type Bad(why: str)
+
+fn pw() -> Pw = Pw("hunter2", ["hunter3"], {"a": "hunter5"}, "hunter4")
+
+fn may(p: Pw) -> str? {
+    a = p.o?
+    assert "{p.o?}" == a
+    a
+}
+
+fn main() {
+    p = pw()
+    c = p.xs.count() == 1
+    n = 1
+    assert p.xs[0] == "z"
+    assert pw().xs[0] == "z"
+    print(may(p))
+    match n {
+        2 => panic("{p.xs[0]}")
+        3 => panic("{p.m["a"]}")
+        4 => panic("{p.o catch "x"}")
+        5 => panic(if c then p.value else "")
+        6 => panic("{if c then "" else p.value}")
+        7 => panic("{[p.value]}")
+        8 => panic("{(p.value, 1)}")
+        9 => panic("{p.value[0..2]}")
+        10 => panic(match n {
+            1 => p.value
+            _ => "x"
+        })
+        11 => panic("{ {"k": p.value} }")
+        12 => panic("{may(p) catch p.value}")
+        _ => {}
+    }
+    v = p.xs[0]
+    assert v == "hunter3", "{v} {p.value.byte_count()} {p.xs.count()}"
+}

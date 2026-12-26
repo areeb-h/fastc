@@ -1,0 +1,6 @@
+# A number key is shown; text isn't (panic_map_key), as it may be anything.
+fn main() {
+    m = {1: "a"}
+    print(m[1])
+    print(m[42])
+}

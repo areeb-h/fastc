@@ -1,0 +1,29 @@
+error: `p.o?` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = p.o?`, then write `{value}`
+error: `p.xs[0]` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = p.xs[0]`, then write `{value}`
+error: `pw().xs[0]` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = pw().xs[0]`, then write `{value}`
+error: `p.xs[0]` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = p.xs[0]`, then write `{value}`
+error: `p.m["a"]` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = p.m["a"]`, then write `{value}`
+error: `p.o catch "x"` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = p.o catch "x"`, then write `{value}`
+error: `p.value` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = p.value`, then write `{value}`
+error: `p.value` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = p.value`, then write `{value}`
+error: `p.value` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = p.value`, then write `{value}`
+error: `p.value` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = p.value`, then write `{value}`
+error: `p.value[0..2]` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the value first, `value = p.value[0..2]`, then write `{value}`
+error: `p.value` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = p.value`, then write `{value}`
+error: `p.value` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = p.value`, then write `{value}`
+error: `p.value` is read out of Pw, which isn't written in logs
+help: Pw is declared `without(Log)`, so a panic's or an `assert`'s message takes nothing out of it by itself: name the part first, `value = p.value`, then write `{value}`
+(no other errors)
