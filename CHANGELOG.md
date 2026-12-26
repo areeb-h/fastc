@@ -50,7 +50,8 @@
   array and starting value run before a computed function as well.
 - A computed function is taken wherever a function of one parameter is, as
   in `d(id(make(3)))`, `use(n, change(n))` with a `mut` parameter and
-  `use(1, make(2)?)`; those were refused. A left-out argument whose default
+  `use(1, make(2)?)`; those were refused, and still are when the argument
+  has the word `it` in it, even in a string. A left-out argument whose default
   is a function, and a receiver failing with fewer errors than the
   parameter lists, stopped the build.
 - A generic function whose type parameter is a function type, like
