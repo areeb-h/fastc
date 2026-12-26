@@ -1,7 +1,7 @@
 # ADR 0133: Four consistency fixes
 
-- **Status:** Proposed 2026-12-26. Nothing here is implemented. The owner
-  has agreed to the direction; the exact rules below are for approval.
+- **Status:** Proposed 2026-12-26, its rules settled after review the same
+  day. Nothing here is implemented; work starts when the owner says so.
 - **Would revise:** the evaluation order in the
   [language spec](../language-spec.md); ADR 0120 section 3 (`+=`);
   `docs/design.md` ("`x == none` is a compile error"); ADR 0008 (what can
@@ -45,8 +45,12 @@ element, a map entry, and a type with its own operator.
    here, before the right side runs. Today it runs first.
 3. Evaluate the right side. If it fails or panics, nothing is stored.
 4. Calculate, with the usual checks.
-5. Find the place again and store. If the right side removed it, this
-   panics as `xs[i] = v` does. For a map, the key is stored again.
+5. Find the place again and store, exactly as plain `=` would:
+   - **map:** if the right side removed the key, it is added again with
+     the result, at the end. `m[k] = m[k] + f(m)` does this today, while
+     `m[k] += f(m)` panics;
+   - **array:** if the right side made the array too short, this panics
+     with the usual out-of-bounds message.
 
 No pointer into an array or a map is kept across step 3. Plain `=` and
 `.push` don't read an old value, so they keep their order.
@@ -122,8 +126,13 @@ agreed for it. Looking closer, it shouldn't be built:
   as an `int` is refused with the help "for integer division, use `//`".
 
 What is missing is the explanation: the guide's part on numbers should say
-that `/` gives a `float`, which holds whole numbers exactly up to 2^53,
-and that `//` and `decimal` are exact.
+which division promises what:
+
+| Written | Gives |
+| --- | --- |
+| `a / b` | a `float`, so possibly rounded; whole numbers above 2^53 may already be rounded before dividing |
+| `a // b` | the exact whole quotient, Euclidean as `%` is (ADR 0009): `-7 // 2` is `-4`, `7 // -2` is `-3` |
+| `d.div(3, scale: 2, mode: HalfEven)` | a `decimal`, rounded as written |
 
 ## Also fixed with these
 
