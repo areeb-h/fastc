@@ -50,6 +50,7 @@ Held until the owner takes the hold off, in this order:
 | Units and dimensions: money by currency, quantities by unit | None yet; money is row 9.3 of [next-batches.md](next-batches.md) | Idea; needs an ADR |
 | A double-entry ledger package, replay and audit | Rows 9.6 to 9.8 | Not built |
 | Function contracts | ADR 0128 | Proposed |
+| Everyday code: patterns with `catch`, ranges as values, map defaults, deep `with`, `todo`, and the missing array methods | [ADR 0131](adr/0131-everyday-code.md) | Proposed; each form passes a reading test before it is built |
 | Uncertainty and tolerances, and floating-point results that repeat across machines, for science, medicine and aerospace | None yet | Idea; no certification of any kind is claimed |
 | Post-quantum cryptography | None yet | Idea; needs an ADR and an independent review |
 
