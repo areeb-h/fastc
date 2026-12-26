@@ -60,6 +60,10 @@ impl Gen<'_> {
     }
 
     pub(crate) fn is_secret(&self, t: &Ty) -> bool {
+        if self.force_secret {
+            // Every type the wiping code is written for (FASTC_FORCE_SECRET).
+            return matches!(t, Ty::Record(_) | Ty::Sum(_) | Ty::Opt(_) | Ty::Tuple(_) | Ty::Errs(_) | Ty::Fail(..));
+        }
         t.is_secret(&self.prog.types)
     }
 

@@ -185,7 +185,7 @@ stage() {
     case "$key" in
         runtime|sanitizers) grep -E '^[0-9]+ checks,' "$log" | sed 's/^/    /' || true ;;
         gcc|clang|production) grep -E '^test result: ok\. [1-9][0-9]* passed' "$log" | sed 's/^/    /' || true ;;
-        growth|growth_work|resources) sed 's/^/    /' "$log" ;;
+        growth|growth_work|resources|log_cost) sed 's/^/    /' "$log" ;;
     esac
 }
 

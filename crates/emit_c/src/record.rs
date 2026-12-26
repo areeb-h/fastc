@@ -45,9 +45,9 @@ impl Gen<'_> {
         } else {
             format!(".kind = FC_T_REC, .nfields = {}, .fields = {}", t.variants[0].fields.len(), fields_of(&t.variants[0]))
         };
-        let seals = if seals(t) { ", .seals = true" } else { "" };
+        let seals = if seals(t) || self.force_secret { ", .seals = true" } else { "" };
         let show = t.show.as_ref().map(|f| format!(", .show = {f}")).unwrap_or_default();
-        let _ = writeln!(self.statics, "static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{}\", .size = sizeof({n}_t), .drop = {}, .opaque = {}, .secret = {}{seals}{show} }};", t.name, t.drop, t.opaque, t.secret);
+        let _ = writeln!(self.statics, "static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{}\", .size = sizeof({n}_t), .drop = {}, .opaque = {}, .secret = {}{seals}{show} }};", t.name, t.drop, t.opaque, t.secret || self.force_secret);
         self.layout_codecs(t);
         let id = self.prog.types.iter().position(|x| x.c == t.c).expect("a program type");
         let r = TyRef { id, name: t.name.clone(), c: t.c.clone(), drop: t.drop, args: Vec::new() };
@@ -82,7 +82,7 @@ impl Gen<'_> {
             let v = self.expr(s);
             if fields.iter().any(|(_, x)| self.changes_state(x)) { self.snapshot(v, s) } else { v }
         });
-        let (vals, wipes) = self.field_temps(rec.fields().len(), fields, rec.secret);
+        let (vals, wipes) = self.field_temps(rec.fields().len(), fields, rec.secret || self.force_secret);
         let inits: Vec<String> = rec
             .fields()
             .iter()
@@ -108,7 +108,7 @@ impl Gen<'_> {
         for t in wipes {
             self.line(format!("fc_wipe(&{t}, sizeof({t}));"));
         }
-        if seals(&rec) {
+        if seals(&rec) || self.force_secret {
             self.line(format!("fc_secret_mark(&{}, &{}_ty);", v.c, rec.c));
         }
         v
@@ -123,6 +123,9 @@ impl Gen<'_> {
         let out = self.materialize(ty, format!("{}_new({})", v.c, args.join(", ")), true);
         for t in wipes {
             self.line(format!("fc_wipe(&{t}, sizeof({t}));"));
+        }
+        if self.force_secret {
+            self.line(format!("fc_secret_mark(&{}, &{}_ty);", out.c, r.c));
         }
         out
     }

@@ -1,0 +1,105 @@
+name: Nightly
+# What takes too long for a pull request, on main every night: data races,
+# random programs in every build, and longer fuzzing. GitHub mails the
+# person who last changed the schedule when a run fails. These logs are
+# public, so a fuzzing run prints its seed and what failed, never the crash
+# or its input (docs/security-guidelines.md section 1): run it again from
+# the seed, on the same commit, to see them.
+on:
+  schedule:
+    - cron: '23 1 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  races:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libsqlite3-dev
+          # ThreadSanitizer needs less randomness in addresses than Ubuntu's.
+          sudo sysctl -w vm.mmap_rnd_bits=28
+      - name: std.par under ThreadSanitizer
+        env:
+          CC: ${{ matrix.cc }}
+        run: |
+          cargo build --quiet --locked -p fastc
+          # The report of a race stays out of the log, its program doesn't.
+          status=0
+          bash scripts/par-tsan.sh > "$RUNNER_TEMP/tsan.txt" 2>&1 || status=$?
+          grep '^par-tsan: ' "$RUNNER_TEMP/tsan.txt" || status=1
+          exit "$status"
+  programs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.5'
+      - name: Toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang lld libsqlite3-dev
+      - name: Random programs, the same under GCC, Clang and WebAssembly
+        env:
+          RUN: ${{ github.run_id }}
+          PART: ${{ matrix.part }}
+        run: |
+          cargo build --release --quiet --locked -p fastc
+          python3 scripts/fuzz-programs.py --fastc target/release/fastc --seconds 3000 \
+            --seed "$((RUN % 1000000000 * 100000000 + PART * 10000000))" --wasm
+  inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup override set 1.97.0
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libsqlite3-dev
+          cargo build --release --quiet --locked -p fastc
+      - name: HTTP requests under ASan and UBSan
+        env:
+          SEED: ${{ github.run_id }}
+          ROUNDS: 20000000
+        run: |
+          echo "SEED=$SEED ROUNDS=$ROUNDS"
+          timeout 40m target/release/fastc run --debug tests/golden/std_http_fuzz.fc > "$RUNNER_TEMP/http.txt" 2>&1 || { echo failed; exit 1; }
+          grep -qx 'problems 0' "$RUNNER_TEMP/http.txt"
+      - name: JSON documents under ASan and UBSan, against a release build
+        if: always()
+        env:
+          SEED: ${{ github.run_id }}
+        run: |
+          echo "seed $SEED"
+          python3 tests/fuzz/json_decode.py --baseline target/release/fastc --compiler target/release/fastc \
+            --debug --cases 1000000 --seed "$SEED" > "$RUNNER_TEMP/json.txt" 2>&1 || { echo failed; exit 1; }
+          tail -n 1 "$RUNNER_TEMP/json.txt"
