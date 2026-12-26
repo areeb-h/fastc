@@ -1,0 +1,22 @@
+# A record's array taken out, changed and put back with a spread, here and
+# in a function (ADR 0067, O8; scripts/growth.sh runs it at n and 4n).
+type Bag(items: [int], name: str)
+
+fn add(b: Bag, x: int) -> Bag {
+    mut items = b.items
+    items.push(x)
+    return Bag(...b, items: items)
+}
+
+fn main() {
+    n = 1000000
+    mut a = Bag(items: [], name: "a".repeat(2))
+    mut b = Bag(items: [], name: "b".repeat(2))
+    for i in 0..n {
+        mut items = a.items
+        items.push(i)
+        a = Bag(...a, items: items)
+        b = add(b, i)
+    }
+    print(a.items.count() + b.items.count() - n)
+}

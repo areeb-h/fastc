@@ -86,6 +86,16 @@ fn loop_line(f: &HFn, l: &LoopFact) -> String {
     format!("  loop line {}{over}: {verdict}, {}", l.line, loop_reason(f, l))
 }
 
+/// What a move takes, as written: `s`, or `s.xs`.
+pub fn moved_name(prog: &HProgram, f: &HFn, m: &MoveFact) -> String {
+    let local = &f.locals[m.local];
+    match (m.field, &local.ty) {
+        (None, _) => local.name.clone(),
+        (Some(i), crate::Ty::Record(r)) => format!("{}.{}", local.name, prog.types[r.id].fields()[i].0),
+        (Some(i), _) => format!("{}.{i}", local.name),
+    }
+}
+
 /// Why a last use doesn't move.
 pub fn no_move_reason(f: &HFn, m: &MoveFact) -> String {
     let name = &f.locals[m.local].name;
@@ -101,7 +111,11 @@ pub fn no_move_reason(f: &HFn, m: &MoveFact) -> String {
     }
 }
 
-fn move_line(f: &HFn, m: &MoveFact) -> String {
+fn move_line(prog: &HProgram, f: &HFn, m: &MoveFact) -> String {
+    let name = moved_name(prog, f, m);
+    if m.field.is_some() {
+        return format!("  last use line {} of {name}: proven, `{name}` isn't used again", m.line);
+    }
     let verdict = if m.rejected.is_none() { "proven" } else { "not moved" };
     format!("  last use line {} of {}: {verdict}, {}", m.line, f.locals[m.local].name, no_move_reason(f, m))
 }
@@ -162,7 +176,7 @@ pub fn reuse_reason(f: &HFn, r: &ReuseFact) -> String {
         Some(NoReuse::Occurrences) => format!("`{name}` occurs more than once in the statement"),
         Some(NoReuse::NotLast(None)) => format!("not `{name}`'s last use"),
         Some(NoReuse::NotLast(Some(why))) => {
-            let m = MoveFact { local: r.local, stmt: 0, occurrence: 0, line: r.line, address: 0, rejected: Some(why.clone()) };
+            let m = MoveFact { local: r.local, field: None, stmt: 0, occurrence: 0, line: r.line, address: 0, rejected: Some(why.clone()) };
             format!("not `{name}`'s last use: {}", no_move_reason(f, &m))
         }
     }
@@ -206,7 +220,7 @@ pub fn facts(prog: &HProgram, facts: &Facts, include: &dyn Fn(usize) -> bool) ->
             let _ = writeln!(out, "{}", loop_line(f, l));
         }
         for m in &ff.moves {
-            let _ = writeln!(out, "{}", move_line(f, m));
+            let _ = writeln!(out, "{}", move_line(prog, f, m));
         }
         for c in &ff.chains {
             let _ = writeln!(out, "{}", chain_line(c));

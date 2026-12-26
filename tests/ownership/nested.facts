@@ -5,3 +5,4 @@ fn main
   last use line 9 of ys: proven, `ys` isn't used again
   last use line 9 of xs: proven, `xs` isn't used again
   last use line 9 of o: proven, `o` isn't used again
+  last use line 9 of o.name: proven, `o.name` isn't used again

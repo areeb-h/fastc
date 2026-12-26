@@ -67,6 +67,9 @@ pub(super) struct Definition {
 }
 
 pub(super) struct Lower<'a> {
+    /// Follows these fields of locals, each as a local numbered from the
+    /// second item up, instead of the locals (moves.rs, O8).
+    pub parts: Option<(&'a [(LocalId, usize)], LocalId)>,
     budget: &'a Budget,
     pub uses: Vec<Use>,
     pub definitions: Vec<Definition>,
@@ -96,7 +99,7 @@ pub(super) struct Lower<'a> {
 impl<'a> Lower<'a> {
     pub fn new(f: &'a HFn, budget: &'a Budget) -> Self {
         Self {
-            budget, uses: Vec::new(), definitions: Vec::new(), array_loops: Vec::new(), holders: Vec::new(), held_by: Vec::new(), in_expr: false, stmt: 0, next_stmt: 0,
+            parts: None, budget, uses: Vec::new(), definitions: Vec::new(), array_loops: Vec::new(), holders: Vec::new(), held_by: Vec::new(), in_expr: false, stmt: 0, next_stmt: 0,
             occurrence: 0, line: f.line, depth: 0, loops: Vec::new(), next_loop: 0, attempts: 0, error: None,
         }
     }
@@ -119,6 +122,32 @@ impl<'a> Lower<'a> {
     }
 
     fn use_at(&mut self, local: LocalId, address: usize) -> Node {
+        let Some((parts, first)) = self.parts else { return self.note_use(local, address) };
+        seq((0..parts.len()).filter(|&k| parts[k].0 == local).map(|k| self.note_use(first + k, 0)).collect())
+    }
+
+    /// A use of field `i` of `local`, read by the expression at `address`:
+    /// nothing unless the lowering is by part and follows that field.
+    fn use_part(&mut self, local: LocalId, i: usize, address: usize) -> Node {
+        let Some((parts, first)) = self.parts else { return self.use_of(local) };
+        match parts.iter().position(|&p| p == (local, i)) {
+            Some(k) => self.note_use(first + k, address),
+            None => nothing(),
+        }
+    }
+
+    /// The change of a place's local. By part, a field given a new value is
+    /// a definition of it, and a change inside a field a use of that one.
+    fn change(&mut self, p: &'a Place, set: bool) -> Node {
+        let (Some((parts, first)), Some(Step::Field(i))) = (self.parts, p.path.first()) else { return self.use_of(p.local) };
+        match parts.iter().position(|&q| q == (p.local, *i)) {
+            Some(k) if set && p.path.len() == 1 => Node::Def(first + k),
+            Some(k) => self.note_use(first + k, 0),
+            None => nothing(),
+        }
+    }
+
+    fn note_use(&mut self, local: LocalId, address: usize) -> Node {
         if self.uses.len() >= self.budget.uses {
             return self.fail(format!("more than {} uses of locals", self.budget.uses));
         }
@@ -150,7 +179,8 @@ impl<'a> Lower<'a> {
 
     fn def(&mut self, local: LocalId, plain: bool) -> Node {
         self.definitions.push(Definition { local, plain });
-        Node::Def(local)
+        let Some((parts, first)) = self.parts else { return Node::Def(local) };
+        seq((0..parts.len()).filter(|&k| parts[k].0 == local).map(|k| Node::Def(first + k)).collect())
     }
 
     pub fn stmt(&mut self, s: &'a HStmt) -> Node {
@@ -195,7 +225,7 @@ impl<'a> Lower<'a> {
             HStmtKind::PlaceSet { place, value } | HStmtKind::PlaceCompound { place, value, .. } => {
                 let mut nodes = self.indices(place);
                 nodes.push(self.expr(value));
-                nodes.push(self.use_of(place.local));
+                nodes.push(self.change(place, matches!(kind, HStmtKind::PlaceSet { .. })));
                 seq(nodes)
             }
             HStmtKind::Expr(e) => self.expr(e),
@@ -253,7 +283,7 @@ impl<'a> Lower<'a> {
     /// The place's index expressions, then the local it changes.
     fn place(&mut self, p: &'a Place) -> Node {
         let mut nodes = self.indices(p);
-        nodes.push(self.use_of(p.local));
+        nodes.push(self.change(p, false));
         seq(nodes)
     }
 
@@ -287,6 +317,10 @@ impl<'a> Lower<'a> {
         let was_in_expr = std::mem::replace(&mut self.in_expr, true);
         let node = match &e.kind {
             HExprKind::Local(id) => self.use_at(*id, e as *const HExpr as usize),
+            HExprKind::Field(base, i) if matches!(base.kind, HExprKind::Local(_)) && self.parts.is_some() => {
+                let HExprKind::Local(id) = base.kind else { unreachable!() };
+                self.use_part(id, *i, e as *const HExpr as usize)
+            }
             kind => self.expr_kind(kind),
         };
         self.in_expr = was_in_expr;
@@ -386,7 +420,12 @@ impl<'a> Lower<'a> {
                 seq(nodes)
             }
             HExprKind::Record { spread, fields } => {
-                let mut nodes: Vec<Node> = spread.iter().map(|s| self.expr(s)).collect();
+                let mut nodes: Vec<Node> = match (self.parts, spread.as_deref()) {
+                    // By part, only the fields not given are read from it.
+                    (Some((parts, _)), Some(HExpr { kind: HExprKind::Local(id), .. })) => parts.iter()
+                        .filter(|(l, i)| l == id && fields.iter().all(|(given, _)| given != i)).map(|&(l, i)| self.use_part(l, i, 0)).collect(),
+                    _ => spread.iter().map(|s| self.expr(s)).collect(),
+                };
                 nodes.extend(fields.iter().map(|(_, e)| self.expr(e)));
                 seq(nodes)
             }

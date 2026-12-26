@@ -29,7 +29,7 @@ impl Gen<'_> {
         self.line(format!("{dst} = {src};"));
         if form == Form::LastUse {
             // The local's count is the result's now.
-            let moved = if self.moved.contains(&x) { self.move_local(x, &Ty::Array(elem.clone())) } else { format!("fc_arr_moved(&{})", self.names[x]) };
+            let moved = if self.moved.contains(&x) { self.move_local((x, None), &Ty::Array(elem.clone())) } else { format!("fc_arr_moved(&{})", self.names[x]) };
             self.line(format!("(void){moved};"));
         }
         self.indent -= 1;

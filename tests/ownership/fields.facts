@@ -1,0 +1,24 @@
+fn add
+  param b: returned, mutated
+  b: param; escapes: returned at line 7; aliases items; mutated; uses 5, 7 last
+  items: owned; escapes: returned at line 7; aliases b; mutated; uses 6, 7 last
+  last use line 7 of b: proven, `b` isn't used again
+  last use line 7 of items: proven, `items` isn't used again
+  last use line 5 of b.items: proven, `b.items` isn't used again
+fn peek
+  param b: read, mutated
+  b: param; aliases items; mutated; uses 11, 13 last
+  items: owned; aliases b; mutated; uses 12, 13 last
+  last use line 13 of items: proven, `items` isn't used again
+  last use line 13 of b: not moved, `b` is a parameter: the caller owns it
+fn main
+  b: owned; aliases items; mutated; uses 19, 21, 25, 25 last
+  items: owned; aliases b; mutated; uses 20, 21 last
+  p: owned; uses 24, 24 last, 25 last
+  last use line 21 of items: proven, `items` isn't used again
+  last use line 24 of p: not moved, `p` occurs more than once in the statement, or in the one holding it
+  last use line 25 of b: not moved, `b` occurs more than once in the statement, or in the one holding it
+  last use line 25 of p: proven, `p` isn't used again
+  last use line 19 of b.items: proven, `b.items` isn't used again
+  last use line 24 of p.0: proven, `p.0` isn't used again
+  last use line 24 of p.1: proven, `p.1` isn't used again

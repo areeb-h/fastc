@@ -37,6 +37,8 @@ pub enum NoMove {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveFact {
     pub local: LocalId,
+    /// The field of `local` read, when only that moves (O8).
+    pub field: Option<usize>,
     pub stmt: usize,
     pub occurrence: usize,
     pub line: usize,
@@ -69,6 +71,43 @@ pub fn movable_type(types: &[HType], ty: &Ty) -> bool {
     ty.needs_drop() && !ty.is_secret(types) && plain(types, ty, &mut Vec::new())
 }
 
+/// The moves of a field out of a local record or tuple that lives on (O8):
+/// `mut xs = s.xs` when `s.xs` isn't read again before `s`, or the field,
+/// has a new value, as in `s = S(...s, xs: xs)`. Only proven ones are
+/// facts. `Err` when following the fields takes more than the budget.
+pub(super) fn field_facts(prog: &HProgram, f: &HFn, definitions: &[Definition], budget: &super::Budget) -> Result<Vec<MoveFact>, String> {
+    let (borrowed, read) = (borrowed(f), parts_read(f));
+    let mut parts: Vec<(LocalId, usize)> = Vec::new();
+    walk_block(&f.body, &mut |n| {
+        let Walked::Expr(e @ HExpr { kind: HExprKind::Field(base, i), .. }) = n else { return };
+        let HExprKind::Local(id) = base.kind else { return };
+        if !parts.contains(&(id, *i)) && !f.locals[id].by_ref && borrowed[id].is_none()
+            && movable_type(&prog.types, &e.ty) && movable_type(&prog.types, &f.locals[id].ty)
+            && !read.contains(&(e as *const HExpr as usize)) && definitions.iter().all(|d| d.local != id || d.plain) {
+            parts.push((id, *i));
+        }
+    });
+    if parts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let first = f.locals.len();
+    let mut lower = super::lower::Lower::new(f, budget);
+    lower.parts = Some((&parts, first));
+    let root = lower.block(&f.body);
+    if let Some(why) = lower.error.take() {
+        return Err(why);
+    }
+    let (mut uses, holders) = (lower.uses, lower.holders);
+    let locals = first + parts.len();
+    let empty = super::live::Set::empty(locals);
+    super::live::Live { uses: &mut uses, locals, iterations: budget.iterations, fails: Vec::new() }.live(&root, &empty, &empty, &empty)?;
+    let alone = |u: &Use| !uses.iter().any(|o| o.local == u.local && ((o.stmt == u.stmt && o != u) || holders[u.stmt].contains(&o.stmt)));
+    Ok(uses.iter().filter(|u| u.last && u.address != 0 && !read.contains(&u.address) && alone(u)).map(|u| {
+        let (local, i) = parts[u.local - first];
+        MoveFact { local, field: Some(i), stmt: u.stmt, occurrence: u.occurrence, line: u.line, address: u.address, rejected: None }
+    }).collect())
+}
+
 pub(super) fn facts(prog: &HProgram, f: &HFn, uses: &[Use], definitions: &[Definition], holders: &[Vec<usize>]) -> Vec<MoveFact> {
     let borrowed = borrowed(f);
     let in_place = mut_arg_addresses(prog, f);
@@ -90,7 +129,7 @@ pub(super) fn facts(prog: &HProgram, f: &HFn, uses: &[Use], definitions: &[Defin
         } else {
             None
         };
-        MoveFact { local: u.local, stmt: u.stmt, occurrence: u.occurrence, line: u.line, address: u.address, rejected }
+        MoveFact { local: u.local, field: None, stmt: u.stmt, occurrence: u.occurrence, line: u.line, address: u.address, rejected }
     }).collect()
 }
 
@@ -99,12 +138,14 @@ pub(super) fn facts(prog: &HProgram, f: &HFn, uses: &[Use], definitions: &[Defin
 /// whose value a last use may hand on whole. Any other parameter is its
 /// caller's, so no use of it moves. The emitter still lends to a function
 /// run as a task or by a `std.par` worker.
-pub(super) fn owned_params(f: &HFn, params: &[super::ParamSummary], moves: &mut [MoveFact]) -> Vec<bool> {
+pub(super) fn owned_params(f: &HFn, params: &[super::ParamSummary], moves: &mut Vec<MoveFact>) -> Vec<bool> {
     let read = parts_read(f);
     let owned: Vec<bool> = f.params.iter().zip(params)
         .map(|(&p, s)| s.mutated && moves.iter().any(|m| m.local == p && m.rejected.is_none() && !read.contains(&m.address))).collect();
+    let lent = |m: &MoveFact| f.params.iter().zip(&owned).any(|(&p, o)| p == m.local && !o);
+    moves.retain(|m| m.field.is_none() || !lent(m));
     for m in moves {
-        if f.params.iter().zip(&owned).any(|(&p, o)| p == m.local && !o) {
+        if lent(m) {
             m.rejected = Some(NoMove::Parameter);
         }
     }

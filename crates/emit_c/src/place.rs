@@ -51,7 +51,10 @@ impl Gen<'_> {
 
     /// The walk through the first `n` steps of a place.
     fn walk_steps(&mut self, place: &Place, n: usize, indices: &[String]) -> (String, Ty) {
-        let mut lv = self.read_local(place.local);
+        let mut lv = match place.path.first() {
+            Some(Step::Field(i)) if n > 0 => self.read_part(place.local, *i),
+            _ => self.read_local(place.local),
+        };
         let mut ty = self.local_tys[place.local].clone();
         let mut next = indices.iter();
         let mut root = true;
@@ -177,6 +180,11 @@ impl Gen<'_> {
             self.line(format!("fc_map_set(&({m}), &{k}, &{t}, FC_LOC);"));
             self.end_frame();
             return;
+        }
+        if let [Step::Field(i)] = place.path[..] {
+            // A new value for a field that was moved: it may be read again.
+            let flag = self.moved_parts.contains(&(place.local, i)).then(|| self.part_flag(place.local, i));
+            self.clear_flags(flag.into_iter().collect());
         }
         let (lv, _) = self.place_walk(place, &idx);
         if value.ty.needs_drop() {

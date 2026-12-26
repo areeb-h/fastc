@@ -42,7 +42,8 @@
   a copy of, and records, sums, optionals and tuples of plain values are
   handed over at their last use as strings, arrays and maps are, in loops
   too (ADR 0067, O7). 80,000 calls that add to an array took 2 s and take
-  about 12 ms. No result changes.
+  about 12 ms. `mut xs = s.xs`, a change to `xs`, then
+  `s = S(...s, xs: xs)` no longer copies `xs` either (O8). No result changes.
 
 ### Fixed
 

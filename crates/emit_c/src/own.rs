@@ -58,11 +58,46 @@ impl Gen<'_> {
     /// A read of a local. A local that may be moved is checked first, in
     /// debug builds, so a read after its move panics (ADR 0067, O3).
     pub(crate) fn read_local(&self, id: LocalId) -> String {
+        self.read_checked(id, |_| true)
+    }
+
+    /// The local, to read its field `i` alone.
+    pub(crate) fn read_part(&self, id: LocalId, i: usize) -> String {
+        self.read_checked(id, |part| part == i)
+    }
+
+    /// The local, checked in a debug build not to be moved, nor any of its
+    /// fields that `reads` says are read.
+    fn read_checked(&self, id: LocalId, reads: impl Fn(usize) -> bool) -> String {
         let n = &self.names[id];
-        if self.moved.contains(&id) {
-            format!("FC_LIVE({n}, {n}_mv, {})", c_str(&self.source_name(id)))
-        } else {
-            n.clone()
+        let flags: Vec<String> = self.moved.contains(&id).then(|| format!("{n}_mv")).into_iter()
+            .chain(self.moved_parts.iter().filter(|&&(l, i)| l == id && reads(i)).map(|&(l, i)| self.part_flag(l, i))).collect();
+        if flags.is_empty() {
+            return n.clone();
+        }
+        format!("FC_LIVE({n}, {}, {})", flags.join(" || "), c_str(&self.source_name(id)))
+    }
+
+    /// The debug build's flag that field `i` of the local is moved (O8).
+    pub(crate) fn part_flag(&self, id: LocalId, i: usize) -> String {
+        format!("{}_f{i}_mv", self.names[id])
+    }
+
+    pub(crate) fn clear_flags(&mut self, flags: Vec<String>) {
+        if flags.is_empty() {
+            return;
+        }
+        self.line("#ifdef FC_DEBUG");
+        for flag in flags {
+            self.line(format!("{flag} = false;"));
+        }
+        self.line("#endif");
+    }
+
+    /// Notes a read of field `i` of a local that is a move, for `take`.
+    pub(crate) fn note_part_move(&mut self, e: &HExpr, id: LocalId, i: usize, c: &str) {
+        if self.moved_parts.contains(&(id, i)) && self.proofs.moves.contains(&(e as *const HExpr as usize)) {
+            self.pending_moves.insert(c.to_string(), (id, Some(i)));
         }
     }
 
@@ -74,7 +109,7 @@ impl Gen<'_> {
             FactUse::Unproven => self.moved.contains(&id),
         };
         if proven {
-            self.pending_moves.insert(c.to_string(), id);
+            self.pending_moves.insert(c.to_string(), (id, None));
         }
     }
 
@@ -99,7 +134,7 @@ impl Gen<'_> {
     }
 
     /// The local's count, handed over, and the local cleared.
-    pub(crate) fn move_local(&self, id: LocalId, t: &Ty) -> String {
+    pub(crate) fn move_local(&self, (id, part): Moved, t: &Ty) -> String {
         let take = match t {
             Ty::Str => "fc_str_moved",
             Ty::Array(_) => "fc_arr_moved",
@@ -107,7 +142,9 @@ impl Gen<'_> {
             _ => "FC_VALUE_MOVED",
         };
         let n = &self.names[id];
-        format!("FC_MOVE({take}, {n}, {n}_mv, {})", c_str(&self.source_name(id)))
+        let Some(i) = part else { return format!("FC_MOVE({take}, {n}, {n}_mv, {})", c_str(&self.source_name(id))) };
+        let (member, _) = self.member(&self.local_tys[id], 0, i);
+        format!("FC_MOVE({take}, {n}.{member}, {}, {})", self.part_flag(id, i), c_str(&self.source_name(id)))
     }
 
     pub(crate) fn take(&mut self, v: V, t: &Ty) -> String {
@@ -115,8 +152,8 @@ impl Gen<'_> {
             return v.c;
         }
         if !v.owned {
-            if let Some(id) = self.pending_moves.remove(&v.c) {
-                return self.move_local(id, t);
+            if let Some(moved) = self.pending_moves.remove(&v.c) {
+                return self.move_local(moved, t);
             }
         }
         if v.owned {

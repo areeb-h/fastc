@@ -156,6 +156,19 @@ fn a_changed_parameter_is_the_functions_own() {
     let _ = std::fs::remove_dir_all(cache);
 }
 
+/// O8: `items` moves out of `b` in `add` and in the loop, where nothing
+/// reads `b.items` before it has a new value; `peek` reads it again.
+#[test]
+fn a_field_moves_out_of_a_record_that_lives_on() {
+    let cache = cache("fields");
+    let c = String::from_utf8(fastc(&["explain-c", "tests/ownership/fields.fc"], None, &cache).stdout).unwrap();
+    assert_eq!(c.matches("FC_MOVE(fc_arr_moved, b_0.items_, b_0_f0_mv").count(), 2, "{c}");
+    assert_eq!(c.matches("items_2 = fc_arr_retain((b_0).items_)").count(), 1, "{c}");
+    let off = String::from_utf8(fastc(&["explain-c", "tests/ownership/fields.fc"], Some("0"), &cache).stdout).unwrap();
+    assert!(!off.contains("FC_MOVE") && !off.contains("_mv"), "{off}");
+    let _ = std::fs::remove_dir_all(cache);
+}
+
 /// Sabotage: `all` moves at every take of an eligible local, proven or
 /// not. A debug build stops at the first read of the moved binding,
 /// before any use of the cleared pointer, whether the read is a plain

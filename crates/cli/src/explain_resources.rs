@@ -6,7 +6,7 @@
 use crate::symbols_cli::quote;
 use fastc_check::hir::{HFn, HProgram, HStmt, HStmtKind, LocalId, Ty};
 use fastc_check::visit::by_ref::{walk_block, Node};
-use fastc_check::ownership::{self, dump, Analysis, FnFacts};
+use fastc_check::ownership::{self, dump, Analysis, FnFacts, MoveFact};
 use fastc_emit_c::ops::{binding_of, Op, OpKind};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -174,7 +174,7 @@ fn explain<'a>(prog: &HProgram, facts: &'a ownership::Facts, ops: &[Op], own: &[
                 OpKind::BlockAlloc => op.target.as_deref().and_then(|t| binding_of(f, t)).map(|id| f.locals[id].name.clone()),
                 _ => binding_of(f, &op.operand).map(|id| f.locals[id].name.clone()),
             };
-            let (mut reason, removable) = reason(f, ff, &fops, i, &stages, &mut temps);
+            let (mut reason, removable) = reason(prog, f, ff, &fops, i, &stages, &mut temps);
             let mut op = (*op).clone();
             // A temporary belongs to the statement that made it, even when
             // its release follows a loop's body.
@@ -288,7 +288,7 @@ fn reuse_temporary(f: &HFn, r: &ownership::ReuseFact) -> (String, Option<Removab
 }
 
 /// Why the emitter wrote `ops[i]`, and which slice could remove it.
-fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, stages: &HashMap<&str, (&str, usize)>,
+fn reason<'o>(prog: &HProgram, f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, stages: &HashMap<&str, (&str, usize)>,
     temps: &mut HashMap<&'o str, (String, usize)>) -> (String, Option<Removable>) {
     let op = ops[i];
     let binding = binding_of(f, &op.operand);
@@ -342,7 +342,16 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, stages: &HashMap<
         OpKind::Move => {
             let Some(id) = binding else { return ("hands over a value".into(), None) };
             let name = &f.locals[id].name;
-            if ff.moves.iter().any(|m| m.local == id && m.line == op.line && m.rejected.is_none()) {
+            // `s_0.xs_` or `p_0.f1` in C: the field moved out of the local.
+            let member = op.operand.rsplit_once('.').map(|(_, m)| m);
+            let field = |m: &MoveFact| match (m.field, member) {
+                (Some(i), Some(c)) => c == format!("f{i}") || dump::moved_name(prog, f, m).ends_with(&format!(".{}", c.trim_end_matches('_'))),
+                (None, None) => true,
+                _ => false,
+            };
+            let here = ff.moves.iter().find(|m| m.local == id && m.line == op.line && m.rejected.is_none() && field(m));
+            if let Some(m) = here {
+                let name = dump::moved_name(prog, f, m);
                 (format!("hands over `{name}` at its last use: no count changes"), None)
             } else {
                 (format!("hands over `{name}`, with no proof (FASTC_OWNERSHIP_MOVE=all)"), None)
@@ -373,7 +382,7 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, stages: &HashMap<
             if !complete {
                 return (format!("shares `{name}`"), None);
             }
-            let mut here = ff.moves.iter().filter(|m| m.local == id && m.line == op.line);
+            let mut here = ff.moves.iter().filter(|m| m.local == id && m.field.is_none() && m.line == op.line);
             if let Some(m) = here.clone().find(|m| m.rejected.is_none()).or_else(|| here.next()) {
                 return match m.rejected {
                     None => (format!("shares `{name}` at its last use: a move would do (O3 is switched off)"), Some(Removable::O3)),
@@ -403,7 +412,7 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, stages: &HashMap<
             });
             let replaced = |o: &Op| o.kind == OpKind::Release && binding_of(f, &o.operand) == Some(id) && assigned.contains(&o.line);
             let start = ops[..i].iter().rposition(|o| replaced(o)).map_or(0, |k| k + 1);
-            let moved: Vec<String> = ops[start..i].iter().filter(|o| o.kind == OpKind::Move && binding_of(f, &o.operand) == Some(id))
+            let moved: Vec<String> = ops[start..i].iter().filter(|o| o.kind == OpKind::Move && !o.operand.contains('.') && binding_of(f, &o.operand) == Some(id))
                 .map(|o| o.line.to_string()).collect();
             let what = if replaced(op) { format!("`{name}` takes a new value: its old one ends") } else { format!("end of `{name}`'s scope") };
             if !moved.is_empty() {

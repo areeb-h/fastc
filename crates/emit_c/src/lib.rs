@@ -199,6 +199,9 @@ enum Unit<'a> {
     Part { owners: &'a [usize], unit: usize },
 }
 
+/// What a move takes: a local, or one field of it.
+type Moved = (LocalId, Option<usize>);
+
 /// What the ownership facts, computed once per emission for this program,
 /// prove: by address in `prog`, so they can't apply to other HIR.
 #[derive(Clone, Default)]
@@ -209,6 +212,8 @@ struct Proofs {
     moves: HashSet<usize>,
     /// Per function, by its address, the locals with a proven move.
     moved_locals: HashMap<usize, Vec<LocalId>>,
+    /// Per function, by its address, the fields of locals with one (O8).
+    moved_parts: HashMap<usize, std::collections::BTreeSet<(LocalId, usize)>>,
     /// Per function, by number, the parameters it owns, by place.
     owned: Vec<Vec<bool>>,
     /// Chains to fuse, by their terminal's address.
@@ -253,7 +258,9 @@ impl Proofs {
             if moving {
                 let proven: Vec<_> = ff.moves.iter().filter(|m| m.rejected.is_none()).collect();
                 out.moves.extend(proven.iter().map(|m| m.address));
-                let mut locals: Vec<LocalId> = proven.iter().map(|m| m.local).collect();
+                let parts = proven.iter().filter_map(|m| Some((m.local, m.field?))).collect();
+                out.moved_parts.insert(f as *const HFn as usize, parts);
+                let mut locals: Vec<LocalId> = proven.iter().filter(|m| m.field.is_none()).map(|m| m.local).collect();
                 locals.sort_unstable();
                 locals.dedup();
                 out.moved_locals.insert(f as *const HFn as usize, locals);
@@ -546,7 +553,9 @@ struct Gen<'a> {
     moved: HashSet<LocalId>,
     /// Reads of the current statement that are moves, by their C text,
     /// until `take` consumes them.
-    pending_moves: HashMap<String, LocalId>,
+    pending_moves: HashMap<String, Moved>,
+    /// The fields of locals the function moves out of them (O8).
+    moved_parts: std::collections::BTreeSet<(LocalId, usize)>,
     /// Arguments of a builtin or `extern` call already read, because a
     /// later argument changes a `mut` variable: `expr` hands each back
     /// once instead of reading it again.
@@ -714,6 +723,7 @@ impl<'a> Gen<'a> {
             proofs: Proofs::default(),
             moved: HashSet::new(),
             pending_moves: HashMap::new(),
+            moved_parts: Default::default(),
             read_early: Vec::new(),
             string_match: options.string_match,
             log_floor: options.log_floor,

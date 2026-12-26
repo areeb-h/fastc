@@ -78,18 +78,39 @@ impl Gen<'_> {
         let rec = self.prog.types[r.id].clone();
         // The base is read before the fields: held in a temporary when a
         // field's value may change a variable it reads.
-        let base = spread.map(|s| {
+        let hold = fields.iter().any(|(_, x)| self.changes_state(x));
+        // Only the fields not given are read of a local whose fields move:
+        // `S(...s, xs: xs)` after `xs = s.xs` (ADR 0067, O8).
+        let parts = match spread.map(|s| &s.kind) {
+            Some(&HExprKind::Local(id)) if self.moved_parts.iter().any(|&(l, _)| l == id) => Some(id),
+            _ => None,
+        };
+        let mut held: HashMap<usize, V> = HashMap::new();
+        if let (Some(id), true) = (parts, hold) {
+            for (i, (name, fty)) in rec.fields().iter().enumerate().filter(|(i, _)| fields.iter().all(|(given, _)| given != i)) {
+                let from = format!("({}).{}", self.read_part(id, i), field_c(name));
+                let c = if fty.needs_drop() { self.retain(fty, &from) } else { from };
+                let v = self.materialize(fty, c, fty.needs_drop());
+                held.insert(i, v);
+            }
+        }
+        let base = spread.filter(|_| parts.is_none()).map(|s| {
             let v = self.expr(s);
-            if fields.iter().any(|(_, x)| self.changes_state(x)) { self.snapshot(v, s) } else { v }
+            if hold { self.snapshot(v, s) } else { v }
         });
-        let (vals, wipes) = self.field_temps(rec.fields().len(), fields, rec.secret || self.force_secret);
+        let (vals, wipes) = self.field_temps(rec.fields().len(), fields.iter().map(|(i, x)| (*i, x)), rec.secret || self.force_secret);
         let inits: Vec<String> = rec
             .fields()
             .iter()
             .zip(vals)
-            .map(|((name, fty), v)| {
+            .enumerate()
+            .map(|(i, ((name, fty), v))| {
                 let value = v.unwrap_or_else(|| {
-                    let from = format!("({}).{}", base.as_ref().expect("checker requires every field").c, field_c(name));
+                    if let Some(v) = held.remove(&i) {
+                        return self.take(v, fty);
+                    }
+                    let base = parts.map_or_else(|| base.as_ref().expect("checker requires every field").c.clone(), |id| self.read_part(id, i));
+                    let from = format!("({base}).{}", field_c(name));
                     if fty.needs_drop() {
                         self.retain(fty, &from)
                     } else {
@@ -118,7 +139,7 @@ impl Gen<'_> {
     pub(crate) fn variant_value(&mut self, ty: &Ty, tag: usize, fields: &[(usize, HExpr)]) -> V {
         let Ty::Sum(r) = ty else { unreachable!() };
         let v = self.prog.types[r.id].variants[tag].clone();
-        let (vals, wipes) = self.field_temps(v.fields.len(), fields, false);
+        let (vals, wipes) = self.field_temps(v.fields.len(), fields.iter().map(|(i, x)| (*i, x)), false);
         let args: Vec<String> = vals.into_iter().map(|x| x.expect("checker requires every field")).collect();
         let out = self.materialize(ty, format!("{}_new({})", v.c, args.join(", ")), true);
         for t in wipes {
@@ -133,7 +154,7 @@ impl Gen<'_> {
     /// Field values, evaluated in source order into owned temporaries and
     /// placed by field index. Each stays pending until all are made, so a
     /// later field leaving with an error releases the earlier ones.
-    fn field_temps(&mut self, n: usize, fields: &[(usize, HExpr)], wipe_all: bool) -> (Vec<Option<String>>, Vec<String>) {
+    fn field_temps<'e>(&mut self, n: usize, fields: impl Iterator<Item = (usize, &'e HExpr)>, wipe_all: bool) -> (Vec<Option<String>>, Vec<String>) {
         let mut vals: Vec<Option<String>> = vec![None; n];
         let mut made = Vec::new();
         let mut wipes = Vec::new();
@@ -149,7 +170,7 @@ impl Gen<'_> {
             if wipe_all || self.is_secret(&x.ty) {
                 wipes.push(t.clone());
             }
-            vals[*fi] = Some(t);
+            vals[fi] = Some(t);
         }
         for (t, ty) in made {
             self.take(V { c: t, owned: true }, &ty);
@@ -159,8 +180,7 @@ impl Gen<'_> {
 
     /// `(a, b)`: like a record, values in order into temporaries first.
     pub(crate) fn tuple_value(&mut self, ty: &Ty, items: &[HExpr]) -> V {
-        let fields: Vec<(usize, HExpr)> = items.iter().cloned().enumerate().collect();
-        let (vals, wipes) = self.field_temps(items.len(), &fields, false);
+        let (vals, wipes) = self.field_temps(items.len(), items.iter().enumerate(), false);
         let inits: Vec<String> = vals.into_iter().enumerate().map(|(i, v)| format!(".f{i} = {}", v.expect("every element"))).collect();
         let out = self.materialize(ty, format!("({}){{ {} }}", self.ctype(ty), inits.join(", ")), true);
         for t in wipes {
@@ -170,8 +190,15 @@ impl Gen<'_> {
     }
 
     /// `base.field` or `base.0`, borrowed from the base.
-    pub(crate) fn field_value(&mut self, base: &HExpr, i: usize) -> V {
+    pub(crate) fn field_value(&mut self, e: &HExpr, base: &HExpr, i: usize) -> V {
         let (member, _) = self.member(&base.ty, 0, i);
+        if let HExprKind::Local(id) = base.kind {
+            if self.moved_parts.iter().any(|&(l, _)| l == id) {
+                let c = format!("({}).{member}", self.read_part(id, i));
+                self.note_part_move(e, id, i, &c);
+                return V::plain(c);
+            }
+        }
         let b = self.expr(base);
         V::plain(format!("({}).{member}", b.c))
     }

@@ -11,6 +11,8 @@ impl Gen<'_> {
             FactUse::Unproven => (0..f.locals.len())
                 .filter(|&l| !f.params.contains(&l) && fastc_check::ownership::movable_type(&self.prog.types, &f.locals[l].ty)).collect(),
         };
+        self.moved_parts = self.proofs.moved_parts.get(&(f as *const HFn as usize)).into_iter().flatten().copied()
+            .filter(|(l, _)| f.params.iter().position(|p| p == l).is_none_or(|i| self.owns_param(f, i))).collect();
         self.pending_moves.clear();
         // A `mut` parameter is read and written through its pointer (ADR 0073).
         self.names = (0..f.locals.len())
@@ -66,12 +68,13 @@ impl Gen<'_> {
             self.line("usize fc_scratch0 = fc_scratch_depth();");
         }
         let mut moved: Vec<LocalId> = self.moved.iter().copied().collect();
-        if !moved.is_empty() {
+        if !moved.is_empty() || !self.moved_parts.is_empty() {
             moved.sort_unstable();
             self.line("#ifdef FC_DEBUG");
-            for l in moved {
-                let n = &self.names[l];
-                self.line(format!("bool {n}_mv = false; (void){n}_mv;"));
+            let flags = moved.iter().map(|&l| format!("{}_mv", self.names[l]))
+                .chain(self.moved_parts.iter().map(|&(l, i)| self.part_flag(l, i))).collect::<Vec<_>>();
+            for flag in flags {
+                self.line(format!("bool {flag} = false; (void){flag};"));
             }
             self.line("#endif");
         }
@@ -492,13 +495,10 @@ impl Gen<'_> {
         self.pending_moves.clear();
         self.stmt_kind(s);
         if let HStmtKind::Let { local, .. } | HStmtKind::Assign { local, .. } = &s.kind {
-            if self.moved.contains(local) {
-                // A new value: the binding may be read, and moved, again.
-                let n = self.names[*local].clone();
-                self.line("#ifdef FC_DEBUG");
-                self.line(format!("{n}_mv = false;"));
-                self.line("#endif");
-            }
+            let whole = self.moved.contains(local).then(|| format!("{}_mv", self.names[*local]));
+            let parts = self.moved_parts.iter().filter(|(l, _)| l == local).map(|&(l, i)| self.part_flag(l, i));
+            // A new value: the binding may be read, and moved, again.
+            self.clear_flags(whole.into_iter().chain(parts).collect());
         }
         if symbolic.is_some() {
             self.line("#ifdef FC_SYMBOLIC");

@@ -317,6 +317,8 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
     let params: Vec<ParamSummary> = f.params.iter().map(|p| of(p).map(|(_, s, _)| *s).unwrap_or_default()).collect();
     let loops = array_loops.into_iter().map(|(stmt, s)| loops::fact(prog, &summaries.invalidates, stmt, s)).collect();
     let mut moves = moves::facts(prog, f, &uses, &definitions, &holders);
+    // Without them, a field is shared as before.
+    moves.extend(moves::field_facts(prog, f, &definitions, budget).unwrap_or_default());
     let owned = moves::owned_params(f, &params, &mut moves);
     let chains = chains::facts(prog, f);
     let reuses = reuse::facts(f, &moves, &definitions);

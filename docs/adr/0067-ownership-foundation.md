@@ -21,7 +21,8 @@
   "O5 as implemented"). O6 accepted 2026-12-14 as proposed
   (see "O6 as accepted"), and implemented the same day (see "O6 as
   implemented"). O7 accepted and implemented 2026-12-26 (see "O7:
-  owned parameters, and moves of records and in loops").
+  owned parameters, and moves of records and in loops"), and O8 the
+  same day (see "O8: a field moved out of a value that lives on").
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -300,6 +301,7 @@ Each slice enters as Experimental (ADR 0065).
 | O5 | Escape as a checker rule: scoped values (ADR 0062 section 6) and ADR 0066's regions | An escaping value is refused, with the path it escapes by |
 | O6 | Live at exit as a checker rule: ADR 0066's owned blocks | A path dropping a block, using it after `free` or freeing it twice is refused |
 | O7 | Owned parameters; moves of records, sums, optionals and tuples, and of a local from outside the loop | `s = add(s, x)`, where `add` changes its copy of `s` and returns it, called n times takes time linear in n |
+| O8 | A field moved out of a record or tuple that lives on | `mut xs = s.xs`, a change to `xs`, then `s = S(...s, xs: xs)`, n times, takes time linear in n |
 
 RI1 follows O3 rather than waiting for the rest, so the record pipeline
 improves early, on the shared facts rather than a second model. O1 to
@@ -2794,7 +2796,7 @@ has none of it.
 ### Not in O7
 
 - **A field moved out of a record that lives on**: `mut xs = s.xs`, then
-  `s = S(...s, xs: xs)`, copies still. It needs liveness per field.
+  `s = S(...s, xs: xs)`. It needs liveness per field: O8.
 - Moving two occurrences in one statement: `f(b, b)` moves neither.
 - A parameter that is only kept or returned (see "Not decided here").
 
@@ -2813,6 +2815,54 @@ has none of it.
 - `tests/growth/param_owned.fc`, which the gate runs at n and 4n.
 - Linear: 20,000 and 80,000 calls take 7 and 14 ms for an array
   parameter, 10 and 12 ms for a record (one run each, same machine).
+
+## O8: a field moved out of a value that lives on
+
+Accepted and implemented 2026-12-26.
+
+```
+mut xs = s.xs
+xs.push(i)
+s = S(...s, xs: xs)
+```
+
+O7 leaves this one copying: `s` is used again, by the spread, so it
+doesn't move, and `xs` shares its array with `s.xs`. But nothing reads
+`s.xs` again before `s` has a new value. 80,000 passes took 2.6 s.
+
+### Decision
+
+1. **Liveness per field.** Each field a local's plain read could move
+   (`s.xs` or `p.0`, not a deeper path) is followed as if it were a local
+   of its own, in a second pass over the same function
+   (`moves::field_facts`). A use of the whole local uses each of its
+   fields. `S(...s, xs: xs)` uses only the fields it doesn't give. A new
+   value for `s`, or for the field (`s.xs = v`), is a definition; a
+   change inside a field (`s.xs.push(1)`, `s.n += 1`) uses that field
+   alone. The pass runs only for a function with such a read, and going
+   over the budget gives no field moves.
+2. **What may move** is what O7 lets move: both the local's type and the
+   field's hold only plain values, the local has only plain definitions,
+   no loop iterates it and no pattern binds into it, and the field has no
+   other use in the statement. A read of only a part of the field
+   (`s.xs.count()`) isn't a move.
+3. **The field's place holds zeros after it**, as a moved local does, so
+   a later release of `s`, or a store to the field, frees nothing twice.
+4. **An owned parameter** may be one only a field of which moves: `add`
+   written with `b.items` and a spread owns `b` as O7's `add` does.
+5. **Debug builds** keep a flag per moved field. A read of the field, or
+   of the whole local, stops the program if it is set.
+
+Not in O8: a field of a field (`o.inner.xs`), an element of an array, and
+the payload of a `match` or `if let`.
+
+### Checks
+
+- `tests/golden/field_moves.fc`, `tests/ownership/fields.fc` and
+  `tests/growth/field_moved.fc`.
+- The random programs of O7, with field reads, spreads, stores back into
+  a field, failing calls and tuples added.
+- The case above: 80,000 passes take 4 ms.
 
 ## Not decided here
 

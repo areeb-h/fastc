@@ -1,0 +1,26 @@
+# A field moved out of a record or tuple that lives on (ADR 0067, O8).
+type Bag(items: [int], name: str)
+
+fn add(b: Bag, x: int) -> Bag {
+    mut items = b.items
+    items.push(x)
+    return Bag(...b, items: items)
+}
+
+fn peek(b: Bag, x: int) -> int {
+    mut items = b.items
+    items.push(x)
+    return items.count() + b.items.count()
+}
+
+fn main() {
+    mut b = Bag(items: [1].repeat(2), name: "b".repeat(2))
+    for i in 0..3 {
+        mut items = b.items
+        items.push(i)
+        b.items = items
+    }
+    mut p = ([1].repeat(2), "p".repeat(2))
+    p = (p.0, "{p.1}!")
+    print(add(b, 4).items.count(), peek(b, 1), p)
+}

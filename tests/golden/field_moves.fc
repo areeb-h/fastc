@@ -1,0 +1,75 @@
+# A field moved out of a record that lives on (ADR 0067, O8): `s.xs` is
+# changed in place where nothing reads it again before `s` or the field has
+# a new value, and only there.
+type S(xs: [int], name: str, n: int)
+type Bad(n: int)
+
+fn add(s: S, x: int) -> S {
+    mut xs = s.xs
+    xs.push(x)
+    S(...s, xs: xs)
+}
+
+fn put(a: [int], x: int) -> [int] {
+    mut t = a
+    t.push(x)
+    t
+}
+
+fn risky(n: int) -> int fails Bad {
+    if n == 2 {
+        fail Bad(n: n)
+    }
+    n
+}
+
+fn step(s: S, n: int) -> S fails Bad {
+    mut xs = s.xs
+    xs.push(n)
+    S(...s, n: risky(n)?, xs: xs)
+}
+
+fn main() {
+    mut s = S(xs: [1].repeat(2), name: "s".repeat(2), n: 0)
+    for i in 0..3 {
+        mut xs = s.xs
+        xs.push(i)
+        s = S(...s, xs: xs)
+    }
+    old = s
+    for i in 0..2 {
+        s = add(s, i)
+    }
+    print(old, s)
+    # Stored back into the field.
+    mut ys = s.xs
+    ys.push(9)
+    s.n += 1
+    s.xs = ys
+    s.name = "{s.name}!"
+    print(s, ys)
+    # Read again: shared.
+    mut zs = s.xs
+    zs.push(8)
+    print(s, zs)
+    # Only on one path.
+    mut kept: [int] = []
+    if s.n == 1 {
+        kept = s.xs
+    } else {
+        print(s.xs.count())
+    }
+    print(kept.count(), s.name)
+    # Given to a function, with the rest of the record.
+    mut t = S(xs: [4].repeat(2), name: "t".repeat(2), n: 5)
+    t = S(...t, xs: put(t.xs, 1), name: "{t.name}.")
+    for i in 0..4 {
+        t = step(t, i) catch _ => S(...t, n: -1)
+    }
+    print(t)
+    mut p = ([1].repeat(2), "p".repeat(2))
+    for i in 0..3 {
+        p = (put(p.0, i), p.1)
+    }
+    print(p)
+}
