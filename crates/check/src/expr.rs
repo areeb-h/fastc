@@ -508,6 +508,12 @@ impl Checker<'_> {
         if let Some((alias, m)) = renamed {
             return format!("{} is imported as `{alias}` here: write `{alias}`", m.path);
         }
+        if fastc_syntax::std_library::STD_SOURCES.iter().any(|(m, _)| *m == name) {
+            return format!("`{name}` is a std module: `import std.{name}`");
+        }
+        if let Some(help) = Self::std_import_help(name, false).filter(|_| cx.scopes.iter().flatten().all(|&id| near_match(name, [cx.locals[id].name.as_str()]).is_none())) {
+            return help;
+        }
         let names: Vec<&str> = cx.scopes.iter().flatten().map(|&id| cx.locals[id].name.as_str()).collect();
         near_match(name, names).map(|m| format!("did you mean `{m}`?")).unwrap_or_default()
     }

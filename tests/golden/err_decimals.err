@@ -16,7 +16,7 @@ help: write at most 2 digits after the point, or round a `d` literal: `1.2345d.r
 error: this has 3 digits before the point, and decimal[4, 2] holds 2
 help: declare a decimal with more digits
 error: expected decimal[10, 2], found decimal[18, 2] (`e` is declared as decimal[10, 2])
-help: it may have too many digits: `.fit(10, 2)` checks
+help: it may have too many digits: write `(…).fit(10, 2)`, which panics when it does
 error: expected float, found decimal[2, 1] (`x` is declared as float)
 help: convert with `.to_float()`, which isn't exact
 error: expected decimal[4, 2], found float (`y` is declared as decimal[4, 2])

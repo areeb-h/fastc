@@ -1,0 +1,13 @@
+import std.math
+
+fn show(s: Secret[str], r: Request) -> int = 1
+
+fn main() {
+    s = Secret("x")
+    v = ln(2.0)
+    b = read_text("a")
+    print(fs.exists("a"), time.now(), [1.0].map(cbrt))
+    c = text("a")
+    w: http.Request = 1
+    print(math.sqrt(2.0))
+}

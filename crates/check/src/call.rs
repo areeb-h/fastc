@@ -203,7 +203,8 @@ impl Checker<'_> {
             _ => {
                 let mut cands: Vec<&str> = self.fn_index.keys().map(|s| s.as_str()).collect();
                 cands.extend(BUILTIN_FNS);
-                near_match(name, cands).map(|m| format!("did you mean `{m}`?")).unwrap_or_default()
+                Self::std_import_help(name, false).or_else(|| Self::std_import_help(name, true))
+                    .or_else(|| near_match(name, cands).map(|m| format!("did you mean `{m}`?"))).unwrap_or_default()
             }
         };
         self.err(name_span, format!("`{name}` is not a known function"), help);

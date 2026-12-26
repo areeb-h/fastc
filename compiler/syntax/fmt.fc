@@ -62,6 +62,7 @@ fn clause_word(w: str) -> bool = w in [
     "literal",
     "without",
     "layout",
+    "fails",
     "table"
 ]
 
@@ -173,9 +174,9 @@ fn indent(src: str) -> str {
         still_open = (at_start.count() - leading_closers).max(0)
         f = toks[first]
         # At the top level, a line starting with one of a type's clause
-        # words continues its declaration.
+        # words, or a function's `fails`, continues its declaration.
         clause = still_open == 0 and f.kind == Ident and clause_word(src[f.start..f.end])
-        continues = f.kind == Dot or f.kind == Bar or prev_eq or clause
+        continues = f.kind == Dot or f.kind == Bar or f.kind == Arrow or prev_eq or clause
         # Level with the line that opened the last bracket it closes: not
         # counting brackets opened on that line and still open, as the
         # call's `(` in `f(x catch e {` … `}, 5)`.

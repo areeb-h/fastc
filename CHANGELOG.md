@@ -10,6 +10,10 @@
 - The value of any expression that is a function can be called:
   `ops["add"](2, 3)`, `fs[i](x)`, `pair.0(x)`, `multiplier(10)(5)`.
 - A module's function is a value: `xs.map(math.sqrt)`.
+- A function's `->` may start the line after its parameters.
+- A name that std exports but the file doesn't import is met with the
+  `import` to write, and `fn f() int` and `=>` in a function's first line
+  with the form to use.
 
 ### Changed
 

@@ -1,0 +1,21 @@
+fn go(a: int, b: int) int {
+    a + b
+}
+
+fn list(a: int) [int] {
+    [a]
+}
+
+fn colon(a: int): int {
+    a
+}
+
+fn arrow(a: int) => a + 1
+
+fn both(a: int) -> int => a + 1
+
+fn nothing(a: int)
+
+fn main() {
+    print(1)
+}

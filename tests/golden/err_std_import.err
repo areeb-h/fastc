@@ -1,0 +1,23 @@
+error: unknown type `Secret`
+help: `Secret` is in std.secret: `import std.secret.{Secret}`
+error: unknown type `Request`
+help: `Request` is in std.http: `import std.http.{Request}`
+error: `Secret` is not a known function
+help: `Secret` is in std.secret: `import std.secret.{Secret}`
+error: `ln` is not a known function
+help: `ln` is in std.math: `import std.math.{ln}`
+error: `read_text` is not a known function
+help: `read_text` is in std.fs: `import std.fs.{read_text}`
+error: `fs` is not defined
+help: `fs` is a std module: `import std.fs`
+error: `time` is not defined
+help: `time` is a std module: `import std.time`
+error: `cbrt` is not defined
+help: `cbrt` is in std.math: `import std.math.{cbrt}`
+error: `text` is not a known function
+help: std.html, std.http and std.time have one: import the one you mean, like `import std.time.{text}`
+error: `w` is never used
+help: remove it, or rename it to `_w` to keep it
+error: `http` is not an imported module
+help: import it first: `import std.http`
+(no other errors)

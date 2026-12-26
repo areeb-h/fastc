@@ -3600,13 +3600,20 @@ fn fn_decl(src: str, p: mut Parser) -> int fails Stop {
     expect(src, p, LParen, "after the function name")?
     push(p, params(src, p, "parameter")?)
     expect(src, p, RParen, "to close the parameter list")?
+    # `-> R` may start the next line, as `fails` may.
+    line_end = p.pos
+    skip_newlines(p)
+    if kind(p) != Arrow {
+        p.pos = line_end
+    }
+    rk = kind(p)
     if eat(p, Arrow) {
         if kind(p) == Bang {
             push(p, missing(p))
         } else {
             push(p, type_expr(src, p)?)
         }
-    } else if kind(p) == Colon {
+    } else if rk == Colon or rk == LBracket or rk == LParen or rk == KwFn or rk == Ident and not is_word(src, p, "fails") {
         return error(
             p,
             cur_start(p),
@@ -3640,6 +3647,14 @@ fn fn_decl(src: str, p: mut Parser) -> int fails Stop {
     } else if kind(p) == LBrace {
         push(p, missing(p))
         push(p, block(src, p)?)
+    } else if kind(p) == FatArrow {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "`=>` is for lambdas and `match` arms",
+            "a function's type follows `->` and its value `=`: `fn double(x: int) -> int = x * 2`"
+        )?
     } else {
         nm_text = text(src, p, name)
         found = describe(src, p, p.pos)

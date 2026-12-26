@@ -410,9 +410,17 @@ impl Parser {
         self.expect_sym(Sym::LParen, "after the function name")?;
         let params = self.params("parameter")?;
         self.expect_sym(Sym::RParen, "to close the parameter list")?;
+        // `-> R` may start the next line, as `fails` may.
+        let line_end = self.pos;
+        self.skip_newlines();
+        if !self.is_sym(Sym::Arrow) {
+            self.pos = line_end;
+        }
         let ret = if self.eat_sym(Sym::Arrow) {
             if self.is_sym(Sym::Bang) { None } else { Some(self.type_expr()?) }
-        } else if self.is_sym(Sym::Colon) {
+        } else if matches!(self.peek(), Tok::Sym(Sym::Colon | Sym::LBracket | Sym::LParen) | Tok::Kw(Kw::Fn))
+            || matches!(self.peek(), Tok::Ident(n) if n != "fails")
+        {
             let span = self.span();
             return self.error(span, "return types are written with `->`", "write `fn name(...) -> int { … }`");
         } else {
@@ -444,6 +452,9 @@ impl Parser {
             }
         } else if self.is_sym(Sym::LBrace) {
             FnBody::Block(self.block()?)
+        } else if self.is_sym(Sym::FatArrow) {
+            let span = self.span();
+            return self.error(span, "`=>` is for lambdas and `match` arms", "a function's type follows `->` and its value `=`: `fn double(x: int) -> int = x * 2`");
         } else {
             let span = self.span();
             let found = Self::describe(self.peek());

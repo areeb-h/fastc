@@ -87,9 +87,9 @@ fn indent(src: &str) -> String {
             }
         }
         // At the top level, a line starting with one of a type's clause
-        // words continues its declaration.
-        let clause = still_open.is_empty() && matches!(&first, Tok::Ident(w) if ["json", "sealed", "opaque", "literal", "without", "layout", "table"].contains(&w.as_str()));
-        let continues = matches!(first, Tok::Sym(Sym::Dot | Sym::Bar)) || prev_last == Some(Tok::Sym(Sym::Eq)) || clause;
+        // words, or a function's `fails`, continues its declaration.
+        let clause = still_open.is_empty() && matches!(&first, Tok::Ident(w) if ["json", "sealed", "opaque", "literal", "without", "layout", "table", "fails"].contains(&w.as_str()));
+        let continues = matches!(first, Tok::Sym(Sym::Dot | Sym::Bar | Sym::Arrow)) || prev_last == Some(Tok::Sym(Sym::Eq)) || clause;
         level[line] = open_lines(&at_start[..kept]) + continues as i32;
         prev_last = last;
     }
@@ -474,6 +474,14 @@ mod spacing_tests {
         let source = "type Key(bytes: [byte])\nsealed opaque json(case: camel)\nfn main() {\nsealed = 1\n}\n";
         let expected = "type Key(bytes: [byte])\n    sealed opaque json(case: camel)\nfn main() {\n    sealed = 1\n}\n";
         assert_eq!(format(source), expected);
+    }
+
+    #[test]
+    fn indents_a_result_type_on_its_own_line() {
+        let source = "fn add(a: int, b: int)\n-> int {\na + b\n}\nfn twice(\nx: int\n)\n-> int =\nx * 2\n";
+        let expected = "fn add(a: int, b: int)\n    -> int {\n    a + b\n}\nfn twice(\n    x: int\n)\n    -> int =\n    x * 2\n";
+        assert_eq!(format(source), expected);
+        assert_eq!(format(expected), expected);
     }
 
     #[test]

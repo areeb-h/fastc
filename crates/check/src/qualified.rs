@@ -58,7 +58,7 @@ impl Checker<'_> {
     pub(crate) fn qualified_type_error(&mut self, name: &str, span: Span) {
         let (alias, ty) = name.split_once('.').expect("a qualified name");
         if !self.modules.contains_key(alias) {
-            self.err(span, format!("`{alias}` is not an imported module"), format!("import it first: `import {alias}`"));
+            self.err(span, format!("`{alias}` is not an imported module"), import_first(alias));
             return;
         }
         let help = self.not_exported_help(alias, ty);
@@ -76,7 +76,7 @@ impl Checker<'_> {
                     self.expr(cx, &a.value, None);
                 }
                 if missing.is_none() {
-                    self.err(name_span, format!("`{alias}` is not an imported module"), format!("import it first: `import {alias}`"));
+                    self.err(name_span, format!("`{alias}` is not an imported module"), import_first(alias));
                 } else {
                     let help = self.not_exported_help(alias, ctor);
                     self.err(name_span, format!("module `{alias}` has no exported constructor `{ctor}`"), help);
@@ -145,4 +145,10 @@ impl Checker<'_> {
         let ty = &self.types[id].name;
         Some(format!("write `{alias}.{name}(…)`, or import its type: `import {}.{{{ty}}}`", scope.path))
     }
+}
+
+/// Help for a module used without its import.
+fn import_first(alias: &str) -> String {
+    let std = fastc_syntax::std_library::STD_SOURCES.iter().any(|(m, _)| *m == alias);
+    format!("import it first: `import {}{alias}`", if std { "std." } else { "" })
 }

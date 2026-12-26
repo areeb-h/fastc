@@ -1,0 +1,25 @@
+# A function's `->` may start the line after its parameters.
+type Bad(at: int)
+
+fn add(
+    a: int,
+    b: int
+)
+    -> int {
+    a + b
+}
+
+# With `fails` on a line of its own too.
+fn half(n: int)
+
+    -> int
+    fails Bad {
+    if n % 2 == 1 {
+        fail Bad(at: n)
+    }
+    n // 2
+}
+
+fn main() {
+    print(add(1, 2), half(8) catch _e => 0, half(3) catch e => -e.at)
+}

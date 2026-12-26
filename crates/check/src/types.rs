@@ -20,12 +20,23 @@ impl Checker<'_> {
                 let (id, _) = self.ctors[other];
                 format!("`{other}` is a variant of `{}`; use that type", self.type_names[id])
             }
+            _ if !fastc_syntax::std_library::std_exporters(other, true).is_empty() => Self::std_import_help(other, true).unwrap_or_default(),
             _ => near_match(other, BUILTIN_TYPES.iter().copied().chain(self.type_names.iter().map(|s| s.as_str())))
                 .map(|m| format!("did you mean `{m}`?"))
                 .unwrap_or_default(),
         };
         self.err(span, format!("unknown type `{other}`"), help);
         Ty::Error
+    }
+
+    /// Help for a type or function that nothing here declares, but std does.
+    pub(crate) fn std_import_help(name: &str, types: bool) -> Option<String> {
+        let found = fastc_syntax::std_library::std_exporters(name, types);
+        let (last, others) = found.split_last()?;
+        if others.is_empty() {
+            return Some(format!("`{name}` is in {last}: `import {last}.{{{name}}}`"));
+        }
+        Some(format!("{} and {last} have one: import the one you mean, like `import {last}.{{{name}}}`", others.join(", ")))
     }
 
     /// Declares every type before functions are resolved, so types can be
@@ -314,7 +325,7 @@ impl Checker<'_> {
             if name.contains('.') {
                 self.qualified_type_error(name, span);
             } else {
-                self.err(span, format!("unknown type `{name}`"), "");
+                self.err(span, format!("unknown type `{name}`"), Self::std_import_help(name, true).unwrap_or_default());
             }
             return Ty::Error;
         };

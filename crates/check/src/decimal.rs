@@ -457,7 +457,7 @@ pub(crate) fn decimal_help(found: &Ty, expected: &Ty) -> Option<String> {
         (Ty::Decimal(a), Ty::Decimal(b)) if a.scale > b.scale =>
             format!("it has more digits after the point: round it, `.round(scale: {}, mode: HalfEven)`{}", b.scale,
                 if a.whole() + 1 > b.whole() { format!(", then `.fit({}, {})`", b.digits, b.scale) } else { String::new() }),
-        (Ty::Decimal(_), Ty::Decimal(b)) => format!("it may have too many digits: `.fit({}, {})` checks", b.digits, b.scale),
+        (Ty::Decimal(_), Ty::Decimal(b)) => format!("it may have too many digits: write `(…).fit({}, {})`, which panics when it does", b.digits, b.scale),
         (Ty::Decimal(_), Ty::Float) => "convert with `.to_float()`, which isn't exact".into(),
         (Ty::Decimal(_), t) if t.is_integer() => "round it to a scale of 0 and take `.units()`".into(),
         (Ty::Float, Ty::Decimal(_)) => "a float isn't exact, so it never becomes a decimal by itself: write exact literals, like `0.08d`".into(),

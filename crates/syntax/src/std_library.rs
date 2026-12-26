@@ -32,6 +32,21 @@ pub const STD_SOURCES: &[StdSource] = &[
     ("uuid", include_str!("../../../std/uuid.fc")),
 ];
 
+/// The std modules exporting a type (`types`) or a function named `name`,
+/// for the help on a name nothing here declares: `std.secret`.
+pub fn std_exporters(name: &str, types: bool) -> Vec<String> {
+    let declares = |line: &str| {
+        let line = line.strip_prefix("export ")?;
+        let line = line.strip_prefix("builtin ").unwrap_or(line);
+        let rest = if types { line.strip_prefix("type ") } else { line.strip_prefix("sync ").unwrap_or(line).strip_prefix("fn ") }?;
+        let after = rest.strip_prefix(name)?.chars().next();
+        (!after.is_some_and(|c| c.is_alphanumeric() || c == '_')).then_some(())
+    };
+    // Property tests import their own module.
+    STD_SOURCES.iter().filter(|(module, src)| *module != "property" && src.lines().any(|l| declares(l).is_some()))
+        .map(|(module, _)| format!("std.{module}")).collect()
+}
+
 /// The C shims std modules carry (ADR 0042, section 8), by module name:
 /// pasted into the generated C of a program that imports the module.
 /// In the order they are pasted: std.par's first, since its header

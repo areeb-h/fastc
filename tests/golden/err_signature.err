@@ -1,0 +1,12 @@
+error: return types are written with `->`
+help: write `fn name(...) -> int { … }`
+error: return types are written with `->`
+help: write `fn name(...) -> int { … }`
+error: return types are written with `->`
+help: write `fn name(...) -> int { … }`
+error: `=>` is for lambdas and `match` arms
+help: a function's type follows `->` and its value `=`: `fn double(x: int) -> int = x * 2`
+error: `=>` is for lambdas and `match` arms
+help: a function's type follows `->` and its value `=`: `fn double(x: int) -> int = x * 2`
+error: expected `{` or `=` to start the body of `nothing`, found the end of the line
+(no other errors)
