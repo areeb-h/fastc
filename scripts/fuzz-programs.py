@@ -413,14 +413,16 @@ def paragraph(page):
 
 
 def one(seed, opts, base):
-    """("ok" | "refused" | "failed", what happened) for one seed."""
+    """("ok" | "refused" | "failed", what happened) for one seed. The first
+    line of what happened is printed, in a public log at night: it says
+    which build and exit code, never what a program or compiler wrote."""
     d = Path(tempfile.mkdtemp(prefix=f"p{seed}-", dir=base))
     try:
         src = d / "p.fc"
         src.write_text(Gen(seed).program(False))
         code, _, err = run([opts.fastc, "check", str(src)])
         if code != 0:
-            return ("refused" if code == 1 and "error:" in err else "failed"), err
+            return ("refused" if code == 1 and "error:" in err else "failed"), f"check: exit {code}\n{err[:3000]}"
         want = None
         for name, cc, flags, env in BUILDS[:opts.builds]:
             env = {**env, "CC": cc, "FASTC_CACHE": str(d / "cache"), "UBSAN_OPTIONS": "halt_on_error=1"}
@@ -447,7 +449,7 @@ def one(seed, opts, base):
                 if code != 0:
                     return "failed", f"{' '.join(cmd[1:3])}: the build failed\n{err[:3000]}"
             native, browser = run([str(exe)]), run(["node", str(d / "run.js"), str(wasm)])
-            same = native[0] == browser[0] and (native[0] != 0 or paragraph(native[1]) == paragraph(browser[1]) != "")
+            same = native[0] == browser[0] != 124 and (native[0] != 0 or paragraph(native[1]) == paragraph(browser[1]) != "")
             if not same:
                 return "failed", f"wasm: exit {browser[0]}, native: exit {native[0]}\n--- wasm\n{browser[1][:1500]}{browser[2][:500]}\n--- native\n{native[1][:1500]}{native[2][:500]}"
         return "ok", ("panicked" if want[0] else "")

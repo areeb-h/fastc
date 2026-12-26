@@ -81,10 +81,10 @@ fn force_secret() -> bool {
     if !cfg!(feature = "research-controls") {
         return false;
     }
-    match std::env::var("FASTC_FORCE_SECRET").as_deref() {
-        Err(_) | Ok("" | "0") => false,
-        Ok("1") => true,
-        Ok(other) => {
+    match std::env::var_os("FASTC_FORCE_SECRET").unwrap_or_default().to_string_lossy().as_ref() {
+        "" | "0" => false,
+        "1" => true,
+        other => {
             eprintln!("error: FASTC_FORCE_SECRET is `{other}`; it must be 0 or 1");
             std::process::exit(2);
         }

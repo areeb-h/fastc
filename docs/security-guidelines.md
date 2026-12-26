@@ -136,7 +136,9 @@ Treat as hostile, and bound in size, depth and count:
 - `crates/cli/tests/force_secret.rs`, part of the gate, runs every golden
   program with every record, sum, tuple, optional and error set wiped as a
   `Secret` is (`FASTC_FORCE_SECRET`), so a feature is tested with secrets
-  before anyone combines them.
+  before anyone combines them. It finds a value wiped too early, not one
+  never wiped: `crates/cli/tests/secret_zeroization.rs` looks for those, in
+  the cases it lists.
 - `.github/workflows/nightly.yml` runs on `main` every night: `std.par`
   under ThreadSanitizer, random programs compared between GCC, Clang,
   sanitizers, the research lowerings and WebAssembly

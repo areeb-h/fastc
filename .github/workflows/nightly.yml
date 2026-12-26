@@ -39,7 +39,11 @@ jobs:
           CC: ${{ matrix.cc }}
         run: |
           cargo build --quiet --locked -p fastc
-          bash scripts/par-tsan.sh
+          # The report of a race stays out of the log, its program doesn't.
+          status=0
+          bash scripts/par-tsan.sh > "$RUNNER_TEMP/tsan.txt" 2>&1 || status=$?
+          grep '^par-tsan: ' "$RUNNER_TEMP/tsan.txt" || status=1
+          exit "$status"
   programs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90

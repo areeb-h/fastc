@@ -2,7 +2,9 @@
 //! set wiped as if it held a `Secret` (FASTC_FORCE_SECRET), prints what it
 //! prints otherwise. A value wiped while something still reads it, or a
 //! block still tracked at exit, shows in one of them, in a feature nobody
-//! thought to combine with a secret. The C compiler is `CC`'s.
+//! thought to combine with a secret. A wipe left out changes no output, so
+//! none of this finds one: secret_zeroization.rs does, in its own cases.
+//! The C compiler is `CC`'s.
 //!
 //! The control is a research one, so this file is built only with them
 //! (Cargo.toml `required-features`).
