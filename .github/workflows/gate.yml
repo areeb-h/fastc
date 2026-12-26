@@ -1,0 +1,94 @@
+name: Full gate
+# scripts/gate.sh, all of it, on every pull request and on main, split into
+# jobs that run at the same time. The last job, `gate`, is the one a
+# branch rule requires: it passes only when every other one has.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.ref }}
+  # Every commit to main keeps its result, which a release needs.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.jobs.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every stage of the gate, each in one job
+        id: jobs
+        run: |
+          jobs=$(bash scripts/gate-jobs.sh)
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+  stages:
+    needs: plan
+    name: gate / ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.5'
+      - name: Toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --component clippy
+          rustup override set 1.97.0
+          # std.postgres's tests start a private server; the browser
+          # build's need wasm-ld, and say "skipped" without it.
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang lld libsqlite3-dev postgresql libpq-dev
+          wasm-ld --version
+      - name: Load generator
+        if: contains(matrix.stages, 'log_cost')
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          curl -fsSL -o "$RUNNER_TEMP/tools/oha" https://github.com/hatoo/oha/releases/download/v1.17.0/oha-linux-amd64
+          echo "85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2  $RUNNER_TEMP/tools/oha" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/tools/oha"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the stages
+        env:
+          STAGES: ${{ matrix.stages }}
+        run: |
+          read -ra stages <<<"$STAGES"
+          bash scripts/gate.sh --stage "${stages[@]}"
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-${{ matrix.job }}
+          path: target/gate/
+          if-no-files-found: warn
+          retention-days: 14
+  gate:
+    needs: [plan, stages]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # `stages` is success only if every job of its matrix is; a skipped
+      # or cancelled one is not.
+      - name: Every job passed
+        env:
+          PLAN: ${{ needs.plan.result }}
+          STAGES: ${{ needs.stages.result }}
+        run: |
+          echo "plan: $PLAN, stages: $STAGES"
+          test "$PLAN" = success
+          test "$STAGES" = success

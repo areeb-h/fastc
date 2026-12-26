@@ -3,22 +3,32 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Full validation remains the default and is mandatory in CI.
+# Full validation remains the default and is mandatory in CI, in one run or
+# split over parallel jobs with --stage (.github/workflows/gate.yml, whose
+# last job requires every one of them).
 profile=full
+only=()
 case ${1:-} in
     '') ;;
     --full) profile=full ;;
     --quick) profile=quick ;;
     --dev) profile=dev ;;
-    *) printf 'Usage: bash scripts/gate.sh [--full|--quick|--dev]\n' >&2; exit 2 ;;
+    --stage) shift; (( $# )) || { printf -- '--stage needs a stage (see --list)\n' >&2; exit 2; }; only=("$@") ;;
+    --list) sed -nE 's/^ *stage ([a-z_]+) .*/\1/p' "$0"; exit 0 ;;
+    *) printf 'Usage: bash scripts/gate.sh [--full|--quick|--dev|--list|--stage KEY...]\n' >&2; exit 2 ;;
 esac
-if (( $# > 1 )); then exit 2; fi
+if (( $# > 1 && ${#only[@]} == 0 )); then exit 2; fi
+for key in "${only[@]}"; do
+    grep -qE "^ *stage $key " "$0" || { printf 'no stage named %s\n' "$key" >&2; exit 2; }
+done
 if [[ -n ${CI:-} && $profile != full ]]; then
     printf 'CI requires the full validation profile\n' >&2
     exit 2
 fi
 if [[ $profile == full ]]; then
-    for tool in gcc clang cargo python3 node oha taskset; do
+    tools=(gcc clang cargo python3 node taskset)
+    if (( ${#only[@]} == 0 )) || [[ " ${only[*]} " == *' log_cost '* ]]; then tools+=(oha); fi
+    for tool in "${tools[@]}"; do
         command -v "$tool" >/dev/null 2>&1 || { printf 'Full gate requires %s\n' "$tool" >&2; exit 1; }
     done
     cargo clippy --version >/dev/null 2>&1 || { printf 'Full gate requires Clippy\n' >&2; exit 1; }
@@ -69,6 +79,7 @@ start=$SECONDS
 # One outcome per stage, including optional stages that are skipped.
 # Final accounting below refuses a stale count or missing outcome.
 total=25
+if (( ${#only[@]} )); then total=${#only[@]}; fi
 done_count=0
 passed=0
 skipped=()
@@ -123,6 +134,13 @@ live_line() {
 stage() {
     local key=$1 title=$2
     shift 2
+    if (( ${#only[@]} )); then
+        [[ " ${only[*]} " == *" $key "* ]] || return 0
+        # What earlier stages of a whole run leave built.
+        case $key in
+            editor|growth|log_cost) cargo build --release -p fastc --no-default-features --quiet ;;
+        esac
+    fi
     local log="$logs/$key.log" begin=$SECONDS status=0
     local event_dir='' last=-1 elapsed snapshot line
     if [[ $key == gcc || $key == clang ]]; then
@@ -274,7 +292,7 @@ stage self_host_decls "Self-hosted declarations / same types and signatures as R
 stage self_host_bodies "Self-hosted bodies / same typed bodies as Rust" bash scripts/self-host-bodies.sh
 stage growth "Collection latency / n vs 4n" env CC=gcc FASTC=target/release/fastc bash scripts/growth.sh
 # Statistical: an inconclusive verdict on a noisy machine doesn't fail.
-if command -v oha >/dev/null 2>&1 && command -v taskset >/dev/null 2>&1; then
+if (( ${#only[@]} )) || command -v oha >/dev/null 2>&1 && command -v taskset >/dev/null 2>&1; then
     stage log_cost "Access log cost / on vs off" bash bench/http/log_overhead.sh 5 3
 else
     skip "Access log cost (needs oha and taskset)"

@@ -47,7 +47,8 @@ trap stop EXIT
 rps() { # settings… -> requests per second
     # A port no other process holds, so the server answering is this one.
     port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-    env "$@" PORT=$port WORKERS=1 taskset -c "$server_cpus" build/fastc-logged >/dev/null 2>build/server.err &
+    # The log goes to stderr: to a file, this would time the disk as well.
+    env "$@" PORT=$port WORKERS=1 taskset -c "$server_cpus" build/fastc-logged >/dev/null 2>/dev/null &
     server_pid=$!
     local ready=""
     for _ in $(seq 100); do
@@ -62,8 +63,9 @@ rps() { # settings… -> requests per second
     done
     if [[ -z "$ready" ]]; then
         echo "the server ($*) didn't answer on port $port:" >&2
-        cat build/server.err >&2
         stop
+        # Again, to say why.
+        env "$@" PORT=$port WORKERS=1 timeout 2 build/fastc-logged >/dev/null || true
         exit 2
     fi
     taskset -c "$oha_cpus" oha --no-tui -z 1s -c "$conns" "http://127.0.0.1:$port/plaintext" >/dev/null
