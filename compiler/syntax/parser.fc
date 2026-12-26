@@ -3536,6 +3536,12 @@ fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
         }
         push(p, ps)
         expect(src, p, RParen, "to close the parameter list")?
+        # As for any function, `-> R` may start the next line.
+        line_end = p.pos
+        skip_newlines(p)
+        if kind(p) != Arrow {
+            p.pos = line_end
+        }
         if eat(p, Arrow) {
             push(p, type_expr(src, p)?)
         } else {
@@ -3613,7 +3619,11 @@ fn fn_decl(src: str, p: mut Parser) -> int fails Stop {
         } else {
             push(p, type_expr(src, p)?)
         }
-    } else if rk == Colon or rk == LBracket or rk == LParen or rk == KwFn or rk == Ident and not is_word(src, p, "fails") {
+    } else if rk == Colon or rk == LBracket or rk == LParen or rk == KwFn or rk == Ident and not is_word(
+        src,
+        p,
+        "fails"
+    ) {
         return error(
             p,
             cur_start(p),

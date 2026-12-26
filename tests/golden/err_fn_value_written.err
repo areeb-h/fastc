@@ -1,0 +1,5 @@
+error: `log.info` is written by the compiler where it's called, so it can't be a function value
+help: call `log.info` directly, in a lambda if one is needed
+error: `log.warn` is written by the compiler where it's called, so it can't be a function value
+help: call `log.warn` directly, in a lambda if one is needed
+(no other errors)

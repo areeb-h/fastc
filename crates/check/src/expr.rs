@@ -760,23 +760,25 @@ impl Checker<'_> {
 impl Checker<'_> {
     /// `x in c`, checked as `c.contains(x)`, so that `x` runs first (ADR
     /// 0133): it is bound before the call, unless the order can't show.
-    fn left_first(&mut self, cx: &mut FnCx, (kind, ty): (HExprKind, Ty)) -> (HExprKind, Ty) {
-        let (HExprKind::Builtin(_, sides) | HExprKind::Call(_, sides)) = &kind else { return (kind, ty) };
-        let [c, x] = sides.as_slice() else { return (kind, ty) };
+    fn left_first(&mut self, cx: &mut FnCx, (mut kind, ty): (HExprKind, Ty)) -> (HExprKind, Ty) {
+        // `c`'s own `contains` may take more, given their defaults, or be a
+        // function `c` holds.
+        let (c, x) = match &mut kind {
+            HExprKind::Builtin(_, sides) | HExprKind::Call(_, sides) => match sides.as_mut_slice() {
+                [c, x, ..] => (&*c, x),
+                _ => return (kind, ty),
+            },
+            HExprKind::CallFn(f, sides) if sides.len() == 1 => (&**f, &mut sides[0]),
+            _ => return (kind, ty),
+        };
         let (sc, sx) = (steadiness(cx, c), steadiness(cx, x));
         if sx == Steady::Fixed || sc == Steady::Fixed || (sx != Steady::Acts && sc != Steady::Acts && (sx == Steady::Reads || sc != Steady::MayPanic)) {
             return (kind, ty);
         }
-        let (HExprKind::Builtin(_, mut sides) | HExprKind::Call(_, mut sides)) = kind.clone() else { return (kind, ty) };
-        let x = sides.pop().expect("two sides");
         let id = self.hidden(cx, "_x", x.ty.clone());
-        sides.push(HExpr { kind: HExprKind::Local(id), ty: x.ty.clone() });
-        let call = match kind {
-            HExprKind::Builtin(b, _) => HExprKind::Builtin(b, sides),
-            HExprKind::Call(f, _) => HExprKind::Call(f, sides),
-            _ => unreachable!("matched above"),
-        };
-        (HExprKind::Inline { binds: vec![(id, x)], body: Box::new(HExpr { kind: call, ty: ty.clone() }), at: At::NONE }, ty)
+        let held = HExpr { kind: HExprKind::Local(id), ty: x.ty.clone() };
+        let x = std::mem::replace(x, held);
+        (HExprKind::Inline { binds: vec![(id, x)], body: Box::new(HExpr { kind, ty: ty.clone() }), at: At::NONE }, ty)
     }
 
     /// `x == none` or `x != none`, either way round (ADR 0133): whether a

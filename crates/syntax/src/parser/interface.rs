@@ -48,6 +48,12 @@ impl Parser {
                     "remove `borrow`; write it on each type's function instead");
             }
             self.expect_sym(Sym::RParen, "to close the parameter list")?;
+            // As for any function, `-> R` may start the next line.
+            let line_end = self.pos;
+            self.skip_newlines();
+            if !self.is_sym(Sym::Arrow) {
+                self.pos = line_end;
+            }
             let ret = if self.eat_sym(Sym::Arrow) { Some(self.type_expr()?) } else { None };
             let fails = if matches!(self.peek(), Tok::Ident(n) if n == "fails") { Some(self.fails()?) } else { None };
             if self.is_sym(Sym::Eq) || self.is_sym(Sym::LBrace) {

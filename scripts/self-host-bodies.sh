@@ -9,6 +9,11 @@
 # by the same rule (compiler/check/slice.fc), and those lines are
 # compared too.
 #
+# One thing is left out: the help that names the std module exporting an
+# unknown name (`std_import_help`). The port checks one file and is not
+# given std's sources, so where Rust gives that help, the help alone is
+# dropped from the line on both sides.
+#
 # usage: bash scripts/self-host-bodies.sh [--timing]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -36,6 +41,13 @@ if ! "$fastc_dump" "${files[@]}" > "$out/fastc.txt" 2> "$out/fastc.err"; then
     exit 1
 fi
 
+# The two files line by line: `diag START END MESSAGE | HELP`.
+awk -v port="$out/fastc.txt" -v r="$out/rust.cmp" -v f="$out/fastc.cmp" '
+    { there = (getline other < port) > 0 }
+    there && /^diag .* \| .*`import std\./ { sub(/ \| .*/, " | (std import)"); sub(/ \| .*/, " | (std import)", other) }
+    { print > r; if (there) print other > f }
+    END { while ((getline other < port) > 0) print other > f }' "$out/rust.txt"
+
 total=${#files[@]}
 skipped=$(grep -c '^skip' "$out/rust.txt" || true)
 checked=$(grep -c '^fn .* line ' "$out/rust.txt" || true)
@@ -55,9 +67,9 @@ if (( timing )); then
         "$total" "$(best "$rust_dump")" "$(best "$fastc_dump")"
 fi
 
-if ! cmp -s "$out/rust.txt" "$out/fastc.txt"; then
-    awk '/^== /{f=$0} {print f "\t" $0}' "$out/rust.txt" > "$out/rust.keyed"
-    awk '/^== /{f=$0} {print f "\t" $0}' "$out/fastc.txt" > "$out/fastc.keyed"
+if ! cmp -s "$out/rust.cmp" "$out/fastc.cmp"; then
+    awk '/^== /{f=$0} {print f "\t" $0}' "$out/rust.cmp" > "$out/rust.keyed"
+    awk '/^== /{f=$0} {print f "\t" $0}' "$out/fastc.cmp" > "$out/fastc.keyed"
     { diff -a "$out/rust.keyed" "$out/fastc.keyed" || true; } | head -40 | sed 's/^/    /'
     bad=$(diff -a "$out/rust.keyed" "$out/fastc.keyed" | sed -n 's/^[<>] \(== [^\t]*\)\t.*/\1/p' | sort -u | wc -l)
     printf 'self-hosted bodies: %d of %d files differ\n' "$bad" "$total"

@@ -134,10 +134,12 @@ impl Spec {
                 let callee = *callee;
                 let mut plain = Vec::new();
                 let mut bounds = Vec::new();
-                for a in std::mem::take(args) {
+                let given: Vec<bool> = self.fns[callee].params.iter().map(|&p| self.fns[callee].locals[p].specialized()).collect();
+                for (a, specialized) in std::mem::take(args).into_iter().zip(given) {
                     match a.kind {
+                        _ if !specialized => plain.push(a),
                         HExprKind::Lambda(l) => bounds.push(bind(&l, &self.fns[i].locals)),
-                        HExprKind::Local(f) if a.ty.is_specialized_fn() => bounds.push(env[&f].clone()),
+                        HExprKind::Local(f) => bounds.push(env[&f].clone()),
                         _ => plain.push(a),
                     }
                 }
@@ -170,7 +172,7 @@ impl Spec {
         let mut extra: Vec<LocalId> = Vec::new();
         let mut next = bounds.iter();
         for &p in &f.params {
-            if !f.locals[p].ty.is_specialized_fn() {
+            if !f.locals[p].specialized() {
                 params.push(p);
                 continue;
             }

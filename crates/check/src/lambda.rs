@@ -307,6 +307,14 @@ impl Checker<'_> {
     /// A generic function, or a name several functions share, isn't a
     /// function value: reports that, and says so.
     fn refuse_fn_value(&mut self, idx: usize, name: &str, span: Span) -> bool {
+        // The compiler writes these calls from their arguments, so there is
+        // no one function to give.
+        let written = self.log_level(idx).is_some() || self.is_known(idx, crate::builtins::Known::OpenApi) || self.memory_fn(idx).is_some()
+            || self.scratch_fn(idx).is_some() || self.task_fn(idx).is_some() || self.par_fn(idx).is_some();
+        if written {
+            self.err(span, format!("`{name}` is written by the compiler where it's called, so it can't be a function value"), format!("call `{name}` directly, in a lambda if one is needed"));
+            return true;
+        }
         if self.overloads.contains_key(&idx) {
             self.err(span, format!("`{name}` is a function for each of {}, so it can't be one function value", self.overload_types(idx, "and")),
                 format!("wrap it in a lambda, which chooses by the argument: `x => {name}(x)`"));
@@ -347,6 +355,7 @@ impl Checker<'_> {
     }
 
     /// A named function passed as an argument: `p => f(p)`.
+    #[allow(clippy::too_many_arguments)]
     fn named_fn(&mut self, cx: &mut FnCx, idx: usize, name: &str, span: Span, params: &[Ty], ret: Option<&Ty>, what: &str) -> Option<FnArg> {
         if self.refuse_fn_value(idx, name, span) {
             return None;

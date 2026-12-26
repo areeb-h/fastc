@@ -10,7 +10,8 @@
 - The value of any expression that is a function can be called:
   `ops["add"](2, 3)`, `fs[i](x)`, `pair.0(x)`, `multiplier(10)(5)`.
 - A module's function is a value: `xs.map(math.sqrt)`.
-- A function's `->` may start the line after its parameters.
+- A function's `->` may start the line after its parameters, in an
+  `interface` too.
 - A name that std exports but the file doesn't import is met with the
   `import` to write, and `fn f() int` and `=>` in a function's first line
   with the form to use.
@@ -18,7 +19,7 @@
 ### Changed
 
 - **Can change what a program does:** `x in c` and `x not in c` run `x`
-  first, then `c`, as they are written; `c` ran first until now. It shows
+  first, then `c`, as they are written, also with a `contains` of your own; `c` ran first until now. It shows
   only where both sides act or can panic. `c.contains(x)` still runs `c`
   first.
 - **Can change what a program does:** `x += f(x)` is `x = x + f(x)`, for
@@ -32,6 +33,15 @@
 - **Can refuse a program it accepted:** calling a function held in a field
   of an `opaque` type from outside its module is refused, as reading the
   field was.
+- **Can refuse a program it accepted:** `log.info` and the other functions
+  the compiler writes where they are called can't be function values. One
+  imported by its name could be, and panicked when called.
+
+### Fixed
+
+- A generic function whose type parameter is a function type, like
+  `id(multiplier(2))`, crashed the compiler; it now holds the function as a
+  value.
 
 ## 0.3.2 — 2026-12-26
 

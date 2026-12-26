@@ -304,6 +304,9 @@ pub struct Local {
     /// A parameter written `name: mut T` (ADR 0073): it is the caller's
     /// variable, read and changed in place.
     pub by_ref: bool,
+    /// A parameter written `x: T` in a generic function's copy whose `T` is
+    /// a function type: a function value, never specialized.
+    pub value: bool,
     /// Where a block binding is declared (ADR 0067 O6), so the linear check
     /// can name it. None for every other binding.
     pub site: Option<FnSite>,
@@ -533,12 +536,20 @@ pub fn changes_state(prog: &HProgram, e: &HExpr) -> bool {
     found
 }
 
+impl Local {
+    /// Whether this, as a parameter, is given functions specialized at each
+    /// call (ADR 0007).
+    pub fn specialized(&self) -> bool {
+        self.ty.is_specialized_fn() && !self.value
+    }
+}
+
 impl HFn {
     /// Takes a function, so only its specialized copies are compiled. A
     /// copy's own parameters may still be function values it captured
     /// (ADR 0008), which are passed like any other value.
     pub fn is_generic(&self) -> bool {
-        self.instance == 0 && self.params.iter().any(|&p| self.locals[p].ty.is_specialized_fn())
+        self.instance == 0 && self.params.iter().any(|&p| self.locals[p].specialized())
     }
 }
 

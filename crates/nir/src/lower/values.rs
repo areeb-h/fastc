@@ -159,8 +159,8 @@ impl Lower<'_> {
     }
 
     /// `xs[i] = v`, `r.f = v` or `xs[i].f = v` (or `op=`) on an owned
-    /// local. The index, then the value, are evaluated before the store's
-    /// check, as in the C backend; in `for i in k..xs.count()` the store
+    /// local. The index, then what `op=` changes (ADR 0133), then the value,
+    /// are evaluated before the store's check, as in the C backend; in `for i in k..xs.count()` the store
     /// carries the same fact as a read. `xs[i].f = v` reads the element,
     /// sets its field and stores it back.
     pub(super) fn store(&mut self, place: &fastc_check::hir::Place, op: Option<Arith>, value: &HExpr) -> R<()> {
@@ -204,28 +204,29 @@ impl Lower<'_> {
                 })
             }
         };
+        // `x += v` reads `x` before it runs `v` (ADR 0133).
+        let old = op.map(|_| match (at, field) {
+            (Some((i, check)), None) => self.def(et, Op::ArrGet(target, i, from_end, check)),
+            (Some((i, check)), Some(k)) => {
+                let elt = self.def(whole, Op::ArrGet(target, i, from_end, check));
+                self.def(et, Op::Field(elt, k))
+            }
+            (None, Some(k)) => self.def(et, Op::Field(target, k)),
+            (None, None) => unreachable!("a path has a step"),
+        });
         let mut v = self.elem(value)?;
+        if let (Some(op), Some(old)) = (op, old) {
+            v = self.arith(op, old, v, &value.ty)?;
+        }
         match (at, field) {
             (Some((i, check)), None) => {
-                if let Some(op) = op {
-                    let old = self.def(et, Op::ArrGet(target, i, from_end, check));
-                    v = self.arith(op, old, v, &value.ty)?;
-                }
                 self.emit(None, Op::ArrSet(target, i, v, from_end, check));
             }
             (None, Some(k)) => {
-                if let Some(op) = op {
-                    let old = self.def(et, Op::Field(target, k));
-                    v = self.arith(op, old, v, &value.ty)?;
-                }
                 self.emit(None, Op::SetField(target, k, v));
             }
             (Some((i, check)), Some(k)) => {
                 let elt = self.def(whole, Op::ArrGet(target, i, from_end, check));
-                if let Some(op) = op {
-                    let old = self.def(et, Op::Field(elt, k));
-                    v = self.arith(op, old, v, &value.ty)?;
-                }
                 self.emit(None, Op::SetField(elt, k, v));
                 self.emit(None, Op::ArrSet(target, i, elt, from_end, check));
             }

@@ -223,7 +223,14 @@ impl Checker<'_> {
             }
             if !generic::unbound(pty, &binding) {
                 let want = generic::subst(pty, &binding);
-                checked[k] = Some(self.arg_for(cx, a, &want, || what.clone()));
+                checked[k] = Some(match pty {
+                    // `x: T` holds a function as a value, whatever `T` is.
+                    Ty::Param(_) => {
+                        let v = self.expr(cx, a, Some(&want));
+                        self.fit(v, &want, a.span, || what.clone())
+                    }
+                    _ => self.arg_for(cx, a, &want, || what.clone()),
+                });
                 continue;
             }
             if let Some(v) = self.lambda_binding(cx, a, pty, &mut binding, &what) {

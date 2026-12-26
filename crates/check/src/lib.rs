@@ -913,7 +913,7 @@ impl<'a> Checker<'a> {
         let module = self.current_module;
         let mut locals: Vec<Local> = cx.locals.into_iter().map(|l| {
             let site = matches!(l.ty, Ty::Block(_)).then_some(FnSite { span: l.span, module });
-            Local { name: l.name, ty: l.ty, kind: l.kind, mutable: l.mutable, borrow: None, by_ref: false, site }
+            Local { name: l.name, ty: l.ty, kind: l.kind, mutable: l.mutable, borrow: None, by_ref: false, value: false, site }
         }).collect();
         for (nth, site) in borrowed {
             locals[params[nth]].borrow = Some(site);

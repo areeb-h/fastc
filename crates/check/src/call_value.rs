@@ -90,25 +90,15 @@ impl Checker<'_> {
 fn as_expr(t: &TypeExpr) -> Option<Expr> {
     let span = t.span();
     let kind = match t {
-        TypeExpr::Name(n, _) => match n.split_once('.') {
-            Some((module, name)) => {
-                let (start, end) = (span.start as usize, span.end as usize);
-                let dot = start + module.len();
-                ExprKind::Field {
-                    base: Box::new(Expr { kind: ExprKind::Name(module.to_string()), span: Span::new(start, dot) }),
-                    name: name.to_string(),
-                    name_span: Span::new(dot + 1, end),
-                }
-            }
-            None => ExprKind::Name(n.clone()),
-        },
+        TypeExpr::Name(n, _) => named(n, span),
         TypeExpr::Array(x, _) => ExprKind::Array(vec![as_expr(x)?]),
         TypeExpr::Tuple(xs, _) => ExprKind::Tuple(xs.iter().map(as_expr).collect::<Option<_>>()?),
         TypeExpr::Map(k, v, _) => ExprKind::Map(vec![(as_expr(k)?, as_expr(v)?)]),
         TypeExpr::Opt(x, _) => ExprKind::Try(Box::new(as_expr(x)?)),
         TypeExpr::Applied(n, xs, _) => match xs.as_slice() {
             [x] => {
-                let base = Expr { kind: ExprKind::Name(n.clone()), span: Span::new(span.start as usize, span.start as usize + n.len()) };
+                let at = Span::new(span.start as usize, span.start as usize + n.len());
+                let base = Expr { kind: named(n, at), span: at };
                 ExprKind::Index(Box::new(base), Box::new(as_expr(x)?))
             }
             _ => return None,
@@ -117,4 +107,16 @@ fn as_expr(t: &TypeExpr) -> Option<Expr> {
         TypeExpr::Fn(..) | TypeExpr::Union(..) => return None,
     };
     Some(Expr { kind, span })
+}
+
+/// `name`, or `a.name`, written at `span`.
+fn named(n: &str, span: Span) -> ExprKind {
+    let Some((base, name)) = n.split_once('.') else { return ExprKind::Name(n.to_string()) };
+    let (start, end) = (span.start as usize, span.end as usize);
+    let dot = start + base.len();
+    ExprKind::Field {
+        base: Box::new(Expr { kind: ExprKind::Name(base.to_string()), span: Span::new(start, dot) }),
+        name: name.to_string(),
+        name_span: Span::new(dot + 1, end),
+    }
 }

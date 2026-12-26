@@ -18,7 +18,8 @@
 `b().contains(a())`. Every other operator runs left to right.
 
 **Rule.** `x in c` and `x not in c` evaluate `x`, then `c`, each once, for
-arrays, strings and maps. `c.contains(x)` keeps its order, as `c` is
+arrays, strings and maps, and for a type with a `contains` of its own.
+`c.contains(x)` keeps its order, as `c` is
 written first there. If `x` fails or panics, `c` doesn't run.
 
 If evaluating `c` changes a variable `x` was read from, `x` keeps the

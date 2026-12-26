@@ -421,7 +421,10 @@ fn copy_of(template: &HFn, args: &[Ty], n: usize, base: usize, instances: &mut I
     let binding: Vec<Option<Ty>> = args.iter().cloned().map(Some).collect();
     let mut f = template.clone();
     f.name = format!("{}__t{n}", template.name);
-    f.locals.iter_mut().for_each(|l| l.ty = subst(&l.ty, &binding));
+    f.locals.iter_mut().for_each(|l| {
+        l.value |= matches!(l.ty, Ty::Param(_));
+        l.ty = subst(&l.ty, &binding);
+    });
     f.ret = subst(&f.ret, &binding);
     if let Some(errs) = &mut f.errs {
         *errs = subst_errors(errs, &binding);

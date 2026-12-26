@@ -3315,7 +3315,8 @@ fn name_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     broken(b)
 }
 
-# expr.rs's `unknown_name_help`.
+# expr.rs's `unknown_name_help`, without `std_import_help`: nothing here
+# knows what std's modules export.
 fn unknown_name_help(b: B, nm: str) -> str {
     match nm {
         "null" | "nil" | "None" | "undefined" | "NULL" => return "an absent value is `none`, in a `T?`"
@@ -4068,7 +4069,14 @@ fn call_resolved(
         }
         if not unbound(t, pty, binding) {
             want = subst(t, pty, binding)
-            checked[k] = arg_for(b, t, sources[k], want, what)
+            # `x: T` holds a function as a value, whatever `T` is.
+            if kind(t, pty) == KParam {
+                an = node(b, sources[k])
+                v = expr(b, t, sources[k], want)
+                checked[k] = fit(b, t, v, want, an.start, an.end, what)
+            } else {
+                checked[k] = arg_for(b, t, sources[k], want, what)
+            }
             continue
         }
         lb = lambda_binding(b, t, sources[k], pty, binding, what)
@@ -5179,7 +5187,13 @@ fn ctor_of_pat(b: B, p: int) -> Ctor? {
         PtBool => Ctor(k: 1, a: n.a, bb: 0, c: 0, s: "")
         PtInt => Ctor(k: 4, a: n.a, bb: n.a, c: 0, s: "")
         PtStr => Ctor(k: 3, a: 0, bb: 0, c: 0, s: b.strs[n.a])
-        PtRange => Ctor(k: 4, a: n.a, bb: if n.c == 1 or n.a >= n.b then n.b else n.b - 1, c: 0, s: "")
+        PtRange => Ctor(
+            k: 4,
+            a: n.a,
+            bb: if n.c == 1 or n.a >= n.b then n.b else n.b - 1,
+            c: 0,
+            s: ""
+        )
         PtNone => Ctor(k: 5, a: 0, bb: 0, c: 0, s: "")
         PtSome => Ctor(k: 6, a: 0, bb: 0, c: 0, s: "")
         PtMember => Ctor(k: 7, a: n.a, bb: 0, c: 0, s: "")
@@ -6416,11 +6430,15 @@ fn builtin(nm: str) -> int {
 # is bound before it, so that it runs first, unless the order can't show.
 fn left_first(b: mut B, made: int) -> int {
     m = b.nodes[made]
-    if (m.kind != XBuiltin and m.kind != XCall) or m.count != 2 {
+    # `c`'s own `contains` may take more, given their defaults, or be a
+    # function `c` holds.
+    takes = (m.kind == XBuiltin or m.kind == XCall) and m.count >= 2
+    if not takes and (m.kind != XCallFn or m.count != 2) {
         return made
     }
-    c = b.hkids[m.first]
-    x = b.hkids[m.first + 1]
+    mut parts = b.hkids[m.first..m.first + m.count]
+    c = parts[0]
+    x = parts[1]
     sc = steadiness(b, c)
     sx = steadiness(b, x)
     if sx == 0 or sc == 0 or (sx != 3 and sc != 3 and (sx == 1 or sc != 2)) {
@@ -6428,8 +6446,8 @@ fn left_first(b: mut B, made: int) -> int {
     }
     xt = ty_of(b, x)
     held = hidden(b, "_x", xt)
-    again = leaf(b, XLocal, xt, held)
-    call = mk(b, m.kind, m.ty, m.a, m.b, m.c, m.line, [c, again])
+    parts[1] = leaf(b, XLocal, xt, held)
+    call = mk(b, m.kind, m.ty, m.a, m.b, m.c, m.line, parts)
     bind = mk(b, XBind, xt, held, 0, 0, 0, [x])
     mk(b, XInline, m.ty, 0, 0, 0, 0, [bind, call])
 }

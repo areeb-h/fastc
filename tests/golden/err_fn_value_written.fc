@@ -1,0 +1,12 @@
+import std.log
+
+fn each(names: [str], f: fn(str, str)) {
+    for n in names {
+        f(n, "seen")
+    }
+}
+
+fn main() {
+    say = log.info
+    each(["a"], log.warn)
+}

@@ -1,0 +1,33 @@
+# A generic function whose `T` is a function type holds it as a value.
+type B[T](x: T)
+
+fn id[T](x: T) -> T = x
+fn mkb[T](x: T) -> B[T] = B(x: x)
+fn two[T](x: T) -> [T] = [id(x), x]
+fn pick[T](a: T, b: T, first: bool = true) -> T = if first then a else b
+fn mk(k: int) -> fn(int) -> int = x => x * k
+fn apply[T](x: T, f: fn(T) -> T) -> T = f(x)
+fn both[T](x: T, f: fn(T) -> int, y: T) -> int = f(x) * 100 + f(y)
+fn times[T](x: T, n: int, f: fn(T) -> T) -> T = if n == 0 then x else times(f(x), n - 1, f)
+fn hold[T](x: T) -> fn() -> T = () => x
+fn swap[T](mut_: T, other: T) -> T {
+    mut a = mut_
+    a = other
+    a
+}
+fn direct(g: fn(int) -> int) -> int = id(g)(3) + two(g)[1](1)
+
+fn main() {
+    g = mk(2)
+    print(id(g)(2), two(g)[1](2), mkb(g).x(5))
+    print(
+        apply(mk(2), h => h)(4),
+        pick(mk(1), mk(2), false)(10),
+        pick((i: int) => i, i => i - 1, false)(10)
+    )
+    print(both(g, h => h(7), mk(3)))
+    print(times(g, 3, h => if h(1) == 2 then mk(5) else mk(2))(1))
+    print(hold(mk(6))()(7), swap(g, mk(9))(1))
+    print(direct(x => x + 1), direct(g))
+    print(id((s: str) => "{s}!")("hey"))
+}

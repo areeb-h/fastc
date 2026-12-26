@@ -1,0 +1,40 @@
+# What a review of ADR 0133 found: the order of `in` with other forms of
+# `contains`, an index read from a field, and `->` on its own line.
+type R(js: [int])
+type Q(r: R)
+type Bag(items: [int])
+type Holder(contains: fn(int) -> bool)
+
+fn f(i: int) -> int = i
+
+fn say(n: int) -> int {
+    print("x")
+    n
+}
+
+fn bag() -> Bag {
+    print("bag")
+    Bag(items: [1])
+}
+
+fn holder() -> Holder {
+    print("holder")
+    Holder(contains: x => x == 1)
+}
+
+fn contains(b: Bag, x: int, neg: bool = false) -> bool = b.items.contains(x) != neg
+
+interface Shape {
+    fn area(self)
+        -> int
+    fn name(self) -> str
+}
+
+fn main() {
+    fs = [f]
+    r = R(js: [0])
+    q = Q(r: r)
+    print(fs[r.js[0]](1), fs[q.r.js[0]](2), fs[r.js[0] + 0](3))
+    print(say(1) in bag())
+    print(say(1) in holder())
+}
