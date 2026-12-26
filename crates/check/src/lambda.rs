@@ -228,6 +228,27 @@ impl Checker<'_> {
         self.call_through(cx, tmp, &ty)
     }
 
+    /// A function argument checked as a value, because its type decides a
+    /// type parameter (`ap(math.sqrt, 4.0)`), as the call takes it.
+    pub(crate) fn fn_value_arg(&mut self, cx: &mut FnCx, a: &Expr, v: HExpr) -> HExpr {
+        if v.ty.has_error() {
+            return v;
+        }
+        let ty = v.ty.clone();
+        let named = self.fn_named(cx, a).is_some();
+        let arg = match v.kind {
+            HExprKind::Local(id) if self.specialized_param(cx, id) => FnArg::Param(id),
+            HExprKind::Local(id) => self.call_through(cx, id, &ty),
+            // A named function captures nothing.
+            HExprKind::MakeFn(l, _) if named => FnArg::Lambda(*l),
+            kind => self.hoist(cx, HExpr { kind, ty: ty.clone() }),
+        };
+        match arg {
+            FnArg::Lambda(l) => HExpr { kind: HExprKind::Lambda(Box::new(l)), ty },
+            FnArg::Param(f) => HExpr { kind: HExprKind::Local(f), ty },
+        }
+    }
+
     /// `x => f(x)`, where local `f` holds a function value.
     fn call_through(&mut self, cx: &mut FnCx, f: LocalId, ty: &Ty) -> FnArg {
         let Ty::Fn(ps, r) = ty else { unreachable!("a function value") };

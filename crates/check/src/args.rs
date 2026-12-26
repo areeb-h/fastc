@@ -250,7 +250,8 @@ impl Checker<'_> {
                 continue;
             }
             let want = generic::subst(pty, &binding);
-            checked[k] = Some(self.fit(v, &want, a.span, || what.clone()));
+            let v = self.fit(v, &want, a.span, || what.clone());
+            checked[k] = Some(if pty.is_specialized_fn() { self.fn_value_arg(cx, a, v) } else { v });
         }
         if !expected_used {
             self.bind_expected(idx, given.expected.as_ref(), &mut binding);
@@ -273,14 +274,16 @@ impl Checker<'_> {
         let Some(target) = self.instance_for(idx, name, &binding, span) else {
             return (HExprKind::Int(0), Ty::Error);
         };
+        // `x: T` takes a function as a value, computed like any other.
+        let specialized: Vec<bool> = params.iter().map(|(_, t)| matches!(t, Ty::Fn(..))).collect();
         let params: Vec<(String, Ty)> = params.iter().map(|(n, t)| (n.clone(), generic::subst(t, &binding))).collect();
         // Reordered named arguments are bound first, in the order written.
-        // Function arguments have no effects and stay in place.
+        // One for a parameter of function type stays in place.
         let mut binds = Vec::new();
         if slot_of.windows(2).any(|w| w[0] > w[1]) {
             // The receiver is written first, so it is read first, unless it
             // is the caller's variable itself (a `mut` receiver).
-            if let Some(r) = recv.take_if(|r| r.ty != Ty::Unit && !matches!(r.ty, Ty::Fn(..)) && !self.sigs[idx].muts.first().copied().unwrap_or(false)) {
+            if let Some(r) = recv.take_if(|r| r.ty != Ty::Unit && !specialized[0] && !self.sigs[idx].muts.first().copied().unwrap_or(false)) {
                 let ty = r.ty.clone();
                 let local = self.declare(cx, "_receiver", span, ty.clone(), LocalKind::Var, false);
                 cx.locals[local].used = true;
@@ -292,7 +295,7 @@ impl Checker<'_> {
                 let ty = params[slot_of[k]].1.clone();
                 // A `mut` argument is the caller's variable itself (ADR 0073);
                 // reading a variable has no effect to order.
-                if matches!(ty, Ty::Fn(..)) || self.sigs[idx].muts.get(slot_of[k]).copied().unwrap_or(false) {
+                if specialized[slot_of[k]] || self.sigs[idx].muts.get(slot_of[k]).copied().unwrap_or(false) {
                     continue;
                 }
                 let value = v.take().expect("checked once");

@@ -1,0 +1,37 @@
+# A function argument before the one that says what `T` is, or alone.
+import std.math
+
+fn ap[T](f: fn(T) -> T, x: T) -> T = f(x)
+
+fn pair[A, B](f: fn(A) -> B, g: fn(B) -> A, x: A) -> A = g(f(x))
+
+fn inc(n: int) -> int = n + 1
+
+fn add(by: int) -> fn(int) -> int {
+    print("add {by}")
+    n => n + by
+}
+
+fn through(f: fn(int) -> int) -> int = ap(f, 10)
+
+fn mk(s: str) -> fn(int) -> str {
+    print("mk {s}")
+    n => "{s}{n}"
+}
+
+fn pick[T](a: T, b: T) -> T = a
+
+type Ops(run: fn(int) -> int)
+
+fn main() {
+    print(ap(math.sqrt, 4.0), ap(inc, 1), ap(add(2), 1))
+    held = add(3)
+    ops = Ops(run: inc)
+    fs = [inc, held]
+    print(ap(held, 1), ap(ops.run, 5), ap(fs[1], 1), through(inc), through(held))
+    print(ap(x => x * 2, 4), ap(f: inc, x: 7), ap(x: 7, f: inc))
+    print(pair(inc, n => n * 10, 1), pair(n => "{n}", s => s.count(), 123))
+    print(ap(held, ap(held, 1)))
+    print(pick(b: mk("b"), a: mk("a"))(1))
+    print(mk("r").pick(b: mk("c"))(2))
+}

@@ -39,6 +39,11 @@
 
 ### Fixed
 
+- A function given before the argument that says what a type parameter is,
+  as in `ap(math.sqrt, 4.0)` for `fn ap[T](f: fn(T) -> T, x: T)`, stopped
+  the compiler with an internal error; only a lambda worked there.
+- Named arguments given in another order than the parameters run as they are
+  written also when a type parameter is a function type.
 - A generic function whose type parameter is a function type, like
   `id(multiplier(2))`, crashed the compiler; it now holds the function as a
   value.

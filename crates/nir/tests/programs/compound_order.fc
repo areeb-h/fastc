@@ -1,0 +1,15 @@
+# `xs[i].f op= v` checks the index and reads the field before it runs `v`
+# (ADR 0133), and the element read is released.
+type P(name: str, n: int)
+
+fn go(s: str, at: int, z: int) -> int {
+    mut xs = [P(name: s, n: 7), P(name: "b", n: 9)]
+    xs[at].n += 10 // z
+    xs[0].n + xs[1].n
+}
+
+fn main() {
+    print(go("a{1}", 0, 5))
+    print(go("a{2}", 1, 2))
+    print(go("a{3}", 4, 0))
+}
