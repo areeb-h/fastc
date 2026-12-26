@@ -12,7 +12,8 @@ permissions:
   contents: read
 concurrency:
   group: security-${{ github.ref }}
-  # Every commit to main keeps its result, which a release needs.
+  # A run on main finishes, as a release needs its result; one still waiting
+  # to start gives way to a newer commit.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   lint:

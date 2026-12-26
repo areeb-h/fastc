@@ -3,9 +3,11 @@ name: Binary distribution
 # repository administrator tags the commit of main, then runs this workflow
 # by hand on main with that `release_tag`: it publishes once `qualify` and
 # `full-gate` pass on the commit. Pushing a tag publishes nothing by itself.
-# Only administrators may create v* tags (a repository rule), or a workflow
-# of an older tag, without these checks, could be run. Run by hand without a
-# tag, on any branch, this is a rehearsal: everything but qualify and publish.
+# Only administrators may create v* tags (a repository rule), as the
+# workflows of older tags, without these checks, publish. One of those can
+# still be run for a tag not yet released by whoever has write access, so
+# this one fails if the release exists. Run by hand without a tag, on any
+# branch, this is a rehearsal: everything but qualify and publish.
 on:
   push:
     branches: [main]
@@ -189,7 +191,7 @@ jobs:
           cd dist
           sha256sum -c fastc-linux-x86_64.tar.gz.sha256 fastc-language.vsix.sha256
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; leaving it unchanged."
-            exit 0
+            echo "$TAG is already released, and not by this run: check who published it."
+            exit 1
           fi
           gh release create "$TAG" *.tar.gz *.vsix *.sha256 footprint.json --repo "$GITHUB_REPOSITORY" --verify-tag "$kind" --generate-notes
