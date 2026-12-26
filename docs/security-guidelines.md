@@ -98,8 +98,8 @@ Treat as hostile, and bound in size, depth and count:
   `npm ci --ignore-scripts` from `editors/vscode/packaging/`), with a fixed
   toolchain version.
 - A release is published only from a commit of `main` on which every check
-  a pull request must pass has passed (`scripts/release-qualify.sh`) and
-  the release workflow's own full gate has too. Only a repository
+  a pull request must pass has passed, the full gate among them
+  (`scripts/release-qualify.sh`). Only a repository
   administrator may create a `v*` tag, and none may be moved or deleted: the
   workflows of older tags have no such checks.
 - Changes to `scripts/install.sh` and the release workflow get a security
@@ -127,8 +127,12 @@ Treat as hostile, and bound in size, depth and count:
   boundary suites, HTTP parser fuzz, JSON mutations, cryptographic
   buffer cleanup, digest comparisons and authentication goldens. It also
   checks the Fastc sources' formatting and the compiler's Fastc ports
-  against the Rust ones, which nothing outside the full gate did. A new
-  security test joins one of its jobs once it can be public.
+  against the Rust ones. A new security test joins one of its jobs once
+  it can be public.
+- `.github/workflows/gate.yml` runs the full gate on every pull request and
+  on `main`, its stages split into jobs that run at the same time
+  (`scripts/gate-jobs.sh` fails if a stage is in none). Its last job,
+  `gate`, passes only when all of them have.
 
 ## 8. Changes that need a security review before merging to `main`
 

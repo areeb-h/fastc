@@ -9,7 +9,8 @@
 # usage: scripts/release-qualify.sh TAG SHA   (needs gh and GITHUB_REPOSITORY)
 set -euo pipefail
 tag=$1 sha=$2
-required=(lint memory release-asan boundaries self-host aarch64)
+# `gate` is the full gate (.github/workflows/gate.yml).
+required=(lint memory release-asan boundaries self-host aarch64 gate)
 
 fail() { printf 'not publishable: %s\n' "$1" >&2; exit 1; }
 

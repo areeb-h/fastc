@@ -1,8 +1,7 @@
 name: Security gate
 # Runs on every pull request and on main, so a change that weakens a
 # memory, file, network or supply-chain guarantee fails before it merges
-# (docs/security-guidelines.md §7). The full gate (scripts/gate.sh) still
-# runs before a release.
+# (docs/security-guidelines.md §7). gate.yml runs the full gate.
 on:
   pull_request:
   push:
