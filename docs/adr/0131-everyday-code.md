@@ -1,12 +1,13 @@
-# ADR 0131: Five ideas for everyday code
+# ADR 0131: Four ideas for everyday code, and one to prove
 
 - **Status:** Proposed 2026-12-26. Nothing here is implemented: every form
   marked *proposed* is one no compiler accepts. Held with the other new
   features ([roadmap](../roadmap.md)) until the owner takes the hold off,
   idea by idea.
-- **Revised** the same day after an outside design review: `else` for a
-  shape that doesn't match, the edge cases of each idea, `todo` against
-  the build commands that exist, and what counts as success.
+- **Revised** the same day: after two outside design reviews (`else` for a
+  shape that doesn't match, a rule for each edge case), then against the
+  Fastc code in this repository, which removed three forms that code
+  doesn't need and corrected one rule.
 - **Builds on:** ADR 0055 (patterns, `with`), ADR 0040 (`catch`),
   ADR 0013 (maps), ADR 0060 (`...` in records), ADR 0067 RI1 (pipelines
   run as one loop), ADR 0128 (contracts, proposed).
@@ -33,9 +34,31 @@ A form is added only if it reads that way, and it also:
    work, or removes a "not yet" people run into;
 3. **has one meaning**, wherever it is written;
 4. **makes a mistake impossible or refused**, not only code shorter;
-5. **costs nothing** that the loop written by hand wouldn't.
+5. **costs nothing** that the loop written by hand wouldn't;
+6. **is needed by code that exists**, counted, not imagined.
 
 Most ideas fail this; those are under "Considered and not taken".
+
+## What existing code needs
+
+Counted by pattern matching over the 292 Fastc files (40,653 lines) of the
+compiler ports, std and examples, leaving out goldens, benchmarks and
+copies of old documentation. The counts are approximate. Their authors
+know what Fastc has and write around what it lacks, so a low count is weak
+evidence and a high one strong.
+
+| Need | Found | So |
+| --- | --- | --- |
+| Is it between two values? | 127 tests in 30 files, on whole numbers and on bytes | idea 2 |
+| Count down with `while` | about 30 loops in 14 files | idea 2 |
+| Start an array from others (`mut x = [a]`, then `append`) | about 41 | idea 4 |
+| Check a length, leave, then index | 26 in 13 files | idea 1 |
+| A `match` with one useful arm, the rest leaving | 7 in 6 files | idea 1 |
+| Start a map entry if it is missing | 14 in 10 files, most of them the examples that count or group | idea 3 |
+| Loop over indexes | 104 in 20 files; some need `zip` or `reverse` | methods |
+| A comparison as a `match` arm (`n if n > 5`) | 2 | dropped |
+| `with` inside `with` | 1, and a path wouldn't help it | dropped |
+| `map(…).sum()` | 16, already one line and one loop | `sum_by` dropped |
 
 ## What is already the best of its kind
 
@@ -59,6 +82,20 @@ Kept as it is, and not to be weakened by anything below:
 [command, ...rest] = args else return usage()
 Circle(radius) = shape else continue
 ["Bearer", token] = header.split(" ") else fail Unauthorized
+```
+
+From `std/auth.fc`, today and as it would be:
+
+```fastc
+f = hash.split("$")
+if f.count() != 6 or f[0] != "" or f[1] != "argon2id" or f[2] != "v=19" {
+    return none
+}
+# … then f[3], f[4] and f[5]
+```
+
+```fastc
+["", "argon2id", "v=19", settings, salt, tag] = hash.split("$") else return none
 ```
 
 The names are used on the lines below, not in a nested block, and nothing
@@ -98,6 +135,8 @@ Rules:
   write `catch`.
 - A right side holding its own `catch` or `if … then … else` goes on a
   line before.
+- `x = if c then a else b` and `Point(x, y) = if c then a else b` keep
+  their meaning: that `else` belongs to the `if`.
 - `...rest` is a value like any other, as `xs[1..]` is. The compiler may
   share its storage; no program can tell.
 
@@ -115,29 +154,24 @@ skipped unseen.
 Ranges exist today in `for`, slices and `match`. *Proposed:*
 
 ```fastc
-if port in 1..=65535 { … }
+if c in '0'..='9' { … }                       # c >= '0' and c <= '9'
+if size not in 1..=64 { … }                   # size < 1 or size > 64
+for i in (0..n).reverse() { … }               # i = n - 1, while i >= 0, i -= 1
 squares = (1..=10).map(it * it)
-for i in (0..10).reverse() { … }
 ```
 
-`in` replaces `1 <= port and port <= 65535` and Python's chained
-comparison, and says which ends count. `map` and the others run the range
-as a loop: no array is made.
+The value tested is written once, and which ends count is visible. The
+long form is easy to get wrong: `and` for `or`, `<` for `<=`, or a
+different name on each side, and all of those compile. `map` and the
+others run the range as a loop: no array is made.
 
-In a `match`, a limit with one end is a comparison, as in C#:
+Rules, those for `for` and `match` as they behave today:
 
-```fastc
-grade = match score {
-    >= 90 => "A"
-    >= 70 => "B"
-    _ => "C"
-}
-```
-
-Rules, the first three as `for` behaves today:
-
-- Ranges are made of `int`. Floats stay refused: repeated steps round,
-  and the end is hit or missed by luck. A `byte` converts first.
+- `in` accepts what a range in `match` accepts: an `int`, or a `byte`
+  against bounds that fit one (`'0'..='9'`). It is the same two
+  comparisons, so the optimizations that recognize them still apply.
+- A loop or a pipeline over a range gives `int`s. Floats stay refused:
+  repeated steps round, and the end is hit or missed by luck.
 - A range whose start is past its end is empty.
 - `..=` reaches the largest `int` without overflowing.
 - `count()` that doesn't fit an `int` panics, as other arithmetic does.
@@ -148,9 +182,7 @@ Rules, the first three as `for` behaves today:
   10, 8, 6, 4, 2.
 - `in` asks whether the range *gives* that value, as it does for an
   array: `4 in (1..=10).step(2)` is false.
-- Comparison patterns are for `int` first. An arm that can never run is
-  refused. Today that is so for `1` after `1`, but **not for `2..=5`
-  after `1..=10`**, which is accepted silently; this closes that too.
+- A range has no written type yet, so it can't be a field or a parameter.
 
 ## 3. Start a map entry where it is changed
 
@@ -188,41 +220,26 @@ Rules:
   meanwhile.
 - `counts[word] += 1` on a missing key still panics.
 
-## 4. Change something deep inside
+## 4. Build a value from others
 
-*From F#'s nested copies, and what Haskell needs lenses for.*
+*From JavaScript and Python; Fastc's records have it already.*
 
-`v.city.zip = 3` already works on a `mut` copy and leaves the original
-alone. The expression form stops at one level. *Proposed:*
-
-```fastc
-moved = user with (city.zip: 2, city.name: "Male")
-# today: user with (city: user.city with (zip: 2, name: "Male"))
-```
-
-Rules:
-
-- The changes are separate, not a sequence. The same field twice is
-  refused today; `city:` together with `city.zip:` is refused too.
-- Values are evaluated in the order written, and all see the original.
-- A path goes through records only, not optionals, arrays or maps.
-- Every step obeys the rules it would alone: visibility, `sealed`,
-  `writable:` and `Secret`. A path can't reach what `with` couldn't.
-
-### 4b. Spread, on its own
-
-A separate slice, since it allocates:
+*Proposed:* `...` in an array or a map means what it means in a record.
 
 ```fastc
-all = [0, ...xs, 100]
+all = [first, ...middle, last]
 settings = {...defaults, "port": 8080}
 ```
 
-- Parts are evaluated in the order written, then copied once.
+Today this takes a `mut` variable and an `append` for each part, and a
+reader must look further to see whether anything else changes it.
+
+- Parts are evaluated in the order written, then copied once into storage
+  of the right size.
 - In a map, a later entry wins and keeps the key's first place, as
   `m[k] = v` does. The same key *written* twice stays refused.
 
-## 5. Unfinished work the compiler knows about
+## To prove: unfinished work the compiler knows about
 
 *From Rust's `todo!` and the typed holes of Haskell and Idris.*
 
@@ -251,17 +268,20 @@ The plain `fastc build` refuses, so nobody ships one by forgetting a
 flag. All of the project's own code counts, functions nobody calls
 included. An imported package with one is refused too, naming the package.
 
-This matters most when an agent writes the code: "finished" becomes
-something a tool can answer.
+This should matter most when an agent writes the code: "finished" becomes
+something a tool can answer. But this repository is finished code and has
+no example to count, so the need is **not shown yet**. It is built only if
+a trial shows it: the same tasks given to agents with and without `todo`,
+counting made-up values left behind.
 
 ## Methods, not syntax
 
-`min`, `max`, `min_by`, `max_by`, `sum_by`, `group_by`, `zip`, `reverse`,
+`min`, `max`, `min_by`, `max_by`, `group_by`, `zip`, `reverse`,
 `unique`, `chunks` and `flat_map` are missing from arrays, and are most of
 what a Python programmer notices.
 
 ```fastc
-revenue = sales.filter(it.approved).sum_by(it.amount)
+best = sales.filter(it.approved).max_by(it.amount)
 ```
 
 - An empty array's `max` is a `T?`. Of equal ones, `max_by` and `min_by`
@@ -269,7 +289,6 @@ revenue = sales.filter(it.approved).sum_by(it.amount)
 - `zip` of different lengths panics instead of dropping the rest.
 - `group_by` and `unique` keep the order first met. `chunks(n)` needs `n`
   above zero, and its last chunk may be shorter.
-- Sums are checked for overflow, as `sum()` is.
 - Steps join into one loop only under RI1's rule: when no program could
   see a difference in effects, order or failures.
 - `group_by` is settled together with ADR 0064's `group_by` for tables.
@@ -289,8 +308,8 @@ fn report(args: [str], sales: [Sale]) -> str {
     best = by_rep.pairs().max_by((rep, total) => total)
     (rep, total) = best catch return "no sales in {region}"
     level = match total {
-        >= 1000 => "gold"
-        >= 100 => "silver"
+        n if n >= 1000 => "gold"
+        100..1000 => "silver"
         _ => "bronze"
     }
     "{rep}: {total} ({level})"
@@ -317,8 +336,11 @@ Python, Go and Swift don't, and this ADR shouldn't delay them:
 | --- | --- | --- |
 | Comprehensions | Python, Haskell | a second way to write `filter` and `map` |
 | Chained comparison `0 < x < 10` | Python | idea 2 says it better |
+| Comparison patterns, `>= 90 => …` | C# | `n if n >= 90 => …` works, and code hardly uses it |
+| Paths in `with`, `(city.zip: 2)` | F# | one use in 292 files, not helped; `v.city.zip = 2` on a `mut` copy works |
+| `sum_by` | Kotlin | `map(…).sum()` is as short and already one loop |
 | `if let … and …` | Rust | idea 1 covers it |
-| Open ranges, `90..` | Rust | `>= 90` is known to everyone |
+| Open ranges, `90..` | Rust | hard to read; a guard is clear |
 | Tuples with field names | C#, Swift | a one-line `type` does it, with a name |
 | `count_by`, `defaultdict`, `Counter` | Python | idea 3 is one line for each |
 | Named loops for `break` | Java, Go | a function and `return` read better |
@@ -331,19 +353,21 @@ Python, Go and Swift don't, and this ADR shouldn't delay them:
 
 ## Order
 
-| Slice | Breaks programs |
-| --- | --- |
-| Methods | no |
-| 3. Map defaults | no |
-| 2. Ranges, comparison patterns | one with an arm that can never run |
-| 4. Deep `with` | no |
-| 1. Patterns with `else` | no |
-| 5. `todo` | one with a function of that name |
-| 4b. Spread | no |
+| Slice | Why there | Breaks programs |
+| --- | --- | --- |
+| 2. Ranges with `in` | the most needed, by far | no |
+| Methods | most of what a newcomer misses | no |
+| 3. Map defaults | small; every program that counts or groups | no |
+| 1. Patterns with `else` | safest gain, most work | no |
+| 4. Spread | shorter, not safer | no |
+| `todo` | only after its trial | one with a function of that name |
 
 The fixes agreed on 2026-12-26 come first. Two of them are needed here:
 `in` must read its left side first (idea 2), and `x += f(x)` must mean
 `x = x + f(x)` (idea 3).
+
+Found on the way, and a defect of its own: a `match` refuses `1` after
+`1`, but accepts `2..=5` after `1..=10`, which can never run.
 
 ## Exit
 
@@ -359,8 +383,9 @@ A form ships when all four hold, each with its evidence recorded here:
    least two, and none gives a wrong answer silently.
 3. **It costs nothing.** Speed and allocations equal the loop written by
    hand, within the noise of the measurement.
-4. **It is simpler than Fastc without it:** fewer lines or less nesting in
-   the tasks that use it, and longer in none.
+4. **It is simpler than Fastc without it:** the places counted above are
+   rewritten with it, and the result is shorter or less nested. If most of
+   them aren't better, it isn't kept.
 
 Length against Python is recorded, not a target. A type, a currency or a
 rounding mode makes a program longer and better, and a rule that punished
@@ -371,8 +396,8 @@ with a golden for every rule above, refusals included.
 
 ## Settled by review
 
-The design stops changing here. What is left is evidence: the reading
-test, then one slice at a time.
+What is left for each is evidence: the reading test, then one slice at a
+time.
 
 | Question | Answer |
 | --- | --- |
