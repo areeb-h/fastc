@@ -178,11 +178,14 @@ Rules:
 - **The entry is written last.** If the rest of the line fails, this line
   adds no entry. That is all it promises: what a called function already
   changed stays changed, as everywhere in Fastc. Nothing is rolled back.
-- If the rest of the line changes the same entry, `+=` here does what it
-  does on any variable: it adds to the value the entry has *then*, as
-  `x += f(x)` does today (ADR 0120). The default is used only if the
-  entry is still missing. The key is then looked up again; otherwise
-  once. Nothing holds a place inside the map meanwhile.
+- `+=` here means what it means on any variable: `x += f(x)` is
+  `x = x + f(x)`. The entry's value (or the default) is read first, then
+  the rest of the line, so a function that changes the same entry doesn't
+  change what is added to. (Today `+=` on every variable reads after the
+  right side; that is corrected first, by decision of 2026-12-26.)
+- If the rest of the line may change the map, the key is looked up again
+  to store; otherwise once. Nothing holds a place inside the map
+  meanwhile.
 - `counts[word] += 1` on a missing key still panics.
 
 ## 4. Change something deep inside
@@ -338,8 +341,9 @@ Python, Go and Swift don't, and this ADR shouldn't delay them:
 | 5. `todo` | one with a function of that name |
 | 4b. Spread | no |
 
-The four fixes agreed on 2026-12-26 come first, and idea 2 needs one of
-them: `in` must read its left side first.
+The fixes agreed on 2026-12-26 come first. Two of them are needed here:
+`in` must read its left side first (idea 2), and `x += f(x)` must mean
+`x = x + f(x)` (idea 3).
 
 ## Exit
 
