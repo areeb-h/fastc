@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Security
+
+- std.json: std.http handlers that wait in a `json(check: …)` function each
+  keep the elements of the array they are decoding to themselves.
+- std.json: decoding an array inside a `json(check: …)` function no longer
+  disturbs the array its value belongs to when that array's elements aren't
+  a multiple of 8 bytes, such as records of one `bool` or `i32`.
+
 ## 0.3.2 — 2026-12-26
 
 A security release. Programs that use `Secret`, `std.auth` or `std.action`
