@@ -9,6 +9,8 @@
 - std.json: decoding an array inside a `json(check: …)` function no longer
   disturbs the array its value belongs to when that array's elements aren't
   a multiple of 8 bytes, such as records of one `bool` or `i32`.
+- std.postgres: a connection opened before `serve_workers` is refused in the
+  workers: open it in each worker's `setup`.
 
 ## 0.3.2 — 2026-12-26
 

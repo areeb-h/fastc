@@ -14,6 +14,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+#[path = "postgres/forked.rs"]
+mod forked;
 #[path = "postgres/transactions.rs"]
 mod transactions;
 

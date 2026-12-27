@@ -5,6 +5,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <libpq-fe.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -14,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 /* Why the last connect was refused before libpq was asked, or "". Never
  * holds the URL or any part of it: it may hold a password. */
@@ -186,6 +188,9 @@ static inline int fastc_pg_owned(const char *key) {
     return 0;
 }
 
+struct FcPgState;
+static inline struct FcPgState *fastc_pg_state(PGconn *c, int create);
+
 /* Connects to `url` (a URL or libpq's key=value text) by section 8's
  * policy, deciding where it connects before any byte is sent:
  *
@@ -328,6 +333,13 @@ static inline __attribute__((unused)) int fastc_pg_connect(const char *url, int 
     /* A server's NOTICE and WARNING messages aren't printed: the program
      * didn't write them, and they can quote a statement's values. */
     PQsetNoticeProcessor(*out, fastc_pg_notice, NULL);
+    /* From the start, so that a process forked later knows it. */
+    if (!fastc_pg_state(*out, 1)) {
+        PQfinish(*out);
+        *out = NULL;
+        fastc_pg_refuse("out of memory");
+        return 1;
+    }
     return 0;
 }
 
@@ -338,6 +350,9 @@ static inline __attribute__((unused)) int fastc_pg_connect(const char *url, int 
 
 typedef struct FcPgState {
     PGconn *conn;
+    /* The process that opened it, and whether this one was forked since. */
+    pid_t pid;
+    int foreign;
     /* How many blocks are open, each one's owner token, the next token to
      * give, the depth a statement first failed at (0: none) and its
      * message. */
@@ -354,20 +369,44 @@ typedef struct FcPgState {
 
 static FcPgState *fastc_pg_states;
 
+/* In a process forked since the connection was opened, such as one of
+ * std.http's workers, the session is the other process's: this one's copy of
+ * the socket goes nowhere from now on, so nothing here uses or ends it. */
+static inline FcPgState *fastc_pg_ours(FcPgState *s) {
+    if (s->pid == getpid()) return s;
+    int nowhere = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (PQsocket(s->conn) >= 0 && (nowhere < 0 || dup2(nowhere, PQsocket(s->conn)) < 0)) {
+        fprintf(stderr, "std.postgres: a connection opened before this process was forked can't be let go\n");
+        _exit(101);
+    }
+    if (nowhere >= 0) close(nowhere);
+    s->pid = getpid();
+    s->foreign = 1;
+    return s;
+}
+
 static inline FcPgState *fastc_pg_state(PGconn *c, int create) {
     for (FcPgState *s = fastc_pg_states; s; s = s->next)
-        if (s->conn == c) return s;
+        if (s->conn == c) return fastc_pg_ours(s);
     if (!create) return NULL;
     FcPgState *s = calloc(1, sizeof *s);
     if (!s) return NULL;
     s->conn = c;
+    s->pid = getpid();
     s->next = fastc_pg_states;
     fastc_pg_states = s;
     return s;
 }
 
+/* Whether it is another process's, which runs no statement here. */
+static inline int fastc_pg_foreign(PGconn *c) {
+    FcPgState *s = fastc_pg_state(c, 0);
+    return s && s->foreign;
+}
+
 static inline __attribute__((unused)) void fastc_pg_close(PGconn *c) {
     if (!c) return;
+    (void)fastc_pg_state(c, 0);
     for (FcPgState **at = &fastc_pg_states; *at; at = &(*at)->next) {
         if ((*at)->conn == c) {
             FcPgState *s = *at;
@@ -387,6 +426,8 @@ static inline __attribute__((unused)) void fastc_pg_close(PGconn *c) {
 /* libpq's last message on the connection, its trailing newline removed. */
 static inline __attribute__((unused)) const char *fastc_pg_conn_error(PGconn *c) {
     static char buf[512];
+    FcPgState *s = c ? fastc_pg_state(c, 0) : NULL;
+    if (s && s->foreign) return "the connection was opened before this process was forked: open it in each worker's setup";
     snprintf(buf, sizeof buf, "%s", c ? PQerrorMessage(c) : "no connection");
     size_t n = strlen(buf);
     while (n && (buf[n - 1] == '\n' || buf[n - 1] == ' ')) buf[--n] = 0;
@@ -580,6 +621,7 @@ static inline int fastc_pg_controls_transaction(const char *t) {
  * begin, end or split its transaction. */
 static inline __attribute__((unused)) int fastc_pg_exec(PGconn *c, const char *text, FcPgResult **out) {
     *out = NULL;
+    if (fastc_pg_foreign(c)) return -1;
     if (fastc_pg_in_block(c) && fastc_pg_controls_transaction(text)) return -3;
     int status = fastc_pg_wrap(PQexec(c, text), out);
     return fastc_pg_after(c, status, *out);
@@ -588,6 +630,7 @@ static inline __attribute__((unused)) int fastc_pg_exec(PGconn *c, const char *t
 /* Runs one statement with its parameters, as fastc_pg_exec answers. */
 static inline __attribute__((unused)) int fastc_pg_run(PGconn *c, const char *text, FcPgParams *p, FcPgResult **out) {
     *out = NULL;
+    if (fastc_pg_foreign(c)) return -1;
     if (fastc_pg_in_block(c) && fastc_pg_controls_transaction(text)) return -3;
     int status = fastc_pg_wrap(PQexecParams(c, text, p->n, NULL, (const char *const *)p->values, p->lengths, p->formats, 0), out);
     return fastc_pg_after(c, status, *out);
@@ -938,7 +981,7 @@ static inline __attribute__((unused)) int fastc_pg_tx_begin(PGconn *c, int kind,
     if (lock_ms < 0 || lock_ms > 86400000 || statement_ms < 0 || statement_ms > 86400000) return -1;
     if (fastc_pg_tx_check(c, owner) != 0) return -2;
     FcPgState *s = fastc_pg_state(c, 1);
-    if (!s) return -1;
+    if (!s || s->foreign) return -1;
     if (s->depth == FASTC_PG_DEPTH) return -3;
     FcPgGuard *g = malloc(sizeof *g);
     if (!g) return -1;
