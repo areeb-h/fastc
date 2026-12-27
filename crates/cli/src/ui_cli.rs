@@ -457,12 +457,14 @@ fn compile_wasm(dir: &Path, c: &str) -> Result<Vec<u8>, i32> {
     let mut sources: Vec<String> = super::RUNTIME.iter().filter(|(r, _)| r.ends_with(".c")).map(|(r, _)| format!("rt/{r}")).collect();
     sources.push("wasm/libc.c".into());
     sources.push("app.c".into());
+    let endless = Some(crate::native_flags::ENDLESS_LOOPS).filter(|f| crate::native_flags::accepts(&cc, f));
     let mut objects = Vec::new();
     for (i, src) in sources.iter().enumerate() {
         let obj = format!("{i}.o");
         // Each float operation rounds on its own, as natively.
         let mut args = cc_args.clone();
         args.extend(["-std=gnu11", "-ffp-contract=off", "-O2", "-ffreestanding", "-ffunction-sections", "-fdata-sections", "-isystem", "wasm/include", "-I", "rt/include", "-c"].map(String::from));
+        args.extend(endless.map(String::from));
         args.extend([src.clone(), "-o".into(), obj.clone()]);
         run_tool(dir, &cc, &args, "compile")?;
         objects.push(obj);

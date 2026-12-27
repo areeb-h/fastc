@@ -817,6 +817,7 @@ const FAST_LEVEL: &str = "-O0";
 /// (native_flags.rs), after `-fstack-protector-strong`.
 fn cflags(mode: Mode) -> Vec<&'static str> {
     let mut f = cflag_policy(mode);
+    f.extend(native_flags::endless_loops_flag());
     if let Some(flag) = native_flags::stack_clash_flag() {
         let at = f.iter().position(|x| *x == "-fstack-protector-strong").map_or(f.len(), |i| i + 1);
         f.insert(at, flag);
