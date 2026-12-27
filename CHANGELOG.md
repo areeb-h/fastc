@@ -11,6 +11,8 @@
   a multiple of 8 bytes, such as records of one `bool` or `i32`.
 - std.postgres: a connection opened before `serve_workers` is refused in the
   workers: open it in each worker's `setup`.
+- std.sqlite: so is a connection with a transaction or a `rows` loop open
+  before `serve_workers`.
 - A loop that never ends is kept when Clang is the C compiler.
 
 ## 0.3.2 — 2026-12-26
