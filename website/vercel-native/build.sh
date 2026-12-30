@@ -35,6 +35,9 @@ cp -R ../fonts public/fonts
 # The home page's live editor: the compiler's checker as WebAssembly.
 (cd ../play && CARGO_TARGET_DIR="$OLDPWD/.fastc/play" cargo build --quiet --locked --profile web --lib --target wasm32-unknown-unknown)
 cp .fastc/play/wasm32-unknown-unknown/web/fastc_play.wasm public/fastc-play.wasm
+# Its memory limit comes from ../play/.cargo/config.toml, which cargo drops
+# without a word when RUSTFLAGS is set.
+node check-memory.js public/fastc-play.wasm
 for page in index.html brand.html versions.html site.css site.js home.css home.js home-data.js brand.js fastc-play.wasm fonts/geist.woff2; do
  test -s "public/$page"
 done
