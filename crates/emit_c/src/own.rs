@@ -100,10 +100,11 @@ impl Gen<'_> {
             }
         }
         if v.owned {
+            let secret = self.is_secret(t);
             for frame in self.frames.iter_mut().rev() {
                 if let Some(i) = frame.iter().position(|(c, ty)| *c == v.c && *ty != Ty::Error) {
-                    let (c, ty) = frame.remove(i);
-                    if ty.is_secret(&self.prog.types) {
+                    let (c, _) = frame.remove(i);
+                    if secret {
                         frame.push((c, Ty::Error));
                     }
                     return v.c;
