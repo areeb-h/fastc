@@ -1,52 +1,45 @@
-<div align="center">
-
+<h1 align="center">
 <a href="https://z27.dev"><picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-dark.svg">
-<img src="docs/readme/banner-light.svg" width="560" alt="Z27. Native performance. Correctness by design.">
+<source media="(max-width: 600px)" srcset="docs/readme/hero-phone.svg">
+<img src="docs/readme/hero-wide.svg" width="100%" alt="Z27. Native performance. Correctness by design. A program uses the text 80a as a port number, and the compiler refuses it: expected int, found int?. It may be none: use ?, catch, if let or match.">
 </picture></a>
+</h1>
 
-A programming language that reads like a script, builds small native programs,
-and finds your mistakes before your users do.
+<p align="center">
+<a href="https://z27.dev"><b>Try it in your browser</b></a> &nbsp;·&nbsp;
+<a href="#install">Install</a> &nbsp;·&nbsp;
+<a href="https://z27.dev/docs/">Docs</a> &nbsp;·&nbsp;
+<a href="examples/README.md">Examples</a> &nbsp;·&nbsp;
+<a href="docs/roadmap.md">Roadmap</a>
+</p>
 
-**[Try it in your browser](https://z27.dev)** · [Install](#install) · [Docs](https://z27.dev/docs/) · [Examples](examples/README.md) · [Roadmap](docs/roadmap.md)
-
-[![Release v0.3.3](https://img.shields.io/badge/release-v0.3.3-0047ab)](https://github.com/areeb-h/fastc/releases/tag/v0.3.3)
-[![Distribution](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml/badge.svg?branch=main)](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml)
-[![Security](https://github.com/areeb-h/fastc/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/areeb-h/fastc/actions/workflows/security.yml)
-[![License: Apache-2.0 WITH Swift-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20Swift--exception-0047ab)](LICENSE)
-
-</div>
+<p align="center">
+<a href="https://github.com/areeb-h/fastc/releases/tag/v0.3.3"><img src="https://img.shields.io/badge/release-v0.3.3-0047ab" alt="Release v0.3.3"></a>
+<a href="https://github.com/areeb-h/fastc/actions/workflows/security.yml"><img src="https://github.com/areeb-h/fastc/actions/workflows/security.yml/badge.svg?branch=main" alt="Security checks"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0%20WITH%20Swift--exception-0047ab" alt="License: Apache-2.0 WITH Swift-exception"></a>
+</p>
 
 > **Z27 is the new name of Fastc.** Until 0.4.0 the command is still `fastc`, files end in `.fc`, and this repository keeps its address.
 
-## It won't let this one through
+## Mistakes stop here
 
-Somebody types `80a` as a port number. Many languages let the program run and fail later. Z27 won't build it, and says what to do.
+The program above has a mistake: `80a` isn't a number. Many languages would run it and fail later. Z27 won't build it, and says what to do. Write `"80a".to_int() catch 8080` and it runs.
 
-<p align="center"><img src="docs/readme/caught.svg" width="640" alt="A program turns the text 80a into a port number and uses it. The compiler answers: error: expected int, found int?. help: it may be none: use ?, catch, if let or match."></p>
+<picture>
+<source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/readme/cards-phone-dark.svg">
+<source media="(max-width: 600px)" srcset="docs/readme/cards-phone-light.svg">
+<source media="(prefers-color-scheme: dark)" srcset="docs/readme/cards-wide-dark.svg">
+<img src="docs/readme/cards-wide-light.svg" width="100%" alt="Nothing forgotten: if a value can be missing or a step can fail, you deal with it, or it doesn't build. No garbage collector, and no memory rules to learn: memory is freed as soon as nobody needs it. Money that adds up: exact decimals are part of the language, and you say how to round. Secrets that stay secret: they can't be printed or logged, and they're wiped from memory when you're done.">
+</picture>
 
-Add `catch 8080` and it runs: `port = "80a".to_int() catch 8080`.
+## Fast and small
 
-- **No nulls and no forgotten errors.** If something can be missing or fail, you deal with it, or it doesn't build.
-- **No garbage collector, and no memory rules to learn.** Memory is freed as soon as nobody needs it.
-- **Money that adds up.** Exact decimals are part of the language, and you say how to round.
-- **Secrets that stay secret.** A `Secret` can't be printed or logged, and is wiped from memory when you're done.
-
-## Fast, with the numbers
-
-<p align="center"><picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/readme/database-dark.svg">
-<img src="docs/readme/database-light.svg" width="640" alt="Web requests that read a database, a second, more is better: Z27 180,556; Rust 95,034; Go 82,827.">
-</picture></p>
-
-<p align="center"><picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/readme/tasks-dark.svg">
-<img src="docs/readme/tasks-light.svg" width="640" alt="Work to run 65,536 sleeping tasks, milliseconds of processor time, less is better, coming in 0.4.0: Z27 28; Rust 193; Go 300.">
-</picture></p>
-
-**And small:** Hello World is 23 KiB, a whole web server 201 KiB, and the installed compiler 11.4 MB.
-
-**Not first at everything.** Rust reads JSON 1.6 times faster, and keeps those sleeping tasks in 12 MB where Z27 needs 29 and Go 194.
+<picture>
+<source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/readme/numbers-phone-dark.svg">
+<source media="(max-width: 600px)" srcset="docs/readme/numbers-phone-light.svg">
+<source media="(prefers-color-scheme: dark)" srcset="docs/readme/numbers-wide-dark.svg">
+<img src="docs/readme/numbers-wide-light.svg" width="100%" alt="Web requests with a database, a second, more is better: Z27 180,556, Rust 95,034, Go 82,827. Plain web requests: Z27 285,486, Rust 248,509, Go 190,399. Running 65,536 sleeping tasks, in 0.4.0, milliseconds of work, less is better: Z27 28, Rust 193, Go 300. Reading JSON, milliseconds, Rust wins: Z27 26.01, Rust 16.09, Go 75.68. Hello World is 23 KiB, a whole web server 201 KiB, the installed compiler 11.4 MB.">
+</picture>
 
 <details>
 <summary>How this was measured</summary>
@@ -55,7 +48,7 @@ Our own tests on shared cloud machines, not guarantees.
 
 - **Web requests:** 17 December 2026, code of 0.2.10, two processors, Go with Fiber, Rust with Axum. Results vary by about 20% between runs.
 - **JSON:** 15 December 2026, code of 0.2.5, 20,000 orders.
-- **Tasks:** 30 December 2026, the working code of 0.4.0, which you can't download yet; the least of repeated runs. Z27 and Rust on one core, Rust with tokio's `join!`; for Go 1.27, its best figure with one core or four. The programs are published with 0.4.0.
+- **Tasks:** memory is where Rust wins: 12 MB, against 29 for Z27 and 194 for Go. 30 December 2026, the working code of 0.4.0, which you can't download yet; the least of repeated runs. Z27 and Rust on one core, Rust with tokio's `join!`; for Go 1.27, its best figure with one core or four. The programs are published with 0.4.0.
 - **Sizes:** built with 0.3.1 and GCC 13.3 on Ubuntu 24.04 x86-64; the web server is stripped. GCC or Clang, which building needs, isn't counted.
 
 [Methods and full reports](docs/performance)
@@ -171,11 +164,9 @@ Don't take our word for any of it. Every change compiles 512 small programs and 
 
 ## Find your way
 
-| | |
-| --- | --- |
-| **Learn** | [Docs](https://z27.dev/docs/) · [Examples](examples/README.md) · [Standard library](std/README.md) · [Language specification](docs/language-spec.md) |
-| **Follow** | [Changelog](CHANGELOG.md) · [Roadmap](docs/roadmap.md) · [Self-hosting research](docs/adr/0071-self-hosting.md) |
-| **Take part** | [Ask or report a bug](https://github.com/areeb-h/fastc/issues) · [Report a security problem privately](SECURITY.md) |
+- **Learn:** [Docs](https://z27.dev/docs/) · [Examples](examples/README.md) · [Standard library](std/README.md) · [Language specification](docs/language-spec.md)
+- **Follow:** [Changelog](CHANGELOG.md) · [Roadmap](docs/roadmap.md) · [Self-hosting research](docs/adr/0071-self-hosting.md)
+- **Take part:** [Ask or report a bug](https://github.com/areeb-h/fastc/issues) · [Report a security problem privately](SECURITY.md)
 
 ## License
 

@@ -725,7 +725,7 @@ code,pre,pre *,.cmd,.copy,.tab,.window-title,.ex-code,.ex-code *,.prompt-card q{
 }
 
 /* The mark: a Z of bits, whose top and bottom rows are 27 in binary. */
-.lk{display:inline-flex;align-items:center;gap:6px}.bt{width:30px;height:30px}.lg{width:auto;height:19px}
+.lk{display:inline-flex;align-items:center;gap:4px}.bt{width:30px;height:30px}.lg{width:auto;height:30px}
 .lg path{fill:light-dark(#08122f,#fff)}.bt .on{fill:light-dark(#0047ab,#eef4ff)}.bt .zero{fill:light-dark(#7fb0ff,#4b86ea)}
 
 /* Labels are words, not stamps: a coloured bit and plain type. */

@@ -93,14 +93,14 @@ footer .mark .m3,.mark.huge .m3{fill:#5d95f2;stroke:#5d95f2}
 @media(max-width:920px){.fr{grid-template-columns:minmax(0,1fr);padding:30px 0}}
 @media(max-width:640px){.go{grid-column:1/-1;margin-top:6px}.lock{font-size:29px}}
 .top .logo{display:flex;align-items:center}
-.lk{display:inline-flex;align-items:center;gap:6px}.lg{display:block;width:auto;height:22px;flex:none}.lg path{fill:light-dark(#08122f,#fff)}
+.lk{display:inline-flex;align-items:center;gap:4px}.lg{display:block;width:auto;height:35px;flex:none}.lg path{fill:light-dark(#08122f,#fff)}
 .bt{display:block;width:34px;height:34px;flex:none}.bt .on{fill:light-dark(#0047ab,#eef4ff);transition:fill .2s}.bt .zero{fill:light-dark(#7fb0ff,#4b86ea)}.bt .off{fill:#1557ba}
 .loose .top .last{fill:#ff6a45}
 footer .bt .on,.cobalt .bt .on{fill:#fff}footer .lg path,.cobalt .lg path{fill:#fff}footer .bt .zero{fill:#4b86ea}.cobalt .bt .zero{fill:#7fb0ff}
-.lg.xl{height:clamp(66px,9vw,104px);margin-bottom:26px}
+.wm .lk{gap:clamp(7px,1.1vw,12px);margin-bottom:26px}.wm .bt{width:auto}.wm .bt,.wm .lg{height:clamp(66px,9vw,104px)}
 .bigbt{width:min(340px,74vw);margin:auto;text-align:center}.bigbt .bt{width:100%;height:auto}.num{display:grid;grid-template-columns:repeat(5,1fr);margin-top:14px;font:600 26px "JetBrains Mono",monospace}.num span:nth-child(3){color:#9cc2ff}.bigbt p{margin-top:4px;color:#d5e4ff}
 .bt.pz{width:min(250px,100%);height:auto;margin:8px 0}.bt.pz .on{fill:#0047ab}.bt.pz .zero{fill:#7fb0ff}
-@media(max-width:640px){.bt{width:31px;height:31px}.lg{height:20px}.lk{gap:5px}}
+@media(max-width:640px){.bt{width:31px;height:31px}.lg{height:30px}.lk{gap:4px}}
 .tried{display:block;margin-top:4px;color:#a9bdf0;font-size:14px}.head h1{max-width:13em}
 .bt{width:35px;height:35px}
 @media(max-width:640px){.bt{width:30px;height:30px}.go{display:none!important}.band.hero{padding-top:18px}.head{margin-bottom:14px}.head h1{font-size:clamp(28px,8.2vw,38px)}.head p{font-size:16px;margin-top:8px}.lay pre,.lay textarea{font-size:12px;padding-left:34px;padding-right:10px}.lay .nums{font-size:12.5px;width:26px;padding-right:0}}
