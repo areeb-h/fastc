@@ -113,6 +113,21 @@ def builtin_nav() -> list[tuple[str, str]]:
 NAV: list[tuple[str, list[tuple[str, str]]]] = []  # filled in main()
 
 
+# The tabs under the header: an area's sidebar holds only its own sections.
+AREAS: list[tuple[str, str, list[str]]] = [
+    ("Start", "Install it, write a program, see the loop", ["Getting started"]),
+    ("Language", "Types, errors, memory and everything between", ["Language basics", "Advanced language"]),
+    ("Guides", "Whole tasks, from a web service to a tool", ["Guides"]),
+    ("Library", "Modules and built-in types, from the compiler itself", ["Standard library", "Built-in types"]),
+    ("Tools", "Commands, editors and AI assistants", ["Tooling & AI agents"]),
+    ("Reference", "Levels, grammar and what changed", ["Reference"]),
+]
+
+
+def area_of(section: str) -> tuple[str, str, list[str]]:
+    return next(a for a in AREAS if section in a[2])
+
+
 def make_nav(releases: list[str]) -> None:
     NAV.clear()
     NAV.extend([
@@ -543,11 +558,14 @@ def feature_level(caps: dict, key: str) -> tuple[str, str]:
 
 
 def badges_for(caps: dict, keys: list[str]) -> str:
-    parts = []
+    by: dict[str, list[str]] = {}
     for k in keys:
         lvl, name = feature_level(caps, k)
-        parts.append(f'<span class="feat">{status_badge(lvl, True)}<code>{esc(name)}</code></span>')
-    return '<div class="feats" aria-label="Status in fastc capabilities --json">' + "".join(parts) + "</div>"
+        by.setdefault(lvl, []).append(name)
+    head = "".join(status_badge(lvl, True) for lvl in by)
+    rows = "".join(f'<p>{STATUS_LABEL.get(lvl, (lvl,))[0]} in <code>fastc capabilities --json</code>:</p><div>'
+                   + "".join(f"<code>{esc(n)}</code>" for n in names) + "</div>" for lvl, names in by.items())
+    return f'<details class="levels"><summary>{head}</summary>{rows}</details>'
 
 
 INLINE_CODE = re.compile(r"(`+)(.+?)\1", re.S)
@@ -841,13 +859,13 @@ def code_window(code: str, lang: str, title: str = "", download: str = "", extra
                   "console": "Terminal", "text": "Text", "toml": "TOML", "json": "JSON",
                   "sql": "SQL", "c": "C", "": "Text"}.get(lang, lang.upper())
     t = esc(title) if title else lang_label
-    dl = f'<a class="dl" href="{{ROOT}}{download}" download aria-label="Download {esc(title)}">Download</a>' if download else ""
+    dl = f'<a class="dl" href="{{ROOT}}{download}" download aria-label="Download {esc(title)}" title="Download {esc(title)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg></a>' if download else ""
     body = highlight_generic(code, lang)
     return (f'<div class="code" data-lang="{esc(lang)}"><div class="code-head"><span class="code-title">{t}</span>'
             f'{extra_head}{dl}</div><pre tabindex="0"><code>{body}</code></pre></div>')
 
 
-def output_window(text: str, title: str = "Output", cls: str = "") -> str:
+def output_window(text: str, title: str = "It prints", cls: str = "") -> str:
     return (f'<div class="code out {cls}"><div class="code-head"><span class="code-title">{esc(title)}</span></div>'
             f'<pre tabindex="0"><code>{esc(text.rstrip())}</code></pre></div>')
 
@@ -1476,19 +1494,33 @@ ICONS = """<svg width="0" height="0" style="position:absolute" aria-hidden="true
 FAVICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%230047ab'/%3E%3Cpath fill='%23fff' d='M3 3h4v2H3zM9 3h4v2H9zM9 5h2v2H9zM7 7h2v2H7zM5 9h2v2H5zM3 11h4v2H3zM9 11h4v2H9z'/%3E%3Cpath fill='%237fb0ff' d='M7 3h2v2H7zM7 11h2v2H7z'/%3E%3C/svg%3E"
 
 
+MENU_BUTTON = '<button class="icon-btn side-btn" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation"><svg aria-hidden="true"><use href="#i-menu"/></svg></button>'
+CURRENT = ' aria-current="page"'
+CURRENT_AREA = ' aria-current="true"'
+
+
+def area_page(area, nav) -> str:
+    """The first page of an area; the docs' front page has no area of its own."""
+    return next(pid for pid, _ in nav[area[2][0]] if pid != "index")
+
+
 def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -> str:
     root = rel_root(page.id)
-    # sidebar
-    nav_html = []
-    for sect, items in NAV:
-        open_ = any(pid == page.id for pid, _ in items) or sect in ("Getting started", "Language")
-        lis = []
-        for pid, title in items:
-            cur = ' aria-current="page"' if pid == page.id else ""
-            lis.append(f'<li><a href="{root}{page_url(pid)}"{cur}>{esc(title)}</a></li>')
-        sid = slugify(sect)
-        nav_html.append(f'<div class="nav-sect{" open" if open_ else ""}"><button class="nav-toggle" type="button" aria-expanded="{"true" if open_ else "false"}" aria-controls="ns-{sid}">'
-                        f'<span>{esc(sect)}</span><svg aria-hidden="true"><use href="#i-chev"/></svg></button><ul id="ns-{sid}">{"".join(lis)}</ul></div>')
+    sect = next(s for pid, _, s in flat if pid == page.id)
+    here = area_of(sect)
+    front = page.id == "index"
+    nav = dict(NAV)
+
+    def links(items) -> str:
+        return "".join(f'<li><a href="{root}{page_url(pid)}"{CURRENT if pid == page.id else ""}>{esc(title)}</a></li>'
+                       for pid, title in items)
+
+    # sidebar: the sections of this page's area
+    nav_html = [f'<div class="nav-sect"><p>{esc(s)}</p><ul>{links(nav[s])}</ul></div>' for s in here[2]]
+    tabs = "".join(f'<li><a href="{root}{page_url(area_page(a, nav))}"{CURRENT_AREA if a is here and not front else ""}>{a[0]}</a></li>' for a in AREAS)
+    directory = "".join(
+        f'<div class="dir-row"><div><h3>{a[0]}</h3><p>{a[1]}</p></div><ul>'
+        + links([x for s in a[2] for x in nav[s] if x[0] != "index"]) + "</ul></div>" for a in AREAS)
     # prev / next
     idx = next(i for i, (pid, _, _) in enumerate(flat) if pid == page.id)
     prev_ = flat[idx - 1] if idx > 0 else None
@@ -1502,7 +1534,6 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
         pn += f'<a class="next" href="{root}{page_url(next_[0])}" rel="next"><span class="dir">Next<svg aria-hidden="true"><use href="#i-right"/></svg></span><span class="t">{esc(next_[1])}</span></a>'
     pn += "</nav>"
     # breadcrumb
-    sect = flat[idx][2]
     crumbs = [f'<li><a href="{root}index.html">Docs</a></li>']
     if page.id != "index":
         first_in_sect = next(pid for pid, _, s in flat if s == sect)
@@ -1530,9 +1561,39 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
         edit = ""
     versions_json = json.dumps([{k: v for k, v in x.items()} for x in versions], separators=(",", ":"))
     desc = page.description or f"Fastc {SHOWN} documentation: {page.title}."
-    body = page.body.replace("{ROOT}", root).replace("{VERSION}", SHOWN)
-    title = f"{page.title} — Fastc {SHOWN} docs" if page.id != "index" else f"Fastc {SHOWN} documentation"
+    body = page.body.replace("{ROOT}", root).replace("{VERSION}", SHOWN).replace("{DIRECTORY}", directory)
+    title = f"{page.title} — Z27 {SHOWN} docs" if not front else f"Z27 {SHOWN} docs"
     canonical = f"{SITE}/docs/{DIR}/{page_url(page.id)}"
+    foot = f'<div class="doc-foot">{edit}<span class="built">Built from fastc {VERSION}{" and main" if NEXT else ""}</span></div>'
+    side = f'''<nav class="sidebar" id="sidebar" aria-label="{here[0]}">
+    <div class="side-inner">{"".join(nav_html)}</div>
+  </nav>
+  <div class="scrim" hidden></div>'''
+    if front:
+        hero, _, rest = body.partition("<!-- end of hero -->")
+        main_html = f'''<main id="main" class="front" tabindex="-1">
+  <header class="fh"><div>{hero}</div></header>
+  <article class="doc">{rest}</article>
+  {foot}
+</main>'''
+    else:
+        main_html = f'''<div class="layout">
+  {side}
+  <main id="main" class="content" tabindex="-1">
+    {bc}
+    <article class="doc">
+      <header class="doc-head">
+        <h1>{esc(page.title)}</h1>
+        {status_html}
+      </header>
+      {mtoc}
+      {body}
+    </article>
+    {foot}
+    {pn}
+  </main>
+  {toc}
+</div>'''
     return f"""<!doctype html>
 <html lang="en" data-root="{root}" data-version="{"next" if NEXT else VERSION}" data-page="{esc(page.id)}">
 <head>
@@ -1557,7 +1618,7 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
 {ICONS}
 <header class="dh" id="top">
   <div class="dh-row">
-    <button class="icon-btn side-btn" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation"><svg aria-hidden="true"><use href="#i-menu"/></svg></button>
+    {MENU_BUTTON if not front else ""}
     <a class="brand" href="{root}../../index.html" aria-label="Z27 home"><span class="lk"><svg class="bt " viewBox="0 0 5 5" aria-hidden="true"><rect class="on" x="0.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="zero" x="2.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="4.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="1.060" width="0.88" height="0.88" rx="0.24"/><rect class="on last" x="2.060" y="2.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="3.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="0.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="zero" x="2.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="4.060" y="4.060" width="0.88" height="0.88" rx="0.24"/></svg><svg class="lg" viewBox="0 0 16.5 7" aria-hidden="true"><path d="M.5 0H4.5A.5 .5 0 0 1 5 .5V2L2 5H5V6.5A.5 .5 0 0 1 4.5 7H.5A.5 .5 0 0 1 0 6.5V5L3 2H0V.5A.5 .5 0 0 1 .5 0z"/><path transform="translate(5.75)" d="M0 2.6V2.1A2.1 2.1 0 0 1 2.1 0H2.9A2.1 2.1 0 0 1 5 2.1C5 2.9 4.7 3.4 4.1 3.9L2.75 5H5V6.5A.5 .5 0 0 1 4.5 7H.5A.5 .5 0 0 1 0 6.5V5.05L2.75 2.75C3 2.5 3.1 2.35 3.1 2.2C3.1 1.95 2.9 1.8 2.6 1.8H2.45C2.1 1.8 1.95 2 1.95 2.3V2.6z"/><path transform="translate(11.5)" d="M.5 0H4.5A.5 .5 0 0 1 5 .5V2L2.95 7H.75L2.8 2H0V.5A.5 .5 0 0 1 .5 0z"/></svg></span></a>
     <a class="brand-docs" href="{root}index.html">Docs</a>
     <div class="ver" data-versions='{html.escape(versions_json)}'>
@@ -1572,28 +1633,10 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
     </nav>
     <button class="icon-btn theme-btn" type="button" aria-label="Theme: system"><svg class="ti ti-auto" aria-hidden="true"><use href="#i-auto"/></svg><svg class="ti ti-light" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ti ti-dark" aria-hidden="true"><use href="#i-moon"/></svg></button>
   </div>
+  <nav class="areas" aria-label="Documentation"><ul>{tabs}</ul></nav>
 </header>
 <div class="banner-slot"></div>
-<div class="layout">
-  <nav class="sidebar" id="sidebar" aria-label="Documentation">
-    <div class="side-inner">{"".join(nav_html)}</div>
-  </nav>
-  <div class="scrim" hidden></div>
-  <main id="main" class="content" tabindex="-1">
-    {bc}
-    <article class="doc">
-      <header class="doc-head">
-        <h1>{esc(page.title)}</h1>
-        {status_html}
-      </header>
-      {mtoc}
-      {body}
-    </article>
-    <div class="doc-foot">{edit}<span class="built">Built from fastc {VERSION}{" and main" if NEXT else ""}</span></div>
-    {pn}
-  </main>
-  {toc}
-</div>
+{main_html}
 <div class="search" role="dialog" aria-modal="true" aria-label="Search the docs" hidden>
   <div class="search-box">
     <div class="search-field"><svg aria-hidden="true"><use href="#i-search"/></svg>

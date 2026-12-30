@@ -23,13 +23,11 @@
   setMode(getMode());
   themeBtn.addEventListener('click', () => setMode(modes[(modes.indexOf(getMode()) + 1) % 3]));
 
-  /* ---------- Sidebar: sections and the drawer on small screens ---------- */
-  $$('.nav-toggle').forEach(b => b.addEventListener('click', () => {
-    const s = b.parentElement; const open = !s.classList.contains('open');
-    s.classList.toggle('open', open); b.setAttribute('aria-expanded', open);
-  }));
+  /* ---------- Sidebar: the drawer on small screens ---------- */
   const sideBtn = $('.side-btn'), scrim = $('.scrim'), sidebar = $('#sidebar');
-  const setSide = open => {
+  let setSide = () => {};
+  if (sideBtn) {
+  setSide = open => {
     document.body.classList.toggle('side-open', open);
     sideBtn.setAttribute('aria-expanded', open);
     sideBtn.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
@@ -40,7 +38,8 @@
   sideBtn.addEventListener('click', () => setSide(!document.body.classList.contains('side-open')));
   scrim.addEventListener('click', () => setSide(false));
   matchMedia('(min-width:901px)').addEventListener('change', e => { if (e.matches) setSide(false); });
-  const cur = $('a[aria-current=page]', sidebar);
+  }
+  const cur = sidebar && $('a[aria-current=page]', sidebar);
   // bring the current page's link into view in the sidebar only: scrollIntoView
   // would scroll the window too and lose a #heading the page was opened at
   if (cur) {
@@ -53,14 +52,20 @@
     const head = $('.code-head', box), pre = $('pre', box);
     if (!head || !pre) return;
     const b = document.createElement('button');
-    b.type = 'button'; b.className = 'copy'; b.setAttribute('aria-label', 'Copy code');
-    b.innerHTML = '<svg aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span>';
+    b.type = 'button';
+    const face = k => {              // two sheets, or the tick they turn into
+      b.className = 'copy' + (k ? ' done' : '');
+      b.title = ['Copy', 'Copied', 'Selected: press Ctrl+C'][k];
+      b.setAttribute('aria-label', b.title);
+      b.innerHTML = k ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19.5 7"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="3"/><path d="M15.5 8.5V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v5.5a3 3 0 0 0 3 3h1.5"/></svg>';
+      if (k) setTimeout(() => face(0), 1600);
+    };
+    face(0);
     b.addEventListener('click', async () => {
       const text = pre.innerText.replace(/^\$ /gm, '').replace(/\n$/, '');
-      const s = $('span', b);
-      try { await navigator.clipboard.writeText(text); s.textContent = 'Copied'; b.classList.add('done'); }
-      catch { const r = document.createRange(); r.selectNodeContents(pre); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); s.textContent = 'Press Ctrl+C'; }
-      setTimeout(() => { s.textContent = 'Copy'; b.classList.remove('done'); }, 1600);
+      try { await navigator.clipboard.writeText(text); face(1); }
+      catch { getSelection().selectAllChildren(pre); face(2); }
     });
     head.append(b);
   });
@@ -83,6 +88,8 @@
     addEventListener('scroll', () => { cancelAnimationFrame(t); t = requestAnimationFrame(pick); }, {passive: true});
     pick();
   }
+  const area = $('.areas [aria-current]');
+  if (area) { const box = $('.areas'); box.scrollLeft = area.offsetLeft - box.clientWidth / 2 + area.offsetWidth / 2; }
   $$('.mtoc a').forEach(a => a.addEventListener('click', () => a.closest('details').open = false));
 
   /* ---------- Version switcher ---------- */
@@ -259,7 +266,7 @@
     dlg.hidden = true; document.body.style.overflow = '';
     if (lastFocus) lastFocus.focus();
   };
-  $('.search-btn').addEventListener('click', openSearch);
+  $$('.search-btn, .fh .big').forEach(b => b.addEventListener('click', openSearch));
   $('.search-close').addEventListener('click', closeSearch);
   dlg.addEventListener('click', e => { if (e.target === dlg) closeSearch(); });
   input.addEventListener('input', () => render(input.value));

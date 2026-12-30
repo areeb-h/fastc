@@ -727,3 +727,27 @@ code,pre,pre *,.cmd,.copy,.tab,.window-title,.ex-code,.ex-code *,.prompt-card q{
 /* The mark: a Z of bits, whose top and bottom rows are 27 in binary. */
 .lk{display:inline-flex;align-items:center;gap:10px}.bt{width:30px;height:30px}.lg{width:auto;height:19px}
 .lg path{fill:light-dark(#08122f,#fff)}.bt .on{fill:light-dark(#0047ab,#eef4ff)}.bt .zero{fill:light-dark(#7fb0ff,#4b86ea)}
+
+/* Labels are words, not stamps: a coloured bit and plain type. */
+.label,.kind,.lvl,.ex .tag,.foot h4,th{font-family:var(--sans);letter-spacing:0;text-transform:none}
+.label{font-size:16px}.foot h4,th{font-size:15px}.ex .tag{font-size:14px}
+.kind,.lvl{height:auto;padding:0;border:0;background:none;font-size:15px;font-weight:500;gap:8px}
+.kind::before,.lvl::before{content:"";width:10px;height:10px;border-radius:3px;background:currentColor}
+.kind,.lvl{background:none!important}
+/* The site's row and tiles, as on the home page. */
+.site-head{background:var(--bg)!important;border-bottom:1px solid var(--line)!important;backdrop-filter:none!important}
+.site-head .btn,.site-head button,.site-head a:not(.brand){border-radius:99px!important}
+.site-head button{border-color:transparent!important;background:none!important}
+.site-head a[aria-current],.site-head nav a{background:none!important;color:var(--ink)!important;font-size:16px}
+.vhero{position:relative;isolation:isolate;margin:0!important;padding:clamp(48px,7vw,92px) 0!important;color:#fff}
+.vhero::before{content:"";position:absolute;z-index:-1;inset:0 -50vw;background:#0047ab}
+#content{overflow-x:clip}
+.vhero h1{margin:0 0 22px!important;font-size:clamp(44px,6.4vw,88px)!important;line-height:.98!important;color:#fff}
+.vhero .lead,.vhero .kind-text,.vhero .vnote{color:#dbe8ff!important}.vhero .lead a{color:#fff!important}
+.vhero .vnote{border:0!important;background:none!important;padding:0!important;font-size:15px;max-width:46em}
+.vhero .kind{color:#fff!important}.vhero .kind::before{background:#ff6a45}.vhero .kind.new::before{background:#fff}.vhero .kind.better::before{background:#9cc2ff}
+.vindex{margin-top:56px!important}
+.vindex a{border:0!important;border-radius:18px!important;background:light-dark(#f2f6ff,#0a1534)!important;transition:background .15s}
+.vindex a:hover{background:light-dark(#e6eeff,#13214a)!important}
+.vindex .vsum{font-size:15.5px!important}.vdate,.pill{font-family:var(--sans)!important;font-size:14px!important}
+.pill{border:0!important;background:none!important;padding:0!important}
