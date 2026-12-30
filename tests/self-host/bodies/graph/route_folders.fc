@@ -1,0 +1,25 @@
+# Folders are compared with every route, so fewer of them are too many.
+import std.http.{Route, files, flatten}
+
+type Db(name: str)
+type Lost(id: int)
+
+fn list(db: Db) -> int = 1
+
+fn folders() -> [Route[Db, Lost]] {
+    t0: [Route[Db, Lost]] = [files("/x", "y")]
+    t1 = [t0, t0].flatten()
+    t2 = [t1, t1].flatten()
+    t3 = [t2, t2].flatten()
+    t4 = [t3, t3].flatten()
+    t5 = [t4, t4].flatten()
+    t6 = [t5, t5].flatten()
+    t7 = [t6, t6].flatten()
+    t8 = [t7, t7].flatten()
+    t9 = [t8, t8].flatten()
+    t10 = [t9, t9].flatten()
+    t11 = [t10, t10].flatten()
+    t11
+}
+
+fn main() {}

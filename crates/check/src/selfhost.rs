@@ -250,7 +250,7 @@ pub fn graph_bodies(graph: &fastc_syntax::module_loader::LoadedGraph, skipped: &
         Ok(found) => found,
     };
     let baseline = c.diags.len();
-    let fns = crate::module_check::graph_bodies(&mut c, &g);
+    let mut fns = crate::module_check::graph_bodies(&mut c, &g);
     set_instances(&c);
     for (i, (&(m, f), h)) in g.declarations.iter().zip(&fns).enumerate() {
         if !skipped[i].is_empty() {
@@ -259,6 +259,13 @@ pub fn graph_bodies(graph: &fastc_syntax::module_loader::LoadedGraph, skipped: &
         }
         fn_lines(&mut out, &format!("{m} {}", f.name), h);
     }
+    // The checks over whole route tables. The port has no bodies for the
+    // functions it skips, so a table isn't followed into one here either.
+    for (h, _) in fns.iter_mut().zip(skipped).filter(|(_, why)| !why.is_empty()) {
+        h.body.stmts.clear();
+    }
+    c.check_route_tables(&fns);
+    let _ = c.write_api(&mut fns);
     let in_skipped = |module: usize, at: u32| g.declarations.iter().enumerate()
         .any(|(i, &(m, f))| m == module && !skipped[i].is_empty() && f.span.start <= at && at < f.span.end);
     let diags = c.diagnostic_files.iter().zip(&c.diags).enumerate()

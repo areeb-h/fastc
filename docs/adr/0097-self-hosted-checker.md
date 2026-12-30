@@ -2061,7 +2061,7 @@ using std.http's route functions, and any call of `through`, are gone.
   which was the last rule giving `call`.
 - `openapi(…)`'s document is written after bodies are checked, so both
   dumps print only that one is wanted. The clash check over whole
-  tables (route_clash.rs) is such a later pass too: not ported yet.
+  tables (route_clash.rs) is such a later pass too (section 36).
 - Parity: `self-host-bodies.sh`, 1,527 files (129 skipped), 61,406
   functions checked (124 skipped), identical bodies and 2,591
   diagnostics; 25 more with the fixture std. All but one of the skipped
@@ -2073,6 +2073,31 @@ using std.http's route functions, and any call of `through`, are gone.
 - Mutations: 27 in the port, 26 caught by the bodies script, two of them
   only since a case was added. The survivor drops the report of two
   parameters reading one header, which two different names can't do.
+
+### 36. SH4f, eleventh step: clashes in route tables
+
+The first of the passes Rust runs once every body is checked:
+`compiler/check/route_clash.fc` does what route_clash.rs does. It follows
+each route table through names, `mount`, guards, `same_origin`, `cors`
+and functions given tables, refuses a method and path routed twice or two
+patterns matching the same paths, and stops at the same limits. A table
+`openapi` can't follow is refused as api.rs does; the document itself
+isn't written yet. The pass reads the checked bodies, so it is a module
+of its own and `check_graph_bodies` gives back the checker's state.
+
+- Both dumps run the pass after printing the bodies. The port has no
+  body for a function it skips, so the Rust dump empties those first and
+  neither side follows a table into one.
+- Parity: `self-host-bodies.sh`, 1,532 files (130 skipped), 62,993
+  functions checked (124 skipped), identical bodies and 2,683
+  diagnostics; 25 more with the fixture std.
+- The corpus gained `graph/route_clash.fc`, `route_doubled.fc`,
+  `route_folders.fc` and `route_work.fc`.
+- Mutations: 26 in the port, 23 caught by the bodies script, 8 of them
+  only since cases were added. The other three change nothing: a
+  recursive function's entry written as absent, an argument past the
+  parameters, which was refused before, and a last statement that is an
+  expression, which a function with a result doesn't have.
 
 ## Consequences
 

@@ -1,0 +1,181 @@
+# Clashes in whole route tables (ADR 0057, section 4), and tables that
+# can't be followed.
+import std.http.{Request, Route, Bearer, AuthError, get, post, files, mount, flatten, through, allow, same_origin, cors, openapi}
+
+type Db(name: str)
+type Viewer(name: str)
+type Lost(id: int)
+
+fn list(db: Db) -> int = 1
+fn show(db: Db) -> str = db.name
+fn by_id(db: Db, id: int) -> int = id
+fn by_slug(db: Db, slug: str) -> str = slug
+fn deep(db: Db, a: str, b: str) -> str = "{a}{b}"
+fn lost(db: Db) -> int fails Lost {
+    fail Lost(1)
+}
+fn me(v: Viewer) -> str = v.name
+fn sign_in(db: Db, token: Bearer) -> Viewer fails AuthError {
+    fail Unauthorized
+}
+fn adult(v: Viewer) -> bool = true
+
+fn alike() -> [Route[Db, Lost]] = [
+    get("/{id}", by_id),
+    get("/{slug}", by_slug),
+    get("/x/{a}/{b}", deep),
+    get("/x/{b}/{a}", deep),
+    post("/{id}", by_id),
+    get("/x/a/b", list)
+]
+
+# Two folders, a folder and what is under it, and one beside it.
+fn folders() -> [Route[Db, Lost]] = [
+    get("/static/logo", list),
+    files("/static", "public"),
+    get("/static/other/deep", list),
+    get("/static", list),
+    files("/static/more", "public"),
+    files("/other/", "public"),
+    get("/other/x", list),
+    post("/static/logo", list)
+]
+
+fn between() -> [Route[Db, Lost]] = [get("/a/x", list), files("/a", "x"), get("/a/x", show)]
+
+fn everything() -> [Route[Db, Lost]] = [files("/", "public"), get("/a", list), get("/", show)]
+
+fn mounted() -> [Route[Db, Lost]] {
+    a: [Route[Db, Lost]] = [get("/list", list)]
+    b = a.mount("/api/v1/")
+    [b, a.mount("/api").mount("/v2"), [get("/api/v1/list", show)], a, a].flatten()
+}
+
+fn wrap(routes: [Route[Db, Lost]], extra: str) -> [Route[Db, Lost]] {
+    more: [Route[Db, Lost]] = [get("/w", list)]
+    [routes.same_origin(), more].flatten()
+}
+fn wrapped() -> [Route[Db, Lost]] = wrap([get("/w", show)], "x")
+fn swap(first: [Route[Db, Lost]], second: [Route[Db, Lost]]) -> [Route[Db, Lost]] {
+    own: [Route[Db, Lost]] = [get("/own", list)]
+    [wrap(first, "x"), own, second, own.mount("/again"), first].flatten()
+}
+fn around() -> [Route[Db, Lost]] {
+    a: [Route[Db, Lost]] = [get("/one", list)]
+    b: [Route[Db, Lost]] = [get("/two", list)]
+    [swap(a, b), b, a, [get("/own", show)]].flatten()
+}
+fn wrapped_twice() -> [Route[Db, Lost]] = wrap(wrap([get("/v", show)], "x"), "y")
+fn generic[S, E](routes: [Route[S, E]]) -> [Route[S, E]] = [routes, routes].flatten()
+fn through_generic() -> [Route[Db, Lost]] = generic([get("/g", show)])
+
+fn guarded() -> [Route[Db, Lost]] {
+    a: [Route[Viewer, Lost]] = [get("/me", me)]
+    b = a.allow(adult).through(sign_in)
+    [b, [get("/me", list)].cors(origins: ["https://a.example"])].flatten()
+}
+
+# Functions calling themselves or each other are given up on.
+fn again(n: int) -> [Route[Db, Lost]] = [again(n - 1), [get("/r", list), get("/r", show)]].flatten()
+fn ping(n: int) -> [Route[Db, Lost]] = [pong(n), [get("/p", list)]].flatten()
+fn pong(n: int) -> [Route[Db, Lost]] = [ping(n), [get("/p", show)]].flatten()
+fn feeds(routes: [Route[Db, Lost]]) -> [Route[Db, Lost]] = feeds([routes, [get("/f", list)]].flatten())
+fn fed() -> [Route[Db, Lost]] = feeds([get("/f", show)])
+
+fn built(n: int) -> [Route[Db, Lost]] {
+    if n == 0 {
+        return []
+    }
+    a: [Route[Db, Lost]] = [get("/b", list), get("/c", list)]
+    a.filter(r => r.method == "GET")
+}
+fn chosen(n: int) -> [Route[Db, Lost]] = if n == 0 then alike() else mounted()
+fn uses_built() -> [Route[Db, Lost]] = [built(1), built(2), [get("/b", list)]].flatten()
+
+fn crowded() -> [Route[Db, Lost]] = [
+    get("/m0", show),
+    get("/m0", list),
+    get("/m1", show),
+    get("/m1", list),
+    get("/m2", show),
+    get("/m2", list),
+    get("/m3", show),
+    get("/m3", list),
+    get("/m4", show),
+    get("/m4", list),
+    get("/m5", show),
+    get("/m5", list),
+    get("/m6", show),
+    get("/m6", list),
+    get("/m7", show),
+    get("/m7", list),
+    get("/m8", show),
+    get("/m8", list),
+    get("/m9", show),
+    get("/m9", list),
+    get("/m10", show),
+    get("/m10", list),
+    get("/m11", show),
+    get("/m11", list),
+    get("/m12", show),
+    get("/m12", list),
+    get("/m13", show),
+    get("/m13", list),
+    get("/m14", show),
+    get("/m14", list),
+    get("/m15", show),
+    get("/m15", list),
+    get("/m16", show),
+    get("/m16", list),
+    get("/m17", show),
+    get("/m17", list),
+    get("/m18", show),
+    get("/m18", list),
+    get("/m19", show),
+    get("/m19", list),
+    get("/m20", show),
+    get("/m20", list),
+    get("/m21", show),
+    get("/m21", list),
+    get("/m22", show),
+    get("/m22", list),
+    get("/m23", show),
+    get("/m23", list),
+    get("/m24", show),
+    get("/m24", list),
+    get("/m25", show),
+    get("/m25", list),
+    get("/m26", show),
+    get("/m26", list),
+    get("/m27", show),
+    get("/m27", list),
+    get("/m28", show),
+    get("/m28", list),
+    get("/m29", show),
+    get("/m29", list),
+    get("/m30", show),
+    get("/m30", list),
+    get("/m31", show),
+    get("/m31", list),
+    get("/m32", show),
+    get("/m32", list),
+    get("/m33", show),
+    get("/m33", list),
+    get("/m34", show),
+    get("/m34", list)
+]
+
+fn documents() {
+    a = openapi(alike(), title: "A")
+    b = openapi(built(1), title: "B")
+    t = built(2)
+    c = openapi(t)
+    d = openapi(chosen(1))
+    e = openapi(again(1))
+    f = wrapped()
+    g = openapi(f)
+    h = openapi([get("/i", lost), get("/i", lost)], title: "inline")
+    print(a, b, c, d, e, g, h)
+}
+
+fn main() {}

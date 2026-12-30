@@ -1,0 +1,442 @@
+# Route tables are static (ADR 0057, section 4), written in Fastc (ADR
+# 0097): what crates/check/src/route_clash.rs does once every body is
+# checked. The same method and path routed twice, or two patterns
+# matching the same paths, are errors where the table is made, even
+# across modules; and a table `openapi` can't follow is refused (api.rs's
+# `write_api`). scripts/self-host-bodies.sh compares the two.
+
+import check.types.{Types, TK, kind, kid}
+import check.decls.{C, err}
+import check.bodies.{Bodies, HFn, HN, HK}
+
+# A route as a table holds it: its method and segments, and the call that
+# made it. `guards` counts the security schemes guards ask for, which
+# following a table is charged for.
+type Entry(method: str, segments: [str], start: int, end: int, module: int, guards: int)
+
+# What following tables has found and spent (Rust's `Budget`, `Tables`
+# and the names in `Scope`). `lets` and `params` say what the locals of
+# the function being followed are bound to, and `followed` which `let`s
+# are done.
+type Walk(
+    at: {int: int},
+    total: int = 0,
+    start: int = 0,
+    over: bool = false,
+    first: Entry? = none,
+    known: {int: [Entry]?} = {},
+    calls: [int] = [],
+    lets: {int: int} = {},
+    params: {int: [Entry]} = {},
+    followed: {int: [Entry]?} = {}
+)
+
+# The most work following one table may do, and every table of a program:
+# routes and path segments made or copied, and routes compared.
+const TABLE_WORK = 1048576
+const PROGRAM_WORK = 16777216
+
+# The most routes one table may hold, and the most clashes reported in
+# one.
+const TABLE_ROUTES = 4096
+const CLASHES_SHOWN = 32
+
+fn child(h: Bodies, n: HN, i: int) -> int = h.kids[n.first + i]
+
+fn is_table(c: C, t: Types, ty: int) -> bool {
+    if kind(t, ty) != KArray {
+        return false
+    }
+    e = t.nodes[kid(t, ty, 0)]
+    (e.kind == KRecord or e.kind == KSum) and (c.known_types.get("Route") catch -1) == e.a
+}
+
+# The function a call runs: a generic function's copy is its template.
+fn callee(h: Bodies, idx: int) -> int {
+    if idx < h.base {
+        return idx
+    }
+    (of, method, _) = h.instances[idx - h.base]
+    if method < 0 then of else idx
+}
+
+# Counts `n` steps of work: whether the table's and the program's budgets
+# allow them.
+fn spend(w: mut Walk, n: int) -> bool {
+    w.total += n
+    if w.total - w.start > TABLE_WORK or w.total > PROGRAM_WORK {
+        w.over = true
+    }
+    not w.over
+}
+
+fn segments(pattern: str) -> [str] = pattern.split("/").filter(s => s != "")
+
+# What a `let` at the top of block `body` binds each local to.
+fn lets_of(h: Bodies, body: int) -> {int: int} {
+    mut out: {int: int} = {}
+    b = h.nodes[body]
+    for i in 0..b.count {
+        s = h.nodes[child(h, b, i)]
+        if s.kind == SLet and s.a >= 0 {
+            out[s.a] = child(h, s, 0)
+        }
+    }
+    out
+}
+
+# A new table's budget, on top of the program's.
+fn begin(w: mut Walk) {
+    w.start = w.total
+    w.over = false
+    w.first = none
+}
+
+# The routes table expression `e` holds, or none when it can't be
+# followed or the budget is spent.
+fn table_in(c: C, h: Bodies, t: Types, e: int, w: mut Walk) -> [Entry]? {
+    if w.over {
+        return none
+    }
+    entries = match table_step(c, h, t, e, w) {
+        none => return none
+        found => found
+    }
+    if entries.count() > 0 {
+        w.first = w.first catch entries[0]
+    }
+    if entries.count() > TABLE_ROUTES {
+        w.over = true
+        return none
+    }
+    copied = entries.map(x => x.segments.count() + x.guards).sum()
+    if spend(w, entries.count() + copied) then entries else none
+}
+
+# One step of `table_in`, whose result it counts.
+fn table_step(c: C, h: Bodies, t: Types, e: int, w: mut Walk) -> [Entry]? {
+    n = h.nodes[e]
+    if n.kind == XArray {
+        mut all: [Entry] = []
+        for i in 0..n.count {
+            match table_in(c, h, t, child(h, n, i), w) {
+                none => return none
+                found => all.append(found)
+            }
+        }
+        return all
+    }
+    if n.kind == XLocal {
+        if let given = w.params.get(n.a) {
+            return given
+        }
+        if let done = w.followed.get(n.a) {
+            return done
+        }
+        bound = w.lets.get(n.a) catch return none
+        found = table_in(c, h, t, bound, w)
+        w.followed[n.a] = found
+        return found
+    }
+    if n.kind == XInline {
+        return table_in(c, h, t, child(h, n, n.count - 1), w)
+    }
+    if n.kind != XCall {
+        return none
+    }
+    target = callee(h, n.a)
+    known = c.known_fns.get(target) catch ""
+    if known == "RouteValue" or known == "RouteUnit" {
+        if n.count < 3 {
+            return none
+        }
+        (
+            run, method, pattern
+        ) = (h.nodes[child(h, n, 0)], h.nodes[child(h, n, 1)], h.nodes[child(h, n, 2)])
+        if run.kind != XMakeFn or method.kind != XStr or pattern.kind != XStr {
+            return none
+        }
+        return [Entry(
+            method: h.strs[method.a],
+            segments: segments(h.strs[pattern.a]),
+            start: run.a,
+            end: run.b,
+            module: run.c,
+            guards: 0
+        )]
+    }
+    if known == "Mount" or known == "RouteThrough" {
+        # The prefix, or the schemes a guard checked where it's used
+        # reads, its fifth argument, written by the compiler.
+        at = if known == "Mount" then 1 else 4
+        if n.count <= at or h.nodes[child(h, n, at)].kind != XStr {
+            return none
+        }
+        said = h.strs[h.nodes[child(h, n, at)].a]
+        entries = match table_in(c, h, t, child(h, n, 0), w) {
+            none => return none
+            found => found
+        }
+        if known == "RouteThrough" {
+            schemes = said.split(",").filter(s => s != "").count()
+            return entries.map(x => x with (guards: schemes + x.guards))
+        }
+        prefix = segments(said)
+        # Counted before the prefix is copied into each route.
+        if not spend(w, prefix.count() * entries.count()) {
+            return none
+        }
+        return entries.map(x => x with (segments: [prefix, x.segments].flatten()))
+    }
+    # These keep the routes, methods and paths as they are.
+    if known in ["Allow", "Through", "Flatten", "SameOrigin", "Cors"] {
+        return if n.count == 0 then none else table_in(c, h, t, child(h, n, 0), w)
+    }
+    function_table(c, h, t, target, n, w)
+}
+
+# Function `g`'s body as a table: one returning a table expression. The
+# tables `call` passes it are followed into its parameters, so a function
+# wrapping the routes it's given is followed too.
+fn function_table(c: C, h: Bodies, t: Types, g: int, call: HN, w: mut Walk) -> [Entry]? {
+    f = h.fns[w.at.get(g) catch return none]
+    mut params: {int: [Entry]} = {}
+    for i in 0..call.count {
+        a = child(h, call, i)
+        if is_table(c, t, h.nodes[a].ty) {
+            if i >= f.params.count() {
+                return none
+            }
+            params[f.params[i]] = table_in(c, h, t, a, w) catch return none
+        }
+    }
+    plain = params.count() == 0
+    if plain {
+        if let found = w.known.get(g) {
+            return found
+        }
+        w.known[g] = none
+    } else if g in w.calls {
+        return none
+    }
+    body = h.nodes[f.body]
+    if body.count == 0 {
+        return none
+    }
+    last = h.nodes[child(h, body, body.count - 1)]
+    if (last.kind != SReturn and last.kind != SExpr) or last.count == 0 {
+        return none
+    }
+    e = child(h, last, 0)
+    if not is_table(c, t, h.nodes[e].ty) {
+        return none
+    }
+    (lets, outer, followed) = (w.lets, w.params, w.followed)
+    w.calls.push(g)
+    w.lets = lets_of(h, f.body)
+    w.params = params
+    w.followed = {}
+    found = table_in(c, h, t, e, w)
+    w.calls.pop()
+    w.lets = lets
+    w.params = outer
+    w.followed = followed
+    if plain {
+        w.known[g] = found
+    }
+    found
+}
+
+fn has_rest(segments: [str]) -> bool = segments.count() > 0 and segments[-1] == "*"
+
+# Whether the first `count` segments of two patterns match the same
+# paths: each the same literal, or a parameter in both.
+fn fit(a: [str], b: [str], count: int) -> bool {
+    for i in 0..count {
+        if a[i] != b[i] and not (a[i].starts_with("{{") and b[i].starts_with("{{")) {
+            return false
+        }
+    }
+    true
+}
+
+# Whether two patterns match the same paths. `files`' `*` takes one
+# segment or more, so routes under its prefix clash with it.
+fn same_paths(a: [str], b: [str]) -> bool {
+    (x, y) = (a.count(), b.count())
+    if has_rest(a) and has_rest(b) {
+        return fit(a, b, x.min(y) - 1)
+    }
+    if has_rest(a) {
+        return y >= x and fit(a, b, x - 1)
+    }
+    if has_rest(b) {
+        return x >= y and fit(a, b, y - 1)
+    }
+    x == y and fit(a, b, x)
+}
+
+fn path_text(segments: [str]) -> str = "/{segments.map(x => if x == "*" then "…" else x).join("/")}"
+
+# `api.fc:4`: where a route was made, its file named from the entry
+# module's folder.
+fn site_text(c: C, x: Entry) -> str {
+    path = c.paths[x.module]
+    entry = c.paths[0]
+    mut from = entry.byte_count()
+    while from > 0 and entry[from - 1..from] != "/" {
+        from -= 1
+    }
+    shown = if path.starts_with(entry[..from]) then path[from..] else path
+    before = c.srcs[x.module][..x.start]
+    "{shown}:{before.split("\n").count()}"
+}
+
+fn refuse_at(c: mut C, x: Entry, message: str, help: str) {
+    module = c.module
+    c.module = x.module
+    err(c, x.start, x.end, message, help)
+    c.module = module
+}
+
+# Each route of a table reported once, against the first it clashes with,
+# and past `CLASHES_SHOWN` only counted. Routes without `files`' `*` are
+# grouped by their method and segments, parameters alike; one with `*` is
+# compared with every route, that work counted in the budget.
+fn report_clashes(c: mut C, entries: [Entry], reported: mut {str: bool}, w: mut Walk) {
+    mut wild: [int] = []
+    for i in 0..entries.count() {
+        if has_rest(entries[i].segments) {
+            wild.push(i)
+        }
+    }
+    if not spend(w, wild.count() * entries.count()) {
+        return
+    }
+    mut groups: {str: int} = {}
+    mut shown = 0
+    mut more = 0
+    for j in 0..entries.count() {
+        b = entries[j]
+        rest = has_rest(b.segments)
+        mut first = j
+        if not rest {
+            key = "{b.method} {b.segments.map(x => if x.starts_with("{{") then "{{}}" else x).join("/")}"
+            first = groups.get(key) catch j
+            groups[key] = first
+        }
+        for i in 0..(if rest then j else wild.count()) {
+            k = if rest then i else wild[i]
+            if k >= first {
+                break
+            }
+            if entries[k].method == b.method and same_paths(entries[k].segments, b.segments) {
+                first = k
+            }
+        }
+        if first == j {
+            continue
+        }
+        a = entries[first]
+        pair = "{a.module} {a.start} {b.module} {b.start}"
+        if reported.contains(pair) {
+            continue
+        }
+        reported[pair] = true
+        if shown == CLASHES_SHOWN {
+            more += 1
+            continue
+        }
+        shown += 1
+        pa = path_text(a.segments)
+        pb = path_text(b.segments)
+        message = if pa == pb then "`{b.method} {pb}` is routed twice" else "`{a.method} {pa}` and `{b.method} {pb}` match the same paths"
+        fix = if rest or has_rest(a.segments) then "move the files or the route to another prefix" else "keep one, or tell them apart with a literal segment"
+        at = site_text(c, a)
+        refuse_at(c, b, message, "the first is at {at}: {fix}")
+    }
+    if more > 0 {
+        refuse_at(
+            c,
+            entries[-1],
+            "and {more} more routes in this table clash with an earlier one",
+            "keep one of each, or tell them apart with a literal segment"
+        )
+    }
+}
+
+# The table expressions and `openapi` calls inside node `e`, each after
+# the ones inside it. A table given to `openapi` is followed by the call.
+fn gather(c: C, h: Bodies, t: Types, e: int, tables: mut [int], docs: mut [int]) {
+    n = h.nodes[e]
+    if n.kind == XApiDoc {
+        docs.push(e)
+        return
+    }
+    for i in 0..n.count {
+        gather(c, h, t, child(h, n, i), tables, docs)
+    }
+    if is_table(c, t, n.ty) {
+        tables.push(e)
+    }
+}
+
+# Checks every table the program makes, each clash reported once however
+# many tables hold it, then the tables `openapi` describes.
+export fn check_route_tables(c: mut C, h: Bodies, t: Types) {
+    if not c.known_types.contains("Route") {
+        return
+    }
+    mut at: {int: int} = {}
+    for i in 0..h.fns.count() {
+        at[h.fns[i].index] = i
+    }
+    mut w = Walk(at:)
+    mut reported: {str: bool} = {}
+    mut wanted: [(int, int)] = []
+    mut over = false
+    for f in h.fns {
+        mut tables: [int] = []
+        mut docs: [int] = []
+        gather(c, h, t, f.body, tables, docs)
+        wanted.append(docs.map(d => (d, f.body)))
+        w.lets = lets_of(h, f.body)
+        w.followed = {}
+        for e in tables {
+            if over {
+                break
+            }
+            begin(w)
+            if let entries = table_in(c, h, t, e, w) {
+                report_clashes(c, entries, reported, w)
+            }
+            if w.over {
+                # The program is refused: one error says so, and the
+                # tables after it aren't followed.
+                over = true
+                if let x = w.first {
+                    message = if w.total > PROGRAM_WORK then "the program's route tables are too large to check for clashes, by the table holding this route" else "the route table holding this route is too large to check for clashes (more than {TABLE_ROUTES} routes, or routes copied too many times)"
+                    refuse_at(
+                        c, x, message, "build it from fewer routes, mounting each table fewer times"
+                    )
+                }
+            }
+        }
+    }
+    w = Walk(at:)
+    for (d, body) in wanted {
+        n = h.nodes[d]
+        begin(w)
+        w.lets = lets_of(h, body)
+        w.followed = {}
+        if let _ = table_in(c, h, t, child(h, n, 0), w) {
+            continue
+        }
+        refuse_at(
+            c,
+            Entry(method: "", segments: [], start: n.a, end: n.b, module: n.c, guards: 0),
+            "`openapi` can't follow these routes when compiling",
+            "build it from route calls, `mount`, `through`, `allow`, `flatten`, `same_origin`, `cors` and functions returning a table, given one or not: one filtered or built in a loop is known only when the program runs"
+        )
+    }
+}

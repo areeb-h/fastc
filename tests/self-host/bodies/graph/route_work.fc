@@ -1,0 +1,96 @@
+# A table within the size limit, copied too many times; the many before
+# it are each within the limit of one table.
+import std.http.{Route, get, flatten, same_origin}
+
+type Db(name: str)
+type Lost(id: int)
+
+fn list(db: Db) -> int = 1
+
+fn copied(routes: [Route[Db, Lost]]) -> [Route[Db, Lost]] = routes.same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+    .same_origin()
+
+fn many() -> [Route[Db, Lost]] {
+    t0: [Route[Db, Lost]] = [get("/list", list)]
+    t1 = [t0, t0].flatten()
+    t2 = [t1, t1].flatten()
+    t3 = [t2, t2].flatten()
+    t4 = [t3, t3].flatten()
+    t5 = [t4, t4].flatten()
+    t6 = [t5, t5].flatten()
+    t7 = [t6, t6].flatten()
+    t8 = [t7, t7].flatten()
+    t9 = [t8, t8].flatten()
+    t10 = [t9, t9].flatten()
+    t11 = [t10, t10].flatten()
+    a = copied(t11)
+    b = copied(t11)
+    [a, b].flatten()
+}
+
+fn too_many() -> [Route[Db, Lost]] {
+    t0: [Route[Db, Lost]] = [get("/last", list)]
+    t1 = [t0, t0].flatten()
+    t2 = [t1, t1].flatten()
+    t3 = [t2, t2].flatten()
+    t4 = [t3, t3].flatten()
+    t5 = [t4, t4].flatten()
+    t6 = [t5, t5].flatten()
+    t7 = [t6, t6].flatten()
+    t8 = [t7, t7].flatten()
+    t9 = [t8, t8].flatten()
+    t10 = [t9, t9].flatten()
+    t11 = [t10, t10].flatten()
+    first: [Route[Db, Lost]] = [get("/first", list)]
+    [first, copied(copied(copied(copied(t11)))), copied(copied(copied(copied(t11))))].flatten()
+}
+
+fn main() {}

@@ -134,7 +134,8 @@ export type HK = XInt
 # (`XLambda`) is its parameters' `XLocal`s and its body; `XEach` (an
 # array method taking a function, `a` its `each_op`, `b` 1 with a
 # starting value) the array, that value and the lambda; `XMakeFn` a
-# function value, its lambda; `XLambdaArg` a lambda given for a
+# function value, its lambda, a route's from `a` to `b` in module `c`, as
+# is `XApiDoc`, a document `openapi` writes, its table; `XLambdaArg` a lambda given for a
 # specialized parameter (hir.rs's `Lambda`). `XCallParam` calls
 # parameter `a` of function type (kids the arguments), and `XCallFn` a
 # function value (kids the value, then the arguments). `XExternCall`
@@ -8994,7 +8995,7 @@ fn files_call(b: mut B, t: mut Types, args: [int], start: int, end: int, expecte
     gives = fail_of(t, response, errs)
     ty = fn_of(t, [state, request, words], gives)
     lam = lambda_node(b, [s, r, ps], body)
-    adapter = mk(b, XMakeFn, ty, 0, 0, 0, 0, [lam])
+    adapter = mk(b, XMakeFn, ty, start, end, b.c.module, 0, [lam])
     mut base = prefix
     while base.ends_with("/") {
         base = base[..base.byte_count() - 1]
@@ -9550,7 +9551,7 @@ fn route_adapter(
     ret = if errs.count() == 0 then done_ty else fail_of(t, done_ty, errs)
     ty = fn_of(t, takes, ret)
     lam = lambda_node(b, ids, body)
-    mk(b, XMakeFn, ty, 0, 0, 0, 0, [lam])
+    mk(b, XMakeFn, ty, start, end, b.c.module, 0, [lam])
 }
 
 # `value` bound to local `id`, then `body`.
@@ -10080,7 +10081,7 @@ fn openapi_call(
             )
         }
     }
-    mk(b, XApiDoc, t_str(), 0, 0, 0, 0, [table])
+    mk(b, XApiDoc, t_str(), start, end, b.c.module, 0, [table])
 }
 
 # ------------------------------------------------------------- functions
@@ -10210,18 +10211,15 @@ export fn check_bodies(
 
 # `check_bodies` over a module graph (module_check.rs's `graph_bodies`):
 # each module's source, tree and scopes switched in before its
-# functions, every function checked. The diagnostics come with their
-# modules.
+# functions, every function checked. The diagnostics are in the `C`,
+# with their modules.
 export fn check_graph_bodies(
     c: C,
     col: Collected,
     t: mut Types,
     scopes: Scopes,
     skipped: [str]
-) -> (Bodies, [Diag], [int]) {
-    (h, after) = rounds(c.srcs[0], c.trees[0], c, col, t, skipped, scopes)
-    (h, after.diags, after.diag_modules)
-}
+) -> (Bodies, C) = rounds(c.srcs[0], c.trees[0], c, col, t, skipped, scopes)
 
 # Switches module `m` in, as module_check.rs's `enter` does.
 fn enter(b: mut B, m: int, scopes: Scopes) {
