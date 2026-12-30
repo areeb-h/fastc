@@ -1,0 +1,37 @@
+import std.http.{get, handle, problem, serve, Request, Response, Route}
+import std.time.{milliseconds, sleep}
+
+type Refused(why: str)
+
+fn tea(state: int, cups: int) -> {str: int} fails Refused {
+    if cups > 9 {
+        fail Refused("That's a lot of tea.")
+    }
+    grams = cups * 15
+    sleep(milliseconds(200))
+    {"grams": grams}
+}
+
+fn routes() -> [Route[int, Refused]] = [get("/tea/{cups}", tea)]
+
+fn refuse(e: Refused) -> Response = problem(400, e.why)
+
+fn main() {
+    serve(
+        routes: routes(),
+        state: () => 0,
+        errors: refuse,
+        port: 8080,
+        workers: 1
+    ) catch e => panic("serve: {e}")
+}
+
+test "waits, then answers" {
+    res = handle(
+        routes(),
+        0,
+        refuse,
+        Request(method: "GET", path: "/tea/2", query: "", headers: [], body: [])
+    )
+    assert res.status == 200
+}

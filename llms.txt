@@ -11,14 +11,13 @@ You probably have little or no training data about Fastc. Do not assume Rust, Go
 1. Install (Ubuntu 24.04 x86-64 or Windows WSL 2 Ubuntu 24.04 with GCC or Clang; other platforms are not yet qualified). Do this even when a `fastc` is already installed, unless `fastc --version` prints `fastc 0.3.3` or later:
 
    ```sh
-   curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/scripts/install.sh
-   FASTC_VERSION=v0.3.3 sh install.sh
+   curl -fsSL https://z27.dev/install | sh -s -- --no-path
    export PATH="$HOME/.local/bin:$PATH"
    ```
 
-   The `export` line lasts for the current shell only. If `~/.local/bin` is not on your PATH, the installer prints the line to add to your shell profile (`~/.bashrc`, `~/.zshrc` or `~/.profile`) so new shells find `fastc`.
+   The `export` line lasts for the current shell only. `--no-path` leaves the person's shell profile alone; with their consent, use `--yes` instead, which adds the line. To read the script before running it: https://z27.dev/install
 
-   Confirm `command -v fastc` and `fastc --version` show `fastc 0.3.3`. The installer verifies the archive SHA-256 checksum (add `FASTC_VERIFY=attestation` to verify the GitHub build attestation too). Release: https://github.com/areeb-h/fastc/releases/tag/v0.3.3
+   Confirm `command -v fastc` and `fastc --version` show `fastc 0.3.3`. The installer refuses an archive whose SHA-256 isn't the one written in the script. To check the GitHub build attestation too, use the release's `scripts/install.sh` with `FASTC_VERIFY=attestation` (https://z27.dev/docs/getting-started/install). Release: https://github.com/areeb-h/fastc/releases/tag/v0.3.3
 
 2. Read the 1-page cheat sheet first (4.4 KB, ~1,100 tokens — fits any model context window):
 

@@ -95,19 +95,17 @@ Web servers, JSON, SQLite, PostgreSQL, tests, a formatter and editor support com
 Linux on Intel or AMD (tested on Ubuntu 24.04), with GCC or Clang:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/scripts/install.sh &&
-  FASTC_VERSION=v0.3.3 sh install.sh
-export PATH="$HOME/.local/bin:$PATH"
+curl -fsSL https://z27.dev/install | sh
 ```
 
-Then write your first program, and run it:
+Open a new terminal, write your first program and run it:
 
 ```sh
 echo 'fn main() = print("Hello")' > hello.fc
 fastc run hello.fc
 ```
 
-The installer checks the download's SHA-256. Set `FASTC_VERIFY=attestation` to also check, with GitHub's `gh`, that it was built here.
+No `sudo`. [The script](https://z27.dev/install) installs one exact file and refuses any other, and it asks before it touches your `PATH`. [How to check GitHub's record of the build, update or uninstall](https://z27.dev/docs/getting-started/install).
 
 <details>
 <summary>On Windows</summary>

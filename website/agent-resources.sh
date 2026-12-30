@@ -47,17 +47,16 @@ std_readme="$(curl -fsSL "https://raw.githubusercontent.com/$repo/$version/std/R
 
 Release: $version. Source revision: $revision.
 
-Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
+Ubuntu 24.04 x86-64, GCC or Clang required. The installer can be read at https://z27.dev/install:
 
 \`\`\`sh
-curl -fsSLO https://raw.githubusercontent.com/$repo/$version/scripts/install.sh
-FASTC_VERSION=$version sh install.sh
+curl -fsSL https://z27.dev/install | sh -s -- --no-path
 export PATH="\$HOME/.local/bin:\$PATH"
 fastc --help
 fastc capabilities --json
 \`\`\`
 
-The \`export\` line lasts for the current shell only. If \`~/.local/bin\` is not on your PATH, the installer prints the line to add to your shell profile (\`~/.bashrc\`, \`~/.zshrc\` or \`~/.profile\`) so new shells find \`fastc\`.
+The \`export\` line lasts for the current shell only. \`--no-path\` leaves the shell profile alone; \`--yes\` adds the line to it. The script installs the version z27.dev is about and refuses an archive with another SHA-256.
 
 Create main.fc:
 

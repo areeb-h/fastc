@@ -1,18 +1,17 @@
 # Fastc release onboarding
 
-Release: v0.3.3. Source revision: UNRELEASED.
+Release: v0.3.3. Source revision: 8f3b537e1f718f096ab74c9786d564e89b80471a.
 
-Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
+Ubuntu 24.04 x86-64, GCC or Clang required. The installer can be read at https://z27.dev/install:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/scripts/install.sh
-FASTC_VERSION=v0.3.3 sh install.sh
+curl -fsSL https://z27.dev/install | sh -s -- --no-path
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
 ```
 
-The `export` line lasts for the current shell only. If `~/.local/bin` is not on your PATH, the installer prints the line to add to your shell profile (`~/.bashrc`, `~/.zshrc` or `~/.profile`) so new shells find `fastc`.
+The `export` line lasts for the current shell only. `--no-path` leaves the shell profile alone; `--yes` adds the line to it. The script installs the version z27.dev is about and refuses an archive with another SHA-256.
 
 Create main.fc:
 
