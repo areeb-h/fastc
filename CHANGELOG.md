@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- `fastc fmt`, wrapping a line past 100 characters, puts plain elements
+  next to each other on one line while they fit: `report(` … `b, start,
+  end,` instead of three lines. An element with brackets, a name or a
+  type keeps its own line. Code that is already wrapped isn't changed.
+
 ### Fixed
 
 - `==` and `!=` between two decimal constants of one type, in another

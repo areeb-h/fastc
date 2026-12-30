@@ -3,7 +3,7 @@
 //! Indentation, conservative token-gap spacing and bounded list wrapping.
 //! Spacing is accepted only when re-lexing preserves every token spelling.
 
-use crate::lexer::{lex, Kw, Sym, Tok};
+use crate::lexer::{lex, Kw, Sym, Tok, Token};
 use std::collections::HashMap;
 
 fn indent(src: &str) -> String {
@@ -145,6 +145,39 @@ type Place = (usize, u8, usize, usize, Vec<(usize, usize)>);
 /// the method chain whose call it opens.
 type Open = (Option<Sym>, usize, Vec<usize>, Option<usize>);
 
+/// The tokens a group breaks after, given its bracket `open`, its
+/// `commas` and its closing bracket `close`: the bracket, each element and
+/// the last one. An element goes on the line of the one before, indented
+/// by `margin`, when both are plain and it fits in `WIDTH`. A plain
+/// element has no brackets and no name (`limit: 5`, a typed parameter), so
+/// a list of calls and a record's fields stay one a line.
+fn breaks(src: &str, tokens: &[Token], open: usize, commas: &[usize], close: usize, margin: usize) -> Vec<usize> {
+    let mut at = vec![open];
+    let mut from = open + 1;
+    let (mut used, mut shares) = (0, false);
+    for last in commas.iter().copied().chain(std::iter::once(close - 1)) {
+        if from > last {
+            continue; // after a trailing comma
+        }
+        let element = &tokens[from..=last];
+        let named = element.iter().any(|t| t.tok == Tok::Sym(Sym::Colon));
+        let plain = !named && !element.iter().any(|t| matches!(t.tok, Tok::Sym(Sym::LParen | Sym::LBracket | Sym::LBrace)));
+        let width = src[tokens[from].span.start as usize..tokens[last].span.end as usize].chars().count();
+        if from > open + 1 {
+            if plain && shares && used + 1 + width <= WIDTH {
+                used += 1 + width;
+                from = last + 1;
+                continue;
+            }
+            at.push(from - 1);
+        }
+        (used, shares) = (margin + width, plain);
+        from = last + 1;
+    }
+    at.push(close - 1);
+    at
+}
+
 /// Breaks over-long lines (docs/next-batches.md B3.4), one place a line
 /// a pass; `format` repeats passes until nothing changes. On a line whose
 /// code (up to its last token, so not a comment after it) is past `WIDTH`
@@ -158,8 +191,9 @@ type Open = (Option<Sym>, usize, Vec<usize>, Option<usize>);
 ///    starting with `.`, which the lexer reads the same way.
 /// 3. The leftmost outermost group in `(…)` or `[…]` with a comma: each
 ///    element goes on a line of its own (call arguments, parameters,
-///    record fields, tuples, lists). Inside them the lexer reads no line
-///    ends.
+///    record fields, tuples, lists), but plain ones next to each other
+///    share a line while they fit: see `breaks`. Inside them the lexer
+///    reads no line ends.
 /// 4. A chain of method calls deeper in the line, the leftmost shallowest.
 ///
 /// Never wrapped: brackets attached to a name (type arguments
@@ -318,7 +352,8 @@ fn wrap(src: &str) -> String {
                 if !clean {
                     continue;
                 }
-                let edits = std::iter::once(first).chain(commas).chain(std::iter::once(i - 1)).filter_map(gap).collect();
+                let margin = src[line_starts[opened]..].bytes().take_while(|&b| b == b' ').count() + 4;
+                let edits = breaks(src, &tokens, first, &commas, i, margin).into_iter().filter_map(gap).collect();
                 // An outer group replaces the groups inside it.
                 places.retain(|p| p.1 != 2 || tokens[p.3].span.start as usize <= start);
                 places.push((line_of(start), 2, stack.len(), first, edits));
@@ -408,7 +443,7 @@ pub fn format(src: &str) -> String {
         candidate = next;
     }
     let (after, errors) = lex(&candidate, 0);
-    let spellings = |source: &str, ts: &[crate::lexer::Token]| {
+    let spellings = |source: &str, ts: &[Token]| {
         ts.iter().map(|t| {
             if matches!(t.tok, Tok::Newline | Tok::Eof) {
                 format!("{:?}", t.tok)
@@ -451,6 +486,22 @@ mod spacing_tests {
         let expected = format!("fn main() {{\n    notes = [\n        Note(tags: [a, b, c]),\n        Note(title: \"{}\", tags: [])\n    ]\n}}\n", "t".repeat(60));
         assert_eq!(format(&source), expected);
         assert_eq!(format(&expected), expected);
+    }
+
+    #[test]
+    fn plain_elements_share_a_line() {
+        // Plain ones fill lines; one with brackets or a name has its own.
+        let source = format!("fn main() {{\n    report(b, start, end, \"{}\", help, name(t, ty), at, limit: 5)\n}}\n", "m".repeat(80));
+        let expected = format!("fn main() {{\n    report(\n        b, start, end,\n        \"{}\", help,\n        name(t, ty),\n        at,\n        limit: 5\n    )\n}}\n", "m".repeat(80));
+        assert_eq!(format(&source), expected);
+        assert_eq!(format(&expected), expected);
+        // Exactly 100 characters fit; one more doesn't.
+        for (n, fits) in [(86, true), (87, false)] {
+            let source = format!("fn main() {{\n    f(a, \"{}\", c, dddddddddd)\n}}\n", "m".repeat(n));
+            let out = format(&source);
+            assert_eq!(out.contains("a, \"m"), fits, "{out}");
+            assert_eq!(format(&out), out);
+        }
     }
 
     #[test]

@@ -14,3 +14,13 @@ fn closers_must_lead() {
     print(handle(first_argument_name, second_argument_name, third_argument_name, fourth_argument).status)
     ok = flag and (is_digit(at(source_text_name, position_in_the_source)) or another_condition_here_too)
 }
+
+# Plain elements share a line while they fit; one with brackets or a
+# name, and what follows it, starts another.
+fn shares() {
+    report(b, start, end, "a message long enough that this call is over a hundred characters by itself, é", help, name(t, ty), at, limit: 5)
+    words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "nu", "xi",]
+    f(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, ccccccccccccc)
+    f(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, ccccccccccccc)
+    f(x => x + 1, -aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb not in cccccc)
+}

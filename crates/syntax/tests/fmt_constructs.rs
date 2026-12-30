@@ -221,7 +221,7 @@ fn wraps_inner_groups_on_later_passes_until_they_fit() {
     let (a, b, c, d) = (long_name('a'), long_name('b'), long_name('c'), long_name('d'));
     formats(
         &format!("fn main() {{\n    report(pair({a}, {b}, {c}), pair({c}, {d}, {a}))\n}}\n"),
-        &format!("fn main() {{\n    report(\n        pair(\n            {a},\n            {b},\n            {c}\n        ),\n        pair(\n            {c},\n            {d},\n            {a}\n        )\n    )\n}}\n"),
+        &format!("fn main() {{\n    report(\n        pair(\n            {a}, {b},\n            {c}\n        ),\n        pair(\n            {c}, {d},\n            {a}\n        )\n    )\n}}\n"),
     );
 }
 

@@ -301,6 +301,40 @@ fn long(src: str, starts: [int], ends: [int], line: int) -> bool {
     ends[line] > start and char_count(src[start..ends[line]]) > width()
 }
 
+# The tokens a group breaks after, given its bracket `open`, its `commas`
+# and its closing bracket `close`: the bracket, each element and the last
+# one. An element goes on the line of the one before, indented by
+# `margin`, when both are plain and it fits in `width()`. A plain element
+# has no brackets and no name.
+fn breaks(src: str, toks: [Token], open: int, commas: [int], close: int, margin: int) -> [int] {
+    mut at = [open]
+    mut from = open + 1
+    mut used = 0
+    mut shares = false
+    mut lasts = commas
+    lasts.push(close - 1)
+    for last in lasts {
+        if from > last {
+            continue
+        }
+        plain = not toks[from..last + 1].any(t => t.kind == Colon or opener(t.kind))
+        wide = char_count(src[toks[from].start..toks[last].end])
+        if from > open + 1 {
+            if plain and shares and used + 1 + wide <= width() {
+                used += 1 + wide
+                from = last + 1
+                continue
+            }
+            at.push(from - 1)
+        }
+        used = margin + wide
+        shares = plain
+        from = last + 1
+    }
+    at.push(close - 1)
+    at
+}
+
 # Breaks over-long lines (docs/next-batches.md B3.4), one place a line a
 # pass; `format` repeats passes until nothing changes. On a line whose
 # code (up to its last token, so not a comment after it) is past
@@ -311,7 +345,8 @@ fn long(src: str, starts: [int], ends: [int], line: int) -> bool {
 # 2. A chain of two or more method calls at the line's own bracket depth:
 #    each call after the first goes on a line of its own, starting with `.`.
 # 3. The leftmost outermost group in `(…)` or `[…]` with a comma: each
-#    element goes on a line of its own.
+#    element goes on a line of its own, but plain ones next to each other
+#    share a line while they fit: see `breaks`.
 # 4. A chain of method calls deeper in the line, the leftmost shallowest.
 #
 # Never wrapped: brackets attached to a name, braces, a group directly
@@ -474,10 +509,11 @@ fn wrap(src: str) -> str {
             }
             # An outer group replaces the groups inside it.
             places = places.filter(p => p.1 != 2 or toks[p.3].start <= start)
-            mut at = [first]
-            at.append(own)
-            at.push(i - 1)
-            for j in at {
+            mut margin = 4
+            while src.byte_at(starts[opened] + margin - 4) == ' ' {
+                margin += 1
+            }
+            for j in breaks(src, toks, first, own, i, margin) {
                 g = gap(src, toks, j)
                 if g.0 >= 0 {
                     gaps.push((next_id, g.0, g.1))

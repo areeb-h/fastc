@@ -142,6 +142,14 @@ opened before it on its line. Long conditions and strings stay on one
 line. `scripts/self-host-fmt.sh` compares all 785 sources, and
 `tests/self-host/fmt/wrapping.fc` holds each case.
 
+*Amended 2026-12-30:* in a wrapped group, plain elements next to each
+other share a line while it stays within 100 characters. An element with
+brackets, or with a name or a type (`limit: 5`, a parameter), has a line
+of its own, so tables of calls, record fields and parameters read one a
+line as before. Groups that already hold line ends aren't joined, so a
+formatted file stays as it is. Changed in `fmt.rs` and the port
+together; `scripts/self-host-fmt.sh` compares all 1,527 sources.
+
 The Rust code trims lines with `str::trim`, which removes Unicode white
 space; Fastc's `trim` removes ASCII white space only. The port has its
 own `trim` over the same set (U+0085, U+00A0, U+1680, U+2000 to U+200A,
