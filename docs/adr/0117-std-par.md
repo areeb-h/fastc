@@ -714,6 +714,15 @@ order).
   for the last chunk. Idle pool threads block on a futex (a condition
   variable on other systems); they never spin for longer than a short,
   bounded period after a call ends.
+  Implemented 2026-12-30 (`fc_par_spin`, `runtime/src/par.c`): the pool
+  sleeps on a condition variable on every system. A pool thread whose
+  last wait for a call was under 100 µs looks for the next one for up to
+  50 µs before it sleeps, and the caller waits as long for the last
+  chunk; with more threads than CPUs neither spins. Until then every call
+  woke sleeping threads. On a 4-vCPU Xeon at 2.1 GHz (GCC 13.3), a call of
+  16 pieces took 22 µs before and 7 µs after when they did nothing, and
+  43 µs and 11 µs when each did 1,000 multiply-adds. 1,000 calls 1 ms
+  apart used the same CPU time, about 0.1 s.
 - **Why not the C2 scheduler.** The scheduler (ADR 0107 C2) multiplexes
   tasks that wait on one thread; workers never wait, they compute. A
   worker needs no frame, no timer and no poller. Using the scheduler

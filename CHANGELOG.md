@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- `std.par` calls made one right after another start and finish sooner: a
+  short call on 4 threads takes about 10 µs instead of 40. A thread that
+  just had work looks for more for up to 50 µs before it sleeps. Results
+  are unchanged, and calls far apart cost what they did.
+
 ## 0.3.2 — 2026-12-26
 
 A security release. Programs that use `Secret`, `std.auth` or `std.action`

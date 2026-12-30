@@ -12,6 +12,9 @@
  *   - `told` in fc_par_fork: the calling thread only (pool threads never
  *     fork);
  *   - `pool`: the threads and the current job, guarded by `pool.lock`;
+ *     `pool.generation` and `pool.busy` are written under it too, and
+ *     atomic because a spinning thread (fc_par_spin) reads them without it
+ *     as a hint, then decides under the lock;
  *   - `fc_par_catch`, `fc_par_hook`, `fc_par_notify` and
  *     `fc_par_no_notify`: per thread.
  */
@@ -28,6 +31,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sched.h>
@@ -45,8 +49,8 @@ static struct {
     pthread_cond_t wake;   /* a job was published */
     pthread_cond_t idle;   /* the last pool thread left the job */
     FcParJob *job;         /* the job being run, or NULL */
-    unsigned long generation;
-    int busy;              /* pool threads inside `job` */
+    atomic_ulong generation;
+    atomic_int busy;       /* pool threads inside `job` */
     int started;           /* pool threads started */
     bool tried;            /* fc_par_start has run */
 } pool = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER, NULL, 0, 0, 0, false };
@@ -336,6 +340,51 @@ static void fc_par_work(FcParJob *job) {
     }
 }
 
+/* How long a thread looks for what it waits for before it sleeps, in
+ * nanoseconds (ADR 0117 section 6.1). Waking a sleeping thread costs a
+ * system call and tens of microseconds, which programs that make many
+ * short calls one after another would pay at each one. */
+#define FC_PAR_SPIN_NS 50000
+
+static inline void fc_par_pause(void) {
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#endif
+}
+
+static i64 fc_par_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (i64)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+/* Whether a pool thread could find a new job: a hint. */
+static bool fc_par_published(unsigned long seen) {
+    return atomic_load_explicit(&pool.generation, memory_order_relaxed) != seen;
+}
+
+/* Whether the last pool thread has left the job: a hint. */
+static bool fc_par_left(unsigned long unused) {
+    (void)unused;
+    return atomic_load_explicit(&pool.busy, memory_order_relaxed) == 0;
+}
+
+/* Waits up to FC_PAR_SPIN_NS for `ready`, called and returning with the
+ * lock held but not holding it meanwhile. The caller then checks under
+ * the lock and sleeps if it must. With more threads than CPUs, spinning
+ * would only delay the thread waited for, so it returns at once. */
+static void fc_par_spin(bool (*ready)(unsigned long), unsigned long seen) {
+    if (ready(seen) || config.threads > config.cpus) return;
+    pthread_mutex_unlock(&pool.lock);
+    i64 end = fc_par_now() + FC_PAR_SPIN_NS;
+    do {
+        for (int i = 0; i < 32 && !ready(seen); i++) fc_par_pause();
+    } while (!ready(seen) && fc_par_now() < end);
+    pthread_mutex_lock(&pool.lock);
+}
+
 /* `arg` is the generation before the job the thread was started for. */
 /* A pool thread's alternate signal stack, for the stack guard: room for
  * the kernel's signal frame and the handler (runtime/src/stack.c). */
@@ -371,9 +420,17 @@ static void *fc_par_thread(void *arg) {
     }
     pthread_mutex_lock(&pool.lock);
     unsigned long seen = (unsigned long)(uintptr_t)arg;
+    /* When this thread left its last job, or 0; and whether the job after
+     * the one before came soon. Only then is the next worth spinning for:
+     * calls far apart would pay for spins that never find one (as ADR
+     * 0048 found for the event loop). */
+    i64 left = 0;
+    bool soon = false;
     for (;;) {
+        if (soon) fc_par_spin(fc_par_published, seen);
         while (pool.generation == seen) pthread_cond_wait(&pool.wake, &pool.lock);
         seen = pool.generation;
+        soon = left != 0 && fc_par_now() - left < 2 * FC_PAR_SPIN_NS;
         FcParJob *job = pool.job;
         if (!job) continue;
         /* A call with `threads: t` takes t - 1 pool threads besides the
@@ -384,6 +441,7 @@ static void *fc_par_thread(void *arg) {
         fc_par_work(job);
         pthread_mutex_lock(&pool.lock);
         if (--pool.busy == 0) pthread_cond_signal(&pool.idle);
+        left = fc_par_now();
     }
     return NULL;
 }
@@ -470,7 +528,8 @@ void fc_par_run(FcParJob *job) {
     pthread_mutex_unlock(&pool.lock);
     fc_par_work(job);
     pthread_mutex_lock(&pool.lock);
-    pool.job = NULL;
+    pool.job = NULL; /* no thread joins from here on */
+    fc_par_spin(fc_par_left, 0);
     while (pool.busy > 0) pthread_cond_wait(&pool.idle, &pool.lock);
     pthread_mutex_unlock(&pool.lock);
     atomic_store(&fc_par_job_notify, NULL);
