@@ -1,6 +1,7 @@
 # Threat model and trust base
 
-Status: current for v0.2.13 (2026-12-22). This page says what a Fastc
+Status: the promises are current for v0.3.3 (2026-12-30); numbers that name a
+version are from that version. This page says what a Fastc
 build promises, what it relies on to keep that promise, what it doesn't
 promise, and how the promise is tested. Report a break of it privately, as
 [SECURITY.md](../SECURITY.md) says.
@@ -139,7 +140,9 @@ section 1):
   arity check, std.http buffering and response header checks, misaligned
   packed reads, unbounded type sizes, `print` arguments evaluated twice, a
   formatted float cut short, and two panics on malformed input (the parser
-  and `uuid.parse_urn`). Each fix had its own review and full gate.
+  and `uuid.parse_urn`). Each fix had its own review and full gate. Later reviews led to the
+  security fixes in 0.3.2 and 0.3.3 ([changelog](../CHANGELOG.md)). No outside
+  firm has audited Fastc.
 
 ## 6. Compared with a proved toolchain
 

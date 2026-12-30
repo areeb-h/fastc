@@ -1,10 +1,37 @@
-# Security policy
+# Security
+
+Z27 is the new name of Fastc; until 0.4.0 the command and this repository keep
+the old one.
+
+> [!WARNING]
+> **Don't use Z27 in production yet.** It is experimental and no independent
+> firm has audited it. Don't trust it with people's data, money or a public
+> service.
+
+**Found a fault?** [Report it privately](https://github.com/areeb-h/fastc/security/advisories/new).
+Please don't open a public issue.
+
+## How secure is it, honestly?
+
+**What it's good at.** The compiler refuses, or the program stops at, reads and
+writes outside a value, use of freed memory, silent overflow, forgotten errors
+and data races. Values in `sql { }` never become part of the SQL text, and a
+`Secret` isn't printed unless you ask.
+
+**What stands against that.** The compiler is young. Its reasoning is tested,
+not proved, and it trusts GCC or Clang, the C library and Linux. The security
+reviews so far were done by AI agents that hadn't written the code. One audit
+in December 2026 found 12 problems, fixed in 0.2.13, and 0.3.2 and 0.3.3 fixed
+security faults too. Expect more to be found.
+
+The [threat model](docs/threat-model.md) lists every promise, what it rests on
+and how it's tested.
 
 ## Reporting a vulnerability
 
-Please report security problems privately, not in a public issue, pull
-request or discussion. Use GitHub's private vulnerability reporting:
-the **Security** tab of this repository, then **Report a vulnerability**.
+Use [GitHub's private form](https://github.com/areeb-h/fastc/security/advisories/new)
+(the **Security** tab, then **Report a vulnerability**), not a public issue,
+pull request or discussion.
 
 Include what you can of: the Fastc version (`fastc version`), the platform
 and C compiler, a minimal program or input that shows the problem, what you
@@ -14,8 +41,10 @@ advisory is published, crediting you unless you ask otherwise.
 
 ## Supported versions
 
-Fastc is pre-1.0. Security fixes go into the next release only; older
-releases are not patched. Use the latest release.
+| Version | Security fixes |
+|---|---|
+| The latest release (0.3.3) | Yes, in the next release |
+| Anything older | No: update |
 
 ## Scope
 

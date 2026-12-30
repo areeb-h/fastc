@@ -20,50 +20,51 @@
   <url><loc>https://z27.dev/docs/v0.3.3/language/collections.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/language/records.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/language/sum-types.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/language/errors.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/language/functions.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/language/errors.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/language/output.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/language/modules.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/language/generics.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/language/interfaces.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/language/tests.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/language/ownership.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/language/systems.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/language/generics.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/language/interfaces.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/language/type-clauses.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/language/sql.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/language/c-interop.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/language/views.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/language/output.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/language/systems.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/language/c-interop.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/guides/http.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/guides/json.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/guides/databases.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/guides/cli.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/guides/files.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/guides/logging.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/guides/auth.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/guides/databases.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/guides/files.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/guides/cli.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/guides/logging.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/guides/parallelism.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/guides/performance.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/guides/recipes.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/guides/docker.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/guides/performance.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/index.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/std/fs.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/std/process.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/std/io.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/std/json.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/http.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/html.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/action.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/std/json.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/std/sql.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/std/sqlite.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/std/postgres.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/std/fs.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/std/process.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/std/io.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/std/net.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/log.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/secret.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/auth.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/crypto.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/std/sql.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/std/sqlite.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/std/postgres.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/std/uuid.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/std/time.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/math.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/std/time.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/std/uuid.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/par.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/memory.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/std/net.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/builtins/str.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/builtins/int.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/builtins/float.html</loc></url>
@@ -72,14 +73,15 @@
   <url><loc>https://z27.dev/docs/v0.3.3/builtins/array.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/builtins/map.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/builtins/block.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/tools/agents.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/tools/cli.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/tools/diagnostics.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/tools/editors.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/tools/explain.html</loc></url>
-  <url><loc>https://z27.dev/docs/v0.3.3/tools/symbols-docs.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/tools/packages.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/tools/environment.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/tools/agents.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/tools/diagnostics.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/tools/symbols-docs.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/tools/explain.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/reference/security.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/reference/status.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/reference/grammar.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/reference/releases/index.html</loc></url>
