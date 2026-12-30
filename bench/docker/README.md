@@ -29,7 +29,11 @@ Memory in use, from `docker stats`, two CPUs and a limit of 128 MiB:
 Not measured: speed. The machine was busy, and musl's memory allocator can be
 slower than glibc's, so measure your own program before you choose.
 
+The Z27 programs are built in the image of [`docker/`](../../docker/README.md).
+Until it is on ghcr.io, make it yourself first:
+
 ```sh
-docker build -t hello-z27 bench/docker/z27
+docker build -f docker/Dockerfile -t z27 .
+docker build --build-arg Z27=z27 -t hello-z27 bench/docker/z27
 docker run --rm -p 8080:8080 hello-z27
 ```

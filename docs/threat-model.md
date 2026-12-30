@@ -95,6 +95,7 @@ Everything below is trusted: a bug in any of it can break the promise.
 | The C runtime (`runtime/`) and std's C (`std/*.c`) | Memory, strings, arrays, maps, output, HTTP, crypto, scheduling | About 1,600 runtime checks, native and under ASan and UBSan; the rules in [security guidelines](security-guidelines.md) section 3 |
 | GCC or Clang | Compile and optimize the C | Trusted; Fastc emits only defined C so the optimizer can't remove a check |
 | libc, libsqlite3, libpq and its TLS library | System libraries programs link | Trusted; their vulnerabilities belong to those projects |
+| GCC, musl and SQLite in the build image (`docker/`) | Build programs and become part of them | Trusted; the base image is pinned by digest, and a cure needs a new image and a new build |
 | The bundled SQLite (`crates/data/sqlite/`) | Schema checks in the compiler | Pinned source in the repository |
 | Linux | Processes, memory, sockets, timers | Trusted |
 | The release workflow and installer | Build and deliver the compiler | Checksums and GitHub build attestations ([SECURITY.md](../SECURITY.md)) |

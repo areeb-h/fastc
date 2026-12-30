@@ -1,0 +1,118 @@
+name: Build image
+# Publishes the image Z27 programs are built in (docker/README.md) to
+# ghcr.io, from the source of a release that is already out. Started by hand
+# on main only. Without `publish` it is a rehearsal: it builds the image,
+# builds and asks servers with it, and pushes nothing. That job can only read;
+# the one that publishes runs none of the image.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version of a published release, such as 0.3.3'
+        required: true
+        type: string
+      publish:
+        description: 'Push the image to ghcr.io'
+        required: false
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: image-publication
+  cancel-in-progress: false
+env:
+  IMAGE: ghcr.io/areeb-h/z27
+  VERSION: ${{ inputs.version }}
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: docker/publish-test.sh
+      - name: Take the release's source and today's recipe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a version: $VERSION"; exit 1; }
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" --jq .draft)" = false
+          recipe=$(git rev-parse HEAD)
+          git checkout -q "refs/tags/v$VERSION"
+          git checkout -q "$recipe" -- docker bench/docker
+      - name: Build the image
+        run: |
+          set -euo pipefail
+          docker build -f docker/Dockerfile -t "$IMAGE:$VERSION" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" .
+          test "$(docker run --rm "$IMAGE:$VERSION" fastc --version)" = "fastc $VERSION"
+      - name: Build two servers with it and ask them
+        run: |
+          set -euo pipefail
+          for name in z27 z27-sqlite; do
+            docker build --build-arg "Z27=$IMAGE:$VERSION" -t "hello-$name" "bench/docker/$name"
+          done
+          docker run -d --name plain --read-only --cap-drop ALL -p 8080:8080 hello-z27
+          docker run -d --name stored --read-only --cap-drop ALL -v todos:/data -p 8081:8080 hello-z27-sqlite
+          sleep 3
+          test "$(curl -fsS localhost:8080/hello/Ada)" = '{"message":"Hello, Ada!"}'
+          curl -fsS -X POST -H 'content-type: application/json' -d '{"title":"Tea"}' localhost:8081/todos
+          curl -fsS localhost:8081/todos | grep -q '"title":"Tea"'
+          docker stop plain stored
+          test "$(docker inspect plain stored --format '{{.State.ExitCode}}' | sort -u)" = 0
+      - name: Keep the image for publishing
+        if: inputs.publish
+        run: docker save "$IMAGE:$VERSION" | gzip > image.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.publish
+        with:
+          name: image
+          path: image.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+      - name: Push it under this run's name
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gunzip -c image.tar.gz | docker load
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          digest=$(docker/publish.sh build)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+      - name: Give it its version, then move latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          docker/publish.sh version
+          NEWEST=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name) docker/publish.sh latest
