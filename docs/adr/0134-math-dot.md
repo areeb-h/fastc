@@ -65,7 +65,8 @@ differ by a tenth or more. Billions of products a second, 4 threads, rows of
 | Intrinsics, AVX-512 VNNI | 173 | 40 |
 
 In a SmolLM2-360M program, whose weights then have one scale for each row
-in place of one for 64 weights, a prompt is read about 1.3 times as fast.
+in place of one for 64 weights, a short prompt is read about 1.45 times as
+fast (119 to 173 tokens a second), and one of 1,029 tokens 1.35 times.
 Writing, which is limited by memory, doesn't change measurably.
 
 ## Rejected
