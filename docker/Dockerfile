@@ -33,7 +33,8 @@ COPY --from=system / /
 COPY --from=build /fastc /usr/local/bin/fastc
 COPY docker/cc /usr/local/bin/cc
 ENV CC=/usr/local/bin/cc
-# What all programs share is compiled now, so that no build has to do it again.
+COPY LICENSE NOTICE docker/README.md /usr/share/licenses/z27/
+# An image that can't test and build a server isn't finished.
 COPY docker/first.fc /tmp/first/main.fc
-RUN cd /tmp/first && fastc test main.fc && fastc build main.fc -o first && rm -rf /tmp/first
+RUN cd /tmp/first && fastc test main.fc && fastc build main.fc -o first && rm -rf /tmp/first /root/.cache
 WORKDIR /app
