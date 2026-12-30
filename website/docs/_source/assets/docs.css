@@ -1,4 +1,4 @@
-@font-face{font-family:"Host Grotesk";font-weight:400 600;font-display:swap;src:url(/fonts/host-grotesk.woff2) format("woff2")}
+@font-face{font-family:"Geist";font-weight:400 600;font-display:swap;src:url(/fonts/geist.woff2) format("woff2")}
 @font-face{font-family:"JetBrains Mono";font-weight:400 500;font-display:swap;src:url(/fonts/jetbrains-mono.woff2) format("woff2")}
 /* Fastc documentation. Colours are the main site's tokens (website/site.css):
  * the page follows the reader's light or dark setting, or the theme button's
@@ -18,7 +18,7 @@
   --purple:#d3b4e6;--purple-line:rgb(198 161 217/.32);--purple-dim:rgb(198 161 217/.08);
   --head-bg:rgb(5 13 36/.97);
   --shadow:0 24px 60px -24px rgb(0 0 0/.85);
-  --sans:"Host Grotesk",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
   --head-h:112px;--side-w:264px;--toc-w:248px;
 }
@@ -278,7 +278,7 @@ details.recipe-src summary{cursor:pointer;color:var(--accent-text);padding:8px 0
 .fh{background:#0047ab;color:#fff}
 .fh>div,.front .doc,.front .doc-foot{max-width:1480px;margin:0 auto;padding-inline:28px}
 .fh>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,520px);gap:40px clamp(32px,6vw,110px);align-items:center;padding-block:clamp(44px,6vw,84px)}
-.fh h1{margin:0;font-size:clamp(46px,6.4vw,92px);line-height:.96;letter-spacing:-.05em;font-weight:600}
+.fh h1{margin:0;font-size:clamp(46px,6.4vw,92px);line-height:.96;letter-spacing:-.04em;font-weight:600}
 .fh p{margin:22px 0 28px;font-size:20px;line-height:1.5;color:#dbe8ff;max-width:33em}
 .fh .big{display:flex;align-items:center;gap:14px;width:100%;max-width:560px;height:64px;padding:0 18px 0 24px;border:0;border-radius:99px;background:#fff;color:#46527a;font-size:18px;text-align:left}
 .fh .big svg{width:22px;height:22px;color:#0047ab}.fh .big span{flex:1}.fh .big kbd{background:#e6eeff;color:#46527a}
@@ -329,5 +329,5 @@ details.recipe-src summary{cursor:pointer;color:var(--accent-text);padding:8px 0
 @media print{.dh,.sidebar,.toc,.pager,.search,.code-head button,.code-head .dl{display:none!important}.layout{display:block}.code pre{white-space:pre-wrap}}
 
 /* The mark: a Z of bits, whose top and bottom rows are 27 in binary. */
-.lk{display:inline-flex;align-items:center;gap:10px}.bt{width:30px;height:30px}.lg{width:auto;height:19px}
+.lk{display:inline-flex;align-items:center;gap:6px}.bt{width:30px;height:30px}.lg{width:auto;height:19px}
 .lg path{fill:light-dark(#08122f,#fff)}.bt .on{fill:light-dark(#0047ab,#eef4ff)}.bt .zero{fill:light-dark(#7fb0ff,#4b86ea)}

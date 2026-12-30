@@ -191,7 +191,7 @@ then run `fastc test app.fc` and `fastc run app.fc` to verify behavior.
 
 Fastc is **experimental** and under active development (`42 of 72` language features are **Preview**; `26` features and `19 of 21` std modules are **Experimental**; nothing is `Stable` yet). The shipped compiler is written in Rust; self-hosting is an active research track ([ADR 0071](docs/adr/0071-self-hosting.md)) verified in CI under `compiler/`.
 
-Verified on every commit with **506 golden test programs** (including release AddressSanitizer), **955 Rust compiler tests**, **26 tested recipes**, **128 ADRs**, and both **x86-64** and **AArch64** CI gates.
+Verified on every commit with **512 golden test programs** (including release AddressSanitizer), **965 Rust compiler tests**, **26 tested recipes**, **131 ADRs**, and both **x86-64** and **AArch64** CI gates.
 
 Contributions, reproducible benchmarks, and bug reports are welcome: [Open an issue](https://github.com/areeb-h/fastc/issues).
 

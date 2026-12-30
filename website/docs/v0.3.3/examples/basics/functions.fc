@@ -1,23 +1,16 @@
-# A block body ends with its value; `= expr` is a one-line body.
-fn area(w: int, h: int) -> int {
-    a = w * h
-    a
-}
+# `= …` is a body of one expression, and `match` is an expression too.
+fn area(w: int, h: int) -> int = w * h
 
-fn perimeter(w: int, h: int) -> int = 2 * (w + h)
+fn shape(w: int, h: int) -> str = if w == h then "square" else "rectangle"
 
-fn describe(w: int, h: int) -> str {
-    if w == h {
-        return "square"
-    }
-    "rectangle"
-}
-
-fn report(w: int, h: int) {
-    print("{describe(w, h)}: area {area(w, h)}, perimeter {perimeter(w, h)}")
+# A body in braces ends with its value.
+fn diagonal(w: int, h: int) -> float {
+    sum = w * w + h * h
+    sum.to_float().sqrt()
 }
 
 fn main() {
-    report(3, 4)
-    report(5, 5)
+    for (w, h) in [(3, 4), (5, 5)] {
+        print("{w} by {h}: a {shape(w, h)} of {area(w, h)}, {diagonal(w, h):.2} across")
+    }
 }

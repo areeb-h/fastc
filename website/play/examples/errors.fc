@@ -1,24 +1,29 @@
-type Bad = Short(by: int) | Nothing
+type Trouble = Broke(short: int) | Free | Unknown(coffee: str)
 
-fn pay(has: int, n: int) -> int fails Bad {
-    match n {
-        0 => fail Nothing
-        _ if n > has => fail Short(n - has)
-        _ => has - n
-    }
+fn price(coffee: str) -> int fails Trouble = match coffee {
+    "espresso" => 250
+    "flat white" => 420
+    "water" => fail Free
+    _ => fail Unknown(coffee)
 }
 
-fn why(f: Bad) -> str = match f {
-    Short(by) => "{by} cents short"
-    Nothing => "nothing to pay"
+fn buy(purse: int, coffee: str) -> int fails Trouble = match price(coffee)? {
+    cost if cost > purse => fail Broke(cost - purse)
+    cost => purse - cost
 }
 
-fn receipt(has: int, n: int) -> str {
-    left = pay(has, n) catch f => return why(f)
-    "{left} cents left"
+fn say(t: Trouble) -> str = match t {
+    Broke(short) => "you're {short} short"
+    Free => "it's on the house"
+    Unknown(coffee) => "we don't make {coffee}"
 }
 
 fn main() {
-    print(receipt(5_000, 1_200))
-    print(receipt(5_000, 6_200))
+    for coffee in ["espresso", "flat white", "water", "tea"] {
+        left = buy(300, coffee) catch t {
+            print("{coffee}: {say(t)}")
+            continue
+        }
+        print("{coffee}: enjoy, {left} left")
+    }
 }

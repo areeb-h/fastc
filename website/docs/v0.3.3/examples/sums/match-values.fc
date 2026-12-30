@@ -1,15 +1,12 @@
 type Shape = Circle(r: int) | Square(side: int) | Dot
 
-fn label(s: Shape) -> str {
-    # a block arm gives its last line
-    match s {
-        Circle(r) => {
-            d = r * 2
-            "circle across {d}"
-        }
-        Square(side) => "square of {side}"
-        Dot => "dot"
+fn label(s: Shape) -> str = match s {
+    Circle(r) => {                     # a block arm gives its last line
+        d = r * 2
+        "circle across {d}"
     }
+    Square(side) => "square of {side}"
+    Dot => "dot"
 }
 
 fn first_big(xs: [int]) -> int {

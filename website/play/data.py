@@ -15,12 +15,29 @@ HERE = pathlib.Path(__file__).resolve().parent
 SITE = HERE.parent
 PLAY = HERE / "target/release/play"
 # For each example: what the button says, the text it replaces, and with what.
-BREAKS = {'errors':[["Forget the error",' catch f => return why(f)',''],["Forget a case",'    Nothing => "nothing to pay"\n',''],["Mix text and number",'"{left} cents left"','left + " cents left"']],
-'web':[["Forget the missing book",' catch fail Gone(id)',''],["Ask for a wrong type",'status == 200','status == "200"'],["Expect the wrong answer",'status == 404','status == 500']],
-'money':[["Add half a cent",'= 149.95d','= 149.955d'],["Don’t say how to round",'scale: 2, mode: HalfEven','']],
-'lists':[["Forget mut",'mut totals','totals'],["Misspell a field",'it.cents','it.cent']],
-'fizz':[["Forget the rest",'    _ => "{n}"\n',''],["Expect the wrong answer",'== "FizzBuzz"','== "Fizz"']]}
-TITLES = {"errors": "Errors", "web": "Web service", "money": "Money", "lists": "Lists", "fizz": "Tests"}
+BREAKS = {
+    "errors": [
+        ["Forget the error", ' catch t {\n            print("{coffee}: {say(t)}")\n            continue\n        }', ""],
+        ["Forget a case", '    Free => "it\'s on the house"\n', ""],
+        ["Misspell a name", "say(t)", "sya(t)"],
+    ],
+    "sort": [
+        ["Forget that numbers repeat", "sorted.append(xs.filter(it == pivot))", "sorted.push(pivot)"],
+        ["Forget mut", "mut sorted", "sorted"],
+    ],
+    "web": [
+        ["Forget the lost planet", " catch fail Lost(name)", ""],
+        ["Ask for a wrong type", "status == 200", 'status == "200"'],
+        ["Expect the wrong answer", "status == 404", "status == 500"],
+    ],
+    "money": [
+        ["Lose a cent", "    shares[0] = (bill - each * (people - 1)).fit(9, 2)\n", "    shares[0] = each\n"],
+        ["Don’t say how to round", "dinner * 0.125d).round(scale: 2, mode: HalfEven)", "dinner * 0.125d).round()"],
+    ],
+    "lists": [["Misspell a field", "-s.plays", "-s.play"], ["Forget mut", "mut fans", "fans"]],
+    "life": [["Lose the edges", "[(y + dy) % size]", "[y + dy]"], ["Forget what comes back", "    born\n}", "}"]],
+}
+TITLES = {"errors": "Errors", "sort": "Tests", "web": "Web service", "money": "Money", "lists": "Lists", "life": "Game of Life"}
 
 
 def play(text: str) -> dict:
@@ -41,7 +58,7 @@ def main() -> None:
             broken = text.replace(old, new, 1)
             saved[broken] = play(broken)
             r = saved[broken]
-            assert not r["ok"] or any("panic" in t for t in r["tests"]), (name, label)
+            assert not r["ok"] or "panic" in r["run"] or any("panic" in t for t in r["tests"]), (name, label)
         examples.append({"id": name, "t": TITLES[name], "code": text, "breaks": breaks})
     for r in saved.values():
         r.pop("tidy", None)

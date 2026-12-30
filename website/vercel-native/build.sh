@@ -11,20 +11,11 @@
 set -Eeuo pipefail
 trap 'echo "Fastc lab build failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 export PATH="$HOME/.cargo/bin:$PATH"
-if ! command -v cargo >/dev/null; then
- curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-fi
 root="$(cd ../.. && pwd)"
-cargo build --manifest-path "$root/Cargo.toml" --release --locked
-fastc="$root/target/release/fastc"
-rm -rf native public .fastc
-mkdir -p native public .fastc
-"$fastc" build probe.fc -o native/probe
-test "$(native/probe)" = "Fastc native execution"
-cp ../index.html ../brand.html ../versions.html ../site.css ../site.js ../home.css ../home.js ../home-data.js ../brand.js public/
-cp -R ../fonts public/fonts
-# The home page's live editor: the compiler's checker as WebAssembly, built
-# from website/play with a pinned Rust when the machine has none.
+rm -rf .fastc
+mkdir -p .fastc
+# Rust with the WebAssembly target the home page's editor needs: a pinned one
+# when the machine has none.
 if ! { command -v rustup >/dev/null && rustup target add wasm32-unknown-unknown; }; then
  curl -fsSLo .fastc/rustup-init https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
  echo '20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  .fastc/rustup-init' | sha256sum -c -
@@ -33,9 +24,18 @@ if ! { command -v rustup >/dev/null && rustup target add wasm32-unknown-unknown;
  .fastc/rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.97.0 --target wasm32-unknown-unknown
  export PATH="$CARGO_HOME/bin:$PATH"
 fi
+cargo build --manifest-path "$root/Cargo.toml" --release --locked
+fastc="$root/target/release/fastc"
+rm -rf native public
+mkdir -p native public
+"$fastc" build probe.fc -o native/probe
+test "$(native/probe)" = "Fastc native execution"
+cp ../index.html ../brand.html ../versions.html ../site.css ../site.js ../home.css ../home.js ../home-data.js ../brand.js public/
+cp -R ../fonts public/fonts
+# The home page's live editor: the compiler's checker as WebAssembly.
 (cd ../play && CARGO_TARGET_DIR="$OLDPWD/.fastc/play" cargo build --quiet --locked --profile web --lib --target wasm32-unknown-unknown)
 cp .fastc/play/wasm32-unknown-unknown/web/fastc_play.wasm public/fastc-play.wasm
-for page in index.html brand.html versions.html site.css site.js home.css home.js home-data.js brand.js fastc-play.wasm fonts/host-grotesk.woff2; do
+for page in index.html brand.html versions.html site.css site.js home.css home.js home-data.js brand.js fastc-play.wasm fonts/geist.woff2; do
  test -s "public/$page"
 done
 # Use fingerprinted filenames, not query strings, for immutable caching.
@@ -86,6 +86,13 @@ rm -rf public/docs/_source
 for page in index.html latest/index.html versions.json v0.3.3/index.html v0.3.3/search-index.js next/index.html next/search-index.js; do
  test -s "public/docs/$page"
 done
+# Every page the home page's search opens is there.
+python3 - <<'PY'
+import json, pathlib, sys
+data = json.loads(pathlib.Path('../home-data.js').read_text().split('const DATA=', 1)[1].rstrip().rstrip(';'))
+gone = [u for u, *_ in data['docs'] if not pathlib.Path(f'public/docs/v0.3.3/{u}.html').is_file()]
+sys.exit(f'the search opens pages that are not there: {gone}' if gone or not data['docs'] else 0)
+PY
 
 # Styles: views -> class inventory -> Tailwind; ordinary CSS stays separate.
 "$fastc" ui classes views.fc -o .fastc/classes.txt

@@ -6,7 +6,7 @@ interface Shape {
 type Circle(r: float)
 type Square(side: float)
 
-fn area(c: Circle) -> float = 3.0 * c.r * c.r
+fn area(c: Circle) -> float = 3.14159 * c.r * c.r
 fn name(c: Circle) -> str = "circle"
 fn area(s: Square) -> float = s.side * s.side
 fn name(s: Square) -> str = "square"

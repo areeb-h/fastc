@@ -1,20 +1,19 @@
-type Sale(shop: str, cents: int)
+type Song(title: str, by: str, plays: int)
 
 fn main() {
-    sales = [
-        Sale("North", 1200),
-        Sale("South", 800),
-        Sale("North", 450),
+    songs = [
+        Song("Windowlicker", "Aphex Twin", 912),
+        Song("Teardrop", "Massive Attack", 2_481),
+        Song("Xtal", "Aphex Twin", 1_377),
+        Song("Angel", "Massive Attack", 1_050),
     ]
-    north = sales.filter(it.shop == "North")
-    print("North:", north.map(it.cents).sum())
+    top = songs.sort_by(s => -s.plays).take(3)
+    for (i, s) in top.enumerate() {
+        bar = "█".repeat(s.plays // 150)
+        print("{i + 1} {s.title:<13}{bar} {s.plays}")
+    }
 
-    mut totals: {str: int} = {}
-    for s in sales {
-        so_far = totals.get(s.shop) catch 0
-        totals[s.shop] = so_far + s.cents
-    }
-    for (shop, cents) in totals.pairs() {
-        print("{shop:<8}{cents:>6}")
-    }
+    mut fans: {str: int} = {}
+    for s in songs { fans[s.by] = (fans.get(s.by) catch 0) + s.plays }
+    print(fans)
 }

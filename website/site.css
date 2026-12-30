@@ -1,4 +1,4 @@
-@font-face{font-family:"Host Grotesk";font-weight:400 600;font-display:swap;src:url(fonts/host-grotesk.woff2) format("woff2")}
+@font-face{font-family:"Geist";font-weight:400 600;font-display:swap;src:url(fonts/geist.woff2) format("woff2")}
 @font-face{font-family:"JetBrains Mono";font-weight:400 500;font-display:swap;src:url(fonts/jetbrains-mono.woff2) format("woff2")}
 /* Shared styles for the Fastc site: index.html and versions.html.
  *
@@ -20,7 +20,7 @@
   --warn:#e8c37c;--warn-line:rgb(232 195 124/.3);--warn-dim:rgb(232 195 124/.08);
   --head-bg:rgb(5 13 36/.97);--head-solid:#050d24;
   --shadow:0 24px 60px -30px rgb(0 0 0/.8);
-  --sans:"Host Grotesk",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
   --wrap:1160px;--radius:14px;
   --ease:cubic-bezier(.2,.7,.2,1);
@@ -88,7 +88,7 @@ p code,li>code,h3 code,dd code,td code,.feature p code,q code,.note code{color:v
 .site-head{position:sticky;top:0;z-index:30;background:var(--head-bg);border-bottom:1px solid transparent;transition:border-color .25s}
 .site-head.scrolled{border-bottom-color:var(--line)}
 .head-row{display:flex;align-items:center;gap:28px;height:64px}
-.brand{display:inline-flex;align-items:center;font-size:22px;font-weight:800;letter-spacing:-.06em;text-decoration:none;line-height:1}
+.brand{display:inline-flex;align-items:center;font-size:22px;font-weight:800;letter-spacing:-.045em;text-decoration:none;line-height:1}
 .brand span{color:var(--accent-text)}
 .brand-tag{margin-left:10px;font:500 11px/1 var(--mono);letter-spacing:.02em;color:var(--faint);padding:4px 7px;border:1px solid var(--line-strong);border-radius:6px}
 .nav{display:flex;gap:2px;margin-right:auto}
@@ -116,7 +116,7 @@ p code,li>code,h3 code,dd code,td code,.feature p code,q code,.note code{color:v
 
 /* ---------- Type ---------- */
 h1,h2,h3{margin:0;font-weight:700;color:var(--ink)}
-h1{font-size:clamp(38px,5.6vw,72px);line-height:1.02;letter-spacing:-.05em}
+h1{font-size:clamp(38px,5.6vw,72px);line-height:1.02;letter-spacing:-.04em}
 h2{font-size:clamp(30px,3.8vw,46px);line-height:1.06;letter-spacing:-.04em}
 h3{font-size:17px;letter-spacing:-.012em;line-height:1.35}
 .grad{color:var(--accent-text)}
@@ -186,7 +186,7 @@ pre.numbered .ln::before{content:counter(ln);display:inline-block;width:1.6em;ma
 .proof>div{position:relative;display:flex;flex-direction:column;padding:26px 26px 22px}
 .proof>div::before{content:"";position:absolute;left:26px;top:-1px;width:28px;height:2px;border-radius:2px;background:var(--accent-text)}
 .proof>div+div{border-left:1px solid var(--line)}
-.proof strong{display:block;font-size:clamp(30px,3.2vw,40px);line-height:1;letter-spacing:-.05em;font-weight:700;font-variant-numeric:tabular-nums}
+.proof strong{display:block;font-size:clamp(30px,3.2vw,40px);line-height:1;letter-spacing:-.04em;font-weight:700;font-variant-numeric:tabular-nums}
 .proof strong small{font-size:.5em;letter-spacing:-.02em;color:var(--muted);margin-left:4px;font-weight:600}
 .proof p{margin-top:10px;font-size:14px;line-height:1.45;flex:1}
 .proof .src{margin-top:14px}
@@ -311,7 +311,7 @@ abbr[title],dfn[title]{text-decoration:underline dotted;text-underline-offset:3p
 .ai-res b{font-size:15px;color:var(--ink)}
 .ai-res small{font-size:13px;line-height:1.5;color:var(--muted)}
 .agent-facts{position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:44px;padding-top:32px;border-top:1px solid var(--line)}
-.agent-facts strong{display:block;font-size:30px;letter-spacing:-.045em;line-height:1.05;font-variant-numeric:tabular-nums}
+.agent-facts strong{display:block;font-size:30px;letter-spacing:-.035em;line-height:1.05;font-variant-numeric:tabular-nums}
 .agent-facts p{margin-top:8px;font-size:14px}
 .agent-facts .src{margin-top:8px}
 .agent-band .note{position:relative;margin-top:26px}
@@ -378,7 +378,7 @@ td.wrap-cell{white-space:normal;min-width:200px}
 .big-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
 .big-stats div{padding-top:14px;border-top:1px solid var(--line-strong)}
 .big-stats div:first-child{border-top-color:var(--accent-text)}
-.big-stats strong{display:block;font-size:clamp(26px,2.6vw,32px);letter-spacing:-.045em;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.big-stats strong{display:block;font-size:clamp(26px,2.6vw,32px);letter-spacing:-.035em;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
 .big-stats p{margin-top:10px;font-size:13.5px;line-height:1.45}
 .build-times{display:flex;gap:48px;margin-top:28px;padding-top:22px;border-top:1px solid var(--line)}
 .build-times strong{font-size:24px;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
@@ -562,7 +562,7 @@ footer{margin-top:110px;border-top:1px solid var(--line);background:var(--surfac
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .stats div{padding-top:14px;border-top:1px solid var(--line-strong)}
 .stats div:first-child{border-top-color:var(--accent-text)}
-.stats strong{display:block;font-size:30px;line-height:1;letter-spacing:-.045em;font-variant-numeric:tabular-nums}
+.stats strong{display:block;font-size:30px;line-height:1;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
 .stats strong small{font-size:.5em;margin-left:3px;color:var(--muted);letter-spacing:0}
 .stats p{margin-top:8px;font-size:13.5px;line-height:1.45}
 .stats p span{display:block;color:var(--faint)}
@@ -725,7 +725,7 @@ code,pre,pre *,.cmd,.copy,.tab,.window-title,.ex-code,.ex-code *,.prompt-card q{
 }
 
 /* The mark: a Z of bits, whose top and bottom rows are 27 in binary. */
-.lk{display:inline-flex;align-items:center;gap:10px}.bt{width:30px;height:30px}.lg{width:auto;height:19px}
+.lk{display:inline-flex;align-items:center;gap:6px}.bt{width:30px;height:30px}.lg{width:auto;height:19px}
 .lg path{fill:light-dark(#08122f,#fff)}.bt .on{fill:light-dark(#0047ab,#eef4ff)}.bt .zero{fill:light-dark(#7fb0ff,#4b86ea)}
 
 /* Labels are words, not stamps: a coloured bit and plain type. */

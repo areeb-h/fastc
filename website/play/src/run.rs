@@ -18,6 +18,19 @@ enum St<'a> { F(usize), I(i64, bool), K(V<'a>) }
 
 pub struct Run<'a> { pub p: &'a HProgram, pub out: String, pub fuel: u64, pub line: usize, depth: u32, scratch: Vec<V<'a>>, pub gen_: Gen, pub err: String }
 
+/// The most text one value may hold, and the most items one list may, on the
+/// page: doubling either must end before the tab's memory does.
+const TEXT: usize = 1 << 20;
+const ITEMS: usize = 2_000_000;
+/// The most output the page shows, and the most of a panic or a test's input.
+const OUTPUT: usize = 200_000;
+pub const MESSAGE: usize = 4_000;
+/// `t`, cut to at most `most` bytes, with a mark when it was longer.
+pub fn short(mut t: String, most: usize) -> String {
+    if t.len() > most { let mut at = most; while !t.is_char_boundary(at) { at -= 1; } t.truncate(at); t.push('…'); }
+    t
+}
+
 fn stop<'a, T>(what: impl Into<String>) -> R<'a, T> { Err(Flow::Stop(what.into())) }
 fn panic<'a, T>(what: impl Into<String>) -> R<'a, T> { Err(Flow::Panic(what.into())) }
 fn s<'a>(t: impl Into<String>) -> V<'a> { V::S(Rc::new(t.into())) }
@@ -153,6 +166,8 @@ impl<'a> Run<'a> {
     pub fn new(p: &'a HProgram) -> Self { Run { p, out: String::new(), fuel: 20_000_000, line: 0, depth: 0, scratch: Vec::new(), gen_: Gen::default(), err: String::new() } }
 
     pub fn show(&self, v: &V<'a>, prec: Option<u32>, repr: bool, o: &mut String) {
+        // Whoever asked refuses a text this long; writing more of it is a waste.
+        if o.len() > TEXT { return; }
         let many = |a: &[V<'a>], o: &mut String| for (i, x) in a.iter().enumerate() { if i > 0 { o.push_str(", "); } self.show(x, prec, true, o); };
         match v {
             V::Unit => {}
@@ -317,7 +332,7 @@ impl<'a> Run<'a> {
     }
     fn pieces(&mut self, ps: &'a [HPiece], fr: &mut Vec<V<'a>>) -> R<'a, String> {
         let mut o = String::new();
-        for p in ps { match p { HPiece::Lit(t) => o.push_str(t), HPiece::Hole(e, f) => { let v = self.expr(e, fr)?; self.hole(&v, f.as_ref(), &mut o); } } }
+        for p in ps { match p { HPiece::Lit(t) => o.push_str(t), HPiece::Hole(e, f) => { let v = self.expr(e, fr)?; self.hole(&v, f.as_ref(), &mut o); } } if o.len() > TEXT { return stop("text this long"); } }
         Ok(o)
     }
     fn pat(&self, p: &'a HPat, v: &V<'a>, ty: Option<&'a Ty>, fr: &mut Vec<V<'a>>) -> bool {
@@ -381,10 +396,10 @@ impl<'a> Run<'a> {
             H::Builtin(b, xs) => self.builtin(*b, xs, &e.ty, fr)?,
             H::Push(p, x) => {
                 let st = self.steps(p, fr)?; let v = self.expr(x, fr)?;
-                match (self.at(p, &st, fr, None)?, v) { (V::A(a), v) => Rc::make_mut(a).push(v), (V::S(a), V::S(b)) => { if a.len() > 4_000_000 { return stop("text this long"); } Rc::make_mut(a).push_str(&b) } _ => return stop("this kind of change") }
+                match (self.at(p, &st, fr, None)?, v) { (V::A(a), v) => Rc::make_mut(a).push(v), (V::S(a), V::S(b)) => { if a.len() > TEXT { return stop("text this long"); } Rc::make_mut(a).push_str(&b) } _ => return stop("this kind of change") }
                 V::Unit
             }
-            H::Append(p, x) => { let st = self.steps(p, fr)?; let v = self.expr(x, fr)?; let V::A(a) = self.at(p, &st, fr, None)? else { return stop("this kind of change") }; Rc::make_mut(a).extend(v.list().iter().cloned()); V::Unit }
+            H::Append(p, x) => { let st = self.steps(p, fr)?; let v = self.expr(x, fr)?; let V::A(a) = self.at(p, &st, fr, None)? else { return stop("this kind of change") }; if a.len() + v.list().len() > ITEMS { return stop("a list this long"); } Rc::make_mut(a).extend(v.list().iter().cloned()); V::Unit }
             H::Pop(p) => { let st = self.steps(p, fr)?; let V::A(a) = self.at(p, &st, fr, None)? else { return stop("this kind of change") }; opt(Rc::make_mut(a).pop()) }
             H::Truncate(p, n) => { let st = self.steps(p, fr)?; let n = self.expr(n, fr)?.int(); if n < 0 { return panic(format!("truncate() to a negative count")); } let V::A(a) = self.at(p, &st, fr, None)? else { return stop("this kind of change") }; Rc::make_mut(a).truncate(n as usize); V::Unit }
             H::Sort(p, range) => {
@@ -479,7 +494,7 @@ impl<'a> Run<'a> {
                 let mut o = String::new();
                 for (i, v) in a.iter().enumerate() { if i > 0 { o.push(' '); } self.show(v, None, false, &mut o); }
                 o.push('\n');
-                if to == Out::Stderr { self.err.push_str(&o); } else { self.out.push_str(&o); if self.out.len() > 200_000 { return stop("a program that prints this much"); } }
+                if to == Out::Stderr { if self.err.len() <= TEXT { self.err.push_str(&o); } } else { self.out.push_str(&o); if self.out.len() > OUTPUT { self.out = short(std::mem::take(&mut self.out), OUTPUT); return stop("a program that prints this much"); } }
                 V::Unit
             }
             Builtin::Panic => return panic(a[0].str().to_string()),
@@ -507,8 +522,9 @@ impl<'a> Run<'a> {
             }
             Builtin::Enumerate => arr(a[0].list().iter().enumerate().map(|(i, x)| V::T(Rc::new(vec![V::Int(i as i64), x.clone()]))).collect()),
             Builtin::Take => { let n = a[1].int(); if n < 0 { return panic(format!("take({n}): the count can't be negative")); } let l = a[0].list(); arr(l[..l.len().min(n as usize)].to_vec()) }
+            Builtin::Flatten if a[0].list().iter().map(|x| x.list().len()).sum::<usize>() > ITEMS => return stop("a list this long"),
             Builtin::Flatten => arr(a[0].list().iter().flat_map(|x| x.list().to_vec()).collect()),
-            Builtin::ArrayRepeat => { let n = a[1].int(); if n < 0 { return panic(format!("repeat({n}): the count can't be negative")); } if (n as usize).saturating_mul(a[0].list().len()) > 2_000_000 { return stop("a list this long"); } arr((0..n).flat_map(|_| a[0].list().iter().cloned()).collect()) }
+            Builtin::ArrayRepeat => { let n = a[1].int(); if n < 0 { return panic(format!("repeat({n}): the count can't be negative")); } if (n as usize).saturating_mul(a[0].list().len()) > ITEMS { return stop("a list this long"); } arr((0..n).flat_map(|_| a[0].list().iter().cloned()).collect()) }
             Builtin::ArraySlice | Builtin::ArraySliceFrom => {
                 let l = a[0].list(); let lo = a[1].int(); let hi = a.get(2).map_or(l.len() as i64, |v| v.int());
                 if lo < 0 || hi < lo || hi as usize > l.len() { return panic(format!("slice {lo}..{hi} out of bounds (count {})", l.len())); }
@@ -584,8 +600,9 @@ impl<'a> Run<'a> {
             Lines => arr(t.lines().map(s).collect()), Words => arr(t.split(space).filter(|w| !w.is_empty()).map(s).collect()), Chars => arr(t.chars().map(|c| s(c.to_string())).collect()),
             Trim => s(t.trim_matches(space)), TrimStart => s(t.trim_start_matches(space)), TrimEnd => s(t.trim_end_matches(space)),
             Lower => s(t.to_lowercase()), Upper => s(t.to_uppercase()), AsciiLower => s(t.to_ascii_lowercase()), AsciiUpper => s(t.to_ascii_uppercase()),
-            Replace if u.is_empty() => return panic("replace needs text to look for, not an empty string"), Replace => s(t.replace(u, a[2].str())),
-            Repeat => { let k = n(1); if k < 0 { return panic(format!("repeat count {k} is negative")); } if (k as usize).saturating_mul(t.len()) > 4_000_000 { return stop("text this long"); } s(t.repeat(k as usize)) }
+            Replace if u.is_empty() => return panic("replace needs text to look for, not an empty string"), Replace => { let to = a[2].str(); if t.len() + t.matches(u).count().saturating_mul(to.len()) > TEXT { return stop("text this long"); } s(t.replace(u, to)) }
+            Repeat => { let k = n(1); if k < 0 { return panic(format!("repeat count {k} is negative")); } if (k as usize).saturating_mul(t.len()) > TEXT { return stop("text this long"); } s(t.repeat(k as usize)) }
+            Join if a[0].list().iter().map(|x| x.str().len() + u.len()).sum::<usize>() > TEXT => return stop("text this long"),
             Join => s(a[0].list().iter().map(|x| x.str()).collect::<Vec<_>>().join(u)),
             Bytes => bytes(t),
             ToInt => opt(if t.strip_prefix(['+', '-']).unwrap_or(t).bytes().all(|b| b.is_ascii_digit()) { t.parse().ok().map(V::Int) } else { None }),

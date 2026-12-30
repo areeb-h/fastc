@@ -1,24 +1,14 @@
 type BadPrice(text: str)
 
 fn parse_cents(text: str) -> int fails BadPrice {
-    parts = text.split(".")
-    if parts.count() > 2 or parts[0] == "" {
-        fail BadPrice(text: text)
-    }
-    whole = parts[0].to_int() catch fail BadPrice(text: text)
-    if parts.count() == 1 {
-        return whole * 100
-    }
-    frac = parts[1].to_int() catch fail BadPrice(text: text)
-    if parts[1].count() != 2 {
-        fail BadPrice(text: text)
-    }
-    whole * 100 + frac
+    (whole, frac) = text.split_once(".") catch (text, "00")
+    if frac.count() != 2 { fail BadPrice(text) }
+    euros = whole.to_int() catch fail BadPrice(text)
+    cents = frac.to_int() catch fail BadPrice(text)
+    euros * 100 + cents
 }
 
-fn main() {
-    print(parse_cents("12.34") catch -1)
-}
+fn main() = print(parse_cents("12.34") catch -1)
 
 test "whole and fractional prices" {
     assert parse_cents("12.34")? == 1234

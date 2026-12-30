@@ -5,7 +5,7 @@ use fastc_syntax::{diag::{json_str, Diagnostic}, module_loader::{self, LoadError
 use std::path::Path;
 pub mod generate;
 pub mod run;
-use run::{Flow, Run};
+use run::{short, Flow, Run, MESSAGE};
 
 const LIMITS: LoadLimits = LoadLimits { graph: fastc_syntax::module_graph::GraphLimits { nodes: 64, edges: 512, depth: 32 }, source_bytes: 8 << 20 };
 
@@ -52,9 +52,9 @@ pub fn play(source: &str, execute: bool) -> String {
     let mut ran = String::new();
     if execute {
         let mut r = Run::new(&p);
-        let end = |r: &Run, e: Flow, name: &str| match e { Flow::Panic(m) => format!("\"panic\":{},\"line\":{}", json_str(&m), r.line), Flow::Stop(m) => format!("\"stop\":{}", json_str(&m)),
+        let end = |r: &Run, e: Flow, name: &str| match e { Flow::Panic(m) => format!("\"panic\":{},\"line\":{}", json_str(&short(m, MESSAGE)), r.line), Flow::Stop(m) => format!("\"stop\":{}", json_str(&m)),
             Flow::Raise(v) => { let mut t = String::new(); r.show(&v, None, false, &mut t);
-                if let Some(n) = hidden(&p, name, &v) { t = format!("a value of type {n}, which can't be shown"); } format!("\"panic\":{},\"line\":{}", json_str(&t), r.line) } _ => "\"stop\":\"this program\"".into() };
+                if let Some(n) = hidden(&p, name, &v) { t = format!("a value of type {n}, which can't be shown"); } format!("\"panic\":{},\"line\":{}", json_str(&short(t, MESSAGE)), r.line) } _ => "\"stop\":\"this program\"".into() };
         let main = r.call(p.main, Vec::new());
         let text = std::mem::take(&mut r.out);
         let how = match main { Ok(_) => "\"done\":true".to_string(), Err(e) => end(&r, e, &p.fns[p.main].name) };
@@ -67,7 +67,7 @@ pub fn play(source: &str, execute: bool) -> String {
             let mut input = String::new();
             if let (Err(Flow::Panic(_) | Flow::Raise(_)), Some(at)) = (&e, t.gen_.started) {
                 let (again, e) = once(Some(at));
-                if let (Err(Flow::Panic(_) | Flow::Raise(_)), Some(a)) = (e, again.err.lines().find_map(|l| l.strip_prefix("input: "))) { input = format!(",\"input\":{},\"after\":{}", json_str(a), at + 1); }
+                if let (Err(Flow::Panic(_) | Flow::Raise(_)), Some(a)) = (e, again.err.lines().find_map(|l| l.strip_prefix("input: "))) { input = format!(",\"input\":{},\"after\":{}", json_str(&short(a.to_string(), MESSAGE)), at + 1); }
             }
             let how = match e { Ok(_) if t.gen_.started.is_some() => format!("\"done\":true,\"inputs\":{}", generate::INPUTS), Ok(_) => "\"done\":true".to_string(), Err(e) => end(&t, e, &f.name) + &input };
             tests.push((n, format!("{{\"name\":{},{how}}}", json_str(names.get(n).map_or("", |s| s)))));
@@ -112,3 +112,19 @@ pub unsafe extern "C" fn answer(p: *mut u8, n: usize, execute: u32) -> u64 {
 /// `p` and `n` are what `answer` gave.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn done(p: *mut u8, n: usize) { drop(unsafe { Vec::from_raw_parts(p, n, n) }); }
+
+#[cfg(test)]
+mod long {
+    /// A small program must not make a page too large to show.
+    #[test]
+    fn doubling_ends_early() {
+        for body in ["t = \"{t}{t}\"", "t = t.replace(\"b\", \"bb\")", "t = [t, t].join(\"\")", "t = t.repeat(2)", "l.append(l.copy())"] {
+            let r = super::play(&format!("fn main() {{\n    mut t = \"ab\"\n    mut l = [1]\n    for _ in 0..4000 {{\n        {body}\n    }}\n    t = \"{{t}}\"\n    l.push(1)\n    print(l.count(), t.byte_count())\n}}\n"), true);
+            assert!(r.contains("\"stop\":") && r.len() < 10_000, "{body}: {}", &r[..r.len().min(400)]);
+        }
+        for (last, most) in [("print(\"x\".repeat(1_000_000))", 300_000), ("panic(\"x\".repeat(1_000_000))", 10_000)] {
+            let r = super::play(&format!("fn main() {{\n    {last}\n}}\n"), true);
+            assert!(r.contains("\"ok\":true") && r.len() < most, "{last}: {}", r.len());
+        }
+    }
+}

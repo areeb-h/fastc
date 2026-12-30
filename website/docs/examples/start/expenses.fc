@@ -1,25 +1,25 @@
-# Sum expenses by category: a record type, an array, a map and a loop.
-type Expense(category: str, amount: int)
+# Where does the money go? A record type, a list, a map and a pipeline.
+type Expense(on: str, cents: int)
 
-fn total(expenses: [Expense]) -> int = expenses.map(it.amount).sum()
+fn total(all: [Expense]) -> int = all.map(it.cents).sum()
 
 fn main() {
     expenses = [
-        Expense(category: "food", amount: 25),
-        Expense(category: "travel", amount: 40),
-        Expense(category: "food", amount: 15)
+        Expense("coffee", 420),
+        Expense("books", 2_350),
+        Expense("coffee", 380),
+        Expense("cobalt", 2_700),
     ]
-    mut by_category: {str: int} = {}
-    for e in expenses {
-        by_category[e.category] = (by_category.get(e.category) catch 0) + e.amount
+    mut spent: {str: int} = {}
+    for e in expenses { spent[e.on] = (spent.get(e.on) catch 0) + e.cents }
+
+    for (on, cents) in spent.pairs().sort_by(p => -p.1) {
+        print("{on:<8}{"█".repeat(cents // 200)} {cents}")
     }
-    for (category, amount) in by_category.pairs().sort_by(p => p.0) {
-        print("{category}: {amount}")
-    }
-    print("total: {total(expenses)}")
+    print("in all  {total(expenses)}")
 }
 
-test "total adds every amount" {
+test "total adds every expense" {
     assert total([Expense("a", 1), Expense("b", 2)]) == 3
     assert total([]) == 0
 }

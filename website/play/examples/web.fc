@@ -1,33 +1,32 @@
-import std.http.{get, handle, problem}
-import std.http.{Request, Response, Route}
+import std.http.{Request, Response, Route, get, handle, problem}
 
-type Book(id: int, title: str)
-type Gone(id: int)
+type Planet(name: str, moons: int)
+type Lost(name: str)
 
-fn show(all: [Book], id: int) -> Book fails Gone =
-    all.find(it.id == id) catch fail Gone(id)
+fn one(sky: [Planet], name: str) -> Planet fails Lost =
+    sky.find(it.name == name) catch fail Lost(name)
 
-fn routes() -> [Route[[Book], Gone]] = [
-    get("/books/{id}", show)
+fn most(sky: [Planet]) -> [Planet] = sky.filter(it.moons > 1)
+
+fn routes() -> [Route[[Planet], Lost]] = [
+    get("/planets/{name}", one),
+    get("/moons", most),
 ]
 
-fn sorry(e: Gone) -> Response =
-    problem(404, "no book {e.id}")
+fn sorry(e: Lost) -> Response = problem(404, "{e.name} isn't in our sky")
 
 fn ask(path: str) -> Response {
-    shelf = [Book(1, "Dune"), Book(2, "Emma")]
-    asked = Request("GET", path, "", [], [])
-    handle(routes(), shelf, sorry, asked)
+    sky = [Planet("Earth", 1), Planet("Mars", 2), Planet("Saturn", 274)]
+    handle(routes(), sky, sorry, Request("GET", path, "", [], []))
 }
 
-test "a book we have" {
-    assert ask("/books/2").status == 200
-}
-
-test "a book we don't have" {
-    assert ask("/books/9").status == 404
+test "a planet, or a clear no" {
+    assert ask("/planets/Mars").status == 200
+    assert ask("/planets/Pluto").status == 404
 }
 
 fn main() {
-    print(ask("/books/2").body.to_str() catch "")
+    for path in ["/moons", "/planets/Mars", "/planets/Pluto"] {
+        print(ask(path).body.to_str() catch "")
+    }
 }
