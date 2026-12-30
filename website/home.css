@@ -4,7 +4,12 @@
 @font-face{font-family:"JetBrains Mono";font-weight:400 500;font-display:swap;src:url(fonts/jetbrains-mono.woff2) format("woff2")}
 :root{color-scheme:light dark;--bg:light-dark(#fff,#050d24);--ink:light-dark(#08122f,#eef3ff);--soft:light-dark(#4a5678,#a9b7da);--line:light-dark(#d9e0ef,#223056);--dim:light-dark(#eef3fd,#101c3f);--co:#0047ab;--link:light-dark(#0047ab,#8db8ff);--wet:#ff6a45;--night:#061233;--bar:light-dark(#9fb0d6,#5f74a8);--mine:light-dark(#0047ab,#5b9bff)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}html{scroll-padding-top:80px}
+*{box-sizing:border-box;min-width:0}
+/* Thin scrollbars in the text's own colour, everywhere the same. */
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,currentColor 28%,transparent) transparent}
+/* The code font has no bold: don't let the browser smear one. */
+code,pre,kbd{font-synthesis:none}h1 code,h2 code,h3 code,h4 code{font-weight:500}
+html{scroll-padding-top:80px}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Geist",system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3,p,ul{margin:0}h1,h2{letter-spacing:-.035em;line-height:1.04;text-wrap:balance;font-weight:600}h1{font-size:clamp(38px,5.4vw,68px)}h2{font-size:clamp(31px,4.1vw,52px)}h3{font-size:20px;line-height:1.25;letter-spacing:-.01em;font-weight:600}
 a{color:var(--link)}button{font:inherit;color:inherit;cursor:pointer}:focus-visible{outline:3px solid var(--wet);outline-offset:2px}

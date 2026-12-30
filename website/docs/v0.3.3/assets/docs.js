@@ -39,14 +39,6 @@
   scrim.addEventListener('click', () => setSide(false));
   matchMedia('(min-width:901px)').addEventListener('change', e => { if (e.matches) setSide(false); });
   }
-  const cur = sidebar && $('a[aria-current=page]', sidebar);
-  // bring the current page's link into view in the sidebar only: scrollIntoView
-  // would scroll the window too and lose a #heading the page was opened at
-  if (cur) {
-    const sr = sidebar.getBoundingClientRect(), r = cur.getBoundingClientRect();
-    if (r.top - sr.top > sidebar.clientHeight * .6) sidebar.scrollTop += r.top - sr.top - sidebar.clientHeight / 2;
-  }
-
   /* ---------- Copy buttons ---------- */
   $$('.code').forEach(box => {
     const head = $('.code-head', box), pre = $('pre', box);
@@ -88,8 +80,6 @@
     addEventListener('scroll', () => { cancelAnimationFrame(t); t = requestAnimationFrame(pick); }, {passive: true});
     pick();
   }
-  const area = $('.areas [aria-current]');
-  if (area) { const box = $('.areas'); box.scrollLeft = area.offsetLeft - box.clientWidth / 2 + area.offsetWidth / 2; }
   $$('.mtoc a').forEach(a => a.addEventListener('click', () => a.closest('details').open = false));
 
   /* ---------- Version switcher ---------- */

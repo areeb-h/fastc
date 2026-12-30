@@ -12,9 +12,11 @@
 <meta property="og:type" content="article">
 <link rel="canonical" href="https://z27.dev/docs/v0.3.3/index.html">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%230047ab'/%3E%3Cpath fill='%23fff' d='M3 3h4v2H3zM9 3h4v2H9zM9 5h2v2H9zM7 7h2v2H7zM5 9h2v2H5zM3 11h4v2H3zM9 11h4v2H9z'/%3E%3Cpath fill='%237fb0ff' d='M7 3h2v2H7zM7 11h2v2H7z'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/docs.css?v=af46249df95b">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/docs.css?v=7d9bc8c5656e">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="assets/docs.js?v=2e043a07fae6" defer></script>
+<script src="assets/docs.js?v=2376ed5d1ec9" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -52,7 +54,7 @@
     <button class="icon-btn theme-btn" type="button" aria-label="Theme: system"><svg class="ti ti-auto" aria-hidden="true"><use href="#i-auto"/></svg><svg class="ti ti-light" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ti ti-dark" aria-hidden="true"><use href="#i-moon"/></svg></button>
   </div>
   <nav class="areas" aria-label="Documentation"><ul><li><a href="getting-started/install.html">Start</a></li><li><a href="language/basics.html">Language</a></li><li><a href="guides/http.html">Guides</a></li><li><a href="std/index.html">Library</a></li><li><a href="tools/agents.html">Tools</a></li><li><a href="reference/status.html">Reference</a></li></ul></nav>
-</header>
+</header><script>(function(){var d=document,b=d.querySelector('.areas'),a=b.querySelector('[aria-current]'),t='auto';if(a)b.scrollLeft=a.offsetLeft-b.clientWidth/2+a.offsetWidth/2;try{t=localStorage.getItem('fastc-theme')||t}catch(e){}d.querySelector('.theme-btn').dataset.mode=t})()</script>
 <div class="banner-slot"></div>
 <main id="main" class="front" tabindex="-1">
   <header class="fh"><div><div><h1>Learn Z27</h1><p>Every example here was checked by the compiler, and where you see output, that is what it printed.</p><button class="big" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span>What do you want to do?</span><kbd>/</kbd></button></div><nav class="nine" aria-label="Topics"><a href="language/errors.html">Errors</a><a href="language/types.html">Types</a><a href="language/tests.html">Tests</a><a href="guides/http.html">Web services</a><a href="guides/databases.html">Databases</a><a href="guides/json.html">JSON</a><a href="language/types.html#exact-decimals">Money</a><a href="guides/parallelism.html">Every core</a><a href="language/ownership.html">Memory</a></nav>
