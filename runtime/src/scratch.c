@@ -21,7 +21,12 @@
 #define FC_SCRATCH_KEEP ((usize)1 << 20)
 /* The first push fixes the element descriptor, including how to drop
  * values during cancellation. Empty frames have no descriptor. */
-struct FcScratchFrame { usize start; FcArr *spill; const FcType *et; };
+struct FcScratchFrame {
+    usize start; /* its elements', aligned */
+    usize below; /* where the array under it ends, which closing it puts back */
+    FcArr *spill;
+    const FcType *et;
+};
 typedef FcScratchFrame ScratchFrame;
 static _Thread_local FcScratchState scratch;
 
@@ -50,11 +55,11 @@ static void *scratch_grow(void *p, usize *cap, usize need, usize first, usize si
 }
 
 usize fc_scratch_mark(void) {
-    usize at = (scratch.used + 7) & ~(usize)7;
-    if (at < scratch.used) fc_panic(FC_LOC, "array size overflow");
+    usize below = scratch.used, at = (below + 7) & ~(usize)7;
+    if (at < below) fc_panic(FC_LOC, "array size overflow");
     scratch.used = at; /* within cap: cap is a multiple of 4096, used <= cap */
     scratch.frames = scratch_grow(scratch.frames, &scratch.room, scratch.depth + 1, 16, sizeof(ScratchFrame));
-    scratch.frames[scratch.depth] = (ScratchFrame){ at, NULL, NULL };
+    scratch.frames[scratch.depth] = (ScratchFrame){ at, below, NULL, NULL };
     return scratch.depth++;
 }
 
@@ -91,9 +96,9 @@ usize fc_scratch_depth(void) {
     return scratch.depth;
 }
 
-static void scratch_rewind(usize start) {
+static void scratch_rewind(usize below) {
     scratch.depth--;
-    scratch.used = start;
+    scratch.used = below;
     if (!scratch.depth && scratch.cap > FC_SCRATCH_KEEP) {
         fc_free(fc_heap, scratch.base, scratch.cap);
         scratch.base = NULL;
@@ -116,7 +121,7 @@ FcArr *fc_scratch_take(const FcType *et, usize mark) {
         if (n && es) memcpy(a->data, scratch.base + f.start, n * es);
         a->len = n;
     }
-    scratch_rewind(f.start);
+    scratch_rewind(f.below);
     return a;
 }
 
@@ -135,6 +140,6 @@ void fc_scratch_unwind(usize depth) {
             for (usize at = f.start; at < scratch.used; at += es)
                 fc_val_release(f.et, scratch.base + at);
         }
-        scratch_rewind(f.start);
+        scratch_rewind(f.below);
     }
 }

@@ -937,6 +937,10 @@ impl<'a> Checker<'a> {
         if name != "it" && self.const_index.contains_key(name) {
             self.err(span, format!("`{name}` is a constant, so a local or parameter can't take its name"), "choose another name");
         }
+        // A call of that name ends a function wherever it is read.
+        if name == "panic" {
+            self.err(span, "`panic` stops the program, so a local or parameter can't take its name", "choose another name");
+        }
         let id = cx.locals.len();
         cx.locals.push(LocalInfo { name: name.to_string(), ty, kind, mutable, used: false, span, field: None });
         cx.scopes.last_mut().unwrap().push(id);

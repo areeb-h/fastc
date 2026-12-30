@@ -93,7 +93,7 @@ impl Gen<'_> {
         self.line(format!("void *{fr} = {name}__start({});", args.join(", ")));
         self.line(format!("int {rc} = {name}__step({fr});"));
         let some = self.opt_some(ty, &format!("{name}__take({fr})"));
-        self.line(format!("if ({rc} == FC_DONE) {{ {r} = {some}; fc_http_release(&{ft}); fc_tasks.task = {outer}; }}"));
+        self.line(format!("if ({rc} == FC_DONE) {{ {r} = {some}; fc_http_release(&{ft}); fc_task_end(&{ft}, {outer}); }}"));
         self.line(format!("else {{ {name}__reparam({fr}); {id} = fc_task_park(&{ft}, {outer}, {fr}, {name}__step, {name}__take_into, {name}__unparam, {name}__free, {al}); }}"));
         self.indent -= 1;
         self.line("}");

@@ -2,7 +2,36 @@
 
 ## Unreleased
 
-## 0.3.2 — 2026-12-26
+## 0.3.3 — 2026-12-30
+
+A security release. Rebuild servers that use std.json's `check:` functions,
+servers of several workers that use a database, and programs built with
+Clang. Where no versions are given, take every earlier release that has
+the feature to be affected.
+
+### Security
+
+- std.json: std.http handlers that wait in a `json(check: …)` function each
+  keep the elements of the array they are decoding to themselves. Affects
+  0.2.10 to 0.3.2.
+- std.json: decoding an array inside a `json(check: …)` function no longer
+  disturbs the array its value belongs to when that array's elements aren't
+  a multiple of 8 bytes, such as records of one `bool` or `i32`.
+- std.postgres: a connection opened before `serve_workers` is refused in the
+  workers: open it in each worker's `setup`.
+- std.sqlite: so is a connection with a transaction or a `rows` loop open
+  before `serve_workers`, or in exclusive locking mode.
+- A loop that never ends is kept when Clang is the C compiler.
+- A local or parameter can't be named `panic`: a function given under that
+  name was taken for the built-in, and the program went on without a value.
+  Choose another name for it.
+
+### Better
+
+- std.log writes a line in less time: std.http's access log builds each line
+  where it waits instead of copying it.
+
+## 0.3.2 — 2026-12-30
 
 A security release. Programs that use `Secret`, `std.auth` or `std.action`
 should be rebuilt with it: 0.3.0 and 0.3.1 are affected by the first item.

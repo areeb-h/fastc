@@ -1,4 +1,7 @@
-//! Hardening flags the C compiler may not accept everywhere.
+//! Flags the C compiler may not accept everywhere.
+//!
+//! `-fno-finite-loops` keeps a loop that never ends, which C otherwise lets
+//! a compiler assume away. GCC 10 and Clang 12 accept it.
 //!
 //! `-fstack-clash-protection` makes a frame larger than a page probe it
 //! page by page, so it faults on a thread's guard page instead of passing
@@ -15,12 +18,12 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 pub(crate) const STACK_CLASH: &str = "-fstack-clash-protection";
+pub(crate) const ENDLESS_LOOPS: &str = "-fno-finite-loops";
 
-/// Whether `cc` compiles a C file with `-fstack-clash-protection` and no
-/// diagnostic at all.
-pub(crate) fn accepts_stack_clash(cc: &str) -> bool {
+/// Whether `cc` compiles a C file with `flag` and no diagnostic at all.
+pub(crate) fn accepts(cc: &str, flag: &str) -> bool {
     let child = Command::new(cc)
-        .args([STACK_CLASH, "-Werror", "-x", "c", "-c", "-", "-o", "/dev/null"])
+        .args([flag, "-Werror", "-x", "c", "-c", "-", "-o", "/dev/null"])
         .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn();
     let Ok(mut child) = child else { return false };
     let wrote = child.stdin.take().is_some_and(|mut input| input.write_all(b"int fc_probe(void) { return 0; }\n").is_ok());
@@ -30,30 +33,42 @@ pub(crate) fn accepts_stack_clash(cc: &str) -> bool {
     }
 }
 
+/// `accepts` for the C compiler in use, cached. A failed lookup leaves the
+/// flag out; the build then fails on the same cache in `native_identity`,
+/// which reports why.
+fn accepted(fact: &'static [u8], flag: &str) -> bool {
+    #[cfg(unix)]
+    {
+        super::executable_cache::native_fact(fact, || {
+            Ok(if accepts(&super::cc(), flag) { b"1".to_vec() } else { b"0".to_vec() })
+        }).is_ok_and(|v| v == b"1")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = fact;
+        accepts(&super::cc(), flag)
+    }
+}
+
 /// `-fstack-clash-protection` when the C compiler accepts it, on Linux.
-/// A failed lookup leaves it out; the build then fails on the same cache
-/// in `native_identity`, which reports why.
 pub(crate) fn stack_clash_flag() -> Option<&'static str> {
     static ACCEPTED: OnceLock<bool> = OnceLock::new();
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
-    let accepted = *ACCEPTED.get_or_init(|| {
-        #[cfg(unix)]
-        {
-            super::executable_cache::native_fact(b"native-stack-clash-v1", || {
-                Ok(if accepts_stack_clash(&super::cc()) { b"1".to_vec() } else { b"0".to_vec() })
-            }).is_ok_and(|v| v == b"1")
-        }
-        #[cfg(not(unix))]
-        { false }
-    });
-    accepted.then_some(STACK_CLASH)
+    (cfg!(target_os = "linux") && *ACCEPTED.get_or_init(|| accepted(b"native-stack-clash-v1", STACK_CLASH))).then_some(STACK_CLASH)
+}
+
+/// `-fno-finite-loops` when the C compiler accepts it.
+pub(crate) fn endless_loops_flag() -> Option<&'static str> {
+    static ACCEPTED: OnceLock<bool> = OnceLock::new();
+    ACCEPTED.get_or_init(|| accepted(b"native-endless-loops-v1", ENDLESS_LOOPS)).then_some(ENDLESS_LOOPS)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::accepts_stack_clash;
+    use super::{accepts, ENDLESS_LOOPS, STACK_CLASH};
+
+    fn accepts_stack_clash(cc: &str) -> bool {
+        accepts(cc, STACK_CLASH)
+    }
 
     fn script(dir: &std::path::Path, name: &str, body: &str) -> String {
         use std::os::unix::fs::PermissionsExt;
@@ -76,7 +91,7 @@ mod tests {
         assert!(accepts_stack_clash(&script(&dir, "clean", "cat >/dev/null; exit 0")));
         for cc in ["gcc", "clang"] {
             if std::process::Command::new(cc).arg("--version").output().is_ok_and(|o| o.status.success()) {
-                assert!(accepts_stack_clash(cc), "{cc} on this host accepts the flag");
+                assert!(accepts_stack_clash(cc) && accepts(cc, ENDLESS_LOOPS), "{cc} on this host accepts the flags");
             }
         }
         // Clang for a target it can't protect warns, and -Werror fails it.

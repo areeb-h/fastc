@@ -393,6 +393,8 @@ shares buffers needs an ADR and a reachability guard.
   found a 10× mimalloc cliff at 512 KiB, and a 4.4× huge-page effect that had faked a "beats C"
   result.
 - Floats are reproducible: `-ffp-contract=off`, never `-ffast-math`.
+- A loop that never ends runs for ever: `-fno-finite-loops` where the C
+  compiler has it (GCC 10, Clang 12), since C lets it assume otherwise.
 
 Graph-shaped data (trees with parent links, entity graphs) uses `Pool[T]` with
 generation-checked handles. That comes after v1.

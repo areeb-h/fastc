@@ -1008,10 +1008,8 @@ built and measured are below, and the rest is listed at the end.
   EACCES, as container profiles may), a worker falls back to
   `epoll_wait` as it does when the kernel lacks it (ENOSYS).
 - **Per task:** its cancellation flag, its timer (on the
-  `task_timers.h` heap), the region allocator (O5) and std.log's request
-  context are swapped in while it runs. std.json's scratch stack is
-  balanced at every suspension point (no decoder suspends), so it stays
-  per thread.
+  `task_timers.h` heap), the region allocator (O5), std.log's request
+  context and the arrays std.json has open are swapped in while it runs.
 - **Timers.** The loop's wait ends when the earliest task timer is due,
   to the microsecond (`epoll_pwait2` where the kernel has it, through an
   internal hook in `std/net.c`; otherwise rounded up to milliseconds).

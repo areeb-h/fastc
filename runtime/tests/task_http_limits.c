@@ -170,7 +170,7 @@ static void mixed_reservations(size_t base) {
             void *frame = fc_frame_alloc(sizeof(Frame));
             fc_frame_free(frame, sizeof(Frame));
             fc_http_release(&immediate);
-            fc_tasks.task = outer;
+            fc_task_end(&immediate, outer);
             assert(fc_tasks.reserved == worker - spare);
         }
         empty();

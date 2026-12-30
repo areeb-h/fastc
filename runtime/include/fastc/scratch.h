@@ -24,4 +24,18 @@ FcArr *fc_scratch_take(const FcType *et, usize mark);          /* closes it: exa
 usize  fc_scratch_depth(void);                                 /* the arrays open */
 void   fc_scratch_unwind(usize depth);                         /* closes and releases those above depth */
 
+/* A task's own scratch stack (ADR 0107). User code runs while an array is
+ * being decoded (a `json(check: …)` function), so a task may wait with
+ * arrays open, and another may decode meanwhile. While the task runs, `own`
+ * holds the arrays open around it; while it waits, its own. A stack with
+ * none open stays where it is, so a task that waits outside a decoder keeps
+ * no buffer, and `own` is then empty. */
+static inline void fc_scratch_enter(FcScratchState *own) {
+    if (own->depth || fc_scratch_depth()) fc_scratch_exchange(own);
+}
+static inline void fc_scratch_leave(FcScratchState *own) {
+    if (own->depth || fc_scratch_depth()) fc_scratch_exchange(own);
+    if (!own->depth) fc_scratch_dispose(own);
+}
+
 #endif
