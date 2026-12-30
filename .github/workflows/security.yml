@@ -24,6 +24,8 @@ jobs:
           persist-credentials: false
       - name: Workflows pinned and scoped, no outside crates, installer checks
         run: python3 scripts/security-lint.py
+      - name: Release approval and qualification regressions
+        run: bash scripts/test-release-qualify.sh
   memory:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
