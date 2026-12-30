@@ -1,0 +1,8 @@
+type Line(item: str, qty: int, cents: int)
+
+fn revenue(lines: [Line]) -> int = lines.filter(l => l.qty > 0).map(l => l.cents).sum()
+
+fn main() {
+    lines = [Line("pen", 2, 300), Line("ink", 0, 1200), Line("pad", 1, 450)]
+    print(revenue(lines))
+}

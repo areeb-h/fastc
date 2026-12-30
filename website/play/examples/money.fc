@@ -1,0 +1,23 @@
+# Splits a bill so that no cent goes missing.
+fn split(bill: decimal[9, 2], people: int) -> [decimal[9, 2]] {
+    each = bill.div(people, scale: 2, mode: Down).fit(9, 2)
+    mut shares = [each].repeat(people)
+    shares[0] = (bill - each * (people - 1)).fit(9, 2)
+    shares
+}
+
+# Tried on a hundred bills the compiler makes up.
+test "no cent goes missing" (bill: decimal[9, 2]) {
+    assert split(bill, 3).sum() == bill
+}
+
+fn main() {
+    dinner = 84.10d
+    tip = (dinner * 0.125d).round(scale: 2, mode: HalfEven)
+    bill = (dinner + tip).fit(9, 2)
+    print("{dinner} and a tip of {tip} is {bill}")
+    for (i, share) in split(bill, 3).enumerate() {
+        print("friend {i + 1} pays {share:>6}")
+    }
+    print("floats say {0.1 + 0.2}, Z27 says {0.1d + 0.2d}")
+}

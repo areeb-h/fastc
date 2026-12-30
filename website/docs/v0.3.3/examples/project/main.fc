@@ -1,0 +1,14 @@
+import shop.cart
+import shop.cart.{Line, total as subtotal}
+import geo.{units as u}
+
+fn main() {
+    c = cart.Cart(lines: [Line(item: "pen", cents: 150, qty: 4), Line("lamp", 4500)])
+    print("subtotal", u.cents_to_text(subtotal(c)))
+    print("shipping", u.cents_to_text(c.shipping()))
+    print("free above", u.cents_to_text(cart.FREE_SHIPPING))
+}
+
+test "a cart over the limit ships free" {
+    assert cart.shipping(cart.Cart(lines: [Line("tv", 9900)])) == 0
+}

@@ -1,0 +1,26 @@
+type Route(path: str, handler: fn(str) -> str)
+
+fn double(x: int) -> int = x * 2
+
+# A function returning a function: the lambda captures `greeting`.
+fn greeter(greeting: str) -> fn(str) -> str = name => "{greeting}, {name}"
+
+fn apply_twice(f: fn(int) -> int, x: int) -> int = f(f(x))
+
+fn main() {
+    f = double                                  # a named function as a value
+    print(apply_twice(f, 3), apply_twice(x => x + 10, 1))
+    routes = [Route("/hi", greeter("hi")), Route("/shout", s => "{s}!")]
+    for r in routes {
+        print(r.path, r.handler("ada"))
+    }
+    inc = (i: int) => i + 1                     # typed parameters (experimental)
+    add = (a: int, b: int) => a + b
+    print(inc(41), add(2, 3))
+    maybe: (fn(int) -> int)? = none
+    if let g = maybe {
+        print(g(1))
+    } else {
+        print("no function")
+    }
+}

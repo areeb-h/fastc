@@ -1,0 +1,10 @@
+import std.memory
+
+fn main() {
+    b = memory.alloc(byte, 16)
+    if b.count() > 8 {
+        print("big")
+        return
+    }
+    memory.free(b)
+}

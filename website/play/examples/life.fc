@@ -1,0 +1,37 @@
+# Conway's Game of Life, on a world that wraps around.
+fn next(world: [[bool]]) -> [[bool]] {
+    size = world.count()
+    mut born = world
+    for y in 0..size {
+        for x in 0..size {
+            mut alive = 0
+            for dy in [size - 1, 0, 1] {
+                for dx in [size - 1, 0, 1] {
+                    if world[(y + dy) % size][(x + dx) % size] {
+                        alive += 1
+                    }
+                }
+            }
+            born[y][x] = alive == 3 or alive == 4 and world[y][x]
+        }
+    }
+    born
+}
+
+fn main() {
+    glider = [
+        ".#......",
+        "..#.....",
+        "###.....",
+        "........",
+        "........",
+        "........",
+        "........",
+        "........",
+    ]
+    mut world = glider.map(row => row.chars().map(it == "#"))
+    for _ in 0..12 { world = next(world) }
+    for row in world {
+        print(row.map(if it then "● " else "· ").join(""))
+    }
+}

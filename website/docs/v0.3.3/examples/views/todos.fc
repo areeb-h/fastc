@@ -1,0 +1,23 @@
+type Todo(id: int, title: str, done: bool)
+
+view Row(todo: Todo) {
+    li(class: if todo.done then "done" else "") {
+        a(href: "/todos/{todo.id}") { if todo.done then "☑" else "☐" }
+        span { todo.title }
+    }
+}
+
+view List(todos: [Todo]) {
+    ul {
+        for t in todos by t.id {
+            Row(t)
+        } empty {
+            li { "Nothing to do" }
+        }
+    }
+}
+
+fn main() {
+    print(html.render_view(List([Todo(id: 1, title: "milk & <eggs>", done: false), Todo(id: 2, title: "docs", done: true)])))
+    print(html.render_view(List([])))
+}

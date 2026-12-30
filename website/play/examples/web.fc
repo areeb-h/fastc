@@ -1,0 +1,32 @@
+import std.http.{Request, Response, Route, get, handle, problem}
+
+type Planet(name: str, moons: int)
+type Lost(name: str)
+
+fn one(sky: [Planet], name: str) -> Planet fails Lost =
+    sky.find(it.name == name) catch fail Lost(name)
+
+fn most(sky: [Planet]) -> [Planet] = sky.filter(it.moons > 1)
+
+fn routes() -> [Route[[Planet], Lost]] = [
+    get("/planets/{name}", one),
+    get("/moons", most),
+]
+
+fn sorry(e: Lost) -> Response = problem(404, "{e.name} isn't in our sky")
+
+fn ask(path: str) -> Response {
+    sky = [Planet("Earth", 1), Planet("Mars", 2), Planet("Saturn", 274)]
+    handle(routes(), sky, sorry, Request("GET", path, "", [], []))
+}
+
+test "a planet, or a clear no" {
+    assert ask("/planets/Mars").status == 200
+    assert ask("/planets/Pluto").status == 404
+}
+
+fn main() {
+    for path in ["/moons", "/planets/Mars", "/planets/Pluto"] {
+        print(ask(path).body.to_str() catch "")
+    }
+}

@@ -1,0 +1,15 @@
+fn quicksort(xs: [int]) -> [int] {
+    if xs.count() < 2 { return xs }
+    pivot = xs[0]
+    mut sorted = quicksort(xs.filter(it < pivot))
+    sorted.append(xs.filter(it == pivot))
+    sorted.append(quicksort(xs.filter(it > pivot)))
+    sorted
+}
+
+# Tried on a hundred lists the compiler makes up.
+test "in order, and nothing lost" (xs: [int]) {
+    assert quicksort(xs) == xs.sort_by(x => x)
+}
+
+fn main() = print(quicksort([27, 3, 9, 27, 1]))

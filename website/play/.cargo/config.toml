@@ -1,0 +1,5 @@
+# The home page's compiler runs whatever a visitor types. A program that
+# asks for more than 512 MiB stops there, and the page starts it afresh,
+# before a phone would close the tab.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--max-memory=536870912"]

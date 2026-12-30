@@ -1,0 +1,8 @@
+fn greet(name: str, greeting: str = "hello", punct: str = "!") -> str = "{greeting}, {name}{punct}"
+
+fn main() {
+    print(greet("ada"))
+    print(greet("ada", greeting: "hi"))          # by name, after the positional ones
+    print(greet("ada", punct: "?", greeting: "hey"))
+    print(greet("ada", "bonjour"))
+}

@@ -1,0 +1,17 @@
+# docs: run | A TCP round trip on the loopback address, waiting on a poller.
+import std.net
+import std.net.{NetError}
+
+fn main() fails NetError {
+    l = net.listen("127.0.0.1", 0)?            # port 0: the system picks one
+    p = net.poller()?
+    net.watch_listener(p, l, 1)?
+    c = net.connect("127.0.0.1", net.port(l))?
+    net.wait(p, 1000)?                         # until the connection is waiting
+    s = net.accept(l)? catch panic("no connection")
+    net.write(c, "ping".bytes())?
+    net.watch(p, s, 2, false)?
+    net.wait(p, 1000)?
+    got = net.read(s, 64)? catch []
+    print(got.to_str() catch "?", net.port(l) > 0)
+}

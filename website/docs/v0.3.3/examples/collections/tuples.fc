@@ -1,0 +1,26 @@
+fn min_max(xs: [int]) -> (int, int) {
+    mut lo = xs[0]
+    mut hi = xs[0]
+    for x in xs {
+        lo = lo.min(x)
+        hi = hi.max(x)
+    }
+    (lo, hi)
+}
+
+fn main() {
+    pair = (1, "one")
+    print(pair.0, pair.1, pair)
+    (lo, hi) = min_max([4, 9, 2, 7])
+    print(lo, hi)
+
+    # tuple assignment reads every value before it changes anything
+    mut (a, b) = (0, 1)
+    for _ in 0..10 {
+        (a, b) = (b, a + b)
+    }
+    print(a, b)
+    mut xs = [1, 2, 3]
+    (xs[0], xs[2]) = (xs[2], xs[0])
+    print(xs)
+}

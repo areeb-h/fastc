@@ -1,0 +1,17 @@
+# Every value made inside `region` is freed when the block ends.
+fn main() {
+    lines = ["alpha 3", "beta 10", "gamma 7"]
+    mut best = 0
+    mut best_name = ""
+    for line in lines {
+        region step {
+            parts = line.split(" ")          # freed when `step` ends
+            n = parts[1].to_int() catch 0
+            if n > best {
+                best = n                     # an int leaves freely
+                best_name = parts[0].copy()  # anything else leaves as a copy
+            }
+        }
+    }
+    print(best_name, best)
+}

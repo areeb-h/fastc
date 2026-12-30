@@ -1,0 +1,24 @@
+type Order(item: str, qty: int, price: decimal[9, 2])
+
+fn main() {
+    orders = [
+        Order("pen", 3, 1.50d),
+        Order("ink", 1, 12.00d),
+        Order("pad", 10, 2.25d),
+        Order("pen", 2, 1.50d),
+    ]
+    # `it` is the element; or name it: `o => …`
+    print(orders.filter(it.qty >= 3).map(it.item))
+    print(orders.map(o => o.price * o.qty).sum())
+    print(orders.any(it.price > 10.00d), orders.all(it.qty > 0))
+
+    dearest = orders.sort_by(o => -o.price).take(2)
+    for (i, o) in dearest.enumerate() { print("{i + 1}. {o.item} at {o.price}") }
+
+    # `find` gives nothing when nothing fits, so say what to do then
+    ink = orders.find(it.item == "ink") catch panic("no ink")
+    print(ink with (qty: 5))
+
+    # a pipeline runs as one loop: no list is made in between
+    print([1, 2, 3, 4, 5].filter(it > 2).map(it * 2).reduce(0, (sum, n) => sum + n))
+}

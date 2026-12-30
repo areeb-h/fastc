@@ -1,0 +1,87 @@
+# A JSON API over an in-memory list, served by worker processes, with
+# tests that call the routes in process.
+import std.http.{get, post, delete, handle, json, problem, created, serve, Request, Response, Route}
+import std.json.{decode}
+import std.sqlite.{Db, open, exec, one, all, run, last_id}
+import std.sql.{SqlError}
+import std.process.{options}
+
+type Todo(id: int, title: str, done: bool)
+type NewTodo(title: str)
+type AppError = Missing(id: int) | Invalid(message: str) | Storage(e: SqlError)
+type Options(port: int = 8080, db: str = ":memory:", workers: int = 0)
+
+fn open_db(path: str) -> Db fails AppError {
+    db = open(path) catch e => fail Storage(e)
+    exec(db, "CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)") catch e => fail Storage(e)
+    db
+}
+
+fn list(db: Db) -> [Todo] fails AppError =
+    all(db, sql { SELECT id, title, done FROM todos ORDER BY id }) catch e => fail Storage(e)
+
+fn show(db: Db, id: int) -> Todo fails AppError {
+    one(db, sql { SELECT id, title, done FROM todos WHERE id = $id }) catch e => match e {
+        NoRow => fail Missing(id)
+        _ => fail Storage(e)
+    }
+}
+
+fn add(db: Db, input: NewTodo) -> Response fails AppError {
+    if input.title.trim() == "" {
+        fail Invalid("title is empty")
+    }
+    run(db, sql { INSERT INTO todos (title) VALUES ($input.title) }) catch e => fail Storage(e)
+    id = last_id(db)
+    created("/todos/{id}")
+}
+
+fn remove(db: Db, id: int) fails AppError {
+    n = run(db, sql { DELETE FROM todos WHERE id = $id }) catch e => fail Storage(e)
+    if n == 0 {
+        fail Missing(id)
+    }
+}
+
+fn routes() -> [Route[Db, AppError]] = [
+    get("/todos", list),
+    get("/todos/{id}", show),
+    post("/todos", add),
+    delete("/todos/{id}", remove)
+]
+
+fn errors(e: AppError) -> Response = match e {
+    Missing(id) => problem(404, "No todo {id}")
+    Invalid(message) => problem(422, "Invalid todo", detail: message)
+    Storage(_) => problem(500, "Storage failed")
+}
+
+fn main() {
+    o: Options = options() catch e {
+        eprint(e.message)
+        return
+    }
+    serve(routes: routes(), state: () => open_db(o.db)?, errors: errors, port: o.port, workers: o.workers) catch e => panic("serve: {e}")
+}
+
+fn call(db: Db, method: str, path: str, body: str = "") -> Response {
+    headers: [(str, str)] = if body == "" then [] else [("content-type", "application/json")]
+    handle(routes(), db, errors, Request(method: method, path: path, query: "", headers: headers, body: body.bytes()))
+}
+
+test "add, read and delete a todo" {
+    db = open_db(":memory:")?
+    res = call(db, "POST", "/todos", """{"title": "buy milk"}""")
+    assert res.status == 201
+    got: Todo = decode(call(db, "GET", "/todos/1").body.to_str()?)?
+    assert got == Todo(id: 1, title: "buy milk", done: false)
+    assert call(db, "DELETE", "/todos/1").status == 204
+    assert call(db, "GET", "/todos/1").status == 404
+}
+
+test "bad bodies are refused" {
+    db = open_db(":memory:")?
+    assert call(db, "POST", "/todos", """{"title": "  "}""").status == 422
+    assert call(db, "POST", "/todos", """{"name": "x"}""").status == 400
+    assert call(db, "POST", "/todos", "").status == 415
+}

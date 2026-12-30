@@ -1,0 +1,29 @@
+type Trouble = Broke(short: int) | Free | Unknown(coffee: str)
+
+fn price(coffee: str) -> int fails Trouble = match coffee {
+    "espresso" => 250
+    "flat white" => 420
+    "water" => fail Free
+    _ => fail Unknown(coffee)
+}
+
+fn buy(purse: int, coffee: str) -> int fails Trouble = match price(coffee)? {
+    cost if cost > purse => fail Broke(cost - purse)
+    cost => purse - cost
+}
+
+fn say(t: Trouble) -> str = match t {
+    Broke(short) => "you're {short} short"
+    Free => "it's on the house"
+    Unknown(coffee) => "we don't make {coffee}"
+}
+
+fn main() {
+    for coffee in ["espresso", "flat white", "water", "tea"] {
+        left = buy(300, coffee) catch t {
+            print("{coffee}: {say(t)}")
+            continue
+        }
+        print("{coffee}: enjoy, {left} left")
+    }
+}

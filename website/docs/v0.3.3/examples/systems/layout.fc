@@ -1,0 +1,19 @@
+import std.memory
+
+# A WAV file's format chunk: C's field order and padding, fixed forever.
+type Format(tag: u16, channels: u16, rate: u32, byte_rate: u32, align: u16, bits: u16) layout(c)
+
+type Packed(kind: byte, length: u32) layout(packed)
+
+fn main() {
+    f = Format(tag: 1, channels: 2, rate: 44100, byte_rate: 176400, align: 4, bits: 16)
+    mut data: [byte] = []
+    data.push_le(f)                          # its fields, little-endian
+    print(data.count(), memory.size(Format), memory.size(Packed))
+    back = data.read_le(Format, 0)
+    print(back.rate, back.bits, back == f)
+
+    mut be: [byte] = []
+    be.push_be(258.to(u16))                  # big-endian: 0x01 0x02
+    print(be, be.read_be(u16, 0))
+}

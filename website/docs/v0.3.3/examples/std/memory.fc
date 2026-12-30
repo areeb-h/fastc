@@ -1,0 +1,15 @@
+# docs: run | A block of zeroed bytes, written in place and freed exactly once.
+import std.memory
+import std.memory.{Block}
+
+type Header(magic: u32, version: u16, flags: u16) layout(c)
+
+fn main() {
+    mut b = memory.alloc(byte, 8)
+    b[0] = 'F'
+    b[1] = 'C'
+    b.write_le(4, 7.to(u32))
+    print(b.count(), memory.to_array(b), b.read_le(u32, 4))
+    memory.free(b)
+    print(memory.size(Header))
+}

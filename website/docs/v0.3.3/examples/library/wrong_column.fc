@@ -1,0 +1,9 @@
+import std.sqlite.{Db, all}
+import std.sql.{SqlError}
+
+type Row(title: str, published: int)
+
+fn titles(db: Db) -> [Row] fails SqlError = all(db, sql { SELECT title, published FROM books })?
+
+fn main() {
+}

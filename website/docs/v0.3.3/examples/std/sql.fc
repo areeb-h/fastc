@@ -1,0 +1,23 @@
+# docs: run | std.sql is what every engine shares: `Sql`, `Value`, `SqlError`, `contains` and `retryable`.
+import std.sqlite.{Db, open, exec, query, all}
+import std.sql.{Sql, SqlError, Value, contains, trusted, retryable}
+
+type Book(title: str)
+
+fn by_title(text: str) -> Sql = sql { SELECT title FROM books WHERE title LIKE $(contains(text)) ESCAPE '\' ORDER BY title }
+
+fn main() fails SqlError {
+    db = open(":memory:")?
+    exec(db, "CREATE TABLE books (title TEXT NOT NULL)")?
+    exec(db, "INSERT INTO books VALUES ('Dune'), ('50% off'), ('Emma')")?
+    found: [Book] = all(db, by_title("%"))?          # `%` is matched literally
+    print(found)
+    rows = query(db, "SELECT title, length(title) FROM books WHERE length(title) > ?", [Int(v: 4)])?
+    print(rows)
+    table = "books"
+    n = query(db, trusted("SELECT count(*) FROM {table}", reason: "a fixed table name"))?
+    print(n)
+    exec(db, "INSERT INTO nowhere VALUES (1)") catch e {
+        print("failed:", e, "retryable:", retryable(e))
+    }
+}

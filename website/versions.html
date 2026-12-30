@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Every Fastc version, newest first: what was fixed, what is new and what got better, with examples.">
-<meta name="theme-color" content="#0a0b0a" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#fafaf7" media="(prefers-color-scheme: light)">
-<meta property="og:title" content="Fastc versions — what changed in each release">
+<meta name="theme-color" content="#050d24" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta property="og:title" content="Z27 versions — what changed in each release">
 <meta property="og:description" content="Fixes, new features and improvements in every Fastc release, with code examples.">
-<title>Versions — Fastc</title>
+<title>Versions — Z27</title>
 <link rel="canonical" href="https://fastc-native-lab.vercel.app/versions.html">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="Fastc for AI agents (llms.txt)">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%230047ab'/%3E%3Cpath fill='%23fff' d='M3 3h4v2H3zM9 3h4v2H9zM9 5h2v2H9zM7 7h2v2H7zM5 9h2v2H5zM3 11h4v2H3zM9 11h4v2H9z'/%3E%3Cpath fill='%237fb0ff' d='M7 3h2v2H7zM7 11h2v2H7z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="site.css">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
 <script type="speculationrules">{"prerender":[{"where":{"or":[{"href_matches":"/"},{"href_matches":"/index.html"},{"href_matches":"/versions.html"},{"href_matches":"/docs/*"}]},"eagerness":"moderate"}]}</script>
@@ -34,15 +34,9 @@
 
 <header class="site-head" id="top">
   <div class="wrap head-row">
-    <a class="brand" href="/" aria-label="Fastc home">fastc<span>.</span><span class="brand-tag">0.3.1</span></a>
+    <a class="brand" href="/" aria-label="Z27 home"><span class="lk"><svg class="bt " viewBox="0 0 5 5" aria-hidden="true"><rect class="on" x="0.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="zero" x="2.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="4.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="1.060" width="0.88" height="0.88" rx="0.24"/><rect class="on last" x="2.060" y="2.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="3.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="0.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="zero" x="2.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="4.060" y="4.060" width="0.88" height="0.88" rx="0.24"/></svg><svg class="lg" viewBox="5.75 0 10.75 7" aria-hidden="true"><path transform="translate(5.75)" d="M0 2.6V2.1A2.1 2.1 0 0 1 2.1 0H2.9A2.1 2.1 0 0 1 5 2.1C5 2.9 4.7 3.4 4.1 3.9L2.75 5H5V6.5A.5 .5 0 0 1 4.5 7H.5A.5 .5 0 0 1 0 6.5V5.05L2.75 2.75C3 2.5 3.1 2.35 3.1 2.2C3.1 1.95 2.9 1.8 2.6 1.8H2.45C2.1 1.8 1.95 2 1.95 2.3V2.6z"/><path transform="translate(11.5)" d="M.5 0H4.5A.5 .5 0 0 1 5 .5V2L2.95 7H.75L2.8 2H0V.5A.5 .5 0 0 1 .5 0z"/></svg></span><span class="brand-tag">0.3.3</span></a>
     <nav class="nav" id="site-nav" aria-label="Site">
-      <a href="/#new">New here?</a>
-      <a href="/#language">Language</a>
-      <a href="/#memory">Why no GC</a>
-      <a href="/#agents">AI agents</a>
-      <a href="/#performance">Speed</a>
-      <a href="/#footprint">Size</a>
-      <a href="/#status">Status</a>
+      <a href="/">Home</a>
       <a href="docs/">Docs</a>
       <a class="active" href="versions.html" aria-current="page">Versions</a>
     </nav>
@@ -59,9 +53,8 @@
 <div class="wrap">
 
   <div class="vhero">
-    <span class="label">Versions</span>
-    <h1>What changed in<br>each <span class="grad">version.</span></h1>
-    <p class="lead">Every Fastc release, newest first: what was fixed, what’s new and what got better, with an example for each. The full technical record is in <a href="https://github.com/areeb-h/fastc/blob/main/CHANGELOG.md">CHANGELOG.md ↗</a>.</p>
+    <h1>What changed in<br>each version</h1>
+    <p class="lead">Every release, newest first: what was fixed, what’s new and what got better, with an example for each. The full technical record is in <a href="https://github.com/areeb-h/fastc/blob/main/CHANGELOG.md">CHANGELOG.md ↗</a>.</p>
     <div class="kinds" aria-label="Kinds of change">
       <span class="kind fixed">Fixed</span><span class="kind-text">a bug, with the versions it affects</span>
       <span class="kind new">New</span><span class="kind-text">something you couldn’t do before</span>
@@ -71,13 +64,21 @@
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-3-3">
+      <span class="vrow"><span class="vnum">0.3.3</span> <span class="pill latest">Latest</span> <span class="vdate">Dec 30, 2026</span></span>
+      <span class="vsum">A security release: JSON while requests wait, databases in several workers, loops with Clang</span>
+    </a>
+    <a href="#v0-3-2">
+      <span class="vrow"><span class="vnum">0.3.2</span> <span class="pill">Previous</span> <span class="vdate">Dec 30, 2026</span></span>
+      <span class="vsum">A security release: errors next to a <code class="nw">Secret</code> arrive intact, and messages show less</span>
+    </a>
     <a href="#v0-3-1">
-      <span class="vrow"><span class="vnum">0.3.1</span> <span class="pill latest">Latest</span> <span class="vdate">Dec 26, 2026</span></span>
+      <span class="vrow"><span class="vnum">0.3.1</span> <span class="vdate">Dec 26, 2026</span></span>
       <span class="vsum">1-page <code class="nw">fastc agent cheatsheet</code>, 14 upgraded cross-language diagnostics, <code class="nw">secure_ledger</code> &amp; <code class="nw">parallel_stats</code> recipes</span>
     </a>
     <a href="#v0-3-0">
-      <span class="vrow"><span class="vnum">0.3.0</span> <span class="pill">Previous</span> <span class="vdate">Dec 25, 2026</span></span>
-      <span class="vsum">Exact <code class="nw">decimal[P, S]</code>, property tests with shrinking, compiler-enforced <code class="nw">Secret[T]</code> zeroization, HTTP/PostgreSQL/auth hardening</span>
+      <span class="vrow"><span class="vnum">0.3.0</span> <span class="vdate">Dec 25, 2026</span></span>
+      <span class="vsum">Exact <code class="nw">decimal[P, S]</code>, property tests, compiler-enforced <code class="nw">Secret[T]</code> zeroization, HTTP/PostgreSQL/auth hardening</span>
     </a>
     <a href="#v0-2-14">
       <span class="vrow"><span class="vnum">0.2.14</span> <span class="vdate">Dec 23, 2026</span></span>
@@ -141,14 +142,105 @@
     </a>
   </nav>
 
+  <!-- 0.3.3 -->
+  <section class="release" id="v0-3-3" aria-labelledby="v0-3-3-title">
+    <div class="release-meta">
+      <h2 id="v0-3-3-title">0.3.3</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 30, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.3.3/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.3.3">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> rebuild servers that use <code>json(check: …)</code>, servers of several workers that use a database, and programs built with Clang. VS Code extension is 0.19.2.</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>Requests that wait keep their own JSON</h3></div>
+        <p>When a <code>json(check: …)</code> function waits, each request now keeps the array it is reading to itself. An array read inside such a function no longer disturbs the one its value belongs to. The first affects 0.2.10 to 0.3.2.</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>A database connection stays with the process that opened it</h3></div>
+        <p>With <code>serve_workers</code>, a PostgreSQL connection opened before the workers start is refused in them, and so is a SQLite connection that had a transaction or a <code>rows</code> loop open or was in exclusive locking mode. Open the database in each worker’s <code>setup</code>.</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>Loops without an end, and the name <code>panic</code></h3></div>
+        <p>A loop that never ends is kept when Clang is the C compiler. Nothing else can be named <code>panic</code>, because calling such a parameter was taken for stopping the program.</p>
+      </article>
+
+    </div>
+  </section>
+
+  <!-- 0.3.2 -->
+  <section class="release" id="v0-3-2" aria-labelledby="v0-3-2-title">
+    <div class="release-meta">
+      <h2 id="v0-3-2-title">0.3.2</h2>
+      <span class="pill">Previous</span>
+      <p>Released December 30, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/download/v0.3.2/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.3.2">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> rebuild programs that use <code>Secret</code>, <code>std.auth</code> or <code>std.action</code>. VS Code extension is 0.19.1.</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>An error passed on with <code>?</code> arrives as it was</h3></div>
+        <p>When a call’s result or error holds a <code>Secret</code>, <code>?</code> passed on an error that had already been wiped, so the program crashed or saw another error than the one that happened. Affects 0.3.0 and 0.3.1.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">pass.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.secret.{Secret}
+
+<span class="kw">type</span> Bad(code: int)
+
+<span class="kw">fn</span> get(ok: bool) -&gt; Secret[str] <span class="kw">fails</span> Bad {
+    <span class="kw">if</span> <span class="kw">not</span> ok {
+        <span class="kw">fail</span> Bad(41)
+    }
+    Secret("key")
+}
+
+<span class="kw">fn</span> pass(ok: bool) -&gt; Secret[str] <span class="kw">fails</span> Bad {
+    s = get(ok)?
+    s
+}
+
+<span class="kw">fn</span> main() {
+    k = pass(false) <span class="kw">catch</span> e {
+        print("code {e.code}")
+        <span class="kw">return</span>
+    }
+    print(k)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane before"><span class="ba-label">0.3.1</span><pre class="wrapped" tabindex="0"><code>code 0</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.3.2</span><pre class="wrapped" tabindex="0"><code>code 41</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>Messages show less of what came near a secret</h3></div>
+        <p>A failed <code>assert</code> that compares with a revealed secret shows neither side. A missing map key’s panic shows only a number or <code>bool</code> key, since a text key may come from a client. The rule for what <code>panic</code> and <code>assert</code> may print now looks into the values written in the message, and text built from a revealed secret is wiped when it is freed.</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind better">Better</span><h3>Less work around secrets and access logs</h3></div>
+        <p>Building a record that holds a <code>Secret</code> no longer walks everything else in it. A line of the access log takes 55% fewer instructions to write.</p>
+      </article>
+
+    </div>
+  </section>
+
   <!-- 0.3.1 -->
   <section class="release" id="v0-3-1" aria-labelledby="v0-3-1-title">
     <div class="release-meta">
       <h2 id="v0-3-1-title">0.3.1</h2>
-      <span class="pill latest">Latest</span>
       <p>Released December 26, 2026.</p>
       <div class="meta-actions">
-        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.3.1/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/download/v0.3.1/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.3.1">Release notes</a>
       </div>
       <p class="upgrade"><b>Upgrading:</b> drop-in upgrade from 0.3.0. VS Code extension is 0.19.0.</p>
@@ -190,7 +282,6 @@
   <section class="release" id="v0-3-0" aria-labelledby="v0-3-0-title">
     <div class="release-meta">
       <h2 id="v0-3-0-title">0.3.0</h2>
-      <span class="pill">Previous</span>
       <p>Released December 25, 2026.</p>
       <div class="meta-actions">
         <a class="btn small" href="https://github.com/areeb-h/fastc/releases/download/v0.3.0/fastc-linux-x86_64.tar.gz"><svg aria-hidden="true"><use href="#i-down"/></svg>Download</a>
@@ -217,8 +308,8 @@
       </article>
 
       <article class="change">
-        <div class="change-head"><span class="kind new">New</span><h3>Property-based tests with shrinking and <code>--seed</code> replay</h3></div>
-        <p>Write parameters on a <code>test</code> block (experimental, ADR 0101) to generate 100 inputs including edge cases — integers, arrays, strings, records and <code>decimal[P, S]</code>. Failing inputs shrink automatically and print a reproducible <code>--seed</code>.</p>
+        <div class="change-head"><span class="kind new">New</span><h3>Property-based tests and <code>--seed</code> replay</h3></div>
+        <p>Write parameters on a <code>test</code> block (experimental, ADR 0101) to generate 100 inputs including edge cases — integers, arrays, strings, records and <code>decimal[P, S]</code>. A failure shows its input and the <code>--seed</code> that repeats it.</p>
         <div class="window"><div class="window-head"><span class="window-title file">reverse_prop.fc</span></div>
 <pre tabindex="0"><code><span class="kw">fn</span> reverse(xs: [<span class="ty">int</span>]) -&gt; [<span class="ty">int</span>] {
     <span class="kw">mut</span> out: [<span class="ty">int</span>] = []
@@ -1629,7 +1720,7 @@ total: 42</code></pre></div>
 
 <footer>
   <div class="wrap foot">
-    <div><a class="brand" href="/">fastc<span>.</span></a><p>An experimental programming language that’s easy to write, compiles to small native programs, and is easy for AI assistants to learn.</p><p class="ver">Latest: 0.3.1 · December 26, 2026</p></div>
+    <div><a class="brand" href="/"><span class="lk"><svg class="bt " viewBox="0 0 5 5" aria-hidden="true"><rect class="on" x="0.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="zero" x="2.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="4.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="1.060" width="0.88" height="0.88" rx="0.24"/><rect class="on last" x="2.060" y="2.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="3.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="0.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="zero" x="2.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="4.060" y="4.060" width="0.88" height="0.88" rx="0.24"/></svg><svg class="lg" viewBox="5.75 0 10.75 7" aria-hidden="true"><path transform="translate(5.75)" d="M0 2.6V2.1A2.1 2.1 0 0 1 2.1 0H2.9A2.1 2.1 0 0 1 5 2.1C5 2.9 4.7 3.4 4.1 3.9L2.75 5H5V6.5A.5 .5 0 0 1 4.5 7H.5A.5 .5 0 0 1 0 6.5V5.05L2.75 2.75C3 2.5 3.1 2.35 3.1 2.2C3.1 1.95 2.9 1.8 2.6 1.8H2.45C2.1 1.8 1.95 2 1.95 2.3V2.6z"/><path transform="translate(11.5)" d="M.5 0H4.5A.5 .5 0 0 1 5 .5V2L2.95 7H.75L2.8 2H0V.5A.5 .5 0 0 1 .5 0z"/></svg></span></a><p>An experimental programming language that’s easy to write, compiles to small native programs, and is easy for AI assistants to learn.</p><p class="ver">Latest: 0.3.3 · December 30, 2026</p></div>
     <div><h4>Learn</h4><ul>
       <li><a href="docs/">Documentation</a></li>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/docs/agent-quickstart.md">Language guide</a></li>

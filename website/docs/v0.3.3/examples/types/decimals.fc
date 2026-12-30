@@ -1,0 +1,13 @@
+const RATE = 0.075d                         # exact: a `d` makes a decimal
+
+fn main() {
+    price: decimal[18, 2] = 149.95           # no `d` needed where a decimal is expected
+    exact = price * RATE                     # decimal[21, 5]: no digit is lost
+    tax = exact.round(scale: 2, mode: HalfEven)
+    total = (price + tax).fit(18, 2)         # panics if it needs more than 18 digits
+    print(exact, tax, total)
+
+    print(price.div(3, scale: 2, mode: HalfUp))
+    print(0.1d + 0.2d == 0.3d, 0.1 + 0.2 == 0.3)
+    print("2.50".to_decimal(6, 2), "2.505".to_decimal(6, 2))
+}

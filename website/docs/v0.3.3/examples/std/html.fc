@@ -1,0 +1,17 @@
+# docs: run | Build a page from escaped pieces: text can't become markup, and links must be local.
+import std.html
+
+fn main() {
+    home = html.local_url("/") catch html.ui_checked_url("/")
+    page = html.page("Notes", [
+        html.h1("Notes <draft>"),
+        html.p("Fish & chips"),
+        html.link(home, "Home")
+    ])
+    print(html.render(page))
+    bad = html.local_url("javascript:alert(1)") catch _ {
+        print("refused a URL that isn't local")
+        home
+    }
+    print(html.render(html.link(bad, "back")))
+}

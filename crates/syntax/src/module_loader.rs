@@ -121,6 +121,8 @@ impl LoadedGraph {
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, LoadError> {
+    // A browser has no file system: paths there are only names.
+    if cfg!(target_arch = "wasm32") { return Ok(path.into()); }
     fs::canonicalize(path).map_err(|error| LoadError::Io { path: path.into(), error })
 }
 

@@ -1,0 +1,22 @@
+type Point(x: int, y: int)
+type Todo(id: int, title: str, done: bool = false, tags: [str] = [])
+
+fn main() {
+    p = Point(x: 1, y: 2)          # named fields
+    q = Point(3, 4)                # positional: every field without a default, in order
+    print(p, q.x + q.y)
+
+    t = Todo(1, "buy milk")        # `done` and `tags` take their defaults
+    done = t with (done: true)     # a copy with some fields changed
+    print(t.done, done.done, done.title)
+
+    id = 2
+    title = "write docs"
+    u = Todo(id:, title:)          # `id:` is short for `id: id`
+    print(u)
+
+    print(p == Point(1, 2), p != q)   # records compare field by field
+    mut m = p
+    m.x = 10                       # values: changing m leaves p alone
+    print(p.x, m.x)
+}

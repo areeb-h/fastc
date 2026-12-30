@@ -1,0 +1,29 @@
+import std.http.{Request, Response, Route, Bearer, AuthError, get, handle, problem, text}
+
+type Db(name: str)
+type NotFound(id: int)
+type Viewer(db: Db, name: str) sealed
+
+# A guard: checked like a handler, it makes the state its routes take.
+fn signed_in(db: Db, token: Bearer) -> Viewer fails AuthError {
+    if token.token.reveal() != "t1" {
+        fail Unauthorized
+    }
+    Viewer(db: db, name: "ada")
+}
+
+fn me(v: Viewer) -> Response = text(200, v.name)
+
+fn private() -> [Route[Viewer, NotFound]] = [get("/me", me)]
+
+fn routes() -> [Route[Db, NotFound]] = private().through(signed_in)
+
+fn respond(e: NotFound) -> Response = problem(404, "No {e.id}")
+
+fn main() {
+    for token in ["", "Bearer t2", "Bearer t1"] {
+        r = Request(method: "GET", path: "/me", query: "", headers: [("authorization", token)], body: [])
+        res = handle(routes(), Db(name: "app"), respond, r)
+        print(res.status, res.body.to_str() catch "")
+    }
+}

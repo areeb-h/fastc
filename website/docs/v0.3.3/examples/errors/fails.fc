@@ -1,0 +1,30 @@
+type BadQty = Empty | NotANumber(text: str) | TooBig(qty: int)
+
+# `fails` says what can go wrong; `fail` gives one of those errors.
+fn parse_qty(text: str) -> int fails BadQty = match text.trim() {
+    "" => fail Empty
+    t => match t.to_int() catch fail NotANumber(t) {
+        n if n > 1000 => fail TooBig(n)
+        n => n
+    }
+}
+
+# `?` passes an error on to the caller.
+fn both(a: str, b: str) -> int fails BadQty = parse_qty(a)? + parse_qty(b)?
+
+fn why(e: BadQty) -> str = match e {
+    Empty => "nothing there"
+    NotANumber(text) => "{text} isn't a number"
+    TooBig(qty) => "{qty} is too many"
+}
+
+fn main() {
+    print(both("1", " 2 ") catch 0)              # a value to use instead
+    for text in ["12", "two", "", "5000"] {
+        qty = parse_qty(text) catch e {          # or a block that sees the error
+            print(why(e))
+            continue
+        }
+        print("{qty} please")
+    }
+}

@@ -1,0 +1,19 @@
+type Song(title: str, by: str, plays: int)
+
+fn main() {
+    songs = [
+        Song("Windowlicker", "Aphex Twin", 912),
+        Song("Teardrop", "Massive Attack", 2_481),
+        Song("Xtal", "Aphex Twin", 1_377),
+        Song("Angel", "Massive Attack", 1_050),
+    ]
+    top = songs.sort_by(s => -s.plays).take(3)
+    for (i, s) in top.enumerate() {
+        bar = "█".repeat(s.plays // 150)
+        print("{i + 1} {s.title:<13}{bar} {s.plays}")
+    }
+
+    mut fans: {str: int} = {}
+    for s in songs { fans[s.by] = (fans.get(s.by) catch 0) + s.plays }
+    print(fans)
+}

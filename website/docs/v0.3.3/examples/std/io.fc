@@ -1,0 +1,7 @@
+# docs: check | Count the lines piped in: `printf 'a\nb\n' | fastc run io.fc` prints `2 lines`.
+import std.io.{read_stdin_text, InputError}
+
+fn main() fails InputError {
+    text = read_stdin_text(1048576)?          # refuses more than this, rather than truncating
+    print(text.lines().count(), "lines")
+}

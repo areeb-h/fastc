@@ -6,22 +6,39 @@
 #   3. content-hashed CSS, the compiler-generated enhancement script and
 #      the WebAssembly build of the client view, plus the ui_assets module
 #      that gives the app their URLs;
-#   4. the native app, verified before it is published.
+#   4. the home page's live editor, built from website/play;
+#   5. the native app, verified before it is published.
 set -Eeuo pipefail
 trap 'echo "Fastc lab build failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 export PATH="$HOME/.cargo/bin:$PATH"
-if ! command -v cargo >/dev/null; then
- curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-fi
 root="$(cd ../.. && pwd)"
+rm -rf .fastc
+mkdir -p .fastc
+# Rust with the WebAssembly target the home page's editor needs: a pinned one
+# when the machine has none.
+if ! { command -v rustup >/dev/null && rustup target add wasm32-unknown-unknown; }; then
+ curl -fsSLo .fastc/rustup-init https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
+ echo '20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  .fastc/rustup-init' | sha256sum -c -
+ chmod +x .fastc/rustup-init
+ export RUSTUP_HOME="$PWD/.fastc/rustup" CARGO_HOME="$PWD/.fastc/cargo"
+ .fastc/rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.97.0 --target wasm32-unknown-unknown
+ export PATH="$CARGO_HOME/bin:$PATH"
+fi
 cargo build --manifest-path "$root/Cargo.toml" --release --locked
 fastc="$root/target/release/fastc"
-rm -rf native public .fastc
-mkdir -p native public .fastc
+rm -rf native public
+mkdir -p native public
 "$fastc" build probe.fc -o native/probe
 test "$(native/probe)" = "Fastc native execution"
-cp ../index.html ../versions.html ../site.css ../site.js public/
-for page in index.html versions.html site.css site.js; do
+cp ../index.html ../brand.html ../versions.html ../site.css ../site.js ../home.css ../home.js ../home-data.js ../brand.js public/
+cp -R ../fonts public/fonts
+# The home page's live editor: the compiler's checker as WebAssembly.
+(cd ../play && CARGO_TARGET_DIR="$OLDPWD/.fastc/play" cargo build --quiet --locked --profile web --lib --target wasm32-unknown-unknown)
+cp .fastc/play/wasm32-unknown-unknown/web/fastc_play.wasm public/fastc-play.wasm
+# Its memory limit comes from ../play/.cargo/config.toml, which cargo drops
+# without a word when RUSTFLAGS is set.
+node check-memory.js public/fastc-play.wasm
+for page in index.html brand.html versions.html site.css site.js home.css home.js home-data.js brand.js fastc-play.wasm fonts/geist.woff2; do
  test -s "public/$page"
 done
 # Use fingerprinted filenames, not query strings, for immutable caching.
@@ -32,7 +49,7 @@ css_asset="site.$css_v.css"
 js_asset="site.$js_v.js"
 cp public/site.css "public/$css_asset"
 cp public/site.js "public/$js_asset"
-for page in public/index.html public/versions.html; do
+for page in public/versions.html; do
  sed -i -e "s#href=\"site.css\"#href=\"$css_asset\"#" -e "s#src=\"site.js\"#src=\"$js_asset\"#" "$page"
  grep -qF "href=\"$css_asset\"" "$page"
  grep -qF "src=\"$js_asset\"" "$page"
@@ -41,6 +58,16 @@ done
 test "$(sha256sum "public/$css_asset" | cut -c1-12)" = "$css_v"
 test "$(sha256sum "public/$js_asset" | cut -c1-12)" = "$js_v"
 grep -q 'id="v0-2-7"' public/versions.html
+# The same for the home page's files: every name in a page or script becomes
+# the fingerprinted one, the script last because it names the others.
+for file in fastc-play.wasm home-data.js home.css brand.js home.js; do
+ v="$(sha256sum "public/$file" | cut -c1-12)"
+ hashed="${file%.*}.$v.${file##*.}"
+ cp "public/$file" "public/$hashed"
+ sed -i -e "s#\([\"']\)$file\([\"']\)#\1$hashed\2#g" public/index.html public/brand.html public/home.js
+done
+grep -qE 'src="home\.[0-9a-f]{12}\.js"' public/index.html
+grep -qE "fetch\('fastc-play\.[0-9a-f]{12}\.wasm'\)" public/home.*.js
 # Machine-readable entry points for AI agents and crawlers. The
 # release-pinned files come from website/agent-resources.sh.
 cp "$root/llms.txt" public/llms.txt
@@ -49,7 +76,7 @@ python3 -m json.tool public/capabilities.json >/dev/null
 for resource in llms.txt agent-guide.md capabilities.json llms-full.txt robots.txt sitemap.xml; do
  test -s "public/$resource"
 done
-grep -q 'v0.3.1' public/agent-guide.md
+grep -q 'v0.3.3' public/agent-guide.md
 # Every local resource llms.txt names must be published.
 for resource in $(grep -oE 'fastc-native-lab\.vercel\.app/[A-Za-z0-9._-]+\.(txt|md|json)' public/llms.txt | sed 's#.*/##' | sort -u); do
  test -s "public/$resource"
@@ -59,9 +86,16 @@ done
 # and committed): every version's pages, without the generator's sources.
 cp -R ../docs public/docs
 rm -rf public/docs/_source
-for page in index.html latest/index.html versions.json v0.3.1/index.html v0.3.1/search-index.js next/index.html next/search-index.js; do
+for page in index.html latest/index.html versions.json v0.3.3/index.html v0.3.3/search-index.js next/index.html next/search-index.js; do
  test -s "public/docs/$page"
 done
+# Every page the home page's search opens is there.
+python3 - <<'PY'
+import json, pathlib, sys
+data = json.loads(pathlib.Path('../home-data.js').read_text().split('const DATA=', 1)[1].rstrip().rstrip(';'))
+gone = [u for u, *_ in data['docs'] if not pathlib.Path(f'public/docs/v0.3.3/{u}.html').is_file()]
+sys.exit(f'the search opens pages that are not there: {gone}' if gone or not data['docs'] else 0)
+PY
 
 # Styles: views -> class inventory -> Tailwind; ordinary CSS stays separate.
 "$fastc" ui classes views.fc -o .fastc/classes.txt

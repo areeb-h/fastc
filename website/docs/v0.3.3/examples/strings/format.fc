@@ -1,0 +1,12 @@
+type Item(name: str, cents: int)
+
+fn main() {
+    items = [Item(name: "pen", cents: 150), Item(name: "notebook", cents: 1299)]
+    for item in items {
+        price = item.cents.to_float() / 100.0
+        print("{item.name:<10}|{price:>8.2}|")
+    }
+    pi = 3.14159
+    print("[{pi:.3}] [{42:^8}]")
+    print("invoice {7:05}, balance {-42.5:08.2}")
+}
