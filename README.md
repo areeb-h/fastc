@@ -185,4 +185,14 @@ Don't take our word for any of it. Every change compiles 512 small programs and 
 
 ## License
 
-[Apache-2.0 WITH Swift-exception](LICENSE). What you build is yours: the parts of Z27 inside your programs need no attribution. Copyright 2026 The Fastc contributors.
+**Z27 is free, for private and commercial use, and what you build with it is yours.**
+
+| You want to | |
+|---|---|
+| Sell or give away programs made with Z27 | Yes, under any licence you like. No credit to Z27 needed |
+| Use Z27 at work, change it, or sell it | Yes |
+| Pass on Z27 itself, changed or not | Yes. Keep the licence and notices with it, and say which files you changed |
+| Use the name and logo for a changed Z27 | Please [pick another name](TRADEMARKS.md) |
+| Get a warranty | No. It comes as it is |
+
+This is a summary. What counts is the licence: [Apache-2.0 with the Runtime Library Exception](LICENSE) (`Apache-2.0 WITH Swift-exception`). Parts by others are in the [third-party notices](THIRD-PARTY-NOTICES.md). Copyright 2026 The Z27 contributors.

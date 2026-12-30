@@ -1,7 +1,11 @@
-Fastc
-Copyright 2026 The Fastc contributors
+Z27 (called Fastc up to 0.3.3)
+Copyright 2026 The Z27 contributors
 
 Licensed under the Apache License, Version 2.0, with the Runtime Library
-Exception (see LICENSE). Programs you compile with Fastc are yours: the
-parts of Fastc embedded in them (the runtime and standard library) may be
+Exception (see LICENSE). Programs you compile with Z27 are yours: the
+parts of Z27 embedded in them (the runtime and standard library) may be
 redistributed without attribution.
+
+Parts written by others are listed with their licences in
+THIRD-PARTY-NOTICES.md. The name and the logo have their own rules, in
+TRADEMARKS.md.

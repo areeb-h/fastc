@@ -3,7 +3,7 @@
   "displayName": "Fastc",
   "description": "Language support for Fastc",
   "version": "0.19.2",
-  "license": "Apache-2.0",
+  "license": "Apache-2.0 WITH Swift-exception",
   "repository": {
     "type": "git",
     "url": "https://github.com/areeb-h/fastc.git",
