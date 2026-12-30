@@ -52,6 +52,7 @@ Held until the owner takes the hold off, in this order:
 | Function contracts | ADR 0128 | Proposed |
 | Consistency fixes: the order of `in` and `+=`, `== none`, functions of a module as values | [ADR 0133](adr/0133-consistency-fixes.md) | Rules settled; not started |
 | Everyday code: ranges with `in`, the missing array methods, map defaults, patterns with `else`, spread in arrays and maps; `todo` after a trial | [ADR 0131](adr/0131-everyday-code.md) | Proposed; each form passes a reading test before it is built |
+| Asking for a shape: `order is Paid \| Shipped`, `email is none` | [ADR 0150](adr/0150-asking-for-a-shape.md) | Proposed 2026-12-30, design only; not built |
 | `mut` written at the call, for an argument the call may change | [ADR 0132](adr/0132-mut-at-the-call.md) | Proposed; breaks programs, so before 1.0 or not at all |
 | Uncertainty and tolerances, and floating-point results that repeat across machines, for science, medicine and aerospace | None yet | Idea; no certification of any kind is claimed |
 | Post-quantum cryptography | None yet | Idea; needs an ADR and an independent review |
