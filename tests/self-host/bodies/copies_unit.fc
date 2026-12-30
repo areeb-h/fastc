@@ -1,0 +1,68 @@
+# Nothing (unit) for a type parameter, kept in each way a copy can.
+
+type Box[T](value: T)
+
+type Case[T] = One(value: T) | Zero
+
+fn arr[T](f: fn() -> T) -> int = [f()].count()
+
+fn opt[T](f: fn() -> T) -> int {
+    _x: T? = f()
+    1
+}
+
+fn tup[T](f: fn() -> T) -> int {
+    (_, n) = (f(), 1)
+    n
+}
+
+fn dict[T](f: fn() -> T) -> int = {"a": f()}.count()
+
+fn boxed[T](f: fn() -> T) -> int {
+    _b = Box(f())
+    1
+}
+
+fn cased[T](f: fn() -> T) -> int = match One(f()) {
+    One(_) => 1
+    Zero => 0
+}
+
+fn made[T](f: fn() -> T) -> fn() -> [T] = () => [f()]
+
+fn risky[T](f: fn() -> T) -> [T] fails Bad = [f()]
+
+type Bad(n: int)
+
+fn deeper[T](f: fn() -> T, n: int) -> int = if n == 0 then 0 else arr(f)
+
+fn fine[T](f: fn() -> T) -> T = f()
+
+fn two[A, B](f: fn() -> A, g: fn() -> B) -> int = [f()].count() + [g()].count()
+
+fn both[T](f: fn() -> T) -> int = [f()].count() + opt(f)
+
+fn later[T](f: fn() -> T) -> int {
+    f()
+    opt(f) + arr(f)
+}
+
+fn nothing() {
+    print("x")
+}
+
+fn main() {
+    print(arr(nothing))
+    print(opt(nothing))
+    print(tup(nothing))
+    print(dict(nothing))
+    print(boxed(nothing))
+    print(cased(nothing))
+    m = made(nothing)
+    print(m().count())
+    print((risky(nothing) catch []).count())
+    print(deeper(nothing, 1))
+    print(both(nothing), later(nothing))
+    fine(nothing)
+    print(two(nothing, nothing))
+}

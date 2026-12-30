@@ -2099,6 +2099,36 @@ of its own and `check_graph_bodies` gives back the checker's state.
   parameters, which was refused before, and a last statement that is an
   expression, which a function with a result doesn't have.
 
+### 37. SH5, first step: copies of generic functions and types
+
+`compiler/check/generic.fc` does what generic.rs does once the bodies are
+checked: it makes each copy of a generic function that a compiled
+function reaches, in Rust's order and with Rust's numbers, then gives each
+use of a generic type a type of its own. It makes the refusals too:
+copies that never end, copies or types past the program's limits, a value
+too large in a copy, and nothing (unit) kept by one (unit_args.rs).
+
+- Types are interned, so each is rewritten once for a copy, not once for
+  each value.
+- Both dumps go on to the copies when nothing is refused and no function
+  is skipped. They print what changed: the declared functions and types
+  that name a generic type, then every copy.
+- Not ported: the bodies derive.rs writes for std.json's conversions, and
+  the fields nothing reads (unread.rs), which go with it. Both sides copy
+  those functions as they are declared.
+- Parity: `self-host-bodies.sh`, 1,540 files (131 skipped), 65,750
+  functions checked (124 skipped), 1,051 programs built, identical bodies,
+  copies and types, and 2,711 diagnostics; 25 more files with the fixture
+  std.
+- The corpus gained `copies.fc`, `copies_types.fc`, `copies_unit.fc`,
+  `copies_earlier.fc` and `graph/copies_secret.fc`.
+- Mutations: 42 in the port, 30 caught by the bodies script, 9 of them
+  only since cases were added. Six of the others change nothing, or only
+  how near a limit a program is. The other six show what no case reaches:
+  exactly 1,000 copies, a million parts of type arguments, the ceiling on
+  counting slots met in a copy, a copy's arguments held in one another,
+  and nothing kept only by a function type or by a `Block`.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

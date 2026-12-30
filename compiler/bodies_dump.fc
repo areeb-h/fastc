@@ -30,6 +30,7 @@ import check.types.{Types, dump}
 import check.decls.{C, Collected, FnDef}
 import check.slice.{Names, file_skip, names_of, fn_skip, is_plain, inferred, load_graph, graph_skip, std_sources}
 import check.route_clash.{check_route_tables}
+import check.generic.{Fun, Program, build}
 import check.graph.{Scopes, collected, collected_graph}
 import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, check_graph_bodies, checked, builtin_names}
 
@@ -384,6 +385,55 @@ fn function(h: Bodies, t: Types, f: HFn, nm: str, out: mut [str]) {
     block(h, t, f.body, 1, out)
 }
 
+# A function to compile, with its result and errors.
+fn compiled(h: Bodies, t: Types, f: Fun) -> [str] {
+    mut out: [str] = []
+    function(h, t, f.f, f.name, out)
+    errs = if f.fails then " fails {f.errs.map(e => dump(t, e)).join(",")}" else ""
+    out.push("  gives {dump(t, f.ret)}{errs}")
+    out
+}
+
+fn type_line(p: Program, t: Types, id: int) -> str {
+    h = p.types[id]
+    m = p.made[id]
+    cases = h.variants.map(v => "{v.name}({v.fields.map(f => "{f.name}:{dump(t, f.ty)}").join(",")})")
+        .join(" ")
+    from = if m.from < 0 then "" else " from {m.from}<{m.args.map(a => dump(t, a)).join(",")}>"
+    "type {id} {h.name}{if h.sum then " sum" else ""}{if h.drop then " drop" else ""}{if m.secret then " secret" else ""}{from} {cases}"
+}
+
+# The program built from bodies with nothing refused or skipped: each
+# declared function and type that names a generic type, then each copy.
+fn copies(c: mut C, h: Bodies, t: mut Types, col: Collected, first: int, out: mut [str]) {
+    if let p = build(c, h, t, col.fns, first) {
+        out.push("copies")
+        for i in 0..p.fns.count() {
+            f = p.fns[i]
+            if f.stub {
+                continue
+            }
+            now = compiled(p.h, t, f)
+            if i >= h.base {
+                out.push("copy {i - h.base}")
+                out.append(now)
+            } else {
+                s = h.sigs[i]
+                old = f with (f: h.fns[i], ret: s.ret, errs: s.errs)
+                if now != compiled(h, t, old) {
+                    out.append(now)
+                }
+            }
+        }
+        for id in 0..p.types.count() {
+            now = type_line(p, t, id)
+            if id >= c.types.count() or now != type_line(p with (types: c.types), t, id) {
+                out.push(now)
+            }
+        }
+    }
+}
+
 fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     (c, col, t0) = collected(source, parsed.p, parsed.root)
     mut t = t0
@@ -423,7 +473,8 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
         }
         plain = kept
     }
-    (h, all) = check_bodies(source, parsed.p, c, col, t, skipped)
+    (h, after) = check_bodies(source, parsed.p, c, col, t, skipped)
+    mut last = after
     mut next = 0
     for i in 0..col.fns.count() {
         f = col.fns[i]
@@ -436,6 +487,10 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
             next += 1
         }
     }
+    if last.diags.count() == 0 and skipped.all(s => s == "") {
+        copies(last, h, t, col, c.fn_index.get("main") catch 0, out)
+    }
+    all = last.diags
     baseline = col.diags.count()
     mut diags: [Diag] = []
     for k in 0..all.count() {
@@ -595,6 +650,9 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
             function(h, t, h.fns[next], "{f.module} {f.name}", out)
             next += 1
         }
+    }
+    if last.diags.count() == 0 and skipped.all(s => s == "") {
+        copies(last, h, t, col, 0, out)
     }
     graph_diags(col, last.diags, last.diag_modules, col.diags.count(), skipped, out)
 }

@@ -1,0 +1,12 @@
+# A generic type that needs a copy for every order of its parameters.
+
+type Mix[A, B, C, D, E, F, G, H](
+    all: (A, B, C, D, E, F, G, H)?,
+    turned: [Mix[B, C, D, E, F, G, H, A]],
+    swapped: [Mix[B, A, C, D, E, F, G, H]]
+)
+
+fn main() {
+    m: Mix[int, str, bool, float, byte, i8, u16, u32] = Mix(none, [], [])
+    print(m.turned.count())
+}

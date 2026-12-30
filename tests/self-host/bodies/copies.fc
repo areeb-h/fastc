@@ -1,0 +1,108 @@
+# Copies of generic functions and types (compiler/check/generic.fc):
+# operators on numbers and on a type of one's own, an interface's
+# function, a later overload, errors that merge, and types in types.
+
+interface Shows {
+    fn show(self) -> str
+    fn size(self) -> int
+}
+
+type Bad(why: str)
+
+type Worse(why: str)
+
+type Money(cents: int)
+
+type Pair[A, B](a: A, b: B)
+
+type Tree[T] = Leaf | Branch(value: T, below: [Tree[T]], beside: Pair[T, str]?)
+
+fn add(a: Money, b: Money) -> Money = Money(a.cents + b.cents)
+
+fn show(m: Money) -> str = "{m.cents}"
+
+fn show(p: Pair[int, str]) -> str = p.b
+
+fn size(m: Money) -> int = m.cents
+
+fn size(p: Pair[int, str]) -> int = p.a
+
+fn sizes[T: Shows](xs: [T]) -> int = xs.map(x => x.size()).sum()
+
+fn sums[T: Add + Sub + Mul + Neg](a: T, b: T) -> T = -(a + b * (a - b))
+
+fn over[T: Div](a: T, b: T) -> T = a / b
+
+fn left[T: Rem](a: T, b: T) -> T = a % b
+
+fn total[T: Add](xs: [T], start: T) -> T {
+    mut all = start
+    for x in xs {
+        all = all + x
+    }
+    all
+}
+
+fn shown[T: Shows](xs: [T]) -> [str] = xs.map(x => x.show())
+
+fn either[T, E](f: fn() -> T fails E, other: bool) -> T fails E | Bad {
+    if other {
+        fail Bad("other")
+    }
+    f()?
+}
+
+fn worse() -> int fails Worse | Bad {
+    fail Worse("no")
+}
+
+fn bad() -> int fails Bad {
+    fail Bad("no")
+}
+
+fn tree[T](
+    x: T,
+    depth: int
+) -> Tree[T] = if depth == 0 then Leaf else Branch(x, [tree(x, depth - 1)], Pair(x, "{depth}"))
+
+fn swap[A, B](p: Pair[A, B]) -> Pair[B, A] = Pair(p.b, p.a)
+
+fn twice[A, B](p: Pair[A, B]) -> Pair[A, B] = swap(swap(p))
+
+fn firsts[T](xs: [T]) -> (
+    {str: T},
+    (T, int)?
+) = if xs.count() == 0 then ({}, none) else ({"first": xs[0]}, (xs[0], 1))
+
+# Two types whose fields each need a copy no value names.
+type Out[T](held: [In[T]])
+
+type In[T](value: T)
+
+type Far[T](held: {str: Near[T]})
+
+type Near[T](value: T)
+
+fn unmade(_a: Out[int], _b: Far[int]) -> int = 1
+
+fn main() {
+    print(sums(1, 2), sums(1.5, 2.0), over(1.0, 4.0), left(7, 4))
+    print(total([1, 2], 0), total([1.5], 0.0), total([Money(1), Money(2)], Money(0)).cents)
+    print(shown([Money(5)]), shown([Pair(1, "one")]))
+    _f = unmade
+    print(sizes([Money(5)]), sizes([Pair(1, "one")]))
+    a = either(worse, true) catch e => match e {
+        Bad(why) => why.count()
+        Worse(why) => why.count()
+    }
+    b = either(bad, false) catch 2
+    print(a, b)
+    match tree("x", 2) {
+        Leaf => print("leaf")
+        Branch(v, below, _) => print(v, below.count())
+    }
+    p = twice(Pair(1, [2.5]))
+    print(p.a, p.b.count())
+    (m, _) = firsts([Money(3)])
+    print(m.count())
+}

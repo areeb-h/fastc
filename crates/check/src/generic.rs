@@ -258,13 +258,13 @@ impl Instances {
 /// ones. Templates, and reserved ones nothing compiled calls, become empty
 /// functions that nothing calls. `Err` names a template whose copies
 /// never end. `derive` writes the bodies of std.json's conversions.
-pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: Instances, impls: &Impls, derive: Option<&Derive>) -> Result<Vec<HFn>, Refused> {
+pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], instances: &mut Instances, impls: &Impls, derive: Option<&Derive>) -> Result<Vec<HFn>, Refused> {
     let base = fns.len();
     let stub = |name: &str| HFn { site: None, name: name.to_string(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 };
     let mut built: Vec<bool> = Vec::new();
     let mut work: Vec<usize> = (0..base).filter(|&i| !templates[i]).collect();
     let mut copies: HashMap<usize, usize> = HashMap::new();
-    build_copies(&mut fns, &mut work, &mut built, &mut copies, base, &mut instances, impls, derive)?;
+    build_copies(&mut fns, &mut work, &mut built, &mut copies, base, instances, impls, derive)?;
     // With every copy built, the fields nothing reads are known: the
     // direct readers of records holding some are written again to check
     // those fields without building them (ADR 0079), and what they call
@@ -285,15 +285,15 @@ pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: 
                 }
                 let id = base + k;
                 let name = fns[id].name.clone();
-                let mut copy = copy_of(&fns[template], &args, 0, base, &mut instances, impls);
-                if let Some(body) = d.body(template, &args, &mut copy, &mut instances) {
+                let mut copy = copy_of(&fns[template], &args, 0, base, instances, impls);
+                if let Some(body) = d.body(template, &args, &mut copy, instances) {
                     copy.body = body;
                 }
                 copy.name = name;
                 fns[id] = copy;
                 work.push(id);
             }
-            build_copies(&mut fns, &mut work, &mut built, &mut copies, base, &mut instances, impls, derive)?;
+            build_copies(&mut fns, &mut work, &mut built, &mut copies, base, instances, impls, derive)?;
         }
     }
     while fns.len() < base + instances.keys.len() {

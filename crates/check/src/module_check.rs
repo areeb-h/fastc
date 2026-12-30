@@ -102,7 +102,7 @@ pub(crate) struct GraphScopes<'a> {
     pub(crate) type_scopes: Vec<HashMap<String, usize>>,
     pub(crate) ctor_scopes: Vec<HashMap<String, (usize, usize)>>,
     /// Each declared type's module and name, for diagnostics about it.
-    type_sites: Vec<(usize, Span)>,
+    pub(crate) type_sites: Vec<(usize, Span)>,
 }
 
 impl GraphScopes<'_> {
@@ -429,7 +429,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
         let derive = c.derive();
         let base = templates.len();
-        let fns = match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls, derive.as_ref()) {
+        let fns = match generic::instantiate(fns, &templates, &mut std::mem::take(&mut c.instances), &c.impls, derive.as_ref()) {
             Ok(_) if crate::types::take_too_large() => {
                 let (module, span) = declarations.first().map_or((0, Default::default()), |&(m, f)| (m, f.name_span));
                 c.current_module = module;

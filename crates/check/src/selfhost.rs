@@ -221,6 +221,11 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
         }
         fn_lines(&mut out, &f.name, h);
     }
+    if skipped.iter().all(String::is_empty) {
+        let main = c.fn_index.get("main").copied().unwrap_or(0);
+        copies(&mut c, fns, &mut out, main, |i| (0, prog.fns.get(i).map(|f| f.name_span).unwrap_or_default()),
+            |c, t| (0, prog.types.iter().find(|d| d.name == c.types[t].name).map(|d| d.name_span).unwrap_or_default()));
+    }
     let in_skipped = |at: u32| prog.fns.iter().enumerate().any(|(i, f)| !skipped[i].is_empty() && f.span.start <= at && at < f.span.end);
     let mut diags: Vec<&Diagnostic> = c.diags.iter().enumerate().filter(|(n, d)| *n < baseline || !in_skipped(d.span.start)).map(|(_, d)| d).collect();
     diags.sort_by_key(|d| d.span.start);
@@ -265,7 +270,11 @@ pub fn graph_bodies(graph: &fastc_syntax::module_loader::LoadedGraph, skipped: &
         h.body.stmts.clear();
     }
     c.check_route_tables(&fns);
-    let _ = c.write_api(&mut fns);
+    // The port doesn't write the document, only refuses one.
+    let _ = c.write_api(&mut fns.clone());
+    if skipped.iter().all(String::is_empty) {
+        copies(&mut c, fns, &mut out, 0, |i| g.declarations.get(i).map_or((0, Default::default()), |&(m, f)| (m, f.name_span)), |_, t| g.type_sites[t]);
+    }
     let in_skipped = |module: usize, at: u32| g.declarations.iter().enumerate()
         .any(|(i, &(m, f))| m == module && !skipped[i].is_empty() && f.span.start <= at && at < f.span.end);
     let diags = c.diagnostic_files.iter().zip(&c.diags).enumerate()
@@ -273,6 +282,99 @@ pub fn graph_bodies(graph: &fastc_syntax::module_loader::LoadedGraph, skipped: &
         .map(|(_, (&module, d))| crate::module_check::ModuleDiagnostic { module, diagnostic: d.clone() }).collect();
     out.push_str(&graph_diag_lines(diags));
     out
+}
+
+/// The program built from bodies with nothing refused, as the checker
+/// goes on to: a copy of each generic function and type for its type
+/// arguments, except that std.json's conversions keep the bodies they are
+/// declared with (derive.rs writes others). Prints each declared function
+/// and type that named a generic type, then each copy. What is refused of
+/// the copies is reported at `site(first)`, or at what it copies.
+fn copies(c: &mut Checker<'_>, mut fns: Vec<HFn>, out: &mut String, first: usize, site: impl Fn(usize) -> (usize, fastc_syntax::Span),
+    type_site: impl Fn(&Checker<'_>, usize) -> (usize, fastc_syntax::Span)) {
+    if !c.diags.is_empty() {
+        return;
+    }
+    let names: Vec<String> = fns.iter().map(|f| f.name.clone()).collect();
+    c.name_overloads(&mut fns);
+    let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
+    let base = templates.len();
+    let compiled = |f: &HFn| {
+        let mut s = String::new();
+        fn_lines(&mut s, &f.name, f);
+        let errs = f.errs.as_ref().map(|es| format!(" fails {}", es.iter().map(ty).collect::<Vec<_>>().join(","))).unwrap_or_default();
+        s.push_str(&format!("  gives {}{errs}\n", ty(&f.ret)));
+        s
+    };
+    let type_line = |id: usize, h: &HType| {
+        let cases = h.variants.iter().map(|v| format!("{}({})", v.name, v.fields.iter().map(|(n, t)| format!("{n}:{}", ty(t))).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(" ");
+        let from = h.copy_of.map(|t| format!(" from {t}<{}>", h.args.iter().map(ty).collect::<Vec<_>>().join(","))).unwrap_or_default();
+        let word = |on: bool, w: &'static str| if on { w } else { "" };
+        format!("type {id} {}{}{}{}{from} {cases}\n", h.name, word(h.sum, " sum"), word(h.drop, " drop"), word(h.secret, " secret"))
+    };
+    let functions: Vec<String> = fns.iter().map(compiled).collect();
+    let types: Vec<String> = c.types.iter().enumerate().map(|(id, h)| type_line(id, h)).collect();
+    let mut instances = std::mem::take(&mut c.instances);
+    let mut fns = match generic::instantiate(fns, &templates, &mut instances, &c.impls, None) {
+        Ok(fns) => fns,
+        Err(refused) => {
+            let (i, endless) = match refused {
+                generic::Refused::Endless(i) => (i, true),
+                generic::Refused::TooLarge(i) => (i, false),
+            };
+            let (module, span) = site(i);
+            let name = names[i].clone();
+            c.current_module = module;
+            if endless {
+                c.err(span, format!("copying `{name}` never ends: each copy needs a new type"), "call it with the same type parameters it was given");
+            } else {
+                c.err(span, crate::types::copies_too_large(&name), crate::types::COPIES_TOO_LARGE_HELP);
+            }
+            return;
+        }
+    };
+    let (module, span) = site(first);
+    c.current_module = module;
+    if crate::types::take_too_large() {
+        c.err(span, format!("a copy of a generic function here has a value whose type is too large: more than {} parts", crate::types::TYPE_PARTS_LIMIT),
+            "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array");
+        return;
+    }
+    if c.refuse_large_copies(&fns[base..], span) {
+        return;
+    }
+    c.refuse_kept_unit(&fns, base);
+    if !c.diags.is_empty() {
+        return;
+    }
+    if let Err(t) = generic::concrete_types(&mut fns, &mut c.types) {
+        let (module, span) = type_site(c, t);
+        let name = c.types[t].name.clone();
+        c.current_module = module;
+        c.err(span, crate::types::type_copies_too_many(&name), crate::types::TYPE_COPIES_HELP);
+        return;
+    }
+    c.instances = instances;
+    set_instances(c);
+    out.push_str("copies\n");
+    for (i, f) in fns.iter().enumerate() {
+        if i < base && templates[i] || f.name.starts_with("fcgeneric_unused") {
+            continue;
+        }
+        let now = compiled(f);
+        if i >= base {
+            out.push_str(&format!("copy {}\n", i - base));
+        }
+        if i >= base || now != functions[i] {
+            out.push_str(&now);
+        }
+    }
+    for (id, h) in c.types.iter().enumerate() {
+        let now = type_line(id, h);
+        if types.get(id) != Some(&now) {
+            out.push_str(&now);
+        }
+    }
 }
 
 /// Names the copies of generic functions for `callee`: an instance prints

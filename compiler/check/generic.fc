@@ -1,0 +1,622 @@
+# Generic functions, compiled by copying (ADR 0058), written in Fastc
+# (ADR 0097): what crates/check/src/generic.rs's `instantiate` and
+# `concrete_types` do to the checked bodies, with the refusals the checker
+# makes of the copies (types.rs, slots.rs and unit_args.rs).
+#
+# Checking a call of a generic function reserves a number for its copy
+# (`Bodies.instances`). `build` makes each copy a compiled function
+# reaches, its types put in for the type parameters, and `concrete_types`
+# then gives each generic type's use a type of its own. std.json's
+# conversions, whose bodies derive.rs writes, are copied as they are
+# declared.
+
+import check.types.{Types, TK, kind, kid, kids, name, intern, user_of, param_of, needs_drop, parts_upto, subst, t_float, t_unit, t_error}
+import check.decls.{C, Case, HType, Impl, Member, TypeDef, FnDef, err, op_iface, value_too_large, value_too_large_message, value_too_large_help, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help}
+import check.bodies.{Bodies, HFn, HK, HN, UnitCall}
+
+# types.rs's `TYPE_PARTS_LIMIT` and `PROGRAM_TYPE_PARTS`, and the most
+# copies of functions and of types a program may need.
+fn type_parts_limit() -> int = 10000
+
+fn program_type_parts() -> int = 1000000
+
+fn copy_budget() -> int = 1000
+
+fn type_copies_limit() -> int = 10000
+
+# A function to compile (hir.rs's `HFn`): its body, its result and, when
+# `fails`, its errors. `stub` is one that nothing calls: a generic
+# function itself, or a copy nothing compiled reaches.
+export type Fun(name: str, f: HFn, ret: int, fails: bool, errs: [int], stub: bool)
+
+# What a copy of a type is made from: the generic type and its arguments,
+# and whether it holds a secret (hir.rs's `HType`).
+export type Made(from: int, args: [int], secret: bool)
+
+# The program being built. `ids` numbers the copies by what they copy;
+# `made` has an entry for each type, `from` -1 for a declared one.
+export type Program(
+    h: Bodies,
+    fns: [Fun],
+    types: [HType],
+    made: [Made],
+    ids: {str: int},
+    impls: [Impl],
+    too_large: bool
+)
+
+fn no_function(nm: str) -> Fun = Fun(
+    name: nm,
+    f: HFn(index: -1, line: 0, params: [], locals: [], body: -1),
+    ret: t_unit(),
+    fails: false,
+    errs: [],
+    stub: true
+)
+
+fn copy_key(
+    d: int,
+    method: int,
+    args: [int]
+) -> str = "{d}:{method}:{args.map(x => "{x}").join(",")}"
+
+# generic.rs's `Instances::id`.
+fn reserve(p: mut Program, d: int, method: int, args: [int]) -> int {
+    key = copy_key(d, method, args)
+    if let found = p.ids.get(key) {
+        return found
+    }
+    id = p.h.base + p.h.instances.count()
+    p.h.instances.push((d, method, args))
+    p.ids[key] = id
+    id
+}
+
+# Whether a node is an expression, whose type a compiled value has.
+fn is_expr(k: HK) -> bool = match k {
+    XInt | XFloat | XBool | XStr | XInterp | XLocal | XIntNeg | XFloatNeg | XBitNot | XNot | XArith | XCmp => true
+    XAnd | XOr | XBuiltin | XIfElse | XSome | XArray | XTuple | XNone | XField | XIndex | XKey | XRecord => true
+    XVariant | XCall | XInline | XMatch | XMap | XPush | XAppend | XPop | XTruncate | XSort | XRemove | XEach => true
+    XMakeFn | XLambdaArg | XCallParam | XCallFn | XTry | XCatch | XExternCall | XLogWrite | XWriteBytes => true
+    XDecimal | XApiDoc => true
+    _ => false
+}
+
+# The expressions inside node `id`, each after the ones inside it
+# (visit.rs). A lambda's parameters and a log call's place aren't values,
+# and the table of an `openapi` document isn't compiled.
+fn exprs(h: Bodies, id: int, out: mut [int]) {
+    if id < 0 {
+        return
+    }
+    n = h.nodes[id]
+    from = match n.kind {
+        XLambda => n.count - 1
+        XLogWrite => 1
+        XApiDoc => n.count
+        _ => 0
+    }
+    for i in from..n.count {
+        exprs(h, h.kids[n.first + i], out)
+    }
+    if is_expr(n.kind) {
+        out.push(id)
+    }
+}
+
+fn values(h: Bodies, body: int) -> [int] {
+    mut out: [int] = []
+    exprs(h, body, out)
+    out
+}
+
+# The copies a body calls, in order.
+fn copies_called(h: Bodies, body: int) -> [int] = values(h, body)
+    .filter(id => h.nodes[id].kind == XCall and h.nodes[id].a >= h.base)
+    .map(id => h.nodes[id].a)
+
+# generic.rs's `subst_fits`: the parts type `id` has once `binding` is put
+# in, counted up to `limit + 1`.
+fn parts_with(t: Types, id: int, binding: [int], limit: int) -> int {
+    mut seen = 0
+    mut todo = [id]
+    while todo.count() > 0 and seen <= limit {
+        top = todo.pop()
+        if kind(t, top) == KParam {
+            i = param_of(t, top).index
+            if i < binding.count() and binding[i] >= 0 {
+                seen += parts_upto(t, binding[i], limit - seen)
+                continue
+            }
+        }
+        seen += 1
+        todo.append(kids(t, top))
+    }
+    seen
+}
+
+# generic.rs's `subst`, each type once for a copy (`memo`). One with too
+# many parts isn't made: it is the error type, which is reported later.
+fn put_in(p: mut Program, t: mut Types, id: int, binding: [int], memo: mut {int: int}) -> int {
+    if let known = memo.get(id) {
+        return known
+    }
+    mut ty = t_error()
+    if parts_with(t, id, binding, type_parts_limit()) > type_parts_limit() {
+        p.too_large = true
+    } else {
+        ty = subst(t, id, binding)
+    }
+    memo[id] = ty
+    ty
+}
+
+# generic.rs's `copy_of`, for node `id` and the ones inside it: a new node
+# with the types put in, whose calls of copies call theirs. The function
+# an interface's gives each type was found where the type was bound; an
+# operator on numbers is the machine's (ADR 0120).
+fn copy_node(p: mut Program, t: mut Types, id: int, binding: [int], memo: mut {int: int}) -> int {
+    n = p.h.nodes[id]
+    mut parts: [int] = []
+    for i in 0..n.count {
+        k = p.h.kids[n.first + i]
+        parts.push(if n.kind == XApiDoc then k else copy_node(p, t, k, binding, memo))
+    }
+    mut made = n with (ty: put_in(p, t, n.ty, binding, memo), first: p.h.kids.count())
+    if n.kind == XCall and n.a >= p.h.base {
+        (d, method, args) = p.h.instances[n.a - p.h.base]
+        mut concrete: [int] = []
+        for x in args {
+            concrete.push(put_in(p, t, x, binding, memo))
+        }
+        if method < 0 {
+            made.a = reserve(p, d, method, concrete)
+        } else if let found = p.impls.find(x => x.iface == d and x.method == method and x.ty == concrete[0]) {
+            made.a = found.func
+        } else {
+            op = d - op_iface(0)
+            float = concrete[0] == t_float()
+            if op == 5 {
+                made.kind = if float then XFloatNeg else XIntNeg
+                made.a = 0
+            } else {
+                made.kind = XArith
+                made.a = [
+                    if float then 6 else 0, if float then 7 else 1, if float then 8 else 2, 9, 5
+                ][op]
+            }
+        }
+    }
+    p.h.kids.append(parts)
+    p.h.nodes.push(made)
+    p.h.nodes.count() - 1
+}
+
+# Copy `n` of the function `from` for the type arguments `args`.
+fn copy_of(p: mut Program, t: mut Types, from: Fun, args: [int], n: int) -> Fun {
+    mut memo: {int: int} = {}
+    mut locals = from.f.locals
+    for i in 0..locals.count() {
+        locals[i].ty = put_in(p, t, locals[i].ty, args, memo)
+    }
+    ret = put_in(p, t, from.ret, args, memo)
+    # A failure's errors are its type's, so they merge as a type's do.
+    whole = intern(t, KFail, 0, [[t_unit()], from.errs].flatten())
+    merged = subst(t, whole, args)
+    errs = if from.fails then kids(t, merged)[1..] else []
+    body = copy_node(p, t, from.f.body, args, memo)
+    from with (
+        name: "{from.name}__t{n}",
+        f: from.f with (locals: locals, body: body),
+        ret: ret,
+        errs: errs
+    )
+}
+
+# Whether type `id` holds `part` inside it, not as itself.
+fn holds(
+    t: Types,
+    id: int,
+    part: int
+) -> bool = kids(t, id).any(x => x == part or holds(t, x, part))
+
+# Why the copies weren't built (generic.rs's `Refused`): function `of`'s
+# never end, or their types are too large.
+type Refused(of: int, endless: bool)
+
+# generic.rs's `build_copies`: makes each copy a compiled function calls,
+# and what those call in turn, last found first.
+fn build_copies(p: mut Program, t: mut Types, templates: [bool], parts_seen: int) fails Refused {
+    base = p.h.base
+    mut left = (program_type_parts() - parts_seen).max(0)
+    mut work: [int] = []
+    for i in 0..base {
+        if not templates[i] {
+            work.push(i)
+        }
+    }
+    mut built: {int: bool} = {}
+    mut copies: {int: int} = {}
+    while work.count() > 0 {
+        i = work.pop()
+        for id in copies_called(p.h, p.fns[i].f.body) {
+            (d, method, args) = p.h.instances[id - base]
+            if id in built or method >= 0 {
+                continue
+            }
+            built[id] = true
+            n = (copies.get(d) catch 0) + 1
+            copies[d] = n
+            if p.h.instances.count() > copy_budget() {
+                fail Refused(of: d, endless: true)
+            }
+            from = p.fns[d]
+            # Each value of the copy counts against the program's budget
+            # before the copy is made.
+            mut parts = 0
+            mut sizes: {int: int} = {}
+            for v in values(p.h, from.f.body) {
+                ty = p.h.nodes[v].ty
+                size = sizes.get(ty) catch parts_with(t, ty, args, left)
+                sizes[ty] = size
+                parts += size
+                if parts > left {
+                    break
+                }
+            }
+            if parts > left {
+                # Types that grow from the earlier copies' are a copy that
+                # needs a new type each time.
+                mut earlier = 0
+                for (od, om, oargs) in p.h.instances {
+                    if od == d and om < 0 and oargs != args and oargs.any(x => args.any(y => holds(
+                        t, y, x
+                    ))) {
+                        earlier += 1
+                    }
+                }
+                fail Refused(of: d, endless: earlier >= 2)
+            }
+            left -= parts
+            made = copy_of(p, t, from, args, n)
+            while p.fns.count() <= id {
+                p.fns.push(no_function(""))
+            }
+            p.fns[id] = made
+            work.push(id)
+        }
+    }
+}
+
+# Where type `id` keeps nothing, "an array" for `[()]`, or "" (unit_args.rs's
+# `kept`).
+fn kept(t: Types, id: int) -> str {
+    parts = kids(t, id)
+    inside = parts.any(x => holds_unit(t, x))
+    match kind(t, id) {
+        KArray => if inside then "an array" else ""
+        KOpt => if inside then "an optional" else ""
+        KBlock => if inside then "a block" else ""
+        KMap => if inside then "a map" else ""
+        KTuple => if inside then "a tuple" else ""
+        KRecord => if inside then "a `{t.names[t.nodes[id].a]}`" else ""
+        KSum => if inside then "a `{t.names[t.nodes[id].a]}`" else ""
+        # A function returning nothing, or failing with nothing to give,
+        # keeps nothing; one returning a container might.
+        KFn => first_kept(t, parts)
+        KFail => kept(t, parts[0])
+        _ => ""
+    }
+}
+
+fn first_kept(t: Types, ids: [int]) -> str {
+    for x in ids {
+        found = kept(t, x)
+        if found != "" {
+            return found
+        }
+    }
+    ""
+}
+
+fn holds_unit(t: Types, id: int) -> bool = match kind(t, id) {
+    KUnit => true
+    KArray | KOpt | KBlock | KMap | KTuple | KRecord | KSum | KFn => kids(
+        t, id
+    ).any(x => holds_unit(t, x))
+    KFail => holds_unit(t, kid(t, id, 0))
+    _ => false
+}
+
+# The types a function gives its locals, its result and its values.
+fn held(h: Bodies, f: Fun) -> [int] = [
+    f.f.locals.map(l => l.ty),
+    [f.ret],
+    values(h, f.f.body).map(id => h.nodes[id].ty)
+].flatten()
+
+# unit_args.rs's `refuse_kept_unit`: refuses a call that chose nothing for
+# a type parameter whose copy, or a copy it runs, would keep it.
+fn refuse_kept_unit(c: mut C, p: Program, t: Types) {
+    here = c.module
+    for call in p.h.unit_calls {
+        mut seen = [call.id]
+        mut work = [call.id]
+        while work.count() > 0 {
+            i = work.pop()
+            for id in copies_called(p.h, p.fns[i].f.body) {
+                if not seen.contains(id) {
+                    seen.push(id)
+                    work.push(id)
+                }
+            }
+        }
+        mut place = ""
+        for i in seen {
+            place = first_kept(t, held(p.h, p.fns[i]))
+            if place != "" {
+                break
+            }
+        }
+        if place != "" {
+            c.module = call.module
+            err(
+                c, call.start, call.end,
+                "{call.params} is nothing in this call to `{call.name}`, which keeps it in {place}",
+                "a value that is nothing can't be kept: call what gives it on its own line, or have it return a value"
+            )
+        }
+    }
+    c.module = here
+}
+
+# types.rs's `refuse_large_copies`: refuses a copy holding a value that is
+# too large, asked at the span of the program's first function.
+fn refuse_large_copies(c: mut C, p: Program, t: Types, start: int, end: int) -> bool {
+    types = c.types
+    mut memo = c.slots
+    c.slots = slot_memo()
+    mut large = false
+    for i in p.h.base..p.fns.count() {
+        for ty in held(p.h, p.fns[i]) {
+            large = value_too_large(t, types, memo, ty)
+            slot_note_stopped(memo, start, end)
+            if large {
+                break
+            }
+        }
+        if large {
+            err(
+                c, start, end,
+                "a copy of a generic function here has a value that is too large: {value_too_large_message()}",
+                value_too_large_help()
+            )
+            break
+        }
+    }
+    stopped = slot_take_stopped(memo)
+    if stopped {
+        err(c, memo.stop_start, memo.stop_end, slot_stopped_message(), slot_stopped_help())
+    }
+    c.slots = memo
+    large or stopped
+}
+
+# generic.rs's `Concrete`: `known` is each type rewritten, `ids` the
+# copies by generic type and arguments, `pending` those whose fields are
+# still to be made, `left` the parts their arguments may still have, and
+# `refused` the generic type that needed too many, or -1.
+type Concrete(known: {int: int}, ids: {str: int}, pending: [int], left: int, refused: int)
+
+fn is_secret(p: Program, t: Types, id: int) -> bool = match kind(t, id) {
+    KRecord | KSum => p.made[t.nodes[id].a].secret or kids(t, id).any(x => is_secret(p, t, x))
+    KOpt | KErrs | KTuple | KFail => kids(t, id).any(x => is_secret(p, t, x))
+    _ => false
+}
+
+# Type `id` with each generic type's use the copy made for it.
+fn concrete(p: mut Program, t: mut Types, k: mut Concrete, id: int) -> int {
+    if let known = k.known.get(id) {
+        return known
+    }
+    n = t.nodes[id]
+    if n.count == 0 or n.kind == KHandle {
+        return id
+    }
+    mut parts: [int] = []
+    for x in kids(t, id) {
+        parts.push(concrete(p, t, k, x))
+    }
+    mut made = 0
+    if n.kind == KRecord or n.kind == KSum {
+        copy = type_copy(p, t, k, n.a, parts)
+        made = user_of(t, copy, n.kind == KSum, [])
+    } else {
+        made = intern(t, n.kind, n.a, parts)
+    }
+    k.known[id] = made
+    made
+}
+
+# The copy of generic type `from` for `args`, which hold no generic type:
+# recorded before its fields are made, so that a field can hold it. Once
+# refused, the generic type stands in: the program isn't compiled.
+fn type_copy(p: mut Program, t: mut Types, k: mut Concrete, from: int, args: [int]) -> int {
+    if k.refused >= 0 {
+        return from
+    }
+    key = copy_key(from, 0, args)
+    if let found = k.ids.get(key) {
+        return found
+    }
+    mut left = k.left
+    for a in args {
+        left -= parts_upto(t, a, left.max(0))
+    }
+    if k.ids.count() >= type_copies_limit() or left < 0 {
+        k.refused = from
+        return from
+    }
+    k.left = left
+    id = p.types.count()
+    h = p.types[from]
+    secret = p.made[from].secret or args.any(a => is_secret(p, t, a))
+    drop = h.drop or secret or args.any(a => needs_drop(t, a))
+    p.types.push(h with (variants: [], drop: drop, template: false))
+    p.made.push(Made(from: from, args: args, secret: secret))
+    t.names.push(h.name)
+    t.drops.push(drop)
+    k.ids[key] = id
+    k.pending.push(id)
+    id
+}
+
+# generic.rs's `concrete_types`: the generic type that needed too many
+# copies, or -1.
+fn concrete_types(p: mut Program, t: mut Types) -> int {
+    mut k = Concrete(known: {}, ids: {}, pending: [], left: program_type_parts(), refused: -1)
+    for id in 0..p.types.count() {
+        if p.types[id].template {
+            continue
+        }
+        for tag in 0..p.types[id].variants.count() {
+            for i in 0..p.types[id].variants[tag].fields.count() {
+                ty = concrete(p, t, k, p.types[id].variants[tag].fields[i].ty)
+                p.types[id].variants[tag].fields[i].ty = ty
+            }
+        }
+    }
+    for i in 0..p.fns.count() {
+        for l in 0..p.fns[i].f.locals.count() {
+            ty = concrete(p, t, k, p.fns[i].f.locals[l].ty)
+            p.fns[i].f.locals[l].ty = ty
+        }
+        ret = concrete(p, t, k, p.fns[i].ret)
+        p.fns[i].ret = ret
+        for e in 0..p.fns[i].errs.count() {
+            ty = concrete(p, t, k, p.fns[i].errs[e])
+            p.fns[i].errs[e] = ty
+        }
+        for id in values(p.h, p.fns[i].f.body) {
+            ty = concrete(p, t, k, p.h.nodes[id].ty)
+            p.h.nodes[id].ty = ty
+        }
+    }
+    # Each copy's fields, which may need more copies.
+    while k.pending.count() > 0 and k.refused < 0 {
+        id = k.pending.pop()
+        made = p.made[id]
+        mut variants: [Case] = []
+        for v in p.types[made.from].variants {
+            mut fields: [Member] = []
+            for m in v.fields {
+                bound = subst(t, m.ty, made.args)
+                fields.push(Member(name: m.name, ty: concrete(p, t, k, bound)))
+            }
+            variants.push(Case(name: v.name, fields: fields))
+        }
+        p.types[id].variants = variants
+    }
+    k.refused
+}
+
+# The checked functions `fns` of `h`, one for each signature, as a
+# program: named for it, a later one of an overload group with its number.
+fn program_of(c: C, h: Bodies, fns: [FnDef]) -> Program {
+    mut out: [Fun] = []
+    for i in 0..fns.count() {
+        sig = h.sigs[i]
+        out.push(Fun(
+            name: fns[i].name,
+            f: h.fns[i],
+            ret: sig.ret,
+            fails: sig.fails,
+            errs: sig.errs,
+            stub: false
+        ))
+    }
+    for (_, group) in c.overloads {
+        for n in 1..group.count() {
+            out[group[n]].name = "{out[group[n]].name}__o{n}"
+        }
+    }
+    mut ids: {str: int} = {}
+    for i in 0..h.instances.count() {
+        (d, method, args) = h.instances[i]
+        ids[copy_key(d, method, args)] = h.base + i
+    }
+    Program(
+        h: h,
+        fns: out,
+        types: c.types,
+        made: c.type_secret.map(s => Made(from: -1, args: [], secret: s)),
+        ids: ids,
+        impls: c.impls,
+        too_large: false
+    )
+}
+
+# Builds the program from bodies checked without a diagnostic: every copy
+# it needs, then a type of its own for each use of a generic type. What
+# the checker refuses of the copies is reported at `first`, the program's
+# first function, or at what it copies. None once something is refused.
+export fn build(c: mut C, h: Bodies, t: mut Types, fns: [FnDef], first: int) -> Program? {
+    templates = h.sigs.map(s => s.generics.count() > 0)
+    mut p = program_of(c, h, fns)
+    build_copies(p, t, templates, h.parts_seen) catch e {
+        f = fns[e.of]
+        c.module = f.module
+        if e.endless {
+            err(
+                c, f.start, f.end, "copying `{f.name}` never ends: each copy needs a new type",
+                "call it with the same type parameters it was given"
+            )
+        } else {
+            err(
+                c, f.start, f.end,
+                "the copies of `{f.name}` for its type arguments have too large types: with the program's other values, more than {program_type_parts()} parts",
+                "call it with fewer different large types, or name large tuple types with record types, `type Pair(a: …, b: …)`"
+            )
+        }
+        return none
+    }
+    while p.fns.count() < h.base + p.h.instances.count() {
+        p.fns.push(no_function(""))
+    }
+    for i in 0..h.base {
+        if templates[i] {
+            p.fns[i] = no_function(p.fns[i].name)
+        }
+    }
+    start = if first < fns.count() then fns[first].start else 0
+    end = if first < fns.count() then fns[first].end else 0
+    c.module = if first < fns.count() then fns[first].module else 0
+    if p.too_large {
+        err(
+            c, start, end,
+            "a copy of a generic function here has a value whose type is too large: more than {type_parts_limit()} parts",
+            "name the parts with a record type, `type Pair(a: …, b: …)`, or hold repeated parts in an array"
+        )
+        return none
+    }
+    if refuse_large_copies(c, p, t, start, end) {
+        return none
+    }
+    before = c.diags.count()
+    refuse_kept_unit(c, p, t)
+    if c.diags.count() > before {
+        return none
+    }
+    over = concrete_types(p, t)
+    if over >= 0 {
+        d = c.type_defs[over]
+        c.module = d.module
+        err(
+            c, d.start, d.end,
+            "the program needs too many copies of generic type `{d.name}` and the types it holds: more than {type_copies_limit()} copies, or type arguments of more than {program_type_parts()} parts",
+            "give a field the type parameters its type was given, `next: [Node[A, B]]`, not a new type such as `[Node[(A, int), B]]`"
+        )
+        return none
+    }
+    p
+}

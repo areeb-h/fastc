@@ -15,7 +15,7 @@ import syntax.lexer.{Diag, Piece}
 import syntax.parser.{Parser, Node, N, pure}
 import syntax.diag.{near_match}
 import check.types.{Dec, dec_max, dec_name, dec_of, dec_whole, decimal_of, Types, TK, block_of, plainly_ordered, unify, unify_errs, kind, kid, kids, name, intern, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, b_encode, b_decode, b_log, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{dec_problem, C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, resolve_value_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help, scalar_size, layout_kind, layout_of, plain_element, held_block, is_error_set, not_an_error, errors_param}
+import check.decls.{dec_problem, C, Collected, FnDef, Member, Sig, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, resolve_value_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help, scalar_size, layout_kind, layout_of, plain_element, held_block, is_error_set, not_an_error, errors_param}
 import check.graph.{Scopes}
 import check.number.{Exact, Fitted, exact, fitted, unread_decimal, float_value, float_text, fixed_bits, fixed_signed, fixed_holds, fixed_range, u64_text, int_value, negated, scaled, smallest, dec_holds, unit_digits}
 
@@ -167,15 +167,24 @@ export type Local(
 # A checked function: its locals, parameters (by local number) and body.
 export type HFn(index: int, line: int, params: [int], locals: [Local], body: int)
 
+# A call that chose nothing (unit) for some type parameter of a generic
+# function (unit_args.rs's `UnitCall`): the copy it runs, where it is, and
+# those parameters, as messages show them.
+export type UnitCall(id: int, start: int, end: int, module: int, name: str, params: str)
+
 # `base` numbers the first of `instances`, which calls print by what
-# they copy.
+# they copy; `parts_seen` is the parts of the types of every value, and
+# `sigs` the signatures, their inferred errors known.
 export type Bodies(
     fns: [HFn],
     nodes: [HN],
     kids: [int],
     strs: [str],
     base: int,
-    instances: [(int, int, [int])]
+    instances: [(int, int, [int])],
+    unit_calls: [UnitCall] = [],
+    parts_seen: int = 0,
+    sigs: [Sig] = []
 )
 
 # The state while checking one file's bodies.
@@ -235,7 +244,9 @@ type B(
     fails_secret: bool = false,
     # lib.rs's `through_tables`: tables checked as `through`'s, by the
     # route type they were given and the state of the table it makes.
-    through_tables: [(int, int)] = []
+    through_tables: [(int, int)] = [],
+    # lib.rs's `unit_calls`, of every round.
+    unit_calls: [UnitCall] = []
 )
 
 # A lambda's errors (lib.rs's `LambdaErrs`): `on` when its function
@@ -6806,7 +6817,19 @@ fn instance_for(
             return -1
         }
     }
-    instance(b, idx, binding)
+    id = instance(b, idx, binding)
+    mut nothing: [str] = []
+    for i in 0..gs.count() {
+        if binding[i] == t_unit() {
+            nothing.push("`{gs[i].name}`")
+        }
+    }
+    if nothing.count() > 0 {
+        b.unit_calls.push(UnitCall(
+            id: id, start: start, end: end, module: b.c.module, name: nm, params: nothing.join(" and ")
+        ))
+    }
+    id
 }
 
 # args.rs's `check_mut_args`: each argument for a `mut` parameter is a
@@ -10210,10 +10233,7 @@ export fn check_bodies(
     col: Collected,
     t: mut Types,
     skipped: [str]
-) -> (Bodies, [Diag]) {
-    (h, after) = rounds(src, p, c, col, t, skipped, none)
-    (h, after.diags)
-}
+) -> (Bodies, C) = rounds(src, p, c, col, t, skipped, none)
 
 # `check_bodies` over a module graph (module_check.rs's `graph_bodies`):
 # each module's source, tree and scopes switched in before its
@@ -10305,9 +10325,12 @@ fn rounds(
             kids: b.hkids,
             strs: b.strs,
             base: b.col.sigs.count(),
-            instances: b.instances
+            instances: b.instances,
+            unit_calls: b.unit_calls,
+            parts_seen: b.parts_seen,
+            sigs: b.col.sigs
         ),
-        b.c
+        b.c with (slots: memo)
     )
 }
 
