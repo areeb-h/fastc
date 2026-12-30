@@ -14,9 +14,9 @@
 </p>
 
 <p align="center">
-<a href="https://github.com/areeb-h/fastc/releases/tag/v0.3.3"><img src="https://img.shields.io/badge/release-v0.3.3-0047ab" alt="Release v0.3.3"></a>
+<a href="https://github.com/areeb-h/fastc/releases/tag/v0.3.3"><img src="docs/readme/badge-release.svg" alt="Release v0.3.3"></a>
 <a href="https://github.com/areeb-h/fastc/actions/workflows/security.yml"><img src="https://github.com/areeb-h/fastc/actions/workflows/security.yml/badge.svg?branch=main" alt="Security checks"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0%20WITH%20Swift--exception-0047ab" alt="License: Apache-2.0 WITH Swift-exception"></a>
+<a href="LICENSE"><img src="docs/readme/badge-license.svg" alt="License: Apache-2.0 WITH Swift-exception"></a>
 </p>
 
 > **Z27 is the new name of Fastc.** Until 0.4.0 the command is still `fastc`, files end in `.fc`, and this repository keeps its address.

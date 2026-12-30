@@ -250,3 +250,16 @@ for wide, w in ((True, 880), (False, 440)):
     for kind, colours in (("light", LIGHT), ("dark", DARK)):
         cards(f"cards-{end}-{kind}.svg", w, wide, colours)
         numbers(f"numbers-{end}-{kind}.svg", w, wide, colours)
+
+
+def badge(name, left, right):
+    """Like GitHub's own badges, which stand beside it."""
+    a, b = MEDIUM.width(left, 11.5) + 14, MEDIUM.width(right, 11.5) + 14
+    save(name, a + b, 20, f"{left}: {right}", [
+        rect(0, 0, a + b, 20, 3, "#0047ab"),
+        f'<path fill="#444d56" d="M3 0H{num(a)}V20H3a3 3 0 0 1-3-3V3a3 3 0 0 1 3-3z"/>',
+        MEDIUM.draw(left, 7, 14.2, 11.5, "#ffffff"), MEDIUM.draw(right, a + 7, 14.2, 11.5, "#ffffff")])
+
+
+badge("badge-release.svg", "release", "v0.3.3")
+badge("badge-license.svg", "license", "Apache-2.0 WITH Swift-exception")
