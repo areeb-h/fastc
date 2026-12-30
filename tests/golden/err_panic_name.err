@@ -1,5 +1,5 @@
 error: `panic` stops the program, so a local or parameter can't take its name
- --> err_panic_name.fc:2:6
+ --> tests/golden/err_panic_name.fc:2:6
 help: choose another name
- --> err_panic_name.fc:8:5
- --> err_panic_name.fc:9:19
+ --> tests/golden/err_panic_name.fc:8:5
+ --> tests/golden/err_panic_name.fc:9:19
