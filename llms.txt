@@ -170,9 +170,9 @@ Read diagnostics closely: most carry a `help` field with the exact fix.
 
 ## Machine-readable resources (generated from a release binary; each file names its release)
 
-- [Full context](https://fastc-native-lab.vercel.app/llms-full.txt): the agent guide, capabilities and standard library reference in one file. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/llms-full.txt
-- [Agent guide](https://fastc-native-lab.vercel.app/agent-guide.md): install header plus exactly what `fastc agent` prints for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/agent-guide.md
-- [Capabilities](https://fastc-native-lab.vercel.app/capabilities.json): `fastc capabilities --json` for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/capabilities.json
+- [Full context](https://z27.dev/llms-full.txt): the agent guide, capabilities and standard library reference in one file. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/llms-full.txt
+- [Agent guide](https://z27.dev/agent-guide.md): install header plus exactly what `fastc agent` prints for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/agent-guide.md
+- [Capabilities](https://z27.dev/capabilities.json): `fastc capabilities --json` for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/capabilities.json
 
 ## Docs (pinned to v0.3.3)
 
@@ -201,4 +201,4 @@ Apache License 2.0 with the Runtime Library Exception. Programs compiled with Fa
 
 - [Repository](https://github.com/areeb-h/fastc): the default branch moves ahead of the release; its docs can describe features your installed compiler does not have.
 - [Contributor instructions](https://raw.githubusercontent.com/areeb-h/fastc/main/AGENTS.md): its first section points application authors to `fastc agent cheatsheet` and `fastc agent topic start`; the rest is for changing the compiler itself.
-- [Website](https://fastc-native-lab.vercel.app): landing page, benchmarks, documentation and a live native UI showcase.
+- [Website](https://z27.dev): landing page, benchmarks, documentation and a live native UI showcase.

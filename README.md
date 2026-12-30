@@ -1,110 +1,128 @@
-<div align="center">
+<h1 align="center">
+<a href="https://z27.dev"><picture>
+<source media="(max-width: 600px)" srcset="docs/readme/hero-phone.svg">
+<img src="docs/readme/hero-wide.svg" width="100%" alt="Z27. Native performance. Correctness by design. A program uses the text 80a as a port number, and the compiler refuses it: expected int, found int?. It may be none: use ?, catch, if let or match.">
+</picture></a>
+</h1>
 
-# Z27
+<p align="center">
+<a href="https://z27.dev"><b>Try it in your browser</b></a> &nbsp;·&nbsp;
+<a href="#install">Install</a> &nbsp;·&nbsp;
+<a href="https://z27.dev/docs/">Docs</a> &nbsp;·&nbsp;
+<a href="examples/README.md">Examples</a> &nbsp;·&nbsp;
+<a href="docs/roadmap.md">Roadmap</a>
+</p>
 
-**Native performance. Correctness by design.**
+<p align="center">
+<a href="https://github.com/areeb-h/fastc/releases/tag/v0.3.3"><img src="docs/readme/badge-release.svg" alt="Release v0.3.3"></a>
+<a href="https://github.com/areeb-h/fastc/actions/workflows/security.yml"><img src="https://github.com/areeb-h/fastc/actions/workflows/security.yml/badge.svg?branch=main" alt="Security checks"></a>
+<a href="LICENSE"><img src="docs/readme/badge-license.svg" alt="License: Apache-2.0 WITH Swift-exception"></a>
+</p>
 
-*Z27 is the new name of Fastc. Until 0.4.0 the command (`fastc`), the files (`.fc`) and the repository keep the old one.*
+> **Z27 is the new name of Fastc.** Until 0.4.0 the command is still `fastc`, files end in `.fc`, and this repository keeps its address.
 
-An open-source, statically typed programming language that compiles through C to small native executables — with automatic ownership (no tracing garbage collector), exact fixed-point decimals, compiler-enforced secret zeroization, and offline tooling built for humans and AI coding assistants.
+## Mistakes stop here
 
-[Website](https://fastc-native-lab.vercel.app) · [Documentation](https://fastc-native-lab.vercel.app/docs/) · [1-Page Agent Cheat Sheet](docs/agent-cheatsheet.md) · [For AI Agents (`llms.txt`)](llms.txt) · [Releases](https://github.com/areeb-h/fastc/releases) · [Security](SECURITY.md)
+The program above has a mistake: `80a` isn't a number. Many languages would run it and fail later. Z27 won't build it, and says what to do. Write `"80a".to_int() catch 8080` and it runs.
 
-[![Distribution](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml/badge.svg?branch=main)](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml)
-[![Security Gate](https://github.com/areeb-h/fastc/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/areeb-h/fastc/actions/workflows/security.yml)
-![Release: v0.3.3](https://img.shields.io/badge/release-v0.3.3-0047ab)
-![Status: experimental](https://img.shields.io/badge/status-experimental-orange)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+<picture>
+<source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/readme/cards-phone-dark.svg">
+<source media="(max-width: 600px)" srcset="docs/readme/cards-phone-light.svg">
+<source media="(prefers-color-scheme: dark)" srcset="docs/readme/cards-wide-dark.svg">
+<img src="docs/readme/cards-wide-light.svg" width="100%" alt="Nothing forgotten: if a value can be missing or a step can fail, you deal with it, or it doesn't build. No garbage collector, and no memory rules to learn: memory is freed as soon as nobody needs it. Money that adds up: exact decimals are part of the language, and you say how to round. Secrets that stay secret: they can't be printed or logged, and they're wiped from memory when you're done.">
+</picture>
 
-</div>
+## Fast and small
 
----
+<picture>
+<source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/readme/numbers-phone-dark.svg">
+<source media="(max-width: 600px)" srcset="docs/readme/numbers-phone-light.svg">
+<source media="(prefers-color-scheme: dark)" srcset="docs/readme/numbers-wide-dark.svg">
+<img src="docs/readme/numbers-wide-light.svg" width="100%" alt="Web requests with a database, a second, more is better: Z27 180,556, Rust 95,034, Go 82,827. Plain web requests: Z27 285,486, Rust 248,509, Go 190,399. Running 65,536 sleeping tasks, in 0.4.0, milliseconds of work, less is better: Z27 28, Rust 193, Go 300. Reading JSON, milliseconds, Rust wins: Z27 26.01, Rust 16.09, Go 75.68. Hello World is 23 KiB, a whole web server 201 KiB, the installed compiler 11.4 MB.">
+</picture>
 
-## Meet Fastc
+<details>
+<summary>How this was measured</summary>
+
+Our own tests on shared cloud machines, not guarantees.
+
+- **Web requests:** 17 December 2026, code of 0.2.10, two processors, Go with Fiber, Rust with Axum. Results vary by about 20% between runs.
+- **JSON:** 15 December 2026, code of 0.2.5, 20,000 orders.
+- **Tasks:** memory is where Rust wins: 12 MB, against 29 for Z27 and 194 for Go. 30 December 2026, the working code of 0.4.0, which you can't download yet; the least of repeated runs. Z27 and Rust on one core, Rust with tokio's `join!`; for Go 1.27, its best figure with one core or four. The programs are published with 0.4.0.
+- **Sizes:** built with 0.3.1 and GCC 13.3 on Ubuntu 24.04 x86-64; the web server is stripped. GCC or Clang, which building needs, isn't counted.
+
+[Methods and full reports](docs/performance)
+
+</details>
+
+## A little more of it
 
 ```fastc
-type Entry(account: str, amount: decimal[18, 2])
+type Order(coffee: str, cups: int, price: decimal[6, 2])
+
+fn total(orders: [Order]) -> decimal[9, 2] =
+    orders.map(it.price * it.cups).sum().fit(9, 2)
+
+test "the bill adds up" {
+    assert total([Order("espresso", 2, 2.50d), Order("latte", 1, 4.20d)]) == 9.20d
+}
 
 fn main() {
-    entries = [
-        Entry(account: "checking", amount: 1250.00d),
-        Entry(account: "payroll",  amount: -410.25d),
-        Entry(account: "checking", amount: 89.50d)
+    orders = [
+        Order("espresso", 2, 2.50d),
+        Order("flat white", 3, 4.20d),
     ]
-    mut balances: {str: decimal[18, 2]} = {}
-    for e in entries {
-        prev = balances.get(e.account) catch 0.00d
-        balances[e.account] = (prev + e.amount).fit(18, 2)
+    for o in orders {
+        print("{o.cups} x {o.coffee:<12}{o.price:>6}")
     }
-    for (acct, bal) in balances.pairs().sort_by(p => p.0) {
-        print("{acct}: {bal}")
-    }
+    print("total {total(orders):>18}")
 }
 ```
 
-Output: `checking: 1339.50` then `payroll: -410.25`.
+```text
+2 x espresso      2.50
+3 x flat white    4.20
+total              17.60
+```
 
-- **Readable & checked:** type inference, records, sum types, exhaustive `match`, typed failures (`fails` / `fail` / `catch`), generics, interfaces, and inline unit and property tests.
-- **Safe, exact math:** checked integer overflow, strict IEEE 754 floats (`-ffp-contract=off`), and exact fixed-point `decimal[P, S]` (1–38 digits) with compile-time precision widening and explicit rounding modes (`HalfEven`, `Down`, `Up`, …).
-- **Security by construction:** `Secret[T]` prevents accidental printing, logging, JSON encoding, or `==` comparisons and zeroes stack and heap memory on drop, resize, error propagation, `region` exit, and cancellation via an un-eliminable barrier.
-- **Small native binaries, zero GC pauses:** compiles through GCC or Clang with no language VM or tracing garbage collector (`23 KiB` Hello World, `201 KiB` stripped HTTP server).
-- **Full-stack & batteries included:** formatter, test runner, OpenAPI/log extractors, deterministic `std.par` parallelism, HTTP routes, JSON, SQLite/PostgreSQL `sql { … }` checked against migrations, and a VS Code extension.
+Web servers, JSON, SQLite, PostgreSQL, tests, a formatter and editor support come in the same download. [See more examples](examples/README.md).
 
----
+## Install
 
-## Why Fastc needs no tracing garbage collector
-
-Go and Python run a background garbage collector because arbitrary mutable pointers can form reference cycles. Fastc avoids tracing GC by combining four mechanisms:
-
-1. **Value semantics with copy-on-write (COW):** records, strings, arrays and maps behave as independent values forming acyclic trees. Because a value cannot point back to itself, deterministic reference counting frees every allocation the instant its last owner leaves scope — there are no reference cycles to trace.
-2. **Compiler static ownership elision:** the compiler removes most reference-count traffic automatically — proving read-only loops need no snapshot, moving values at their last use, fusing `filter`/`map` pipelines into a single loop, and reusing unique buffers in place. Inspect every decision with `fastc explain resources app.fc --facts`.
-3. **Scoped `region` arenas & `Block[T]`:** `region` blocks allocate into an arena freed in O(1) on exit with compile-time escape checks; `std.memory.Block[T]` provides uncounted linearly owned buffers for systems code.
-4. **Deterministic destruction for secrets:** immediate cleanup lets the compiler wipe `Secret[T]` buffers deterministically on drop, resize, error, and cancellation — something a tracing GC cannot guarantee.
-
-### Honest comparison
-
-| Language | Memory management | Pause & memory predictability | Ergonomics | Where it wins today |
-| --- | --- | --- | --- | --- |
-| **Fastc** | Value semantics + COW + compiler elision + `region` arenas & `Block[T]` | No tracing GC pauses; immediate cleanup and deterministic `Secret[T]` zeroization | Reads like a script; no lifetime annotations or manual `free` | Small predictable binaries, safe exact math, deterministic secrets, script-like readability |
-| **Go** | Concurrent mark-and-sweep tracing GC with write barriers | Sub-millisecond GC pauses, higher heap headroom (often 1.5–2× live data), non-deterministic finalization | Direct pointer sharing and cyclic graphs; goroutines built in | Mature cloud ecosystem, goroutines/channels, cross-compilation, direct cyclic pointer graphs |
-| **Python** | Reference counting + cyclic tracing GC (CPython) | Per-object boxing overhead and cyclic GC scans; interpreter required | Zero compile step, interactive REPL, rapid prototyping | Unmatched scientific, data-science, ML and scripting ecosystems |
-| **Rust** | Compile-time ownership, lifetimes & borrow checking (RAII) | Zero runtime overhead, deterministic `Drop`, smallest memory footprint | Steeper learning curve (lifetimes, `Rc`/`RefCell`, explicit borrows) | Mature `Stable` ecosystem, zero-overhead arbitrary graph mutation, fastest JSON decode (1.6× Fastc in Dec 15 benchmark) |
-
-> **Trade-offs:** Fastc's acyclic value model eliminates tracing GC and lifetime annotations, but cyclic graphs are modeled with integer indices (arenas/tables) rather than raw self-referential pointers, and mutating a value that is still referenced elsewhere copies on write.
-
----
-
-## Get started
-
-**[Download v0.3.3](https://github.com/areeb-h/fastc/releases/tag/v0.3.3)** · Linux x86-64 (Ubuntu 24.04) · Windows via WSL 2
-
-Requires GCC or Clang (`gcc --version`).
-
-### Linux x86-64
+Linux on Intel or AMD (tested on Ubuntu 24.04), with GCC or Clang:
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/scripts/install.sh &&
   FASTC_VERSION=v0.3.3 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
-fastc --version
 ```
 
-The installer verifies the release archive's SHA-256 digest (set `FASTC_VERIFY=attestation` to also verify the GitHub build attestation). Add `export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc`, `~/.zshrc` or `~/.profile` so new shells find `fastc`.
+Then write your first program, and run it:
 
-### Windows (via WSL 2)
+```sh
+echo 'fn main() = print("Hello")' > hello.fc
+fastc run hello.fc
+```
 
-Native Windows binaries are planned for a future milestone; today Fastc runs natively on Windows 10/11 inside **WSL 2 (Ubuntu 24.04)**:
+The installer checks the download's SHA-256. Set `FASTC_VERIFY=attestation` to also check, with GitHub's `gh`, that it was built here.
+
+<details>
+<summary>On Windows</summary>
+
+Use WSL 2. Once, in PowerShell as administrator:
 
 ```powershell
-# In PowerShell (Administrator, once):
 wsl --install -d Ubuntu-24.04
 ```
 
-Then open **Ubuntu 24.04**, install `gcc` if needed (`sudo apt-get update && sudo apt-get install -y gcc curl`), and run the Linux commands above.
+Open Ubuntu, run `sudo apt-get update && sudo apt-get install -y gcc curl`, then the commands above.
 
-### VS Code extension (optional, SHA-256 verified)
+</details>
 
-Each release attaches `fastc-language.vsix` (syntax highlighting, snippets, check-on-save diagnostics, formatting, Run/Check commands) with its `.sha256` digest. Run this in Linux — or inside your WSL 2 terminal (which installs straight onto VS Code's WSL side):
+<details>
+<summary>VS Code extension</summary>
+
+Colours, snippets, errors as you save, formatting and a Run command:
 
 ```sh
 base="https://github.com/areeb-h/fastc/releases/download/v0.3.3"
@@ -113,90 +131,43 @@ d=$(cut -d' ' -f1 fastc-language.vsix.sha256)
 [ "$(sha256sum fastc-language.vsix | cut -d' ' -f1)" = "$d" ] && code --install-extension fastc-language.vsix
 ```
 
-### Run your first program
+</details>
 
-Save as `main.fc`:
+macOS and Windows without WSL aren't supported yet. [Full installation guide](https://z27.dev/docs/v0.3.3/getting-started/install.html) · [Build it from source](docs/implementation-history.md)
 
-```fastc
-fn main() {
-    print("Hello, Fastc!")
-}
-```
+## Give it to your AI assistant
 
-```sh
-fastc check main.fc --json-v1   # static check with structured diagnostics
-fastc run main.fc               # compile & run
-fastc build main.fc -o hello    # produce a standalone native executable
-```
-
-[Building the compiler from source](docs/implementation-history.md) · [Full installation guide](https://fastc-native-lab.vercel.app/docs/v0.3.3/getting-started/install.html)
-
----
-
-## Small by design
-
-| Metric | Measured (`v0.3.1`; 0.3.2 and 0.3.3 are security releases) |
-| --- | ---: |
-| Compiler download (`.tar.gz`) | 4.63 MB |
-| Installed compiler | 11.37 MB |
-| Shared runtime cache | 563.66 KiB |
-| Hello World executable | 22.84 KiB |
-| HTTP server, stripped (`plain.fc`, GCC) | 200.70 KiB |
-| Full HTTP + JSON + SQLite app, stripped (`todo_server.fc`, GCC) | 297.13 KiB |
-| Cold sample build | 1.370 s |
-| Warm sample build | 61.25 ms |
-
-Ubuntu 24.04 x86-64, GCC 13.3, release `v0.3.1` (revision `6ef089d`). Excludes the system C toolchain.
-[Release footprint.json](https://github.com/areeb-h/fastc/releases/download/v0.3.1/footprint.json) · [Release build](https://github.com/areeb-h/fastc/actions/runs/51868520384) · [HTTP qualification](bench/http/exit-results.md)
-
----
-
-## Built for AI coding assistants
-
-Most models have little training data on Fastc, so the compiler ships everything an agent needs offline — engineered so even small, fast models can write verified systems without guessing syntax:
-
-- **`fastc agent cheatsheet`** — compact 4.4 KB (~1,100-token) one-page card with the 5-step loop, 20 do-not-write / write-instead rules, a tested mini-system, and a task-to-recipe picker.
-- **`fastc agent recipe NAME > app.fc`** — 26 complete, compiler-checked, tested scaffolds (`library_api`, `secure_ledger`, `invoice`, `transfer`, `parallel_stats`, `cli_options`, `route_tests`, …).
-- **`fastc check app.fc --json-v1`** — machine-readable diagnostics that catch cross-language habits (`//`, `let mut`, `struct`, `enum`, `try`, `elif`, `->` lambdas, `.length`, `import std.foo.Bar`) and return the exact Fastc fix in `help`.
-- **`fastc docs std.MODULE --json`** & **`fastc capabilities --json`** — authoritative API signatures and stability levels.
-
-Paste this prompt into any coding assistant:
+Models have seen little of a new language, so the compiler teaches them: a one-page guide, 26 tested programs to start from, and errors that say how to fix the mistake. Paste this:
 
 ```text
-Use Fastc. Read https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt,
-run `fastc agent cheatsheet` and pick the closest scaffold with `fastc agent recipes`.
-After every edit, run `fastc check app.fc --json-v1` and fix diagnostics until status is ok,
-then run `fastc test app.fc` and `fastc run app.fc` to verify behavior.
+Use Z27, whose command is still called fastc. Read https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt,
+run `fastc agent cheatsheet` and pick the closest program with `fastc agent recipes`.
+After every edit, run `fastc check app.fc --json-v1` and fix what it reports until status is ok,
+then run `fastc test app.fc` and `fastc run app.fc`.
 ```
 
----
+[One-page guide](docs/agent-cheatsheet.md) · [Full guide](docs/agent-quickstart.md) · [`llms.txt`](llms.txt)
 
-## Explore documentation & examples
+## Is it for you yet?
 
-| Resource | Description |
-| --- | --- |
-| [Documentation site](https://fastc-native-lab.vercel.app/docs/) | Organized guides, language reference, stdlib APIs, and searchable examples |
-| [Examples index](examples/README.md) | Domain-grouped runnable examples (finance, security, web, SQL, parallelism, systems) |
-| [1-Page Agent Cheat Sheet](docs/agent-cheatsheet.md) | Compact syntax, anti-pattern table and recipe picker |
-| [Full Agent Guide](docs/agent-quickstart.md) | Complete offline reference printed by `fastc agent` |
-| [Language Specification](docs/language-spec.md) | Formal language semantics |
-| [Standard Library](std/README.md) | All 21 built-in modules |
-| [Stability & Feature Matrix](docs/stability.md) | Preview, Experimental, In progress, and Not available contracts |
-| [Engineering Roadmap](docs/engineering-roadmap.md) | Architecture and next milestones |
-| [Changelog](CHANGELOG.md) | Complete release history |
+Z27 is **experimental**, and code you write today may need changes before 1.0.
 
----
+| Yes | With care | Not yet |
+| --- | --- | --- |
+| Learning and side projects | Web servers and JSON | macOS, or Windows without WSL |
+| Command-line tools | SQLite and PostgreSQL | A package registry |
+| Small web services you can redo | Exact decimals and secrets | A promise that nothing breaks |
 
-## Project status
+If you need these today, choose another language: **Rust** for a settled language and the fastest JSON, **Go** for its libraries and cloud tools, **Python** for data science.
 
-Fastc is **experimental** and under active development (`42 of 72` language features are **Preview**; `26` features and `19 of 21` std modules are **Experimental**; nothing is `Stable` yet). The shipped compiler is written in Rust; self-hosting is an active research track ([ADR 0071](docs/adr/0071-self-hosting.md)) verified in CI under `compiler/`.
+Don't take our word for any of it. Every change compiles 512 small programs and compares their results, on Intel/AMD and ARM, with memory checks. The [level of every feature](docs/stability.md) and every [design decision](docs/adr) are in the open.
 
-Verified on every commit with **512 golden test programs** (including release AddressSanitizer), **965 Rust compiler tests**, **26 tested recipes**, **131 ADRs**, and both **x86-64** and **AArch64** CI gates.
+## Find your way
 
-Contributions, reproducible benchmarks, and bug reports are welcome: [Open an issue](https://github.com/areeb-h/fastc/issues).
-
----
+- **Learn:** [Docs](https://z27.dev/docs/) · [Examples](examples/README.md) · [Standard library](std/README.md) · [Language specification](docs/language-spec.md)
+- **Follow:** [Changelog](CHANGELOG.md) · [Roadmap](docs/roadmap.md) · [Self-hosting research](docs/adr/0071-self-hosting.md)
+- **Take part:** [Ask or report a bug](https://github.com/areeb-h/fastc/issues) · [Report a security problem privately](SECURITY.md)
 
 ## License
 
-Fastc is licensed under the [Apache License 2.0](LICENSE) with the [Runtime Library Exception](LICENSE). Programs you compile with Fastc are yours: the runtime and standard library code embedded in them may be redistributed without attribution. Copyright 2026 The Fastc contributors.
+[Apache-2.0 WITH Swift-exception](LICENSE). What you build is yours: the parts of Z27 inside your programs need no attribution. Copyright 2026 The Fastc contributors.
