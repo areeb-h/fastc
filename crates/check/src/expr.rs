@@ -514,6 +514,10 @@ impl Checker<'_> {
         if let Some(p) = self.sql.splicing.last() {
             return format!("predicate `{p}` sees only its parameters: add `{name}` to them and pass it at the `@{{…}}`");
         }
+        // A sum type's name builds nothing; its cases are written alone.
+        if let Some(t) = self.type_ids.get(name).map(|&id| &self.types[id]).filter(|t| t.sum && !t.variants.is_empty()) {
+            return format!("`{name}` is a type: write one of its cases on its own, like `{}`", t.variants[0].name);
+        }
         // A module imported under another name (ADR 0116), except by the
         // compiler for a property test (ADR 0101).
         let renamed = self.modules.iter().filter(|(a, m)| a.as_str() != name && !a.starts_with("__") && m.path.rsplit('.').next() == Some(name)).min_by_key(|(a, _)| a.as_str());

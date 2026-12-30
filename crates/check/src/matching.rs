@@ -326,7 +326,7 @@ impl Checker<'_> {
                 } else {
                     let near = own.and_then(|id| near_match(ctor, self.types[id].variants.iter().map(|v| v.name.as_str())))
                         .map(|m| format!("did you mean `{alias}.{m}`?"));
-                    let help = near.unwrap_or_else(|| self.not_exported_help(alias, ctor));
+                    let help = near.unwrap_or_else(|| self.not_exported_help(alias, ctor, crate::qualified::Wanted::Constructor));
                     let help = if help.is_empty() { own.filter(|&id| self.types[id].sum).map(|id| format!("{} is one of {}", ty.name(), self.variant_list(id))).unwrap_or_default() } else { help };
                     (format!("module `{alias}` exports no variant or record `{ctor}`"), help)
                 };

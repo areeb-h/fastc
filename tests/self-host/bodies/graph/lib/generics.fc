@@ -1,0 +1,4 @@
+# Generic functions named like a C function and a builtin, imported by
+# tests/self-host/bodies/graph/targs_shadowed.fc.
+export fn abs[T](x: T) -> T = x
+export fn print[T](x: T) -> T = x

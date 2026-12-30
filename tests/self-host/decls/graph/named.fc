@@ -1,0 +1,12 @@
+# Types, cases and overloads imported by name, used in signatures.
+import lib.colors.{Color, Paint, coats, shade}
+
+type Wall(paint: Paint, keys: {Color: int})
+
+fn paint(w: Wall) -> Paint = w.paint
+fn redder(c: Color) -> Color = Red
+fn shade(w: Wall) -> int = 3
+
+fn main() {
+    print(coats(Paint(color: Red, coats: 2)))
+}

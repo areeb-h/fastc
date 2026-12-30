@@ -1,0 +1,11 @@
+# A function with an inferred error set that the port skips (a region),
+# so its callers in every module are skipped too.
+export type Oops(code: int)
+export fn risky(n: int) -> int fails {
+    region scratch {
+        if n < 0 {
+            fail Oops(code: n)
+        }
+    }
+    n
+}

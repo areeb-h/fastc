@@ -45,7 +45,10 @@ fn by_name() -> int = size(n: 3, scale: 2) + size(scale: 3, s: "ab")
 
 fn by_method(c: Circle, s: Square) -> float = c.area() + s.area()
 
-fn with_defaults() -> int = size(4) + size("abc", 2) + size("abc", scale: 5) + size("abc") + "abc".size()
+fn with_defaults() -> int = size(4) + size(
+    "abc",
+    2
+) + size("abc", scale: 5) + size("abc") + "abc".size()
 
 fn generic_member() -> int = size(Box(v: "x")) + size(Box(v: 1)) + Box(v: 2.5).size()
 

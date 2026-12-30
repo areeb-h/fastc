@@ -367,9 +367,9 @@ impl Checker<'_> {
     /// 4. one with a type in its fields, behind arrays too, too large.
     ///
     /// A refused type counts as one slot in those after it. With `report`,
-    /// each refusal is reported (`modules`: in a program of modules) and
-    /// the refused type's fields are taken as errors.
-    pub(crate) fn refuse_too_large_types(&mut self, first: usize, spans: &[(usize, Span)], report: bool, modules: bool) {
+    /// each refusal is reported, in one file and in a program of modules
+    /// alike, and the refused type's fields are taken as errors.
+    pub(crate) fn refuse_too_large_types(&mut self, first: usize, spans: &[(usize, Span)], report: bool) {
         let n = spans.len();
         if self.slots.forms.len() < first + n {
             self.slots.forms.resize(first + n, None);
@@ -423,7 +423,6 @@ impl Checker<'_> {
             match c {
                 Some(Cause::Growing(held)) => self.err(span, format!("`{name}` holds `{held}`, whose type argument grows each time the copy is named again, so its values would have types without end"),
                     "pass the type parameters on unchanged, or hold the growing part in a type of its own"),
-                Some(Cause::Itself) if modules => self.err(span, "type contains itself by value", "use an array for recursive storage"),
                 Some(Cause::Itself) => self.err(span, format!("`{name}` contains itself, so it would be infinitely large"), format!("hold it in an array instead, like `items: [{name}]`")),
                 Some(Cause::Large) => self.err(span, format!("a value of `{name}` is too large: {VALUE_TOO_LARGE}"), VALUE_TOO_LARGE_HELP),
                 None => continue,

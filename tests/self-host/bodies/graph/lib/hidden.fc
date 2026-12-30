@@ -1,0 +1,5 @@
+# A sum type this module doesn't export, reached through a function.
+
+type Phase = Alpha | Beta
+
+export fn phase() -> Phase = Alpha

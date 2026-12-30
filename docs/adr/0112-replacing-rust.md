@@ -44,10 +44,21 @@ is a gate stage and each was last run identical on this branch.
 | Module paths, graph, std and package names | `module_graph.rs`, `std_library.rs`, `packages.rs` | 419 | `compiler/syntax/modules.fc` | 248 | `self-host-modules.sh`: 644 files | — |
 | Symbol resolution | `module_symbols.rs` | 304 | `compiler/syntax/symbols.fc` | 348 | `self-host-symbols.sh`: 644 files | — |
 | Module loader | `module_loader.rs` | 855 | `compiler/syntax/loader.fc` | 681 | `self-host-loader.sh`: 700 cases | faster |
-| Checker: collection (SH4a) | `check/src/lib.rs` (part), `types.rs`, … | — | `compiler/check/decls.fc`, `types.fc` | 1,423 | `self-host-decls.sh`: 644 files (291 skipped) | faster |
-| Checker: bodies (SH4b, SH4c's first five steps, SH4d's first) | `expr.rs`, `stmt.rs`, `call.rs`, `args.rs`, `builtins.rs`, `text.rs`, `map.rs`, `record.rs`, `matching.rs`, `unpack.rs`, `tuple_assign.rs`, `lambda.rs`, `generic.rs` (part), `fail.rs` (part), … | — | `compiler/check/bodies.fc`, `slice.fc` | 6,416 | `self-host-bodies.sh`: 1,112 functions checked, 64 skipped | not yet comparable |
+| Checker: collection (SH4a) | `check/src/lib.rs` (part), `types.rs`, … | — | `compiler/check/decls.fc`, `types.fc` | 2,070 | `self-host-decls.sh`: 781 files (246 skipped) | faster |
+| Checker: collection over module graphs (SH4e's first step) | `module_check.rs` (part), `module_indices.rs`, `qualified.rs` (part) | — | `compiler/check/graph.fc` | 364 | `self-host-decls.sh`: 133 graphs | faster |
+| Checker: bodies (SH4b, SH4c, SH4d) | `expr.rs`, `stmt.rs`, `call.rs`, `args.rs`, `builtins.rs`, `text.rs`, `map.rs`, `record.rs`, `matching.rs`, `unpack.rs`, `tuple_assign.rs`, `lambda.rs`, `generic.rs`, `overload.rs`, `fail.rs`, … | — | `compiler/check/bodies.fc`, `slice.fc` | 7,688 | `self-host-bodies.sh`: 3,576 functions checked, 104 skipped | not yet comparable |
+| Checker: bodies over module graphs and qualified names (SH4e's second and third steps) | `module_check.rs` (part), `qualified.rs`, `call.rs` (part) | — | `compiler/check/bodies.fc` (part), `graph.fc` (part) | — | `self-host-bodies.sh`: 133 graphs | not yet comparable |
+| Checker: `extern` blocks (SH4f's first step) | `extern_fn.rs` | 311 | `compiler/check/decls.fc` (part), `bodies.fc` (part) | — | both scripts: no file skipped for `extern` | not yet comparable |
+| Checker: `builtin` marks (SH4f's second step) | `builtins.rs` | 473 | `compiler/check/known.fc`, `decls.fc` (part), `graph.fc` (part), `bodies.fc` (part) | 240 | both scripts, with a fixture std: no file skipped for `builtin` | not yet comparable |
+| Checker: type clauses (SH4f's third step) | `sealed.rs`, `json_options.rs`, `uuid_literal.rs`, `viewer.rs` | 749 | `compiler/check/decls.fc` (part), `bodies.fc` (part) | — | both scripts: 816 files (122 skipped), 28,195 functions checked; no file skipped for `sealed`, `opaque`, `literal`, `without` or `json` | not yet comparable |
+| Checker: interfaces and operator constraints (SH4f's fourth step), with std.par's calls | `interface.rs`, `operator.rs`, `par.rs` | 699 | `compiler/check/decls.fc` (part), `bodies.fc` (part), `types.fc` (part) | — | both scripts: 1,178 files (160 skipped), 40,264 functions checked; no file skipped for `interface` or `operator` | not yet comparable |
+| Checker: logs and panic holes (SH4f's fifth step) | `log.rs`, `parser/test_decl.rs` (the `assert` rewriting) | 439 | `compiler/check/bodies.fc` (part), `slice.fc` (part) | — | both scripts: 1,182 files (160 skipped), 41,427 functions checked; no function skipped for `panic-holes` or a log call | not yet comparable |
+| Checker: layouts and bytes (SH4f's sixth step, first part) | `layout.rs`, `byte_order.rs`, `text.rs` (`to_str`), `region.rs` (`.copy()`) | 250 | `compiler/check/decls.fc` (part), `bodies.fc` (part) | — | both scripts: 1,186 files (159 skipped), 43,255 functions checked; no file skipped for `layout`, no function for `to_str`, `copy` or a byte-order method | not yet comparable |
+| Checker: std.memory's blocks (SH4f's sixth step, second part) | `block.rs`, with the block cases of `call.rs`, `lambda.rs`, `expr.rs`, `unpack.rs` and `lib.rs` | 170 | `compiler/check/decls.fc` (part), `bodies.fc` (part), `graph.fc` (part) | — | both scripts: 1,274 files (135 skipped), 46,798 functions checked; no graph skipped for holding std.memory | not yet comparable |
+| Checker: regions (SH4f's sixth step, last part) | `stmt.rs` (`Region`) | 4 | `compiler/check/bodies.fc` (part), `slice.fc` (part) | — | both scripts: 1,278 files (136 skipped), 46,870 functions checked; no function skipped for `region` | not yet comparable |
+| Checker: explicit type arguments (SH4f's seventh step, first part) | `call.rs` and `args.rs` (their `targs`) | ~100 | `compiler/check/bodies.fc` (part), `slice.fc` (part) | — | both scripts: 1,283 files (136 skipped), 47,170 functions checked; no function skipped for `targs` | not yet comparable |
 
-The ported front end is 15,105 lines of Fastc, plus 2,659 lines of
+The ported front end is 27,799 lines of Fastc, plus 3,162 lines of
 dump and benchmark programs.
 
 **Not ported:**
@@ -56,10 +67,9 @@ dump and benchmark programs.
 |---|---|---|
 | View expansion | `syntax/src/ui/` | 2,444 |
 | Test declarations, misc. | `syntax/src/testing.rs`, `lib.rs`, `ui_surface.rs` | 273 |
-| Checker: the rest of calls (overloaded and generic calls, interfaces) and failure (inferred error sets) | `overload.rs`, `generic.rs`, `interface.rs`, `interface_key.rs`, `sealed.rs`, `fail.rs` | ~1,700 |
-| Checker: modules (SH4e) | `module_check.rs`, `module_indices.rs`, `qualified.rs` | 897 |
-| Checker: domain features (SH4f) | `extern_fn.rs`, `route*.rs`, `sql_block.rs`, `table.rs`, `transaction.rs`, `predicate.rs`, `rows.rs`, `log.rs`, `api.rs`, `openapi.rs`, `derive.rs`, `derive/`, `json_options.rs`, `region.rs`, `layout.rs`, `byte_order.rs`, `uuid_literal.rs`, `viewer.rs`, … | ~7,800 |
-| Ownership, region, borrow, block and bounds facts (SH5) | `ownership/`, `linear.rs`, `block.rs`, `unread.rs`, `effects.rs` | 4,431 |
+| Semantic interface keys (experimental) | `interface_key.rs` | 368 |
+| Checker: domain features (SH4f, after its first six steps) | `route*.rs`, `sql_block.rs`, `table.rs`, `transaction.rs`, `predicate.rs`, `rows.rs`, `api.rs`, `openapi.rs`, `derive.rs`, `derive/`, `constant.rs`, … | ~6,600 |
+| Ownership, region, borrow, block and bounds facts (SH5) | `ownership/`, `linear.rs`, `region.rs` (its refusals), `unread.rs`, `effects.rs` | ~4,460 |
 | Suspension and frames (ADR 0107 C1) | `suspension.rs`, `continuation_plan.rs` | 337 |
 | Lowering (SH4g): generic copies, specialization, defunctionalization | `generic.rs` (part), `specialize.rs`, `defunc.rs` | ~900 |
 | Semantic optimization planning (SH6) | `semantic.rs`, `semantic_workspace.rs`, `symbolic.rs`, `periodic_pipeline.rs`, `polynomial.rs`, `analysis.rs` | 1,612 |
@@ -239,7 +249,11 @@ their guarantees this way:
 Porting continues in milestone order, R1 first. Its first four steps,
 calls of generic functions, of functions sharing a name, inferred
 `fails` and open error sets (ADR 0097 §15–§18), are at parity, which
-completes SH4d; modules (SH4e) come next. The four std ADRs of
+completes SH4d. SH4e's three steps, declarations and bodies over module graphs and
+qualified names (§20–§22), are at parity, so no function is skipped
+for modules. SH4f, the domain features, goes in the order of ADR 0097
+§23, one skip reason at a time; its first step, `extern` blocks, is at
+parity, and `builtin` marks are next. The four std ADRs of
 section 3 are written alongside R1 and R2, so that they are reviewed
 and implemented before R3 needs them.
 

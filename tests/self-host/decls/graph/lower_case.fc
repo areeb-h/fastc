@@ -1,0 +1,8 @@
+# A lowercase case of a type defined in a module.
+import lib.colors.{Paint}
+
+type Mode = Fast | slow
+
+fn main() {
+    print(1)
+}

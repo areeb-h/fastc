@@ -1,0 +1,19 @@
+# Qualified patterns the goldens don't reach (ADR 0097 section 26): a
+# near variant of a type its module doesn't export, and std.sql's
+# renamed variant written through its module.
+import lib.hidden
+import std.sql
+
+fn which() -> str = match hidden.phase() {
+    hidden.Alph => "alpha"
+    _ => "other"
+}
+
+fn engine(e: sql.SqlError) -> str = match e {
+    sql.Other(code, message) => "{code}: {message}"
+    _ => "else"
+}
+
+fn main() {
+    print(which())
+}

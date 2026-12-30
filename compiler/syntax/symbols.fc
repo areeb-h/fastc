@@ -14,7 +14,7 @@ import syntax.modules.{source_name, module_key}
 
 # A function or type: its name, the span of its name, and for a type the
 # names of its variants (none for a record or interface).
-export type Def(name: str, start: int, end: int, sum: bool, variants: [str])
+export type Def(name: str, start: int, end: int, sum: bool, variants: [str], interface: bool)
 
 # `import a.b` (whole) or `import a.b.{x, y}`: the path, the names with
 # their spans, and the declaration's span.
@@ -78,7 +78,8 @@ fn add_defaults(
                 start: fp.start,
                 end: fp.end,
                 sum: false,
-                variants: []
+                variants: [],
+                interface: false
             ))
         }
     }
@@ -117,7 +118,8 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
                 start: d.a,
                 end: d.b,
                 sum: false,
-                variants: []
+                variants: [],
+                interface: false
             ))
             View => return none
             Import => {
@@ -173,7 +175,14 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
     }
     mut fns: [Def] = []
     for f in fn_nodes {
-        fns.push(Def(name: src[f.a..f.b], start: f.a, end: f.b, sum: false, variants: []))
+        fns.push(Def(
+            name: src[f.a..f.b],
+            start: f.a,
+            end: f.b,
+            sum: false,
+            variants: [],
+            interface: false
+        ))
     }
     mut types: [Def] = []
     for t in type_nodes {
@@ -189,7 +198,8 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
             start: t.a,
             end: t.b,
             sum: body.kind == Sum,
-            variants: variants
+            variants: variants,
+            interface: body.kind == Interface
         ))
     }
     # The defaults, functions first and then types (defaults.rs).

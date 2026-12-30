@@ -1,0 +1,15 @@
+# A constructor's name read as a value with a field: a record type's
+# name needs its fields, a fieldless case has none, a case with fields
+# needs them, and a local named like a constructor is the local.
+type Point(x: int, y: int)
+
+type Mark = Dot | Cross(size: int)
+
+fn main() {
+    print(Point.x)
+    print(Dot.size)
+    print(Cross.size)
+    print(Mark.Dot)
+}
+
+fn local(Dot: Point) -> int = Dot.x

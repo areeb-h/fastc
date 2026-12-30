@@ -1,7 +1,7 @@
 error: `List` contains itself, so it would be infinitely large
 help: hold it in an array instead, like `items: [List]`
-error: `Red` is declared twice
-help: types and variants share one set of names; rename one of them
+error: `Red` is a case of both `Color` and `Shade`
+help: rename one of the cases
 error: variant names start with an uppercase letter
 help: write `Fast`
 error: this `match` doesn't handle `Rect(w, h)`

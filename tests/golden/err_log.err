@@ -16,8 +16,9 @@ help: name it first: `reason = e.message`, then `{reason}`: the name is the fiel
 error: an event name is lowercase words joined by dots, written out
 help: like `event: "payment.charge.started"`
 error: a log call takes its message and `event:`, not `level:`
-error: event `a.b` is written with (m: str) here and (id: int) at err_log.fc:40
+error: event `a.b` is written with (m: str) here and (id: int) at err_log.fc:42
 help: give the calls the same fields, or each its own `event:` name
 error: Note can't be shown
 help: Note is declared `without(Show)`
 error: `c.number` is read out of Card, which isn't written in logs
+error: Card isn't written in logs

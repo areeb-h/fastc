@@ -1,0 +1,40 @@
+# Methods a receiver's type gets from its module, imported by name
+# or not, through arrays and optionals; defaults of imported functions
+# and types; overloads and failure across modules.
+import lib.shapes.{Shape, Mark, Bad, parse}
+
+fn sizes(xs: [Shape]) -> int {
+    mut ys = xs
+    ys.sort()
+    ys.total() + ys.count()
+}
+
+fn read(text: str) -> int fails Bad {
+    s = parse(text)?
+    s.area()
+}
+
+fn main() {
+    s = Shape(w: 3)
+    print(s.area())
+    print(s.scaled().area())
+    print(s.scaled(3).grow().area())
+    print([s, s].total())
+    maybe: Shape? = s
+    print(maybe.widest())
+    print(s.describe())
+    m: Mark = Cross()
+    print(m.describe())
+    match m {
+        Dot => print(0)
+        Cross(size) => print(size)
+    }
+    print(sizes([s]))
+    print(read("4") catch 0)
+    print((s, s).both())
+    e: [Shape] = [].tidy()
+    print(e.count())
+}
+
+# A parameter named like a case: a local, as one file reads it.
+fn shadow(Dot: int) -> int = Dot

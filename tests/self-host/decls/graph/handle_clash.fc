@@ -1,0 +1,10 @@
+# A handle named like a type of its module, in a graph: declared twice.
+import lib.colors.{Paint}
+
+type Store(n: int)
+
+extern "store.h" {
+    type Store = c_int drop store_close
+}
+
+fn paint(p: Paint) -> Paint = p

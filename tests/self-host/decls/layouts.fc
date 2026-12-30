@@ -1,0 +1,21 @@
+# SH4f-6: `layout(c)` and `layout(packed)` (ADR 0069): the offsets of
+# C's alignment and of none, nested layout records, and every refusal
+# of the clause.
+type Header(magic: u32, flags: u16, size: int) layout(c)
+type Tight(magic: u32, flags: u16, size: int) layout(packed)
+type Point(x: i16, y: i16) layout(c)
+type Frame(tag: byte, at: Point, scale: float, live: bool) layout(c)
+type Packed(tag: i8, at: Point, scale: float) layout(packed)
+type Wide(a: u64, b: i32, c: byte) layout(c)
+
+type Plain(a: int)
+type Named(id: int, name: str) layout(c)
+type Holds(p: Plain, q: Point) layout(packed)
+type Listed(xs: [int], m: {str: int}, o: int?) layout(c)
+type Shape = Dot | Box(w: int) layout(c)
+type Pair[T](a: T, b: T) layout(c)
+type Badly(h: Header, n: Named) layout(c)
+
+fn main() {
+    print(Header(magic: 1, flags: 2, size: 3).size)
+}

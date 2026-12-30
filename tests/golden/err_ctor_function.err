@@ -1,0 +1,15 @@
+error: case `Red` of `Color` has the same name as the type `Red`
+6 | type Color = Red | Green
+help: rename the case or the type
+error: `Green` is a case of both `Color` and `Light`
+8 | type Light = Amber | Green
+help: rename one of the cases
+error: `InvalidUtf8` is already a type every program has
+help: rename this type
+error: `Fast` is both a case of `Mode` and a function
+11 | fn Fast() -> int = 1
+help: rename the case or the function
+error: `Tile` is both a type and a function
+13 | fn Tile() -> int = 2
+help: rename the type or the function
+(no other errors)

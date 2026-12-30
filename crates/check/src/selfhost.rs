@@ -47,6 +47,19 @@ fn esc(s: &str) -> String {
 pub fn declarations(prog: &ast::Program, file: &SourceFile) -> String {
     let files = [file];
     let c = collected(prog, &files);
+    let names: Vec<String> = prog.fns.iter().map(|f| f.name.clone()).collect();
+    let mut out = decl_lines(&c, &names);
+    let mut diags = c.diags.clone();
+    diags.sort_by_key(|d| d.span.start);
+    for d in &diags {
+        out.push_str(&format!("diag {} {} {} | {}\n", d.span.start, d.span.end, esc(&d.message), esc(d.help.as_deref().unwrap_or(""))));
+    }
+    out
+}
+
+/// The type table, the signatures (each named by `names`) and the
+/// overload groups of a collected checker.
+fn decl_lines(c: &Checker<'_>, names: &[String]) -> String {
     let mut out = String::new();
     for (id, t) in c.types.iter().enumerate() {
         let kind = if c.type_iface.get(id).copied().unwrap_or(false) { "interface" } else if t.sum { "sum" } else { "record" };
@@ -68,17 +81,107 @@ pub fn declarations(prog: &ast::Program, file: &SourceFile) -> String {
         };
         let generics = s.generics.iter().map(param).collect::<Vec<_>>().join(" ");
         out.push_str(&format!("fn {i} {} ({params}) -> {} fails {errs}{} [{generics}]\n",
-            prog.fns[i].name, ty(&s.ret), if s.infer { " inferred" } else { "" }));
+            names[i], ty(&s.ret), if s.infer { " inferred" } else { "" }));
     }
     let mut groups: Vec<&Vec<usize>> = c.overloads.values().collect();
     groups.sort();
     for g in groups {
         out.push_str(&format!("overload {}\n", g.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")));
     }
-    let mut diags = c.diags.clone();
-    diags.sort_by_key(|d| d.span.start);
-    for d in &diags {
-        out.push_str(&format!("diag {} {} {} | {}\n", d.span.start, d.span.end, esc(&d.message), esc(d.help.as_deref().unwrap_or(""))));
+    // SH4f: the handles and C functions of `extern` blocks (ADR 0042).
+    for (i, h) in c.handles.iter().enumerate() {
+        out.push_str(&format!("handle {i} {} module={} repr={} int={} drop={}\n", h.name, h.module, esc(&h.repr), h.int, h.drop));
+    }
+    let boundary = |t: &CType| format!("{:?}:{}:{}", t.kind, esc(&t.c), ty(&t.ty));
+    for (i, e) in c.externs.iter().enumerate() {
+        let params = e.params.iter().map(boundary).collect::<Vec<_>>().join(", ");
+        let ret = e.ret.as_ref().map_or("-".to_string(), boundary);
+        out.push_str(&format!("extern {i} {}{} ({params}) -> {ret}\n", e.name, if e.konst { " const" } else { "" }));
+    }
+    if !c.links.is_empty() {
+        out.push_str(&format!("links {}\n", c.links.join(",")));
+    }
+    // SH4f: the std declarations resolved from `builtin` marks (ADR 0062).
+    let mut known: Vec<_> = c.known_fns.iter().map(|(i, k)| (*i, format!("{k:?}"))).collect();
+    known.sort();
+    for (i, k) in known {
+        out.push_str(&format!("known {i} {k}\n"));
+    }
+    let mut types: Vec<_> = c.known_types.iter().map(|(k, id)| (*id, format!("{k:?}"))).collect();
+    types.sort();
+    for (id, k) in types {
+        out.push_str(&format!("known-type {id} {k}\n"));
+    }
+    // SH4f: type clauses (ADR 0062) and `json(…)` shapes (ADR 0060).
+    for (id, a) in c.type_access.iter().enumerate() {
+        let (literal, without) = (c.type_literal.contains(&id), c.type_without.get(id).copied().unwrap_or(0));
+        if a.sealed.is_some() || a.opaque.is_some() || literal || without != 0 {
+            out.push_str(&format!("clauses {id}{}{}{} without={without}\n", if a.sealed.is_some() { " sealed" } else { "" },
+                if a.opaque.is_some() { " opaque" } else { "" }, if literal { " literal" } else { "" }));
+        }
+    }
+    // SH4f: each layout record's bytes (ADR 0069).
+    for id in 0..c.types.len() {
+        if let Some(l) = c.layout_of(id) {
+            let kind = if l.kind == fastc_syntax::ast::Layout::Packed { "packed" } else { "c" };
+            let fields = l.fields.iter().map(|(o, s)| format!("{o}:{s}")).collect::<Vec<_>>().join(",");
+            out.push_str(&format!("layout {id} {kind} size={} align={} [{fields}]\n", l.size, l.align));
+        }
+    }
+    let mut shapes: Vec<_> = c.json_shapes.iter().collect();
+    shapes.sort_by_key(|(id, _)| **id);
+    let rules = |rs: &Vec<Vec<Option<crate::json_options::Rule>>>| rs.iter().map(|v| v.iter().map(|r| match r {
+        None => "-".to_string(),
+        Some(r) => format!("{}:{}:{}:{}", r.func, r.name, r.with_value, ty(&r.viewer)),
+    }).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(";");
+    for (id, sh) in shapes {
+        let keys = sh.keys.iter().map(|v| v.iter().map(|k| k.as_ref().map_or("-".to_string(), |k| format!("\"{}\"", esc_str(k)))).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(";");
+        let check = sh.check.map_or("-".to_string(), |f| f.to_string());
+        out.push_str(&format!("json {id} keys={keys} omit_none={} deny_unknown={} check={check} visible={} writable={}\n", sh.omit_none, sh.deny_unknown, rules(&sh.visible), rules(&sh.writable)));
+    }
+    // SH4f: interfaces' functions and what each type satisfies them with
+    // (ADR 0058).
+    let mut ifaces: Vec<_> = c.ifaces.iter().collect();
+    ifaces.sort_by_key(|(id, _)| **id);
+    for (id, i) in ifaces {
+        let fns = i.fns.iter().map(|f| format!("{}({})->{} fails {}", f.name, f.params.iter().map(ty).collect::<Vec<_>>().join(","), ty(&f.ret),
+            f.errs.as_ref().map_or("-".to_string(), |es| format!("[{}]", es.iter().map(ty).collect::<Vec<_>>().join(","))))).collect::<Vec<_>>().join("; ");
+        out.push_str(&format!("iface {id} {} module={} {fns}\n", i.name, i.module));
+    }
+    let mut impls: Vec<_> = c.impls.iter().map(|((i, m, t), f)| format!("impl {i}.{m} {} -> {f}\n", ty(t))).collect();
+    impls.sort();
+    out.extend(impls);
+    out
+}
+
+/// A graph's diagnostics, each naming its module, sorted by module, then
+/// start, as `module_diagnostics` sorts them.
+fn graph_diag_lines(mut diags: Vec<crate::module_check::ModuleDiagnostic>) -> String {
+    diags.sort_by_key(|d| (d.module, d.diagnostic.span.start));
+    diags.iter().map(|d| format!("diag {} {} {} {} | {}\n", d.module, d.diagnostic.span.start, d.diagnostic.span.end,
+        esc(&d.diagnostic.message), esc(d.diagnostic.help.as_deref().unwrap_or("")))).collect()
+}
+
+/// SH4e: `declarations` for a module graph (ADR 0097 section 19): its
+/// modules, then the graph's types and signatures, a signature naming
+/// its module (`fn I M NAME`), and the diagnostics of collecting, each
+/// naming its module.
+pub fn graph_declarations(graph: &fastc_syntax::module_loader::LoadedGraph) -> String {
+    let mut out = String::from("graph\n");
+    for (i, m) in graph.modules.iter().enumerate() {
+        out.push_str(&format!("module {i} {}\n", esc(&m.path.display().to_string())));
+    }
+    let sources = crate::module_check::graph_files(graph);
+    let files: Vec<_> = sources.iter().collect();
+    match crate::module_check::collected_graph(graph, &files) {
+        Err(diags) => out.push_str(&graph_diag_lines(diags)),
+        Ok((c, g)) => {
+            let names: Vec<String> = g.declarations.iter().map(|(m, f)| format!("{m} {}", f.name)).collect();
+            out.push_str(&decl_lines(&c, &names));
+            let diags = c.diagnostic_files.iter().zip(&c.diags)
+                .map(|(&module, d)| crate::module_check::ModuleDiagnostic { module, diagnostic: d.clone() }).collect();
+            out.push_str(&graph_diag_lines(diags));
+        }
     }
     out
 }
@@ -93,14 +196,7 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
     let mut c = collected(prog, &files);
     let baseline = c.diags.len();
     let fns = c.bodies(prog);
-    // An instance prints as what it copies, not by number: functions the
-    // dump skips reserve numbers too.
-    let base = c.sigs.len();
-    let keys = c.instances.keys.iter().map(|(target, args)| match target {
-        generic::Target::Fn(d) => format!("fn{d}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
-        generic::Target::Method { iface, method } => format!("m{iface}.{method}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
-    }).collect();
-    INSTANCES.with(|i| *i.borrow_mut() = (base, keys));
+    set_instances(&c);
     let mut out = String::new();
     for (i, (f, h)) in prog.fns.iter().zip(&fns).enumerate() {
         if !skipped[i].is_empty() {
@@ -111,19 +207,7 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
             out.push_str(&format!("fn {} duplicate\n", f.name));
             continue;
         }
-        out.push_str(&format!("fn {} line {} params {}\n", f.name, h.line, h.params.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",")));
-        for (id, l) in h.locals.iter().enumerate() {
-            let kind = match l.kind {
-                LocalKind::Param => "param",
-                LocalKind::Var => "var",
-                LocalKind::LoopVar => "loop",
-                LocalKind::Pattern => "pattern",
-                LocalKind::Caught => "caught",
-            };
-            let flags = format!("{}{}{}", if l.mutable { " mut" } else { "" }, if l.borrow.is_some() { " borrow" } else { "" }, if l.by_ref { " ref" } else { "" });
-            out.push_str(&format!("  local {id} {} {} {kind}{flags}\n", l.name, ty(&l.ty)));
-        }
-        block(&mut out, &h.body, 1);
+        fn_lines(&mut out, &f.name, h);
     }
     let in_skipped = |at: u32| prog.fns.iter().enumerate().any(|(i, f)| !skipped[i].is_empty() && f.span.start <= at && at < f.span.end);
     let mut diags: Vec<&Diagnostic> = c.diags.iter().enumerate().filter(|(n, d)| *n < baseline || !in_skipped(d.span.start)).map(|(_, d)| d).collect();
@@ -132,6 +216,74 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
         out.push_str(&format!("diag {} {} {} | {}\n", d.span.start, d.span.end, esc(&d.message), esc(d.help.as_deref().unwrap_or(""))));
     }
     out
+}
+
+/// SH4e: `bodies` for a module graph (ADR 0097 section 21): its modules,
+/// each function as `bodies` prints it with its module first
+/// (`fn M NAME …`), skipped as `skipped` says (one entry a declaration, in
+/// graph order), and the diagnostics, each naming its module. A graph
+/// whose collection stops prints its diagnostics alone.
+pub fn graph_bodies(graph: &fastc_syntax::module_loader::LoadedGraph, skipped: &[String]) -> String {
+    let mut out = String::from("graph\n");
+    for (i, m) in graph.modules.iter().enumerate() {
+        out.push_str(&format!("module {i} {}\n", esc(&m.path.display().to_string())));
+    }
+    let sources = crate::module_check::graph_files(graph);
+    let files: Vec<_> = sources.iter().collect();
+    let (mut c, g) = match crate::module_check::collected_graph(graph, &files) {
+        Err(diags) => {
+            out.push_str(&graph_diag_lines(diags));
+            return out;
+        }
+        Ok(found) => found,
+    };
+    let baseline = c.diags.len();
+    let fns = crate::module_check::graph_bodies(&mut c, &g);
+    set_instances(&c);
+    for (i, (&(m, f), h)) in g.declarations.iter().zip(&fns).enumerate() {
+        if !skipped[i].is_empty() {
+            out.push_str(&format!("fn {m} {} skip {}\n", f.name, skipped[i]));
+            continue;
+        }
+        fn_lines(&mut out, &format!("{m} {}", f.name), h);
+    }
+    let in_skipped = |module: usize, at: u32| g.declarations.iter().enumerate()
+        .any(|(i, &(m, f))| m == module && !skipped[i].is_empty() && f.span.start <= at && at < f.span.end);
+    let diags = c.diagnostic_files.iter().zip(&c.diags).enumerate()
+        .filter(|(n, (&m, d))| *n < baseline || !in_skipped(m, d.span.start))
+        .map(|(_, (&module, d))| crate::module_check::ModuleDiagnostic { module, diagnostic: d.clone() }).collect();
+    out.push_str(&graph_diag_lines(diags));
+    out
+}
+
+/// Names the copies of generic functions for `callee`: an instance prints
+/// as what it copies, not by number, since functions the dump skips
+/// reserve numbers too.
+fn set_instances(c: &Checker<'_>) {
+    let base = c.sigs.len();
+    let keys = c.instances.keys.iter().map(|(target, args)| match target {
+        generic::Target::Fn(d) => format!("fn{d}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
+        generic::Target::Method { iface, method } => format!("m{iface}.{method}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
+    }).collect();
+    INSTANCES.with(|i| *i.borrow_mut() = (base, keys));
+}
+
+/// A checked function: its name as given, line, parameters, locals and
+/// typed body.
+fn fn_lines(out: &mut String, name: &str, h: &HFn) {
+    out.push_str(&format!("fn {name} line {} params {}\n", h.line, h.params.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",")));
+    for (id, l) in h.locals.iter().enumerate() {
+        let kind = match l.kind {
+            LocalKind::Param => "param",
+            LocalKind::Var => "var",
+            LocalKind::LoopVar => "loop",
+            LocalKind::Pattern => "pattern",
+            LocalKind::Caught => "caught",
+        };
+        let flags = format!("{}{}{}", if l.mutable { " mut" } else { "" }, if l.borrow.is_some() { " borrow" } else { "" }, if l.by_ref { " ref" } else { "" });
+        out.push_str(&format!("  local {id} {} {} {kind}{flags}\n", l.name, ty(&l.ty)));
+    }
+    block(out, &h.body, 1);
 }
 
 thread_local! {
@@ -272,6 +424,7 @@ fn expr(e: &HExpr) -> String {
         HExprKind::Sort(p, None) => format!("sort {}", place_text(p)),
         HExprKind::Sort(p, Some(r)) => format!("sort {} {} {}", place_text(p), expr(&r[0]), expr(&r[1])),
         HExprKind::Remove(p, x) => format!("remove {} {}", place_text(p), expr(x)),
+        HExprKind::WriteBytes { place, order, at, value } => format!("write-bytes {order:?} {} {}{}", place_text(place), at.as_ref().map_or(String::new(), |a| format!("{} ", expr(a))), expr(value)),
         HExprKind::Inline { binds, body, .. } => format!("inline {} {}", binds.iter().map(|(l, v)| format!("{l}={}", expr(v))).collect::<Vec<_>>().join(" "), expr(body)),
         HExprKind::Each { op, arr, init, lambda: l } => format!("each {op:?} {}{} {}", expr(arr), init.as_ref().map_or(String::new(), |i| format!(" {}", expr(i))), lambda(l)),
         HExprKind::MakeFn(l, _) => format!("make-fn {}", lambda(l)),
@@ -285,6 +438,9 @@ fn expr(e: &HExpr) -> String {
             HHandler::Block(b, None) => format!("{{{}}}", inline_block(b)),
             HHandler::Block(b, Some(v)) => format!("{{{} => {}}}", inline_block(b), expr(v)),
         }),
+        HExprKind::ExternCall(idx, args) => format!("extern-call {idx} {}", list(args)),
+        HExprKind::LogWrite(w) => format!("log-write {} \"{}\" \"{}\" \"{}\" [{}] [{}]", w.level, esc_str(&w.event), esc_str(&w.module), esc_str(&w.at),
+            w.message.iter().map(piece).collect::<Vec<_>>().join(" "), w.fields.iter().map(|(k, v)| format!("{k}={}", expr(v))).collect::<Vec<_>>().join(" ")),
         // Later sub-slices' forms: a function using them is skipped.
         other => format!("later {}", format!("{other:?}").split(['(', ' ', '{']).next().unwrap_or("")),
     };

@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// What `alias.name` must be where it is written, for the help when the
+/// module exports no such name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    Type,
+    Function,
+    Constructor,
+    Any,
+}
+
 /// A std variant that was renamed: its module and type, the old name, the
 /// new one, the new form, an example and what changed besides the name.
 struct Renamed {
@@ -61,7 +71,7 @@ impl Checker<'_> {
             self.err(span, format!("`{alias}` is not an imported module"), format!("import it first: `import {alias}`"));
             return;
         }
-        let help = self.not_exported_help(alias, ty);
+        let help = self.not_exported_help(alias, ty, Wanted::Type);
         self.err(span, format!("module `{alias}` has no exported type `{ty}`"), help);
     }
 
@@ -70,6 +80,15 @@ impl Checker<'_> {
         let (alias, ctor) = name.split_once('.').expect("a qualified name");
         let found = self.modules.get(alias).map(|scope| scope.ctors.get(ctor).copied());
         match found {
+            // `m.Dot(…)` is told to drop the parentheses as written, since
+            // a bare `Dot` may not be in scope.
+            Some(Some((id, tag))) if self.types[id].sum && self.types[id].variants[tag].fields.is_empty() => {
+                for a in args {
+                    self.expr(cx, &a.value, None);
+                }
+                self.err(span, format!("`{name}` has no fields"), format!("write `{name}` without parentheses"));
+                (HExprKind::Int(0), Ty::Error)
+            }
             Some(Some((id, tag))) => self.construct(cx, id, tag, args, span, expected),
             missing => {
                 for a in args {
@@ -78,7 +97,7 @@ impl Checker<'_> {
                 if missing.is_none() {
                     self.err(name_span, format!("`{alias}` is not an imported module"), format!("import it first: `import {alias}`"));
                 } else {
-                    let help = self.not_exported_help(alias, ctor);
+                    let help = self.not_exported_help(alias, ctor, Wanted::Constructor);
                     self.err(name_span, format!("module `{alias}` has no exported constructor `{ctor}`"), help);
                 }
                 (HExprKind::Int(0), Ty::Error)
@@ -115,13 +134,14 @@ impl Checker<'_> {
             self.err(span, format!("`{alias}.{name}` can't be a function value yet"), format!("call it, or wrap it in a lambda: `x => {alias}.{name}(x)`"));
             return Some(err);
         }
-        let help = self.not_exported_help(alias, name);
+        let help = self.not_exported_help(alias, name, Wanted::Any);
         self.err(span, format!("module `{alias}` exports no `{name}`"), help);
         Some(err)
     }
 
-    /// Help for `module.name` when the module doesn't export `name`.
-    pub(crate) fn not_exported_help(&self, alias: &str, name: &str) -> String {
+    /// Help for `alias.name` when the module doesn't export `name` as what
+    /// is `wanted` there: why, or the nearest exported name of that kind.
+    pub(crate) fn not_exported_help(&self, alias: &str, name: &str, wanted: Wanted) -> String {
         let Some(scope) = self.modules.get(alias) else { return String::new() };
         if scope.private.iter().any(|p| p == name) {
             return format!("`{name}` is in {} but isn't exported: write `export` before it in {}", scope.path, scope.file);
@@ -131,8 +151,21 @@ impl Checker<'_> {
         if scope.path == "std.math" && name == "log" {
             return format!("the natural logarithm is `{alias}.ln`; `{alias}.log2` and `{alias}.log10` take bases 2 and 10");
         }
-        let exported = scope.fns.keys().chain(scope.types.keys()).chain(scope.ctors.keys()).chain(scope.consts.keys()).map(|s| s.as_str());
-        near_match(name, exported).map(|m| format!("did you mean `{alias}.{m}`?")).unwrap_or_default()
+        if wanted == Wanted::Type {
+            if scope.fns.contains_key(name) {
+                return format!("`{alias}.{name}` is a function, not a type");
+            }
+            if let Some(&(id, _)) = scope.ctors.get(name) {
+                return format!("`{alias}.{name}` is a case of `{}`; use that type", self.type_names[id]);
+            }
+        }
+        let names: Vec<&str> = match wanted {
+            Wanted::Type => scope.types.keys().map(|s| s.as_str()).collect(),
+            Wanted::Function => scope.fns.keys().map(|s| s.as_str()).collect(),
+            Wanted::Constructor => scope.ctors.keys().map(|s| s.as_str()).collect(),
+            Wanted::Any => scope.fns.keys().chain(scope.types.keys()).chain(scope.ctors.keys()).chain(scope.consts.keys()).map(|s| s.as_str()).collect(),
+        };
+        near_match(name, names).map(|m| format!("did you mean `{alias}.{m}`?")).unwrap_or_default()
     }
 
     /// Help for a constructor that isn't in scope but an imported module exports.

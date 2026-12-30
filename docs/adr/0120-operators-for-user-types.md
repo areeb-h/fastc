@@ -233,10 +233,10 @@ on handles, arrays, maps or optionals.
    same kernel on fields under GCC and Clang, within 1.05×.
 2. A decision on mixed operand types (section 2) and on ordering
    (section 5), each recorded here or in its own ADR.
-3. The self-hosted checker covering operator constraints (today a file
-   naming one is skipped by both dumps, `operator`, as files declaring
-   interfaces are; record operators without constraints are ported and
-   compared).
+3. The self-hosted checker covering operator constraints. Done on
+   2026-12-21 (ADR 0097 section 26): constraints, conformance and calls
+   through a constrained type parameter are ported and compared, with
+   operators across modules, and no file is skipped for `operator`.
 4. Indexed compound assignment (`xs[i] += v`) decided.
 
 ## Validation (2026-12-19)
@@ -269,6 +269,13 @@ on handles, arrays, maps or optionals.
 - `docs/design.md`'s non-goal "operator overloading" is narrowed: the
   operators of section 1, on the declaring module's own types, through
   named functions, with no new symbols and no implicit conversions.
+
+## Proposed amendment
+
+ADR 0135 section 6 (proposed 2026-12-22) asks that an operator function
+may be generic over its type's own type parameters, so that
+`Tensor[T]` can have `a + b`. Until it is accepted, section 1's rule
+(no generic operator functions) stands.
 
 ## Rejected alternatives
 

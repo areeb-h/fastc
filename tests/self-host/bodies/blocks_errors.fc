@@ -1,0 +1,65 @@
+# SH4f-6b: every refusal of std.memory's blocks (ADR 0067 O6) the body
+# checker makes.
+import std.memory
+import std.memory.{Block}
+
+type Plain(a: int)
+type Header(magic: u32) layout(packed)
+
+fn take(b: Block[int]) -> int = b.count()
+
+fn fresh(n: int) -> Block[byte] = memory.alloc(byte, n)
+
+fn changed(b: mut Block[int]) {
+    b[0] = 1
+}
+
+fn element() {
+    b = memory.alloc(str, 4)
+    c = memory.alloc(Plain, 2)
+    d = memory.alloc(1, 2)
+    e = memory.alloc(int)
+    e2 = memory.alloc(int, 2, 3)
+    f = memory.alloc(int, "four")
+    g = memory.alloc(nothing, 2)
+}
+
+fn sizes() {
+    print(memory.size(Plain), memory.size(Header, 1), memory.size(1), memory.size(Missing))
+}
+
+fn frees() {
+    b = memory.alloc(int, 2)
+    memory.free(b, b)
+    memory.free([1, 2])
+    print(memory.to_array(), memory.to_array(element: b))
+    memory.free(b)
+}
+
+fn values() {
+    b = memory.alloc(int, 4)
+    f: fn(int) -> int = i => b[i]
+    print(f(1))
+    g = take
+    h = fresh
+    memory.free(b)
+}
+
+fn walked() {
+    for (i, x) in memory.alloc(int, 2).enumerate() {
+        print(i + x)
+    }
+    for (i, x) in fresh(2).enumerate() {
+        print(i, x)
+    }
+}
+
+fn pushed() {
+    mut b = memory.alloc(byte, 4)
+    b.push_le(1)
+    memory.free(b)
+}
+
+fn main() {
+    print(1)
+}

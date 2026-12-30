@@ -1,0 +1,9 @@
+# Two local types with a case of the same name, in a module.
+import lib.colors.{Paint}
+
+type Light = Red | Amber
+type Signal = Red | Stop
+
+fn main() {
+    print(1)
+}

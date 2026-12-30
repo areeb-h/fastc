@@ -1,0 +1,49 @@
+# SH4f-6b: std.memory's blocks (ADR 0067 O6): `memory.alloc`, `free`,
+# `to_array` and `size`, a block's count, elements, walks and bytes, and
+# blocks taken, borrowed and given back by functions.
+import std.memory
+import std.memory.{Block}
+
+type Header(magic: u32, flags: u16) layout(c)
+
+fn fill(b: Block[int], v: int) -> Block[int] {
+    mut out = b
+    for i in 0..out.count() {
+        out[i] = v + i
+    }
+    out
+}
+
+fn total(b: borrow Block[int]) -> int {
+    mut sum = 0
+    for (i, x) in b.enumerate() {
+        sum = sum + i * x
+    }
+    sum
+}
+
+fn first[T](b: borrow Block[T]) -> T = b[0]
+
+fn bytes() {
+    mut b = memory.alloc(byte, memory.size(Header))
+    b.write_le(0, Header(magic: 7, flags: 2))
+    h = b.read_le(Header, 0)
+    print(h.magic, h.flags, b.count())
+    memory.free(b)
+}
+
+fn floats() {
+    b = memory.alloc(float, 3)
+    print(first(b), memory.to_array(b).count())
+    memory.free(b)
+}
+
+fn main() {
+    b = fill(memory.alloc(int, 4), 10)
+    print(total(b), first(b), b[3])
+    xs = memory.to_array(b)
+    print(xs)
+    memory.free(b)
+    bytes()
+    floats()
+}

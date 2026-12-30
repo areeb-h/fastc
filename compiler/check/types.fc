@@ -39,13 +39,17 @@ export type TyNode(kind: TK, a: int, first: int, count: int)
 # bits) and the interfaces it requires, by type number.
 export type TyParam(index: int, name: str, bounds: int, ifaces: [int])
 
+# `handle_names` are the `extern` blocks' handle types (ADR 0042), by
+# number, apart from the program's types in `names`.
 export type Types(
     nodes: [TyNode],
     kids: [int],
     keys: {str: int},
     params: [TyParam],
     names: [str],
-    drops: [bool]
+    drops: [bool],
+    handle_names: [str],
+    ordered_users: [int]
 )
 
 # The builtin constraints (hir.rs's `bound`).
@@ -142,7 +146,16 @@ export fn intern(t: mut Types, kind: TK, a: int, parts: [int]) -> int {
 }
 
 export fn new_types() -> Types {
-    mut t = Types(nodes: [], kids: [], keys: {}, params: [], names: [], drops: [])
+    mut t = Types(
+        nodes: [],
+        kids: [],
+        keys: {},
+        params: [],
+        names: [],
+        drops: [],
+        handle_names: [],
+        ordered_users: []
+    )
     for k in [KInt, KFloat, KBool, KStr, KUnit, KError] {
         intern(t, k, 0, [])
     }
@@ -166,6 +179,11 @@ export fn param_ty(t: mut Types, p: TyParam) -> int {
 }
 
 export fn array_of(t: mut Types, e: int) -> int = intern(t, KArray, 0, [e])
+
+# Handle type `id` (extern_fn.rs's `handle_ty`).
+export fn handle_of(t: mut Types, id: int) -> int = intern(t, KHandle, id, [])
+
+export fn block_of(t: mut Types, e: int) -> int = intern(t, KBlock, 0, [e])
 
 export fn opt_of(t: mut Types, e: int) -> int = intern(t, KOpt, 0, [e])
 
@@ -261,7 +279,7 @@ export fn name(t: Types, id: int) -> str {
         KMap => "{{{name(t, kid(t, id, 0))}: {name(t, kid(t, id, 1))}}}"
         KRecord => user_name(t, id)
         KSum => user_name(t, id)
-        KHandle => t.names[n.a]
+        KHandle => t.handle_names[n.a]
         KOpt => "{name(t, kid(t, id, 0))}?"
         KTuple => "({joined(t, kids(t, id), ", ")})"
         KErrs => joined(t, kids(t, id), " | ")
@@ -310,6 +328,19 @@ export fn has_error(t: Types, id: int) -> bool = match t.nodes[id].kind {
 }
 
 # `Ty::ordered`.
+# `Ty::ordered`: numbers, strings, and tuples of them, without the
+# records the compiler orders (the methods an array has, call.rs).
+export fn plainly_ordered(t: Types, id: int) -> bool = match t.nodes[id].kind {
+    KInt => true
+    KFixed => true
+    KFloat => true
+    KStr => true
+    KTuple => kids(t, id).all(x => plainly_ordered(t, x))
+    KParam => param_of(t, id).bounds & 2 != 0
+    _ => false
+}
+
+# `Ty::ordered_in`: `plainly_ordered`, and the records the compiler orders.
 export fn ordered(t: Types, id: int) -> bool = match t.nodes[id].kind {
     KInt => true
     KFixed => true
@@ -317,6 +348,8 @@ export fn ordered(t: Types, id: int) -> bool = match t.nodes[id].kind {
     KStr => true
     KTuple => kids(t, id).all(x => ordered(t, x))
     KParam => param_of(t, id).bounds & 2 != 0
+    # std.uuid's `Uuid` (builtins.rs): records the compiler orders.
+    KRecord => t.ordered_users.contains(t.nodes[id].a)
     _ => false
 }
 
@@ -429,7 +462,7 @@ fn debug(t: Types, id: int) -> str {
         KHandle => "Handle({tyref(t, id, list)})"
         KParam => {
             p = param_of(t, id)
-            "Param(TyParam {{ index: {p.index}, name: \"{p.name}\", bounds: {p.bounds}, ifaces: [{p.ifaces.map(x => "{x}").join(", ")}] }})"
+            "Param(TyParam {{ index: {p.index}, name: \"{p.name}\", bounds: {p.bounds}, ifaces: [{p.ifaces.map(x => "{x.wrap(u64)}").join(", ")}] }})"
         }
         KError => "Error"
         KFn => {
@@ -446,6 +479,10 @@ fn debug(t: Types, id: int) -> str {
 
 fn tyref(t: Types, id: int, list: str) -> str {
     n = t.nodes[id]
+    if n.kind == KHandle {
+        hn = t.handle_names[n.a]
+        return "TyRef {{ id: {n.a}, name: \"{hn}\", c: \"FCHandle{n.a}_{hn}\", drop: true, args: [] }}"
+    }
     nm = t.names[n.a]
     "TyRef {{ id: {n.a}, name: \"{nm}\", c: \"{nm}\", drop: {needs_drop(t, id)}, args: [{list}] }}"
 }
@@ -584,4 +621,105 @@ export fn dump(t: Types, id: int) -> str {
     }
 }
 
-export fn dump_param(p: TyParam) -> str = "${p.index}{p.name}:{p.bounds}:{p.ifaces.map(x => "{x}").join(",")}"
+export fn dump_param(p: TyParam) -> str = "${p.index}{p.name}:{p.bounds}:{p.ifaces.map(x => "{x.wrap(u64)}").join(",")}"
+
+# generic.rs's `unify`: whether `ty` fits `pattern`, binding the type
+# parameters `pattern` mentions in `binding` (-1 while unbound; an error
+# stands for an unknown binding).
+export fn unify(t: mut Types, pattern: int, ty: int, binding: mut [int]) -> bool {
+    if has_error(t, ty) {
+        # Already reported: what the pattern's parameters stand for is
+        # unknown, not missing, so nothing more is said about them.
+        for i in 0..binding.count() {
+            if binding[i] < 0 and mentions(t, pattern, i) {
+                binding[i] = t_error()
+            }
+        }
+        return true
+    }
+    pk = kind(t, pattern)
+    tk = kind(t, ty)
+    if pk == KParam {
+        i = param_of(t, pattern).index
+        if i >= binding.count() {
+            return pattern == ty
+        }
+        if binding[i] < 0 or has_error(t, binding[i]) {
+            binding[i] = ty
+            return true
+        }
+        return binding[i] == ty
+    }
+    if (pk == KArray and tk == KArray) or (pk == KBlock and tk == KBlock) or (pk == KOpt and tk == KOpt) {
+        inner = kid(t, pattern, 0)
+        given = kid(t, ty, 0)
+        return unify(t, inner, given, binding)
+    }
+    if pk == KOpt {
+        inner = kid(t, pattern, 0)
+        return unify(t, inner, ty, binding)
+    }
+    same_user = (pk == KRecord or pk == KSum) and pk == tk and t.nodes[pattern].a == t.nodes[ty].a and t.nodes[pattern].count > 0
+    if (pk == tk and (pk == KMap or pk == KTuple or pk == KFn)) or same_user {
+        ps = kids(t, pattern)
+        ts = kids(t, ty)
+        if ps.count() != ts.count() {
+            return false
+        }
+        for i in 0..ps.count() {
+            if not unify(t, ps[i], ts[i], binding) {
+                return false
+            }
+        }
+        return true
+    }
+    if pk == KFail {
+        ps = kids(t, pattern)
+        es = ps[1..]
+        if tk == KFail {
+            found = kids(t, ty)
+            return unify_errs(t, es, found[1..], binding) and unify(t, ps[0], found[0], binding)
+        }
+        # A function that can't fail, where one failing with a set is
+        # taken.
+        if es.any(e => kind(t, e) == KParam) {
+            return unify_errs(t, es, [], binding) and unify(t, ps[0], ty, binding)
+        }
+    }
+    pattern == ty
+}
+
+# generic.rs's `unify_errs`: binds the type parameter standing for an
+# error set in `pattern`, as `E` in `fails E | NetError`, to the errors
+# of `found` the pattern doesn't list. Already bound, it grows to take
+# them in: function values failing with fewer errors are widened to it.
+# Two parameters in one set can't be told apart, so neither is bound.
+export fn unify_errs(t: mut Types, pattern: [int], found: [int], binding: mut [int]) -> bool {
+    mut params: [int] = []
+    for e in pattern {
+        if kind(t, e) == KParam {
+            params.push(param_of(t, e).index)
+        }
+    }
+    # A generic caller's own parameters are errors to bind like any other.
+    mut rest: [int] = []
+    for e in found {
+        if not pattern.any(q => q == e and kind(t, q) != KParam) {
+            rest.push(e)
+        }
+    }
+    if params.count() == 0 {
+        return rest.count() == 0
+    }
+    if params.count() > 1 {
+        return true
+    }
+    i = params[0]
+    mut set: [int] = []
+    if binding[i] >= 0 {
+        set = if kind(t, binding[i]) == KErrs then kids(t, binding[i]) else [binding[i]]
+    }
+    set.append(rest)
+    binding[i] = error_set(t, set)
+    true
+}

@@ -1,0 +1,6 @@
+# A resolve error: a name the module doesn't export.
+import lib.colors.{Hidden}
+
+fn main() {
+    print(1)
+}

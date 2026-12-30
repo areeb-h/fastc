@@ -1,0 +1,12 @@
+# A parameter named twice, an exported function and a case written as
+# types, and a misspelled type near a function's name.
+import lib.colors
+
+fn twice(a: int, a: int) -> int = a
+fn as_type(h: colors.coats) -> int = 1
+fn as_case(h: colors.Red) -> int = 1
+fn near(h: colors.coat) -> int = 1
+
+fn main() {
+    print(1)
+}

@@ -1,7 +1,9 @@
 # What std.log refuses (ADR 0063): values that aren't `Log`, paths
 # through them, computed messages and holes, bad event names and labels,
 # and one event written with two schemas. Printing is `Show`, so a
-# `without(Log)` value still prints; `without(Show)` stops that too.
+# `without(Log)` value still prints; `without(Show)` stops that too. A
+# panic's report is a log line: its holes, and those of an `assert`'s
+# message, are `Log`.
 import std.log
 import std.secret.{Secret}
 import std.auth.{new_key}
@@ -43,4 +45,5 @@ fn main() {
     print(n)
     print("note {n}")
     panic("card {c.number}")
+    assert id == 3, "card {c}"
 }

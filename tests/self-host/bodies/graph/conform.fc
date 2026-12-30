@@ -1,0 +1,22 @@
+# Conformance across modules (ADR 0097 section 26): a declaration in an
+# imported module that fails it, an operator a std type lacks, and one
+# whose function isn't exported, and a type whose function for an
+# interface isn't.
+import lib.conform
+import lib.gem
+import std.uuid
+
+fn sum[T: Add](a: T, b: T) -> T = a + b
+
+fn flip[T: Neg](x: T) -> T = -x
+
+fn main() {
+    good = conform.Tagged(item: conform.Coin(n: 2))
+    print(good.item.n)
+    print(sum(conform.Coin(n: 1), conform.Coin(n: 2)).n)
+    id = uuid.parse("00000000-0000-0000-0000-000000000000") catch uuid.nil()
+    print(sum(id, id))
+    print(flip(conform.Coin(n: 1)).n)
+    gem = conform.Tagged(item: gem.Gem(n: 1))
+    print(gem.item.n)
+}

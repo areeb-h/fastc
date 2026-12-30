@@ -54,7 +54,15 @@ fn loops(pairs: [(int, str)], nested: [(int, (bool, str))], m: {str: int}) -> in
     total
 }
 
-fn refusals(pair: (int, str), triple: (int, int, int), n: int, p: Point, s: Shape, pairs: [(int, str)], m2: {str: int}) {
+fn refusals(
+    pair: (int, str),
+    triple: (int, int, int),
+    n: int,
+    p: Point,
+    s: Shape,
+    pairs: [(int, str)],
+    m2: {str: int}
+) {
     (a, a) = pair
     x = 1
     (x, y) = pair

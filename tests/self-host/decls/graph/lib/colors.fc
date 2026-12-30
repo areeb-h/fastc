@@ -1,0 +1,8 @@
+# Types the graph cases import.
+export type Color = Red | Green | Blue
+export type Paint(color: Color, coats: int)
+export type Pair[T: Ordered](a: T, b: T)
+type Hidden(n: int)
+export fn coats(p: Paint) -> int = p.coats
+export fn shade(c: Color) -> int = 1
+export fn shade(c: Color, n: int) -> int = n

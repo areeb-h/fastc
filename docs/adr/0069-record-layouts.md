@@ -142,8 +142,8 @@ out.push_be(crc)
 - `read_le` and `read_be` take `(T, at)`. `write_le` and `write_be`
   take `(at, value)` and overwrite in place, never growing the array.
   `push_le` and `push_be` take `(value)` and append. Writing and pushing
-  need a `mut` binding, as `push` does: a function can't change its
-  caller's array.
+  need a `mut` binding, or a place in one, as `push` does: a function
+  can't change its caller's array (amended 2026-12-22, below).
 - **Values:** `T` is one of `i16`, `u16`, `i32`, `u32`, `i64`, `u64`,
   `int` (eight bytes) and `float` (eight bytes, IEEE 754). A single byte
   is already `data[i]`.
@@ -269,10 +269,10 @@ Implemented 2026-12-14, experimental, as decided, except as follows.
   above can't happen: reading 4 bytes at 40 of 44 is in range. Reading
   a `u32` at 4 of 6 panics with `index 6 out of bounds (count 6)`. A
   negative `at` is named as itself.
-- **Writing needs a plain `mut` binding,** not a field or an element
-  (`r.data.write_le(…)` is refused, as `push` would be on a binding that
-  isn't `mut`). A `[byte]` written while another binding holds it is
-  copied first, as any change is.
+- **Writing needed a plain `mut` binding,** not a field or an element
+  (`r.data.write_le(…)` was refused). Since 2026-12-22 a place in one
+  is written too (below). A `[byte]` written while another binding
+  holds it is copied first, as any change is.
 - **No extra C flag.** Strict builds (`FASTC_STRICT=1`) already compile
   with `-Wall -Wextra -Werror`, and GCC and Clang warn about taking a
   packed field's address by default, so that is already an error.
@@ -294,6 +294,22 @@ Implemented 2026-12-14, experimental, as decided, except as follows.
     profiles). The only C that changed was in the 4 programs importing
     `std.memory`, and the only change was the unused stub for its new
     `size` function.
+
+### Amendment 2026-12-22: writing through a place
+
+`r.data.write_le(…)`, `rows[i].push_be(…)` and `m[k].write_le(…)` were
+refused with "`[byte]` has no method `push_le`" and the help "did you
+mean `.push_be()`?": the methods were looked for only on a name, and
+the refusal named a method that exists. They now take any place of a
+`mut` binding, as `push` and `.append()` do, and check and order it as
+those do: the place's indices, then the position, then the value
+(`check/src/byte_order.rs`, `byte_write`; `emit_c/src/byte_order.rs`).
+A unique binding no longer skips the copy of an array reached through
+a field or an element, which another value may share; only a bare
+binding's own array does. The `layouts` golden writes through a field
+and through elements, and checks that the shared array, and a copy of
+the record, are unchanged. Found while porting the checks to Fastc
+(ADR 0097 section 28).
 
 ## Rejected alternatives
 

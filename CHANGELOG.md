@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+### Fixed
+
+- `.copy()` of a type declared `opaque` (ADR 0062), std.auth's `Secret`
+  included, was refused as holding "a function value": the refusal
+  meant for the function values the compiler makes had caught every
+  opaque type since ADR 0062. An opaque record copies as any record
+  does, out of a region too (golden `region`).
+- `write_le`, `write_be`, `push_le` and `push_be` work on a place of a
+  `mut` binding (`packet.data.write_le(0, x)`, `rows[i].push_be(x)`),
+  as `push` does (ADR 0069, amendment of 2026-12-22). They were refused
+  as "`[byte]` has no method `push_le`", with a help naming another
+  method that exists. An array reached through a field or an element
+  is copied first when another value shares it (golden `layouts`).
+
+### Research
+
+- Self-hosting SH4f, fifth step: logs and panic holes (ADR 0097 §27).
+  The checker port now checks std.log's calls (the message and its
+  fields, `event:`, the `Log` constraint along each field path, one set
+  of fields per event) and the holes of `panic` messages, and checks
+  `assert` as Rust's parser rewrites it, with a side that isn't pure
+  bound once. No function is skipped for panic holes or log calls any
+  more: 41,427 functions are checked at parity, up from 40,264.
+- Self-hosting SH4f, sixth step's first part: layouts and bytes
+  (ADR 0097 §28). The checker port now checks `layout(c)` and
+  `layout(packed)` and computes each layout record's offsets, and
+  checks `read_le`, `read_be`, `write_le`, `write_be`, `push_le`,
+  `push_be`, `[byte]`'s `to_str` and `.copy()`. 43,255 functions are
+  checked at parity, up from 41,427; std.memory's blocks and regions
+  are the step's next parts.
+- Self-hosting SH4f, sixth step's second part: std.memory's blocks
+  (ADR 0097 §29). The checker port now types `Block[T]` and checks
+  `memory.alloc`, `free`, `to_array` and `size`, a block's count,
+  elements and walks, and every refusal of a block held in another
+  value, captured by a lambda, made a function value or a `mut`
+  parameter. No graph is skipped for holding std.memory: 46,798
+  functions are checked at parity. The check that each block is used
+  up exactly once is SH5's, with the ownership facts.
+- Self-hosting SH4f, sixth step's last part: regions (ADR 0097 §30).
+  The checker port checks `region name { … }` as a block whose name it
+  keeps, so no function is skipped for a `region`: 46,870 functions
+  are checked at parity. What may leave a region is checked on the
+  checked program, with SH5's facts.
+- Self-hosting SH4f, seventh step's first part: explicit type
+  arguments (ADR 0097 §31). The checker port now checks calls written
+  with type arguments, `empty[str]()`, `json.decode[Order](text)`,
+  `xs.first_or[int](0)` and `m.f[T](…)`, with every refusal Rust
+  makes. No function is skipped for them: 47,170 functions are checked
+  at parity, up from 46,870.
+
 ## 0.3.2 — 2026-12-26
 
 A security release. Programs that use `Secret`, `std.auth` or `std.action`
@@ -410,6 +460,37 @@ differently:
   `InputTooLarge` and `InputInvalidUtf8`; 0.2.12 named two of them
   `InputInputInvalidLimit` and `InputInputInvalidUtf8` by mistake. A
   program that matched those names must use the new ones.
+- `module.Dot(1)`, a fieldless case written with parentheses, is told
+  to write `module.Dot`, not a bare `Dot` that may not be in scope.
+- A sum type's name used as a value (`Mark.Dot`) now has help: `Mark`
+  is a type, and its cases are written on their own, like `Dot`.
+- A function named like a type or a case is refused: "`Fast` is both
+  a case of `Mode` and a function". A call could never reach it, since
+  the name is the constructor's, and a module graph already refused it.
+  A case named like a type ("case `Red` of `Color` has the same name as
+  the type `Red`"), two types sharing a case ("`Red` is a case of both
+  `Color` and `Shade`") and a type named `InvalidUtf8` ("already a
+  type every program has") now get a module graph's messages in one
+  file too, where all three said "`Red` is declared twice".
+- In a module graph, an error in a type's parameters (an unknown
+  constraint) is reported in the type's own file. It was reported in
+  the importing file, at an unrelated location. Graph messages about a
+  record without fields, a field given twice, a type containing itself
+  and lowercase type or case names now read as in one file, a case is
+  reported at the case in a type defined there, and two types defined
+  in one module that share a case are no longer told to import one of
+  them as a module.
+- The help for two imported types sharing a case names the module as
+  it is imported (`import modlib.flags`), not by its file name.
+- The "did you mean" for an unknown type suggests only types in scope;
+  in a module graph it could suggest another module's type that wasn't
+  imported.
+- `shapes.area` or `shapes.Dot` written as a type says "`shapes.area`
+  is a function, not a type" or "`shapes.Dot` is a case of `Shape`; use
+  that type", and the "did you mean" for `alias.name` suggests only
+  names of the kind wanted there: a type for a type, a function for a
+  call, a constructor for a construction. It could suggest a function
+  where a type was needed.
 - A format spec with a leading zero pads numbers with zeros, after any
   sign: `"{7:05}"` is `00007` and `"{-42:06}"` is `-00042`. It printed
   spaces before. A zero spec on anything but a number (`"{name:06}"`) is
@@ -466,6 +547,58 @@ differently:
   no longer ends the program with a panic. Calls run on the threads that
   did start, or on the calling thread alone, with the same result, and
   stderr says so once (ADR 0117 section 6.1).
+
+### Research
+
+- Self-hosting SH4e, first step: declarations over module graphs. The
+  checker port now loads a file with imports or exports as `fastc
+  check` does, resolves its modules, numbers functions and types across
+  the graph, checks the type names each module sees, reads qualified
+  types (`colors.Paint`) and collects every module's types, signatures
+  and overloads, at parity with Rust for each graph the dumps reach.
+- Self-hosting SH4e, second step: bodies over module graphs. The
+  checker port now checks every function of a module graph in its own
+  module's scopes, takes parameter and field defaults from the module
+  declaring them, and gives a type the exported functions of its
+  module as methods, with Rust's refusals when two modules own a
+  method or an import also names it.
+- Self-hosting SH4e, third step: qualified names. The checker port now
+  checks `module.f(…)`, `module.Circle(…)` and `module.Dot` with every
+  refusal Rust makes, so no function is skipped for modules.
+- Self-hosting SH4f, first step: `extern` blocks (ADR 0097 §23, which
+  also orders SH4f's steps). The checker port now collects handles, C
+  functions and constants with their boundary types and every refusal
+  Rust makes, and checks calls into C, lent buffers and handles in
+  bodies and module graphs, so no file is skipped for `extern` and the
+  std modules io, fs, math, crypto and net are checked.
+- Self-hosting SH4f, second step: `builtin` marks (ADR 0097 §24). The
+  checker port now resolves std's `builtin` marks through a copy of the
+  compiler's registry that a test keeps equal to it, with every refusal
+  Rust makes, writes the `panic` body of a function the compiler
+  writes, and checks std.json's own calls (its scratch stack, its
+  string scan and writers that only fail for a float), so std.json and
+  std.log are checked and no file is skipped for `builtin`. The
+  self-host dumps take a fixture std, to compare a std that disagrees
+  with the registry.
+- Self-hosting SH4f, third step: type clauses (ADR 0097 §25). The
+  checker port now checks `sealed`, `opaque`, `literal`, `without` and
+  `json` with every refusal Rust makes: where a sealed type is built or
+  an opaque one looked into, what a type gives up and why a bound is
+  missing, the JSON options and field rules with their viewers, `Uuid`
+  and `literal` text written in the source, std.http's task calls and
+  std.sql's renamed variant. `layout` and `table` wait for their own
+  steps, a graph holding std.memory for the sixth and calls of std.http's
+  route builders for the eighth. Porting it found and fixed a gap in the
+  port: an `else if let` branch was dropped.
+- Self-hosting SH4f, fourth step: interfaces and operator constraints
+  (ADR 0097 §26). The checker port now declares interfaces and the
+  operator constraints `Add` to `Neg`, checks that types satisfy them
+  in declarations, generic calls and constructions with every refusal
+  Rust makes, and calls a constrained type parameter's functions and
+  operators through copies for the type, so no file is skipped for
+  `interface` or `operator`. Merging main brought std.par's calls,
+  operators across modules, qualified patterns and std.json's
+  `Refusal` check into the port at parity.
 
 ## 0.2.12 — 2026-12-20
 

@@ -1,0 +1,38 @@
+# SH4f-7a: explicit type arguments (ADR 0058): on a call, a method call
+# reaching a function by UFCS, an overloaded function, a type parameter
+# standing for errors, and one the arguments alone can't decide.
+type Page[T](items: [T], total: int)
+type Missing(key: str)
+type Box[T](value: T)
+
+fn empty[T]() -> [T] = []
+
+fn page[T](items: [T]) -> Page[T] = Page(items: items, total: items.count())
+
+fn first_or[T](xs: [T], d: T) -> T = if xs.count() > 0 then xs[0] else d
+
+fn wrap[T](b: Box[int], v: T) -> Box[T] = Box(value: v)
+
+fn apply[E](f: fn() -> int fails E) -> int fails E = f()?
+
+fn pairs[A, B](a: A, b: B) -> (A, B) = (a, b)
+
+fn shown(n: int) -> str = "{n}"
+
+fn shown(s: str) -> str = s
+
+fn main() {
+    xs = empty[str]()
+    p = page[int]([1, 2])
+    q = page[float]([])
+    print(xs.count(), p.total, q.items.count())
+    print(first_or[int]([], 4), [3].first_or[int](0))
+    b = Box(value: 1)
+    w = b.wrap[str]("w")
+    print(w.value)
+    n = apply[Missing](() => 3) catch -1
+    print(n, pairs[int, str](1, "a").1)
+    print(shown(2), shown("s"))
+    nested: [[int]] = empty[[int]]()
+    print(nested.count())
+}

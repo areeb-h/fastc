@@ -1,0 +1,10 @@
+fn main() {
+    mut m: {int: int} = {1: 2}
+    for k in [0, 1] {
+        if k == 0 {
+            print("zero")
+        } else if let v = m.remove(k) {
+            print(v)
+        }
+    }
+}

@@ -10,7 +10,10 @@ type Pair(left: Complex, right: Complex)
 
 fn add(a: Complex, b: Complex) -> Complex = Complex(a.re + b.re, a.im + b.im)
 fn sub(a: Complex, b: Complex) -> Complex = Complex(a.re - b.re, a.im - b.im)
-fn mul(a: Complex, b: Complex) -> Complex = Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
+fn mul(
+    a: Complex,
+    b: Complex
+) -> Complex = Complex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
 fn neg(a: Complex) -> Complex = Complex(-a.re, -a.im)
 fn add(a: Amount, b: Amount) -> Amount = a
 fn add(a: Box[int], b: Box[int]) -> Box[int] = Box(v: a.v + b.v)

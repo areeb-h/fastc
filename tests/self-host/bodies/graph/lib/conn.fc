@@ -1,0 +1,14 @@
+# A module wrapping a C library: its handle's methods are the functions
+# it exports, and its C functions are its own (ADR 0042).
+extern "conn.h" link "conn" {
+    type Conn = ptr conn drop conn_close
+    const CONN_OK: c_int
+    fn conn_open(path: cstr) -> Conn?
+    fn conn_ping(c: Conn) -> c_int
+}
+
+export fn connect(path: str) -> Conn? = conn_open(path)
+
+export fn ping(c: Conn) -> bool = conn_ping(c) == CONN_OK
+
+export fn pings(cs: [Conn]) -> int = cs.filter(c => c.ping()).count()

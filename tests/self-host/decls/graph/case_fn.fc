@@ -1,0 +1,6 @@
+# An imported case that is also an imported function.
+import lib.cases.{Mode, Fast}
+
+fn main() {
+    print(1)
+}

@@ -1,0 +1,14 @@
+# Calls of std.log's level functions beside a function of the program
+# named like one of them (ADR 0097 section 27).
+import std.log
+
+fn info(n: int) -> int = n + 1
+
+fn report(n: int) {
+    log.info("counted {n}", event: "count")
+    log.debug("plain")
+}
+
+fn main() {
+    report(info(2))
+}

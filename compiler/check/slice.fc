@@ -4,36 +4,19 @@
 # shared/file_skip.rs and bodies_dump.rs hold the same rules for the
 # Rust dumps; a skip is printed and compared like any other line.
 
+import std.fs
 import syntax.lexer.{K}
 import syntax.parser.{Parser, Node, N}
-import syntax.loader.{Parsed}
+import syntax.modules.{GraphLimits, std_path}
+import syntax.loader.{Parsed, LoadedGraph, LoadLimits, StdSource, Packages, load}
 
 fn kid(p: Parser, n: Node, i: int) -> Node = p.nodes[p.kids[n.first + i]]
 
 fn kid_id(p: Parser, n: Node, i: int) -> int = p.kids[n.first + i]
 
-# Whether type parameters `params` (a `TParams` node) name an operator
-# constraint.
-fn names_operator(src: str, p: Parser, params: Node) -> bool {
-    if params.kind != TParams {
-        return false
-    }
-    for i in 0..params.count {
-        q = kid(p, params, i)
-        for k in 0..q.count {
-            b = kid(p, q, k)
-            if ["Add", "Sub", "Mul", "Div", "Rem", "Neg"].contains(src[b.start..b.end]) {
-                return true
-            }
-        }
-    }
-    false
-}
-
 # Why a file is outside SH4, checked in this order: a view, an import or
-# export, a syntax error, an `extern` block, a database or predicate, a
-# constant, an interface, an operator constraint, a `builtin` mark, a
-# type clause, a decimal. Empty when it is in.
+# export, a syntax error, a database or predicate, a constant, a
+# `table` clause, a decimal. Empty when it is in.
 export fn file_skip(src: str, parsed: Parsed) -> str {
     p = parsed.p
     top = p.nodes[parsed.root]
@@ -51,9 +34,27 @@ export fn file_skip(src: str, parsed: Parsed) -> str {
     if parsed.diagnostics.count() > 0 {
         return "syntax"
     }
-    if decls.any(d => d.kind == Extern) {
-        return "extern"
+    later_skip(src, p, decls)
+}
+
+# Why a graph's module is outside SH4: `file_skip` past its import and
+# syntax rules (the loader refuses a syntax error).
+fn module_skip(src: str, parsed: Parsed) -> str {
+    p = parsed.p
+    top = p.nodes[parsed.root]
+    mut decls: [Node] = []
+    for i in 0..top.count {
+        decls.push(kid(p, top, i))
     }
+    if decls.any(d => d.kind == View or (d.kind == Export and kid(p, d, 0).kind == View)) {
+        return "view"
+    }
+    # An exported declaration counts as the declaration.
+    later_skip(src, p, decls.map(d => if d.kind == Export then kid(p, d, 0) else d))
+}
+
+# The rules after a file's syntax errors, from its top-level `decls`.
+fn later_skip(src: str, p: Parser, decls: [Node]) -> str {
     if decls.any(d => d.kind == Database or d.kind == Predicate) {
         return "database"
     }
@@ -61,30 +62,10 @@ export fn file_skip(src: str, parsed: Parsed) -> str {
     if decls.any(d => d.kind == TopConst) {
         return "constant"
     }
+    # Tables (ADR 0124) are a later step's.
     types = decls.filter(d => d.kind == TypeDecl)
-    if types.any(d => kid(p, d, 2).kind == Interface) {
-        return "interface"
-    }
-    # Operator constraints (ADR 0120) are interfaces the compiler
-    # declares, outside SH4 so far like the declared ones.
-    if decls.any(d => (d.kind == Fn or d.kind == TypeDecl) and names_operator(
-        src,
-        p,
-        kid(p, d, 0)
-    )) {
-        return "operator"
-    }
-    if decls.any(d => d.kind == Fn and kid(p, d, 4).kind == At) or types.any(d => kid(p, d, 1).kind == At) {
-        return "builtin"
-    }
     for d in types {
-        access = kid(p, d, 3)
-        for i in 0..access.count {
-            if kid(p, access, i).kind != Missing {
-                return "clause"
-            }
-        }
-        if kid(p, d, 4).count > 0 {
+        if kid(p, kid(p, d, 3), 5).kind != Missing {
             return "clause"
         }
     }
@@ -96,6 +77,51 @@ export fn file_skip(src: str, parsed: Parsed) -> str {
     ""
 }
 
+# The graph a file with an import or an export is checked as, loaded as
+# `fastc check` loads it (module_cli.rs): from the file's folder, with
+# the std sources given and the CLI's limits (ADR 0097 section 19). The
+# repository has no `fastc.toml`, so there are no packages. None when it
+# doesn't load.
+export fn load_graph(path: str, std: [StdSource]) -> LoadedGraph? {
+    limits = LoadLimits(
+        graph: GraphLimits(nodes: 256, edges: 4096, depth: 64),
+        source_bytes: 8 * 1024 * 1024
+    )
+    cut = path.find_last("/") catch -1
+    folder = if cut <= 0 then (if cut == 0 then "/" else ".") else path[..cut]
+    g = load(folder, path[cut + 1..], limits, std, Packages(dependencies: [], list: [])) catch _ {
+        return none
+    }
+    g
+}
+
+# Why a graph is outside SH4 so far: the first module, in graph order,
+# that the file rule skips for a reason other than being a module.
+# `sources` are the modules' texts. Empty when it is in.
+export fn graph_skip(sources: [str], parsed: [Parsed]) -> str {
+    for i in 0..parsed.count() {
+        why = module_skip(sources[i], parsed[i])
+        if why != "" {
+            return why
+        }
+    }
+    ""
+}
+
+# The std sources named by `paths`, each `DIR/NAME.fc`.
+export fn std_sources(paths: [str]) -> [StdSource] {
+    mut out: [StdSource] = []
+    for path in paths {
+        cut = path.find_last("/") catch -1
+        file = path[cut + 1..]
+        if file.ends_with(".fc") {
+            source = fs.read_text(path) catch ""
+            out.push(StdSource(name: file[..file.byte_count() - 3], source: source))
+        }
+    }
+    out
+}
+
 # The names a body's constructs are judged by: the file's functions, and
 # its constructors (types, variants, and the prelude's `InvalidUtf8`),
 # sum types' own names, which build nothing. `fns` are all of Rust's
@@ -103,21 +129,22 @@ export fn file_skip(src: str, parsed: Parsed) -> str {
 # are checked (see `is_plain`).
 # `fn_fields` are fields of a type parameter, which may hold a function
 # `r.name(…)` calls (SH4c's later steps, with generics).
-export type Names(fns: [str], ctors: [str], sums: [str], plain: [str], fn_fields: [str])
+# The names a body's constructs are judged by: the functions and
+# constructors in scope, the functions whose calls are
+# checked, fields that may hold a function, every function a method call
+# may reach by UFCS (in a module graph, every function of the graph) and
+# the modules imported whole (`alias.x`).
+export type Names(
+    fns: [str],
+    ctors: [str],
+    plain: [str],
+    fn_fields: [str],
+    methods: [str],
+    aliases: [str]
+)
 
-# Methods SH4c leaves to later steps: `copy` (regions), `to_str` (which
-# fails), `through` (guards) and std.bytes' reads and writes.
-fn later_method(nm: str) -> bool = [
-    "copy",
-    "to_str",
-    "through",
-    "read_be",
-    "read_le",
-    "push_be",
-    "push_le",
-    "write_be",
-    "write_le"
-].contains(nm)
+# Methods SH4c leaves to later steps: `through` (guards).
+fn later_method(nm: str) -> bool = nm == "through"
 
 # The array methods taking a function (lambda.rs's `EACH_METHODS`),
 # whose arguments may be lambdas, `it` or a function's name (SH4c's
@@ -134,12 +161,22 @@ fn each_method(nm: str) -> bool = [
 
 # Whether a call of method `nm` is checked so far: any receiver's method
 # of that name, and a function of the program called by it (UFCS).
+# table.rs's `KEY_OPERATIONS`: a table's key operations, which take one
+# type argument, `rows.get[Order](id)`.
+fn key_operation(nm: str) -> bool = nm == "get" or nm == "require" or nm == "insert" or nm == "update" or nm == "delete"
+
 fn method_ok(w: W, nm: str) -> bool {
     if later_method(nm) or w.names.fn_fields.contains(nm) {
         return false
     }
-    not w.names.fns.contains(nm) or w.names.plain.contains(nm)
+    not w.names.methods.contains(nm) or w.names.plain.contains(nm)
 }
+
+# Whether node `n` names a module imported whole, not a local.
+fn is_alias(
+    w: W,
+    n: Node
+) -> bool = n.kind == Name and w.names.aliases.contains(w.src[n.a..n.b]) and not w.bound.contains(w.src[n.a..n.b])
 
 fn is_type(k: N) -> bool = k == TName or k == TApplied or k == TSize or k == TArray or k == TOpt or k == TTuple or k == TMap or k == TFn or k == TUnion
 
@@ -171,17 +208,18 @@ export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names 
     p = parsed.p
     top = p.nodes[parsed.root]
     mut ctors = ["InvalidUtf8"]
-    mut sums: [str] = []
     mut fn_fields: [str] = []
     for i in 0..top.count {
-        d = kid(p, top, i)
+        mut d = kid(p, top, i)
+        if d.kind == Export {
+            d = kid(p, d, 0)
+        }
         if d.kind == TypeDecl {
             nm = src[d.a..d.b]
             params = kid(p, d, 0)
             mut own = [nm]
             body = kid(p, d, 2)
             if body.kind == Sum {
-                sums.push(nm)
                 for k in 0..body.count {
                     v = kid(p, body, k)
                     own.push(src[v.start..v.end])
@@ -206,7 +244,7 @@ export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names 
             }
         }
     }
-    Names(fns: fns, ctors: ctors, sums: sums, plain: plain, fn_fields: fn_fields)
+    Names(fns: fns, ctors: ctors, plain: plain, fn_fields: fn_fields, methods: fns, aliases: [])
 }
 
 # The walk's state: the reasons found, sorted and once each.
@@ -361,40 +399,33 @@ fn stmt(w: mut W, id: int) {
                 block(w, kid_id(p, n, 2))
             }
         }
-        Region => add(w, "region")
+        Region => block(w, kid_id(p, n, 0))
         # Rust desugars `assert` in the parser (test_decl.rs): a check of
-        # the condition, whose report has holes when it has a message or
-        # compares two values (each bound once, then shown).
+        # the condition, whose report holds the message and, for a
+        # comparison, both sides (each bound once, then shown).
         Assert => {
             cond = kid(p, n, 0)
             if is_comparison(cond) {
                 expr(w, kid_id(p, cond, 0))
                 expr(w, kid_id(p, cond, 1))
-                add(w, "panic-holes")
             } else {
                 expr(w, kid_id(p, n, 0))
-                if kid(p, n, 1).kind != Missing {
-                    add(w, "panic-holes")
-                }
+            }
+            if kid(p, n, 1).kind != Missing {
+                expr(w, kid_id(p, n, 1))
             }
         }
         # `assert value fails [pattern] [, message]` (ADR 0093 T2): Rust
-        # makes it a loop once over `panic` of a report with holes.
-        AssertFails => add(w, "panic-holes")
+        # makes it a loop once over `panic` of a report showing the value
+        # (`Shown`).
+        AssertFails => {
+            if kid(p, n, 2).kind != Missing {
+                expr(w, kid_id(p, n, 2))
+            }
+            add(w, "assert-fails")
+        }
         _ => add(w, "statement")
     }
-}
-
-fn has_holes(p: Parser, n: Node) -> bool {
-    if n.kind != StrLit {
-        return false
-    }
-    for i in 0..n.count {
-        if kid(p, n, i).kind == Hole {
-            return true
-        }
-    }
-    false
 }
 
 # A lambda, whose parameters its body binds, or an argument of a method
@@ -444,11 +475,6 @@ fn expr(w: mut W, id: int) {
             nm = w.src[n.a..n.b]
             if w.names.fns.contains(nm) and not w.names.plain.contains(nm) {
                 add(w, "fn-value")
-            } else if w.names.ctors.contains(nm) {
-                why = ctor_reason(w, nm)
-                if why != "" {
-                    add(w, why)
-                }
             }
         }
         Unary => expr(w, kid_id(p, n, 0))
@@ -462,15 +488,14 @@ fn expr(w: mut W, id: int) {
             expr(w, kid_id(p, n, 2))
         }
         Call => call(w, n)
-        # `m.Circle(…)`: Rust's call named `m.Circle`.
+        # `m.Circle(…)`: Rust's call named `m.Circle` (qualified.rs's
+        # `qualified_construct`).
         CallQualified => {
-            mut targs = false
             for i in 1..n.count {
-                if kid(p, n, i).kind != Arg {
-                    targs = true
+                if kid(p, n, i).kind == Arg {
+                    expr(w, p.kids[kid(p, n, i).first])
                 }
             }
-            add(w, if targs then "targs" else "qualified")
         }
         Array | Tuple => {
             for i in 0..n.count {
@@ -483,8 +508,8 @@ fn expr(w: mut W, id: int) {
         }
         Field => {
             base = kid(p, n, 0)
-            if base.kind == Name and w.names.ctors.contains(w.src[base.a..base.b]) and not w.bound.contains(w.src[base.a..base.b]) {
-                add(w, "qualified")
+            if is_alias(w, base) {
+                # `m.Dot` (qualified.rs's `qualified_value`).
             } else {
                 expr(w, kid_id(p, n, 0))
             }
@@ -504,17 +529,36 @@ fn expr(w: mut W, id: int) {
             # The receiver, any type arguments, the arguments by position,
             # then the `Named` ones; `x in xs` is `xs.contains(x)`.
             nm = if n.value & 1 == 1 then "contains" else w.src[n.a..n.b]
-            mut targs = false
+            mut targs = 0
             for i in 1..n.count {
-                targs = targs or is_type(kid(p, n, i).kind)
+                if is_type(kid(p, n, i).kind) {
+                    targs += 1
+                }
             }
-            if targs or not method_ok(w, nm) {
+            if is_alias(w, kid(p, n, 0)) {
+                # `m.f(…)`: a call of module `m`'s function.
+                if w.names.methods.contains(nm) and not w.names.plain.contains(nm) {
+                    add(w, "call")
+                } else {
+                    for i in 1..n.count {
+                        k = kid(p, n, i)
+                        if not is_type(k.kind) {
+                            expr(w, if k.kind == Named then kid_id(p, k, 0) else kid_id(p, n, i))
+                        }
+                    }
+                }
+            } else if (targs == 1 and key_operation(nm)) or not method_ok(w, nm) {
+                # `rows.get[Order](id)` and the other key operations of a
+                # table wait for the SQL step (table.rs's `key_operation`).
                 add(w, "method")
             } else {
                 expr(w, kid_id(p, n, 0))
                 each = each_method(nm)
                 for i in 1..n.count {
                     k = kid(p, n, i)
+                    if is_type(k.kind) {
+                        continue
+                    }
                     a = if k.kind == Named then kid_id(p, k, 0) else kid_id(p, n, i)
                     if each {
                         fn_arg(w, a)
@@ -595,30 +639,12 @@ fn expr(w: mut W, id: int) {
     }
 }
 
-# Why a constructor's name is skipped, if it is: a name the function
-# binds may be a local, and a sum type's own name builds nothing.
-fn ctor_reason(
-    w: W,
-    nm: str
-) -> str = if w.bound.contains(nm) or w.names.sums.contains(nm) then "ctor" else ""
-
 # The reason a call is skipped, "" when it is checked, and "args" when
 # only its arguments are walked.
-fn call_reason(w: W, nm: str, args: [Node], targs: bool) -> str {
-    p = w.p
+fn call_reason(w: W, nm: str) -> str {
     builtin = nm == "print" or nm == "eprint" or nm == "panic"
-    if targs {
-        return "targs"
-    }
-    if nm.contains(".") {
-        return "qualified"
-    }
     if w.names.ctors.contains(nm) {
-        why = ctor_reason(w, nm)
-        return if why == "" then "args" else why
-    }
-    if nm == "panic" and args.any(a => has_holes(p, kid(p, a, 0))) {
-        return "panic-holes"
+        return "args"
     }
     if not builtin and w.names.fns.contains(nm) and not w.names.plain.contains(nm) {
         return "call"
@@ -629,17 +655,16 @@ fn call_reason(w: W, nm: str, args: [Node], targs: bool) -> str {
 fn call(w: mut W, n: Node) {
     p = w.p
     nm = w.src[n.a..n.b]
+    # Explicit type arguments are checked as the call is (SH4f's seventh
+    # step).
     mut args: [Node] = []
-    mut targs = false
     for i in 0..n.count {
         a = kid(p, n, i)
         if a.kind == Arg {
             args.push(a)
-        } else {
-            targs = true
         }
     }
-    why = call_reason(w, nm, args, targs)
+    why = call_reason(w, nm)
     if why != "" and why != "args" {
         add(w, why)
         return
@@ -677,9 +702,7 @@ export fn fn_skip(
     b = p.nodes[body]
     if b.kind == Block {
         block(w, body)
-    } else if b.kind == BuiltinBody {
-        add(w, "builtin")
-    } else {
+    } else if b.kind != BuiltinBody {
         expr(w, body)
     }
     w.why.sort_by(x => x).join(",")

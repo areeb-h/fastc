@@ -152,7 +152,9 @@ order:
 A file is skipped for a view, an import or export, a syntax error, an
 `extern` block, a database or predicate, an interface, a `builtin`
 mark, or a type clause (`sealed`, `opaque`, `literal`, `without`,
-`layout`, `table`, `json`). Those are later sub-slices' work.
+`layout`, `table`, `json`). Those are later sub-slices' work (imports
+and exports came with SH4e, section 19; `extern` blocks with SH4f's
+first step, section 23; `builtin` marks with its second, section 24).
 
 - `crates/check/examples/decls_dump.rs` prints `fastc_check::selfhost`'s
   declarations: the type table, each signature, the overload groups and
@@ -1047,6 +1049,948 @@ compilers dropped it, with the sort `allow_error` already keeps.
   equivalent (sorting the open set as it grows, which the end sorted
   again); three were the code found unreachable above, then removed.
   All were reverted.
+
+### 19. SH4e design: module graphs
+
+A file with an import or an export is checked as `fastc check` checks
+it (`module_cli.rs`): as the root of its module graph, by
+module_check.rs's `check_graph`, with one checker over every module and
+each module's names switched in before its declarations and bodies are
+read. 215 of the repository's files were skipped as `module`, about 70
+of them importing no std module: `examples/modules`, the module
+goldens and `compiler/`'s own sources.
+
+**Loading.** Both dumps load a root's graph as the CLI does: the root is
+the entry's folder (the repository has no `fastc.toml`, so no project
+root or packages), std comes from `std/`, which the Rust compiler
+embeds. The loaders are at parity (SH3c), so a graph that fails to load
+prints `skip load`; its errors are the loader script's to compare.
+
+**Skip rule.** Every module of the graph goes through the file rule
+without its `module` reason; the first module, in graph order, with a
+reason skips the graph with it (`skip builtin` for most std modules,
+until SH4f). Symbol resolution (`module_symbols::resolve`, ported in
+SH3c) and the type-name checks `check_graph` makes before collecting
+stop at the first error, which the dump prints as the graph's only
+diagnostic.
+
+**One collector, two entries.** Rust's graph path collected types with
+`collect_module_types`, which said less than `collect_types` for the
+same errors ("a record needs at least one field" for "`T` has no
+fields", no help for a field written twice, "type contains itself by
+value" for "`T` contains itself, so it would be infinitely large",
+"type `x` must start with an uppercase letter" for "type names start
+with an uppercase letter"). The graph path now says what the single
+file says, so the port's type collector serves both. `check_graph`'s
+collection steps become a function (`collected_graph`) that
+`check_graph` and the dump share, as `collected` is for one file.
+
+**The port's state.** `C` and `B` held one source and one tree. They
+gain one per module and a current module, switched as `check_graph`
+switches its scopes (`fn_index`, `type_ids`, `ctors`, the qualified
+`modules`); `FnDef` and `TypeDef` carry their module, and each
+diagnostic its module, as Rust's `diagnostic_files` does. Function and
+type numbers are the graph's (`ModuleIndices`): the prelude's type
+first, then each module's types and functions in graph order.
+
+**Output.** A graph prints `graph`, a `module I PATH` line per module,
+then the declarations as for one file with graph-wide numbers, a
+signature naming its module (`fn I M NAME …`), and each diagnostic its
+module (`diag M START END …`), sorted by module, then start, as
+`module_diagnostics` sorts them.
+
+**Steps.** SH4e-1: graph-wide declarations (the decls dump). SH4e-2:
+bodies over a graph: switching scopes per module, qualified names
+(qualified.rs's `alias.f(…)`, `alias.Type`, `alias.Ctor`), the
+exported functions a type's methods come from, and the refusals of
+names a module doesn't export. std modules come with SH4f's `builtin`
+marks and `extern` blocks, which nearly all of them use. (SH4e-2 was
+split: qualified names and the refusals of unexported names became a
+third step; section 21.)
+
+### 20. SH4e, first step: declarations over module graphs
+
+`compiler/check/graph.fc` is module_check.rs's `collected_graph`, the
+steps up to the bodies: resolving the graph's symbols (SH3c's
+`resolve`, with the loader's imports, groups expanded, in place of the
+file's), numbering functions and types across the graph as
+`ModuleIndices` does, each module's function, type and qualified scopes
+(`visible_indices`, `module_scopes`), the checks of the type names each
+module sees, `collect_module_types`, and the signatures and overload
+groups with each module's scopes switched in. `check.decls` gained the
+graph entry of its type collector (`type_table`, shared with the single
+file's `collect_types`), qualified type names (`colors.Paint`) and
+per-module diagnostics, deduplicated per module as Rust's `err` does.
+`compiler/decls_dump.fc` loads a file with an import or an export as the
+CLI does (`slice.fc`'s `load_graph`, from the entry's folder with the
+CLI's limits) and prints it as section 19 says; it reads the std sources
+from the files given after `--std`, which `self-host-decls.sh` passes
+from `std/`, since Rust's are embedded.
+
+Making the graph path say what one file says, as section 19 planned,
+showed both paths wrong in places, fixed in Rust and the port together:
+
+- A type parameter's error (an unknown constraint) in an imported
+  module was reported in the importing file at an unrelated location:
+  `collect_module_types` read every type's parameters in the last
+  module's scope. Each type's are now read in its own module
+  (`err_module_types`).
+- One file accepted a function named like a constructor, which a call
+  could never reach; a module graph refused it. Both refuse it now,
+  at the function, with the graph's message (`err_ctor_function`). A
+  case named like a type, two types sharing a case and a type named
+  `InvalidUtf8` were "declared twice" in one file and specific in a
+  graph; both now give the specific messages (types.rs's
+  `lowercase_variant`, `case_clash` and `ctor_function`, shared by
+  both paths), reported at the case in a type defined in the module.
+- Two types defined in one module and sharing a case were told to
+  import one of them as a module; that help now applies only when one
+  was imported, and names the module as it is imported
+  (`import modlib.flags`, not `import flags`; `err_module_case_clash`).
+- The "did you mean" for an unknown type suggested every type of the
+  graph, other modules' unimported ones included; it suggests only
+  types in scope. For `alias.name` it suggested functions, types and
+  constructors alike wherever written; it now suggests the kind wanted
+  (qualified.rs's `Wanted`), and a function or case written as a type
+  says so (`err_modules`).
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 692 files (258 skipped), identical
+  types, signatures and 188 diagnostics, 62 module graphs among them:
+  37 of the repository's (`examples/modules`, the module goldens and
+  their `modlib`, and `compiler/` sources that import nothing outside
+  their folder) and 25 of
+  `tests/self-host/decls/graph`, a corpus of qualified and imported
+  types, imported overloads, collection errors inside an imported
+  module, resolve errors and each type-name refusal. 17 graphs print
+  `skip load` on both sides: `compiler/`'s sources, whose imports
+  resolve from `compiler/`, and the goldens of import errors, which
+  the loader script compares.
+- Mutations of `graph.fc`: 17 of 18 caught. The survivor maps an
+  imported module's constructors wrongly; only bodies read them
+  (`alias.Ctor(…)`), which SH4e's third step brings.
+- The other self-host scripts and the single-file bodies are unchanged
+  at parity.
+- Time, the 692 files in one process, best of 5: Rust 879 ms, Fastc
+  757 ms (informal; both load and resolve each graph per file).
+
+### 21. SH4e, second step: bodies over module graphs
+
+`compiler/check/bodies.fc`'s `check_graph_bodies` checks every function
+of a graph that `collected_graph` (section 20) collected, in the
+inferred-set rounds of section 17, switching in each function's module
+as module_check.rs's `check_graph` does: its source, tree and line
+table, and its function, type, constructor and qualified scopes
+(`enter`). The Rust side moved its rounds loop into `graph_bodies`, so
+that `check_graph` and the selfhost dump share it, and
+`fastc_check::selfhost::graph_bodies` prints a graph's bodies in the
+format of section 19: `fn M NAME …` or `fn M NAME skip R`, then the
+diagnostics, with each module's skipped functions' left out.
+
+What one file never needs, a graph does:
+
+- **Defaults are found in the declaring module.** A parameter's or a
+  field's default is a hidden function (`__default_scaled__1`) that
+  args.rs's `link_defaults` looks up in its declaring module, so a
+  call of an imported function or a construction of an imported type
+  takes the default of that module, not a same-named one of the
+  caller's. The port reads the callee's parameters in the callee's
+  tree, counts same-named functions within its module, and looks the
+  hidden function up there; `C.type_modules` gives each type's module.
+- **A type's module gives its methods.** Each type's module's exported
+  functions are its methods everywhere (lib.rs's `type_methods`, ADR
+  0055 section 4), reached through arrays, optionals, maps and tuples
+  (call.rs's `owning_modules`). The port has `C.type_methods` and
+  `owning`, used where Rust uses them: method calls (refusing a method
+  two modules own, and one the type's module and an import both name),
+  the receiver hint of `returns_receiver`, `.sort()` on a place, the
+  "has no method" list and the advice to flatten nested arrays.
+  `returns_receiver` and `.sort()` now consider every function sharing
+  the name, as Rust does, not only the first.
+
+The skip rule (`slice.fc`) gains per-module names: a module's
+functions, constructors and sum types are those in its scopes, and
+`alias.x` (a field, a method or a call through a module imported
+whole, unless a local of the same name hides it) is skipped as
+`qualified`. A function with an inferred error set that is skipped
+takes its name out of the plain names of every module, so its callers
+elsewhere are skipped too. Qualified names (qualified.rs) are the third
+step; std modules stay with SH4f, as section 19 says.
+
+Evidence:
+
+- Parity: `self-host-bodies.sh`, 762 files (293 skipped), 1,677
+  functions checked (64 skipped), identical bodies and 1,201
+  diagnostics. 86 graphs are checked, 338 of their functions
+  (26 skipped, most of them for `qualified`) and 60 diagnostics:
+  the repository's (`examples/modules`, the module goldens, `compiler/`
+  sources importing within their folder) and 5 of
+  `tests/self-host/bodies/graph`, a corpus of methods from a type's
+  module, imported or not, through arrays, optionals and tuples;
+  defaults of imported functions and types, with same-named ones in
+  two modules; overloads, failure and inferred error sets across
+  modules; the two conflict refusals; and a parameter named like a
+  module alias.
+- Mutations of `bodies.fc`, `graph.fc`, `slice.fc` and the dump:
+  23 of 24 caught. The survivor prefers the visible function over the
+  owned one when only one exists or both are the same, which can't
+  differ: any other case is refused first.
+- The declarations dump and the other self-host scripts are unchanged
+  at parity.
+
+### 22. SH4e, third step: qualified names
+
+`bodies.fc` now checks the names a body reaches through a module
+imported whole, as qualified.rs and call.rs do, whenever no local of
+the alias's name hides it: `m.f(…)` calls the module's exported
+function (`qualified_call`, through `call_overloaded` for a shared
+name, shown as `m.f` in messages), `m.Circle(…)` builds one of its
+types (`qualified_construct`, through `construct_of`, the single
+file's `construct` given the type and case, so that two modules'
+`Box`es stay apart and defaults come from the type's module), and
+`m.Dot` is a fieldless case (`qualified_value`). Each refusal is
+Rust's: a function, constructor or name the module doesn't export, with
+the help of section 20's `not_exported_help` for the kind wanted, an
+alias that isn't a module, a case that needs its fields, a function
+used as a value, and a constructor written bare that only a module
+imported whole exports (`ctor_elsewhere_help`).
+
+The skip rule (`slice.fc` and `bodies_dump.rs`) no longer skips
+`qualified` or `ctor`. `alias.f(…)` is skipped only as any call is:
+`targs`, or `call` when `f` has an inferred error set the port skips.
+The `ctor` reason, for a name bound like a constructor and a sum type's
+name used as a value, turned out to be stale: both checkers resolve a
+local before a constructor and refuse a sum type's name alike, so
+dropping it changed no output, and the `sums` names went with it.
+
+Two diagnostics were wrong for what qualified names reach, fixed in
+Rust and the port together:
+
+- `m.Dot(1)` was told to "write `Dot` without parentheses", though a
+  bare `Dot` may not be in scope where `m.Dot` is written; it is now
+  told to write `m.Dot` (`err_modules`).
+- A sum type's name used as a value (`Mark.Dot`) said only "`Mark` is
+  not defined"; its help now says that `Mark` is a type and names one of
+  its cases (`err_case_type_value`).
+
+Evidence:
+
+- Parity: `self-host-bodies.sh`, 767 files (293 skipped), 1,726
+  functions checked (47 skipped), identical bodies and 1,237
+  diagnostics; 89 graphs, 383 of their functions checked (10 skipped,
+  none for qualified names) and 91 diagnostics. No function in the
+  repository is skipped as `qualified` or `ctor` any more; 47 remain,
+  for `method` (std.bytes, `copy`, `to_str`, `through`), `panic-holes`,
+  `region`, `call` and `targs`. The corpus gained
+  `tests/self-host/bodies/graph/qualified.fc` (calls with overloads,
+  names, defaults, generic and inferred-failing functions; two modules'
+  types of one name; a local named like a module; every refusal) and
+  `tests/self-host/bodies/ctor_fields.fc`.
+- Mutations of `bodies.fc` and `slice.fc`: 23 of 25 caught. The two
+  survivors can't change output: the fallback of `tag_of`, since a
+  record's one case has its type's name, and the sum-type help reached
+  by records, since a record's name is its constructor first.
+- The other self-host scripts are unchanged at parity.
+
+### 23. SH4f design, and its first step: `extern` blocks
+
+SH4f ports the domain features: what the skip rule still keeps out of
+the port, whole files at a time. Before it, 293 of the repository's
+767 files were skipped: 119 for an `extern` block, 63 for syntax
+errors (the parser goldens, compared by the parser and diagnostics
+scripts), 45 for a type clause, 35 for a `builtin` mark, 20 that
+don't load, 6 for an interface, 2 views, 2 databases and 1 module the
+symbol pass refuses. Its steps go in the order that unlocks the most
+files, each removing one reason from the skip rule on both sides:
+
+1. `extern` blocks: handles, the C boundary types, C functions and
+   constants, and calls to them (ADR 0042). Five std modules (io,
+   fs, math, crypto, net) have nothing else to skip.
+2. `builtin` marks: the std functions and types the checker knows by
+   name (builtins.rs's `Known`), which the rest of std needs.
+3. Type clauses: `sealed`, `opaque`, `literal`, `without`, `layout`,
+   `table` and `json`.
+4. Interfaces and their conformance.
+5. Logs and the panic holes still skipped per function.
+6. Regions, std.memory blocks and std.bytes methods.
+7. JSON reading and writing, and `derive`.
+8. Routes, guards and the API description.
+9. SQL, databases, transactions and tables.
+10. Views.
+
+The functions still skipped one at a time (`method`, `panic-holes`,
+`region`, `call`, `targs`) go with the step that ports what they use.
+
+The first step ports extern_fn.rs. Collection (`decls.fc`) reads the
+tree's `Extern` blocks: `collect_handles` registers each handle before
+any type naming one is read (refusing a name declared twice, or a
+representation that is neither a pointer nor an integer scalar), and
+`collect_externs`, after the signatures, gives each C function and
+constant its boundary types (`c_type`, with each of Rust's refusals:
+`mut` only for a byte buffer, `out` only for a handle, `?` only on a
+`cstr` or handle result, and Fastc's `int`, `float`, `str` and
+buffers told what to write instead) and the libraries to link, sorted
+and once each. A handle resolves as a type after the program's own
+(`type_named`), drops, and is printed by its own name (`Types`'s
+`handle_names`). In a graph, each module's handles are collected
+before the graph's types and its C functions into a scope of its own
+(`Scopes.externs`, switched in by `enter`): C functions are never
+exported, but a handle's module's exported functions are its methods
+(`handle_methods`, reached by `owning`).
+
+Bodies (`bodies.fc`) check a C constant written as a name and a C
+function called by position (`extern_call`, the new `XExternCall`):
+a constant called, a wrong argument count (not counting `out`
+parameters, whose handles come back after the result, in a tuple when
+there are several), a named argument, and a `mut [byte]` argument that
+isn't a `mut` local (`lent_buffer`). A handle has no equality, so
+comparing values that hold one is refused, by `==` and by
+`.contains()`, and a handle is no map key.
+
+Both dumps print what collection made, after the overload groups:
+`handle I NAME module=M repr=R int=B drop=F`, `extern I NAME[ const]
+(KIND:C:TYPE, …) -> KIND:C:TYPE` (or `-`) and `links a,b`, and a body
+prints a call as `extern-call I ARGS`.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 772 files (259 skipped), identical
+  types, signatures and 231 diagnostics, 112 graphs among them.
+  `self-host-bodies.sh`, 772 files (259 skipped), 2,068 functions
+  checked (81 skipped), identical bodies and 1,312 diagnostics; 112
+  graphs (from 89: graphs importing std.io, std.fs, std.math,
+  std.crypto and std.net now load), 655 of their functions checked
+  (35 skipped) and 102 diagnostics. No file is
+  skipped for `extern` any more; the repository's own files went from
+  1,726 functions checked to 2,054. The corpus gained
+  `tests/self-host/decls/externs.fc` (every boundary type and refusal,
+  handles declared twice or holding a float, a builtin's name, a name
+  declared twice, links repeated and out of order),
+  `tests/self-host/decls/graph/handle_clash.fc` (a handle named like
+  its module's type),
+  `tests/self-host/bodies/externs.fc` (constants, `out` results, lent
+  buffers, handle equality and keys, each call refusal) and
+  `tests/self-host/bodies/graph/handles.fc` with `lib/conn.fc` (a
+  handle's methods through optionals and arrays, two modules' handles
+  of one name, and each module's C names its own).
+- Mutations of `decls.fc`, `graph.fc` and `bodies.fc`: 45 of 45
+  caught, 7 of them after the corpus grew for them (two modules'
+  handles of one name, `out Db?`, a handle or a buffer as a constant's
+  type, `[c_int?]`, a handle clashing with a type in a graph, and the
+  arguments of a call with the wrong count).
+- The other self-host scripts are unchanged at parity.
+
+### 24. SH4f, second step: `builtin` marks
+
+std declares what the compiler knows by marking it (ADR 0062 section
+4): `builtin fn f(…) { … }` for a function std writes in Fastc,
+`fn f(…) = builtin` for one the compiler writes, `builtin type` for a
+type. builtins.rs resolves each mark to an identity through its
+registry, and the port does the same (`resolve_builtins` in
+`decls.fc`), after the externs in one file and after the overloads in a
+graph, with each refusal: a mark outside std, one the registry doesn't
+list (by std module, name and parameter count) or lists in the other
+form, a type the registry doesn't know, and a registry entry a loaded
+std module leaves unmarked. The registry itself is
+`compiler/check/known.fc`, generated from builtins.rs and kept equal to
+it, entry for entry and in order, by the test
+`the_port_has_the_registry`. A body the compiler writes is a `panic`
+saying so, as lib.rs makes it.
+
+What a call of a known function means is the business of the step that
+ports its domain, but std.json's calls come with this step, since
+std.json is the one module marking functions that no later reason
+skips:
+
+- `scratch_mark()`, `scratch_push(x)` and `scratch_take(T, mark)`, the
+  decoder's scratch stack (scratch.rs), are the builtins `ScratchMark`,
+  `ScratchPush` and `ScratchTake`, with their refusals.
+- `plain_end(s, at)` is the runtime's `Text(JsonPlainEnd)` unless its
+  arguments are reordered.
+- `encode` and the other writers fail only for a float, so a call
+  writing a value that holds no float, nor a type parameter that may be
+  one, is caught where it is made (derive.rs's `only_floats_fail`).
+
+std.log's level functions are checked by log.rs, the fifth step's: in a
+graph holding std.log, a call of `debug`, `info`, `warn` or `error` is
+skipped as `call` (until section 27 ports them). Every other std module marking functions (std.http,
+std.sql and its engines, std.memory, std.secret, std.uuid, std.action,
+std.process through std.secret) is still skipped whole for its type
+clauses, so the step that removes that reason (the third) must keep
+their calls' checks out until it ports them or the step owning them
+does.
+
+The dumps print what marks resolved to, after the externs: `known I
+IDENTITY` for each function and `known-type ID IDENTITY` for each
+type. The registry's refusals only arise in a std module, which a
+corpus can't add, so both dumps now take `--std FILE… --` (the Rust
+one through `load_with_std`): `self-host-decls.sh` also compares
+`tests/self-host/marks/registry.fc` with the fixture std of
+`tests/self-host/marks/fixture_std` (a std.log and a std.secret that
+disagree with the registry in each way it refuses), and
+`self-host-bodies.sh` compares `tests/self-host/marks/scratch.fc` with
+the shipped std, `tests/self-host/marks/json_calls.fc` appended to
+std.json (each wrong call of the scratch stack).
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 781 files (246 skipped), identical
+  types, signatures and 339 diagnostics; 11 more with the fixture std.
+  `self-host-bodies.sh`, 781 files (246 skipped), 3,576 functions
+  checked (104 skipped), identical bodies and 1,447 diagnostics; 9 more
+  with the fixture std. No file is skipped for `builtin` any more:
+  std.json (1,236 lines, 109 of its 110 functions) and std.log are
+  checked, with every file importing only them. The corpus gained
+  `tests/self-host/bodies/graph/json_calls.fc` (writers of values with
+  and without floats, and of a type parameter),
+  `tests/self-host/bodies/graph/logs.fc` (std.log's calls skipped, its
+  functions checked; its calls are checked since section 27) and `tests/self-host/decls/builtin_marks.fc`
+  (marks outside std, in a file without modules).
+- Mutations: 37 of the port's branches mutated (marks read, the
+  registry match on module, name and count, the form, the unmarked
+  entries, types, the scratch stack, `PlainEnd`, the float-only
+  writers, the `panic` body, the log rule, the dumps' lines); 36
+  caught. The survivor takes the last matching entry instead of the
+  first, which no registry can tell apart while none repeats, so
+  `builtins.rs` now has a test that no entry repeats.
+- The other self-host scripts are unchanged at parity.
+
+### 25. SH4f, third step: type clauses
+
+A type's clauses say what it gives up and what only its module may do
+(ADR 0063, ADR 0068, ADR 0080 and ADR 0089). The port now reads them as
+sealed.rs and json_options.rs do, with their messages and in their
+order, in `decls.fc` (`declare_clauses`, after the builtin marks, in one
+file and in a graph):
+
+- `sealed` and `opaque` only on a record; the names `without(…)` lists;
+  a `literal` type sealed, with a `str` field first and a default for
+  every other field, and no type parameters.
+- `json(…)`'s options: `omit_none`, `deny_unknown`, `case:`, `skip:`,
+  `rename:`, `check:` (a function of the type's module, `fn f(value:
+  T) -> str?`) and the field rules `visible:` and `writable:`, each
+  naming a function of the module with its viewer type. Each field's
+  key is worked out once (renamed, recased or skipped), as the JSON
+  steps will read it.
+- What a type gives up (`given_up`): its `without` bits; `Encode`,
+  `Decode` and `Log` for an opaque type outside its module, unless std
+  shows it; `Log` for a type with `visible:` rules; `Decode` for a sealed
+  type without a `check:` outside its module. A bound a type parameter
+  needs and a held type gives up gets sealed.rs's help naming the type
+  and why (`missing_help`), for `Eq`, `Show`, the JSON halves and map
+  keys.
+
+In bodies (`bodies.fc`): building a sealed type, or looking into an
+opaque one, outside its module (a constructor, `...`, `with`, a field
+read or changed, a pattern with entries); std.sql's renamed `Other`
+variant; a `Uuid` written as a string literal, read when compiling with
+uuid_literal.rs's refusals; a `literal` type's text, refused with holes;
+literal and `Secret` help where another type is expected; the viewer
+checks of viewer.rs (a writer of a type with `visible:` rules needs its
+viewer, of the type the rules take, and goes to the copy taking it; a
+reader of one with `writable:` rules, likewise, and only for the body
+itself); std.secret's `reveal`; std.http's task calls (task.rs); and
+the literal checks of std.http's `cookie` (a `__Host-` cookie,
+`partitioned` without `secure`). std's `Uuid` is shown and ordered, as
+builtins.rs makes it, which SH4f's second step had missed.
+
+`layout` and `table` stay skipped as `clause`: a record's bytes are the
+sixth step's (with regions and std.memory), tables the ninth's. A graph
+holding std.memory is skipped as `memory` until the sixth step, since
+its `Block[T]` is a type of its own. std.http now loads, so functions
+calling its route builders (`get` through `files`, `cors`,
+`same_origin`, `through`, `flatten`, `mount`, `openapi` and `serve`) are
+skipped as `call` in a graph holding std.http, as std.log's level
+functions are, until the eighth step ports route.rs.
+
+Porting it found a gap in the port's statements: an `if` whose `else`
+is `if let` dropped that branch unchecked, since only an `If` node was
+followed. It is followed now, with a corpus file
+(`tests/self-host/bodies/else_if_let.fc`).
+
+Merging ADR 0116 (constants, import aliases, typed lambda parameters
+and patterns across modules) from main kept the port at parity: the
+loader port's imports carry their aliases' spans, as module_decl.rs's
+do, so the checker port binds an aliased name where Rust does; a
+variant pattern falls back to the matched type's variants
+(matching.rs's `pattern_ctor`); and an unknown name that is an imported
+module's last segment gets the "imported as" help. Files declaring
+constants are skipped as `constant`, and functions with typed lambda
+parameters as `typed_lambda`, until the port reads them.
+
+The dumps print what the clauses resolved to: `clauses ID` with
+`sealed`, `opaque`, `literal` and the `without` bits for each type that
+has one, and `json ID` with each field's key, the options and the
+rules.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 816 files (122 skipped: 66 syntax
+  errors, 21 that don't load, 12 holding std.memory, 8 constants, 6
+  interfaces, 3 views, 3 layouts, 2 databases, 1 module the symbol pass
+  refuses), identical types, signatures and 507 diagnostics; 11 more
+  with the fixture std. `self-host-bodies.sh`, 816 files (122 skipped),
+  28,195 functions checked (2,322 skipped, for methods, calls, panic
+  holes, type arguments, function values, SQL, transactions and
+  regions), identical bodies and 1,747 diagnostics; 25 more with the
+  fixture std, whose std.http now has `tests/self-host/marks/http_tasks.fc`
+  appended (each wrong call of the task functions, which std.http keeps
+  private), read through `tests/self-host/marks/http_graph.fc`. No file
+  is skipped for `sealed`, `opaque`, `literal`, `without` or `json`, and
+  every std module is checked, std.http, std.sql and its engines,
+  std.uuid, std.secret and std.action among them. The corpus gained
+  `tests/self-host/bodies/graph/clauses.fc` (with `lib/clauses.fc`:
+  `Log` and `Decode` given up by opaque, ruled and held types, std's
+  shown `Uuid`, `Other` matched on a type of the program),
+  `tests/self-host/bodies/graph/uuid_secret.fc` (each refusal of a
+  `Uuid` literal, a `Secret` where its value is expected),
+  `tests/self-host/bodies/else_if_let.fc` and
+  `tests/self-host/decls/literal_generic.fc`.
+- Mutations: 50 of the port's branches mutated (what a type gives up
+  and why, the traversal finding the type that gives it up, the
+  clauses' refusals, the JSON options and keys, `Uuid` shown and
+  ordered, building and looking refused, the renamed variant, the
+  `else if let` fix, the viewer and reader checks, the task calls, the
+  literal, `Uuid` and `Secret` help, `Uuid` text, `pattern_ctor`, the
+  cookie checks, the "imported as" help, the route rule, the `json`
+  skip and the dumps' lines). 16 survived the first run; each led to
+  the corpus files above, and all 50 are caught. The mutation script
+  now leaves `compiler/` out of what it compares: the dumps read the
+  port's own sources too, so before, a mutation changed its own file's
+  dump and counted as caught whatever it did.
+- The other self-host scripts are unchanged at parity.
+
+### 26. SH4f, fourth step: interfaces and operator constraints
+
+Interfaces (ADR 0058, interface.rs) and the operator constraints the
+compiler declares as interfaces (ADR 0120, operator.rs) are now in the
+port, so no file is skipped for `interface` or `operator`.
+
+In `decls.fc`:
+
+- An interface's type is recorded as one (`type_iface`), has neither
+  variants nor a constructor, and is refused where a value's type is
+  needed. Its functions are read in its module's scope
+  (`declare_interface`), with interface.rs's refusals: a function listed
+  twice, a `fails` listing no error. The symbol table's `Def` says which
+  types are interfaces, so a graph gives them no constructor either.
+- A constraint naming an interface, or `Add`, `Sub`, `Mul`, `Div`, `Rem`
+  or `Neg`, is kept on the type parameter, and two interfaces with a
+  function of one name are refused. An operator's interface is declared
+  when a constraint first names it, numbered as Rust numbers it:
+  `usize::MAX - 8 + k` in Rust is `k - 9` in the port's 64-bit `int`,
+  the same bits, which the dumps print unsigned.
+- Conformance (`satisfies_all`): a type named with an interface-
+  constrained argument in a declaration is checked once every function
+  is known (`check_pending`, after the externs in one file and after the
+  handle methods in a graph); one named in a body is checked where it
+  is named, as main's interface.rs now does. A type satisfies an
+  interface with the exported functions of its own module or those of
+  the interface's module, with each of Rust's messages (two candidates,
+  one not exported, one of another shape, none). An operator constraint
+  is met by numbers that have the operator, or by the type's
+  `fn add(T, T) -> T` (`find_operator`, which now lives here with
+  `operator_problem`, so that both files use them); its function can't
+  fail.
+- `generic.rs`'s `unify` moved from `bodies.fc` to `types.fc`, which
+  `decls.fc` imports, since finding an operator's function needs it.
+
+In `bodies.fc`: `x.f(…)` on a type parameter calls its constraint's
+function, through a copy for the type in place, with Rust's argument
+checks and its hint when no constraint gives the method; `a + b` on one
+constrained by `Add` does too. The port's list of copies records which
+interface function a copy is for, and the dump prints it as Rust does,
+`m{interface}.{function}<T>`. Generic calls and constructions check the
+interfaces their type arguments need, after the bounds.
+
+Merging main brought four checker changes that the port now has at
+parity:
+
+- std.par's calls (ADR 0117, par.rs): each work function is a lambda or
+  a function's name, and a captured variable can't be changed or passed
+  as `mut` inside a worker. What a worker may do is checked after
+  specialization, outside SH4.
+- Operators on records and sums across modules: the function is looked
+  up in the type's module, and from elsewhere it must be exported.
+- Qualified patterns (`shapes.Circle(r)`, matching.rs).
+- std.json's `Refusal` result for `json(check: f)`. The registry copy
+  (`known.fc`) gained std.par's functions, `read_refused`,
+  `node_refused` and the `Refusal` type. The test keeping it equal to
+  builtins.rs now reads each entry whatever the 100-column formatter
+  does to its lines.
+
+The decls dump prints `iface ID NAME module=M` with each function's
+parameters, result and errors, and `impl IFACE.FN TYPE -> FUNCTION` for
+each function a type satisfies one with.
+
+Evidence:
+
+- Parity, after merging main, whose website examples join the corpus:
+  `self-host-decls.sh`, 1,178 files (160 skipped: 72 syntax errors, 23
+  holding std.memory, 22 constants, 21 that don't load, 10 `layout` or
+  `table` clauses, 6 views, 5 databases, 1 module the symbol pass
+  refuses), identical types, signatures and 552 diagnostics; 11 more
+  with the fixture std. `self-host-bodies.sh`, 1,178 files (160
+  skipped), 40,264 functions checked (3,449 skipped, for methods,
+  calls, panic holes, type arguments, function values, SQL, regions
+  and transactions), identical bodies and 1,923 diagnostics; 25 more
+  with the fixture std.
+- Main's value-size limits (`slots.rs`), which its session ported to
+  its own copy of `decls.fc` and `bodies.fc`, are merged into this
+  port. Their refusal now runs in a graph's declarations too, after the
+  check for types holding themselves, with each type's module. Rust's
+  graph refusal of a type holding itself through a generic type said
+  "type contains itself by value"; it now gives the one-file message,
+  as the other graph messages do (`graph/self_held.fc`). std.par's
+  `chunk:` on every map and `threads:` on every call are ported, with
+  their refusals (`graph/par_threads.fc`), and `known.fc` has the new
+  parameter counts.
+- Mutations: 52 hand-written changes to the new code, 30 in `decls.fc`
+  and 22 in `bodies.fc` (a function listed twice accepted, errors that
+  fit any interface, a type's own module's private function ignored, a
+  parameter after `self` not compared, an operator's function not
+  recorded, an unsigned `-`, a positional `chunk`, a qualified
+  pattern's suggestion dropped and others), are each caught by one of
+  the two scripts. The corpus gained `interfaces_more.fc` and the
+  graphs `conform.fc`, `patterns_more.fc` and `par_more.fc`, with
+  their library modules, for the 19 that the goldens didn't catch.
+- Writing the corpus found one evaluation-order slip in the port:
+  `name(t, fail_of(t, …))` passed `t` before `fail_of` added the
+  failing type to it, so `name` read a table one entry short. Fastc
+  evaluates arguments left to right and passes values, so the first
+  argument is the table as it was; the port now calls `fail_of` first.
+  The checker accepts this shape, in which an argument reads a variable
+  that a call nested in a later argument changes through `mut`; ADR
+  0073's rule refuses it only between arguments of the same call.
+- The other self-host scripts are unchanged at parity.
+
+### 27. SH4f, fifth step: logs and panic holes
+
+std.log's calls (ADR 0063, log.rs) and the holes of a `panic` message
+are now in the port, so no function is skipped for `panic-holes`, and
+a graph holding std.log no longer skips calls of `debug`, `info`,
+`warn` or `error`.
+
+In `bodies.fc`:
+
+- `log_call`: a level's call takes one message, a string written out,
+  and at most `event:`, a literal event name (`is_event_name`), with
+  each of log.rs's refusals. A hole is a name or a field path, which is
+  its field's key; it must be printable and `Log` (`loggable`: every
+  value its path passes through, then the value itself, with log.rs's
+  help naming the part to take out first). The event is the one named
+  or the message's template, and calls writing one event in a module
+  must write the same fields with the same types (`check_schema`,
+  whose first site is kept from round to round as Rust keeps
+  `log_events`). The call becomes `if enabled(level, module) then
+  write(…) else skip()`. The module's name (`module_name`) and the call
+  site (`site_text`) come from the module paths, which `C` now holds
+  for a graph.
+- `check_panic_holes`: the holes of a `panic` message written out must
+  be `Log`, as a log line's.
+- `assert`: Rust rewrites it in the parser (test_decl.rs) as `if cond
+  {} else { panic(report) }`, the report holding the message, the
+  asserted text and, for a comparison, both sides. A side that isn't
+  pure (`pure`, now exported by the parser port) is bound once, in a
+  scope of its own, to `_assert_left` or `_assert_right`. The port has
+  no tree to rewrite, so it checks the same statements in the same
+  order, and the sides it binds are checked as those names: `B` keeps
+  the nodes renamed for the assert being checked (`renamed`), and
+  checking one of them reads its local, as checking the name would.
+  `set_stmt` became `set_named`, which binds a name to any node.
+- `assert … fails` is still skipped, now as `assert-fails` on both
+  sides, with its message walked first as Rust's skip rule does.
+
+Both dumps print an enabled log call as `log-write LEVEL "EVENT"
+"MODULE" "SITE" [PIECES] [KEY=VALUE …]`; the Rust dump printed it as a
+later form before.
+
+Porting the check found a gap in Rust's: an `assert`'s message is a
+hole of the report, so the holes of a message written out reached the
+panic report without being checked, and `assert ok, "card {card}"`
+wrote a `without(Log)` value. log.rs's `check_panic_holes` now checks
+a string written out in a hole hole by hole, and the port does the
+same (ADR 0063, revision of 2026-12-22; golden `err_log`).
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 1,182 files (160 skipped), identical
+  types, signatures and 552 diagnostics. `self-host-bodies.sh`, 1,182
+  files (160 skipped), 41,427 functions checked (2,352 skipped, for
+  methods, calls, type arguments, function values, `assert … fails`,
+  SQL, regions and transactions), identical bodies and 1,979
+  diagnostics; 25 more with the fixture std. Before this step: 40,264
+  checked and 3,449 skipped.
+- The corpus gained `tests/self-host/bodies/panic_holes.fc` (holes
+  through types that aren't `Log`, messages with holes, sides bound and
+  not, sides that can't be shown, a message that is nothing, and
+  messages holding what the port skips), the graph `graph/log_calls.fc`,
+  with `graph/lib/logs.fc` (each level, format specs, a key written
+  twice, an event named and one taken from its message, a clash of
+  fields in an imported module, whose site is named from the first
+  module's folder, and every refusal), and `graph/logs_named.fc`
+  (std.log's functions imported by name, called alone and with a
+  receiver).
+- Mutations: 35 hand-written changes, 33 in `bodies.fc` and 2 in
+  `slice.fc` (a field path's values checked in the wrong order, a
+  side bound when pure, the renaming dropped, a message's holes not
+  walked by the skip rule, a receiver accepted, digits or capitals let
+  into an event name, a field's value swapped, the module's file name
+  kept whole, a site named by its full path and others), are each
+  caught by the bodies script. The first run left four survivors, and
+  a second two, each for want of corpus: the files above now hold the
+  cases.
+- The other self-host scripts are unchanged at parity.
+
+### 28. SH4f, sixth step, first part: layouts and bytes
+
+The sixth step is regions, std.memory, bytes and layouts. Its first
+part ports what needs neither std.memory nor a region: record layouts
+(ADR 0069), the byte-order methods, `[byte]`'s `to_str` and `.copy()`.
+std.memory's blocks, with the linear check that each is used up, and
+`region` are its next parts; a graph holding std.memory, and a function
+with a `region`, stay skipped.
+
+- `decls.fc`: `C` holds each type's `layout(…)` (`type_layout`, from the
+  `Access` node's fifth child). `declare_layout` runs where Rust runs
+  it, last in `declare_without`, with layout.rs's three refusals: a
+  sum type, a generic record, and a field that isn't a number, `bool`
+  or a layout record (at the field's type). `scalar_size`, `layout_kind`
+  and `layout_of` are layout.rs's, `layout_of` giving a `Bytes` record
+  of the layout, size, alignment and each field's offset and size.
+- `bodies.fc`: `byte_write` (`write_le`, `write_be`, `push_le`,
+  `push_be` on a place of a `mut` binding, before every other method,
+  as Rust checks them), `byte_read` (`read_le`, `read_be` after the map
+  methods), `byte_value` (what can be read and written: a number of
+  more than one byte, or a layout record in little-endian order), `to_str` in
+  `text_signature` (failing with the prelude's `InvalidUtf8`), and
+  `copy_method` with `uncopyable` (handles, function values and blocks,
+  through arrays, optionals, maps, tuples, error sets and the fields of
+  declared types, each type visited once). The HIR gains
+  `XWriteBytes`, and the builtins `Text(ToStr)`, `Copy` and
+  `ReadBytes(Le|Be)`.
+- The skip rules no longer skip a file for `layout(…)` (a `table`
+  still is, until the SQL step) or a call of `copy`, `to_str` or a
+  byte-order method; `through` waits for the routes step.
+
+Both decls dumps print each layout record's bytes, `layout ID c|packed
+size=N align=N [OFFSET:SIZE,…]`, from `layout_of`, so the offsets are
+compared as well as the refusals; both bodies dumps print a write as
+`write-bytes Le|Be PLACE [AT] VALUE`.
+
+Porting `.copy()` found a gap in Rust's: its refusal of "opaque C
+types" read `HType::opaque`, which ADR 0062 had begun setting for
+every type declared `opaque`, so `.copy()` of std.auth's `Secret`, or
+of any opaque record, was refused as holding "a function value". The
+refusal now reads `HType::function`, the function values the compiler
+makes, and an opaque record copies as any record does (ADR 0067,
+amendment of 2026-12-22; golden `region`). Those function values
+don't exist while bodies are checked, so the port has no such case.
+
+Porting the writes found another: they were looked for only on a name,
+so `packet.data.write_le(…)` and `rows[i].push_be(…)` were refused as
+"`[byte]` has no method `push_le`", with the help "did you mean
+`.push_be()`?". They now take any place of a `mut` binding, as `push`
+does; the emitter evaluates the place's indices first, and copies an
+array reached through a field or an element when it is shared, even
+when its binding is unique (ADR 0069, amendment of 2026-12-22; golden
+`layouts`). The port's `byte_write` takes the place as its `push_pop`
+does.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 1,186 files (159 skipped), identical
+  types, signatures, layouts and 559 diagnostics.
+  `self-host-bodies.sh`, 1,186 files (159 skipped), 43,255 functions
+  checked (568 skipped, for type arguments, calls, function values,
+  SQL, regions, transactions, views and the rest), identical bodies
+  and 2,057 diagnostics; 25 more with the fixture std. Before this
+  step: 41,427 checked and 2,352 skipped; `to_str` alone held back
+  some 1,900 calls.
+- The corpus gained `tests/self-host/decls/layouts.fc` (C's padding
+  and none, nested layout records, every refusal),
+  `tests/self-host/bodies/bytes.fc` (each read and write, on a binding
+  and through fields, elements and map values, `to_str` with `?` and
+  `catch`, `.copy()` of records, recursive types, opaque types, arrays,
+  maps, tuples and optionals), `bytes_errors.fc` (every refusal of the
+  byte-order methods, on places too, and of `to_str`) and
+  `copy_errors.fc` (every refusal of `.copy()`).
+- Mutations: 59 hand-written changes, 38 in `bodies.fc`, 17 in
+  `decls.fc`, 2 in `slice.fc` and one in each dump (a field's sizes
+  or padding wrong, `packed` aligned, a nested record's size taken
+  from its alignment, a refusal dropped or let through, a field or
+  element receiver ignored, a place's steps dropped, the byte order
+  swapped, a single byte read, `to_str` not failing, a case of
+  `uncopyable` left out, the layout skip kept and others), are each
+  caught by the decls or bodies script. The first run left four
+  survivors, each for want of corpus (a field receiver beside a local
+  of the field's name, a receiver that isn't bytes, a read with three
+  arguments, and a block's push): the files above now hold the first
+  three, and the fourth, which needs std.memory, waits for the step's
+  next part.
+- The other self-host scripts are unchanged at parity.
+
+### 29. SH4f, sixth step, second part: std.memory's blocks
+
+The second part ports block.rs (ADR 0067 O6): `Block[T]` as a type of
+its own, std.memory's four functions, and every refusal of a block
+the checker makes while it checks a body. The check that each block is
+used up exactly once on every path, linear.rs, runs on the checked
+program after the bodies, as the ownership and region facts do; ADR
+0112 counts it with them in SH5, and neither dump prints it. `region`
+is the step's next part.
+
+- `graph.fc`: std.memory's `Block` is known before the signatures are
+  read, as `module_check.rs` knows it, so `Block[byte]` is a block and
+  not a record.
+- `decls.fc`: `resolve_type` is lib.rs's, refusing a type that holds a
+  block inside an array, map, optional, tuple, function type or type
+  argument (`held_block`, `refuse_held_block`); a field can't be a
+  block. `block_type` checks `Block`'s one argument and that it is an
+  integer, `float`, `bool` or a type parameter (`plain_element`).
+- `bodies.fc`: `memory_call` (`alloc`, `free`, `to_array`, `size`,
+  taken by position, `size` reading the layout's size), `.count()` as
+  `BlockCount`, a block walked by `for (i, x) in b.enumerate()` through
+  its own binding (and refused when it isn't held in one), and the
+  refusals of a lambda using a block, a function that takes or gives
+  one as a function value, and a block as a `mut` parameter. The
+  builtins gain `BlockAlloc`, `BlockFree`, `BlockToArray` and
+  `BlockCount`; `types.fc` gains `block_of`.
+- The skip rules no longer skip a graph holding std.memory.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 1,274 files (135 skipped), identical
+  types, signatures and 584 diagnostics; 12 more with the fixture std.
+  `self-host-bodies.sh`, 1,274 files (135 skipped), 46,800 functions
+  checked (633 skipped), identical bodies and 2,123 diagnostics; 25
+  more with the fixture std. Before this part, on the same tree but for the new corpus:
+  1,270 files (171 skipped) and 46,433 functions.
+- The corpus gained `tests/self-host/decls/blocks.fc` (each element
+  type, `Block`'s arity, a block in each kind of written type) and
+  `block_fields.fc` (a block in a field, alone and inside an optional,
+  array or tuple, of a record and of a variant), and
+  `tests/self-host/bodies/blocks.fc` (each function, a block's count,
+  elements, walks and bytes, blocks taken, borrowed, generic and given
+  back) and `blocks_errors.fc` (every refusal of `memory_call` and of
+  a block in a lambda, a function value, an unbound walk, a `mut`
+  parameter and a push). The fixture std.log declares a `builtin` type
+  `Block`, which is a record there: only std.memory's is a block.
+- Mutations: 45 hand-written changes, 25 in `bodies.fc`, 17 in
+  `decls.fc`, 2 in `graph.fc` and one in `slice.fc` (a block not known, or known in any std module, the `memory`
+  skip kept, each refusal dropped or let through, a written type's
+  kind misnamed, an element type let in, `size` giving the alignment,
+  a builtin swapped, the walk's own binding or count dropped, a span
+  widened and others). The first run left seven survivors. Three were
+  for want of corpus (`alloc` with three arguments, `Block[bool]`, and
+  a `Block` declared by another std module), and the files above now
+  hold them; a second run caught all three, three changes first
+  written so that they didn't compile, and section 21's survivor.
+  Four can't be reached by the port: `held_block`'s
+  failing-result branch and `block_in_fn_value`'s are only reached at
+  the top of a type, which the port never gives them (a function's
+  result is its value type, its errors apart), and a field left a
+  block once refused can't be seen, since a refused declaration stops
+  collection. Section 21's survivor, the refusal of a block given to
+  a type parameter, is reached and caught now that a graph holding
+  std.memory is checked (golden `err_block_types`).
+- The other self-host scripts are unchanged at parity.
+
+### 30. SH4f, sixth step, last part: regions
+
+While bodies are checked, `region name { … }` (ADR 0067 O5) is a block
+whose name Rust keeps (stmt.rs's `Region`); `block_returns` and
+`block_leaves` look through it, as the port's already did. What may
+leave a region (region.rs's refusals: a value made inside it escaping,
+a suspending call) is checked on the checked program, after the bodies,
+with SH5's facts, as std.memory's linear check is (section 29); ADR
+0112 counts the refusals there.
+
+- `bodies.fc`: the HIR gains `SRegion`, its name kept in `strs`, its
+  block checked as any block. Both bodies dumps print it as
+  `region NAME` followed by its block.
+- The skip rules walk a region's block instead of skipping its
+  function.
+
+This ends the sixth step: layouts, bytes, std.memory's blocks and
+regions are checked at parity. The seventh is JSON and `derive`.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 1,278 files (136 skipped), identical
+  types, signatures and 584 diagnostics. `self-host-bodies.sh`, 1,278
+  files (136 skipped), 46,870 functions checked (600 skipped),
+  identical bodies and 2,125 diagnostics; 25 more with the fixture
+  std. On the same tree before this part: 46,830 checked and 634
+  skipped.
+- The corpus gained `tests/self-host/bodies/regions.fc`: a region
+  ending a function, a loop body (with `break`) and a match arm,
+  nested regions, `fail` inside one, and `.copy()` out of one.
+- Mutations: six hand-written changes, three in `bodies.fc`, two in
+  `slice.fc` and one in the dump (the skip kept, a region's block not
+  walked by the skip rule, `block_returns` or `block_leaves` not
+  looking through a region, the name cut, the block printed at the
+  region's depth), each caught by the decls or bodies script.
+- The other self-host scripts are unchanged at parity.
+
+### 31. SH4f, seventh step, first part: explicit type arguments
+
+The seventh step is JSON and `derive`. Its calls name their types,
+`json.decode[Order](text)`, as do std.process's `options_from[T]` and
+the program's own generic functions, `empty[str]()`: 243 functions
+were skipped as `targs`, the most of any reason. This part ports the
+checking of explicit type arguments (ADR 0058), call.rs's and
+args.rs's.
+
+- `bodies.fc`: a call's type nodes are split from its arguments and
+  resolved by `explicit_targs` into a `TArgs` record (the types, and
+  the span from `[` to `]`; empty when none are written), which
+  `call_overloaded` and `call_resolved` take, as Rust's `Args::targs`.
+  `call` refuses a local that isn't a function called with them (it
+  indexes) and type arguments given to anything but a function
+  declared with `fn` (a constructor, a C function, a function value,
+  `print`, an unknown name), as `qualified_construct` does for
+  `m.Circle[int](…)`. `call_resolved` refuses the wrong number and a
+  type that isn't an error for a parameter standing for errors, then
+  binds the parameters to them. `method` passes them to a function
+  reached by UFCS or through a module, skips the place methods,
+  std.bytes' writes and interface methods when they're written, as
+  Rust does, and otherwise refuses them, or reports an indexed field.
+- The skip rules no longer skip a call for its type arguments. A table's
+  key operation given one, `rows.get[Order](id)` (table.rs's
+  `key_operation`), waits for the SQL step and is still skipped as a
+  `method`.
+
+Evidence:
+
+- Parity: `self-host-decls.sh`, 1,283 files (136 skipped), identical
+  types, signatures and 586 diagnostics. `self-host-bodies.sh`, 1,283
+  files (136 skipped), 47,170 functions checked (355 skipped),
+  identical bodies and 2,169 diagnostics; 25 more with the fixture
+  std. Before this part: 46,870 checked and 600 skipped. The port
+  matched on its first run over the existing corpus.
+- The corpus gained `tests/self-host/bodies/targs.fc` (a call, a
+  method by UFCS, nested and several type arguments, one the arguments
+  can't decide, a parameter standing for errors), `targs_errors.fc`
+  (each refusal: an indexed local and field, a function value, a C
+  function, a constructor, `print`, an unknown name, the wrong number,
+  a non-error for an error parameter named in a parameter only or in
+  `fails` too, an unknown type, a builtin method, a function value
+  field, an overloaded name, `push`, `push_le` and an interface
+  method) and `graph/targs.fc` (a module's generic function, too many,
+  and a module's constructor), and `graph/targs_shadowed.fc` (a C
+  function and `print` given type arguments while an imported generic
+  function shares their names).
+- Mutations: 23 in the port and the skip rule, 22 caught by the
+  bodies or decls script. Two of them survived the first run: a C
+  function, and `print`, read as functions declared with `fn`. Both
+  are caught since `graph/targs_shadowed.fc` was added. The survivor
+  checks a table's key operation given one type argument
+  (`db.insert[Book](…)`). The corpus has such calls, but only in
+  functions already skipped for `sql` or `transaction`. The SQL step
+  reaches it.
+- The other self-host scripts are unchanged at parity.
 
 ## Consequences
 

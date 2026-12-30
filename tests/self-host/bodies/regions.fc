@@ -1,0 +1,65 @@
+# SH4f-6c: `region name { … }` (O5) while bodies are checked: a block
+# whose name is kept, ending a function, a loop body and a match arm.
+type Token(text: str)
+type Negative(n: int)
+
+fn longest(words: [str]) -> int {
+    region scratch {
+        lengths = words.map(w => w.count())
+        mut most = 0
+        for n in lengths {
+            most = most.max(n)
+        }
+        return most
+    }
+}
+
+fn first_long(words: [str]) -> str {
+    mut i = 0
+    while i < words.count() {
+        region probe {
+            if words[i].count() > 3 {
+                return words[i].copy()
+            }
+            i += 1
+            if i > 10 {
+                break
+            }
+        }
+    }
+    ""
+}
+
+fn kept(n: int) -> Token {
+    region outer {
+        region inner {
+            t = Token(text: "t-{n}")
+            return t.copy()
+        }
+    }
+}
+
+fn fails_inside(n: int) -> int fails Negative {
+    region checks {
+        if n < 0 {
+            fail Negative(n: n)
+        }
+        return n
+    }
+}
+
+fn arm(n: int) -> int {
+    match n {
+        0 => {
+            region zero {
+                return 0
+            }
+        }
+        _ => n
+    }
+}
+
+fn main() {
+    print(longest(["a", "abcd"]), first_long(["ab", "abcde"]), kept(3).text, arm(2))
+    print(fails_inside(4) catch -1)
+}

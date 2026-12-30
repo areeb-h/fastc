@@ -1,0 +1,8 @@
+# A second module with functions the cases' receivers could also take.
+import lib.shapes.{Shape}
+
+export fn area(s: Shape) -> int = s.w
+export type Tag(name: str)
+export fn both(p: (Shape, Tag)) -> int = 1
+export fn scaled(t: Tag, by: int = 3) -> int = by
+export type Note(text: str = "none")

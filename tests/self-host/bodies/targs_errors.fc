@@ -1,0 +1,71 @@
+# SH4f-7a: every refusal of explicit type arguments (ADR 0058).
+type Point(x: int)
+type Missing(key: str)
+type Holder(items: [int], f: fn(int) -> int)
+
+extern "stdlib.h" {
+    fn abs(n: c_int) -> c_int
+}
+
+fn id[T](x: T) -> T = x
+
+fn plain(n: int) -> int = n
+
+fn twice(n: int) -> int = n * 2
+
+fn twice(s: str) -> str = s + s
+
+interface Sized {
+    fn size(self) -> int
+}
+
+fn measure[T: Sized](x: T) -> int = x.size[int]()
+
+fn apply[E](f: fn() -> int fails E) -> int fails E = f()?
+
+fn run[E](f: fn() -> int fails E) -> int = f() catch 0
+
+fn locals() {
+    xs = [1, 2]
+    i = 0
+    print(xs[i](1))
+    f: fn(int) -> int = n => n
+    print(f[int](1))
+}
+
+fn not_declared() {
+    print(abs[int](1), Point[int](x: 1), print[int](1))
+    print(missing[int](1))
+}
+
+fn arity() {
+    print(id[int, str](1), plain[int](1))
+}
+
+fn errors() {
+    print(apply[int](() => 1), run[str](() => 2))
+}
+
+fn unknown_type() {
+    print(id[Nope](1))
+}
+
+fn methods() {
+    h = Holder(items: [1], f: n => n)
+    i = 0
+    print(h.items[i](1))
+    print([1].count[int](), "s".plain[int]())
+    print(h.f[int](1))
+}
+
+fn places() {
+    mut ys = [1]
+    ys.push[int](2)
+    mut bs: [byte] = []
+    bs.push_le[int](1)
+    print(twice[int](1), ys, bs)
+}
+
+fn main() {
+    print(1)
+}

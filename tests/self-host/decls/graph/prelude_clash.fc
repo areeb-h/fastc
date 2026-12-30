@@ -1,0 +1,6 @@
+# An imported type named like the prelude's.
+import lib.clash.{InvalidUtf8}
+
+fn main() {
+    print(1)
+}

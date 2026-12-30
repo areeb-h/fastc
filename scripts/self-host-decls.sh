@@ -28,7 +28,10 @@ target/release/fastc build compiler/decls_dump.fc -o "$fastc_dump"
 
 mapfile -d '' files < <(find . -name '*.fc' -not -path './target/*' -not -path './.git/*' -print0 | sort -z)
 "$rust_dump" "${files[@]}" > "$out/rust.txt"
-if ! "$fastc_dump" "${files[@]}" > "$out/fastc.txt" 2> "$out/fastc.err"; then
+# The Fastc dump reads the std sources a graph imports from std/; Rust's
+# are embedded.
+std_files=(std/*.fc)
+if ! "$fastc_dump" --std "${std_files[@]}" -- "${files[@]}" > "$out/fastc.txt" 2> "$out/fastc.err"; then
     printf 'FAIL: the Fastc port exited with an error\n'
     sed 's/^/    /' "$out/fastc.err" | head -5
     exit 1
@@ -41,14 +44,14 @@ if (( timing )); then
     best() {
         local b=999999 i s e ms
         for i in 1 2 3 4 5; do
-            s=$(date +%s%N); "$1" "${files[@]}" > /dev/null; e=$(date +%s%N)
+            s=$(date +%s%N); "$@" "${files[@]}" > /dev/null; e=$(date +%s%N)
             ms=$(( (e - s) / 1000000 ))
             (( ms < b )) && b=$ms
         done
         printf '%s' "$b"
     }
     printf 'timing: %s files, in one process, best of 5: rust %s ms, fastc %s ms\n' \
-        "$total" "$(best "$rust_dump")" "$(best "$fastc_dump")"
+        "$total" "$(best "$rust_dump")" "$(best "$fastc_dump" --std "${std_files[@]}" --)"
 fi
 
 if ! cmp -s "$out/rust.txt" "$out/fastc.txt"; then
@@ -59,5 +62,16 @@ if ! cmp -s "$out/rust.txt" "$out/fastc.txt"; then
     printf 'self-hosted declarations: %d of %d files differ\n' "$bad" "$total"
     exit 1
 fi
-printf 'self-hosted declarations: %d files (%d skipped), identical types, signatures and %d diagnostics\n' \
-    "$total" "$skipped" "$diags"
+# A std that disagrees with the compiler's registry of `builtin` marks
+# (ADR 0097 section 24), served to both in place of the shipped one.
+fixture_std=(tests/self-host/marks/fixture_std/*.fc)
+"$rust_dump" --std "${fixture_std[@]}" -- tests/self-host/marks/*.fc > "$out/rust-marks.txt"
+"$fastc_dump" --std "${fixture_std[@]}" -- tests/self-host/marks/*.fc > "$out/fastc-marks.txt"
+if ! cmp -s "$out/rust-marks.txt" "$out/fastc-marks.txt"; then
+    { diff -a "$out/rust-marks.txt" "$out/fastc-marks.txt" || true; } | head -40 | sed 's/^/    /'
+    printf 'self-hosted declarations: the fixture std of tests/self-host/marks differs\n'
+    exit 1
+fi
+marks=$(grep -c '^diag' "$out/rust-marks.txt" || true)
+printf 'self-hosted declarations: %d files (%d skipped), identical types, signatures and %d diagnostics; %d with a fixture std\n' \
+    "$total" "$skipped" "$diags" "$marks"

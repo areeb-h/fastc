@@ -1,0 +1,20 @@
+# A module whose declarations name a type that doesn't satisfy an
+# interface: the error belongs to this file.
+
+export interface Priced {
+    fn price(self) -> int
+}
+
+export type Tagged[T: Priced](item: T)
+
+export type Plain(n: int)
+
+export type Bad(t: Tagged[Plain])
+
+export type Coin(n: int)
+
+export fn price(c: Coin) -> int = c.n
+
+export fn add(a: Coin, b: Coin) -> Coin = Coin(n: a.n + b.n)
+
+fn neg(c: Coin) -> Coin = Coin(n: 0 - c.n)

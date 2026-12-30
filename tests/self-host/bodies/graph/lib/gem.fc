@@ -1,0 +1,5 @@
+# A type whose function for `conform.Priced` isn't exported.
+
+export type Gem(n: int)
+
+fn price(g: Gem) -> int = g.n

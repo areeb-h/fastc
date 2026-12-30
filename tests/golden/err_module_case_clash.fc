@@ -1,0 +1,8 @@
+# Two project modules' types with a case of the same name: the help names
+# the module as it is imported (`modlib.flags`), not by its file.
+import modlib.lights.{Light}
+import modlib.flags.{Flag}
+
+fn main() {
+    print(1)
+}

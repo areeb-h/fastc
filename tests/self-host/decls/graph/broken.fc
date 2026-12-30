@@ -1,0 +1,9 @@
+# Collection errors reported in an imported module.
+import lib.broken.{Bag, fill}
+
+fn use(b: Bag[int]) -> int = 1
+fn other(x: Shelf) -> int = 1
+
+fn main() {
+    print(1)
+}

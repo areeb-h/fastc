@@ -1,0 +1,4 @@
+# A module with a type, for err_module_types.fc.
+export type Thing(n: int)
+
+export fn count(t: Thing) -> int = t.n

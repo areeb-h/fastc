@@ -1,0 +1,37 @@
+# SH4f-6: every refusal of `.copy()` (ADR 0067 O5): handles, function
+# values, wherever a value holds them, and arguments.
+extern "stdio.h" {
+    type Fd = c_int drop close
+}
+
+type Holder(f: fn(int) -> int)
+type Handled(fd: Fd)
+type Deep(inner: [Holder?])
+type Shape = Dot | Blob(h: Handled)
+type Loop(next: [Loop], f: fn() -> int)
+
+fn copy_record(h: Holder) = print(h.copy())
+
+fn copy_handle(fd: Handled) = print(fd.copy())
+
+fn copy_deep(d: Deep) = print(d.copy())
+
+fn copy_fn(f: fn(int) -> int) = print(f.copy())
+
+fn copy_array(h: Holder) = print([h].copy())
+
+fn copy_map(h: Holder) = print({"x": h}.copy())
+
+fn copy_tuple(h: Holder) = print((1, h).copy())
+
+fn copy_args() = print(1.copy(2))
+
+fn copy_fd(fd: Fd) = print(fd.copy())
+
+fn copy_sum(s: Shape) = print(s.copy())
+
+fn copy_loop(l: Loop) = print(l.copy())
+
+fn main() {
+    copy_args()
+}

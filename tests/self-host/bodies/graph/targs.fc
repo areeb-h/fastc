@@ -1,0 +1,14 @@
+# SH4f-7a: explicit type arguments through a module: a generic function,
+# a constructor, which takes none, and too many.
+import lib.shapes
+
+fn calls() -> int {
+    n = shapes.both[str]((shapes.Shape(w: 1), "a"))
+    m = shapes.both[int, int]((shapes.Shape(w: 1), 2))
+    s = shapes.Shape[int](w: 1)
+    n + m + s.w
+}
+
+fn main() {
+    print(calls())
+}
