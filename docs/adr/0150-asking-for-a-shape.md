@@ -20,7 +20,6 @@
 *Proposed:*
 
 ```fastc
-if user.email is none { print("no email yet") }
 if order is Paid | Shipped and not late { pack(order) }
 late = orders.filter(it is Sent(days: 15..=999))
 if reply is not Accepted { retry() }
@@ -43,10 +42,10 @@ Counted in Fastc's own code (1,130 `.fc` files, unreleased work included) and in
 | One value compared again and again, `k == A or k == B or …` (see below) | 247 |
 | **To compare:** one shape whose content is then used, and nothing else done | 11 |
 
-An optional isn't compared with `none` (`email == none` is refused), so
-the shortest way to ask whether it is missing is a `match` of three lines.
+`x == none` (ADR 0133, coming in 0.4.0) already answers the second row, so
+that row is no reason for `is`, and `is none` alone is refused below.
 
-The first three rows, 46 places, are the case for `is`. The fourth is
+The first and third rows, 31 places, are the case for `is`. The fourth is
 weaker than its number: most of those lines can be written
 `k in [A, B, C]` today. `is` adds something there only
 when a shape has fields, or when a range or `none` is among the choices.
@@ -115,8 +114,8 @@ written once.
    can't match is: a shape of another type, every shape of the type, or
    `_` alone.
 
-8. **Where `==` or `in` already says it, `is` is refused.** `n is 3` is
-   `n == 3`, `n is 1 | 2` is `n in [1, 2]`, and `n is 1..=9` is
+8. **Where `==` or `in` already says it, `is` is refused.** `n is none` is
+   `n == none`, `n is 3` is `n == 3`, `n is 1 | 2` is `n in [1, 2]`, and `n is 1..=9` is
    `n in 1..=9`. This looks at the value's type: where it may be missing,
    `n == 3` doesn't compile, so there `n is 3`, `n is 1 | 2` and
    `n is 1..=9` are allowed. They answer no for a missing value, and
@@ -136,7 +135,8 @@ written once.
 | --- | --- | --- |
 | Are these two values equal? | `a == b` | both sides are values |
 | Is it this shape? | `s is Circle` | the right side is a pattern |
-| Is it missing? | `email is none` | `== none` stays refused |
+| Is it missing? | `email == none` | ADR 0133; `email is none` is refused |
+| Missing, or this shape? | `reply is none \| Refused` | `==` can't say it |
 | Is it this number or text? | `n == 3`, `name == "Ada"` | rule 8: one way to say it |
 | The same, when it may be missing? | `n is 3` | `n == 3` is refused for an `int?` |
 | Is it one of these values? | `c in [' ', '\t']`, `code in [BUSY, LOCKED]` | works today, constants too |
@@ -203,7 +203,7 @@ program. It needs a count that `match` serves badly, not a wish.
 | `x is not A \| B` | this can be read in two ways | for neither, write `x is not (A \| B)` |
 | `s is Circle \| Dot`, every shape | this is always true | the shapes of `Shape` are `Circle` and `Dot` |
 | `s is Star`, of another type | `Star` is a shape of `Other`, but this is a `Shape` | the shapes of `Shape` are … |
-| `email == none` | an optional isn't compared with `none` | write `email is none` |
+| `email is none` | `is` asks about a shape, and this asks whether a value is missing | write `email == none` |
 | `code is BUSY`, a constant | `BUSY` is a value, not a shape | write `code == BUSY`, or `code in [BUSY, LOCKED]` |
 
 Each help is a line that compiles as it stands, so an editor or an agent
@@ -239,12 +239,12 @@ assert reply is Accepted
 | --- | --- |
 | `s.is_circle()`, made by the compiler | functions nobody wrote, one for each shape, and none for `A \| B` |
 | `s == Circle` for a shape with fields | a value would equal a kind; `==` would mean two things |
-| `email == none` | `is none` says it, and `==` keeps comparing values only |
+| `email is none` as well as `email == none` | two ways to say one thing; `==` is there first |
 | `matches(s, Circle)` | looks like a call, yet its argument isn't a value |
 | `s in Circle` | a shape isn't a collection |
 | `isnt` | one more word for `is not` |
 | Constants as patterns, `code is BUSY \| LOCKED` | they would have to work in `match` too; its own decision |
-| Changing `x`'s type after `x is not none` | rules about when it stops; settled in ADR 0131 |
+| Changing `x`'s type after `x != none` | rules about when it stops; settled in ADR 0131 |
 | A warning on `match` with only `true` and `false` | it isn't a mistake; the guide and recipes show the short form |
 
 ## ADR 0131's six conditions
@@ -290,7 +290,7 @@ doesn't use it.
 ## Exit
 
 - The message table and tests above pass, and the ports agree.
-- The 46 places in the first three rows of the count are rewritten where
+- The 31 places in the first and third rows of the count are rewritten where
   `is` reads better, and the full gate passes. The rewrite is measured:
   no program gets slower or larger.
 - Three people who don't know the language, and three AI models given
