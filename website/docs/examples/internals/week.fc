@@ -1,0 +1,7 @@
+fn main() {
+    monday = [3, 5, 4]
+    mut tuesday = monday
+    tuesday.push(6)
+    print(monday)
+    print(tuesday)
+}

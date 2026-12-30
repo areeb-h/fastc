@@ -119,7 +119,7 @@ NAV: list[tuple[str, list[tuple[str, str]]]] = []  # filled in main()
 # The tabs under the header: an area's sidebar holds only its own sections.
 AREAS: list[tuple[str, str, list[str]]] = [
     ("Start", "Install it, write a program, see the loop", ["Getting started"]),
-    ("Language", "Types, errors, memory and everything between", ["The basics", "Going further", "Bytes and C"]),
+    ("Language", "Types, errors, memory and everything between", ["The basics", "How it works", "Going further", "Bytes and C"]),
     ("Guides", "Whole tasks, from a web service to a Docker image", ["Web services", "Data", "Programs", "Shipping"]),
     ("Library", "Modules and built-in types, from the compiler itself", ["Standard library", "Web and data", "Databases", "Files and programs", "Security", "Numbers, time and memory", "Built-in types"]),
     ("Tools", "Commands, editors and AI assistants", ["Everyday tools", "For AI assistants and editors"]),
@@ -154,6 +154,10 @@ def make_nav(releases: list[str]) -> None:
             ("language/output", "Output and panics"),
             ("language/modules", "Modules and imports"),
             ("language/tests", "Tests and property tests"),
+        ]),
+        ("How it works", [
+            ("language/how-memory-works", "How memory works"),
+            ("language/how-waiting-works", "How concurrency works"),
         ]),
         ("Going further", [
             ("language/ownership", "Ownership and memory"),
