@@ -1,0 +1,34 @@
+# A `json(check: …)` function that decodes an array while the one its value
+# belongs to is being read, for elements of 1, 4, 8 and 12 bytes.
+import std.json.{decode}
+
+type Flag(on: bool) json(check: flag)
+type Code(c: byte) json(check: code)
+type Small(n: i32) json(check: small)
+type Wide(n: int) json(check: wide)
+type Three(a: i32, b: i32, c: i32) json(check: three)
+
+fn two() -> str? {
+    xs: [int] = decode("[5208492444341520456, 5208492444341520456]") catch _ => []
+    if xs.count() != 2 { return "two numbers" }
+    none
+}
+
+fn flag(_v: Flag) -> str? = two()
+fn code(_v: Code) -> str? = two()
+fn small(_v: Small) -> str? = two()
+fn wide(_v: Wide) -> str? = two()
+fn three(_v: Three) -> str? = two()
+
+fn main() {
+    a: [Flag] = decode("""[{"on":true},{"on":false},{"on":true}]""") catch e => panic("{e}")
+    b: [Code] = decode("""[{"c":1},{"c":2},{"c":3}]""") catch e => panic("{e}")
+    c: [Small] = decode("""[{"n":1},{"n":-2},{"n":3}]""") catch e => panic("{e}")
+    d: [Wide] = decode("""[{"n":1},{"n":-2},{"n":3}]""") catch e => panic("{e}")
+    e: [Three] = decode("""[{"a":1,"b":2,"c":3},{"a":4,"b":5,"c":6},{"a":7,"b":8,"c":9}]""") catch e => panic("{e}")
+    print(a)
+    print(b)
+    print(c)
+    print(d)
+    print(e)
+}

@@ -1,0 +1,5 @@
+[Flag(on: true), Flag(on: false), Flag(on: true)]
+[Code(c: 1), Code(c: 2), Code(c: 3)]
+[Small(n: 1), Small(n: -2), Small(n: 3)]
+[Wide(n: 1), Wide(n: -2), Wide(n: 3)]
+[Three(a: 1, b: 2, c: 3), Three(a: 4, b: 5, c: 6), Three(a: 7, b: 8, c: 9)]

@@ -1,0 +1,10 @@
+# `panic` stops the program, so nothing else takes its name.
+fn g(panic: fn(str) -> int) -> int {
+    panic("x")
+}
+
+fn main() {
+    print(g(_ => 4))
+    panic = 1
+    print([1].map(panic => panic + 1))
+}

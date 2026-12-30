@@ -170,6 +170,9 @@ fn admit(db: Db) fails SqlError {
     if code == 3 {
         fail InTransaction(message: "this handle's `transaction` block has ended: use the connection's own handle")
     }
+    if code == 4 {
+        fail InTransaction(message: "the connection had a transaction or a `rows` loop open, or was in exclusive locking mode, when this process was forked: open the database in each worker's setup")
+    }
 }
 
 # Runs SQL without parameters, which may hold several statements.

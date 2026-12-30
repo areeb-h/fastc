@@ -185,6 +185,7 @@ typedef struct FcTask {
     unsigned depth;                 /* of the fc_task_run that parked it */
     bool used, cancelled, timed;
     FcAlloc al;
+    FcScratchState scratch;         /* std.json's open arrays (fc_scratch_enter) */
 #ifdef FASTC_LOG_CONTEXT
     __typeof__(fastc_ctx) log;
     void (*panic_hook)(const char *, int, const char *);
@@ -376,8 +377,15 @@ static inline int64_t fc_http_deadline(int64_t start_ns, int64_t timeout_ms) {
 static inline __attribute__((unused)) FcTask *fc_task_begin(FcTask *t) {
     FcTask *outer = fc_tasks.task;
     *t = (FcTask){ .used = true };
+    fc_scratch_enter(&t->scratch);
     fc_tasks.task = t;
     return outer;
+}
+
+/* The task begun on `t` finished in its first step. */
+static inline __attribute__((unused)) void fc_task_end(FcTask *t, FcTask *outer) {
+    fc_scratch_leave(&t->scratch);
+    fc_tasks.task = outer;
 }
 
 static inline __attribute__((unused)) FcTask *fc_task_at(int64_t id) {
@@ -412,8 +420,8 @@ static __attribute__((unused)) void fc_task_arm(int64_t id) {
 }
 
 /* The task begun on `t` suspended in its first step: it moves to a slot,
- * taking the allocator and std.log context it was using, and the caller's
- * are put back (the loop runs outside any region and any request).
+ * taking the allocator, the arrays it is decoding and the std.log context
+ * it was using, and the caller's are put back (the loop runs outside any region and any request).
  * Gives its id. */
 static __attribute__((unused)) int64_t fc_task_park(FcTask *t, FcTask *outer, void *frame, int (*step)(void *),
         void (*take)(void *, void *), void (*unparam)(void *), void (*free_frame)(void *), FcAlloc root_al) {
@@ -421,6 +429,7 @@ static __attribute__((unused)) int64_t fc_task_park(FcTask *t, FcTask *outer, vo
     if (!fc_tasks.nfree) fc_panic(__FILE__, __LINE__, "the task table is full (this is a runtime bug)");
     int64_t id = (int64_t)fc_tasks.free_ids[--fc_tasks.nfree];
     FcTask *slot = &fc_tasks.tasks[id];
+    fc_scratch_leave(&t->scratch);
     *slot = *t;
     slot->frame = frame;
     slot->step = step;
@@ -448,6 +457,7 @@ static inline __attribute__((unused)) FcTask *fc_task_enter(int64_t id, FcTask *
     FcTask *t = fc_task_at(id);
     root->al = fc_rt_al;
     fc_rt_al = t->al;
+    fc_scratch_enter(&t->scratch);
 #ifdef FASTC_LOG_CONTEXT
     root->log.on = fastc_ctx.on;
     root->panic_hook = fc_panic_hook;
@@ -461,6 +471,7 @@ static inline __attribute__((unused)) FcTask *fc_task_enter(int64_t id, FcTask *
 static inline __attribute__((unused)) void fc_task_leave(FcTask *t, FcTask *root) {
     t->al = fc_rt_al;
     fc_rt_al = root->al;
+    fc_scratch_leave(&t->scratch);
 #ifdef FASTC_LOG_CONTEXT
     t->log = fastc_ctx;
     t->panic_hook = fc_panic_hook;

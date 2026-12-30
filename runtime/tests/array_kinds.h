@@ -108,6 +108,25 @@ static void test_scratch_stack(void) {
     fc_arr_release(in);
     fc_arr_release(out);
 
+    /* Elements that end between two words: the next still follows them
+     * when an array opened above them is closed, taken or unwound. */
+    static const FcType *const narrow[] = { &fc_t_byte, &fc_t_i32 };
+    for (usize k = 0; k < 2; k++) {
+        usize es = fc_type_size(narrow[k]);
+        usize bytes = fc_scratch_mark();
+        for (i64 i = 1; i <= 3; i++) {
+            fc_scratch_push(narrow[k], &i);
+            usize above = fc_scratch_mark();
+            fc_scratch_push(&fc_t_int, &i);
+            if (i == 2) fc_scratch_unwind(above);
+            else fc_arr_release(fc_scratch_take(&fc_t_int, above));
+        }
+        FcArr *kept = fc_scratch_take(narrow[k], bytes);
+        CHECK(kept->len == 3);
+        for (usize i = 0; i < 3; i++) CHECK(((unsigned char *)kept->data)[i * es] == i + 1);
+        fc_arr_release(kept);
+    }
+
     /* Strings move in and out: no retain, and a dropped take frees them. */
     usize m = fc_scratch_mark();
     for (int i = 0; i < 3; i++) {

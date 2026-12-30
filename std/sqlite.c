@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+static inline int fastc_sqlite_foreign(sqlite3 *db);
 
 /* sqlite3_exec without a row callback. */
 static inline __attribute__((unused)) int fastc_sqlite_exec(sqlite3 *db, const char *sql) {
@@ -24,7 +27,7 @@ static inline __attribute__((unused)) int fastc_sqlite_begun(sqlite3 *db, sqlite
 }
 
 static inline __attribute__((unused)) void fastc_sqlite_settle(sqlite3 *db) {
-    if (db && !sqlite3_get_autocommit(db)) sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+    if (db && !fastc_sqlite_foreign(db) && !sqlite3_get_autocommit(db)) sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
 }
 
 /* Prepares exactly one statement: -1 when SQL other than whitespace and
@@ -60,6 +63,9 @@ typedef struct {
 
 typedef struct FcSqlCache {
     sqlite3 *db;
+    /* The process using it, and whether what it had open is another's. */
+    pid_t pid;
+    int foreign;
     uint64_t clock;
     int cursors; /* `rows` loops reading this connection now */
     /* Transaction blocks (ADR 0083 section 8): how many are open, the
@@ -83,16 +89,62 @@ typedef struct FcSqlCache {
 
 static FcSqlCache *fastc_sqlite_caches;
 
+/* Whether an idle connection still holds a lock on one of its files, or
+ * keeps the one it takes next (`PRAGMA locking_mode = EXCLUSIVE`). What
+ * can't be told counts as held. */
+static inline int fastc_sqlite_keeps_locks(sqlite3 *db) {
+    sqlite3_stmt *list = NULL;
+    if (sqlite3_prepare_v2(db, "PRAGMA database_list", -1, &list, NULL) != SQLITE_OK) return 1;
+    int held = 0, code;
+    while (!held && (code = sqlite3_step(list)) == SQLITE_ROW) {
+        const char *name = (const char *)sqlite3_column_text(list, 1);
+        const char *file = (const char *)sqlite3_column_text(list, 2);
+        if (!file || !*file) continue; /* in memory or temporary: no file is shared */
+        /* 0 none, 1 shared (kept by an idle connection in WAL mode), more: writing. */
+        int lock = 0;
+        char *sql = name ? sqlite3_mprintf("PRAGMA \"%w\".locking_mode", name) : NULL;
+        sqlite3_stmt *mode = NULL;
+        held = !sql || sqlite3_file_control(db, name, SQLITE_FCNTL_LOCKSTATE, &lock) != SQLITE_OK || lock > 1 ||
+               sqlite3_prepare_v2(db, sql, -1, &mode, NULL) != SQLITE_OK || sqlite3_step(mode) != SQLITE_ROW ||
+               sqlite3_stricmp((const char *)sqlite3_column_text(mode, 0), "normal") != 0;
+        sqlite3_finalize(mode);
+        sqlite3_free(sql);
+    }
+    sqlite3_finalize(list);
+    return held || code != SQLITE_DONE;
+}
+
+/* In a process forked since the connection was last used, such as one of
+ * std.http's workers: a transaction or a `rows` loop that was open is the
+ * other process's, and so are its locks, which a connection in exclusive
+ * locking mode keeps between statements. Nothing here uses, ends or closes
+ * such a connection. */
+static inline FcSqlCache *fastc_sqlite_ours(FcSqlCache *c) {
+    pid_t me = getpid();
+    if (c->pid == me) return c;
+    c->pid = me;
+    c->foreign |= c->depth > 0 || c->cursors > 0 || !sqlite3_get_autocommit(c->db);
+    for (int i = 0; i < FASTC_SQLITE_CACHE; i++) c->foreign |= c->entries[i].busy;
+    if (!c->foreign) c->foreign = fastc_sqlite_keeps_locks(c->db);
+    return c;
+}
+
 static inline __attribute__((unused)) FcSqlCache *fastc_sqlite_cache(sqlite3 *db, int create) {
     for (FcSqlCache *c = fastc_sqlite_caches; c; c = c->next)
-        if (c->db == db) return c;
+        if (c->db == db) return fastc_sqlite_ours(c);
     if (!create) return NULL;
     FcSqlCache *c = calloc(1, sizeof *c);
     if (!c) return NULL;
     c->db = db;
+    c->pid = getpid();
     c->next = fastc_sqlite_caches;
     fastc_sqlite_caches = c;
     return c;
+}
+
+static inline int fastc_sqlite_foreign(sqlite3 *db) {
+    FcSqlCache *c = fastc_sqlite_cache(db, 0);
+    return c && c->foreign;
 }
 
 /* Like fastc_sqlite_prepare, from the cache when the same SQL was
@@ -134,6 +186,7 @@ static inline __attribute__((unused)) int fastc_sqlite_prepare_cached(sqlite3 *d
  * the database. A statement the cache doesn't hold is finalized. */
 static inline __attribute__((unused)) void fastc_sqlite_release(sqlite3_stmt *stmt) {
     FcSqlCache *c = fastc_sqlite_cache(sqlite3_db_handle(stmt), 0);
+    if (c && c->foreign) return;
     for (int i = 0; c && i < FASTC_SQLITE_CACHE; i++) {
         if (c->entries[i].stmt == stmt) {
             sqlite3_reset(stmt);
@@ -147,6 +200,7 @@ static inline __attribute__((unused)) void fastc_sqlite_release(sqlite3_stmt *st
 /* Closes a connection after finalizing what its cache holds; otherwise
  * sqlite3_close_v2 would leave it open until they were. */
 static inline __attribute__((unused)) void fastc_sqlite_close(sqlite3 *db) {
+    if (db && fastc_sqlite_foreign(db)) return;
     for (FcSqlCache **at = &fastc_sqlite_caches; *at; at = &(*at)->next) {
         FcSqlCache *c = *at;
         if (c->db != db) continue;
@@ -351,9 +405,10 @@ static inline __attribute__((unused)) int fastc_sqlite_internal(FcSqlCache *s, c
  * the connection's own handle): 0 yes; 1 no, a block is open and the
  * handle isn't the innermost's; 2 no, a statement in the block already
  * failed (fastc_sqlite_tx_first names it); 3 no, the handle's block has
- * ended. */
+ * ended; 4 no, it was left open by the process this one was forked from. */
 static inline __attribute__((unused)) int fastc_sqlite_tx_check(sqlite3 *db, int64_t owner) {
     FcSqlCache *s = fastc_sqlite_cache(db, 0);
+    if (s && s->foreign) return 4;
     int depth = s ? s->depth : 0;
     if (owner == 0) return depth == 0 ? 0 : 1;
     if (depth > 0 && s->owners[depth - 1] == owner) return s->aborted ? 2 : 0;
@@ -472,7 +527,7 @@ static inline __attribute__((unused)) int fastc_sqlite_tx_begin(sqlite3 *db, int
  * message kept for fastc_sqlite_tx_message. */
 static inline __attribute__((unused)) int fastc_sqlite_tx_commit(FcSqlGuard *g) {
     FcSqlCache *s = fastc_sqlite_cache(g->db, 0);
-    if (!g->open || !s || s->depth != g->depth) return SQLITE_MISUSE;
+    if (!g->open || !s || s->foreign || s->depth != g->depth) return SQLITE_MISUSE;
     g->open = 0;
     if (s->aborted) {
         char *first = s->first;
@@ -515,6 +570,6 @@ static inline __attribute__((unused)) const char *fastc_sqlite_tx_message(sqlite
 static inline __attribute__((unused)) void fastc_sqlite_tx_settle(FcSqlGuard *g) {
     if (!g) return;
     FcSqlCache *s = fastc_sqlite_cache(g->db, 0);
-    if (g->open && s && s->depth == g->depth) fastc_sqlite_tx_undo(s, g->depth);
+    if (g->open && s && !s->foreign && s->depth == g->depth) fastc_sqlite_tx_undo(s, g->depth);
     free(g);
 }

@@ -692,10 +692,16 @@ fn declare(b: mut B, nm: str, start: int, end: int, ty: int, k: int, mutable: bo
     # A constant's name stays the constant's (ADR 0116).
     if nm != "it" and nm in b.c.const_index {
         report(
-            b,
-            start,
-            end,
+            b, start, end,
             "`{nm}` is a constant, so a local or parameter can't take its name",
+            "choose another name"
+        )
+    }
+    # A call of that name ends a function wherever it is read.
+    if nm == "panic" {
+        report(
+            b, start, end,
+            "`panic` stops the program, so a local or parameter can't take its name",
             "choose another name"
         )
     }
@@ -2326,8 +2332,8 @@ fn fails_report(
     pieces.push(leaf(b, PLit, 0, entry))
     pieces.push(mk(b, PHole, 0, -1, -1, 0, 0, [shown]))
     report_text = mk(b, XInterp, t_str(), 0, 0, 0, 0, pieces)
-    panic = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [report_text])
-    stmt_node(b, SExpr, 0, 0, ln, [panic])
+    stops = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [report_text])
+    stmt_node(b, SExpr, 0, 0, ln, [stops])
 }
 
 # The asserted call with its `catch` (fail.rs's `catch_expr`, when
@@ -2553,8 +2559,8 @@ fn assert_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
         parts.push(("", child(b, cid, 1)))
     }
     report_text = report_string(b, t, parts)
-    panic = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [report_text])
-    stop = stmt_node(b, SExpr, 0, 0, ln, [panic])
+    stops = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [report_text])
+    stop = stmt_node(b, SExpr, 0, 0, ln, [stops])
     pop_scope(b)
     els = mk(b, XBlock, 0, end_line, 0, 0, 0, [stop])
     check = stmt_node(b, SIf, 0, 0, ln, [c, th, els])
@@ -6624,8 +6630,8 @@ fn only_floats_fail(b: mut B, t: mut Types, known: str, binding: [int], call: in
         return call
     }
     why = leaf(b, XStr, t_str(), string(b, "a value without a float failed to encode"))
-    panic = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [why])
-    never = stmt_node(b, SExpr, 0, 0, 0, [panic])
+    stops = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [why])
+    never = stmt_node(b, SExpr, 0, 0, 0, [stops])
     mk(b, XCatch, kid(t, ty, 0), -1, 1, 0, 0, [call, never])
 }
 

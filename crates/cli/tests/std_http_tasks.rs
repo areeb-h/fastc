@@ -247,6 +247,47 @@ fn a_client_that_goes_away_cancels_its_handler_and_nothing_leaks() {
     assert!(stdout.ends_with("done\n"), "{stdout}");
 }
 
+/// Handlers waiting while std.json reads an array (a `json(check: …)`
+/// function that sleeps): each one's elements stay its own, and those of a
+/// cancelled one are released.
+#[test]
+fn handlers_waiting_inside_a_decoder_keep_their_own_elements() {
+    let source = APP.replace("fn nap(r: Request) -> Response {\n", r#"import std.json.{decode}
+
+type Item(name: str) json(check: wait)
+
+fn wait(_i: Item) -> str? {
+    sleep(milliseconds(env("NAP_MS")))
+    none
+}
+
+fn nap(r: Request) -> Response {
+    one = "{{\"name\":\"{r.path}\"}}"
+    xs: [Item] = decode("[{one},{one},{one}]") catch e => return text(400, "{e}")
+    text(200, xs.map(x => x.name).join(" "))
+}
+
+fn unused(r: Request) -> Response {
+"#);
+    assert!(source.contains("xs: [Item]"));
+    // Six replies: the three clients that go away give theirs back.
+    let server = start_source("decoder", &source, true, 60, 6);
+    for round in 0..2 {
+        let mut kept = Vec::new();
+        for i in 0..3 {
+            kept.push(send(server.port, &format!("/kept{i}")));
+            std::thread::sleep(Duration::from_millis(15));
+            if round == 0 { drop(send(server.port, &format!("/gone{i}"))); }
+        }
+        for (i, s) in kept.into_iter().enumerate() {
+            let got = answer(s);
+            assert!(got.starts_with("HTTP/1.1 200") && got.ends_with(&format!("\r\n\r\n/kept{i} /kept{i} /kept{i}")), "{got}");
+        }
+    }
+    let out = server.finish();
+    assert!(out.status.success(), "exit {:?}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+}
+
 #[test]
 fn a_full_task_table_answers_503_and_recovers() {
     // A worker parks at most 1,024 handlers (FC_TASK_MAX); the rest are

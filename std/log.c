@@ -4,8 +4,9 @@
  *
  * Nothing is allocated per event (section 12). The compiler formats an
  * event's message and fields with the runtime's formatter into `text`, a
- * fixed buffer; each is escaped and cut into `line`, and the finished
- * line is queued in the worker's buffer. The buffers are allocated once,
+ * fixed buffer; each is escaped and cut into `line`, in the worker's
+ * buffer behind the lines that wait there, and the finished line joins
+ * them. The buffers are allocated once,
  * at the first call, outside the runtime's allocator. The queue is
  * written when no request is running, at the end of a request, when it
  * fills, at an `error` event, at a panic and at exit (section 11). */
@@ -50,8 +51,9 @@ static struct {
     int levels[FASTC_LOG_MODULES];
     /* The limits of section 11. */
     size_t max_field, max_event, buffer;
-    /* The event being written, and where its fields start. */
-    char line[FASTC_LOG_LINE];
+    /* The event being written, in the queue's room after its last line, so
+     * that a finished line is where it waits; and where its fields start. */
+    char *line;
     size_t used, fields;
     bool truncated, over;
     int level_now;
@@ -164,7 +166,8 @@ static void fastc_log_forked(void) {
 
 static void fastc_log_buffers(void) {
     pthread_atfork(NULL, NULL, fastc_log_forked);
-    fastc_log.queue = fc_alloc(fc_heap, fastc_log.buffer);
+    /* Past the queue's limit, room for the line being written. */
+    fastc_log.queue = fc_alloc(fc_heap, fastc_log.buffer + FASTC_LOG_LINE);
     char *text = fc_alloc(fc_heap, fastc_log.max_field + 8);
     if (!fastc_log.queue || !text) fc_panic(__FILE__, __LINE__, "std.log: no memory for its buffer");
     fastc_log.scratch = (FcBuf){ .ptr = text, .cap = fastc_log.max_field + 8, .fixed = true };
@@ -199,13 +202,34 @@ static inline __attribute__((always_inline)) void fastc_log_add_literal(const ch
     fastc_log.used += n;
 }
 
+/* Up to 16 bytes, the keys and numbers most calls add, go as two words
+ * that may overlap, without a call to memcpy. */
 static void fastc_log_add(const char *s, size_t n) {
     if (fastc_log.used + n > FASTC_LOG_LINE - FASTC_LOG_CLOSING) {
         fastc_log.over = true;
         return;
     }
-    memcpy(fastc_log.line + fastc_log.used, s, n);
+    char *to = fastc_log.line + fastc_log.used;
     fastc_log.used += n;
+    if (n > 16) {
+        memcpy(to, s, n);
+    } else if (n >= 8) {
+        uint64_t head, tail;
+        memcpy(&head, s, 8);
+        memcpy(&tail, s + n - 8, 8);
+        memcpy(to, &head, 8);
+        memcpy(to + n - 8, &tail, 8);
+    } else if (n >= 4) {
+        uint32_t head, tail;
+        memcpy(&head, s, 4);
+        memcpy(&tail, s + n - 4, 4);
+        memcpy(to, &head, 4);
+        memcpy(to + n - 4, &tail, 4);
+    } else if (n) {
+        to[0] = s[0];
+        to[n / 2] = s[n / 2];
+        to[n - 1] = s[n - 1];
+    }
 }
 
 static void fastc_log_put(const char *s) { fastc_log_add(s, strlen(s)); }
@@ -213,14 +237,15 @@ static void fastc_log_put(const char *s) { fastc_log_add(s, strlen(s)); }
 /* A string literal, its length known when compiled. */
 #define FASTC_LOG_LIT(s) fastc_log_add_literal(s, sizeof(s) - 1)
 
-/* `v` in `width` digits, zero-padded. */
-static void fastc_log_digits(unsigned long v, int width) {
+/* `v` in `width` digits, zero-padded. Inlined, for a width known when
+ * compiled. */
+static inline __attribute__((always_inline)) void fastc_log_digits(unsigned v, int width) {
     char d[24];
     for (int i = width - 1; i >= 0; i--) {
         d[i] = (char)('0' + v % 10);
         v /= 10;
     }
-    fastc_log_add(d, (size_t)width);
+    fastc_log_add_literal(d, (size_t)width);
 }
 
 /* Whether no byte of `w` is a control character, DEL, `"` or `\`, or
@@ -452,7 +477,7 @@ static void fastc_log_write_dropped(void) {
 /* SIGTERM in a worker: what's queued is written, from where a flush it
  * interrupted got to, and the count of lines dropped; then the signal
  * stops the process as it would have. Lines are whole: fastc_log_queue
- * counts a line in `queued` only once it's copied, and they're written
+ * counts a line in `queued` only once it's whole, and they're written
  * as flushes write them, since every worker is stopped at once. A
  * signal during the moment a flush moves the queue loses what's in it. */
 static void fastc_log_on_term(int sig) {
@@ -483,8 +508,11 @@ static bool fastc_log_queue(void) {
         fastc_log.dropped++;
         return false;
     }
-    memcpy(fastc_log.queue + fastc_log.queued, fastc_log.line, fastc_log.used);
-    /* The line is counted only after it's copied, for fastc_log_on_term. */
+    /* It is there already, unless a flush moved the queue or a fork
+     * emptied it since the line was begun. */
+    char *end = fastc_log.queue + fastc_log.queued;
+    if (fastc_log.line != end) memmove(end, fastc_log.line, fastc_log.used);
+    /* The line is counted only once it's whole, for fastc_log_on_term. */
     __atomic_signal_fence(__ATOMIC_SEQ_CST);
     fastc_log.queued += fastc_log.used;
     return true;
@@ -629,22 +657,31 @@ static inline __attribute__((unused)) void fastc_log_idle(void) {
     if (fastc_log.queued) fastc_log_flush();
 }
 
-/* `name` as fastc_log_escaped writes it, quoted. A program's event names,
- * modules and call sites come back line after line, so the last one of
- * each `kind` is kept escaped. It is found by its text: a panic's is made
- * on the stack. One too long to keep, or cut, is written anew. */
-enum { FASTC_LOG_EVENT, FASTC_LOG_MODULE, FASTC_LOG_AT, FASTC_LOG_KEPT };
-static void fastc_log_name(int kind, const char *name) {
-    static struct { size_t len; char name[64], text[80]; } kept[FASTC_LOG_KEPT];
-    if (kept[kind].len && strcmp(kept[kind].name, name) == 0) {
+/* One or two names as fastc_log_escaped writes them, quoted, between the
+ * fixed parts around them; `two` and what follows it may be NULL. A
+ * program's events, call sites and routes come back line after line, so
+ * the last text of each `kind` is kept, and most lines copy it whole. It
+ * is found by the names' own text, not where they are: a panic's are made
+ * on the stack. Names too long to keep, or cut, are written anew. */
+enum { FASTC_LOG_EVENT, FASTC_LOG_SITE, FASTC_LOG_ROUTE, FASTC_LOG_KEPT };
+static void fastc_log_names_between(int kind, const char *before, const char *one, const char *between, const char *two, const char *after) {
+    static struct { size_t len; char one[64], two[64], text[256]; } kept[FASTC_LOG_KEPT];
+    if (kept[kind].len && strcmp(kept[kind].one, one) == 0 && (!two || strcmp(kept[kind].two, two) == 0)) {
         fastc_log_add(kept[kind].text, kept[kind].len);
         return;
     }
-    size_t from = fastc_log.used, n = strlen(name);
-    fastc_log_escaped_n(name, n, true);
-    size_t len = fastc_log.used - from;
-    if (n < sizeof kept[kind].name && n <= fastc_log.max_field && len <= sizeof kept[kind].text && !fastc_log.over) {
-        memcpy(kept[kind].name, name, n + 1);
+    size_t from = fastc_log.used, n = strlen(one), m = two ? strlen(two) : 0;
+    fastc_log_put(before);
+    fastc_log_escaped_n(one, n, true);
+    if (two) {
+        fastc_log_put(between);
+        fastc_log_escaped_n(two, m, true);
+        fastc_log_put(after);
+    }
+    size_t len = fastc_log.used - from, most = fastc_log.max_field;
+    if (n < sizeof kept[kind].one && m < sizeof kept[kind].two && n <= most && m <= most && len <= sizeof kept[kind].text && !fastc_log.over) {
+        memcpy(kept[kind].one, one, n + 1);
+        if (two) memcpy(kept[kind].two, two, m + 1);
         memcpy(kept[kind].text, fastc_log.line + from, len);
         kept[kind].len = len;
     }
@@ -676,8 +713,7 @@ static void fastc_log_context(void) {
         FASTC_LOG_LIT("\",\"parent_span_id\":\"");
         fastc_log_add_literal(fastc_ctx.parent_span_id, 16);
     }
-    FASTC_LOG_LIT("\",\"route\":");
-    fastc_log_escaped(fastc_ctx.route, true);
+    fastc_log_names_between(FASTC_LOG_ROUTE, "\",\"route\":", fastc_ctx.route, NULL, NULL, NULL);
 }
 
 /* Starts an event's line: the time, level, event, the message the
@@ -689,14 +725,18 @@ static inline __attribute__((unused)) void fastc_log_begin(int level, const char
     /* The date and time to the second, formatted once a second. */
     static time_t second = -1;
     static char date[64], clock[16];
+    static size_t dated;
     if (ts.tv_sec != second) {
         struct tm tm;
         gmtime_r(&ts.tv_sec, &tm);
         snprintf(date, sizeof date, "%04d-%02d-%02dT%02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
         snprintf(clock, sizeof clock, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
+        dated = strlen(date);
         second = ts.tv_sec;
     }
     char when[96];
+    if (!fastc_log.queue) fastc_log_buffers();
+    fastc_log.line = fastc_log.queue + fastc_log.queued;
     fastc_log.used = 0;
     fastc_log.truncated = false;
     fastc_log.over = false;
@@ -710,19 +750,13 @@ static inline __attribute__((unused)) void fastc_log_begin(int level, const char
         fastc_log_formatted(message, false);
     } else {
         FASTC_LOG_LIT("{\"ts\":\"");
-        fastc_log_put(date);
+        /* A year of four digits, as all but a broken clock's have. */
+        if (dated == 19) fastc_log_add_literal(date, 19); else fastc_log_add(date, dated);
         FASTC_LOG_LIT(".");
-        fastc_log_digits((unsigned long)(ts.tv_nsec / 1000), 6);
-        FASTC_LOG_LIT("Z\",\"level\":\"");
-        fastc_log_put(fastc_log_names[level]);
-        FASTC_LOG_LIT("\",\"event\":");
-        fastc_log_name(FASTC_LOG_EVENT, event);
-        FASTC_LOG_LIT(",\"msg\":");
+        fastc_log_digits((unsigned)(ts.tv_nsec / 1000), 6);
+        fastc_log_names_between(FASTC_LOG_EVENT, "Z\",\"level\":", fastc_log_names[level], ",\"event\":", event, ",\"msg\":");
         fastc_log_formatted(message, true);
-        FASTC_LOG_LIT(",\"module\":");
-        fastc_log_name(FASTC_LOG_MODULE, module);
-        FASTC_LOG_LIT(",\"at\":");
-        fastc_log_name(FASTC_LOG_AT, at);
+        fastc_log_names_between(FASTC_LOG_SITE, ",\"module\":", module, ",\"at\":", at, "");
         fastc_log_context();
         FASTC_LOG_LIT(",\"fields\":{");
     }
