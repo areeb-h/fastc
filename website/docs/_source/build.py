@@ -1544,7 +1544,7 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
     bc = '<nav class="crumbs" aria-label="Breadcrumb"><ol>' + "".join(crumbs) + "</ol></nav>"
     # toc
     toc_items = "".join(f'<li class="l{lvl}"><a href="#{hid}">{esc(text)}</a></li>' for lvl, hid, text in page.toc)
-    toc = (f'<aside class="toc" aria-labelledby="toc-h"><p class="toc-h" id="toc-h">On this page</p><ul>{toc_items}</ul>'
+    toc = (f'<aside class="toc" aria-labelledby="toc-h"><p class="toc-h" id="toc-h">On this page</p><ul>{toc_items.replace('<a ', '<a class="active" aria-current="location" ', 1)}</ul>'
            f'<p class="toc-top"><a href="#top">Back to top</a></p></aside>') if page.toc else '<aside class="toc empty" aria-hidden="true"></aside>'
     mtoc = (f'<details class="mtoc"><summary>On this page</summary><ul>{toc_items}</ul></details>') if page.toc else ""
     # status
@@ -1565,9 +1565,19 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
     title = f"{page.title} — Z27 {SHOWN} docs" if not front else f"Z27 {SHOWN} docs"
     canonical = f"{SITE}/docs/{DIR}/{page_url(page.id)}"
     foot = f'<div class="doc-foot">{edit}<span class="built">Built from fastc {VERSION}{" and main" if NEXT else ""}</span></div>'
+    # Positions that depend on the page are set while it is read, before it is
+    # first drawn: set later, everything would jump at each change of page.
+    at_tab = ("<script>(function(){var d=document,b=d.querySelector('.areas'),a=b.querySelector('[aria-current]'),t='auto';"
+              "if(a)b.scrollLeft=a.offsetLeft-b.clientWidth/2+a.offsetWidth/2;"
+              "try{t=localStorage.getItem('fastc-theme')||t}catch(e){}d.querySelector('.theme-btn').dataset.mode=t})()</script>")
+    # Only the side menu scrolls: scrollIntoView would scroll the window too
+    # and lose a #heading the page was opened at.
+    at_link = ("<script>(function(){var s=document.getElementById('sidebar'),c=s.querySelector('[aria-current]');if(!c)return;"
+               "var y=c.getBoundingClientRect().top-s.getBoundingClientRect().top;"
+               "if(y>s.clientHeight*.6)s.scrollTop+=y-s.clientHeight/2})()</script>")
     side = f'''<nav class="sidebar" id="sidebar" aria-label="{here[0]}">
     <div class="side-inner">{"".join(nav_html)}</div>
-  </nav>
+  </nav>{at_link}
   <div class="scrim" hidden></div>'''
     if front:
         hero, _, rest = body.partition("<!-- end of hero -->")
@@ -1608,6 +1618,8 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
 <meta property="og:type" content="article">
 <link rel="canonical" href="{canonical}">
 <link rel="icon" href="{FAVICON}">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{root}assets/docs.css">
 <script>(function(){{try{{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}}catch(e){{}}}})()</script>
 <script src="{root}assets/docs.js" defer></script>
@@ -1634,7 +1646,7 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
     <button class="icon-btn theme-btn" type="button" aria-label="Theme: system"><svg class="ti ti-auto" aria-hidden="true"><use href="#i-auto"/></svg><svg class="ti ti-light" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ti ti-dark" aria-hidden="true"><use href="#i-moon"/></svg></button>
   </div>
   <nav class="areas" aria-label="Documentation"><ul>{tabs}</ul></nav>
-</header>
+</header>{at_tab}
 <div class="banner-slot"></div>
 {main_html}
 <div class="search" role="dialog" aria-modal="true" aria-label="Search the docs" hidden>

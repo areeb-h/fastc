@@ -67,6 +67,10 @@
   color:var(--ink);
 }
 *{box-sizing:border-box}
+/* Thin scrollbars in the text's own colour, everywhere the same. */
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,currentColor 28%,transparent) transparent}
+/* The code font has no bold: don't let the browser smear one. */
+code,pre,kbd{font-synthesis:none}h1 code,h2 code,h3 code,h4 code{font-weight:500}
 .compare>*,.agent-grid>*,.start>*,.bench>*,.foot-grid>*,.editor-body>*,.sec-head>*,.steps>li,.turn>div,.loop li>div,.new-grid>*,.trust>*,.status-grid>*,.memory-pillars>*{min-width:0}
 html{scroll-behavior:smooth;scroll-padding-top:84px;overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:clip}
@@ -530,7 +534,7 @@ footer{margin-top:110px;border-top:1px solid var(--line);background:var(--surfac
 .pill.latest{color:var(--accent-text);border-color:var(--accent-line);background:var(--accent-dim)}
 .pill.latest::before{background:var(--accent-text)}
 .release{display:grid;grid-template-columns:260px 1fr;gap:48px;align-items:start;padding-top:88px;scroll-margin-top:72px}
-.release+.release{margin-top:8px;border-top:1px solid var(--line);padding-top:68px}
+.release+.release{margin-top:72px;border-top:1px solid var(--line);padding-top:72px}
 .release-meta{position:sticky;top:92px;display:grid;gap:14px;justify-items:start}
 .release-meta h2{font-size:clamp(38px,4.2vw,52px);font-variant-numeric:tabular-nums}
 .release-meta p{font-size:14px;line-height:1.6}
@@ -694,7 +698,7 @@ footer{margin-top:110px;border-top:1px solid var(--line);background:var(--surfac
   .vhero{padding-top:52px}
   .vindex{margin-top:36px}
   .release{padding-top:60px}
-  .release+.release{padding-top:52px}
+  .release+.release{margin-top:52px;padding-top:52px}
   .change{padding:20px 16px;border-radius:12px}
   .change-head h3{font-size:18px}
   .change>p{font-size:14.5px}

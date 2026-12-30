@@ -12,9 +12,11 @@
 <meta property="og:type" content="article">
 <link rel="canonical" href="https://z27.dev/docs/v0.3.3/std/index.html">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%230047ab'/%3E%3Cpath fill='%23fff' d='M3 3h4v2H3zM9 3h4v2H9zM9 5h2v2H9zM7 7h2v2H7zM5 9h2v2H5zM3 11h4v2H3zM9 11h4v2H9z'/%3E%3Cpath fill='%237fb0ff' d='M7 3h2v2H7zM7 11h2v2H7z'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="../assets/docs.css?v=af46249df95b">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/docs.css?v=7d9bc8c5656e">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=2e043a07fae6" defer></script>
+<script src="../assets/docs.js?v=2376ed5d1ec9" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -52,12 +54,12 @@
     <button class="icon-btn theme-btn" type="button" aria-label="Theme: system"><svg class="ti ti-auto" aria-hidden="true"><use href="#i-auto"/></svg><svg class="ti ti-light" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ti ti-dark" aria-hidden="true"><use href="#i-moon"/></svg></button>
   </div>
   <nav class="areas" aria-label="Documentation"><ul><li><a href="../getting-started/install.html">Start</a></li><li><a href="../language/basics.html">Language</a></li><li><a href="../guides/http.html">Guides</a></li><li><a href="../std/index.html" aria-current="true">Library</a></li><li><a href="../tools/agents.html">Tools</a></li><li><a href="../reference/status.html">Reference</a></li></ul></nav>
-</header>
+</header><script>(function(){var d=document,b=d.querySelector('.areas'),a=b.querySelector('[aria-current]'),t='auto';if(a)b.scrollLeft=a.offsetLeft-b.clientWidth/2+a.offsetWidth/2;try{t=localStorage.getItem('fastc-theme')||t}catch(e){}d.querySelector('.theme-btn').dataset.mode=t})()</script>
 <div class="banner-slot"></div>
 <div class="layout">
   <nav class="sidebar" id="sidebar" aria-label="Library">
     <div class="side-inner"><div class="nav-sect"><p>Standard library</p><ul><li><a href="../std/index.html" aria-current="page">Overview</a></li><li><a href="../std/fs.html">std.fs</a></li><li><a href="../std/process.html">std.process</a></li><li><a href="../std/io.html">std.io</a></li><li><a href="../std/json.html">std.json</a></li><li><a href="../std/http.html">std.http</a></li><li><a href="../std/html.html">std.html</a></li><li><a href="../std/action.html">std.action</a></li><li><a href="../std/log.html">std.log</a></li><li><a href="../std/secret.html">std.secret</a></li><li><a href="../std/auth.html">std.auth</a></li><li><a href="../std/crypto.html">std.crypto</a></li><li><a href="../std/sql.html">std.sql</a></li><li><a href="../std/sqlite.html">std.sqlite</a></li><li><a href="../std/postgres.html">std.postgres</a></li><li><a href="../std/uuid.html">std.uuid</a></li><li><a href="../std/time.html">std.time</a></li><li><a href="../std/math.html">std.math</a></li><li><a href="../std/par.html">std.par</a></li><li><a href="../std/memory.html">std.memory</a></li><li><a href="../std/net.html">std.net</a></li></ul></div><div class="nav-sect"><p>Built-in types</p><ul><li><a href="../builtins/str.html">str</a></li><li><a href="../builtins/int.html">int</a></li><li><a href="../builtins/float.html">float</a></li><li><a href="../builtins/decimal.html">decimal</a></li><li><a href="../builtins/byte.html">byte</a></li><li><a href="../builtins/array.html">Arrays [T]</a></li><li><a href="../builtins/map.html">Maps {K: V}</a></li><li><a href="../builtins/block.html">Block[T]</a></li></ul></div></div>
-  </nav>
+  </nav><script>(function(){var s=document.getElementById('sidebar'),c=s.querySelector('[aria-current]');if(!c)return;var y=c.getBoundingClientRect().top-s.getBoundingClientRect().top;if(y>s.clientHeight*.6)s.scrollTop+=y-s.clientHeight/2})()</script>
   <div class="scrim" hidden></div>
   <main id="main" class="content" tabindex="-1">
     <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../index.html">Docs</a></li><li><a href="../std/index.html">Standard library</a></li><li><span aria-current="page">Standard library</span></li></ol></nav>
@@ -74,7 +76,7 @@
     <div class="doc-foot"><a class="ext edit" href="https://github.com/areeb-h/fastc/edit/main/website/docs/_source/pages/std/index.md"><svg aria-hidden="true"><use href="#i-edit"/></svg>Edit this page on GitHub</a><span class="built">Built from fastc 0.3.3</span></div>
     <nav class="pager" aria-label="Previous and next pages"><a class="prev" href="../guides/recipes.html" rel="prev"><span class="dir"><svg aria-hidden="true"><use href="#i-left"/></svg>Previous</span><span class="t">Recipe catalog</span></a><a class="next" href="../std/fs.html" rel="next"><span class="dir">Next<svg aria-hidden="true"><use href="#i-right"/></svg></span><span class="t">std.fs</span></a></nav>
   </main>
-  <aside class="toc" aria-labelledby="toc-h"><p class="toc-h" id="toc-h">On this page</p><ul><li class="l2"><a href="#modules">Modules</a></li></ul><p class="toc-top"><a href="#top">Back to top</a></p></aside>
+  <aside class="toc" aria-labelledby="toc-h"><p class="toc-h" id="toc-h">On this page</p><ul><li class="l2"><a class="active" aria-current="location" href="#modules">Modules</a></li></ul><p class="toc-top"><a href="#top">Back to top</a></p></aside>
 </div>
 <div class="search" role="dialog" aria-modal="true" aria-label="Search the docs" hidden>
   <div class="search-box">
