@@ -76,6 +76,7 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
     inner = match n.kind {
         XInt => "int {n.a}"
         XFloat => "float {h.strs[n.a]}"
+        XDecimal => "decimal {h.strs[n.a]}"
         XBool => "bool {n.a == 1}"
         XStr => "str \"{esc_str(h.strs[n.a])}\""
         XInterp => {

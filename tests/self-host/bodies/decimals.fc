@@ -1,0 +1,47 @@
+# Decimals (ADR 0086) without constants: literals, arithmetic, widening,
+# rounding, and each refusal the checker makes.
+fn take(x: decimal[6, 2]) -> decimal[6, 2] = x
+
+fn maybe() -> decimal[6, 2]? = 1.5
+
+fn bad_type(a: decimal, b: decimal[0, 0], c: decimal[4, 5], d: decimal[39, 1], e: decimal[int, 2]) {
+}
+
+fn main() {
+    price: decimal[10, 2] = 12.50
+    zero: decimal[4, 2] = -0
+    small = 0.075d
+    count = 3
+    byte_count: byte = 7
+    total = price * count + small - byte_count
+    print("{total} {-price} {-small} {price:08} {zero}")
+    print(price > 3 and 2.5 < price and price == small and count <= price)
+    print(price + 1 + -2.25 + 9999999999)
+    print(take(1) + take(2.5) + take(0.075d))
+    print(total.round(scale: 1, mode: HalfUp).round(scale: 1, mode: Floor))
+    print(price.div(3, scale: 4, mode: HalfEven), price.checked_div(small, mode: Up, scale: 0) catch 0.5)
+    print(price.fit(4, 2), price.fit(12, 3), price.checked_fit(4, 1) catch 1)
+    print(price.to_float(), small.units(), price.abs(), price.min(2), small.max(price))
+    print(count.to_decimal(20, 1), "1.5".to_decimal(4, 2) catch 0, [price, 2.5].sum())
+    long: decimal[4, 1] = 1.25
+    wide: decimal[4, 1] = 12345
+    power: decimal[4, 1] = 1e2
+    print(price / 2, price % 2, price + 1.5.sqrt())
+    print(price.round(scale: 5, mode: HalfUp), price.round(), price.round(scale: count, mode: Up))
+    print(price.round(scale: 1, mode: Near), price.round(2, 3), price.div(), price.div(0, scale: 1, mode: Up))
+    print(price.div("x", scale: 1, mode: Up), price.div(2, scale: 40, mode: Up), price.fit(2), price.fit(p: 2, s: 1))
+    print(price.fit(40, 2), price.fit(4, 5), price.abs(1), price.sqrt(), total.to_decimal(40, 40))
+    mut sum: decimal[8, 2] = 0
+    sum += price
+    sum = price
+    big: decimal[38, 2] = 1
+    print(big + big, big * big, big > small, big.units(), big.div(small, scale: 20, mode: Up))
+    f = 1.5
+    i: int = price
+    g: float = price
+    h: decimal[4, 2] = f
+    j: decimal[4, 2] = count
+    k: decimal[4, 2] = "1"
+    l: str = price
+    print(price + f, price + maybe(), price == f, price == "a", {price: 1}, [price, small])
+}

@@ -16,7 +16,7 @@ fn kid_id(p: Parser, n: Node, i: int) -> int = p.kids[n.first + i]
 
 # Why a file is outside SH4, checked in this order: a view, an import or
 # export, a syntax error, a database or predicate, a constant, a
-# `table` clause, a decimal. Empty when it is in.
+# `table` clause. Empty when it is in.
 export fn file_skip(src: str, parsed: Parsed) -> str {
     p = parsed.p
     top = p.nodes[parsed.root]
@@ -68,11 +68,6 @@ fn later_skip(src: str, p: Parser, decls: [Node]) -> str {
         if kid(p, kid(p, d, 3), 5).kind != Missing {
             return "clause"
         }
-    }
-    # Decimals (ADR 0086) are outside SH4 so far: any mention of the type,
-    # `.to_decimal`, or a literal with a `d`.
-    if src.contains("decimal") or p.toks.any(t => t.kind == Float and src[t.start..t.end].ends_with("d")) {
-        return "decimal"
     }
     ""
 }

@@ -11,6 +11,7 @@
 export type TK = KInt
     | KFixed
     | KFloat
+    | KDecimal
     | KBool
     | KStr
     | KUnit
@@ -28,7 +29,8 @@ export type TK = KInt
     | KParam
     | KError
 
-# One type: its kind, a number (the width of a fixed integer, a record's
+# One type: its kind, a number (the width of a fixed integer, a decimal's
+# digits times 100 and its scale (ADR 0086), a record's
 # declaration, a type parameter's entry in `params`) and its parts,
 # `kids[first..first + count]`. A function type's parts are its
 # parameters and then its result; a failure's, its ok type and then its
@@ -128,6 +130,7 @@ fn code(k: TK) -> int = match k {
     KFn => 16
     KParam => 17
     KError => 18
+    KDecimal => 19
 }
 
 # The number of the type `kind` with `a` and `parts`, stored if new.
@@ -179,6 +182,27 @@ export fn param_ty(t: mut Types, p: TyParam) -> int {
 }
 
 export fn array_of(t: mut Types, e: int) -> int = intern(t, KArray, 0, [e])
+
+# A decimal type's digits, and how many of them follow the point (hir.rs's
+# `Dec`); a result being worked out may have more digits than a decimal
+# holds.
+export type Dec(digits: int, scale: int)
+
+export fn dec_max() -> int = 38
+
+export fn decimal_of(
+    t: mut Types,
+    d: Dec
+) -> int = intern(t, KDecimal, d.digits * 100 + d.scale, [])
+
+export fn dec_of(
+    t: Types,
+    id: int
+) -> Dec = Dec(digits: t.nodes[id].a // 100, scale: t.nodes[id].a % 100)
+
+export fn dec_whole(d: Dec) -> int = d.digits - d.scale
+
+export fn dec_name(d: Dec) -> str = "decimal[{d.digits}, {d.scale}]"
 
 # Handle type `id` (extern_fn.rs's `handle_ty`).
 export fn handle_of(t: mut Types, id: int) -> int = intern(t, KHandle, id, [])
@@ -271,6 +295,7 @@ export fn name(t: Types, id: int) -> str {
         KInt => "int"
         KFixed => fixed_names()[n.a]
         KFloat => "float"
+        KDecimal => dec_name(dec_of(t, id))
         KBool => "bool"
         KStr => "str"
         KUnit => "nothing"
@@ -334,6 +359,7 @@ export fn plainly_ordered(t: Types, id: int) -> bool = match t.nodes[id].kind {
     KInt => true
     KFixed => true
     KFloat => true
+    KDecimal => true
     KStr => true
     KTuple => kids(t, id).all(x => plainly_ordered(t, x))
     KParam => param_of(t, id).bounds & 2 != 0
@@ -345,6 +371,7 @@ export fn ordered(t: Types, id: int) -> bool = match t.nodes[id].kind {
     KInt => true
     KFixed => true
     KFloat => true
+    KDecimal => true
     KStr => true
     KTuple => kids(t, id).all(x => ordered(t, x))
     KParam => param_of(t, id).bounds & 2 != 0
@@ -448,6 +475,7 @@ fn debug(t: Types, id: int) -> str {
         KInt => "Int"
         KFixed => "Fixed({["I8", "I16", "I32", "Byte", "U16", "U32", "U64"][n.a]})"
         KFloat => "Float"
+        KDecimal => "Decimal(Dec {{ digits: {n.a // 100}, scale: {n.a % 100} }})"
         KBool => "Bool"
         KStr => "Str"
         KUnit => "Unit"
@@ -596,6 +624,7 @@ export fn dump(t: Types, id: int) -> str {
         KInt => "int"
         KFixed => fixed_names()[n.a]
         KFloat => "float"
+        KDecimal => dec_name(dec_of(t, id))
         KBool => "bool"
         KStr => "str"
         KUnit => "unit"

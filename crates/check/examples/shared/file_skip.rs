@@ -28,13 +28,6 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
     None
 }
 
-/// Decimals (ADR 0086) are outside SH4 so far: any mention of the type,
-/// `.to_decimal`, or a literal with a `d`. Checked after `skip`.
-pub fn decimals(src: &str) -> Option<&'static str> {
-    let literal = || fastc_syntax::lexer::lex(src, 0).0.iter().any(|t| matches!(t.tok, fastc_syntax::lexer::Tok::Float(_, x) if x.suffix));
-    (src.contains("decimal") || literal()).then_some("decimal")
-}
-
 /// The graph a file with an import or an export is checked as, loaded as
 /// `fastc check` loads it (module_cli.rs): from the file's folder, with
 /// the compiler's std, and the CLI's limits (ADR 0097 section 19). The
@@ -70,5 +63,5 @@ pub fn std_and_files(args: Vec<String>) -> (Vec<fastc_syntax::std_library::StdSo
 /// that the file rule skips for a reason other than being a module.
 #[allow(dead_code)]
 pub fn graph_skip(graph: &fastc_syntax::module_loader::LoadedGraph) -> Option<&'static str> {
-    graph.modules.iter().find_map(|m| skip(&m.program, 0, 0, 0).or_else(|| decimals(&m.source)))
+    graph.modules.iter().find_map(|m| skip(&m.program, 0, 0, 0))
 }

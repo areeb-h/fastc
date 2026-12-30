@@ -437,7 +437,7 @@ fn main() {
             }
             continue;
         }
-        if let Some(why) = file_skip::skip(&prog, decls.imports.len(), decls.exports.len(), diags.len()).or_else(|| file_skip::decimals(&src)) {
+        if let Some(why) = file_skip::skip(&prog, decls.imports.len(), decls.exports.len(), diags.len()) {
             out.push_str(&format!("skip {why}\n"));
             continue;
         }

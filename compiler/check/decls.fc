@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N, type_name, plain_text}
 import syntax.diag.{near_match}
 import check.known.{known_fns, known_types}
-import check.types.{Types, TK, TyParam, unify, new_types, intern, param_ty, array_of, opt_of, map_of, tuple_of, fn_of, fail_of, user_of, kind, kid, kids, param_of, needs_drop, name, has_error, ordered, mentions, in_errors, lacks, held_by_value, head, error_set, canonical_errors, subst, bound_named, bound_names, fixed_names, handle_of, block_of, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.types.{Dec, dec_max, dec_name, decimal_of, Types, TK, TyParam, unify, new_types, intern, param_ty, array_of, opt_of, map_of, tuple_of, fn_of, fail_of, user_of, kind, kid, kids, param_of, needs_drop, name, has_error, ordered, mentions, in_errors, lacks, held_by_value, head, error_set, canonical_errors, subst, bound_named, bound_names, fixed_names, handle_of, block_of, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 
 export type Member(name: str, ty: int)
 
@@ -651,6 +651,7 @@ fn key_problem(c: C, t: mut Types, id: int) -> str {
         }
         KInt => return ""
         KFixed => return ""
+        KDecimal => return ""
         KStr => return ""
         KBool => return ""
         KError => return ""
@@ -1229,7 +1230,26 @@ fn resolve_type_parts(c: mut C, t: mut Types, id: int) -> int {
             }
             opt_of(t, inner)
         }
-        TApplied => applied_type(c, t, id)
+        TApplied => {
+            if type_name(c.src, n) == "decimal" {
+                mut args: [Node] = []
+                for i in 0..n.count {
+                    args.push(node(c, child(c, id, i)))
+                }
+                return decimal_type(c, t, args, n.start, n.end)
+            }
+            applied_type(c, t, id)
+        }
+        TSize => {
+            err(
+                c,
+                n.start,
+                n.end,
+                "`{n.value}` isn't a type",
+                "only `decimal[18, 2]` is written with numbers"
+            )
+            t_error()
+        }
         TUnion => {
             set = error_list(c, t, id, 0, t_unit())
             if set.count() < n.count {
@@ -1239,6 +1259,52 @@ fn resolve_type_parts(c: mut C, t: mut Types, id: int) -> int {
         }
         _ => named_type(c, t, n)
     }
+}
+
+# decimal.rs's `decimal_type`: `decimal[P, S]`, whose arguments are two
+# numbers.
+fn decimal_type(c: mut C, t: mut Types, args: [Node], start: int, end: int) -> int {
+    if args.count() != 2 or args.any(a => a.kind != TSize) {
+        err(
+            c,
+            start,
+            end,
+            "`decimal` takes its digits and its scale, two numbers",
+            "like `decimal[18, 2]`: 18 digits, 2 of them after the point"
+        )
+        return t_error()
+    }
+    top: u64 = 1000000
+    (p, s) = (args[0].value.min(top).to(int), args[1].value.min(top).to(int))
+    match dec_problem(p, s, "{args[0].value}", "{args[1].value}") {
+        none => decimal_of(t, Dec(digits: p, scale: s))
+        why => {
+            at = if why.2 then args[1] else args[0]
+            err(c, at.start, at.end, why.0, why.1)
+            t_error()
+        }
+    }
+}
+
+# decimal.rs's `dec`: why no decimal has `p` digits, `s` of them after the
+# point, what to write, and whether it is the scale's fault; each shown as
+# written.
+export fn dec_problem(p: int, s: int, p_text: str, s_text: str) -> (str, str, bool)? {
+    if p < 1 or p > dec_max() {
+        return (
+            "a decimal has 1 to {dec_max()} digits, not {p_text}",
+            "like `decimal[18, 2]`: 18 digits, 2 of them after the point",
+            false
+        )
+    }
+    if s < 0 or s > p {
+        return (
+            "a decimal of {p_text} digits has 0 to {p_text} of them after the point, not {s_text}",
+            "the first number counts every digit, the second those after the point",
+            true
+        )
+    }
+    none
 }
 
 fn type_param_named(c: C, nm: str) -> TyParam? {
@@ -1274,6 +1340,7 @@ export fn type_named(c: mut C, t: mut Types, nm: str, start: int, end: int) -> i
         "float" => return t_float()
         "bool" => return t_bool()
         "str" => return t_str()
+        "decimal" => return decimal_type(c, t, [], start, end)
         _ => {}
     }
     for i in 0..7 {
