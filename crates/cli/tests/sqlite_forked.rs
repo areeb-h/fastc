@@ -60,6 +60,11 @@ fn plain(db: Db) fails SqlError {
     served(db)
 }
 
+fn exclusive(db: Db) fails SqlError {
+    db.exec("PRAGMA locking_mode = EXCLUSIVE; INSERT INTO t VALUES (1), (2)")?
+    served(db)
+}
+
 fn work() fails SqlError {
     db = open("app.db")?
     db.exec("PRAGMA journal_mode = JOURNAL; CREATE TABLE t (n INTEGER)")?
@@ -86,7 +91,7 @@ fn ask(port: u16) -> String {
 #[test]
 fn a_worker_refuses_what_its_parent_had_open() {
     for journal in ["WAL", "DELETE"] {
-        for (mode, call) in [("block", "in_block(db, db)?"), ("hand", "by_hand(db)?"), ("rows", "in_rows(db)?"), ("plain", "plain(db)?")] {
+        for (mode, call) in [("block", "in_block(db, db)?"), ("hand", "by_hand(db)?"), ("rows", "in_rows(db)?"), ("exclusive", "exclusive(db)?"), ("plain", "plain(db)?")] {
             let dir = std::env::temp_dir().join(format!("fastc-sqlite-forked-{mode}-{journal}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();

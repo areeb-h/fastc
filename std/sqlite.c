@@ -89,9 +89,35 @@ typedef struct FcSqlCache {
 
 static FcSqlCache *fastc_sqlite_caches;
 
+/* Whether an idle connection still holds a lock on one of its files, or
+ * keeps the one it takes next (`PRAGMA locking_mode = EXCLUSIVE`). What
+ * can't be told counts as held. */
+static inline int fastc_sqlite_keeps_locks(sqlite3 *db) {
+    sqlite3_stmt *list = NULL;
+    if (sqlite3_prepare_v2(db, "PRAGMA database_list", -1, &list, NULL) != SQLITE_OK) return 1;
+    int held = 0, code;
+    while (!held && (code = sqlite3_step(list)) == SQLITE_ROW) {
+        const char *name = (const char *)sqlite3_column_text(list, 1);
+        const char *file = (const char *)sqlite3_column_text(list, 2);
+        if (!file || !*file) continue; /* in memory or temporary: no file is shared */
+        /* 0 none, 1 shared (kept by an idle connection in WAL mode), more: writing. */
+        int lock = 0;
+        char *sql = name ? sqlite3_mprintf("PRAGMA \"%w\".locking_mode", name) : NULL;
+        sqlite3_stmt *mode = NULL;
+        held = !sql || sqlite3_file_control(db, name, SQLITE_FCNTL_LOCKSTATE, &lock) != SQLITE_OK || lock > 1 ||
+               sqlite3_prepare_v2(db, sql, -1, &mode, NULL) != SQLITE_OK || sqlite3_step(mode) != SQLITE_ROW ||
+               sqlite3_stricmp((const char *)sqlite3_column_text(mode, 0), "normal") != 0;
+        sqlite3_finalize(mode);
+        sqlite3_free(sql);
+    }
+    sqlite3_finalize(list);
+    return held || code != SQLITE_DONE;
+}
+
 /* In a process forked since the connection was last used, such as one of
  * std.http's workers: a transaction or a `rows` loop that was open is the
- * other process's, and so are its locks. Nothing here uses, ends or closes
+ * other process's, and so are its locks, which a connection in exclusive
+ * locking mode keeps between statements. Nothing here uses, ends or closes
  * such a connection. */
 static inline FcSqlCache *fastc_sqlite_ours(FcSqlCache *c) {
     pid_t me = getpid();
@@ -99,6 +125,7 @@ static inline FcSqlCache *fastc_sqlite_ours(FcSqlCache *c) {
     c->pid = me;
     c->foreign |= c->depth > 0 || c->cursors > 0 || !sqlite3_get_autocommit(c->db);
     for (int i = 0; i < FASTC_SQLITE_CACHE; i++) c->foreign |= c->entries[i].busy;
+    if (!c->foreign) c->foreign = fastc_sqlite_keeps_locks(c->db);
     return c;
 }
 

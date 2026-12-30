@@ -704,7 +704,7 @@ written out, each hole a name or field path whose type is `Show` and `Log`, and 
 through a type that isn't `Log` (write `id = card.id`, then `{id}`). Opaque types, records with
 `visible:` rules and types declared `without(Log)` aren't `Log`, std.http's `Request` included
 (`method = r.method`, then `{method}`); `without(Show)` stops printing too.
-`panic("…")` holes need `Log`. Lines go to stderr as JSON, or text on a terminal;
+`panic("…")` holes need `Log`, and nothing else can be named `panic`. Lines go to stderr as JSON, or text on a terminal;
 `FASTC_LOG_FORMAT=json` or `text` chooses. The default level is `info`; `FASTC_LOG=warn,billing=debug` sets it, by module too.
 Under `serve(routes, …)` each line also carries `request_id`, `trace_id` (from `traceparent` when
 valid), `span_id` and `route` (the pattern, never the path, its first 255 bytes); each request writes an `http.request`
@@ -1127,7 +1127,8 @@ on the command line and reports the errors.
 
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
 after n answers. `serve_workers(address, port, workers, setup)` serves from worker processes (0: one per
-core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open databases there, not in main.
+core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open databases there, not in main: std.postgres refuses one opened before, std.sqlite one with a
+transaction or `rows` loop open or in exclusive locking mode.
 Workers share no application state. SIGTERM or SIGINT stops them and the call returns.
 For request tasks (experimental), use `serve(l, app, max_in_flight: 64, handler_timeout_ms: 2000)`.
 The same options work on route tables, `serve_count`, `serve_workers` and `serve_workers_on`.
