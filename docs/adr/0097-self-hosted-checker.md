@@ -2048,6 +2048,32 @@ a secret is never shown. Both skip rules are gone.
   only since a case was added. The survivor skips an early return that a
   later check makes too, so it changes nothing.
 
+### 35. SH4f, tenth step: routes and guards
+
+Routes (ADR 0057), guards, CORS origins and `openapi` are checked as
+route.rs, guard.rs and api.rs do: a pattern against its handler, where
+each parameter comes from, the errors a table's routes have, the adapter
+the compiler writes, and `.through(guard)` with its 401 and 403. A route
+table in a `mut` variable is refused. The rules that skipped a module
+using std.http's route functions, and any call of `through`, are gone.
+
+- Functions imported under another name no longer skip their callers,
+  which was the last rule giving `call`.
+- `openapi(…)`'s document is written after bodies are checked, so both
+  dumps print only that one is wanted. The clash check over whole
+  tables (route_clash.rs) is such a later pass too: not ported yet.
+- Parity: `self-host-bodies.sh`, 1,527 files (129 skipped), 61,406
+  functions checked (124 skipped), identical bodies and 2,591
+  diagnostics; 25 more with the fixture std. All but one of the skipped
+  functions use SQL or transactions.
+- The script counted a function named `skip` as skipped, so the skip
+  counts before this section are too high; the functions checked and
+  the comparison itself were right.
+- The corpus gained `routes_refused.fc`.
+- Mutations: 27 in the port, 26 caught by the bodies script, two of them
+  only since a case was added. The survivor drops the report of two
+  parameters reading one header, which two different names can't do.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

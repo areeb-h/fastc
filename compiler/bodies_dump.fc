@@ -178,6 +178,7 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             "call-fn {expr(h, t, kid(h, n, 0))} {rest.join(" ")}"
         }
         XTry => "try {expr(h, t, kid(h, n, 0))}"
+        XApiDoc => "later ApiDoc"
         XCatch => {
             bind = if n.a < 0 then "-" else "{n.a}"
             handler = match n.b {
@@ -554,31 +555,11 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
     # As for one file: a function with an inferred error set that is
     # skipped takes its name out of `plain`, here in every module.
     mut plain = all_names
-    # std.http's route builders and the calls that read route tables wait
-    # for SH4f's routes step (ADR 0097 section 25).
-    if g.modules.any(m => m.path == std_path("http")) {
-        plain = plain.filter(n => not [
-            "get",
-            "post",
-            "put",
-            "patch",
-            "delete",
-            "query",
-            "files",
-            "cors",
-            "same_origin",
-            "through",
-            "flatten",
-            "mount",
-            "openapi",
-            "serve"
-        ].contains(n))
-    }
     mut skipped: [str] = []
     while true {
         skipped = []
         for f in col.fns {
-            names = base[f.module] with (plain: plain)
+            names = base[f.module] with (plain: with_aliases(col, scopes.fns[f.module], plain))
             skipped.push(fn_skip(
                 g.modules[f.module].source,
                 parsed[f.module].p,
@@ -613,6 +594,17 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
         }
     }
     graph_diags(col, all, modules, col.diags.count(), skipped, out)
+}
+
+# `plain`, and the names module functions in it are imported under.
+fn with_aliases(col: Collected, fns: {str: int}, plain: [str]) -> [str] {
+    mut out = plain
+    for (nm, i) in fns {
+        if col.fns[i].name != nm and plain.contains(col.fns[i].name) {
+            out.push(nm)
+        }
+    }
+    out
 }
 
 fn main() {

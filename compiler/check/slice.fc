@@ -134,9 +134,6 @@ export type Names(
     aliases: [str]
 )
 
-# Methods SH4c leaves to later steps: `through` (guards).
-fn later_method(nm: str) -> bool = nm == "through"
-
 # The array methods taking a function (lambda.rs's `EACH_METHODS`),
 # whose arguments may be lambdas, `it` or a function's name (SH4c's
 # third step).
@@ -157,7 +154,7 @@ fn each_method(nm: str) -> bool = [
 fn key_operation(nm: str) -> bool = nm == "get" or nm == "require" or nm == "insert" or nm == "update" or nm == "delete"
 
 fn method_ok(w: W, nm: str) -> bool {
-    if later_method(nm) or w.names.fn_fields.contains(nm) {
+    if w.names.fn_fields.contains(nm) {
         return false
     }
     not w.names.methods.contains(nm) or w.names.plain.contains(nm)

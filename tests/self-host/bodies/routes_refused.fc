@@ -1,0 +1,197 @@
+# Routes, guards, CORS and `openapi` refused (ADR 0057, ADR 0061), and
+# the sources a handler reads from that no golden program uses.
+import std.http
+import std.http.{Request, Response, Route, Header, Cookie, Bearer, AuthError, get, post, put, files, text, openapi, cors, same_origin}
+
+type Db(name: str)
+type Viewer(name: str)
+type Lost(id: int)
+type Broke(why: str)
+type Note(title: str, price: decimal[8, 2] = 0.00d)
+type Hook(run: fn(int) -> int)
+type Rule = Open | Shut(at: int)
+
+fn everything(
+    db: Db,
+    id: int,
+    slug: str,
+    n: int,
+    f: float,
+    on: bool,
+    amount: decimal[8, 2],
+    maybe: int?,
+    cost: decimal[4, 1]?,
+    many: [int],
+    words: [str],
+    x_trace: Header,
+    x_other: Header?,
+    session: Cookie,
+    old: Cookie?,
+    token: Bearer?,
+    r: Request,
+    note: Note
+) -> Note fails Lost {
+    print(db, id, slug, n, f, on, amount, maybe, cost, many, words)
+    if x_trace.value == "" or (x_other catch x_trace).value == "" {
+        fail Lost(id)
+    }
+    note
+}
+
+fn raw(db: Db, body: [byte]) -> int = body.count()
+fn plain(db: Db, body: str) {
+    print(body)
+}
+fn paged(db: Db, page: int = 1, size: decimal[4, 1] = 2.5d) -> int = page
+fn nothing() -> int = 1
+fn quiet(db: Db) -> int = 1
+fn unsent(db: Db) -> Hook = Hook(run: x => x)
+fn unread(db: Db, h: Hook) -> int = 1
+fn odd(db: Db, h: fn(int) -> int) -> int = 1
+fn wrong_path(db: Db, id: float) -> int = 1
+fn twice(db: Db, x_a: Header, body: str, x_b: Header) -> int = 1
+fn viewed(v: Viewer) -> str = v.name
+fn other(db: Db) -> int fails Broke {
+    fail Broke("no")
+}
+fn generic[T](db: T) -> int = 1
+fn denies(db: Db) fails AuthError {
+    fail Unauthorized
+}
+fn mixed(db: Db, note: Note) fails AuthError | Lost | Broke {
+    fail Forbidden(reason: "no")
+}
+
+fn sign_in(db: Db, token: Bearer, b_key: Header, a_key: Header) -> Viewer fails AuthError {
+    fail Unauthorized
+}
+fn two_cookies(db: Db, zed: Cookie, abc: Cookie) -> Viewer fails AuthError | Lost {
+    fail Lost(1)
+}
+fn never(db: Db) -> Viewer = Viewer("a")
+fn from_body(db: Db, note: Note) -> Viewer fails AuthError {
+    fail Unauthorized
+}
+fn no_state() -> Viewer fails AuthError {
+    fail Unauthorized
+}
+
+fn good() -> [Route[Db, Lost]] = [
+    put("/all/{id}/{slug}", everything),
+    http.post("/raw", raw),
+    post("/plain", plain),
+    get("/denies", denies),
+    get("/paged", paged),
+    files("/static/", "public"),
+    http.files("/other", "more")
+]
+
+fn failing() -> [Route[Db, Lost | Broke]] = [post("/mixed", mixed), get("/one", quiet)]
+
+fn guards() -> [Route[Db, Lost]] {
+    a: [Route[Viewer, Lost]] = [get("/v", viewed)]
+    b = a.through(sign_in)
+    c = http.through(a, two_cookies)
+    d: [Route[Db, Lost]] = [get("/w", viewed)].through(two_cookies)
+    e: [Route[Db, Lost]] = http.through([get("/x", viewed)], two_cookies)
+    [b, c, d, e].flatten()
+}
+
+fn patterns() -> [Route[Db, Lost]] = [
+    get("tasks", quiet),
+    get("/a{id}", quiet),
+    get("/{id}{slug}", quiet),
+    get("/{id}/{id}", everything),
+    get("/a?b", quiet),
+    get("/{id:4}", quiet),
+    get("/{1 + 1}", quiet),
+    get(quiet, quiet),
+    get("/one"),
+    get("/one", handler: quiet),
+    get("/one", nowhere),
+    get("/one", http.nowhere),
+    get("/one", x => x),
+    get("/one", generic)
+]
+
+fn handlers() -> [Route[Db, Lost]] = [
+    get("/1", nothing),
+    get("/2", unsent),
+    post("/3", unread),
+    post("/4", odd),
+    get("/{id}", wrong_path),
+    post("/6", twice),
+    get("/7", viewed),
+    get("/8", other),
+    get("/9", plain),
+    get("/{more}", quiet),
+    get("/{more}", raw)
+]
+
+fn untyped() {
+    a = [get("/1", quiet)]
+    b = [get("/2", denies)]
+    c = files("/x", "y")
+    d = [get("/3", other)]
+    print(a.count(), b.count(), c, d.count())
+}
+
+fn folders() -> [Route[Db, Lost]] = [
+    files("x", "y"),
+    files("/x*", "y"),
+    files("/x"),
+    files("/x", quiet)
+]
+
+fn bad_guards(value: fn(Db, Request) -> Viewer fails AuthError) -> [Route[Db, Lost]] {
+    a: [Route[Viewer, Lost]] = [get("/v", viewed)]
+    b = a.through(never)
+    c = a.through(quiet)
+    d = a.through(from_body)
+    e = a.through(no_state)
+    f = http.through(3, sign_in)
+    g = a.through(value)
+    h: [Route[Db, Lost]] = [get("/w", other)].through(sign_in)
+    i = a.through(missing)
+    a.through(sign_in)
+}
+
+# A local with a guard's name is the value, not the function.
+fn hidden(sign_in: fn(Db, Request) -> Viewer fails Lost) -> [Route[Db, Lost]] {
+    a: [Route[Viewer, Lost]] = [get("/v", viewed)]
+    a.through(sign_in)
+}
+
+fn browsers(x: str) -> [Route[Db, Lost]] {
+    a = good().cors(origins: ["*"], credentials: true)
+    b = good().cors(origins: ["https://a.example", "http://localhost:5173"])
+    c = good().cors(origins: [
+        "https://",
+        "ftp://a",
+        "https://a/b",
+        "https://a:",
+        "https://a:x",
+        x,
+        "https://{x}"
+    ])
+    d = http.cors(good(), [x].filter(y => y != ""))
+    mut e = good()
+    same_origin(e)
+}
+
+fn change(routes: mut [Route[Db, Lost]]) {
+    routes.truncate(0)
+}
+
+fn documents(x: str) {
+    a = openapi(good(), "Title", "2")
+    b = good().openapi(title: "T")
+    c = openapi()
+    d = openapi(3)
+    e = openapi(good(), title: x)
+    f = openapi(good(), name: "T")
+    g = openapi(good(), "a", "b", "c")
+    print(a, b, c, d, e, f, g)
+}
+
+fn main() {}

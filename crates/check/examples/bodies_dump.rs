@@ -39,9 +39,6 @@ struct Names {
     aliases: HashSet<String>,
 }
 
-/// Methods SH4c leaves to later steps: `through` (guards).
-const LATER_METHODS: [&str; 1] = ["through"];
-
 /// A table's key operations (table.rs's `KEY_OPERATIONS`), which take
 /// one type argument: `rows.get[Order](id)`.
 const KEY_OPERATIONS: [&str; 5] = ["get", "require", "insert", "update", "delete"];
@@ -51,17 +48,12 @@ const KEY_OPERATIONS: [&str; 5] = ["get", "require", "insert", "update", "delete
 /// third step).
 const EACH_METHODS: [&str; 7] = ["all", "any", "filter", "find", "map", "reduce", "sort_by"];
 
-/// std.http's route builders and the calls that read route tables wait
-/// for SH4f's routes step (ADR 0097 section 25): with std.http in the
-/// graph, a function calling one is left out as `call`.
-const ROUTE_CALLS: [&str; 14] = ["get", "post", "put", "patch", "delete", "query", "files", "cors", "same_origin", "through", "flatten", "mount", "openapi", "serve"];
-
 impl Names {
     /// Whether a call of method `name` is checked so far: any receiver's
     /// method of that name, and a function of the program called by it
     /// (UFCS), are ported.
     fn method_ok(&self, name: &str) -> bool {
-        !LATER_METHODS.contains(&name) && !self.fn_fields.contains(name) && (!self.methods.contains(name) || self.plain.contains(name))
+        !self.fn_fields.contains(name) && (!self.methods.contains(name) || self.plain.contains(name))
     }
 }
 
@@ -524,10 +516,12 @@ fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
         fn_fields.extend(names(&m.program).fn_fields);
     }
     let methods: HashSet<String> = all.iter().map(|f| f.name.clone()).collect();
+    let mut renamed: Vec<(usize, String, String)> = Vec::new();
     let mut modules: Vec<Names> = tables.iter().enumerate().map(|(i, table)| {
         let mut ctors: HashSet<String> = HashSet::from(["InvalidUtf8".to_string()]);
         let mut fns = HashSet::new();
         let mut aliases = HashSet::new();
+        let mut plain = methods.clone();
         for t in &g.modules[i].program.types {
             add_type(t, &mut ctors);
         }
@@ -542,18 +536,16 @@ fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
                 Binding::Definition(id) if id.kind == DefinitionKind::Type => add_type(&g.modules[id.module].program.types[id.index], &mut ctors),
                 // A constant is its value in place (ADR 0116).
                 Binding::Definition(id) if id.kind == DefinitionKind::Constant => {}
-                Binding::Definition(_) => {
+                Binding::Definition(id) => {
                     fns.insert(name.clone());
+                    // A function imported under another name.
+                    renamed.push((i, name.clone(), g.modules[id.module].program.fns[id.index].name.clone()));
+                    plain.insert(name.clone());
                 }
             }
         }
-        Names { plain: methods.clone(), fns, ctors, fn_fields: fn_fields.clone(), methods: methods.clone(), aliases }
+        Names { plain, fns, ctors, fn_fields: fn_fields.clone(), methods: methods.clone(), aliases }
     }).collect();
-    if g.modules.iter().any(|m| fastc_syntax::std_library::is_std(&m.path) && m.path.file_stem().and_then(|s| s.to_str()) == Some("http")) {
-        for m in &mut modules {
-            m.plain.retain(|n| !ROUTE_CALLS.contains(&n.as_str()));
-        }
-    }
     let owner: Vec<usize> = g.modules.iter().enumerate().flat_map(|(m, x)| std::iter::repeat_n(m, x.program.fns.len())).collect();
     // As for one file: a function with an inferred error set that is
     // skipped takes its name out of `plain`, here in every module.
@@ -564,6 +556,9 @@ fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
             if inferred(f) && !why.is_empty() {
                 for m in &mut modules {
                     m.plain.remove(&f.name);
+                }
+                for (m, name, _) in renamed.iter().filter(|(_, _, target)| target == &f.name) {
+                    modules[*m].plain.remove(name);
                 }
             }
         }

@@ -42,7 +42,8 @@ fi
 total=${#files[@]}
 skipped=$(grep -c '^skip' "$out/rust.txt" || true)
 checked=$(grep -c '^fn .* line ' "$out/rust.txt" || true)
-fn_skipped=$(grep -c '^fn .* skip ' "$out/rust.txt" || true)
+# The reasons end the line, which a function named `skip`'s doesn't.
+fn_skipped=$(grep -cE '^fn ([0-9]+ )?[^ ]+ skip [a-z,-]+$' "$out/rust.txt" || true)
 diags=$(grep -c '^diag' "$out/rust.txt" || true)
 if (( timing )); then
     best() {
