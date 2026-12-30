@@ -1,0 +1,4 @@
+**/target
+.git
+website
+**/node_modules

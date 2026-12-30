@@ -1,0 +1,8 @@
+#!/bin/sh
+# The C compiler as fastc calls it in the image. Programs come out as one
+# static file, small. `fastc test` checks memory too, and that checker's
+# library can't be static.
+case " $* " in
+    *" -fsanitize="*) exec gcc "$@" ;;
+esac
+exec gcc "$@" -static-pie -s -Os -fno-asynchronous-unwind-tables

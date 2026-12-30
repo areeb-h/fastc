@@ -1,0 +1,76 @@
+name: Build image
+# Publishes the image Z27 programs are built in (docker/README.md) to
+# ghcr.io, from the source of a release that is already out. Started by hand
+# on main only. Without `publish` it is a rehearsal: it builds the image,
+# builds and asks a server with it, and pushes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version of a published release, such as 0.3.3'
+        required: true
+        type: string
+      publish:
+        description: 'Push the image to ghcr.io'
+        required: false
+        default: false
+        type: boolean
+permissions:
+  contents: read
+jobs:
+  image:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/areeb-h/z27
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Take the release's source and today's recipe
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a version: $VERSION"; exit 1; }
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" --jq .draft)" = false
+          recipe=$(git rev-parse HEAD)
+          git checkout -q "refs/tags/v$VERSION"
+          git checkout -q "$recipe" -- docker bench/docker
+      - name: Build it, then a server with it
+        run: |
+          set -euo pipefail
+          docker build -f docker/Dockerfile -t "$IMAGE:$VERSION" .
+          test "$(docker run --rm "$IMAGE:$VERSION" fastc --version)" = "fastc $VERSION"
+          docker build --build-arg "Z27=$IMAGE:$VERSION" -t hello bench/docker/z27
+          docker run -d --name hello --read-only --cap-drop ALL -p 8080:8080 hello
+          sleep 2
+          test "$(curl -fsS localhost:8080/hello/Ada)" = '{"message":"Hello, Ada!"}'
+          docker stop hello
+          test "$(docker inspect hello --format '{{.State.ExitCode}}')" = 0
+      - name: Push
+        id: push
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker manifest inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "$IMAGE:$VERSION is already out, and a version never changes"; exit 1
+          fi
+          docker push "$IMAGE:$VERSION"
+          docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+          docker push "$IMAGE:latest"
+          digest=$(docker inspect "$IMAGE:$VERSION" --format '{{index .RepoDigests 0}}')
+          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: inputs.publish
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
