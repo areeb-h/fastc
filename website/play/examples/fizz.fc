@@ -1,0 +1,16 @@
+fn word(n: int) -> str = match (n % 3, n % 5) {
+    (0, 0) => "FizzBuzz"
+    (0, _) => "Fizz"
+    (_, 0) => "Buzz"
+    _ => "{n}"
+}
+
+test "fifteen is both" {
+    assert word(15) == "FizzBuzz"
+}
+
+fn main() {
+    for n in 1..=15 {
+        print(word(n))
+    }
+}

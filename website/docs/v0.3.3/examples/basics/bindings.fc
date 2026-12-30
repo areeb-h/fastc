@@ -1,0 +1,10 @@
+# Comments start with `#` and run to the end of the line.
+fn main() {
+    name = "Ada"              # a binding: its type (str) is inferred
+    year: int = 1843          # or written out
+    mut count = 0             # `mut` allows reassignment
+    count += 1
+    count = count * 10
+    _unused = 42              # a leading `_` marks a binding you don't read
+    print(name, year, count)
+}

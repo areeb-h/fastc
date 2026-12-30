@@ -1,0 +1,21 @@
+# `sealed`: only this module builds one. `literal`: a string literal makes one.
+# `opaque`: its fields can't be read outside its module, and it prints as `T(…)`.
+# `without(...)`: give up constraints such as Eq or Show.
+type Email(text: str) sealed
+
+fn email(text: str) -> Email? = if text.contains("@") then Email(text: text) else none
+
+type Tag(text: str) sealed literal
+
+type Token(value: str) opaque
+
+type Hash(hex: str) without(Eq)
+
+fn label(t: Tag) -> str = "#{t.text}"
+
+fn main() {
+    print((email("ada@example.org") catch Email(text: "?")).text)
+    print(label("docs"))              # a literal where a Tag is expected
+    print(Token(value: "s3cr3t"))     # opaque: prints as Token(…)
+    print(Hash(hex: "ab12").hex)
+}

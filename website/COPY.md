@@ -10,14 +10,26 @@ How the landing page is written, and why. Follow this when changing copy.
    and where other languages win.
 2. **People new to programming.** They need to know what this is and why
    they would want it, in plain words, with a first program they can run.
-   The "New here" section and its glossary are theirs; explain a term
+   The "New to programming?" section and its glossary are theirs; explain a term
    where it first appears (`<dfn title>`) when it can't be avoided.
 3. **People who build with AI assistants**, and the assistants themselves.
    The person needs one prompt to paste; the assistant reads `/llms.txt`
    first, then `fastc agent`. Keep that flow prominent and the files
    it names published.
 
-The hero links each audience to its section ("Where to start").
+## Name and look
+
+The language is Z27. Until 0.4.0 the command is `fastc`, files end in `.fc`
+and the repository keeps its name: say so where somebody would type one.
+Colours are cobalt, night and white; the signal orange only ever marks a
+mistake. The logo is a Z of bits whose top and bottom rows, 11011, are 27.
+Motion explains something (a mistake knocks a piece loose, three layers
+open, bars race) and stops for `prefers-reduced-motion`.
+
+The home page is `index.html`, `home.css`, `home.js` and `home-data.js`
+(made by `play/data.py`). Its editor runs the compiler's own parser and
+checker, and a small runner for the checked program, built from `play/` as
+WebAssembly. The runner refuses what it doesn't know; it never guesses.
 
 ## Rules
 
@@ -28,7 +40,7 @@ The hero links each audience to its section ("Where to start").
 | Every claim gets a number, a link or code. No "blazing", "revolutionary", "seamless". | Developers treat vague or inflated claims as unverifiable marketing; specific numbers and runnable code convert better on developer-tool pages. |
 | Show code early. | Developers look for syntax before prose. |
 | Admit where others win (Rust's JSON speed; integer loops, where Fastc checks overflow) and that this is experimental. | Honest limits make the rest believable. Hiding them breaks trust with a skeptical reader. |
-| One main action per section, visually dominant (lime button). | Fewer competing choices make the next step obvious (Hick's law; single-CTA guidance). |
+| One main action per section, visually dominant. | Fewer competing choices make the next step obvious (Hick's law; single-CTA guidance). |
 | Keep methodology, but in footnotes and expandable tables, not in the way. | Readers who check details can; everyone else keeps scanning. |
 | Never state anything we haven't measured or run. Benchmark figures come from the linked reports; code on the page must compile with the current release. | Accuracy is the whole pitch. |
 | Every figure names its date and the release whose code it measured, next to the figure. A measurement of an older release says so; it is not silently presented as current. | Speed tests aren't rerun for every release; a reader must be able to tell how old a number is. |
@@ -55,7 +67,7 @@ them, so check them before relying on any detail.
 | Say what the thing is in one sentence, then show code. | Rust ("A language empowering everyone…"), Zig ("a general-purpose programming language and toolchain…"), Go's playground on the home page | Hero heading and lead define Fastc; the editor shows a real program and its output. |
 | Show the current version and the install command on the home page. | Zig and Go link the latest release; Deno and Bun lead with a one-line install | Version in the header, badge and status line; install in three steps. |
 | Benchmarks carry their conditions and a link to the code. | Bun and Deno footnote the machine and versions and link the benchmark sources | Each chart has a source line: date, release, runs, report link. |
-| Separate a learning path from the reference. | Rust's "Get started" and the Book; Go's tour | "New here" section, glossary and first-program walkthrough; docs for the rest. |
+| Separate a learning path from the reference. | Rust's "Get started" and the Book; Go's tour | "New to programming?" section, glossary and first-program walkthrough; docs for the rest. |
 | Make accuracy easy to verify, show the real people and process, avoid errors, keep content current. | Stanford Web Credibility guidelines (Fogg, 2002) | "Built in the open" section, dated figures, status line, release pinned everywhere. |
 | Restraint: few colours, no stock imagery, no countdowns or hype words. | All six | One accent colour, code windows as the main visual, plain headings. |
 

@@ -1,0 +1,34 @@
+type Busy(tries: int)
+type Gone(id: int)
+
+# `E` stands for whatever errors `attempt` can fail with.
+fn retry[T, E](times: int, attempt: fn() -> T fails E) -> T fails E {
+    if times <= 1 {
+        return attempt()?
+    }
+    attempt() catch _ => retry(times - 1, attempt)?
+}
+
+fn flaky() -> int fails Busy {
+    fail Busy(1)
+}
+
+fn lookup(id: int) -> str fails Busy | Gone {
+    if id == 0 {
+        fail Gone(id)
+    }
+    if id > 10 {
+        fail Busy(id)
+    }
+    "item {id}"
+}
+
+fn main() {
+    print(retry(3, flaky) catch e => e.tries)
+    for id in [1, 0, 42] {
+        print(lookup(id) catch e => match e {
+            Busy(tries) => "busy {tries}"
+            Gone(missing) => "gone {missing}"
+        })
+    }
+}

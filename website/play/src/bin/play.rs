@@ -1,0 +1,1 @@
+fn main() { for f in std::env::args().skip(1) { let t = std::thread::Builder::new().stack_size(1 << 28); let g = f.clone(); println!("{}", t.spawn(move || fastc_play::play(&std::fs::read_to_string(g).unwrap(), true)).unwrap().join().unwrap_or("CRASH".into())); } }

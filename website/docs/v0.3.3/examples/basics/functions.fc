@@ -1,0 +1,23 @@
+# A block body ends with its value; `= expr` is a one-line body.
+fn area(w: int, h: int) -> int {
+    a = w * h
+    a
+}
+
+fn perimeter(w: int, h: int) -> int = 2 * (w + h)
+
+fn describe(w: int, h: int) -> str {
+    if w == h {
+        return "square"
+    }
+    "rectangle"
+}
+
+fn report(w: int, h: int) {
+    print("{describe(w, h)}: area {area(w, h)}, perimeter {perimeter(w, h)}")
+}
+
+fn main() {
+    report(3, 4)
+    report(5, 5)
+}

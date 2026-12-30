@@ -1,0 +1,22 @@
+# Single quotes make a byte, not a string.
+fn digits(s: str) -> int {
+    mut n = 0
+    for i in 0..s.byte_count() {
+        match s.byte_at(i) {
+            '0'..='9' => { n += 1 }
+            _ => {}
+        }
+    }
+    n
+}
+
+fn main() {
+    s = "héllo 42"
+    print(s.count(), s.byte_count())         # characters, UTF-8 bytes
+    print(s.bytes()[0..3])                    # `h` and the two bytes of `é`
+    print(s.byte_at(0) == 'h', '\n'.to(int), 'A'.to(int))
+    print(digits("route 66, exit 101"))
+    print("straße".upper(), "ÅSA".ascii_lower())
+    data: [byte] = [72, 105]
+    print(data.to_str() catch "not UTF-8")
+}

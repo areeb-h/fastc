@@ -2,7 +2,7 @@
 title: Fastc documentation
 description: Learn Fastc, an experimental language that reads like a script, checks types, errors and memory before it runs, and compiles through C to small native Linux programs.
 ---
-<p class="lead">Fastc is an open-source programming language. It checks your types, errors and memory before the program runs, then compiles through C to a small native Linux executable. These docs describe <strong>Fastc {VERSION}</strong>; every example on them was checked, and where output is shown, run, by that compiler when the pages were built.</p>
+<p class="lead">Z27 is the new name of Fastc; until 0.4.0 the command and these docs keep the old one. Fastc is an open-source programming language. It checks your types, errors and memory before the program runs, then compiles through C to a small native Linux executable. These docs describe <strong>Fastc {VERSION}</strong>; every example on them was checked, and where output is shown, run, by that compiler when the pages were built.</p>
 
 :::warning Experimental
 Releases are built for Linux x86-64 (and run on Windows via WSL 2); nothing is Stable yet. Each feature and std module carries the level `fastc capabilities --json` reports: **Preview** (validated; changes only through a design record with migration notes), **Experimental** (may change in any commit), or **In progress**. See [Feature status](reference/status.html).
@@ -38,7 +38,7 @@ Records, arrays, maps and loops read like a script. The types are inferred, but 
 
 <div class="cards">
 <a class="card" href="language/basics.html"><b>Language basics</b><span>Bindings, types, collections, records, sum types, errors and modules.</span></a>
-<a class="card" href="language/tests.html"><b>Tests &amp; property tests</b><span>Unit tests, table cases, and shrinking property tests with <code>--seed</code> replay.</span></a>
+<a class="card" href="language/tests.html"><b>Tests &amp; property tests</b><span>Unit tests, table cases, and property tests with <code>--seed</code> replay.</span></a>
 <a class="card" href="std/index.html"><b>Standard library</b><span>21 modules generated directly from the compiler: every function and type.</span></a>
 <a class="card" href="builtins/str.html"><b>Built-in types</b><span>Methods on strings, numbers, decimals, arrays, maps and <code>Block[T]</code>.</span></a>
 <a class="card" href="guides/recipes.html"><b>26 verified recipes</b><span>Complete starting points for APIs, ledgers, CLIs and parallel workloads.</span></a>

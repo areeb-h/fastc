@@ -1,0 +1,25 @@
+# The website's live editor: the checker and a small interpreter, as
+# WebAssembly. A workspace of its own, so building the compiler never builds it.
+[package]
+name = "fastc_play"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0 WITH Swift-exception"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fastc_syntax = { path = "../../crates/syntax" }
+fastc_check = { path = "../../crates/check" }
+
+[profile.web]
+inherits = "release"
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

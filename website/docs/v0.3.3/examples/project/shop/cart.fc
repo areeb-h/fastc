@@ -1,0 +1,12 @@
+# A module: one file. Only `export`ed names are visible to other modules.
+export const FREE_SHIPPING = 5000
+
+export type Line(item: str, cents: int, qty: int = 1)
+
+export type Cart(lines: [Line])
+
+export fn total(c: Cart) -> int = c.lines.map(l => l.cents * l.qty).sum()
+
+export fn shipping(c: Cart) -> int = if total(c) >= FREE_SHIPPING then 0 else rate()
+
+fn rate() -> int = 499

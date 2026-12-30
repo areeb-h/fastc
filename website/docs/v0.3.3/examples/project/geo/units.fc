@@ -1,0 +1,5 @@
+export fn cents_to_text(cents: int) -> str {
+    whole = cents // 100
+    part = cents % 100
+    if part < 10 then "{whole}.0{part}" else "{whole}.{part}"
+}

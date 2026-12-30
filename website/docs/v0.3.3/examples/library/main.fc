@@ -1,0 +1,47 @@
+import std.sqlite.{Db, open, one, all, run}
+import std.sql.{SqlError}
+
+# A record bound to a table: get, insert, update and delete by key.
+type Book(id: int, title: str, author: str, year: int, note: str?) table books
+
+type Row(title: str, year: int)
+type Search(text: str, after: int)
+
+# One SQL condition, written once and spliced into several queries.
+predicate matching(s: Search) {
+    ($s.text = '' OR title LIKE '%' || $s.text || '%') AND year > $s.after
+}
+
+fn count(db: Db, s: Search) -> int fails SqlError =
+    one(db, sql { SELECT count(*) FROM books WHERE @{matching(s)} })?
+
+fn find(db: Db, s: Search) -> [Row] fails SqlError =
+    all(db, sql { SELECT title, year FROM books WHERE @{matching(s)} ORDER BY year })?
+
+# Both writes happen, or neither does.
+fn lend(db: Db, id: int, reader: str) fails SqlError {
+    transaction db as tx {
+        run(tx, sql { INSERT INTO loans (book_id, reader) VALUES ($id, $reader) })?
+        tx.update[Book](id, note: "on loan to {reader}")?
+    }
+}
+
+fn main() fails SqlError {
+    db = open(":memory:")?
+    db.migrate()?                                # applies migrations/main/*.sql
+    dune = db.insert[Book](title: "Dune", author: "Herbert", year: 1965, note: none)?
+    db.insert[Book](title: "Emma", author: "Austen", year: 1815, note: none)?
+    db.insert[Book](title: "Dune Messiah", author: "Herbert", year: 1969, note: none)?
+
+    s = Search(text: "Dune", after: 1900)
+    print(count(db, s)?, find(db, s)?)
+    lend(db, dune, "ada")?
+    b = db.require[Book](dune)?
+    print(b.title, b.note catch "-")
+    missing = db.get[Book](99)?
+    if let m = missing {
+        print(m.title)
+    } else {
+        print("no book 99")
+    }
+}

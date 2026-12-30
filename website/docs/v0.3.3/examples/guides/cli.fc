@@ -1,0 +1,50 @@
+# A command-line tool: options into a record, usage on --help, errors on stderr.
+import std.process.{options, options_from, usage, OptionError}
+import std.fs.{read_text}
+
+type Options(lines: bool = false, words: bool = false, args: [str] = [])
+
+type Counts(lines: int, words: int)
+
+fn count(text: str) -> Counts = Counts(lines: text.lines().count(), words: text.words().count())
+
+fn report(o: Options, name: str, c: Counts) -> str {
+    mut parts: [str] = []
+    if o.lines or not o.words {
+        parts.push("{c.lines} lines")
+    }
+    if o.words or not o.lines {
+        parts.push("{c.words} words")
+    }
+    "{name}: {parts.join(", ")}"
+}
+
+fn main() {
+    o: Options = options() catch e {
+        if e.option == "--help" {
+            print(e.message)
+        } else {
+            eprint("wc: {e.message}")
+        }
+        return
+    }
+    for path in o.args {
+        text = read_text(path) catch e {
+            eprint("wc: {path}: {e}")
+            continue
+        }
+        print(report(o, path, count(text)))
+    }
+}
+
+test "options" {
+    o: Options = options_from(["--words", "a.txt"])?
+    assert o.words and not o.lines
+    assert o.args == ["a.txt"]
+    assert options_from[Options](["-w"]) fails
+}
+
+test "counting" {
+    assert count("one two\nthree\n") == Counts(lines: 2, words: 3)
+    assert report(Options(), "x", Counts(lines: 1, words: 2)) == "x: 1 lines, 2 words"
+}

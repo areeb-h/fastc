@@ -1,0 +1,11 @@
+# `x.f(a)` calls `f(x, a)` when f's first parameter has x's type.
+type Rect(w: float, h: float)
+
+fn area(r: Rect) -> float = r.w * r.h
+fn scale(r: Rect, k: float) -> Rect = Rect(r.w * k, r.h * k)
+
+fn main() {
+    r = Rect(w: 2.0, h: 3.0)
+    print(r.area(), area(r))
+    print(r.scale(2.0).area())
+}

@@ -1473,7 +1473,7 @@ ICONS = """<svg width="0" height="0" style="position:absolute" aria-hidden="true
 <symbol id="i-github" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
 </defs></svg>"""
 
-FAVICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E"
+FAVICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%230047ab'/%3E%3Cpath fill='%23fff' d='M3 3h4v2H3zM9 3h4v2H9zM9 5h2v2H9zM7 7h2v2H7zM5 9h2v2H5zM3 11h4v2H3zM9 11h4v2H9z'/%3E%3Cpath fill='%237fb0ff' d='M7 3h2v2H7zM7 11h2v2H7z'/%3E%3C/svg%3E"
 
 
 def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -> str:
@@ -1540,8 +1540,8 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
 <meta name="viewport" content="width=device-width,initial-scale=1">{'<meta name="robots" content="noindex">' if NEXT else ""}
 <title>{esc(title)}</title>
 <meta name="description" content="{html.escape(desc)}">
-<meta name="theme-color" content="#0a0b0a" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#fafaf7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#050d24" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta property="og:title" content="{html.escape(title)}">
 <meta property="og:description" content="{html.escape(desc)}">
 <meta property="og:type" content="article">
@@ -1558,7 +1558,7 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
 <header class="dh" id="top">
   <div class="dh-row">
     <button class="icon-btn side-btn" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation"><svg aria-hidden="true"><use href="#i-menu"/></svg></button>
-    <a class="brand" href="{root}../../index.html" aria-label="Fastc home">fastc<span>.</span></a>
+    <a class="brand" href="{root}../../index.html" aria-label="Z27 home"><span class="lk"><svg class="bt " viewBox="0 0 5 5" aria-hidden="true"><rect class="on" x="0.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="zero" x="2.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="4.060" y="0.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="1.060" width="0.88" height="0.88" rx="0.24"/><rect class="on last" x="2.060" y="2.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="3.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="0.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="1.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="zero" x="2.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="3.060" y="4.060" width="0.88" height="0.88" rx="0.24"/><rect class="on" x="4.060" y="4.060" width="0.88" height="0.88" rx="0.24"/></svg><svg class="lg" viewBox="0 0 16.5 7" aria-hidden="true"><path d="M.5 0H4.5A.5 .5 0 0 1 5 .5V2L2 5H5V6.5A.5 .5 0 0 1 4.5 7H.5A.5 .5 0 0 1 0 6.5V5L3 2H0V.5A.5 .5 0 0 1 .5 0z"/><path transform="translate(5.75)" d="M0 2.6V2.1A2.1 2.1 0 0 1 2.1 0H2.9A2.1 2.1 0 0 1 5 2.1C5 2.9 4.7 3.4 4.1 3.9L2.75 5H5V6.5A.5 .5 0 0 1 4.5 7H.5A.5 .5 0 0 1 0 6.5V5.05L2.75 2.75C3 2.5 3.1 2.35 3.1 2.2C3.1 1.95 2.9 1.8 2.6 1.8H2.45C2.1 1.8 1.95 2 1.95 2.3V2.6z"/><path transform="translate(11.5)" d="M.5 0H4.5A.5 .5 0 0 1 5 .5V2L2.95 7H.75L2.8 2H0V.5A.5 .5 0 0 1 .5 0z"/></svg></span></a>
     <a class="brand-docs" href="{root}index.html">Docs</a>
     <div class="ver" data-versions='{html.escape(versions_json)}'>
       <button class="ver-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Version {SHOWN}, change version"><span>{"main" if NEXT else "v" + VERSION}</span><svg aria-hidden="true"><use href="#i-chev"/></svg></button>
@@ -1701,7 +1701,7 @@ def redirect_html(target: str, title: str) -> str:
 <link rel="canonical" href="{SITE}{target}">
 <meta name="robots" content="noindex">
 <script>location.replace({json.dumps(target)}+location.hash)</script>
-<style>body{{font:16px/1.6 system-ui,sans-serif;background:#0a0b0a;color:#eef1ea;display:grid;place-items:center;min-height:100vh;margin:0}}a{{color:#c9f77a}}@media (prefers-color-scheme:light){{body{{background:#fafaf7;color:#151913}}a{{color:#3d5e0f}}}}</style>
+<style>body{{font:16px/1.6 system-ui,sans-serif;background:#050d24;color:#eef3ff;display:grid;place-items:center;min-height:100vh;margin:0}}a{{color:#8db8ff}}@media (prefers-color-scheme:light){{body{{background:#ffffff;color:#08122f}}a{{color:#0047ab}}}}</style>
 </head>
 <body><p>Opening the documentation for Fastc {VERSION}: <a href="{target}">continue</a>.</p></body>
 </html>

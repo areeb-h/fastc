@@ -1,0 +1,28 @@
+import std.sqlite.{Db, open, exec, one, maybe, all, run, last_id}
+import std.sql.{SqlError}
+
+type Task(id: int, title: str, done: bool)
+
+fn add(db: Db, title: str) -> int fails SqlError {
+    run(db, sql { INSERT INTO tasks (title, done) VALUES ($title, 0) })?
+    last_id(db)
+}
+
+fn main() fails SqlError {
+    db = open(":memory:")?
+    exec(db, "CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL)")?
+    milk = add(db, "buy milk")?
+    add(db, "write docs")?
+    changed = run(db, sql { UPDATE tasks SET done = 1 WHERE id = $milk })?
+    print("changed", changed)
+
+    open_count: int = one(db, sql { SELECT count(*) FROM tasks WHERE done = 0 })?
+    first: Task = one(db, sql { SELECT id, title, done FROM tasks WHERE id = $milk })?
+    later: Task? = maybe(db, sql { SELECT id, title, done FROM tasks WHERE id = 99 })?
+    tasks: [Task] = all(db, sql { SELECT id, title, done FROM tasks ORDER BY id })?
+    print(open_count, first, later catch first, tasks.count())
+
+    for t in db.rows[Task](sql { SELECT id, title, done FROM tasks })? {   # one row at a time
+        print(t.id, t.title, t.done)
+    }
+}

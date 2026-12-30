@@ -1,0 +1,24 @@
+# docs: run | The same results as the sequential code, at any thread count.
+import std.par
+
+type Stats(count: int, total: int)
+
+fn steps(n: int) -> int {
+    mut k = n
+    mut s = 0
+    while k > 1 {
+        k = if k % 2 == 0 then k // 2 else 3 * k + 1
+        s += 1
+    }
+    return s
+}
+
+fn main() {
+    xs = par.tabulate(10000, i => i + 1)
+    lengths = par.map(xs, steps)
+    print(lengths[26], par.sum(lengths), lengths == xs.map(steps))
+    limit = 100
+    stats = par.map_reduce(lengths, Stats(count: 0, total: 0), s => Stats(count: if s > limit then 1 else 0, total: s), (a, b) => Stats(count: a.count + b.count, total: a.total + b.total))
+    print(stats)
+    print(par.reduce([1.5, 2.5, 3.0], 0.0, (a, b) => a + b))
+}

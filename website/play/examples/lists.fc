@@ -1,0 +1,20 @@
+type Sale(shop: str, cents: int)
+
+fn main() {
+    sales = [
+        Sale("North", 1200),
+        Sale("South", 800),
+        Sale("North", 450),
+    ]
+    north = sales.filter(it.shop == "North")
+    print("North:", north.map(it.cents).sum())
+
+    mut totals: {str: int} = {}
+    for s in sales {
+        so_far = totals.get(s.shop) catch 0
+        totals[s.shop] = so_far + s.cents
+    }
+    for (shop, cents) in totals.pairs() {
+        print("{shop:<8}{cents:>6}")
+    }
+}

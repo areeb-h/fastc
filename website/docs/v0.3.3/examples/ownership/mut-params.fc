@@ -1,0 +1,15 @@
+type Parser(pos: int, nodes: [int])
+
+# `p: mut Parser` is the caller's variable, changed in place.
+fn add(p: mut Parser, node: int) -> int {
+    p.nodes.push(node)
+    p.pos += 1
+    p.nodes.count() - 1
+}
+
+fn main() {
+    mut p = Parser(0, [])
+    add(p, 7)
+    last = p.add(9)
+    print(p.pos, p.nodes, last)
+}

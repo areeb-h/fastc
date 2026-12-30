@@ -90,7 +90,7 @@
       ]
     },
     {
-      "source": "/(site.css|site.js)",
+      "source": "/(site.css|site.js|home.css|home.js|home-data.js|brand.js|fastc-play.wasm)",
       "headers": [
         {
           "key": "Cache-Control",
@@ -103,7 +103,7 @@
       ]
     },
     {
-      "source": "/site.:hash([0-9a-f]{12}).:ext(css|js)",
+      "source": "/:name(site|home|home-data|brand|fastc-play).:hash([0-9a-f]{12}).:ext(css|js|wasm)",
       "headers": [
         {
           "key": "Cache-Control",

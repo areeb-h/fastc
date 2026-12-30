@@ -1,0 +1,11 @@
+fn main() {
+    price: decimal[18, 2] = 149.95d
+    exact = price * 0.075d
+    tax = exact.round(scale: 2, mode: HalfEven)
+    print("tax {tax}")
+    print("together {price + tax}")
+
+    each = 100.00d.div(3, scale: 2, mode: Down)
+    print("three people pay {each}")
+    print("{100.00d - each * 3} is left over")
+}

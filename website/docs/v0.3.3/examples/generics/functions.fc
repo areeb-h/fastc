@@ -1,0 +1,21 @@
+fn largest[T: Ordered](xs: [T]) -> T? {
+    mut best = xs.first()?
+    for x in xs {
+        if x > best {
+            best = x
+        }
+    }
+    best
+}
+
+fn first[T](xs: [T]) -> T? = if xs.count() == 0 then none else xs[0]
+
+fn count_of[T: Eq](xs: [T], v: T) -> int = xs.filter(x => x == v).count()
+
+fn describe[T: Show](items: [T]) -> str = "{items.count()} items, first {items[0]}"
+
+fn main() {
+    print(largest([3, 9, 2]) catch 0, largest(["pear", "apple"]) catch "")
+    print(first[int]([]) catch -1)               # name a type argument when nothing else says it
+    print(count_of(["a", "b", "a"], "a"), describe([1.5, 2.5]))
+}

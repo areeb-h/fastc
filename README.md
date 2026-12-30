@@ -1,8 +1,10 @@
 <div align="center">
 
-# Fastc
+# Z27
 
-**Write it like a script. Ship it as a native program.**
+**Native performance. Correctness by design.**
+
+*Z27 is the new name of Fastc. Until 0.4.0 the command (`fastc`), the files (`.fc`) and the repository keep the old one.*
 
 An open-source, statically typed programming language that compiles through C to small native executables — with automatic ownership (no tracing garbage collector), exact fixed-point decimals, compiler-enforced secret zeroization, and offline tooling built for humans and AI coding assistants.
 
@@ -10,7 +12,7 @@ An open-source, statically typed programming language that compiles through C to
 
 [![Distribution](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml/badge.svg?branch=main)](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml)
 [![Security Gate](https://github.com/areeb-h/fastc/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/areeb-h/fastc/actions/workflows/security.yml)
-![Release: v0.3.1](https://img.shields.io/badge/release-v0.3.1-c9f77a)
+![Release: v0.3.3](https://img.shields.io/badge/release-v0.3.3-0047ab)
 ![Status: experimental](https://img.shields.io/badge/status-experimental-orange)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
@@ -42,7 +44,7 @@ fn main() {
 
 Output: `checking: 1339.50` then `payroll: -410.25`.
 
-- **Readable & checked:** type inference, records, sum types, exhaustive `match`, typed failures (`fails` / `fail` / `catch`), generics, interfaces, and inline unit + shrinking property tests.
+- **Readable & checked:** type inference, records, sum types, exhaustive `match`, typed failures (`fails` / `fail` / `catch`), generics, interfaces, and inline unit and property tests.
 - **Safe, exact math:** checked integer overflow, strict IEEE 754 floats (`-ffp-contract=off`), and exact fixed-point `decimal[P, S]` (1–38 digits) with compile-time precision widening and explicit rounding modes (`HalfEven`, `Down`, `Up`, …).
 - **Security by construction:** `Secret[T]` prevents accidental printing, logging, JSON encoding, or `==` comparisons and zeroes stack and heap memory on drop, resize, error propagation, `region` exit, and cancellation via an un-eliminable barrier.
 - **Small native binaries, zero GC pauses:** compiles through GCC or Clang with no language VM or tracing garbage collector (`23 KiB` Hello World, `201 KiB` stripped HTTP server).
@@ -74,15 +76,15 @@ Go and Python run a background garbage collector because arbitrary mutable point
 
 ## Get started
 
-**[Download v0.3.1](https://github.com/areeb-h/fastc/releases/tag/v0.3.1)** · Linux x86-64 (Ubuntu 24.04) · Windows via WSL 2
+**[Download v0.3.3](https://github.com/areeb-h/fastc/releases/tag/v0.3.3)** · Linux x86-64 (Ubuntu 24.04) · Windows via WSL 2
 
 Requires GCC or Clang (`gcc --version`).
 
 ### Linux x86-64
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/scripts/install.sh &&
-  FASTC_VERSION=v0.3.1 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/scripts/install.sh &&
+  FASTC_VERSION=v0.3.3 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --version
 ```
@@ -105,7 +107,7 @@ Then open **Ubuntu 24.04**, install `gcc` if needed (`sudo apt-get update && sud
 Each release attaches `fastc-language.vsix` (syntax highlighting, snippets, check-on-save diagnostics, formatting, Run/Check commands) with its `.sha256` digest. Run this in Linux — or inside your WSL 2 terminal (which installs straight onto VS Code's WSL side):
 
 ```sh
-base="https://github.com/areeb-h/fastc/releases/download/v0.3.1"
+base="https://github.com/areeb-h/fastc/releases/download/v0.3.3"
 curl -fLsS --proto '=https' -O "$base/fastc-language.vsix" -O "$base/fastc-language.vsix.sha256"
 d=$(cut -d' ' -f1 fastc-language.vsix.sha256)
 [ "$(sha256sum fastc-language.vsix | cut -d' ' -f1)" = "$d" ] && code --install-extension fastc-language.vsix
@@ -127,13 +129,13 @@ fastc run main.fc               # compile & run
 fastc build main.fc -o hello    # produce a standalone native executable
 ```
 
-[Building the compiler from source](docs/implementation-history.md) · [Full installation guide](https://fastc-native-lab.vercel.app/docs/latest/getting-started/install.html)
+[Building the compiler from source](docs/implementation-history.md) · [Full installation guide](https://fastc-native-lab.vercel.app/docs/v0.3.3/getting-started/install.html)
 
 ---
 
 ## Small by design
 
-| Metric | Measured (`v0.3.1`) |
+| Metric | Measured (`v0.3.1`; 0.3.2 and 0.3.3 are security releases) |
 | --- | ---: |
 | Compiler download (`.tar.gz`) | 4.63 MB |
 | Installed compiler | 11.37 MB |

@@ -1,0 +1,24 @@
+type Bad = Short(by: int) | Nothing
+
+fn pay(has: int, n: int) -> int fails Bad {
+    match n {
+        0 => fail Nothing
+        _ if n > has => fail Short(n - has)
+        _ => has - n
+    }
+}
+
+fn why(f: Bad) -> str = match f {
+    Short(by) => "{by} cents short"
+    Nothing => "nothing to pay"
+}
+
+fn receipt(has: int, n: int) -> str {
+    left = pay(has, n) catch f => return why(f)
+    "{left} cents left"
+}
+
+fn main() {
+    print(receipt(5_000, 1_200))
+    print(receipt(5_000, 6_200))
+}

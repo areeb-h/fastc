@@ -1,0 +1,34 @@
+type ParseError = Empty | NotANumber(text: str) | TooBig(value: int)
+
+fn parse_qty(text: str) -> int fails ParseError {
+    t = text.trim()
+    if t == "" {
+        fail Empty
+    }
+    n = t.to_int() catch fail NotANumber(text: t)   # turn a failure into our error
+    if n > 1000 {
+        fail TooBig(value: n)
+    }
+    n
+}
+
+fn total(texts: [str]) -> int fails ParseError {
+    mut sum = 0
+    for t in texts {
+        sum += parse_qty(t)?                         # `?` passes the error on
+    }
+    sum
+}
+
+fn main() {
+    print(total(["1", " 2 ", "3"]) catch -1)         # a fallback value
+    print(total(["1", "two"]) catch e => match e {   # a handler that sees the error
+        Empty => -2
+        NotANumber(text) => {
+            print("not a number: {text}")
+            -3
+        }
+        TooBig(_) => -4
+    })
+    print(parse_qty("5000") catch _ => 0)
+}

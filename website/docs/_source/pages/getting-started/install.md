@@ -9,8 +9,8 @@ Fastc ships as one executable, `fastc`, for **Linux x86-64** (including **Window
 The script downloads the release archive and its checksum from GitHub, compares them, and puts `fastc` in `~/.local/bin`:
 
 ```sh
-$ curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.1/scripts/install.sh
-$ FASTC_VERSION=v0.3.1 sh install.sh
+$ curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/scripts/install.sh
+$ FASTC_VERSION=v0.3.3 sh install.sh
 $ export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -18,7 +18,7 @@ The `export` line lasts for the current shell only. If `~/.local/bin` isn't on y
 
 What the script does, read from [`scripts/install.sh`](https://github.com/areeb-h/fastc/blob/main/scripts/install.sh):
 
-- It refuses any platform but Linux x86-64, and any `FASTC_VERSION` that isn't a release tag such as `v0.3.1`.
+- It refuses any platform but Linux x86-64, and any `FASTC_VERSION` that isn't a release tag such as `v0.3.3`.
 - It downloads `fastc-linux-x86_64.tar.gz` and its `.sha256`, and stops if the digest doesn't match.
 - With `FASTC_VERIFY=attestation`, it also checks the build's GitHub attestation (releases after v0.2.7), which needs the GitHub CLI 2.49 or newer, signed in.
 - `FASTC_BIN_DIR` installs somewhere other than `~/.local/bin`.
@@ -39,7 +39,7 @@ Inside your Ubuntu WSL terminal, make sure GCC is installed (`sudo apt update &&
 Each release attaches the packaged VS Code extension (`fastc-language.vsix`) and its `.sha256` checksum (plus a GitHub build attestation). To download, verify its checksum, and install it:
 
 ```sh
-$ base="https://github.com/areeb-h/fastc/releases/download/v0.3.1"
+$ base="https://github.com/areeb-h/fastc/releases/download/v0.3.3"
 $ curl -fLsS --proto '=https' -O "$base/fastc-language.vsix" -O "$base/fastc-language.vsix.sha256"
 $ d=$(cut -d' ' -f1 fastc-language.vsix.sha256)
 $ [ "$(sha256sum fastc-language.vsix | cut -d' ' -f1)" = "$d" ] && code --install-extension fastc-language.vsix
@@ -49,13 +49,13 @@ From WSL, `code --install-extension` installs the extension on VS Code's WSL sid
 
 ## Or download the archive yourself
 
-Get `fastc-linux-x86_64.tar.gz` from the [v0.3.1 release](https://github.com/areeb-h/fastc/releases/tag/v0.3.1), check it against the `.sha256` beside it, and put the `fastc` inside anywhere on your `PATH`.
+Get `fastc-linux-x86_64.tar.gz` from the [v0.3.3 release](https://github.com/areeb-h/fastc/releases/tag/v0.3.3), check it against the `.sha256` beside it, and put the `fastc` inside anywhere on your `PATH`.
 
 ## Check the installation
 
 ```sh
 $ fastc --version
-fastc 0.3.1
+fastc 0.3.3
 $ fastc doctor
 ```
 

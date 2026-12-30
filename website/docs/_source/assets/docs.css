@@ -1,56 +1,58 @@
+@font-face{font-family:"Host Grotesk";font-weight:400 600;font-display:swap;src:url(/fonts/host-grotesk.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:400 500;font-display:swap;src:url(/fonts/jetbrains-mono.woff2) format("woff2")}
 /* Fastc documentation. Colours are the main site's tokens (website/site.css):
  * the page follows the reader's light or dark setting, or the theme button's
  * choice ([data-theme]); code stays dark in both, as on the home page.
  * Text tokens meet WCAG AA (4.5:1) on --bg and --surface in both themes. */
 :root{
   color-scheme:dark;
-  --bg:#0a0b0a;--surface:#111311;--raised:#171a17;--code:#0c0e0c;
+  --bg:#050d24;--surface:#0c183a;--raised:#13214a;--code:#061233;
   --o:255 255 255;
   --tint-1:rgb(var(--o)/.025);--tint-2:rgb(var(--o)/.045);--tint-3:rgb(var(--o)/.07);
   --line:rgb(var(--o)/.08);--line-strong:rgb(var(--o)/.14);--line-hover:rgb(var(--o)/.24);
-  --ink:#eef1ea;--muted:#a7aea3;--faint:#8b9288;
-  --accent:#c9f77a;--accent-text:#c9f77a;--accent-ink:#141b0a;--accent-dim:rgb(201 247 122/.09);--accent-line:rgb(201 247 122/.3);
+  --ink:#eef3ff;--muted:#a9b7da;--faint:#8b9bc6;
+  --accent:#8db8ff;--accent-text:#8db8ff;--accent-ink:#061233;--accent-dim:rgb(141 184 255/.09);--accent-line:rgb(141 184 255/.3);
   --err:#f6a99f;--err-line:rgb(240 138 126/.3);--err-dim:rgb(240 138 126/.08);
   --info:#9fd3e3;--info-line:rgb(140 200 217/.3);--info-dim:rgb(140 200 217/.07);
   --warn:#e8c37c;--warn-line:rgb(232 195 124/.32);--warn-dim:rgb(232 195 124/.08);
   --purple:#d3b4e6;--purple-line:rgb(198 161 217/.32);--purple-dim:rgb(198 161 217/.08);
-  --head-bg:rgb(10 11 10/.97);
+  --head-bg:rgb(5 13 36/.97);
   --shadow:0 24px 60px -24px rgb(0 0 0/.85);
-  --sans:"Inter var","Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --sans:"Host Grotesk",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
   --head-h:60px;--side-w:272px;--toc-w:232px;
 }
 @media (prefers-color-scheme:light){:root:not([data-theme=dark]){
   color-scheme:light;
-  --bg:#fafaf7;--surface:#ffffff;--raised:#f4f5f0;
-  --o:22 26 20;
+  --bg:#ffffff;--surface:#ffffff;--raised:#eef3fd;
+  --o:8 18 47;
   --line:rgb(var(--o)/.1);--line-strong:rgb(var(--o)/.17);--line-hover:rgb(var(--o)/.3);
-  --ink:#151913;--muted:#454d42;--faint:#5a6257;
-  --accent-text:#3d5e0f;--accent-dim:rgb(101 163 13/.1);--accent-line:rgb(77 124 15/.38);
+  --ink:#08122f;--muted:#46527a;--faint:#58658a;
+  --accent:#0047ab;--accent-ink:#ffffff;--accent-text:#0047ab;--accent-dim:rgb(0 71 171/.1);--accent-line:rgb(0 71 171/.38);
   --err:#a3291b;--err-line:rgb(163 41 27/.32);--err-dim:rgb(163 41 27/.06);
   --info:#1f5f75;--info-line:rgb(31 95 117/.3);--info-dim:rgb(31 95 117/.06);
   --warn:#7a5409;--warn-line:rgb(122 84 9/.32);--warn-dim:rgb(122 84 9/.07);
   --purple:#6b3d87;--purple-line:rgb(107 61 135/.3);--purple-dim:rgb(107 61 135/.06);
-  --head-bg:rgb(250 250 247/.97);
-  --shadow:0 18px 40px -22px rgb(20 30 10/.35);
+  --head-bg:rgb(255 255 255/.97);
+  --shadow:0 18px 40px -22px rgb(5 13 36/.35);
 }}
 :root[data-theme=light]{
   color-scheme:light;
-  --bg:#fafaf7;--surface:#ffffff;--raised:#f4f5f0;
-  --o:22 26 20;
+  --bg:#ffffff;--surface:#ffffff;--raised:#eef3fd;
+  --o:8 18 47;
   --line:rgb(var(--o)/.1);--line-strong:rgb(var(--o)/.17);--line-hover:rgb(var(--o)/.3);
-  --ink:#151913;--muted:#454d42;--faint:#5a6257;
-  --accent-text:#3d5e0f;--accent-dim:rgb(101 163 13/.1);--accent-line:rgb(77 124 15/.38);
+  --ink:#08122f;--muted:#46527a;--faint:#58658a;
+  --accent:#0047ab;--accent-ink:#ffffff;--accent-text:#0047ab;--accent-dim:rgb(0 71 171/.1);--accent-line:rgb(0 71 171/.38);
   --err:#a3291b;--err-line:rgb(163 41 27/.32);--err-dim:rgb(163 41 27/.06);
   --info:#1f5f75;--info-line:rgb(31 95 117/.3);--info-dim:rgb(31 95 117/.06);
   --warn:#7a5409;--warn-line:rgb(122 84 9/.32);--warn-dim:rgb(122 84 9/.07);
   --purple:#6b3d87;--purple-line:rgb(107 61 135/.3);--purple-dim:rgb(107 61 135/.06);
-  --head-bg:rgb(250 250 247/.97);
-  --shadow:0 18px 40px -22px rgb(20 30 10/.35);
+  --head-bg:rgb(255 255 255/.97);
+  --shadow:0 18px 40px -22px rgb(5 13 36/.35);
 }
 /* Code is a dark island in both themes. */
 .code,pre.sig,code.hl{
-  --c-bg:#0c0e0c;--c-head:#111311;--c-line:rgb(255 255 255/.08);--c-ink:#e6eae2;--c-faint:#8d948a;
+  --c-bg:#061233;--c-head:#0c183a;--c-line:rgb(255 255 255/.08);--c-ink:#dfe7ff;--c-faint:#9fb1e2;
 }
 
 *{box-sizing:border-box}
@@ -202,12 +204,12 @@ td code,th code{white-space:nowrap}
 .example .code+.code{border-top:0}
 .code-head{display:flex;align-items:center;gap:10px;min-height:38px;padding:0 8px 0 14px;background:var(--c-head);border-bottom:1px solid var(--c-line);font:12px var(--mono);color:var(--c-faint)}
 .code-title{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.verified{display:inline-flex;align-items:center;gap:5px;font:500 11px var(--sans);color:#a9d95a;letter-spacing:.02em}
+.verified{display:inline-flex;align-items:center;gap:5px;font:500 11px var(--sans);color:transparent;letter-spacing:.02em}
 .verified::before{content:"✓";font-weight:700}
 .code-head .dl,.code-head .copy{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 9px;border-radius:7px;border:1px solid transparent;background:none;color:var(--c-faint);font:500 12px var(--sans);cursor:pointer;text-decoration:none}
 .code-head .dl:hover,.code-head .copy:hover{color:var(--c-ink);background:rgb(255 255 255/.06);border-color:var(--c-line)}
 .code-head .copy svg{width:13px;height:13px}
-.code-head .copy.done{color:#c9f77a}
+.code-head .copy.done{color:#8db8ff}
 .code pre,pre.sig{margin:0;padding:15px 16px;overflow-x:auto;font:13.5px/1.62 var(--mono);tab-size:4;color:var(--c-ink);background:var(--c-bg)}
 .code pre code,pre.sig code{font:inherit;background:none;border:0;padding:0;color:inherit}
 .code.out pre{color:#cfd5ca}
@@ -216,7 +218,7 @@ td code,th code{white-space:nowrap}
 .code .prompt{color:#7e857b;user-select:none}
 pre.sig{border:1px solid var(--c-line);border-radius:10px;margin:0 0 12px;white-space:pre-wrap;word-break:break-word}
 /* token colours (dark island) */
-.kw{color:#c9f77a}
+.kw{color:#8db8ff}
 .ty{color:#8cc8d9}
 .str{color:#e8c37c}
 .esc,.interp{color:#f0a37a}
@@ -314,7 +316,7 @@ details.recipe-src[open] summary{margin-bottom:8px}
 .search-results .r-p{color:var(--faint);font-size:12.5px}
 .search-results .r-k{font:11px var(--mono);color:var(--faint);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
 .search-results .r-x{display:block;font-size:13.5px;line-height:1.5;margin-top:3px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.search-results mark{background:rgb(201 247 122/.22);color:var(--ink);border-radius:3px;padding:0 1px}
+.search-results mark{background:rgb(141 184 255/.22);color:var(--ink);border-radius:3px;padding:0 1px}
 .search-results .r-sig{font:12.5px var(--mono);color:var(--muted)}
 .search-empty{padding:26px 14px;text-align:center;color:var(--faint);font-size:14px}
 .search-group{font:600 11px var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:10px 12px 4px}
@@ -366,3 +368,7 @@ code,pre,kbd,.sig,pre code{font-variant-ligatures:none!important;font-feature-se
 .design-notes{margin:36px 0 0;padding-top:14px;border-top:1px solid var(--line);font-size:.86rem;color:var(--muted)}
 .design-notes a{color:inherit}
 .api-note{font-size:.82rem;color:var(--muted);margin:6px 0 0}
+
+/* The mark: a Z of bits, whose top and bottom rows are 27 in binary. */
+.lk{display:inline-flex;align-items:center;gap:10px}.bt{width:30px;height:30px}.lg{width:auto;height:19px}
+.lg path{fill:light-dark(#08122f,#fff)}.bt .on{fill:light-dark(#0047ab,#eef4ff)}.bt .zero{fill:light-dark(#7fb0ff,#4b86ea)}

@@ -1,0 +1,33 @@
+import std.http.{get, handle, problem}
+import std.http.{Request, Response, Route}
+
+type Book(id: int, title: str)
+type Gone(id: int)
+
+fn show(all: [Book], id: int) -> Book fails Gone =
+    all.find(it.id == id) catch fail Gone(id)
+
+fn routes() -> [Route[[Book], Gone]] = [
+    get("/books/{id}", show)
+]
+
+fn sorry(e: Gone) -> Response =
+    problem(404, "no book {e.id}")
+
+fn ask(path: str) -> Response {
+    shelf = [Book(1, "Dune"), Book(2, "Emma")]
+    asked = Request("GET", path, "", [], [])
+    handle(routes(), shelf, sorry, asked)
+}
+
+test "a book we have" {
+    assert ask("/books/2").status == 200
+}
+
+test "a book we don't have" {
+    assert ask("/books/9").status == 404
+}
+
+fn main() {
+    print(ask("/books/2").body.to_str() catch "")
+}

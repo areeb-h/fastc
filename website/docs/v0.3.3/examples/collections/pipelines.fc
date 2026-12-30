@@ -1,0 +1,22 @@
+type Order(id: int, item: str, qty: int, price: float)
+
+fn main() {
+    orders = [
+        Order(1, "pen", 3, 1.5),
+        Order(2, "ink", 1, 12.0),
+        Order(3, "pad", 10, 2.25),
+        Order(4, "pen", 2, 1.5)
+    ]
+    # `it` is the element; or name it: `o => …`
+    big = orders.filter(it.qty >= 3).map(it.item)
+    print(big)
+    revenue = orders.map(o => o.qty.to_float() * o.price).sum()
+    print(revenue)
+    print(orders.any(it.price > 10.0), orders.all(it.qty > 0))
+    print((orders.find(it.item == "ink") catch orders[0]).id)
+    print(orders.map(it.qty).reduce(0, (acc, q) => acc + q))
+    for (i, o) in orders.take(2).enumerate() {
+        print(i, o.item)
+    }
+    print([1, 2, 3, 4, 5].filter(x => x > 2).map(x => x * 2).reduce(0, (acc, x) => acc + x))
+}

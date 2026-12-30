@@ -1,0 +1,15 @@
+# Shares `total` cents between `people`, the first ones taking the cents left over.
+fn split(total: int, people: int) -> [int] {
+    mut shares: [int] = []
+    for i in 0..people {
+        shares.push(total // people + (if i < total % people then 1 else 0))
+    }
+    shares
+}
+
+test "no cent is lost" (total: int, people: byte) {
+    if total < 0 or people == 0 {
+        return
+    }
+    assert split(total, people.to(int)).sum() == total
+}

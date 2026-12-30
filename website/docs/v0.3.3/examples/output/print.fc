@@ -1,0 +1,7 @@
+fn main() {
+    print("results go to stdout")
+    print(1, 2.5, true, [1, 2], {"a": 1}, (1, "x"))   # arguments separated by spaces
+    eprint("messages for a person go to stderr")
+    x = 42
+    print("interpolated: {x}, {x * 2}")
+}
