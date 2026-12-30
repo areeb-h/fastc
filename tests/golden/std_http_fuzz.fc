@@ -8,7 +8,8 @@ extern "stdlib.h" {
     fn getenv(name: cstr) -> cstr?
 }
 
-# 3,000 rounds, or ROUNDS of them: bench/http/exit.sh runs 200,000 (ADR 0068).
+# 3,000 rounds, or ROUNDS of them: bench/http/exit.sh runs 200,000 (ADR 0068),
+# and the nightly workflow millions, from a SEED of its own.
 fn rounds() -> int {
     if let raw = getenv("ROUNDS") {
         return (raw.to_str() catch "").to_int() catch 3000
@@ -16,7 +17,17 @@ fn rounds() -> int {
     3000
 }
 
+fn seed() -> int {
+    if let raw = getenv("SEED") {
+        return (raw.to_str() catch "").to_int() catch 7
+    }
+    7
+}
+
 fn next(x: int) -> int = (x * 1103515245 + 12345) % 2147483648
+
+# The high bits of `x`: the low ones of `next` repeat every few steps.
+fn high(x: int) -> int = x // 128
 
 # One random edit of `data`, chosen by `r`.
 fn mutate(data: [byte], r: int) -> [byte] {
@@ -59,7 +70,7 @@ fn main() {
         "PUT /todos/1 HTTP/1.0\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nokGET / HTTP/1.1\r\nHost: x\r\n\r\n",
         "\r\nDELETE /todos/1 HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
     ]
-    mut r = 7
+    mut r = seed() % 2147483648
     mut complete = 0
     mut incomplete = 0
     mut invalid: {int: int} = {}
@@ -68,9 +79,9 @@ fn main() {
         r = next(r)
         mut data = seeds[round % seeds.count()].bytes()
         # Several edits stacked on one another reach deeper states.
-        for _ in 0..1 + r % 4 {
+        for _ in 0..1 + high(r) % 4 {
             r = next(r)
-            data = mutate(data, r)
+            data = mutate(data, high(r))
         }
         match parse(data) {
             Complete(request, used) => {

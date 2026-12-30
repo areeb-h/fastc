@@ -67,7 +67,7 @@ static void run_failing(Failing f, i64 n, i64 cutoff, int want_kind, i64 want_at
 }
 
 /* Which thread ran each element, and the smallest piece but the last. */
-typedef struct { pthread_t *owner; i64 n; atomic_llong smallest; } Owners;
+typedef struct { pthread_t *owner; i64 n; _Atomic i64 smallest; } Owners;
 
 static void owners(void *env, const FcParPiece *p) {
     Owners *e = env;

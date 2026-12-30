@@ -150,6 +150,10 @@ pub struct EmitOptions {
     /// The research flag lowering every function as resumable (ADR 0107
     /// section 10); off for every build.
     pub force_resumable: ForceResumable,
+    /// The research flag treating every record, sum, tuple, optional and
+    /// error set as if it held a `Secret`, so the code that wipes them
+    /// runs on every program; off for every build.
+    pub force_secret: bool,
 }
 
 /// The headers and std shims, after the project's std.log defaults when
@@ -648,6 +652,8 @@ struct Gen<'a> {
     /// unwinding frees them.
     pending_blocks: Vec<(String, String)>,
     force: ForceResumable,
+    /// Every compound value is wiped as a secret (`EmitOptions::force_secret`).
+    force_secret: bool,
     /// Function value types whose values hold their entry function, by
     /// type: the entries (`dispatch`).
     entry_types: HashMap<usize, Vec<usize>>,
@@ -760,6 +766,7 @@ impl<'a> Gen<'a> {
             owned_blocks: HashMap::new(),
             pending_blocks: Vec::new(),
             force: options.force_resumable,
+            force_secret: options.force_secret,
             par_defs: String::new(),
             par_count: 0,
             workers: Vec::new(),
