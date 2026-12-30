@@ -138,6 +138,18 @@ d=$(cut -d' ' -f1 fastc-language.vsix.sha256)
 
 macOS and Windows without WSL aren't supported yet. [Full installation guide](https://z27.dev/docs/v0.3.3/getting-started/install.html) · [Build it from source](docs/implementation-history.md)
 
+## Ship it in Docker
+
+A server is one program, so its image needs nothing else. The same JSON server, each in an empty image:
+
+| | Image to download | Memory after 3,000 requests |
+| --- | ---: | ---: |
+| **Z27** | **193 kB** | 1.5 MiB |
+| **Rust**, axum, built for size | 442 kB | **1.1 MiB** |
+| **Go**, net/http | 2.86 MB | 6.9 MiB |
+
+With SQLite built in, a Z27 to-do API is 1.56 MB. [The Dockerfile, step by step](https://z27.dev/docs/v0.3.3/guides/docker.html) · [How this was measured](bench/docker/README.md)
+
 ## Give it to your AI assistant
 
 Models have seen little of a new language, so the compiler teaches them: a one-page guide, 26 tested programs to start from, and errors that say how to fix the mistake. Paste this:
@@ -162,6 +174,8 @@ then run `fastc test app.fc` and `fastc run app.fc`.
 | Small web services you can redo | Exact decimals and secrets | A package registry |
 
 If you need these today, choose another language: **Rust** for a settled language and the fastest JSON, **Go** for its libraries and cloud tools, **Python** for data science.
+
+**How secure is it?** Safer by design than C, and not proven enough for anything important. Nobody outside the project has audited it; the reviews so far were done by AI agents, and the last two releases fixed security faults. [The honest long answer](https://z27.dev/docs/v0.3.3/reference/security.html)
 
 Don't take our word for any of it. Every change compiles 512 small programs and compares their results, on Intel/AMD and ARM, with memory checks. The [level of every feature](docs/stability.md) and every [design decision](docs/adr) are in the open.
 

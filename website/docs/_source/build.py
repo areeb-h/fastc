@@ -171,6 +171,7 @@ def make_nav(releases: list[str]) -> None:
             ("guides/logging", "Logging and secrets"),
             ("guides/auth", "Passwords and signed tokens"),
             ("guides/parallelism", "Parallel loops with std.par"),
+            ("guides/docker", "Docker and deployment"),
             ("guides/performance", "Performance"),
             ("guides/recipes", "Recipe catalog"),
         ]),
@@ -188,6 +189,7 @@ def make_nav(releases: list[str]) -> None:
         ]),
         ("Reference", [
             ("reference/status", "Feature status"),
+            ("reference/security", "How secure is Z27?"),
             ("reference/grammar", "Keywords and operators"),
             ("reference/releases/index", "Release notes"),
         ] + [(f"reference/releases/{v}", f"{v}") for v in releases[:0]] + [

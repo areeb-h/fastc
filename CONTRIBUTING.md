@@ -6,6 +6,17 @@ the old one.
 Thank you for helping. A small, tested change with a clear reason is the
 easiest kind to accept.
 
+**In five steps:** open an issue for anything big · make the change with a test ·
+run the tests of what you changed · sign off your commit with `git commit -s` ·
+open a pull request that says what you ran.
+
+## Good places to start
+
+- A program that should compile and doesn't, or an error message that didn't help.
+- An example or a page of the [documentation](website/docs/_source/pages) that
+  confused you.
+- A missing test: programs with their expected output are the easiest kind to add.
+
 ## Before you write code
 
 - **A security problem:** don't open an issue or a pull request. Report it

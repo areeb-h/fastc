@@ -41,6 +41,7 @@
   <url><loc>https://z27.dev/docs/v0.3.3/guides/logging.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/guides/auth.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/guides/parallelism.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/guides/docker.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/guides/performance.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/guides/recipes.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/std/index.html</loc></url>
@@ -81,6 +82,7 @@
   <url><loc>https://z27.dev/docs/v0.3.3/tools/packages.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/tools/environment.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/reference/status.html</loc></url>
+  <url><loc>https://z27.dev/docs/v0.3.3/reference/security.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/reference/grammar.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/reference/releases/index.html</loc></url>
   <url><loc>https://z27.dev/docs/v0.3.3/reference/releases/0.3.3.html</loc></url>
