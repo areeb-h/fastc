@@ -142,11 +142,11 @@ A server is one program, so its image needs nothing else. The same JSON server, 
 
 | | Image to download | Memory after 3,000 requests |
 | --- | ---: | ---: |
-| **Z27** | **193 kB** | 1.5 MiB |
+| **Z27** | **111 kB** | 2.0 MiB |
 | **Rust**, axum, built for size | 442 kB | **1.1 MiB** |
 | **Go**, net/http | 2.86 MB | 6.9 MiB |
 
-With SQLite built in, a Z27 to-do API is 1.56 MB. [The Dockerfile, step by step](https://z27.dev/docs/v0.3.3/guides/docker.html) · [How this was measured](bench/docker/README.md)
+With SQLite built in, a Z27 to-do API is 564 kB. [The Dockerfile, step by step](https://z27.dev/docs/v0.3.3/guides/docker.html) · [How this was measured](bench/docker/README.md)
 
 ## Give it to your AI assistant
 

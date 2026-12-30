@@ -6,10 +6,10 @@ The same JSON server three times: `GET /hello/{name}` answers a greeting,
 
 | Image | Program | On disk | To download |
 |---|---:|---:|---:|
-| Z27 0.3.3, musl | 389 kB | 587 kB | 193 kB |
+| Z27 0.3.3, musl | 217 kB | 333 kB | 111 kB |
 | Rust 1.97, axum 0.8, musl | 849 kB | 1.3 MB | 442 kB |
 | Go 1.27.5, net/http | 6.6 MB | 9.5 MB | 2.86 MB |
-| Z27 0.3.3 with SQLite built in (`z27-sqlite`) | | 4.63 MB | 1.56 MB |
+| Z27 0.3.3 with SQLite built in (`z27-sqlite`) | | 1.6 MB | 564 kB |
 
 Measured on 30 December 2026 on Linux x86-64 with Docker 29.1. "On disk" and
 "to download" are what `docker images` shows as disk usage and content size.
@@ -23,7 +23,7 @@ Memory in use, from `docker stats`, two CPUs and a limit of 128 MiB:
 | Image | Just started | After 3,000 requests |
 |---|---:|---:|
 | Rust | 1.1 MiB | 1.1 MiB |
-| Z27, one worker for each of the machine's four CPUs | 1.6 MiB | 1.5 MiB |
+| Z27, one worker for each of the machine's four CPUs | 1.3 MiB | 2.0 MiB |
 | Go | 2.1 MiB | 6.9 MiB |
 
 Not measured: speed. The machine was busy, and musl's memory allocator can be
