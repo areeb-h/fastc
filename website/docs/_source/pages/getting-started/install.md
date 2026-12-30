@@ -10,33 +10,62 @@ Z27 is experimental. Code you write today may need changes with any version befo
 
 ## Install on Linux (x86-64)
 
-The script downloads the release archive and its checksum from GitHub, compares them, and puts `fastc` in `~/.local/bin`:
+```sh
+$ curl -fsSL https://z27.dev/install | sh
+```
+
+That needs no `sudo`. It installs `fastc` in `~/.local/bin`, asks whether to add that folder to your `PATH`, and says so if you have no C compiler yet. It needs glibc 2.39 or later: Ubuntu 24.04, Debian 13, Fedora 40 or anything newer.
+
+To update to a new version, run the same command again.
+
+### What the script does
+
+You can [read it](https://z27.dev/install) first; it's one short file.
+
+- **It installs one exact file.** The SHA-256 of the release is written in the script. A download that differs is refused, and nothing is installed. Published releases can't be changed on GitHub either.
+- **It runs nothing before that check,** and half a script does nothing: the first command is on its last lines.
+- **It stays in your own folders.** It adds a program and, if you say yes, one line to your shell's profile.
+- **It keeps the old version until the new one works.**
+
+What it can't protect you from: somebody who controls z27.dev could change the script and the SHA-256 together. To check the file against GitHub's own record of the build instead, see [below](#check-where-the-file-comes-from).
+
+### Options
+
+Options go after `sh -s --`:
+
+```sh
+$ curl -fsSL https://z27.dev/install | sh -s -- --yes
+```
+
+| Option | What it does |
+| --- | --- |
+| `--yes` | Doesn't ask, and adds the folder to your `PATH` |
+| `--no-path` | Doesn't ask, and leaves your `PATH` alone |
+| `--uninstall` | Removes the program and the line for your `PATH`, after asking |
+| `--help` | Lists the options |
+
+Set `FASTC_BIN_DIR` for the `sh` to install somewhere else: `curl -fsSL https://z27.dev/install | FASTC_BIN_DIR=/opt/z27/bin sh`. Where there is no terminal to ask on, as in CI, it leaves your `PATH` alone unless you give `--yes`.
+
+### Check where the file comes from
+
+GitHub signs a record of which workflow built each release, and from which commit. With the [GitHub CLI](https://cli.github.com) 2.49 or later, signed in, the release's own installer checks it and stops if it doesn't match:
 
 ```sh
 $ curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/scripts/install.sh
-$ FASTC_VERSION=v0.3.3 sh install.sh
-$ export PATH="$HOME/.local/bin:$PATH"
+$ FASTC_VERSION=v0.3.3 FASTC_VERIFY=attestation sh install.sh
 ```
 
-The `export` line lasts for the current shell only. If `~/.local/bin` isn't on your `PATH`, the installer prints the line to add to your shell profile (`~/.bashrc`, `~/.zshrc` or `~/.profile`).
-
-What the script does, read from [`scripts/install.sh`](https://github.com/areeb-h/fastc/blob/main/scripts/install.sh):
-
-- It refuses any platform but Linux x86-64, and any `FASTC_VERSION` that isn't a release tag such as `v0.3.3`.
-- It downloads `fastc-linux-x86_64.tar.gz` and its `.sha256`, and stops if the digest doesn't match.
-- With `FASTC_VERIFY=attestation`, it also checks the build's GitHub attestation (releases after v0.2.7), which needs the GitHub CLI 2.49 or newer, signed in.
-- `FASTC_BIN_DIR` installs somewhere other than `~/.local/bin`.
-- It warns when another `fastc` comes first on your `PATH`, such as an older release or a `cargo install` in `~/.cargo/bin`.
+The same script installs any earlier version: put its tag in both lines.
 
 ## Install on Windows (via WSL 2)
 
-Native Windows binaries are not built yet (the runtime and standard library shims use POSIX APIs today; a native Windows port is planned separately). On Windows 10/11, run Fastc inside Ubuntu 24.04 on WSL 2:
+Fastc doesn't run on Windows itself yet. On Windows 10 or 11, use Ubuntu 24.04 in WSL 2:
 
 ```powershell
 wsl --install -d Ubuntu-24.04
 ```
 
-Inside your Ubuntu WSL terminal, make sure GCC is installed (`sudo apt update && sudo apt install -y build-essential`) and run the same Linux install commands above.
+In the Ubuntu terminal, install GCC with `sudo apt update && sudo apt install -y build-essential`, then run the Linux command above.
 
 ## Install the VS Code extension
 
