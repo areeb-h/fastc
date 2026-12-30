@@ -26,6 +26,11 @@ the feature to be affected.
   name was taken for the built-in, and the program went on without a value.
   Choose another name for it.
 
+### Better
+
+- std.log writes a line in less time: std.http's access log builds each line
+  where it waits instead of copying it.
+
 ## 0.3.2 — 2026-12-30
 
 A security release. Programs that use `Secret`, `std.auth` or `std.action`

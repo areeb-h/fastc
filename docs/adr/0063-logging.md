@@ -527,6 +527,12 @@ Where it differs from, or adds to, the decision above:
   generated C, 8.9% with a 7.3% spread (over), then 5.1% with a 5.7%
   spread on a rerun (inconclusive). The cost is open, to be measured on a
   controlled machine; the target is unchanged.
+  2026-12-30, on the gate's machines: 5.9% (spread 5.3%) and 5.1% (2.4%),
+  over. Counted by callgrind, an access-log line took 2,339 instructions
+  of a request's 43,860. Lines are now built where they wait in the
+  queue instead of being copied there, the texts that come back line
+  after line (level and event, module and call site, route) are kept
+  whole, and short pieces are stored without a call.
 - Not done, and moved: `fastc.toml`'s `[log]` table went to slice 4,
   with the other build-time settings. Records are still written as their
   printed text, not as JSON objects; per-call encoders aren't
