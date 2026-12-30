@@ -1,7 +1,8 @@
 # std.math (ADR 0115): constants and the C library's float functions.
 # Experimental.
 #
-# Every function takes and gives `float` (IEEE 754 binary64) and follows
+# `dot` is about integers and exact. Every other function takes and gives
+# `float` (IEEE 754 binary64) and follows
 # IEEE 754 and C's libm outside its domain: it never panics, it gives NaN
 # where the result isn't a real number (`sqrt(-1.0)`, `ln(-1.0)`,
 # `asin(2.0)`), an infinity where it is infinitely large (`ln(0.0)` is
@@ -28,6 +29,7 @@
 # function here.
 
 extern "math.h" {
+    fn fastc_math_dot(a: [i8], i: i64, b: [i16], j: i64, n: i64) -> i64
     fn fastc_math_cbrt(x: c_double) -> c_double
     fn fastc_math_exp(x: c_double) -> c_double
     fn fastc_math_exp2(x: c_double) -> c_double
@@ -160,3 +162,14 @@ export fn round(x: float) -> float = x.round()
 
 # `x` without its fraction, toward zero. The same as `x.trunc()`.
 export fn trunc(x: float) -> float = x.trunc()
+
+# The sum of `a[i + k] * b[j + k]` for each `k` below `n`: a dot product of
+# small integers, exact, and the same on every machine. It uses the
+# processor's widest multiply-and-add instructions, whatever the program
+# was built for. Panics when either range is outside its array.
+export fn dot(a: borrow [i8], i: int, b: borrow [i16], j: int, n: int) -> int {
+    if n < 0 { panic("math.dot of a negative count") }
+    if i < 0 or i > a.count() or n > a.count() - i { panic("math.dot's first range is outside its array") }
+    if j < 0 or j > b.count() or n > b.count() - j { panic("math.dot's second range is outside its array") }
+    fastc_math_dot(a, i, b, j, n)
+}

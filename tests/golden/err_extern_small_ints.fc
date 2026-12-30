@@ -1,0 +1,8 @@
+# Only std's own C takes `[i8]` and `[i16]` (ADR 0134).
+extern "string.h" {
+    fn total(xs: [i8]) -> c_int
+}
+
+fn main() {
+    print(total([1, 2]))
+}

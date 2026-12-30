@@ -49,6 +49,7 @@ Experimental since 2026-12-18 ([ADR 0115](adr/0115-std-math-and-wrapping-arithme
 exp, exp2, ln for log, log2, log10, pow, hypot, fma, copysign, the
 trigonometric and hyperbolic functions, and the rounding functions) and
 wrapping `int` arithmetic; `min` and `max` are methods (ADR 0092).
+`dot` for `[i8]` and `[i16]` is on trial (ADR 0134).
 Still candidates: clamp, log1p, expm1; gcd, lcm, isqrt, an integer pow;
 checked and saturating arithmetic; popcount, leading/trailing zeros,
 rotations. Specify integer overflow, float domains, rounding,

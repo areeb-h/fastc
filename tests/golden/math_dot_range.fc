@@ -1,0 +1,9 @@
+# math.dot (ADR 0134) refuses a range that ends outside its array.
+import std.math
+
+fn main() {
+    a: [i8] = [1, 2, 3, 4]
+    b: [i16] = [5, 6, 7]
+    print(math.dot(a, 1, b, 0, 3))
+    print(math.dot(a, 0, b, 1, 3))
+}

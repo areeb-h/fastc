@@ -1,0 +1,64 @@
+# math.dot (ADR 0134): exact at every length and offset around the vector
+# sizes and the 480-element blocks, with the largest products, and in a
+# `par` worker.
+import std.math
+import std.par
+
+fn plain(a: borrow [i8], i: int, b: borrow [i16], j: int, n: int) -> int {
+    mut sum = 0
+    for k in 0..n { sum += a[i + k].to(int) * b[j + k].to(int) }
+    sum
+}
+
+fn up_to(n: int) -> [int] {
+    mut out: [int] = []
+    for k in 0..n { out.push(k) }
+    out
+}
+
+fn main() {
+    a: [i8] = up_to(2100).map(k => (k * 7919 % 256 - 128).to(i8))
+    b: [i16] = up_to(2100).map(k => (k * 104729 % 65536 - 32768).to(i16))
+    mut checked = 0
+    for n in [
+        0,
+        1,
+        7,
+        15,
+        16,
+        17,
+        31,
+        32,
+        33,
+        63,
+        64,
+        65,
+        479,
+        480,
+        481,
+        959,
+        960,
+        961,
+        1537,
+        2000
+    ] {
+        for i in [0, 1, 5, 16, 99] {
+            for j in [0, 3, 8, 100] {
+                assert math.dot(a, i, b, j, n) == plain(a, i, b, j, n)
+                checked += 1
+            }
+        }
+    }
+    print(checked)
+
+    low: [i8] = [-128].repeat(100000)
+    high: [i8] = [127].repeat(100000)
+    bottom: [i16] = [-32768].repeat(100000)
+    top: [i16] = [32767].repeat(100000)
+    print(math.dot(low, 0, bottom, 0, 100000), math.dot(low, 0, top, 0, 100000))
+    print(math.dot(high, 0, bottom, 0, 100000), math.dot(high, 0, top, 0, 100000))
+    print(math.dot(a, 2100, b, 2100, 0))
+
+    rows = par.tabulate(20, r => math.dot(a, r * 100, b, 0, 100))
+    print(rows == up_to(20).map(r => plain(a, r * 100, b, 0, 100)))
+}

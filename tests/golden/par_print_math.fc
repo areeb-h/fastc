@@ -1,0 +1,12 @@
+# Lines printed before a `par` call whose workers call std.math appear
+# once: the workers must not flush the caller's waiting output.
+import std.math
+import std.par
+
+fn main() {
+    for i in 0..3000 {
+        print(i)
+        roots = par.tabulate(64, k => math.exp(k.to_float()), chunk: 1)
+        assert roots[0] == 1.0
+    }
+}

@@ -130,6 +130,11 @@ impl Checker<'_> {
         })
     }
 
+    /// Whether the current module is one of std's.
+    fn in_std(&self) -> bool {
+        self.files.get(self.current_module).is_some_and(|f| f.path.starts_with("<std>/"))
+    }
+
     /// The C type a boundary type names at `pos`, or an error saying what
     /// to write.
     fn c_type(&mut self, t: &TypeExpr, pos: Pos) -> Option<CType> {
@@ -164,6 +169,7 @@ impl Checker<'_> {
                 return None;
             }
             Pos::Param(ParamMode::In) if is_bytes => Some(CType { c: "const void *".into(), ty: bytes, kind: CKind::Bytes }),
+            Pos::Param(ParamMode::In) if self.in_std() && small_ints(t).is_some() => small_ints(t).map(|ty| CType { c: "const void *".into(), ty, kind: CKind::Bytes }),
             Pos::Param(ParamMode::In) if name == "cstr" => Some(CType { c: "const char *".into(), ty: Ty::Str, kind: CKind::Cstr }),
             Pos::Result if name == "cstr" => Some(CType { c: "const char *".into(), ty: opt(bytes), kind: CKind::Cstr }),
             Pos::Param(_) | Pos::Result if handle.is_some() => {
@@ -298,6 +304,19 @@ impl Checker<'_> {
             _ => false,
         }
     }
+}
+
+/// `[i8]` or `[i16]`, which only std's own C takes (ADR 0134): a pointer
+/// and a count of elements.
+fn small_ints(t: &TypeExpr) -> Option<Ty> {
+    let TypeExpr::Array(inner, _) = t else { return None };
+    let TypeExpr::Name(n, _) = &**inner else { return None };
+    let item = match n.as_str() {
+        "i8" => Fixed::I8,
+        "i16" => Fixed::I16,
+        _ => return None,
+    };
+    Some(Ty::Array(Box::new(Ty::Fixed(item))))
 }
 
 /// A type as written, for diagnostics.

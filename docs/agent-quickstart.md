@@ -1048,7 +1048,8 @@ Math (ADR 0115, experimental): `import std.math` (or `import std.math.{sin, cos,
 all `float` to `float`: `sqrt`, `cbrt`, `exp`, `exp2`, `ln` (natural; there is no `log`), `log2`, `log10`, `pow(base,
 exponent)`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`, `tanh`, `hypot(x, y)`,
 `fma(a, b, c)` (`a * b + c` rounded once), `copysign(magnitude, sign)`, `abs`, `floor`, `ceil`, `round` (halves away
-from zero), `trunc`; the last six and `sqrt` equal `float`'s methods. Constants are functions: `pi()`, `tau()`, `e()`,
+from zero), `trunc`; the last six and `sqrt` equal `float`'s methods. `dot(a, i, b, j, n)` (ADR 0134) is the exact `int`
+sum of `a[i + k] * b[j + k]` for `k` below `n`, `a` an `[i8]` and `b` an `[i16]`, fast in every build. Constants are functions: `pi()`, `tau()`, `e()`,
 `inf()`, `nan()`. Integers convert first with `.to_float()`. Outside a domain the result is NaN (`sqrt(-1.0)`,
 `ln(-1.0)`, `asin(2.0)`) or an infinity (`ln(0.0)` is `-inf()`, `exp(1000.0)` is `inf()`), never a panic; test with
 `is_nan(x)`, `is_inf(x)`, `is_finite(x)` or `==`, since `<` panics on NaN. `sqrt`, `fma`, `copysign` and the rounding

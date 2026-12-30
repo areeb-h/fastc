@@ -2,12 +2,23 @@
 
 ## Unreleased
 
+### Added
+
+- `math.dot(a, i, b, j, n)` in std.math (experimental, ADR 0134): the exact
+  sum of `n` products of an `[i8]` and an `[i16]`, with the processor's
+  widest instructions in every build.
+
 ### Changed
 
 - `std.par` calls made one right after another start and finish sooner: a
   short call on 4 threads takes about 10 µs instead of 40. A thread that
   just had work looks for more for up to 50 µs before it sleeps. Results
   are unchanged, and calls far apart cost what they did.
+
+### Fixed
+
+- Lines printed before a `par` call whose workers call std.math could
+  appear twice: the workers flushed the waiting output at the same time.
 
 ## 0.3.2 — 2026-12-26
 

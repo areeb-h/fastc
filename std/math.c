@@ -5,6 +5,8 @@
  * an infinity, as IEEE 754 and C say; errno is never read. The driver
  * links every program with -lm. */
 #include <math.h>
+#include <stddef.h>
+#include <stdint.h>
 
 /* Hides an argument's value from the C compiler. GCC and Clang evaluate
  * a libm call on constants while compiling, correctly rounded, and the
@@ -36,3 +38,49 @@ static inline __attribute__((unused)) double fastc_math_fma(double a, double b, 
 static inline __attribute__((unused)) double fastc_math_copysign(double x, double y) { return copysign(x, y); }
 
 #undef FASTC_MATH_RUNTIME
+
+/* math.dot (ADR 0134). One plain loop, compiled for each kind of x86
+ * processor; the first call for a row picks by what the machine has, so a
+ * portable build is fast too. No <immintrin.h>: every program that imports
+ * std.math would pay for compiling it. A product is at most 2^22, so 480 of
+ * them fit an int32_t. GCC uses multiply-and-add only for the unsigned sum. */
+#if defined(__clang__)
+#define FASTC_DOT_VECTORIZE
+#else
+#define FASTC_DOT_VECTORIZE __attribute__((optimize("O3")))
+#endif
+#define FASTC_DOT(name, target) \
+    target FASTC_DOT_VECTORIZE __attribute__((noinline, unused)) \
+    static int64_t name(const int8_t *restrict a, const int16_t *restrict b, int64_t n) { \
+        int64_t total = 0; \
+        while (n > 0) { \
+            int64_t m = n < 480 ? n : 480; \
+            uint32_t sum = 0; \
+            for (int64_t k = 0; k < m; k++) sum += (uint32_t)((int32_t)a[k] * (int32_t)b[k]); \
+            total += (int32_t)sum; \
+            a += m; \
+            b += m; \
+            n -= m; \
+        } \
+        return total; \
+    }
+FASTC_DOT(fastc_math_dot_any, )
+#if defined(__x86_64__)
+FASTC_DOT(fastc_math_dot_avx2, __attribute__((target("avx2"))))
+FASTC_DOT(fastc_math_dot_vnni, __attribute__((target("avx512f,avx512bw,avx512vl,avx512vnni,prefer-vector-width=512"))))
+#endif
+
+static inline __attribute__((unused)) int64_t fastc_math_dot(const void *a, size_t alen, int64_t i, const void *b, size_t blen, int64_t j, int64_t n) {
+    const int8_t *x = (const int8_t *)a + i;
+    const int16_t *y = (const int16_t *)b + j;
+    (void)alen;
+    (void)blen;
+#if defined(__x86_64__)
+    if (__builtin_cpu_supports("avx512vnni") && __builtin_cpu_supports("avx512bw") && __builtin_cpu_supports("avx512vl"))
+        return fastc_math_dot_vnni(x, y, n);
+    if (__builtin_cpu_supports("avx2")) return fastc_math_dot_avx2(x, y, n);
+#endif
+    return fastc_math_dot_any(x, y, n);
+}
+#undef FASTC_DOT
+#undef FASTC_DOT_VECTORIZE

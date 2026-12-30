@@ -323,7 +323,7 @@ fn expr_unsafe(prog: &HProgram, func: &HFn, e: &HExpr, params: &[LocalId], liter
             "workers run at once and their lines would interleave", "return what you want to log and log it after the call"),
         HExprKind::ExternCall(x, _) => {
             let ext = &prog.externs[*x];
-            if ext.path == "<std>/math.fc" {
+            if crate::hir::only_reads(ext) {
                 return None;
             }
             let module = ext.path.strip_prefix("<std>/").and_then(|p| p.strip_suffix(".fc"));

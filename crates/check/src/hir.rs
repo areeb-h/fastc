@@ -462,14 +462,23 @@ pub struct HFn {
     pub site: Option<FnSite>,
 }
 
+/// Whether a C function only reads its arguments, for the call, and keeps
+/// no state: std.math's (ADR 0115, ADR 0134). They run in `par` workers and
+/// take borrowed arrays; any other C function may keep what it is given.
+pub fn only_reads(e: &HExtern) -> bool {
+    e.path == "<std>/math.fc"
+}
+
 /// Whether a call to C function `x` given `args` reaches no value of the
 /// program but those: each is a number, a `bool` or a `str`. C reaches the
 /// program's values only through what it is given, and is lent a string
 /// for the call only (ADR 0042), so such a call can't release, replace or
-/// change any other (a `str` passed is still noted as given to C). The
+/// change any other (a `str` passed is still noted as given to C). Nor can
+/// a function that only reads. The
 /// sleep shim is excluded: other tasks run while it suspends.
 pub fn reaches_no_values(prog: &HProgram, x: usize, args: &[HExpr]) -> bool {
-    prog.externs.get(x).is_some_and(|e| e.name != crate::suspension::SLEEP_SHIM) && args.iter().all(|a| matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Fixed(_) | Ty::Str | Ty::Unit))
+    prog.externs.get(x).is_some_and(only_reads)
+        || prog.externs.get(x).is_some_and(|e| e.name != crate::suspension::SLEEP_SHIM) && args.iter().all(|a| matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Fixed(_) | Ty::Str | Ty::Unit))
 }
 
 /// The locals a call to `g` passes to its `mut` parameters (ADR 0073),

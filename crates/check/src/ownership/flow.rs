@@ -205,6 +205,11 @@ impl<'a> Flow<'a> {
                 self.value(b, Dest::None);
             }
             HExprKind::Call(g, args) => self.call(*g, args, kept),
+            HExprKind::ExternCall(x, args) if self.prog.externs.get(*x).is_some_and(crate::hir::only_reads) => {
+                for a in args {
+                    self.value(a, Dest::None);
+                }
+            }
             HExprKind::ExternCall(x, args) => {
                 // C may return part of what it's given. Given numbers and
                 // strings only, it reaches nothing else to release.

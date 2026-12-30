@@ -59,8 +59,12 @@ impl Gen<'_> {
         }
         let call = format!("{}({})", f.name, cargs.join(", "));
         // C may wait, write to stdout or stderr itself, or fork: stdout's
-        // pending lines go first (ADR 0081).
-        self.line("fc_out_sync();");
+        // pending lines go first (ADR 0081). A function that only reads does
+        // none of it, and in a `par` worker the flush would race with the
+        // other threads' and print lines twice.
+        if !fastc_check::hir::only_reads(&f) {
+            self.line("fc_out_sync();");
+        }
         let mut parts = Vec::new();
         match &f.ret {
             None => self.line(format!("{call};")),
