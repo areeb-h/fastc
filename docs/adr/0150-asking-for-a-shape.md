@@ -250,8 +250,8 @@ assert reply is Accepted
 ## ADR 0131's six conditions
 
 1. *Extends something:* the patterns of `match`, unchanged.
-2. *Replaces two features:* generated `is_…` functions, null comparison
-   and type tests are three in other languages.
+2. *Replaces two features:* generated `is_…` functions and
+   type tests, two in other languages.
 3. *One meaning:* rule 1 is all of it.
 4. *Makes a mistake impossible:* repeated comparisons that name the wrong
    variable, and questions with only one answer.
