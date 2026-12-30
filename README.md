@@ -8,7 +8,7 @@
 
 An open-source, statically typed programming language that compiles through C to small native executables — with automatic ownership (no tracing garbage collector), exact fixed-point decimals, compiler-enforced secret zeroization, and offline tooling built for humans and AI coding assistants.
 
-[Website](https://fastc-native-lab.vercel.app) · [Documentation](https://fastc-native-lab.vercel.app/docs/) · [1-Page Agent Cheat Sheet](docs/agent-cheatsheet.md) · [For AI Agents (`llms.txt`)](llms.txt) · [Releases](https://github.com/areeb-h/fastc/releases) · [Security](SECURITY.md)
+[Website](https://z27.dev) · [Documentation](https://z27.dev/docs/) · [1-Page Agent Cheat Sheet](docs/agent-cheatsheet.md) · [For AI Agents (`llms.txt`)](llms.txt) · [Releases](https://github.com/areeb-h/fastc/releases) · [Security](SECURITY.md)
 
 [![Distribution](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml/badge.svg?branch=main)](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml)
 [![Security Gate](https://github.com/areeb-h/fastc/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/areeb-h/fastc/actions/workflows/security.yml)
@@ -129,7 +129,7 @@ fastc run main.fc               # compile & run
 fastc build main.fc -o hello    # produce a standalone native executable
 ```
 
-[Building the compiler from source](docs/implementation-history.md) · [Full installation guide](https://fastc-native-lab.vercel.app/docs/v0.3.3/getting-started/install.html)
+[Building the compiler from source](docs/implementation-history.md) · [Full installation guide](https://z27.dev/docs/v0.3.3/getting-started/install.html)
 
 ---
 
@@ -175,7 +175,7 @@ then run `fastc test app.fc` and `fastc run app.fc` to verify behavior.
 
 | Resource | Description |
 | --- | --- |
-| [Documentation site](https://fastc-native-lab.vercel.app/docs/) | Organized guides, language reference, stdlib APIs, and searchable examples |
+| [Documentation site](https://z27.dev/docs/) | Organized guides, language reference, stdlib APIs, and searchable examples |
 | [Examples index](examples/README.md) | Domain-grouped runnable examples (finance, security, web, SQL, parallelism, systems) |
 | [1-Page Agent Cheat Sheet](docs/agent-cheatsheet.md) | Compact syntax, anti-pattern table and recipe picker |
 | [Full Agent Guide](docs/agent-quickstart.md) | Complete offline reference printed by `fastc agent` |

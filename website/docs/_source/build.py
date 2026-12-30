@@ -47,7 +47,7 @@ PAGES = HERE / "pages"
 EXAMPLES = DOCS / "examples"
 ASSETS = HERE / "assets"
 GITHUB = "https://github.com/areeb-h/fastc"
-SITE = "https://fastc-native-lab.vercel.app"
+SITE = "https://z27.dev"
 
 STATUS_LABEL = {
     "stable": ("Stable", "stable"),

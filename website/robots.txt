@@ -3,4 +3,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://fastc-native-lab.vercel.app/sitemap.xml
+Sitemap: https://z27.dev/sitemap.xml

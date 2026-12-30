@@ -78,7 +78,7 @@ for resource in llms.txt agent-guide.md capabilities.json llms-full.txt robots.t
 done
 grep -q 'v0.3.3' public/agent-guide.md
 # Every local resource llms.txt names must be published.
-for resource in $(grep -oE 'fastc-native-lab\.vercel\.app/[A-Za-z0-9._-]+\.(txt|md|json)' public/llms.txt | sed 's#.*/##' | sort -u); do
+for resource in $(grep -oE 'z27\.dev/[A-Za-z0-9._-]+\.(txt|md|json)' public/llms.txt | sed 's#.*/##' | sort -u); do
  test -s "public/$resource"
 done
 
