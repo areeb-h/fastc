@@ -4,6 +4,10 @@ description: Install the Fastc compiler on Linux x86-64 with one script, check i
 ---
 Fastc ships as one executable, `fastc`, for **Linux x86-64** (including **Windows via WSL 2**). It compiles your program to C and hands that to the system's C compiler, so you need GCC or Clang too. Releases are tested on Ubuntu 24.04.
 
+:::warning Don't use it in production yet
+Z27 is experimental. Code you write today may need changes with any version before 1.0, and it hasn't been proven where people, money or private data depend on it.
+:::
+
 ## Install on Linux (x86-64)
 
 The script downloads the release archive and its checksum from GitHub, compares them, and puts `fastc` in `~/.local/bin`:

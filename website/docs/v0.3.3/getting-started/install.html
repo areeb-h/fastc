@@ -16,7 +16,7 @@
 <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../assets/docs.css?v=7d9bc8c5656e">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=2376ed5d1ec9" defer></script>
+<script src="../assets/docs.js?v=7fb439e60560" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -70,6 +70,7 @@
       </header>
       <details class="mtoc"><summary>On this page</summary><ul><li class="l2"><a href="#install-on-linux-x86-64">Install on Linux (x86-64)</a></li><li class="l2"><a href="#install-on-windows-via-wsl-2">Install on Windows (via WSL 2)</a></li><li class="l2"><a href="#install-the-vs-code-extension">Install the VS Code extension</a></li><li class="l2"><a href="#or-download-the-archive-yourself">Or download the archive yourself</a></li><li class="l2"><a href="#check-the-installation">Check the installation</a></li><li class="l2"><a href="#building-the-compiler-from-source">Building the compiler from source</a></li><li class="l2"><a href="#next">Next</a></li></ul></details>
       <p>Fastc ships as one executable, <code>fastc</code>, for <strong>Linux x86-64</strong> (including <strong>Windows via WSL 2</strong>). It compiles your program to C and hands that to the system's C compiler, so you need GCC or Clang too. Releases are tested on Ubuntu 24.04.</p>
+<div class="callout warning" role="note"><p class="callout-title">Don't use it in production yet</p><p>Z27 is experimental. Code you write today may need changes with any version before 1.0, and it hasn't been proven where people, money or private data depend on it.</p></div>
 <h2 id="install-on-linux-x86-64"><a class="anchor" href="#install-on-linux-x86-64" aria-hidden="true" tabindex="-1">#</a>Install on Linux (x86-64)</h2>
 <p>The script downloads the release archive and its checksum from GitHub, compares them, and puts <code>fastc</code> in <code>~/.local/bin</code>:</p>
 <div class="code" data-lang="sh"><div class="code-head"><span class="code-title">Terminal</span></div><pre tabindex="0"><code><span class="prompt">$ </span><span class="fn">curl</span> <span class="op">-fsSLO</span> https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/scripts/install.sh

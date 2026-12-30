@@ -19,6 +19,9 @@
 <a href="LICENSE"><img src="docs/readme/badge-license.svg" alt="License: Apache-2.0 WITH Swift-exception"></a>
 </p>
 
+> [!WARNING]
+> **Don't use Z27 in production yet.** Z27 is experimental. Code you write today may need changes with any version before 1.0, and it hasn't been proven where people, money or private data depend on it.
+
 > **Z27 is the new name of Fastc.** Until 0.4.0 the command is still `fastc`, files end in `.fc`, and this repository keeps its address.
 
 ## Mistakes stop here
@@ -150,13 +153,13 @@ then run `fastc test app.fc` and `fastc run app.fc`.
 
 ## Is it for you yet?
 
-Z27 is **experimental**, and code you write today may need changes before 1.0.
+**Not for production.** Z27 is experimental, and code you write today may need changes before 1.0.
 
-| Yes | With care | Not yet |
+| Yes | To try out, not for production | Not yet |
 | --- | --- | --- |
-| Learning and side projects | Web servers and JSON | macOS, or Windows without WSL |
-| Command-line tools | SQLite and PostgreSQL | A package registry |
-| Small web services you can redo | Exact decimals and secrets | A promise that nothing breaks |
+| Learning and side projects | Web servers and JSON | Production systems |
+| Command-line tools | SQLite and PostgreSQL | macOS, or Windows without WSL |
+| Small web services you can redo | Exact decimals and secrets | A package registry |
 
 If you need these today, choose another language: **Rust** for a settled language and the fastest JSON, **Go** for its libraries and cloud tools, **Python** for data science.
 
