@@ -16,7 +16,7 @@
 <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../assets/docs.css?v=7d9bc8c5656e">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=f170829d2064" defer></script>
+<script src="../assets/docs.js?v=35319ced346b" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -53,16 +53,16 @@
     </nav>
     <button class="icon-btn theme-btn" type="button" aria-label="Theme: system"><svg class="ti ti-auto" aria-hidden="true"><use href="#i-auto"/></svg><svg class="ti ti-light" aria-hidden="true"><use href="#i-sun"/></svg><svg class="ti ti-dark" aria-hidden="true"><use href="#i-moon"/></svg></button>
   </div>
-  <nav class="areas" aria-label="Documentation"><ul><li><a href="../getting-started/install.html">Start</a></li><li><a href="../language/basics.html">Language</a></li><li><a href="../guides/http.html" aria-current="true">Guides</a></li><li><a href="../std/index.html">Library</a></li><li><a href="../tools/agents.html">Tools</a></li><li><a href="../reference/status.html">Reference</a></li></ul></nav>
+  <nav class="areas" aria-label="Documentation"><ul><li><a href="../getting-started/install.html">Start</a></li><li><a href="../language/basics.html">Language</a></li><li><a href="../guides/http.html" aria-current="true">Guides</a></li><li><a href="../std/index.html">Library</a></li><li><a href="../tools/cli.html">Tools</a></li><li><a href="../reference/security.html">Reference</a></li></ul></nav>
 </header><script>(function(){var d=document,b=d.querySelector('.areas'),a=b.querySelector('[aria-current]'),t='auto';if(a)b.scrollLeft=a.offsetLeft-b.clientWidth/2+a.offsetWidth/2;try{t=localStorage.getItem('fastc-theme')||t}catch(e){}d.querySelector('.theme-btn').dataset.mode=t})()</script>
 <div class="banner-slot"></div>
 <div class="layout">
   <nav class="sidebar" id="sidebar" aria-label="Guides">
-    <div class="side-inner"><div class="nav-sect"><p>Guides</p><ul><li><a href="../guides/http.html" aria-current="page">HTTP servers and route tests</a></li><li><a href="../guides/json.html">Working with JSON</a></li><li><a href="../guides/databases.html">Databases</a></li><li><a href="../guides/cli.html">Command-line tools</a></li><li><a href="../guides/files.html">Files and the environment</a></li><li><a href="../guides/logging.html">Logging and secrets</a></li><li><a href="../guides/auth.html">Passwords and signed tokens</a></li><li><a href="../guides/parallelism.html">Parallel loops with std.par</a></li><li><a href="../guides/docker.html">Docker and deployment</a></li><li><a href="../guides/performance.html">Performance</a></li><li><a href="../guides/recipes.html">Recipe catalog</a></li></ul></div></div>
+    <div class="side-inner"><div class="nav-sect"><p>Web services</p><ul><li><a href="../guides/http.html" aria-current="page">HTTP servers and route tests</a></li><li><a href="../guides/json.html">Working with JSON</a></li><li><a href="../guides/auth.html">Passwords and signed tokens</a></li></ul></div><div class="nav-sect"><p>Data</p><ul><li><a href="../guides/databases.html">Databases</a></li><li><a href="../guides/files.html">Files and the environment</a></li></ul></div><div class="nav-sect"><p>Programs</p><ul><li><a href="../guides/cli.html">Command-line tools</a></li><li><a href="../guides/logging.html">Logging and secrets</a></li><li><a href="../guides/parallelism.html">Parallel loops with std.par</a></li><li><a href="../guides/recipes.html">Recipe catalog</a></li></ul></div><div class="nav-sect"><p>Shipping</p><ul><li><a href="../guides/docker.html">Docker and deployment</a></li><li><a href="../guides/performance.html">Performance</a></li></ul></div></div>
   </nav><script>(function(){var s=document.getElementById('sidebar'),c=s.querySelector('[aria-current]');if(!c)return;var y=c.getBoundingClientRect().top-s.getBoundingClientRect().top;if(y>s.clientHeight*.6)s.scrollTop+=y-s.clientHeight/2})()</script>
   <div class="scrim" hidden></div>
   <main id="main" class="content" tabindex="-1">
-    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../index.html">Docs</a></li><li><a href="../guides/http.html">Guides</a></li><li><span aria-current="page">HTTP servers and route tests</span></li></ol></nav>
+    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../index.html">Docs</a></li><li><a href="../guides/http.html">Web services</a></li><li><span aria-current="page">HTTP servers and route tests</span></li></ol></nav>
     <article class="doc">
       <header class="doc-head">
         <h1>HTTP servers and route tests</h1>
@@ -383,7 +383,7 @@
 <p><code>input: NewTodo = r.form()?</code> reads an <code>application/x-www-form-urlencoded</code> body as the type, with the decoders JSON uses. <a href="../std/action.html">std.action</a> ties a form to a session: put <code>action.field(action.token(key, session.value))</code> in the form, and <code>action.read(r, key, session.value)</code> refuses another site's form and a missing, expired or other-session token.</p>
     </article>
     <div class="doc-foot"><a class="ext edit" href="https://github.com/areeb-h/fastc/edit/main/website/docs/_source/pages/guides/http.md"><svg aria-hidden="true"><use href="#i-edit"/></svg>Edit this page on GitHub</a><span class="built">Built from fastc 0.3.3</span></div>
-    <nav class="pager" aria-label="Previous and next pages"><a class="prev" href="../language/output.html" rel="prev"><span class="dir"><svg aria-hidden="true"><use href="#i-left"/></svg>Previous</span><span class="t">Output and panics</span></a><a class="next" href="../guides/json.html" rel="next"><span class="dir">Next<svg aria-hidden="true"><use href="#i-right"/></svg></span><span class="t">Working with JSON</span></a></nav>
+    <nav class="pager" aria-label="Previous and next pages"><a class="prev" href="../language/c-interop.html" rel="prev"><span class="dir"><svg aria-hidden="true"><use href="#i-left"/></svg>Previous</span><span class="t">Calling C</span></a><a class="next" href="../guides/json.html" rel="next"><span class="dir">Next<svg aria-hidden="true"><use href="#i-right"/></svg></span><span class="t">Working with JSON</span></a></nav>
   </main>
   <aside class="toc" aria-labelledby="toc-h"><p class="toc-h" id="toc-h">On this page</p><ul><li class="l2"><a class="active" aria-current="location" href="#a-whole-api">A whole API</a></li><li class="l2"><a href="#route-tables">Route tables</a></li><li class="l2"><a href="#responses">Responses</a></li><li class="l2"><a href="#route-tests">Route tests</a></li><li class="l2"><a href="#guards-and-roles">Guards and roles</a></li><li class="l2"><a href="#serving">Serving</a></li><li class="l2"><a href="#openapi-without-running">OpenAPI, without running</a></li><li class="l2"><a href="#forms-and-actions">Forms and actions</a></li></ul><p class="toc-top"><a href="#top">Back to top</a></p></aside>
 </div>

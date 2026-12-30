@@ -62,6 +62,15 @@ STD_MODULES_ORDER = [
     "auth", "crypto", "sql", "sqlite", "postgres", "uuid", "time", "math",
     "par", "memory", "net",
 ]
+# The same modules as the menu groups them; a module in none of them, or in two, is an error.
+STD_GROUPS = [
+    ("Web and data", ["http", "html", "action", "json"]),
+    ("Databases", ["sql", "sqlite", "postgres"]),
+    ("Files and programs", ["fs", "process", "io", "net", "log"]),
+    ("Security", ["secret", "auth", "crypto"]),
+    ("Numbers, time and memory", ["math", "time", "uuid", "par", "memory"]),
+]
+assert sorted(m for _, g in STD_GROUPS for m in g) == sorted(STD_MODULES_ORDER)
 # Modules programs can't import, described on another page.
 STD_ELSEWHERE = {"property": "{ROOT}language/tests.html#property-tests"}
 STD_BLURB = {
@@ -98,12 +107,6 @@ STD_EXAMPLES: dict[str, list[tuple[str, str]]] = {}
 # version folder without .html; "index" is the docs home. Pages whose id
 # starts with "std/" or "reference/releases/" or is listed in GENERATED are
 # made by this script; the rest come from pages/<id>.md.
-def std_nav() -> list[tuple[str, str]]:
-    items = [("std/index", "Overview")]
-    items += [(f"std/{m}", f"std.{m}") for m in STD_MODULES_ORDER]
-    return items
-
-
 def builtin_nav() -> list[tuple[str, str]]:
     names = {"str": "str", "int": "int", "float": "float", "decimal": "decimal", "byte": "byte",
              "array": "Arrays [T]", "map": "Maps {K: V}", "Block": "Block[T]"}
@@ -116,10 +119,10 @@ NAV: list[tuple[str, list[tuple[str, str]]]] = []  # filled in main()
 # The tabs under the header: an area's sidebar holds only its own sections.
 AREAS: list[tuple[str, str, list[str]]] = [
     ("Start", "Install it, write a program, see the loop", ["Getting started"]),
-    ("Language", "Types, errors, memory and everything between", ["Language basics", "Advanced language"]),
-    ("Guides", "Whole tasks, from a web service to a tool", ["Guides"]),
-    ("Library", "Modules and built-in types, from the compiler itself", ["Standard library", "Built-in types"]),
-    ("Tools", "Commands, editors and AI assistants", ["Tooling & AI agents"]),
+    ("Language", "Types, errors, memory and everything between", ["The basics", "Going further", "Bytes and C"]),
+    ("Guides", "Whole tasks, from a web service to a Docker image", ["Web services", "Data", "Programs", "Shipping"]),
+    ("Library", "Modules and built-in types, from the compiler itself", ["Standard library", "Web and data", "Databases", "Files and programs", "Security", "Numbers, time and memory", "Built-in types"]),
+    ("Tools", "Commands, editors and AI assistants", ["Everyday tools", "For AI assistants and editors"]),
     ("Reference", "Levels, grammar and what changed", ["Reference"]),
 ]
 
@@ -139,57 +142,68 @@ def make_nav(releases: list[str]) -> None:
             ("getting-started/projects", "Projects and fastc.toml"),
             ("getting-started/tour", "A tour in ten programs"),
         ]),
-        ("Language basics", [
+        ("The basics", [
             ("language/basics", "Basics"),
             ("language/types", "Values and types"),
             ("language/strings", "Strings and bytes"),
             ("language/collections", "Arrays, maps and tuples"),
             ("language/records", "Records"),
             ("language/sum-types", "Sum types and match"),
-            ("language/errors", "Errors, optionals and catch"),
             ("language/functions", "Functions and lambdas"),
+            ("language/errors", "Errors, optionals and catch"),
+            ("language/output", "Output and panics"),
             ("language/modules", "Modules and imports"),
+            ("language/tests", "Tests and property tests"),
         ]),
-        ("Advanced language", [
+        ("Going further", [
+            ("language/ownership", "Ownership and memory"),
             ("language/generics", "Generics"),
             ("language/interfaces", "Interfaces and operators"),
-            ("language/tests", "Tests and property tests"),
-            ("language/ownership", "Ownership and memory"),
-            ("language/systems", "Blocks, layouts and bytes"),
             ("language/type-clauses", "Sealed, opaque and JSON views"),
-            ("language/sql", "SQL and databases"),
-            ("language/c-interop", "Calling C"),
+            ("language/sql", "SQL in the language"),
             ("language/views", "Declarative views"),
-            ("language/output", "Output and panics"),
         ]),
-        ("Guides", [
+        ("Bytes and C", [
+            ("language/systems", "Blocks, layouts and bytes"),
+            ("language/c-interop", "Calling C"),
+        ]),
+        ("Web services", [
             ("guides/http", "HTTP servers and route tests"),
             ("guides/json", "Working with JSON"),
-            ("guides/databases", "Databases"),
-            ("guides/cli", "Command-line tools"),
-            ("guides/files", "Files and the environment"),
-            ("guides/logging", "Logging and secrets"),
             ("guides/auth", "Passwords and signed tokens"),
+        ]),
+        ("Data", [
+            ("guides/databases", "Databases"),
+            ("guides/files", "Files and the environment"),
+        ]),
+        ("Programs", [
+            ("guides/cli", "Command-line tools"),
+            ("guides/logging", "Logging and secrets"),
             ("guides/parallelism", "Parallel loops with std.par"),
-            ("guides/docker", "Docker and deployment"),
-            ("guides/performance", "Performance"),
             ("guides/recipes", "Recipe catalog"),
         ]),
-        ("Standard library", std_nav()),
+        ("Shipping", [
+            ("guides/docker", "Docker and deployment"),
+            ("guides/performance", "Performance"),
+        ]),
+        ("Standard library", [("std/index", "Overview")]),
+        *((name, [(f"std/{m}", f"std.{m}") for m in mods]) for name, mods in STD_GROUPS),
         ("Built-in types", builtin_nav()),
-        ("Tooling & AI agents", [
-            ("tools/agents", "AI agents"),
+        ("Everyday tools", [
             ("tools/cli", "Command reference"),
-            ("tools/diagnostics", "Diagnostics and --json-v1"),
             ("tools/editors", "Editor support (VS Code)"),
-            ("tools/explain", "Inspecting the compiler"),
-            ("tools/symbols-docs", "Symbols and API discovery"),
             ("tools/packages", "Packages"),
             ("tools/environment", "Environment variables"),
         ]),
+        ("For AI assistants and editors", [
+            ("tools/agents", "AI agents"),
+            ("tools/diagnostics", "Diagnostics and --json-v1"),
+            ("tools/symbols-docs", "Symbols and API discovery"),
+            ("tools/explain", "Inspecting the compiler"),
+        ]),
         ("Reference", [
-            ("reference/status", "Feature status"),
             ("reference/security", "How secure is Z27?"),
+            ("reference/status", "Feature status"),
             ("reference/grammar", "Keywords and operators"),
             ("reference/releases/index", "Release notes"),
         ] + [(f"reference/releases/{v}", f"{v}") for v in releases[:0]] + [
