@@ -23,6 +23,10 @@ It reads like a script, and it is checked like a systems language. A wrong type,
 
 Z27 is the new name of Fastc. Until 0.4.0 the command is still `fastc`, files end in `.fc`, and these pages say Fastc where they mean the compiler. They describe **version {VERSION}**.
 
-It is experimental, and nothing is Stable yet. Each feature carries the level the compiler reports: **Preview** changes only with migration notes, **Experimental** may change at any time. See [every feature's level](reference/status.html).
+:::warning Don't use it in production yet
+Z27 is experimental. Code you write today may need changes with any version before 1.0, and it hasn't been proven where people, money or private data depend on it.
+:::
+
+Nothing is Stable yet. Each feature carries the level the compiler reports: **Preview** changes only with migration notes, **Experimental** may change at any time. See [every feature's level](reference/status.html).
 
 The library, command and level pages are generated from the compiler. The guides are written by hand, and each program in them is [a file](https://github.com/areeb-h/fastc/tree/main/website/docs/examples) that the build checks. Where a page and your compiler disagree, believe the compiler: `fastc docs` describes the version you have.
