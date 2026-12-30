@@ -396,6 +396,16 @@ fn fit(b: mut B, t: mut Types, v: int, want: int, start: int, end: int, ctx: str
 # ---------------------------------------------------------------- locals
 
 fn declare(b: mut B, nm: str, start: int, end: int, ty: int, k: int, mutable: bool) -> int {
+    # A call of that name ends a function wherever it is read.
+    if nm == "panic" {
+        report(
+            b,
+            start,
+            end,
+            "`panic` stops the program, so a local or parameter can't take its name",
+            "choose another name"
+        )
+    }
     b.locals.push(Local(
         name: nm,
         ty: ty,
@@ -1904,10 +1914,10 @@ fn assert_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
     said = "assert {text(b, cn.start, cn.end)}"
     entry = string(b, said)
     report_text = leaf(b, XStr, t_str(), entry)
-    panic = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [report_text])
+    stops = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [report_text])
     push_scope(b)
     pop_scope(b)
-    stop = stmt_node(b, SExpr, 0, 0, ln, [panic])
+    stop = stmt_node(b, SExpr, 0, 0, ln, [stops])
     els = mk(b, XBlock, 0, line(b, n.end - 1), 0, 0, 0, [stop])
     stmt_node(b, SIf, 0, 0, ln, [c, th, els])
 }
