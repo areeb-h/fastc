@@ -112,7 +112,10 @@ jobs:
       - name: Give it its version, then move latest
         env:
           GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
           docker/publish.sh version
-          NEWEST=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name) docker/publish.sh latest
+          NEWEST=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          export NEWEST
+          docker/publish.sh latest
