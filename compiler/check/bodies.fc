@@ -15,7 +15,7 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N, pure}
 import syntax.diag.{near_match}
 import check.types.{Dec, dec_max, dec_name, dec_of, dec_whole, decimal_of, Types, TK, block_of, plainly_ordered, unify, unify_errs, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, b_log, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{dec_problem, C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help, scalar_size, layout_kind, layout_of, plain_element, held_block, is_error_set, not_an_error, errors_param}
+import check.decls.{dec_problem, C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, resolve_value_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help, scalar_size, layout_kind, layout_of, plain_element, held_block, is_error_set, not_an_error, errors_param}
 import check.graph.{Scopes}
 import check.number.{Exact, Fitted, exact, fitted, unread_decimal, float_value, float_text, fixed_bits, fixed_signed, fixed_holds, fixed_range, u64_text, int_value, negated, scaled, smallest, dec_holds, unit_digits}
 
@@ -227,7 +227,10 @@ type B(
     # names: the local, the side as written and its value (lib.rs's
     # `FnCx.test` and `asserted`).
     test: bool = false,
-    asserted: [(int, int, int)] = []
+    asserted: [(int, int, int)] = [],
+    # lib.rs's `FnCx.fails_secret`: whether the call the last
+    # `assert … fails` made reads a secret.
+    fails_secret: bool = false
 )
 
 # A lambda's errors (lib.rs's `LambdaErrs`): `on` when its function
@@ -860,6 +863,7 @@ fn stmt(b: mut B, t: mut Types, id: int) -> int {
             stmt_node(b, if n.kind == Break then SBreak else SContinue, 0, 0, ln, [])
         }
         Assert => assert_stmt(b, t, id, ln)
+        AssertFails => assert_fails(b, t, id, ln)
         Fail => {
             if b.lambdas.count() > 0 and not failing_lambda(b) {
                 report(
@@ -2258,6 +2262,239 @@ fn if_let(b: mut B, t: mut Types, id: int, ln: int) -> int {
     stmt_node(b, SIfLet, local, 0, ln, parts)
 }
 
+# `assert value fails [pattern] [, message]` (ADR 0093 T2), as Rust's
+# parser writes it (test_decl.rs's `assert_fails`): a loop run once over
+# `panic` of a report showing the value, whose `catch` leaves the loop,
+# after a `match` of the error when there is a pattern.
+fn assert_fails(b: mut B, t: mut Types, id: int, ln: int) -> int {
+    n = node(b, id)
+    message = child(b, id, 2)
+    vn = node(b, child(b, id, 0))
+    asserted = text(b, vn.start, n.a)
+    end_line = line(b, n.end - 1)
+    zero = leaf(b, XInt, t_int(), 0)
+    one = leaf(b, XInt, t_int(), 1)
+    b.loops += 1
+    push_scope(b)
+    said = message_value(b, t, message)
+    caught = fails_catch(b, t, id, ln)
+    shown = shown_value(b, t, caught, true, ln)
+    stop = fails_report(b, t, message, said, "assert {asserted}\n  returned: ", shown, ln)
+    pop_scope(b)
+    b.loops -= 1
+    body = mk(b, XBlock, 0, end_line, 0, 0, 0, [stop])
+    mk(b, SForRange, 0, -1, 0, 0, ln, [zero, one, body])
+}
+
+# An assertion's own message, checked; -1 without one.
+fn message_value(b: mut B, t: mut Types, message: int) -> int = if node(
+    b,
+    message
+).kind == Missing then -1 else expr(b, t, message, -1)
+
+# `panic` of an `assert … fails` report: the message, `what`, and the
+# value shown.
+fn fails_report(
+    b: mut B,
+    t: mut Types,
+    message: int,
+    said: int,
+    what: str,
+    shown: int,
+    ln: int
+) -> int {
+    mut pieces: [int] = []
+    if said >= 0 {
+        mn = node(b, message)
+        printable(b, t, said, mn.start, mn.end)
+        if not has_error(t, ty_of(b, said)) {
+            check_panic_holes(b, t, message, said)
+        }
+        pieces.push(mk(b, PHole, 0, -1, -1, 0, 0, [said]))
+        gap = string(b, "\n  ")
+        pieces.push(leaf(b, PLit, 0, gap))
+    }
+    entry = string(b, what)
+    pieces.push(leaf(b, PLit, 0, entry))
+    pieces.push(mk(b, PHole, 0, -1, -1, 0, 0, [shown]))
+    report_text = mk(b, XInterp, t_str(), 0, 0, 0, 0, pieces)
+    panic = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [report_text])
+    stmt_node(b, SExpr, 0, 0, ln, [panic])
+}
+
+# The asserted call with its `catch` (fail.rs's `catch_expr`, when
+# `must_fail`), whose handler leaves the loop.
+fn fails_catch(b: mut B, t: mut Types, id: int, ln: int) -> int {
+    n = node(b, id)
+    value = child(b, id, 0)
+    pat = child(b, id, 1)
+    vn = node(b, value)
+    v = expr_any(b, t, value, -1)
+    b.fails_secret = touches_secret(b, t, v)
+    vt = ty_of(b, v)
+    mut ok = t_error()
+    mut err = t_error()
+    if kind(t, vt) == KFail {
+        ok = kid(t, vt, 0)
+        errs = kids(t, vt)[1..]
+        err = error_set(t, errs)
+    } else if vt != t_error() {
+        said = text(b, vn.start, vn.end)
+        help = if kind(
+            t,
+            vt
+        ) == KOpt then "`{said}` is a `T?`, and `none` isn't an error; test it with `assert {said} == none`" else if said.ends_with("?") then "remove the `?`: `assert … fails` catches the error itself" else "assert its value instead: `assert {said} == …`"
+        report(
+            b,
+            vn.start,
+            vn.end,
+            "`{said}` can't fail, so `assert … fails` would never pass; it is {name(t, vt)}",
+            help
+        )
+    }
+    end_line = line(b, n.end - 1)
+    mut bound = -1
+    mut form = 1
+    mut parts = [v]
+    push_scope(b)
+    if node(b, pat).kind == Missing {
+        parts.push(stmt_node(b, SBreak, 0, 0, ln, []))
+    } else {
+        bound = declare(b, "_assert.error", n.start, n.end, err, 4, false)
+        b.locals[bound].used = true
+        push_scope(b)
+        check = fails_match(b, t, id, bound, ln)
+        checked = stmt_node(b, SExpr, 0, 0, ln, [check])
+        leave = stmt_node(b, SBreak, 0, 0, ln, [])
+        pop_scope(b)
+        form = 2
+        parts.push(mk(b, XBlock, 0, end_line, 0, 0, 0, [checked, leave]))
+    }
+    pop_scope(b)
+    if has_error(t, ok) {
+        return broken(b)
+    }
+    mk(b, XCatch, ok, bound, form, 0, 0, parts)
+}
+
+# `match error { pattern if true => {} _ => { panic(…) } }`: the guard
+# keeps the last arm reachable when the pattern matches every error.
+fn fails_match(b: mut B, t: mut Types, id: int, bound: int, ln: int) -> int {
+    n = node(b, id)
+    message = child(b, id, 2)
+    vn = node(b, child(b, id, 0))
+    asserted = text(b, vn.start, n.a)
+    end_line = line(b, n.end - 1)
+    err = b.locals[bound].ty
+    scrut = leaf(b, XLocal, err, bound)
+    push_scope(b)
+    wanted = pattern(b, t, child(b, id, 1), err)
+    truth = leaf(b, XBool, t_bool(), 1)
+    push_scope(b)
+    pop_scope(b)
+    nothing = mk(b, XBlock, 0, end_line, 0, 0, 0, [])
+    pop_scope(b)
+    right = mk(b, XArm, 0, 1, 1, 0, 0, [wanted, truth, nothing])
+    push_scope(b)
+    said = message_value(b, t, message)
+    error = leaf(b, XLocal, err, bound)
+    shown = shown_value(b, t, error, false, ln)
+    stop = fails_report(b, t, message, said, "assert {asserted}\n  failed with: ", shown, ln)
+    pop_scope(b)
+    refused = mk(b, XBlock, 0, end_line, 0, 0, 0, [stop])
+    any = b.wild
+    other = mk(b, XArm, 0, 0, 1, 0, 0, [any, refused])
+    mk(b, XMatch, t_unit(), 0, 0, 0, 0, [scrut, right, other])
+}
+
+# expr.rs's `unshown`: whether a report names a value of type `ty` by its
+# type rather than writing it out.
+fn unshown(b: B, t: mut Types, ty: int) -> bool = lacks(t, ty, b_show()) or gives_up(
+    b.c,
+    t,
+    ty,
+    b_show()
+) >= 0 or missing_bounds(b.c, t, ty, b_log()) != 0
+
+# What a report says of a value of type `ty` that it can't show.
+fn unseen(
+    b: B,
+    t: mut Types,
+    ty: int,
+    secret: bool
+) -> str = if secret and not unshown(
+    b,
+    t,
+    ty
+) then "a value of type {name(t, ty)}, made from a secret, which can't be shown" else "a value of type {name(t, ty)}, which can't be shown"
+
+# expr.rs's `shown`: what an `assert … fails` report shows, as a `str`:
+# the value, `nothing`, or the name of a type that can't be shown.
+fn shown_value(b: mut B, t: mut Types, v: int, must_fail: bool, ln: int) -> int {
+    vt = ty_of(b, v)
+    # The error of a call given a secret may hold it: its type is named.
+    secret = b.fails_secret and not must_fail
+    hide = secret or unshown(b, t, vt)
+    if kind(t, vt) == KErrs and hide {
+        # One of several errors: each is shown, or named by its type, on
+        # its own.
+        members = kids(t, vt)
+        mut parts = [v]
+        for k in 0..members.count() {
+            id = declare(b, "_shown", 0, 0, members[k], 3, false)
+            b.locals[id].used = true
+            mut body = -1
+            if secret or unshown(b, t, members[k]) {
+                words = unseen(b, t, members[k], secret)
+                entry = string(b, words)
+                body = leaf(b, XStr, t_str(), entry)
+            } else {
+                held = leaf(b, XLocal, members[k], id)
+                hole = mk(b, PHole, 0, -1, -1, 0, 0, [held])
+                body = mk(b, XInterp, t_str(), 0, 0, 0, 0, [hole])
+            }
+            bind = leaf(b, PtBind, 0, id)
+            member = mk(b, PtMember, 0, k, 0, 0, 0, [bind])
+            parts.push(mk(b, XArm, 0, 0, 0, 0, 0, [member, body]))
+        }
+        return mk(b, XMatch, t_str(), 0, 0, 0, 0, parts)
+    }
+    mut instead = ""
+    if vt == t_unit() {
+        instead = "nothing"
+    } else if hide {
+        instead = unseen(b, t, vt, secret)
+    } else if must_fail and touches_secret(b, t, v) {
+        instead = "a secret value, which can't be shown"
+    } else {
+        hole = mk(b, PHole, 0, -1, -1, 0, 0, [v])
+        return mk(b, XInterp, t_str(), 0, 0, 0, 0, [hole])
+    }
+    # Evaluated for its effects, then the text.
+    truth = leaf(b, XBool, t_bool(), 1)
+    effects = stmt_node(b, SExpr, 0, 0, ln, [v])
+    first = mk(b, XBlock, 0, ln, 0, 0, 0, [effects])
+    entry = string(b, instead)
+    words = leaf(b, XStr, t_str(), entry)
+    any = b.wild
+    arm = mk(b, XArm, 0, 0, 2, 0, 0, [any, first, words])
+    mk(b, XMatch, t_str(), 0, 0, 0, 0, [truth, arm])
+}
+
+# An `assert`'s side bound to its name, always a new one: an `assert`
+# inside a side of another has its own (stmt.rs's `set`).
+fn bind_side(b: mut B, t: mut Types, nm: str, side: int) -> int {
+    n = node(b, side)
+    v = expr(b, t, side, -1)
+    ty = bindable(b, t, v, n.start, n.end)
+    if ty < 0 {
+        declare_broken(b, nm, n.start, n.end)
+        return -1
+    }
+    local = declare(b, nm, n.start, n.end, ty, 1, false)
+    stmt_node(b, SLet, local, 0, line(b, n.start), [v])
+}
+
 # test_decl.rs's `assert_stmt`, for one with neither message nor
 # comparison (slice.fc leaves the others to a later sub-slice): a check
 # whose report is the condition's text.
@@ -2278,8 +2515,7 @@ fn assert_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
         for (k, nm) in [(0, "_assert.left"), (1, "_assert.right")] {
             side = child(b, cid, k)
             if not pure(b.p, side) {
-                sn = node(b, side)
-                st = set_named(b, t, nm, sn.start, sn.end, side, line(b, sn.start))
+                st = bind_side(b, t, nm, side)
                 if st >= 0 {
                     sets.push(st)
                     if b.nodes[st].kind == SLet {
@@ -6371,6 +6607,21 @@ fn only_floats_fail(b: mut B, t: mut Types, known: str, binding: [int], call: in
 fn lambda_binding(b: mut B, t: mut Types, a: int, pty: int, binding: mut [int], what: str) -> int {
     if not is_specialized_fn(t, pty) {
         return -1
+    }
+    # A lambda's typed parameters (ADR 0116) bind the type parameters they
+    # stand for; one that disagrees is reported by `fn_arg`.
+    given = fn_params(t, pty)
+    if node(b, a).kind == Lambda and node(b, a).count - 1 == given.count() {
+        for i in 0..given.count() {
+            q = child(b, a, i)
+            ty = lambda_param_type(b, t, q)
+            mut tried = binding
+            if ty >= 0 and not has_error(t, ty) and unify(t, given[i], ty, tried) {
+                for k in 0..binding.count() {
+                    binding[k] = tried[k]
+                }
+            }
+        }
     }
     mut ps: [int] = []
     for q in fn_params(t, pty) {
@@ -10685,11 +10936,118 @@ fn captured_err(b: mut B, id: int, start: int, end: int, nm: str) {
     )
 }
 
+# lambda.rs's `lambda_param_type`: the type written for a lambda's
+# parameter `q` (ADR 0116), or -1 where it has none. A block is refused:
+# the lambda would be a function value taking one.
+fn lambda_param_type(b: mut B, t: mut Types, q: int) -> int {
+    if node(b, q).count == 0 {
+        return -1
+    }
+    id = child(b, q, 0)
+    n = node(b, id)
+    mut c = b.c
+    ty = resolve_value_type(c, t, id)
+    b.c = c
+    if kind(t, ty) == KBlock {
+        report(
+            b,
+            n.start,
+            n.end,
+            "a lambda can't take a block: {fn_value_block()}",
+            "take the block in a named function, `fn f(b: Block[…]) -> …`, and call it directly"
+        )
+        return t_error()
+    }
+    ty
+}
+
+# lambda.rs's `lambda_types_fit`: whether each typed parameter of lambda
+# `e` has the type `params` gives it; each that doesn't is reported.
+fn lambda_types_fit(b: mut B, t: mut Types, e: int, params: [int], what: str) -> bool {
+    mut ok = true
+    for i in 0..params.count() {
+        q = child(b, e, i)
+        got = lambda_param_type(b, t, q)
+        if got < 0 {
+            continue
+        }
+        if has_error(t, got) or has_error(t, params[i]) {
+            ok = ok and not has_error(t, got)
+            continue
+        }
+        if got != params[i] {
+            (qn, tn) = (node(b, q), node(b, child(b, q, 0)))
+            nm = text(b, qn.start, qn.end)
+            want = name(t, params[i])
+            report(
+                b,
+                tn.start,
+                tn.end,
+                "the lambda's parameter `{nm}` is declared {name(t, got)}, but {what} gives it {want}",
+                "declare it `{nm}: {want}`, or leave the type out"
+            )
+            ok = false
+        }
+    }
+    ok
+}
+
+# lambda.rs's `typed_lambda_value`: `(i: int, j: int) => body` where no
+# function type is expected (ADR 0116): its parameters' types are
+# written, and its result is its body's. -1 when one has no type.
+fn typed_lambda_value(b: mut B, t: mut Types, e: int) -> int {
+    n = node(b, e)
+    if n.count == 1 {
+        return -1
+    }
+    for i in 0..n.count - 1 {
+        if node(b, child(b, e, i)).count == 0 {
+            return -1
+        }
+    }
+    mut params: [int] = []
+    for i in 0..n.count - 1 {
+        q = child(b, e, i)
+        params.push(lambda_param_type(b, t, q))
+    }
+    if params.any(p => has_error(t, p)) {
+        return broken(b)
+    }
+    v = open_lambda(b, t, e, params)
+    if v < 0 {
+        return -1
+    }
+    vt = ty_of(b, v)
+    if kind(t, vt) != KFn {
+        return v
+    }
+    r = fn_ret(t, vt)
+    if has_error(t, r) {
+        return broken(b)
+    }
+    verb = block_in_fn_value(t, params, r)
+    if verb != "" {
+        report(
+            b,
+            n.start,
+            n.end,
+            "a lambda can't {verb} a block: {fn_value_block()}",
+            "allocate the block where it is used, or in a named function called directly"
+        )
+        return broken(b)
+    }
+    v
+}
+
 # expr.rs's lambda where no function type is expected (`make_fn` takes
 # every lambda a function type is expected for).
-fn lambda_value(b: mut B, t: Types, id: int, expected: int) -> int {
+fn lambda_value(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     if expected < 0 {
+        v = typed_lambda_value(b, t, id)
+        if v >= 0 {
+            return v
+        }
         report(
             b,
             n.start,
@@ -10811,6 +11169,9 @@ fn fn_arg(b: mut B, t: mut Types, arg: int, params: [int], ret: int, what: str) 
             )
             return -1
         }
+        if not lambda_types_fit(b, t, arg, params, what) {
+            return -1
+        }
         return lambda(b, t, arg, params, ret)
     }
     if an.kind == Name {
@@ -10907,6 +11268,9 @@ fn open_lambda(b: mut B, t: mut Types, e: int, params: [int]) -> int {
     en = node(b, e)
     if en.kind != Lambda or en.count - 1 != params.count() {
         return -1
+    }
+    if not lambda_types_fit(b, t, e, params, "this call") {
+        return broken(b)
     }
     start = b.locals.count()
     ids = lambda_params(b, e, params)

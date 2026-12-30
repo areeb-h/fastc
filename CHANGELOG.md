@@ -24,6 +24,8 @@
 
 - Self-hosting: decimals (ADR 0086) and module constants (ADR 0116) in
   the checker port (ADR 0097 §§32-33). No file is skipped for either.
+- Self-hosting: lambdas with typed parameters (ADR 0116) and
+  `assert … fails` (ADR 0093) in the checker port (ADR 0097 §34).
 - Self-hosting SH4f, fifth step: logs and panic holes (ADR 0097 §27).
   The checker port now checks std.log's calls (the message and its
   fields, `event:`, the `Log` constraint along each field path, one set

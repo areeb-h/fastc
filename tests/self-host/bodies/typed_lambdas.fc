@@ -1,0 +1,79 @@
+# Lambdas whose parameters have written types (ADR 0116).
+import std.memory
+import std.memory.{Block}
+
+type Bad(why: str)
+type Worse(code: int)
+
+fn apply[T, U](x: T, f: fn(T) -> U) -> U = f(x)
+fn twice[T](f: fn(T) -> T, x: T) -> T = f(f(x))
+fn both[T, E](f: fn(int) -> T fails E, n: int) -> T fails E = f(n)?
+fn fold[A, B](xs: [A], first: B, f: fn(B, A) -> B) -> B {
+    mut all = first
+    for x in xs {
+        all = f(all, x)
+    }
+    all
+}
+
+# Only the lambda says what `T` is.
+fn alone[T, U](f: fn(T) -> U) -> int = [f].count()
+fn pair[T: Show](f: fn(T, T) -> T, xs: [T]) -> str = "{f(xs[0], xs[0])}"
+
+fn checked(n: int) -> int fails Bad | Worse {
+    if n < 0 {
+        fail Bad("low")
+    }
+    if n > 9 {
+        fail Worse(n)
+    }
+    n
+}
+
+fn good() -> int {
+    add = (a: int, b: int) => a + b
+    half = (x: float) => x / 2.0
+    risky = (n: int) => checked(n)? + 1
+    shout = (s: str, times: int) => s.repeat(times)
+    xs = [1, 2, 3].map((x: int) => x * 2)
+    big = xs.filter((x: int) => x > 2)
+    sum = fold(xs, "", (all: str, x: int) => "{all}{x}")
+    name = apply(4, (n: int) => "n{n}")
+    four = twice((n: int) => n + 1, 2)
+    some = both((n: int) => checked(n)?, 3) catch 0
+    print(shout("a", 2), name, sum, half(3.0))
+    print(alone((n: int) => "{n}"), pair((a: int, b: int) => a + b, []))
+    keep: fn(int) -> int = (n: int) => n + four
+    add(1, 2) + (risky(3) catch 0) + big.count() + some + keep(1)
+}
+
+fn mismatched() {
+    a = [1, 2].map((x: str) => x)
+    b: fn(int) -> int = (n: float) => 1
+    c = apply("s", (n: int) => n)
+    d = fold([1], 0, (all: int, x: str) => all)
+    e = both((n: str) => 1, 2)
+    print(a, c, d, e)
+}
+
+fn broken_types() {
+    a = (x: Nope) => x
+    b = [1].map((x: Nope) => x)
+    c = (x: int, y: int) => z
+    d = (x: int, x: int) => x
+    e = [1].map((x: int, y: int) => x)
+    f: int = (x: int) => x
+    g = (x: Nope) => not_there
+    print(a, b, c, e, f, g)
+}
+
+fn blocks() {
+    a = (b: Block[int]) => 1
+    c = (n: int) => memory.alloc(int, n)
+    d = (n: int) => () => n
+    e = x => x
+}
+
+fn main() {
+    print(good())
+}

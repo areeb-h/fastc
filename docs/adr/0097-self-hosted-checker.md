@@ -2028,6 +2028,26 @@ collection now share with the constants.
   `const_lib.fc` and `const_base.fc`) and `graph/const_case.fc`.
 - No mutations were run for these two parts.
 
+### 34. SH4f, ninth step: typed lambdas and `assert … fails`
+
+A lambda's written parameter types (ADR 0116) are checked, bind a
+generic call's type parameters, and make a function value where no
+function type is expected. `assert value fails [pattern] [, message]`
+(ADR 0093) is checked as Rust's parser rewrites it, its report included:
+what can't be logged is named by its type, and the error of a call given
+a secret is never shown. Both skip rules are gone.
+
+- Checking `assert_nested.fc` for the first time showed a bug in the
+  port: an `assert` inside a side of another assigned to the outer one's
+  side instead of binding its own. It binds its own now.
+- Parity: `self-host-bodies.sh`, 1,526 files (129 skipped), 60,581
+  functions checked (577 skipped), identical bodies and 2,491
+  diagnostics; 25 more with the fixture std.
+- The corpus gained `typed_lambdas.fc` and `assert_fails.fc`.
+- Mutations: 13 in the port, 12 caught by the bodies script, one of them
+  only since a case was added. The survivor skips an early return that a
+  later check makes too, so it changes nothing.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

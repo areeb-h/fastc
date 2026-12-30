@@ -2453,7 +2453,7 @@ fn refuse_too_large_value(c: mut C, t: Types, ty: int, start: int, end: int, wha
 }
 
 # types.rs's `resolve_value_type`.
-fn resolve_value_type(c: mut C, t: mut Types, id: int) -> int {
+export fn resolve_value_type(c: mut C, t: mut Types, id: int) -> int {
     ty = resolve_type(c, t, id)
     n = node(c, id)
     if refuse_too_large_value(c, t, ty, n.start, n.end, "a value of this type") {

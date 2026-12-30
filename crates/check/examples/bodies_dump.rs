@@ -239,11 +239,7 @@ impl Walk<'_> {
     fn fn_arg(&self, e: &Expr, why: &mut BTreeSet<&'static str>) {
         let mut bound: HashSet<&str> = self.bound.iter().copied().collect();
         let body = match &e.kind {
-            ExprKind::Lambda { params, types, body } => {
-                // Typed parameters (ADR 0116) are outside SH4 so far.
-                if types.iter().any(Option::is_some) {
-                    why.insert("typed_lambda");
-                }
+            ExprKind::Lambda { params, body, .. } => {
                 bound.extend(params.iter().map(|(n, _)| n.as_str()));
                 body
             }
@@ -271,7 +267,7 @@ impl Walk<'_> {
             ExprKind::Name(_) => return,
             // Only `assert … fails` makes one (ADR 0093 T2), inside its
             // `panic` report.
-            ExprKind::Shown { .. } => "assert-fails",
+            ExprKind::Shown { value, .. } => return self.expr(value, why),
             // Only a test's cases make one (`fastc_syntax::testing`).
             ExprKind::CaseRow { .. } => "test-cases",
             ExprKind::Unary(_, x) => return self.expr(x, why),

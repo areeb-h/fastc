@@ -1,0 +1,90 @@
+# `assert … fails` (ADR 0093 T2).
+import std.secret.{Secret}
+
+type Busy(waiting: int)
+type Hidden(text: str) without (Log)
+type Kind = Low(n: int) | High
+
+fn one(n: int) -> int fails Busy {
+    if n > 5 {
+        fail Busy(n)
+    }
+    n
+}
+
+fn many(n: int) -> str fails Busy | Hidden | Kind {
+    if n > 5 {
+        fail Busy(n)
+    }
+    if n > 3 {
+        fail Hidden("no")
+    }
+    if n > 2 {
+        fail Low(n)
+    }
+    "ok"
+}
+
+fn quiet() fails Busy {
+    fail Busy(1)
+}
+
+fn hidden() -> Hidden fails Hidden = fail_hidden()?
+
+fn fail_hidden() -> Hidden fails Hidden {
+    fail Hidden("x")
+}
+
+fn guarded(s: Secret[str]) -> int fails Busy | Kind {
+    fail Busy(s.reveal().count())
+}
+
+fn plain(n: int) -> int = n
+fn find(n: int) -> int? = none
+
+fn good() {
+    assert one(9) fails
+    assert one(9) fails Busy(9)
+    assert one(9) fails Busy(n), "about nine"
+    assert one(9) fails Busy(6..10)
+    assert one(9) fails _, "with {plain(2)}"
+    assert many(4) fails Hidden(_)
+    assert many(3) fails Low(3) | High
+    assert many(9) fails, "any"
+    assert quiet() fails Busy(waiting: 1)
+    assert hidden() fails Hidden(_)
+    assert guarded(Secret("a")) fails Busy(1)
+    assert guarded(Secret("a")) fails
+    for i in 6..8 {
+        assert one(i) fails Busy(w), "at {i}"
+        if i == 7 {
+            break
+        }
+    }
+    assert one(one(2) catch _ {
+        assert one(7) fails Busy(7)
+        3
+    }) fails
+}
+
+fn wrong() fails Busy {
+    assert plain(1) fails
+    assert one(1)? fails
+    assert find(1) fails Busy(_)
+    assert missing(1) fails Busy(_)
+    assert one(1) fails Low(_)
+    assert one(1) fails Busy("s")
+    assert one(1) fails Busy(n)
+    assert one(1) fails, Hidden("h")
+    assert one(1) fails Busy(_), quiet()
+    print(n)
+}
+
+test "in a test" {
+    assert one(9) fails Busy(9)
+    assert many(4) fails Hidden("no"), Hidden("h")
+}
+
+fn main() {
+    good()
+}

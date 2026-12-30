@@ -410,10 +410,10 @@ fn stmt(w: mut W, id: int) {
         # makes it a loop once over `panic` of a report showing the value
         # (`Shown`).
         AssertFails => {
+            expr(w, kid_id(p, n, 0))
             if kid(p, n, 2).kind != Missing {
                 expr(w, kid_id(p, n, 2))
             }
-            add(w, "assert-fails")
         }
         _ => add(w, "statement")
     }
@@ -435,10 +435,6 @@ fn fn_arg(w: mut W, id: int) {
         for i in 0..n.count - 1 {
             q = kid(p, n, i)
             more.push(w.src[q.start..q.end])
-            # Typed parameters (ADR 0116) are outside SH4 so far.
-            if q.count > 0 {
-                add(w, "typed_lambda")
-            }
         }
         body = kid_id(p, n, n.count - 1)
     } else {
