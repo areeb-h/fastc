@@ -110,8 +110,15 @@ export type MScope(
     fns: {str: int},
     types: {str: int},
     ctors: {str: int},
-    private: [str]
+    private: [str],
+    consts: {str: int}
 )
+
+# A computed constant (ADR 0116, constant.fc), as a use of it is written
+# in place: type `ty` (-1 when it has no value), and by `kind` its number
+# `n` (0; a bool is 0 or 1, a `u64` the `int` of its bits), or in `text`
+# a float's bits (1), a decimal's units (2) or a string (3).
+export type ConstVal(ty: int, kind: int, n: int, text: str)
 
 # A handle type of an `extern` block (hir.rs's `HHandle`, ADR 0042): its
 # module, what it holds in C, whether that is an integer, and the C
@@ -179,6 +186,10 @@ export type C(
     externs: [HExtern],
     extern_index: {str: int},
     links: [str],
+    # The constants of every module, and those the current module names
+    # bare (lib.rs's `consts` and `const_index`).
+    consts: [ConstVal],
+    const_index: {str: int},
     # What `builtin` marks resolved to (builtins.rs, ADR 0062): each
     # known function's identity by function number, each known type's
     # number by identity, and the identities each module marks, as
@@ -417,7 +428,7 @@ export fn case_clash(variant: str, owner: str, type_named: bool, taken: str) -> 
 
 # types.rs's `ctor_function`: a function named like a constructor would
 # never be called.
-fn ctor_function(c: C, nm: str) -> (str, str)? {
+export fn ctor_function(c: C, nm: str) -> (str, str)? {
     id = c.ctor_type.get(nm) catch -1
     if id < 0 {
         return none
@@ -844,6 +855,11 @@ export fn not_exported_help(c: C, alias: str, nm: str, wanted: int) -> str {
     }
     if wanted == 2 or wanted == 3 {
         for (k, _) in scope.ctors {
+            names.push(k)
+        }
+    }
+    if wanted == 3 {
+        for (k, _) in scope.consts {
             names.push(k)
         }
     }
@@ -1394,7 +1410,7 @@ fn other_help(c: C, nm: str) -> str {
 
 # --------------------------------------------------------- collect_types
 
-fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
+export fn collect_types(c: mut C, t: mut Types, decls_in: [TypeDef]) {
     mut decls: [TypeDef] = []
     for d in decls_in {
         if not fresh_name(c, d.name, d.start, d.end) {
@@ -4620,88 +4636,6 @@ export fn declare_clauses(
 
 # ---------------------------------------------------------------- entry
 
-# `collected` for one file. The prelude's one type,
-# `type InvalidUtf8(at: int)`, is declared first, as Rust parses and
-# prepends it; its body is -1 here.
-export fn collect(src: str, p: Parser, root: int) -> (Collected, Types) {
-    (_, c, t) = collected(src, p, root)
-    (c, t)
-}
-
-# `collect`, with the checker's state for checking the bodies.
-export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
-    mut t = new_types()
-    mut c = new_c([src], [p])
-    prelude = [TypeDef(
-        name: "InvalidUtf8",
-        start: 0,
-        end: 0,
-        generics: -1,
-        body: -1,
-        module: 0,
-        mark: -1,
-        access: -1,
-        json: -1
-    )]
-    (types, fns) = declarations(c, root, prelude)
-    collect_handles(c, t, root, types[1..].map(d => d.name))
-    collect_types(c, t, types)
-    for i in 0..fns.count() {
-        f = fns[i]
-        collect_signature(c, t, f)
-        match c.fn_index.get(f.name) {
-            none => {
-                c.fn_index[f.name] = i
-                if let found = ctor_function(c, f.name) {
-                    (message, help) = found
-                    err(c, f.start, f.end, message, help)
-                }
-            }
-            first => {
-                if not c.overloads.contains(first) {
-                    c.overloads[first] = [first]
-                    c.overload_firsts.push(first)
-                }
-                c.overloads[first].push(i)
-            }
-        }
-        params_once(c, f)
-    }
-    for first in c.overload_firsts {
-        group = c.overloads[first]
-        check_overloads(c, t, group, fns)
-    }
-    collect_externs(c, t, root)
-    c.module_fns = [c.fn_index]
-    check_pending(c, t)
-    mut marked: [(int, TypeDef)] = []
-    for d in types[1..] {
-        if let id = c.type_ids.get(d.name) {
-            marked.push((id, d))
-        }
-    }
-    mut every: [int] = []
-    for i in 0..fns.count() {
-        every.push(i)
-    }
-    resolve_builtins(c, t, 0, "", fns, every, marked)
-    index = c.fn_index
-    declare_clauses(c, t, marked, [index], fns)
-    (
-        c,
-        Collected(
-            types: c.types,
-            generics: c.generics,
-            sigs: c.sigs,
-            fns: fns,
-            overloads: c.overloads,
-            diags: c.diags,
-            diag_modules: c.diag_modules
-        ),
-        t
-    )
-}
-
 # A parameter named twice in `f`.
 export fn params_once(c: mut C, f: FnDef) {
     mut seen: [str] = []
@@ -4721,7 +4655,7 @@ export fn params_once(c: mut C, f: FnDef) {
 export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
     src: srcs[0], p: trees[0], srcs: srcs, trees: trees, module: 0, modules: {}, type_ids: {}, ctor_type: {}, type_names: [], type_modules: [], type_methods: {}, handle_methods: {}, type_sum: [],
     generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: [],
-    handles: [], externs: [], extern_index: {}, links: [], known_fns: {}, known_types: {}, known_in: [], type_defs: [], type_sealed: [], type_opaque: [],
+    handles: [], externs: [], extern_index: {}, links: [], consts: [], const_index: {}, known_fns: {}, known_types: {}, known_in: [], type_defs: [], type_sealed: [], type_opaque: [],
     type_without: [], type_literal: [], type_secret: [], type_layout: [], type_shown: [], json_shapes: {}, std_modules: srcs.map(_ => false), paths: [],
     type_iface: [], ifaces: {}, impls: [], module_fns: [], pending: [], pending_open: true, error_params: [], pending_error_args: []
 )

@@ -1,0 +1,157 @@
+# Numbers as the checker's port reads and holds them, shared by
+# constants (constant.fc) and bodies (bodies.fc): the exact-width
+# integers' ranges (expr.rs), a float literal's bits, and decimals (ADR
+# 0086). A decimal is an integer count of 10^-S; its units may need 38
+# digits, so they are kept as their decimal text, without leading zeros.
+
+import check.types.{Dec, dec_max, dec_name, dec_whole}
+
+export fn fixed_bits(i: int) -> int = [8, 16, 32, 8, 16, 32, 64][i]
+
+export fn fixed_signed(i: int) -> bool = i < 3
+
+export fn u64_text(neg: bool, mag: u64) -> str = if neg and mag != 0 then "-{mag}" else "{mag}"
+
+# The smallest and largest value of fixed integer `i`, as text.
+export fn fixed_range(i: int) -> (str, str) = [
+    (
+        "-128",
+        "127"
+    ), (
+        "-32768",
+        "32767"
+    ), ("-2147483648", "2147483647"), ("0", "255"), ("0", "65535"), ("0", "4294967295"),
+    ("0", "18446744073709551615")
+][i]
+
+# Whether fixed integer `i` holds `mag`, or `-mag` when `neg`.
+export fn fixed_holds(i: int, neg: bool, mag: u64) -> bool {
+    w = fixed_bits(i)
+    if fixed_signed(i) {
+        limit: u64 = 1 << (w - 1)
+        return if neg then mag <= limit else mag < limit
+    }
+    if neg {
+        return mag == 0
+    }
+    w == 64 or mag < (1 << w)
+}
+
+# The value as an `int`, wrapping as Rust's `v as i64` does.
+export fn int_value(neg: bool, mag: u64) -> int {
+    top: u64 = 9223372036854775807
+    if mag <= top {
+        v = mag.to(int)
+        return if neg then 0 - v else v
+    }
+    # -2^63, or a u64 above the largest int, which wraps around.
+    (mag - top - 1).to(int) - 9223372036854775807 - 1
+}
+
+# A number literal's text without its `_`. A parenthesized literal's span
+# takes in its parentheses, `(2.9)`, which aren't part of the number.
+fn bare(lit: str) -> str = lit.replace("_", "").replace("(", "").replace(")", "").trim()
+
+# A float literal's value, as the Rust lexer reads it.
+export fn float_value(lit: str) -> float = bare(lit).to_float() catch 0.0
+
+# A float's bits, in decimal.
+export fn float_text(v: float) -> str {
+    mut bytes: [byte] = []
+    bytes.push_le(v)
+    "{bytes.read_le(u64, 0)}"
+}
+
+# A number literal's digits (exact.rs's `Exact`): its units as text, ""
+# for an exponent or more than 38 digits; how many follow the point; and
+# whether it is written with a `d`.
+export type Exact(units: str, scale: int, suffix: bool)
+
+export fn exact(lit: str) -> Exact {
+    mut s = bare(lit)
+    suffix = s.ends_with("d")
+    if suffix {
+        s = s[..s.byte_count() - 1]
+    }
+    point = s.find(".") catch s.byte_count()
+    part = if point < s.byte_count() then s[point + 1..] else ""
+    digits = no_leading("{s[..point]}{part}")
+    exponent = s.contains("e") or s.contains("E")
+    long = digits.byte_count() > dec_max() or part.byte_count() > dec_max()
+    Exact(
+        units: if exponent or long then "" else digits,
+        scale: part.byte_count(),
+        suffix: suffix
+    )
+}
+
+# A number's digits without leading zeros: "0" for 0.
+fn no_leading(s: str) -> str {
+    mut i = 0
+    while i < s.byte_count() - 1 and s.byte_at(i) == '0' {
+        i += 1
+    }
+    s[i..]
+}
+
+# `-units`.
+export fn negated(units: str) -> str {
+    if units == "0" {
+        return units
+    }
+    if units.starts_with("-") then units[1..] else "-{units}"
+}
+
+# How many digits `units` has, its sign aside: 0 for 0.
+export fn unit_digits(units: str) -> int {
+    if units == "0" {
+        return 0
+    }
+    if units.starts_with("-") then units.byte_count() - 1 else units.byte_count()
+}
+
+# `units` with `places` more digits.
+export fn scaled(
+    units: str,
+    places: int
+) -> str = if units == "0" then units else "{units}{"0".repeat(places)}"
+
+# The smallest type holding `units` at `scale`: `0.075` is `decimal[3, 3]`.
+export fn smallest(units: str, scale: int) -> Dec = Dec(
+    digits: unit_digits(units).max(scale).max(1),
+    scale: scale
+)
+
+# Whether `outer` holds every value of `inner`.
+export fn dec_holds(
+    outer: Dec,
+    inner: Dec
+) -> bool = inner.scale <= outer.scale and dec_whole(inner) <= dec_whole(outer)
+
+# A literal's units in a decimal type, or why it has none: a message and
+# help (decimal.rs's `exact`).
+export type Fitted = Units(text: str) | Unfit(message: str, help: str)
+
+export fn fitted(units: str, scale: int, to: Dec) -> Fitted {
+    own = smallest(units, scale)
+    if dec_holds(to, own) or (units == "0" and scale <= to.scale) {
+        return Units(scaled(units, to.scale - scale))
+    }
+    if scale > to.scale {
+        places = if to.scale == 1 then "digit" else "digits"
+        return Unfit(
+            "this has {scale} digits after the point, and {dec_name(to)} holds {to.scale}",
+            "write at most {to.scale} {places} after the point, or round a `d` literal: `1.2345d.round(scale: {to.scale}, mode: HalfEven)`"
+        )
+    }
+    Unfit(
+        "this has {dec_whole(own)} digits before the point, and {dec_name(to)} holds {dec_whole(to)}",
+        "declare a decimal with more digits"
+    )
+}
+
+# Why a literal isn't read as a decimal at all: a message and help.
+export fn unread_decimal() -> (str, str) = (
+    "this isn't written as a decimal of at most {dec_max()} digits",
+    "write the digits out, without an exponent"
+)

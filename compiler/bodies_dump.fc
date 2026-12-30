@@ -27,9 +27,9 @@ import syntax.parser.{Parser}
 import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import syntax.modules.{std_path}
 import check.types.{Types, dump}
-import check.decls.{C, Collected, FnDef, collected}
+import check.decls.{C, Collected, FnDef}
 import check.slice.{Names, file_skip, names_of, fn_skip, is_plain, inferred, load_graph, graph_skip, std_sources}
-import check.graph.{Scopes, collected_graph}
+import check.graph.{Scopes, collected, collected_graph}
 import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, check_graph_bodies, checked, builtin_names}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")

@@ -1,6 +1,8 @@
 # Exact decimals (ADR 0086): literals, arithmetic, rounding, narrowing.
 const rate = 0.075d
 const cap: decimal[18, 2] = 1000
+const same = rate == 0.075d
+const other = rate != 0.075d
 
 type Line(item: str, price: decimal[18, 2], count: int)
 
@@ -85,4 +87,5 @@ fn main() {
     mut sorted: [decimal[38, 3]] = [3.5, -1.25, 2]
     sorted.sort()
     print(sorted, (1, sorted[0]) < (1, sorted[1]))
+    print(same, other)
 }

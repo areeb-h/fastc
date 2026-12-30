@@ -1,0 +1,8 @@
+# A constant imported by name that a case also has.
+import const_lib.{LIMIT}
+
+type Kind = LIMIT | Free
+
+fn main() {
+    print("never")
+}

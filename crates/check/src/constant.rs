@@ -453,6 +453,7 @@ fn binary(op: BinOp, l: &V, r: &V) -> Result<V, String> {
                 (V::Int(x), V::Int(y)) => x == y,
                 (V::Fixed(x, _), V::Fixed(y, _)) => x == y,
                 (V::Float(x), V::Float(y)) => x == y,
+                (V::Decimal(x, _), V::Decimal(y, _)) => x == y,
                 (V::Bool(x), V::Bool(y)) => x == y,
                 (V::Str(x), V::Str(y)) => x == y,
                 _ => false,

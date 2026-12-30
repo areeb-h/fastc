@@ -7,7 +7,7 @@
 # A file outside SH4a prints `skip REASON`, decided from its tree by the
 # rule the Rust dump follows on its declarations, in the same order:
 # a view, an import or export, a syntax error, a
-# database or predicate, a constant, an interface, a `layout` or
+# database or predicate, an interface, a `layout` or
 # `table` clause.
 # A file with an import or an export prints its graph's declarations
 # (ADR 0097 section 19): `graph`, its modules, then the graph's types and
@@ -24,8 +24,8 @@ import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import check.types.{Types, dump, dump_param}
-import check.decls.{C, CType, Collected, FieldRule, collected, ck_names, layout_of}
-import check.graph.{collected_graph}
+import check.decls.{C, CType, Collected, FieldRule, ck_names, layout_of}
+import check.graph.{collected, collected_graph}
 import check.slice.{file_skip, load_graph, graph_skip, std_sources}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
@@ -79,6 +79,12 @@ fn declarations(cc: C, c: Collected, t: Types, names: [str], out: mut [str]) {
     }
     if cc.links.count() > 0 {
         out.push("links {cc.links.join(",")}")
+    }
+    # The computed constants (ADR 0116).
+    for i in 0..cc.consts.count() {
+        k = cc.consts[i]
+        shown = if k.ty < 0 then "-" else "{dump(t, k.ty)} {if k.kind == 0 then "{k.n}" else esc(k.text)}"
+        out.push("const {i} {shown}")
     }
     # SH4f: the std declarations resolved from `builtin` marks.
     mut known: [int] = []

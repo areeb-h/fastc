@@ -1,0 +1,25 @@
+# Constants across modules (ADR 0116): by name, by another name, through
+# the module, and what isn't there.
+import const_lib
+import const_lib.{LIMIT, RATE as SHARE}
+import const_base as base
+
+const DOUBLE = LIMIT * 2 + base.STEP
+const SHARED: decimal[6, 3] = SHARE
+const PRIVATE = const_lib.HIDDEN
+const ABSENT = const_lib.NOTHING
+const NOT_ALIAS = const_base.STEP
+const FUNCTION = const_lib.hidden
+const HERE = base.OTHER == const_lib.NAME
+const AROUND = AROUND_TOO
+const AROUND_TOO = base.STEP + AROUND
+const Shape = 1
+
+fn local(LIMIT: int) -> int = LIMIT
+
+fn main() {
+    print(DOUBLE, LIMIT, SHARE, const_lib.NAME, const_lib.WORD, HERE, base.STEP)
+    print(const_lib.HIDDEN, const_lib.LIMTI, const_lib.hidden())
+    const_lib = 3
+    print(const_lib)
+}

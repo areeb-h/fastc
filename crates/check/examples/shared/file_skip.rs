@@ -17,10 +17,6 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
     if prog.database.is_some() || !prog.predicates.is_empty() {
         return Some("database");
     }
-    // Constants (ADR 0116) are outside SH4 so far.
-    if !prog.consts.is_empty() {
-        return Some("constant");
-    }
     // Tables (ADR 0124) are a later step's.
     if prog.types.iter().any(|t| t.access.table.is_some()) {
         return Some("clause");

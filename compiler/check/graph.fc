@@ -11,18 +11,21 @@ import syntax.loader.{LoadedGraph, Parsed, ImportDecl}
 import syntax.modules.{is_std, source_name}
 import syntax.symbols.{ModuleInfo, ImportInfo, Table, DefId, Binding, module_info, resolve}
 import check.types.{Types, new_types}
-import check.decls.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, declarations, collect_handles, collect_externs, resolve_builtins, declare_clauses, collect_module_types, collect_signature, params_once, check_overloads, check_pending, err, is_upper, lowercase_variant}
+import check.constant.{const_sites, file_constants, fold_constants}
+import check.decls.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, declarations, collect_handles, collect_externs, resolve_builtins, declare_clauses, collect_module_types, collect_signature, params_once, check_overloads, check_pending, err, is_upper, lowercase_variant, collect_types, ctor_function}
 
 # A graph's scopes, as `collected_graph` leaves them for the bodies
 # (module_check.rs's `GraphScopes`): each module's functions, types,
 # constructors and qualified names, by graph number.
-# `externs` are each module's C functions, its own (ADR 0042).
+# `externs` are each module's C functions, its own (ADR 0042), and
+# `consts` its constants and those it imports by name (ADR 0116).
 export type Scopes(
     fns: [{str: int}],
     types: [{str: int}],
     ctors: [{str: int}],
     qualified: [{str: MScope}],
-    externs: [{str: int}]
+    externs: [{str: int}],
+    consts: [{str: int}]
 )
 
 fn upper_first(nm: str) -> str = if nm == "" then "" else "{nm[..1].upper()}{nm[1..]}"
@@ -135,11 +138,14 @@ fn module_scopes(
                     mut fns: {str: int} = {}
                     mut types: {str: int} = {}
                     mut ctors: {str: int} = {}
+                    mut consts: {str: int} = {}
                     for nm in tt.export_names {
                         id = tt.exports[nm]
                         idx = base[id.kind][id.module] + id.index
                         if id.kind == 0 {
                             fns[nm] = idx
+                        } else if id.kind == 2 {
+                            consts[nm] = idx
                         } else {
                             types[nm] = idx
                             def = infos[id.module].types[id.index]
@@ -160,7 +166,8 @@ fn module_scopes(
                         fns: fns,
                         types: types,
                         ctors: ctors,
-                        private: private
+                        private: private,
+                        consts: consts
                     )
                 }
                 Definition(_) => {}
@@ -183,6 +190,7 @@ fn names_problem(
     module: int,
     names: {str: int},
     fn_names: {str: int},
+    consts: {str: int},
     ctors: mut {str: int}
 ) -> (int, int, str, str)? {
     mut ordered: [(str, int)] = []
@@ -247,6 +255,15 @@ fn names_problem(
                     fe,
                     "`{variant}` is both a case of `{nm}` and a function",
                     "rename the case or the function"
+                )
+            }
+            # A constant named like a case would hide it in expressions.
+            if variant in consts {
+                return (
+                    s,
+                    e,
+                    "`{variant}` is both a case of `{nm}` and a constant",
+                    "rename the case or the constant"
                 )
             }
             if both_here {
@@ -325,7 +342,7 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
             infos.push(info with (imports: imports, dependencies: m.dependencies))
         }
     }
-    empty = Scopes(fns: [], types: [], ctors: [], qualified: [], externs: [])
+    empty = Scopes(fns: [], types: [], ctors: [], qualified: [], externs: [], consts: [])
     tables = resolve(infos) catch e {
         stop(c, e.module, e.start, e.end, e.message, e.help)
         return (
@@ -367,7 +384,9 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
         types.append(ts)
         fns.append(fs)
     }
-    base = [fn_base, type_base]
+    (sites, const_base) = const_sites(c, parsed.map(p => p.root))
+    base = [fn_base, type_base, const_base]
+    const_scopes = tables.map(table => visible(table, 2, base))
     fn_scopes = tables.map(table => visible(table, 0, base))
     qualified = module_scopes(g, infos, tables, base)
     mut type_scopes: [{str: int}] = []
@@ -403,7 +422,17 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
         }
         names["InvalidUtf8"] = 0
         mut ctors: {str: int} = {}
-        if let found = names_problem(c, g, types, fns, module, names, fn_scopes[module], ctors) {
+        if let found = names_problem(
+            c,
+            g,
+            types,
+            fns,
+            module,
+            names,
+            fn_scopes[module],
+            const_scopes[module],
+            ctors
+        ) {
             (s, e, message, help) = found
             stop(c, module, s, e, message, help)
             return (
@@ -453,7 +482,8 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
         types: type_scopes,
         ctors: ctor_scopes,
         qualified: qualified,
-        externs: []
+        externs: [],
+        consts: []
     )
     if c.diags.count() > 0 {
         return (
@@ -556,6 +586,9 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
         collect_externs(c, t, parsed[m].root)
         scopes.externs.push(c.extern_index)
     }
+    # Constants, computed before any body reads one.
+    fold_constants(c, t, sites, const_scopes, qualified)
+    scopes.consts = const_scopes
     (
         c,
         Collected(
@@ -570,5 +603,90 @@ export fn collected_graph(g: LoadedGraph, parsed: [Parsed]) -> (C, Collected, Ty
         t,
         scopes,
         true
+    )
+}
+
+# -------------------------------------------------------------- one file
+
+# `collected` for one file. The prelude's one type,
+# `type InvalidUtf8(at: int)`, is declared first, as Rust parses and
+# prepends it; its body is -1 here.
+export fn collect(src: str, p: Parser, root: int) -> (Collected, Types) {
+    (_, c, t) = collected(src, p, root)
+    (c, t)
+}
+
+# `collect`, with the checker's state for checking the bodies.
+export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
+    mut t = new_types()
+    mut c = new_c([src], [p])
+    prelude = [TypeDef(
+        name: "InvalidUtf8",
+        start: 0,
+        end: 0,
+        generics: -1,
+        body: -1,
+        module: 0,
+        mark: -1,
+        access: -1,
+        json: -1
+    )]
+    (types, fns) = declarations(c, root, prelude)
+    collect_handles(c, t, root, types[1..].map(d => d.name))
+    collect_types(c, t, types)
+    for i in 0..fns.count() {
+        f = fns[i]
+        collect_signature(c, t, f)
+        match c.fn_index.get(f.name) {
+            none => {
+                c.fn_index[f.name] = i
+                if let found = ctor_function(c, f.name) {
+                    (message, help) = found
+                    err(c, f.start, f.end, message, help)
+                }
+            }
+            first => {
+                if not c.overloads.contains(first) {
+                    c.overloads[first] = [first]
+                    c.overload_firsts.push(first)
+                }
+                c.overloads[first].push(i)
+            }
+        }
+        params_once(c, f)
+    }
+    for first in c.overload_firsts {
+        group = c.overloads[first]
+        check_overloads(c, t, group, fns)
+    }
+    collect_externs(c, t, root)
+    file_constants(c, t, root)
+    c.module_fns = [c.fn_index]
+    check_pending(c, t)
+    mut marked: [(int, TypeDef)] = []
+    for d in types[1..] {
+        if let id = c.type_ids.get(d.name) {
+            marked.push((id, d))
+        }
+    }
+    mut every: [int] = []
+    for i in 0..fns.count() {
+        every.push(i)
+    }
+    resolve_builtins(c, t, 0, "", fns, every, marked)
+    index = c.fn_index
+    declare_clauses(c, t, marked, [index], fns)
+    (
+        c,
+        Collected(
+            types: c.types,
+            generics: c.generics,
+            sigs: c.sigs,
+            fns: fns,
+            overloads: c.overloads,
+            diags: c.diags,
+            diag_modules: c.diag_modules
+        ),
+        t
     )
 }

@@ -1,0 +1,143 @@
+# Constants (ADR 0116): values of each type, arithmetic at the edges of
+# each width, decimals, what is refused, and names constants keep.
+type Case = Taken | Free
+const LOW = -9223372036854775807 - 1
+const NEGATED = -LOW
+const MINUS = LOW // -1
+const LEFT = LOW % -1
+const PRODUCT = 3037000500 * 3037000500
+const EDGE = LOW * -1
+const EDGE_TOO = -1 * LOW
+const FITS = 4294967296 * 2147483647
+const NEARLY = -4294967296 * 2147483648
+const PAST = LOW - 1
+const UP = 9223372036854775807 + 1
+const FLOORED = -7 // 2 + -7 % 3 + 7 // -2 + 7 % -3
+const HALF = 7 / 2
+const NONE = 0 / 0
+const DOWN = -1 / 0
+const TINY = 0.1 + 0.2 * -1.5
+const HUGE = 1e308 * 10.0
+const GONE = (0.0 / 0.0)
+const PAREN = (2.5)
+const BIG: u64 = 18446744073709551615
+const BIGGER: u64 = BIG + 1
+const BIG_HALF: u64 = BIG // 2 + BIG % 10
+const BIG_PRODUCT: u64 = 4294967296 * BIG
+const BIG_LESS: u64 = 1 - BIG
+const BIG_MINUS: u64 = -BIG
+const BIG_NEGATIVE: u64 = -1
+const BIG_BITS: u64 = ~BIG | 5 ^ 1 & 3
+const BIG_UP: u64 = BIG << 3
+const BIG_DOWN: u64 = BIG >> 63
+const BIG_OUT: u64 = BIG << 64
+const BIG_AMOUNT: u64 = BIG << BIG
+const SMALL: i8 = -128
+const SMALLER: i8 = -129
+const SMALL_NEG: i8 = -SMALL
+const SMALL_NEG_IN: i8 = -(SMALL + 1)
+const SMALL_DIV: i8 = SMALL // -1
+const SMALL_MOD: i8 = SMALL % -1
+const SMALL_SUM: i8 = SMALL - 1
+const SMALL_BITS: i8 = ~SMALL
+const SMALL_UP: i8 = 65 << 1
+const SMALL_DOWN: i8 = SMALL >> 3
+const MIDDLE: i32 = -2147483648 * 2
+const B: byte = 255 + 1
+const B2: byte = ~1
+const B3: byte = 'a'
+const W: u32 = 4294967295 * 4294967295
+const W2: u16 = 5 // 0
+const W3: u16 = 5 % 0
+const ZERO = 1 % 0
+const TWO_KINDS = W2 + 1
+const SHIFTED = 1 << 63
+const SHIFTED_BACK = SHIFTED >> 62
+const SHIFTED_OUT = 1 << -1
+const BITS = ~5 & 12 | 3 ^ 1
+const WORD = "a \"b\"\n\u{e9}"
+const WORDS = """
+    two
+    lines
+    """
+const HOLE = "{WORD}"
+const YES = true and not false or 1 < 2
+const NO = not 1
+const MORE = -"a"
+const FLIP = ~1.5
+const SAME = WORD == "x"
+const DIFFERENT = WORD != "x"
+const JOINED = "a" + "b"
+const ORDER = "a" < "b"
+const ORDERS = 1.5 <= 1.5 and LOW > 3 and BIG >= 9223372036854775808
+const MIXED = 1 == 1.0
+const ABOVE = 1.5 + 1
+const PRICE = 12.50d
+const PRICE_TOO: decimal[10, 3] = -1.5
+const PRICE_WHOLE: decimal[4, 2] = 12
+const PRICE_LONG: decimal[4, 2] = 123
+const PRICE_DEEP: decimal[4, 1] = 1.25
+const PRICE_POWER: decimal[4, 1] = 1e2
+const PRICE_OTHER: decimal[10, 2] = PRICE
+const PRICE_SUM = PRICE + 1
+const PRICE_SAME = PRICE == 12.50d
+const PRICE_NOT = PRICE != 12.50d
+const PRICE_KIND = PRICE == 1.5d
+const PRICE_PAREN = (-0.075d)
+const PRICE_BAD: decimal[50, 2] = 1
+const PRICE_NEG = -PRICE
+const RATE: float = 3
+const RATES: float = PRICE
+const LIST: [int] = [1]
+const MAYBE: int? = 1
+const NAMED: Case = Taken
+const PLAIN: decimal = 1
+const FLAG: bool = 1
+const WRONG: Missing = 1
+const LOOP = LOOP_B + LOOP
+const LOOP_B = LOOP_C
+const LOOP_C = LOOP + LOOP_D
+const LOOP_D = 4
+const AFTER = LOOP_C + 1
+const UNKNOWN = nothing + 1
+const FIELD = PRICE.scale
+const CALLED = main()
+const Free = 1
+const Case = 2
+const main = 3
+const print = 4
+const LOW = 5
+const it = 6
+const TOO_WIDE = 9223372036854775808
+const TOO_WIDE_NEG = -9223372036854775808
+
+fn takes(LOW: int, it: int) -> int = LOW + it
+
+fn main() {
+    print(LOW, EDGE, HALF, TINY, BIG, SMALL, B2, WORD, WORDS, YES, PRICE, PRICE_TOO)
+    HALF = 3
+    mut YES = 1
+    for BITS in 0..BITS {
+        print(BITS)
+    }
+    x = 5 // SMALL_MOD.to(int)
+    y = 7 // SAME
+    z = price(PRICE)
+    a = PRICE.round(scale: LOOP_D, mode: Up)
+    b = PRICE.round(scale: AFTER, mode: Up)
+    c = [1, 2, 3].map(WORD => WORD)
+    d: u32 = SHIFTED
+    e: byte = B2
+    f: float = FLOORED
+    print("{BIG_DOWN} {WORD} {PRICE:08}", x, y, z, a, b, c, d, e, f)
+    match 3 {
+        BITS => print("x")
+    }
+}
+
+fn price(p: decimal[12, 4]) -> decimal[12, 4] = p
+
+test "constants" {
+    assert LOW == PAST
+    assert PRICE == PRICE_TOO
+}

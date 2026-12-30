@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- `==` and `!=` between two decimal constants of one type, in another
+  constant's value (`const SAME = RATE == 0.075d`), were computed as if
+  the two always differed. They compare the values now, as a running
+  program does (ADR 0116, golden `decimals`).
 - `.copy()` of a type declared `opaque` (ADR 0062), std.auth's `Secret`
   included, was refused as holding "a function value": the refusal
   meant for the function values the compiler makes had caught every
@@ -18,6 +22,8 @@
 
 ### Research
 
+- Self-hosting: decimals (ADR 0086) and module constants (ADR 0116) in
+  the checker port (ADR 0097 §§32-33). No file is skipped for either.
 - Self-hosting SH4f, fifth step: logs and panic holes (ADR 0097 §27).
   The checker port now checks std.log's calls (the message and its
   fields, `event:`, the `Log` constraint along each field path, one set

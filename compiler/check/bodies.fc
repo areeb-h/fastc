@@ -17,6 +17,7 @@ import syntax.diag.{near_match}
 import check.types.{Dec, dec_max, dec_name, dec_of, dec_whole, decimal_of, Types, TK, block_of, plainly_ordered, unify, unify_errs, kind, kid, kids, name, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, b_log, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 import check.decls.{dec_problem, C, Collected, FnDef, Member, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help, scalar_size, layout_kind, layout_of, plain_element, held_block, is_error_set, not_an_error, errors_param}
 import check.graph.{Scopes}
+import check.number.{Exact, Fitted, exact, fitted, unread_decimal, float_value, float_text, fixed_bits, fixed_signed, fixed_holds, fixed_range, u64_text, int_value, negated, scaled, smallest, dec_holds, unit_digits}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
 # pieces of an interpolation, statements (`HStmtKind`) and blocks.
@@ -563,10 +564,6 @@ fn is_int_lit(b: B, e: int, v: int) -> bool = b.nodes[e].kind == XInt and b.node
 
 fn is_integer(t: Types, ty: int) -> bool = ty == t_int() or kind(t, ty) == KFixed
 
-fn fixed_bits(i: int) -> int = [8, 16, 32, 8, 16, 32, 64][i]
-
-fn fixed_signed(i: int) -> bool = i < 3
-
 fn bits(t: Types, ty: int) -> int = if kind(t, ty) == KFixed then fixed_bits(t.nodes[ty].a) else 64
 
 fn mentions_param(t: Types, ty: int) -> bool {
@@ -684,6 +681,16 @@ fn fit(b: mut B, t: mut Types, v0: int, want: int, start: int, end: int, ctx: st
 # ---------------------------------------------------------------- locals
 
 fn declare(b: mut B, nm: str, start: int, end: int, ty: int, k: int, mutable: bool) -> int {
+    # A constant's name stays the constant's (ADR 0116).
+    if nm != "it" and nm in b.c.const_index {
+        report(
+            b,
+            start,
+            end,
+            "`{nm}` is a constant, so a local or parameter can't take its name",
+            "choose another name"
+        )
+    }
     b.locals.push(Local(
         name: nm,
         ty: ty,
@@ -1027,7 +1034,23 @@ fn place(b: mut B, t: mut Types, id: int, steps: mut [int]) -> (int, int) {
         nm = text(b, n.a, n.b)
         local = lookup(b, nm)
         if local < 0 {
-            report(b, n.start, n.end, "`{nm}` is not defined", "declare it first: `mut {nm} = …`")
+            if nm in b.c.const_index {
+                report(
+                    b,
+                    n.start,
+                    n.end,
+                    "`{nm}` is a constant, so it can't change",
+                    "copy it into a variable: `mut x = …`"
+                )
+            } else {
+                report(
+                    b,
+                    n.start,
+                    n.end,
+                    "`{nm}` is not defined",
+                    "declare it first: `mut {nm} = …`"
+                )
+            }
             return (-1, t_error())
         }
         return (local, b.locals[local].ty)
@@ -2654,32 +2677,6 @@ fn operator_call(b: mut B, t: mut Types, op: int, args: [int], start: int, end: 
     broken(b)
 }
 
-fn u64_text(neg: bool, mag: u64) -> str = if neg and mag != 0 then "-{mag}" else "{mag}"
-
-# The smallest and largest value of fixed integer `i`, as text.
-fn fixed_range(i: int) -> (str, str) = [
-    (
-        "-128",
-        "127"
-    ), (
-        "-32768",
-        "32767"
-    ), ("-2147483648", "2147483647"), ("0", "255"), ("0", "65535"), ("0", "4294967295"),
-    ("0", "18446744073709551615")
-][i]
-
-fn fixed_holds(i: int, neg: bool, mag: u64) -> bool {
-    w = fixed_bits(i)
-    if fixed_signed(i) {
-        limit: u64 = 1 << (w - 1)
-        return if neg then mag <= limit else mag < limit
-    }
-    if neg {
-        return mag == 0
-    }
-    w == 64 or mag < (1 << w)
-}
-
 # expr.rs's `int_literal`: `-mag` when `neg`.
 fn int_literal(
     b: mut B,
@@ -2722,17 +2719,6 @@ fn int_literal(
         return broken(b)
     }
     leaf(b, XInt, t_int(), int_value(neg, mag))
-}
-
-# The value as an `int`, wrapping as Rust's `v as i64` does.
-fn int_value(neg: bool, mag: u64) -> int {
-    top: u64 = 9223372036854775807
-    if mag <= top {
-        v = mag.to(int)
-        return if neg then 0 - v else v
-    }
-    # -2^63, or a u64 above the largest int, which wraps around.
-    (mag - top - 1).to(int) - 9223372036854775807 - 1
 }
 
 fn is_literal(b: B, id: int) -> bool {
@@ -3693,17 +3679,6 @@ fn base_methods(t: Types, ty: int) -> [str] {
         return ["abs", "ceil", "floor", "max", "min", "round", "sqrt", "to_int", "trunc"]
     }
     []
-}
-
-# The bits of a float literal, as the Rust lexer reads it (`_` left
-# out), in decimal.
-# The bits of a float literal's text; a parenthesized literal's span
-# takes in its parentheses, `(2.9)`, which aren't part of the number.
-fn float_bits(lit: str) -> str {
-    v = lit.replace("_", "").replace("(", "").replace(")", "").trim().to_float() catch 0.0
-    mut bytes: [byte] = []
-    bytes.push_le(v)
-    "{bytes.read_le(u64, 0)}"
 }
 
 fn string_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
@@ -4706,6 +4681,10 @@ fn name_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
         return leaf(b, XLocal, b.locals[local].ty, local)
     }
+    # A constant is its value in place (ADR 0116).
+    if let g = b.c.const_index.get(nm) {
+        return const_expr(b, g)
+    }
     if b.c.ctor_type.contains(nm) {
         return bare_ctor(b, t, nm, n.start, n.end, expected)
     }
@@ -4721,6 +4700,19 @@ fn name_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
     help = unknown_name_help(b, nm)
     report(b, n.start, n.end, "`{nm}` is not defined", help)
     broken(b)
+}
+
+# constant.rs's `const_expr`: a use of constant `g`.
+fn const_expr(b: mut B, g: int) -> int {
+    k = b.c.consts[g]
+    if k.ty < 0 {
+        return broken(b)
+    }
+    if k.kind == 0 {
+        return leaf(b, if k.ty == t_bool() then XBool else XInt, k.ty, k.n)
+    }
+    entry = string(b, k.text)
+    leaf(b, if k.kind == 1 then XFloat else if k.kind == 2 then XDecimal else XStr, k.ty, entry)
 }
 
 # expr.rs's `unknown_name_help`.
@@ -5454,6 +5446,9 @@ fn qualified_value(
     expected: int
 ) -> int {
     scope = b.c.modules[alias]
+    if let g = scope.consts.get(nm) {
+        return const_expr(b, g)
+    }
     if nm in scope.ctors {
         tid = scope.ctors[nm]
         tag = tag_of(b, tid, nm)
@@ -7134,7 +7129,9 @@ fn record_tag(b: mut B, t: mut Types, id: int, ty: int) -> int {
             return -1
         }
         mut help = ""
-        if own >= 0 {
+        if nm in b.c.const_index {
+            help = "`{nm}` is a constant: compare with a guard, `x if x == {nm} => …`"
+        } else if own >= 0 {
             vs = b.col.types[own].variants
             help = match near_match(nm, vs.map(v => v.name)) {
                 none => if b.col.types[own].sum then "{name(t, ty)} is one of {vs.map(v => "`{v.name}`").join(", ")}" else ""
@@ -8583,6 +8580,7 @@ fn enter(b: mut B, m: int, scopes: Scopes) {
     b.c.ctor_type = scopes.ctors[m]
     b.c.modules = scopes.qualified[m]
     b.c.extern_index = scopes.externs[m]
+    b.c.const_index = scopes.consts[m]
 }
 
 # lib.rs's `bodies`: rounds until no inferred error set grows, each from
@@ -11756,64 +11754,10 @@ fn catch_expr(b: mut B, t: mut Types, id: int, expected: int, statement: bool) -
 # digits, so they are kept here as their decimal text, without leading
 # zeros.
 
-# A number literal's digits (exact.rs's `Exact`): its units as text, ""
-# for an exponent or more than 38 digits; how many follow the point; and
-# whether it is written with a `d`.
-type Exact(units: str, scale: int, suffix: bool)
-
 fn exact_of(b: B, id: int) -> Exact {
     n = node(b, id)
-    mut s = text(b, n.start, n.end).replace("_", "")
-    suffix = s.ends_with("d")
-    if suffix {
-        s = s[..s.byte_count() - 1]
-    }
-    point = s.find(".") catch s.byte_count()
-    part = if point < s.byte_count() then s[point + 1..] else ""
-    digits = no_leading("{s[..point]}{part}")
-    exponent = s.contains("e") or s.contains("E")
-    long = digits.byte_count() > dec_max() or part.byte_count() > dec_max()
-    Exact(
-        units: if exponent or long then "" else digits,
-        scale: part.byte_count(),
-        suffix: suffix
-    )
+    exact(text(b, n.start, n.end))
 }
-
-# A number's digits without leading zeros: "0" for 0.
-fn no_leading(s: str) -> str {
-    mut i = 0
-    while i < s.byte_count() - 1 and s.byte_at(i) == '0' {
-        i += 1
-    }
-    s[i..]
-}
-
-fn negated(units: str) -> str {
-    if units == "0" {
-        return units
-    }
-    if units.starts_with("-") then units[1..] else "-{units}"
-}
-
-# How many digits `units` has, its sign aside: 0 for 0.
-fn unit_digits(units: str) -> int {
-    if units == "0" {
-        return 0
-    }
-    if units.starts_with("-") then units.byte_count() - 1 else units.byte_count()
-}
-
-fn scaled(
-    units: str,
-    places: int
-) -> str = if units == "0" then units else "{units}{"0".repeat(places)}"
-
-# The smallest type holding `units` at `scale`: `0.075` is `decimal[3, 3]`.
-fn smallest(units: str, scale: int) -> Dec = Dec(
-    digits: unit_digits(units).max(scale).max(1),
-    scale: scale
-)
 
 # The decimal type holding every value of integer type `ty`; digits 0 for
 # another type.
@@ -11833,11 +11777,6 @@ fn dec_joined(a: Dec, b: Dec, carry: int) -> Dec {
     scale = a.scale.max(b.scale)
     Dec(digits: dec_whole(a).max(dec_whole(b)) + scale + carry, scale: scale)
 }
-
-fn dec_holds(
-    outer: Dec,
-    inner: Dec
-) -> bool = inner.scale <= outer.scale and dec_whole(inner) <= dec_whole(outer)
 
 # The decimal type a literal here is read as (`wants`): the one expected,
 # or the one an optional expected holds; -1 for neither.
@@ -11892,33 +11831,17 @@ fn exact_literal(
     start: int,
     end: int
 ) -> int {
-    own = smallest(units, scale)
     if want < 0 {
+        own = smallest(units, scale)
         return decimal_leaf(b, decimal_of(t, own), units)
     }
-    to = dec_of(t, want)
-    if dec_holds(to, own) or (units == "0" and scale <= to.scale) {
-        return decimal_leaf(b, want, scaled(units, to.scale - scale))
+    match fitted(units, scale, dec_of(t, want)) {
+        Units(text) => decimal_leaf(b, want, text)
+        Unfit(message, help) => {
+            report(b, start, end, message, help)
+            broken(b)
+        }
     }
-    if scale > to.scale {
-        places = if to.scale == 1 then "digit" else "digits"
-        report(
-            b,
-            start,
-            end,
-            "this has {scale} digits after the point, and {dec_name(to)} holds {to.scale}",
-            "write at most {to.scale} {places} after the point, or round a `d` literal: `1.2345d.round(scale: {to.scale}, mode: HalfEven)`"
-        )
-    } else {
-        report(
-            b,
-            start,
-            end,
-            "this has {dec_whole(own)} digits before the point, and {dec_name(to)} holds {dec_whole(to)}",
-            "declare a decimal with more digits"
-        )
-    }
-    broken(b)
 }
 
 # decimal.rs's `point_literal`: node `id`, a number written with a point
@@ -11935,7 +11858,7 @@ fn point_literal(
     x = exact_of(b, id)
     if not x.suffix and want < 0 {
         n = node(b, id)
-        bits_text = float_bits(b.src[n.start..n.end])
+        bits_text = float_text(float_value(b.src[n.start..n.end]))
         entry = string(b, bits_text)
         return leaf(b, XFloat, t_float(), entry)
     }
@@ -11950,13 +11873,8 @@ fn point_literal(
 }
 
 fn too_many_digits(b: mut B, start: int, end: int) {
-    report(
-        b,
-        start,
-        end,
-        "this isn't written as a decimal of at most {dec_max()} digits",
-        "write the digits out, without an exponent"
-    )
+    (message, help) = unread_decimal()
+    report(b, start, end, message, help)
 }
 
 # A literal with a point or a `d`, or one negated.

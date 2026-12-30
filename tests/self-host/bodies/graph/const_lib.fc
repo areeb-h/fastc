@@ -1,0 +1,11 @@
+# What const_use.fc reads: exported and private constants, one built on
+# another module's.
+import const_base
+
+export const LIMIT = const_base.STEP * 4
+export const RATE: decimal[4, 3] = 0.075
+export const NAME = "lib"
+export const WORD: u64 = 18446744073709551615
+const HIDDEN = 3
+
+export fn hidden() -> int = HIDDEN + LIMIT

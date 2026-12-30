@@ -101,6 +101,18 @@ fn decl_lines(c: &Checker<'_>, names: &[String]) -> String {
     if !c.links.is_empty() {
         out.push_str(&format!("links {}\n", c.links.join(",")));
     }
+    // The computed constants (ADR 0116).
+    for (i, k) in c.consts.iter().enumerate() {
+        let shown = k.as_ref().map_or("-".to_string(), |(v, t)| format!("{} {}", ty(t), match v {
+            HExprKind::Bool(b) => i64::from(*b).to_string(),
+            HExprKind::Float(f) => f.to_bits().to_string(),
+            HExprKind::Str(s) => esc(s),
+            HExprKind::Decimal(n) => n.to_string(),
+            HExprKind::Int(n) => n.to_string(),
+            _ => "?".to_string(),
+        }));
+        out.push_str(&format!("const {i} {shown}\n"));
+    }
     // SH4f: the std declarations resolved from `builtin` marks (ADR 0062).
     let mut known: Vec<_> = c.known_fns.iter().map(|(i, k)| (*i, format!("{k:?}"))).collect();
     known.sort();

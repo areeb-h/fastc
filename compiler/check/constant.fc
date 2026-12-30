@@ -1,0 +1,699 @@
+# Module constants (ADR 0116), a port of crates/check/src/constant.rs: a
+# constant's value is computed when compiling, from literals, other
+# constants (of its module, imported by name, or `m.NAME`) and
+# operators, with the arithmetic of a running program; anything that
+# would panic there is reported here. A use of a constant is its value
+# written in place (bodies.fc's `const_expr`).
+
+import syntax.parser.{Parser, Node, N}
+import syntax.symbols.{builtin_functions}
+import check.types.{Types, TK, kind, name, dec_of, decimal_of, fixed_names, t_int, t_float, t_bool, t_str, t_fixed, has_error}
+import check.decls.{C, ConstVal, MScope, enter_tree, err, resolve_type}
+import check.number.{Exact, Fitted, exact, fitted, smallest, unread_decimal, float_value, float_text, fixed_bits, fixed_signed, fixed_holds, u64_text, int_value, negated}
+
+# One constant to compute: its module, its `TopConst` node there, and its
+# name.
+export type Site(module: int, node: int, name: str, start: int, end: int)
+
+# A computed value of type `ty`: an int, a bool (0 or 1) or an
+# exact-width integer's bits in `n`, a float in `f`, or in `s` a string
+# or a decimal's units.
+type V(ty: int, n: int, f: float, s: str)
+
+fn whole(ty: int, n: int) -> V = V(ty: ty, n: n, f: 0.0, s: "")
+
+fn truth(v: bool) -> V = whole(t_bool(), if v then 1 else 0)
+
+fn real(f: float) -> V = V(ty: t_float(), n: 0, f: f, s: "")
+
+fn worded(ty: int, s: str) -> V = V(ty: ty, n: 0, f: 0.0, s: s)
+
+# Why an operator has no value for its operands.
+type Refused(message: str)
+
+# The names each module's constants see, and the values computed so far
+# (none for one not computed, or that has none).
+type Names(scopes: [{str: int}], qualified: [{str: MScope}])
+
+fn node(c: C, id: int) -> Node = c.p.nodes[id]
+
+fn child(c: C, id: int, i: int) -> int = c.p.kids[c.p.nodes[id].first + i]
+
+# Every module's constants, in the order written, and the number of each
+# module's first.
+export fn const_sites(c: mut C, roots: [int]) -> ([Site], [int]) {
+    saved = c.module
+    mut sites: [Site] = []
+    mut base: [int] = []
+    for m in 0..roots.count() {
+        enter_tree(c, m)
+        base.push(sites.count())
+        for i in 0..node(c, roots[m]).count {
+            mut d = child(c, roots[m], i)
+            if node(c, d).kind == Export {
+                d = child(c, d, 0)
+            }
+            n = node(c, d)
+            if n.kind == TopConst {
+                sites.push(Site(module: m, node: d, name: c.src[n.a..n.b], start: n.a, end: n.b))
+            }
+        }
+    }
+    enter_tree(c, saved)
+    (sites, base)
+}
+
+# The constants of a one-file program, checked like a module's.
+export fn file_constants(c: mut C, t: mut Types, root: int) {
+    (sites, _) = const_sites(c, [root])
+    mut scope: {str: int} = {}
+    for g in 0..sites.count() {
+        k = sites[g]
+        if k.name in c.fn_index or k.name in c.type_ids or k.name in c.ctor_type or k.name in scope {
+            err(c, k.start, k.end, "`{k.name}` is defined twice", "rename one of them")
+        } else {
+            scope[k.name] = g
+        }
+    }
+    fold_constants(c, t, sites, [scope], [{}])
+    c.const_index = scope
+}
+
+# Computes every constant of `sites` into `c.consts`, reporting each that
+# can't be. Each is computed after those it reads, in an order found
+# without recursion.
+export fn fold_constants(
+    c: mut C,
+    t: mut Types,
+    sites: [Site],
+    scopes: [{str: int}],
+    qualified: [{str: MScope}]
+) {
+    saved = c.module
+    names = Names(scopes: scopes, qualified: qualified)
+    for k in sites {
+        if k.name in builtin_functions() {
+            enter_tree(c, k.module)
+            err(
+                c,
+                k.start,
+                k.end,
+                "a constant can't be named like the builtin `{k.name}`",
+                "rename the constant"
+            )
+        }
+    }
+    mut reads: [[Read]] = []
+    for k in sites {
+        enter_tree(c, k.module)
+        mut out: [Read] = []
+        reads_of(c, names, child(c, k.node, 1), out)
+        reads.push(out)
+    }
+    mut failed = sites.map(_ => false)
+    mut values: [V?] = sites.map(_ => absent())
+    for g in const_order(c, sites, reads, failed) {
+        enter_tree(c, sites[g].module)
+        v = constant(c, t, names, values, sites[g])
+        values[g] = if failed[g] then none else v
+    }
+    c.consts = values.map(v => written(t, v))
+    enter_tree(c, saved)
+}
+
+fn absent() -> V? = none
+
+# A computed value as the literal the checker gives a use.
+fn written(t: Types, value: V?) -> ConstVal = match value {
+    none => ConstVal(ty: -1, kind: 0, n: 0, text: "")
+    v => match kind(t, v.ty) {
+        KFloat => ConstVal(ty: v.ty, kind: 1, n: 0, text: float_text(v.f))
+        KDecimal => ConstVal(ty: v.ty, kind: 2, n: 0, text: v.s)
+        KStr => ConstVal(ty: v.ty, kind: 3, n: 0, text: v.s)
+        _ => ConstVal(ty: v.ty, kind: 0, n: v.n, text: "")
+    }
+}
+
+# A read of a constant by another: which, the name written and where.
+type Read(target: int, name: str, start: int, end: int)
+
+# The constant `name` or `alias.name` means at node `id`, or -1.
+fn named(c: C, names: Names, id: int) -> int {
+    n = node(c, id)
+    if n.kind == Name {
+        return names.scopes[c.module].get(c.src[n.a..n.b]) catch -1
+    }
+    if n.kind == Field {
+        bn = node(c, child(c, id, 0))
+        if bn.kind == Name {
+            if let scope = names.qualified[c.module].get(c.src[bn.a..bn.b]) {
+                return scope.consts.get(c.src[n.a..n.b]) catch -1
+            }
+        }
+    }
+    -1
+}
+
+# The constants node `id` reads, in the order written.
+fn reads_of(c: C, names: Names, id: int, out: mut [Read]) {
+    n = node(c, id)
+    if n.kind == Unary or n.kind == Binary {
+        for i in 0..n.count {
+            reads_of(c, names, child(c, id, i), out)
+        }
+        return
+    }
+    g = named(c, names, id)
+    if g >= 0 {
+        out.push(Read(target: g, name: c.src[n.a..n.b], start: n.start, end: n.end))
+    }
+}
+
+# The order to compute constants in: each after those it reads, found
+# depth first with a stack of its own. One that reads itself, through
+# others or not, is reported once and fails with every one on the way.
+fn const_order(c: mut C, sites: [Site], reads: [[Read]], failed: mut [bool]) -> [int] {
+    # 0 for a new constant, 1 for an open one, 2 for a closed one.
+    mut mark = sites.map(_ => 0)
+    mut order: [int] = []
+    for root in 0..sites.count() {
+        if mark[root] != 0 {
+            continue
+        }
+        mark[root] = 1
+        # The open constants, and the next of each one's reads to follow.
+        mut stack = [root]
+        mut nexts = [0]
+        while stack.count() > 0 {
+            top = stack.count() - 1
+            g = stack[top]
+            if nexts[top] == reads[g].count() {
+                mark[g] = 2
+                order.push(g)
+                stack.truncate(top)
+                nexts.truncate(top)
+                continue
+            }
+            r = reads[g][nexts[top]]
+            nexts[top] += 1
+            if mark[r.target] == 0 {
+                mark[r.target] = 1
+                stack.push(r.target)
+                nexts.push(0)
+            } else if mark[r.target] == 1 {
+                enter_tree(c, sites[g].module)
+                err(
+                    c,
+                    r.start,
+                    r.end,
+                    "constant `{r.name}` depends on itself",
+                    "compute it from literals and other constants"
+                )
+                mut on = false
+                for x in stack {
+                    on = on or x == r.target
+                    if on {
+                        failed[x] = true
+                    }
+                }
+            }
+        }
+    }
+    order
+}
+
+# The value of constant `site`, whose reads are computed, or none after
+# reporting why it has none.
+fn constant(c: mut C, t: mut Types, names: Names, values: [V?], site: Site) -> V? {
+    written_ty = child(c, site.node, 0)
+    value = child(c, site.node, 1)
+    typed = node(c, written_ty).kind != Missing
+    want = if typed then const_type(c, t, written_ty) else -1
+    mut v = absent()
+    if want >= 0 and kind(t, want) == KDecimal and is_number(c, value) {
+        v = decimal_literal(c, t, value, want)
+    } else {
+        # An integer literal in a constant declared `u64` (or another
+        # exact width) is of that type.
+        hint = if want >= 0 and kind(t, want) == KFixed then want else -1
+        v = eval(c, t, names, values, value, hint)
+    }
+    if not typed {
+        return v
+    }
+    if want < 0 {
+        return none
+    }
+    if let x = v {
+        if x.ty != want {
+            help = if want == t_float() and x.ty == t_int() then "write `{x.n}.0`" else ""
+            (tn, vn) = (node(c, written_ty), node(c, value))
+            err(
+                c,
+                tn.start.min(vn.start),
+                tn.end.max(vn.end),
+                "expected {name(t, want)}, found {name(t, x.ty)} (`{site.name}` is declared as {name(t, want)})",
+                help
+            )
+            return none
+        }
+    }
+    v
+}
+
+# A constant's declared type, or -1 after reporting it.
+fn const_type(c: mut C, t: mut Types, id: int) -> int {
+    n = node(c, id)
+    nm = if n.kind == TName or n.kind == TApplied then c.src[n.a..n.b] else ""
+    if n.kind == TApplied and nm == "decimal" {
+        ty = resolve_type(c, t, id)
+        return if has_error(t, ty) then -1 else ty
+    }
+    if n.kind == TName and (nm in ["int", "float", "bool", "str"] or nm in fixed_names()) {
+        return resolve_type(c, t, id)
+    }
+    err(
+        c,
+        n.start,
+        n.end,
+        "a constant is an int, an exact-width integer (u64, i32, byte, …), a float, a decimal, a bool or a str",
+        "compute other values in a function"
+    )
+    -1
+}
+
+fn is_minus(n: Node) -> bool = n.kind == Unary and n.value == 19
+
+# An integer literal, or one negated.
+fn is_whole(c: C, id: int) -> bool {
+    n = node(c, id)
+    n.kind == IntLit or (is_minus(n) and node(c, child(c, id, 0)).kind == IntLit)
+}
+
+# A number literal, with or without a minus.
+fn is_number(c: C, id: int) -> bool {
+    n = node(c, id)
+    k = if is_minus(n) then node(c, child(c, id, 0)).kind else n.kind
+    k == IntLit or k == FloatLit
+}
+
+# decimal.rs's `constant_literal`: number literal `id`, with or without a
+# minus, in decimal type `want`, or (-1) the smallest that holds it.
+fn decimal_literal(c: mut C, t: mut Types, id: int, want: int) -> V? {
+    n = node(c, id)
+    neg = is_minus(n)
+    inner = node(c, if neg then child(c, id, 0) else id)
+    mut units = ""
+    mut scale = 0
+    if inner.kind == IntLit {
+        units = u64_text(neg, inner.value)
+    } else {
+        x = exact(c.src[inner.start..inner.end])
+        if x.units == "" {
+            # With a `d`, the lexer said so.
+            if not x.suffix {
+                (message, help) = unread_decimal()
+                err(c, n.start, n.end, message, help)
+            }
+            return none
+        }
+        units = if neg then negated(x.units) else x.units
+        scale = x.scale
+    }
+    if want < 0 {
+        return worded(decimal_of(t, smallest(units, scale)), units)
+    }
+    match fitted(units, scale, dec_of(t, want)) {
+        Units(s) => worded(want, s)
+        Unfit(message, help) => {
+            err(c, n.start, n.end, message, help)
+            none
+        }
+    }
+}
+
+# A decimal literal by its own `d`, with or without a minus.
+fn is_suffixed(c: C, id: int) -> bool {
+    n = node(c, id)
+    inner = if is_minus(n) then node(c, child(c, id, 0)) else n
+    inner.kind == FloatLit and exact(c.src[inner.start..inner.end]).suffix
+}
+
+fn refuse(c: mut C, id: int, message: str) -> V? {
+    n = node(c, id)
+    err(
+        c,
+        n.start,
+        n.end,
+        message,
+        "a constant's value is computed when compiling, from literals, other constants and operators"
+    )
+    none
+}
+
+# The value of node `id`, whose integer literals take exact width `hint`
+# (-1 for none); none after reporting why it has none.
+fn eval(c: mut C, t: mut Types, names: Names, values: [V?], id: int, hint: int) -> V? {
+    if is_suffixed(c, id) {
+        return decimal_literal(c, t, id, -1)
+    }
+    n = node(c, id)
+    match n.kind {
+        IntLit => {
+            if hint >= 0 {
+                i = t.nodes[hint].a
+                if fixed_holds(i, false, n.value) {
+                    return whole(hint, int_value(false, n.value))
+                }
+                return refuse(c, id, "{n.value} doesn't fit in a {name(t, hint)}")
+            }
+            if n.value > 9223372036854775807 {
+                err(
+                    c,
+                    n.start,
+                    n.end,
+                    "{n.value} doesn't fit in an int",
+                    "an int holds -9223372036854775808 to 9223372036854775807; for more, declare the constant's type, like `const K: u64 = …`"
+                )
+                return none
+            }
+            whole(t_int(), int_value(false, n.value))
+        }
+        FloatLit => real(float_value(c.src[n.start..n.end]))
+        BoolLit => truth(n.value == 1)
+        StrLit => {
+            mut s = ""
+            for i in 0..n.count {
+                pn = node(c, child(c, id, i))
+                if pn.kind != Lit {
+                    return refuse(c, id, "a constant string has no `{{…}}` holes")
+                }
+                s = "{s}{c.p.pieces[pn.a].text}"
+            }
+            worded(t_str(), s)
+        }
+        Name => {
+            g = named(c, names, id)
+            if g < 0 {
+                nm = c.src[n.a..n.b]
+                return refuse(c, id, "`{nm}` is not a constant")
+            }
+            values[g]
+        }
+        Field => {
+            g = named(c, names, id)
+            if g >= 0 {
+                return values[g]
+            }
+            bn = node(c, child(c, id, 0))
+            if bn.kind == Name and c.src[bn.a..bn.b] in names.qualified[c.module] {
+                nm = c.src[n.a..n.b]
+                return refuse(c, id, "`{nm}` is not a constant its module exports")
+            }
+            refuse(c, id, "a constant's value can't read a field")
+        }
+        Unary => unary(c, t, names, values, id, hint)
+        Binary => {
+            # A literal takes its type from the other side, as in a
+            # function: `A + 1` for a `u64` constant `A`.
+            (x, y) = (child(c, id, 0), child(c, id, 1))
+            op = n.value.to(int)
+            shift = op == 17 or op == 18
+            mut l = absent()
+            mut r = absent()
+            if is_whole(c, x) and not is_whole(c, y) {
+                r = eval(c, t, names, values, y, hint)
+                if let b = r {
+                    l = eval(c, t, names, values, x, beside(t, b, shift, hint))
+                }
+            } else {
+                l = eval(c, t, names, values, x, hint)
+                if let a = l {
+                    r = eval(c, t, names, values, y, if is_whole(c, y) and not shift then beside(
+                        t,
+                        a,
+                        false,
+                        hint
+                    ) else hint)
+                }
+            }
+            match (l, r) {
+                (none, _) | (_, none) => none
+                (a, b) => binary(t, op, a, b) catch e {
+                    return refuse(c, id, e.message)
+                }
+            }
+        }
+        _ => refuse(c, id, "this can't be computed when compiling")
+    }
+}
+
+# The exact width a literal takes beside `other`; the amount of a shift
+# (`keep`) keeps its own.
+fn beside(
+    t: Types,
+    other: V,
+    keep: bool,
+    hint: int
+) -> int = if kind(t, other.ty) == KFixed and not keep then other.ty else hint
+
+fn unary(c: mut C, t: mut Types, names: Names, values: [V?], id: int, hint: int) -> V? {
+    n = node(c, id)
+    inner = child(c, id, 0)
+    xn = node(c, inner)
+    # `-128` for an `i8`: the literal is negated before its range is
+    # checked.
+    if n.value == 19 and xn.kind == IntLit and hint >= 0 and fixed_signed(t.nodes[hint].a) {
+        if fixed_holds(t.nodes[hint].a, true, xn.value) {
+            return whole(hint, int_value(true, xn.value))
+        }
+        return refuse(c, id, "-{xn.value} doesn't fit in a {name(t, hint)}")
+    }
+    match eval(c, t, names, values, inner, hint) {
+        none => none
+        v => {
+            k = kind(t, v.ty)
+            if n.value == 19 and k == KFixed {
+                i = t.nodes[v.ty].a
+                if v.n == 0 or (fixed_signed(i) and in_range(i, 0 - v.n)) {
+                    return whole(v.ty, 0 - v.n)
+                }
+                return refuse(
+                    c,
+                    id,
+                    "integer overflow: -({number(t, v)}) in a {name(t, v.ty)}"
+                )
+            }
+            if n.value == 19 and k == KInt {
+                if v.n == lowest() {
+                    return refuse(c, id, "integer overflow: -({v.n})")
+                }
+                return whole(v.ty, 0 - v.n)
+            }
+            if n.value == 19 and k == KFloat {
+                return real(-v.f)
+            }
+            if n.value == 20 and k == KBool {
+                return truth(v.n == 0)
+            }
+            if n.value == 21 and k == KInt {
+                return whole(v.ty, ~v.n)
+            }
+            if n.value == 21 and k == KFixed {
+                return whole(v.ty, wrapped(t.nodes[v.ty].a, ~v.n))
+            }
+            sym = if n.value == 19 then "-" else if n.value == 20 then "not" else "~"
+            refuse(c, id, "`{sym}` doesn't apply to {name(t, v.ty)}")
+        }
+    }
+}
+
+# ------------------------------------------------------------ arithmetic
+
+fn lowest() -> int = 1 << 63
+
+# An integer value's digits: a `u64`'s bits are its own.
+fn number(
+    t: Types,
+    v: V
+) -> str = if v.ty == t_fixed(6) then "{v.n.wrap(u64)}" else "{v.n}"
+
+# Whether `v` is in the range of fixed integer `i`, `u64` aside.
+fn in_range(i: int, v: int) -> bool {
+    w = fixed_bits(i)
+    if fixed_signed(i) then v >= -(1 << (w - 1)) and v < 1 << (w - 1) else v >= 0 and v < 1 << w
+}
+
+# `v`'s low bits as a value of fixed integer `i`: two's complement for a
+# signed width.
+fn wrapped(i: int, v: int) -> int {
+    w = fixed_bits(i)
+    if w == 64 {
+        return v
+    }
+    low = v & ((1 << w) - 1)
+    if fixed_signed(i) and low >= 1 << (w - 1) then low - (1 << w) else low
+}
+
+# `a op b` for `+`, `-` and `*` on ints, or none when it overflows.
+fn sum(op: int, a: int, b: int) -> int? {
+    if op == 0 {
+        r = a.wrapping_add(b)
+        return if ((a ^ r) & (b ^ r)) < 0 then none else r
+    }
+    if op == 1 {
+        r = a.wrapping_sub(b)
+        return if ((a ^ b) & (a ^ r)) < 0 then none else r
+    }
+    if a == 0 or b == 0 {
+        return 0
+    }
+    if (a == -1 and b == lowest()) or (b == -1 and a == lowest()) {
+        return none
+    }
+    r = a.wrapping_mul(b)
+    if r // b == a and r % b == 0 then r else none
+}
+
+# The same for `u64`, on its bits.
+fn big_sum(op: int, a: u64, b: u64) -> u64? {
+    top: u64 = 18446744073709551615
+    if op == 0 {
+        return if a > top - b then none else a + b
+    }
+    if op == 1 {
+        return if a < b then none else a - b
+    }
+    if b != 0 and a > top // b then none else a * b
+}
+
+# `a op b` in `int`, or in fixed integer `i` when `i` isn't -1; `suffix`
+# ends its overflow's message.
+fn integers(op: int, a: int, b: int, i: int, suffix: str) -> int fails Refused {
+    sym = op_text(op)
+    over = "integer overflow computing `{sym}` in a {suffix}constant"
+    if (op == 4 or op == 5) and b == 0 {
+        fail Refused("integer {if op == 4 then "division" else "remainder"} by zero in a constant")
+    }
+    if op == 14 {
+        return a & b
+    }
+    if op == 15 {
+        return a | b
+    }
+    if op == 16 {
+        return a ^ b
+    }
+    if i == 6 {
+        (x, y) = (a.wrap(u64), b.wrap(u64))
+        if op == 4 {
+            return (x // y).wrap(int)
+        }
+        if op == 5 {
+            return (x % y).wrap(int)
+        }
+        match big_sum(op, x, y) {
+            none => fail Refused(over)
+            v => return v.wrap(int)
+        }
+    }
+    if op == 5 {
+        return if b == -1 then 0 else a % b
+    }
+    mut r = absent_int()
+    if op == 4 {
+        r = if a == lowest() and b == -1 then none else a // b
+    } else {
+        r = sum(op, a, b)
+    }
+    match r {
+        none => fail Refused(over)
+        v => {
+            if i >= 0 and not in_range(i, v) {
+                fail Refused(over)
+            }
+            v
+        }
+    }
+}
+
+fn absent_int() -> int? = none
+
+fn op_text(op: int) -> str = [
+    "+", "-", "*", "/", "//", "%", "==", "!=", "<", "<=", ">", ">=", "and", "or", "&", "|", "^", "<<", ">>"
+][op]
+
+# A constant float is finite.
+fn finite(op: int, f: float) -> V fails Refused {
+    if f - f == 0.0 {
+        return real(f)
+    }
+    shown = if f != f then "NaN" else if f > 0.0 then "inf" else "-inf"
+    fail Refused("`{op_text(op)}` gives {shown} here; a constant float is finite")
+}
+
+# `l op r`, with a running program's arithmetic: what would panic there
+# is refused here.
+fn binary(t: Types, op: int, l: V, r: V) -> V fails Refused {
+    sym = op_text(op)
+    (lk, rk) = (kind(t, l.ty), kind(t, r.ty))
+    same = l.ty == r.ty
+    arith = op <= 5 or (op >= 14 and op <= 16)
+    if same and lk == KInt and op == 3 {
+        return finite(op, l.n.to_float() / r.n.to_float())?
+    }
+    if same and lk == KInt and arith {
+        return whole(l.ty, integers(op, l.n, r.n, -1, "")?)
+    }
+    if same and lk == KFixed and arith and op != 3 {
+        return whole(l.ty, integers(op, l.n, r.n, t.nodes[l.ty].a, "{name(t, l.ty)} ")?)
+    }
+    if (op == 17 or op == 18) and lk == KFixed and (rk == KInt or rk == KFixed) {
+        i = t.nodes[l.ty].a
+        w = fixed_bits(i)
+        if r.n < 0 or r.n >= w {
+            fail Refused("shift amount {number(t, r)} is outside 0 to {w - 1} for a {name(t, l.ty)}")
+        }
+        # `<<` drops the bits shifted out; `>>` on a negative value copies
+        # the sign bit, as the runtime's shifts do.
+        if i == 6 {
+            x = l.n.wrap(u64)
+            return whole(l.ty, (if op == 17 then x << r.n else x >> r.n).wrap(int))
+        }
+        return whole(l.ty, if op == 17 then wrapped(i, l.n << r.n) else l.n >> r.n)
+    }
+    if (op == 17 or op == 18) and lk == KInt and rk == KInt {
+        if r.n < 0 or r.n >= 64 {
+            fail Refused("shift amount {r.n} is outside 0 to 63")
+        }
+        return whole(l.ty, if op == 17 then l.n << r.n else l.n >> r.n)
+    }
+    if same and lk == KFloat and op <= 3 {
+        v = if op == 0 then l.f + r.f else if op == 1 then l.f - r.f else if op == 2 then l.f * r.f else l.f / r.f
+        return finite(op, v)?
+    }
+    if same and lk == KBool and op == 12 {
+        return truth(l.n == 1 and r.n == 1)
+    }
+    if same and lk == KBool and op == 13 {
+        return truth(l.n == 1 or r.n == 1)
+    }
+    if same and (op == 6 or op == 7) {
+        equal = l.n == r.n and l.f == r.f and l.s == r.s
+        return truth(equal == (op == 6))
+    }
+    if same and op >= 8 and op <= 11 and (lk == KInt or lk == KFixed or lk == KFloat) {
+        less = if lk == KFloat then l.f < r.f else if l.ty == t_fixed(6) then l.n.wrap(u64) < r.n.wrap(u64) else l.n < r.n
+        equal = l.n == r.n and l.f == r.f
+        return truth(match op {
+            8 => less
+            9 => less or equal
+            10 => not less and not equal
+            _ => not less
+        })
+    }
+    if (lk == KInt and rk == KFloat) or (lk == KFloat and rk == KInt) {
+        fail Refused("`{sym}` needs both sides of one type, not {name(t, l.ty)} and {name(t, r.ty)}: write a float literal with a `.`")
+    }
+    fail Refused("`{sym}` doesn't apply to {name(t, l.ty)} and {name(t, r.ty)} in a constant")
+}

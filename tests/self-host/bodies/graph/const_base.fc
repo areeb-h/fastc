@@ -1,0 +1,3 @@
+# A constant const_lib.fc builds on.
+export const STEP = 16
+export const OTHER = "base"

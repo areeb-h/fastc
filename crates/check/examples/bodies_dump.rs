@@ -544,6 +544,8 @@ fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
                     aliases.insert(name.clone());
                 }
                 Binding::Definition(id) if id.kind == DefinitionKind::Type => add_type(&g.modules[id.module].program.types[id.index], &mut ctors),
+                // A constant is its value in place (ADR 0116).
+                Binding::Definition(id) if id.kind == DefinitionKind::Constant => {}
                 Binding::Definition(_) => {
                     fns.insert(name.clone());
                 }

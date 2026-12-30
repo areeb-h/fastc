@@ -19,7 +19,10 @@ fn main() {
     print(price + 1 + -2.25 + 9999999999)
     print(take(1) + take(2.5) + take(0.075d))
     print(total.round(scale: 1, mode: HalfUp).round(scale: 1, mode: Floor))
-    print(price.div(3, scale: 4, mode: HalfEven), price.checked_div(small, mode: Up, scale: 0) catch 0.5)
+    print(
+        price.div(3, scale: 4, mode: HalfEven),
+        price.checked_div(small, mode: Up, scale: 0) catch 0.5
+    )
     print(price.fit(4, 2), price.fit(12, 3), price.checked_fit(4, 1) catch 1)
     print(price.to_float(), small.units(), price.abs(), price.min(2), small.max(price))
     print(count.to_decimal(20, 1), "1.5".to_decimal(4, 2) catch 0, [price, 2.5].sum())
@@ -28,8 +31,18 @@ fn main() {
     power: decimal[4, 1] = 1e2
     print(price / 2, price % 2, price + 1.5.sqrt())
     print(price.round(scale: 5, mode: HalfUp), price.round(), price.round(scale: count, mode: Up))
-    print(price.round(scale: 1, mode: Near), price.round(2, 3), price.div(), price.div(0, scale: 1, mode: Up))
-    print(price.div("x", scale: 1, mode: Up), price.div(2, scale: 40, mode: Up), price.fit(2), price.fit(p: 2, s: 1))
+    print(
+        price.round(scale: 1, mode: Near),
+        price.round(2, 3),
+        price.div(),
+        price.div(0, scale: 1, mode: Up)
+    )
+    print(
+        price.div("x", scale: 1, mode: Up),
+        price.div(2, scale: 40, mode: Up),
+        price.fit(2),
+        price.fit(p: 2, s: 1)
+    )
     print(price.fit(40, 2), price.fit(4, 5), price.abs(1), price.sqrt(), total.to_decimal(40, 40))
     mut sum: decimal[8, 2] = 0
     sum += price

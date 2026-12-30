@@ -1992,6 +1992,42 @@ Evidence:
   reaches it.
 - The other self-host scripts are unchanged at parity.
 
+### 32. SH4f, eighth step, first part: decimals
+
+`decimal[P, S]` (ADR 0086) is checked as decimal.rs does: the type,
+literals, widening, arithmetic, comparisons, rounding, division, fits
+and every refusal. Units may need 38 digits, so the port keeps them as
+decimal text. The rule that skipped a file mentioning decimals is gone;
+std.json, std.http and std.time mention them, so it had skipped every
+graph importing those. `tests/self-host/bodies/decimals.fc` is new.
+
+- Parity: 1,517 files (167 skipped, 407 before), 60,160 functions
+  checked (9,335 before).
+
+### 33. SH4f, eighth step, second part: module constants
+
+`compiler/check/constant.fc` ports constant.rs (ADR 0116): the order
+constants are computed in, their arithmetic in each width with what
+would panic refused, and a constant's name kept from locals, patterns
+and assignments. `compiler/check/number.fc` holds the number helpers it
+shares with the bodies. A `u64` is held as the `int` of its bits.
+Collection of one file moved to graph.fc, which both kinds of
+collection now share with the constants.
+
+- The skip rule for `constant` is gone, and both decls dumps print each
+  computed constant (`const I TYPE VALUE`).
+- Writing the port's equality showed a bug in the Rust one: two decimal
+  constants of one type never compared equal. Both are right now
+  (golden `decimals`).
+- Parity: `self-host-decls.sh`, 1,524 files (129 skipped: 88 syntax
+  errors, 23 that don't load, 9 views, 8 databases, 1 with
+  an import and a syntax error), identical types, signatures and 706 diagnostics.
+  `self-host-bodies.sh`, 60,520 functions checked (599 skipped),
+  identical bodies and 2,434 diagnostics; 25 more with the fixture std.
+- The corpus gained `constants.fc`, `graph/const_use.fc` (with
+  `const_lib.fc` and `const_base.fc`) and `graph/const_case.fc`.
+- No mutations were run for these two parts.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust
