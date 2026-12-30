@@ -14,6 +14,10 @@ path = "src/main.rs"
 name = "resumable"
 required-features = ["research-controls"]
 
+[[test]]
+name = "force_secret"
+required-features = ["research-controls"]
+
 [features]
 default = ["research-controls"]
 research-controls = ["fastc_check/research-controls"]
