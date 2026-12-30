@@ -1,7 +1,9 @@
 # ADR 0150: `is`, a question about a value's shape
 
 - **Status:** Proposed 2026-12-30. Design only: nothing here is
-  implemented, and no program can use it. Planned with the everyday syntax
+  implemented, and no program can use it. Revised the same day after review
+  against the compiler: brackets after `not`, values that may be missing,
+  and the order of work. Planned with the everyday syntax
   of ADR 0131 and 0132.
 - **Extends:** patterns (ADR 0055), which stay one language used in two
   places.
@@ -38,11 +40,16 @@ Counted in Fastc's own code (1,130 `.fc` files, unreleased work included) and in
 | A `match` whose arms are only `true` and `false` | 24 |
 | "Is it missing?" through `match`, `if let _ =` or `.map(_ => true) catch false` | 15 |
 | A `match` with one arm that needs no name, and `_ => {}` | 7 |
-| One value compared again and again, `k == A or k == B or …` | 247 |
+| One value compared again and again, `k == A or k == B or …` (see below) | 247 |
 | **To compare:** one shape whose content is then used, and nothing else done | 11 |
 
 An optional isn't compared with `none` (`email == none` is refused), so
 the shortest way to ask whether it is missing is a `match` of three lines.
+
+The first three rows, 46 places, are the case for `is`. The fourth is
+weaker than its number: most of those lines can be written
+`k in [A, B, C]` today. `is` adds something there only
+when a shape has fields, or when a range or `none` is among the choices.
 
 ### Real functions, rewritten
 
@@ -64,7 +71,8 @@ fn is_word(c: byte) -> bool = c is 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'
 ```
 
 The long forms have a mistake waiting in them: `k == A or k == B or j == C`
-reads the same at a glance. With `is` the value is written once.
+reads the same at a glance. With `is`, as with `in [A, B, C]`, the value is
+written once.
 
 ## The rules
 
@@ -82,7 +90,7 @@ reads the same at a glance. With `is` the value is written once.
 
 2. **The right side is a pattern, the one `match` has.** Shapes with or
    without their fields, by place or by name; `none`; tuples; `_` inside;
-   and literals and ranges inside a shape or beside another choice.
+   and literals and ranges.
    Anything `match` learns, such as the array patterns of ADR 0131, `is`
    learns the same day.
 
@@ -91,7 +99,10 @@ reads the same at a glance. With `is` the value is written once.
    or below the `if`.
 
 4. **`|` joins shapes, `or` joins questions.** `x is A | B` is one
-   question. `not` covers all of it: `x is not A | B` means neither.
+   question. After `not`, several shapes need brackets:
+   `x is not (A | B)` means neither, and `x is not A | B` is refused,
+   since it can be read as "not A, or B". Dropping the brackets later
+   would break no program; asking for them later would.
 
 5. **It stands where `==` stands.** Tighter than `not`, `and` and `or`,
    looser than arithmetic; not chained. `a + b is …` asks about the sum,
@@ -104,13 +115,20 @@ reads the same at a glance. With `is` the value is written once.
    can't match is: a shape of another type, every shape of the type, or
    `_` alone.
 
-8. **`is` isn't reserved.** It has its meaning only straight after a
+8. **Where `==` or `in` already says it, `is` is refused.** `n is 3` is
+   `n == 3`, `n is 1 | 2` is `n in [1, 2]`, and `n is 1..=9` is
+   `n in 1..=9`. This looks at the value's type: where it may be missing,
+   `n == 3` doesn't compile, so there `n is 3`, `n is 1 | 2` and
+   `n is 1..=9` are allowed. They answer no for a missing value, and
+   `n is not 3` answers yes.
+
+9. **`is` isn't reserved.** It has its meaning only straight after a
    value on the same line, where a name is an error today. Programs
    with a variable called `is` keep working.
 
-9. **Nothing hidden shows.** A type whose shapes a module keeps to itself
-   can't be asked about elsewhere, and a `Secret` can't be matched, as
-   with `match`.
+10. **Nothing hidden shows.** A type whose shapes a module keeps to itself
+    can't be asked about elsewhere, and a `Secret` can't be matched, as
+    with `match`.
 
 ### `is` or `==`
 
@@ -119,13 +137,15 @@ reads the same at a glance. With `is` the value is written once.
 | Are these two values equal? | `a == b` | both sides are values |
 | Is it this shape? | `s is Circle` | the right side is a pattern |
 | Is it missing? | `email is none` | `== none` stays refused |
-| Is it this number or text? | `n == 3`, `name == "Ada"` | `n is 3` is refused: one way to say it |
-| Is it one of these? | `c is ' ' \| '\t'` | written once, known when compiling |
-| Is it one of the values in a list? | `c in allowed` | the list is a value |
-| Is it in a range? | `n in 1..=9` (ADR 0131) | `n is 1..=9` alone is refused |
+| Is it this number or text? | `n == 3`, `name == "Ada"` | rule 8: one way to say it |
+| The same, when it may be missing? | `n is 3` | `n == 3` is refused for an `int?` |
+| Is it one of these values? | `c in [' ', '\t']`, `code in [BUSY, LOCKED]` | works today, constants too |
+| Is it one of these shapes? | `order is Paid \| Sent(days: 15..=999)` | `in` can't say it once one has fields |
+| Is it in a range? | `n in 1..=9` | needs ADR 0131 section 2 first |
+| Is it in one of several ranges? | `c is 'a'..='z' \| '_'` | `in` takes one |
 
-For a shape that holds nothing, `s == Dot` and `s is Dot` both work and
-agree. `==` can't be refused there, since over a thousand places use it
+For a shape that holds nothing, `s == Dot`, `s is Dot` and, for several,
+`s in [Dot, Line]` all work and agree. `==` can't be refused there, since over a thousand places use it
 and equality is a fair question. The guide teaches `is` for a shape
 written in the code. It is also the one that lives on: give `Dot` a field
 later, and `s is Dot` still says what it said, where `s == Dot` stops
@@ -175,10 +195,12 @@ program. It needs a count that `match` serves badly, not a wish.
 | `a is b` | `is` asks about a shape, and `b` is a name | to compare two values, write `a == b` |
 | `s is Circle(r)` | `is` only answers yes or no, so `r` has no use here | write `s is Circle`, or `match s { Circle(r) => … }` to use `r` |
 | `n is 3` | `is` asks about a shape, and 3 is a value | write `n == 3` |
+| `n is 1 \| 2` | `is` asks about a shape, and these are values | write `n in [1, 2]` |
 | `n is 1..=9` | this asks for a range, not a shape | write `n in 1..=9` |
+| `n == 3`, where `n` may be missing | can't compare `int?` with `int` | write `n is 3` |
 | `ok is true` | `ok` is already yes or no | write `ok`, or `not ok` |
 | `x is A or B` | `B` isn't a yes or no | to ask for either shape, write `x is A \| B` |
-| `x is not A or x is not B` | this is always true | for neither, write `x is not A \| B` |
+| `x is not A \| B` | this can be read in two ways | for neither, write `x is not (A \| B)` |
 | `s is Circle \| Dot`, every shape | this is always true | the shapes of `Shape` are `Circle` and `Dot` |
 | `s is Star`, of another type | `Star` is a shape of `Other`, but this is a `Shape` | the shapes of `Shape` are … |
 | `email == none` | an optional isn't compared with `none` | write `email is none` |
@@ -200,7 +222,7 @@ assert reply is Accepted
 - **C#** lets `not` take only the first shape: `x is not A or B` means
   `(x is not A) or B`. It is a known trap, with
   [its own warning](https://jetbrains.com/help/rider/PatternIsRedundant.html)
-  in tools. Rule 4 and the message for it are the answer.
+  in tools. Here the brackets are required, so there is nothing to guess.
 - **Rust** has a [proposal for `is`](https://github.com/rust-lang/rfcs/pull/3573)
   that also names values. One objection there is that `if let` would then
   have a second spelling. Rule 3 avoids that.
@@ -238,6 +260,9 @@ assert reply is Accepted
 
 ## How it would be built
 
+0. **First,** `in` with a range (ADR 0131, section 2). The help for
+   `n is 1..=9` names it, and it doesn't compile today. `is` doesn't ship
+   before it. Both come after 0.4.0, which changes the same parser files.
 1. **Parser.** After an operand on the same line, the name `is`, then an
    optional `not`, then a pattern. One new node keeps the source for
    messages, `fmt` and `symbols`.
@@ -269,14 +294,19 @@ doesn't use it.
   `is` reads better, and the full gate passes. The rewrite is measured:
   no program gets slower or larger.
 - Three people who don't know the language, and three AI models given
-  only the cheatsheet, say what ten lines with `is` do, `x is not A | B`
-  among them. If that one is misread by more than one of the six, it
-  becomes `x is not (A | B)`, with brackets required.
+  only the cheatsheet, say what ten lines with `is` do, `x is not (A | B)`
+  and a question about a missing number among them. A line that more than
+  one of the six misreads is changed before release.
+
+## Left for later
+
+`x is not A or x is not B` is always true, but seeing that means comparing
+two separate questions, which the checker doesn't do. The first version
+only refuses a single question with one possible answer (rule 7).
 
 ## Still open
 
-1. **Errors of several types.** For `fails IoError | BadInput`, where
-   `IoError` has shapes of its own, `e is IoError` reads best. `match`
-   writes that arm `_: IoError`. Proposed: accept the bare type name in
-   both, so that patterns stay one language.
-2. **`x is not A | B` without brackets**, decided by the reading test.
+**Errors of several types.** For `fails IoError | BadInput`, where
+`IoError` has shapes of its own, `e is IoError` reads best. `match`
+writes that arm `_: IoError`. Proposed: accept the bare type name in
+both, so that patterns stay one language.
