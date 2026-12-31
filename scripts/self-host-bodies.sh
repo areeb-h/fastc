@@ -26,7 +26,7 @@ cargo build --quiet --release -p fastc
 cargo build --quiet --release -p fastc_check --example bodies_dump
 rust_dump=target/release/examples/bodies_dump
 fastc_dump=$out/bodies_dump_fc
-target/release/fastc build compiler/bodies_dump.fc -o "$fastc_dump"
+target/release/fastc build compiler/drivers/bodies_dump.fc -o "$fastc_dump"
 
 mapfile -d '' files < <(find . -name '*.fc' -not -path './target/*' -not -path './.git/*' -print0 | sort -z)
 "$rust_dump" "${files[@]}" > "$out/rust.txt"

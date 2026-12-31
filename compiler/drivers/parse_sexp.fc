@@ -1,0 +1,582 @@
+# Canonical S-expression formatting for expressions, statements, patterns
+# and types (ADR 0072, SH2a), used by drivers/parse_dump.fc.
+
+import syntax.parser.{Parser, Node, N, pure, plain_text, type_name, op_name, tx_statement_shift}
+
+# Text quoted, with `\ " newline tab return NUL` escaped.
+export fn q(s: str) -> str {
+    mut out: [byte] = ['"']
+    n = s.byte_count()
+    mut i = 0
+    while i < n {
+        c = s.byte_at(i)
+        match c {
+            '\\' => out.append(['\\', '\\'])
+            '"' => out.append(['\\', '"'])
+            '\n' => out.append(['\\', 'n'])
+            '\t' => out.append(['\\', 't'])
+            '\r' => out.append(['\\', 'r'])
+            '\0' => out.append(['\\', '0'])
+            _ => out.push(c)
+        }
+        i += 1
+    }
+    out.push('"')
+    out.to_str() catch ""
+}
+
+export fn kid(p: Parser, n: Node, i: int) -> int = p.kids[n.first + i]
+
+# A name and its span: ` ("name" start end)`.
+export fn named(name: str, start: int, end: int) -> str = " ({q(name)} {start} {end})"
+
+export fn dump(src: str, p: Parser, id: int, out: mut [str]) {
+    n = p.nodes[id]
+    head = "{n.start} {n.end}"
+    match n.kind {
+        Missing => out.push("-")
+        IntLit => out.push("(Int {head} {n.value})")
+        ByteLit => out.push("(Byte {head} {n.value})")
+        FloatLit => out.push("(Float {head} {src[n.start..n.end].replace("_", "")})")
+        BoolLit => out.push("(Bool {head} {n.value == 1})")
+        Name => out.push("(Name {head} {q(src[n.a..n.b])})")
+        NoneLit => out.push("(None {head})")
+        Break => out.push("(Break {head})")
+        Continue => out.push("(Continue {head})")
+        TName => out.push("(TName {head} {q(type_name(src, n))})")
+        PWild => out.push("(PWild {head})")
+        PNone => out.push("(PNone {head})")
+        PBind => out.push("(PBind {head} {q(src[n.a..n.b])})")
+        PInt => out.push("(PInt {head} {n.a})")
+        PBool => out.push("(PBool {head} {n.value == 1})")
+        PRange => out.push("(PRange {head} {n.a} {n.b} {n.value == 1})")
+        PByte => out.push("(PByte {head} {n.a})")
+        PByteRange => out.push("(PByteRange {head} {n.a} {n.b} {n.value == 1})")
+        PStr => out.push("(PStr {head} {q(joined(p, n.a, n.b))})")
+        _ => branch(src, p, id, out)
+    }
+}
+
+export fn joined(p: Parser, first: int, count: int) -> str {
+    mut parts: [str] = []
+    mut i = first
+    while i < first + count {
+        parts.push(p.pieces[i].text)
+        i += 1
+    }
+    parts.join("")
+}
+
+# Children separated by spaces, from child `from`.
+export fn rest(src: str, p: Parser, n: Node, from: int, out: mut [str]) {
+    mut i = from
+    while i < n.count {
+        out.push(" ")
+        dump(src, p, kid(p, n, i), out)
+        i += 1
+    }
+}
+
+export fn arg(src: str, p: Parser, id: int, out: mut [str]) {
+    a = p.nodes[id]
+    out.push(" (Arg ")
+    if a.a >= 0 {
+        out.push("({q(src[a.a..a.b])} {a.a} {a.b})")
+    } else {
+        out.push("-")
+    }
+    out.push(" {a.value == 1} ")
+    dump(src, p, kid(p, a, 0), out)
+    out.push(")")
+}
+
+export fn is_type(k: N) -> bool {
+    match k {
+        TName => true
+        TApplied => true
+        TSize => true
+        TArray => true
+        TOpt => true
+        TTuple => true
+        TMap => true
+        TFn => true
+        TUnion => true
+        _ => false
+    }
+}
+
+# Explicit type arguments (ADR 0058), the children from `from` that are
+# types: ` (TypeArgs …)`, only when given. Returns the first child after
+# them.
+export fn targs(src: str, p: Parser, n: Node, from: int, out: mut [str]) -> int {
+    mut i = from
+    while i < n.count and is_type(p.nodes[kid(p, n, i)].kind) {
+        if i == from {
+            out.push(" (TypeArgs")
+        }
+        out.push(" ")
+        dump(src, p, kid(p, n, i), out)
+        i += 1
+    }
+    if i > from {
+        out.push(")")
+    }
+    i
+}
+
+# A labeled value: ` ("label" start end value)`.
+fn label(src: str, p: Parser, id: int, out: mut [str]) {
+    a = p.nodes[id]
+    out.push(" ({q(src[a.a..a.b])} {a.a} {a.b} ")
+    dump(src, p, kid(p, a, 0), out)
+    out.push(")")
+}
+
+fn branch(src: str, p: Parser, id: int, out: mut [str]) {
+    n = p.nodes[id]
+    head = "{n.start} {n.end}"
+    match n.kind {
+        StrLit => {
+            out.push("(Str {head}")
+            mut i = 0
+            while i < n.count {
+                part = p.nodes[kid(p, n, i)]
+                if part.kind == Lit {
+                    out.push(" (Lit {q(p.pieces[part.a].text)})")
+                } else {
+                    out.push(" (Hole ")
+                    dump(src, p, kid(p, part, 0), out)
+                    if part.count > 1 {
+                        s = p.nodes[kid(p, part, 1)]
+                        align = if s.a < 0 then "-" else [s.a.to(byte)].to_str() catch "?"
+                        width = if s.b < 0 then "-" else "{s.b}"
+                        prec = if s.value == 0 then "-" else "{s.value - 1}"
+                        out.push(" (Spec {align} {width} {prec})")
+                    } else {
+                        out.push(" -")
+                    }
+                    out.push(")")
+                }
+                i += 1
+            }
+        }
+        SqlBlock => {
+            name = if n.a < 0 then "-" else q(src[n.a..n.b])
+            out.push("(Sql {head} {name}")
+            mut i = 0
+            while i < n.count {
+                sql_part(src, p, kid(p, n, i), out)
+                i += 1
+            }
+        }
+        Array => {
+            out.push("(Array {head}")
+            rest(src, p, n, 0, out)
+        }
+        Tuple => {
+            out.push("(Tuple {head}")
+            rest(src, p, n, 0, out)
+        }
+        Map => {
+            out.push("(Map {head}")
+            mut i = 0
+            while i < n.count {
+                entry = p.nodes[kid(p, n, i)]
+                out.push(" (Entry ")
+                dump(src, p, kid(p, entry, 0), out)
+                out.push(" ")
+                dump(src, p, kid(p, entry, 1), out)
+                out.push(")")
+                i += 1
+            }
+        }
+        Lambda => {
+            out.push("(Lambda {head} (Params")
+            mut i = 0
+            while i < n.count - 1 {
+                param = p.nodes[kid(p, n, i)]
+                out.push(named(src[param.start..param.end], param.start, param.end))
+                if param.count == 1 {
+                    out.push(" ")
+                    dump(src, p, kid(p, param, 0), out)
+                }
+                i += 1
+            }
+            out.push(") ")
+            dump(src, p, kid(p, n, n.count - 1), out)
+        }
+        Unary => {
+            out.push("(Unary {head} {op_name(n.value.to(int))} ")
+            dump(src, p, kid(p, n, 0), out)
+        }
+        Binary => {
+            out.push("(Binary {head} {op_name(n.value.to(int))}")
+            rest(src, p, n, 0, out)
+        }
+        Range => {
+            out.push("(Range {head} {n.value == 1}")
+            rest(src, p, n, 0, out)
+        }
+        Call => {
+            out.push("(Call {head}{named(src[n.a..n.b], n.a, n.b)}")
+            mut i = targs(src, p, n, 0, out)
+            while i < n.count {
+                arg(src, p, kid(p, n, i), out)
+                i += 1
+            }
+        }
+        CallQualified => {
+            module = p.nodes[kid(p, n, 0)]
+            out.push("(Call {head}{named("{src[module.a..module.b]}.{src[n.a..n.b]}", n.a, n.b)}")
+            mut i = targs(src, p, n, 1, out)
+            while i < n.count {
+                arg(src, p, kid(p, n, i), out)
+                i += 1
+            }
+        }
+        Method => {
+            mut name = src[n.a..n.b]
+            if n.value == 1 {
+                name = "contains"
+            } else if n.value > 1 {
+                name = "{n.value // 2 - 1}"
+            }
+            out.push("(Method {head}{named(name, n.a, n.b)}")
+            mut i = targs(src, p, n, 1, out)
+            out.push(" ")
+            dump(src, p, kid(p, n, 0), out)
+            out.push(" (Args")
+            while i < n.count and p.nodes[kid(p, n, i)].kind != Named {
+                out.push(" ")
+                dump(src, p, kid(p, n, i), out)
+                i += 1
+            }
+            out.push(") (Named")
+            while i < n.count {
+                label(src, p, kid(p, n, i), out)
+                i += 1
+            }
+            out.push(")")
+        }
+        Index => {
+            out.push("(Index {head}")
+            rest(src, p, n, 0, out)
+        }
+        Slice => {
+            out.push("(Slice {head}")
+            rest(src, p, n, 0, out)
+        }
+        Field => {
+            name = if n.value == 0 then src[n.a..n.b] else "{n.value - 1}"
+            out.push("(Field {head}{named(name, n.a, n.b)} ")
+            dump(src, p, kid(p, n, 0), out)
+        }
+        With => {
+            out.push("(With {head} ")
+            dump(src, p, kid(p, n, 0), out)
+            mut i = 1
+            while i < n.count {
+                label(src, p, kid(p, n, i), out)
+                i += 1
+            }
+        }
+        IfElse => {
+            out.push("(IfElse {head}")
+            rest(src, p, n, 0, out)
+        }
+        Match => {
+            out.push("(Match {head} ")
+            dump(src, p, kid(p, n, 0), out)
+            mut i = 1
+            while i < n.count {
+                a = p.nodes[kid(p, n, i)]
+                out.push(" (Arm {a.start} {a.end}")
+                rest(src, p, a, 0, out)
+                out.push(")")
+                i += 1
+            }
+        }
+        Try => {
+            out.push("(Try {head}")
+            rest(src, p, n, 0, out)
+        }
+        Catch => {
+            out.push("(Catch {head} ")
+            dump(src, p, kid(p, n, 0), out)
+            bind = p.nodes[kid(p, n, 1)]
+            if bind.kind == Missing {
+                out.push(" -")
+            } else {
+                out.push(named(src[bind.start..bind.end], bind.start, bind.end))
+            }
+            out.push(" ")
+            dump(src, p, kid(p, n, 2), out)
+        }
+        Return => {
+            out.push("(Return {head}")
+            rest(src, p, n, 0, out)
+        }
+        Fail => {
+            out.push("(Fail {head}")
+            rest(src, p, n, 0, out)
+        }
+        TSize => out.push("(TSize {head} {n.value}")
+        TApplied => {
+            out.push("(TApplied {head} {q(type_name(src, n))}")
+            rest(src, p, n, 0, out)
+        }
+        TArray => {
+            out.push("(TArray {head}")
+            rest(src, p, n, 0, out)
+        }
+        TOpt => {
+            out.push("(TOpt {head}")
+            rest(src, p, n, 0, out)
+        }
+        TTuple => {
+            out.push("(TTuple {head}")
+            rest(src, p, n, 0, out)
+        }
+        TMap => {
+            out.push("(TMap {head}")
+            rest(src, p, n, 0, out)
+        }
+        Block => {
+            out.push("(Block {head}")
+            rest(src, p, n, 0, out)
+        }
+        Let => {
+            word = if n.value == 1 then "mut" else "let"
+            out.push("(Let {head}{named(src[n.a..n.b], n.a, n.b)} {word}")
+            rest(src, p, n, 0, out)
+        }
+        Set => {
+            target = p.nodes[kid(p, n, 0)]
+            out.push("(Set {head}{named(src[target.a..target.b], target.start, target.end)}")
+            rest(src, p, n, 1, out)
+        }
+        Assign => {
+            op = if n.value == 0 then "=" else op_name(n.value.to(int) - 1)
+            out.push("(Assign {head} {op}")
+            rest(src, p, n, 0, out)
+        }
+        Destructure => {
+            out.push("(Destructure {head}{if n.value == 1 then " mut" else ""}")
+            rest(src, p, n, 0, out)
+        }
+        TupleAssign => {
+            out.push("(TupleAssign {head}")
+            rest(src, p, n, 0, out)
+        }
+        Do => {
+            out.push("(Do {head}")
+            rest(src, p, n, 0, out)
+        }
+        If => {
+            out.push("(If {head}")
+            rest(src, p, n, 0, out)
+        }
+        IfLet => {
+            out.push("(IfLet {head}{named(src[n.a..n.b], n.a, n.b)}")
+            rest(src, p, n, 0, out)
+        }
+        While => {
+            out.push("(While {head}")
+            rest(src, p, n, 0, out)
+        }
+        For => {
+            out.push("(For {head}")
+            rest(src, p, n, 0, out)
+        }
+        Region => {
+            out.push("(Region {head}{named(src[n.a..n.b], n.a, n.b)}")
+            rest(src, p, n, 0, out)
+        }
+        Transaction => {
+            m = n.value % 8
+            mode = if m == 0 then "write" else if m == 1 then "read" else if m == 2 then "serializable" else if m == 3 then "snapshot" else "read serializable"
+            lock = n.value // 8 % (tx_statement_shift() // 8)
+            statement = n.value // tx_statement_shift()
+            out.push("(Transaction {head} {mode} ")
+            dump(src, p, kid(p, n, 0), out)
+            out.push("{named(src[n.a..n.b], n.a, n.b)}")
+            if lock != 0 {
+                out.push(" lock_timeout={lock}")
+            }
+            if statement != 0 {
+                out.push(" statement_timeout={statement}")
+            }
+            out.push(" ")
+            dump(src, p, kid(p, n, 1), out)
+        }
+        Assert => {
+            out.push(asserted(src, p, n))
+            return
+        }
+        AssertFails => {
+            out.push(assert_failed(src, p, n))
+            return
+        }
+        TUnion => {
+            out.push("(TUnion {head}")
+            rest(src, p, n, 0, out)
+        }
+        TFn => {
+            params = n.value.to(int)
+            out.push("(TFn {head} (")
+            mut i = 0
+            while i < params {
+                if i > 0 {
+                    out.push(" ")
+                }
+                dump(src, p, kid(p, n, i), out)
+                i += 1
+            }
+            out.push(") ")
+            dump(src, p, kid(p, n, params), out)
+            out.push(" (")
+            i = params + 1
+            while i < n.count {
+                if i > params + 1 {
+                    out.push(" ")
+                }
+                dump(src, p, kid(p, n, i), out)
+                i += 1
+            }
+            out.push(")")
+        }
+        PVariant => {
+            out.push("(PVariant {head} {q(src[n.a..n.b])}")
+            mut i = 0
+            while i < n.count {
+                f = p.nodes[kid(p, n, i)]
+                name = if f.value == 1 then src[f.start..f.end] else ""
+                out.push(" (F {q(name)} {f.start} {f.end} ")
+                dump(src, p, kid(p, f, 0), out)
+                out.push(")")
+                i += 1
+            }
+        }
+        POr => {
+            out.push("(POr {head}")
+            rest(src, p, n, 0, out)
+        }
+        PTuple => {
+            out.push("(PTuple {head}")
+            rest(src, p, n, 0, out)
+        }
+        _ => out.push("(? {head}")
+    }
+    out.push(")")
+}
+
+export fn shown(src: str, p: Parser, id: int) -> str {
+    mut out: [str] = []
+    dump(src, p, id, out)
+    out.join("")
+}
+
+# A side of a compared `assert` as the Rust parser leaves it: itself, or
+# a name bound to it beforehand.
+fn once(src: str, p: Parser, id: int, name: str, sets: mut [str]) -> str {
+    if pure(p, id) {
+        return shown(src, p, id)
+    }
+    n = p.nodes[id]
+    sets.push("(Set {n.start} {n.end}{named(name, n.start, n.end)} {shown(src, p, id)})")
+    "(Name {n.start} {n.end} {q(name)})"
+}
+
+# `assert cond, message` as the Rust parser rewrites it:
+# `if cond {} else { panic(report) }`, the report naming both sides of a
+# comparison, each evaluated once. The tree here keeps `assert` as
+# written; this prints the rewriting so the two parsers compare.
+fn asserted(src: str, p: Parser, n: Node) -> str {
+    head = "{n.start} {n.end}"
+    c = p.nodes[kid(p, n, 0)]
+    message = kid(p, n, 1)
+    mut parts: [str] = []
+    if p.nodes[message].kind != Missing {
+        parts.push(" (Hole {shown(src, p, message)} -)")
+        parts.push(" (Lit {q("\n  ")})")
+    }
+    parts.push(" (Lit {q("assert {src[c.start..c.end]}")})")
+    mut sets: [str] = []
+    mut cond = ""
+    op = c.value.to(int)
+    if c.kind == Binary and op >= 6 and op <= 11 {
+        left = once(src, p, kid(p, c, 0), "_assert.left", sets)
+        right = once(src, p, kid(p, c, 1), "_assert.right", sets)
+        parts.push(" (Lit {q("\n  left:  ")})")
+        parts.push(" (Hole {left} -)")
+        parts.push(" (Lit {q("\n  right: ")})")
+        parts.push(" (Hole {right} -)")
+        cond = "(Binary {c.start} {c.end} {op_name(op)} {left} {right})"
+    } else {
+        cond = shown(src, p, kid(p, n, 0))
+    }
+    report = "(Str {head}{parts.join("")})"
+    call = "(Call {head}{named("panic", n.start, n.start + 6)} (Arg - false {report}))"
+    check = "(If {head} {cond} (Block {head}) (Block {head} (Do {head} {call})))"
+    if sets.count() == 0 {
+        return check
+    }
+    "(If {head} (Bool {head} true) (Block {head} {sets.join(" ")} {check}) -)"
+}
+
+# `assert value fails [pattern] [, message]` as the Rust parser rewrites
+# it (ADR 0093 T2): a loop run once, whose `panic` reports what the value
+# returned; a caught error leaves the loop, or, with a pattern, is matched
+# against it and reported when it doesn't match. The tree here keeps the
+# `assert` as written.
+fn assert_failed(src: str, p: Parser, n: Node) -> str {
+    h = "{n.start} {n.end}"
+    value = kid(p, n, 0)
+    pat = kid(p, n, 1)
+    message = kid(p, n, 2)
+    text = src[p.nodes[value].start..n.a]
+    mut prefix = ""
+    if p.nodes[message].kind != Missing {
+        prefix = " (Hole {shown(src, p, message)} -) (Lit {q("\n  ")})"
+    }
+    mut caught = ""
+    if p.nodes[pat].kind == Missing {
+        caught = "(Catch {h} {shown(src, p, value)} - (Break {h}))"
+    } else {
+        error = "(Name {h} {q("_assert.error")})"
+        failed = failure(n, prefix, "{text}\n  failed with", "(Shown {h} false {error})")
+        arms = "(Arm {h} {shown(src, p, pat)} (Bool {h} true) (Block {h})) (Arm {h} (PWild {h}) - (Block {h} {failed}))"
+        caught = "(Catch {h} {shown(src, p, value)}{named("_assert.error", n.start, n.end)} (Block {h} (Do {h} (Match {h} {error} {arms})) (Break {h})))"
+    }
+    returned = failure(n, prefix, "{text}\n  returned", "(Shown {h} true {caught})")
+    "(For {h} (PWild {h}) (Range {h} false (Int {h} 0) (Int {h} 1)) (Block {h} {returned}))"
+}
+
+# The `panic` of an `assert … fails`: the message's text, if any, then
+# `assert {what}: ` and the value shown.
+fn failure(n: Node, prefix: str, what: str, value: str) -> str {
+    h = "{n.start} {n.end}"
+    report = "(Str {h}{prefix} (Lit {q("assert {what}: ")}) (Hole {value} -))"
+    "(Do {h} (Call {h}{named("panic", n.start, n.start + 6)} (Arg - false {report})))"
+}
+
+
+# A `sql` part: its text, a `$` value, or a predicate spliced in.
+export fn sql_part(src: str, p: Parser, id: int, out: mut [str]) {
+    part = p.nodes[id]
+    if part.kind == SqlText {
+        out.push(" (Text {part.start} {part.end} {q(src[part.start..part.end])})")
+    } else if part.kind == SqlSplice {
+        out.push(" (Splice {part.start} {part.end} ({q(src[part.a..part.b])} {part.a} {part.b})")
+        mut i = 0
+        while i < part.count {
+            out.push(" ")
+            dump(src, p, kid(p, part, i), out)
+            i += 1
+        }
+        out.push(")")
+    } else {
+        out.push(" ")
+        dump(src, p, id, out)
+    }
+}

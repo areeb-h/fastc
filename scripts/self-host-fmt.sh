@@ -24,7 +24,7 @@ cargo build --quiet --release -p fastc
 cargo build --quiet --release -p fastc_syntax --example fmt_dump
 rust_fmt=target/release/examples/fmt_dump
 fastc_fmt=$out/fmt_dump_fc
-target/release/fastc build compiler/fmt_dump.fc -o "$fastc_fmt"
+target/release/fastc build compiler/drivers/fmt_dump.fc -o "$fastc_fmt"
 
 mapfile -d '' files < <(find . -name '*.fc' -not -path './target/*' -not -path './.git/*' -print0 | sort -z)
 compared=0

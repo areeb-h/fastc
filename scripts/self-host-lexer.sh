@@ -21,9 +21,9 @@ cargo build --quiet --release -p fastc
 cargo build --quiet --release -p fastc_syntax --example lex_dump
 rust_lexer=target/release/examples/lex_dump
 fastc_lexer=$out/lex_dump_fc
-target/release/fastc build compiler/lex_dump.fc -o "$fastc_lexer"
+target/release/fastc build compiler/drivers/lex_dump.fc -o "$fastc_lexer"
 fastc_bench=$out/lex_bench_fc
-target/release/fastc build compiler/lex_bench.fc -o "$fastc_bench"
+target/release/fastc build compiler/bench/lex_bench.fc -o "$fastc_bench"
 
 mapfile -d '' files < <(find . -name '*.fc' -not -path './target/*' -not -path './.git/*' -print0 | sort -z)
 compared=0

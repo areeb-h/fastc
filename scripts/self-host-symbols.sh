@@ -24,7 +24,7 @@ cargo build --quiet --release -p fastc
 cargo build --quiet --release -p fastc_syntax --example symbols_dump
 rust_dump=target/release/examples/symbols_dump
 fastc_dump=$out/symbols_dump_fc
-target/release/fastc build compiler/symbols_dump.fc -o "$fastc_dump"
+target/release/fastc build compiler/drivers/symbols_dump.fc -o "$fastc_dump"
 
 mapfile -d '' files < <(find . -name '*.fc' -not -path './target/*' -not -path './.git/*' -print0 | sort -z)
 compared=0

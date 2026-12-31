@@ -24,7 +24,7 @@ cargo build --quiet --release -p fastc
 cargo build --quiet --release -p fastc_syntax --example diag_dump
 rust_diag=target/release/examples/diag_dump
 fastc_diag=$out/diag_dump_fc
-target/release/fastc build compiler/diag_dump.fc -o "$fastc_diag"
+target/release/fastc build compiler/drivers/diag_dump.fc -o "$fastc_diag"
 
 mapfile -d '' files < <(find . -name '*.fc' -not -path './target/*' -not -path './.git/*' -print0 | sort -z)
 compared=0

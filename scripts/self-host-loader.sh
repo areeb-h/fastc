@@ -26,7 +26,7 @@ cargo build --quiet --release -p fastc
 cargo build --quiet --release -p fastc_syntax --example loader_dump
 rust_dump=target/release/examples/loader_dump
 fastc_dump=$out/loader_dump_fc
-target/release/fastc build compiler/loader_dump.fc -o "$fastc_dump"
+target/release/fastc build compiler/drivers/loader_dump.fc -o "$fastc_dump"
 
 repo=$(pwd -P)
 fx=$(cd "$out/fixtures" && pwd -P)

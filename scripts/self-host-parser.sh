@@ -24,9 +24,9 @@ cargo build --quiet --release -p fastc
 cargo build --quiet --release -p fastc_syntax --example parse_dump
 rust_parser=target/release/examples/parse_dump
 fastc_parser=$out/parse_dump_fc
-target/release/fastc build compiler/parse_dump.fc -o "$fastc_parser"
+target/release/fastc build compiler/drivers/parse_dump.fc -o "$fastc_parser"
 fastc_bench=$out/parse_bench_fc
-target/release/fastc build compiler/parse_bench.fc -o "$fastc_bench"
+target/release/fastc build compiler/bench/parse_bench.fc -o "$fastc_bench"
 
 # Every Fastc source as a whole file, then every body, expression, type
 # and pattern of each source the Rust parser accepts, as fragments, then the hand-written edge and malformed

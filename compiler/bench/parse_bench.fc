@@ -4,7 +4,7 @@
 # on the Rust side (ADR 0072, SH2a to SH2c). Lexing is included on both
 # sides, and for a whole file the structural walk, as the Rust side does.
 
-import io.{read_source}
+import drivers.io.{read_source}
 import syntax.lexer.{lex}
 import syntax.parser.{parser, expr, type_or_union, pattern, block, file, verify, finish}
 
