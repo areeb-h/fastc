@@ -1,0 +1,320 @@
+# Record and sum-type construction metadata and field-default helpers.
+
+import check.interfaces.{satisfies_all}
+import check.resolve.{missing_bounds}
+import check.sealed.{missing_help}
+import check.state.{Member}
+import check.types.{TK, Types, bound_names, has_error, kids, kind, mentions, name, param_ty, subst, user_of}
+import syntax.ast.{N, Node}
+import check.hir.{B, HK, broken, fn_ret, leaf, mk, node, report}
+
+# The hidden function giving parameter `j`'s default, or -1 (args.rs's
+# `param_defaults`, named as defaults.rs's `default_function` names it:
+# the nth function of a shared name, counted from 0, adds `__nth`).
+export fn param_default(b: B, idx: int, j: int) -> int {
+    f = b.col.fns[idx]
+    t = b.c.trees[f.module]
+    if f.params < 0 or t.nodes[t.kids[t.nodes[t.kids[t.nodes[f.params].first + j]].first + 1]].kind == Missing {
+        return -1
+    }
+    nth = b.col.fns[..idx].filter(g => g.name == f.name and g.module == f.module).count()
+    nm = if nth == 0 then "__default_{f.name}__{j}" else "__default_{f.name}__{nth}__{j}"
+    default_fn(b, f.module, nm)
+}
+
+# The hidden default function `nm` of module `module`, or -1: defaults
+# are found in the declaring module (args.rs's `link_defaults`).
+fn default_fn(b: B, module: int, nm: str) -> int {
+    for i in 0..b.col.fns.count() {
+        g = b.col.fns[i]
+        if g.module == module and g.name == nm {
+            return i
+        }
+    }
+    -1
+}
+
+# The type a constructor names and its variant's number.
+# matching.rs's `pattern_ctor`: the constructor a pattern names, one in
+# scope, else a variant of the matched type `own` (ADR 0116), as when
+# that type's module is imported whole; (-1, -1) for none.
+export fn pattern_ctor(b: B, nm: str, own: int) -> (int, int) {
+    # `module.Variant` names one its module exports, whatever is in scope
+    # here.
+    if let dot = nm.find(".") {
+        alias = nm[..dot]
+        ctor = nm[dot + 1..]
+        if let scope = b.c.modules.get(alias) {
+            if let id = scope.ctors.get(ctor) {
+                vs = b.col.types[id].variants
+                for i in 0..vs.count() {
+                    if vs[i].name == ctor {
+                        return (id, i)
+                    }
+                }
+            }
+        }
+        return (-1, -1)
+    }
+    if b.c.ctor_type.contains(nm) {
+        return ctor_of(b, nm)
+    }
+    if own >= 0 {
+        vs = b.col.types[own].variants
+        for i in 0..vs.count() {
+            if vs[i].name == nm {
+                return (own, i)
+            }
+        }
+    }
+    (-1, -1)
+}
+
+export fn ctor_of(b: B, nm: str) -> (int, int) {
+    id = b.c.ctor_type[nm]
+    vs = b.col.types[id].variants
+    mut tag = 0
+    for i in 0..vs.count() {
+        if vs[i].name == nm {
+            tag = i
+        }
+    }
+    (id, tag)
+}
+
+# Type `id` as its own fields see it: with its type parameters.
+export fn own_ty(b: B, t: mut Types, id: int) -> int {
+    mut params: [int] = []
+    for p in b.c.generics[id] {
+        params.push(param_ty(t, p))
+    }
+    user_of(t, id, b.c.type_sum[id], params)
+}
+
+# The hidden function giving field `fi`'s default, or -1 (args.rs's
+# `field_defaults`, named as defaults.rs names it).
+# `owner` is a case or record of type `tid`, whose module holds it.
+export fn field_default(b: B, tid: int, owner: str, fi: int) -> int {
+    module = if tid < b.c.type_modules.count() then b.c.type_modules[tid] else b.c.module
+    default_fn(b, module, "__default_{owner}__{fi}")
+}
+
+# A call of field `fi`'s default, of type `fty`; a generic one calls its
+# copy for the type arguments `targs` (args.rs's `field_default`).
+export fn default_call(b: mut B, tid: int, owner: str, fi: int, fty: int, targs: [int]) -> int {
+    d = field_default(b, tid, owner, fi)
+    target = if b.col.sigs[d].generics.count() > 0 then instance(b, d, targs) else d
+    leaf(b, XCall, fty, target)
+}
+
+# The number of function `d`'s copy for `args`, reserved if new
+# (generic.rs's `Instances::id`).
+export fn instance(b: mut B, d: int, args: [int]) -> int = target_instance(b, d, -1, args)
+
+# The number of a copy, reserved if new: of function `d` when `method`
+# is -1, else of interface `d`'s function `method` for the type in
+# `args` (generic.rs's `Target`).
+export fn target_instance(b: mut B, d: int, method: int, args: [int]) -> int {
+    for i in 0..b.instances.count() {
+        (od, om, oargs) = b.instances[i]
+        if od == d and om == method and oargs == args {
+            return b.col.sigs.count() + i
+        }
+    }
+    b.instances.push((d, method, args))
+    b.col.sigs.count() + b.instances.count() - 1
+}
+
+# The type arguments of type `id` that the expected type gives, -1 for
+# each not known yet (record.rs's `expected_args`).
+export fn expected_args(b: B, t: Types, id: int, expected: int) -> [int] {
+    if expected >= 0 {
+        k = kind(t, expected)
+        if (k == KRecord or k == KSum) and t.nodes[expected].a == id and t.nodes[expected].count > 0 {
+            return kids(t, expected)
+        }
+    }
+    b.c.generics[id].map(_ => -1)
+}
+
+# Whether `ty` mentions a type parameter `binding` doesn't know yet
+# (generic.rs's `unbound`).
+export fn unbound(t: Types, ty: int, binding: [int]) -> bool {
+    for i in 0..binding.count() {
+        if binding[i] < 0 and mentions(t, ty, i) {
+            return true
+        }
+    }
+    false
+}
+
+# generic.rs's `takes_error_set`: whether `ty` is a function type
+# failing with a set that has a type parameter, as `fn() -> T fails E`:
+# arguments for it each add their errors to `E`, and are widened to the
+# whole set once it's known.
+export fn takes_error_set(t: Types, ty: int) -> bool {
+    if kind(t, ty) != KFn {
+        return false
+    }
+    r = fn_ret(t, ty)
+    kind(t, r) == KFail and kids(t, r)[1..].any(e => kind(t, e) == KParam)
+}
+
+# The order a generic call's or constructor's values are checked in:
+# lambdas, whose parameters' types the others may say, after them, and
+# `[]`, `{}`, `none` and constructors' names last (args.rs's
+# `check_order`).
+export fn check_order(b: B, values: [int], generic: bool) -> [int] {
+    mut early: [int] = []
+    mut lambdas: [int] = []
+    mut late: [int] = []
+    for k in 0..values.count() {
+        n = node(b, values[k])
+        outside = match n.kind {
+            Array => n.count == 0
+            Map => n.count == 0
+            NoneLit => true
+            Name => "ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(b.src[n.a..n.a + 1])
+            _ => false
+        }
+        if generic and outside {
+            late.push(k)
+        } else if generic and n.kind == Lambda {
+            lambdas.push(k)
+        } else {
+            early.push(k)
+        }
+    }
+    early.append(lambdas)
+    early.append(late)
+    early
+}
+
+# Whether `ty` is, or holds, a result failing with no errors (record.rs's
+# `fails_with_nothing`).
+export fn fails_with_nothing(t: Types, ty: int) -> bool {
+    k = kind(t, ty)
+    if k == KFail {
+        return kids(t, ty).count() == 1
+    }
+    if k == KFn or k == KArray or k == KOpt or k == KTuple or k == KMap {
+        return kids(t, ty).any(x => fails_with_nothing(t, x))
+    }
+    false
+}
+
+# The type a constructor builds, once each type argument is known and
+# meets its constraints; -1 after reporting why not (record.rs's
+# `constructed_ty`).
+export fn constructed_ty(
+    b: mut B,
+    t: mut Types,
+    id: int,
+    nm: str,
+    binding: [int],
+    start: int,
+    end: int
+) -> int {
+    gs = b.c.generics[id]
+    tname = b.c.type_names[id]
+    for i in 0..gs.count() {
+        if binding[i] < 0 {
+            example = gs.map(_ => "int").join(", ")
+            report(
+                b,
+                start,
+                end,
+                "can't tell what `{gs[i].name}` is in this `{nm}`",
+                "say which type it builds, like `x: {tname}[{example}] = …`"
+            )
+            return -1
+        }
+        if has_error(t, binding[i]) {
+            return -1
+        }
+        if kind(t, binding[i]) == KErrs and t.nodes[binding[i]].count == 0 {
+            report(
+                b,
+                start,
+                end,
+                "`{gs[i].name}` stands for the errors of what's given to `{nm}`, and none of it can fail",
+                "give a function that can fail, or say the errors: `x: {tname}[…] = …`; an empty set of errors isn't supported yet"
+            )
+            return -1
+        }
+        missing = missing_bounds(b.c, t, binding[i], gs[i].bounds)
+        if missing != 0 {
+            help = missing_help(b.c, t, binding[i], missing)
+            report(
+                b,
+                start,
+                end,
+                "`{tname}` needs `{gs[i].name}` to be {bound_names(missing).join(" and ")}, and {name(t, binding[i])} isn't",
+                help
+            )
+            return -1
+        }
+        mut c = b.c
+        fits = satisfies_all(c, t, binding[i], gs[i], tname, start, end)
+        b.c = c
+        if not fits {
+            return -1
+        }
+    }
+    user_of(t, id, b.c.type_sum[id], binding)
+}
+
+# A record type's fields, with its type arguments (decls.rs's `fields_at`).
+export fn fields_at(b: B, t: mut Types, ty: int) -> [Member] {
+    targs = kids(t, ty)
+    mut out: [Member] = []
+    for f in b.col.types[t.nodes[ty].a].variants[0].fields {
+        out.push(Member(name: f.name, ty: subst(t, f.ty, targs)))
+    }
+    out
+}
+
+# A call argument's value.
+export fn arg_value(b: B, a: Node) -> int = b.p.kids[a.first]
+
+export fn field_val(b: mut B, fi: int, v: int) -> int = mk(b, XFieldVal, 0, fi, 0, 0, 0, [v])
+
+export fn field_list(fields: [Member]) -> str = fields.map(f => "`{f.name}`").join(", ")
+
+# A constructor named without parentheses (record.rs's `bare_ctor`).
+export fn bare_ctor(b: mut B, t: mut Types, nm: str, start: int, end: int, expected: int) -> int {
+    (id, tag) = ctor_of(b, nm)
+    fields = b.col.types[id].variants[tag].fields
+    if b.c.type_sum[id] and fields.count() == 0 {
+        binding = expected_args(b, t, id, expected)
+        ty = constructed_ty(b, t, id, nm, binding, start, end)
+        return if ty < 0 then broken(b) else mk(b, XVariant, ty, tag, 0, 0, 0, [])
+    }
+    example = fields.map(f => "{f.name}: …").join(", ")
+    report(b, start, end, "`{nm}` needs its fields", "write `{nm}({example})`")
+    broken(b)
+}
+
+# record.rs's `drops_rule`: field `j` of `from` has a `visible:` rule that
+# field `fi` of type `to` lacks.
+export fn drops_rule(
+    b: B,
+    t: Types,
+    from: int,
+    j: int,
+    to: int,
+    fi: int
+) -> bool = kind(t, from) == KRecord and has_rule(b, t.nodes[from].a, j) and not has_rule(b, to, fi)
+
+fn has_rule(b: B, id: int, i: int) -> bool {
+    if let shape = b.c.json_shapes.get(id) {
+        if shape.visible.count() == 0 or i >= shape.visible[0].count() {
+            return false
+        }
+        return match shape.visible[0][i] {
+            none => false
+            _ => true
+        }
+    }
+    false
+}

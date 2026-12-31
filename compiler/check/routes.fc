@@ -1,0 +1,828 @@
+# HTTP route handler resolution, source extraction, and adapter synthesis.
+
+import check.resolve.{missing_bounds}
+import check.sealed.{gives_up, instead, missing_help}
+import check.types.{TK, Types, array_of, b_decode, error_set, fail_of, fn_of, intern, kid, kids, kind, name, opt_of, t_bool, t_error, t_fixed, t_float, t_int, t_str, t_unit, user_of}
+import syntax.ast.{N, Node}
+import syntax.token.{Piece}
+import check.construct.{field_val, instance, param_default}
+import check.decimals.{decimal_leaf, decimal_op}
+import check.hir.{B, HK, broken, call_ty, child, declare, errs_name, fn_params, fn_ret, is_known_type, known_fn, leaf, line, lookup, mk, node, pop_scope, push_scope, report, stmt_node, string, text, ty_of}
+import check.lambdas.{lambda_node, passed_on}
+import check.viewers.{collected_rules}
+
+# Where a handler's parameter comes from (route.rs's `Source`): `State`,
+# `Path` (its number `path`), `Query`, `Header` (its name `header`),
+# `Cookie`, `Bearer`, `Raw`, `Body` or `RawBody`.
+type Source(from: str, path: int = 0, header: str = "")
+
+# route.rs's `Handler`: the handler `h`, its method, where each parameter
+# comes from, and what it returns: `Response`, `Nothing`, `Data`, or
+# `Itself` for a guard, whose adapter also takes the route it passes to,
+# of type `next`. `scheme` is what a 401 for an `AuthError` asks for.
+export type RoutePlan(h: int, verb: str, sources: [Source], returns: str, next: int, scheme: str)
+
+# Reports what's wrong, and gives the broken value that stands for it.
+export fn refuse(b: mut B, start: int, end: int, message: str, help: str) -> int {
+    report(b, start, end, message, help)
+    broken(b)
+}
+
+export fn local_of(b: mut B, id: int) -> int {
+    ty = b.locals[id].ty
+    leaf(b, XLocal, ty, id)
+}
+
+export fn text_of(b: mut B, s: str) -> int {
+    entry = string(b, s)
+    leaf(b, XStr, t_str(), entry)
+}
+
+# A local the compiler makes, in scope and used.
+export fn made_local(b: mut B, nm: str, start: int, end: int, ty: int) -> int {
+    id = declare(b, nm, start, end, ty, 0, false)
+    b.locals[id].used = true
+    id
+}
+
+# builtins.rs's `known_call`: a call of the std function known as `k`.
+export fn known_call(b: mut B, k: str, args: [int], ty: int) -> int {
+    idx = known_fn(b, k)
+    if idx < 0 then broken(b) else mk(b, XCall, ty, idx, 0, 0, 0, args)
+}
+
+# The same of a generic one, its copy for `targs`.
+export fn known_copy(b: mut B, k: str, targs: [int], args: [int], ty: int) -> int {
+    target = instance(b, known_fn(b, k), targs)
+    mk(b, XCall, ty, target, 0, 0, 0, args)
+}
+
+# The type known as `k` with `args`, or an error type without its module.
+export fn known_ty(b: B, t: mut Types, k: str, args: [int]) -> int {
+    id = b.c.known_types.get(k) catch -1
+    if id < 0 then t_error() else user_of(t, id, b.c.type_sum[id], args)
+}
+
+# `value catch fallback`.
+fn or_else(b: mut B, value: int, fallback: int, ty: int) -> int = mk(
+    b,
+    XCatch,
+    ty,
+    -1,
+    0,
+    0,
+    0,
+    [value, fallback]
+)
+
+# generic.rs's `members`: the errors a type standing for a set holds.
+export fn error_members(t: Types, ty: int) -> [int] = if kind(t, ty) == KErrs then kids(t, ty) else [ty]
+
+# A string literal the compiler writes, as if at `start..end`.
+export fn written(b: mut B, s: str, start: int, end: int) -> int {
+    piece = b.p.pieces.count()
+    b.p.pieces.push(Piece(hole: false, start: 0, end: 0, text: s))
+    lit = b.p.nodes.count()
+    b.p.nodes.push(Node(
+        kind: Lit,
+        start: start,
+        end: end,
+        first: 0,
+        count: 0,
+        a: piece,
+        b: 0,
+        value: 0
+    ))
+    first = b.p.kids.count()
+    b.p.kids.push(lit)
+    b.p.nodes.push(Node(
+        kind: StrLit,
+        start: start,
+        end: end,
+        first: first,
+        count: 1,
+        a: 0,
+        b: 0,
+        value: 0
+    ))
+    lit + 1
+}
+
+# route.rs's `route_method`: the method a route function known as `known`
+# stands for, or "".
+export fn route_verb(known: str) -> str = match known {
+    "Get" | "Files" => "GET"
+    "Post" => "POST"
+    "Put" => "PUT"
+    "Patch" => "PATCH"
+    "Delete" => "DELETE"
+    "Query" => "QUERY"
+    _ => ""
+}
+
+# route.rs's `route_pattern`: a pattern written as a string, whose holes
+# are the parameters' names: the pattern, and the names in order.
+export fn route_pattern(b: mut B, e: int) -> (str, [str])? {
+    n = node(b, e)
+    mut pattern = ""
+    mut names: [str] = []
+    mut wrong = n.kind != StrLit
+    for i in 0..(if wrong then 0 else n.count) {
+        part = child(b, e, i)
+        pn = node(b, part)
+        if pn.kind == Lit {
+            lit = b.p.pieces[pn.a].text
+            wrong = ["{{", "}}", "?", "#"].any(x => lit.contains(x))
+            pattern = "{pattern}{lit}"
+        } else {
+            inner = node(b, child(b, part, 0))
+            wrong = pn.count != 1 or inner.kind != Name
+            nm = if wrong then "" else text(b, inner.a, inner.b)
+            if not wrong and nm in names {
+                report(
+                    b,
+                    n.start,
+                    n.end,
+                    "`{{{nm}}}` is in the pattern twice",
+                    "give each parameter its own name"
+                )
+                return none
+            }
+            names.push(nm)
+            pattern = "{pattern}{{{nm}}}"
+        }
+        if wrong {
+            break
+        }
+    }
+    if wrong {
+        report(
+            b,
+            n.start,
+            n.end,
+            "a route's pattern is a path written out",
+            "like `\"/tasks/{{id}}\"`: literal segments, and `{{name}}` for a parameter"
+        )
+        return none
+    }
+    whole = pattern.split("/").all(
+        x => not x.contains("{{") or (x.starts_with("{{") and x.ends_with("}}") and x.split("{{")
+                .count() == 2)
+    )
+    if not pattern.starts_with("/") or not whole {
+        report(
+            b,
+            n.start,
+            n.end,
+            "`{pattern}` isn't a route's pattern",
+            "it starts with `/`, and a parameter is a whole segment: `/tasks/{{id}}/done`"
+        )
+        return none
+    }
+    (pattern, names)
+}
+
+# The function `e` names, `show` or `tasks.show`, and that name; -1 for
+# none. A local hides one when `hides`.
+export fn fn_named(b: B, e: int, hides: bool) -> (int, str) {
+    n = node(b, e)
+    if n.kind == Name {
+        nm = text(b, n.a, n.b)
+        if hides and lookup(b, nm) >= 0 {
+            return (-1, "")
+        }
+        return (b.c.fn_index.get(nm) catch -1, nm)
+    }
+    if n.kind == Field {
+        base = node(b, child(b, e, 0))
+        if base.kind == Name {
+            alias = text(b, base.a, base.b)
+            nm = text(b, n.a, n.b)
+            if let scope = b.c.modules.get(alias) {
+                return (scope.fns.get(nm) catch -1, "{alias}.{nm}")
+            }
+        }
+    }
+    (-1, "")
+}
+
+export fn one_function(
+    b: B,
+    i: int
+) -> bool = i not in b.c.overloads and b.col.sigs[i].generics.count() == 0
+
+# route.rs's `route_handler`: the function a handler names.
+export fn route_handler(b: mut B, e: int) -> (int, str)? {
+    n = node(b, e)
+    (i, nm) = fn_named(b, e, false)
+    if i < 0 {
+        report(
+            b,
+            n.start,
+            n.end,
+            "a route's handler is a function, by name",
+            "like `get(\"/tasks\", list)` or `get(\"/tasks\", tasks.list)`"
+        )
+        return none
+    }
+    if not one_function(b, i) {
+        report(
+            b,
+            n.start,
+            n.end,
+            "`{nm}` can't be a handler: it's generic or shares its name",
+            "write a function for the route"
+        )
+        return none
+    }
+    (i, nm)
+}
+
+# route.rs's `route_sources`: where each of handler `h`'s parameters
+# comes from (ADR 0057, section 2a), or none after reporting why one
+# can't.
+export fn route_sources(
+    b: mut B,
+    t: mut Types,
+    h: int,
+    hname: str,
+    verb: str,
+    pattern: str,
+    names: [str],
+    start: int,
+    end: int
+) -> [Source]? {
+    params = b.col.sigs[h].params
+    if params.count() == 0 {
+        parts = hname.split(".")
+        report(
+            b,
+            start,
+            end,
+            "`{hname}` takes nothing, and a handler takes the state first",
+            "like `fn {parts[parts.count() - 1]}(db: Db, …)`"
+        )
+        return none
+    }
+    bytes = array_of(t, t_fixed(3))
+    mut sources = [Source(from: "State")]
+    mut ok = true
+    for k in 1..params.count() {
+        nm = params[k].name
+        ty = params[k].ty
+        inner = if kind(t, ty) == KOpt then kid(t, ty, 0) else ty
+        listed = kind(t, ty) == KArray and (kid(t, ty, 0) == t_str() or kid(t, ty, 0) == t_int())
+        plain = inner == t_str() or inner == t_int() or inner == t_float() or inner == t_bool() or kind(
+            t,
+            inner
+        ) == KDecimal
+        mut from = "Query"
+        mut header = ""
+        mut path = 0
+        if nm in names {
+            from = "Path"
+            for i in 0..names.count() {
+                path = if names[i] == nm then i else path
+            }
+            if ty != t_str() and ty != t_int() {
+                report(
+                    b,
+                    start,
+                    end,
+                    "`{nm}` comes from the path, so it's a str or an int, not {name(t, ty)}",
+                    ""
+                )
+                ok = false
+            }
+        } else if is_known_type(b, t, inner, "Bearer") {
+            from = "Bearer"
+        } else if is_known_type(b, t, inner, "Header") {
+            from = "Header"
+            header = nm.replace("_", "-")
+            if sources.any(s => s.from == "Header" and s.header == header) {
+                report(
+                    b,
+                    start,
+                    end,
+                    "two of `{hname}`'s parameters read the header `{header}`",
+                    "read it once"
+                )
+                ok = false
+            }
+        } else if is_known_type(b, t, inner, "Cookie") {
+            from = "Cookie"
+        } else if is_known_type(b, t, ty, "Request") {
+            from = "Raw"
+        } else if nm == "body" and (ty == t_str() or ty == bytes) {
+            from = "RawBody"
+            ok = body_allowed(b, verb, hname, nm, k == params.count() - 1, start, end) and ok
+        } else if plain or listed {
+            from = "Query"
+        } else if missing_bounds(b.c, t, ty, b_decode()) == 0 {
+            from = "Body"
+            ok = body_allowed(b, verb, hname, nm, k == params.count() - 1, start, end) and ok
+            ok = check_body_rules(b, t, hname, nm, ty, params[0].ty, start, end) and ok
+        } else if gives_up(b.c, t, ty, b_decode()) >= 0 {
+            from = "Body"
+            help = missing_help(b.c, t, ty, b_decode())
+            report(
+                b,
+                start,
+                end,
+                "`{hname}`'s body `{nm}` is {name(t, ty)}, which isn't read from JSON here",
+                help
+            )
+            ok = false
+        } else {
+            report(
+                b,
+                start,
+                end,
+                "`{hname}`'s parameter `{nm}` is {name(t, ty)}, which a request doesn't carry",
+                "a parameter comes from the path, the query (str, int, float, decimal, bool, optional or array), a `Header`, a `Cookie`, a `Bearer` token, the `Request`, or the body (a data type, last)"
+            )
+            ok = false
+        }
+        sources.push(Source(from: from, path: path, header: header))
+    }
+    for n in names {
+        if not params[1..].any(p => p.name == n) {
+            list = params[1..].map(p => "`{p.name}`").join(", ")
+            help = if list == "" then "add a parameter `{n}`" else "name one of its parameters `{n}`: they're {list}"
+            report(
+                b,
+                start,
+                end,
+                "`{pattern}` has a parameter `{n}`, but `{hname}` has no parameter `{n}`",
+                help
+            )
+            ok = false
+        }
+    }
+    if ok then sources else none
+}
+
+# route.rs's `body_allowed`: a body is read by `post`, `put`, `patch` and
+# `query`, into the last parameter.
+fn body_allowed(
+    b: mut B,
+    verb: str,
+    hname: str,
+    nm: str,
+    last: bool,
+    start: int,
+    end: int
+) -> bool {
+    if verb == "GUARD" {
+        report(
+            b,
+            start,
+            end,
+            "`{hname}`'s parameter `{nm}` would be the request's body, and a guard doesn't read it",
+            "a guard reads a `Cookie`, a `Header`, a `Bearer` token, the query or the `Request`; the handler reads the body"
+        )
+        return false
+    }
+    if verb not in ["POST", "PUT", "PATCH", "QUERY"] {
+        report(
+            b,
+            start,
+            end,
+            "`{hname}`'s parameter `{nm}` is the request's body, and {verb} requests have none",
+            "read a body in `post`, `put`, `patch` or `query` routes"
+        )
+        return false
+    }
+    if not last {
+        report(
+            b,
+            start,
+            end,
+            "`{nm}` is `{hname}`'s body, so it comes last",
+            "move it to the end of the parameters"
+        )
+    }
+    last
+}
+
+# viewer.rs's `check_body_rules`: a body is decoded with the state as the
+# viewer of its `writable:` rules.
+fn check_body_rules(
+    b: mut B,
+    t: mut Types,
+    hname: str,
+    nm: str,
+    ty: int,
+    state: int,
+    start: int,
+    end: int
+) -> bool {
+    all = collected_rules(b, t, ty, false)
+    k = kind(t, ty)
+    own = if k == KRecord or k == KSum then b.col.types[t.nodes[ty].a].name else ""
+    for r in all {
+        if r.owner != own {
+            report(
+                b,
+                start,
+                end,
+                "`{r.owner}.{r.field}`'s `writable:` rule is checked where {r.owner} is the body, and `{nm}` is {name(t, ty)}",
+                "take {r.owner} as the body, or give {name(t, ty)}'s field the rule"
+            )
+            return false
+        }
+    }
+    for r in all {
+        if r.viewer != state {
+            viewer = name(t, r.viewer)
+            report(
+                b,
+                start,
+                end,
+                "`{hname}`'s body `{nm}` has `{r.owner}.{r.field}`, set only by `{r.rule}` for a {viewer}, and its state is {name(t, state)}",
+                "a body is read with the handler's state as the viewer: take a {viewer} first, made by a guard"
+            )
+            return false
+        }
+    }
+    true
+}
+
+# route.rs's `route_errors`: the errors a route's adapter fails with: its
+# table's, when the route's type is expected, which must include the
+# handler's.
+export fn route_errors(
+    b: mut B,
+    t: mut Types,
+    h: int,
+    hname: str,
+    expected: int,
+    start: int,
+    end: int
+) -> [int]? {
+    # An `AuthError` is answered where it's raised, so tables don't list it.
+    auth = known_ty(b, t, "AuthError", [])
+    sig = b.col.sigs[h]
+    own = sig.errs.filter(e => e != auth)
+    state = sig.params[0].ty
+    if expected < 0 or not is_known_type(b, t, expected, "Route") {
+        if own.count() > 0 {
+            return own
+        }
+        why = if sig.errs.count() == 0 then "can't fail" else "fails only with `AuthError`, answered with 401 or 403"
+        report(
+            b,
+            start,
+            end,
+            "`{hname}` {why}, so its route's errors aren't known",
+            "give the table a type, like `-> [Route[Db, SqlError]]`"
+        )
+        return none
+    }
+    args = kids(t, expected)
+    if args.count() != 2 or args[0] != state {
+        want = if args.count() > 0 then name(t, args[0]) else ""
+        report(
+            b,
+            start,
+            end,
+            "`{hname}` takes {name(t, state)} first, and this table's state is {want}",
+            "serve its routes `.through` a guard that makes {name(t, state)} from {want}"
+        )
+        return none
+    }
+    set = error_members(t, args[1])
+    extra = own.filter(e => e not in set)
+    if extra.count() > 0 {
+        # Behind `through`, the table written is the one it makes.
+        mut shown = state
+        if b.through_tables.count() > 0 {
+            (given, outer) = b.through_tables[b.through_tables.count() - 1]
+            shown = if given == expected then outer else state
+        }
+        mut all = own
+        all.append(set)
+        every = error_set(t, all)
+        report(
+            b,
+            start,
+            end,
+            "`{hname}` can fail with {errs_name(t, extra)}, which this table's routes don't",
+            "add it to the table's type: `Route[{name(t, shown)}, {name(t, every)}]`"
+        )
+        return none
+    }
+    set
+}
+
+# route.rs's `route_specs`: what std.http's `route_check` checks before
+# the handler runs.
+export fn route_specs(b: B, t: Types, h: int, sources: [Source]) -> str {
+    params = b.col.sigs[h].params
+    mut specs: [str] = []
+    for j in 0..sources.count() {
+        s = sources[j]
+        (nm, ty) = (params[j].name, params[j].ty)
+        held = kind(t, ty) == KOpt or kind(t, ty) == KArray
+        needed = if held or param_default(b, h, j) >= 0 then "0" else "1"
+        read = name(t, if held then kid(t, ty, 0) else ty)
+        match s.from {
+            "Path" => {
+                if ty == t_int() {
+                    specs.push("p:{s.path}:int")
+                }
+            }
+            "Query" => specs.push("q:{nm}:{read}:{needed}")
+            "Header" => specs.push("h:{s.header}:{needed}")
+            "Cookie" => specs.push("c:{nm}:{needed}")
+            "Bearer" => specs.push("b:{nm}:{needed}")
+            _ => {}
+        }
+    }
+    specs.join(";")
+}
+
+# route.rs's `route_adapter`: `(state, request, params) => handler(…)?`,
+# reading each parameter from where its source says, and failing with
+# `errs`. A guard's also takes the route's `run` and its `allow` rules.
+export fn route_adapter(
+    b: mut B,
+    t: mut Types,
+    plan: RoutePlan,
+    errs: [int],
+    start: int,
+    end: int
+) -> int {
+    sig = b.col.sigs[plan.h]
+    params = sig.params
+    state = params[0].ty
+    request = known_ty(b, t, "Request", [])
+    response = known_ty(b, t, "Response", [])
+    words = array_of(t, t_str())
+    push_scope(b)
+    s = made_local(b, "route_state", start, end, state)
+    r = made_local(b, "route_request", start, end, request)
+    ps = made_local(b, "route_params", start, end, words)
+    mut takes = [state, request, words]
+    mut ids = [s, r, ps]
+    if plan.next >= 0 {
+        shown = fn_params(t, plan.next)[0]
+        rule = fn_of(t, [shown], t_bool())
+        rules = array_of(t, rule)
+        ids.push(made_local(b, "route_next", start, end, plan.next))
+        ids.push(made_local(b, "route_rules", start, end, rules))
+        takes.append([plan.next, rules])
+    }
+    mut args: [int] = []
+    # The body, read before the handler runs: what it's read with, and the
+    # local the decoded value is bound to.
+    mut read = -1
+    mut bound = -1
+    for j in 0..plan.sources.count() {
+        source = plan.sources[j]
+        ty = params[j].ty
+        if source.from == "State" {
+            args.push(local_of(b, s))
+        } else if source.from == "Raw" {
+            args.push(local_of(b, r))
+        } else if source.from == "RawBody" and ty != t_str() {
+            whole = local_of(b, r)
+            args.push(known_call(b, "RouteBytes", [whole], ty))
+        } else if source.from == "Body" or source.from == "RawBody" {
+            read_ty = known_ty(b, t, "Body", [ty])
+            whole = local_of(b, r)
+            if source.from == "RawBody" {
+                read = known_call(b, "RouteText", [whole], read_ty)
+            } else {
+                verb = text_of(b, plan.verb)
+                viewer = local_of(b, s)
+                read = known_copy(b, "RouteBody", [ty, state], [whole, verb, viewer], read_ty)
+            }
+            bound = made_local(b, "route_body", start, end, ty)
+            args.push(local_of(b, bound))
+        } else if source.from == "Path" {
+            helper = if ty == t_int() then "RoutePathInt" else "RoutePath"
+            given = local_of(b, ps)
+            at = leaf(b, XInt, t_int(), source.path)
+            args.push(known_call(b, helper, [given, at], ty))
+        } else {
+            args.push(route_read(b, t, plan.h, j, source, r))
+        }
+    }
+    refuses = known_ty(b, t, "AuthError", []) in sig.errs
+    full = call_ty(b, t, plan.h)
+    handled = mk(b, XCall, full, plan.h, 0, 0, 0, args)
+    call = denial(b, t, handled, plan.scheme, start, end)
+    mut answer = call
+    if plan.returns == "Itself" {
+        gives = fn_ret(t, plan.next)
+        inner = fn_params(t, plan.next)[0]
+        errors = if kind(t, gives) == KFail then kids(t, gives)[1..] else []
+        set = if errors.count() > 0 then error_set(t, errors) else t_error()
+        next = local_of(b, ids[3])
+        rules = local_of(b, ids[4])
+        whole = local_of(b, r)
+        given = local_of(b, ps)
+        passes = known_copy(b, "RoutePass", [inner, set], [next, rules, call, whole, given], gives)
+        answer = passed_on(b, t, passes)
+    } else if plan.returns == "Data" {
+        sent = ty_of(b, call)
+        # A view with field rules is sent with the state as its viewer.
+        if collected_rules(b, t, sent, true).count() > 0 {
+            viewer = local_of(b, s)
+            answer = known_copy(b, "RouteJsonFor", [sent, state], [call, viewer], response)
+        } else {
+            answer = known_copy(b, "RouteJson", [sent], [call], response)
+        }
+    } else if plan.returns == "Nothing" and (read >= 0 or refuses) {
+        # With a body, or an `AuthError` to answer, refusing is a
+        # response, so nothing is 204 here.
+        done = made_local(b, "route_done", start, end, t_unit())
+        finish = known_call(b, "RouteDone", [], response)
+        answer = inlined(b, done, call, finish)
+    }
+    mut body = answer
+    if read >= 0 {
+        read_ty = ty_of(b, read)
+        held = made_local(b, "route_read", start, end, read_ty)
+        refused = made_local(b, "route_refused", start, end, response)
+        instead = local_of(b, refused)
+        took = variant_arm(b, 0, bound, answer)
+        gave = variant_arm(b, 1, refused, instead)
+        scrut = local_of(b, held)
+        pick = mk(b, XMatch, response, 0, 0, 0, 0, [scrut, took, gave])
+        body = inlined(b, held, read, pick)
+    }
+    pop_scope(b)
+    done_ty = ty_of(b, body)
+    ret = if errs.count() == 0 then done_ty else fail_of(t, done_ty, errs)
+    ty = fn_of(t, takes, ret)
+    lam = lambda_node(b, ids, body)
+    mk(b, XMakeFn, ty, start, end, b.c.module, 0, [lam])
+}
+
+# `value` bound to local `id`, then `body`.
+fn inlined(b: mut B, id: int, value: int, body: int) -> int {
+    bind = mk(b, XBind, 0, id, 0, 0, 0, [value])
+    ty = ty_of(b, body)
+    mk(b, XInline, ty, 0, 0, 0, 0, [bind, body])
+}
+
+# An arm for variant `tag`, its first field bound to local `id`.
+fn variant_arm(b: mut B, tag: int, id: int, value: int) -> int {
+    bind = leaf(b, PtBind, 0, id)
+    field = field_val(b, 0, bind)
+    pat = mk(b, PtVariant, 0, tag, 0, 0, 0, [field])
+    mk(b, XArm, 0, 0, 0, 0, 0, [pat, value])
+}
+
+# A parameter read from the query, a header, a cookie or `Authorization`,
+# out of the request in local `r`: its default, or a blank value, where
+# it isn't given.
+fn route_read(b: mut B, t: mut Types, h: int, j: int, source: Source, r: int) -> int {
+    nm = b.col.sigs[h].params[j].name
+    ty = b.col.sigs[h].params[j].ty
+    whole = local_of(b, r)
+    key = text_of(b, match source.from {
+        "Header" => source.header
+        "Bearer" => "authorization"
+        _ => nm
+    })
+    inner = if kind(t, ty) == KOpt then kid(t, ty, 0) else ty
+    listed = kind(t, inner) == KArray
+    helper = match source.from {
+        "Header" => "RouteHeader"
+        "Cookie" => "RouteCookie"
+        "Bearer" => "RouteBearer"
+        _ => if listed and kid(
+            t,
+            inner,
+            0
+        ) == t_int() then "RouteQueryInts" else if listed then "RouteQueries" else if inner == t_int() then "RouteQueryInt" else if inner == t_float() then "RouteQueryFloat" else if inner == t_bool() then "RouteQueryBool" else "RouteQuery"
+    }
+    if listed {
+        return known_call(b, helper, [whole, key], ty)
+    }
+    mut found = -1
+    if kind(t, inner) == KDecimal {
+        # Its text, which `route_check` has checked, read as the type.
+        sent = known_call(b, helper, [whole, key], opt_of(t, t_str()))
+        blank = text_of(b, "")
+        given = or_else(b, sent, blank, t_str())
+        found = decimal_op(b, "Read", [given], opt_of(t, inner))
+    } else {
+        found = known_call(b, helper, [whole, key], opt_of(t, inner))
+    }
+    if kind(t, ty) == KOpt {
+        return found
+    }
+    d = param_default(b, h, j)
+    fallback = if d >= 0 then mk(b, XCall, ty, d, 0, 0, 0, []) else route_blank(b, t, inner)
+    or_else(b, found, fallback, ty)
+}
+
+# route.rs's `blank`: a value of type `ty` standing in for one
+# `route_check` made sure of.
+fn route_blank(b: mut B, t: Types, ty: int) -> int {
+    if kind(t, ty) == KDecimal {
+        return decimal_leaf(b, ty, "0")
+    }
+    if ty == t_int() or ty == t_bool() {
+        return leaf(b, if ty == t_int() then XInt else XBool, ty, 0)
+    }
+    if ty == t_float() {
+        entry = string(b, "0")
+        return leaf(b, XFloat, ty, entry)
+    }
+    if ty == t_str() {
+        return text_of(b, "")
+    }
+    k = if is_known_type(b, t, ty, "Cookie") then "RouteNoCookie" else if is_known_type(
+        b,
+        t,
+        ty,
+        "Bearer"
+    ) then "RouteNoBearer" else "RouteNoHeader"
+    known_call(b, k, [], ty)
+}
+
+# guard.rs's `scheme_of`: what a 401 from a function reading `sources`
+# asks for, and the OpenAPI schemes it reads.
+export fn scheme_of(b: B, h: int, sources: [Source]) -> (str, str) {
+    params = b.col.sigs[h].params
+    mut asked = ""
+    mut rank = 3
+    mut security: [str] = []
+    for j in 0..sources.count() {
+        nm = params[j].name
+        (at, scheme, seen) = match sources[j].from {
+            "Bearer" => (0, "Bearer", "bearer")
+            "Cookie" => (1, "Cookie name=\"{nm}\"", "cookie.{nm}")
+            "Header" => (2, "Header name=\"{sources[j].header}\"", "header.{sources[j].header}")
+            _ => continue
+        }
+        security.push(seen)
+        if at < rank or (at == rank and scheme < asked) {
+            rank = at
+            asked = scheme
+        }
+    }
+    (if asked == "" then "Bearer" else asked, security.join(","))
+}
+
+# guard.rs's `denial`: `call` with an `AuthError` it fails with answered
+# by returning std.http's `denied` response from the adapter, and its
+# other errors passed on.
+fn denial(b: mut B, t: mut Types, call: int, scheme: str, start: int, end: int) -> int {
+    ty = ty_of(b, call)
+    if kind(t, ty) != KFail {
+        return call
+    }
+    errs = kids(t, ty)[1..]
+    auth = known_ty(b, t, "AuthError", [])
+    if auth not in errs {
+        return passed_on(b, t, call)
+    }
+    response = known_ty(b, t, "Response", [])
+    ln = line(b, start)
+    union = intern_errs(t, errs)
+    caught = made_local(b, "route_error", start, end, union)
+    mut st = -1
+    if errs.count() == 1 {
+        st = denied(b, caught, scheme, response, ln)
+    } else {
+        mut parts = [local_of(b, caught)]
+        for k in 0..errs.count() {
+            x = made_local(b, "route_caught", start, end, errs[k])
+            mut leaves = -1
+            if errs[k] == auth {
+                leaves = denied(b, x, scheme, response, ln)
+            } else {
+                raised = local_of(b, x)
+                leaves = stmt_node(b, SRaise, 0, 0, ln, [raised])
+            }
+            bind = leaf(b, PtBind, 0, x)
+            pat = mk(b, PtMember, 0, k, 0, 0, 0, [bind])
+            does = mk(b, XBlock, 0, ln, 0, 0, 0, [leaves])
+            parts.push(mk(b, XArm, 0, 0, 1, 0, 0, [pat, does]))
+        }
+        pick = mk(b, XMatch, t_unit(), 0, 0, 0, 0, parts)
+        st = stmt_node(b, SExpr, 0, 0, ln, [pick])
+    }
+    mk(b, XCatch, kid(t, ty, 0), caught, 1, 0, 0, [call, st])
+}
+
+# hir.rs's `error_of`: the value carried by a failure with one of `errs`.
+fn intern_errs(t: mut Types, errs: [int]) -> int = if errs.count() == 1 then errs[0] else intern(
+    t,
+    KErrs,
+    0,
+    errs
+)
+
+fn denied(b: mut B, id: int, scheme: str, response: int, ln: int) -> int {
+    error = local_of(b, id)
+    asked = text_of(b, scheme)
+    answer = known_call(b, "Denied", [error, asked], response)
+    stmt_node(b, SReturn, 0, 0, ln, [answer])
+}

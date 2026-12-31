@@ -1,0 +1,166 @@
+# Statement and match control-flow analysis (leaves and returns).
+
+import check.types.{TK, Types, has_error, kind, name, t_float, t_int, t_str, t_unit}
+import syntax.ast.{N, Node}
+import check.hir.{B, HK, child, declare, node, report, text, ty_of}
+import check.patterns.{declare_as_error}
+
+# stmt.rs's `bindable`: the type a new binding gets, or -1.
+export fn bindable(b: mut B, t: Types, v: int, start: int, end: int) -> int {
+    ty = ty_of(b, v)
+    # A `match` whose block arm ends without a value (ADR 0075).
+    if ty == t_unit() and b.nodes[v].kind == XMatch and arm_has_block(b, v) {
+        report(
+            b,
+            start,
+            end,
+            "this `match` gives no value, so it can't be bound to a name",
+            "a `{{ … }}` arm gives its last line: end each with the value it gives, or leave with `return`, `fail`, `break` or `continue`"
+        )
+        return -1
+    }
+    if ty == t_unit() {
+        report(
+            b,
+            start,
+            end,
+            "this returns nothing, so it can't be bound to a name",
+            "call it on its own line"
+        )
+        return -1
+    }
+    if has_error(t, ty) {
+        return -1
+    }
+    ty
+}
+
+# The variable at the root of a place, for where errors point.
+export fn root(b: B, id: int) -> Node {
+    n = node(b, id)
+    if n.kind == Field or n.kind == Index {
+        return root(b, child(b, id, 0))
+    }
+    n
+}
+
+export fn cond_help(t: Types, ty: int) -> str {
+    if ty == t_int() or ty == t_float() {
+        return "compare explicitly, like `x != 0`"
+    }
+    if ty == t_str() {
+        return "compare explicitly, like `s.count() > 0`"
+    }
+    if kind(t, ty) == KArray {
+        return "compare explicitly, like `xs.count() > 0`"
+    }
+    if kind(t, ty) == KMap {
+        return "compare explicitly, like `m.count() > 0`"
+    }
+    ""
+}
+
+# unpack.rs's `loop_var`: the variable of a loop over values of type
+# `ty`, one name or `_` (-1).
+export fn loop_var(b: mut B, t: Types, id: int, ty: int) -> int {
+    pat = node(b, id)
+    if pat.kind == PWild {
+        return -1
+    }
+    if pat.kind == PBind {
+        nm = text(b, pat.a, pat.b)
+        return declare(b, nm, pat.start, pat.end, ty, 2, false)
+    }
+    if not has_error(t, ty) {
+        report(
+            b,
+            pat.start,
+            pat.end,
+            "this loop gives one {name(t, ty)} at a time",
+            "name it with one name"
+        )
+    }
+    declare_as_error(b, id)
+    -1
+}
+
+# How many arguments a method call gives by position: its kids after
+# the receiver that are neither type arguments nor `Named`.
+export fn positional_count(b: B, id: int) -> int {
+    n = node(b, id)
+    mut count = 0
+    for i in 1..n.count {
+        k = node(b, child(b, id, i)).kind
+        if k != Named and k != TName and k != TApplied and k != TSize and k != TArray and k != TOpt and k != TTuple and k != TMap and k != TFn and k != TUnion {
+            count += 1
+        }
+    }
+    count
+}
+
+# stmt.rs's `block_leaves`: every path ends in `return`, `fail`,
+# `break` or `continue`.
+export fn block_leaves(b: B, id: int) -> bool {
+    n = node(b, id)
+    if n.count == 0 {
+        return false
+    }
+    s = child(b, id, n.count - 1)
+    l = node(b, s)
+    match l.kind {
+        Return | Fail | Break | Continue => true
+        Region => block_leaves(b, child(b, s, 0))
+        IfLet => node(
+            b,
+            child(b, s, 2)
+        ).kind != Missing and block_leaves(b, child(b, s, 1)) and block_leaves(b, child(b, s, 2))
+        Do => match_leaves(b, child(b, s, 0))
+        If => {
+            e = child(b, s, 2)
+            k = node(b, e).kind
+            if k == Missing or not block_leaves(b, child(b, s, 1)) {
+                return false
+            }
+            if k == Block then block_leaves(b, e) else block_leaves_one(b, e)
+        }
+        _ => false
+    }
+}
+
+# A `match` every arm of which is a block that leaves.
+export fn match_leaves(b: B, e: int) -> bool {
+    if node(b, e).kind != Match {
+        return false
+    }
+    for i in 1..node(b, e).count {
+        body = child(b, child(b, e, i), 2)
+        if node(b, body).kind != Block or not block_leaves(b, body) {
+            return false
+        }
+    }
+    true
+}
+
+# `block_leaves` of an `else if`, a statement on its own.
+fn block_leaves_one(b: B, s: int) -> bool {
+    l = node(b, s)
+    if l.kind != If {
+        return false
+    }
+    e = child(b, s, 2)
+    k = node(b, e).kind
+    if k == Missing or not block_leaves(b, child(b, s, 1)) {
+        return false
+    }
+    if k == Block then block_leaves(b, e) else block_leaves_one(b, e)
+}
+
+fn arm_has_block(b: B, m: int) -> bool {
+    n = b.nodes[m]
+    for i in 1..n.count {
+        if b.nodes[b.hkids[n.first + i]].b == 1 {
+            return true
+        }
+    }
+    false
+}

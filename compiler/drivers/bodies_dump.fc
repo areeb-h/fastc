@@ -32,7 +32,8 @@ import check.slice.{Names, file_skip, names_of, fn_skip, is_plain, inferred, loa
 import check.route_clash.{check_route_tables}
 import check.generic.{Fun, Program, build}
 import check.graph.{Scopes, collected, collected_graph}
-import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, check_graph_bodies, checked, builtin_names}
+import check.bodies.{check_bodies, check_graph_bodies, checked}
+import check.hir.{HK, HN, HFn, Bodies, Local, builtin_names}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
 

@@ -15,7 +15,7 @@ import check.interfaces.{op_iface}
 import check.slot_count.{value_too_large, value_too_large_message, value_too_large_help, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help}
 import check.slot_forms.{slot_memo}
 import check.state.{C, Case, HType, Impl, Member, TypeDef, FnDef, err}
-import check.bodies.{Bodies, HFn, HK, HN, UnitCall}
+import check.hir.{Bodies, HFn, HK, HN, UnitCall}
 
 # types.rs's `TYPE_PARTS_LIMIT` and `PROGRAM_TYPE_PARTS`, and the most
 # copies of functions and of types a program may need.

@@ -1,0 +1,302 @@
+# Match-arm exhaustiveness and usefulness matrix analysis.
+
+import check.types.{TK, Types, head, kid, kids, kind, name}
+import check.hir.{B, HK, kid_of, pat_node}
+import check.patterns.{fields_of_tag}
+
+# The head of a pattern: a variant's tag (0), a bool (1), an int (2), a
+# string (3), a range (4), `none` (5) or a present value (6).
+type Ctor(k: int, a: int, bb: int, c: int, s: str)
+
+fn ctor_of_pat(b: B, p: int) -> Ctor? {
+    n = b.nodes[p]
+    match n.kind {
+        PtVariant => Ctor(k: 0, a: n.a, bb: 0, c: 0, s: "")
+        PtBool => Ctor(k: 1, a: n.a, bb: 0, c: 0, s: "")
+        PtInt => Ctor(k: 2, a: n.a, bb: 0, c: 0, s: "")
+        PtStr => Ctor(k: 3, a: 0, bb: 0, c: 0, s: b.strs[n.a])
+        PtRange => Ctor(k: 4, a: n.a, bb: n.b, c: n.c, s: "")
+        PtNone => Ctor(k: 5, a: 0, bb: 0, c: 0, s: "")
+        PtSome => Ctor(k: 6, a: 0, bb: 0, c: 0, s: "")
+        PtMember => Ctor(k: 7, a: n.a, bb: 0, c: 0, s: "")
+        _ => none
+    }
+}
+
+fn is_wild(b: B, p: int) -> bool = b.nodes[p].kind == PtWild or b.nodes[p].kind == PtBind
+
+# Does `p` match some value of type `ty` that no row matches?
+export fn useful(b: mut B, t: mut Types, rows: [int], p: int, ty: int) -> bool {
+    mut table: [[int]] = []
+    for r in rows {
+        table.push([r])
+    }
+    useful_vec(b, t, table, [p], [ty])
+}
+
+fn useful_vec(b: mut B, t: mut Types, rows: [[int]], q: [int], tys: [int]) -> bool {
+    if q.count() == 0 {
+        return rows.count() == 0
+    }
+    head = q[0]
+    hn = b.nodes[head]
+    if hn.kind == PtOr {
+        for i in 0..hn.count {
+            mut q2 = [kid_of(b, hn, i)]
+            q2.append(q[1..])
+            if useful_vec(b, t, rows, q2, tys) {
+                return true
+            }
+        }
+        return false
+    }
+    if is_wild(b, head) {
+        seen = head_ctors(b, rows)
+        all = all_ctors(b, t, tys[0])
+        if all.count() > 0 and all.all(c => c in seen) {
+            for c in all {
+                rows2 = specialize(b, t, rows, c, tys[0])
+                q2 = spec_row(b, t, q, c, tys[0]).0
+                tys2 = spec_tys(b, t, tys, c)
+                if useful_vec(b, t, rows2, q2, tys2) {
+                    return true
+                }
+            }
+            return false
+        }
+        mut rest: [[int]] = []
+        for r in rows {
+            for e in expand_or(b, r) {
+                if is_wild(b, e[0]) {
+                    rest.push(e[1..])
+                }
+            }
+        }
+        return useful_vec(b, t, rest, q[1..], tys[1..])
+    }
+    c = ctor_of_pat(b, head) catch Ctor(k: -1, a: 0, bb: 0, c: 0, s: "")
+    rows2 = specialize(b, t, rows, c, tys[0])
+    q2 = spec_row(b, t, q, c, tys[0]).0
+    tys2 = spec_tys(b, t, tys, c)
+    useful_vec(b, t, rows2, q2, tys2)
+}
+
+# The rows that can match constructor `c`, with `c`'s fields as new
+# columns.
+fn specialize(b: mut B, t: mut Types, rows: [[int]], c: Ctor, ty: int) -> [[int]] {
+    mut out: [[int]] = []
+    for r in rows {
+        for e in expand_or(b, r) {
+            (row, ok) = spec_row(b, t, e, c, ty)
+            if ok {
+                out.push(row)
+            }
+        }
+    }
+    out
+}
+
+fn spec_row(b: mut B, t: mut Types, r: [int], c: Ctor, ty: int) -> ([int], bool) {
+    n = arity(b, t, c, ty)
+    head = b.nodes[r[0]]
+    mut out: [int] = []
+    if is_wild(b, r[0]) {
+        for _ in 0..n {
+            out.push(b.wild)
+        }
+    } else if head.kind == PtVariant and c.k == 0 and c.a == head.a {
+        for _ in 0..n {
+            out.push(b.wild)
+        }
+        for i in 0..head.count {
+            fv = b.nodes[kid_of(b, head, i)]
+            out[fv.a] = kid_of(b, fv, 0)
+        }
+    } else if head.kind == PtSome and c.k == 6 {
+        out.push(kid_of(b, head, 0))
+    } else if head.kind == PtMember and c.k == 7 and c.a == head.a {
+        out.push(kid_of(b, head, 0))
+    } else {
+        same = match ctor_of_pat(b, r[0]) {
+            none => false
+            h => h == c
+        }
+        if not same {
+            return ([], false)
+        }
+    }
+    out.append(r[1..])
+    (out, true)
+}
+
+fn spec_tys(b: B, t: mut Types, tys: [int], c: Ctor) -> [int] {
+    ty = tys[0]
+    k = kind(t, ty)
+    mut out: [int] = []
+    if c.k == 0 and (k == KRecord or k == KSum) {
+        out = fields_of_tag(b, t, ty, c.a).map(f => f.ty)
+    } else if c.k == 0 and c.a == 0 and k == KTuple {
+        out = kids(t, ty)
+    } else if c.k == 6 and k == KOpt {
+        out = [kid(t, ty, 0)]
+    } else if c.k == 7 and k == KErrs {
+        out = [kid(t, ty, c.a)]
+    }
+    out.append(tys[1..])
+    out
+}
+
+fn arity(b: B, t: Types, c: Ctor, ty: int) -> int {
+    k = kind(t, ty)
+    if c.k == 0 and (k == KRecord or k == KSum) {
+        return b.col.types[t.nodes[ty].a].variants[c.a].fields.count()
+    }
+    if c.k == 0 and c.a == 0 and k == KTuple {
+        return t.nodes[ty].count
+    }
+    if c.k == 6 or c.k == 7 then 1 else 0
+}
+
+# Every constructor of a type with finitely many; empty for ints and
+# strings.
+fn all_ctors(b: B, t: Types, ty: int) -> [Ctor] {
+    k = kind(t, ty)
+    if k == KBool {
+        return [Ctor(k: 1, a: 0, bb: 0, c: 0, s: ""), Ctor(k: 1, a: 1, bb: 0, c: 0, s: "")]
+    }
+    if k == KRecord or k == KSum {
+        mut out: [Ctor] = []
+        for i in 0..b.col.types[t.nodes[ty].a].variants.count() {
+            out.push(Ctor(k: 0, a: i, bb: 0, c: 0, s: ""))
+        }
+        return out
+    }
+    if k == KOpt {
+        return [Ctor(k: 5, a: 0, bb: 0, c: 0, s: ""), Ctor(k: 6, a: 0, bb: 0, c: 0, s: "")]
+    }
+    if k == KTuple {
+        return [Ctor(k: 0, a: 0, bb: 0, c: 0, s: "")]
+    }
+    if k == KErrs {
+        mut out: [Ctor] = []
+        for i in 0..t.nodes[ty].count {
+            out.push(Ctor(k: 7, a: i, bb: 0, c: 0, s: ""))
+        }
+        return out
+    }
+    []
+}
+
+# A row whose head is `a | b` becomes one row per alternative.
+fn expand_or(b: B, r: [int]) -> [[int]] {
+    head = b.nodes[r[0]]
+    if head.kind != PtOr {
+        return [r]
+    }
+    mut out: [[int]] = []
+    for i in 0..head.count {
+        mut row = [kid_of(b, head, i)]
+        row.append(r[1..])
+        out.append(expand_or(b, row))
+    }
+    out
+}
+
+fn head_ctors(b: B, rows: [[int]]) -> [Ctor] {
+    mut out: [Ctor] = []
+    for r in rows {
+        for e in expand_or(b, r) {
+            if let c = ctor_of_pat(b, e[0]) {
+                out.push(c)
+            }
+        }
+    }
+    out
+}
+
+# The error for a `match` that misses values, naming what to add.
+export fn missing(b: mut B, t: mut Types, rows: [int], ty: int) -> (str, str) {
+    all = all_ctors(b, t, ty)
+    if all.count() == 0 {
+        return (
+            "this `match` doesn't handle every {name(t, ty)}",
+            "add `_ => …` as the last arm for the rest"
+        )
+    }
+    mut table: [[int]] = []
+    for r in rows {
+        table.push([r])
+    }
+    seen = head_ctors(b, table)
+    mut absent: [str] = []
+    mut partial: [str] = []
+    for c in all {
+        probe = match c.k {
+            0 => pat_node(b, PtVariant, c.a, 0, 0, [])
+            1 => pat_node(b, PtBool, c.a, 0, 0, [])
+            5 => pat_node(b, PtNone, 0, 0, 0, [])
+            6 => {
+                w = b.wild
+                pat_node(b, PtSome, 0, 0, 0, [w])
+            }
+            7 => {
+                w = b.wild
+                pat_node(b, PtMember, c.a, 0, 0, [w])
+            }
+            _ => b.wild
+        }
+        if useful(b, t, rows, probe, ty) {
+            text_of = ctor_text(b, t, c, ty)
+            if c in seen {
+                partial.push(text_of)
+            } else {
+                absent.push(text_of)
+            }
+        }
+    }
+    if absent.count() > 0 {
+        arms = absent.map(a => "`{a} => …`").join(", ")
+        return (
+            "this `match` doesn't handle {absent.map(x => "`{x}`").join(", ")}",
+            "add {arms}, or `_ => …` for the rest"
+        )
+    }
+    (
+        "this `match` doesn't handle every {partial.map(x => "`{x}`").join(", ")}",
+        "add an arm for the remaining cases, or `_ => …`"
+    )
+}
+
+# How a constructor is written, with its fields as a hint: `Rect(w, h)`.
+fn ctor_text(b: B, t: Types, c: Ctor, ty: int) -> str {
+    k = kind(t, ty)
+    if c.k == 0 and (k == KRecord or k == KSum) {
+        v = b.col.types[t.nodes[ty].a].variants[c.a]
+        return if v.fields.count() == 0 then v.name else "{v.name}({v.fields.map(f => f.name).join(", ")})"
+    }
+    if c.k == 0 and c.a == 0 and k == KTuple {
+        mut blanks: [str] = []
+        for _ in 0..t.nodes[ty].count {
+            blanks.push("_")
+        }
+        return "({blanks.join(", ")})"
+    }
+    if c.k == 7 and k == KErrs {
+        m = kid(t, ty, c.a)
+        mk_ = kind(t, m)
+        if mk_ != KRecord and mk_ != KSum {
+            return "_"
+        }
+        mut texts: [str] = []
+        for i in 0..b.col.types[t.nodes[m].a].variants.count() {
+            texts.push(ctor_text(b, t, Ctor(k: 0, a: i, bb: 0, c: 0, s: ""), m))
+        }
+        return texts.join(" | ")
+    }
+    match c.k {
+        1 => if c.a == 1 then "true" else "false"
+        5 => "none"
+        6 => "value"
+        _ => "_"
+    }
+}

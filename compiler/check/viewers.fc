@@ -1,0 +1,266 @@
+# Field-visibility viewer validation (`visible:` / `writable:` rules).
+
+import check.sealed.{instead, opaque_here, sealed_here}
+import check.types.{TK, Types, has_error, kid, kids, kind, name, subst}
+import check.hir.{B, known_fn, report}
+
+# A field with a rule, found in a type being sent (viewer.rs's `Ruled`).
+type Ruled(owner: str, field: str, rule: str, viewer: int)
+
+# The functions writing JSON and the copies taking a viewer that
+# `viewer:` calls instead; then reading it.
+fn writers() -> [(str, str)] = [
+    ("Encode", "EncodeFor"),
+    ("EncodeOnly", "EncodeOnlyFor"),
+    ("JsonKeys", "JsonKeysFor"),
+    ("Json", "JsonFor")
+]
+
+# Every function reading a type from outside, the copy taking its
+# viewer, and what to write instead when a viewer is needed.
+fn readers() -> [(str, str, str)] = [
+    ("Decode", "DecodeFor", "decode(text, viewer: v)"),
+    ("DecodeForm", "DecodeFormFor", "decode_form_for(fields, v)"),
+    ("ReadForm", "ReadFormFor", "form_for(r, v)"),
+    ("ActionRead", "ActionReadFor", "action.read_for(r, key, session, v)")
+]
+
+# viewer.rs's `viewer_copy`: the copy taking a viewer that a call of the
+# function known as `known` naming `viewer:` goes to, or -1.
+export fn viewer_copy(b: B, known: str) -> int {
+    mut pairs = writers()
+    pairs.push(("Decode", "DecodeFor"))
+    for (plain, copy) in pairs {
+        if plain == known {
+            return known_fn(b, copy)
+        }
+    }
+    -1
+}
+
+# viewer.rs's `check_viewer`: a call writing JSON for `binding`'s first
+# type is refused when the type has fields with rules and no viewer is
+# given, or the viewer isn't the type the rules take.
+export fn check_viewer(b: mut B, t: mut Types, known: str, binding: [int], start: int, end: int) {
+    if binding.count() == 0 or binding[0] < 0 {
+        return
+    }
+    ty = binding[0]
+    check_reader(b, t, known, ty, if binding.count() > 1 then binding[1] else -1, start, end)
+    plain = ["Encode", "JsonText", "EncodeOnly", "Json"].contains(known)
+    seen = writers().any(w => w.1 == known)
+    if not plain and not seen {
+        return
+    }
+    ruled = collected_rules(b, t, ty, true)
+    if ruled.count() == 0 {
+        return
+    }
+    first = ruled[0]
+    if plain {
+        report(
+            b,
+            start,
+            end,
+            "{name(t, ty)} can't be sent without its viewer: `{first.owner}.{first.field}` is shown by `{first.rule}`",
+            "pass the {name(t, first.viewer)} who asks: `json(200, value, viewer: v)` or `encode(value, viewer: v)`"
+        )
+        return
+    }
+    if binding.count() < 2 or binding[1] < 0 {
+        return
+    }
+    viewer = binding[1]
+    if kind(t, viewer) == KParam or has_error(t, viewer) {
+        return
+    }
+    if let r = ruled.find(x => x.viewer != viewer) {
+        report(
+            b,
+            start,
+            end,
+            "`{r.owner}.{r.field}`'s rule `{r.rule}` takes {name(t, r.viewer)}, and the viewer here is {name(t, viewer)}",
+            "pass a {name(t, r.viewer)}"
+        )
+    }
+}
+
+# viewer.rs's `check_reader`: a call decoding `ty` is refused when `ty`
+# has fields with `writable:` rules and no viewer is given, or a viewer
+# of another type (-1 for none), and when a type it holds has them.
+fn check_reader(b: mut B, t: mut Types, known: str, ty: int, viewer: int, start: int, end: int) {
+    plain = readers().any(r => r.0 == known) or known == "ReadJson"
+    seen = readers().any(r => r.1 == known)
+    instead = match readers().find(r => r.0 == known) {
+        none => readers()[0].2
+        r => r.2
+    }
+    if not plain and not seen {
+        return
+    }
+    all = collected_rules(b, t, ty, false)
+    k = kind(t, ty)
+    own_name = if k == KRecord or k == KSum then b.col.types[t.nodes[ty].a].name else ""
+    own = all.filter(r => r.owner == own_name)
+    inner = all.filter(r => r.owner != own_name)
+    if inner.count() > 0 {
+        r = inner[0]
+        report(
+            b,
+            start,
+            end,
+            "`{r.owner}.{r.field}`'s `writable:` rule is checked where {r.owner} is the body, and here it's inside {name(t, ty)}",
+            "decode {r.owner} itself, or give {name(t, ty)}'s field the rule"
+        )
+        return
+    }
+    if own.count() == 0 {
+        return
+    }
+    first = own[0]
+    if plain {
+        report(
+            b,
+            start,
+            end,
+            "{name(t, ty)} can't be decoded without its viewer: `{first.owner}.{first.field}` is set only by `{first.rule}`",
+            "pass the {name(t, first.viewer)} who sends it: `{instead}`"
+        )
+        return
+    }
+    if viewer >= 0 and kind(
+        t,
+        viewer
+    ) != KParam and not has_error(t, viewer) and viewer != first.viewer {
+        report(
+            b,
+            start,
+            end,
+            "`{first.owner}.{first.field}`'s rule `{first.rule}` takes {name(t, first.viewer)}, and the viewer here is {name(t, viewer)}",
+            "pass a {name(t, first.viewer)}"
+        )
+    }
+}
+
+# viewer.rs's `collected`: the fields with `visible:` (`shown`) or
+# `writable:` rules in `ty` and the types it holds.
+export fn collected_rules(b: B, t: mut Types, ty: int, shown: bool) -> [Ruled] {
+    mut out: [Ruled] = []
+    mut seen: [int] = []
+    collect_ruled(b, t, ty, shown, seen, out)
+    out
+}
+
+fn collect_ruled(b: B, t: mut Types, ty: int, shown: bool, seen: mut [int], out: mut [Ruled]) {
+    k = kind(t, ty)
+    if k == KArray or k == KOpt {
+        collect_ruled(b, t, kid(t, ty, 0), shown, seen, out)
+        return
+    }
+    if k == KMap {
+        collect_ruled(b, t, kid(t, ty, 1), shown, seen, out)
+        return
+    }
+    if k == KTuple {
+        for x in kids(t, ty) {
+            collect_ruled(b, t, x, shown, seen, out)
+        }
+        return
+    }
+    if k != KRecord and k != KSum {
+        return
+    }
+    if seen.contains(ty) {
+        return
+    }
+    seen.push(ty)
+    id = t.nodes[ty].a
+    args = kids(t, ty)
+    owner = b.col.types[id].name
+    variants = b.col.types[id].variants
+    for tag in 0..variants.count() {
+        fields = variants[tag].fields
+        for fi in 0..fields.count() {
+            if let sh = b.c.json_shapes.get(id) {
+                rules = if shown then sh.visible else sh.writable
+                if tag < rules.count() {
+                    if let rule = rules[tag][fi] {
+                        if not out.any(o => o.owner == owner and o.field == fields[fi].name) {
+                            out.push(Ruled(
+                                owner: owner,
+                                field: fields[fi].name,
+                                rule: rule.name,
+                                viewer: rule.viewer
+                            ))
+                        }
+                    }
+                }
+            }
+            collect_ruled(b, t, subst(t, fields[fi].ty, args), shown, seen, out)
+        }
+    }
+}
+
+# sealed.rs's `refuse_build`: building sealed type `id` here, with `how`
+# (`` `T(…)` is written ``), is refused.
+export fn refuse_build(b: mut B, t: Types, id: int, how: str, start: int, end: int) -> bool {
+    if not sealed_here(b.c, id) {
+        return false
+    }
+    nm = b.c.type_names[id]
+    help = "make one with a function that module exports, then use {instead(b.c, t, id)}"
+    report(b, start, end, "{nm} is sealed, so {how} only in its own module", help)
+    true
+}
+
+# sealed.rs's `refuse_look`: looking inside opaque type `id` here, with
+# `how`, is refused.
+export fn refuse_look(b: mut B, t: Types, id: int, how: str, start: int, end: int) -> bool {
+    if not opaque_here(b.c, id) {
+        return false
+    }
+    nm = b.c.type_names[id]
+    help = "use {instead(b.c, t, id)}"
+    report(b, start, end, "{nm} is opaque, so {how} only in its own module", help)
+    true
+}
+
+# qualified.rs's `renamed_variant`: the error and help for `nm` when it
+# is a std variant's old name: of type `id` when known (not -1), else of
+# any std type loaded here that has the new variant.
+export fn renamed_variant(b: B, nm: str, id: int) -> (str, str)? {
+    if nm != "Other" {
+        return none
+    }
+    mut found = false
+    for i in 0..b.c.types.count() {
+        if (id < 0 or i == id) and renamed_std(b, i) {
+            found = true
+        }
+    }
+    if not found {
+        return none
+    }
+    (
+        "`Other` was renamed: std.sql's SqlError has `Engine(code: str, message: str)`",
+        "write `Engine(code: c, message: m)`; `code` is now the engine's own code as text (SQLite's number, PostgreSQL's SQLSTATE)"
+    )
+}
+
+fn renamed_std(b: B, i: int) -> bool {
+    m = if i < b.c.type_modules.count() then b.c.type_modules[i] else -1
+    b.c.types[i].name == "SqlError" and b.c.types[i].variants.any(v => v.name == "Engine") and m >= 0 and m < b.c.std_modules.count() and b.c.std_modules[m]
+}
+
+export fn line_starts(src: str) -> [int] {
+    mut out = [0]
+    n = src.byte_count()
+    mut i = 0
+    while i < n {
+        if src.byte_at(i) == '\n' {
+            out.push(i + 1)
+        }
+        i += 1
+    }
+    out
+}

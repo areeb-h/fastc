@@ -1,0 +1,264 @@
+# HTTP route guards, table-variable, CORS, and cookie validation.
+
+import check.types.{TK, Types, array_of, has_error, kid, kind, name}
+import syntax.ast.{N}
+import check.hir.{B, NamedArg, child, is_known_type, members, node, report}
+import check.methods_info.{owned_named}
+import check.routes.{error_members, fn_named, known_ty, one_function}
+
+# args.rs's `call_resolved` for a function slice.fc lets through
+# (`is_plain`), called by name, or by UFCS with the checked receiver `recv` (-1 for none). A
+# generic function's type parameters are bound by the receiver, the
+# arguments, then the type the call is `expected` to have; the call
+# runs the copy for them.
+# route.rs's `check_http_literals`, its cookie half: what browsers
+# refuse, checked when written out. `method` says the call is `x.f(…)`,
+# so the positional arguments start at the second parameter.
+export fn check_cookie(
+    b: mut B,
+    idx: int,
+    method: bool,
+    args: [int],
+    named: [NamedArg],
+    start: int,
+    end: int
+) {
+    name = written_text(b, http_param(b, idx, method, args, named, "name")) catch ""
+    secure_off = bool_written(b, http_param(b, idx, method, args, named, "secure"), false)
+    if name.starts_with("__Host-") {
+        mut moved = http_param(b, idx, method, args, named, "domain") >= 0
+        if let p = written_text(b, http_param(b, idx, method, args, named, "path")) {
+            moved = moved or p != "/"
+        }
+        if moved or secure_off {
+            report(
+                b,
+                start,
+                end,
+                "`{name}` is a `__Host-` cookie, so it has no `domain`, its path is `/` and it's `secure`",
+                "browsers ignore one set otherwise: remove those arguments"
+            )
+        }
+    }
+    if bool_written(
+        b,
+        http_param(b, idx, method, args, named, "partitioned"),
+        true
+    ) and secure_off {
+        report(
+            b,
+            start,
+            end,
+            "a partitioned cookie must be `secure`",
+            "browsers ignore it otherwise: remove `secure: false`"
+        )
+    }
+}
+
+# The argument for parameter `label`, by its label or its place; -1 for
+# none.
+fn http_param(b: B, idx: int, method: bool, args: [int], named: [NamedArg], label: str) -> int {
+    for a in named {
+        if a.label == label {
+            return a.value
+        }
+    }
+    params = b.col.sigs[idx].params
+    skip = if method then 1 else 0
+    for i in 0..params.count() {
+        if params[i].name == label {
+            at = i - skip
+            if at >= 0 and at < args.count() {
+                return args[at]
+            }
+            return -1
+        }
+    }
+    -1
+}
+
+# route.rs's `literal`: a string written without holes.
+export fn written_text(b: B, id: int) -> str? {
+    if id < 0 or node(b, id).kind != StrLit {
+        return none
+    }
+    mut text = ""
+    for i in 0..node(b, id).count {
+        pn = node(b, child(b, id, i))
+        if pn.kind != Lit {
+            return none
+        }
+        text = "{text}{b.p.pieces[pn.a].text}"
+    }
+    text
+}
+
+fn bool_written(b: B, id: int, v: bool) -> bool {
+    id >= 0 and node(b, id).kind == BoolLit and node(b, id).value.to(int) == (if v then 1 else 0)
+}
+
+# route_clash.rs's `is_table`: whether `ty` is an array of routes.
+export fn is_table(b: B, t: Types, ty: int) -> bool = kind(t, ty) == KArray and is_known_type(
+    b,
+    t,
+    kid(t, ty, 0),
+    "Route"
+)
+
+# lib.rs's `declare`, its route half: a table in a variable that can
+# change is refused, but in std.http itself.
+export fn refuse_table_var(b: mut B, t: Types, nm: str, start: int, end: int, ty: int) {
+    if is_table(b, t, ty) and b.c.type_modules[t.nodes[kid(t, ty, 0)].a] != b.c.module {
+        report(
+            b,
+            start,
+            end,
+            "`{nm}` is a route table that can change, so its routes can't be checked when compiled",
+            "build it from `get(…)`, `[…]`, `.mount`, `.through` and `.flatten()` (ADR 0057)"
+        )
+    }
+}
+
+# guard.rs's `through_table`: the type of a table passed to
+# `through(guard)`, when the call is expected to make a table: its routes
+# take what the guard makes and fail as that table's do. -1 when it
+# isn't known.
+export fn through_table(b: B, t: mut Types, guard: int, expected: int) -> int {
+    if expected < 0 or not is_table(b, t, expected) or t.nodes[kid(t, expected, 0)].count != 2 {
+        return -1
+    }
+    errs = kid(t, kid(t, expected, 0), 1)
+    (h, _) = guard_fn(b, guard)
+    if h < 0 or has_error(t, b.col.sigs[h].ret) or has_error(t, errs) {
+        return -1
+    }
+    route = known_ty(b, t, "Route", [b.col.sigs[h].ret, errs])
+    array_of(t, route)
+}
+
+# guard.rs's `names_through`: whether every function `.nm()` could call
+# on a table of the expected type is std.http's `through`.
+export fn names_through(b: B, t: Types, nm: str, expected: int) -> bool {
+    if expected < 0 {
+        return false
+    }
+    first = b.c.fn_index.get(nm) catch -1
+    mut found = if first >= 0 then members(b, first) else []
+    found.append(owned_named(b, t, expected, nm))
+    found.count() > 0 and found.all(i => (b.c.known_fns.get(i) catch "") == "Through")
+}
+
+# guard.rs's `guard_fn`: the function `e` names, when it's one written by
+# name and not generic or overloaded; -1 otherwise.
+export fn guard_fn(b: B, e: int) -> (int, str) {
+    (i, nm) = fn_named(b, e, true)
+    if i < 0 or not one_function(b, i) then (-1, "") else (i, nm)
+}
+
+# guard.rs's `check_value_guard`: `through` called with a function value,
+# which isn't checked as a guard, is refused when it fails with
+# `AuthError`, which only a guard passed by name has answered.
+export fn check_value_guard(
+    b: mut B,
+    t: mut Types,
+    known: str,
+    binding: [int],
+    start: int,
+    end: int
+) {
+    if known != "Through" or binding.count() < 4 or binding[3] < 0 {
+        return
+    }
+    if known_ty(b, t, "AuthError", []) in error_members(t, binding[3]) {
+        report(
+            b,
+            start,
+            end,
+            "a guard failing with `AuthError` is passed by name",
+            "write it as a function and pass its name, `.through(signed_in)`, so its 401 and 403 are answered"
+        )
+    }
+}
+
+# route.rs's `check_http_literals`, its CORS half: origins are written
+# out, and browsers refuse `"*"` with credentials.
+export fn check_cors(
+    b: mut B,
+    idx: int,
+    method: bool,
+    args: [int],
+    named: [NamedArg],
+    start: int,
+    end: int
+) {
+    origins = http_param(b, idx, method, args, named, "origins")
+    if origins < 0 or node(b, origins).kind != Array {
+        report(
+            b,
+            start,
+            end,
+            "`cors` origins are written out",
+            "like `origins: [\"https://app.example\"]`"
+        )
+        return
+    }
+    mut any = false
+    for i in 0..node(b, origins).count {
+        item = child(b, origins, i)
+        n = node(b, item)
+        if let o = written_text(b, item) {
+            any = any or o == "*"
+            if o != "*" and not is_origin(o) {
+                report(
+                    b,
+                    n.start,
+                    n.end,
+                    "`{o}` isn't an origin",
+                    "an origin is a scheme and host, maybe a port, without a path: `https://app.example`"
+                )
+            }
+        } else {
+            report(
+                b,
+                n.start,
+                n.end,
+                "`cors` origins are written out",
+                "like `\"https://app.example\"`"
+            )
+        }
+    }
+    if any and bool_written(b, http_param(b, idx, method, args, named, "credentials"), true) {
+        report(
+            b,
+            start,
+            end,
+            "browsers refuse `\"*\"` with credentials",
+            "list the origins: `origins: [\"https://app.example\"]`"
+        )
+    }
+}
+
+# route.rs's `is_origin`: `https://app.example` or
+# `http://localhost:5173`, what a browser sends as `Origin`.
+fn is_origin(o: str) -> bool {
+    scheme = if o.starts_with("https://") then 8 else if o.starts_with("http://") then 7 else 0
+    if scheme == 0 {
+        return false
+    }
+    host = o[scheme..]
+    at = host.find(":") catch host.byte_count()
+    port = if at < host.byte_count() then host[at + 1..] else "1"
+    digits = "0123456789"
+    letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-"
+    all_of(host[..at], "{letters}{digits}") and all_of(port, digits)
+}
+
+# Whether `s` has characters, all of them among `allowed`.
+fn all_of(s: str, allowed: str) -> bool {
+    for c in s.chars() {
+        if not allowed.contains("{c}") {
+            return false
+        }
+    }
+    s != ""
+}

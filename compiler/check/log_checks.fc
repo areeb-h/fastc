@@ -1,0 +1,624 @@
+# Structured logging, secret-leak, panic-hole, and escape validation.
+
+import check.resolve.{missing_bounds}
+import check.sealed.{gives_up, gives_up_why, missing_help}
+import check.types.{TK, Types, b_log, b_show, has_error, kind, lacks, name, t_unit}
+import syntax.ast.{N}
+import check.construct.{arg_value}
+import check.hir.{B, HK, block_value, child, kid_of, line, node, report, text, ty_of}
+
+# log.rs's `check_schema`: calls naming the same event write the same
+# fields (ADR 0063 section 4).
+export fn check_schema(
+    b: mut B,
+    t: Types,
+    module: str,
+    event: str,
+    schema: [(str, int)],
+    at: str,
+    start: int,
+    end: int
+) {
+    key = "{module}\n{event}"
+    if not b.log_events.contains(key) {
+        b.log_events[key] = (schema, at)
+        return
+    }
+    (first, site) = b.log_events[key]
+    if first == schema {
+        return
+    }
+    report(
+        b,
+        start,
+        end,
+        "event `{event}` is written with ({schema_text(t, schema)}) here and ({schema_text(t, first)}) at {site}",
+        "give the calls the same fields, or each its own `event:` name"
+    )
+}
+
+fn schema_text(t: Types, schema: [(str, int)]) -> str = schema.map(kt => "{kt.0}: {name(t, kt.1)}")
+    .join(", ")
+
+# log.rs's `module_name`: `billing` for billing.fc, `std.http` for std's.
+export fn module_name(b: B, m: int) -> str {
+    path = if m < b.c.paths.count() then b.c.paths[m] else "main.fc"
+    file = path.split("/").last() catch path
+    dot = file.find_last(".") catch -1
+    stem = if dot > 0 then file[0..dot] else file
+    if m < b.c.std_modules.count() and b.c.std_modules[m] {
+        return "std.{stem}"
+    }
+    stem
+}
+
+# route_clash.rs's `site_text`: `billing.fc:31`, the path from the first
+# module's folder.
+export fn site_text(b: B, start: int) -> str {
+    m = b.c.module
+    path = if m < b.c.paths.count() then b.c.paths[m] else ""
+    first = if b.c.paths.count() > 0 then b.c.paths[0] else ""
+    slash = first.find_last("/") catch -1
+    dir = if slash >= 0 then first[0..slash] else ""
+    shown = if dir != "" and path.starts_with("{dir}/") then path[dir.count() + 1..] else path
+    "{shown}:{line(b, start)}"
+}
+
+# log.rs's `is_event_name`: lowercase words joined by dots.
+export fn is_event_name(s: str) -> bool {
+    if s == "" {
+        return false
+    }
+    for w in s.split(".") {
+        if w == "" or not (w.byte_at(0) >= 'a' and w.byte_at(0) <= 'z') {
+            return false
+        }
+        for c in w.bytes() {
+            if not ((c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '_') {
+                return false
+            }
+        }
+    }
+    true
+}
+
+# log.rs's `hole_path`: the key of a hole written as a name or a field
+# path, "" for any other expression.
+export fn hole_path(b: B, id: int) -> str {
+    n = node(b, id)
+    if n.kind == Name {
+        return text(b, n.a, n.b)
+    }
+    if n.kind == Field {
+        base = hole_path(b, child(b, id, 0))
+        if base == "" {
+            return ""
+        }
+        return "{base}.{text(b, n.a, n.b)}"
+    }
+    ""
+}
+
+# log.rs's `loggable`: whether hole `h`, checked as `v`, may be written in
+# operational diagnostics: its type is `Log`, and so is every value its
+# path passes through, so taking a value out of one is a named step.
+export fn loggable(b: mut B, t: mut Types, h: int, v: int) -> bool {
+    vt = ty_of(b, v)
+    if has_error(t, vt) {
+        return true
+    }
+    hn = node(b, h)
+    through = read_through(b, h, v)
+    mut k = through.count()
+    while k > 0 {
+        k -= 1
+        bt = through[k]
+        if missing_bounds(b.c, t, bt, b_log()) != 0 {
+            shown = hole_path(b, h)
+            path = if shown == "" then text(b, hn.start, hn.end) else shown
+            fname = if hn.kind == Field then text(b, hn.a, hn.b) else ""
+            named = fname != "" and not (fname.byte_at(0) >= '0' and fname.byte_at(0) <= '9')
+            part_logs = missing_bounds(b.c, t, vt, b_log()) == 0
+            mut help = ""
+            if part_logs or (named and has_error(t, vt)) {
+                why = gives_up_why(b.c, t, bt, b_log())
+                reason = if why == "" then "{name(t, bt)} isn't `Log`" else why
+                (what, called) = if named then ("part", fname) else ("value", "value")
+                help = "{reason}, so a log line takes nothing out of it by itself: name the {what} first, `{called} = {path}`, then write `{{{called}}}`"
+            } else {
+                help = missing_help(b.c, t, vt, b_log())
+            }
+            report(
+                b,
+                hn.start,
+                hn.end,
+                "`{path}` is read out of {name(t, bt)}, which isn't written in logs",
+                help
+            )
+            return false
+        }
+    }
+    if missing_bounds(b.c, t, vt, b_log()) != 0 and vt != t_unit() {
+        help = missing_help(b.c, t, vt, b_log())
+        report(b, hn.start, hn.end, "{name(t, vt)} isn't written in logs", help)
+        return false
+    }
+    true
+}
+
+# log.rs's `check_panic_holes`: a `panic`'s message, or a value shown in
+# one, checked as `checked`: what it is written from goes to operational
+# diagnostics, so it must be `Log` (ADR 0063 section 9). A string written
+# out is looked into, as an `assert`'s own message is a hole of its
+# report.
+export fn check_panic_holes(b: mut B, t: mut Types, message: int, checked: int) {
+    mut h = message
+    mut v = checked
+    if b.nodes[checked].kind == XLocal {
+        # `assert load().email == "x"` shows a name bound to the side: the
+        # rule is about what was written.
+        for (local, side, value) in b.asserted {
+            if local == b.nodes[checked].a {
+                h = side
+                v = value
+                break
+            }
+        }
+    }
+    if node(b, h).kind == StrLit {
+        for (x, y) in str_holes(b, h, v) {
+            check_panic_holes(b, t, x, y)
+        }
+        return
+    }
+    before = b.c.diags.count()
+    for (x, y) in given(b, h, v) {
+        check_panic_holes(b, t, x, y)
+    }
+    if b.c.diags.count() > before {
+        return
+    }
+    # A test's `assert v.balance == 5` names the part it reads, and what it
+    # prints goes to who runs the tests: the part's own type decides, unless
+    # it is read out of a type declared `without(Log)`.
+    if b.test and missing_bounds(
+        b.c,
+        t,
+        ty_of(b, v),
+        b_log()
+    ) == 0 and not reads_unlogged(b, t, h, v) {
+        return
+    }
+    if not loggable(b, t, h, v) {
+        for i in before..b.c.diags.count() {
+            b.c.diags[i].help = b.c.diags[i].help.replace(
+                "so a log line takes",
+                "so a panic's or an `assert`'s message takes"
+            )
+        }
+    }
+}
+
+# log.rs's `reads_unlogged`: `h` is read out of a type declared
+# `without(Log)`.
+fn reads_unlogged(b: B, t: Types, h: int, v: int) -> bool {
+    for ty in read_through(b, h, v) {
+        k = kind(t, ty)
+        id = t.nodes[ty].a
+        if (k == KRecord or k == KSum) and id < b.c.type_without.count() and b.c.type_without[id] & b_log() != 0 {
+            return true
+        }
+    }
+    false
+}
+
+# The step a path takes into any item: which one an index names is known
+# when it runs. A step into a field is its number.
+fn item_step() -> int = -1
+
+# log.rs's `read_through`: the types whose fields `h`, checked as `v`, is
+# read out of, through an index, a slice, `?` and `catch` too, and through
+# the part taken of a value written there. A call ends the path.
+fn read_through(b: B, h: int, v: int) -> [int] {
+    mut types: [int] = []
+    read_from(b, h, v, [], types)
+    types
+}
+
+# `read_through` of `h`, of which only the part `steps` names, its last
+# step first, is used.
+fn read_from(b: B, h_in: int, v_in: int, steps: [int], types: mut [int]) {
+    mut h = h_in
+    mut v = v_in
+    mut path = steps
+    while true {
+        hn = node(b, h)
+        vn = b.nodes[v]
+        if vn.kind == XSome {
+            v = kid_of(b, vn, 0)
+            continue
+        }
+        if hn.kind == Field and vn.kind == XField {
+            v = kid_of(b, vn, 0)
+            types.push(ty_of(b, v))
+            path.push(vn.a)
+            h = child(b, h, 0)
+            continue
+        }
+        if hn.kind == Index and (vn.kind == XIndex or vn.kind == XKey) {
+            path.push(item_step())
+            h = child(b, h, 0)
+            v = kid_of(b, vn, 0)
+            continue
+        }
+        if hn.kind == Catch and vn.kind == XCatch {
+            for (x, y) in given(b, h, v) {
+                read_from(b, x, y, path, types)
+            }
+        }
+        if (hn.kind == Try and vn.kind == XTry) or (hn.kind == Catch and vn.kind == XCatch) or ((hn.kind == Index or hn.kind == Slice) and vn.kind == XBuiltin and vn.count > 0) {
+            h = child(b, h, 0)
+            v = kid_of(b, vn, 0)
+            continue
+        }
+        if hn.kind == StrLit and vn.kind == XInterp {
+            for (x, y) in str_holes(b, h, v) {
+                read_from(b, x, y, [], types)
+            }
+            return
+        }
+        if hn.kind == IfElse or hn.kind == Match {
+            for (x, y) in given(b, h, v) {
+                read_from(b, x, y, path, types)
+            }
+            return
+        }
+        into_item = (path.last() catch 0) == item_step()
+        if into_item and hn.kind == Map and vn.kind == XMap {
+            path.truncate(path.count() - 1)
+            for i in 0..hn.count.min(vn.count // 2) {
+                read_from(b, child(b, child(b, h, i), 1), kid_of(b, vn, i * 2 + 1), path, types)
+            }
+            return
+        }
+        if into_item and hn.kind == Array and vn.kind == XArray {
+            path.truncate(path.count() - 1)
+            for (x, y) in given(b, h, v) {
+                read_from(b, x, y, path, types)
+            }
+            return
+        }
+        made = built(b, h, v)
+        if not made.is {
+            for (x, y) in given(b, h, v) {
+                read_from(b, x, y, [], types)
+            }
+            return
+        }
+        step = path.last() catch item_step()
+        mut taken = false
+        for (i, x, y) in made.fields {
+            if i == step and not taken {
+                h = x
+                v = y
+                taken = true
+            }
+        }
+        if taken {
+            path.truncate(path.count() - 1)
+            continue
+        }
+        if path.count() == 0 {
+            for (_, x, y) in made.fields {
+                read_from(b, x, y, [], types)
+            }
+        }
+        if made.base < 0 {
+            return
+        }
+        if ty_of(b, made.from) != vn.ty {
+            # Its fields are read by name into another type's.
+            types.push(ty_of(b, made.from))
+            path = []
+        }
+        h = made.base
+        v = made.from
+    }
+}
+
+# A record, a variant or a tuple built where it is written (log.rs's
+# `Built`): the fields given, each its number, the expression and its
+# value, and the record the rest come from, as written and checked, or -1.
+type Built(is: bool, fields: [(int, int, int)], base: int, from: int)
+
+fn built(b: B, h: int, v: int) -> Built {
+    none_built = Built(is: false, fields: [], base: -1, from: -1)
+    hn = node(b, h)
+    vn = b.nodes[v]
+    mut fields: [(int, int, int)] = []
+    if vn.kind == XTuple {
+        if hn.kind != Tuple {
+            return none_built
+        }
+        for i in 0..hn.count.min(vn.count) {
+            fields.push((i, child(b, h, i), kid_of(b, vn, i)))
+        }
+        return Built(is: true, fields: fields, base: -1, from: -1)
+    }
+    mut from = -1
+    mut record = vn
+    if vn.kind == XInline {
+        if vn.count != 2 {
+            return none_built
+        }
+        from = kid_of(b, b.nodes[kid_of(b, vn, 0)], 0)
+        record = b.nodes[kid_of(b, vn, 1)]
+        if record.kind != XRecord or record.a == 1 {
+            return none_built
+        }
+    }
+    if record.kind != XRecord and record.kind != XVariant {
+        return none_built
+    }
+    mut first = 0
+    if record.kind == XRecord and record.a == 1 {
+        from = kid_of(b, record, 0)
+        first = 1
+    }
+    # What is written there, in order; defaults and what a spread gives
+    # come after it.
+    mut written: [int] = []
+    mut base = -1
+    if hn.kind == With {
+        base = child(b, h, 0)
+        for i in 1..hn.count {
+            written.push(b.p.kids[node(b, child(b, h, i)).first])
+        }
+    } else if hn.kind == Call or hn.kind == CallQualified {
+        for i in 0..hn.count {
+            a = node(b, child(b, h, i))
+            if a.kind != Arg {
+                continue
+            }
+            if a.value == 0 {
+                written.push(arg_value(b, a))
+            } else if base < 0 {
+                base = arg_value(b, a)
+            }
+        }
+    } else if hn.kind == Method and from < 0 {
+        for i in 1..hn.count {
+            a = node(b, child(b, h, i))
+            if a.kind == Named {
+                written.push(b.p.kids[a.first])
+            } else {
+                written.push(child(b, h, i))
+            }
+        }
+    } else {
+        return none_built
+    }
+    for i in 0..written.count().min(record.count - first) {
+        f = b.nodes[kid_of(b, record, first + i)]
+        fields.push((f.a, written[i], kid_of(b, f, 0)))
+    }
+    if base < 0 or from < 0 {
+        base = -1
+        from = -1
+    }
+    Built(is: true, fields: fields, base: base, from: from)
+}
+
+# The holes of the string written as `h`, checked as `v` (log.rs's
+# `holes`).
+fn str_holes(b: B, h: int, v: int) -> [(int, int)] {
+    mut out: [(int, int)] = []
+    (hn, vn) = (node(b, h), b.nodes[v])
+    if hn.kind != StrLit or vn.kind != XInterp {
+        return out
+    }
+    mut values: [int] = []
+    for i in 0..vn.count {
+        piece = b.nodes[kid_of(b, vn, i)]
+        if piece.kind == PHole {
+            values.push(kid_of(b, piece, 0))
+        }
+    }
+    for i in 0..hn.count {
+        part = child(b, h, i)
+        if node(b, part).kind != Lit and out.count() < values.count() {
+            out.push((child(b, part, 0), values[out.count()]))
+        }
+    }
+    out
+}
+
+# log.rs's `given`: the values `h`, checked as `v`, gives one of or holds
+# as they are: an `if`'s and a `match`'s branches, a `catch`'s other
+# value, an array's, a map's and a tuple's items.
+fn given(b: B, h: int, v: int) -> [(int, int)] {
+    mut out: [(int, int)] = []
+    (hn, vn) = (node(b, h), b.nodes[v])
+    if vn.kind == XSome {
+        return given(b, h, kid_of(b, vn, 0))
+    }
+    if hn.kind == IfElse and vn.kind == XIfElse {
+        out.push((child(b, h, 1), kid_of(b, vn, 1)))
+        out.push((child(b, h, 2), kid_of(b, vn, 2)))
+    } else if (hn.kind == Array and vn.kind == XArray) or (hn.kind == Tuple and vn.kind == XTuple) {
+        for i in 0..hn.count.min(vn.count) {
+            out.push((child(b, h, i), kid_of(b, vn, i)))
+        }
+    } else if hn.kind == Map and vn.kind == XMap {
+        for i in 0..hn.count.min(vn.count // 2) {
+            entry = child(b, h, i)
+            out.push((child(b, entry, 0), kid_of(b, vn, i * 2)))
+            out.push((child(b, entry, 1), kid_of(b, vn, i * 2 + 1)))
+        }
+    } else if hn.kind == Catch and vn.kind == XCatch {
+        handler = child(b, h, 2)
+        if vn.b == 0 {
+            out.push((handler, kid_of(b, vn, 1)))
+        } else if vn.b == 3 and block_value(b, handler) >= 0 {
+            out.push((block_value(b, handler), kid_of(b, vn, 2)))
+        }
+    } else if hn.kind == Match and vn.kind == XMatch {
+        for i in 1..hn.count.min(vn.count) {
+            body = child(b, child(b, h, i), 2)
+            arm = b.nodes[kid_of(b, vn, i)]
+            value = kid_of(b, arm, arm.count - 1)
+            if arm.b == 0 {
+                out.push((body, value))
+            } else if arm.b == 2 and block_value(b, body) >= 0 {
+                out.push((block_value(b, body), value))
+            }
+        }
+    }
+    out
+}
+
+# uuid_literal.rs's `parse`: the two halves of canonical UUID text, or
+# the refusal std.uuid's `parse` gives (`at` is a bad byte's offset, -1
+# when the refusal is `why` alone).
+export fn uuid_parse(text: str) -> (int, int, int, str) {
+    n = text.byte_count()
+    if n == 36 {
+        mut hi = 0
+        mut lo = 0
+        mut k = 0
+        for i in 0..36 {
+            c = text.byte_at(i)
+            if i == 8 or i == 13 or i == 18 or i == 23 {
+                if c != '-' {
+                    return (0, 0, i, "")
+                }
+                continue
+            }
+            d = hex_digit(c)
+            if d < 0 {
+                return (0, 0, i, "")
+            }
+            if k < 16 {
+                hi = hi << 4 | d
+            } else {
+                lo = lo << 4 | d
+            }
+            k += 1
+        }
+        return (hi, lo, -1, "")
+    }
+    if n == 38 and text.starts_with("{{") and text.ends_with("}}") {
+        return (
+            0,
+            0,
+            -1,
+            "this UUID is in braces, which `parse` doesn't read: take them off with `text[1..37]`"
+        )
+    }
+    if text.lower().starts_with("urn:uuid:") {
+        return (
+            0,
+            0,
+            -1,
+            "this is a UUID's URN, which `parse` doesn't read: read it with `parse_urn`"
+        )
+    }
+    if n == 32 and text.bytes().all(c => hex_digit(c) >= 0) {
+        return (
+            0,
+            0,
+            -1,
+            "this UUID has no hyphens, which `parse` doesn't read: read it with `parse_hex`"
+        )
+    }
+    (0, 0, -1, "a UUID is 36 characters, `8-4-4-4-12` hexadecimal digits, not {n}")
+}
+
+# `n` in lowercase hexadecimal.
+fn hex_text(n: int) -> str {
+    digits = "0123456789abcdef"
+    mut out = ""
+    mut v = n
+    while true {
+        out = "{digits[v % 16..v % 16 + 1]}{out}"
+        v = v // 16
+        if v == 0 {
+            break
+        }
+    }
+    out
+}
+
+fn hex_digit(c: byte) -> int {
+    if c >= '0' and c <= '9' {
+        return (c - '0').to(int)
+    }
+    if c >= 'a' and c <= 'f' {
+        return (c - 'a').to(int) + 10
+    }
+    if c >= 'A' and c <= 'F' {
+        return (c - 'A').to(int) + 10
+    }
+    -1
+}
+
+# Rust's `char::escape_default` of the character at byte `at` of `text`.
+export fn escaped_char(text: str, at: int) -> str {
+    c = text.byte_at(at)
+    if c == '\'' {
+        return "\\'"
+    }
+    if c == '"' {
+        return "\\\""
+    }
+    if c == '\\' {
+        return "\\\\"
+    }
+    if c == '\t' {
+        return "\\t"
+    }
+    if c == '\n' {
+        return "\\n"
+    }
+    if c == '\r' {
+        return "\\r"
+    }
+    if c >= 0x20 and c < 0x7f {
+        return text[at..at + 1]
+    }
+    # A character of several bytes (or a control byte): its code point.
+    mut cp = c.to(int)
+    mut more = 0
+    if c >= 0xf0 {
+        cp = c.to(int) & 7
+        more = 3
+    } else if c >= 0xe0 {
+        cp = c.to(int) & 15
+        more = 2
+    } else if c >= 0xc0 {
+        cp = c.to(int) & 31
+        more = 1
+    }
+    for k in 1..more + 1 {
+        cp = cp << 6 | (text.byte_at(at + k).to(int) & 63)
+    }
+    "\\u{{{hex_text(cp)}}}"
+}
+
+export fn printable(b: mut B, t: mut Types, v: int, start: int, end: int) {
+    ty = ty_of(b, v)
+    if ty == t_unit() {
+        report(b, start, end, "this returns nothing, so there is nothing to show", "")
+    } else if lacks(t, ty, b_show()) {
+        report(
+            b,
+            start,
+            end,
+            "{name(t, ty)} can't be shown: a type parameter here has no `Show`",
+            "add the constraint: `[T: Show]`"
+        )
+    } else if gives_up(b.c, t, ty, b_show()) >= 0 {
+        help = missing_help(b.c, t, ty, b_show())
+        report(b, start, end, "{name(t, ty)} can't be shown", help)
+    }
+}

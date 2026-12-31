@@ -1,0 +1,869 @@
+# HIR data structures, body-checker state, and node/local/scope helpers.
+
+import check.number.{fixed_bits}
+import check.slot_forms.{SlotMemo, slot_memo}
+import check.state.{C, Collected, Sig, reported_in}
+import check.types.{TK, Types, fail_of, has_error, head, kid, kids, kind, name, subst, t_bool, t_error, t_float, t_int, t_str}
+import syntax.ast.{N, Node, Parser}
+import syntax.token.{Diag}
+
+# What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
+# pieces of an interpolation, statements (`HStmtKind`) and blocks.
+export type HK = XInt
+    | XFloat
+    | XBool
+    | XStr
+    | XInterp
+    | XLocal
+    | XIntNeg
+    | XFloatNeg
+    | XBitNot
+    | XNot
+    | XArith
+    | XCmp
+    | XAnd
+    | XOr
+    | XBuiltin
+    | XIfElse
+    | XSome
+    | XArray
+    | XTuple
+    | XNone
+    | XField
+    | XIndex
+    | XKey
+    | XPlace
+    | StepField
+    | StepIndex
+    | StepKey
+    | PLit
+    | PHole
+    | SLet
+    | SAssign
+    | SCompound
+    | SExpr
+    | SIf
+    | SWhile
+    | SForRange
+    | SReturn
+    | SBreak
+    | SContinue
+    | SPlaceSet
+    | SPlaceCompound
+    | SForArray
+    | SIfLet
+    | SSeq
+    | XRecord
+    | XVariant
+    | XFieldVal
+    | XCall
+    | XInline
+    | XMatch
+    | XMap
+    | XArm
+    | PtWild
+    | PtBind
+    | PtInt
+    | PtRange
+    | PtBool
+    | PtStr
+    | PtVariant
+    | PtOr
+    | PtNone
+    | PtSome
+    | PtMember
+    | XBlock
+    | XBind
+    | XPush
+    | XAppend
+    | XPop
+    | XTruncate
+    | XSort
+    | XRemove
+    | XEach
+    | XMakeFn
+    | XLambda
+    | XLambdaArg
+    | XCallParam
+    | XCallFn
+    | XTry
+    | XCatch
+    | SRaise
+    | XExternCall
+    | XLogWrite
+    | XWriteBytes
+    | SRegion
+    | XDecimal
+    | XApiDoc
+
+# One node. `a`, `b` and `c` by kind: an int's value; a float's, a
+# string's or a decimal's (its units, ADR 0086) entry in `strs`; a bool's 0 or 1; a local's number; the
+# operator of `XArith`, `XCmp` and `SCompound` (`arith_name`,
+# `cmp_name`); a builtin (0 print, 1 eprint, 2 panic); a hole's
+# alignment byte, width (-1 for none) and precision + 1 (0 for none),
+# with `ty` 1 when it has a format spec; a `let`'s or loop's local (-1
+# for `_`) and a loop's inclusiveness; a block's last line; a field's
+# number; whether an index counts from the end; a record's 1 when its
+# first kid is the value it copies (`with`); a variant's tag; a field
+# value's (`XFieldVal`, kid the value) field number; a call's function
+# (kids its arguments; none for a default). `XInline` is values made
+# once before the expression that reads them (record.rs's spread of
+# another type, args.rs's reordered named arguments): its kids are
+# `XBind`s (`a` the local, kid the value) and then that expression. A `match`
+# (`XMatch`) is its scrutinee and its arms; an arm (`XArm`) its pattern,
+# its guard when `a` is 1, and its body: an expression (`b` 0), a block
+# (1), or a block and its value (2). Patterns (hir.rs's `HPat`, `Pt…`):
+# a name's local; an int's value; a range's low, high and inclusiveness;
+# a bool's 0 or 1; a string's entry in `strs`; a variant's tag, its kids
+# `XFieldVal`s; `|`'s alternatives; a present value's pattern. `XSort`
+# (ADR 0110) is its place, then a range's start and end when it has one. A place (`XPlace`) is its
+# local and its steps, each a field's number or an index or key below it;
+# `SPlaceSet` and `SPlaceCompound` hold a place and the value. A lambda
+# (`XLambda`) is its parameters' `XLocal`s and its body; `XEach` (an
+# array method taking a function, `a` its `each_op`, `b` 1 with a
+# starting value) the array, that value and the lambda; `XMakeFn` a
+# function value, its lambda, a route's from `a` to `b` in module `c`, as
+# is `XApiDoc`, a document `openapi` writes, its table; `XLambdaArg` a lambda given for a
+# specialized parameter (hir.rs's `Lambda`). `XCallParam` calls
+# parameter `a` of function type (kids the arguments), and `XCallFn` a
+# function value (kids the value, then the arguments). `XExternCall`
+# calls C function or constant `a` (ADR 0042), kids its arguments.
+# `XLogWrite` (hir.rs's `LogWrite`) is an enabled std.log call: `a` its
+# level, `b` and `c` its event's and module's entries in `strs`, its kids
+# the call site's `XStr`, the message's pieces and an `XFieldVal` per
+# field, `a` the key's entry in `strs`. `XWriteBytes` (ADR 0069) is
+# `write_le`, `push_be` and the rest: `a` 0 little-endian or 1 big, `b` 1
+# with a position; its kids the place, that position and the value. `line` is a
+# statement's line. Expressions have a type in `ty`.
+export type HN(kind: HK, ty: int, a: int, b: int, c: int, line: int, first: int, count: int)
+
+# A local (hir.rs's `Local`, and lib.rs's `LocalInfo` while checking):
+# its kind is 0 param, 1 var, 2 loop variable, 3 a pattern's name.
+export type Local(
+    name: str,
+    ty: int,
+    kind: int,
+    mutable: bool,
+    used: bool,
+    start: int,
+    end: int,
+    borrow: bool,
+    by_ref: bool,
+    field: str
+)
+
+# A checked function: its locals, parameters (by local number) and body.
+export type HFn(index: int, line: int, params: [int], locals: [Local], body: int)
+
+# A call that chose nothing (unit) for some type parameter of a generic
+# function (unit_args.rs's `UnitCall`): the copy it runs, where it is, and
+# those parameters, as messages show them.
+export type UnitCall(id: int, start: int, end: int, module: int, name: str, params: str)
+
+# `base` numbers the first of `instances`, which calls print by what
+# they copy; `parts_seen` is the parts of the types of every value, and
+# `sigs` the signatures, their inferred errors known.
+export type Bodies(
+    fns: [HFn],
+    nodes: [HN],
+    kids: [int],
+    strs: [str],
+    base: int,
+    instances: [(int, int, [int])],
+    unit_calls: [UnitCall] = [],
+    parts_seen: int = 0,
+    sigs: [Sig] = []
+)
+
+# The state while checking one file's bodies.
+export type B(
+    c: C,
+    col: Collected,
+    src: str,
+    p: Parser,
+    lines: [int],
+    nodes: [HN],
+    hkids: [int],
+    strs: [str],
+    locals: [Local],
+    scopes: [[int]],
+    loops: int,
+    # lib.rs's `FnCx.lambdas`: the first local of each lambda being
+    # checked, innermost last; the locals below it are captured.
+    lambdas: [int],
+    # Where each std.par worker's locals start (ADR 0117 section 4.2).
+    par_lambdas: [int],
+    # lib.rs's `FnCx.lambda_errs`, one for each lambda being checked:
+    # the errors a lambda of a failing function type may fail with.
+    lambda_errs: [LErrs],
+    # lib.rs's `FnCx.hoisted`: function values computed before the
+    # expression being checked (`XBind`s), which `expr_any` binds.
+    hoisted: [int],
+    # lib.rs's `instances`: the copies of generic functions called, each
+    # numbered after the signatures in the order first called.
+    instances: [(int, int, [int])],
+    index: int,
+    ret: int,
+    # The span of the expression a statement is made of (lib.rs's
+    # `statement_at`), and the one `_` the usefulness check shares.
+    stmt_start: int,
+    stmt_end: int,
+    wild: int,
+    # lib.rs's `grew`: an inferred error set grew in this round.
+    grew: bool,
+    # types.rs's `Sizes.seen`: the parts of the types of every value this
+    # round has checked.
+    parts_seen: int,
+    # slots.rs's `Slots`, for the values checked.
+    slots: SlotMemo = slot_memo(),
+    # An `assert`'s sides bound to names (test_decl.rs's `once`): checking
+    # one of these nodes checks the name instead.
+    renamed: [(int, str)] = [],
+    # lib.rs's `log_events`: each event's fields and types, by module and
+    # event, and where they were first written; kept from round to round.
+    log_events: {str: ([(str, int)], str)} = {},
+    # Whether the function is a test, and an `assert`'s sides bound to
+    # names: the local, the side as written and its value (lib.rs's
+    # `FnCx.test` and `asserted`).
+    test: bool = false,
+    asserted: [(int, int, int)] = [],
+    # lib.rs's `FnCx.fails_secret`: whether the call the last
+    # `assert … fails` made reads a secret.
+    fails_secret: bool = false,
+    # lib.rs's `through_tables`: tables checked as `through`'s, by the
+    # route type they were given and the state of the table it makes.
+    through_tables: [(int, int)] = [],
+    # lib.rs's `unit_calls`, of every round.
+    unit_calls: [UnitCall] = []
+)
+
+# A lambda's errors (lib.rs's `LambdaErrs`): `on` when its function
+# type fails, with these errors; `open` when they decide a type
+# parameter, so its body may fail with any error and adds it.
+export type LErrs(on: bool, errs: [int], open: bool)
+
+export fn node(b: B, id: int) -> Node = b.p.nodes[id]
+
+export fn child(b: B, id: int, i: int) -> int = b.p.kids[b.p.nodes[id].first + i]
+
+export fn text(b: B, start: int, end: int) -> str = b.src[start..end]
+
+# decls.fc's `err`, once per span and message.
+export fn report(b: mut B, start: int, end: int, message: str, help: str) {
+    if not reported_in(b.c.diags, b.c.diag_modules, b.c.module, start, end, message) {
+        b.c.diags.push(Diag(start: start, end: end, message: message, help: help))
+        b.c.diag_modules.push(b.c.module)
+    }
+}
+
+# `SourceFile::line_of`: the 1-based line holding byte `pos`.
+export fn line(b: B, pos: int) -> int {
+    mut lo = 0
+    mut hi = b.lines.count() - 1
+    while lo < hi {
+        mid = (lo + hi + 1) // 2
+        if b.lines[mid] <= pos {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    lo + 1
+}
+
+export fn mk(b: mut B, k: HK, ty: int, a: int, bb: int, c: int, ln: int, parts: [int]) -> int {
+    first = b.hkids.count()
+    b.hkids.append(parts)
+    b.nodes.push(HN(
+        kind: k,
+        ty: ty,
+        a: a,
+        b: bb,
+        c: c,
+        line: ln,
+        first: first,
+        count: parts.count()
+    ))
+    b.nodes.count() - 1
+}
+
+export fn leaf(b: mut B, k: HK, ty: int, a: int) -> int = mk(b, k, ty, a, 0, 0, 0, [])
+
+export fn ty_of(b: B, e: int) -> int = b.nodes[e].ty
+
+# The value of an expression with an error: Rust's `Int(0)` of type
+# `Error`.
+export fn broken(b: mut B) -> int = leaf(b, XInt, t_error(), 0)
+
+export fn string(b: mut B, s: str) -> int {
+    b.strs.push(s)
+    b.strs.count() - 1
+}
+
+export fn is_int_lit(b: B, e: int, v: int) -> bool = b.nodes[e].kind == XInt and b.nodes[e].a == v
+
+export fn is_integer(t: Types, ty: int) -> bool = ty == t_int() or kind(t, ty) == KFixed
+
+export fn bits(t: Types, ty: int) -> int = if kind(t, ty) == KFixed then fixed_bits(t.nodes[ty].a) else 64
+
+export fn mentions_param(t: Types, ty: int) -> bool {
+    if kind(t, ty) == KParam {
+        return true
+    }
+    kids(t, ty).any(x => mentions_param(t, x))
+}
+
+# `Checker::holds_fn`: a function value somewhere inside, through the
+# fields of records and sums.
+fn holds_fn(b: B, t: mut Types, ty: int, seen: mut [int]) -> bool {
+    k = kind(t, ty)
+    if k == KFn {
+        return true
+    }
+    if k == KArray or k == KOpt or k == KMap or k == KTuple or k == KErrs {
+        for x in kids(t, ty) {
+            if holds_fn(b, t, x, seen) {
+                return true
+            }
+        }
+        return false
+    }
+    if (k == KRecord or k == KSum) and not seen.contains(t.nodes[ty].a) {
+        id = t.nodes[ty].a
+        seen.push(id)
+        args = kids(t, ty)
+        for v in b.col.types[id].variants {
+            for f in v.fields {
+                ft = subst(t, f.ty, args)
+                if holds_fn(b, t, ft, seen) {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+export fn holds_any_fn(b: B, t: mut Types, ty: int) -> bool {
+    mut seen: [int] = []
+    holds_fn(b, t, ty, seen)
+}
+
+export fn declare(b: mut B, nm: str, start: int, end: int, ty: int, k: int, mutable: bool) -> int {
+    # A constant's name stays the constant's (ADR 0116).
+    if nm != "it" and nm in b.c.const_index {
+        report(
+            b, start, end,
+            "`{nm}` is a constant, so a local or parameter can't take its name",
+            "choose another name"
+        )
+    }
+    # A call of that name ends a function wherever it is read.
+    if nm == "panic" {
+        report(
+            b, start, end,
+            "`panic` stops the program, so a local or parameter can't take its name",
+            "choose another name"
+        )
+    }
+    b.locals.push(Local(
+        name: nm,
+        ty: ty,
+        kind: k,
+        mutable: mutable,
+        used: false,
+        start: start,
+        end: end,
+        borrow: false,
+        by_ref: false,
+        field: ""
+    ))
+    id = b.locals.count() - 1
+    b.scopes[b.scopes.count() - 1].push(id)
+    id
+}
+
+export fn declare_broken(b: mut B, nm: str, start: int, end: int) {
+    id = declare(b, nm, start, end, t_error(), 1, false)
+    b.locals[id].used = true
+}
+
+export fn lookup(b: B, nm: str) -> int {
+    mut s = b.scopes.count() - 1
+    while s >= 0 {
+        scope = b.scopes[s]
+        mut i = scope.count() - 1
+        while i >= 0 {
+            if b.locals[scope[i]].name == nm {
+                return scope[i]
+            }
+            i -= 1
+        }
+        s -= 1
+    }
+    -1
+}
+
+export fn push_scope(b: mut B) {
+    b.scopes.push([])
+}
+
+export fn pop_scope(b: mut B) {
+    scope = b.scopes[b.scopes.count() - 1]
+    b.scopes.pop()
+    for id in scope {
+        l = b.locals[id]
+        if not l.used and not l.name.starts_with("_") and l.kind != 0 {
+            help = if l.field != "" then "leave `{l.field}` out of the pattern: fields left out aren't checked" else if l.kind == 3 then "write `_` in its place" else "remove it, or rename it to `_{l.name}` to keep it"
+            report(b, l.start, l.end, "`{l.name}` is never used", help)
+        }
+    }
+}
+
+export fn param_help(
+    t: Types,
+    nm: str,
+    ty: int
+) -> str = "parameters can't be changed; copy it first, `mut {nm}2 = {nm}`, or write `{nm}: mut {name(t, ty)}` to change the caller's variable"
+
+export fn stmt_node(
+    b: mut B,
+    k: HK,
+    a: int,
+    bb: int,
+    ln: int,
+    parts: [int]
+) -> int = mk(b, k, 0, a, bb, 0, ln, parts)
+
+# stmt.rs's `set_target`: the `mut` variable `x = …` changes, or -1
+# after reporting.
+export fn set_target(b: mut B, t: Types, nm: str, start: int, end: int) -> int {
+    id = lookup(b, nm)
+    if id < 0 {
+        return -1
+    }
+    l = b.locals[id]
+    if not l.mutable {
+        help = match l.kind {
+            0 => param_help(t, nm, l.ty)
+            2 => "loop variables can't be changed; use a new name"
+            1 => "to change it, declare it with `mut {nm} = …`; for a new value, use a new name"
+            _ => "names from a pattern can't be changed; copy it first: `mut {nm}2 = {nm}`"
+        }
+        report(b, start, end, "`{nm}` is immutable", help)
+        return -1
+    }
+    id
+}
+
+# unpack.rs's `hidden`: a local the program can't name, in no scope.
+export fn hidden(b: mut B, nm: str, ty: int) -> int {
+    b.locals.push(Local(
+        name: nm,
+        ty: ty,
+        kind: 1,
+        mutable: false,
+        used: true,
+        start: 0,
+        end: 0,
+        borrow: false,
+        by_ref: false,
+        field: ""
+    ))
+    b.locals.count() - 1
+}
+
+fn arith_name(op: int) -> str = [
+    "IntAdd", "IntSub", "IntMul", "IntDivFloat", "IntDiv", "IntMod", "FloatAdd", "FloatSub", "FloatMul", "FloatDiv",
+    "BitAnd", "BitOr", "BitXor", "Shl", "Shr"
+][op]
+
+fn cmp_name(op: int) -> str = ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"][op]
+
+# The parser's operator numbers (parser.fc's `op_name`) as written.
+export fn op_text(op: int) -> str = [
+    "+", "-", "*", "/", "//", "%", "==", "!=", "<", "<=", ">", ">=", "and", "or", "&", "|", "^", "<<", ">>"
+][op]
+
+export fn keeps_type(arith: int) -> bool = not (arith == 3 or (arith >= 6 and arith <= 9))
+
+# expr.rs's `arith_op`: the arithmetic for `op` on `l` and `r`, or -1
+# after reporting why there is none.
+export fn arith_op(
+    b: mut B,
+    t: Types,
+    op: int,
+    l: int,
+    r: int,
+    ls: int,
+    le: int,
+    rs: int,
+    re: int
+) -> int {
+    if has_error(t, l) or has_error(t, r) {
+        return -1
+    }
+    (s, e) = (ls.min(rs), le.max(re))
+    sym = op_text(op)
+    li = is_integer(t, l)
+    ri = is_integer(t, r)
+    if op == 17 and li and ri {
+        return 13
+    }
+    if op == 18 and li and ri {
+        return 14
+    }
+    if op >= 14 and op <= 16 and li and l == r {
+        return op - 4
+    }
+    if op >= 14 and op <= 16 and l == t_bool() and r == t_bool() {
+        help = if op == 14 then "for bools, use `and`" else if op == 15 then "for bools, use `or`" else "for bools, `a != b` is true when exactly one is"
+        report(b, s, e, "`{sym}` works on integers", help)
+        return -1
+    }
+    if op >= 14 and not (li and ri) {
+        other = if li then r else l
+        report(b, s, e, "`{sym}` works on integers, not {name(t, other)}", "")
+        return -1
+    }
+    if op <= 5 and li and l == r {
+        return op
+    }
+    if li and ri {
+        report(
+            b,
+            s,
+            e,
+            "can't mix {name(t, l)} and {name(t, r)} in `{sym}`",
+            "convert one side: `x.to({name(t, l)})`"
+        )
+        return -1
+    }
+    if op <= 3 and l == t_float() and r == t_float() {
+        return op + 6
+    }
+    if (op == 4 or op == 5) and l == t_float() and r == t_float() {
+        report(b, s, e, "`{sym}` works on ints", "for floats use `/`")
+        return -1
+    }
+    if (l == t_int() and r == t_float()) or (l == t_float() and r == t_int()) {
+        help = if l == t_int() then "convert the int: `x.to_float()`" else "convert the int on the right: `n.to_float()`"
+        report(b, s, e, "can't mix int and float in `{sym}`", help)
+        return -1
+    }
+    if op == 0 and (l == t_str() or r == t_str()) {
+        report(b, s, e, "strings don't support `+`", "use interpolation: \"{{a}}{{b}}\"")
+        return -1
+    }
+    if op == 0 and kind(t, l) == KArray {
+        report(b, s, e, "arrays don't support `+`", "add elements with `xs.push(x)`")
+        return -1
+    }
+    help = if kind(
+        t,
+        l
+    ) == KOpt or kind(
+        t,
+        r
+    ) == KOpt then "it may be `none`: use `?`, `catch`, `if let` or `match`" else ""
+    report(b, s, e, "`{sym}` doesn't work on {name(t, l)} and {name(t, r)}", help)
+    -1
+}
+
+# Whether `ty` is the type known as `k` (builtins.rs's `is_known_type`).
+export fn is_known_type(b: B, t: Types, ty: int, k: str) -> bool {
+    kk = kind(t, ty)
+    (kk == KRecord or kk == KSum) and (b.c.known_types.get(k) catch -1) == t.nodes[ty].a
+}
+
+# The function known as `k`, or -1.
+export fn known_fn(b: B, k: str) -> int {
+    for (i, known) in b.c.known_fns {
+        if known == k {
+            return i
+        }
+    }
+    -1
+}
+
+# Whether type `id` is std.sqlite's `Sql`, which `sql {{ … }}` makes.
+export fn is_sql(b: B, t: Types, id: int) -> bool {
+    f = known_fn(b, "SqlBlock")
+    if f < 0 {
+        return false
+    }
+    r = b.col.sigs[f].ret
+    kind(t, r) == KRecord and t.nodes[r].a == id
+}
+
+# sealed.rs's `makers`: the functions of type `id`'s module that make one
+# from a `str`, like std.sqlite's `trusted`, for messages.
+export fn makers(b: B, t: Types, id: int) -> str {
+    mut names: [str] = []
+    if let methods = b.c.type_methods.get(id) {
+        for (nm, f) in methods {
+            sig = b.col.sigs[f]
+            if kind(
+                t,
+                sig.ret
+            ) == KRecord and t.nodes[sig.ret].a == id and sig.params.count() > 0 and sig.params[0].ty == t_str() {
+                names.push("`{nm}(…)`")
+            }
+        }
+    }
+    names.sort()
+    if names.count() == 0 then "a function of its module" else "its module's {names.join(", ")}, which says why the text is trusted"
+}
+
+# sealed.rs's `literal_help`: help for a `str` where a `literal` type, or
+# std.uuid's `Uuid`, is expected; "" for none.
+export fn literal_help(b: B, t: Types, found: int, expected: int) -> str {
+    if kind(t, expected) != KRecord or found != t_str() {
+        return ""
+    }
+    if is_known_type(b, t, expected, "Uuid") {
+        return "only a string literal is read as a `Uuid` when compiling: read other text with std.uuid's `parse(text)?`, which can fail"
+    }
+    id = t.nodes[expected].a
+    if not b.c.type_literal[id] {
+        return ""
+    }
+    how = if is_sql(
+        b,
+        t,
+        id
+    ) then "a `sql {{ … }}` block or a string literal" else "a string literal"
+    "{b.c.type_names[id]} is text written in the source: write it here as {how}, or use {makers(b, t, id)}"
+}
+
+# expr.rs's `secret_help`: help for std.secret's `Secret` where something
+# else is expected; "" for none.
+export fn secret_help(b: B, t: Types, found: int, expected: int) -> str {
+    if not is_known_type(b, t, found, "Secret") {
+        return ""
+    }
+    args = kids(t, found)
+    if args.count() > 0 and args[0] == expected {
+        return "take the value out with `.reveal()` where it must be used; interpolating a `Secret` writes `Secret(…)`"
+    }
+    "a `Secret` holds its value until `.reveal()` takes it out; interpolating it writes `Secret(…)`"
+}
+
+# overload.rs's `members`: the functions a name that found `idx` stands
+# for.
+export fn members(b: B, idx: int) -> [int] = b.c.overloads.get(idx) catch [idx]
+
+# overload.rs's `pick`: which of the functions sharing `idx`'s name takes
+# a first argument of type `ty` (types.fc's `head`), or -1.
+export fn pick(b: B, t: Types, idx: int, ty: int) -> int {
+    if not b.c.overloads.contains(idx) {
+        return idx
+    }
+    h = head(t, ty)
+    if h == "" {
+        return -1
+    }
+    for i in b.c.overloads[idx] {
+        ps = b.col.sigs[i].params
+        if ps.count() > 0 and head(t, ps[0].ty) == h {
+            return i
+        }
+    }
+    -1
+}
+
+# overload.rs's `overload_types`: "Circle or Square", the first
+# parameters' types of the functions sharing `idx`'s name.
+export fn overload_types(b: B, t: Types, idx: int, word: str) -> str {
+    mut names: [str] = []
+    for i in members(b, idx) {
+        ps = b.col.sigs[i].params
+        if ps.count() > 0 {
+            names.push(name(t, ps[0].ty))
+        }
+    }
+    names.join(" {word} ")
+}
+
+# An argument given by name: its label, where the label is, its value.
+export type NamedArg(label: str, start: int, end: int, value: int)
+
+# matching.rs's `block_value`: a block arm's last line, when that is an
+# expression; -1 otherwise.
+export fn block_value(b: B, id: int) -> int {
+    n = node(b, id)
+    if n.count == 0 {
+        return -1
+    }
+    last = child(b, id, n.count - 1)
+    if node(b, last).kind == Do then child(b, last, 0) else -1
+}
+
+export fn pat_node(
+    b: mut B,
+    k: HK,
+    a: int,
+    bb: int,
+    c: int,
+    parts: [int]
+) -> int = mk(b, k, 0, a, bb, c, 0, parts)
+
+export fn kid_of(b: B, n: HN, i: int) -> int = b.hkids[n.first + i]
+
+# Every builtin's name as hir.rs's `Builtin` prints it (`{:?}`); an
+# `XBuiltin`'s `a` is its index here.
+export fn builtin_names() -> [str] = [
+    "Print(Stdout)",
+    "Print(Stderr)",
+    "Panic",
+    "Map(Pairs)",
+    "Text(Slice)",
+    "Text(SliceFrom)",
+    "ArraySlice",
+    "ArraySliceFrom",
+    "ArrCount",
+    "Enumerate",
+    "SumInt",
+    "SumFloat",
+    "IntToFloat",
+    "FloatToInt",
+    "IntAbs",
+    "FloatAbs",
+    "Sqrt",
+    "Trunc",
+    "Ceil",
+    "Floor",
+    "Round",
+    "Take",
+    "ArrayRepeat",
+    "ArrContains",
+    "Min",
+    "Max",
+    "IntTo",
+    "IntWrap",
+    "Wrapping(Add)",
+    "Wrapping(Sub)",
+    "Wrapping(Mul)",
+    "Wrapping(Neg)",
+    "Map(Get)",
+    "Map(Contains)",
+    "Map(Count)",
+    "Map(Keys)",
+    "Map(Values)",
+    "Text(Count)",
+    "Text(ByteCount)",
+    "Text(ByteAt)",
+    "Text(FindFrom)",
+    "Text(FindLast)",
+    "Text(Contains)",
+    "Text(StartsWith)",
+    "Text(EndsWith)",
+    "Text(StripPrefix)",
+    "Text(StripSuffix)",
+    "Text(Split)",
+    "Text(SplitOnce)",
+    "Text(Lines)",
+    "Text(Words)",
+    "Text(Chars)",
+    "Text(Trim)",
+    "Text(TrimStart)",
+    "Text(TrimEnd)",
+    "Text(Lower)",
+    "Text(Upper)",
+    "Text(AsciiLower)",
+    "Text(AsciiUpper)",
+    "Text(Replace)",
+    "Text(Repeat)",
+    "Text(Bytes)",
+    "Text(ToInt)",
+    "Text(ToFloat)",
+    "Text(Join)",
+    "Flatten",
+    "ScratchMark",
+    "ScratchPush",
+    "ScratchTake",
+    "Text(JsonPlainEnd)",
+    "TaskCall",
+    "TaskLast",
+    "TaskResume",
+    "TaskCancel",
+    "TaskDue",
+    "TaskExpired",
+    "TaskWait",
+    "TaskCount",
+    "Par(Map)",
+    "Par(MapIndexed)",
+    "Par(Tabulate)",
+    "Par(Sum)",
+    "Par(Reduce)",
+    "Par(MapReduce)",
+    "Text(ToStr)",
+    "Copy",
+    "ReadBytes(Le)",
+    "ReadBytes(Be)",
+    "BlockAlloc",
+    "BlockFree",
+    "BlockToArray",
+    "BlockCount",
+    "Decimal(Widen)",
+    "Decimal(Add)",
+    "Decimal(Sub)",
+    "Decimal(Mul)",
+    "Decimal(Neg)",
+    "Decimal(Abs)",
+    "Decimal(Read)",
+    "Decimal(ToFloat)",
+    "Decimal(Units)",
+    "Decimal(Sum)",
+    "Decimal(Fit {{ checked: true }})",
+    "Decimal(Fit {{ checked: false }})",
+    "Decimal(Round(HalfEven))",
+    "Decimal(Round(HalfUp))",
+    "Decimal(Round(HalfDown))",
+    "Decimal(Round(Up))",
+    "Decimal(Round(Down))",
+    "Decimal(Round(Ceiling))",
+    "Decimal(Round(Floor))",
+    "Decimal(Div {{ mode: HalfEven, checked: false }})",
+    "Decimal(Div {{ mode: HalfEven, checked: true }})",
+    "Decimal(Div {{ mode: HalfUp, checked: false }})",
+    "Decimal(Div {{ mode: HalfUp, checked: true }})",
+    "Decimal(Div {{ mode: HalfDown, checked: false }})",
+    "Decimal(Div {{ mode: HalfDown, checked: true }})",
+    "Decimal(Div {{ mode: Up, checked: false }})",
+    "Decimal(Div {{ mode: Up, checked: true }})",
+    "Decimal(Div {{ mode: Down, checked: false }})",
+    "Decimal(Div {{ mode: Down, checked: true }})",
+    "Decimal(Div {{ mode: Ceiling, checked: false }})",
+    "Decimal(Div {{ mode: Ceiling, checked: true }})",
+    "Decimal(Div {{ mode: Floor, checked: false }})",
+    "Decimal(Div {{ mode: Floor, checked: true }})"
+]
+
+export fn builtin(nm: str) -> int {
+    names = builtin_names()
+    for i in 0..names.count() {
+        if names[i] == nm {
+            return i
+        }
+    }
+    panic("no builtin {nm}")
+    -1
+}
+
+# The parameters and the result of function type `ty`.
+export fn fn_params(t: Types, ty: int) -> [int] {
+    all = kids(t, ty)
+    all[..all.count() - 1]
+}
+
+export fn fn_ret(t: Types, ty: int) -> int = kid(t, ty, t.nodes[ty].count - 1)
+
+# fail.rs's `call_ty`: a call's result, or `Fail` if it can fail.
+export fn call_ty(b: B, t: mut Types, idx: int) -> int {
+    sig = b.col.sigs[idx]
+    if sig.fails then fail_of(t, sig.ret, sig.errs) else sig.ret
+}
+
+# `Ty::Errs(errs).name()`.
+export fn errs_name(t: Types, errs: [int]) -> str = errs.map(e => name(t, e)).join(" | ")

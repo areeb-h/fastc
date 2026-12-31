@@ -1,0 +1,826 @@
+# Method lookup, receiver-mutability, and built-in method catalog.
+
+import check.clauses.{layout_kind, scalar_size}
+import check.resolve.{holds_any, type_named}
+import check.sealed.{gives_up, missing_help}
+import check.types.{TK, Types, array_of, b_eq, fail_of, has_error, kid, kids, kind, lacks, name, opt_of, plainly_ordered, subst, t_bool, t_error, t_fixed, t_float, t_int, t_str, tuple_of, unify}
+import syntax.ast.{N}
+import syntax.diag.{near_match}
+import check.construct.{fields_at}
+import check.hir.{B, HK, broken, builtin, hidden, holds_any_fn, is_integer, leaf, members, mk, node, param_help, report, text, ty_of}
+import check.lambdas.{captured, captured_err}
+import check.viewers.{refuse_look}
+
+# record.rs's `field_of`: the number and type of field `nm` of `ty`, or
+# -1 after reporting why there is none.
+export fn field_of(b: mut B, t: mut Types, ty: int, nm: str, start: int, end: int) -> (int, int) {
+    k = kind(t, ty)
+    if k == KError {
+        return (-1, t_error())
+    }
+    if k == KRecord {
+        id = t.nodes[ty].a
+        args = kids(t, ty)
+        fields = b.col.types[id].variants[0].fields
+        if refuse_look(b, t, id, "its fields are read", start, end) {
+            return (-1, t_error())
+        }
+        for i in 0..fields.count() {
+            if fields[i].name == nm {
+                return (i, subst(t, fields[i].ty, args))
+            }
+        }
+        names = fields.map(f => f.name)
+        mut help = ""
+        if b.c.fn_index.contains(nm) {
+            help = "`{nm}` is a function: write `.{nm}()`"
+        } else {
+            help = match near_match(nm, names) {
+                none => "{t.names[id]} has {names.map(f => "`{f}`").join(", ")}"
+                m => "did you mean `{m}`?"
+            }
+        }
+        report(b, start, end, "{t.names[id]} has no field `{nm}`", help)
+        return (-1, t_error())
+    }
+    if k == KTuple {
+        parts = t.nodes[ty].count
+        at = nm.to_int() catch -1
+        if at >= 0 and at < parts {
+            return (at, kid(t, ty, at))
+        }
+        report(
+            b,
+            start,
+            end,
+            "{name(t, ty)} has no part `{nm}`",
+            "its parts are `.0` to `.{parts - 1}`"
+        )
+        return (-1, t_error())
+    }
+    if k == KSum {
+        id = t.nodes[ty].a
+        list = b.col.types[id].variants.map(v => "`{v.name}`").join(", ")
+        report(
+            b,
+            start,
+            end,
+            "{t.names[id]} has no field `{nm}`: it's one of {list}",
+            "use `match` to get at the fields of each variant"
+        )
+        return (-1, t_error())
+    }
+    help = if methods_of(t, ty).contains(nm) then "`{nm}` is a method: write `.{nm}()`" else ""
+    report(b, start, end, "{name(t, ty)} has no field `{nm}`", help)
+    (-1, t_error())
+}
+
+# call.rs's `methods_of`: the builtin methods of a receiver, for help.
+# call.rs's `methods_of`: ADR 0108's `first` and `last` on an array
+# whose elements aren't optional, `flatten` on an array of arrays, and
+# ADR 0110's `sort` on an array `<` orders, in order among the others.
+fn methods_of(t: Types, ty: int) -> [str] {
+    base = base_methods(t, ty)
+    if kind(t, ty) != KArray {
+        return base
+    }
+    e = kid(t, ty, 0)
+    mut extra: [str] = []
+    if kind(t, e) != KOpt {
+        extra.push("first")
+        extra.push("last")
+    }
+    if kind(t, e) == KArray {
+        extra.push("flatten")
+    }
+    if plainly_ordered(t, e) {
+        extra.push("sort")
+    }
+    extra.sort()
+    mut out: [str] = []
+    mut j = 0
+    for m in base {
+        while j < extra.count() and extra[j] < m {
+            out.push(extra[j])
+            j += 1
+        }
+        out.push(m)
+    }
+    while j < extra.count() {
+        out.push(extra[j])
+        j += 1
+    }
+    out
+}
+
+fn base_methods(t: Types, ty: int) -> [str] {
+    k = kind(t, ty)
+    if k == KArray {
+        e = kid(t, ty, 0)
+        if e == t_int() or e == t_float() {
+            return [
+                "all",
+                "any",
+                "append",
+                "contains",
+                "copy",
+                "count",
+                "enumerate",
+                "filter",
+                "find",
+                "map",
+                "pop",
+                "push",
+                "reduce",
+                "repeat",
+                "sort_by",
+                "sum",
+                "take",
+                "truncate"
+            ]
+        }
+        if e == t_fixed(3) {
+            return [
+                "all",
+                "any",
+                "append",
+                "contains",
+                "copy",
+                "count",
+                "enumerate",
+                "filter",
+                "find",
+                "map",
+                "pop",
+                "push",
+                "push_be",
+                "push_le",
+                "read_be",
+                "read_le",
+                "reduce",
+                "repeat",
+                "sort_by",
+                "take",
+                "to_str",
+                "truncate",
+                "write_be",
+                "write_le"
+            ]
+        }
+        if e == t_str() {
+            return [
+                "all",
+                "any",
+                "append",
+                "contains",
+                "copy",
+                "count",
+                "enumerate",
+                "filter",
+                "find",
+                "join",
+                "map",
+                "pop",
+                "push",
+                "reduce",
+                "repeat",
+                "sort_by",
+                "take",
+                "truncate"
+            ]
+        }
+        return [
+            "all",
+            "any",
+            "append",
+            "contains",
+            "copy",
+            "count",
+            "enumerate",
+            "filter",
+            "find",
+            "map",
+            "pop",
+            "push",
+            "reduce",
+            "repeat",
+            "sort_by",
+            "take",
+            "truncate"
+        ]
+    }
+    if k == KMap {
+        return ["contains", "copy", "count", "get", "keys", "pairs", "remove", "values"]
+    }
+    if k == KBlock {
+        return if kid(t, ty, 0) == t_fixed(3) then [
+            "count",
+            "enumerate",
+            "read_be",
+            "read_le",
+            "write_be",
+            "write_le"
+        ] else [
+            "count",
+            "enumerate"
+        ]
+    }
+    if ty == t_str() {
+        return [
+            "ascii_lower", "ascii_upper", "byte_at", "byte_count", "bytes", "chars", "contains", "copy", "count", "ends_with", "find", "find_from", "find_last", "lines", "lower", "push", "repeat",
+            "replace", "split", "split_once", "starts_with", "strip_prefix", "strip_suffix", "to_float", "to_int", "trim", "trim_end", "trim_start", "upper", "words"
+        ]
+    }
+    if ty == t_int() {
+        return [
+            "abs",
+            "max",
+            "min",
+            "to",
+            "to_float",
+            "wrap",
+            "wrapping_add",
+            "wrapping_mul",
+            "wrapping_neg",
+            "wrapping_sub"
+        ]
+    }
+    if k == KFixed {
+        return [
+            "max",
+            "min",
+            "to",
+            "to_float",
+            "wrap",
+            "wrapping_add",
+            "wrapping_mul",
+            "wrapping_neg",
+            "wrapping_sub"
+        ]
+    }
+    if k == KDecimal {
+        return [
+            "abs",
+            "checked_div",
+            "checked_fit",
+            "div",
+            "fit",
+            "max",
+            "min",
+            "round",
+            "to_float",
+            "units"
+        ]
+    }
+    if ty == t_float() {
+        return ["abs", "ceil", "floor", "max", "min", "round", "sqrt", "to_int", "trunc"]
+    }
+    []
+}
+
+# call.rs's array ends (ADR 0108). `first` and `last` hold the array
+# once, then give its element if it has one: `xs[0]` or `xs[-1]`, which
+# can't fail after the count is checked.
+export fn array_end(
+    b: mut B,
+    t: mut Types,
+    r: int,
+    nm: str,
+    args: [int],
+    start: int,
+    end: int,
+    name_start: int,
+    name_end: int
+) -> int {
+    rty = ty_of(b, r)
+    if args.count() != 0 {
+        help = if nm == "flatten" then "like `[[1], [2, 3]].flatten()`, which gives `[1, 2, 3]`" else "it gives the element, or none when the array is empty"
+        report(b, start, end, "`.{nm}()` takes no arguments", help)
+        return broken(b)
+    }
+    elem = kid(t, rty, 0)
+    if nm == "flatten" {
+        if kind(t, elem) != KArray {
+            report(
+                b,
+                name_start,
+                name_end,
+                "`.flatten()` joins an array of arrays; this is {name(t, rty)}",
+                "it takes `[[T]]` and gives `[T]`"
+            )
+            return broken(b)
+        }
+        return mk(b, XBuiltin, elem, builtin("Flatten"), 0, 0, 0, [r])
+    }
+    at = if nm == "first" then "0" else "-1"
+    if kind(t, elem) == KOpt {
+        report(
+            b,
+            name_start,
+            name_end,
+            "`.{nm}()` on {name(t, rty)} would give {name(t, elem)}?, where none could mean an empty array or a none element",
+            "check the count and index: `if xs.count() > 0 {{ x = xs[{at}] }}`"
+        )
+        return broken(b)
+    }
+    arr = hidden(b, "_xs", rty)
+    whole = leaf(b, XLocal, rty, arr)
+    count = mk(b, XBuiltin, t_int(), builtin("ArrCount"), 0, 0, 0, [whole])
+    zero = leaf(b, XInt, t_int(), 0)
+    any = mk(b, XCmp, t_bool(), 4, 0, 0, 0, [count, zero])
+    from_end = if nm == "first" then 0 else 1
+    again = leaf(b, XLocal, rty, arr)
+    at_i = leaf(b, XInt, t_int(), if nm == "first" then 0 else -1)
+    element = mk(b, XIndex, elem, from_end, 0, 0, 0, [again, at_i])
+    opt = opt_of(t, elem)
+    present = mk(b, XSome, opt, 0, 0, 0, 0, [element])
+    absent = leaf(b, XNone, opt, 0)
+    pick = mk(b, XIfElse, opt, 0, 0, 0, 0, [any, present, absent])
+    bind = mk(b, XBind, rty, arr, 0, 0, 0, [r])
+    mk(b, XInline, opt, 0, 0, 0, 0, [bind, pick])
+}
+
+# call.rs's `method`, for every method but those slice.fc leaves to
+# later steps (`copy`, `to_str`, `through`, std.bytes' reads and writes)
+# and fields of a type parameter.
+# A type node: an explicit type argument among a call's children.
+export fn is_type_node(k: N) -> bool = k == TName or k == TSize or k == TApplied or k == TArray or k == TOpt or k == TTuple or k == TMap or k == TFn or k == TUnion
+
+# record.rs's `field_lookup`: the type of record type `ty`'s field `nm`,
+# -1 when `ty` isn't a record or has none.
+export fn field_type(b: B, t: mut Types, ty: int, nm: str) -> int {
+    if kind(t, ty) != KRecord {
+        return -1
+    }
+    for f in fields_at(b, t, ty) {
+        if f.name == nm {
+            return f.ty
+        }
+    }
+    -1
+}
+
+export type NoWork(why: str)
+
+# par.rs's `par_gives`: whether a combine gives the type it combines.
+export fn par_gives(b: mut B, t: Types, got: int, want: int, arg: int, nm: str) -> bool {
+    if got == want {
+        return true
+    }
+    an = node(b, arg)
+    report(
+        b,
+        an.start,
+        an.end,
+        "`{nm}`'s combine must give {name(t, want)}, the type it combines, not {name(t, got)}",
+        ""
+    )
+    false
+}
+
+# expr.rs's `eq_refusal` for a file whose types give up nothing (a type
+# with a clause skips its file) and that has no handles: ("", "") when
+# values of `ty` can be compared.
+export fn eq_refusal(b: B, t: mut Types, ty: int, op: str) -> (str, str) {
+    if holds_any_fn(b, t, ty) {
+        return (
+            "{name(t, ty)} values can't be compared",
+            "two functions have no meaningful equality (ADR 0008)"
+        )
+    }
+    if holds_any(b.c, t, ty, 1) {
+        return (
+            "{name(t, ty)} values can't be compared",
+            "a handle owns a C resource; two handles have no meaningful equality"
+        )
+    }
+    if gives_up(b.c, t, ty, b_eq()) >= 0 {
+        return (
+            "{name(t, ty)} values can't be compared with `{op}`",
+            missing_help(b.c, t, ty, b_eq())
+        )
+    }
+    if lacks(t, ty, b_eq()) {
+        return (
+            "{name(t, ty)} values can't be compared: a type parameter here has no `Eq`",
+            "add the constraint: `[T: Eq]`"
+        )
+    }
+    ("", "")
+}
+
+# Whether function `idx`'s first parameter takes a receiver of type
+# `rty` (generic.rs's `unify`), and, when `same_opt`, both or neither
+# are optional.
+export fn takes_receiver(b: B, t: mut Types, idx: int, rty: int, same_opt: bool) -> bool {
+    sig = b.col.sigs[idx]
+    if sig.params.count() == 0 {
+        return false
+    }
+    p = sig.params[0].ty
+    mut binding: [int] = []
+    for _ in 0..sig.generics.count() {
+        binding.push(-1)
+    }
+    if not unify(t, p, rty, binding) {
+        return false
+    }
+    not same_opt or ((kind(t, p) == KOpt) == (kind(t, rty) == KOpt))
+}
+
+# call.rs's `returns_receiver`: whether the function `.nm()` could call
+# on a receiver of type `ty` returns its first parameter's type.
+export fn returns_receiver(b: B, t: mut Types, nm: str, ty: int) -> bool {
+    first = b.c.fn_index.get(nm) catch -1
+    mut found = if first >= 0 then members(b, first) else []
+    found.append(owned_named(b, t, ty, nm))
+    mut taking: [int] = []
+    for i in found {
+        if takes_receiver(b, t, i, ty, false) {
+            taking.push(i)
+        }
+    }
+    taking.count() > 0 and taking.all(i => b.col.sigs[i].params[0].ty == b.col.sigs[i].ret)
+}
+
+# Whether any of the functions `fs` takes a receiver of type `ty` first.
+export fn any_takes(b: B, t: mut Types, fs: [int], ty: int) -> bool {
+    for i in fs {
+        if takes_receiver(b, t, i, ty, false) {
+            return true
+        }
+    }
+    false
+}
+
+# call.rs's `owning_modules`: the exported functions of every module
+# declaring a type named in `ty`; `[Route]` and `Route?` reach `Route`'s.
+fn owning(b: B, t: Types, ty: int) -> [{str: int}] {
+    mut out: [{str: int}] = []
+    mut stack = [ty]
+    while stack.count() > 0 {
+        x = stack.pop()
+        k = kind(t, x)
+        if k == KRecord or k == KSum {
+            if let m = b.c.type_methods.get(t.nodes[x].a) {
+                out.push(m)
+            }
+        } else if k == KHandle {
+            if let m = b.c.handle_methods.get(t.nodes[x].a) {
+                out.push(m)
+            }
+        } else if k == KArray or k == KOpt or k == KMap or k == KTuple {
+            stack.append(kids(t, x))
+        }
+    }
+    out
+}
+
+# The functions named `nm` that `ty`'s types' modules export, each
+# standing for the functions sharing its name.
+export fn owned_named(b: B, t: Types, ty: int, nm: str) -> [int] {
+    mut out: [int] = []
+    for m in owning(b, t, ty) {
+        if let i = m.get(nm) {
+            out.append(members(b, i))
+        }
+    }
+    out
+}
+
+# map.rs's `changeable`, in a function without lambdas: whether a method
+# may change the variable at the root of a place; reports why not.
+export fn changeable(b: mut B, t: Types, local: int, start: int, end: int, nm: str) -> bool {
+    l = b.locals[local]
+    if captured(b, local) {
+        b.locals[local].used = true
+        captured_err(b, local, start, end, l.name)
+        return false
+    }
+    if not l.mutable {
+        help = if l.kind == 0 then param_help(
+            t,
+            l.name,
+            l.ty
+        ) else "declare it with `mut {l.name} = …`"
+        report(b, start, end, "`{l.name}` is immutable, so `.{nm}()` can't change it", help)
+        return false
+    }
+    b.locals[local].used = true
+    true
+}
+
+# call.rs's `int_convert`: `x.to(T)` and `x.wrap(T)`.
+export fn int_convert(b: mut B, t: mut Types, r: int, nm: str, args: [int], start: int, end: int) -> int {
+    if args.count() != 1 or node(b, args[0]).kind != Name {
+        report(
+            b,
+            start,
+            end,
+            "`.{nm}()` takes the integer type to convert to",
+            "like `x.{nm}(i32)`"
+        )
+        return broken(b)
+    }
+    an = node(b, args[0])
+    tn = text(b, an.a, an.b)
+    mut c = b.c
+    target = type_named(c, t, tn, an.start, an.end)
+    b.c = c
+    if target == t_error() {
+        return broken(b)
+    }
+    if not is_integer(t, target) {
+        report(
+            b,
+            an.start,
+            an.end,
+            "`.{nm}()` converts to an integer type, not {name(t, target)}",
+            "for a float, use `.to_float()`"
+        )
+        return broken(b)
+    }
+    mk(b, XBuiltin, target, builtin(if nm == "to" then "IntTo" else "IntWrap"), 0, 0, 0, [r])
+}
+
+# region.rs's `uncopyable`: what in a value of type `ty` can't be copied,
+# or "". `seen` holds the declared types already visited. (Rust's other
+# case, the function values `defunc.rs` makes, never exists while
+# bodies are checked.)
+export fn uncopyable(b: B, t: Types, ty: int, seen: mut [int]) -> str {
+    k = kind(t, ty)
+    if k == KHandle {
+        return "a handle (`{name(t, ty)}`)"
+    }
+    if k == KFn {
+        return "a function value"
+    }
+    if k == KBlock {
+        return "an owned block, which has one owner: copy its elements with `memory.to_array(b)`"
+    }
+    if k == KArray or k == KOpt {
+        return uncopyable(b, t, kid(t, ty, 0), seen)
+    }
+    if k == KMap or k == KErrs or k == KTuple {
+        for x in kids(t, ty) {
+            what = uncopyable(b, t, x, seen)
+            if what != "" {
+                return what
+            }
+        }
+        return ""
+    }
+    if k == KRecord or k == KSum {
+        id = t.nodes[ty].a
+        if id in seen or id >= b.c.types.count() {
+            return ""
+        }
+        seen.push(id)
+        for v in b.c.types[id].variants {
+            for f in v.fields {
+                what = uncopyable(b, t, f.ty, seen)
+                if what != "" {
+                    return what
+                }
+            }
+        }
+    }
+    ""
+}
+
+# byte_order.rs's `bytes`: `[byte]` or `Block[byte]`.
+export fn bytes_type(t: Types, ty: int) -> bool = (kind(t, ty) == KArray or kind(t, ty) == KBlock) and kid(
+    t,
+    ty,
+    0
+) == t_fixed(3)
+
+# What to write for a big-endian format's record.
+fn byte_order_help(nm: str) -> str {
+    if nm.starts_with("push") {
+        return "write a big-endian format's fields one at a time: `data.{nm}(header.field)`"
+    }
+    if nm.starts_with("write") {
+        return "write a big-endian format's fields one at a time: `data.{nm}(at, header.field)`"
+    }
+    "read a big-endian format's fields one at a time: `data.{nm}(u32, at)`"
+}
+
+# byte_order.rs's `byte_value`: whether values of type `ty` can be read
+# and written with `nm`; reports what can, if not.
+export fn byte_value(b: mut B, t: Types, ty: int, nm: str, start: int, end: int) -> bool {
+    if has_error(t, ty) or scalar_size(t, ty) > 1 {
+        return true
+    }
+    tn = name(t, ty)
+    le = nm.ends_with("_le")
+    if kind(t, ty) == KRecord and layout_kind(b.c, t, ty) >= 0 {
+        if le {
+            return true
+        }
+        report(
+            b,
+            start,
+            end,
+            "a `{tn}`'s bytes are little-endian, so `.{nm}()` can't read or write it",
+            byte_order_help(nm)
+        )
+    } else if kind(t, ty) == KRecord {
+        report(
+            b,
+            start,
+            end,
+            "`{tn}` has no layout, so it has no bytes to read or write",
+            "add `layout(c)` or `layout(packed)` to `{tn}`"
+        )
+    } else if ty == t_fixed(3) or ty == t_fixed(0) {
+        report(
+            b,
+            start,
+            end,
+            "`.{nm}()` is for values of several bytes, not a `{tn}`",
+            "a single byte is `data[i]`"
+        )
+    } else {
+        report(
+            b,
+            start,
+            end,
+            "`.{nm}()` can't read or write a `{tn}`",
+            "it takes `i16`, `u16`, `i32`, `u32`, `int`, `u64`, `float` or a layout record"
+        )
+    }
+    false
+}
+
+# text.rs's `text_method`: a text method's operation, parameters and
+# result; ("", [], 0) for none. `invalid` is the prelude's `InvalidUtf8`,
+# which `[byte]`'s `to_str` fails with.
+export fn text_signature(t: mut Types, rty: int, nm: str, invalid: int) -> (str, [int], int) {
+    s = t_str()
+    i = t_int()
+    if kind(t, rty) == KArray and kid(t, rty, 0) == t_fixed(3) and nm == "to_str" {
+        return ("ToStr", [], fail_of(t, s, [invalid]))
+    }
+    if kind(t, rty) == KArray and kid(t, rty, 0) == s and nm == "join" {
+        return ("Join", [s], s)
+    }
+    if rty != s {
+        return ("", [], 0)
+    }
+    match nm {
+        "count" => ("Count", [], i)
+        "byte_count" => ("ByteCount", [], i)
+        "byte_at" => ("ByteAt", [i], t_fixed(3))
+        "find" => ("FindFrom", [s], opt_of(t, i))
+        "find_from" => ("FindFrom", [s, i], opt_of(t, i))
+        "find_last" => ("FindLast", [s], opt_of(t, i))
+        "contains" => ("Contains", [s], t_bool())
+        "starts_with" => ("StartsWith", [s], t_bool())
+        "ends_with" => ("EndsWith", [s], t_bool())
+        "strip_prefix" => ("StripPrefix", [s], opt_of(t, s))
+        "strip_suffix" => ("StripSuffix", [s], opt_of(t, s))
+        "split" => ("Split", [s], array_of(t, s))
+        "split_once" => ("SplitOnce", [s], opt_of(t, tuple_of(t, [s, s])))
+        "lines" => ("Lines", [], array_of(t, s))
+        "words" => ("Words", [], array_of(t, s))
+        "chars" => ("Chars", [], array_of(t, s))
+        "trim" => ("Trim", [], s)
+        "trim_start" => ("TrimStart", [], s)
+        "trim_end" => ("TrimEnd", [], s)
+        "lower" => ("Lower", [], s)
+        "upper" => ("Upper", [], s)
+        "ascii_lower" => ("AsciiLower", [], s)
+        "ascii_upper" => ("AsciiUpper", [], s)
+        "replace" => ("Replace", [s, s], s)
+        "repeat" => ("Repeat", [i], s)
+        "bytes" => ("Bytes", [], array_of(t, t_fixed(3)))
+        "to_int" => ("ToInt", [], opt_of(t, i))
+        "to_float" => ("ToFloat", [], opt_of(t, t_float()))
+        _ => ("", [], 0)
+    }
+}
+
+# call.rs's `simple_method`: a builtin taking no arguments, and its
+# result; ("", 0) for none.
+export fn simple_method(t: mut Types, rty: int, nm: str) -> (str, int) {
+    rk = kind(t, rty)
+    if rk == KBlock and nm == "count" {
+        return ("BlockCount", t_int())
+    }
+    if rk == KArray {
+        e = kid(t, rty, 0)
+        return match nm {
+            "count" => ("ArrCount", t_int())
+            "enumerate" => ("Enumerate", array_of(t, tuple_of(t, [t_int(), e])))
+            "sum" if e == t_int() => ("SumInt", t_int())
+            "sum" if e == t_float() => ("SumFloat", t_float())
+            _ => ("", 0)
+        }
+    }
+    if nm == "to_float" and is_integer(t, rty) {
+        return ("IntToFloat", t_float())
+    }
+    if rty == t_int() and nm == "abs" {
+        return ("IntAbs", t_int())
+    }
+    if nm == "wrapping_neg" and is_integer(t, rty) {
+        return ("Wrapping(Neg)", rty)
+    }
+    if rty != t_float() {
+        return ("", 0)
+    }
+    match nm {
+        "to_int" => ("FloatToInt", t_int())
+        "abs" => ("FloatAbs", t_float())
+        "sqrt" => ("Sqrt", t_float())
+        "trunc" => ("Trunc", t_float())
+        "ceil" => ("Ceil", t_float())
+        "floor" => ("Floor", t_float())
+        "round" => ("Round", t_float())
+        _ => ("", 0)
+    }
+}
+
+# map.rs's `map_help`: what a map has instead of a method named `nm`.
+fn map_help(nm: str) -> str = match nm {
+    "has" | "has_key" | "contains_key" | "includes" | "in" => "use `.contains(k)`"
+    "len" | "length" | "size" => "use `.count()`"
+    "insert" | "set" | "put" | "add" => "insert with `m[k] = v`"
+    "delete" | "del" | "erase" | "pop" | "discard" => "use `.remove(k)`, which gives the value if it was there"
+    "items" | "entries" | "iter" => "use `.pairs()`"
+    "get_or" | "get_or_default" | "getOrDefault" => "use `m.get(k) catch fallback`"
+    _ => ""
+}
+
+# The help of call.rs's "has no method" error.
+export fn no_method_help(b: B, t: mut Types, rty: int, nm: str) -> str {
+    mut methods = methods_of(t, rty)
+    # Functions that work as methods: the type's module's, and those
+    # visible here; not generic ones that take any type first.
+    mut tables = owning(b, t, rty)
+    tables.push(b.c.fn_index)
+    mut extra: [str] = []
+    for table in tables {
+        for (fname, i) in table {
+            sig = b.col.sigs[i]
+            any_first = sig.params.count() > 0 and kind(t, sig.params[0].ty) == KParam
+            if not fname.starts_with("__default_") and takes_receiver(
+                b,
+                t,
+                i,
+                rty,
+                true
+            ) and not any_first and fname not in extra {
+                extra.push(fname)
+            }
+        }
+    }
+    methods.append(extra.sort_by(x => x))
+    rk = kind(t, rty)
+    mut on_flat = false
+    if rk == KArray and kind(t, kid(t, rty, 0)) == KArray {
+        inner = kid(t, rty, 0)
+        idx = b.c.fn_index.get(nm) catch -1
+        mut named = if idx >= 0 then members(b, idx) else []
+        named.append(owned_named(b, t, inner, nm))
+        on_flat = methods_of(t, inner).contains(nm) or any_takes(b, t, named, inner)
+    }
+    s = rty == t_str()
+    if on_flat {
+        return "`.{nm}` takes one array: join these first, `.flatten().{nm}(…)`"
+    }
+    if rk == KMap and map_help(nm) != "" {
+        return map_help(nm)
+    }
+    match nm {
+        "len" | "length" | "size" => return "use `.count()`"
+        "concat" | "extend" | "push_all" if rk == KArray => return "use `.append(xs)`"
+        "append" | "push_back" | "add" | "concat" => return "use `.push(x)`"
+        "substring" | "substr" | "slice" if s => return "use a slice: `s[a..b]`"
+        "strip" | "trimmed" if s => return "use `.trim()`"
+        "index_of" | "indexOf" | "index" | "position" if s => return "use `.find(x)`, which gives an `int?`"
+        "last_index_of" | "lastIndexOf" | "rfind" if s => return "use `.find_last(x)`"
+        "replace_first" | "replaceFirst" | "replace_all" | "replaceAll" if s => return "`.replace(old, new)` replaces every occurrence"
+        "to_lower" | "toLowerCase" | "lowercase" if s => return "use `.lower()`"
+        "to_upper" | "toUpperCase" | "uppercase" if s => return "use `.upper()`"
+        "to_ascii_lowercase" | "ascii_lowercase" if s => return "use `.ascii_lower()`"
+        "to_ascii_uppercase" | "ascii_uppercase" if s => return "use `.ascii_upper()`"
+        "startsWith" | "starts" if s => return "use `.starts_with(x)`"
+        "endsWith" | "ends" if s => return "use `.ends_with(x)`"
+        "split_whitespace" | "splitWhitespace" if s => return "use `.words()`"
+        "join" if s => return "join is on the parts: `parts.join(sep)`"
+        "char_at" | "charAt" | "byte" if s => return "for a byte, use `.byte_at(i)`"
+        "byte_len" | "byteLength" | "byte_size" if s => return "use `.byte_count()`"
+        "to_string" | "toString" | "to_str" | "str" => return "use interpolation: \"{{x}}\""
+        "to_i" | "int" => return "use `.to_int()`"
+        "to_f" | "float" => return "use `.to_float()`"
+        "sqrt" if rty == t_int() => return "convert first: `x.to_float().sqrt()`"
+        "push" | "pop" => return "these work on `mut` arrays; `push` also on `mut` strings"
+        _ => {}
+    }
+    match near_match(nm, methods) {
+        none => if methods.count() == 0 then "" else "{name(t, rty)} has: {methods.map(m => ".{m}()").join(", ")}"
+        m => "did you mean `.{m}()`?"
+    }
+}

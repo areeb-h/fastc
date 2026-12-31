@@ -1,0 +1,480 @@
+# Tuple and record destructuring assignment validation.
+
+import check.resolve.{missing_bounds}
+import check.sealed.{gives_up, instead}
+import check.state.{C}
+import check.types.{TK, Types, b_log, b_show, has_error, kid, kids, kind, lacks, name, t_bool, t_str, t_unit}
+import syntax.ast.{N}
+import check.decimals.{fit}
+import check.hir.{B, HK, child, declare, declare_broken, hidden, kid_of, leaf, lookup, mk, node, report, set_target, stmt_node, string, text, ty_of}
+import check.log_checks.{check_panic_holes, printable}
+import check.patterns.{declare_as_error, fields_of_tag, misplaced, named_field, pattern_binds, positional, positional_ok, record_tag}
+import check.unpack.{refutable_variant, unpack_help}
+
+# One target, resolved in phase 1.
+export type Target = TgWild
+    | TgNew(nm: str, start: int, end: int)
+    | TgLocal(local: int, ty: int)
+    | TgPlace(at: int, ty: int)
+    | TgTuple(items: [Target], start: int, end: int)
+    | TgRecord(at: int)
+    | TgBroken
+
+# The value each target receives, from phase 2.
+export type Part = PartValue(v: int, start: int, end: int)
+    | PartTuple(items: [Part])
+
+# Moves a step's operand into a temporary, so it is evaluated in phase 1.
+export fn hold(b: mut B, step: int, stmts: mut [int], ln: int) {
+    slot = b.nodes[step].first
+    x = b.hkids[slot]
+    # A local is held too: the statement may assign it before the store.
+    if b.nodes[x].kind == XInt {
+        return
+    }
+    xt = b.nodes[x].ty
+    held = hidden(b, "operand", xt)
+    stmts.push(stmt_node(b, SLet, held, 0, ln, [x]))
+    b.hkids[slot] = leaf(b, XLocal, xt, held)
+}
+
+export fn name_target(b: mut B, t: Types, nm: str, start: int, end: int, seen: mut [str]) -> Target {
+    if nm in seen {
+        report(
+            b,
+            start,
+            end,
+            "`{nm}` is assigned twice in one statement",
+            "each name appears once on the left"
+        )
+        return TgBroken
+    }
+    seen.push(nm)
+    resolve_name(b, t, nm, start, end)
+}
+
+# A name on the left: new, or an existing variable it assigns.
+fn resolve_name(b: mut B, t: Types, nm: str, start: int, end: int) -> Target {
+    if lookup(b, nm) < 0 {
+        return TgNew(nm: nm, start: start, end: end)
+    }
+    local = set_target(b, t, nm, start, end)
+    if local < 0 then TgBroken else TgLocal(local: local, ty: b.locals[local].ty)
+}
+
+# A target inside a record pattern, in phase 3: its names were claimed
+# in phase 1, and it holds no places.
+fn sub_target(b: mut B, t: Types, id: int) -> Target {
+    n = node(b, id)
+    match n.kind {
+        PWild => TgWild
+        PBind => {
+            nm = text(b, n.a, n.b)
+            resolve_name(b, t, nm, n.start, n.end)
+        }
+        PTuple => {
+            mut items: [Target] = []
+            for i in 0..n.count {
+                items.push(sub_target(b, t, child(b, id, i)))
+            }
+            TgTuple(items: items, start: n.start, end: n.end)
+        }
+        PVariant => TgRecord(at: id)
+        _ => {
+            report(b, n.start, n.end, "this pattern might not match", unpack_help())
+            declare_as_error(b, id)
+            TgBroken
+        }
+    }
+}
+
+export fn target_items(target: Target) -> [Target]? = match target {
+    TgTuple(items:) => items
+    _ => none
+}
+
+# Phase 3: each target takes its part, left to right. False when an
+# error was reported.
+export fn assign_parts(
+    b: mut B,
+    t: mut Types,
+    target: Target,
+    part: Part?,
+    stmts: mut [int],
+    ln: int
+) -> bool {
+    mut p = PartTuple(items: [])
+    if let given = part {
+        p = given
+    } else {
+        declare_target_broken(b, target)
+        return false
+    }
+    match target {
+        TgBroken => false
+        TgWild => true
+        TgTuple(items:, start:, end:) => match p {
+            PartTuple(items: ps) => {
+                mut ok = true
+                for i in 0..items.count() {
+                    ok = assign_parts(b, t, items[i], ps[i], stmts, ln) and ok
+                }
+                ok
+            }
+            PartValue(v:, start: at_start, end: at_end) => {
+                vty = ty_of(b, v)
+                if kind(t, vty) == KTuple and t.nodes[vty].count == items.count() {
+                    mut ok = true
+                    for i in 0..items.count() {
+                        fv = mk(b, XField, kid(t, vty, i), i, 0, 0, 0, [v])
+                        ok = assign_parts(
+                            b,
+                            t,
+                            items[i],
+                            PartValue(v: fv, start: at_start, end: at_end),
+                            stmts,
+                            ln
+                        ) and ok
+                    }
+                    return ok
+                }
+                if not has_error(t, vty) {
+                    report(
+                        b,
+                        start,
+                        end,
+                        "a tuple of {items.count()} can't match {name(t, vty)}",
+                        ""
+                    )
+                }
+                for it in items {
+                    declare_target_broken(b, it)
+                }
+                false
+            }
+        }
+        TgRecord(at:) => assign_record(b, t, target, at, part_value(p), stmts, ln)
+        TgNew(nm:, start:, end:) => {
+            pv = part_value(p)
+            local = declare(b, nm, start, end, ty_of(b, pv.0), 1, false)
+            stmts.push(stmt_node(b, SLet, local, 0, ln, [pv.0]))
+            true
+        }
+        TgLocal(local:, ty:) => {
+            pv = part_value(p)
+            ctx = "`{b.locals[local].name}` holds {name(t, ty)}"
+            v = fit(b, t, pv.0, ty, pv.1, pv.2, ctx)
+            stmts.push(stmt_node(b, SAssign, local, 0, ln, [v]))
+            true
+        }
+        TgPlace(at:, ty:) => {
+            pv = part_value(p)
+            ctx = "the target holds {name(t, ty)}"
+            v = fit(b, t, pv.0, ty, pv.1, pv.2, ctx)
+            stmts.push(stmt_node(b, SPlaceSet, 0, 0, ln, [at, v]))
+            true
+        }
+    }
+}
+
+# Phase 3 for a record pattern `at`: each entry's target takes its field
+# of the value `pv`.
+fn assign_record(
+    b: mut B,
+    t: mut Types,
+    target: Target,
+    at: int,
+    pv: (int, int, int),
+    stmts: mut [int],
+    ln: int
+) -> bool {
+    vty = ty_of(b, pv.0)
+    if has_error(t, vty) or refutable_variant(b, t, at, vty) {
+        declare_target_broken(b, target)
+        return false
+    }
+    tag = record_tag(b, t, at, vty)
+    if tag < 0 {
+        return false
+    }
+    p = node(b, at)
+    nm = text(b, p.a, p.b)
+    tid = t.nodes[vty].a
+    fields = fields_of_tag(b, t, vty, tag)
+    mut ok = true
+    if positional(b, at) {
+        if not positional_ok(b, at, nm, fields) {
+            return false
+        }
+        for i in 0..p.count {
+            sub_id = child(b, child(b, at, i), 0)
+            misplaced(b, sub_id, nm, i, fields)
+            tg = sub_target(b, t, sub_id)
+            fv = mk(b, XField, fields[i].ty, i, 0, 0, 0, [pv.0])
+            ok = assign_parts(b, t, tg, PartValue(v: fv, start: pv.1, end: pv.2), stmts, ln) and ok
+        }
+        return ok
+    }
+    mut done: [int] = []
+    for i in 0..p.count {
+        fi = named_field(b, at, i, nm, tid, tag, fields, done)
+        if fi < 0 {
+            continue
+        }
+        f = node(b, child(b, at, i))
+        sub_id = child(b, child(b, at, i), 0)
+        fname = text(b, f.start, f.end)
+        tg = if node(
+            b,
+            sub_id
+        ).kind == Missing then resolve_name(
+            b,
+            t,
+            fname,
+            f.start,
+            f.end
+        ) else sub_target(b, t, sub_id)
+        fv = mk(b, XField, fields[fi].ty, fi, 0, 0, 0, [pv.0])
+        ok = assign_parts(b, t, tg, PartValue(v: fv, start: pv.1, end: pv.2), stmts, ln) and ok
+        done.push(fi)
+    }
+    ok
+}
+
+# `parts` splits a written-out tuple only for a tuple target.
+fn part_value(p: Part) -> (int, int, int) = match p {
+    PartValue(v:, start:, end:) => (v, start, end)
+    PartTuple => (-1, 0, 0)
+}
+
+# New names in a target whose value had an error: declared, so their
+# uses don't report "not defined" too.
+fn declare_target_broken(b: mut B, target: Target) {
+    match target {
+        TgNew(nm:, start:, end:) => {
+            if lookup(b, nm) < 0 {
+                declare_broken(b, nm, start, end)
+            }
+        }
+        TgTuple(items:) => {
+            for it in items {
+                declare_target_broken(b, it)
+            }
+        }
+        TgRecord(at:) => {
+            mut names: [(str, int, int)] = []
+            pattern_binds(b, at, names)
+            for (nm, start, end) in names {
+                declare_target_broken(b, TgNew(nm: nm, start: start, end: end))
+            }
+        }
+        _ => {}
+    }
+}
+
+# `panic` of an `assert … fails` report: the message, `what`, and the
+# value shown.
+export fn fails_report(
+    b: mut B,
+    t: mut Types,
+    message: int,
+    said: int,
+    what: str,
+    shown: int,
+    ln: int
+) -> int {
+    mut pieces: [int] = []
+    if said >= 0 {
+        mn = node(b, message)
+        printable(b, t, said, mn.start, mn.end)
+        if not has_error(t, ty_of(b, said)) {
+            check_panic_holes(b, t, message, said)
+        }
+        pieces.push(mk(b, PHole, 0, -1, -1, 0, 0, [said]))
+        gap = string(b, "\n  ")
+        pieces.push(leaf(b, PLit, 0, gap))
+    }
+    entry = string(b, what)
+    pieces.push(leaf(b, PLit, 0, entry))
+    pieces.push(mk(b, PHole, 0, -1, -1, 0, 0, [shown]))
+    report_text = mk(b, XInterp, t_str(), 0, 0, 0, 0, pieces)
+    stops = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [report_text])
+    stmt_node(b, SExpr, 0, 0, ln, [stops])
+}
+
+# expr.rs's `unshown`: whether a report names a value of type `ty` by its
+# type rather than writing it out.
+fn unshown(b: B, t: mut Types, ty: int) -> bool = lacks(t, ty, b_show()) or gives_up(
+    b.c,
+    t,
+    ty,
+    b_show()
+) >= 0 or missing_bounds(b.c, t, ty, b_log()) != 0
+
+# What a report says of a value of type `ty` that it can't show.
+fn unseen(
+    b: B,
+    t: mut Types,
+    ty: int,
+    secret: bool
+) -> str = if secret and not unshown(
+    b,
+    t,
+    ty
+) then "a value of type {name(t, ty)}, made from a secret, which can't be shown" else "a value of type {name(t, ty)}, which can't be shown"
+
+# expr.rs's `shown`: what an `assert … fails` report shows, as a `str`:
+# the value, `nothing`, or the name of a type that can't be shown.
+export fn shown_value(b: mut B, t: mut Types, v: int, must_fail: bool, ln: int) -> int {
+    vt = ty_of(b, v)
+    # The error of a call given a secret may hold it: its type is named.
+    secret = b.fails_secret and not must_fail
+    hide = secret or unshown(b, t, vt)
+    if kind(t, vt) == KErrs and hide {
+        # One of several errors: each is shown, or named by its type, on
+        # its own.
+        members = kids(t, vt)
+        mut parts = [v]
+        for k in 0..members.count() {
+            id = declare(b, "_shown", 0, 0, members[k], 3, false)
+            b.locals[id].used = true
+            mut body = -1
+            if secret or unshown(b, t, members[k]) {
+                words = unseen(b, t, members[k], secret)
+                entry = string(b, words)
+                body = leaf(b, XStr, t_str(), entry)
+            } else {
+                held = leaf(b, XLocal, members[k], id)
+                hole = mk(b, PHole, 0, -1, -1, 0, 0, [held])
+                body = mk(b, XInterp, t_str(), 0, 0, 0, 0, [hole])
+            }
+            bind = leaf(b, PtBind, 0, id)
+            member = mk(b, PtMember, 0, k, 0, 0, 0, [bind])
+            parts.push(mk(b, XArm, 0, 0, 0, 0, 0, [member, body]))
+        }
+        return mk(b, XMatch, t_str(), 0, 0, 0, 0, parts)
+    }
+    mut instead = ""
+    if vt == t_unit() {
+        instead = "nothing"
+    } else if hide {
+        instead = unseen(b, t, vt, secret)
+    } else if must_fail and touches_secret(b, t, v) {
+        instead = "a secret value, which can't be shown"
+    } else {
+        hole = mk(b, PHole, 0, -1, -1, 0, 0, [v])
+        return mk(b, XInterp, t_str(), 0, 0, 0, 0, [hole])
+    }
+    # Evaluated for its effects, then the text.
+    truth = leaf(b, XBool, t_bool(), 1)
+    effects = stmt_node(b, SExpr, 0, 0, ln, [v])
+    first = mk(b, XBlock, 0, ln, 0, 0, 0, [effects])
+    entry = string(b, instead)
+    words = leaf(b, XStr, t_str(), entry)
+    any = b.wild
+    arm = mk(b, XArm, 0, 0, 2, 0, 0, [any, first, words])
+    mk(b, XMatch, t_str(), 0, 0, 0, 0, [truth, arm])
+}
+
+# Whether part `i` of an `assert`'s report is a side of its comparison.
+export fn is_side(
+    parts: [(str, int)],
+    i: int
+) -> bool = i > 0 and parts[i - 1].1 < 0 and (parts[i - 1].0 == "\n  left:  " or parts[i - 1].0 == "\n  right: ")
+
+# log.rs's `assert_touches_secret`: whether `v`, or the side it names,
+# reads a value holding a `Secret`.
+export fn touches_secret(b: B, t: Types, v: int) -> bool {
+    if has_error(t, ty_of(b, v)) {
+        return false
+    }
+    mut work = [v]
+    n = b.nodes[v]
+    if n.kind == XLocal {
+        for (local, _, value) in b.asserted {
+            if local == n.a {
+                work = [value]
+                break
+            }
+        }
+    }
+    while work.count() > 0 {
+        x = b.nodes[work[work.count() - 1]]
+        work.truncate(work.count() - 1)
+        # A format's `ty` is a flag.
+        if x.kind != PHole and is_secret(b.c, t, x.ty) {
+            return true
+        }
+        for i in 0..x.count {
+            work.push(kid_of(b, x, i))
+        }
+    }
+    false
+}
+
+# hir.rs's `is_secret`: a value of type `ty` holds a `Secret`.
+fn is_secret(c: C, t: Types, ty: int) -> bool = match kind(t, ty) {
+    KRecord | KSum => {
+        id = t.nodes[ty].a
+        (id < c.type_secret.count() and c.type_secret[id]) or kids(
+            t,
+            ty
+        ).any(x => is_secret(c, t, x))
+    }
+    KOpt | KErrs | KTuple | KFail => kids(t, ty).any(x => is_secret(c, t, x))
+    _ => false
+}
+
+# The name a node is checked as (`renamed`), or "".
+export fn renamed_as(b: B, id: int) -> str {
+    for (node_id, nm) in b.renamed {
+        if node_id == id {
+            return nm
+        }
+    }
+    ""
+}
+
+# stmt.rs's `block_returns`: every path ends in `return` or `fail`.
+export fn block_returns(b: B, id: int) -> bool {
+    n = node(b, id)
+    if n.count == 0 {
+        return false
+    }
+    last = child(b, id, n.count - 1)
+    stmt_returns(b, last)
+}
+
+export fn stmt_returns(b: B, s: int) -> bool {
+    l = node(b, s)
+    match l.kind {
+        Return | Fail => true
+        Region => block_returns(b, child(b, s, 0))
+        IfLet => node(
+            b,
+            child(b, s, 2)
+        ).kind != Missing and block_returns(b, child(b, s, 1)) and block_returns(b, child(b, s, 2))
+        Do => {
+            e = child(b, s, 0)
+            if node(b, e).kind != Match {
+                return false
+            }
+            for i in 1..node(b, e).count {
+                body = child(b, child(b, e, i), 2)
+                if node(b, body).kind != Block or not block_returns(b, body) {
+                    return false
+                }
+            }
+            true
+        }
+        If => {
+            e = child(b, s, 2)
+            k = node(b, e).kind
+            if k == Missing or not block_returns(b, child(b, s, 1)) {
+                return false
+            }
+            if k == Block then block_returns(b, e) else stmt_returns(b, e)
+        }
+        _ => false
+    }
+}

@@ -1,0 +1,387 @@
+# Decimal literal/operator helpers and general type-fit checking.
+
+import check.number.{Exact, dec_holds, exact, fitted, float_text, float_value, negated, scaled, smallest, u64_text, unread_decimal}
+import check.types.{Dec, TK, Types, dec_max, dec_name, dec_of, dec_whole, decimal_of, has_error, kid, kind, name, t_fixed, t_float, t_int, t_str, t_unit}
+import syntax.ast.{N}
+import check.hir.{B, HK, NamedArg, broken, builtin, child, is_integer, leaf, literal_help, mk, node, op_text, report, secret_help, string, text, ty_of}
+
+# expr.rs's `conversion_help`.
+export fn conversion_help(t: Types, found: int, expected: int) -> str {
+    exact = decimal_help(t, found, expected)
+    if exact != "" {
+        return exact
+    }
+    if kind(t, found) == KOpt and kid(t, found, 0) == expected {
+        return "it may be `none`: use `?`, `catch`, `if let` or `match`"
+    }
+    if found == t_int() and expected == t_float() {
+        return "convert with `.to_float()`"
+    }
+    if is_integer(t, found) and is_integer(t, expected) {
+        return "convert with `.to({name(t, expected)})`"
+    }
+    if found == t_float() and expected == t_int() {
+        return "convert with `.to_int()` (it truncates)"
+    }
+    if expected == t_str() and found != t_unit() {
+        return "use interpolation: \"{{x}}\""
+    }
+    ""
+}
+
+export fn expect_ty(b: mut B, t: Types, found: int, expected: int, start: int, end: int, ctx: str) {
+    if found == expected or has_error(t, found) or has_error(t, expected) {
+        return
+    }
+    mut help = literal_help(b, t, found, expected)
+    if help == "" {
+        help = secret_help(b, t, found, expected)
+    }
+    if help == "" {
+        help = conversion_help(t, found, expected)
+    }
+    report(b, start, end, "expected {name(t, expected)}, found {name(t, found)} ({ctx})", help)
+}
+
+# fail.rs's `fit`: `v` where a `want` is expected.
+export fn fit(b: mut B, t: mut Types, v0: int, want: int, start: int, end: int, ctx: str) -> int {
+    v = decimal_fit(b, t, v0, decimal_wanted(t, want))
+    vt = ty_of(b, v)
+    if kind(t, want) == KOpt and vt == kid(t, want, 0) {
+        return mk(b, XSome, want, 0, 0, 0, 0, [v])
+    }
+    if is_integer(t, want) and b.nodes[v].kind == XArith and b.nodes[v].a == 3 {
+        report(
+            b,
+            start,
+            end,
+            "expected {name(t, want)}, found float ({ctx}): `/` always gives a float",
+            "for integer division, use `//` (ADR 0009)"
+        )
+        return v
+    }
+    if want == t_str() and vt == t_fixed(3) and b.nodes[v].kind == XInt {
+        report(
+            b,
+            start,
+            end,
+            "expected str, found byte ({ctx})",
+            "single quotes make a byte; a string uses double quotes: \"a\""
+        )
+        return v
+    }
+    expect_ty(b, t, vt, want, start, end, ctx)
+    v
+}
+
+export fn exact_of(b: B, id: int) -> Exact {
+    n = node(b, id)
+    exact(text(b, n.start, n.end))
+}
+
+# The decimal type holding every value of integer type `ty`; digits 0 for
+# another type.
+export fn of_integer(t: Types, ty: int) -> Dec {
+    if ty == t_int() {
+        return Dec(digits: 19, scale: 0)
+    }
+    if kind(t, ty) != KFixed {
+        return Dec(digits: 0, scale: 0)
+    }
+    Dec(digits: [3, 5, 10, 3, 5, 10, 20][t.nodes[ty].a], scale: 0)
+}
+
+# The type holding every value of `a` and of `b`, with room for `carry`
+# more digits.
+fn dec_joined(a: Dec, b: Dec, carry: int) -> Dec {
+    scale = a.scale.max(b.scale)
+    Dec(digits: dec_whole(a).max(dec_whole(b)) + scale + carry, scale: scale)
+}
+
+# The decimal type a literal here is read as (`wants`): the one expected,
+# or the one an optional expected holds; -1 for neither.
+export fn decimal_wanted(t: Types, expected: int) -> int {
+    if expected < 0 {
+        return -1
+    }
+    if kind(t, expected) == KDecimal {
+        return expected
+    }
+    if kind(t, expected) == KOpt and kind(t, kid(t, expected, 0)) == KDecimal {
+        return kid(t, expected, 0)
+    }
+    -1
+}
+
+export fn decimal_op(
+    b: mut B,
+    op: str,
+    args: [int],
+    ty: int
+) -> int = mk(b, XBuiltin, ty, builtin("Decimal({op})"), 0, 0, 0, args)
+
+export fn decimal_leaf(b: mut B, ty: int, units: str) -> int {
+    entry = string(b, units)
+    leaf(b, XDecimal, ty, entry)
+}
+
+# `v`, a decimal or an integer, in a type that holds every value of its
+# own.
+export fn widen(b: mut B, t: mut Types, v: int, to: Dec) -> int {
+    ty = decimal_of(t, to)
+    vt = ty_of(b, v)
+    if vt == ty {
+        return v
+    }
+    if b.nodes[v].kind == XDecimal {
+        units = b.strs[b.nodes[v].a]
+        return decimal_leaf(b, ty, scaled(units, to.scale - dec_of(t, vt).scale))
+    }
+    decimal_op(b, "Widen", [v], ty)
+}
+
+# decimal.rs's `exact`: a literal as a decimal, in the type `want` or
+# (-1) the smallest that holds what is written.
+export fn exact_literal(
+    b: mut B,
+    t: mut Types,
+    units: str,
+    scale: int,
+    want: int,
+    start: int,
+    end: int
+) -> int {
+    if want < 0 {
+        own = smallest(units, scale)
+        return decimal_leaf(b, decimal_of(t, own), units)
+    }
+    match fitted(units, scale, dec_of(t, want)) {
+        Units(text) => decimal_leaf(b, want, text)
+        Unfit(message, help) => {
+            report(b, start, end, message, help)
+            broken(b)
+        }
+    }
+}
+
+# decimal.rs's `point_literal`: node `id`, a number written with a point
+# or a `d`, negated when `neg`.
+export fn point_literal(
+    b: mut B,
+    t: mut Types,
+    id: int,
+    neg: bool,
+    want: int,
+    start: int,
+    end: int
+) -> int {
+    x = exact_of(b, id)
+    if not x.suffix and want < 0 {
+        n = node(b, id)
+        bits_text = float_text(float_value(b.src[n.start..n.end]))
+        entry = string(b, bits_text)
+        return leaf(b, XFloat, t_float(), entry)
+    }
+    if x.units == "" {
+        # With a `d`, the lexer said so.
+        if not x.suffix {
+            too_many_digits(b, start, end)
+        }
+        return broken(b)
+    }
+    exact_literal(b, t, if neg then negated(x.units) else x.units, x.scale, want, start, end)
+}
+
+fn too_many_digits(b: mut B, start: int, end: int) {
+    (message, help) = unread_decimal()
+    report(b, start, end, message, help)
+}
+
+# A literal with a point or a `d`, or one negated.
+export fn is_point(b: B, id: int) -> bool {
+    n = node(b, id)
+    n.kind == FloatLit or (n.kind == Unary and n.value == 19 and node(b, child(b, id, 0)).kind == FloatLit)
+}
+
+# decimal.rs's `literal_beside`: number literal `id`, with or without a
+# minus, beside a decimal: the smallest decimal that holds it; -1 when it
+# isn't one.
+export fn literal_beside(b: mut B, t: mut Types, id: int) -> int {
+    n = node(b, id)
+    neg = n.kind == Unary and n.value == 19
+    inner = if neg then child(b, id, 0) else id
+    k = node(b, inner)
+    if k.kind == IntLit {
+        return exact_literal(b, t, u64_text(neg, k.value), 0, -1, n.start, n.end)
+    }
+    if k.kind != FloatLit {
+        return -1
+    }
+    x = exact_of(b, inner)
+    if x.units == "" {
+        too_many_digits(b, n.start, n.end)
+        return broken(b)
+    }
+    exact_literal(b, t, if neg then negated(x.units) else x.units, x.scale, -1, n.start, n.end)
+}
+
+# decimal.rs's `decimal_fit`: `v` where decimal type `want` (or -1) is
+# expected, widened when every value of its type fits.
+fn decimal_fit(b: mut B, t: mut Types, v: int, want: int) -> int {
+    vt = ty_of(b, v)
+    if want < 0 or kind(t, vt) != KDecimal or not dec_holds(dec_of(t, want), dec_of(t, vt)) {
+        return v
+    }
+    widen(b, t, v, dec_of(t, want))
+}
+
+# Whether a result type has a representation (`within`); reports why not.
+export fn within(b: mut B, d: Dec, what: str, start: int, end: int) -> bool {
+    if d.digits <= dec_max() {
+        return true
+    }
+    report(
+        b,
+        start,
+        end,
+        "{what} would need {dec_name(d)}, and a decimal holds {dec_max()} digits",
+        "narrow a side first: `.fit(18, 2)` checks that a value fits, and `.round(scale: 2, mode: HalfEven)` drops digits"
+    )
+    false
+}
+
+# One side of `a op b`: the decimal type that holds it, digits 0 for none.
+fn decimal_side(b: B, t: Types, v: int) -> Dec {
+    n = b.nodes[v]
+    if kind(t, n.ty) == KDecimal {
+        return dec_of(t, n.ty)
+    }
+    # A constant's digits; a variable's are those of its type.
+    if n.kind == XInt and is_integer(t, n.ty) and n.ty != t_fixed(6) {
+        return smallest("{n.a}", 0)
+    }
+    of_integer(t, n.ty)
+}
+
+# decimal.rs's `decimal_binary`: `a op b` where either is a decimal.
+export fn decimal_binary(b: mut B, t: mut Types, op: int, x: int, y: int, start: int, end: int) -> int {
+    sym = op_text(op)
+    (xt, yt) = (ty_of(b, x), ty_of(b, y))
+    if op == 3 {
+        report(
+            b,
+            start,
+            end,
+            "`/` on decimals must say how to round",
+            "write `a.div(b, scale: 2, mode: HalfEven)`"
+        )
+        return broken(b)
+    }
+    if op > 3 {
+        report(b, start, end, "`{sym}` doesn't work on {name(t, xt)} and {name(t, yt)}", "")
+        return broken(b)
+    }
+    (dx, dy) = (decimal_side(b, t, x), decimal_side(b, t, y))
+    if dx.digits == 0 or dy.digits == 0 {
+        other = if kind(t, xt) == KDecimal then yt else xt
+        mut help = ""
+        if other == t_float() {
+            help = "a float isn't exact, so it never becomes a decimal by itself: write an exact literal, like `0.08d`"
+        } else if kind(t, other) == KOpt {
+            help = "it may be `none`: use `?`, `catch`, `if let` or `match`"
+        }
+        report(b, start, end, "can't mix {name(t, xt)} and {name(t, yt)} in `{sym}`", help)
+        return broken(b)
+    }
+    if op == 2 {
+        d = Dec(digits: dx.digits + dy.digits, scale: dx.scale + dy.scale)
+        if not within(b, d, "this product", start, end) {
+            return broken(b)
+        }
+        return decimal_op(b, "Mul", [x, y], decimal_of(t, d))
+    }
+    d = dec_joined(dx, dy, 1)
+    if not within(b, d, if op == 0 then "this sum" else "this difference", start, end) {
+        return broken(b)
+    }
+    wx = widen(b, t, x, d)
+    wy = widen(b, t, y, d)
+    decimal_op(b, if op == 0 then "Add" else "Sub", [wx, wy], decimal_of(t, d))
+}
+
+# decimal.rs's `decimals_compared`: a comparison's sides when one is a
+# decimal and the other a decimal or an integer, both in the type that
+# holds them; others as they are.
+export fn decimals_compared(b: mut B, t: mut Types, x: int, y: int, start: int, end: int) -> (int, int) {
+    (xt, yt) = (ty_of(b, x), ty_of(b, y))
+    (xd, yd) = (kind(t, xt) == KDecimal, kind(t, yt) == KDecimal)
+    if xt == yt or not (xd or yd) {
+        return (x, y)
+    }
+    dx = if xd then dec_of(t, xt) else of_integer(t, xt)
+    dy = if yd then dec_of(t, yt) else of_integer(t, yt)
+    if dx.digits == 0 or dy.digits == 0 {
+        return (x, y)
+    }
+    d = dec_joined(dx, dy, 0)
+    if not within(b, d, "comparing these", start, end) {
+        e = broken(b)
+        return (e, e)
+    }
+    wx = widen(b, t, x, d)
+    (wx, widen(b, t, y, d))
+}
+
+export fn decimal_neg(b: mut B, v: int) -> int {
+    n = b.nodes[v]
+    if n.kind == XDecimal {
+        units = negated(b.strs[n.a])
+        return decimal_leaf(b, n.ty, units)
+    }
+    decimal_op(b, "Neg", [v], n.ty)
+}
+
+export fn rounding_modes() -> [str] = ["HalfEven", "HalfUp", "HalfDown", "Up", "Down", "Ceiling", "Floor"]
+
+# Arguments given to a method that takes none; the call goes on without
+# them.
+export fn no_arguments(b: mut B, args: [NamedArg], nm: str, start: int, end: int) {
+    if args.count() > 0 {
+        report(b, start, end, "`.{nm}()` takes no arguments", "")
+    }
+}
+
+# decimal.rs's `decimal_help`: for a decimal where another type is wanted,
+# or the other way; "" for other types.
+fn decimal_help(t: Types, found: int, expected: int) -> str {
+    (fk, ek) = (kind(t, found), kind(t, expected))
+    if fk == KDecimal and ek == KDecimal {
+        (x, y) = (dec_of(t, found), dec_of(t, expected))
+        if x.scale > y.scale {
+            then_fit = if dec_whole(x) + 1 > dec_whole(y) then ", then `.fit({y.digits}, {y.scale})`" else ""
+            return "it has more digits after the point: round it, `.round(scale: {y.scale}, mode: HalfEven)`{then_fit}"
+        }
+        return "it may have too many digits: `.fit({y.digits}, {y.scale})` checks"
+    }
+    if fk == KDecimal {
+        if ek == KFloat {
+            return "convert with `.to_float()`, which isn't exact"
+        }
+        return if is_integer(
+            t,
+            expected
+        ) then "round it to a scale of 0 and take `.units()`" else ""
+    }
+    if ek != KDecimal {
+        return ""
+    }
+    if fk == KFloat {
+        return "a float isn't exact, so it never becomes a decimal by itself: write exact literals, like `0.08d`"
+    }
+    if is_integer(t, found) or found == t_str() {
+        y = dec_of(t, expected)
+        fits = if found == t_str() then ", which gives none when it doesn't fit" else ""
+        return "convert with `.to_decimal({y.digits}, {y.scale})`{fits}"
+    }
+    ""
+}

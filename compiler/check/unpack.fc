@@ -1,0 +1,273 @@
+# Destructuring `let`-unpacking validation and binding lowering.
+
+import check.types.{TK, Types, has_error, kid, kind, name, t_int}
+import syntax.ast.{N}
+import check.construct.{pattern_ctor}
+import check.hir.{B, HK, child, declare, leaf, lookup, mk, node, report, stmt_node, text}
+import check.patterns.{declare_as_error, fields_of_tag, misplaced, named_field, positional, positional_ok, record_tag}
+
+# The first name a pattern binds twice: its node, or -1.
+export fn twice(b: B, id: int, seen: mut [str]) -> int {
+    p = node(b, id)
+    if p.kind == PBind {
+        nm = text(b, p.a, p.b)
+        if nm in seen {
+            return id
+        }
+        seen.push(nm)
+        return -1
+    }
+    if p.kind == PTuple {
+        for i in 0..p.count {
+            at = twice(b, child(b, id, i), seen)
+            if at >= 0 {
+                return at
+            }
+        }
+    }
+    if p.kind == PVariant {
+        for i in 0..p.count {
+            f = child(b, id, i)
+            sub = child(b, f, 0)
+            if node(b, sub).kind == Missing {
+                fnode = node(b, f)
+                nm = text(b, fnode.start, fnode.end)
+                if nm in seen {
+                    return f
+                }
+                seen.push(nm)
+            } else {
+                at = twice(b, sub, seen)
+                if at >= 0 {
+                    return at
+                }
+            }
+        }
+    }
+    -1
+}
+
+# Declares the names in pattern `id`, matched against a `ty` it must
+# always match; each name's local and path (each step's tuple part or
+# record field, with its type) go to `out`.
+export fn unpack(
+    b: mut B,
+    t: mut Types,
+    id: int,
+    ty: int,
+    k: int,
+    mutable: bool,
+    path: [(int, int)],
+    out: mut [(int, [(int, int)])]
+) {
+    p = node(b, id)
+    if p.kind == PWild {
+        return
+    }
+    if p.kind == PBind {
+        nm = text(b, p.a, p.b)
+        unpack_bind(b, nm, p.start, p.end, ty, k, mutable, path, out)
+        return
+    }
+    if has_error(t, ty) {
+        declare_as_error(b, id)
+        return
+    }
+    if p.kind == PTuple and kind(t, ty) == KTuple and t.nodes[ty].count == p.count {
+        for i in 0..p.count {
+            mut sub = path
+            sub.push((i, kid(t, ty, i)))
+            unpack(b, t, child(b, id, i), kid(t, ty, i), k, mutable, sub, out)
+        }
+        return
+    }
+    if p.kind == PTuple {
+        report(b, p.start, p.end, "a tuple of {p.count} can't match {name(t, ty)}", "")
+        declare_as_error(b, id)
+        return
+    }
+    if p.kind == PVariant {
+        unpack_record(b, t, id, ty, k, mutable, path, out)
+        return
+    }
+    report(b, p.start, p.end, "this pattern might not match", unpack_help())
+    declare_as_error(b, id)
+}
+
+export fn unpack_help() -> str = "only names, `_`, tuples and records of them can be unpacked here; use `match` to test a value"
+
+# unpack.rs's `unpack_bind`: a name in a pattern that can't fail, a new
+# local reading its part.
+fn unpack_bind(
+    b: mut B,
+    nm: str,
+    start: int,
+    end: int,
+    ty: int,
+    k: int,
+    mutable: bool,
+    path: [(int, int)],
+    out: mut [(int, [(int, int)])]
+) {
+    if lookup(b, nm) >= 0 {
+        help = if mutable then "`mut (…) = …` declares new names; drop `mut` to change `{nm}`" else "use a new name; fastc doesn't shadow bindings"
+        report(b, start, end, "`{nm}` is already declared", help)
+        return
+    }
+    local = declare(b, nm, start, end, ty, k, mutable)
+    out.push((local, path))
+}
+
+# `Point(x, y)`, `Rect(w:, h: height)` in `for` and `=` (ADR 0055): a
+# record always matches; a variant of a sum might not.
+fn unpack_record(
+    b: mut B,
+    t: mut Types,
+    id: int,
+    ty: int,
+    k: int,
+    mutable: bool,
+    path: [(int, int)],
+    out: mut [(int, [(int, int)])]
+) {
+    if refutable_variant(b, t, id, ty) {
+        return
+    }
+    tag = record_tag(b, t, id, ty)
+    if tag < 0 {
+        return
+    }
+    p = node(b, id)
+    nm = text(b, p.a, p.b)
+    tid = t.nodes[ty].a
+    fields = fields_of_tag(b, t, ty, tag)
+    if positional(b, id) {
+        if not positional_ok(b, id, nm, fields) {
+            return
+        }
+        for i in 0..p.count {
+            sub_id = child(b, child(b, id, i), 0)
+            misplaced(b, sub_id, nm, i, fields)
+            mut sub = path
+            sub.push((i, fields[i].ty))
+            unpack(b, t, sub_id, fields[i].ty, k, mutable, sub, out)
+        }
+        return
+    }
+    mut done: [int] = []
+    for i in 0..p.count {
+        fi = named_field(b, id, i, nm, tid, tag, fields, done)
+        if fi < 0 {
+            continue
+        }
+        f = node(b, child(b, id, i))
+        fname = text(b, f.start, f.end)
+        sub_id = child(b, child(b, id, i), 0)
+        sk = node(b, sub_id).kind
+        mut sub = path
+        sub.push((fi, fields[fi].ty))
+        before = out.count()
+        if sk == Missing {
+            unpack_bind(b, fname, f.start, f.end, fields[fi].ty, k, mutable, sub, out)
+        } else {
+            unpack(b, t, sub_id, fields[fi].ty, k, mutable, sub, out)
+        }
+        if out.count() > before and (sk == Missing or sk == PBind) {
+            b.locals[out[before].0].field = fname
+        }
+        done.push(fi)
+    }
+}
+
+# unpack.rs's `refutable_variant`: refuses `Circle(r)` where `ty` is a
+# sum it is a variant of. True when refused.
+export fn refutable_variant(b: mut B, t: Types, id: int, ty: int) -> bool {
+    if kind(t, ty) != KSum {
+        return false
+    }
+    p = node(b, id)
+    nm = text(b, p.a, p.b)
+    if pattern_ctor(b, nm, t.nodes[ty].a).0 != t.nodes[ty].a {
+        return false
+    }
+    report(
+        b,
+        p.start,
+        p.end,
+        "`{nm}` is one variant of {name(t, ty)}, so this pattern might not match",
+        "use `match` to test which variant it is"
+    )
+    declare_as_error(b, id)
+    true
+}
+
+# `name = base.i.j` for each bound name: a tuple's part or a record's
+# field at each step.
+export fn lets(
+    b: mut B,
+    t: Types,
+    base: int,
+    base_ty: int,
+    binds: [(int, [(int, int)])],
+    ln: int
+) -> [int] = lets_at(b, t, base, base_ty, -1, binds, ln)
+
+# `lets` of the element `base[at]` of the array in local `base` (`at` a
+# local too), or of `base` itself when `at` is -1.
+export fn lets_at(
+    b: mut B,
+    t: Types,
+    base: int,
+    base_ty: int,
+    at: int,
+    binds: [(int, [(int, int)])],
+    ln: int
+) -> [int] {
+    mut out: [int] = []
+    for (local, path) in binds {
+        mut v = leaf(b, XLocal, base_ty, base)
+        mut ty = base_ty
+        if at >= 0 {
+            ty = kid(t, base_ty, 0)
+            index = leaf(b, XLocal, t_int(), at)
+            v = mk(b, XIndex, ty, 0, 0, 0, 0, [v, index])
+        }
+        for (i, fty) in path {
+            ty = fty
+            v = mk(b, XField, ty, i, 0, 0, 0, [v])
+        }
+        out.push(stmt_node(b, SLet, local, 0, ln, [v]))
+    }
+    out
+}
+
+# Whether a `Destructure` pattern names an existing variable, so it
+# assigns (tuple_assign.rs) instead of declaring.
+export fn assigns_existing(b: B, id: int) -> bool {
+    p = node(b, id)
+    if p.kind == PBind {
+        return lookup(b, text(b, p.a, p.b)) >= 0
+    }
+    if p.kind == PTuple {
+        for i in 0..p.count {
+            if assigns_existing(b, child(b, id, i)) {
+                return true
+            }
+        }
+    }
+    if p.kind == PVariant {
+        for i in 0..p.count {
+            f = child(b, id, i)
+            sub = child(b, f, 0)
+            if node(b, sub).kind == Missing {
+                fnode = node(b, f)
+                if lookup(b, text(b, fnode.start, fnode.end)) >= 0 {
+                    return true
+                }
+            } else if assigns_existing(b, sub) {
+                return true
+            }
+        }
+    }
+    false
+}

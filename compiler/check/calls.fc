@@ -1,0 +1,796 @@
+# Operator, overload, generic-argument, and mutability call helpers.
+
+import check.interfaces.{OpWhy, find_operator, op_iface, op_named, operator_problem, satisfies_all}
+import check.number.{fixed_holds, fixed_range, int_value, u64_text}
+import check.resolve.{holds_any, missing_bounds, not_exported_help, resolve_type}
+import check.sealed.{missing_help}
+import check.slot_count.{slot_note_stopped, value_too_large}
+import check.slot_forms.{slot_memo}
+import check.types.{TK, Types, array_of, bound_names, fixed_names, has_error, kid, kids, kind, mentions, name, needs_drop, param_of, t_bool, t_error, t_int, t_str, t_unit, tuple_of, unify}
+import syntax.ast.{N}
+import syntax.diag.{near_match}
+import check.construct.{constructed_ty, expected_args, instance, target_instance}
+import check.decimals.{decimal_wanted, exact_literal, fit}
+import check.hir.{B, HK, UnitCall, broken, call_ty, child, errs_name, kid_of, leaf, lookup, mentions_param, mk, node, op_text, overload_types, pick, report, stmt_node, string, text, ty_of}
+import check.lambdas.{captured, captured_err, in_par_worker}
+
+# operator.rs's `Op` by the parser's operator numbers, 19 being `-x`:
+# the function a user type declares for it, its constraint, as written.
+export fn op_fn(op: int) -> str = if op == 19 then "neg" else ["add", "sub", "mul", "div", "", "rem"][op]
+
+fn op_constraint(op: int) -> str = if op == 19 then "Neg" else [
+    "Add",
+    "Sub",
+    "Mul",
+    "Div",
+    "",
+    "Rem"
+][op]
+
+export fn op_symbol(op: int) -> str = if op == 19 then "-" else op_text(op)
+
+fn op_arity(op: int) -> int = if op == 19 then 1 else 2
+
+# `Op::of_binary`: `+ - * / %`.
+export fn is_operator(op: int) -> bool = op <= 3 or op == 5
+
+# `takes_operator`: a record, a sum or a type parameter.
+export fn takes_operator(t: Types, ty: int) -> bool {
+    k = kind(t, ty)
+    k == KRecord or k == KSum or k == KParam
+}
+
+# interface.rs's `signature_text`: `fn area(Circle) -> int`.
+fn signature_text(b: B, t: mut Types, i: int, nm: str) -> str {
+    ps = b.col.sigs[i].params.map(q => name(t, q.ty)).join(", ")
+    ct = call_ty(b, t, i)
+    mut ret = " -> {name(t, ct)}"
+    if ct == t_unit() {
+        ret = ""
+    } else if kind(t, ct) == KFail and kid(t, ct, 0) == t_unit() {
+        ret = " fails {errs_name(t, kids(t, ct)[1..])}"
+    }
+    "fn {nm}({ps}){ret}"
+}
+
+# operator.rs's `operator_call`: `a + b` or `-a` on a record, sum or
+# type parameter, a call of the type's function.
+export fn operator_call(b: mut B, t: mut Types, op: int, args: [int], start: int, end: int) -> int {
+    ty = ty_of(b, args[0])
+    sym = op_symbol(op)
+    if args.count() > 1 and ty_of(b, args[1]) != ty {
+        other = ty_of(b, args[1])
+        (own, them) = if takes_operator(t, ty) then (ty, other) else (other, ty)
+        f = "{op_fn(op)}_by"
+        help = "an operator takes two values of one type: write a function for this one, like `fn {f}(a: {name(t, own)}, b: {name(t, them)}) -> {name(t, own)}`, called `a.{f}(b)`"
+        report(b, start, end, "can't mix {name(t, ty)} and {name(t, other)} in `{sym}`", help)
+        return broken(b)
+    }
+    k = op_named(op_constraint(op))
+    if kind(t, ty) == KParam {
+        q = param_of(t, ty)
+        if op_iface(k) in q.ifaces {
+            id = target_instance(b, op_iface(k), 0, [ty])
+            return mk(b, XCall, ty, id, 0, 0, 0, args)
+        }
+        report(
+            b,
+            start,
+            end,
+            "{q.name} has no `{sym}`: a type parameter here has no `{op_constraint(op)}`",
+            "add the constraint: `[{q.name}: {op_constraint(op)}]`"
+        )
+        return broken(b)
+    }
+    sigs = b.col.sigs
+    (i, why) = find_operator(b.c, sigs, t, ty, k)
+    if why == OpOk {
+        return mk(b, XCall, call_ty(b, t, i), i, 0, 0, 0, args)
+    }
+    shown = if why == OpShape then signature_text(b, t, i, op_fn(op)) else ""
+    (tail, help) = operator_problem(b.c, sigs, t, ty, k, i, why, shown)
+    report(b, start, end, "{name(t, ty)} has no `{sym}`: {tail}", help)
+    broken(b)
+}
+
+# expr.rs's `int_literal`: `-mag` when `neg`.
+export fn int_literal(
+    b: mut B,
+    t: mut Types,
+    neg: bool,
+    mag: u64,
+    expected: int,
+    start: int,
+    end: int
+) -> int {
+    wanted = decimal_wanted(t, expected)
+    if wanted >= 0 {
+        return exact_literal(b, t, u64_text(neg, mag), 0, wanted, start, end)
+    }
+    if expected >= 0 and kind(t, expected) == KFixed {
+        i = t.nodes[expected].a
+        if not fixed_holds(i, neg, mag) {
+            (lo, hi) = fixed_range(i)
+            f = fixed_names()[i]
+            report(
+                b,
+                start,
+                end,
+                "{u64_text(neg, mag)} doesn't fit in a {f}",
+                "a {f} holds {lo} to {hi}"
+            )
+            return broken(b)
+        }
+        return leaf(b, XInt, expected, int_value(neg, mag))
+    }
+    limit: u64 = if neg then 9223372036854775808 else 9223372036854775807
+    if mag > limit {
+        report(
+            b,
+            start,
+            end,
+            "{u64_text(neg, mag)} doesn't fit in an int",
+            "an int holds -9223372036854775808 to 9223372036854775807; for more, declare a `u64`"
+        )
+        return broken(b)
+    }
+    leaf(b, XInt, t_int(), int_value(neg, mag))
+}
+
+export fn is_literal(b: B, id: int) -> bool {
+    n = node(b, id)
+    n.kind == IntLit or (n.kind == Unary and n.value == 19 and node(b, child(b, id, 0)).kind == IntLit)
+}
+
+# types.rs's `TYPE_PARTS_LIMIT`: the most parts a value's type may have.
+export fn type_parts_limit() -> int = 10000
+
+# types.rs's `PROGRAM_TYPE_PARTS`: the most parts the types of all the
+# values one round checks may have together.
+export fn program_type_parts() -> int = 1000000
+
+# `value_too_large` with the memo carried from the declarations (`slots`).
+export fn b_too_large(b: mut B, t: Types, ty: int, start: int, end: int) -> bool {
+    types = b.col.types
+    mut memo = b.slots
+    b.slots = slot_memo()
+    large = value_too_large(t, types, memo, ty)
+    slot_note_stopped(memo, start, end)
+    b.slots = memo
+    large
+}
+
+# Whether two checked keys are the same constant.
+export fn same_constant(b: B, x: int, y: int) -> bool {
+    (xn, yn) = (b.nodes[x], b.nodes[y])
+    if xn.kind != yn.kind {
+        return false
+    }
+    match xn.kind {
+        XInt | XBool => xn.a == yn.a
+        XStr => b.strs[xn.a] == b.strs[yn.a]
+        XTuple => {
+            if xn.count != yn.count {
+                return false
+            }
+            for i in 0..xn.count {
+                if not same_constant(b, kid_of(b, xn, i), kid_of(b, yn, i)) {
+                    return false
+                }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+# rows.rs: the elements of an array literal with no expected type, typed
+# together, an empty `[]` taking its type from the first element that
+# says it. A hole's path steps through the elements' type: -1 into an
+# array's element, i >= 0 into a tuple's field i.
+export type Gap(start: int, end: int, path: [int])
+
+export type Rows(items: [int], elem: int)
+
+# Whether an empty `[]` is written in node `id`, through tuples and arrays.
+export fn empty_inside(b: B, id: int) -> bool {
+    n = node(b, id)
+    if n.kind == Array and n.count == 0 {
+        return true
+    }
+    if n.kind == Array or n.kind == Tuple {
+        for i in 0..n.count {
+            if empty_inside(b, child(b, id, i)) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+# Whether part of type `ty` is still to be said.
+export fn open(t: Types, ty: int) -> bool = match kind(t, ty) {
+    KError => true
+    KArray => open(t, kid(t, ty, 0))
+    KTuple => kids(t, ty).any(x => open(t, x))
+    _ => false
+}
+
+# `known`, with what it leaves open taken from `more`.
+export fn merge(t: mut Types, known: int, more: int) -> int {
+    if known == t_error() {
+        return more
+    }
+    if kind(t, known) == KArray and kind(t, more) == KArray {
+        return array_of(t, merge(t, kid(t, known, 0), kid(t, more, 0)))
+    }
+    if kind(
+        t,
+        known
+    ) == KTuple and kind(t, more) == KTuple and t.nodes[known].count == t.nodes[more].count {
+        mut tys: [int] = []
+        for i in 0..t.nodes[known].count {
+            tys.push(merge(t, kid(t, known, i), kid(t, more, i)))
+        }
+        return tuple_of(t, tys)
+    }
+    known
+}
+
+# The type at `path` in `ty`, or -1.
+export fn at(t: Types, ty: int, path: [int]) -> int {
+    mut here = ty
+    for step in path {
+        if step < 0 and kind(t, here) == KArray {
+            here = kid(t, here, 0)
+        } else if step >= 0 and kind(t, here) == KTuple and step < t.nodes[here].count {
+            here = kid(t, here, step)
+        } else {
+            return -1
+        }
+    }
+    here
+}
+
+# Value `v` with the types its empty `[]`s left open taken from `ty`.
+export fn settle(b: mut B, t: mut Types, v: int, ty: int) -> int {
+    hn = b.nodes[v]
+    if not open(t, hn.ty) {
+        return v
+    }
+    if hn.kind == XArray and kind(t, ty) == KArray {
+        mut items: [int] = []
+        for i in 0..hn.count {
+            items.push(settle(b, t, b.hkids[hn.first + i], kid(t, ty, 0)))
+        }
+        return mk(b, XArray, ty, 0, 0, 0, 0, items)
+    }
+    if hn.kind == XTuple and kind(t, ty) == KTuple and hn.count == t.nodes[ty].count {
+        mut items: [int] = []
+        for i in 0..hn.count {
+            items.push(settle(b, t, b.hkids[hn.first + i], kid(t, ty, i)))
+        }
+        return mk(b, XTuple, ty, 0, 0, 0, 0, items)
+    }
+    v
+}
+
+export fn none_expr(b: mut B, t: Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    if expected >= 0 and kind(t, expected) == KOpt {
+        return leaf(b, XNone, expected, 0)
+    }
+    if expected >= 0 and has_error(t, expected) {
+        return broken(b)
+    }
+    if expected >= 0 {
+        en = name(t, expected)
+        report(
+            b,
+            n.start,
+            n.end,
+            "`none` isn't {en}",
+            "only an optional can be `none`: declare it `{en}?`"
+        )
+        return broken(b)
+    }
+    report(
+        b,
+        n.start,
+        n.end,
+        "can't tell what `none` is missing",
+        "say what it would hold: `x: int? = none`"
+    )
+    broken(b)
+}
+
+# constant.rs's `const_expr`: a use of constant `g`.
+export fn const_expr(b: mut B, g: int) -> int {
+    k = b.c.consts[g]
+    if k.ty < 0 {
+        return broken(b)
+    }
+    if k.kind == 0 {
+        return leaf(b, if k.ty == t_bool() then XBool else XInt, k.ty, k.n)
+    }
+    entry = string(b, k.text)
+    leaf(b, if k.kind == 1 then XFloat else if k.kind == 2 then XDecimal else XStr, k.ty, entry)
+}
+
+# expr.rs's `unknown_name_help`.
+export fn unknown_name_help(b: B, nm: str) -> str {
+    match nm {
+        "null" | "nil" | "None" | "undefined" | "NULL" => return "an absent value is `none`, in a `T?`"
+        "True" | "TRUE" | "False" | "FALSE" => return "booleans are `true` and `false`"
+        "self" | "this" => return "fastc has no `self`; pass the value as a parameter"
+        _ => {}
+    }
+    # A sum type's name builds nothing; its cases are written alone.
+    if let id = b.c.type_ids.get(nm) {
+        vs = b.col.types[id].variants
+        if b.c.type_sum[id] and vs.count() > 0 {
+            return "`{nm}` is a type: write one of its cases on its own, like `{vs[0].name}`"
+        }
+    }
+    # A module imported under another name (ADR 0116).
+    mut renamed = ""
+    for alias in b.c.modules.keys() {
+        parts = b.c.modules[alias].path.split(".")
+        if alias != nm and parts[parts.count() - 1] == nm and (renamed == "" or alias < renamed) {
+            renamed = alias
+        }
+    }
+    if renamed != "" {
+        return "{b.c.modules[renamed].path} is imported as `{renamed}` here: write `{renamed}`"
+    }
+    mut names: [str] = []
+    for scope in b.scopes {
+        for id in scope {
+            names.push(b.locals[id].name)
+        }
+    }
+    match near_match(nm, names) {
+        none => ""
+        m => "did you mean `{m}`?"
+    }
+}
+
+# call.rs's `call`, for constructors, the builtins, names known to no
+# one, locals holding functions, and the program's functions slice.fc
+# lets through (`is_plain` for every function of the name, and an
+# inferred `fails` known).
+# A call's explicit type arguments (args.rs's `Args::targs`): their
+# types, and the span from `[` to `]`. None given when `tys` is empty.
+export type TArgs(tys: [int], start: int, end: int)
+
+export fn none_given() -> TArgs = TArgs(tys: [], start: 0, end: 0)
+
+# call.rs's `explicit_targs`: the type nodes `ids` as types, in order.
+export fn explicit_targs(b: mut B, t: mut Types, ids: [int]) -> TArgs {
+    if ids.count() == 0 {
+        return none_given()
+    }
+    first = node(b, ids[0])
+    last = node(b, ids[ids.count() - 1])
+    mut tys: [int] = []
+    for i in ids {
+        mut c = b.c
+        ty = resolve_type(c, t, i)
+        b.c = c
+        tys.push(ty)
+    }
+    TArgs(tys: tys, start: (first.start - 1).max(0), end: last.end + 1)
+}
+
+# A local a type argument names, as `r.items[i](1)` reads `i`: used.
+export fn mark_type_names(b: mut B, ids: [int]) {
+    for i in ids {
+        tn = node(b, i)
+        if tn.kind == TName and tn.value == 0 {
+            l = lookup(b, text(b, tn.a, tn.b))
+            if l >= 0 {
+                b.locals[l].used = true
+            }
+        }
+    }
+}
+
+# call.rs: type arguments given to `nm`, which isn't a function declared
+# with `fn`; `ctor` when it constructs.
+export fn no_targs(b: mut B, t: Types, nm: str, ta: TArgs, ctor: bool) {
+    help = if ctor then "a constructor takes its type arguments from its fields, or from where the value goes: `p: Page[int] = Page(items: [])`" else "only a function declared with `fn` and type parameters takes them"
+    report(b, ta.start, ta.end, "`{nm}` takes no type arguments here", help)
+}
+
+# `m.x` as a value: a case without fields, like `shapes.Dot`
+# (qualified.rs's `qualified_value`).
+export fn qualified_value(
+    b: mut B,
+    t: mut Types,
+    alias: str,
+    nm: str,
+    start: int,
+    end: int,
+    expected: int
+) -> int {
+    scope = b.c.modules[alias]
+    if let g = scope.consts.get(nm) {
+        return const_expr(b, g)
+    }
+    if nm in scope.ctors {
+        tid = scope.ctors[nm]
+        tag = tag_of(b, tid, nm)
+        fields = b.col.types[tid].variants[tag].fields
+        if b.c.type_sum[tid] and fields.count() == 0 {
+            binding = expected_args(b, t, tid, expected)
+            ty = constructed_ty(b, t, tid, nm, binding, start, end)
+            return if ty < 0 then broken(b) else mk(b, XVariant, ty, tag, 0, 0, 0, [])
+        }
+        example = fields.map(f => "{f.name}: …").join(", ")
+        report(b, start, end, "`{alias}.{nm}` needs its fields", "write `{alias}.{nm}({example})`")
+        return broken(b)
+    }
+    if nm in scope.fns {
+        report(
+            b,
+            start,
+            end,
+            "`{alias}.{nm}` can't be a function value yet",
+            "call it, or wrap it in a lambda: `x => {alias}.{nm}(x)`"
+        )
+        return broken(b)
+    }
+    help = not_exported_help(b.c, alias, nm, 3)
+    report(b, start, end, "module `{alias}` exports no `{nm}`", help)
+    broken(b)
+}
+
+# The case of type `tid` named `nm` (a record's one case has its name).
+export fn tag_of(b: B, tid: int, nm: str) -> int {
+    vs = b.col.types[tid].variants
+    for i in 0..vs.count() {
+        if vs[i].name == nm {
+            return i
+        }
+    }
+    0
+}
+
+# Help for a constructor not in scope that a module imported whole
+# exports (qualified.rs's `ctor_elsewhere_help`); "" for none.
+export fn ctor_elsewhere_help(b: B, nm: str) -> str {
+    mut aliases: [str] = []
+    for (alias, scope) in b.c.modules {
+        if nm in scope.ctors {
+            aliases.push(alias)
+        }
+    }
+    if aliases.count() == 0 {
+        return ""
+    }
+    alias = aliases.sort_by(a => a)[0]
+    scope = b.c.modules[alias]
+    ty = b.col.types[scope.ctors[nm]].name
+    "write `{alias}.{nm}(…)`, or import its type: `import {scope.path}.{{{ty}}}`"
+}
+
+# overload.rs's `chosen`: the function sharing `idx`'s name that takes
+# `recv` first, with `recv` made to fit its first parameter; -1 after
+# reporting none.
+export fn chosen(
+    b: mut B,
+    t: mut Types,
+    idx: int,
+    nm: str,
+    recv: int,
+    start: int,
+    end: int
+) -> (int, int) {
+    rty = ty_of(b, recv)
+    if has_error(t, rty) {
+        return (-1, recv)
+    }
+    i = pick(b, t, idx, rty)
+    if i < 0 {
+        types = overload_types(b, t, idx, "or")
+        report(b, start, end, "no `{nm}` takes {name(t, rty)}", "there's one for {types}")
+        return (-1, recv)
+    }
+    sig = b.col.sigs[i]
+    p = sig.params[0].ty
+    if sig.generics.count() == 0 {
+        return (i, fit(b, t, recv, p, start, end, "argument 1 of `{nm}`"))
+    }
+    mut binding: [int] = sig.generics.map(_ => -1)
+    if not unify(t, p, rty, binding) {
+        report(
+            b,
+            start,
+            end,
+            "argument 1 of `{nm}` is {name(t, rty)}, but it must be {name(t, p)}",
+            ""
+        )
+        return (-1, recv)
+    }
+    (i, recv)
+}
+
+# args.rs's `count_message`; `method` when the call has a receiver.
+export fn count_message(nm: str, want: int, given: int, method: bool) -> str {
+    s = if want == 1 then "" else "s"
+    were = if given == 1 then "was" else "were"
+    after = if method then " after the receiver" else ""
+    "`{nm}` takes {want} argument{s}{after}, but {given} {were} given"
+}
+
+# derive.rs's `only_floats_fail`: std.json's writers fail only for a
+# float (NaN or infinite), so a call writing a value without one is
+# caught here, its handler unreachable.
+export fn only_floats_fail(b: mut B, t: mut Types, known: str, binding: [int], call: int) -> int {
+    ty = ty_of(b, call)
+    if kind(t, ty) != KFail {
+        return call
+    }
+    writes = [
+        "Encode",
+        "EncodeOnly",
+        "Json",
+        "EncodeFor",
+        "EncodeOnlyFor",
+        "JsonFor"
+    ].contains(known)
+    if not writes or binding.count() == 0 or binding[0] < 0 or holds_any(b.c, t, binding[0], 3) {
+        return call
+    }
+    why = leaf(b, XStr, t_str(), string(b, "a value without a float failed to encode"))
+    stops = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [why])
+    never = stmt_node(b, SExpr, 0, 0, 0, [stops])
+    mk(b, XCatch, kid(t, ty, 0), -1, 1, 0, 0, [call, never])
+}
+
+# A block anywhere in `ty` (args.rs's `Ty::Block` or block.rs's
+# `holds_block`).
+export fn holds_block(t: Types, ty: int) -> bool = match kind(t, ty) {
+    KBlock => true
+    KArray => holds_block(t, kid(t, ty, 0))
+    KOpt => holds_block(t, kid(t, ty, 0))
+    KMap => holds_block(t, kid(t, ty, 0)) or holds_block(t, kid(t, ty, 1))
+    KTuple => kids(t, ty).any(x => holds_block(t, x))
+    KErrs => kids(t, ty).any(x => holds_block(t, x))
+    KFn => kids(t, ty).any(x => holds_block(t, x))
+    KFail => kids(t, ty).any(x => holds_block(t, x))
+    KRecord => kids(t, ty).any(x => holds_block(t, x))
+    KSum => kids(t, ty).any(x => holds_block(t, x))
+    _ => false
+}
+
+# args.rs's `bind_expected`: binds the type parameters of function
+# `idx`'s result that are still unbound, from the type its call is
+# expected to have. `catch` expects `T?`, since it handles optionals
+# too: a failing call itself gives T.
+export fn bind_expected(b: B, t: mut Types, idx: int, expected: int, binding: mut [int]) {
+    if expected < 0 {
+        return
+    }
+    sig = b.col.sigs[idx]
+    want = if sig.errs.count() > 0 and kind(
+        t,
+        expected
+    ) == KOpt then kid(t, expected, 0) else expected
+    mut tried = binding
+    if unify(t, sig.ret, want, tried) {
+        for i in 0..tried.count() {
+            binding[i] = tried[i]
+        }
+    }
+}
+
+# args.rs's `instance_for`: the function a call to `idx` runs, itself or
+# a generic function's copy for these type arguments, once each is
+# known and meets its constraints; -1 after reporting why not.
+export fn instance_for(
+    b: mut B,
+    t: mut Types,
+    idx: int,
+    nm: str,
+    binding: [int],
+    start: int,
+    end: int
+) -> int {
+    gs = b.col.sigs[idx].generics
+    if gs.count() == 0 {
+        return idx
+    }
+    sig = b.col.sigs[idx]
+    for i in 0..gs.count() {
+        g = gs[i]
+        bt = binding[i]
+        if bt < 0 {
+            if sig.params.any(q => mentions(t, q.ty, g.index)) {
+                report(
+                    b,
+                    start,
+                    end,
+                    "can't tell what `{g.name}` is in this call to `{nm}`",
+                    "give the argument a type first, like `xs: [int] = []`, or name it: `{nm}[int](…)`"
+                )
+            } else if mentions(t, sig.ret, g.index) {
+                report(
+                    b,
+                    start,
+                    end,
+                    "say what `{nm}` produces",
+                    "give the result a type where it goes, like `todo: Todo = {nm}(…)?`, or name it: `{nm}[Todo](…)`"
+                )
+            } else {
+                report(
+                    b,
+                    start,
+                    end,
+                    "say which type `{g.name}` is in this call to `{nm}`",
+                    "`{g.name}` is used by neither its arguments nor its result, so it is written in the call: `{nm}[int](…)`"
+                )
+            }
+            return -1
+        }
+        if has_error(t, bt) {
+            return -1
+        }
+        if kind(t, bt) == KErrs and t.nodes[bt].count == 0 {
+            report(
+                b,
+                start,
+                end,
+                "`{g.name}` stands for the errors of what's given to `{nm}`, and none of it can fail",
+                "call the function directly: an empty set of errors isn't supported yet"
+            )
+            return -1
+        }
+        missing = missing_bounds(b.c, t, bt, g.bounds)
+        if missing != 0 {
+            help = missing_help(b.c, t, bt, missing)
+            report(
+                b,
+                start,
+                end,
+                "`{nm}` needs `{g.name}` to be {bound_names(missing).join(" and ")}, and {name(t, bt)} isn't",
+                help
+            )
+            return -1
+        }
+        mut c = b.c
+        fits = satisfies_all(c, t, bt, g, nm, start, end)
+        b.c = c
+        if not fits {
+            return -1
+        }
+    }
+    id = instance(b, idx, binding)
+    mut nothing: [str] = []
+    for i in 0..gs.count() {
+        if binding[i] == t_unit() {
+            nothing.push("`{gs[i].name}`")
+        }
+    }
+    if nothing.count() > 0 {
+        b.unit_calls.push(UnitCall(
+            id: id, start: start, end: end, module: b.c.module, name: nm, params: nothing.join(" and ")
+        ))
+    }
+    id
+}
+
+# args.rs's `check_mut_args`: each argument for a `mut` parameter is a
+# `mut` variable, and no other argument that may share storage reads it.
+export fn mut_args_ok(b: mut B, t: Types, idx: int, nm: str, hargs: [int], start: int, end: int) -> bool {
+    sig = b.col.sigs[idx]
+    mut ok = true
+    for j in 0..hargs.count() {
+        a = b.nodes[hargs[j]]
+        if not sig.muts[j] or has_error(t, a.ty) {
+            continue
+        }
+        pname = sig.params[j].name
+        if a.kind != XLocal {
+            report(
+                b,
+                start,
+                end,
+                "`{nm}` changes its `mut` parameter `{pname}`, so it must be given a `mut` variable",
+                "put the value in a variable first, `mut x = …`, and pass `x`"
+            )
+            ok = false
+            continue
+        }
+        var = b.locals[a.a].name
+        if not b.locals[a.a].mutable {
+            report(
+                b,
+                start,
+                end,
+                "`{nm}` changes `{var}`, but `{var}` isn't `mut`",
+                "declare it `mut {var} = …`"
+            )
+            ok = false
+            continue
+        }
+        if captured(b, a.a) and in_par_worker(b, a.a) {
+            report(
+                b,
+                start,
+                end,
+                "`{var}` is passed as `mut` inside a `par` worker: workers run at once and can't change the variables around them",
+                "return the values from the worker and combine them after the call"
+            )
+            ok = false
+            continue
+        }
+        if captured(b, a.a) {
+            captured_err(b, a.a, start, end, var)
+            ok = false
+            continue
+        }
+        mut shared = false
+        for k in 0..hargs.count() {
+            if k != j and may_share(t, b.nodes[hargs[k]].ty) and mentions_local(b, hargs[k], a.a) {
+                shared = true
+            }
+        }
+        if shared {
+            report(
+                b,
+                start,
+                end,
+                "`{var}` is given to `{nm}`'s `mut` parameter `{pname}` and to another of its parameters",
+                "a call that changes `{var}` can't also read it; copy what the other argument needs into a variable of its own first"
+            )
+            ok = false
+        }
+    }
+    ok
+}
+
+# args.rs's `may_share`: a value that may share storage with a variable
+# it reads (a scalar is computed before the call and shares nothing).
+fn may_share(
+    t: Types,
+    ty: int
+) -> bool = needs_drop(t, ty) or mentions_param(t, ty) or kind(t, ty) == KBlock
+
+# Whether HIR node `id` reads local `local` anywhere.
+fn mentions_local(b: B, id: int, local: int) -> bool {
+    n = b.nodes[id]
+    if n.kind == XLocal and n.a == local {
+        return true
+    }
+    for i in 0..n.count {
+        if mentions_local(b, b.hkids[n.first + i], local) {
+            return true
+        }
+    }
+    false
+}
+
+export fn unknown_fn_help(b: B, nm: str) -> str {
+    match nm {
+        "println" | "printf" | "puts" | "echo" | "log" | "console" | "printLn" => return "use `print(…)`"
+        "eprintln" | "eprintf" | "stderr" | "print_err" | "printErr" | "warn" => return "use `eprint(…)`, which writes the line to stderr"
+        "len" | "length" | "size" | "count" => return "it's a method: `xs.count()`"
+        "sum" | "abs" | "sqrt" | "push" | "pop" => return "`{nm}` is a method: `x.{nm}()`"
+        "min" | "max" | "wrapping_add" | "wrapping_sub" | "wrapping_mul" => return "`{nm}` is a method: `a.{nm}(b)`"
+        "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "sinh" | "cosh" | "tanh" | "exp" | "exp2" | "ln" | "log2" | "log10" | "pow" | "cbrt" | "hypot" | "fma" | "copysign" | "is_nan" | "is_finite" | "is_inf" => return "`{nm}` is in std.math: `import std.math.{{{nm}}}`"
+        "int" | "Int" | "parseInt" => return "convert with `x.to_int()`"
+        "float" | "Float" | "parseFloat" => return "convert with `x.to_float()`"
+        "str" | "string" | "String" | "toString" | "to_string" => return "use interpolation: \"{{x}}\""
+        _ => {}
+    }
+    mut cands: [str] = []
+    for (k, _) in b.c.fn_index {
+        cands.push(k)
+    }
+    cands.append(["print", "eprint", "panic"])
+    match near_match(nm, cands) {
+        none => ""
+        m => "did you mean `{m}`?"
+    }
+}
