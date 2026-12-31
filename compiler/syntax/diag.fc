@@ -7,7 +7,7 @@
 # compares the two. Positions are byte offsets into the file; lines and
 # columns count from 1, columns in Unicode scalars, as the Rust side does.
 
-import syntax.lexer.{Diag}
+import syntax.token.{Diag}
 
 # A file's path and text, and where each of its lines starts.
 export type SourceFile(path: str, text: str, line_starts: [int])

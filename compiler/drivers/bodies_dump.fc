@@ -22,8 +22,8 @@
 
 import std.fs
 import std.process
-import syntax.lexer.{Diag}
-import syntax.parser.{Parser}
+import syntax.token.{Diag}
+import syntax.ast.{Parser}
 import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import syntax.modules.{std_path}
 import check.types.{Types, dump}

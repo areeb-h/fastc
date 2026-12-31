@@ -5,8 +5,8 @@
 # Rust dumps; a skip is printed and compared like any other line.
 
 import std.fs
-import syntax.lexer.{K}
-import syntax.parser.{Parser, Node, N}
+import syntax.token.{K}
+import syntax.ast.{Parser, Node, N}
 import syntax.modules.{GraphLimits, std_path}
 import syntax.loader.{Parsed, LoadedGraph, LoadLimits, StdSource, Packages, load}
 

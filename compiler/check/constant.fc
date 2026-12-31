@@ -5,7 +5,7 @@
 # would panic there is reported here. A use of a constant is its value
 # written in place (bodies.fc's `const_expr`).
 
-import syntax.parser.{Parser, Node, N}
+import syntax.ast.{Parser, Node, N}
 import syntax.symbols.{builtin_functions}
 import check.types.{Types, TK, kind, name, dec_of, decimal_of, fixed_names, t_int, t_float, t_bool, t_str, t_fixed, has_error}
 import check.decls.{C, ConstVal, MScope, enter_tree, err, resolve_type}

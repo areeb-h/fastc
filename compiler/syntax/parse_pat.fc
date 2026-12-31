@@ -1,0 +1,229 @@
+# Pattern parsing for the self-hosted parser (ADR 0072).
+
+import syntax.token.{K}
+import syntax.ast.{N, Parser, Stop, bump, capitalized, cur_end, cur_start, describe, eat, enter, error, expect, flag, ident, kind, kind_at, leaf, missing, ne, node, ns, prev_end, push, text}
+
+export fn pattern(src: str, p: mut Parser) -> int fails Stop {
+    enter(p)?
+    first = pattern_one(src, p)?
+    if kind(p) != Bar {
+        p.depth -= 1
+        return first
+    }
+    push(p, first)
+    mut n = 1
+    mut last = first
+    while eat(p, Bar) {
+        last = pattern_one(src, p)?
+        push(p, last)
+        n += 1
+    }
+    p.depth -= 1
+    node(p, POr, ns(p, first).min(ns(p, last)), ne(p, first).max(ne(p, last)), n, 0, 0, 0)
+}
+
+fn i64_max() -> u64 = 9223372036854775807
+
+# An integer literal in a pattern, possibly negative.
+fn pattern_int(src: str, p: mut Parser) -> int fails Stop {
+    neg = eat(p, Minus)
+    if kind(p) != Int {
+        found = describe(src, p, p.pos)
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected a whole number in the pattern, found {found}",
+            ""
+        )?
+    }
+    t = bump(p)
+    v = p.toks[t].value
+    if neg and v == i64_max() + 1 {
+        return -(v - 1).to(int) - 1
+    }
+    if v > i64_max() {
+        return error(
+            p,
+            p.toks[t].start,
+            p.toks[t].end,
+            "a pattern's number must fit in an int",
+            "match it with a guard instead: `x if x == …`"
+        )?
+    }
+    if neg then -v.to(int) else v.to(int)
+}
+
+# After a lowercase name `t`, at `.Variant`: a `.` touching it and a
+# capitalized name touching the `.`.
+fn qualified_pattern(src: str, p: Parser, t: int) -> bool {
+    if kind(p) != Dot or kind_at(p, 1) != Ident or p.pos + 1 >= p.toks.count() {
+        return false
+    }
+    dot = p.toks[p.pos]
+    v = p.toks[p.pos + 1]
+    p.toks[t].end == dot.start and dot.end == v.start and capitalized(src[v.start..v.end])
+}
+
+fn pattern_one(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    k = kind(p)
+    if k == LParen {
+        bump(p)
+        push(p, pattern(src, p)?)
+        mut n = 1
+        while eat(p, Comma) and kind(p) != RParen {
+            push(p, pattern(src, p)?)
+            n += 1
+        }
+        end = expect(src, p, RParen, "to close the tuple pattern")?
+        if n == 1 {
+            only = p.stack[p.stack.count() - 1]
+            p.stack.pop()
+            p.nodes[only] = p.nodes[only] with (start: start, end: p.toks[end].end)
+            return only
+        }
+        return node(p, PTuple, start, prev_end(p), n, 0, 0, 0)
+    }
+    if k == Ident {
+        t = bump(p)
+        mut name = text(src, p, t)
+        a = p.toks[t].start
+        mut b = p.toks[t].end
+        if name == "_" {
+            return leaf(p, PWild, start, prev_end(p), 0, 0, 0)
+        }
+        c = name.byte_at(0)
+        if c < 'A' or c > 'Z' {
+            if not qualified_pattern(src, p, t) {
+                return leaf(p, PBind, start, prev_end(p), a, b, 0)
+            }
+            # `shapes.Circle(r)`: a variant reached through a module,
+            # named as a qualified constructor call names it.
+            bump(p)
+            b = p.toks[bump(p)].end
+            name = src[a..b]
+        } else if kind(p) == Dot {
+            # A capitalized name and a `.`: the name after it is the
+            # variant's, and must be there (`Shape.` while typing).
+            bump(p)
+            b = p.toks[ident(src, p, "a variant name")?].end
+            name = src[a..b]
+        }
+        mut n = 0
+        if eat(p, LParen) {
+            while kind(p) != RParen {
+                # By name: `field: pattern`, or `field:` to bind it to its
+                # own name. Anything else is a pattern matched by position.
+                if kind(p) == Ident and kind_at(p, 1) == Colon {
+                    f = ident(src, p, "a field name")?
+                    bump(p)
+                    next = kind(p)
+                    if next == Comma or next == RParen {
+                        push(p, missing(p))
+                    } else {
+                        push(p, pattern(src, p)?)
+                    }
+                    push(p, node(p, PField, p.toks[f].start, p.toks[f].end, 1, 0, 0, 1))
+                } else {
+                    sub = pattern(src, p)?
+                    push(p, sub)
+                    push(p, node(p, PField, ns(p, sub), ne(p, sub), 1, 0, 0, 0))
+                }
+                n += 1
+                if not eat(p, Comma) {
+                    break
+                }
+            }
+            end = expect(src, p, RParen, "to close the pattern")?
+            if n == 0 {
+                return error(
+                    p,
+                    start,
+                    p.toks[end].end,
+                    "`{name}()` lists no fields",
+                    "write `{name}` to match any {name}"
+                )?
+            }
+        }
+        return node(p, PVariant, start, prev_end(p), n, a, b, 0)
+    }
+    if k == Int or k == Minus {
+        lo = pattern_int(src, p)?
+        if kind(p) == DotDot or kind(p) == DotDotEq {
+            inclusive = kind(p) == DotDotEq
+            bump(p)
+            hi = pattern_int(src, p)?
+            return leaf(p, PRange, start, prev_end(p), lo, hi, flag(inclusive))
+        }
+        return leaf(p, PInt, start, prev_end(p), lo, 0, 0)
+    }
+    if k == Byte {
+        lo = p.toks[bump(p)].value.to(int)
+        if kind(p) == DotDot or kind(p) == DotDotEq {
+            inclusive = kind(p) == DotDotEq
+            bump(p)
+            if kind(p) != Byte {
+                (s, e, found) = (cur_start(p), cur_end(p), describe(src, p, p.pos))
+                return error(
+                    p,
+                    s,
+                    e,
+                    "expected a byte to end the range, found {found}",
+                    "a range of bytes is written 'a'..='z'"
+                )?
+            }
+            hi = p.toks[bump(p)].value.to(int)
+            return leaf(p, PByteRange, start, prev_end(p), lo, hi, flag(inclusive))
+        }
+        return leaf(p, PByte, start, prev_end(p), lo, 0, 0)
+    }
+    if k == Float {
+        e = cur_end(p)
+        what = if src[start..e].ends_with("d") then "decimals can't be patterns" else "floats can't be matched exactly"
+        return error(p, start, e, what, "use a guard instead: `x if x < 0.5 => …`")?
+    }
+    if k == KwTrue or k == KwFalse {
+        bump(p)
+        return leaf(p, PBool, start, prev_end(p), 0, 0, flag(k == KwTrue))
+    }
+    if k == KwNone {
+        bump(p)
+        return leaf(p, PNone, start, prev_end(p), 0, 0, 0)
+    }
+    if k == Str {
+        t = bump(p)
+        tok = p.toks[t]
+        mut i = tok.first
+        while i < tok.first + tok.count {
+            if p.pieces[i].hole {
+                return error(
+                    p,
+                    start,
+                    tok.end,
+                    "a string pattern can't contain `{{…}}`",
+                    "match a plain string, or use a guard: `s if s == \"{{x}}\" => …`"
+                )?
+            }
+            i += 1
+        }
+        return leaf(p, PStr, start, prev_end(p), tok.first, tok.count, 0)
+    }
+    if k == LBracket {
+        return error(
+            p,
+            start,
+            cur_end(p),
+            "array patterns aren't supported yet",
+            "use a guard: `xs if xs.count() == 0 => …`"
+        )?
+    }
+    found = describe(src, p, p.pos)
+    error(
+        p,
+        start,
+        cur_end(p),
+        "expected a pattern, found {found}",
+        "a pattern is a literal (`0`, `\"a\"`, `true`), a range (`1..10`), a variant (`Circle(r)`), a name, or `_`"
+    )?
+}

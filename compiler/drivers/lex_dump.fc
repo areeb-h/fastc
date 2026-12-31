@@ -3,7 +3,9 @@
 # scripts/self-host-lexer.sh compares the two lexers with it.
 
 import drivers.io.{read_source}
-import syntax.lexer.{lex, kind_name, sql_name, K, Token, Lexed}
+import syntax.token.{kind_name, K, Token, Lexed}
+import syntax.lex_sql.{sql_name}
+import syntax.lexer.{lex}
 
 # `\`, new line, tab, return and NUL written as `\\ \n \t \r \0`.
 fn esc(s: str) -> str {

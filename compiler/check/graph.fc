@@ -6,7 +6,7 @@
 # before any type is read, and the first problem stops collection, as
 # Rust's `Err` does.
 
-import syntax.parser.{Parser, N}
+import syntax.ast.{Parser, N}
 import syntax.loader.{LoadedGraph, Parsed, ImportDecl}
 import syntax.modules.{is_std, source_name}
 import syntax.symbols.{ModuleInfo, ImportInfo, Table, DefId, Binding, module_info, resolve}

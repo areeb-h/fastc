@@ -9,7 +9,9 @@
 import std.fs
 import std.process
 import syntax.lexer.{lex}
-import syntax.parser.{parser, file, verify}
+import syntax.ast.{parser}
+import syntax.parse_budget.{verify}
+import syntax.parse_decl.{file}
 import syntax.symbols.{ModuleInfo, DefId, Binding, Table, LookupError, module_info, resolve, lookup, stable_key}
 
 fn id(d: DefId) -> str = "{d.kind}:{d.module}:{d.index}"

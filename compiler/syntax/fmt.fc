@@ -5,7 +5,8 @@
 # of over-long lines, all accepted only if relexing the result gives
 # the same token spellings. scripts/self-host-fmt.sh compares the two.
 
-import syntax.lexer.{lex, K, Token}
+import syntax.token.{K, Token}
+import syntax.lexer.{lex}
 
 # Where each line starts: 0, then after every newline.
 fn line_starts(src: str) -> [int] {

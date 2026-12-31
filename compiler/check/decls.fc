@@ -11,8 +11,8 @@
 # a hidden function for each parameter and field default
 # (crates/syntax/src/defaults.rs) after its functions.
 
-import syntax.lexer.{Diag}
-import syntax.parser.{Parser, Node, N, type_name, plain_text}
+import syntax.token.{Diag}
+import syntax.ast.{Parser, Node, N, type_name, plain_text}
 import syntax.diag.{near_match}
 import check.known.{known_fns, known_types}
 import check.types.{Dec, dec_max, dec_name, decimal_of, Types, TK, TyParam, unify, new_types, intern, param_ty, array_of, opt_of, map_of, tuple_of, fn_of, fail_of, user_of, kind, kid, kids, param_of, needs_drop, name, has_error, ordered, mentions, in_errors, lacks, held_by_value, head, error_set, canonical_errors, subst, bound_named, bound_names, fixed_names, handle_of, block_of, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}

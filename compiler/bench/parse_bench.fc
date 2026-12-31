@@ -6,7 +6,12 @@
 
 import drivers.io.{read_source}
 import syntax.lexer.{lex}
-import syntax.parser.{parser, expr, type_or_union, pattern, block, file, verify, finish}
+import syntax.ast.{parser, finish}
+import syntax.parse_budget.{verify}
+import syntax.parse_type.{type_or_union}
+import syntax.parse_pat.{pattern}
+import syntax.parser.{expr, block}
+import syntax.parse_decl.{file}
 
 fn parses(kind: str, src: str) -> int {
     lexed = lex(src)

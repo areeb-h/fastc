@@ -9,7 +9,7 @@
 # exports, taken from the Fastc parser's tree (ADR 0072). View expansion
 # is not ported, so a module with a view is not summarized.
 
-import syntax.parser.{Parser, Node, N}
+import syntax.ast.{Parser, Node, N}
 import syntax.modules.{source_name, module_key}
 
 # A function or type: its name, the span of its name, and for a type the

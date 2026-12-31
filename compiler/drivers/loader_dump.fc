@@ -15,8 +15,10 @@
 
 import std.fs
 import std.process
-import syntax.lexer.{lex, Diag}
-import syntax.parser.{N, parser, file}
+import syntax.token.{Diag}
+import syntax.lexer.{lex}
+import syntax.ast.{N, parser}
+import syntax.parse_decl.{file}
 import syntax.modules.{GraphLimits}
 import syntax.loader.{Package, Packages, LoadLimits, Overlay, StdSource, LoadedGraph, LoadError, load, load_overlays, display, located}
 

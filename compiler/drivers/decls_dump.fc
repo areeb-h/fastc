@@ -20,8 +20,8 @@
 
 import std.fs
 import std.process
-import syntax.lexer.{Diag}
-import syntax.parser.{Parser, Node, N}
+import syntax.token.{Diag}
+import syntax.ast.{Parser, Node, N}
 import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import check.types.{Types, dump, dump_param}
 import check.decls.{C, CType, Collected, FieldRule, ck_names, layout_of}

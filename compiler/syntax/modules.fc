@@ -7,7 +7,7 @@
 # strings joined with `/`, as the Rust `Path`s print on Unix; the
 # loader, which reads and canonicalizes files, is not ported here.
 
-import syntax.lexer.{is_keyword}
+import syntax.token.{is_keyword}
 import syntax.diag.{near_match}
 
 export type PathError = Empty | TooLong | InvalidSegment

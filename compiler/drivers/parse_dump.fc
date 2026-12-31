@@ -5,8 +5,14 @@
 
 import drivers.io.{read_source}
 import drivers.parse_sexp.{q, kid, named, dump, joined, rest, shown, targs, sql_part}
-import syntax.lexer.{lex, Diag, Lexed}
-import syntax.parser.{parser, expr, type_or_union, pattern, block, finish, file, verify, pure, plain_text, type_name, op_name, Parser, Node, N, tx_statement_shift}
+import syntax.token.{Diag, Lexed}
+import syntax.lexer.{lex}
+import syntax.ast.{parser, finish, pure, plain_text, type_name, op_name, Parser, Node, N, tx_statement_shift}
+import syntax.parse_budget.{verify}
+import syntax.parse_type.{type_or_union}
+import syntax.parse_pat.{pattern}
+import syntax.parser.{expr, block}
+import syntax.parse_decl.{file}
 
 # Diagnostics ordered by start; equal starts keep their order.
 fn sorted(diags: [Diag]) -> [Diag] {

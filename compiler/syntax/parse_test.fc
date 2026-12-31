@@ -1,0 +1,252 @@
+# Test, property and import declaration parsing (ADR 0072).
+
+import syntax.token.{K}
+import syntax.ast.{N, Parser, Stop, bump, cur_end, cur_start, eat, error, expect, ident, is_word, kind, missing, ne, nm, node, ns, plain_string, plain_text, prev, push, skip_newlines, text}
+import syntax.parse_pat.{pattern}
+import syntax.parser.{block, head_expr, params}
+
+# `test "name" { … }` or `test "name" panics "text" { … }`, with
+# `for pattern in [ … ]` after the name for a test with cases (ADR 0093
+# T3): children the name, the panic text or missing, the cases or missing,
+# the body.
+export fn test_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = plain_string(src, p, "a test name")?
+    if plain_text(p, p.nodes[name].a).trim() == "" {
+        return error(
+            p,
+            ns(p, name),
+            ne(p, name),
+            "a test needs a name",
+            "test \"adds two numbers\" {{ … }}"
+        )?
+    }
+    push(p, name)
+    ps = if kind(p) == LParen then property_params(src, p)? else missing(p)
+    property = p.nodes[ps].kind != Missing
+    if property and kind(p) == KwFor {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "a test takes parameters or cases, not both",
+            "list the cases' values as a test with cases, or let the parameters be generated"
+        )?
+    }
+    cases = if kind(p) == KwFor then test_cases(src, p)? else missing(p)
+    if is_word(src, p, "panics") {
+        if property {
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "a test with parameters can't expect a panic yet",
+                "check for the failure in the body: `assert f(x) fails Bad(_)`"
+            )?
+        }
+        bump(p)
+        push(p, plain_string(src, p, "the text the panic must contain")?)
+    } else {
+        push(p, missing(p))
+    }
+    if kind(p) != LBrace {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `{{` to start the test",
+            "test \"name\" {{ … }} or test \"name\" panics \"text\" {{ … }}"
+        )?
+    }
+    push(p, cases)
+    body = block(src, p)?
+    push(p, body)
+    push(p, ps)
+    node(p, Test, start.min(ns(p, body)), start.max(ne(p, body)), 5, 0, 0, 0)
+}
+
+# A property's parameters (ADR 0101), from its `(`: plain types, each
+# argument generated.
+fn property_params(src: str, p: mut Parser) -> int fails Stop {
+    bump(p)
+    ps = params(src, p, "parameter")?
+    expect(src, p, RParen, "to close the test's parameters")?
+    help = "give each parameter a plain type; every argument is generated"
+    pn = p.nodes[ps]
+    mut i = 0
+    while i < pn.count {
+        f = p.nodes[p.kids[pn.first + i]]
+        d = p.nodes[p.kids[f.first + 1]]
+        if d.kind != Missing {
+            return error(p, d.start, d.end, "a test's parameter can't have a default value", help)?
+        }
+        if f.a >= 0 {
+            return error(p, f.a, f.a + 6, "a test's parameter can't be `borrow`", help)?
+        }
+        if f.b >= 0 {
+            return error(p, f.b, f.b + 3, "a test's parameter can't be `mut`", help)?
+        }
+        i += 1
+    }
+    if pn.count == 0 {
+        close = p.toks[prev(p)]
+        return error(
+            p,
+            close.start,
+            close.end,
+            "a test's parameters can't be empty",
+            "remove the `()`, or name what is generated: test \"name\" (xs: [int]) {{ … }}"
+        )?
+    }
+    ps
+}
+
+# A test's cases: the pattern, then each element of the array literal,
+# spanned by the array.
+fn test_cases(src: str, p: mut Parser) -> int fails Stop {
+    bump(p)
+    pat = pattern(src, p)?
+    if not eat(p, KwIn) {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `in` after the cases' pattern",
+            "test \"adds\" for (a, b, sum) in [(1, 2, 3), (2, 2, 4)] {{ … }}"
+        )?
+    }
+    help = "list them: `for (a, b) in [(1, 2), (3, 4)]`"
+    if kind(p) != LBracket {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "a test's cases are an array literal written here",
+            help
+        )?
+    }
+    list = head_expr(src, p)?
+    l = p.nodes[list]
+    if l.kind != Array {
+        return error(p, l.start, l.end, "a test's cases are an array literal written here", help)?
+    }
+    if l.count == 0 {
+        return error(p, l.start, l.end, "a test needs at least one case", help)?
+    }
+    push(p, pat)
+    mut i = 0
+    while i < l.count {
+        push(p, p.kids[l.first + i])
+        i += 1
+    }
+    node(p, Cases, l.start, l.end, l.count + 1, 0, 0, 0)
+}
+
+# Can `s` be a module path's segment? As ModulePath::parse: ASCII, a
+# letter or `_` first, never `import` or `export` (keywords are not
+# names, so never reach here).
+fn segment_ok(s: str) -> bool {
+    if s == "import" or s == "export" or s.byte_count() == 0 {
+        return false
+    }
+    mut i = 0
+    while i < s.byte_count() {
+        c = s.byte_at(i)
+        letter = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_'
+        if not letter and (i == 0 or c < '0' or c > '9') {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+# `as NAME` after an imported module or name (ADR 0116): its `Nm`
+# pushed, and true; false, pushing nothing, without one.
+fn import_alias(src: str, p: mut Parser) -> bool fails Stop {
+    if not is_word(src, p, "as") {
+        return false
+    }
+    bump(p)
+    push(p, nm(p, ident(src, p, "the import's alias")?))
+    true
+}
+
+# `import a.b.c` or `import a.b.{x, y}`: an `Import` whose first `a`
+# children are the path's segments and the rest the imported names
+# (`value` 1 when names are listed). An imported name with an alias
+# (ADR 0116) is an `Nm` whose one child is the alias; a whole module's
+# alias is the last child, and `b` is 1.
+export fn import_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    first = ident(src, p, "a module name")?
+    push(p, nm(p, first))
+    mut segments = 1
+    mut length = text(src, p, first).byte_count()
+    mut ok = segment_ok(text(src, p, first))
+    mut names = 0
+    mut listed: u64 = 0
+    while eat(p, Dot) {
+        if eat(p, LBrace) {
+            skip_newlines(p)
+            while true {
+                t = ident(src, p, "an imported name")?
+                if import_alias(src, p)? {
+                    push(p, node(p, Nm, p.toks[t].start, p.toks[t].end, 1, 0, 0, 0))
+                } else {
+                    push(p, nm(p, t))
+                }
+                names += 1
+                skip_newlines(p)
+                if not eat(p, Comma) {
+                    break
+                }
+                skip_newlines(p)
+                if kind(p) == RBrace {
+                    break
+                }
+            }
+            expect(src, p, RBrace, "to close the import list")?
+            if is_word(src, p, "as") {
+                return error(
+                    p,
+                    cur_start(p),
+                    cur_end(p),
+                    "an import list has no alias of its own",
+                    "give each name its alias inside the braces: `import a.b.{{x as y}}`"
+                )?
+            }
+            listed = 1
+            break
+        }
+        part = ident(src, p, "a module path segment")?
+        push(p, nm(p, part))
+        segments += 1
+        length += 1 + text(src, p, part).byte_count()
+        ok = ok and segment_ok(text(src, p, part))
+        if length > 4096 {
+            return error(
+                p,
+                start.min(p.toks[prev(p)].start),
+                start.max(p.toks[prev(p)].end),
+                "module path is too long",
+                ""
+            )?
+        }
+    }
+    s = start.min(p.toks[prev(p)].start)
+    e = start.max(p.toks[prev(p)].end)
+    mut aliased = 0
+    if listed == 0 and import_alias(src, p)? {
+        aliased = 1
+    }
+    if not ok or segments > 64 {
+        return error(p, s, e, "invalid module path", "")?
+    }
+    if kind(p) != Newline and kind(p) != Eof {
+        return error(p, cur_start(p), cur_end(p), "expected end of import declaration", "")?
+    }
+    node(p, Import, s, e, segments + names + aliased, segments, aliased, listed)
+}

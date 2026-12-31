@@ -1,0 +1,444 @@
+# Post-parse structural depth and node-budget verification (ADR 0072).
+
+import syntax.ast.{N, Node, Parser, pure}
+
+# What a work item is. The first five are tree nodes; `VLeaf` is a node
+# with no children whose span is `id..aux`; the `V` rest are the nodes of
+# an `assert`'s rewriting, `id` the `assert`, and the `F` ones those of an
+# `assert … fails` (see `assert_failed` in compiler/parse_dump.fc), `aux`
+# 0 for the report of a value returned and 1 for an error that differs.
+type V = VExpr
+    | VStmt
+    | VBlock
+    | VPat
+    | VTy
+    | VLeaf
+    | VCheck
+    | VCond
+    | VSets
+    | VSet
+    | VElse
+    | VDo
+    | VCall
+    | VReport
+    | FRange | FBody | FDo | FCall | FStr | FShown | FCatch | FHandler | FDoMatch | FMatch | FArm
+
+type Work(v: V, id: int, aux: int, depth: int)
+
+# A compared `assert`: its condition is `==`, `!=`, `<`, `<=`, `>` or `>=`.
+fn compared(p: Parser, a: Node) -> bool {
+    c = p.nodes[p.kids[a.first]]
+    c.kind == Binary and c.value >= 6 and c.value <= 11
+}
+
+# A side of a compared `assert`: itself when pure, else the name bound to it.
+fn side(p: Parser, id: int, depth: int, work: mut [Work]) {
+    if pure(p, id) {
+        work.push(Work(v: VExpr, id: id, aux: 0, depth: depth))
+    } else {
+        n = p.nodes[id]
+        work.push(Work(v: VLeaf, id: n.start, aux: n.end, depth: depth))
+    }
+}
+
+fn item(p: Parser, v: V, id: int, depth: int, work: mut [Work]) {
+    if p.nodes[id].kind != Missing {
+        work.push(Work(v: v, id: id, aux: 0, depth: depth))
+    }
+}
+
+# The span the Rust walk reports for a work item.
+fn work_span(p: Parser, w: Work) -> (int, int) {
+    match w.v {
+        VLeaf => (w.id, w.aux)
+        VCond => {
+            c = p.nodes[p.kids[p.nodes[w.id].first]]
+            (c.start, c.end)
+        }
+        _ => {
+            n = p.nodes[w.id]
+            (n.start, n.end)
+        }
+    }
+}
+
+# The span where a declaration file's tree exceeds the budget, or
+# (-1, -1) when it does not.
+export fn verify(p: Parser, file: int) -> (int, int) {
+    mut work: [Work] = []
+    f = p.nodes[file]
+    for pass in 0..3 {
+        mut i = 0
+        while i < f.count {
+            mut d = p.nodes[p.kids[f.first + i]]
+            if d.kind == Export {
+                d = p.nodes[p.kids[d.first]]
+            }
+            if pass == 0 and d.kind == Fn {
+                roots_fn(p, d, work)
+            } else if pass == 1 and d.kind == TypeDecl {
+                roots_type(p, d, work)
+            } else if pass == 2 and d.kind == Predicate {
+                param_types(p, p.kids[d.first + 1], work)
+                mut k = 2
+                while k < d.count {
+                    sql_value(p, p.kids[d.first + k], 1, work)
+                    k += 1
+                }
+            }
+            i += 1
+        }
+    }
+    mut count = 0
+    while work.count() > 0 {
+        w = work.pop()
+        count += 1
+        if w.depth > 128 or count > 262144 {
+            return work_span(p, w)
+        }
+        children(p, w, work)
+    }
+    (-1, -1)
+}
+
+# A `sql` part's values: a `$` value, or a splice's arguments.
+fn sql_value(p: Parser, id: int, depth: int, work: mut [Work]) {
+    k = p.nodes[id]
+    if k.kind == SqlSplice {
+        mut i = 0
+        while i < k.count {
+            item(p, VExpr, p.kids[k.first + i], depth, work)
+            i += 1
+        }
+    } else if k.kind != SqlText {
+        item(p, VExpr, id, depth, work)
+    }
+}
+
+fn param_types(p: Parser, params: int, work: mut [Work]) {
+    ps = p.nodes[params]
+    mut i = 0
+    while i < ps.count {
+        fp = p.nodes[p.kids[ps.first + i]]
+        item(p, VTy, p.kids[fp.first], 1, work)
+        i += 1
+    }
+}
+
+fn fail_types(p: Parser, fails: int, work: mut [Work]) {
+    fs = p.nodes[fails]
+    mut i = 0
+    while i < fs.count {
+        item(p, VTy, p.kids[fs.first + i], 1, work)
+        i += 1
+    }
+}
+
+fn roots_fn(p: Parser, d: Node, work: mut [Work]) {
+    param_types(p, p.kids[d.first + 1], work)
+    item(p, VTy, p.kids[d.first + 2], 1, work)
+    fail_types(p, p.kids[d.first + 3], work)
+    body = p.kids[d.first + 5]
+    k = p.nodes[body].kind
+    if k == Block {
+        item(p, VBlock, body, 1, work)
+    } else if k != BuiltinBody {
+        item(p, VExpr, body, 1, work)
+    }
+}
+
+fn roots_type(p: Parser, d: Node, work: mut [Work]) {
+    body = p.nodes[p.kids[d.first + 2]]
+    mut i = 0
+    while i < body.count {
+        k = p.nodes[p.kids[body.first + i]]
+        match body.kind {
+            Record => item(p, VTy, p.kids[k.first], 1, work)
+            Sum => {
+                mut j = 0
+                while j < k.count {
+                    fp = p.nodes[p.kids[k.first + j]]
+                    item(p, VTy, p.kids[fp.first], 1, work)
+                    j += 1
+                }
+            }
+            _ => {
+                param_types(p, p.kids[k.first], work)
+                item(p, VTy, p.kids[k.first + 1], 1, work)
+                fail_types(p, p.kids[k.first + 2], work)
+            }
+        }
+        i += 1
+    }
+}
+
+# Pushes a work item's children, as the Rust walk does.
+fn children(p: Parser, w: Work, work: mut [Work]) {
+    if w.v == VLeaf {
+        return
+    }
+    depth = w.depth + 1
+    n = p.nodes[w.id]
+    match w.v {
+        VLeaf => {}
+        VExpr => expr_children(p, n, depth, work)
+        VStmt => stmt_children(p, w.id, n, depth, work)
+        VBlock => {
+            mut i = 0
+            while i < n.count {
+                item(p, VStmt, p.kids[n.first + i], depth, work)
+                i += 1
+            }
+        }
+        VTy => {
+            if n.kind == TFn {
+                # Parameters, then errors, then the result.
+                params = n.value.to(int)
+                mut i = 0
+                while i < n.count {
+                    if i != params {
+                        item(p, VTy, p.kids[n.first + i], depth, work)
+                    }
+                    i += 1
+                }
+                item(p, VTy, p.kids[n.first + params], depth, work)
+            } else {
+                all(p, n, VTy, depth, work)
+            }
+        }
+        VPat => {
+            if n.kind == PVariant {
+                mut i = 0
+                while i < n.count {
+                    f = p.nodes[p.kids[n.first + i]]
+                    item(p, VPat, p.kids[f.first], depth, work)
+                    i += 1
+                }
+            } else {
+                all(p, n, VPat, depth, work)
+            }
+        }
+        VCheck => {
+            if compared(p, n) {
+                work.push(Work(v: VCond, id: w.id, aux: 0, depth: depth))
+            } else {
+                item(p, VExpr, p.kids[n.first], depth, work)
+            }
+            work.push(Work(v: VLeaf, id: n.start, aux: n.end, depth: depth))
+            work.push(Work(v: VElse, id: w.id, aux: 0, depth: depth))
+        }
+        VCond => {
+            c = p.nodes[p.kids[n.first]]
+            side(p, p.kids[c.first], depth, work)
+            side(p, p.kids[c.first + 1], depth, work)
+        }
+        VSets => {
+            c = p.nodes[p.kids[n.first]]
+            mut i = 0
+            while i < 2 {
+                s = p.kids[c.first + i]
+                if not pure(p, s) {
+                    work.push(Work(v: VSet, id: s, aux: 0, depth: depth))
+                }
+                i += 1
+            }
+            work.push(Work(v: VCheck, id: w.id, aux: 0, depth: depth))
+        }
+        VSet => work.push(Work(v: VExpr, id: w.id, aux: 0, depth: depth))
+        VElse => work.push(Work(v: VDo, id: w.id, aux: 0, depth: depth))
+        VDo => work.push(Work(v: VCall, id: w.id, aux: 0, depth: depth))
+        VCall => work.push(Work(v: VReport, id: w.id, aux: 0, depth: depth))
+        VReport => {
+            item(p, VExpr, p.kids[n.first + 1], depth, work)
+            if compared(p, n) {
+                c = p.nodes[p.kids[n.first]]
+                side(p, p.kids[c.first], depth, work)
+                side(p, p.kids[c.first + 1], depth, work)
+            }
+        }
+        _ => failing_children(p, w, n, depth, work)
+    }
+}
+
+# The next node of the same `assert … fails` rewriting, one level down.
+fn follow(w: Work, v: V, depth: int) -> Work = Work(v: v, id: w.id, aux: w.aux, depth: depth)
+
+# The nodes of an `assert … fails`'s rewriting: every one is spanned by
+# the `assert`, except the value, pattern and message it was written with.
+fn failing_children(p: Parser, w: Work, n: Node, depth: int, work: mut [Work]) {
+    leaf = Work(v: VLeaf, id: n.start, aux: n.end, depth: depth)
+    match w.v {
+        FRange => {
+            work.push(leaf)
+            work.push(leaf)
+        }
+        FBody => work.push(follow(w, FDo, depth))
+        FDo => work.push(follow(w, FCall, depth))
+        FCall => work.push(follow(w, FStr, depth))
+        FStr => {
+            item(p, VExpr, p.kids[n.first + 2], depth, work)
+            work.push(follow(w, FShown, depth))
+        }
+        FShown => work.push(if w.aux == 0 then follow(w, FCatch, depth) else leaf)
+        FCatch => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            work.push(if p.nodes[p.kids[n.first + 1]].kind == Missing then leaf else follow(
+                w,
+                FHandler,
+                depth
+            ))
+        }
+        FHandler => {
+            work.push(follow(w, FDoMatch, depth))
+            work.push(leaf)
+        }
+        FDoMatch => work.push(follow(w, FMatch, depth))
+        FMatch => {
+            # The caught error; the pattern, its guard and empty body; then
+            # `_` and the body reporting the error.
+            work.push(leaf)
+            item(p, VPat, p.kids[n.first + 1], depth, work)
+            work.push(leaf)
+            work.push(leaf)
+            work.push(leaf)
+            work.push(Work(v: FArm, id: w.id, aux: 1, depth: depth))
+        }
+        FArm => work.push(Work(v: FDo, id: w.id, aux: 1, depth: depth))
+        _ => {}
+    }
+}
+
+# Every present child, as one kind of work.
+fn all(p: Parser, n: Node, v: V, depth: int, work: mut [Work]) {
+    mut i = 0
+    while i < n.count {
+        item(p, v, p.kids[n.first + i], depth, work)
+        i += 1
+    }
+}
+
+# A child that is a statement or a block where Rust has one, else an
+# expression: an `if`'s `else`, a `match` arm's body, a `catch` handler.
+fn either(p: Parser, id: int, depth: int, work: mut [Work]) {
+    match p.nodes[id].kind {
+        Block => item(p, VBlock, id, depth, work)
+        If | Return | Fail | Break | Continue => item(p, VStmt, id, depth, work)
+        _ => item(p, VExpr, id, depth, work)
+    }
+}
+
+fn stmt_children(p: Parser, id: int, n: Node, depth: int, work: mut [Work]) {
+    match n.kind {
+        Assert => {
+            c = p.nodes[p.kids[n.first]]
+            if compared(p, n) and not (pure(p, p.kids[c.first]) and pure(p, p.kids[c.first + 1])) {
+                work.push(Work(v: VLeaf, id: n.start, aux: n.end, depth: depth))
+                work.push(Work(v: VSets, id: id, aux: 0, depth: depth))
+            } else {
+                # The `if` itself: as `VCheck`, one level up.
+                children(p, Work(v: VCheck, id: id, aux: 0, depth: depth - 1), work)
+            }
+        }
+        AssertFails => {
+            # The `for`: its pattern, range and body.
+            work.push(Work(v: VLeaf, id: n.start, aux: n.end, depth: depth))
+            work.push(Work(v: FRange, id: id, aux: 0, depth: depth))
+            work.push(Work(v: FBody, id: id, aux: 0, depth: depth))
+        }
+        Set => item(p, VExpr, p.kids[n.first + 1], depth, work)
+        Let => {
+            item(p, VTy, p.kids[n.first], depth, work)
+            item(p, VExpr, p.kids[n.first + 1], depth, work)
+        }
+        Destructure | For => {
+            item(p, VPat, p.kids[n.first], depth, work)
+            mut i = 1
+            while i < n.count {
+                k = p.kids[n.first + i]
+                item(p, if p.nodes[k].kind == Block then VBlock else VExpr, k, depth, work)
+                i += 1
+            }
+        }
+        If | IfLet | While => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            item(p, VBlock, p.kids[n.first + 1], depth, work)
+            if n.count > 2 {
+                either(p, p.kids[n.first + 2], depth, work)
+            }
+        }
+        Region => item(p, VBlock, p.kids[n.first], depth, work)
+        _ => all(p, n, VExpr, depth, work)
+    }
+}
+
+fn expr_children(p: Parser, n: Node, depth: int, work: mut [Work]) {
+    match n.kind {
+        StrLit => {
+            mut i = 0
+            while i < n.count {
+                part = p.nodes[p.kids[n.first + i]]
+                if part.kind == Hole {
+                    item(p, VExpr, p.kids[part.first], depth, work)
+                }
+                i += 1
+            }
+        }
+        SqlBlock => {
+            mut i = 0
+            while i < n.count {
+                sql_value(p, p.kids[n.first + i], depth, work)
+                i += 1
+            }
+        }
+        Map => {
+            mut i = 0
+            while i < n.count {
+                all(p, p.nodes[p.kids[n.first + i]], VExpr, depth, work)
+                i += 1
+            }
+        }
+        Lambda => item(p, VExpr, p.kids[n.first + n.count - 1], depth, work)
+        Call | CallQualified => {
+            mut i = if n.kind == Call then 0 else 1
+            while i < n.count {
+                a = p.nodes[p.kids[n.first + i]]
+                item(p, VExpr, p.kids[a.first], depth, work)
+                i += 1
+            }
+        }
+        Method | With => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            mut i = 1
+            while i < n.count {
+                k = p.kids[n.first + i]
+                kn = p.nodes[k]
+                if kn.kind == Named or kn.kind == Arg {
+                    item(p, VExpr, p.kids[kn.first], depth, work)
+                } else {
+                    item(p, VExpr, k, depth, work)
+                }
+                i += 1
+            }
+        }
+        Match => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            mut i = 1
+            while i < n.count {
+                a = p.nodes[p.kids[n.first + i]]
+                item(p, VPat, p.kids[a.first], depth, work)
+                item(p, VExpr, p.kids[a.first + 1], depth, work)
+                either(p, p.kids[a.first + 2], depth, work)
+                i += 1
+            }
+        }
+        Catch => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            either(p, p.kids[n.first + 2], depth, work)
+        }
+        Transaction => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            item(p, VBlock, p.kids[n.first + 1], depth, work)
+        }
+        _ => all(p, n, VExpr, depth, work)
+    }
+}

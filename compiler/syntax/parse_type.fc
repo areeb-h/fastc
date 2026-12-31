@@ -1,0 +1,201 @@
+# Type expression parsing for the self-hosted parser (ADR 0072).
+
+import syntax.token.{K}
+import syntax.ast.{N, Parser, Stop, bump, cur_end, cur_start, eat, enter, error, expect, ident, is_word, kind, kind_at, leaf, missing, ne, node, ns, prev_end, push, text}
+
+export fn at_borrow(src: str, p: Parser) -> bool {
+    if not is_word(src, p, "borrow") {
+        return false
+    }
+    next = kind_at(p, 1)
+    next == Ident or next == LBracket or next == LBrace or next == LParen or next == KwFn
+}
+
+# A type, or a set of errors as one: `SqlError | AuthError`.
+export fn type_or_union(src: str, p: mut Parser) -> int fails Stop {
+    first = type_expr(src, p)?
+    if kind(p) != Bar {
+        return first
+    }
+    push(p, first)
+    mut n = 1
+    while eat(p, Bar) {
+        push(p, type_expr(src, p)?)
+        n += 1
+    }
+    node(p, TUnion, ns(p, first), ne(p, first).max(prev_end(p)), n, 0, 0, 0)
+}
+
+export fn type_expr(src: str, p: mut Parser) -> int fails Stop {
+    enter(p)?
+    t = type_inner(src, p)?
+    p.depth -= 1
+    t
+}
+
+fn type_inner(src: str, p: mut Parser) -> int fails Stop {
+    if kind(p) == KwFn {
+        start = bump(p)
+        expect(src, p, LParen, "to start the parameter types")?
+        mut n = 0
+        while kind(p) != RParen {
+            if at_borrow(src, p) {
+                error(
+                    p,
+                    cur_start(p),
+                    cur_end(p),
+                    "a function type's parameters can't be borrowed",
+                    "remove `borrow`; write it on the parameters of the function you pass, where it's checked"
+                )?
+            }
+            push(p, type_expr(src, p)?)
+            n += 1
+            if not eat(p, Comma) {
+                break
+            }
+        }
+        expect(src, p, RParen, "to close the parameter types")?
+        if eat(p, Arrow) {
+            push(p, type_expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        # `fails E | F` on the same line belongs to this type (ADR 0054).
+        mut errs = 0
+        if is_word(src, p, "fails") {
+            at = bump(p)
+            if kind(p) != Ident {
+                error(
+                    p,
+                    p.toks[at].start,
+                    p.toks[at].end,
+                    "a function type lists the errors it can fail with",
+                    "like `fn(str) -> int fails ParseError`"
+                )?
+            }
+            while true {
+                push(p, type_expr(src, p)?)
+                errs += 1
+                if not eat(p, Bar) {
+                    break
+                }
+            }
+        }
+        s = p.toks[start].start
+        return node(p, TFn, s, p.toks[start].end.max(prev_end(p)), n + 1 + errs, 0, 0, n.to(u64))
+    }
+    if kind(p) == LParen {
+        start = bump(p)
+        push(p, type_expr(src, p)?)
+        mut n = 1
+        while eat(p, Comma) and kind(p) != RParen {
+            push(p, type_expr(src, p)?)
+            n += 1
+        }
+        end = expect(src, p, RParen, "to close the tuple type")?
+        s = p.toks[start].start
+        e = p.toks[end].end
+        if n == 1 {
+            # `(fn(int) -> int)?`: parentheses group a function type.
+            only = p.stack[p.stack.count() - 1]
+            if p.nodes[only].kind == TFn {
+                p.stack.pop()
+                return optional(src, p, only)?
+            }
+            return error(
+                p,
+                s,
+                e,
+                "a tuple has two or more parts",
+                "write the type without parentheses"
+            )?
+        }
+        return optional(src, p, node(p, TTuple, s, e, n, 0, 0, 0))?
+    }
+    if kind(p) == LBracket {
+        start = bump(p)
+        push(p, type_expr(src, p)?)
+        end = expect(src, p, RBracket, "to close the array type")?
+        return optional(src, p, node(p, TArray, p.toks[start].start, p.toks[end].end, 1, 0, 0, 0))?
+    }
+    if kind(p) == LBrace {
+        start = bump(p)
+        push(p, type_expr(src, p)?)
+        expect(src, p, Colon, "between the key and value types, as in `{{str: int}}`")?
+        push(p, type_expr(src, p)?)
+        end = expect(src, p, RBrace, "to close the map type")?
+        return optional(src, p, node(p, TMap, p.toks[start].start, p.toks[end].end, 2, 0, 0, 0))?
+    }
+    name = ident(src, p, "a type")?
+    a = p.toks[name].start
+    b = p.toks[name].end
+    mut end = b
+    mut part: u64 = 0
+    mut full = text(src, p, name)
+    if kind(p) == Dot and kind_at(p, 1) == Ident {
+        # `shapes.Shape`: a type reached through a module.
+        bump(p)
+        t = ident(src, p, "a type")?
+        end = p.toks[t].end
+        part = p.toks[t].start.to(u64) * 4294967296 + end.to(u64)
+        full = "{full}.{text(src, p, t)}"
+    }
+    if kind(p) == Lt {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "generic types use square brackets, and arrays are written `[T]`",
+            "write `[int]` instead of `Array<int>`"
+        )?
+    }
+    if eat(p, LBracket) {
+        # `Page[int]`: a generic type with its type arguments.
+        mut n = 0
+        while kind(p) != RBracket {
+            if kind(p) == Int {
+                # `18` in `decimal[18, 2]` (ADR 0086).
+                t = bump(p)
+                push(p, leaf(p, TSize, p.toks[t].start, p.toks[t].end, 0, 0, p.toks[t].value))
+            } else {
+                push(p, type_or_union(src, p)?)
+            }
+            n += 1
+            if not eat(p, Comma) {
+                break
+            }
+        }
+        close = expect(src, p, RBracket, "to close the type arguments")?
+        e = p.toks[close].end
+        if n == 0 {
+            return error(
+                p,
+                a,
+                e,
+                "`{full}[]` gives no type arguments",
+                "give one, like `{full}[int]`"
+            )?
+        }
+        return optional(src, p, node(p, TApplied, a, e, n, a, b, part))?
+    }
+    optional(src, p, leaf(p, TName, a, end, a, b, part))?
+}
+
+# A type followed by `?`.
+fn optional(src: str, p: mut Parser, t: int) -> int fails Stop {
+    if kind(p) != Question {
+        return t
+    }
+    q = bump(p)
+    if kind(p) == Question {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "`T??` would mean the same as `T?`",
+            "write one `?`"
+        )?
+    }
+    push(p, t)
+    node(p, TOpt, ns(p, t).min(p.toks[q].start), ne(p, t).max(p.toks[q].end), 1, 0, 0, 0)
+}

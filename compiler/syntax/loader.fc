@@ -11,8 +11,11 @@
 
 import std.fs
 import std.fs.{FsError}
-import syntax.lexer.{lex, Diag}
-import syntax.parser.{Parser, Node, N, parser, file, verify}
+import syntax.token.{Diag}
+import syntax.lexer.{lex}
+import syntax.ast.{Parser, Node, N, parser}
+import syntax.parse_budget.{verify}
+import syntax.parse_decl.{file}
 import syntax.modules.{GraphLimits, GraphError, dependency_order, qualified, relative_file, std_name, std_path, is_std, missing_help, root_module, package_path, package_of, module_key}
 
 export type Package(name: str, root: str, dependencies: [str])

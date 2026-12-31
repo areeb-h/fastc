@@ -1,0 +1,448 @@
+# UI view declaration and template parsing (ADR 0072).
+
+import syntax.token.{K}
+import syntax.ast.{N, Parser, Stop, at, bump, cur_end, cur_start, describe, eat, enter, error, expect, ident, is_word, kind, kind_at, kw_text, leaf, missing, ne, nm, node, ns, prev, push, report, skip_newlines, text}
+import syntax.parse_type.{type_expr}
+import syntax.parse_pat.{pattern}
+import syntax.parser.{block, expr, params, synchronize, upto}
+
+# `view Name(params) { … }`, `client view` or `server view`: a `View`
+# with children where it runs (an `At`, `a` 0 client, 1 server) or
+# missing, its parameters and its UI block.
+export fn view_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    if is_word(src, p, "client") or is_word(src, p, "server") {
+        which = if is_word(src, p, "client") then 0 else 1
+        t = bump(p)
+        push(p, at(p, p.toks[t].start, p.toks[t].end, which))
+    } else {
+        push(p, missing(p))
+    }
+    bump(p)
+    name = ident(src, p, "a view name")?
+    if kind(p) == LBracket {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "views can't take type parameters yet",
+            "use concrete parameter types"
+        )?
+    }
+    if eat(p, LParen) {
+        push(p, params(src, p, "parameter")?)
+        expect(src, p, RParen, "to close the parameter list")?
+    } else {
+        push(p, node(p, Params, 0, 0, 0, 0, 0, 0))
+    }
+    if kind(p) == Arrow {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "a view has no return type",
+            "views always produce a View; remove `-> …`"
+        )?
+    }
+    if kind(p) != LBrace {
+        vn = text(src, p, name)
+        found = describe(src, p, p.pos)
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `{{` to start the body of view `{vn}`, found {found}",
+            ""
+        )?
+    }
+    push(p, ui_block(src, p)?)
+    upto(p, View, start, start, 3, p.toks[name].start, p.toks[name].end, 0)
+}
+
+# `{ items }`, inside the nesting budget.
+fn ui_block(src: str, p: mut Parser) -> int fails Stop {
+    enter(p)?
+    b = ui_block_inner(src, p)?
+    p.depth -= 1
+    b
+}
+
+fn ui_block_inner(src: str, p: mut Parser) -> int fails Stop {
+    open = expect(src, p, LBrace, "to start a UI block")?
+    mut n = 0
+    while true {
+        skip_newlines(p)
+        if kind(p) == RBrace or kind(p) == Eof {
+            break
+        }
+        if n >= 4096 {
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "UI block item budget exceeded",
+                "split the block into smaller views"
+            )?
+        }
+        depth = p.depth
+        height = p.stack.count()
+        item = ui_item(src, p) catch -1
+        if item < 0 {
+            p.depth = depth
+            p.stack.truncate(height)
+            synchronize(p)
+            continue
+        }
+        push(p, item)
+        n += 1
+        k = kind(p)
+        if k == Newline {
+            bump(p)
+        } else if k != RBrace and k != Eof {
+            found = describe(src, p, p.pos)
+            report(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "expected a new line after the UI item, found {found}",
+                "put each child on its own line, or end the block with `}}`"
+            )
+            synchronize(p)
+        }
+    }
+    close = expect(src, p, RBrace, "to close the UI block")?
+    node(p, UiBlock, p.toks[open].start, p.toks[close].end, n, 0, 0, 0)
+}
+
+fn ui_item(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    k = kind(p)
+    if is_word(src, p, "state") and kind_at(p, 1) == Ident {
+        bump(p)
+        name = ident(src, p, "a state name")?
+        if eat(p, Colon) {
+            push(p, type_expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        expect(src, p, Eq, "after the state name: state needs an initial value")?
+        push(p, expr(src, p)?)
+        return upto(p, State, start, start, 2, p.toks[name].start, p.toks[name].end, 0)
+    }
+    if is_word(src, p, "derive") and kind_at(p, 1) == Ident and kind_at(p, 2) == Eq {
+        bump(p)
+        name = ident(src, p, "a derived value name")?
+        bump(p)
+        push(p, expr(src, p)?)
+        return upto(p, Derive, start, start, 1, p.toks[name].start, p.toks[name].end, 0)
+    }
+    if k == KwIf {
+        enter(p)?
+        i = ui_if(src, p)?
+        p.depth -= 1
+        return i
+    }
+    if k == KwFor {
+        enter(p)?
+        i = ui_for(src, p)?
+        p.depth -= 1
+        return i
+    }
+    if k == KwMatch {
+        enter(p)?
+        i = ui_match(src, p)?
+        p.depth -= 1
+        return i
+    }
+    next = kind_at(p, 1)
+    if k == Ident and (next == LParen or next == LBrace) {
+        # A node, unless more expression follows (`f(x) + 1`): then the
+        # whole child is parsed again as an expression.
+        saved = p.pos
+        saved_diags = p.diags.count()
+        depth = p.depth
+        height = p.stack.count()
+        nd = ui_node(src, p) catch -1
+        if nd >= 0 {
+            after = kind(p)
+            if after == Newline or after == RBrace or after == Eof {
+                return nd
+            }
+            if p.kids[p.nodes[nd].first + 1] != -1 and p.nodes[p.kids[p.nodes[nd].first + 1]].kind != Missing {
+                # A trailing block was taken: this can only be a node.
+                return nd
+            }
+        }
+        p.pos = saved
+        p.diags.truncate(saved_diags)
+        p.depth = depth
+        p.stack.truncate(height)
+        push(p, expr(src, p)?)
+        return node(p, UiExpr, 0, 0, 1, 0, 0, 0)
+    }
+    if k == KwMut or k == KwReturn or k == KwWhile or k == KwFail {
+        found = describe(src, p, p.pos)
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "{found} is a statement and can't be a view child",
+            "views describe markup; put statements in `on.click: {{ … }}` handlers or in a function"
+        )?
+    }
+    push(p, expr(src, p)?)
+    node(p, UiExpr, 0, 0, 1, 0, 0, 0)
+}
+
+# `name(args) { children }`: a `UiNode` with children its arguments (a
+# `List` of `UiArg`s, or missing) and its block (or missing).
+fn ui_node(src: str, p: mut Parser) -> int fails Stop {
+    name = ident(src, p, "an element or view name")?
+    if kind(p) == LParen {
+        push(p, ui_args(src, p)?)
+    } else {
+        push(p, missing(p))
+    }
+    if kind(p) == LBrace {
+        push(p, ui_block(src, p)?)
+    } else {
+        push(p, missing(p))
+    }
+    s = p.toks[name].start
+    upto(p, UiNode, s, p.toks[name].end, 2, s, p.toks[name].end, 0)
+}
+
+fn ui_args(src: str, p: mut Parser) -> int fails Stop {
+    expect(src, p, LParen, "")?
+    mut n = 0
+    while true {
+        skip_newlines(p)
+        if kind(p) == RParen {
+            break
+        }
+        if n >= 256 {
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "too many properties",
+                "split the element or view"
+            )?
+        }
+        push(p, ui_arg(src, p)?)
+        n += 1
+        skip_newlines(p)
+        if not eat(p, Comma) {
+            break
+        }
+    }
+    skip_newlines(p)
+    expect(src, p, RParen, "to close the property list")?
+    node(p, List, 0, 0, n, 0, 0, 0)
+}
+
+# The property path `a.b.c:` starting here, as `Nm` leaves on the stack,
+# and how many; the position is left as it was when none starts here.
+fn ui_property_path(src: str, p: mut Parser) -> int {
+    saved = p.pos
+    height = p.stack.count()
+    mut n = 0
+    while true {
+        k = kind(p)
+        next = kind_at(p, 1)
+        if k == Ident or (kw_text(k) != "" and (next == Colon or next == Dot)) {
+            push(p, nm(p, bump(p)))
+            n += 1
+        } else {
+            break
+        }
+        if kind(p) == Colon {
+            bump(p)
+            return n
+        }
+        if not eat(p, Dot) or n >= 8 {
+            break
+        }
+    }
+    p.pos = saved
+    p.stack.truncate(height)
+    -1
+}
+
+# `path: value` or a value: a `UiArg` with children its path (a `List`
+# of names, or missing) and its value (an expression, a `Handler` or a
+# `Bind`).
+fn ui_arg(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    count = ui_property_path(src, p)
+    if count >= 0 {
+        path = node(p, List, 0, 0, count, 0, 0, 0)
+        push(p, path)
+        skip_newlines(p)
+        after = kind_at(p, 2)
+        if kind(p) == LBrace {
+            push(p, block(src, p)?)
+            push(p, node(p, Handler, 0, 0, 1, 0, 0, 0))
+        } else if is_word(
+            src,
+            p,
+            "bind"
+        ) and kind_at(p, 1) == Ident and (after == Comma or after == RParen or after == Newline) {
+            bump(p)
+            name = ident(src, p, "a state name")?
+            push(p, leaf(p, Bind, p.toks[name].start, p.toks[name].end, 0, 0, 0))
+        } else if kind(p) == Comma or kind(p) == RParen {
+            # `name:` alone: the value is the name itself.
+            if count != 1 {
+                return error(
+                    p,
+                    cur_start(p),
+                    cur_end(p),
+                    "a dotted property needs a value",
+                    "write `aria.label: \"…\"`"
+                )?
+            }
+            only = p.nodes[p.kids[p.nodes[path].first]]
+            push(p, leaf(p, Name, only.start, only.end, only.start, only.end, 0))
+        } else {
+            push(p, expr(src, p)?)
+        }
+    } else if kind(p) == LBrace {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "a handler block needs a property name",
+            "write `on.click: {{ … }}`"
+        )?
+    } else {
+        push(p, missing(p))
+        push(p, expr(src, p)?)
+    }
+    upto(p, UiArg, start, start, 2, 0, 0, 0)
+}
+
+fn ui_if(src: str, p: mut Parser) -> int fails Stop {
+    at_if = p.pos
+    start = cur_start(p)
+    bump(p)
+    push(p, expr(src, p)?)
+    if kind(p) == KwThen {
+        # `if c then a else b`: an ordinary conditional expression whose
+        # value is the child.
+        p.stack.pop()
+        p.pos = at_if
+        push(p, expr(src, p)?)
+        return node(p, UiExpr, 0, 0, 1, 0, 0, 0)
+    }
+    push(p, ui_block(src, p)?)
+    saved = p.pos
+    skip_newlines(p)
+    if eat(p, KwElse) {
+        if kind(p) == KwIf {
+            enter(p)?
+            item = ui_if(src, p)?
+            p.depth -= 1
+            push(p, item)
+            push(p, node(p, UiBlock, ns(p, item), ne(p, item), 1, 0, 0, 0))
+        } else {
+            push(p, ui_block(src, p)?)
+        }
+    } else {
+        p.pos = saved
+        push(p, missing(p))
+    }
+    upto(p, UiIf, start, start, 3, 0, 0, 0)
+}
+
+fn ui_for(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = ident(src, p, "a loop variable")?
+    if not eat(p, KwIn) {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `in` after the loop variable",
+            "write `for item in items by item.id {{ … }}`"
+        )?
+    }
+    push(p, expr(src, p)?)
+    if not is_word(src, p, "by") {
+        n = text(src, p, name)
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "a UI loop needs a key",
+            "write `for {n} in … by {n}.id {{ … }}`; keys must be unique"
+        )?
+    }
+    bump(p)
+    push(p, expr(src, p)?)
+    push(p, ui_block(src, p)?)
+    saved = p.pos
+    skip_newlines(p)
+    if is_word(src, p, "empty") and kind_at(p, 1) == LBrace {
+        bump(p)
+        push(p, ui_block(src, p)?)
+    } else {
+        p.pos = saved
+        push(p, missing(p))
+    }
+    upto(p, UiFor, start, start, 4, p.toks[name].start, p.toks[name].end, 0)
+}
+
+fn ui_match(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    push(p, expr(src, p)?)
+    expect(src, p, LBrace, "to start the arms of the `match`")?
+    mut n = 0
+    while true {
+        skip_newlines(p)
+        if kind(p) == RBrace or kind(p) == Eof {
+            break
+        }
+        astart = cur_start(p)
+        push(p, pattern(src, p)?)
+        if eat(p, KwIf) {
+            push(p, expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        expect(src, p, FatArrow, "after the pattern")?
+        if kind(p) == LBrace {
+            push(p, ui_block(src, p)?)
+        } else {
+            item = ui_item(src, p)?
+            push(p, item)
+            t = p.toks[prev(p)]
+            push(p, node(p, UiBlock, astart.min(t.start), astart.max(t.end), 1, 0, 0, 0))
+        }
+        push(p, upto(p, UiArm, astart, astart, 3, 0, 0, 0))
+        n += 1
+        if kind(p) != Newline and kind(p) != RBrace {
+            found = describe(src, p, p.pos)
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "expected a new line after the arm, found {found}",
+                "put each arm on its own line"
+            )?
+        }
+    }
+    close = expect(src, p, RBrace, "to close the `match`")?
+    if n == 0 {
+        return error(
+            p,
+            start.min(p.toks[close].start),
+            start.max(p.toks[close].end),
+            "this `match` has no arms",
+            "add one per case: `pattern => {{ … }}`"
+        )?
+    }
+    node(p, UiMatch, start.min(p.toks[close].start), start.max(p.toks[close].end), n + 1, 0, 0, 0)
+}

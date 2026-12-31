@@ -1,0 +1,560 @@
+# AST node kinds, Parser state, token cursor, tree builders and diagnostic helpers (ADR 0072).
+
+import syntax.token.{Diag, K, Lexed, Piece, Token}
+
+export type Stop = Halt
+
+# Every kind of node. `Missing` stands for an absent part (no guard, no
+# return value) and prints as `-`.
+export type N = IntLit
+    | FloatLit
+    | ByteLit
+    | BoolLit
+    | StrLit
+    | Lit
+    | Hole
+    | SqlBlock
+    | SqlText
+    | SqlSplice
+    | Spec
+    | Name
+    | Array
+    | Map
+    | Entry
+    | Tuple
+    | Lambda
+    | Param
+    | Unary
+    | Binary
+    | Range
+    | Call
+    | CallQualified
+    | Arg
+    | Method
+    | Named
+    | Index
+    | Slice
+    | Field
+    | With
+    | IfElse
+    | Match
+    | Arm
+    | NoneLit
+    | Try
+    | Catch
+    | Transaction
+    | Return
+    | Fail
+    | Break
+    | Continue
+    | Missing
+    | TName
+    | TApplied
+    | TSize
+    | TArray
+    | TOpt
+    | TTuple
+    | TMap
+    | TFn
+    | TUnion
+    | PWild
+    | PNone
+    | PBind
+    | PInt
+    | PBool
+    | PStr
+    | PRange
+    | PByte
+    | PByteRange
+    | PVariant
+    | PField
+    | POr
+    | PTuple
+    | Block
+    | Let
+    | Set
+    | Assign
+    | Destructure
+    | TupleAssign
+    | Do
+    | If
+    | IfLet
+    | While
+    | For
+    | Region
+    | Assert
+    | AssertFails
+    | File
+    | Import
+    | Database
+    | Predicate
+    | TopConst
+    | Export
+    | Fn
+    | TParams
+    | TParam
+    | Params
+    | FParam
+    | Fails
+    | BuiltinBody
+    | TypeDecl
+    | Record
+    | Sum
+    | Variant
+    | Interface
+    | IFn
+    | Access
+    | Without
+    | Json
+    | JOpt
+    | JWord
+    | JNames
+    | JRenames
+    | JRename
+    | JRules
+    | JRule
+    | Extern
+    | List
+    | Handle
+    | HPtr
+    | HInt
+    | Const
+    | EFn
+    | EParam
+    | Test
+    | Cases
+    | PlainStr
+    | Nm
+    | At
+    | View
+    | UiBlock
+    | State
+    | Derive
+    | UiNode
+    | UiArg
+    | Handler
+    | Bind
+    | UiExpr
+    | UiIf
+    | UiFor
+    | UiMatch
+    | UiArm
+
+# One node: its kind, its span, its children, and two integers and a
+# value whose meaning depends on the kind (a name's span, a literal, an
+# operator, a flag); see the dump in compiler/parse_dump.fc.
+export type Node(kind: N, start: int, end: int, first: int, count: int, a: int, b: int, value: u64)
+
+export type Parser(
+    toks: [Token],
+    pieces: [Piece],
+    pos: int,
+    depth: int,
+    interp: int,
+    diags: [Diag],
+    nodes: [Node],
+    kids: [int],
+    stack: [int],
+    # Each token's nesting: the `(`, `[` and `{` open around it.
+    levels: [int],
+    # Inside a `match` guard, at this nesting (or -1): `name =>` ends the
+    # guard rather than starting a lambda.
+    guard_level: int,
+    # Inside an `if`, `while`, `for` or `match` head, at this nesting (or
+    # -1): `catch e {` is the value `e`, then the body (ADR 0082).
+    head_level: int
+)
+
+# Each token's nesting, as the Rust parser's `levels`.
+export fn levels_of(toks: [Token]) -> [int] {
+    mut out: [int] = []
+    mut level = 0
+    for t in toks {
+        k = t.kind
+        if k == RParen or k == RBracket or k == RBrace {
+            if level > 0 {
+                level -= 1
+            }
+            out.push(level)
+        } else if k == LParen or k == LBracket or k == LBrace {
+            out.push(level)
+            level += 1
+        } else {
+            out.push(level)
+        }
+    }
+    out
+}
+
+# A parser over a lexer's output.
+export fn parser(lexed: Lexed) -> Parser = Parser(
+    lexed.tokens,
+    lexed.pieces,
+    0,
+    0,
+    0,
+    [],
+    [],
+    [],
+    [],
+    levels_of(lexed.tokens),
+    -1,
+    -1
+)
+
+export fn kind(p: Parser) -> K = p.toks[p.pos].kind
+
+export fn kind_at(p: Parser, n: int) -> K {
+    last = p.toks.count() - 1
+    if p.pos + n < last {
+        return p.toks[p.pos + n].kind
+    }
+    p.toks[last].kind
+}
+
+export fn cur_start(p: Parser) -> int = p.toks[p.pos].start
+
+export fn cur_end(p: Parser) -> int = p.toks[p.pos].end
+
+export fn prev(p: Parser) -> int = if p.pos > 0 then p.pos - 1 else 0
+
+export fn prev_end(p: Parser) -> int = p.toks[prev(p)].end
+
+# The current token's index, then moves past it (not past the end).
+export fn bump(p: mut Parser) -> int {
+    i = p.pos
+    if p.pos < p.toks.count() - 1 {
+        p.pos += 1
+    }
+    i
+}
+
+export fn eat(p: mut Parser, k: K) -> bool {
+    if kind(p) == k {
+        bump(p)
+        return true
+    }
+    false
+}
+
+export fn skip_newlines(p: mut Parser) {
+    while kind(p) == Newline {
+        bump(p)
+    }
+}
+
+export fn text(src: str, p: Parser, i: int) -> str = src[p.toks[i].start..p.toks[i].end]
+
+export fn is_word(src: str, p: Parser, w: str) -> bool = kind(p) == Ident and text(src, p, p.pos) == w
+
+# Records a diagnostic, as the Rust parser's `error` does before it
+# returns `Err(())`, without failing.
+export fn report(p: mut Parser, start: int, end: int, message: str, help: str) {
+    if p.diags.count() < 128 {
+        p.diags.push(Diag(start, end, message, help))
+    }
+}
+
+export fn error(p: mut Parser, start: int, end: int, message: str, help: str) -> int fails Stop {
+    report(p, start, end, message, help)
+    fail Halt
+}
+
+export fn kw_text(k: K) -> str {
+    match k {
+        KwFn => "fn"
+        KwType => "type"
+        KwMut => "mut"
+        KwIf => "if"
+        KwThen => "then"
+        KwElse => "else"
+        KwMatch => "match"
+        KwCatch => "catch"
+        KwNone => "none"
+        KwWhile => "while"
+        KwFor => "for"
+        KwIn => "in"
+        KwReturn => "return"
+        KwFail => "fail"
+        KwBreak => "break"
+        KwContinue => "continue"
+        KwTrue => "true"
+        KwFalse => "false"
+        KwAnd => "and"
+        KwOr => "or"
+        KwNot => "not"
+        KwAssert => "assert"
+        _ => ""
+    }
+}
+
+export fn sym_text(k: K) -> str {
+    match k {
+        LParen => "("
+        RParen => ")"
+        LBracket => "["
+        RBracket => "]"
+        LBrace => "{{"
+        RBrace => "}}"
+        Comma => ","
+        Dot => "."
+        DotDot => ".."
+        DotDotEq => "..="
+        Ellipsis => "..."
+        Colon => ":"
+        Arrow => "->"
+        FatArrow => "=>"
+        Eq => "="
+        EqEq => "=="
+        NotEq => "!="
+        Lt => "<"
+        Le => "<="
+        Gt => ">"
+        Ge => ">="
+        Plus => "+"
+        Minus => "-"
+        Star => "*"
+        Slash => "/"
+        SlashSlash => "//"
+        Percent => "%"
+        PlusEq => "+="
+        MinusEq => "-="
+        StarEq => "*="
+        SlashEq => "/="
+        Bar => "|"
+        Question => "?"
+        Bang => "!"
+        Amp => "&"
+        Caret => "^"
+        Tilde => "~"
+        Shl => "<<"
+        Shr => ">>"
+        AmpEq => "&="
+        BarEq => "|="
+        CaretEq => "^="
+        ShlEq => "<<="
+        ShrEq => ">>="
+        _ => ""
+    }
+}
+
+# How a diagnostic names token `i`.
+export fn describe(src: str, p: Parser, i: int) -> str {
+    k = p.toks[i].kind
+    match k {
+        Int | Float => "a number"
+        Byte => "a byte"
+        Str => "a string"
+        Sql => "a `sql` block"
+        Ident => "`{text(src, p, i)}`"
+        Newline => "the end of the line"
+        Eof => "the end of the file"
+        _ => if kw_text(k) != "" then "`{kw_text(k)}`" else "`{sym_text(k)}`"
+    }
+}
+
+# The token of kind `k`, or the Rust parser's "expected" diagnostic.
+export fn expect(src: str, p: mut Parser, k: K, what: str) -> int fails Stop {
+    if kind(p) == k {
+        return bump(p)
+    }
+    found = describe(src, p, p.pos)
+    error(p, cur_start(p), cur_end(p), "expected `{sym_text(k)}` {what}, found {found}", "")?
+}
+
+# A name's token.
+export fn ident(src: str, p: mut Parser, what: str) -> int fails Stop {
+    k = kind(p)
+    if k == Ident {
+        return bump(p)
+    }
+    if kw_text(k) != "" {
+        kw = kw_text(k)
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "`{kw}` is a keyword and can't be used as {what}",
+            "pick another name, like `{kw}_`"
+        )?
+    }
+    found = describe(src, p, p.pos)
+    error(p, cur_start(p), cur_end(p), "expected {what}, found {found}", "")?
+}
+
+# At a `=>`: is it a lambda's? Not at a guard's own nesting.
+export fn lambda_arrow(p: Parser) -> bool = kind(p) == FatArrow and p.guard_level != p.levels[p.pos]
+
+export fn enter(p: mut Parser) fails Stop {
+    if p.depth >= 64 {
+        error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "parser nesting budget exceeded",
+            "split deeply nested expressions or declarations"
+        )?
+    }
+    p.depth += 1
+}
+
+export fn push(p: mut Parser, id: int) {
+    p.stack.push(id)
+}
+
+# A node whose children are the top `n` entries of the stack.
+export fn node(p: mut Parser, kind: N, start: int, end: int, n: int, a: int, b: int, value: u64) -> int {
+    first = p.kids.count()
+    base = p.stack.count() - n
+    mut i = base
+    while i < p.stack.count() {
+        p.kids.push(p.stack[i])
+        i += 1
+    }
+    p.stack.truncate(base)
+    p.nodes.push(Node(kind, start, end, first, n, a, b, value))
+    p.nodes.count() - 1
+}
+
+export fn leaf(
+    p: mut Parser,
+    kind: N,
+    start: int,
+    end: int,
+    a: int,
+    b: int,
+    value: u64
+) -> int = node(p, kind, start, end, 0, a, b, value)
+
+export fn missing(p: mut Parser) -> int = leaf(p, Missing, 0, 0, 0, 0, 0)
+
+export fn ns(p: Parser, id: int) -> int = p.nodes[id].start
+
+export fn ne(p: Parser, id: int) -> int = p.nodes[id].end
+
+export fn flag(b: bool) -> u64 = if b then 1 else 0
+
+# A type's name as written: `Shape`, or `shapes.Shape` (see `type_inner`).
+export fn type_name(src: str, n: Node) -> str {
+    first = src[n.a..n.b]
+    if n.value == 0 {
+        return first
+    }
+    split: u64 = 4294967296
+    s = (n.value // split).to(int)
+    e = (n.value % split).to(int)
+    "{first}.{src[s..e]}"
+}
+
+# Operators, numbered as `op_name` prints them.
+export fn op_name(op: int) -> str {
+    match op {
+        0 => "Add"
+        1 => "Sub"
+        2 => "Mul"
+        3 => "Div"
+        4 => "IntDiv"
+        5 => "Mod"
+        6 => "Eq"
+        7 => "Ne"
+        8 => "Lt"
+        9 => "Le"
+        10 => "Gt"
+        11 => "Ge"
+        12 => "And"
+        13 => "Or"
+        14 => "BitAnd"
+        15 => "BitOr"
+        16 => "BitXor"
+        17 => "Shl"
+        18 => "Shr"
+        19 => "Neg"
+        20 => "Not"
+        _ => "BitNot"
+    }
+}
+
+# A `transaction` node's value holds its mode in 3 bits, then its
+# `lock_timeout` and its `statement_timeout` in milliseconds, 27 bits
+# each (at most a day, 86,400,000): `mode + lock * 8 + statement *
+# tx_statement_shift()`, 0 for a limit not written (ADR 0084 PG3c).
+export fn tx_statement_shift() -> u64 = 1073741824
+
+export fn capitalized(w: str) -> bool = w.byte_count() > 0 and w.byte_at(0) >= 'A' and w.byte_at(0) <= 'Z'
+
+# A fragment must be all of its source (ADR 0072's parity harness, as
+# the Rust `parse_fragment`).
+export fn finish(src: str, p: mut Parser, root: int) -> int fails Stop {
+    skip_newlines(p)
+    if kind(p) == Eof {
+        return root
+    }
+    found = describe(src, p, p.pos)
+    error(p, cur_start(p), cur_end(p), "expected the end of the fragment, found {found}", "")?
+}
+
+# Whether token `pos + n` is the word `w`.
+export fn word_at(src: str, p: Parser, n: int, w: str) -> bool {
+    last = p.toks.count() - 1
+    i = if p.pos + n < last then p.pos + n else last
+    p.toks[i].kind == Ident and text(src, p, i) == w
+}
+
+# A name's span as a leaf, printed `("name" start end)`.
+export fn nm(p: mut Parser, t: int) -> int = leaf(p, Nm, p.toks[t].start, p.toks[t].end, 0, 0, 0)
+
+# A span as a leaf, printed `(at start end)`; `a` tells words apart.
+export fn at(p: mut Parser, start: int, end: int, a: int) -> int = leaf(p, At, start, end, a, 0, 0)
+
+# Is a string token's text one piece without holes, or empty?
+export fn plain_piece(p: Parser, t: int) -> int {
+    tok = p.toks[t]
+    if tok.count == 0 {
+        return -1
+    }
+    if tok.count == 1 and not p.pieces[tok.first].hole {
+        return tok.first
+    }
+    -2
+}
+
+# A plain string's text: its piece's, or empty.
+export fn plain_text(p: Parser, piece: int) -> str = if piece < 0 then "" else p.pieces[piece].text
+
+# A string literal with no interpolation, as a `PlainStr` leaf whose `a`
+# is its piece (or -1, empty).
+export fn plain_string(src: str, p: mut Parser, what: str) -> int fails Stop {
+    if kind(p) != Str {
+        return error(p, cur_start(p), cur_end(p), "expected {what}, as a string", "")?
+    }
+    t = bump(p)
+    piece = plain_piece(p, t)
+    if piece == -2 {
+        return error(
+            p,
+            p.toks[t].start,
+            p.toks[t].end,
+            "{what} must be a plain string",
+            "remove the interpolation"
+        )?
+    }
+    leaf(p, PlainStr, p.toks[t].start, p.toks[t].end, piece, 0, 0)
+}
+
+# No calls, so no effects: the Rust parser's `pure`, which decides
+# whether `assert` evaluates a side once into a name.
+export fn pure(p: Parser, id: int) -> bool {
+    n = p.nodes[id]
+    match n.kind {
+        IntLit | FloatLit | ByteLit | BoolLit | Name | NoneLit | Missing | Lit => true
+        Hole => pure(p, p.kids[n.first])
+        StrLit | Array | Tuple | Map | Entry | Unary | Field | Binary | Index | Range | Slice => {
+            mut i = 0
+            while i < n.count and pure(p, p.kids[n.first + i]) {
+                i += 1
+            }
+            i == n.count
+        }
+        _ => false
+    }
+}

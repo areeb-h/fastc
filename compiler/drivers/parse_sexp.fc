@@ -1,7 +1,7 @@
 # Canonical S-expression formatting for expressions, statements, patterns
 # and types (ADR 0072, SH2a), used by drivers/parse_dump.fc.
 
-import syntax.parser.{Parser, Node, N, pure, plain_text, type_name, op_name, tx_statement_shift}
+import syntax.ast.{Parser, Node, N, pure, plain_text, type_name, op_name, tx_statement_shift}
 
 # Text quoted, with `\ " newline tab return NUL` escaped.
 export fn q(s: str) -> str {

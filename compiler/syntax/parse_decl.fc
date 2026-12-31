@@ -1,0 +1,617 @@
+# Top-level file, function, interface, const and predicate parsing (ADR 0072).
+
+import syntax.token.{K}
+import syntax.lex_sql.{sql_name}
+import syntax.ast.{N, Parser, Stop, at, bump, cur_end, cur_start, describe, eat, error, expect, flag, ident, is_word, kind, kind_at, leaf, missing, ne, nm, node, ns, plain_text, push, report, skip_newlines, text, word_at}
+import syntax.parse_type.{type_expr}
+import syntax.parser.{blank, block, expr, params, sql_parts, upto}
+import syntax.parse_extern.{extern_block}
+import syntax.parse_test.{import_decl, test_decl}
+import syntax.parse_view.{view_decl}
+import syntax.parse_type_decl.{fails, no_access, type_decl, type_params}
+
+fn at_function_decl(src: str, p: Parser) -> bool {
+    if kind(p) == KwFn {
+        return true
+    }
+    (is_word(src, p, "sync") or is_word(src, p, "async")) and kind_at(p, 1) == KwFn
+}
+
+fn at_builtin_decl(src: str, p: Parser) -> bool {
+    if not is_word(src, p, "builtin") {
+        return false
+    }
+    next = kind_at(p, 1)
+    next == KwFn or next == KwType or word_at(src, p, 1, "sync") or word_at(src, p, 1, "async")
+}
+
+fn at_interface_decl(
+    src: str,
+    p: Parser
+) -> bool = is_word(src, p, "interface") and kind_at(p, 1) == Ident
+
+fn at_test_decl(src: str, p: Parser) -> bool = is_word(src, p, "test") and kind_at(p, 1) == Str
+
+fn at_predicate_decl(
+    src: str,
+    p: Parser
+) -> bool = is_word(src, p, "predicate") and kind_at(p, 1) == Ident
+
+fn at_view_decl(src: str, p: Parser) -> bool {
+    if word_at(src, p, 0, "view") and kind_at(p, 1) == Ident {
+        return true
+    }
+    (is_word(src, p, "client") or is_word(src, p, "server")) and word_at(
+        src,
+        p,
+        1,
+        "view"
+    ) and kind_at(p, 2) == Ident
+}
+
+# Skips to the next line that starts a declaration.
+fn synchronize_top(src: str, p: mut Parser) {
+    while kind(p) != Eof {
+        starts = at_function_decl(
+            src,
+            p
+        ) or kind(p) == KwType or at_test_decl(
+            src,
+            p
+        ) or at_interface_decl(src, p) or at_view_decl(src, p) or at_predicate_decl(src, p)
+        if starts and (p.pos == 0 or p.toks[p.pos - 1].kind == Newline) {
+            return
+        }
+        bump(p)
+    }
+}
+
+# A whole file: its declarations, as the Rust parser's `declarations`.
+export fn file(src: str, p: mut Parser) -> int {
+    mut n = 0
+    # Test names so far, for duplicates.
+    mut tests: {str: bool} = {}
+    # Whether a `database NAME` came already.
+    mut has_database = false
+    # Predicate names so far, for duplicates.
+    mut predicates: {str: bool} = {}
+    while true {
+        skip_newlines(p)
+        if kind(p) == Eof {
+            break
+        }
+        height = p.stack.count()
+        d = declaration(src, p, tests, has_database, predicates) catch -1
+        if d == -2 {
+            # A test or predicate whose name another has, or a second
+            # `database`: reported, left out.
+            continue
+        }
+        if d < 0 {
+            # A failed declaration leaves no nesting and no children.
+            p.depth = 0
+            p.stack.truncate(height)
+            synchronize_top(src, p)
+            continue
+        }
+        push(p, d)
+        n += 1
+    }
+    node(p, File, 0, 0, n, 0, 0, 0)
+}
+
+# One declaration, -2 for a test, predicate or `database` left out as a
+# duplicate.
+fn declaration(
+    src: str,
+    p: mut Parser,
+    tests: mut {str: bool},
+    has_database: mut bool,
+    predicates: mut {str: bool}
+) -> int fails Stop {
+    if is_word(src, p, "extern") and kind_at(p, 1) == Str {
+        return extern_block(src, p)?
+    }
+    if is_word(src, p, "test") and kind_at(p, 1) == Str {
+        t = test_decl(src, p)?
+        name_node = p.nodes[p.kids[p.nodes[t].first]]
+        name = plain_text(p, name_node.a)
+        if name in tests {
+            report(
+                p,
+                name_node.start,
+                name_node.end,
+                "there is already a test named \"{name}\" in this file",
+                "give each test its own name"
+            )
+            return -2
+        }
+        tests[name] = true
+        return t
+    }
+    if is_word(src, p, "database") and kind_at(p, 1) == Ident {
+        d = database_decl(src, p)?
+        if has_database {
+            report(
+                p,
+                p.nodes[d].start,
+                p.nodes[d].end,
+                "this module already names its database",
+                "a module has one default database; name another in a block: `sql NAME {{ … }}`"
+            )
+            return -2
+        }
+        has_database = true
+        return d
+    }
+    if at_predicate_decl(src, p) {
+        d = predicate_decl(src, p)?
+        name_node = p.nodes[p.kids[p.nodes[d].first]]
+        name = src[name_node.start..name_node.end]
+        if name in predicates {
+            report(
+                p,
+                name_node.start,
+                name_node.end,
+                "there is already a predicate named `{name}` in this module",
+                "give each predicate its own name"
+            )
+            return -2
+        }
+        predicates[name] = true
+        return d
+    }
+    if is_word(src, p, "import") {
+        return import_decl(src, p)?
+    }
+    if is_word(src, p, "export") {
+        start = cur_start(p)
+        bump(p)
+        mut d = -1
+        mut kind_of = 0
+        if at_predicate_decl(src, p) {
+            # Refused, and kept: the Rust parser keeps it too.
+            d = predicate_decl(src, p)?
+            name_node = p.nodes[p.kids[p.nodes[d].first]]
+            report(
+                p,
+                start,
+                name_node.end,
+                "a predicate is used only in its own module",
+                "remove `export`; a module that needs the condition declares its own predicate"
+            )
+            predicates[src[name_node.start..name_node.end]] = true
+            return d
+        }
+        if at_builtin_decl(src, p) {
+            d = builtin_decl(src, p)?
+            if p.nodes[d].kind == TypeDecl {
+                kind_of = 1
+            }
+        } else if at_view_decl(src, p) {
+            d = view_decl(src, p)?
+        } else if at_function_decl(src, p) {
+            d = fn_decl(src, p)?
+        } else if kind(p) == KwType {
+            d = type_decl(src, p)?
+            kind_of = 1
+        } else if at_interface_decl(src, p) {
+            d = interface_decl(src, p)?
+            kind_of = 1
+        } else if is_word(src, p, "extern") {
+            return error(
+                p,
+                start.min(cur_start(p)),
+                start.max(cur_end(p)),
+                "nothing in an extern block can be exported",
+                "export a fastc function that calls the C one"
+            )?
+        } else if is_word(src, p, "const") and kind_at(p, 1) == Ident {
+            d = const_decl(src, p)?
+            kind_of = 2
+        } else {
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "expected fn, type or const after export",
+                ""
+            )?
+        }
+        push(p, d)
+        return node(p, Export, start.min(ns(p, d)), start.max(ne(p, d)), 1, kind_of, 0, 0)
+    }
+    if is_word(src, p, "const") and kind_at(p, 1) == Ident {
+        return const_decl(src, p)?
+    }
+    if at_builtin_decl(src, p) {
+        return builtin_decl(src, p)?
+    }
+    if at_view_decl(src, p) {
+        return view_decl(src, p)?
+    }
+    if at_function_decl(src, p) {
+        return fn_decl(src, p)?
+    }
+    if kind(p) == KwType {
+        return type_decl(src, p)?
+    }
+    if at_interface_decl(src, p) {
+        return interface_decl(src, p)?
+    }
+    w = if kind(p) == Ident then text(src, p, p.pos) else ""
+    if w == "function" or w == "def" or w == "func" or w == "fun" {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "`{w}` is not a keyword in fastc",
+            "functions are declared with `fn`"
+        )?
+    }
+    error(
+        p,
+        cur_start(p),
+        cur_end(p),
+        "only `fn`, `type`, `const`, `view`, `test`, `import` and `database` declarations are allowed at the top level",
+        "put statements inside `fn main() {{ … }}`"
+    )?
+}
+
+# `const NAME = value` or `const NAME: T = value` (ADR 0116), alone on
+# its line: a `TopConst` whose `a` and `b` span its name and whose children
+# are its type (or `Missing`) and its value.
+fn const_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    t = ident(src, p, "the constant's name")?
+    if eat(p, Colon) {
+        push(p, type_expr(src, p)?)
+    } else {
+        push(p, missing(p))
+    }
+    if kind(p) != Eq {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `=` and the constant's value",
+            "like `const LIMIT = 64` or `const RATE: float = 0.5`"
+        )?
+    }
+    bump(p)
+    v = expr(src, p)?
+    push(p, v)
+    if kind(p) != Newline and kind(p) != Eof {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected the end of the line after the constant's value",
+            ""
+        )?
+    }
+    node(
+        p,
+        TopConst,
+        start.min(ns(p, v)),
+        start.max(ne(p, v)),
+        2,
+        p.toks[t].start,
+        p.toks[t].end,
+        0
+    )
+}
+
+# `database NAME`, alone on its line (ADR 0083 section 2): a `Database`
+# whose one child is the name.
+fn database_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = ident(src, p, "the database's name")?
+    if kind(p) != Newline and kind(p) != Eof {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected the end of the line after `database NAME`",
+            "write the database's name alone: `database ledger`"
+        )?
+    }
+    push(p, nm(p, name))
+    node(p, Database, start, p.toks[name].end, 1, 0, 0, 0)
+}
+
+# `predicate name(params) { SQL }` (ADR 0083 section 9): a `Predicate`
+# whose children are its name, its `Params` and its body's pieces. The
+# lexer reads the body as one `sql` token.
+fn predicate_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = ident(src, p, "the predicate's name")?
+    expect(src, p, LParen, "after the predicate's name")?
+    ps = params(src, p, "parameter")?
+    expect(src, p, RParen, "to close the parameter list")?
+    help = "give each parameter a plain type; every argument is passed at the `@{{…}}`"
+    pn = p.nodes[ps]
+    mut i = 0
+    while i < pn.count {
+        f = p.nodes[p.kids[pn.first + i]]
+        d = p.nodes[p.kids[f.first + 1]]
+        if d.kind != Missing {
+            return error(
+                p,
+                d.start,
+                d.end,
+                "a predicate's parameter can't have a default value",
+                help
+            )?
+        }
+        if f.a >= 0 {
+            return error(p, f.a, f.a + 6, "a predicate's parameter can't be `borrow`", help)?
+        }
+        if f.b >= 0 {
+            return error(p, f.b, f.b + 3, "a predicate's parameter can't be `mut`", help)?
+        }
+        i += 1
+    }
+    if kind(p) != Sql or sql_name(src, p.toks[p.pos]) != "" {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `{{` and the predicate's SQL",
+            "write the condition in braces: `predicate open_books(year: int) {{ year >= $year }}`"
+        )?
+    }
+    t = bump(p)
+    body = p.toks[t]
+    push(p, nm(p, name))
+    push(p, ps)
+    n = sql_parts(src, p, t)?
+    mut filled = false
+    mut j = p.stack.count() - n
+    while j < p.stack.count() {
+        part = p.nodes[p.stack[j]]
+        if part.kind != SqlText or not blank(src[part.start..part.end]) {
+            filled = true
+        }
+        j += 1
+    }
+    if not filled {
+        return error(
+            p,
+            body.start,
+            body.end,
+            "a predicate's body is empty",
+            "write one SQL condition, like `year >= $year`"
+        )?
+    }
+    if kind(p) != Newline and kind(p) != Eof {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected the end of the line after the predicate's `}}`",
+            "start the next declaration on its own line"
+        )?
+    }
+    node(p, Predicate, start, body.end, n + 2, 0, 0, 0)
+}
+
+# `interface Shape { fn area(self) -> float … }`.
+fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = ident(src, p, "an interface name")?
+    if kind(p) == LBracket {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "an interface can't take type parameters yet",
+            "list functions of `self` and of concrete types"
+        )?
+    }
+    expect(src, p, LBrace, "to start the interface's functions")?
+    mut n = 0
+    while true {
+        skip_newlines(p)
+        if kind(p) == RBrace {
+            break
+        }
+        if kind(p) != KwFn {
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "an interface lists functions",
+                "write `fn area(self) -> float`"
+            )?
+        }
+        fstart = cur_start(p)
+        bump(p)
+        fname_tok = ident(src, p, "a function name")?
+        fname = text(src, p, fname_tok)
+        expect(src, p, LParen, "after the function name")?
+        skip_newlines(p)
+        if not is_word(src, p, "self") {
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "`{fname}` must take `self` first",
+                "write `fn {fname}(self, …)`: `self` is the type that has it"
+            )?
+        }
+        bump(p)
+        mut ps = -1
+        if eat(p, Comma) {
+            ps = params(src, p, "parameter")?
+        } else {
+            ps = node(p, Params, 0, 0, 0, 0, 0, 0)
+        }
+        mut i = 0
+        while i < p.nodes[ps].count {
+            fp = p.nodes[p.kids[p.nodes[ps].first + i]]
+            if fp.b >= 0 {
+                return error(
+                    p,
+                    fp.b,
+                    fp.b + 3,
+                    "an interface's functions can't take `mut` parameters yet",
+                    "remove `mut`; a type's function may take one, but the interface can't require it"
+                )?
+            }
+            i += 1
+        }
+        i = 0
+        while i < p.nodes[ps].count {
+            fp = p.nodes[p.kids[p.nodes[ps].first + i]]
+            if fp.a >= 0 {
+                return error(
+                    p,
+                    fp.a,
+                    fp.a + 6,
+                    "an interface's functions have no bodies to check `borrow` against",
+                    "remove `borrow`; write it on each type's function instead"
+                )?
+            }
+            i += 1
+        }
+        push(p, ps)
+        expect(src, p, RParen, "to close the parameter list")?
+        if eat(p, Arrow) {
+            push(p, type_expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        if is_word(src, p, "fails") {
+            push(p, fails(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        if kind(p) == Eq or kind(p) == LBrace {
+            return error(
+                p,
+                cur_start(p),
+                cur_end(p),
+                "an interface's functions have no bodies",
+                "write the function for each type, outside the interface"
+            )?
+        }
+        push(p, upto(p, IFn, fstart, fstart, 3, p.toks[fname_tok].start, p.toks[fname_tok].end, 0))
+        n += 1
+    }
+    end = expect(src, p, RBrace, "to close the interface")?
+    body = node(p, Interface, 0, 0, n, 0, 0, 0)
+    push(p, node(p, TParams, 0, 0, 0, 0, 0, 0))
+    push(p, missing(p))
+    push(p, body)
+    push(p, no_access(p))
+    push(p, node(p, Json, 0, 0, 0, 0, 0, 0))
+    node(
+        p,
+        TypeDecl,
+        start.min(p.toks[end].start),
+        start.max(p.toks[end].end),
+        5,
+        p.toks[name].start,
+        p.toks[name].end,
+        0
+    )
+}
+
+# `fn name[T](params) -> R fails E { … }`, or `= expr`, or `= builtin`.
+fn fn_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    sync = is_word(src, p, "sync")
+    async = is_word(src, p, "async")
+    if sync or async {
+        bump(p)
+    }
+    bump(p)
+    name = ident(src, p, "a function name")?
+    push(p, type_params(src, p)?)
+    expect(src, p, LParen, "after the function name")?
+    push(p, params(src, p, "parameter")?)
+    expect(src, p, RParen, "to close the parameter list")?
+    if eat(p, Arrow) {
+        if kind(p) == Bang {
+            push(p, missing(p))
+        } else {
+            push(p, type_expr(src, p)?)
+        }
+    } else if kind(p) == Colon {
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "return types are written with `->`",
+            "write `fn name(...) -> int {{ … }}`"
+        )?
+    } else {
+        push(p, missing(p))
+    }
+    saved = p.pos
+    skip_newlines(p)
+    if kind(p) == Bang or is_word(src, p, "fails") {
+        push(p, fails(src, p)?)
+        skip_newlines(p)
+    } else {
+        p.pos = saved
+        push(p, missing(p))
+    }
+    if eat(p, Eq) {
+        skip_newlines(p)
+        next = kind_at(p, 1)
+        if is_word(src, p, "builtin") and (next == Newline or next == Eof) {
+            t = bump(p)
+            push(p, at(p, p.toks[t].start, p.toks[t].end, 1))
+            push(p, leaf(p, BuiltinBody, p.toks[t].start, p.toks[t].end, 0, 0, 0))
+        } else {
+            push(p, missing(p))
+            push(p, expr(src, p)?)
+        }
+    } else if kind(p) == LBrace {
+        push(p, missing(p))
+        push(p, block(src, p)?)
+    } else {
+        nm_text = text(src, p, name)
+        found = describe(src, p, p.pos)
+        return error(
+            p,
+            cur_start(p),
+            cur_end(p),
+            "expected `{{` or `=` to start the body of `{nm_text}`, found {found}",
+            ""
+        )?
+    }
+    value: u64 = flag(sync) + 2 * flag(async)
+    upto(p, Fn, start, start, 6, p.toks[name].start, p.toks[name].end, value)
+}
+
+# `builtin fn …` or `builtin type …`: the declaration it marks.
+fn builtin_decl(src: str, p: mut Parser) -> int fails Stop {
+    t = bump(p)
+    s = p.toks[t].start
+    e = p.toks[t].end
+    if kind(p) == KwType {
+        d = type_decl(src, p)?
+        p.kids[p.nodes[d].first + 1] = at(p, s, e, 0)
+        return d
+    }
+    f = fn_decl(src, p)?
+    mark = p.nodes[p.kids[p.nodes[f].first + 4]]
+    if mark.kind == At and mark.a == 1 {
+        return error(
+            p,
+            mark.start,
+            mark.end,
+            "`builtin fn` has a body written in fastc",
+            "write `fn f(…) = builtin` for one the compiler writes, without the prefix"
+        )?
+    }
+    p.kids[p.nodes[f].first + 4] = at(p, s, e, 0)
+    f
+}
