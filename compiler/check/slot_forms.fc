@@ -1,0 +1,244 @@
+# Symbolic slot-budget forms and memo table for value-size checking.
+
+
+# types.rs's `TYPE_PARTS_LIMIT`, as the most values a value holds in
+# place.
+export fn slots_limit() -> int = 10000
+
+# slots.rs's `OVER`, `PIECES` and exact.rs's `BUDGET` and `CEILING`.
+export fn slot_over() -> int = slots_limit() + 1
+
+export fn slot_pieces() -> int = 64
+
+export fn slot_budget() -> int = 1000000
+
+export fn slot_ceiling() -> int = 32000000
+
+# forms.rs's `Form`: the most of pieces `c + m1·a1 + …` in the slots of a
+# type's arguments, and whether a merge may make it count more than
+# there are.
+export type Form(ps: [(int, [int])], merged: bool)
+
+# slots.rs's `Slots`: each declaration's slots (`slots`) and its deepest
+# type's (`deeps`); whether each type asked about is too large (`types`);
+# the declared types refused (`refused`), which count as one slot; exact
+# counts (`exact`, `exact_deep`, by "id:slots,…"), each counted on its
+# own, the steps they took together (`spent`), whether they stopped at
+# the ceiling (`stopped`), whether that was reported (`told`) and where
+# it first stopped (`stop_start`, `stop_end`, or -1); and the
+# deepest type's formula of field types naming none of the group being
+# settled (`deepest_of`, by "type:parameters").
+export type SlotMemo(
+    slots: {int: Form},
+    deeps: {int: Form},
+    types: {int: bool},
+    refused: {int: bool},
+    exact: {str: int},
+    exact_deep: {str: int},
+    spent: int,
+    stopped: bool,
+    told: bool,
+    stop_start: int,
+    stop_end: int,
+    deepest_of: {str: Form}
+)
+
+export fn slot_memo() -> SlotMemo = SlotMemo(
+    slots: {},
+    deeps: {},
+    types: {},
+    refused: {},
+    exact: {},
+    exact_deep: {},
+    spent: 0,
+    stopped: false,
+    told: false,
+    stop_start: -1,
+    stop_end: -1,
+    deepest_of: {}
+)
+
+export fn slot_key(id: int, args: [int]) -> str = "{id}:{args.map(a => "{a}").join(",")}"
+
+export fn zeros(k: int) -> [int] {
+    mut z: [int] = []
+    for _ in 0..k {
+        z.push(0)
+    }
+    z
+}
+
+# forms.rs's `konst`.
+export fn f_konst(c: int, k: int) -> Form = Form(ps: [(c.min(slot_over()), zeros(k))], merged: false)
+
+# forms.rs's `param`.
+export fn f_param(i: int, k: int) -> Form {
+    mut m = zeros(k)
+    if i < k {
+        m[i] = 1
+    }
+    Form(ps: [(0, m)], merged: false)
+}
+
+export fn piece_total(p: (int, [int])) -> int = p.1.reduce(p.0, (a, b) => a + b)
+
+# A number in twelve digits, so that keys compare as the numbers do.
+fn pad12(n: int) -> str {
+    s = "{n}"
+    "{"000000000000"[s.count()..]}{s}"
+}
+
+# The order of Rust's tuples, by `c`, then by multipliers, as a key.
+fn piece_key(p: (int, [int])) -> str = "{pad12(p.0)}{p.1.map(m => pad12(m)).join("")}"
+
+# forms.rs's `covers`.
+export fn piece_covers(p: (int, [int]), q: (int, [int])) -> bool {
+    if p.0 < q.0 {
+        return false
+    }
+    for i in 0..p.1.count().min(q.1.count()) {
+        if p.1[i] < q.1[i] {
+            return false
+        }
+    }
+    true
+}
+
+# forms.rs's `merge`.
+export fn f_merge(ps: [(int, [int])], k: int) -> (int, [int]) {
+    mut c = 0
+    mut m = zeros(k)
+    for p in ps {
+        c = c.max(p.0)
+        for i in 0..m.count().min(p.1.count()) {
+            m[i] = m[i].max(p.1[i])
+        }
+    }
+    (c, m)
+}
+
+# forms.rs's `norm`: the largest total first, then as Rust's tuples.
+export fn f_norm(given: [(int, [int])], k: int, merged: bool) -> Form {
+    over = slot_over()
+    clamped: [(int, [int])] = given.map(p => (p.0.min(over), p.1.map(m => m.min(over))))
+    if clamped.any(p => p.0 >= over) {
+        return Form(ps: [(over, zeros(k))], merged: merged)
+    }
+    by = clamped.sort_by(p => (0 - piece_total(p), piece_key(p)))
+    mut kept: [(int, [int])] = []
+    for p in by {
+        if not kept.any(q => piece_covers(q, p)) {
+            if kept.count() == slot_pieces() {
+                return Form(ps: [f_merge(by, k)], merged: true)
+            }
+            kept.push(p)
+        }
+    }
+    Form(ps: kept.sort_by(p => piece_key(p)), merged: merged)
+}
+
+fn piece_sum(p: (int, [int]), q: (int, [int])) -> (int, [int]) {
+    mut m: [int] = []
+    for i in 0..p.1.count().min(q.1.count()) {
+        m.push(p.1[i] + q.1[i])
+    }
+    (p.0 + q.0, m)
+}
+
+# forms.rs's `add`.
+export fn f_add(a: Form, b: Form, k: int) -> Form {
+    if a.ps.count() * b.ps.count() > 2 * slot_pieces() {
+        return f_norm([piece_sum(f_merge(a.ps, k), f_merge(b.ps, k))], k, true)
+    }
+    mut ps: [(int, [int])] = []
+    for p in a.ps {
+        for q in b.ps {
+            ps.push(piece_sum(p, q))
+        }
+    }
+    f_norm(ps, k, a.merged or b.merged)
+}
+
+fn f_within(x: Form, y: Form) -> bool = y.ps.all(q => x.ps.any(p => piece_covers(p, q)))
+
+# forms.rs's `most`.
+export fn f_most(a: Form, b: Form, k: int) -> Form {
+    if f_within(a, b) {
+        return Form(ps: a.ps, merged: a.merged or b.merged)
+    }
+    if f_within(b, a) {
+        return Form(ps: b.ps, merged: a.merged or b.merged)
+    }
+    mut ps = a.ps
+    ps.append(b.ps)
+    f_norm(ps, k, a.merged or b.merged)
+}
+
+# forms.rs's `subst`: `f` for arguments of the slots `args` give, those
+# not `present` multiplied by no piece.
+export fn f_subst(f: Form, args: [Form], present: [bool], k: int) -> Form {
+    mut all: [(int, [int])] = []
+    mut merged = f.merged
+    for (c, m) in f.ps {
+        mut used: [(int, int)] = []
+        for i in 0..m.count() {
+            if m[i] > 0 and i < args.count() and present[i] {
+                used.push((i, m[i]))
+            }
+        }
+        if used.all(u => args[u.0].ps.count() == 1) {
+            mut oc = c
+            mut om = zeros(k)
+            for (i, mi) in used {
+                a = args[i]
+                merged = merged or a.merged
+                (ac, am) = a.ps[0]
+                oc += ac * mi
+                for j in 0..om.count().min(am.count()) {
+                    om[j] += am[j] * mi
+                }
+            }
+            all.push((oc, om))
+        } else {
+            mut sum = f_konst(c, k)
+            for (i, mi) in used {
+                a = args[i]
+                sum = f_add(
+                    sum,
+                    f_norm(a.ps.map(p => (p.0 * mi, p.1.map(x => x * mi))), k, a.merged),
+                    k
+                )
+            }
+            merged = merged or sum.merged
+            all.append(sum.ps)
+        }
+    }
+    if all.count() == 0 {
+        return f_konst(0, k) with (merged: merged)
+    }
+    f_norm(all, k, merged)
+}
+
+# forms.rs's `eval`.
+export fn f_eval(f: Form, xs: [int]) -> int {
+    over = slot_over()
+    mut best = 0
+    for (c, m) in f.ps {
+        mut acc = c
+        for i in 0..m.count().min(xs.count()) {
+            acc = (acc + m[i] * xs[i]).min(over)
+        }
+        best = best.max(acc)
+    }
+    best
+}
+
+# forms.rs's `uses`.
+export fn f_uses(f: Form, i: int) -> bool = f.ps.any(p => i < p.1.count() and p.1[i] > 0)
+
+# slots.rs's `forms_of`: whether declaration `id` is worked out and not
+# refused.
+export fn slot_known(
+    memo: SlotMemo,
+    id: int
+) -> bool = not memo.refused.contains(id) and memo.slots.contains(id)

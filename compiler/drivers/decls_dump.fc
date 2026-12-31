@@ -24,7 +24,8 @@ import syntax.token.{Diag}
 import syntax.ast.{Parser, Node, N}
 import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import check.types.{Types, dump, dump_param}
-import check.decls.{C, CType, Collected, FieldRule, ck_names, layout_of}
+import check.clauses.{layout_of}
+import check.state.{C, CType, Collected, FieldRule, ck_names}
 import check.graph.{collected, collected_graph}
 import check.slice.{file_skip, load_graph, graph_skip, std_sources}
 

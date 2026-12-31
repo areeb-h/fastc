@@ -1,0 +1,908 @@
+# Type expression resolution, map-key checks, and error-set validation.
+
+import check.types.{Dec, TK, TyParam, Types, array_of, block_of, bound_named, bound_names, canonical_errors, dec_max, decimal_of, error_set, fail_of, fixed_names, fn_of, handle_of, has_error, kid, kids, kind, lacks, map_of, name, opt_of, ordered, param_of, param_ty, t_bool, t_error, t_fixed, t_float, t_int, t_str, t_unit, tuple_of}
+import syntax.ast.{N, Node, type_name}
+import syntax.diag.{near_match}
+import check.interfaces.{iface_clash, op_declared, op_iface, op_named, refuse_interface, satisfies_all}
+import check.sealed.{given_up, gives_up, missing_help}
+import check.state.{C, Pending, child, err, fields_at, handle_id, node, text, type_id_of, user_ty}
+
+# `drops_syntactically`, on a type as written.
+export fn drops_written(c: C, id: int, drop: [bool]) -> bool {
+    n = node(c, id)
+    match n.kind {
+        TArray => true
+        TMap => true
+        TFn => true
+        TOpt => drops_written(c, child(c, id, 0), drop)
+        TTuple => any_drops(c, id, drop)
+        TUnion => any_drops(c, id, drop)
+        TApplied => {
+            k = type_id_of(c, type_name(c.src, n))
+            (k >= 0 and drop[k]) or any_drops(c, id, drop)
+        }
+        TName => {
+            nm = type_name(c.src, n)
+            k = type_id_of(c, nm)
+            nm == "str" or handle_id(c, nm) >= 0 or (k >= 0 and drop[k])
+        }
+        _ => false
+    }
+}
+
+# `secrets_syntactically`, on a type as written.
+export fn secrets_written(c: C, id: int, secret: [bool]) -> bool {
+    n = node(c, id)
+    if n.kind == TOpt or n.kind == TTuple or n.kind == TUnion or n.kind == TApplied {
+        for i in 0..n.count {
+            if secrets_written(c, child(c, id, i), secret) {
+                return true
+            }
+        }
+    }
+    if n.kind != TName and n.kind != TApplied {
+        return false
+    }
+    k = type_id_of(c, type_name(c.src, n))
+    k >= 0 and secret[k]
+}
+
+fn any_drops(c: C, id: int, drop: [bool]) -> bool {
+    for i in 0..node(c, id).count {
+        if drops_written(c, child(c, id, i), drop) {
+            return true
+        }
+    }
+    false
+}
+
+# `type_param_list`: `[T, U: Ordered]` as type parameters.
+export fn type_params(c: mut C, list: int) -> [TyParam] {
+    mut out: [TyParam] = []
+    if list < 0 {
+        return out
+    }
+    for index in 0..node(c, list).count {
+        tp = child(c, list, index)
+        n = node(c, tp)
+        mut bounds = 0
+        mut ifaces: [int] = []
+        for k in 0..n.count {
+            b = node(c, child(c, tp, k))
+            bn = text(c, b)
+            bits = bound_named(bn)
+            # An operator's constraint is the compiler's own interface
+            # (ADR 0120).
+            op = if bits == 0 then op_named(bn) else -1
+            if op >= 0 and not c.ifaces.contains(op_iface(op)) {
+                c.ifaces[op_iface(op)] = op_declared(op)
+            }
+            iface = if op >= 0 then op_iface(op) else type_id_of(c, bn)
+            if bits != 0 {
+                bounds = bounds | bits
+            } else if op >= 0 or (iface >= 0 and iface < c.type_iface.count() and c.type_iface[iface]) {
+                if let clash = iface_clash(c, ifaces, iface) {
+                    (f, other) = clash
+                    pn = text(c, n)
+                    err(
+                        c,
+                        b.start,
+                        b.end,
+                        "`{bn}` and `{other}` both have `{f}`, so `{pn}.{f}()` would be unclear",
+                        "constrain it by one of them"
+                    )
+                }
+                ifaces.push(iface)
+            } else {
+                err(
+                    c,
+                    b.start,
+                    b.end,
+                    "unknown constraint `{bn}`",
+                    "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data`, the operators `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`, and the interfaces you declare"
+                )
+            }
+        }
+        if bounds & 6 != 0 {
+            bounds = bounds | 1
+        }
+        out.push(TyParam(index: index, name: text(c, n), bounds: bounds, ifaces: ifaces))
+    }
+    out
+}
+
+# `extern_fn::holds`, for the predicate `which`: 0 a function, 1 a
+# handle, 2 what isn't data, 3 a float or a type parameter that may be
+# one.
+fn holds(c: C, t: mut Types, id: int, which: int, seen: mut [int]) -> bool {
+    k = kind(t, id)
+    found = match which {
+        0 => k == KFn
+        1 => k == KHandle
+        3 => k == KFloat or k == KParam
+        _ => k == KFn or k == KHandle or k == KUnit or (k == KMap and kid(t, id, 0) != t_str())
+    }
+    if found {
+        return true
+    }
+    match k {
+        KArray => holds(c, t, kid(t, id, 0), which, seen)
+        KOpt => holds(c, t, kid(t, id, 0), which, seen)
+        KMap => holds(c, t, kid(t, id, 0), which, seen) or holds(c, t, kid(t, id, 1), which, seen)
+        KTuple | KErrs => {
+            for x in kids(t, id) {
+                if holds(c, t, x, which, seen) {
+                    return true
+                }
+            }
+            false
+        }
+        KRecord => holds_user(c, t, id, which, seen)
+        KSum => holds_user(c, t, id, which, seen)
+        _ => false
+    }
+}
+
+export fn holds_any(c: C, t: mut Types, id: int, which: int) -> bool {
+    mut seen: [int] = []
+    holds(c, t, id, which, seen)
+}
+
+fn holds_user(c: C, t: mut Types, id: int, which: int, seen: mut [int]) -> bool {
+    u = t.nodes[id].a
+    if seen.contains(u) or u >= c.types.count() {
+        if not seen.contains(u) {
+            seen.push(u)
+        }
+        return false
+    }
+    seen.push(u)
+    for tag in 0..c.types[u].variants.count() {
+        for f in fields_at(c, t, id, tag) {
+            if holds(c, t, f.ty, which, seen) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+# `key_problem`: why a type can't be a map key, or "".
+fn key_problem(c: C, t: mut Types, id: int) -> str {
+    k = kind(t, id)
+    match k {
+        KParam => {
+            p = param_of(t, id)
+            if p.bounds & 4 != 0 {
+                return ""
+            }
+            return "type parameter `{p.name}` has no `Hash`; add `[{p.name}: Hash]`"
+        }
+        KInt => return ""
+        KFixed => return ""
+        KDecimal => return ""
+        KStr => return ""
+        KBool => return ""
+        KError => return ""
+        KFloat => return "a float can be NaN, which equals nothing, itself included"
+        KTuple => {
+            for x in kids(t, id) {
+                why = key_problem(c, t, x)
+                if why != "" {
+                    return why
+                }
+            }
+            return ""
+        }
+        _ => {}
+    }
+    if k == KRecord and given_up(c, t.nodes[id].a) & 4 != 0 {
+        return "{c.type_names[t.nodes[id].a]} is declared `without(Hash)`"
+    }
+    if k == KRecord and t.nodes[id].a < c.types.count() {
+        for f in fields_at(c, t, id, 0) {
+            why = key_problem(c, t, f.ty)
+            if why != "" {
+                return "field `{f.name}` is {name(t, f.ty)}, and {why}"
+            }
+        }
+        return ""
+    }
+    match k {
+        KSum => "sum types aren't hashed"
+        KOpt => "optionals aren't hashed"
+        KArray => "its contents can change"
+        KMap => "its contents can change"
+        _ => "{name(t, id)} has no hash"
+    }
+}
+
+export fn map_key(c: mut C, t: mut Types, key: int, start: int, end: int) {
+    if c.types.count() < c.type_names.count() {
+        c.map_keys.push((key, start, end, c.module))
+        return
+    }
+    why = key_problem(c, t, key)
+    if why != "" {
+        err(
+            c,
+            start,
+            end,
+            "{name(t, key)} can't be a map key: {why}",
+            "keys are integers, decimals, `str`, `bool`, and tuples and records of those"
+        )
+    }
+}
+
+# `check_map_keys`: the checks `map_key` put off while types were being
+# declared, each in its module.
+export fn check_map_keys(c: mut C, t: mut Types) {
+    previous = c.module
+    pending = c.map_keys
+    c.map_keys = []
+    for (key, s, e, module) in pending {
+        c.module = module
+        map_key(c, t, key, s, e)
+    }
+    c.module = previous
+}
+
+# `missing_bounds`: the constraints of `bits` type `ty` doesn't meet.
+export fn missing_bounds(c: C, t: mut Types, ty: int, bits: int) -> int {
+    mut missing = 0
+    unit = ty == t_unit()
+    if bits & 1 != 0 and (unit or holds_any(c, t, ty, 0) or holds_any(c, t, ty, 1) or gives_up(c, t, ty, 1) >= 0 or lacks(
+        t,
+        ty,
+        1
+    )) {
+        missing = missing | 1
+    }
+    if bits & 2 != 0 and not ordered(t, ty) {
+        missing = missing | 2
+    }
+    if bits & 4 != 0 and key_problem(c, t, ty) != "" {
+        missing = missing | 4
+    }
+    if bits & 8 != 0 and (unit or lacks(t, ty, 8) or gives_up(c, t, ty, 8) >= 0) {
+        missing = missing | 8
+    }
+    for half in [16, 32, 64] {
+        if bits & half != 0 and (unit or holds_any(c, t, ty, 2) or lacks(t, ty, half) or gives_up(c, t, ty, half) >= 0) {
+            missing = missing | half
+        }
+    }
+    missing
+}
+
+# `bare_user_ty`: a user type written without type arguments.
+fn bare_user_ty(c: mut C, t: mut Types, id: int, start: int, end: int) -> int {
+    if refuse_interface(c, id, start, end) {
+        return t_error()
+    }
+    gs = c.generics[id]
+    if gs.count() == 0 {
+        return user_ty(c, t, id, [])
+    }
+    nm = c.type_names[id]
+    example = gs.map(_ => "int").join(", ")
+    err(
+        c,
+        start,
+        end,
+        "`{nm}` is generic, so it needs type arguments",
+        "write them in brackets, like `{nm}[{example}]`"
+    )
+    t_error()
+}
+
+# qualified.rs's `qualified_type_error`: `module.Type` naming no
+# exported type.
+fn qualified_error(c: mut C, nm: str, start: int, end: int) {
+    cut = nm.find(".") catch 0
+    alias = nm[..cut]
+    if alias not in c.modules {
+        err(
+            c,
+            start,
+            end,
+            "`{alias}` is not an imported module",
+            "import it first: `import {alias}`"
+        )
+        return
+    }
+    ty = nm[cut + 1..]
+    help = not_exported_help(c, alias, ty, 0)
+    err(c, start, end, "module `{alias}` has no exported type `{ty}`", help)
+}
+
+# qualified.rs's `not_exported_help`: for `module.name` when the module
+# doesn't export `name` as what is `wanted` there (qualified.rs's
+# `Wanted`: 0 a type, 1 a function, 2 a constructor, 3 any): why, or the
+# nearest exported name of that kind.
+export fn not_exported_help(c: C, alias: str, nm: str, wanted: int) -> str {
+    if alias not in c.modules {
+        return ""
+    }
+    scope = c.modules[alias]
+    if nm in scope.private {
+        return "`{nm}` is in {scope.path} but isn't exported: write `export` before it in {scope.file}"
+    }
+    # C's `log` is the natural logarithm, and so is std.math's `ln` (ADR
+    # 0115); the nearest name, `log2`, would be wrong.
+    if scope.path == "std.math" and nm == "log" {
+        return "the natural logarithm is `{alias}.ln`; `{alias}.log2` and `{alias}.log10` take bases 2 and 10"
+    }
+    if wanted == 0 {
+        if nm in scope.fns {
+            return "`{alias}.{nm}` is a function, not a type"
+        }
+        if nm in scope.ctors {
+            return "`{alias}.{nm}` is a case of `{c.type_names[scope.ctors[nm]]}`; use that type"
+        }
+    }
+    mut names: [str] = []
+    if wanted == 1 or wanted == 3 {
+        for (k, _) in scope.fns {
+            names.push(k)
+        }
+    }
+    if wanted == 0 or wanted == 3 {
+        for (k, _) in scope.types {
+            names.push(k)
+        }
+    }
+    if wanted == 2 or wanted == 3 {
+        for (k, _) in scope.ctors {
+            names.push(k)
+        }
+    }
+    if wanted == 3 {
+        for (k, _) in scope.consts {
+            names.push(k)
+        }
+    }
+    match near_match(nm, names) {
+        none => ""
+        m => "did you mean `{alias}.{m}`?"
+    }
+}
+
+# `applied_type`: `Page[int]`.
+fn applied_type(c: mut C, t: mut Types, id: int) -> int {
+    n = node(c, id)
+    nm = type_name(c.src, n)
+    k = type_id_of(c, nm)
+    if k < 0 {
+        if nm.contains(".") {
+            qualified_error(c, nm, n.start, n.end)
+        } else {
+            err(c, n.start, n.end, "unknown type `{nm}`", "")
+        }
+        return t_error()
+    }
+    if refuse_interface(c, k, n.start, n.end) {
+        return t_error()
+    }
+    if (c.known_types.get("Block") catch -1) == k {
+        return block_type(c, t, id)
+    }
+    gs = c.generics[k]
+    mut tys: [int] = []
+    for i in 0..n.count {
+        tys.push(resolve_type(c, t, child(c, id, i)))
+    }
+    if gs.count() != tys.count() {
+        want = if gs.count() == 0 then "no type arguments" else "{gs.count()} type argument{if gs.count() == 1 then "" else "s"}"
+        err(
+            c,
+            n.start,
+            n.end,
+            "`{nm}` takes {want}, but {tys.count()} {if tys.count() == 1 then "is" else "are"} given",
+            ""
+        )
+        return t_error()
+    }
+    if tys.any(x => has_error(t, x)) {
+        return t_error()
+    }
+    for i in 0..gs.count() {
+        missing = missing_bounds(c, t, tys[i], gs[i].bounds)
+        if missing != 0 {
+            a = node(c, child(c, id, i))
+            help = missing_help(c, t, tys[i], missing)
+            err(
+                c,
+                a.start,
+                a.end,
+                "`{nm}` needs `{gs[i].name}` to be {bound_names(missing).join(" and ")}, and {name(t, tys[i])} isn't",
+                help
+            )
+            return t_error()
+        }
+        # Functions may be declared after a type named in a declaration;
+        # in a body, every function is known.
+        if gs[i].ifaces.count() > 0 {
+            a = node(c, child(c, id, i))
+            if c.pending_open {
+                c.pending.push(Pending(
+                    ty: tys[i],
+                    param: gs[i],
+                    owner: nm,
+                    start: a.start,
+                    end: a.end,
+                    module: c.module
+                ))
+            } else if not satisfies_all(c, t, tys[i], gs[i], nm, a.start, a.end) {
+                return t_error()
+            }
+        }
+    }
+    for i in 0..tys.count() {
+        if not is_error_set(t, tys[i]) {
+            a = node(c, child(c, id, i))
+            if k < c.error_params.count() {
+                if i < c.error_params[k].count() and c.error_params[k][i] {
+                    not_an_error(c, t, tys[i], a.start, a.end)
+                    return t_error()
+                }
+            } else {
+                c.pending_error_args.push((k, i, tys[i], a.start, a.end, c.module))
+            }
+        }
+    }
+    user_ty(c, t, k, tys)
+}
+
+# types.rs's `is_error_set`: a record, a sum, a set, a type parameter
+# passing one on, or an error already reported.
+export fn is_error_set(t: Types, ty: int) -> bool {
+    k = kind(t, ty)
+    k == KRecord or k == KSum or k == KErrs or k == KParam or k == KError
+}
+
+# types.rs's `not_an_error`.
+export fn not_an_error(c: mut C, t: Types, ty: int, start: int, end: int) {
+    help = "errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`"
+    err(c, start, end, "an error must be a record or sum type, not {name(t, ty)}", help)
+}
+
+fn names_param(
+    t: Types,
+    ty: int,
+    index: int
+) -> bool = kind(t, ty) == KParam and param_of(t, ty).index == index
+
+# types.rs's `errors_param`: whether type parameter `index` stands for a
+# set of errors in type `ty` (ADR 0058 slice 4).
+export fn errors_param(c: C, t: Types, ty: int, index: int) -> bool {
+    k = kind(t, ty)
+    parts = kids(t, ty)
+    if k == KArray or k == KOpt or k == KMap or k == KTuple or k == KFn {
+        for x in parts {
+            if errors_param(c, t, x, index) {
+                return true
+            }
+        }
+        return false
+    }
+    if k == KErrs {
+        return parts.any(x => names_param(t, x, index))
+    }
+    if k == KFail {
+        return errors_param(c, t, parts[0], index) or parts[1..].any(x => names_param(t, x, index))
+    }
+    if k == KRecord or k == KSum {
+        id = t.nodes[ty].a
+        for j in 0..parts.count() {
+            if errors_param(c, t, parts[j], index) {
+                return true
+            }
+            if names_param(
+                t,
+                parts[j],
+                index
+            ) and id < c.error_params.count() and j < c.error_params[id].count() and c.error_params[id][j] {
+                return true
+            }
+        }
+    }
+    false
+}
+
+# types.rs's `settle_error_params`: which type parameters of each type
+# stand for errors, once every field is known; then the type arguments
+# given before that was known are checked.
+export fn settle_error_params(c: mut C, t: Types) {
+    mut flags: [[bool]] = []
+    for id in 0..c.types.count() {
+        flags.push(if id < c.generics.count() then c.generics[id].map(_ => false) else [])
+    }
+    mut changed = true
+    while changed {
+        c.error_params = flags
+        changed = false
+        for id in 0..c.types.count() {
+            for k in 0..flags[id].count() {
+                if not flags[id][k] and holds_errors_param(c, t, id, k) {
+                    flags[id][k] = true
+                    changed = true
+                }
+            }
+        }
+    }
+    pending = c.pending_error_args
+    c.pending_error_args = []
+    previous = c.module
+    for (id, k, ty, s, e, module) in pending {
+        if id < c.error_params.count() and k < c.error_params[id].count() and c.error_params[id][k] {
+            c.module = module
+            not_an_error(c, t, ty, s, e)
+        }
+    }
+    c.module = previous
+}
+
+fn holds_errors_param(c: C, t: Types, id: int, k: int) -> bool {
+    for v in c.types[id].variants {
+        for f in v.fields {
+            if errors_param(c, t, f.ty, k) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+# lib.rs's `error_set`: the errors listed, records or sums, none the ok
+# type, in canonical order.
+export fn error_list(c: mut C, t: mut Types, holder: int, from: int, ok: int) -> [int] {
+    mut set: [int] = []
+    for i in from..node(c, holder).count {
+        e = child(c, holder, i)
+        en = node(c, e)
+        ty = resolve_type(c, t, e)
+        k = kind(t, ty)
+        if k == KError {
+            continue
+        }
+        if k == KRecord or k == KSum {
+            if ty == ok {
+                err(
+                    c,
+                    en.start,
+                    en.end,
+                    "{name(t, ty)} is the ok value, so it can't also be an error",
+                    "declare a separate type for the error"
+                )
+            } else if set.contains(ty) {
+                err(c, en.start, en.end, "{name(t, ty)} is listed twice", "remove one")
+            } else {
+                set.push(ty)
+            }
+        } else if k == KParam {
+            if set.contains(ty) {
+                err(c, en.start, en.end, "{name(t, ty)} is listed twice", "remove one")
+            } else {
+                set.push(ty)
+            }
+        } else {
+            help = "errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`"
+            err(
+                c,
+                en.start,
+                en.end,
+                "an error must be a record or sum type, not {name(t, ty)}",
+                help
+            )
+        }
+    }
+    canonical_errors(t, set)
+}
+
+# lib.rs's `resolve_type`: the type node `id` names, refused when it
+# holds a block where its one owner can't be followed.
+export fn resolve_type(c: mut C, t: mut Types, id: int) -> int {
+    ty = resolve_type_parts(c, t, id)
+    what = match node(c, id).kind {
+        TArray => "an array"
+        TMap => "a map"
+        TOpt => "an optional"
+        TTuple => "a tuple"
+        TFn => "a function type"
+        _ => "a type argument"
+    }
+    n = node(c, id)
+    if refuse_held_block(c, t, ty, n.start, n.end, what) {
+        return t_error()
+    }
+    ty
+}
+
+# block.rs's `holds_block`: a block anywhere in `ty` but at its top (or
+# the top of a failing result's value).
+export fn held_block(t: Types, ty: int) -> bool {
+    k = kind(t, ty)
+    if k == KBlock {
+        return false
+    }
+    if k == KFail {
+        return held_block(t, kid(t, ty, 0)) or kids(t, ty)[1..].any(x => block_inside(t, x))
+    }
+    block_inside(t, ty)
+}
+
+# block.rs's `inside`: a block anywhere in `ty`, its top included.
+fn block_inside(t: Types, ty: int) -> bool = match kind(t, ty) {
+    KBlock => true
+    KArray | KOpt | KMap | KTuple | KErrs | KFn | KFail | KRecord | KSum => kids(
+        t,
+        ty
+    ).any(x => block_inside(t, x))
+    _ => false
+}
+
+# block.rs's `refuse_held_block`: refuses `ty`, written at `start`..`end`,
+# when it holds a block in `what`.
+export fn refuse_held_block(c: mut C, t: Types, ty: int, start: int, end: int, what: str) -> bool {
+    if not held_block(t, ty) {
+        return false
+    }
+    err(
+        c,
+        start,
+        end,
+        "{what} can't hold a block: a block has one owner, which the compiler follows through bindings and calls only",
+        "keep the block in a binding of its own, or copy it with `memory.to_array(b)`"
+    )
+    true
+}
+
+# block.rs's `plain_element`: what a block can hold.
+export fn plain_element(
+    t: Types,
+    ty: int
+) -> bool = ty == t_int() or ty == t_float() or ty == t_bool() or kind(
+    t,
+    ty
+) == KFixed or kind(t, ty) == KParam
+
+# block.rs's `block_type`: `Block[T]`, applied node `id`, checking `T`.
+fn block_type(c: mut C, t: mut Types, id: int) -> int {
+    n = node(c, id)
+    if n.count != 1 {
+        err(
+            c,
+            n.start,
+            n.end,
+            "`Block` takes one type argument, the element type",
+            "like `Block[byte]`"
+        )
+        return t_error()
+    }
+    elem = resolve_type(c, t, child(c, id, 0))
+    if has_error(t, elem) {
+        return t_error()
+    }
+    if not plain_element(t, elem) {
+        a = node(c, child(c, id, 0))
+        err(
+            c,
+            a.start,
+            a.end,
+            "a block holds integers, `float` or `bool`, not `{name(t, elem)}`",
+            "use an array for values that are freed on their own"
+        )
+        return t_error()
+    }
+    block_of(t, elem)
+}
+
+fn resolve_type_parts(c: mut C, t: mut Types, id: int) -> int {
+    n = node(c, id)
+    match n.kind {
+        TFn => {
+            np = n.value.to(int)
+            mut ps: [int] = []
+            for i in 0..np {
+                ps.push(resolve_type(c, t, child(c, id, i)))
+            }
+            r = child(c, id, np)
+            ret = if node(c, r).kind == Missing then t_unit() else resolve_type(c, t, r)
+            if n.count == np + 1 {
+                return fn_of(t, ps, ret)
+            }
+            errs = error_list(c, t, id, np + 1, ret)
+            fn_of(t, ps, fail_of(t, ret, errs))
+        }
+        TArray => array_of(t, resolve_type(c, t, child(c, id, 0)))
+        TMap => {
+            k = child(c, id, 0)
+            key = resolve_type(c, t, k)
+            value = resolve_type(c, t, child(c, id, 1))
+            kn = node(c, k)
+            map_key(c, t, key, kn.start, kn.end)
+            map_of(t, key, value)
+        }
+        TTuple => {
+            mut items: [int] = []
+            for i in 0..n.count {
+                items.push(resolve_type(c, t, child(c, id, i)))
+            }
+            tuple_of(t, items)
+        }
+        TOpt => {
+            inner = resolve_type(c, t, child(c, id, 0))
+            if kind(t, inner) == KOpt {
+                err(
+                    c,
+                    n.start,
+                    n.end,
+                    "an optional can't be optional",
+                    "`T?` already has `none`; use a sum type to tell two kinds of absence apart"
+                )
+                return t_error()
+            }
+            opt_of(t, inner)
+        }
+        TApplied => {
+            if type_name(c.src, n) == "decimal" {
+                mut args: [Node] = []
+                for i in 0..n.count {
+                    args.push(node(c, child(c, id, i)))
+                }
+                return decimal_type(c, t, args, n.start, n.end)
+            }
+            applied_type(c, t, id)
+        }
+        TSize => {
+            err(
+                c,
+                n.start,
+                n.end,
+                "`{n.value}` isn't a type",
+                "only `decimal[18, 2]` is written with numbers"
+            )
+            t_error()
+        }
+        TUnion => {
+            set = error_list(c, t, id, 0, t_unit())
+            if set.count() < n.count {
+                return t_error()
+            }
+            error_set(t, set)
+        }
+        _ => named_type(c, t, n)
+    }
+}
+
+# decimal.rs's `decimal_type`: `decimal[P, S]`, whose arguments are two
+# numbers.
+fn decimal_type(c: mut C, t: mut Types, args: [Node], start: int, end: int) -> int {
+    if args.count() != 2 or args.any(a => a.kind != TSize) {
+        err(
+            c,
+            start,
+            end,
+            "`decimal` takes its digits and its scale, two numbers",
+            "like `decimal[18, 2]`: 18 digits, 2 of them after the point"
+        )
+        return t_error()
+    }
+    top: u64 = 1000000
+    (p, s) = (args[0].value.min(top).to(int), args[1].value.min(top).to(int))
+    match dec_problem(p, s, "{args[0].value}", "{args[1].value}") {
+        none => decimal_of(t, Dec(digits: p, scale: s))
+        why => {
+            at = if why.2 then args[1] else args[0]
+            err(c, at.start, at.end, why.0, why.1)
+            t_error()
+        }
+    }
+}
+
+# decimal.rs's `dec`: why no decimal has `p` digits, `s` of them after the
+# point, what to write, and whether it is the scale's fault; each shown as
+# written.
+export fn dec_problem(p: int, s: int, p_text: str, s_text: str) -> (str, str, bool)? {
+    if p < 1 or p > dec_max() {
+        return (
+            "a decimal has 1 to {dec_max()} digits, not {p_text}",
+            "like `decimal[18, 2]`: 18 digits, 2 of them after the point",
+            false
+        )
+    }
+    if s < 0 or s > p {
+        return (
+            "a decimal of {p_text} digits has 0 to {p_text} of them after the point, not {s_text}",
+            "the first number counts every digit, the second those after the point",
+            true
+        )
+    }
+    none
+}
+
+fn type_param_named(c: C, nm: str) -> TyParam? {
+    for p in c.scope {
+        if p.name == nm {
+            return p
+        }
+    }
+    none
+}
+
+fn named_type(c: mut C, t: mut Types, n: Node) -> int {
+    nm = type_name(c.src, n)
+    type_named(c, t, nm, n.start, n.end)
+}
+
+# The type a name means, written at `start`..`end` (also the checker's
+# `resolve_type` of a `TypeExpr::Name`, as `x.to(i32)` makes one).
+export fn type_named(c: mut C, t: mut Types, nm: str, start: int, end: int) -> int {
+    if nm.contains(".") {
+        k = type_id_of(c, nm)
+        if k >= 0 {
+            return bare_user_ty(c, t, k, start, end)
+        }
+        qualified_error(c, nm, start, end)
+        return t_error()
+    }
+    if let p = type_param_named(c, nm) {
+        return param_ty(t, p)
+    }
+    match nm {
+        "int" => return t_int()
+        "float" => return t_float()
+        "bool" => return t_bool()
+        "str" => return t_str()
+        "decimal" => return decimal_type(c, t, [], start, end)
+        _ => {}
+    }
+    for i in 0..7 {
+        if fixed_names()[i] == nm {
+            return t_fixed(i)
+        }
+    }
+    k = c.type_ids.get(nm) catch -1
+    if k >= 0 {
+        return bare_user_ty(c, t, k, start, end)
+    }
+    h = handle_id(c, nm)
+    if h >= 0 {
+        return handle_of(t, h)
+    }
+    help = match nm {
+        "string" | "String" => "the string type is `str`"
+        "number" => "fastc has `int` and `float`"
+        "integer" | "i64" | "isize" | "long" => "`int` is the 64-bit integer"
+        "u8" | "uint8_t" | "char" => "the unsigned 8-bit integer is `byte`"
+        "usize" => "sizes and indexes are `int`"
+        "double" | "f64" | "f32" => "use `float`"
+        "boolean" | "Bool" => "use `bool`"
+        "void" | "None" | "unit" | "Unit" | "()" => "leave out `-> …` for a function that returns nothing"
+        "Array" | "Vec" | "list" | "List" => "arrays are written `[T]`, like `[int]`"
+        _ => other_help(c, nm)
+    }
+    err(c, start, end, "unknown type `{nm}`", help)
+    t_error()
+}
+
+fn other_help(c: C, nm: str) -> str {
+    k = c.ctor_type.get(nm) catch -1
+    if k >= 0 {
+        return "`{nm}` is a variant of `{c.type_names[k]}`; use that type"
+    }
+    mut candidates = ["int", "float", "decimal", "bool", "str"]
+    candidates.append(fixed_names())
+    # Only types in scope: another module's private type would still be
+    # unknown here.
+    for id in 0..c.type_names.count() {
+        if (c.type_ids.get(c.type_names[id]) catch -1) == id {
+            candidates.push(c.type_names[id])
+        }
+    }
+    match near_match(nm, candidates) {
+        none => ""
+        m => "did you mean `{m}`?"
+    }
+}

@@ -1,0 +1,183 @@
+# Capability (`without`), sealed, and opaque visibility checks.
+
+import check.types.{TK, Types, bound_names, kid, kids, kind, name}
+import check.state.{C, FieldRule, bound_help, fields_at}
+
+fn std_module(c: C, m: int) -> bool = m < c.std_modules.count() and c.std_modules[m]
+
+# sealed.rs's `outside`: whether this is outside type `id`'s module. The
+# std modules are one library, so a std type is never outside std.
+fn outside(c: C, id: int) -> bool {
+    if id >= c.type_modules.count() {
+        return false
+    }
+    m = c.type_modules[id]
+    m != c.module and not (std_module(c, m) and std_module(c, c.module))
+}
+
+# Whether type `id` is sealed and this is outside its module.
+export fn sealed_here(
+    c: C,
+    id: int
+) -> bool = id < c.type_sealed.count() and c.type_sealed[id] and outside(c, id)
+
+# Whether type `id` is opaque and this is outside its module.
+export fn opaque_here(
+    c: C,
+    id: int
+) -> bool = id < c.type_opaque.count() and c.type_opaque[id] and outside(c, id)
+
+# What to use instead: the functions type `id`'s module exports that take
+# one first, like `.reveal()`.
+export fn instead(c: C, t: Types, id: int) -> str {
+    mut names: [str] = []
+    if let methods = c.type_methods.get(id) {
+        for (n, f) in methods {
+            ps = c.sigs[f].params
+            if ps.count() > 0 {
+                k = kind(t, ps[0].ty)
+                if (k == KRecord or k == KSum) and t.nodes[ps[0].ty].a == id {
+                    names.push("`.{n}()`")
+                }
+            }
+        }
+    }
+    names.sort()
+    names.truncate(3)
+    if names.count() == 0 then "the functions its module exports" else "its module's functions, like {names.join(", ")}"
+}
+
+# sealed.rs's `given_up`: the constraints type `id` gives up here, those
+# it declares `without(…)`; outside its module, JSON both ways and logs
+# when opaque, and decoding when sealed without a `json(check:)`; logs
+# when its `json(…)` has `visible:` rules.
+export fn given_up(c: C, id: int) -> int {
+    mut bits = if id < c.type_without.count() then c.type_without[id] else 0
+    shown = id < c.type_shown.count() and c.type_shown[id]
+    if opaque_here(c, id) and not shown {
+        bits = bits | 48 | 64
+    }
+    mut checked = false
+    if let sh = c.json_shapes.get(id) {
+        if any_rule(sh.visible) {
+            bits = bits | 64
+        }
+        checked = sh.check >= 0
+    }
+    if sealed_here(c, id) and not shown and not checked {
+        bits = bits | 32
+    }
+    bits
+}
+
+fn any_rule(rows: [[FieldRule?]]) -> bool {
+    for row in rows {
+        for r in row {
+            if let _ = r {
+                return true
+            }
+        }
+    }
+    false
+}
+
+# sealed.rs's `gives_up`: the first type `ty` holds, itself included,
+# giving up any of `bits` here, or -1.
+export fn gives_up(c: C, t: mut Types, ty: int, bits: int) -> int {
+    mut seen: [int] = []
+    giving_up(c, t, ty, bits, seen)
+}
+
+fn giving_up(c: C, t: mut Types, ty: int, bits: int, seen: mut [int]) -> int {
+    k = kind(t, ty)
+    if (k == KRecord or k == KSum) and given_up(c, t.nodes[ty].a) & bits != 0 {
+        return t.nodes[ty].a
+    }
+    match k {
+        KArray => giving_up(c, t, kid(t, ty, 0), bits, seen)
+        KOpt => giving_up(c, t, kid(t, ty, 0), bits, seen)
+        KMap => {
+            found = giving_up(c, t, kid(t, ty, 0), bits, seen)
+            if found >= 0 then found else giving_up(c, t, kid(t, ty, 1), bits, seen)
+        }
+        KTuple | KErrs => {
+            for x in kids(t, ty) {
+                found = giving_up(c, t, x, bits, seen)
+                if found >= 0 {
+                    return found
+                }
+            }
+            -1
+        }
+        KRecord | KSum => {
+            u = t.nodes[ty].a
+            if seen.contains(u) {
+                return -1
+            }
+            seen.push(u)
+            if u >= c.types.count() {
+                return -1
+            }
+            for tag in 0..c.types[u].variants.count() {
+                for f in fields_at(c, t, ty, tag) {
+                    found = giving_up(c, t, f.ty, bits, seen)
+                    if found >= 0 {
+                        return found
+                    }
+                }
+            }
+            -1
+        }
+        _ => -1
+    }
+}
+
+fn declared_without(
+    c: C,
+    id: int,
+    bits: int
+) -> int = (if id < c.type_without.count() then c.type_without[id] else 0) & bits
+
+# sealed.rs's `gives_up_why`: why `ty` lacks `missing`, without what to
+# do instead; "" when nothing it holds gives them up.
+export fn gives_up_why(c: C, t: mut Types, ty: int, missing: int) -> str {
+    id = gives_up(c, t, ty, missing)
+    if id < 0 {
+        return ""
+    }
+    bits = given_up(c, id) & missing
+    nm = c.type_names[id]
+    k = kind(t, ty)
+    holder = if (k == KRecord or k == KSum) and t.nodes[ty].a == id then "" else "{name(t, ty)} holds {nm}, and "
+    declared = declared_without(c, id, bits)
+    mut why = "{nm} is sealed"
+    if declared != 0 {
+        why = "{nm} is declared `without({bound_names(declared).join(", ")})`"
+    } else if opaque_here(c, id) and bits & 48 != 0 {
+        why = "{nm} is opaque, so only its own module converts it to or from JSON"
+    } else if opaque_here(c, id) {
+        why = "{nm} is opaque, so only its own module sees inside it"
+    } else if bits & 64 != 0 {
+        why = "{nm} has field rules (`visible:`)"
+    }
+    "{holder}{why}"
+}
+
+# sealed.rs's `missing_help`: how `ty` could meet the constraints in
+# `missing`, naming the type it holds that gives them up, and why.
+export fn missing_help(c: C, t: mut Types, ty: int, missing: int) -> str {
+    id = gives_up(c, t, ty, missing)
+    if id < 0 {
+        return bound_help(missing)
+    }
+    bits = given_up(c, id) & missing
+    nm = c.type_names[id]
+    why = gives_up_why(c, t, ty, missing)
+    if declared_without(c, id, bits) == 0 and not opaque_here(c, id) {
+        if bits & 64 != 0 {
+            return "{why}, so a log line can't show what its views hide: name a field it doesn't rule first, like `id = value.id`"
+        }
+        return "{why}, so decoding one needs its check: its module adds `json(check: f)`, with `fn f(value: {nm}) -> str?` giving the reason a decoded one is refused"
+    }
+    "{why}: use {instead(c, t, id)}"
+}

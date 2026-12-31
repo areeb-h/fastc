@@ -1,0 +1,430 @@
+# Shared type-checker state, IR records, and scope helpers.
+
+import check.known.{known_fns, known_types}
+import check.types.{TyParam, Types, kids, kind, name, subst, user_of}
+import syntax.ast.{N, Node, Parser}
+import syntax.token.{Diag}
+import check.slot_forms.{SlotMemo, slot_memo}
+
+export type Member(name: str, ty: int)
+
+export type Case(name: str, fields: [Member])
+
+# A declared type (hir.rs's `HType`).
+export type HType(name: str, sum: bool, variants: [Case], drop: bool, template: bool)
+
+# A function's signature (lib.rs's `Sig`); `fails` says whether it can
+# fail at all, `errs` with what.
+export type Sig(
+    params: [Member],
+    ret: int,
+    fails: bool,
+    errs: [int],
+    infer: bool,
+    generics: [TyParam],
+    muts: [bool]
+)
+
+# An interface's function (interface.rs's `IfaceFn`): its parameters
+# after `self`, its result and, when `fails`, the errors it lists.
+export type IfaceFn(name: str, params: [int], ret: int, fails: bool, errs: [int])
+
+# An interface (ADR 0058): its name, module and functions.
+# `op` is the operator constraint the compiler declares (ADR 0120), an
+# index into `op_named`'s list, or -1; an operator's function takes and
+# gives the type itself (`fn_for`).
+export type Iface(name: str, module: int, fns: [IfaceFn], op: int)
+
+# A type named in a declaration that must satisfy the interfaces of a
+# parameter, checked once every function is known (lib.rs's
+# `pending_conformance`): the type, the parameter, who needs it, where
+# and in which module.
+export type Pending(ty: int, param: TyParam, owner: str, start: int, end: int, module: int)
+
+# The function type `ty` satisfies function `method` of interface
+# `iface` with (lib.rs's `impls`).
+export type Impl(iface: int, method: int, ty: int, func: int)
+
+# A function as collection sees it, written or hidden: its name, where
+# the name is, its type parameters (a `TParams` node, or -1), parameters
+# (a `Params` node, or -1), result and `fails` (nodes, or -1), whether it
+# may suspend, and where its first `mut` is (or -1); then its body (a
+# `Block`, an expression, or a `BuiltinBody`) and the span Rust's
+# `FnDecl` has: the `Fn` node's, or a default's expression's.
+export type FnDef(
+    name: str, start: int, end: int, generics: int, params: int, ret: int, fails: int, async: bool, first_mut: int,
+    body: int, from: int, to: int, module: int, mark: int
+)
+
+# A type declaration: its name, where, its type parameters, and its body
+# (a `Record`, whose fields are its children, or a `Sum` of `Variant`s).
+# `mark` is a `builtin` mark's `At` node, or -1 (for a function too);
+# `access` its `Access` node and `json` its `Json` node, or -1.
+export type TypeDef(
+    name: str,
+    start: int,
+    end: int,
+    generics: int,
+    body: int,
+    module: int,
+    mark: int,
+    access: int,
+    json: int
+)
+
+# A function a `json(…)` clause's `visible:` or `writable:` names
+# (json_options.rs's `Rule`): it takes the viewer, and for `visible:`
+# maybe the value too.
+export type FieldRule(func: int, name: str, with_value: bool, viewer: int)
+
+# What a type's `json(…)` clause decides (json_options.rs's
+# `JsonShape`): each variant's fields' keys (none when skipped), its
+# options, each field's rules, and its `check:` function, or -1.
+export type JShape(
+    keys: [[str?]],
+    omit_none: bool,
+    deny_unknown: bool,
+    visible: [[FieldRule?]],
+    writable: [[FieldRule?]],
+    check: int
+)
+
+# What a module imported whole exports, for names written `alias.x`
+# (lib.rs's `ModuleScope`): its import path, its file as messages name
+# it, its exported functions, types and constructors by graph number,
+# and its names it doesn't export.
+export type MScope(
+    path: str,
+    file: str,
+    fns: {str: int},
+    types: {str: int},
+    ctors: {str: int},
+    private: [str],
+    consts: {str: int}
+)
+
+# A computed constant (ADR 0116, constant.fc), as a use of it is written
+# in place: type `ty` (-1 when it has no value), and by `kind` its number
+# `n` (0; a bool is 0 or 1, a `u64` the `int` of its bits), or in `text`
+# a float's bits (1), a decimal's units (2) or a string (3).
+export type ConstVal(ty: int, kind: int, n: int, text: str)
+
+# A handle type of an `extern` block (hir.rs's `HHandle`, ADR 0042): its
+# module, what it holds in C, whether that is an integer, and the C
+# function that closes it.
+export type HHandle(name: str, module: int, repr: str, int: bool, drop: str)
+
+# A type at the C boundary (boundary.rs's `CType`): its C spelling, the
+# type Fastc code sees, and how it crosses, a `ck_` number.
+export type CType(c: str, ty: int, kind: int)
+
+# A C function or constant (boundary.rs's `HExtern`); `rets` holds its
+# result, or nothing for `void`.
+export type HExtern(name: str, konst: bool, params: [CType], rets: [CType])
+
+# How a boundary type crosses (boundary.rs's `CKind`), by number.
+export fn ck_scalar() -> int = 0
+
+export fn ck_cstr() -> int = 1
+
+export fn ck_bytes() -> int = 2
+
+export fn ck_bytes_mut() -> int = 3
+
+export fn ck_handle() -> int = 4
+
+export fn ck_out() -> int = 5
+
+export fn ck_names() -> [str] = ["Scalar", "Cstr", "Bytes", "BytesMut", "Handle", "Out"]
+
+export type Collected(
+    types: [HType], generics: [[TyParam]], sigs: [Sig], fns: [FnDef], overloads: {int: [int]}, diags: [Diag], diag_modules: [int]
+)
+
+# The checker's state while collecting; checking bodies (bodies.fc)
+# goes on with it, as Rust's one `Checker` does.
+export type C(
+    # The current module's source and tree, switched in from `srcs` and
+    # `trees` with its scopes (module_check.rs's `enter`).
+    src: str,
+    p: Parser,
+    srcs: [str],
+    trees: [Parser],
+    module: int,
+    # The qualified names of the current module (lib.rs's `modules`).
+    modules: {str: MScope},
+    type_ids: {str: int},
+    ctor_type: {str: int},
+    type_names: [str],
+    # Each type's module, which holds its hidden default functions.
+    type_modules: [int],
+    # The functions each type's module exports, which its values take as
+    # methods (lib.rs's `type_methods`); none in one file.
+    type_methods: {int: {str: int}},
+    # The same for each handle type (`handle_methods`).
+    handle_methods: {int: {str: int}},
+    type_sum: [bool],
+    generics: [[TyParam]],
+    types: [HType],
+    sigs: [Sig],
+    fn_index: {str: int},
+    overloads: {int: [int]},
+    overload_firsts: [int],
+    scope: [TyParam],
+    map_keys: [(int, int, int, int)],
+    diags: [Diag],
+    # Each diagnostic's module (lib.rs's `diagnostic_files`).
+    diag_modules: [int],
+    # `extern` blocks' handles, C functions and libraries (ADR 0042);
+    # `extern_index` names the current module's C functions.
+    handles: [HHandle],
+    externs: [HExtern],
+    extern_index: {str: int},
+    links: [str],
+    # The constants of every module, and those the current module names
+    # bare (lib.rs's `consts` and `const_index`).
+    consts: [ConstVal],
+    const_index: {str: int},
+    # What `builtin` marks resolved to (builtins.rs, ADR 0062): each
+    # known function's identity by function number, each known type's
+    # number by identity, and the identities each module marks, as
+    # `IDENTITY MODULE`.
+    known_fns: {int: str},
+    known_types: {str: int},
+    known_in: [str],
+    # Type clauses (ADR 0062, sealed.rs): each type's declaration, whether
+    # it is `sealed` or `opaque`, what it gives up (`without(…)`, `bound`
+    # bits), whether it is a `literal` type, its `layout(…)` (0 for `c`,
+    # 1 for `packed`, -1 for none; ADR 0069), whether it has its own text
+    # (`Uuid`, builtins.rs), its `json(…)` shape, and
+    # which modules are std's.
+    type_defs: [TypeDef],
+    type_sealed: [bool],
+    type_opaque: [bool],
+    type_without: [int],
+    type_literal: [bool],
+    # Which types hold a std.secret `Secret` (lib.rs's `type_secret`).
+    type_secret: [bool],
+    type_layout: [int],
+    type_shown: [bool],
+    json_shapes: {int: JShape},
+    std_modules: [bool],
+    # Each module's path, as loaded (lib.rs's `files`); none in one file.
+    paths: [str],
+    # Interfaces (ADR 0058, interface.rs): which types are interfaces,
+    # each one's functions by its type number, the functions types satisfy
+    # them with, each module's own functions (where an interface's are
+    # looked for) and the conformance still to check.
+    type_iface: [bool],
+    ifaces: {int: Iface},
+    impls: [Impl],
+    module_fns: [{str: int}],
+    pending: [Pending],
+    # Whether conformance is still put off: `false` once it is checked,
+    # when a type named in a body is checked at once.
+    pending_open: bool,
+    # Which type parameters of each type stand for errors (types.rs's
+    # `type_error_params`), and the type arguments given before that was
+    # known, with their modules.
+    error_params: [[bool]],
+    pending_error_args: [(int, int, int, int, int, int)],
+    slots: SlotMemo = slot_memo()
+)
+
+export fn node(c: C, id: int) -> Node = c.p.nodes[id]
+
+export fn child(c: C, id: int, i: int) -> int = c.p.kids[c.p.nodes[id].first + i]
+
+export fn text(c: C, n: Node) -> str = c.src[n.start..n.end]
+
+# lib.rs's `err`: an error is reported once, since code the parser
+# repeats (a pure side of an `assert` shown in its report) is checked
+# once per copy.
+export fn err(c: mut C, start: int, end: int, message: str, help: str) {
+    if not reported_in(c.diags, c.diag_modules, c.module, start, end, message) {
+        c.diags.push(Diag(start: start, end: end, message: message, help: help))
+        c.diag_modules.push(c.module)
+    }
+}
+
+# `reported`, in module `module`: lib.rs's `err` reports once per module.
+export fn reported_in(
+    diags: [Diag],
+    modules: [int],
+    module: int,
+    start: int,
+    end: int,
+    message: str
+) -> bool {
+    for i in 0..diags.count() {
+        d = diags[i]
+        if modules[i] == module and d.start == start and d.end == end and d.message == message {
+            return true
+        }
+    }
+    false
+}
+
+export fn is_upper(name: str) -> bool = name.byte_count() > 0 and name.byte_at(0) >= 'A' and name.byte_at(0) <= 'Z'
+
+# `fresh_name`: a type's name, uppercase and not taken.
+export fn fresh_name(c: mut C, nm: str, start: int, end: int) -> bool {
+    if not is_upper(nm) {
+        err(
+            c,
+            start,
+            end,
+            "type names start with an uppercase letter",
+            "write `type {nm[..1].upper()}{nm[1..]}(…)`"
+        )
+    }
+    match c.type_ids.get(nm) {
+        none => {
+            return true
+        }
+        id => {
+            # The prelude's type is first.
+            if id == 0 {
+                err(c, start, end, "`{nm}` is already a type every program has", "rename this type")
+            } else {
+                err(c, start, end, "`{nm}` is declared twice", "rename one of them")
+            }
+        }
+    }
+    false
+}
+
+# types.rs's `lowercase_variant`: a case whose name starts lowercase.
+export fn lowercase_variant(variant: str) -> (str, str)? {
+    if is_upper(variant) {
+        return none
+    }
+    ("variant names start with an uppercase letter", "write `{variant[..1].upper()}{variant[1..]}`")
+}
+
+# types.rs's `case_clash`: case `variant` of `owner` named like a type
+# (`type_named`) or like another type's case (`taken`, that type's name,
+# or empty).
+export fn case_clash(variant: str, owner: str, type_named: bool, taken: str) -> (str, str)? {
+    if type_named {
+        return (
+            "case `{variant}` of `{owner}` has the same name as the type `{variant}`",
+            "rename the case or the type"
+        )
+    }
+    if taken != "" {
+        return ("`{variant}` is a case of both `{taken}` and `{owner}`", "rename one of the cases")
+    }
+    none
+}
+
+# types.rs's `ctor_function`: a function named like a constructor would
+# never be called.
+export fn ctor_function(c: C, nm: str) -> (str, str)? {
+    id = c.ctor_type.get(nm) catch -1
+    if id < 0 {
+        return none
+    }
+    if c.type_sum[id] {
+        return (
+            "`{nm}` is both a case of `{c.type_names[id]}` and a function",
+            "rename the case or the function"
+        )
+    }
+    ("`{nm}` is both a type and a function", "rename the type or the function")
+}
+
+# The fields of each variant: (name, start, end, holder of FParams).
+export fn variants_of(c: C, t: TypeDef) -> [(str, int, int, int)] {
+    b = node(c, t.body)
+    if b.kind == Record {
+        return [(t.name, t.start, t.end, t.body)]
+    }
+    mut out: [(str, int, int, int)] = []
+    if b.kind == Interface {
+        return out
+    }
+    for k in 0..b.count {
+        v = child(c, t.body, k)
+        n = node(c, v)
+        out.push((text(c, n), n.start, n.end, v))
+    }
+    out
+}
+
+# qualified.rs's `type_id_of`: a type in scope, or `module.Type`.
+export fn type_id_of(c: C, nm: str) -> int {
+    cut = nm.find(".") catch -1
+    if cut < 0 {
+        return c.type_ids.get(nm) catch -1
+    }
+    alias = nm[..cut]
+    if alias not in c.modules {
+        return -1
+    }
+    c.modules[alias].types.get(nm[cut + 1..]) catch -1
+}
+
+export fn user_ty(c: C, t: mut Types, id: int, args: [int]) -> int = user_of(t, id, c.type_sum[id], args)
+
+# `fields_at`: variant `tag`'s fields with the type's arguments in place.
+export fn fields_at(c: C, t: mut Types, r: int, tag: int) -> [Member] {
+    fields = c.types[t.nodes[r].a].variants[tag].fields
+    args = kids(t, r)
+    if args.count() == 0 {
+        return fields
+    }
+    mut out: [Member] = []
+    for f in fields {
+        out.push(Member(name: f.name, ty: subst(t, f.ty, args)))
+    }
+    out
+}
+
+export fn bound_help(missing: int) -> str {
+    if missing & 2 != 0 {
+        return "ints, floats, decimals, strs and tuples of them have an order"
+    }
+    if missing & 4 != 0 {
+        return "keys are integers, decimals, `str`, `bool`, and tuples and records of those"
+    }
+    if missing & 1 != 0 {
+        return "functions and handles can't be compared"
+    }
+    if missing & 48 != 0 {
+        return "data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions or handles"
+    }
+    if missing & 64 != 0 {
+        return "logs take numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps of those; not functions or handles; a type parameter needs the constraint, like `[T: Show + Log]`"
+    }
+    "`nothing` can't be shown"
+}
+
+# Module `m`'s source and tree, for reading its nodes, and its
+# diagnostics.
+export fn enter_tree(c: mut C, m: int) {
+    c.module = m
+    c.src = c.srcs[m]
+    c.p = c.trees[m]
+}
+
+# The handle type `nm` names in the current module, or -1
+# (extern_fn.rs's `handle_id`).
+export fn handle_id(c: C, nm: str) -> int {
+    for i in 0..c.handles.count() {
+        h = c.handles[i]
+        if h.module == c.module and h.name == nm {
+            return i
+        }
+    }
+    -1
+}
+
+# A checker over modules with these sources and trees, the first current.
+export fn new_c(srcs: [str], trees: [Parser]) -> C = C(
+    src: srcs[0], p: trees[0], srcs: srcs, trees: trees, module: 0, modules: {}, type_ids: {}, ctor_type: {}, type_names: [], type_modules: [], type_methods: {}, handle_methods: {}, type_sum: [],
+    generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [], diag_modules: [],
+    handles: [], externs: [], extern_index: {}, links: [], consts: [], const_index: {}, known_fns: {}, known_types: {}, known_in: [], type_defs: [], type_sealed: [], type_opaque: [],
+    type_without: [], type_literal: [], type_secret: [], type_layout: [], type_shown: [], json_shapes: {}, std_modules: srcs.map(_ => false), paths: [],
+    type_iface: [], ifaces: {}, impls: [], module_fns: [], pending: [], pending_open: true, error_params: [], pending_error_args: []
+)

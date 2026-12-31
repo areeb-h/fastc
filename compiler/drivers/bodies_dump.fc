@@ -27,7 +27,7 @@ import syntax.ast.{Parser}
 import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import syntax.modules.{std_path}
 import check.types.{Types, dump}
-import check.decls.{C, Collected, FnDef}
+import check.state.{C, Collected, FnDef}
 import check.slice.{Names, file_skip, names_of, fn_skip, is_plain, inferred, load_graph, graph_skip, std_sources}
 import check.route_clash.{check_route_tables}
 import check.generic.{Fun, Program, build}

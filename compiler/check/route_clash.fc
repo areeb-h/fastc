@@ -6,7 +6,7 @@
 # `write_api`). scripts/self-host-bodies.sh compares the two.
 
 import check.types.{Types, TK, kind, kid}
-import check.decls.{C, err}
+import check.state.{C, err}
 import check.bodies.{Bodies, HFn, HN, HK}
 
 # A route as a table holds it: its method and segments, and the call that

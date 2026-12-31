@@ -12,7 +12,11 @@ import syntax.modules.{is_std, source_name}
 import syntax.symbols.{ModuleInfo, ImportInfo, Table, DefId, Binding, module_info, resolve}
 import check.types.{Types, new_types}
 import check.constant.{const_sites, file_constants, fold_constants}
-import check.decls.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, declarations, collect_handles, collect_externs, resolve_builtins, declare_clauses, collect_module_types, collect_signature, params_once, check_overloads, check_pending, err, is_upper, lowercase_variant, collect_types, ctor_function}
+import check.clauses.{declare_clauses}
+import check.decls.{declarations, collect_module_types, collect_signature, params_once, check_overloads, collect_types}
+import check.externs.{collect_handles, collect_externs, resolve_builtins}
+import check.interfaces.{check_pending}
+import check.state.{C, Collected, FnDef, TypeDef, MScope, new_c, enter_tree, err, is_upper, lowercase_variant, ctor_function}
 
 # A graph's scopes, as `collected_graph` leaves them for the bodies
 # (module_check.rs's `GraphScopes`): each module's functions, types,

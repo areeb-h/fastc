@@ -15,7 +15,13 @@ import syntax.token.{Diag, Piece}
 import syntax.ast.{Parser, Node, N, pure}
 import syntax.diag.{near_match}
 import check.types.{Dec, dec_max, dec_name, dec_of, dec_whole, decimal_of, Types, TK, block_of, plainly_ordered, unify, unify_errs, kind, kid, kids, name, intern, user_of, param_ty, mentions, head, bound_names, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, parts_upto, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, b_encode, b_decode, b_log, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{dec_problem, C, Collected, FnDef, Member, Sig, err, reported_in, iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy, resolve_type, resolve_value_type, map_key, type_named, missing_bounds, missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead, not_exported_help, holds_any, ck_bytes_mut, ck_out, value_too_large, value_too_large_message, value_too_large_help, SlotMemo, slot_memo, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help, scalar_size, layout_kind, layout_of, plain_element, held_block, is_error_set, not_an_error, errors_param}
+import check.clauses.{scalar_size, layout_kind, layout_of}
+import check.interfaces.{iface_method, satisfies_all, fn_for, op_named, op_iface, find_operator, operator_problem, OpWhy}
+import check.resolve.{dec_problem, resolve_type, map_key, type_named, missing_bounds, not_exported_help, holds_any, plain_element, held_block, is_error_set, not_an_error, errors_param}
+import check.sealed.{missing_help, gives_up, given_up, gives_up_why, sealed_here, opaque_here, instead}
+import check.slot_count.{resolve_value_type, value_too_large, value_too_large_message, value_too_large_help, slot_take_stopped, slot_note_stopped, slot_stopped_message, slot_stopped_help}
+import check.slot_forms.{SlotMemo, slot_memo}
+import check.state.{C, Collected, FnDef, Member, Sig, err, reported_in, ck_bytes_mut, ck_out}
 import check.graph.{Scopes}
 import check.number.{Exact, Fitted, exact, fitted, unread_decimal, float_value, float_text, fixed_bits, fixed_signed, fixed_holds, fixed_range, u64_text, int_value, negated, scaled, smallest, dec_holds, unit_digits}
 
