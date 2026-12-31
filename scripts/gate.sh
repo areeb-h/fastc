@@ -202,6 +202,17 @@ hygiene() {
     big=$(find crates runtime -name '*.rs' -o -name '*.c' -o -name '*.h' | grep -v -e /target/ -e '^crates/data/sqlite/' \
           | xargs wc -l | awk '$2 != "total" && $1 > 1000 { print "  " $2 " (" $1 " lines)" }')
     [ -z "$big" ] || { printf 'files over 1000 lines:\n%s\n' "$big"; exit 1; }
+    # Same 1000-line hygiene rule for the self-hosted compiler under compiler/.
+    # Fastc forbids cyclic module imports and mut-parameter function values, so
+    # the two mutually recursive cores carry explicit ceilings until multi-file
+    # modules exist.
+    big_fc=$(find compiler -name '*.fc' | xargs wc -l | awk '
+        $2 == "total" { next }
+        $2 == "compiler/syntax/parser.fc" { if ($1 > 2200) print "  " $2 " (" $1 " > 2200 lines)"; next }
+        $2 == "compiler/check/bodies.fc" { if ($1 > 6800) print "  " $2 " (" $1 " > 6800 lines)"; next }
+        $1 > 1000 { print "  " $2 " (" $1 " lines)" }
+    ')
+    [ -z "$big_fc" ] || { printf 'self-hosted compiler files over line budget:\n%s\n' "$big_fc"; exit 1; }
     # The compiler depends on nothing but std. Adding a crate is a design change.
     ext=$(grep '^name = ' Cargo.lock | grep -v '"fastc' || true)
     [ -z "$ext" ] || { printf 'external crates in Cargo.lock:\n%s\n' "$ext"; exit 1; }

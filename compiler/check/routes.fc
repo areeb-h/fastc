@@ -76,7 +76,10 @@ fn or_else(b: mut B, value: int, fallback: int, ty: int) -> int = mk(
 )
 
 # generic.rs's `members`: the errors a type standing for a set holds.
-export fn error_members(t: Types, ty: int) -> [int] = if kind(t, ty) == KErrs then kids(t, ty) else [ty]
+export fn error_members(
+    t: Types,
+    ty: int
+) -> [int] = if kind(t, ty) == KErrs then kids(t, ty) else [ty]
 
 # A string literal the compiler writes, as if at `start..end`.
 export fn written(b: mut B, s: str, start: int, end: int) -> int {

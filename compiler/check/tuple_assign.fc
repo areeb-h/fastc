@@ -38,7 +38,14 @@ export fn hold(b: mut B, step: int, stmts: mut [int], ln: int) {
     b.hkids[slot] = leaf(b, XLocal, xt, held)
 }
 
-export fn name_target(b: mut B, t: Types, nm: str, start: int, end: int, seen: mut [str]) -> Target {
+export fn name_target(
+    b: mut B,
+    t: Types,
+    nm: str,
+    start: int,
+    end: int,
+    seen: mut [str]
+) -> Target {
     if nm in seen {
         report(
             b,

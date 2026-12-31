@@ -77,7 +77,10 @@ export fn each_op(nm: str) -> int = match nm {
 }
 
 # Is local `id` from outside the lambda being checked?
-export fn captured(b: B, id: int) -> bool = b.lambdas.count() > 0 and id < b.lambdas[b.lambdas.count() - 1]
+export fn captured(
+    b: B,
+    id: int
+) -> bool = b.lambdas.count() > 0 and id < b.lambdas[b.lambdas.count() - 1]
 
 # Is local `id` from outside a std.par worker being checked?
 export fn in_par_worker(b: B, id: int) -> bool = b.par_lambdas.any(s => id < s)

@@ -560,7 +560,6 @@ fn failure(n: Node, prefix: str, what: str, value: str) -> str {
     "(Do {h} (Call {h}{named("panic", n.start, n.start + 6)} (Arg - false {report})))"
 }
 
-
 # A `sql` part: its text, a `$` value, or a predicate spliced in.
 export fn sql_part(src: str, p: Parser, id: int, out: mut [str]) {
     part = p.nodes[id]

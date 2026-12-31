@@ -264,7 +264,15 @@ fn decimal_side(b: B, t: Types, v: int) -> Dec {
 }
 
 # decimal.rs's `decimal_binary`: `a op b` where either is a decimal.
-export fn decimal_binary(b: mut B, t: mut Types, op: int, x: int, y: int, start: int, end: int) -> int {
+export fn decimal_binary(
+    b: mut B,
+    t: mut Types,
+    op: int,
+    x: int,
+    y: int,
+    start: int,
+    end: int
+) -> int {
     sym = op_text(op)
     (xt, yt) = (ty_of(b, x), ty_of(b, y))
     if op == 3 {
@@ -312,7 +320,14 @@ export fn decimal_binary(b: mut B, t: mut Types, op: int, x: int, y: int, start:
 # decimal.rs's `decimals_compared`: a comparison's sides when one is a
 # decimal and the other a decimal or an integer, both in the type that
 # holds them; others as they are.
-export fn decimals_compared(b: mut B, t: mut Types, x: int, y: int, start: int, end: int) -> (int, int) {
+export fn decimals_compared(
+    b: mut B,
+    t: mut Types,
+    x: int,
+    y: int,
+    start: int,
+    end: int
+) -> (int, int) {
     (xt, yt) = (ty_of(b, x), ty_of(b, y))
     (xd, yd) = (kind(t, xt) == KDecimal, kind(t, yt) == KDecimal)
     if xt == yt or not (xd or yd) {
@@ -341,7 +356,9 @@ export fn decimal_neg(b: mut B, v: int) -> int {
     decimal_op(b, "Neg", [v], n.ty)
 }
 
-export fn rounding_modes() -> [str] = ["HalfEven", "HalfUp", "HalfDown", "Up", "Down", "Ceiling", "Floor"]
+export fn rounding_modes() -> [str] = [
+    "HalfEven", "HalfUp", "HalfDown", "Up", "Down", "Ceiling", "Floor"
+]
 
 # Arguments given to a method that takes none; the call goes on without
 # them.

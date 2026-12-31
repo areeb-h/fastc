@@ -304,7 +304,10 @@ export fn is_int_lit(b: B, e: int, v: int) -> bool = b.nodes[e].kind == XInt and
 
 export fn is_integer(t: Types, ty: int) -> bool = ty == t_int() or kind(t, ty) == KFixed
 
-export fn bits(t: Types, ty: int) -> int = if kind(t, ty) == KFixed then fixed_bits(t.nodes[ty].a) else 64
+export fn bits(
+    t: Types,
+    ty: int
+) -> int = if kind(t, ty) == KFixed then fixed_bits(t.nodes[ty].a) else 64
 
 export fn mentions_param(t: Types, ty: int) -> bool {
     if kind(t, ty) == KParam {

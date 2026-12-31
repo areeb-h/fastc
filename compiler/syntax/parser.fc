@@ -1220,7 +1220,16 @@ fn inline_body(src: str, p: mut Parser) -> int fails Stop {
 }
 
 # A node spanning from `start..end` to the token before the current one.
-export fn upto(p: mut Parser, kind: N, start: int, end: int, n: int, a: int, b: int, value: u64) -> int {
+export fn upto(
+    p: mut Parser,
+    kind: N,
+    start: int,
+    end: int,
+    n: int,
+    a: int,
+    b: int,
+    value: u64
+) -> int {
     t = p.toks[prev(p)]
     node(p, kind, start.min(t.start), end.max(t.end), n, a, b, value)
 }

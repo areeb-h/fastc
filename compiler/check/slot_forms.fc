@@ -1,6 +1,5 @@
 # Symbolic slot-budget forms and memo table for value-size checking.
 
-
 # types.rs's `TYPE_PARTS_LIMIT`, as the most values a value holds in
 # place.
 export fn slots_limit() -> int = 10000
@@ -69,7 +68,10 @@ export fn zeros(k: int) -> [int] {
 }
 
 # forms.rs's `konst`.
-export fn f_konst(c: int, k: int) -> Form = Form(ps: [(c.min(slot_over()), zeros(k))], merged: false)
+export fn f_konst(
+    c: int,
+    k: int
+) -> Form = Form(ps: [(c.min(slot_over()), zeros(k))], merged: false)
 
 # forms.rs's `param`.
 export fn f_param(i: int, k: int) -> Form {

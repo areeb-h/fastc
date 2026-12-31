@@ -16,7 +16,9 @@ import check.lambdas.{captured, captured_err, in_par_worker}
 
 # operator.rs's `Op` by the parser's operator numbers, 19 being `-x`:
 # the function a user type declares for it, its constraint, as written.
-export fn op_fn(op: int) -> str = if op == 19 then "neg" else ["add", "sub", "mul", "div", "", "rem"][op]
+export fn op_fn(op: int) -> str = if op == 19 then "neg" else [
+    "add", "sub", "mul", "div", "", "rem"
+][op]
 
 fn op_constraint(op: int) -> str = if op == 19 then "Neg" else [
     "Add",
@@ -682,7 +684,15 @@ export fn instance_for(
 
 # args.rs's `check_mut_args`: each argument for a `mut` parameter is a
 # `mut` variable, and no other argument that may share storage reads it.
-export fn mut_args_ok(b: mut B, t: Types, idx: int, nm: str, hargs: [int], start: int, end: int) -> bool {
+export fn mut_args_ok(
+    b: mut B,
+    t: Types,
+    idx: int,
+    nm: str,
+    hargs: [int],
+    start: int,
+    end: int
+) -> bool {
     sig = b.col.sigs[idx]
     mut ok = true
     for j in 0..hargs.count() {

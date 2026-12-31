@@ -350,7 +350,13 @@ fn slot_count_slots(
 fn slot_answer(st: int, v: int) -> int = if st == 0 then v else if st == 3 then 0 else slot_over()
 
 # exact.rs's `exact_slots`.
-export fn slot_exact_slots(t: Types, types: [HType], memo: mut SlotMemo, id: int, args: [int]) -> int {
+export fn slot_exact_slots(
+    t: Types,
+    types: [HType],
+    memo: mut SlotMemo,
+    id: int,
+    args: [int]
+) -> int {
     if not slot_known(memo, id) {
         return 1
     }
@@ -372,7 +378,13 @@ export fn slot_exact_slots(t: Types, types: [HType], memo: mut SlotMemo, id: int
 }
 
 # exact.rs's `exact_deep`.
-export fn slot_exact_deep(t: Types, types: [HType], memo: mut SlotMemo, id: int, args: [int]) -> int {
+export fn slot_exact_deep(
+    t: Types,
+    types: [HType],
+    memo: mut SlotMemo,
+    id: int,
+    args: [int]
+) -> int {
     if not slot_known(memo, id) {
         return 1
     }

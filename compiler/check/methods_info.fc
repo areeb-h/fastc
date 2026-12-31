@@ -511,7 +511,15 @@ export fn changeable(b: mut B, t: Types, local: int, start: int, end: int, nm: s
 }
 
 # call.rs's `int_convert`: `x.to(T)` and `x.wrap(T)`.
-export fn int_convert(b: mut B, t: mut Types, r: int, nm: str, args: [int], start: int, end: int) -> int {
+export fn int_convert(
+    b: mut B,
+    t: mut Types,
+    r: int,
+    nm: str,
+    args: [int],
+    start: int,
+    end: int
+) -> int {
     if args.count() != 1 or node(b, args[0]).kind != Name {
         report(
             b,
@@ -589,7 +597,10 @@ export fn uncopyable(b: B, t: Types, ty: int, seen: mut [int]) -> str {
 }
 
 # byte_order.rs's `bytes`: `[byte]` or `Block[byte]`.
-export fn bytes_type(t: Types, ty: int) -> bool = (kind(t, ty) == KArray or kind(t, ty) == KBlock) and kid(
+export fn bytes_type(
+    t: Types,
+    ty: int
+) -> bool = (kind(t, ty) == KArray or kind(t, ty) == KBlock) and kid(
     t,
     ty,
     0

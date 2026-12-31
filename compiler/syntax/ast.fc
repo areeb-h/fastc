@@ -245,7 +245,11 @@ export fn skip_newlines(p: mut Parser) {
 
 export fn text(src: str, p: Parser, i: int) -> str = src[p.toks[i].start..p.toks[i].end]
 
-export fn is_word(src: str, p: Parser, w: str) -> bool = kind(p) == Ident and text(src, p, p.pos) == w
+export fn is_word(
+    src: str,
+    p: Parser,
+    w: str
+) -> bool = kind(p) == Ident and text(src, p, p.pos) == w
 
 # Records a diagnostic, as the Rust parser's `error` does before it
 # returns `Err(())`, without failing.
@@ -403,7 +407,16 @@ export fn push(p: mut Parser, id: int) {
 }
 
 # A node whose children are the top `n` entries of the stack.
-export fn node(p: mut Parser, kind: N, start: int, end: int, n: int, a: int, b: int, value: u64) -> int {
+export fn node(
+    p: mut Parser,
+    kind: N,
+    start: int,
+    end: int,
+    n: int,
+    a: int,
+    b: int,
+    value: u64
+) -> int {
     first = p.kids.count()
     base = p.stack.count() - n
     mut i = base

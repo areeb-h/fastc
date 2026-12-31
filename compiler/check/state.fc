@@ -365,7 +365,12 @@ export fn type_id_of(c: C, nm: str) -> int {
     c.modules[alias].types.get(nm[cut + 1..]) catch -1
 }
 
-export fn user_ty(c: C, t: mut Types, id: int, args: [int]) -> int = user_of(t, id, c.type_sum[id], args)
+export fn user_ty(
+    c: C,
+    t: mut Types,
+    id: int,
+    args: [int]
+) -> int = user_of(t, id, c.type_sum[id], args)
 
 # `fields_at`: variant `tag`'s fields with the type's arguments in place.
 export fn fields_at(c: C, t: mut Types, r: int, tag: int) -> [Member] {
