@@ -8,9 +8,9 @@
 # what the compiler they install will accept.
 #
 # Usage: docs/site/agent-resources.sh
-# Environment: FASTC_VERSION (default v0.3.3).
+# Environment: FASTC_VERSION (default v0.3.4).
 set -Eeuo pipefail
-version="${FASTC_VERSION:-v0.3.3}"
+version="${FASTC_VERSION:-v0.3.4}"
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="areeb-h/fastc"
 work="$(mktemp -d)"

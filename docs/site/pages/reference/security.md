@@ -27,7 +27,7 @@ In code written in Z27, the compiler refuses these mistakes, or the program stop
 Nobody outside the project. **There has been no audit by an independent security firm.** The security reviews so far were done by AI agents that hadn't written the code under review. They found real faults:
 
 - The December 2026 audit found 12 problems, all fixed in 0.2.13.
-- **0.3.2 and 0.3.3 fixed security faults too.** If you have an older version, update. The [release notes](releases/index.html) say what changed.
+- **0.3.2, 0.3.3 and 0.3.4 fixed security faults too.** If you have an older version, update. The [release notes](releases/index.html) say what changed.
 
 Expect more to be found. A young compiler has faults nobody has met yet, and fixes go into the newest version only.
 

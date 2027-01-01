@@ -261,5 +261,5 @@ def badge(name, left, right):
         MEDIUM.draw(left, 7, 14.2, 11.5, "#ffffff"), MEDIUM.draw(right, a + 7, 14.2, 11.5, "#ffffff")])
 
 
-badge("badge-release.svg", "release", "v0.3.3")
+badge("badge-release.svg", "release", "v0.3.4")
 badge("badge-license.svg", "license", "Apache-2.0 WITH Swift-exception")

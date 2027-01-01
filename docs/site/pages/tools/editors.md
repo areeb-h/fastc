@@ -9,7 +9,7 @@ The Fastc extension gives syntax highlighting, bracket matching, comments, inden
 Releases after v0.2.10 attach the packaged extension, `fastc-language.vsix`, with its `.sha256` (and a GitHub build attestation). To download, verify its digest and install it:
 
 ```sh
-$ base="https://github.com/areeb-h/fastc/releases/download/v0.3.3"
+$ base="https://github.com/areeb-h/fastc/releases/download/v0.3.4"
 $ curl -fLsS --proto '=https' -O "$base/fastc-language.vsix" -O "$base/fastc-language.vsix.sha256"
 $ d=$(cut -d' ' -f1 fastc-language.vsix.sha256)
 $ [ "$(sha256sum fastc-language.vsix | cut -d' ' -f1)" = "$d" ] && code --install-extension fastc-language.vsix

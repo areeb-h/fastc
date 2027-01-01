@@ -35,7 +35,7 @@ once and never changes. `latest` is the newest release. Names like
 The image goes out with a signed record of the run that built it:
 
 ```sh
-gh attestation verify oci://ghcr.io/areeb-h/z27:0.3.3 --repo areeb-h/fastc
+gh attestation verify oci://ghcr.io/areeb-h/z27:0.3.4 --repo areeb-h/fastc
 ```
 
 It names the commit of the recipe. The commit of the compiler's source is in

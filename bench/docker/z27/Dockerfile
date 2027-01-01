@@ -1,4 +1,4 @@
-ARG Z27=ghcr.io/areeb-h/z27:0.3.3
+ARG Z27=ghcr.io/areeb-h/z27:0.3.4
 FROM $Z27 AS build
 COPY . .
 RUN fastc test main.fc

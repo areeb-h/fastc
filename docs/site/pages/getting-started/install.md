@@ -51,8 +51,8 @@ Set `FASTC_BIN_DIR` for the `sh` to install somewhere else: `curl -fsSL https://
 GitHub signs a record of which workflow built each release, and from which commit. With the [GitHub CLI](https://cli.github.com) 2.49 or later, signed in, the release's own installer checks it and stops if it doesn't match:
 
 ```sh
-$ curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/scripts/install.sh
-$ FASTC_VERSION=v0.3.3 FASTC_VERIFY=attestation sh install.sh
+$ curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/scripts/install.sh
+$ FASTC_VERSION=v0.3.4 FASTC_VERIFY=attestation sh install.sh
 ```
 
 The same script installs any earlier version: put its tag in both lines.
@@ -72,7 +72,7 @@ In the Ubuntu terminal, install GCC with `sudo apt update && sudo apt install -y
 Each release attaches the packaged VS Code extension (`fastc-language.vsix`) and its `.sha256` checksum (plus a GitHub build attestation). To download, verify its checksum, and install it:
 
 ```sh
-$ base="https://github.com/areeb-h/fastc/releases/download/v0.3.3"
+$ base="https://github.com/areeb-h/fastc/releases/download/v0.3.4"
 $ curl -fLsS --proto '=https' -O "$base/fastc-language.vsix" -O "$base/fastc-language.vsix.sha256"
 $ d=$(cut -d' ' -f1 fastc-language.vsix.sha256)
 $ [ "$(sha256sum fastc-language.vsix | cut -d' ' -f1)" = "$d" ] && code --install-extension fastc-language.vsix
@@ -82,13 +82,13 @@ From WSL, `code --install-extension` installs the extension on VS Code's WSL sid
 
 ## Or download the archive yourself
 
-Get `fastc-linux-x86_64.tar.gz` from the [v0.3.3 release](https://github.com/areeb-h/fastc/releases/tag/v0.3.3), check it against the `.sha256` beside it, and put the `fastc` inside anywhere on your `PATH`.
+Get `fastc-linux-x86_64.tar.gz` from the [v0.3.4 release](https://github.com/areeb-h/fastc/releases/tag/v0.3.4), check it against the `.sha256` beside it, and put the `fastc` inside anywhere on your `PATH`.
 
 ## Check the installation
 
 ```sh
 $ fastc --version
-fastc 0.3.3
+fastc 0.3.4
 $ fastc doctor
 ```
 
