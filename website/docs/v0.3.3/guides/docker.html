@@ -16,7 +16,7 @@
 <link rel="preload" href="/fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../assets/docs.css?v=7d9bc8c5656e">
 <script>(function(){try{var t=localStorage.getItem('fastc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}})()</script>
-<script src="../assets/docs.js?v=ded7c6582002" defer></script>
+<script src="../assets/docs.js?v=4a9cd8ba2b45" defer></script>
 <script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/docs/*"},{"not":{"href_matches":"/docs/*/examples/*"}},{"not":{"href_matches":"*.json"}},{"not":{"selector_matches":"[download]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
@@ -69,7 +69,7 @@
         
       </header>
       <details class="mtoc"><summary>On this page</summary><ul><li class="l2"><a href="#the-program">The program</a></li><li class="l2"><a href="#the-dockerfile">The Dockerfile</a></li><li class="l2"><a href="#build-it-and-run-it">Build it and run it</a></li><li class="l2"><a href="#run-it-locked-down">Run it locked down</a></li><li class="l2"><a href="#with-sqlite">With SQLite</a></li><li class="l2"><a href="#next-to-go-and-rust">Next to Go and Rust</a></li></ul></details>
-      <p>A Z27 server compiles to one program, so its image needs nothing else: no shell, no package manager, no runtime. The one below is a <strong>193 kB</strong> download.</p>
+      <p>A Z27 server compiles to one program, so its image needs nothing else: no shell, no package manager, no runtime. The one below is a <strong>111 kB</strong> download.</p>
 <div class="callout warning" role="note"><p class="callout-title">Don't use it in production yet</p><p>Z27 is experimental. Use this guide for trials, demos and internal tools you can afford to lose. <a href="../reference/security.html">How secure is Z27?</a> says why.</p></div>
 <h2 id="the-program"><a class="anchor" href="#the-program" aria-hidden="true" tabindex="-1">#</a>The program</h2>
 <p>Two addresses: one that greets, and one that says the server is up.</p>
@@ -127,35 +127,23 @@
 }</code></pre></div><div class="code out "><div class="code-head"><span class="code-title">$ fastc test docker.fc</span></div><pre tabindex="0"><code>1 passed, 0 failed, in 1 file (…)</code></pre></div></div>
 <h2 id="the-dockerfile"><a class="anchor" href="#the-dockerfile" aria-hidden="true" tabindex="-1">#</a>The Dockerfile</h2>
 <p>Save the program as <code>main.fc</code> and this beside it as <code>Dockerfile</code>:</p>
-<div class="code" data-lang="dockerfile"><div class="code-head"><span class="code-title">DOCKERFILE</span></div><pre tabindex="0"><code># Build: a compiler, the C library to build in, and Z27.
-FROM ubuntu:24.04 AS build
-RUN apt-get update \
- &amp;&amp; apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev musl-tools
-ENV FASTC_VERSION=v0.3.3
-RUN curl -fsSL https://raw.githubusercontent.com/areeb-h/fastc/$FASTC_VERSION/scripts/install.sh -o install.sh \
- &amp;&amp; FASTC_BIN_DIR=/usr/local/bin sh install.sh
-# Everything the program needs goes into its one file.
-RUN printf '#!/bin/sh\nexec musl-gcc "$@" -static-pie -s\n' &gt; /usr/local/bin/cc-static \
- &amp;&amp; chmod +x /usr/local/bin/cc-static
-
-WORKDIR /app
+<div class="code" data-lang="dockerfile"><div class="code-head"><span class="code-title">DOCKERFILE</span></div><pre tabindex="0"><code>FROM ghcr.io/areeb-h/z27:0.3.3 AS build
 COPY . .
 RUN fastc test main.fc
-RUN CC=cc-static fastc build main.fc -o /server
+RUN fastc build main.fc -o /server
 
-# Ship: that file and nothing else.
 FROM scratch
 COPY --from=build /server /server
-USER 65532:65532
+USER 65532
 EXPOSE 8080
 ENTRYPOINT ["/server"]</code></pre></div>
-<p>The first stage is a workshop. It runs your tests, so a program that fails them never becomes an image, and it is thrown away. The second stage starts empty and takes only the finished program. Ubuntu 24.04 is in the workshop because it's the system Z27's releases are built and tested on; none of it is in what you ship.</p>
+<p>The first stage is a workshop. It runs your tests, so a program that fails them never becomes an image, and it is thrown away. The second stage starts empty and takes only the finished program.</p>
+<p>The workshop is Z27's own image: the compiler, a C compiler and SQLite on Alpine Linux, a 59 MB download. There is nothing to install, so the first build is nearly as quick as the next one. Always write the version. <code>latest</code> exists, but it changes under you.</p>
 <h2 id="build-it-and-run-it"><a class="anchor" href="#build-it-and-run-it" aria-hidden="true" tabindex="-1">#</a>Build it and run it</h2>
 <div class="code" data-lang="sh"><div class="code-head"><span class="code-title">Terminal</span></div><pre tabindex="0"><code><span class="prompt">$ </span><span class="fn">docker</span> build <span class="op">-t</span> hello .
 <span class="prompt">$ </span><span class="fn">docker</span> run <span class="op">--rm</span> <span class="op">-p</span> 8080:8080 hello
 <span class="prompt">$ </span><span class="fn">curl</span> localhost:8080/hello/Ada
 {"message":"Hello, Ada!"}</code></pre></div>
-<p>The first build downloads the tools, about 32 seconds of it on our test machine. Docker keeps that step, so after a change to your program only the tests and the build run again.</p>
 <h2 id="run-it-locked-down"><a class="anchor" href="#run-it-locked-down" aria-hidden="true" tabindex="-1">#</a>Run it locked down</h2>
 <p>The program needs no privileges and writes no files, so take both away:</p>
 <div class="code" data-lang="sh"><div class="code-head"><span class="code-title">Terminal</span></div><pre tabindex="0"><code><span class="prompt">$ </span><span class="fn">docker</span> run <span class="op">-d</span> <span class="op">--name</span> hello <span class="op">-p</span> 8080:8080 \
@@ -163,34 +151,29 @@ ENTRYPOINT ["/server"]</code></pre></div>
     --memory 128m --cpus 2 --pids-limit 64 hello</code></pre></div>
 <ul><li><strong>User:</strong> the image runs as user 65532, never as root.</li><li><strong>Stopping:</strong> <code>docker stop</code> sends SIGTERM. The server stops taking requests and ends with status 0.</li><li><strong>Health:</strong> the image has no shell or <code>curl</code>, so let what runs it ask: point the HTTP probe of Kubernetes or your load balancer at <code>/healthz</code>.</li><li><strong>Workers:</strong> there is one process for each core of the machine, also when <code>--cpus</code> allows fewer. Add <code>--workers 2</code> at the end of the command to match.</li><li><strong>Logs:</strong> one JSON line for each request, on standard error, so <code>docker logs</code> shows them.</li><li><strong>HTTPS:</strong> the server speaks plain HTTP. Put a proxy such as Caddy, nginx or your cloud's load balancer in front.</li><li><strong>Updates:</strong> the C library is inside the program. To get its security fixes, build the image again with <code>--no-cache</code> and deploy it.</li></ul>
 <h2 id="with-sqlite"><a class="anchor" href="#with-sqlite" aria-hidden="true" tabindex="-1">#</a>With SQLite</h2>
-<p>SQLite can go into the program too. Three things change: install <code>libsqlite3-dev</code> in place of <code>musl-tools</code>, build with <code>gcc</code> in place of <code>musl-gcc</code>, and give the image a folder to keep the database in:</p>
-<div class="code" data-lang="dockerfile"><div class="code-head"><span class="code-title">DOCKERFILE</span></div><pre tabindex="0"><code># The C library and SQLite go into the program's one file.
-RUN printf '#!/bin/sh\nexec gcc "$@" -static-pie -s\n' &gt; /usr/local/bin/cc-static \
- &amp;&amp; chmod +x /usr/local/bin/cc-static
-
-WORKDIR /app
+<p>The build image has SQLite ready, and it goes into your one file too. The only difference is a folder to keep the database in:</p>
+<div class="code" data-lang="dockerfile"><div class="code-head"><span class="code-title">DOCKERFILE</span></div><pre tabindex="0"><code>FROM ghcr.io/areeb-h/z27:0.3.3 AS build
 COPY . .
 RUN fastc test main.fc
-RUN CC=cc-static fastc build main.fc -o /server
-RUN mkdir /data
+RUN fastc build main.fc -o /server &amp;&amp; mkdir /data
 
 FROM scratch
 COPY --from=build /server /server
 COPY --from=build --chown=65532:65532 /data /data
-USER 65532:65532
+USER 65532
 VOLUME /data
 EXPOSE 8080
 ENTRYPOINT ["/server", "--db", "/data/todos.db"]</code></pre></div>
 <div class="code" data-lang="sh"><div class="code-head"><span class="code-title">Terminal</span></div><pre tabindex="0"><code><span class="prompt">$ </span><span class="fn">docker</span> build <span class="op">-t</span> todos .
 <span class="prompt">$ </span><span class="fn">docker</span> run <span class="op">-d</span> <span class="op">-p</span> 8080:8080 <span class="op">--read-only</span> <span class="op">--cap-drop</span> ALL <span class="op">-v</span> todos:/data todos</code></pre></div>
-<p>That is the <a href="http.html" class="ext">to-do API</a> with its database engine, as a <strong>1.56 MB</strong> download. The volume keeps the data when the container is replaced. This variant contains glibc, whose licence (LGPL) asks something of you if you give the program to others without its source; musl's (MIT) and SQLite's (public domain) don't.</p>
-<p>A program that uses PostgreSQL needs the system's <code>libpq</code>. Ship that one on <code>ubuntu:24.04</code> with <code>libpq5</code> installed, and without the <code>cc-static</code> step.</p>
+<p>That is the <a href="http.html" class="ext">to-do API</a> with its database engine, as a <strong>564 kB</strong> download. The volume keeps the data when the container is replaced.</p>
+<p>A program that uses PostgreSQL needs the system's <code>libpq</code>, which this build image doesn't have. Build that one with an <a href="../getting-started/install.html">installed Z27</a> and <code>libpq-dev</code>, and run it on a system that has <code>libpq5</code>.</p>
 <h2 id="next-to-go-and-rust"><a class="anchor" href="#next-to-go-and-rust" aria-hidden="true" tabindex="-1">#</a>Next to Go and Rust</h2>
 <p>The same server in each language, each as one self-contained program in an empty image:</p>
-<div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col"></th><th scope="col" style="text-align:right">Program</th><th scope="col" style="text-align:right">Image to download</th><th scope="col" style="text-align:right">Memory at rest</th><th scope="col" style="text-align:right">After 3,000 requests</th></tr></thead><tbody><tr><td><strong>Z27</strong> 0.3.3</td><td style="text-align:right">389 kB</td><td style="text-align:right"><strong>193 kB</strong></td><td style="text-align:right">1.6 MiB</td><td style="text-align:right">1.5 MiB</td></tr><tr><td><strong>Rust</strong> 1.97, axum</td><td style="text-align:right">849 kB</td><td style="text-align:right">442 kB</td><td style="text-align:right"><strong>1.1 MiB</strong></td><td style="text-align:right"><strong>1.1 MiB</strong></td></tr><tr><td><strong>Go</strong> 1.27.5, net/http</td><td style="text-align:right">6.6 MB</td><td style="text-align:right">2.86 MB</td><td style="text-align:right">2.1 MiB</td><td style="text-align:right">6.9 MiB</td></tr></tbody></table></div>
-<p>Z27's image is less than half of Rust's and a fifteenth of Go's. Rust uses the least memory. Rust was built for size, not with its defaults, which give a larger program.</p>
+<div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col"></th><th scope="col" style="text-align:right">Program</th><th scope="col" style="text-align:right">Image to download</th><th scope="col" style="text-align:right">Memory at rest</th><th scope="col" style="text-align:right">After 3,000 requests</th></tr></thead><tbody><tr><td><strong>Z27</strong> 0.3.3</td><td style="text-align:right">217 kB</td><td style="text-align:right"><strong>111 kB</strong></td><td style="text-align:right">1.3 MiB</td><td style="text-align:right">2.0 MiB</td></tr><tr><td><strong>Rust</strong> 1.97, axum</td><td style="text-align:right">849 kB</td><td style="text-align:right">442 kB</td><td style="text-align:right"><strong>1.1 MiB</strong></td><td style="text-align:right"><strong>1.1 MiB</strong></td></tr><tr><td><strong>Go</strong> 1.27.5, net/http</td><td style="text-align:right">6.6 MB</td><td style="text-align:right">2.86 MB</td><td style="text-align:right">2.1 MiB</td><td style="text-align:right">6.9 MiB</td></tr></tbody></table></div>
+<p>Z27's image is a quarter of Rust's and a twenty-fifth of Go's. Rust uses the least memory. Rust was built for size, not with its defaults, which give a larger program.</p>
 <p>What it means in practice:</p>
-<ul><li><strong>All three can ship in an empty image</strong>, so all three avoid the packages, and the security notices, that come with a full system.</li><li><strong>Small images start sooner on a new machine</strong>, because there is less to fetch. Between 193 kB and 2.86 MB you'll rarely notice; against an image of 100 MB or more you will.</li><li><strong>Go and Rust are far ahead in what surrounds them:</strong> years of production use, scanners that read what's inside a program, official build images, and ARM. Z27's compiler runs on Linux x86-64 only today, so an ARM server needs another language for now.</li></ul>
+<ul><li><strong>All three can ship in an empty image</strong>, so all three avoid the packages, and the security notices, that come with a full system.</li><li><strong>Small images start sooner on a new machine</strong>, because there is less to fetch. Between 111 kB and 2.86 MB you'll rarely notice; against an image of 100 MB or more you will.</li><li><strong>Go and Rust are far ahead in what surrounds them:</strong> years of production use, scanners that read what's inside a program, and ARM. Z27's compiler runs on Linux x86-64 only today, so an ARM server needs another language for now.</li><li><strong>After a change, Go builds faster</strong> once its build cache is set up. Z27 compiles its web library again each time.</li></ul>
 <p>Measured on 30 December 2026. The programs, Dockerfiles and exact conditions are in <a href="https://github.com/areeb-h/fastc/tree/main/bench/docker" class="ext">bench/docker</a>. Speed wasn't measured here.</p>
     </article>
     <div class="doc-foot"><a class="ext edit" href="https://github.com/areeb-h/fastc/edit/main/website/docs/_source/pages/guides/docker.md"><svg aria-hidden="true"><use href="#i-edit"/></svg>Edit this page on GitHub</a><span class="built">Built from fastc 0.3.3</span></div>

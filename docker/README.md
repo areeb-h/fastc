@@ -51,7 +51,7 @@ Z27's own licence is beside this file in the image, in
 `/usr/share/licenses/z27/`. The image also holds other people's software under
 their own terms, among them GCC and binutils (GPL-3.0; it doesn't reach the
 programs they compile), GMP, MPFR and MPC (LGPL-3.0), musl (MIT), BusyBox and
-apk-tools (GPL-2.0), OpenSSL (Apache-2.0), zlib and SQLite (public domain).
+apk-tools (GPL-2.0), OpenSSL (Apache-2.0), zlib (zlib licence) and SQLite (public domain).
 Alpine publishes the source of its packages at
 <https://gitlab.alpinelinux.org/alpine/aports>.
 
