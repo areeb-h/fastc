@@ -1,0 +1,531 @@
+# A function body as a small tree of control flow in evaluation order, and
+# which use of each local is its last (ADR 0067 section 9), written in
+# Fastc (ADR 0097): what crates/check/src/ownership/{lower,live}.rs do. A
+# finished program holds no function values, so none is followed here, and
+# no fallible block (`transaction`), which the port doesn't have yet.
+
+import check.hir.{Bodies, HFn, HK, HN, builtin}
+
+# The most work done for one function (ADR 0067 section 4).
+export fn most_passes() -> int = 64
+
+export fn most_locals() -> int = 4096
+
+fn most_depth() -> int = 256
+
+fn most_uses() -> int = 65536
+
+# Exactly one of `Branch`'s ways runs. A `Loop` is a source loop, left only
+# by `Break` or an exit; `Repeat` is a lambda's body, run any number of
+# times, where a `break` belongs to the loop around it. A `match`'s `Arms`
+# are tried in order, and `Exit` leaves the function: `return`, an error, a
+# panic.
+type Tree = Read(use: int)
+    | Def(local: int)
+    | Seq(parts: [Tree])
+    | Branch(ways: [Tree])
+    | Loop(body: [Tree])
+    | Repeat(body: [Tree])
+    | Arms(arms: [Arm])
+    | Break
+    | Continue
+    | Exit
+
+# A pattern's bindings and then its guard, and the arm's body.
+type Arm(pre: Tree, guarded: bool, body: Tree)
+
+# One use of a local: the statement by its place in a walk of the body,
+# each before those inside it, and the use's place among that statement's.
+# `loop` is the innermost loop around it, or -1, a lambda run many times
+# counting as one, and `node` the `XLocal` read, or -1 for a place or a
+# compound assignment. After a `last` one, no path uses the local again.
+export type Use(
+    local: int,
+    stmt: int,
+    nth: int,
+    line: int,
+    last: bool,
+    loop: int,
+    node: int
+)
+
+# Where a local gets a value: `plain` is a `let` or an assignment, which
+# stores a counted reference.
+export type Definition(local: int, plain: bool, loop: int)
+
+# What walking a body found. `holders` has the statements whose own
+# expression holds each statement (a `catch` handler's or a block arm's, at
+# any depth), which are still being evaluated while it runs. `written` is
+# the locals it gives a value, and `stopped` why the analysis gave up.
+export type Walked(
+    uses: [Use],
+    definitions: [Definition],
+    array_loops: [(int, int)],
+    holders: [[int]],
+    written: [bool],
+    stopped: str
+)
+
+type Walk(
+    h: Bodies,
+    panics: int,
+    out: Walked,
+    held_by: [int],
+    in_expr: bool,
+    stmt: int,
+    nth: int,
+    line: int,
+    depth: int,
+    loops: [int],
+    next_loop: int
+)
+
+fn nothing() -> Tree = Seq(parts: [])
+
+fn kid(w: Walk, n: HN, i: int) -> int = w.h.kids[n.first + i]
+
+fn innermost(w: Walk) -> int = if w.loops.count() == 0 then -1 else w.loops[w.loops.count() - 1]
+
+fn stop(w: mut Walk, why: str) {
+    if w.out.stopped == "" {
+        w.out.stopped = why
+    }
+}
+
+# Whether to go on, one level deeper.
+fn enter(w: mut Walk) -> bool {
+    w.depth += 1
+    if w.depth > most_depth() {
+        stop(w, "nesting deeper than {most_depth()}")
+    }
+    w.out.stopped == ""
+}
+
+fn use_of(w: mut Walk, local: int, at: int) -> Tree {
+    if w.out.uses.count() >= most_uses() {
+        stop(w, "more than {most_uses()} uses of locals")
+        return nothing()
+    }
+    w.out.uses.push(Use(
+        local: local, stmt: w.stmt, nth: w.nth, line: w.line, last: false, loop: innermost(w), node: at
+    ))
+    w.nth += 1
+    Read(use: w.out.uses.count() - 1)
+}
+
+fn def(w: mut Walk, local: int, plain: bool) -> Tree {
+    w.out.definitions.push(Definition(local: local, plain: plain, loop: innermost(w)))
+    w.out.written[local] = true
+    Def(local: local)
+}
+
+fn enter_loop(w: mut Walk) {
+    w.loops.push(w.next_loop)
+    w.next_loop += 1
+}
+
+fn leave_loop(w: mut Walk) {
+    _ = w.loops.pop()
+}
+
+# The statements of block or `seq` `id`.
+fn block(w: mut Walk, id: int) -> Tree {
+    n = w.h.nodes[id]
+    mut parts: [Tree] = []
+    for i in 0..n.count {
+        parts.push(stmt(w, kid(w, n, i)))
+    }
+    Seq(parts: parts)
+}
+
+fn stmt(w: mut Walk, id: int) -> Tree {
+    if not enter(w) {
+        return nothing()
+    }
+    (held, around, nth, ln, was) = (w.held_by, w.stmt, w.nth, w.line, w.in_expr)
+    if w.in_expr {
+        w.held_by.push(w.stmt)
+    }
+    w.in_expr = false
+    w.stmt = w.out.holders.count()
+    w.out.holders.push(w.held_by)
+    w.nth = 0
+    n = w.h.nodes[id]
+    w.line = n.line
+    if n.kind == SForArray {
+        w.out.array_loops.push((w.stmt, id))
+    }
+    out = stmt_tree(w, n)
+    w.stmt = around
+    w.nth = nth
+    w.line = ln
+    w.held_by = held
+    w.in_expr = was
+    w.depth -= 1
+    out
+}
+
+fn stmt_tree(w: mut Walk, n: HN) -> Tree {
+    match n.kind {
+        SLet | SAssign => {
+            value = expr(w, kid(w, n, 0))
+            Seq(parts: [value, def(w, n.a, true)])
+        }
+        SCompound => {
+            value = expr(w, kid(w, n, 0))
+            read = use_of(w, n.a, -1)
+            Seq(parts: [value, read, def(w, n.a, false)])
+        }
+        # As the C evaluates them: the indices and key, the value, then the
+        # change to the local.
+        SPlaceSet | SPlaceCompound => {
+            place = w.h.nodes[kid(w, n, 0)]
+            mut parts = indices(w, place)
+            parts.push(expr(w, kid(w, n, 1)))
+            parts.push(use_of(w, place.a, -1))
+            Seq(parts: parts)
+        }
+        SExpr => expr(w, kid(w, n, 0))
+        SIf | SIfLet => {
+            cond = expr(w, kid(w, n, 0))
+            bound = if n.kind == SIfLet then def(w, n.a, false) else nothing()
+            yes = Seq(parts: [bound, block(w, kid(w, n, 1))])
+            no = if n.count > 2 then block(w, kid(w, n, 2)) else nothing()
+            Seq(parts: [cond, Branch(ways: [yes, no])])
+        }
+        SWhile => {
+            enter_loop(w)
+            cond = expr(w, kid(w, n, 0))
+            body = block(w, kid(w, n, 1))
+            leave_loop(w)
+            Loop(body: [cond, Branch(ways: [body, Break])])
+        }
+        SForRange | SForArray => {
+            mut parts: [Tree] = []
+            for i in 0..n.count - 1 {
+                parts.push(expr(w, kid(w, n, i)))
+            }
+            enter_loop(w)
+            bound = if n.a >= 0 then def(w, n.a, false) else nothing()
+            body = block(w, kid(w, n, n.count - 1))
+            leave_loop(w)
+            parts.push(Loop(body: [Branch(ways: [Seq(parts: [bound, body]), Break])]))
+            Seq(parts: parts)
+        }
+        SReturn | SRaise => {
+            value = if n.count > 0 then expr(w, kid(w, n, 0)) else nothing()
+            Seq(parts: [value, Exit])
+        }
+        SSeq => block_of(w, n)
+        SRegion => block(w, kid(w, n, 0))
+        SBreak => Break
+        SContinue => Continue
+        _ => nothing()
+    }
+}
+
+fn block_of(w: mut Walk, n: HN) -> Tree {
+    mut parts: [Tree] = []
+    for i in 0..n.count {
+        parts.push(stmt(w, kid(w, n, i)))
+    }
+    Seq(parts: parts)
+}
+
+# A place's index and key expressions, in order.
+fn indices(w: mut Walk, place: HN) -> [Tree] {
+    mut parts: [Tree] = []
+    for i in 0..place.count {
+        step = w.h.nodes[kid(w, place, i)]
+        if step.kind != StepField {
+            parts.push(expr(w, kid(w, step, 0)))
+        }
+    }
+    parts
+}
+
+# The locals pattern `id` binds, in order.
+export fn pattern_binds(h: Bodies, id: int) -> [int] {
+    n = h.nodes[id]
+    if n.kind == PtBind {
+        return [n.a]
+    }
+    mut out: [int] = []
+    for i in 0..n.count {
+        out.append(pattern_binds(h, h.kids[n.first + i]))
+    }
+    out
+}
+
+fn expr(w: mut Walk, id: int) -> Tree {
+    if not enter(w) {
+        return nothing()
+    }
+    was = w.in_expr
+    w.in_expr = true
+    n = w.h.nodes[id]
+    out = if n.kind == XLocal then use_of(w, n.a, id) else expr_tree(w, n)
+    w.in_expr = was
+    w.depth -= 1
+    out
+}
+
+# The expressions from kid `from` on, in order. What only groups one (a
+# piece of text, a field's value, a name given a value) isn't one itself.
+fn exprs(w: mut Walk, n: HN, from: int) -> [Tree] {
+    mut parts: [Tree] = []
+    for i in from..n.count {
+        x = w.h.nodes[kid(w, n, i)]
+        match x.kind {
+            PLit => {}
+            PHole | XFieldVal | XBind => parts.push(expr(w, kid(w, x, 0)))
+            _ => parts.push(expr(w, kid(w, n, i)))
+        }
+    }
+    parts
+}
+
+fn expr_tree(w: mut Walk, n: HN) -> Tree {
+    match n.kind {
+        XApiDoc => nothing()
+        XLogWrite => Seq(parts: exprs(w, n, 1))
+        XAnd | XOr => {
+            a = expr(w, kid(w, n, 0))
+            b = expr(w, kid(w, n, 1))
+            Seq(parts: [a, Branch(ways: [b, nothing()])])
+        }
+        XInline => inlined(w, n)
+        XEach => each(w, n)
+        XBuiltin => {
+            mut parts = exprs(w, n, 0)
+            if n.a == w.panics {
+                parts.push(Exit)
+            }
+            Seq(parts: parts)
+        }
+        XPush | XAppend | XRemove | XTruncate | XPop | XSort | XWriteBytes => {
+            mut parts = exprs(w, n, 1)
+            place = w.h.nodes[kid(w, n, 0)]
+            parts.append(indices(w, place))
+            parts.push(use_of(w, place.a, -1))
+            Seq(parts: parts)
+        }
+        XMatch => matched(w, n)
+        XTry => {
+            value = expr(w, kid(w, n, 0))
+            Seq(parts: [value, Branch(ways: [Exit, nothing()])])
+        }
+        XCatch => caught(w, n)
+        XIfElse => {
+            c = expr(w, kid(w, n, 0))
+            a = expr(w, kid(w, n, 1))
+            b = expr(w, kid(w, n, 2))
+            Seq(parts: [c, Branch(ways: [a, b])])
+        }
+        _ => Seq(parts: exprs(w, n, 0))
+    }
+}
+
+fn inlined(w: mut Walk, n: HN) -> Tree {
+    last = n.count - 1
+    mut parts: [Tree] = []
+    for i in 0..last {
+        bind = w.h.nodes[kid(w, n, i)]
+        parts.push(expr(w, kid(w, bind, 0)))
+    }
+    for i in 0..last {
+        bind = w.h.nodes[kid(w, n, i)]
+        parts.push(def(w, bind.a, false))
+    }
+    parts.push(expr(w, kid(w, n, last)))
+    Seq(parts: parts)
+}
+
+fn each(w: mut Walk, n: HN) -> Tree {
+    mut parts: [Tree] = []
+    for i in 0..n.count - 1 {
+        parts.push(expr(w, kid(w, n, i)))
+    }
+    lambda = w.h.nodes[kid(w, n, n.count - 1)]
+    enter_loop(w)
+    mut body: [Tree] = []
+    for i in 0..lambda.count - 1 {
+        param = w.h.nodes[kid(w, lambda, i)]
+        body.push(def(w, param.a, false))
+    }
+    body.push(expr(w, kid(w, lambda, lambda.count - 1)))
+    leave_loop(w)
+    parts.push(Repeat(body: body))
+    Seq(parts: parts)
+}
+
+fn matched(w: mut Walk, n: HN) -> Tree {
+    value = expr(w, kid(w, n, 0))
+    mut arms: [Arm] = []
+    for i in 1..n.count {
+        arm = w.h.nodes[kid(w, n, i)]
+        mut pre: [Tree] = []
+        for local in pattern_binds(w.h, kid(w, arm, 0)) {
+            pre.push(def(w, local, false))
+        }
+        if arm.a == 1 {
+            pre.push(expr(w, kid(w, arm, 1)))
+        }
+        body = handled(w, arm, 1 + arm.a, arm.b > 0)
+        arms.push(Arm(pre: Seq(parts: pre), guarded: arm.a == 1, body: body))
+    }
+    Seq(parts: [value, Arms(arms: arms)])
+}
+
+# What an arm or a handler does, from its kid `from` on: an expression, or
+# a block with the value after it, if it has one.
+fn handled(w: mut Walk, n: HN, from: int, has_block: bool) -> Tree {
+    if not has_block {
+        return expr(w, kid(w, n, from))
+    }
+    body = block(w, kid(w, n, from))
+    if n.count == from + 1 {
+        return body
+    }
+    Seq(parts: [body, expr(w, kid(w, n, from + 1))])
+}
+
+fn caught(w: mut Walk, n: HN) -> Tree {
+    value = expr(w, kid(w, n, 0))
+    bound = if n.a >= 0 then def(w, n.a, false) else nothing()
+    handler = if n.b == 1 then stmt(w, kid(w, n, 1)) else handled(w, n, 1, n.b > 1)
+    Seq(parts: [value, Branch(ways: [nothing(), Seq(parts: [bound, handler])])])
+}
+
+# A set of locals, 64 to an int.
+fn none_live(locals: int) -> [int] = [0].repeat((locals + 63) // 64)
+
+fn has(s: [int], x: int) -> bool = s[x // 64] & (1 << (x % 64)) != 0
+
+fn either(a: [int], b: [int]) -> [int] {
+    mut out = a
+    for i in 0..b.count() {
+        out[i] = out[i] | b[i]
+    }
+    out
+}
+
+fn gave_up(out: mut Walked, why: str) {
+    if out.stopped == "" {
+        out.stopped = why
+    }
+}
+
+# The locals live before tree `n`, given those live after it, after a
+# `break` and before the loop's next pass. Marks each last use: no path from
+# it reaches another before the local is written again or the function ends.
+fn live(out: mut Walked, n: Tree, after: [int], brk: [int], cont: [int]) -> [int] {
+    match n {
+        Read(use) => {
+            local = out.uses[use].local
+            out.uses[use].last = not has(after, local)
+            mut s = after
+            s[local // 64] = s[local // 64] | (1 << (local % 64))
+            s
+        }
+        Def(local) => {
+            mut s = after
+            if has(s, local) {
+                s[local // 64] = s[local // 64] ^ (1 << (local % 64))
+            }
+            s
+        }
+        Seq(parts) => live_seq(out, parts, after, brk, cont)
+        Branch(ways) => {
+            mut s = none_live(out.written.count())
+            for way in ways {
+                s = either(s, live(out, way, after, brk, cont))
+            }
+            s
+        }
+        # Live at the top of the loop: what the body needs, given that its
+        # end and `continue` lead back here.
+        Loop(body) => {
+            mut top = none_live(out.written.count())
+            for _ in 0..most_passes() {
+                next = live_seq(out, body, top, after, top)
+                if next == top {
+                    return top
+                }
+                top = either(top, next)
+            }
+            gave_up(out, "a loop needed more than {most_passes()} passes")
+            top
+        }
+        Repeat(body) => {
+            mut before = after
+            for _ in 0..most_passes() {
+                next = either(live_seq(out, body, before, brk, cont), after)
+                if next == before {
+                    return before
+                }
+                before = next
+            }
+            gave_up(out, "a repeated lambda needed more than {most_passes()} passes")
+            before
+        }
+        # An arm whose pattern or guard fails goes on to the next, so what
+        # the later arms need is live through its guard.
+        Arms(arms) => {
+            mut rest = none_live(out.written.count())
+            mut i = arms.count() - 1
+            while i >= 0 {
+                arm = arms[i]
+                body = live(out, arm.body, after, brk, cont)
+                inside = if arm.guarded then either(body, rest) else body
+                rest = either(live(out, arm.pre, inside, brk, cont), rest)
+                i -= 1
+            }
+            rest
+        }
+        Break => brk
+        Continue => cont
+        Exit => none_live(out.written.count())
+    }
+}
+
+fn live_seq(out: mut Walked, parts: [Tree], after: [int], brk: [int], cont: [int]) -> [int] {
+    mut s = after
+    mut i = parts.count() - 1
+    while i >= 0 {
+        s = live(out, parts[i], s, brk, cont)
+        i -= 1
+    }
+    s
+}
+
+# Function `f`'s uses, definitions and array loops.
+export fn walked(h: Bodies, f: HFn) -> Walked {
+    mut w = Walk(
+        h: h,
+        panics: builtin("Panic"),
+        out: Walked(
+            uses: [],
+            definitions: [],
+            array_loops: [],
+            holders: [],
+            written: [false].repeat(f.locals.count()),
+            stopped: ""
+        ),
+        held_by: [],
+        in_expr: false,
+        stmt: 0,
+        nth: 0,
+        line: f.line,
+        depth: 0,
+        loops: [],
+        next_loop: 0
+    )
+    body = block(w, f.body)
+    mut out = w.out
+    if out.stopped == "" {
+        empty = none_live(f.locals.count())
+        _ = live(out, body, empty, empty, empty)
+    }
+    out
+}

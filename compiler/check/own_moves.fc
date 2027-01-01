@@ -1,0 +1,385 @@
+# What the facts of one function let the generator leave out, written in
+# Fastc (ADR 0097): what crates/check/src/ownership/{loops,moves,reuse}.rs
+# do. The snapshot of an array a loop reads (ADR 0067, O2), a count handed
+# over at a local's last use (O3), and a new array where a `map` or a
+# `filter` can write into its source (O4).
+
+import check.types.{TK, Types, kid, kids, kind, needs_drop}
+import check.hir.{Bodies, HFn, HK, HN}
+import check.generic.{Program, is_expr, values, visited}
+import check.linear.{shown_name}
+import check.own_flow.{mut_args, only_plain}
+import check.own_tree.{Definition, Use, Walked}
+
+# A `for` over an array: its node, the binding it reads from, or -1, and
+# why it keeps its snapshot, or "".
+export type LoopFact(node: int, line: int, binding: int, keep: str)
+
+# A last use of an owned value: the `XLocal` read, and why it isn't moved,
+# or "".
+export type MoveFact(local: int, line: int, node: int, kept: str)
+
+# A `map` or `filter` (`each_op`) over local `local`. `reassign` when its
+# statement overwrites that local, and why it isn't reused, or "".
+export type ReuseFact(
+    node: int,
+    line: int,
+    local: int,
+    op: int,
+    reassign: bool,
+    kept: str
+)
+
+fn kid_at(h: Bodies, n: HN, i: int) -> int = h.kids[n.first + i]
+
+# The binding at the root of `id`, one or a field path from one, or -1.
+fn root_binding(h: Bodies, id: int) -> int {
+    n = h.nodes[id]
+    match n.kind {
+        XLocal => n.a
+        XField => root_binding(h, kid_at(h, n, 0))
+        _ => -1
+    }
+}
+
+# A statement's own expressions, in the order they run, and the blocks
+# below it; for a `seq`, which only groups statements, neither.
+export fn parts(h: Bodies, n: HN) -> ([int], [int]) {
+    mut own: [int] = []
+    mut blocks: [int] = []
+    if n.kind == SSeq {
+        return (own, blocks)
+    }
+    for i in 0..n.count {
+        id = kid_at(h, n, i)
+        match h.nodes[id].kind {
+            XBlock => blocks.push(id)
+            XPlace => own.append(indices(h, h.nodes[id]))
+            _ => own.push(id)
+        }
+    }
+    (own, blocks)
+}
+
+fn kids_of(h: Bodies, n: HN) -> [int] = h.kids[n.first..n.first + n.count]
+
+fn indices(h: Bodies, place: HN) -> [int] = kids_of(h, place)
+    .filter(step => h.nodes[step].kind != StepField)
+    .map(step => kid_at(h, h.nodes[step], 0))
+
+# What could change or release what a loop reads from `binding`; `found`
+# is the earliest line that may and why, the first of those on one line.
+type Scan(p: Program, t: Types, invalidates: [bool], sleep: int, binding: int, found: [(int, str)])
+
+fn note(s: mut Scan, line: int, why: str) {
+    if s.found.count() == 0 {
+        s.found.push((line, why))
+    } else if line < s.found[0].0 {
+        s.found[0] = (line, why)
+    }
+}
+
+fn scan_block(s: mut Scan, id: int) {
+    n = s.p.h.nodes[id]
+    for i in 0..n.count {
+        scan(s, kid_at(s.p.h, n, i))
+    }
+}
+
+# The statement itself, its own expressions at its line, then the
+# statements nested in it.
+fn scan(s: mut Scan, id: int) {
+    n = s.p.h.nodes[id]
+    writes = match n.kind {
+        SLet | SAssign | SCompound | SIfLet | SForRange | SForArray => n.a == s.binding
+        SPlaceSet | SPlaceCompound => s.p.h.nodes[kid_at(s.p.h, n, 0)].a == s.binding
+        _ => false
+    }
+    if writes {
+        note(s, n.line, "writes")
+    }
+    if n.kind == SSeq {
+        scan_block(s, id)
+        return
+    }
+    (own, blocks) = parts(s.p.h, n)
+    # A place's value is looked at before its indices.
+    first = if n.kind == SPlaceSet or n.kind == SPlaceCompound then own.count() - 1 else 0
+    for i in first..own.count() {
+        scan_expr(s, own[i], n.line)
+    }
+    for i in 0..first {
+        scan_expr(s, own[i], n.line)
+    }
+    for b in blocks {
+        scan_block(s, b)
+    }
+}
+
+# Everything inside one statement's expression. A statement in there (a
+# `catch` that jumps) is checked at its own line too.
+fn scan_expr(s: mut Scan, e: int, line: int) {
+    for x in visited(s.p.h, e) {
+        n = s.p.h.nodes[x]
+        if not is_expr(n.kind) {
+            scan(s, x)
+            continue
+        }
+        why = reason(s, n)
+        if why != "" {
+            note(s, line, why)
+        }
+    }
+}
+
+fn reason(s: Scan, n: HN) -> str {
+    b = s.binding
+    match n.kind {
+        XPush | XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes => {
+            if s.p.h.nodes[kid_at(s.p.h, n, 0)].a == b then "writes" else ""
+        }
+        XInline => {
+            if kids_of(
+                s.p.h, n
+            ).any(x => s.p.h.nodes[x].kind == XBind and s.p.h.nodes[x].a == b) then "writes" else ""
+        }
+        XCatch => if n.a == b then "writes" else ""
+        XExternCall => if only_plain(s.p, s.t, s.sleep, n) then "" else "C"
+        XCall => {
+            if mut_args(s.p, n).any(a => a.1 == b) {
+                return "writes"
+            }
+            if s.invalidates[n.a] then "`{shown_name(s.p, n.a)}`" else ""
+        }
+        _ => ""
+    }
+}
+
+# Whether loop `id` needs the snapshot of its array: not when that is a
+# binding, or a field of one, which nothing in the loop writes or may
+# release.
+export fn loop_fact(
+    p: Program,
+    t: Types,
+    f: HFn,
+    invalidates: [bool],
+    sleep: int,
+    id: int
+) -> LoopFact {
+    n = p.h.nodes[id]
+    b = root_binding(p.h, kid_at(p.h, n, 0))
+    if b < 0 {
+        return LoopFact(
+            node: id, line: n.line, binding: b, keep: "it reads a value that isn't a binding or a field of one"
+        )
+    }
+    mut s = Scan(p: p, t: t, invalidates: invalidates, sleep: sleep, binding: b, found: [])
+    scan_block(s, kid_at(p.h, n, 1))
+    keep = match s.found.first() {
+        none => ""
+        (line, why) => match why {
+            "writes" => "the loop writes `{f.locals[b].name}` at line {line}"
+            "C" => "the loop calls C at line {line}"
+            _ => "the loop calls {why} at line {line}, which may invalidate storage"
+        }
+    }
+    LoopFact(node: id, line: n.line, binding: b, keep: keep)
+}
+
+# Strings, and arrays and maps of strings, scalars and such collections:
+# one counted pointer, released as NULL without effect, freed unobserved.
+export fn movable_type(t: Types, ty: int) -> bool {
+    k = kind(t, ty)
+    k == KStr or ((k == KArray or k == KMap) and kids(t, ty).all(x => not needs_drop(t, x) or movable_type(
+        t, x
+    )))
+}
+
+# For each local, the first loop that iterates it or pattern that binds a
+# value read from it, as why it isn't moved. An expression comes before its
+# statement, so a `match` or a `catch` is told by the line of the statement
+# that holds it.
+fn borrowed(h: Bodies, f: HFn) -> [str] {
+    mut out = [""].repeat(f.locals.count())
+    mut pending: [int] = []
+    for x in visited(h, f.body) {
+        n = h.nodes[x]
+        if n.kind == XMatch or n.kind == XCatch or n.kind == SIfLet {
+            pending.append(mentioned(h, kid_at(h, n, 0)))
+        }
+        if is_expr(n.kind) {
+            continue
+        }
+        if n.kind == SForArray {
+            b = root_binding(h, kid_at(h, n, 0))
+            if b >= 0 and out[b] == "" {
+                out[b] = "the loop at line {n.line} iterates `{f.locals[b].name}`"
+            }
+        }
+        for b in pending {
+            if out[b] == "" {
+                out[b] = "line {n.line} binds a value read from `{f.locals[b].name}`"
+            }
+        }
+        pending = []
+    }
+    out
+}
+
+# Every local read in expression `e`.
+fn mentioned(h: Bodies, e: int) -> [int] = values(h, e)
+    .filter(x => h.nodes[x].kind == XLocal)
+    .map(x => h.nodes[x].a)
+
+# Each last use of an owned value, and whether its count can be handed on.
+export fn move_facts(p: Program, t: Types, f: HFn, w: Walked) -> [MoveFact] {
+    why = borrowed(p.h, f)
+    mut in_place: {int: bool} = {}
+    for x in values(p.h, f.body) {
+        n = p.h.nodes[x]
+        if n.kind == XCall {
+            for (i, _) in mut_args(p, n) {
+                in_place[kid_at(p.h, n, i)] = true
+            }
+        }
+    }
+    mut by_local = [[0]].repeat(f.locals.count())
+    for i in 0..w.uses.count() {
+        by_local[w.uses[i].local].push(i)
+    }
+    mut out: [MoveFact] = []
+    for u in w.uses {
+        if not u.last or u.node < 0 or not needs_drop(t, f.locals[u.local].ty) {
+            continue
+        }
+        kept = not_moved(t, f, w, u, in_place, by_local[u.local], why[u.local])
+        out.push(MoveFact(local: u.local, line: u.line, node: u.node, kept: kept))
+    }
+    out
+}
+
+# Why last use `u` isn't moved, or "": `of` is its local's uses, and
+# `bound` what else reads the local's value in place.
+fn not_moved(
+    t: Types,
+    f: HFn,
+    w: Walked,
+    u: Use,
+    in_place: {int: bool},
+    of: [int],
+    bound: str
+) -> str {
+    nm = "`{f.locals[u.local].name}`"
+    if f.params.contains(u.local) {
+        return "{nm} is a parameter: the caller owns it"
+    }
+    if u.node in in_place {
+        return "{nm} is given to a `mut` parameter, which changes it in place"
+    }
+    if not movable_type(t, f.locals[u.local].ty) {
+        return "{nm} isn't a string, array or map of plain values"
+    }
+    given = w.definitions.filter(d => d.local == u.local)
+    if given.any(d => not d.plain) {
+        return "{nm} gets a value other than by `let` or assignment"
+    }
+    if bound != "" {
+        return bound
+    }
+    if again(w, of, u) {
+        return "{nm} occurs more than once in the statement, or in the one holding it"
+    }
+    if u.loop >= 0 and given.any(d => d.loop != u.loop) then "the use is in a loop {nm} isn't defined in" else ""
+}
+
+# Whether `u`'s local is used twice in its statement, or also in one whose
+# expression holds it. `of` is that local's uses, after a first 0.
+fn again(w: Walked, of: [int], u: Use) -> bool {
+    mut here = 0
+    for i in 1..of.count() {
+        o = w.uses[of[i]]
+        if o.stmt == u.stmt {
+            here += 1
+        }
+        if w.holders[u.stmt].contains(o.stmt) {
+            return true
+        }
+    }
+    here > 1
+}
+
+# Each `map` or `filter` that could write into the array it reads, and
+# whether it does. Its lambda can't fail, only panic, so nothing reads the
+# half-written array.
+export fn reuse_facts(
+    p: Program,
+    t: Types,
+    f: HFn,
+    moves: [MoveFact],
+    definitions: [Definition]
+) -> [ReuseFact] {
+    mut out: [ReuseFact] = []
+    for x in visited(p.h, f.body) {
+        s = p.h.nodes[x]
+        if not (s.kind == SAssign or s.kind == SLet or s.kind == SReturn) or s.count == 0 {
+            continue
+        }
+        id = kid_at(p.h, s, 0)
+        e = p.h.nodes[id]
+        if e.kind != XEach or e.a > 1 or e.b == 1 {
+            continue
+        }
+        read = kid_at(p.h, e, 0)
+        source = p.h.nodes[read]
+        if source.kind != XLocal {
+            continue
+        }
+        reassign = s.kind == SAssign and s.a == source.a
+        kept = not_reused(p, t, f, id, source.a, definitions)
+        last = if kept != "" or reassign then kept else not_last(
+            "`{f.locals[source.a].name}`", moves, read
+        )
+        out.push(ReuseFact(
+            node: id,
+            line: s.line,
+            local: source.a,
+            op: e.a,
+            reassign: reassign,
+            kept: last
+        ))
+    }
+    out
+}
+
+# Why `map` or `filter` `id` can't write into local `x`, which it reads,
+# or "", when nothing uses `x` after it.
+fn not_reused(p: Program, t: Types, f: HFn, id: int, x: int, definitions: [Definition]) -> str {
+    nm = "`{f.locals[x].name}`"
+    element = kid(t, f.locals[x].ty, 0)
+    if f.params.contains(x) {
+        return "{nm} is a parameter: the caller owns it"
+    }
+    if not plain(t, element) {
+        return "{nm}'s elements need dropping"
+    }
+    if kid(t, p.h.nodes[id].ty, 0) != element {
+        return "the result's elements aren't {nm}'s type"
+    }
+    if definitions.any(d => d.local == x and not d.plain) {
+        return "{nm} gets a value other than by `let` or assignment"
+    }
+    again = mentioned(p.h, id).filter(l => l == x).count() > 1
+    if again then "{nm} occurs more than once in the statement" else ""
+}
+
+fn not_last(nm: str, moves: [MoveFact], read: int) -> str {
+    match moves.find(m => m.node == read) {
+        none => "not {nm}'s last use"
+        m => if m.kept == "" then "" else "not {nm}'s last use: {m.kept}"
+    }
+}
+
+fn plain(t: Types, ty: int) -> bool = match kind(t, ty) {
+    KInt | KFixed | KFloat | KBool => true
+    _ => false
+}

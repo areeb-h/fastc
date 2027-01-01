@@ -1,0 +1,497 @@
+# Facts about who holds each value (ADR 0067, slice O1), written in Fastc
+# (ADR 0097): what crates/check/src/ownership/{mod,borrow,dump}.rs do. For
+# each function, how it uses each parameter, where each value that needs
+# dropping may go and what may share its storage, and what own_moves.fc and
+# chains.fc then let the generator leave out. Facts only show that work is
+# unnecessary: a function that can't be finished, and all that call each
+# other with it, gets the worst summary.
+
+import check.types.{Types, needs_drop}
+import check.state.{C}
+import check.hir.{HFn, HK}
+import check.generic.{Program, values}
+import check.specialize.{is_generic}
+import check.captures.{Refusal, Site}
+import check.linear.{shown_name}
+import check.chains.{ChainFact, chain_facts, op_name}
+import check.own_flow.{Dest, Flow, Param, Summaries, Way, flow_of, worst}
+import check.own_moves.{LoopFact, MoveFact, ReuseFact, loop_fact, move_facts, reuse_facts}
+import check.own_tree.{Use, most_locals, most_passes, walked}
+import check.suspension.{sleep_of}
+
+# How a value may outlive its function, and the line.
+export type Escape(line: int, way: Way)
+
+# Where a parameter stops being only read: every way it may outlive the
+# call, and the line of the first change to what it may share and of the
+# first call that may release what it depends on, or -1.
+export type Evidence(escapes: [Escape], changed: int, invalidated: int)
+
+# A local that needs dropping; the caller owns a parameter. `mutated` when
+# it, or one that may share its storage, is changed.
+export type Binding(
+    local: int,
+    owned: bool,
+    escapes: [Escape],
+    aliases: [int],
+    mutated: bool
+)
+
+# What is known of one function. `stopped` is why there are no facts.
+export type Facts(
+    stopped: str,
+    invalidates: bool,
+    params: [Param],
+    evidence: [Evidence],
+    uses: [Use],
+    bindings: [Binding],
+    loops: [LoopFact],
+    moves: [MoveFact],
+    chains: [ChainFact],
+    reuses: [ReuseFact]
+)
+
+# The facts of every function compiled, none for a generic one.
+export fn analyzed(c: C, p: Program, t: Types) -> [Facts?] {
+    sleep = sleep_of(c)
+    compiled = p.fns.map(f => not f.stub and not is_generic(t, f))
+    mut known = Summaries(params: [], invalidates: compiled.map(x => not x))
+    mut facts: [Facts?] = []
+    for i in 0..p.fns.count() {
+        known.params.push([if compiled[i] then Param() else worst()].repeat(p.fns[i].f.params.count()))
+        facts.push(none)
+    }
+    for group in components(p, compiled) {
+        mut why = ""
+        mut settled = false
+        mut pass = 0
+        while why == "" and not settled and pass < most_passes() {
+            pass += 1
+            settled = true
+            for i in group {
+                found = function(c, p, t, known, sleep, p.fns[i].f)
+                if found.stopped != "" {
+                    why = "{p.fns[i].name}: {found.stopped}"
+                    continue
+                }
+                if found.params != known.params[i] or found.invalidates != known.invalidates[i] {
+                    known.params[i] = found.params
+                    known.invalidates[i] = found.invalidates
+                    settled = false
+                }
+                facts[i] = found
+            }
+        }
+        if why == "" and not settled {
+            why = "its recursive calls needed more than {most_passes()} passes"
+        }
+        if why != "" {
+            for i in group {
+                known.params[i] = [worst()].repeat(p.fns[i].f.params.count())
+                known.invalidates[i] = true
+                facts[i] = no_facts(why, known.params[i])
+            }
+        }
+    }
+    facts
+}
+
+fn no_facts(why: str, params: [Param]) -> Facts = Facts(
+    stopped: why, invalidates: true, params: params, evidence: [], uses: [], bindings: [], loops: [], moves: [], chains: [], reuses: []
+)
+
+# The facts of function `f`, given what is known of those it calls.
+fn function(c: C, p: Program, t: Types, known: Summaries, sleep: int, f: HFn) -> Facts {
+    if f.locals.count() > most_locals() {
+        return no_facts("more than {most_locals()} locals", [])
+    }
+    w = walked(p.h, f)
+    if w.stopped != "" {
+        return no_facts(w.stopped, [])
+    }
+    flow = flow_of(p, t, known, sleep, f)
+    nodes = flow.changed.count()
+    invalidates = flow.invalidated >= 0
+    groups = shared(flow)
+    # Nodes that may share storage are changed when one of them is, or
+    # reaches a callee that changes what it's given.
+    mut changed = [false].repeat(nodes)
+    for n in 0..nodes {
+        if flow.changed[n] >= 0 {
+            changed[groups[n]] = true
+        }
+    }
+    nowhere: [Dest] = []
+    mut next = [nowhere].repeat(nodes)
+    for (from, to) in flow.edges {
+        next[from].push(to)
+        if let sink = into(to) {
+            if flow.sinks[sink].mutates {
+                changed[groups[from]] = true
+            }
+        }
+    }
+    mut params = [Param()].repeat(f.params.count())
+    mut evidence = [Evidence(escapes: [], changed: -1, invalidated: -1)].repeat(f.params.count())
+    mut bindings: [Binding] = []
+    for id in 0..f.locals.count() {
+        # A lambda's own locals stay in the table after its body is moved
+        # out: only parameters and what the body writes are the function's.
+        is_param = f.params.contains(id)
+        drops = needs_drop(t, f.locals[id].ty)
+        if not is_param and not (drops and w.written[id]) {
+            continue
+        }
+        (escapes, first) = reached(flow, next, id)
+        if drops {
+            mut aliases: [int] = []
+            for o in 0..f.locals.count() {
+                if o != id and groups[o] == groups[id] and needs_drop(t, f.locals[o].ty) {
+                    aliases.push(o)
+                }
+            }
+            bindings.push(Binding(
+                local: id, owned: not is_param, escapes: escapes, aliases: aliases, mutated: changed[groups[id]]
+            ))
+        }
+        for at in 0..f.params.count() {
+            if f.params[at] == id {
+                params[at] = Param(
+                    kept: escapes.any(e => not handed_back(e.way)),
+                    returned: escapes.any(e => handed_back(e.way)),
+                    mutated: first >= 0,
+                    invalidated: invalidates
+                )
+                evidence[at] = Evidence(
+                    escapes: escapes,
+                    changed: first,
+                    invalidated: flow.invalidated
+                )
+            }
+        }
+    }
+    moves = move_facts(p, t, f, w)
+    Facts(
+        stopped: "", invalidates: invalidates, params: params, evidence: evidence, uses: w.uses, bindings: bindings, loops: w.array_loops.map(
+            l => loop_fact(p, t, f, known.invalidates, sleep, l.1)
+        ), moves: moves, chains: chain_facts(
+            c, p, t, f
+        ), reuses: reuse_facts(p, t, f, moves, w.definitions)
+    )
+}
+
+fn handed_back(way: Way) -> bool = way == Returned or way == Raised
+
+fn into(to: Dest) -> int? = match to {
+    Into(sink) => sink
+    _ => none
+}
+
+# Every way a value in local `id` may outlive the function, by line, and
+# the first line that may change it, or -1.
+fn reached(flow: Flow, next: [[Dest]], id: int) -> ([Escape], int) {
+    mut seen = [false].repeat(next.count())
+    mut used = [false].repeat(flow.sinks.count())
+    mut first = -1
+    mut todo = [id]
+    mut out: [Escape] = []
+    seen[id] = true
+    while todo.count() > 0 {
+        n = todo.pop()
+        first = earlier(first, flow.changed[n])
+        for to in next[n] {
+            match to {
+                Node(n: m) => {
+                    if not seen[m] {
+                        seen[m] = true
+                        todo.push(m)
+                    }
+                }
+                Into(sink: s) => {
+                    if not used[s] {
+                        used[s] = true
+                        if flow.sinks[s].mutates {
+                            first = earlier(first, flow.sinks[s].line)
+                        }
+                        e = Escape(line: flow.sinks[s].line, way: flow.sinks[s].way)
+                        if flow.sinks[s].escapes and not out.contains(e) {
+                            out.push(e)
+                        }
+                    }
+                }
+                Nowhere => {}
+            }
+        }
+    }
+    out = out.sort_by(e => order(e))
+    (out, first)
+}
+
+fn earlier(a: int, b: int) -> int = if a < 0 then b else if b < 0 then a else a.min(b)
+
+fn order(e: Escape) -> (int, int, str) = match e.way {
+    Returned => (e.line, 0, "")
+    Raised => (e.line, 1, "")
+    ToC => (e.line, 2, "")
+    KeptBy(to) => (e.line, 3, to)
+}
+
+# A number per flow node: nodes joined by an edge, in either direction, may
+# share storage, and have one.
+fn shared(flow: Flow) -> [int] {
+    mut parent: [int] = []
+    for n in 0..flow.changed.count() {
+        parent.push(n)
+    }
+    for (from, to) in flow.edges {
+        if let m = node_of(to) {
+            a = root(parent, from)
+            b = root(parent, m)
+            parent[a.max(b)] = a.min(b)
+        }
+    }
+    for n in 0..parent.count() {
+        top = root(parent, n)
+        parent[n] = top
+    }
+    parent
+}
+
+fn node_of(to: Dest) -> int? = match to {
+    Node(n) => n
+    _ => none
+}
+
+fn root(parent: mut [int], from: int) -> int {
+    mut x = from
+    while parent[x] != x {
+        up = parent[parent[x]]
+        parent[x] = up
+        x = up
+    }
+    x
+}
+
+# The functions compiled, grouped by which call each other, callees before
+# callers (Tarjan's algorithm, its stack a list of its own).
+fn components(p: Program, compiled: [bool]) -> [[int]] {
+    n = p.fns.count()
+    mut calls: [[int]] = []
+    for i in 0..n {
+        mut called: {int: bool} = {}
+        if compiled[i] {
+            for x in values(p.h, p.fns[i].f.body) {
+                if p.h.nodes[x].kind == XCall {
+                    called[p.h.nodes[x].a] = true
+                }
+            }
+        }
+        calls.push(called.keys())
+    }
+    mut index = [-1].repeat(n)
+    mut low = [0].repeat(n)
+    mut on_stack = [false].repeat(n)
+    mut stack: [int] = []
+    mut next = 0
+    mut out: [[int]] = []
+    for start in 0..n {
+        if index[start] >= 0 {
+            continue
+        }
+        # Each is a function and how many of its callees it has visited.
+        mut frames = [(start, 0)]
+        while frames.count() > 0 {
+            (v, i) = frames[frames.count() - 1]
+            if index[v] < 0 {
+                index[v] = next
+                low[v] = next
+                next += 1
+                stack.push(v)
+                on_stack[v] = true
+            }
+            if i < calls[v].count() {
+                frames[frames.count() - 1] = (v, i + 1)
+                g = calls[v][i]
+                if index[g] < 0 {
+                    frames.push((g, 0))
+                } else if on_stack[g] {
+                    low[v] = low[v].min(index[g])
+                }
+                continue
+            }
+            _ = frames.pop()
+            if frames.count() > 0 {
+                up = frames[frames.count() - 1].0
+                low[up] = low[up].min(low[v])
+            }
+            if low[v] == index[v] {
+                mut group: [int] = []
+                mut open = true
+                while open {
+                    g = stack.pop()
+                    on_stack[g] = false
+                    if compiled[g] {
+                        group.push(g)
+                    }
+                    open = g != v
+                }
+                group.sort()
+                if group.count() > 0 {
+                    out.push(group)
+                }
+            }
+        }
+    }
+    out
+}
+
+# What is refused of parameters written `name: borrow T`, which must be
+# only read in every copy of their function (ADR 0067 O2b). Where the facts
+# can't show it, it isn't.
+export fn borrow_refusals(p: Program, facts: [Facts?]) -> [Refusal] {
+    mut out: [Refusal] = []
+    for i in 0..p.fns.count() {
+        f = p.fns[i].f
+        known = facts[i] catch continue
+        for nth in 0..f.params.count() {
+            l = f.locals[f.params[nth]]
+            if not l.borrow {
+                continue
+            }
+            why = if known.stopped == "" then not_only_read(
+                "`{l.name}`",
+                known.evidence[nth]
+            ) else "`{l.name}` can't be shown to be only read: the analysis stopped ({known.stopped})"
+            site = Site(start: l.lent, end: l.lent + 6, module: l.module)
+            if why != "" and not out.any(r => r.site == site) {
+                out.push(Refusal(
+                    site: site, message: why, help: "remove `borrow`, or change the function so it only reads `{l.name}`"
+                ))
+            }
+        }
+    }
+    out
+}
+
+# Why parameter `nm` isn't only read, or "": an escape, then a change, then
+# a call that may release it, each at its first line. An escape comes first,
+# as a value it reaches may be changed too: an array is, by the `push` that
+# stores the parameter before the array is returned.
+fn not_only_read(nm: str, e: Evidence) -> str {
+    if let x = e.escapes.first() {
+        outlives = "so the caller's value outlives the call through it"
+        return match x.way {
+            Returned => "{nm} may be part of the result returned at line {x.line}, {outlives}"
+            Raised => "{nm} may be part of the error raised at line {x.line}, {outlives}"
+            ToC => "{nm} is passed to C at line {x.line}, which may keep it"
+            KeptBy(to) => "{nm} is passed at line {x.line} to `{to}`, which keeps it"
+        }
+    }
+    if e.changed >= 0 {
+        return "{nm}, or storage it may share, is changed at line {e.changed}, so it isn't only read"
+    }
+    if e.invalidated < 0 {
+        return ""
+    }
+    "the call at line {e.invalidated} may release or replace what {nm} depends on: it reaches C, a function value, or a function that may"
+}
+
+fn way_text(e: Escape) -> str = match e.way {
+    Returned => "returned at line {e.line}"
+    Raised => "raised as an error at line {e.line}"
+    ToC => "given to C at line {e.line}"
+    KeptBy(to) => "kept by `{to}` at line {e.line}"
+}
+
+fn param_text(p: Param, escapes: [Escape]) -> str {
+    mut words: [str] = []
+    if escapes.any(e => e.way == Returned) {
+        words.push("returned")
+    }
+    if escapes.any(e => e.way == Raised) {
+        words.push("raised")
+    }
+    if p.returned and words.count() == 0 {
+        words.push("returned")
+    }
+    if p.kept {
+        how = escapes.filter(e => not handed_back(e.way)).map(e => way_text(e)).join(", ")
+        words.push(if how == "" then "kept" else "kept ({how})")
+    }
+    if words.count() == 0 {
+        words.push("read")
+    }
+    if p.mutated {
+        words.push("mutated")
+    }
+    if p.invalidated {
+        words.push("invalidated")
+    }
+    words.join(", ")
+}
+
+fn binding_text(f: HFn, known: Facts, b: Binding) -> str {
+    mut words = [if b.owned then "owned" else "param"]
+    if b.escapes.count() > 0 {
+        words.push("escapes: {b.escapes.map(e => way_text(e)).join(", ")}")
+    }
+    if b.aliases.count() > 0 {
+        words.push("aliases {b.aliases.map(a => f.locals[a].name).join(", ")}")
+    }
+    if b.mutated {
+        words.push("mutated")
+    }
+    uses = known.uses.filter(u => u.local == b.local)
+        .map(u => if u.last then "{u.line} last" else "{u.line}")
+    words.push(if uses.count() == 0 then "unused" else "uses {uses.join(", ")}")
+    "  {f.locals[b.local].name}: {words.join("; ")}"
+}
+
+fn chain_text(p: Program, x: ChainFact) -> str {
+    verdict = if x.kept == "" then "fused" else "kept"
+    steps = x.stages.map(s => op_name(p.h.nodes[s].a)).join(", ")
+    why = if x.kept == "" then "{steps} and {x.terminal} in one loop: no temporary arrays" else x.kept
+    "  chain line {x.line}: {verdict}, {why}"
+}
+
+# The facts of function `i` as `fastc explain resources --facts` prints
+# them (dump.rs).
+export fn facts_text(p: Program, t: Types, known: Facts, i: int, out: mut [str]) {
+    f = p.fns[i].f
+    out.push("fn {shown_name(p, i)}")
+    if known.stopped != "" {
+        out.push("  no facts: {known.stopped}")
+    }
+    for nth in 0..f.params.count() {
+        l = f.locals[f.params[nth]]
+        if not needs_drop(t, l.ty) {
+            continue
+        }
+        none_known: [Escape] = []
+        escapes = if nth < known.evidence.count() then known.evidence[nth].escapes else none_known
+        how = if l.borrow then " (borrow)" else if l.by_ref then " (mut)" else ""
+        out.push("  param {l.name}: {param_text(known.params[nth], escapes)}{how}")
+    }
+    for b in known.bindings {
+        out.push(binding_text(f, known, b))
+    }
+    for l in known.loops {
+        over = if l.binding < 0 then "" else " over {f.locals[l.binding].name}"
+        kept = if l.keep == "" then "no snapshot needed, nothing in the loop writes `{f.locals[l.binding].name}`" else "snapshot kept, {l.keep}"
+        out.push("  loop line {l.line}{over}: {kept}")
+    }
+    for m in known.moves {
+        nm = f.locals[m.local].name
+        kept = if m.kept == "" then "proven, `{nm}` isn't used again" else "not moved, {m.kept}"
+        out.push("  last use line {m.line} of {nm}: {kept}")
+    }
+    for x in known.chains {
+        out.push(chain_text(p, x))
+    }
+    for r in known.reuses {
+        nm = f.locals[r.local].name
+        why = if r.reassign then "the statement overwrites `{nm}`" else "`{nm}` isn't used again"
+        kept = if r.kept == "" then "reused, {why}" else "not reused, {r.kept}"
+        out.push("  reuse line {r.line} of {nm} ({op_name(r.op)}): {kept}")
+    }
+}

@@ -147,6 +147,47 @@ export fn visited(h: Bodies, body: int) -> [int] {
     out
 }
 
+# Gives each place in a function's body a node of its own. Checking may
+# read one node in two (a place that is read and then written), and what is
+# known of a node, such as that a use is a local's last, is true of one.
+export fn unshared(p: mut Program) {
+    mut owner = [-1].repeat(p.h.nodes.count())
+    for i in 0..p.fns.count() {
+        if not p.fns[i].stub {
+            body = own_node(p, owner, p.fns[i].f.body, i)
+            p.fns[i].f.body = body
+        }
+    }
+}
+
+# Node `id` for function `i`, a new one if the function has it already.
+# `owner` is the last function each node was met in.
+fn own_node(p: mut Program, owner: mut [int], id: int, i: int) -> int {
+    if id < 0 {
+        return id
+    }
+    n = p.h.nodes[id]
+    again = id < owner.count() and owner[id] == i
+    if id < owner.count() {
+        owner[id] = i
+    }
+    mut parts: [int] = []
+    mut same = not again
+    for k in n.first..n.first + n.count {
+        x = p.h.kids[k]
+        part = own_node(p, owner, x, i)
+        same = same and part == x
+        parts.push(part)
+    }
+    if same {
+        return id
+    }
+    first = p.h.kids.count()
+    p.h.kids.append(parts)
+    p.h.nodes.push(n with (first: first))
+    p.h.nodes.count() - 1
+}
+
 # The copies a body calls, in order.
 fn copies_called(h: Bodies, body: int) -> [int] = values(h, body)
     .filter(id => h.nodes[id].kind == XCall and h.nodes[id].a >= h.base)

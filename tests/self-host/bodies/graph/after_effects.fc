@@ -83,7 +83,15 @@ fn slow(r: Request, a: int) -> Response {
 }
 
 fn main() fails NetError {
-    print(wraps(1), shared([1]), units(1.25), added(1.25), has([1], 1), least([1], 2), applied(x => x + 1, 2))
+    print(
+        wraps(1),
+        shared([1]),
+        units(1.25),
+        added(1.25),
+        has([1], 1),
+        least([1], 2),
+        applied(x => x + 1, 2)
+    )
     print(bytes([1, 2, 3, 4]), named(b: failing(1) catch 2, a: caught(2)), walks([1], 2), both(2))
     add = stored(1)
     print(add(2), steady(1))

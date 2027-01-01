@@ -362,7 +362,10 @@ fn refusals(prog: &HProgram, names: &[String], first: usize, site: &dyn Fn(usize
             (module, span, d.message, d.help.unwrap_or_default())
         }).collect();
     }
-    let refused = crate::linear::refusals(prog);
+    // As the checker reports them, but for what transactions are refused.
+    let mut refused = crate::ownership::borrow_refusals(prog);
+    refused.extend(crate::region::refusals(prog));
+    refused.extend(crate::linear::refusals(prog));
     if !refused.is_empty() {
         return refused.into_iter().map(|r| (r.site.module, r.site.span, r.message, r.help)).collect();
     }
@@ -384,6 +387,7 @@ fn facts(prog: &HProgram, live: &[usize], out: &mut String) {
     let reasons = crate::suspension::lowering(prog, false);
     let waits = crate::effects::execution_effects(prog, &crate::suspension::seeds(prog)).unwrap_or_default();
     let blocks = crate::linear::facts(prog);
+    let held = crate::ownership::analyze(prog);
     out.push_str("facts\n");
     for &i in live {
         let mut own = crate::effects::Effects::default();
@@ -408,6 +412,7 @@ fn facts(prog: &HProgram, live: &[usize], out: &mut String) {
             flags(&[own.may_allocate, own.may_fail, own.may_output, own.unknown_call, own.control]),
             flags(&[f.may_allocate, f.may_fail, f.may_output, f.unknown_call, f.may_not_return, w.may_suspend, w.may_block]),
             list(&own.reads), list(&own.writes), list(&own.defines)));
+        owned(prog, &held, i, out);
         let Some(b) = &blocks[i] else { continue };
         for (line, local, how) in &b.events {
             out.push_str(&format!("  block {local} {how} at {line}\n"));
@@ -483,4 +488,17 @@ fn instances(c: &Checker<'_>) -> Calls {
         generic::Target::Method { iface, method } => format!("m{iface}.{method}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
     }).collect();
     Calls { base, keys }
+}
+
+/// Who holds the values of function `i`: what `explain resources --facts`
+/// shows, then each parameter's first change and invalidating call, and
+/// each use by its statement, its place there and its innermost loop.
+fn owned(prog: &HProgram, facts: &crate::ownership::Facts, i: usize, out: &mut String) {
+    let Some(known) = &facts.fns[i] else { return };
+    out.push_str(&crate::ownership::dump::facts(prog, facts, &|g| g == i));
+    let at = |line: Option<usize>| line.map_or("-".to_string(), |l| l.to_string());
+    let params: Vec<String> = known.evidence.iter().map(|e| format!("{}/{}", at(e.changed), at(e.invalidated))).collect();
+    let uses: Vec<String> = known.uses.iter().map(|u| format!("{}:{}.{}:{}{}{}", u.local, u.stmt, u.occurrence, at(u.loop_id),
+        if u.last { "!" } else { "" }, if u.address == 0 { "@" } else { "" })).collect();
+    out.push_str(&format!("  params {} uses {}\n", params.join(" "), uses.join(" ")));
 }

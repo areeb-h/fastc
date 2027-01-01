@@ -1,0 +1,370 @@
+# Where each value goes (ADR 0067 section 3), written in Fastc (ADR 0097):
+# what crates/check/src/ownership/flow.rs does. Into another local, into a
+# sink that outlives the function (a return, an error, a callee that keeps
+# it, C), or nowhere. Without regard to order, and cautious: a builtin whose
+# result needs dropping may hold any of its arguments.
+
+import check.types.{TK, Types, kind, kids, needs_drop, t_bool, t_float, t_int, t_str, t_unit}
+import check.hir.{HFn, HK, HN}
+import check.generic.{Program}
+import check.linear.{shown_name}
+import check.own_tree.{pattern_binds}
+
+# How a function uses one parameter. `kept`: it may outlive the call other
+# than through the result or an error. `returned`: it may be part of
+# either. `mutated`: storage it shares may be written. `invalidated`:
+# something called may release or replace what it depends on.
+export type Param(
+    kept: bool = false,
+    returned: bool = false,
+    mutated: bool = false,
+    invalidated: bool = false
+)
+
+export fn worst() -> Param = Param(kept: true, returned: true, mutated: true, invalidated: true)
+
+# What callers see of each function while the facts are computed.
+export type Summaries(params: [[Param]], invalidates: [bool])
+
+# How a value may outlive its function, in the order messages list them;
+# `to` names the function that keeps it.
+export type Way = Returned | Raised | ToC | KeptBy(to: str)
+
+export type Sink(way: Way, line: int, escapes: bool, mutates: bool)
+
+# Where a value goes. A `Node` is a local, or past the function's locals a
+# junction, which passes a value on to several places.
+export type Dest = Nowhere | Node(n: int) | Into(sink: int)
+
+# The flow of one function: per node, the first line that changes it, and
+# the line of the first call that may release or replace what the function
+# can see; -1 for none.
+export type Flow(
+    edges: [(int, Dest)],
+    sinks: [Sink],
+    changed: [int],
+    invalidated: int
+)
+
+# `sleep` is std.time's C function (suspension.fc), or -1.
+type Walk(p: Program, t: Types, known: Summaries, sleep: int, line: int, f: Flow)
+
+fn kid(w: Walk, n: HN, i: int) -> int = w.p.h.kids[n.first + i]
+
+# A junction: what flows into it flows on to each of `to`.
+fn junction(w: mut Walk, to: [Dest]) -> Dest {
+    n = w.f.changed.count()
+    w.f.changed.push(-1)
+    for d in to {
+        edge(w, n, d)
+    }
+    Node(n: n)
+}
+
+fn sink(w: mut Walk, way: Way, escapes: bool, mutates: bool) -> Dest {
+    w.f.sinks.push(Sink(way: way, line: w.line, escapes: escapes, mutates: mutates))
+    Into(sink: w.f.sinks.count() - 1)
+}
+
+fn edge(w: mut Walk, from: int, to: Dest) {
+    if to != Nowhere and to != Node(n: from) {
+        w.f.edges.push((from, to))
+    }
+}
+
+fn invalidates(w: mut Walk) {
+    if w.f.invalidated < 0 {
+        w.f.invalidated = w.line
+    }
+}
+
+fn change(w: mut Walk, local: int) {
+    if w.f.changed[local] < 0 {
+        w.f.changed[local] = w.line
+    }
+}
+
+# The kids of a block or a `seq`.
+fn stmts(w: mut Walk, id: int) {
+    n = w.p.h.nodes[id]
+    for i in 0..n.count {
+        stmt(w, kid(w, n, i))
+    }
+}
+
+fn stmt(w: mut Walk, id: int) {
+    n = w.p.h.nodes[id]
+    saved = w.line
+    w.line = n.line
+    match n.kind {
+        SLet | SAssign | SCompound => value(w, kid(w, n, 0), Node(n: n.a))
+        SPlaceSet | SPlaceCompound => {
+            value(w, kid(w, n, 1), Node(n: w.p.h.nodes[kid(w, n, 0)].a))
+            place(w, kid(w, n, 0))
+        }
+        SExpr => value(w, kid(w, n, 0), Nowhere)
+        SIf | SIfLet | SWhile | SForRange | SForArray => {
+            # The blocks are last: a loop's body, or an `if`'s one or two.
+            from = if n.kind == SForRange then 2 else 1
+            holds = (n.kind == SIfLet or n.kind == SForArray) and n.a >= 0
+            for i in 0..from {
+                value(w, kid(w, n, i), if holds then Node(n: n.a) else Nowhere)
+            }
+            for i in from..n.count {
+                stmts(w, kid(w, n, i))
+            }
+        }
+        SReturn | SRaise => {
+            if n.count > 0 {
+                out = sink(w, if n.kind == SReturn then Returned else Raised, true, false)
+                value(w, kid(w, n, 0), out)
+            }
+        }
+        SSeq => stmts(w, id)
+        SRegion => stmts(w, kid(w, n, 0))
+        _ => {}
+    }
+    w.line = saved
+}
+
+# A change to the place's local, and its index expressions.
+fn place(w: mut Walk, id: int) {
+    n = w.p.h.nodes[id]
+    change(w, n.a)
+    for i in 0..n.count {
+        step = w.p.h.nodes[kid(w, n, i)]
+        if step.kind != StepField {
+            value(w, kid(w, step, 0), Nowhere)
+        }
+    }
+}
+
+# Whether a value of type `ty`, or an error in its place, holds references.
+fn managed(t: Types, ty: int) -> bool = if kind(t, ty) == KFail then kids(
+    t, ty
+).any(x => managed(t, x)) else needs_drop(t, ty)
+
+fn carries(
+    w: Walk,
+    n: HN
+) -> bool = managed(w.t, n.ty) or (n.kind == XCall and w.p.fns[n.a].fails and w.p.fns[
+    n.a
+].errs.any(e => managed(w.t, e)))
+
+# Each of `n`'s kids from `from` on, given to `to`. What only groups an
+# expression (a piece of text, a field's value, a bound value) isn't one.
+fn each_value(w: mut Walk, n: HN, from: int, to: Dest) {
+    for i in from..n.count {
+        x = w.p.h.nodes[kid(w, n, i)]
+        match x.kind {
+            PLit => {}
+            PHole | XFieldVal => value(w, kid(w, x, 0), to)
+            _ => value(w, kid(w, n, i), to)
+        }
+    }
+}
+
+# The value of node `id` goes to `dest`; its parts are only read unless
+# they become part of it.
+fn value(w: mut Walk, id: int, dest: Dest) {
+    n = w.p.h.nodes[id]
+    to = if carries(w, n) then dest else Nowhere
+    match n.kind {
+        XLocal => edge(w, n.a, to)
+        XApiDoc => {}
+        XInterp | XIntNeg | XFloatNeg | XBitNot | XNot | XArith | XCmp | XAnd | XOr => each_value(
+            w, n, 0, Nowhere
+        )
+        XLogWrite => each_value(w, n, 1, Nowhere)
+        XCall => call(w, n, to)
+        # C may return part of what it's given. Given numbers and strings
+        # only, it reaches nothing else to release.
+        XExternCall => {
+            if not reaches_no_values(w, n) {
+                invalidates(w)
+            }
+            c = sink(w, ToC, true, true)
+            each_value(w, n, 0, if to == Nowhere then c else junction(w, [c, to]))
+        }
+        XInline => {
+            for i in 0..n.count - 1 {
+                bind = w.p.h.nodes[kid(w, n, i)]
+                value(w, kid(w, bind, 0), Node(n: bind.a))
+            }
+            value(w, kid(w, n, n.count - 1), to)
+        }
+        XEach => each(w, n, to)
+        XPush | XAppend => {
+            value(w, kid(w, n, 1), Node(n: w.p.h.nodes[kid(w, n, 0)].a))
+            place(w, kid(w, n, 0))
+        }
+        XPop | XRemove => {
+            each_value(w, n, 1, Nowhere)
+            edge(w, w.p.h.nodes[kid(w, n, 0)].a, to)
+            place(w, kid(w, n, 0))
+        }
+        XTruncate | XSort | XWriteBytes => {
+            each_value(w, n, 1, Nowhere)
+            place(w, kid(w, n, 0))
+        }
+        XMatch => matched(w, n, to)
+        # `?` passes the error on to the caller, the value here.
+        XTry => {
+            mut d = Nowhere
+            if carries(w, w.p.h.nodes[kid(w, n, 0)]) {
+                d = sink(w, Raised, true, false)
+                if to != Nowhere {
+                    d = junction(w, [d, to])
+                }
+            }
+            value(w, kid(w, n, 0), d)
+        }
+        XCatch => caught(w, n, to)
+        XIndex | XKey => {
+            value(w, kid(w, n, 0), to)
+            value(w, kid(w, n, 1), Nowhere)
+        }
+        XIfElse => {
+            value(w, kid(w, n, 0), Nowhere)
+            each_value(w, n, 1, to)
+        }
+        _ => each_value(w, n, 0, to)
+    }
+}
+
+# An array method's array goes to each of the lambda's parameters and, as
+# its starting value and the lambda's result do, to the method's result. Not
+# through one junction: a new array's parameter and result share nothing.
+fn each(w: mut Walk, n: HN, to: Dest) {
+    lambda = w.p.h.nodes[kid(w, n, n.count - 1)]
+    for i in 0..lambda.count - 1 {
+        value(w, kid(w, n, 0), Node(n: w.p.h.nodes[kid(w, lambda, i)].a))
+    }
+    for i in 0..n.count - 1 {
+        value(w, kid(w, n, i), to)
+    }
+    value(w, kid(w, lambda, lambda.count - 1), to)
+}
+
+fn matched(w: mut Walk, n: HN, to: Dest) {
+    mut binds: [int] = []
+    for i in 1..n.count {
+        binds.append(pattern_binds(w.p.h, kid(w, w.p.h.nodes[kid(w, n, i)], 0)))
+    }
+    if binds.count() == 0 {
+        value(w, kid(w, n, 0), Nowhere)
+    } else {
+        value(w, kid(w, n, 0), Node(n: binds[0]))
+        for b in binds[1..] {
+            edge(w, binds[0], Node(n: b))
+        }
+    }
+    for i in 1..n.count {
+        arm = w.p.h.nodes[kid(w, n, i)]
+        if arm.a == 1 {
+            value(w, kid(w, arm, 1), Nowhere)
+        }
+        handled(w, arm, 1 + arm.a, arm.b > 0, to)
+    }
+}
+
+# What an arm or a handler gives, from its kid `from` on: an expression, or
+# a block and the value after it, if it has one.
+fn handled(w: mut Walk, n: HN, from: int, has_block: bool, to: Dest) {
+    mut at = from
+    if has_block {
+        stmts(w, kid(w, n, at))
+        at += 1
+    }
+    if at < n.count {
+        value(w, kid(w, n, at), to)
+    }
+}
+
+# The binding holds the error the value raised.
+fn caught(w: mut Walk, n: HN, to: Dest) {
+    d = if n.a < 0 then to else if to == Nowhere then Node(n: n.a) else junction(
+        w,
+        [to, Node(n: n.a)]
+    )
+    value(w, kid(w, n, 0), d)
+    if n.b == 1 {
+        stmt(w, kid(w, n, 1))
+    } else {
+        handled(w, n, 1, n.b > 1, to)
+    }
+}
+
+# A call of a function of the program: each argument goes where the
+# callee's summary says.
+fn call(w: mut Walk, n: HN, to: Dest) {
+    if w.known.invalidates[n.a] {
+        invalidates(w)
+    }
+    nm = shown_name(w.p, n.a)
+    for i in 0..n.count {
+        p = w.known.params[n.a][i]
+        mut all: [Dest] = []
+        if p.kept or p.mutated {
+            all.push(sink(w, KeptBy(to: nm), p.kept, p.mutated))
+        }
+        if p.returned and to != Nowhere {
+            all.push(to)
+        }
+        d = match all.count() {
+            0 => Nowhere
+            1 => all[0]
+            _ => junction(w, all)
+        }
+        value(w, kid(w, n, i), d)
+    }
+    # A `mut` argument is changed by the call (ADR 0073).
+    for (_, local) in mut_args(w.p, n) {
+        change(w, local)
+    }
+}
+
+# The locals call `n` passes to its `mut` parameters, by position: the
+# callee changes them in place, so none is moved there.
+export fn mut_args(p: Program, n: HN) -> [(int, int)] {
+    f = p.fns[n.a].f
+    mut out: [(int, int)] = []
+    for i in 0..n.count.min(f.params.count()) {
+        arg = p.h.nodes[p.h.kids[n.first + i]]
+        if arg.kind == XLocal and f.locals[f.params[i]].by_ref {
+            out.push((i, arg.a))
+        }
+    }
+    out
+}
+
+# Whether C call `n` is given only numbers, which hold no references, and
+# strings, lent for the call (ADR 0042), so it can't release, replace or
+# change any other value. Not for the sleep: other tasks run meanwhile.
+export fn only_plain(p: Program, t: Types, sleep: int, n: HN) -> bool {
+    if n.a == sleep {
+        return false
+    }
+    for i in 0..n.count {
+        ty = p.h.nodes[p.h.kids[n.first + i]].ty
+        if not (ty == t_int() or ty == t_float() or ty == t_bool() or ty == t_str() or ty == t_unit() or kind(
+            t, ty
+        ) == KFixed) {
+            return false
+        }
+    }
+    true
+}
+
+fn reaches_no_values(w: Walk, n: HN) -> bool = only_plain(w.p, w.t, w.sleep, n)
+
+# Where the values of function `f` go, given what its callees do.
+export fn flow_of(p: Program, t: Types, known: Summaries, sleep: int, f: HFn) -> Flow {
+    mut w = Walk(
+        p: p, t: t, known: known, sleep: sleep, line: f.line, f: Flow(
+            edges: [], sinks: [], changed: [-1].repeat(f.locals.count()), invalidated: -1
+        )
+    )
+    stmts(w, f.body)
+    w.f
+}

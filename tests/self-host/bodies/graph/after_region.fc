@@ -1,0 +1,112 @@
+# What a region allows (region.fc), and the summaries of functions that
+# call each other (ownership.fc).
+type Bad(at: int)
+
+type Worse(why: str)
+
+type Row(cells: [int], n: int)
+
+fn checked(n: int) -> int fails Bad {
+    if n > 5 {
+        fail Bad(at: n)
+    }
+    n
+}
+
+fn grown(xs: mut [int], by: int) -> int {
+    xs.push(by)
+    xs.count()
+}
+
+fn bumped(n: mut int) -> int {
+    n += 1
+    n
+}
+
+fn inside(n: int) -> int fails Bad {
+    mut total = 0
+    mut out = [0]
+    mut row = Row(cells: [1], n: 1)
+    limit = [n, 9]
+    region work {
+        mut xs = [1, 2, 3].map(x => x + n)
+        xs.push(4)
+        xs[0] = 5
+        xs = xs.map(x => x * 2)
+        total += grown(xs, 1) + bumped(total)
+        total = checked(xs.count())?
+        out = xs.copy()
+        row.n = 3
+        row.n += 1
+        row = Row(cells: [2], n: total).copy()
+        for (i, x) in xs.enumerate() {
+            total += i * x
+        }
+        if let first = ["{n}"].first() {
+            mut words = [first]
+            words.push("x")
+            total += words.count()
+        }
+        total += xs.filter(x => x > limit[0]).count()
+        region deeper {
+            mut ys = xs.map(x => x + 1)
+            ys.append(xs)
+            total += ys.count()
+        }
+        if total < 0 {
+            return 1
+        }
+    }
+    total + out.count() + row.n
+}
+
+fn text(n: int) -> str {
+    region work {
+        s = "a{n}"
+        return s.copy()
+    }
+}
+
+# Each calls the next, with the strongest use of its array in the last.
+fn first(n: int, xs: [int]) -> [int] = if n > 0 then second(n - 1, xs) else [n]
+
+fn second(n: int, xs: [int]) -> [int] = if n > 0 then third(n - 1, xs) else [n, n]
+
+fn third(n: int, xs: [int]) -> [int] {
+    if n > 1 {
+        return first(n - 1, xs)
+    }
+    if n == 1 {
+        return leaf(xs)
+    }
+    xs
+}
+
+fn leaf(xs: [int]) -> [int] = [xs.count()]
+
+fn self_call(
+    n: int,
+    xs: borrow [int]
+) -> int = if n > 0 then self_call(n - 1, xs) + 1 else xs.count()
+
+# The result, the error, both or neither.
+fn why(s: str) -> str fails Worse {
+    if s == "" {
+        fail Worse(why: s)
+    }
+    "ok"
+}
+
+fn both(s: str) -> str fails Worse {
+    if s == "" {
+        fail Worse(why: s)
+    }
+    s
+}
+
+fn swapped(a: [int], b: [int]) -> ([int], [int]) = (b, a)
+
+fn main() {
+    print(inside(1) catch e => e.at, text(1), first(3, [1]), self_call(2, [1, 2]))
+    print(why("") catch e => e.why, both("x") catch e => e.why, swapped([1], [2]))
+}

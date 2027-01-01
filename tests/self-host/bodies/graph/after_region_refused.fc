@@ -1,0 +1,152 @@
+# Every way a value could outlive its region, and each thing that makes a
+# `borrow` parameter more than read (region.fc, ownership.fc).
+import std.crypto
+import std.time.{milliseconds, sleep}
+
+type Bad(why: str)
+
+type Two(at: int, why: str)
+
+type Row(cells: [int], n: int)
+
+extern "string.h" {
+    fn strnlen(s: [byte], n: size_t) -> size_t
+}
+
+extern "stdlib.h" {
+    fn abs(n: c_int) -> c_int
+}
+
+fn keep(data: [byte]) -> int = strnlen(data, data.count().to(u64)).to(int)
+
+fn failing(s: str) -> int fails Bad | Two {
+    if s == "" {
+        fail Bad(why: s)
+    }
+    if s == "x" {
+        fail Two(at: 1, why: s)
+    }
+    1
+}
+
+fn grown(xs: mut [int]) -> int {
+    xs.push(1)
+    xs.count()
+}
+
+fn held(n: int, data: [byte]) -> int = n + keep(data)
+
+fn pause(s: str) -> int {
+    sleep(milliseconds(1))
+    s.count()
+}
+
+fn changes(n: int) -> int {
+    mut xs = [n]
+    mut s = "a"
+    mut row = Row(cells: [1], n: 1)
+    mut m = {"a": 1}
+    mut total = 0
+    region work {
+        xs.push(1)
+        xs.append([1])
+        _ = xs.pop()
+        xs.truncate(1)
+        xs.sort()
+        m.remove("a")
+        m["b"] = 2
+        xs[0] = 1
+        xs[0] += 1
+        row.cells = [2]
+        row.cells[0] = 1
+        row.n = 2
+        s = "{n}"
+
+        xs = xs.map(x => x + 1)
+        total += grown(xs)
+        total += grown(xs) + grown(xs)
+    }
+    total + row.n + s.count() + m.count()
+}
+
+fn leaves(n: int) -> [int] fails Bad | Two {
+    region outer {
+        region inner {
+            s = "{n}"
+            if n == 1 {
+                fail Bad(why: s)
+            }
+            if n == 2 {
+                return [n]
+            }
+            _ = failing(s)? + failing(s)?
+            _ = strnlen(s.bytes(), 1).to(int) + held(n, s.bytes())
+        }
+    }
+    []
+}
+
+fn suspends(n: int) -> int {
+    mut total = 0
+    region first {
+        total += pause("{n}")
+    }
+    region second {
+        total += n + abs(-3).to(int)
+    }
+    total
+}
+
+fn result(xs: borrow [int]) -> [int] = xs
+
+fn raised(s: borrow str) -> int fails Bad {
+    fail Bad(why: s)
+}
+
+fn given(data: borrow [byte]) -> int = strnlen(data, 1).to(int)
+
+fn passed(data: borrow [byte]) -> int = held(1, data)
+
+fn pushed(s: borrow str) -> [str] {
+    mut out = ["a"]
+    out.push(s)
+    out
+}
+
+fn called(s: borrow str, f: fn(int) -> int) -> int = s.count() + f(1)
+
+fn through(s: borrow str) -> int {
+    f: fn(int) -> int = n => n + 1
+    called(s, f) + crypto.sha256("a".bytes()).count()
+}
+
+# Refused once, though compiled for two types.
+fn generic[T: Show](xs: borrow [T]) -> [T] = xs
+
+# A region in a function no call makes a copy of isn't followed.
+fn unused[T: Show](x: T) -> str {
+    region work {
+        s = "{x}"
+        return s
+    }
+}
+
+fn several(xs: borrow [int], s: borrow str, n: int) -> [int] {
+    if n > 1 {
+        print(s)
+        return xs
+    }
+    xs.map(x => x + 1)
+}
+
+fn main() {
+    print(
+        changes(1),
+        leaves(1) catch _e => [0],
+        suspends(1),
+        result([1]),
+        raised("a") catch _e => 1
+    )
+    print(generic([1]), generic(["a"]))
+    print(given("a".bytes()), passed("a".bytes()), pushed("a"), through("b"), several([1], "a", 1))
+}

@@ -16,7 +16,7 @@ This package contains the Fastc-in-Fastc port of the compiler components, organi
   - Conversions the compiler writes: `derive_nodes.fc` → `derive_encode.fc` / `derive_decode.fc` → `derive_direct.fc` → `derive.fc`
   - Whole-program passes: `constant.fc`, `graph.fc`, `unread.fc`, `generic.fc`, `route_clash.fc`, `frame_graph.fc`
   - Passes over the built program, in order: `generic.fc` → `specialize.fc` → `par_lift.fc` → `defunc.fc`, with `captures.fc` (what a function value holds) and `hir_text.fc` (the text that equal functions share, and that the dumps print)
-  - Checks of the finished program: `effects.fc` (what each function may do and wait for), `suspension.fc` (which can sleep, and `sync`), `linear.fc` (each `std.memory` block used up once)
+  - Checks of the finished program: `effects.fc` (what each function may do and wait for), `suspension.fc` (which can sleep, and `sync`), `linear.fc` (each `std.memory` block used up once), `ownership.fc` (who holds each value, and `borrow`) with `own_tree.fc`, `own_flow.fc` and `own_moves.fc`, `chains.fc` and `pipeline.fc` (pipelines that run as one loop), `region.fc` (what would outlive a region)
 - `drivers/` — Differential-testing CLI drivers (`*_dump.fc`, `parse_sexp.fc`, `io.fc`) invoked by `scripts/self-host-*.sh`.
 - `bench/` — Standalone lexer and parser timing harnesses (`lex_bench.fc`, `parse_bench.fc`).
 

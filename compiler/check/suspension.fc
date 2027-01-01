@@ -15,7 +15,7 @@ export fn never() -> int = -2
 fn sleeps() -> int = -1
 
 # C's sleep, the one C function that suspends, or -1.
-fn sleep_of(c: C) -> int {
+export fn sleep_of(c: C) -> int {
     for i in 0..c.externs.count() {
         if c.externs[i].name == "fastc_time_sleep" and not c.externs[i].konst {
             return i

@@ -51,6 +51,9 @@
 - Self-hosting: what each function may do and wait for, `sync`, and each
   `std.memory` block used up once on every path, checked on the finished
   program (ADR 0097 §40).
+- Self-hosting: who holds each value, `borrow`, regions, and what the
+  generated C may leave out: snapshots, counts, arrays and loops
+  (ADR 0097 §41).
 - Self-hosting: `compiler/` is a package of its own, its large modules split
   and its drivers and benchmarks in folders (`compiler/README.md`).
 - Self-hosting SH4f, fifth step: logs and panic holes (ADR 0097 §27).

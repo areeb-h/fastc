@@ -2227,8 +2227,8 @@ is 1,400 lines of Rust.
   when a task is cancelled.
 - Refusals come in the checker's order: handlers alone, then blocks, then
   `sync`. What `borrow` and `region` refuse, which the checker reports
-  with the blocks, is left out of both dumps until those passes are
-  ported, and so are transactions.
+  with the blocks, came with section 41. Transactions are left out of
+  both dumps.
 - `FASTC_FORCE_RESUMABLE` only changes the C made, so it is left for the
   generator.
 - Parity: `self-host-bodies.sh`, 1,612 files (117 skipped), 91,541
@@ -2239,6 +2239,38 @@ is 1,400 lines of Rust.
   added. What survives can't be reached by a finished program: function
   parameters and function values are gone by then, a lambda can't use a
   block, and a chain of calls to `sleep` has no cycle.
+
+### 41. SH5, fifth step: who holds each value, and regions
+
+What the generator may leave out, and the last refusals but those of
+transactions. `own_tree.fc` lays a function out as the paths through it
+and finds each local's last uses; `own_flow.fc` follows where a value may
+go; `ownership.fc` works out every function's summary, callees first, and
+refuses the `borrow` parameters that are more than read (ADR 0067, O1 and
+O2b); `own_moves.fc` says which loops need no snapshot, which last uses
+can be moved and which arrays reused (O2, O3, O4); `chains.fc` and
+`pipeline.fc` which pipelines run as one loop (RI1, ADR 0018); and
+`region.fc` what would outlive a region (O5).
+
+- The dumps print what `fastc explain resources --facts` does for every
+  function compiled, then each parameter's first change and invalidating
+  call, and each use by its statement, its place there and its loop.
+- Rust finds a fact again by a node's address. The port finds it by the
+  node's number, and its checker shares a node between two places now and
+  then (a tuple unpacked into an existing name and a new one). `unshared`
+  in `generic.fc` gives each place its own before the facts are found,
+  and the dump tells of any it missed.
+- Live locals are sets of 64-bit words, as in Rust.
+- Every limit is Rust's: 256 levels, 65,536 uses, 4,096 locals and 64
+  passes over functions that call each other. The parser stops at 128
+  levels, so the first isn't reached from source.
+- Parity: `self-host-bodies.sh`, 1,623 files (117 skipped), 96,857 functions
+  checked (124 skipped), identical bodies, facts and 2,899 diagnostics.
+- The corpus gained `graph/after_{held,chains,region,region_refused}.fc`.
+- Mutations: 173 in the port. What survives was read by hand: it changes
+  nothing a program can show, such as a test another function repeats,
+  a local that can't be assigned, two copies' refusals of one place,
+  which are reported once anyway, or a limit no program here reaches.
 
 ## Consequences
 

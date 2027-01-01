@@ -77,13 +77,13 @@ fn stmt(b: mut B, t: mut Types, id: int) -> int {
             }
             stmt_node(b, SIf, 0, 0, ln, [c, th])
         }
-        # stmt.rs's `Region`: a block, its name kept (`a`, in `strs`). What
-        # may leave it is region.rs's check, on the checked program.
+        # stmt.rs's `Region`: a block, its name kept (`a`, in `strs`), and
+        # where that is, from `b` in module `c`, for region.fc's check.
         Region => {
             named = text(b, n.a, n.b)
             nm = string(b, named)
             body = block(b, t, child(b, id, 0))
-            stmt_node(b, SRegion, nm, 0, ln, [body])
+            mk(b, SRegion, 0, nm, n.a, b.c.module, ln, [body])
         }
         While => {
             c = cond(b, t, child(b, id, 0))

@@ -1,0 +1,174 @@
+# Pipelines: which stages can join one loop, and for which the loop would
+# change what a program can see (chains.fc, pipeline.fc).
+extern "sys/random.h" {
+    fn getrandom(buf: mut [byte], flags: c_uint) -> ssize_t
+}
+
+fn count_all(xs: mut [int]) -> int {
+    xs.push(1)
+    xs.count()
+}
+
+fn twice(x: int) -> int = x * 2
+
+fn ints(xs: [int], n: int) -> [int] {
+    mut log = [0]
+    [
+        xs.filter(x => x > 1).reduce(0, (a, x) => a + x),
+        xs.filter(x => x > -100 and x < 100).map(x => x * 3 - 1).reduce(1, (a, x) => a + x),
+        xs.filter(x => 100 >= x and -5 <= x).map(x => x % 7).reduce(0, (a, x) => a + x),
+        xs.filter(x => 100 > x and -5 < x).map(x => ~x).reduce(0, (a, x) => a + x),
+        xs.filter(x => x == 3 or not (x != 4)).map(x => x + 1).reduce(0, (a, x) => a + x),
+        xs.filter(x => 3 == x and x != 4)
+            .map(x => x + 9223372036854775804)
+            .reduce(0, (a, x) => a + x),
+        xs.filter(x => 3 == x).map(x => x + 9223372036854775805).reduce(0, (a, x) => a + x),
+        xs.filter(x => x >= 0 and x <= 3037000499).map(x => x * x).reduce(0, (a, x) => a + x),
+        xs.filter(x => x >= 0 and x <= 3037000500).map(x => x * x).reduce(0, (a, x) => a + x),
+        xs.filter(x => x < 1 and x > 1).map(x => x & 7).reduce(0, (a, x) => a + x),
+        xs.map(x => x & 7).filter(x => x > 1).reduce(0, (a, x) => a + x),
+        xs.map(x => (x | 1) ^ x).map(_x => 5).reduce(0, (a, x) => a + x),
+        xs.filter(x => true and x > 1).reduce(n, (a, x) => a + x),
+        xs.filter(x => x > 1).reduce(0, (a, x) => x + a),
+        xs.filter(x => x > 1).reduce(0, (a, x) => a + x + 1),
+        xs.filter(x => x > n).reduce(0, (a, x) => a + x),
+        xs.filter(x => x > 1).reduce(0, (a, x) => a - x),
+        xs.filter(x => x > 1).map(x => x - 1).reduce(0, (a, x) => a + x),
+        xs.filter(x => x > 1).map(x => 5 % x).reduce(0, (a, x) => a + x),
+        [1, n].filter(x => x > 1).reduce(0, (a, x) => a + x),
+        xs.filter(x => x > 1).reduce(count_all(log), (a, x) => a & x),
+        xs.filter(x => x > 1).reduce(match n {
+            1 => {
+                log = [5]
+                1
+            }
+            _ => 2
+        }, (a, x) => a & x),
+        xs.filter(x => x > 1).reduce(match n {
+            1 => {
+                mut own = [5]
+                own.push(1)
+                own.count()
+            }
+            _ => 2
+        }, (a, x) => a & x),
+        xs.filter(x => x >= 0).map(x => -2 - x).reduce(0, (a, x) => a + x),
+        xs.filter(x => x >= 0).map(x => ~x - 1).reduce(0, (a, x) => a + x),
+        xs.map(x => x % 8 + 9223372036854775800).reduce(0, (a, x) => a & x),
+        xs.filter(x => x > 50).map(x => x % 8 + 9223372036854775800).reduce(0, (a, x) => a + x),
+        xs.filter(x => x > 50).map(x => x % 8 + 9223372036854775801).reduce(0, (a, x) => a + x),
+        xs.filter(x => x < 4 and x > 2)
+            .map(x => x + 9223372036854775804)
+            .reduce(0, (a, x) => a + x),
+        xs.filter(x => x > -4 and x < -2)
+            .map(x => x - 9223372036854775805)
+            .reduce(0, (a, x) => a + x),
+        xs.filter(x => x > -5 and x < -3)
+            .map(x => x - 9223372036854775805)
+            .reduce(0, (a, x) => a + x),
+        xs.filter(x => x == 3).map(x => x - 9223372036854775807).reduce(0, (a, x) => a + x),
+        ["a"].map(_s => 5).reduce(0, (a, x) => a + x),
+        log.count()
+    ]
+}
+
+fn impure(xs: [int], m: {int: int}, names: [str]) -> [int] {
+    ys = xs
+    [
+        xs.map(x => x - 1).count(),
+        xs.map(x => x * 2).count(),
+        xs.map(x => x // 2).count(),
+        xs.map(x => x % 2).count(),
+        xs.map(x => x << 2).count(),
+        xs.map(x => x >> 2).count(),
+        xs.map(x => -x).count(),
+        xs.map(x => ys[x]).count(),
+        xs.map(x => m[x]).count(),
+        xs.map(x => twice(x)).count(),
+        xs.map(x => [x]).count(),
+        xs.map(x => x.to(byte)).count(),
+        xs.map(x => m.get(x) catch 0).count(),
+        xs.map(x => if x > 1 then x else 2).sum(),
+        xs.map(x => names[0].count() & x).count(),
+        names.map(s => s).count(),
+        names.map(_s => "a").count(),
+        names.map(s => "{s}!").count(),
+        names.map(s => if s == "" then s else "b").count(),
+        names.filter(s => s != "").count(),
+        xs.filter(x => [x] == ys).count(),
+        xs.filter(x => x > 1).map(x => x + 1).count(),
+        xs.filter(x => ys.count() > x).count()
+    ]
+}
+
+# Both orders of a product's lowest bound, a source that isn't of integers,
+# integers of a fixed size, and C writing into what it was lent.
+fn more(xs: [int], names: [str], small: [i32], n: int) -> [int] {
+    mut buf = "abc".bytes()
+    lent = xs.filter(x => x > 1).reduce(match n {
+        1 => {
+            _ = getrandom(buf, 0)
+            1
+        }
+        _ => 2
+    }, (a, x) => a & x)
+    own = xs.filter(x => x > 1).reduce(match n {
+        1 => {
+            mut inner = "abc".bytes()
+            _ = getrandom(inner, 0)
+            inner.count()
+        }
+        _ => 2
+    }, (a, x) => a & x)
+    [
+        lent,
+        own,
+        buf.count(),
+        xs.filter(x => x >= -3 and x <= 5)
+            .map(x => x * (x + 10) - 9223372036854775770)
+            .reduce(0, (a, x) => a | x),
+        xs.filter(x => x >= -3 and x <= 5)
+            .map(x => x * (x + 10) - 9223372036854775770)
+            .reduce(0, (a, x) => a + x),
+        xs.filter(x => x >= -3 and x <= 5)
+            .map(x => (x + 10) * x - 9223372036854775770)
+            .reduce(0, (a, x) => a + x),
+        xs.filter(x => x >= -3 and x <= 5)
+            .map(x => (x + 10) * x - 9223372036854775763)
+            .reduce(0, (a, x) => a + x),
+        names.map(_s => 5).reduce(0, (a, x) => a + x),
+        small.filter(x => x > 1).count(),
+        small.filter(x => x == small[0]).count()
+    ]
+}
+
+fn floats(xs: [float]) -> [float] {
+    some = xs.any(x => x > 1.0)
+    any = xs.map(x => x * 2.0).any(x => x == 1.0)
+    all = xs.filter(x => x != 2.0).all(x => x > 1.0)
+    found = xs.filter(x => x > 2.0).find(x => x != 1.0) catch 0.0
+    halves = xs.map(x => 1 / 2 + x).sum()
+    both = xs.filter(x => x > 1.0).map(x => if x < 2.0 then 1.0 else x).sum()
+    n = xs.filter(x => x <= 1.0).count()
+    handled = xs.count() + match n {
+        1 => {
+            m = xs.filter(x => -x < 1.0).count()
+            m
+        }
+        _ => if some or any or all then 1 else 2
+    }
+    ones = xs.filter(x => x > 1.0).map(_x => 1).sum()
+    print(ones)
+    [
+        xs.filter(x => x > 1.0).sum(),
+        xs.map(x => x / 2.0).sum(),
+        found, halves, both,
+        n.to_float(),
+        handled.to_float()
+    ]
+}
+
+fn main() {
+    print(more([-4, 6], ["a"], [1, 2], 1))
+    print(ints([1, 2, 4], 1), impure([0, 0], {0: 1}, ["a"]), floats([1.0, 2.5]))
+}

@@ -1,0 +1,288 @@
+# Pipelines that run as one loop (ADR 0067, RI1), written in Fastc (ADR
+# 0097): what crates/check/src/ownership/chains.rs does.
+# `xs.filter(f).map(g).sum()` makes no array for a stage that can't fail,
+# allocate, call or change anything, as running it between the other
+# stages' elements changes nothing a program can see.
+
+import check.types.{Types, needs_drop, t_bool, t_float, t_int, t_str, kind, TK}
+import check.hir.{Bodies, HFn, HK, HN, arith_name, builtin_names}
+import check.generic.{Program, is_expr, visited}
+import check.own_flow.{mut_args}
+import check.own_moves.{parts}
+import check.pipeline.{summed}
+import check.state.{C, ck_bytes_mut}
+
+# A terminal over at least one stage: its node, its stages' (`map` and
+# `filter`), first to last, and what it shows as; and why the chain runs a
+# stage at a time, or "".
+export type ChainFact(node: int, line: int, stages: [int], terminal: str, kept: str)
+
+type Chains(c: C, p: Program, t: Types, builtins: [str], out: [ChainFact])
+
+fn kid_at(h: Bodies, n: HN, i: int) -> int = h.kids[n.first + i]
+
+export fn op_name(op: int) -> str = ["map", "filter", "reduce", "any", "all", "find", "sort_by"][op]
+
+# What ends chain `n`, or "".
+fn terminal(k: Chains, n: HN) -> str {
+    if n.kind == XEach and n.a >= 2 and n.a <= 5 {
+        return op_name(n.a)
+    }
+    if n.kind != XBuiltin {
+        return ""
+    }
+    match k.builtins[n.a] {
+        "SumInt" | "SumFloat" => "sum"
+        "ArrCount" => "count"
+        _ => ""
+    }
+}
+
+fn fact(k: Chains, id: int) -> ChainFact? {
+    h = k.p.h
+    n = h.nodes[id]
+    ends = terminal(k, n)
+    if ends == "" {
+        return none
+    }
+    mut stages: [int] = []
+    mut source = kid_at(h, n, 0)
+    while h.nodes[source].kind == XEach and h.nodes[source].a <= 1 and h.nodes[source].b == 0 {
+        s = h.nodes[source]
+        if h.nodes[kid_at(h, s, 1)].count != 2 {
+            return none
+        }
+        stages.push(source)
+        source = kid_at(h, s, 0)
+    }
+    if stages.count() == 0 {
+        return none
+    }
+    mut ordered: [int] = []
+    for i in 0..stages.count() {
+        ordered.push(stages[stages.count() - 1 - i])
+    }
+    ChainFact(
+        node: id,
+        line: 0,
+        stages: ordered,
+        terminal: ends,
+        kept: why_kept(k, n, id, ordered, ends)
+    )
+}
+
+fn why_kept(k: Chains, n: HN, id: int, stages: [int], ends: str) -> str {
+    if ends == "reduce" and n.ty == t_int() and n.b == 1 {
+        if let _ = summed(k.p.h, k.t, id) {
+            return "ADR 0018's integer fusion takes it"
+        }
+    }
+    strict = stages.map(s => impure_stage(k, s, false))
+    first = strict.enumerate().find(x => x.1 != "") catch return ""
+    # One loop keeps the stages' failures in order when only one part can
+    # fail and every element reaches the end. So a single stage whose only
+    # failure is a float comparison meeting NaN can join the loop before
+    # `count()` or a float `sum()`, which visit every element and can't
+    # fail; never before `any`, `all` or `find`, which stop early.
+    if ends == "count" or (ends == "sum" and n.ty == t_float()) {
+        failing = stages.enumerate().filter(x => strict[x.0] != "")
+        if failing.count() == 1 and impure_stage(k, failing[0].1, true) == "" {
+            return ""
+        }
+    }
+    "the {op_name(k.p.h.nodes[stages[first.0]].a)} (step {first.0 + 1}) {first.1}"
+}
+
+# Why stage `id` can't run between the others, or "".
+fn impure_stage(k: Chains, id: int, nan_ok: bool) -> str {
+    h = k.p.h
+    s = h.nodes[id]
+    body = kid_at(h, h.nodes[kid_at(h, s, 1)], 1)
+    why = impure(k, body, nan_ok)
+    if why != "" {
+        return why
+    }
+    if s.a == 0 and needs_drop(k.t, h.nodes[body].ty) and not counted_elsewhere(h, body) {
+        return "makes a value that needs its own count"
+    }
+    ""
+}
+
+# A value read from a binding, or a literal: it needs no count of its own.
+fn counted_elsewhere(h: Bodies, id: int) -> bool {
+    n = h.nodes[id]
+    match n.kind {
+        XLocal | XStr => true
+        XField => counted_elsewhere(h, kid_at(h, n, 0))
+        _ => false
+    }
+}
+
+fn fails(what: str) -> str = "can fail at {what}"
+
+fn calls() -> str = "calls a function"
+
+# Whether evaluating node `id` may fail, panic, allocate, call or change
+# anything, and how, or "". A float comparison panics on NaN; with `nan_ok`
+# that counts as nothing.
+fn impure(k: Chains, id: int, nan_ok: bool) -> str {
+    n = k.p.h.nodes[id]
+    match n.kind {
+        XInt | XDecimal | XFloat | XBool | XStr | XLocal => ""
+        XField | XNot | XFloatNeg | XBitNot | XAnd | XOr | XIfElse => parts_impure(k, n, nan_ok)
+        XCmp => {
+            of = k.p.h.nodes[kid_at(k.p.h, n, 0)].ty
+            if n.a >= 2 and of == t_float() and not nan_ok {
+                return fails("a float comparison")
+            }
+            scalar = of == t_int() or of == t_float() or of == t_bool() or of == t_str() or kind(
+                k.t, of
+            ) == KFixed
+            if scalar then parts_impure(k, n, nan_ok) else calls()
+        }
+        XArith => match arith_name(n.a) {
+            "IntAdd" => fails("+")
+            "IntSub" => fails("-")
+            "IntMul" => fails("*")
+            "IntDivFloat" => fails("/")
+            "IntDiv" => fails("//")
+            "IntMod" => fails("%")
+            "Shl" => fails("<<")
+            "Shr" => fails(">>")
+            _ => parts_impure(k, n, nan_ok)
+        }
+        XIntNeg => fails("-")
+        XIndex => fails("an index")
+        XKey => fails("a key lookup")
+        XTry => fails("`?`")
+        XBuiltin => match k.builtins[n.a] {
+            "Panic" => fails("`panic`")
+            "ArrCount" => parts_impure(k, n, nan_ok)
+            "IntTo" => fails("a conversion")
+            _ => "builds a value or runs a loop"
+        }
+        XCall | XExternCall | XInline => calls()
+        XInterp | XArray | XMap | XTuple | XRecord | XVariant | XEach | XPush => "builds a value or runs a loop"
+        XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes => "builds a value or runs a loop"
+        XLogWrite | XApiDoc => "builds a value or runs a loop"
+        _ => "has a form RI1 doesn't prove pure (a match, `catch` or optional)"
+    }
+}
+
+fn parts_impure(k: Chains, n: HN, nan_ok: bool) -> str {
+    for i in 0..n.count {
+        why = impure(k, kid_at(k.p.h, n, i), nan_ok)
+        if why != "" {
+            return why
+        }
+    }
+    ""
+}
+
+# Whether evaluating node `e` may change a variable that was there before
+# it: by a `mut` argument, a method that changes its place, C writing into
+# a `mut [byte]` it was lent, or an assignment in a block it holds.
+fn changes_state(k: Chains, e: int) -> bool {
+    h = k.p.h
+    all = visited(h, e)
+    mut own: {int: bool} = {}
+    for x in all {
+        n = h.nodes[x]
+        match n.kind {
+            SLet | SIfLet | SForRange | SForArray => {
+                own[n.a] = true
+            }
+            XInline => {
+                for i in 0..n.count - 1 {
+                    own[h.nodes[kid_at(h, n, i)].a] = true
+                }
+            }
+            _ => {}
+        }
+    }
+    all.any(x => changes(k, h.nodes[x], own))
+}
+
+fn changes(k: Chains, n: HN, own: {int: bool}) -> bool {
+    h = k.p.h
+    match n.kind {
+        XCall => mut_args(k.p, n).count() > 0
+        XExternCall => {
+            params = k.c.externs[n.a].params
+            for i in 0..n.count.min(params.count()) {
+                arg = h.nodes[kid_at(h, n, i)]
+                if params[i].kind == ck_bytes_mut() and not (arg.kind == XLocal and arg.a in own) {
+                    return true
+                }
+            }
+            false
+        }
+        XPush | XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes | SPlaceSet | SPlaceCompound => {
+            not h.nodes[kid_at(h, n, 0)].a in own
+        }
+        SAssign | SCompound => not n.a in own
+        _ => false
+    }
+}
+
+# Every chain in `f`, in program order: those in each statement's own
+# expressions, at its line, then those in the statements nested in it.
+export fn chain_facts(c: C, p: Program, t: Types, f: HFn) -> [ChainFact] {
+    mut k = Chains(c: c, p: p, t: t, builtins: builtin_names(), out: [])
+    block(k, f.body)
+    mut out = k.out
+    for i in 0..out.count() {
+        n = p.h.nodes[out[i].node]
+        if out[i].kept == "" and out[i].terminal == "reduce" and n.b == 1 and changes_state(
+            k,
+            kid_at(p.h, n, 1)
+        ) {
+            out[i].kept = "the reduce's starting value changes a variable, so the chain runs first"
+        }
+    }
+    out
+}
+
+fn block(k: mut Chains, id: int) {
+    n = k.p.h.nodes[id]
+    for i in 0..n.count {
+        stmt(k, kid_at(k.p.h, n, i))
+    }
+}
+
+fn stmt(k: mut Chains, id: int) {
+    n = k.p.h.nodes[id]
+    if n.kind == SSeq {
+        block(k, id)
+        return
+    }
+    (own, blocks) = parts(k.p.h, n)
+    for e in own {
+        expr(k, e, n.line)
+    }
+    for b in blocks {
+        block(k, b)
+    }
+}
+
+# Statements inside an expression (a handler's block) claim the chains
+# before them; the rest are the statement's own.
+fn expr(k: mut Chains, e: int, line: int) {
+    mut from = k.out.count()
+    for x in visited(k.p.h, e) {
+        n = k.p.h.nodes[x]
+        if is_expr(n.kind) {
+            if let found = fact(k, x) {
+                k.out.push(found)
+            }
+        } else {
+            for i in from..k.out.count() {
+                k.out[i].line = n.line
+            }
+            from = k.out.count()
+        }
+    }
+    for i in from..k.out.count() {
+        k.out[i].line = line
+    }
+}

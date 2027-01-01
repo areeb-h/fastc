@@ -537,7 +537,7 @@ fn wrapped(i: int, v: int) -> int {
 }
 
 # `a op b` for `+`, `-` and `*` on ints, or none when it overflows.
-fn sum(op: int, a: int, b: int) -> int? {
+export fn sum(op: int, a: int, b: int) -> int? {
     if op == 0 {
         r = a.wrapping_add(b)
         return if ((a ^ r) & (b ^ r)) < 0 then none else r

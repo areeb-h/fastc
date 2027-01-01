@@ -1,0 +1,235 @@
+# Regions (ADR 0067 O5), written in Fastc (ADR 0097): what
+# crates/check/src/region.rs does. A `region` frees every value made in it
+# when it ends, so every way such a value could outlive it is refused
+# where it happens; `.copy()` is the one way out. A fallible block in a
+# region (a `transaction`) isn't followed, as the port doesn't have it yet.
+
+import check.types.{TK, Types, kid, kids, kind, needs_drop}
+import check.hir.{HFn, HK, HN, builtin}
+import check.generic.{Program, is_expr, visited}
+import check.specialize.{is_generic}
+import check.captures.{Refusal, Site}
+import check.effects.{execution_effects}
+import check.suspension.{seeds}
+import check.linear.{shown_name}
+import check.own_flow.{mut_args}
+import check.ownership.{Facts}
+
+# The check of one region in function `f`. `inner` is the locals its body
+# declares, and `found` each refusal's key, message and help.
+type Check(
+    p: Program,
+    t: Types,
+    f: HFn,
+    facts: [Facts?],
+    suspends: [bool],
+    copies: int,
+    region: str,
+    inner: {int: bool},
+    found: [(str, str, str)]
+)
+
+fn kid_at(p: Program, n: HN, i: int) -> int = p.h.kids[n.first + i]
+
+# What the regions of the program are refused for, `reasons` being why each
+# function suspends. A value that leaves several nested regions is told
+# once, for the innermost, which comes first.
+export fn region_refusals(p: Program, t: Types, facts: [Facts?], reasons: [int]) -> [Refusal] {
+    mut out: [Refusal] = []
+    mut told: {str: bool} = {}
+    if not p.h.nodes.any(n => n.kind == SRegion) {
+        return out
+    }
+    suspends = execution_effects(p, seeds(reasons)).map(w => w.suspends)
+    for i in 0..p.fns.count() {
+        if p.fns[i].stub or is_generic(t, p.fns[i]) {
+            continue
+        }
+        for x in visited(p.h, p.fns[i].f.body) {
+            n = p.h.nodes[x]
+            if n.kind != SRegion {
+                continue
+            }
+            nm = p.h.strs[n.a]
+            body = visited(p.h, kid_at(p, n, 0))
+            mut k = Check(
+                p: p, t: t, f: p.fns[i].f, facts: facts, suspends: suspends, copies: builtin("Copy"), region: nm, inner: declared(
+                    p, body
+                ), found: []
+            )
+            if suspends[i] {
+                k.found.push((
+                    "{i} suspends", "region `{nm}` is in `{shown_name(p, i)}`, which may suspend; a region can't be in such a function yet", "move the region's work into a function that doesn't suspend"
+                ))
+            }
+            follow(k, body)
+            for (key, message, help) in k.found {
+                if not key in told {
+                    told[key] = true
+                    out.push(Refusal(
+                        site: Site(
+                            start: n.b,
+                            end: n.b + nm.byte_count(),
+                            module: n.c
+                        ), message: message, help: help
+                    ))
+                }
+            }
+        }
+    }
+    out
+}
+
+# The locals the nodes of a region's body declare.
+fn declared(p: Program, body: [int]) -> {int: bool} {
+    mut out: {int: bool} = {}
+    for x in body {
+        n = p.h.nodes[x]
+        if n.kind == SLet or n.kind == SIfLet or n.kind == SForRange or n.kind == SForArray {
+            out[n.a] = true
+        }
+    }
+    out
+}
+
+# Expressions come before the statement holding them, so what is found in
+# them waits for its line.
+fn follow(k: mut Check, body: [int]) {
+    mut pending: [int] = []
+    for x in body {
+        n = k.p.h.nodes[x]
+        if is_expr(n.kind) {
+            pending.push(x)
+            continue
+        }
+        for e in pending {
+            expr(k, k.p.h.nodes[e], n.line)
+        }
+        pending = []
+        stmt(k, n)
+    }
+}
+
+fn refuse(k: mut Check, line: int, what: str, message: str, help: str) {
+    k.found.push(("{line} {what}", message, help))
+}
+
+# Whether `local` is from outside the region and holds references.
+fn older(
+    k: Check,
+    local: int
+) -> bool = not local in k.inner and needs_drop(k.t, k.f.locals[local].ty)
+
+fn changed(k: mut Check, line: int, local: int, what: str) {
+    nm = k.f.locals[local].name
+    region = k.region
+    refuse(
+        k, line, "{what} {local}", "`{nm}` is older than region `{region}` and is changed at line {line}: its new {what} would be freed with the region", "build the value inside the region and assign a copy: `x = value.copy()`"
+    )
+}
+
+fn stmt(k: mut Check, n: HN) {
+    match n.kind {
+        SAssign | SCompound => {
+            copied = n.kind == SAssign and is_copy(k, kid_at(k.p, n, 0))
+            if not copied and older(k, n.a) {
+                changed(k, n.line, n.a, "value")
+            }
+        }
+        SPlaceSet | SPlaceCompound => {
+            place = k.p.h.nodes[kid_at(k.p, n, 0)]
+            steps = k.p.h.kids[place.first..place.first + place.count]
+            held = needs_drop(k.t, k.p.h.nodes[kid_at(k.p, n, 1)].ty)
+            if older(k, place.a) and (held or steps.any(x => k.p.h.nodes[x].kind != StepField)) {
+                changed(k, n.line, place.a, "storage")
+            }
+        }
+        SReturn | SRaise => {
+            if n.count == 0 or not needs_drop(k.t, k.p.h.nodes[kid_at(k.p, n, 0)].ty) {
+                return
+            }
+            region = k.region
+            if n.kind == SRaise {
+                refuse(
+                    k, n.line, "raised", "the error raised at line {n.line} would be freed with region `{region}`", "catch the error inside the region"
+                )
+            } else if not is_copy(k, kid_at(k.p, n, 0)) {
+                refuse(
+                    k, n.line, "returned", "the value returned at line {n.line} would be freed with region `{region}`", "return a copy, `value.copy()`, or a value that needs no freeing"
+                )
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_copy(
+    k: Check,
+    id: int
+) -> bool = k.p.h.nodes[id].kind == XBuiltin and k.p.h.nodes[id].a == k.copies
+
+# Whether `i` of `n`'s arguments holds references.
+fn holds(k: Check, n: HN, i: int) -> bool = needs_drop(k.t, k.p.h.nodes[kid_at(k.p, n, i)].ty)
+
+fn expr(k: mut Check, n: HN, line: int) {
+    region = k.region
+    match n.kind {
+        XPush | XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes => {
+            local = k.p.h.nodes[kid_at(k.p, n, 0)].a
+            if older(k, local) {
+                changed(k, line, local, "storage")
+            }
+        }
+        XTry => {
+            ty = k.p.h.nodes[kid_at(k.p, n, 0)].ty
+            if kind(k.t, ty) == KFail and kids(k.t, ty)[1..].any(e => needs_drop(k.t, e)) {
+                refuse(
+                    k, line, "passed on", "the error `?` passes on at line {line} would be freed with region `{region}`", "catch the error inside the region: `f() catch …`"
+                )
+            }
+        }
+        XExternCall => {
+            for i in 0..n.count {
+                if holds(k, n, i) {
+                    refuse(
+                        k, line, "C", "a value passed to C at line {line} may outlive region `{region}`: C may keep it", "call C outside the region"
+                    )
+                }
+            }
+        }
+        XCall => call(k, n, line)
+        _ => {}
+    }
+}
+
+fn call(k: mut Check, n: HN, line: int) {
+    region = k.region
+    callee = k.p.fns[n.a].f
+    nm = shown_name(k.p, n.a)
+    # A `mut` parameter changes the caller's variable. A specialized copy
+    # reads what its lambda captured by reference too, through a parameter
+    # it can't change.
+    for (i, local) in mut_args(k.p, n) {
+        if callee.locals[callee.params[i]].mutable and older(k, local) {
+            changed(k, line, local, "storage")
+        }
+    }
+    if k.suspends[n.a] {
+        refuse(
+            k, line, "suspends {nm}", "the call to `{nm}` at line {line} may suspend, and another task would allocate in region `{region}`", "move the call outside the region"
+        )
+    }
+    keeps = match k.facts[n.a] {
+        none => callee.params.map(_x => true)
+        known => known.params.map(x => x.kept)
+    }
+    mut kept = false
+    for i in 0..n.count {
+        kept = kept or (holds(k, n, i) and keeps[i])
+    }
+    if kept {
+        refuse(
+            k, line, "kept by {nm}", "a value passed at line {line} to `{nm}`, which keeps it, may outlive region `{region}`", "call it outside the region"
+        )
+    }
+}

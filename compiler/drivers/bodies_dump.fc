@@ -30,7 +30,7 @@ import check.types.{Types, dump}
 import check.state.{C, Collected, FnDef, err}
 import check.slice.{Names, file_skip, names_of, fn_skip, is_plain, inferred, load_graph, graph_skip, std_sources}
 import check.route_clash.{check_route_tables}
-import check.generic.{Fun, Program, build, program_of}
+import check.generic.{Fun, Program, build, program_of, unshared, visited}
 import check.specialize.{is_generic, specialized}
 import check.par_lift.{par_lifted}
 import check.defunc.{defunctionalized}
@@ -38,6 +38,8 @@ import check.captures.{Refusal}
 import check.effects.{builtin_effects, effects_of, execution_effects, function_effects, handler_refusal, handler_violations}
 import check.suspension.{contract_help, lowering, never, seeds}
 import check.linear.{BlockFacts, linear_refusals}
+import check.ownership.{Facts, analyzed, borrow_refusals, facts_text}
+import check.region.{region_refusals}
 import check.hir_text.{fn_text}
 import check.graph.{Scopes, collected, collected_graph}
 import check.bodies.{check_bodies, check_graph_bodies, checked}
@@ -117,10 +119,18 @@ fn copies(c: mut C, h: Bodies, t: mut Types, col: Collected, first: int, out: mu
         if refuse(c, refused) {
             return
         }
+        unshared(p)
         reasons = lowering(c, p)
         (refusals, blocks) = linear_refusals(p, t)
-        facts(p, t, reasons, blocks, out)
-        last_refusals(c, p, col, first, reasons, refusals)
+        held = analyzed(c, p, t)
+        facts(p, t, reasons, blocks, held, out)
+        last_refusals(
+            c, p, col, first, reasons, [
+                borrow_refusals(p, held),
+                region_refusals(p, t, held, reasons),
+                refusals
+            ].flatten()
+        )
     }
 }
 
@@ -172,9 +182,36 @@ fn listed(ids: {int: bool}) -> str {
     all.map(x => "{x}").join(",")
 }
 
+# Who holds the values of function `i`: what `explain resources --facts`
+# shows, then each parameter's first change and invalidating call, and each
+# use by its statement, its place there and its innermost loop.
+fn owned(p: Program, t: Types, known: Facts, i: int, out: mut [str]) {
+    facts_text(p, t, known, i, out)
+    params = known.evidence.map(e => "{line_or(e.changed)}/{line_or(e.invalidated)}").join(" ")
+    uses = known.uses.map(u => "{u.local}:{u.stmt}.{u.nth}:{line_or(u.loop)}{if u.last then "!" else ""}{if u.node < 0 then "@" else ""}")
+    out.push("  params {params} uses {uses.join(" ")}")
+}
+
+fn line_or(n: int) -> str = if n < 0 then "-" else "{n}"
+
+# The nodes of function `i` that stand in two places of its body: none,
+# after `unshared`. Rust's tree has no such thing to print.
+fn in_two_places(p: Program, i: int) -> [int] {
+    mut all = visited(p.h, p.fns[i].f.body)
+    all.sort()
+    all.enumerate().filter(x => x.0 > 0 and all[x.0 - 1] == x.1).map(x => x.1)
+}
+
 # What the passes over the finished program find out about each function
 # compiled.
-fn facts(p: Program, t: Types, reasons: [int], blocks: [BlockFacts?], out: mut [str]) {
+fn facts(
+    p: Program,
+    t: Types,
+    reasons: [int],
+    blocks: [BlockFacts?],
+    held: [Facts?],
+    out: mut [str]
+) {
     all = function_effects(p)
     waits = execution_effects(p, seeds(reasons))
     of = builtin_effects()
@@ -191,6 +228,12 @@ fn facts(p: Program, t: Types, reasons: [int], blocks: [BlockFacts?], out: mut [
             f.allocates, f.fails, f.writes_out, f.unknown, f.may_not_return, w.suspends, w.blocks
         ])
         out.push("does {i} {mine} {its} r{listed(own.reads)} w{listed(own.writes)} d{listed(own.defines)}{why}")
+        for x in in_two_places(p, i) {
+            out.push("  node {x} is in two places")
+        }
+        if let known = held[i] {
+            owned(p, t, known, i, out)
+        }
         if let b = blocks[i] {
             for (line, local, how) in b.events {
                 out.push("  block {local} {how} at {line}")

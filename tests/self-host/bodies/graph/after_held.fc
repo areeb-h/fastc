@@ -1,0 +1,314 @@
+# Who holds each value, where a use is a local's last and what a loop, a
+# call or a statement may change (own_tree.fc, own_flow.fc, own_moves.fc),
+# in ways no other case reaches.
+import std.crypto
+
+type Bad(why: str)
+
+type Row(cells: [int], name: str)
+
+type Shape = Dot | Named(name: str, at: [int]) | Pair(a: [int], b: [int])
+
+fn bump(log: mut [str]) -> int {
+    log.push("x")
+    log.count()
+}
+
+fn failing(s: str) -> int fails Bad {
+    if s == "" {
+        fail Bad(why: s)
+    }
+    s.count()
+}
+
+# Blocks inside blocks inside one expression: the array is still read by the
+# outermost statement.
+fn nested(n: int) -> int {
+    xs = [n, 2].map(x => x + 1)
+    first(xs, match n {
+        1 => {
+            inner = first([n], match n {
+                1 => {
+                    zs = [n]
+                    print(zs)
+                    ys = xs
+                    ys.count()
+                }
+                _ => 2
+            })
+            inner + 1
+        }
+        _ => 3
+    })
+}
+
+# The same, read by the statement in between.
+fn between(n: int) -> int {
+    xs = [n, 2].map(x => x + 1)
+    first([n], match n {
+        1 => {
+            zs = [n]
+            print(zs)
+            inner = first(xs, match n {
+                1 => {
+                    print(n)
+                    ys = xs
+                    ys.count()
+                }
+                _ => 2
+            })
+            inner + 1
+        }
+        _ => 3
+    })
+}
+
+fn first(xs: [int], at: int) -> int = xs[at % xs.count()]
+
+# The right side of `and` may not run, so what it writes may not be.
+fn second_side(n: int) -> [int] {
+    mut ys = [n].map(x => x + 1)
+    print(ys)
+    ok = n > 1 and match n {
+        2 => {
+            ys = [n]
+            true
+        }
+        _ => {
+            ys = [n, n]
+            false
+        }
+    }
+    print(ok)
+    ys
+}
+
+fn either_way(n: int) -> [int] {
+    mut ys = [n].map(x => x + 1)
+    print(ys)
+    k = if n > 1 then match n {
+        _ => {
+            ys = [n]
+            1
+        }
+    } else 2
+    print(k)
+    ys
+}
+
+fn places(n: int) -> [[int]] {
+    mut rows = [[n], [n]]
+    s = "ab{n}"
+    t = "cd{n}"
+    rows[s.count() % 2].push(t.count())
+    rows[t.count() % 2][0] = s.count()
+    rows
+}
+
+# What an index, a guard and a condition change counts too.
+fn in_index(n: int) -> int {
+    mut log = ["a"]
+    mut other = ["b"]
+    mut third = ["c"]
+    xs = [n, n, n, n]
+    a = xs[bump(log)]
+    b = match n {
+        1 if bump(other) > 1 => 2
+        _ => 3
+    }
+    c = {"k": 1, "x": 2}.get("x{bump(third)}") catch 0
+    a + b + c + log.count() + other.count() + third.count()
+}
+
+fn caught(s: str) -> str {
+    mut kept = ""
+    n = failing(s) catch e {
+        kept = e.why
+        0
+    }
+    m = failing("{s}{n}") catch e => e.why.count()
+    "{kept}{m}"
+}
+
+fn error_of(s: str) -> str {
+    found = text_or(s) catch e => e.why
+    found
+}
+
+fn text_or(s: str) -> str fails Bad {
+    if s == "" {
+        fail Bad(why: s)
+    }
+    s
+}
+
+fn split(shape: Shape) -> [int] = match shape {
+    Dot => []
+    Named(_, at) if at.count() > 1 => at
+    Named(at:, name:) => [at.count(), name.count()]
+    Pair(a, b) => [a, b].flatten()
+}
+
+# Loops that keep their snapshot, each for another reason, and some that
+# need none.
+fn loops(row: Row, n: int) -> int {
+    mut own = row
+    mut total = 0
+    for c in own.cells {
+        total += c
+    }
+    for c in own.cells {
+        own.name = "{c}"
+    }
+    mut xs = [n, 2, 3]
+    for x in xs {
+        if x == 2 {
+            xs.push(4)
+        }
+        xs[0] = x
+    }
+    for x in xs {
+        total += failing("") catch _ {
+            xs = [x]
+            1
+        }
+    }
+    for x in xs {
+        total += grown(xs) + x
+    }
+    for x in xs {
+        total += first(xs, x)
+    }
+    for (i, x) in xs.enumerate() {
+        total += i * x
+    }
+    for x in [n, n] {
+        total += x
+    }
+    for x in xs {
+        for y in xs {
+            total += x * y
+        }
+        if let z = xs.find(it > x) {
+            total += z
+        }
+    }
+    for x in xs {
+        xs[first(xs, x) % 2] = if x > 1 then grown(xs) else 1
+    }
+    mut ys = [0, 0]
+    for x in xs {
+        ys[grown(xs) % 2] = x
+    }
+    for x in xs {
+        ys[x % 2] += grown(xs) + hashed(x)
+    }
+    for x in xs {
+        ys[x % 2] += hashed(x) + grown(xs)
+    }
+    for x in xs {
+        ys[grown(xs) % 2] = hashed(x)
+    }
+    total += ys.sum()
+    while total < 0 {
+        total += 1
+        xs = []
+    }
+    total
+}
+
+# The tuple is read once for each name, by a node of its own each time.
+fn unpacked(n: int) -> [str] {
+    mut names = ["a"]
+    (names, more) = two(n)
+    print(names, more)
+    more
+}
+
+fn two(n: int) -> ([str], [str]) = (["{n}"], ["b"])
+
+# Given to C, which may release what it can reach.
+fn hashed(n: int) -> int = crypto.sha256("{n}".bytes()).count()
+
+fn grown(xs: mut [int]) -> int {
+    xs.push(1)
+    xs.count()
+}
+
+# Last uses that can hand their count on, and some that can't.
+fn handed_on(n: int, given: [str]) -> [[str]] {
+    a = ["{n}"]
+    mut out = [a]
+    b = ["b"]
+    for _ in 0..n {
+        out.push(b)
+    }
+    for i in 0..n {
+        c = ["c{i}"]
+        out.push(c)
+    }
+    d = ["d"]
+    out.append([d, d])
+    out.push(given)
+    e = {"k": ["v"]}
+    print(e.count())
+    f = e
+    if let g = f.get("k") {
+        out.push(g)
+    }
+    row = Row(cells: [1], name: "r")
+    again = row
+    out.push([again.name])
+    twice = ["t"]
+    for p in twice {
+        print(p)
+    }
+    for p in twice {
+        print(p)
+    }
+    out.push(twice)
+    mut h = ["h"]
+    _ = bump(h)
+    out
+}
+
+fn reused(n: int, given: [int]) -> [int] {
+    mut xs = [n, 2]
+    xs = xs.map(x => x + 1)
+    ys = xs.filter(x => x > 1)
+    zs = ys.map(y => y * ys.count())
+    texts = zs.map(z => "{z}")
+    words = texts.map(t => "{t}!")
+    print(words)
+    halves = zs.map(z => z / 2)
+    print(halves)
+    from = given.map(g => g + 1)
+    mut total = [0]
+    for part in [from, zs] {
+        total = part.map(p => p + 1)
+        total = total.filter(it > 0)
+    }
+    print(zs)
+    total.map(t => t - 1)
+}
+
+fn nothing_given() -> [int] {
+    xs = [1, 2]
+    return xs.map(x => x + 1)
+}
+
+fn main() {
+    print(nothing_given(), unpacked(1))
+    print(
+        between(1),
+        nested(1),
+        nested(2),
+        second_side(1),
+        second_side(2),
+        either_way(1),
+        either_way(2)
+    )
+    print(places(1), in_index(1), caught(""), caught("x"), error_of(""), error_of("y"))
+    print(split(Dot), split(Named("a", [1])), split(Named("a", [1, 2])), split(Pair([1], [2])))
+    print(loops(Row(cells: [1, 2], name: "n"), 1), handed_on(2, ["g"]), reused(1, [1]))
+}
