@@ -159,7 +159,7 @@ first step, section 23; `builtin` marks with its second, section 24).
 - `crates/check/examples/decls_dump.rs` prints `fastc_check::selfhost`'s
   declarations: the type table, each signature, the overload groups and
   the diagnostics sorted as `check_source` sorts them.
-  `compiler/decls_dump.fc` prints the port's.
+  `compiler/drivers/decls_dump.fc` prints the port's.
 - `scripts/self-host-decls.sh` compares them on every `.fc` file plus
   `tests/self-host/decls/` (14 files: names, drops, fields, types
   holding themselves, map keys, generic types, unknown types, widths,
@@ -1121,7 +1121,7 @@ groups with each module's scopes switched in. `check.decls` gained the
 graph entry of its type collector (`type_table`, shared with the single
 file's `collect_types`), qualified type names (`colors.Paint`) and
 per-module diagnostics, deduplicated per module as Rust's `err` does.
-`compiler/decls_dump.fc` loads a file with an import or an export as the
+`compiler/drivers/decls_dump.fc` loads a file with an import or an export as the
 CLI does (`slice.fc`'s `load_graph`, from the entry's folder with the
 CLI's limits) and prints it as section 19 says; it reads the std sources
 from the files given after `--std`, which `self-host-decls.sh` passes
@@ -2128,6 +2128,11 @@ too large in a copy, and nothing (unit) kept by one (unit_args.rs).
   exactly 1,000 copies, a million parts of type arguments, the ceiling on
   counting slots met in a copy, a copy's arguments held in one another,
   and nothing kept only by a function type or by a `Block`.
+
+`compiler/` became a package with its own `fastc.toml` on 2026-12-31, its
+large modules split. The dumps load a file from the folder of the nearest
+`fastc.toml` now, so the port's modules are checked on their own too: at
+1,577 files (117 skipped), 79,043 functions are checked at parity.
 
 ## Consequences
 

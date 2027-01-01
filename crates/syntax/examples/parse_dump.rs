@@ -17,7 +17,7 @@
 //! per fragment, `%% index kind`, one line with the tree as an
 //! S-expression (`ERR` when parsing failed), then one line per
 //! diagnostic, `(diag start end "message" "help")`, sorted by start.
-//! `compiler/parse_dump.fc` prints the same for the parser written in
+//! `compiler/drivers/parse_dump.fc` prints the same for the parser written in
 //! Fastc; `scripts/self-host-parser.sh` compares the two. `assert` is
 //! printed as the Rust parser rewrites it (an `if` that panics).
 //!
@@ -941,7 +941,7 @@ fn main() {
         return;
     }
     if args.first().map(String::as_str) == Some("--bench") {
-        // Parsing alone, as compiler/parse_bench.fc does: every fragment of
+        // Parsing alone, as compiler/bench/parse_bench.fc does: every fragment of
         // FILE, N passes, no dump; prints the fragments that parsed.
         let passes: usize = args.get(1).and_then(|n| n.parse().ok()).expect("usage: parse_dump --bench N FILE");
         let file = std::fs::read_to_string(&args[2]).expect("fragments must be UTF-8");

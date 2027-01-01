@@ -1,4 +1,4 @@
-//! Canonical output matching compiler/frame_graph_dump.fc.
+//! Canonical output matching compiler/drivers/frame_graph_dump.fc.
 use fastc_emit_c::finite_frame_order;
 
 fn dump(order: &[usize], bounds: &[i64]) {

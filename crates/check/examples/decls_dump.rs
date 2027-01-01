@@ -1,5 +1,5 @@
 //! Self-hosting reference dump for the checker's declarations (ADR 0097,
-//! SH4a), in the form `compiler/decls_dump.fc` prints for the port
+//! SH4a), in the form `compiler/drivers/decls_dump.fc` prints for the port
 //! written in Fastc. `scripts/self-host-decls.sh` compares the two. Not
 //! a public command.
 //!

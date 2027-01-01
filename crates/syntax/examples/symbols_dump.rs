@@ -1,5 +1,5 @@
 //! Self-hosting reference dump for declaration-level name resolution
-//! (ADR 0091, SH3c), in the form `compiler/symbols_dump.fc` prints for
+//! (ADR 0091, SH3c), in the form `compiler/drivers/symbols_dump.fc` prints for
 //! the port written in Fastc. `scripts/self-host-symbols.sh` compares the
 //! two. Not a public command.
 //!

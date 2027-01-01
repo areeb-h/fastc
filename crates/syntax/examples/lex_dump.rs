@@ -1,6 +1,6 @@
 //! Self-hosting reference dump (ADR 0071, SH1): reads UTF-8 source on stdin
 //! and prints the Rust lexer's tokens and diagnostics in the canonical text
-//! form `compiler/lex_dump.fc` prints for the lexer written in Fastc.
+//! form `compiler/drivers/lex_dump.fc` prints for the lexer written in Fastc.
 //! `scripts/self-host-lexer.sh` compares the two. Not a public command.
 //!
 //! One line per token: `start end Kind payload`. A float's payload is its

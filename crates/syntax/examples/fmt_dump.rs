@@ -1,6 +1,6 @@
 //! Self-hosting reference dump for the formatter (ADR 0091, SH3b): for
 //! each file named, the Rust formatter's output on the file and on four
-//! variants of it, in the form `compiler/fmt_dump.fc` prints for the port
+//! variants of it, in the form `compiler/drivers/fmt_dump.fc` prints for the port
 //! written in Fastc. `scripts/self-host-fmt.sh` compares the two. Not a
 //! public command.
 //!

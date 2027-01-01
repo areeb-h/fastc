@@ -174,7 +174,7 @@ plus this branch; informal):
 - `fastc check compiler/check/bodies.fc`: 27 ms, 15.8 MB peak memory.
 - The compiler binary: 9.41 MB stripped (57.7 MB with the debug
   information the release profile keeps).
-- The front-end port as a program: `compiler/bodies_dump.fc` is checked
+- The front-end port as a program: `compiler/drivers/bodies_dump.fc` is checked
   in 175 ms, generates 69,116 lines of C and builds cold in 9.7 s.
 
 The coordinator quoted 0.79 s cold, 43 ms warm and 9.27 MB, measured

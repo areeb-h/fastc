@@ -38,6 +38,8 @@
 - Self-hosting: clashes in route tables, the first pass after the bodies
   (ADR 0097 §36).
 - Self-hosting: copies of generic functions and types (ADR 0097 §37).
+- Self-hosting: `compiler/` is a package of its own, its large modules split
+  and its drivers and benchmarks in folders (`compiler/README.md`).
 - Self-hosting SH4f, fifth step: logs and panic holes (ADR 0097 §27).
   The checker port now checks std.log's calls (the message and its
   fields, `event:`, the `Log` constraint along each field path, one set

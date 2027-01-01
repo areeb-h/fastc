@@ -67,7 +67,7 @@ is copied per call or per node.
 - `crates/syntax/examples/parse_dump.rs` prints the Rust tree and the
   diagnostics as one canonical S-expression text, node kinds and fields
   in `ast.rs`'s order, spans as byte offsets, a float as its source text
-  without `_`. `compiler/parse_dump.fc` prints the Fastc tree the same
+  without `_`. `compiler/drivers/parse_dump.fc` prints the Fastc tree the same
   way.
 - `scripts/self-host-parser.sh` compares the two on every `.fc` file in
   the repository plus a malformed corpus in `tests/self-host/parser/`,
@@ -122,7 +122,7 @@ type and pattern in the repository's Fastc files, and
 `tests/self-host/parser/errors.frag` adds 110 hand-written edge and
 malformed ones. Both parsers print each fragment's tree as an
 S-expression with spans, then its diagnostics
-(`crates/syntax/examples/parse_dump.rs`, `compiler/parse_dump.fc`); the
+(`crates/syntax/examples/parse_dump.rs`, `compiler/drivers/parse_dump.fc`); the
 hidden `fastc_syntax::parse_fragment` is the Rust entry point. A `match`
 with a block arm needed statements (SH2b): until section 8 both sides
 printed `UNSUPPORTED` and skipped its diagnostics.
@@ -191,7 +191,7 @@ also extracts every function and test body, and
 statement error and recovery path, the nesting budget reached inside
 statements, `assert` forms, block arms). The Rust parser turns `assert`
 into an `if` that panics; the Fastc tree keeps an `Assert` node, and
-`compiler/parse_dump.fc` prints the Rust form from it, so the trees are
+`compiler/drivers/parse_dump.fc` prints the Rust form from it, so the trees are
 compared as Rust builds them. On 2026-12-14 the gate stage compared
 13,108 fragments (979 blocks), 175 diagnostics, identical output.
 

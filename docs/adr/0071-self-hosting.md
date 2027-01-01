@@ -89,8 +89,8 @@ so no scanner returns a record. `kind_name` gives the names the Rust
 enums print (`Kw fn`, `Sym LParen`) for the dump only.
 
 - `crates/syntax/examples/lex_dump.rs` prints the Rust lexer's tokens
-  and diagnostics in a canonical text form; `compiler/lex_dump.fc`
-  prints the Fastc lexer's in the same form, and `compiler/lex_bench.fc`
+  and diagnostics in a canonical text form; `compiler/drivers/lex_dump.fc`
+  prints the Fastc lexer's in the same form, and `compiler/bench/lex_bench.fc`
   lexes 20 times for timing, beside `lex_dump --bench 20`. None is a public
   command. A float is compared by its source text without `_`: both
   sides convert that same text, and the conversion is not compared.
@@ -99,7 +99,7 @@ enums print (`Kw fn`, `Sym LParen`) for the dump only.
   edge cases in `tests/self-host/lexer/`), and with `--timing` times
   both, with and without the dump. It is the gate's "Self-hosted lexer"
   stage.
-- The Fastc drivers read their source through `compiler/io.fc`: first
+- The Fastc drivers read their source through `compiler/drivers/io.fc`: first
   from stdin through an `extern` declaration of `read` (ADR 0042), since
   2026-12-14 with std.fs from the path given as the first argument, or
   `"/dev/stdin"` (ADR 0074, closing section 4's items 1 and 2).

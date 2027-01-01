@@ -67,7 +67,7 @@ saturates at 2^32 - 1 as Rust's `u32` does), `diagnostic_json` and
 `edit_distance` and `near_match` (exactly one candidate within one
 edit, for names longer than one byte).
 
-- `crates/syntax/examples/diag_dump.rs` and `compiler/diag_dump.fc`
+- `crates/syntax/examples/diag_dump.rs` and `compiler/drivers/diag_dump.fc`
   print, for each file given: a diagnostic, rendered and as JSON, at
   every token's span, at every fifth token's span shifted one byte on
   (often inside a UTF-8 sequence) and reversed, and at five spans at
@@ -157,7 +157,7 @@ U+2028, U+2029, U+202F, U+205F, U+3000 besides ASCII), so a comment
 ending in a no-break space formats the same. This is the Rust
 behaviour stated exactly, not a gap: a string's `trim` stays ASCII.
 
-- `crates/syntax/examples/fmt_dump.rs` and `compiler/fmt_dump.fc`
+- `crates/syntax/examples/fmt_dump.rs` and `compiler/drivers/fmt_dump.fc`
   print, for each file given, the formatted text of five forms: the
   file, the file formatted twice, every line's indentation removed,
   `, `, ` = ` and `: ` without their spaces, and the indentation doubled
@@ -218,7 +218,7 @@ To be called from the reference dump, `std_library::std_import` and
 `missing_help` and `packages::package_path` became `pub`; nothing else
 in the Rust code changed.
 
-- `crates/syntax/examples/modules_dump.rs` and `compiler/modules_dump.fc`
+- `crates/syntax/examples/modules_dump.rs` and `compiler/drivers/modules_dump.fc`
   take every line of each file given, and every space-separated word of
   it, as a candidate module path (at most 400 distinct per file), and
   print its parse and its file, std and package answers; then edge-case
@@ -266,7 +266,7 @@ with the `nth` of functions sharing a name, then records and variants).
 View expansion (`ui::expand`) is not ported, so a module with a view is
 not summarized and its graph is skipped on both sides.
 
-- `crates/syntax/examples/symbols_dump.rs` and `compiler/symbols_dump.fc`
+- `crates/syntax/examples/symbols_dump.rs` and `compiler/drivers/symbols_dump.fc`
   build each file's import graph with a small loader they share
   (imports from the file's folder, `std.X` from `std/X.fc`; no canonical
   paths, packages or overlays, which are the loader's to port), print
@@ -330,7 +330,7 @@ the syntax error. View expansion is not ported, but the import it adds
 (`std.html`, whole, with an empty span at the first view) is, so the
 graph has the same edges.
 
-- `crates/syntax/examples/loader_dump.rs` and `compiler/loader_dump.fc`
+- `crates/syntax/examples/loader_dump.rs` and `compiler/drivers/loader_dump.fc`
   read the same case file (root, entry, limits, dependencies, packages,
   overlays) and print each module's path, size and imports (whole or by
   name, span, target) and the order, or the error's `Display`, where it

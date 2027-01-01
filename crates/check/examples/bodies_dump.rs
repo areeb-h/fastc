@@ -1,5 +1,5 @@
 //! Self-hosting reference dump for the checker's function bodies (ADR
-//! 0097, SH4b), in the form `compiler/bodies_dump.fc` prints for the port
+//! 0097, SH4b), in the form `compiler/drivers/bodies_dump.fc` prints for the port
 //! written in Fastc. `scripts/self-host-bodies.sh` compares the two. Not
 //! a public command.
 //!

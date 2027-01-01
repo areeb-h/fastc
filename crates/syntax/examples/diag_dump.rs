@@ -1,6 +1,6 @@
 //! Self-hosting reference dump for diagnostics rendering (ADR 0091, SH3a):
 //! for each file named, the Rust `SourceFile` renders diagnostics placed
-//! on every token and on edge spans, in the form `compiler/diag_dump.fc`
+//! on every token and on edge spans, in the form `compiler/drivers/diag_dump.fc`
 //! prints for the port written in Fastc. `scripts/self-host-diag.sh`
 //! compares the two. Not a public command.
 //!

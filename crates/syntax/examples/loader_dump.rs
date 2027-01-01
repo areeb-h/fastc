@@ -1,5 +1,5 @@
 //! Self-hosting reference dump for the module loader (ADR 0091, SH3c),
-//! in the form `compiler/loader_dump.fc` prints for the port written in
+//! in the form `compiler/drivers/loader_dump.fc` prints for the port written in
 //! Fastc. `scripts/self-host-loader.sh` compares the two. Not a public
 //! command.
 //!

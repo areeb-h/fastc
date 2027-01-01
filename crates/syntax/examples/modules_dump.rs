@@ -1,6 +1,6 @@
 //! Self-hosting reference dump for module paths, the import graph and
 //! where std and package modules sit (ADR 0091, SH3c's pure part), in the
-//! form `compiler/modules_dump.fc` prints for the port written in Fastc.
+//! form `compiler/drivers/modules_dump.fc` prints for the port written in Fastc.
 //! `scripts/self-host-modules.sh` compares the two. Not a public command.
 //!
 //! Per file: `== PATH`, then each distinct candidate module path (each
