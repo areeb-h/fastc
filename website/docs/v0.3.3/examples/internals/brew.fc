@@ -1,9 +1,0 @@
-import std.time.{milliseconds, sleep}
-
-fn brew(cups: int) -> int {
-    grams = cups * 15
-    sleep(milliseconds(20))
-    grams * 2
-}
-
-fn main() = print(brew(2))

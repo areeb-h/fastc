@@ -169,9 +169,9 @@ Read diagnostics closely: most carry a `help` field with the exact fix.
 
 ## Machine-readable resources (generated from a release binary; each file names its release)
 
-- [Full context](https://z27.dev/llms-full.txt): the agent guide, capabilities and standard library reference in one file. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/llms-full.txt
-- [Agent guide](https://z27.dev/agent-guide.md): install header plus exactly what `fastc agent` prints for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/agent-guide.md
-- [Capabilities](https://z27.dev/capabilities.json): `fastc capabilities --json` for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/capabilities.json
+- [Full context](https://z27.dev/llms-full.txt): the agent guide, capabilities and standard library reference in one file.
+- [Agent guide](https://z27.dev/agent-guide.md): install header plus exactly what `fastc agent` prints for this release.
+- [Capabilities](https://z27.dev/capabilities.json): `fastc capabilities --json` for this release.
 
 ## Docs (pinned to v0.3.3)
 

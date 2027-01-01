@@ -1,6 +1,0 @@
-# Fastc welcomes crawlers and AI agents.
-# Start with /llms.txt for a machine-readable guide to the language.
-User-agent: *
-Allow: /
-
-Sitemap: https://z27.dev/sitemap.xml
