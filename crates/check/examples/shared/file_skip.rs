@@ -25,9 +25,9 @@ pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) 
 }
 
 /// The graph a file with an import or an export is checked as, loaded as
-/// `fastc check` loads it (module_cli.rs): from the file's folder, with
-/// the compiler's std, and the CLI's limits (ADR 0097 section 19). The
-/// repository has no `fastc.toml`, so there are no packages.
+/// `fastc check` loads it (module_cli.rs): from the folder of the nearest
+/// `fastc.toml`, or the file's own, with the compiler's std and the CLI's
+/// limits (ADR 0097 section 19). Packages aren't read.
 #[allow(dead_code)]
 pub fn load_graph(path: &str, std: &[fastc_syntax::std_library::StdSource]) -> Option<fastc_syntax::module_loader::LoadedGraph> {
     use fastc_syntax::module_graph::GraphLimits;
@@ -35,7 +35,8 @@ pub fn load_graph(path: &str, std: &[fastc_syntax::std_library::StdSource]) -> O
     let limits = LoadLimits { graph: GraphLimits { nodes: 256, edges: 4096, depth: 64 }, source_bytes: 8 * 1024 * 1024 };
     let entry = std::path::Path::new(path);
     let folder = entry.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-    load_with_std(folder, std::path::Path::new(entry.file_name()?), limits, std).ok()
+    let root = folder.ancestors().find(|d| d.join("fastc.toml").is_file()).unwrap_or(folder);
+    load_with_std(root, entry.strip_prefix(root).ok()?, limits, std).ok()
 }
 
 /// The std sources the files named after `--std` hold, up to `--`, or

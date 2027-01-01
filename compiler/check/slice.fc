@@ -69,9 +69,9 @@ fn later_skip(src: str, p: Parser, decls: [Node]) -> str {
 }
 
 # The graph a file with an import or an export is checked as, loaded as
-# `fastc check` loads it (module_cli.rs): from the file's folder, with
-# the std sources given and the CLI's limits (ADR 0097 section 19). The
-# repository has no `fastc.toml`, so there are no packages. None when it
+# `fastc check` loads it (module_cli.rs): from the folder of the nearest
+# `fastc.toml`, or the file's own, with the std sources given and the
+# CLI's limits (ADR 0097 section 19). Packages aren't read. None when it
 # doesn't load.
 export fn load_graph(path: str, std: [StdSource]) -> LoadedGraph? {
     limits = LoadLimits(
@@ -80,7 +80,17 @@ export fn load_graph(path: str, std: [StdSource]) -> LoadedGraph? {
     )
     cut = path.find_last("/") catch -1
     folder = if cut <= 0 then (if cut == 0 then "/" else ".") else path[..cut]
-    g = load(folder, path[cut + 1..], limits, std, Packages(dependencies: [], list: [])) catch _ {
+    mut root = folder
+    while not fs.exists("{root}/fastc.toml") {
+        up = root.find_last("/") catch -1
+        if up <= 0 {
+            root = folder
+            break
+        }
+        root = root[..up]
+    }
+    entry = if path.starts_with("{root}/") then path[root.byte_count() + 1..] else path[cut + 1..]
+    g = load(root, entry, limits, std, Packages(dependencies: [], list: [])) catch _ {
         return none
     }
     g
