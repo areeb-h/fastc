@@ -535,7 +535,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             Err(i) => {
                 let (module, f) = declarations.get(i).copied().unwrap_or(declarations[main]);
                 c.current_module = module;
-                c.err(f.name_span, "function specialization never ends", "");
+                c.err(f.name_span, specialize::endless(&f.name), specialize::ENDLESS_HELP);
             }
         }
     }

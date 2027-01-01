@@ -44,6 +44,10 @@
 - Self-hosting: copies of generic functions and types (ADR 0097 §37).
 - Self-hosting: the JSON, row, option and property conversions the compiler
   writes, and the fields nothing reads (ADR 0097 §38).
+- Self-hosting: functions passed as arguments, std.par's workers and
+  function values, the passes that leave no function type in a program
+  (ADR 0097 §39). A specialized copy's label in the generated C is now a
+  hash of the compiler's own text for its functions.
 - Self-hosting: `compiler/` is a package of its own, its large modules split
   and its drivers and benchmarks in folders (`compiler/README.md`).
 - Self-hosting SH4f, fifth step: logs and panic holes (ADR 0097 §27).

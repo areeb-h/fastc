@@ -20,6 +20,7 @@ pub mod effects;
 pub mod continuation_plan;
 pub mod suspension;
 pub mod hir;
+mod hir_text;
 pub mod ownership;
 pub mod symbolic;
 pub mod semantic;
@@ -278,7 +279,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
             Ok(fns) => fns,
             Err(i) => {
                 let f = prog.fns.get(i).unwrap_or(&prog.fns[main]);
-                c.err(f.name_span, format!("specializing `{}` never ends: each call passes it a new function", f.name), "pass the function parameter on unchanged");
+                c.err(f.name_span, specialize::endless(&f.name), specialize::ENDLESS_HELP);
                 Vec::new()
             }
         }

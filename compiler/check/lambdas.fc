@@ -162,14 +162,18 @@ export fn lambda_types_fit(b: mut B, t: mut Types, e: int, params: [int], what: 
     ok
 }
 
-# A lambda's node: its parameters, then its body.
-export fn lambda_node(b: mut B, ids: [int], body: int) -> int {
+# A lambda's node: its parameters, then its body, which the checker made.
+export fn lambda_node(b: mut B, ids: [int], body: int) -> int = lambda_at(b, ids, body, 0)
+
+# The same for a body written on line `ln`, or made for 0 (hir.rs's `At`).
+export fn lambda_at(b: mut B, ids: [int], body: int, ln: int) -> int {
     mut parts: [int] = []
     for id in ids {
         parts.push(leaf(b, XLocal, b.locals[id].ty, id))
     }
     parts.push(body)
-    mk(b, XLambda, ty_of(b, body), 0, 0, 0, 0, parts)
+    (ty, home) = (ty_of(b, body), if ln > 0 then b.index else 0)
+    mk(b, XLambda, ty, ln, home, 0, 0, parts)
 }
 
 # lambda.rs's `lambda_params`: lambda `arg`'s parameters, declared in a
@@ -220,7 +224,7 @@ export fn call_through(b: mut B, f: int, ty: int, t: Types) -> int {
 # lambda.rs's `widen_fn`: `v`, a function value failing with fewer
 # errors than `want` or none, made a `want`: computed once, and called
 # through.
-export fn widen_fn(b: mut B, t: Types, v: int, want: int) -> int {
+export fn widen_fn(b: mut B, t: Types, v: int, want: int, start: int, end: int) -> int {
     l = hoist(b, t, v)
     ln_ = b.nodes[l]
     mut parts: [int] = []
@@ -229,7 +233,8 @@ export fn widen_fn(b: mut B, t: Types, v: int, want: int) -> int {
     }
     parts.push(passed_on(b, t, kid_of(b, ln_, ln_.count - 1)))
     lam = mk(b, XLambda, 0, 0, 0, 0, 0, parts)
-    mk(b, XMakeFn, want, 0, 0, 0, 0, [lam])
+    module = b.c.module
+    mk(b, XMakeFn, want, start, end, module, 0, [lam])
 }
 
 # lambda.rs's `as_lambda`: a function argument as a lambda; a parameter
@@ -404,7 +409,8 @@ export fn named_fn_value(b: mut B, t: mut Types, nm: str, start: int, end: int) 
     full = call_ty(b, t, b.c.fn_index[nm])
     lam = named_fn(b, t, nm, start, end, ps, full, "")
     ty = fn_of(t, ps, full)
-    mk(b, XMakeFn, ty, 0, 0, 0, 0, [lam])
+    module = b.c.module
+    mk(b, XMakeFn, ty, start, end, module, 0, [lam])
 }
 
 # fail.rs's `result_text`: `-> T ` for a function's result in a help, a

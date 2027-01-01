@@ -1,0 +1,445 @@
+# std.par's work functions (ADR 0117), written in Fastc (ADR 0097): what
+# crates/check/src/par_lift.rs does. Each lambda a `par` call runs becomes
+# a function of its own, its parameters and then the values it captures,
+# and every function a worker can reach is checked to be worker-safe: it
+# only handles plain values, allocates nothing, has no effects and makes no
+# nested `par` call.
+
+import check.types.{TK, Types, kid, kids, kind, name, needs_drop, t_error}
+import check.state.{C}
+import check.hir.{Bodies, HK, HN, builtin_names, fn_ret}
+import check.generic.{Program, is_expr, is_stmt, values, visited}
+import check.specialize.{bind, body_of, free_prefix, is_generic, lifted_fn, made_node, reads_of, with_kids}
+import check.captures.{Refusal, Site, captures_refused, par_captured_too_much}
+
+# Where a work function was lifted from: the lambda's site, its `par`
+# operation's name, the number of its call, and how many values it
+# captures, its first locals.
+type Root(func: int, site: Site, op: str, call: int, reads: int)
+
+# The builtins' names, the start of the lifted functions' names, and
+# those lifted.
+type Lift(names: [str], prefix: str, roots: [Root])
+
+# std.par's name of the operation `Par(…)` is, or "".
+fn par_name(names: [str], n: HN) -> str = if n.kind != XBuiltin then "" else match names[n.a] {
+    "Par(Map)" => "par.map"
+    "Par(MapIndexed)" => "par.map_indexed"
+    "Par(Tabulate)" => "par.tabulate"
+    "Par(Sum)" => "par.sum"
+    "Par(Reduce)" => "par.reduce"
+    "Par(MapReduce)" => "par.map_reduce"
+    _ => ""
+}
+
+# Node `id` of function `i`, its `par` calls' lambdas lifted: `id` itself
+# without any. `lines` gives each such call its statement's line, which
+# its worker's checks name.
+fn rewritten(l: mut Lift, p: mut Program, t: Types, i: int, lines: {int: int}, id: int) -> int {
+    n = p.h.nodes[id]
+    if n.kind == XApiDoc {
+        return id
+    }
+    mut parts: [int] = []
+    mut same = true
+    for at in 0..n.count {
+        k = p.h.kids[n.first + at]
+        made = rewritten(l, p, t, i, lines, k)
+        same = same and made == k
+        parts.push(made)
+    }
+    op = par_name(l.names, n)
+    if op != "" {
+        call = if l.roots.count() == 0 then 0 else l.roots[-1].call + 1
+        for at in 0..parts.count() {
+            arg = p.h.nodes[parts[at]]
+            if arg.kind != XMakeFn {
+                continue
+            }
+            same = false
+            locals = p.fns[i].f.locals
+            lam = p.h.kids[arg.first]
+            (b, reads) = bind(p, t, lam, locals)
+            ret = fn_ret(t, arg.ty)
+            fails = kind(t, ret) == KFail
+            ok = if fails then kid(t, ret, 0) else ret
+            errs = if fails then kids(t, ret)[1..] else []
+            body = body_of(p.h, b.lambda)
+            ln = lines.get(id) catch p.fns[i].f.line
+            nm = "{l.prefix}{p.fns.count()}"
+            func = lifted_fn(p, b, nm, ok, errs, fails, body, ln)
+            site = Site(start: arg.a, end: arg.b, module: arg.c)
+            l.roots.push(Root(func: func, site: site, op: op, call: call, reads: b.reads))
+            given = reads_of(p, locals, reads)
+            parts[at] = made_node(p, XCall, ok, func, 0, given)
+        }
+    }
+    if same then id else with_kids(p, n, parts)
+}
+
+fn lift_in(l: mut Lift, p: mut Program, t: Types, i: int) {
+    mut lines: {int: int} = {}
+    mut pending: [int] = []
+    for id in visited(p.h, p.fns[i].f.body) {
+        n = p.h.nodes[id]
+        if par_name(l.names, n) != "" {
+            pending.push(id)
+        } else if is_stmt(n.kind) {
+            for x in pending {
+                lines[x] = n.line
+            }
+            pending = []
+        }
+    }
+    if lines.count() > 0 {
+        body = p.fns[i].f.body
+        made = rewritten(l, p, t, i, lines, body)
+        p.fns[i].f.body = made
+    }
+}
+
+# Why a function isn't worker-safe: the operation, why it can't run on
+# other threads, what to do, and the functions the worker calls to reach
+# it, none when it does it itself.
+type Unsafe(what: str, why: str, help: str, chain: [int])
+
+fn unsafe(
+    what: str,
+    why: str,
+    help: str
+) -> Unsafe? = Unsafe(what: what, why: why, help: help, chain: [])
+
+fn counted(what: str) -> Unsafe? = unsafe(what, counted_why(), counted_help())
+
+fn counted_why() -> str = "workers allocate nothing and touch no reference count until a later slice (ADR 0117 P4)"
+
+fn counted_help() -> str = "compute plain values (numbers, booleans, records of them) in the worker; build strings and arrays after the call"
+
+fn effect_help() -> str = "do it before or after the `par` call, with the values the workers return"
+
+fn hidden_fn(what: str) -> Unsafe? = unsafe(
+    what,
+    "the checker can't see what it does on other threads",
+    "call a function declared with `fn` by its name"
+)
+
+# Whether a value of type `ty` can be read and written by a worker.
+fn plain(t: Types, ty: int) -> bool = match kind(t, ty) {
+    KBlock | KFn | KError | KParam => false
+    _ => not needs_drop(t, ty)
+}
+
+fn plain_array(t: Types, ty: int) -> bool = kind(t, ty) == KArray and plain(t, kid(t, ty, 0))
+
+# Whether `ty` holds a C handle (a database connection, a socket…).
+fn holds_handle(p: Program, t: Types, ty: int, seen: mut [int]) -> bool {
+    match kind(t, ty) {
+        KHandle => return true
+        KArray | KOpt | KBlock | KMap | KTuple | KErrs => {
+            for x in kids(t, ty) {
+                if holds_handle(p, t, x, seen) {
+                    return true
+                }
+            }
+        }
+        KRecord | KSum => {
+            id = t.nodes[ty].a
+            if seen.contains(id) {
+                return false
+            }
+            seen.push(id)
+            for v in p.types[id].variants {
+                for f in v.fields {
+                    if holds_handle(p, t, f.ty, seen) {
+                        return true
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    false
+}
+
+# What checking the workers knows: the program, its types and C
+# functions, and what each function checked does.
+type Checking(
+    p: Program,
+    t: Types,
+    names: [str],
+    externs: [(str, str)],
+    known: {int: Unsafe?},
+    visiting: [int]
+)
+
+# The first reason function `f` isn't worker-safe, if any. `root`: it is a
+# work function, whose parameters after its own are what it captures.
+fn unsafe_in(k: mut Checking, f: int, root: bool) -> Unsafe? {
+    if f in k.known {
+        return k.known[f]
+    }
+    if k.visiting.contains(f) {
+        return none
+    }
+    k.visiting.push(f)
+    found = match own_unsafe(k, f, root) {
+        none => called_unsafe(k, f)
+        u => u
+    }
+    k.visiting.pop()
+    k.known[f] = found
+    found
+}
+
+# The first reason a function `f` calls isn't worker-safe.
+fn called_unsafe(k: mut Checking, f: int) -> Unsafe? {
+    mut callees: [int] = []
+    for id in values(k.p.h, k.p.fns[f].f.body) {
+        n = k.p.h.nodes[id]
+        if n.kind == XCall and not callees.contains(n.a) {
+            callees.push(n.a)
+        }
+    }
+    for g in callees {
+        if let u = unsafe_in(k, g, false) {
+            return u with (chain: [[g], u.chain].flatten())
+        }
+    }
+    none
+}
+
+# Entering a region switches the program's allocator.
+fn region_unsafe(nm: str) -> Unsafe? = unsafe(
+    "`region {nm}`",
+    counted_why(),
+    "allocate in the region before or after the `par` call"
+)
+
+# What expression `n` of function `f` does that a worker can't: output, a
+# C call, a function value, a nested call or a change.
+fn effect_unsafe(k: Checking, f: int, n: HN) -> Unsafe? {
+    h = k.p.h
+    match n.kind {
+        XLogWrite => unsafe(
+            "`log.{["debug", "info", "warn", "error"][n.a]}`",
+            "workers run at once and their lines would interleave",
+            "return what you want to log and log it after the call"
+        )
+        XExternCall => extern_unsafe(k.externs[n.a])
+        XCallFn | XMakeFn | XCallParam | XLambdaArg => hidden_fn("a function value")
+        XPush | XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes => {
+            changed = k.p.fns[f].f.locals[h.nodes[h.kids[n.first]].a]
+            counted("changing `{changed.name}`")
+        }
+        XBuiltin => builtin_unsafe(k.names[n.a], par_name(k.names, n))
+        _ => none
+    }
+}
+
+# A call of a C function, `of` its module's path and its name. Std.math's
+# are safe: libm is reentrant, and `errno` is each thread's.
+fn extern_unsafe(of: (str, str)) -> Unsafe? {
+    (path, nm) = of
+    if path == "<std>/math.fc" {
+        return none
+    }
+    in_std = path.starts_with("<std>/") and path.ends_with(".fc")
+    whose = if in_std then "std.{path[6..path.byte_count() - 3]}'s" else "the"
+    unsafe(
+        "{whose} C function `{nm}`",
+        "workers can't do I/O, read clocks or random sources, suspend, or call C, whose state they would share (std.math's functions excepted)",
+        effect_help()
+    )
+}
+
+fn builtin_unsafe(nm: str, op: str) -> Unsafe? {
+    if op != "" {
+        return unsafe(
+            "a nested `{op}` call",
+            "it allocates its result, and workers allocate nothing until a later slice (ADR 0117 P4)",
+            "call `par` from the caller, before or after this call"
+        )
+    }
+    if nm.starts_with("Print(") {
+        return unsafe(
+            "`print`",
+            "workers run at once and their lines would interleave, so output order would depend on timing",
+            "return what you want to print and print it after the call"
+        )
+    }
+    if nm.starts_with("Task") or nm.starts_with("Scratch") or nm.starts_with("Block") {
+        return unsafe(
+            nm, "a worker has no scheduler, request or std.memory block of its own",
+            effect_help()
+        )
+    }
+    none
+}
+
+# Why the value of expression `id` of function `f` isn't one a worker can
+# make. A failing value counts as plain whatever it holds.
+fn value_unsafe(k: Checking, f: int, id: int, literal: [int]) -> Unsafe? {
+    (p, t, n) = (k.p, k.t, k.p.h.nodes[id])
+    fails = kind(t, n.ty) == KFail
+    if (plain(t, n.ty) and not fails) or n.ty == t_error() {
+        return none
+    }
+    fun = p.fns[f].f
+    allowed = match n.kind {
+        XLocal => fun.params.contains(n.a) and plain_array(t, fun.locals[n.a].ty)
+        XStr => literal.contains(id)
+        XCall | XTry | XCatch => fails and kids(t, n.ty).all(x => plain(t, x))
+        _ => false
+    }
+    if allowed {
+        return none
+    }
+    match n.kind {
+        XInterp => unsafe(
+            "string interpolation",
+            counted_why(),
+            "use a literal message in `panic`, and build text after the call"
+        )
+        XStr => counted("a string")
+        XArray => counted("an array literal")
+        XMap => counted("a map")
+        XCall => counted("calling `{p.fns[n.a].name}`, which gives {name(t, n.ty)}")
+        _ => counted("a value of type {name(t, n.ty)}")
+    }
+}
+
+# What function `f` itself does that a worker can't.
+fn own_unsafe(k: Checking, f: int, root: bool) -> Unsafe? {
+    (p, t, fun) = (k.p, k.t, k.p.fns[f])
+    whose = if root then "the worker" else "`{fun.name}`"
+    if not plain(t, fun.ret) {
+        return counted("{whose}'s result, {name(t, fun.ret)},")
+    }
+    for e in fun.errs {
+        if not plain(t, e) {
+            return unsafe(
+                "{whose}'s error {name(t, e)}",
+                counted_why(),
+                "use an error type of plain fields"
+            )
+        }
+    }
+    (params, locals) = (fun.f.params, fun.f.locals)
+    for x in params {
+        l = locals[x]
+        mut seen: [int] = []
+        if holds_handle(p, t, l.ty, seen) {
+            return unsafe(
+                "`{l.name}`, which holds a handle (a database connection, a socket or another C resource),",
+                "a handle belongs to its thread",
+                "read what you need from it before the `par` call"
+            )
+        }
+        if kind(t, l.ty) == KFn {
+            return hidden_fn("`{l.name}`, a function value,")
+        }
+        if not plain(t, l.ty) and not plain_array(t, l.ty) {
+            # A lambda's captures are numbered before its own locals.
+            how = if root and x < params[0] then "captured" else "a parameter"
+            return counted("`{l.name}` ({how}, {name(t, l.ty)})")
+        }
+    }
+    for x in 0..locals.count() {
+        l = locals[x]
+        if kind(t, l.ty) == KFn {
+            return hidden_fn("`{l.name}`, a function value,")
+        }
+        if not params.contains(x) and not plain(t, l.ty) and l.ty != t_error() {
+            return counted("the variable `{l.name}` ({name(t, l.ty)})")
+        }
+    }
+    nodes = visited(p.h, fun.f.body)
+    # A string literal is allowed as a panic's message, which is printed
+    # as it is; the parameters' arrays are read in place.
+    mut literal: [int] = []
+    for id in nodes {
+        n = p.h.nodes[id]
+        if n.kind == XBuiltin and k.names[n.a] == "Panic" {
+            literal.append(p.h.kids[n.first..n.first + n.count])
+        }
+    }
+    # Effects first, so that `print("{{x}}")` is refused for printing, not
+    # for the string it builds.
+    for id in nodes {
+        n = p.h.nodes[id]
+        found = if n.kind == SRegion then region_unsafe(p.h.strs[n.a]) else effect_unsafe(k, f, n)
+        if let u = found {
+            return u
+        }
+    }
+    for id in nodes {
+        n = p.h.nodes[id]
+        if n.kind == SPlaceSet or n.kind == SPlaceCompound {
+            l = locals[p.h.nodes[p.h.kids[n.first]].a]
+            if not plain(t, l.ty) {
+                return counted("changing `{l.name}`")
+            }
+        } else if is_expr(n.kind) {
+            if let u = value_unsafe(k, f, id, literal) {
+                return u
+            }
+        }
+    }
+    none
+}
+
+# Lifts every work function and checks what workers reach: what is
+# refused.
+export fn par_lifted(c: C, p: mut Program, t: Types) -> [Refusal] {
+    names = builtin_names()
+    mut l = Lift(names: names, prefix: free_prefix(p, "fcpar"), roots: [])
+    # Lifted functions are visited too: a nested call is lifted, then
+    # refused.
+    mut i = 0
+    while i < p.fns.count() {
+        if not p.fns[i].stub and not is_generic(t, p.fns[i]) {
+            lift_in(l, p, t, i)
+        }
+        i += 1
+    }
+    if l.roots.count() == 0 {
+        return []
+    }
+    # A call's environment holds its work functions' captures in place.
+    mut calls: [[(Site, [int])]] = []
+    for r in l.roots {
+        if calls.count() <= r.call {
+            calls.push([])
+        }
+        captured = p.fns[r.func].f.locals[..r.reads].map(x => x.ty)
+        calls[r.call].push((r.site, captured))
+    }
+    large = par_captured_too_much(p, t, calls)
+    if large.count() > 0 {
+        return large.map(s => captures_refused(s))
+    }
+    mut refused: [Refusal] = []
+    mut k = Checking(
+        p: p,
+        t: t,
+        names: names,
+        externs: c.externs.map(e => (
+            if e.module < c.paths.count() then c.paths[e.module] else "",
+            e.name
+        )),
+        known: {},
+        visiting: []
+    )
+    for r in l.roots {
+        if let u = unsafe_in(k, r.func, true) {
+            chain = u.chain.map(f => "`{p.fns[f].name}`").join(" and ")
+            through = if chain == "" then "" else ", through {chain}"
+            refused.push(Refusal(
+                site: r.site,
+                message: "{u.what} can't run in a `par` worker (`{r.op}`{through}): {u.why}",
+                help: u.help
+            ))
+        }
+    }
+    refused
+}

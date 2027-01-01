@@ -1,0 +1,97 @@
+# Function values lowered to sum types (defunc.fc): equal functions share
+# a case, five cases get a function each, a value passed on is used as it
+# is, and function types nest in every kind of type.
+import std.secret.{Secret}
+
+type Broken(code: int)
+
+# A secret read by a function makes what holds the function secret, however
+# the types holding it are ordered.
+type Safe(inner: Vault)
+
+type Vault(check: fn(str) -> bool)
+
+type Never(ask: fn(bool) -> bool)
+
+type Button(name: str, press: fn(int) -> int)
+
+type Menu(items: [Button], other: {str: fn(str) -> int}, last: (fn(int) -> int)?)
+
+fn add_one(n: int) -> int = n + 1
+
+fn half(n: int) -> int fails Broken {
+    if n % 2 == 1 {
+        fail Broken(code: n)
+    }
+    n // 2
+}
+
+fn stored(f: fn(int) -> int) -> Button = Button(name: "given", press: f)
+
+fn tried(f: fn(int) -> int fails Broken, n: int) -> int = f(n) catch e => 0 - e.code
+
+fn adder(by: int) -> fn(int) -> int = x => x + by
+
+fn maker(by: int) -> fn(int) -> fn(int) -> int = x => adder(x + by)
+
+fn kept(by: mut int) -> fn(int) -> int {
+    by += 1
+    x => x + by
+}
+
+fn quiet(f: fn(int), n: int) {
+    f(n)
+}
+
+fn either(go: bool) -> fn(int) -> int {
+    f = adder(2)
+    if go then f else x => f(x)
+}
+
+fn fcfn_mine(x: int) -> int = x
+
+fn again(f: fn(int) -> int fails Broken) -> fn(int) -> int fails Broken = x => f(x)?
+
+fn main() {
+    print(fcfn_mine(1), tried(again(half), 3))
+    safe = Safe(inner: Vault(check: s => s == "a"))
+    print(safe.inner.check("a"))
+    a = 2
+    b = 3
+    fs: [fn(int) -> int] = [
+        x => x + 1, x => x * a, add_one, x => x * a + b, add_one, x => b, x => 7
+    ]
+    for f in fs {
+        print(f(4))
+    }
+    menu = Menu(
+        items: [Button(name: "up", press: x => x + a), stored(add_one), stored(x => x - b)],
+        other: {"count": s => s.byte_count() + a},
+        last: fs[1]
+    )
+    for item in menu.items {
+        print(item.name, item.press(1))
+    }
+    count = menu.other["count"]
+    print(count("abc"))
+    if let f = menu.last {
+        print(f(3))
+    }
+    print(tried(half, 3), tried(x => half(x)? + a, 4), tried(add_one, 1))
+    next = maker(1)
+    last = next(2)
+    (one, two) = (either(true), either(false))
+    print(last(3), one(1), two(1))
+    mut by = 1
+    g = kept(by)
+    print(g(1), by)
+    say: fn(int) = n => print(n + a)
+    quiet(say, 1)
+    size: fn(str) -> int = s => s.byte_count()
+    pair = (adder(1), size)
+    (first, second) = pair
+    print(first(1), second("ab"))
+    hidden = Secret(value: "key")
+    reads: fn(str) -> bool = s => s == hidden.reveal()
+    print(reads("no"))
+}

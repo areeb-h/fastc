@@ -1,0 +1,461 @@
+# Functions that take functions, compiled by copying (ADR 0007, point 5),
+# written in Fastc (ADR 0097): what crates/check/src/specialize.rs does.
+#
+# A function with a parameter of function type is never compiled as it is.
+# Each call that passes functions gets a copy made for them: calling the
+# parameter is the function's body in place, and the variables it reads
+# from where it was written are more parameters of the copy. Calls passing
+# equal functions share one.
+#
+# A body is never changed: a pass makes the nodes that change again, and
+# those above them, so a copy shares the rest with what it is made from.
+
+import check.types.{TK, Types, kind, t_unit}
+import check.state.{C, FnDef, err}
+import check.hir.{Bodies, HFn, HK, HN, Local, builtin}
+import check.hir_text.{lambda_key}
+import check.lambdas.{is_specialized_fn}
+import check.generic.{Fun, Program}
+
+# A lambda made independent of the function it came from: the locals it
+# reads from outside are numbered from 0 up to `reads`, and its own
+# follow. Equal lambdas have equal keys.
+export type Bound(lambda: int, locals: [Local], reads: int, key: str)
+
+# What a parameter of function type is in the copy being compiled: the
+# function, and the parameters holding what it reads.
+type Held(b: Bound, reads: [int])
+
+# The copies made, by function and the keys of what it is given; `made`
+# lists them with the copy's number. `tasks` are the functions made of
+# lambdas std.http runs as tasks, by key, and `prefix` starts their names
+# and no other function's.
+type Spec(
+    copies: {str: int},
+    made: [(int, str, int)],
+    depth: int,
+    tasks: {str: int},
+    prefix: str,
+    task_call: int
+)
+
+# How deep copies can nest before the pass decides they never end.
+fn max_depth() -> int = 64
+
+# A function whose copies never end.
+type Endless(of: int)
+
+# Whether node `n`'s `a` is a local's number (-1 for none).
+fn names_local(k: HK) -> bool = match k {
+    XLocal | XCallParam | XPlace | XCatch | XBind | PtBind => true
+    SLet | SAssign | SCompound | SIfLet | SForRange | SForArray => true
+    _ => false
+}
+
+# Node `n` with other kids.
+export fn with_kids(p: mut Program, n: HN, parts: [int]) -> int {
+    first = p.h.kids.count()
+    p.h.kids.append(parts)
+    p.h.nodes.push(n with (first: first, count: parts.count()))
+    p.h.nodes.count() - 1
+}
+
+export fn made_node(p: mut Program, k: HK, ty: int, a: int, b: int, parts: [int]) -> int {
+    n = HN(kind: k, ty: ty, a: a, b: b, c: 0, line: 0, first: 0, count: 0)
+    with_kids(p, n, parts)
+}
+
+# Specialize.rs's `remap`: node `id` and those inside it, each local
+# numbered by `map`.
+export fn renumbered(p: mut Program, id: int, map: [int]) -> int {
+    n = p.h.nodes[id]
+    mut parts: [int] = []
+    for i in 0..n.count {
+        k = p.h.kids[n.first + i]
+        parts.push(renumbered(p, k, map))
+    }
+    a = if names_local(n.kind) and n.a >= 0 then map[n.a] else n.a
+    with_kids(p, n with (a: a), parts)
+}
+
+# The locals node `id` declares, and the values of locals it reads, in
+# order.
+fn locals_in(h: Bodies, id: int, own: mut {int: bool}, used: mut [int]) {
+    n = h.nodes[id]
+    match n.kind {
+        XLocal => used.push(n.a)
+        XCatch | XBind | PtBind | SLet | SIfLet | SForRange | SForArray => {
+            if n.a >= 0 {
+                own[n.a] = true
+            }
+        }
+        _ => {}
+    }
+    for i in 0..n.count {
+        k = h.kids[n.first + i]
+        if n.kind == XLambda and i < n.count - 1 {
+            own[h.nodes[k].a] = true
+        } else {
+            locals_in(h, k, own, used)
+        }
+    }
+}
+
+# The lambda node `lam` of a function with `locals`, as a `Bound`, and the
+# locals it reads from outside.
+export fn bind(p: mut Program, t: Types, lam: int, locals: [Local]) -> (Bound, [int]) {
+    mut own: {int: bool} = {}
+    mut used: [int] = []
+    locals_in(p.h, lam, own, used)
+    mut map = [-1].repeat(locals.count())
+    mut reads: [int] = []
+    for x in used {
+        if not (x in own) and map[x] < 0 {
+            map[x] = reads.count()
+            reads.push(x)
+        }
+    }
+    mut mine = own.keys()
+    mine.sort()
+    for i in 0..mine.count() {
+        map[mine[i]] = reads.count() + i
+    }
+    made = renumbered(p, lam, map)
+    kept = [reads, mine].flatten().map(x => locals[x])
+    key = lambda_key(p.h, t, made, kept)
+    (Bound(lambda: made, locals: kept, reads: reads.count(), key: key), reads)
+}
+
+# The parameters of lambda node `lam`.
+export fn params_of(h: Bodies, lam: int) -> [int] {
+    n = h.nodes[lam]
+    h.kids[n.first..n.first + n.count - 1].map(k => h.nodes[k].a)
+}
+
+export fn body_of(h: Bodies, lam: int) -> int {
+    n = h.nodes[lam]
+    h.kids[n.first + n.count - 1]
+}
+
+# `b`'s body in a function whose locals it joins, for a call with the
+# nodes `args`: what it reads is `reads` there.
+export fn inlined(
+    p: mut Program,
+    b: Bound,
+    reads: [int],
+    locals: mut [Local],
+    args: [int],
+    ty: int
+) -> int {
+    base = locals.count()
+    locals.append(b.locals[b.reads..])
+    mut map = reads
+    for i in 0..b.locals.count() - b.reads {
+        map.push(base + i)
+    }
+    params = params_of(p.h, b.lambda)
+    mut parts: [int] = []
+    for i in 0..params.count() {
+        value = p.h.nodes[args[i]].ty
+        bound = made_node(p, XBind, value, map[params[i]], 0, [args[i]])
+        parts.push(bound)
+    }
+    body = body_of(p.h, b.lambda)
+    parts.push(renumbered(p, body, map))
+    at = p.h.nodes[b.lambda]
+    made_node(p, XInline, ty, at.a, at.b, parts)
+}
+
+# Hir.rs's `is_generic`: a function that is only ever copied.
+export fn is_generic(
+    t: Types,
+    f: Fun
+) -> bool = f.instance == 0 and f.f.params.any(x => is_specialized_fn(
+    t, f.f.locals[x].ty
+))
+
+# Whether evaluating node `id` calls no function, Fastc or external.
+fn calls_nothing(h: Bodies, id: int) -> bool {
+    n = h.nodes[id]
+    if n.kind == XCall or n.kind == XExternCall {
+        return false
+    }
+    for i in 0..n.count {
+        if not calls_nothing(h, h.kids[n.first + i]) {
+            return false
+        }
+    }
+    true
+}
+
+# Task_dispatch.rs's `only_calls`: whether `id`, under the binds of its
+# lambda's parameters, is one call whose arguments and binds call nothing.
+export fn only_calls(h: Bodies, id: int) -> bool {
+    n = h.nodes[id]
+    if n.kind != XInline and n.kind != XCall {
+        return false
+    }
+    inner = if n.kind == XInline then n.count - 1 else n.count
+    for i in 0..inner {
+        if not calls_nothing(h, h.kids[n.first + i]) {
+            return false
+        }
+    }
+    n.kind == XCall or only_calls(h, h.kids[n.first + inner])
+}
+
+# A function of `b`'s parameters and then what it reads, which gives
+# `value` on line `ln`, as the program's last: its number. It gets a copy
+# of each value it reads: a `mut` parameter read is the caller's variable,
+# which a task can outlive.
+export fn lifted_fn(
+    p: mut Program,
+    b: Bound,
+    nm: str,
+    ret: int,
+    errs: [int],
+    fails: bool,
+    value: int,
+    ln: int
+) -> int {
+    mut params = params_of(p.h, b.lambda)
+    mut locals = b.locals
+    for i in 0..b.reads {
+        params.push(i)
+        locals[i].mutable = false
+        locals[i].by_ref = false
+    }
+    for x in params {
+        locals[x].kind = 0
+    }
+    k = if ret == t_unit() then SExpr else SReturn
+    gives = HN(kind: k, ty: 0, a: 0, b: 0, c: 0, line: ln, first: 0, count: 0)
+    stmt = with_kids(p, gives, [value])
+    body = made_node(p, XBlock, 0, ln, 0, [stmt])
+    p.fns.push(Fun(
+        name: nm,
+        f: HFn(index: -1, line: ln, params: params, locals: locals, body: body),
+        ret: ret,
+        fails: fails,
+        errs: errs,
+        stub: false
+    ))
+    p.fns.count() - 1
+}
+
+# `b` as a function of its own, for a `task_call` of it: inlined into the
+# server loop, the calls in its body's arguments would run in the loop,
+# not in the task. -1 when `b` is one call whose arguments call nothing,
+# which runs as the task by itself, or when it fails or reads a function
+# parameter, as no task does.
+fn task_of(s: mut Spec, p: mut Program, t: Types, b: Bound) -> int {
+    body = body_of(p.h, b.lambda)
+    ret = p.h.nodes[body].ty
+    alone = only_calls(p.h, body) or kind(t, ret) == KFail
+    if alone or b.locals.any(l => is_specialized_fn(t, l.ty)) {
+        return -1
+    }
+    if let found = s.tasks.get(b.key) {
+        return found
+    }
+    at = p.h.nodes[b.lambda]
+    # Where the lambda is written, for a panic in it.
+    value = made_node(p, XInline, ret, at.a, at.b, [body])
+    id = lifted_fn(p, b, "{s.prefix}{s.tasks.count()}", ret, [], false, value, 0)
+    s.tasks[b.key] = id
+    id
+}
+
+# A read of each of `reads`, locals of a function.
+export fn reads_of(p: mut Program, locals: [Local], reads: [int]) -> [int] {
+    mut out: [int] = []
+    for r in reads {
+        out.push(made_node(p, XLocal, locals[r].ty, r, 0, []))
+    }
+    out
+}
+
+# Node `id` of function `i`, where `env` gives its function parameters,
+# with each call that passes functions pointed at a copy made for them:
+# `id` itself when nothing in it changes. `task` says that it is the call
+# a `task_call` runs as a task (ADR 0107 C2).
+fn rewritten(
+    s: mut Spec,
+    p: mut Program,
+    t: Types,
+    i: int,
+    env: {int: Held},
+    id: int,
+    task: bool
+) -> int fails Endless {
+    n = p.h.nodes[id]
+    mut parts: [int] = []
+    mut same = true
+    for at in 0..n.count {
+        k = p.h.kids[n.first + at]
+        runs = n.kind == XBuiltin and n.a == s.task_call and at == 0
+        made = rewritten(s, p, t, i, env, k, runs)?
+        same = same and made == k
+        parts.push(made)
+    }
+    if n.kind == XCallParam {
+        held = env[n.a]
+        f = if task then task_of(s, p, t, held.b) else -1
+        mut locals = p.fns[i].f.locals
+        if f >= 0 {
+            parts.append(reads_of(p, locals, held.reads))
+            return made_node(p, XCall, n.ty, f, 0, parts)
+        }
+        call = inlined(p, held.b, held.reads, locals, parts, n.ty)
+        p.fns[i].f.locals = locals
+        return call
+    }
+    if n.kind == XCall and is_generic(t, p.fns[n.a]) {
+        locals = p.fns[i].f.locals
+        mut plain: [int] = []
+        mut given: [Held] = []
+        for a in parts {
+            arg = p.h.nodes[a]
+            if arg.kind == XLambdaArg {
+                lam = p.h.kids[arg.first]
+                (b, reads) = bind(p, t, lam, locals)
+                given.push(Held(b: b, reads: reads))
+            } else if arg.kind == XLocal and is_specialized_fn(t, arg.ty) {
+                given.push(env[arg.a])
+            } else {
+                plain.push(a)
+            }
+        }
+        f = copy_for(s, p, t, n.a, given)?
+        for g in given {
+            plain.append(reads_of(p, locals, g.reads))
+        }
+        return made_node(p, XCall, n.ty, f, 0, plain)
+    }
+    if same then id else with_kids(p, n, parts)
+}
+
+fn compile(s: mut Spec, p: mut Program, t: Types, i: int, env: {int: Held}) fails Endless {
+    body = p.fns[i].f.body
+    made = rewritten(s, p, t, i, env, body, false)?
+    p.fns[i].f.body = made
+}
+
+# The copy of function `callee` for the functions `given`, made if needed.
+fn copy_for(
+    s: mut Spec,
+    p: mut Program,
+    t: Types,
+    callee: int,
+    given: [Held]
+) -> int fails Endless {
+    key = given.map(g => g.b.key).join("\n")
+    if let found = s.copies.get("{callee} {key}") {
+        return found
+    }
+    if s.depth == max_depth() {
+        fail Endless(of: callee)
+    }
+    from = p.fns[callee]
+    mut locals = from.f.locals
+    mut env: {int: Held} = {}
+    mut params: [int] = []
+    mut extra: [int] = []
+    mut next = 0
+    for x in from.f.params {
+        if not is_specialized_fn(t, locals[x].ty) {
+            params.push(x)
+            continue
+        }
+        b = given[next].b
+        next += 1
+        mut reads: [int] = []
+        for l in b.locals[..b.reads] {
+            locals.push(l with (kind: 0, mutable: false))
+            reads.push(locals.count() - 1)
+        }
+        extra.append(reads)
+        env[x] = Held(b: b, reads: reads)
+    }
+    params.append(extra)
+    # Any number but 0 until every copy is known: `labelled` gives its own.
+    p.fns.push(from with (f: from.f with (params: params, locals: locals), instance: 1))
+    id = p.fns.count() - 1
+    s.copies["{callee} {key}"] = id
+    s.made.push((callee, key, id))
+    s.depth += 1
+    compile(s, p, t, id, env)?
+    s.depth -= 1
+    id
+}
+
+# FNV-1a of `key` in 32 bits, 0 being a function that isn't a copy.
+fn label(key: str) -> int {
+    mut x = 2166136261
+    for b in key.bytes() {
+        x = (x ^ b.to(int)) * 16777619 % 4294967296
+    }
+    x.max(1)
+}
+
+# Gives each copy a number that stays the same while what it is made for
+# does, whatever other copies there are; one already taken, the next.
+fn labelled(s: Spec, p: mut Program) {
+    mut made = s.made
+    made.sort()
+    mut used: {(int, int): bool} = {}
+    for (from, key, id) in made {
+        mut n = label(key)
+        while (from, n) in used {
+            n = if n == 4294967295 then 1 else n + 1
+        }
+        used[(from, n)] = true
+        p.fns[id].instance = n
+    }
+}
+
+# `start`, and as many `x` as no function's name starts with.
+export fn free_prefix(p: Program, start: str) -> str {
+    mut prefix = start
+    while p.fns.any(f => f.name.starts_with(prefix)) {
+        prefix = "{prefix}x"
+    }
+    prefix
+}
+
+# Points every call that passes functions at a copy made for them. False
+# once one's copies never end, which is reported there, or at the
+# program's first function for a copy the compiler made.
+export fn specialized(
+    c: mut C,
+    p: mut Program,
+    t: Types,
+    fns: [FnDef],
+    first: int
+) -> bool {
+    mut s = Spec(
+        copies: {},
+        made: [],
+        depth: 0,
+        tasks: {},
+        prefix: free_prefix(p, "fctask"),
+        task_call: builtin("TaskCall")
+    )
+    for i in 0..p.fns.count() {
+        if p.fns[i].stub or is_generic(t, p.fns[i]) {
+            continue
+        }
+        compile(s, p, t, i, {}) catch e {
+            f = fns[if e.of < fns.count() then e.of else first]
+            c.module = f.module
+            err(
+                c, f.start, f.end,
+                "specializing `{f.name}` never ends: each call passes it a new function",
+                "pass the function parameter on unchanged"
+            )
+            return false
+        }
+    }
+    labelled(s, p)
+    true
+}

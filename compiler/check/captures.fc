@@ -1,0 +1,186 @@
+# How many values a function value holds in place, written in Fastc (ADR
+# 0097): what crates/check/src/slots/captures.rs does. A function value is
+# compiled as a sum type whose cases hold what each lambda reads, so it
+# holds as many as its largest, and a record holding it holds those too.
+
+import check.types.{TK, Types, held_by_value, kids, kind}
+import check.slot_forms.{slot_over}
+import check.generic.{Made, Program, values}
+
+# Where something is written: a span of a module (hir.rs's `FnSite`).
+export type Site(start: int, end: int, module: int)
+
+# What is refused, and why.
+export type Refusal(site: Site, message: str, help: str)
+
+export fn captures_refused(site: Site) -> Refusal = Refusal(
+    site: site,
+    message: "this function value captures too much: the values it reads hold more than 10000 values in place",
+    help: "capture an array of the values instead, or pass them as parameters"
+)
+
+# The values one of type `ty` holds in place, each declaration's in `sizes`.
+fn size_in(t: Types, ty: int, sizes: [int]) -> int = match kind(t, ty) {
+    KOpt | KTuple => kids(
+        t, ty
+    ).reduce(1, (sum, x) => (sum + size_in(t, x, sizes)).min(slot_over()))
+    KRecord | KSum => sizes[t.nodes[ty].a]
+    _ => 1
+}
+
+fn size_of(
+    t: Types,
+    tys: [int],
+    sizes: [int]
+) -> int = tys.reduce(0, (sum, x) => sum + size_in(t, x, sizes))
+
+# One, and its largest case's fields, of type `id`, those it holds in
+# place first. One met again while it is counted (`state` 1) would hold
+# itself, and counts as too large.
+fn settle(p: Program, t: Types, id: int, sizes: mut [int], state: mut [int]) {
+    state[id] = 1
+    if p.types[id].template {
+        sizes[id] = 1
+    } else {
+        mut most = 0
+        for v in p.types[id].variants {
+            for f in v.fields {
+                for held in held_by_value(t, f.ty) {
+                    if state[held] == 0 {
+                        settle(p, t, held, sizes, state)
+                    }
+                }
+            }
+        }
+        for v in p.types[id].variants {
+            most = most.max(size_of(t, v.fields.map(f => f.ty), sizes))
+        }
+        sizes[id] = (most + 1).min(slot_over())
+    }
+    state[id] = 2
+}
+
+fn type_sizes(p: Program, t: Types) -> [int] {
+    n = p.types.count()
+    mut sizes = [slot_over()].repeat(n)
+    mut state = [0].repeat(n)
+    for id in 0..n {
+        if state[id] == 0 {
+            settle(p, t, id, sizes, state)
+        }
+    }
+    sizes
+}
+
+fn case_size(p: Program, t: Types, sizes: [int], id: int, tag: int) -> int = (1 + size_of(
+    t, p.types[id].variants[tag].fields.map(f => f.ty), sizes
+)).min(slot_over())
+
+# The largest lambda among the function values held in place by the types
+# `held`, or none: `sites` are each function type's, from type `first`.
+fn largest(p: Program, t: Types, sizes: [int], first: int, sites: [[Site]], held: [int]) -> Site? {
+    mut todo = held
+    mut seen: {int: bool} = {}
+    mut best = 0
+    mut found: Site? = none
+    while todo.count() > 0 {
+        id = todo.pop()
+        if id in seen {
+            continue
+        }
+        seen[id] = true
+        if id >= first and id - first < sites.count() {
+            for tag in 0..sites[id - first].count() {
+                size = case_size(p, t, sizes, id, tag)
+                if size > best {
+                    best = size
+                    found = sites[id - first][tag]
+                }
+            }
+        }
+        for v in p.types[id].variants {
+            for f in v.fields {
+                todo.append(held_by_value(t, f.ty))
+            }
+        }
+    }
+    found
+}
+
+fn blame(blamed: mut [Site], site: Site) {
+    if not blamed.contains(site) {
+        blamed.push(site)
+    }
+}
+
+# The lambdas that capture too much: each whose case holds more than the
+# limit in place, or else, for each value too large for the function
+# values it holds, the largest lambda among them.
+export fn captured_too_much(p: Program, t: Types, first: int, sites: [[Site]]) -> [Site] {
+    sizes = type_sizes(p, t)
+    mut blamed: [Site] = []
+    for k in 0..sites.count() {
+        for tag in 0..sites[k].count() {
+            if case_size(p, t, sizes, first + k, tag) >= slot_over() {
+                blame(blamed, sites[k][tag])
+            }
+        }
+    }
+    if blamed.count() > 0 {
+        return blamed
+    }
+    mut large: [[int]] = []
+    for id in 0..p.types.count() {
+        if sizes[id] >= slot_over() and not p.types[id].template {
+            large.push([id])
+        }
+    }
+    mut small: {int: bool} = {}
+    for f in p.fns {
+        if f.stub {
+            continue
+        }
+        tys = [
+            [f.ret],
+            f.f.locals.map(l => l.ty),
+            values(p.h, f.f.body).map(x => p.h.nodes[x].ty)
+        ].flatten()
+        for ty in tys {
+            if ty in small {
+                continue
+            }
+            small[ty] = true
+            if size_in(t, ty, sizes) >= slot_over() {
+                large.push(held_by_value(t, ty))
+            }
+        }
+    }
+    for held in large {
+        if let site = largest(p, t, sizes, first, sites, held) {
+            blame(blamed, site)
+        }
+    }
+    blamed
+}
+
+# The `par` calls, each its work functions' sites and the types of what
+# each captures, whose environment holds more than the limit in place: the
+# work function capturing most of each.
+export fn par_captured_too_much(p: Program, t: Types, calls: [[(Site, [int])]]) -> [Site] {
+    sizes = type_sizes(p, t)
+    mut blamed: [Site] = []
+    for works in calls {
+        each = works.map(w => size_of(t, w.1, sizes))
+        if each.reduce(1, (a, b) => a + b) < slot_over() {
+            continue
+        }
+        mut most = 0
+        for i in 1..works.count() {
+            if each[i] > each[most] {
+                most = i
+            }
+        }
+        blamed.push(works[most].0)
+    }
+    blamed
+}

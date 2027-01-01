@@ -119,8 +119,8 @@ export type HHandle(name: str, module: int, repr: str, int: bool, drop: str)
 export type CType(c: str, ty: int, kind: int)
 
 # A C function or constant (boundary.rs's `HExtern`); `rets` holds its
-# result, or nothing for `void`.
-export type HExtern(name: str, konst: bool, params: [CType], rets: [CType])
+# result, or nothing for `void`, and `module` declares it.
+export type HExtern(name: str, konst: bool, params: [CType], rets: [CType], module: int)
 
 # How a boundary type crosses (boundary.rs's `CKind`), by number.
 export fn ck_scalar() -> int = 0

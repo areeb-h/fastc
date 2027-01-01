@@ -259,7 +259,13 @@ export fn collect_externs(c: mut C, t: mut Types, root: int) {
             kid_id = child(c, ks, i)
             k = node(c, kid_id)
             if let ty = c_type(c, t, child(c, kid_id, 0), p_const()) {
-                e = HExtern(name: c.src[k.a..k.b], konst: true, params: [], rets: [ty])
+                e = HExtern(
+                    name: c.src[k.a..k.b],
+                    konst: true,
+                    params: [],
+                    rets: [ty],
+                    module: c.module
+                )
                 declare_extern(c, e, k.a, k.b)
             }
         }
@@ -288,7 +294,13 @@ export fn collect_externs(c: mut C, t: mut Types, root: int) {
                 }
             }
             if ok and params.count() == f.count - 1 {
-                e = HExtern(name: c.src[f.a..f.b], konst: false, params: params, rets: rets)
+                e = HExtern(
+                    name: c.src[f.a..f.b],
+                    konst: false,
+                    params: params,
+                    rets: rets,
+                    module: c.module
+                )
                 declare_extern(c, e, f.a, f.b)
             }
         }

@@ -1,0 +1,14 @@
+# A lambda that calls another with its arguments in another order isn't that
+# one passed on: it holds a value of its own type, which is refused. One
+# with them in order is.
+fn turned(f: fn(int, int) -> int) -> fn(int, int) -> int = (x, y) => f(y, x)
+
+fn same(f: fn(int, int) -> int) -> fn(int, int) -> int = (x, y) => f(x, y)
+
+fn main() {
+    less: fn(int, int) -> int = (x, y) => x - y
+    more = turned(less)
+    print(more(1, 2))
+    again = same(less)
+    print(again(1, 2))
+}

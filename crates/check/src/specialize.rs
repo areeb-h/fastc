@@ -33,6 +33,13 @@ type Env = HashMap<LocalId, (Bound, Vec<LocalId>)>;
 /// How deep copies can nest before the pass decides they never end.
 const MAX_DEPTH: usize = 64;
 
+/// What the checker says at a function whose copies never end.
+pub(crate) fn endless(name: &str) -> String {
+    format!("specializing `{name}` never ends: each call passes it a new function")
+}
+
+pub(crate) const ENDLESS_HELP: &str = "pass the function parameter on unchanged";
+
 /// The program with every call that passes functions pointed at a copy
 /// made for them. Err names a function whose copies would never end.
 pub(crate) fn run(fns: Vec<HFn>) -> Result<Vec<HFn>, usize> {
@@ -285,7 +292,7 @@ pub(crate) fn bind(l: &HLambda, locals: &[Local]) -> (Bound, Vec<LocalId>) {
     remap(&mut lambda.body, &map);
     lambda.params = lambda.params.iter().map(|&p| map(p)).collect();
     let mine: Vec<Local> = reads.iter().chain(&own).map(|&x| locals[x].clone()).collect();
-    let key = format!("{:?}{:?}", lambda, mine.iter().map(|l| (&l.ty, l.mutable, l.by_ref)).collect::<Vec<_>>());
+    let key = crate::hir_text::lambda_key(&lambda, &mine);
     (Bound { lambda, locals: mine, reads: k, key }, reads)
 }
 

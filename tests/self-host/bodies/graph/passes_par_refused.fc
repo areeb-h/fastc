@@ -1,0 +1,102 @@
+# std.par's workers (par_lift.fc): what each captures, the line its checks
+# name, and each thing a worker can't do, by itself or through a call.
+import std.log
+import std.math
+import std.memory
+import std.par
+import std.time
+
+type Bad(why: str)
+
+type Point(x: int, y: int)
+
+type Oops(code: int)
+
+fn square(x: int) -> int = x * x
+
+fn shown(x: int) -> str = "{x}"
+
+fn through(x: int) -> int = shown(x).byte_count()
+
+fn deeper(x: int) -> int = if x > 0 then through(x - 1) else deeper(x)
+
+fn named(x: int) -> int fails Bad {
+    if x > 2 {
+        fail Bad(why: "big")
+    }
+    x
+}
+
+fn coded(x: int) -> int fails Oops {
+    if x > 9 {
+        fail Oops(code: x)
+    }
+    x
+}
+
+fn local_text(x: int) -> int {
+    words = [x]
+    words.count()
+}
+
+fn clock(x: int) -> int = if time.monotonic() == time.monotonic() then x else 0
+
+fn loud(x: int) -> int {
+    print("x is {x}")
+    x
+}
+
+fn noted(x: int) -> int {
+    log.info("noted {x}")
+    x
+}
+
+fn stops(x: int) -> int {
+    if x < 0 {
+        panic("negative")
+    }
+    x
+}
+
+fn stops_with(x: int) -> int {
+    if x < 0 {
+        panic("negative {x}")
+    }
+    x
+}
+
+fn at(xs: [int], i: int) -> int = xs[i]
+
+fn root(x: int) -> float = math.sin(x.to_float())
+
+fn inner(x: int) -> int = par.sum(par.map([x], y => y)) + x
+
+type Tree = Leaf | Node(kids: [Tree])
+
+fn main() fails Bad | Oops {
+    xs = [1, 2, 3]
+    words = ["a"]
+    print(par.map([Leaf, Node(kids: [Leaf])], t => 1))
+    print(par.map(xs, x => par.map(xs, y => x + y).count()))
+    k = 2
+    p = Point(x: 1, y: 2)
+    print(par.map(xs, x => x * k + p.x), par.map(xs, square), par.map(xs, root))
+    print(par.map(xs, stops), par.tabulate(3, i => at(xs, i)))
+    print(par.map(xs, x => coded(x)?)?)
+    print(par.map_reduce(xs, 0, x => x + k, (a, b) => a + b + k))
+    print(par.map(xs, shown))
+    print(par.map(xs, through))
+    print(par.map(xs, deeper))
+    print(par.map(xs, x => named(x)?)?)
+    print(par.map(xs, local_text))
+    print(par.map(xs, clock))
+    print(par.map(xs, loud))
+    print(par.map(xs, noted))
+    print(par.map(xs, stops_with))
+    print(par.map(xs, inner))
+    print(par.map(words, w => w.byte_count()))
+    print(par.map(xs, x => words.count() + x))
+    f: fn(int) -> int = x => x + k
+    print(par.map(xs, x => f(x)))
+    print(par.map_indexed(xs, (i, x) => if i == 0 then x else "{x}".byte_count()))
+}

@@ -2164,6 +2164,48 @@ lines of Rust for derive, 214 for unread.
 - The corpus showed that Rust built every field of a record decoded in an
   array, used or not; ADR 0079 has the fix, made in both compilers.
 
+### 39. SH5, third step: functions as arguments and as values
+
+The passes that leave no function type in the program: `specialize.fc`
+copies each function that takes functions for those it is given (ADR
+0007, point 5), `par_lift.fc` makes std.par's workers functions and checks
+that each is worker-safe (ADR 0117), and `defunc.fc` lowers function
+values to sum types with a dispatch function each (ADR 0008), and then
+moves the dispatch of a request task to its call (ADR 0107 C2).
+`captures.fc` finds the function values that read too much. That is 1,200
+lines of Rust.
+
+- **One text for equal functions.** Whether two lambdas are one decided on
+  Rust's `{:?}` of them, and a copy's label in the generated C was that
+  text's hash, which no other compiler could write. `hir_text.rs` now
+  writes a text of its own for both, the one the dumps print, and
+  `hir_text.fc` the same, so the C names will agree when the C generator
+  is ported. The copies made are the same; their labels changed once.
+- **Passes don't change a body.** Rust's rewrite a tree in place. The port
+  makes the nodes that change again, and those above them, so a function
+  a pass leaves alone costs no copy, and a copy shares what it can with
+  its template. Lowering the types is the exception: it is the same for
+  every function that holds the node.
+- A lambda's node has where its body is written (`At`), which a panic in
+  it names, and every function value its site, which a refusal names.
+  Both are in the dumps.
+- The dumps print the program after each pass: the functions and types it
+  changed or added, calls by number. That also compares the numbers of
+  generic copies, which were printed by what they copy.
+- "Specializing `f` never ends" has the same message and help in a project
+  as in one file.
+- Parity: `self-host-bodies.sh`, 1,604 files (117 skipped), 88,887
+  functions checked (124 skipped), identical bodies, programs after each
+  pass and 2,756 diagnostics.
+- The corpus gained `graph/passes_{copies,tasks,values,own,held,captured}.fc` and
+  `graph/passes_{par,par_refused,par_captured}.fc`.
+- Mutations: 82 in the port, 16 of them caught only since cases were
+  added. What survives changes nothing a program can show (a nested `par`
+  call is always lifted with the function around it; a callee's own
+  result is refused first where it is called), or needs a 32-bit hash of
+  zero, two equal hashes, exactly 64 nested copies or exactly 10,000
+  values.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

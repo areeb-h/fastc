@@ -17,7 +17,7 @@ import check.construct.{arg_value, bare_ctor, check_order, constructed_ty, ctor_
 import check.decimals.{conversion_help, decimal_binary, decimal_neg, decimal_op, decimal_wanted, decimals_compared, exact_of, expect_ty, fit, is_point, literal_beside, no_arguments, of_integer, point_literal, rounding_modes, widen, within}
 import check.flow.{bindable, block_leaves, cond_help, loop_var, positional_count, root}
 import check.hir.{B, Bodies, HFn, HK, LErrs, NamedArg, arith_op, bits, block_value, broken, builtin, call_ty, child, declare, declare_broken, errs_name, fn_params, fn_ret, hidden, holds_any_fn, is_int_lit, is_integer, is_known_type, is_sql, keeps_type, kid_of, known_fn, leaf, line, lookup, makers, members, mentions_param, mk, node, op_text, overload_types, param_help, pop_scope, push_scope, report, set_target, stmt_node, string, text, ty_of}
-import check.lambdas.{allow_error, as_lambda, block_in_fn_value, brace_follows, call_through, captured, each_op, expr_leaves, failing_lambda, fn_fits, fn_value_block, has_block_arm, hoist, is_specialized_fn, lambda_node, lambda_param_type, lambda_params, lambda_result, lambda_types_fit, may_be_none, misplaced_fails, named_fn, named_fn_value, raised_value_refused, specialized_param, widen_fn}
+import check.lambdas.{allow_error, as_lambda, block_in_fn_value, brace_follows, call_through, captured, each_op, expr_leaves, failing_lambda, fn_fits, fn_value_block, has_block_arm, hoist, is_specialized_fn, lambda_at, lambda_node, lambda_param_type, lambda_params, lambda_result, lambda_types_fit, may_be_none, misplaced_fails, named_fn, named_fn_value, raised_value_refused, specialized_param, widen_fn}
 import check.log_checks.{check_panic_holes, check_schema, escaped_char, hole_path, is_event_name, loggable, module_name, printable, site_text, uuid_parse}
 import check.methods_info.{NoWork, any_takes, array_end, byte_value, bytes_type, changeable, eq_refusal, field_of, field_type, int_convert, is_type_node, no_method_help, owned_named, par_gives, returns_receiver, simple_method, takes_receiver, text_signature, uncopyable}
 import check.patterns.{declare_as_error, pattern, pattern_binds}
@@ -1230,7 +1230,8 @@ fn expr_unhoisted(b: mut B, t: mut Types, id: int, expected: int) -> int {
     v = expr_plain(b, t, id, expected)
     vt = ty_of(b, v)
     if vt != expected and fn_fits(t, vt, expected) {
-        return widen_fn(b, t, v, expected)
+        n = node(b, id)
+        return widen_fn(b, t, v, expected, n.start, n.end)
     }
     v
 }
@@ -3025,7 +3026,8 @@ fn call_resolved(
         v = checked[k]
         vt = ty_of(b, v)
         if vt != want and fn_fits(t, vt, want) {
-            checked[k] = widen_fn(b, t, v, want)
+            sn = node(b, sources[k])
+            checked[k] = widen_fn(b, t, v, want, sn.start, sn.end)
         }
     }
     # Generic code may copy a value of its type parameter, which a block
@@ -5979,7 +5981,8 @@ fn lambda(b: mut B, t: mut Types, arg: int, params: [int], ret: int) -> int {
     b.lambdas.pop()
     b.lambda_errs.pop()
     pop_scope(b)
-    lambda_node(b, ids, v)
+    at = line(b, bn.start)
+    lambda_at(b, ids, v, at)
 }
 
 # lambda.rs's `open_lambda`: a lambda whose errors decide a type
@@ -6011,8 +6014,11 @@ fn open_lambda(b: mut B, t: mut Types, e: int, params: [int]) -> int {
     vt = ty_of(b, v)
     ret = if errs.count() == 0 then vt else fail_of(t, vt, errs)
     ty = fn_of(t, params, ret)
-    l = lambda_node(b, ids, v)
-    mk(b, XMakeFn, ty, 0, 0, 0, 0, [l])
+    n = node(b, e)
+    at = line(b, node(b, child(b, e, params.count())).start)
+    module = b.c.module
+    l = lambda_at(b, ids, v, at)
+    mk(b, XMakeFn, ty, n.start, n.end, module, 0, [l])
 }
 
 # lambda.rs's `implicit_it`: `xs.filter(it > 0)`, an argument naming
@@ -6065,7 +6071,8 @@ fn implicit_it(b: mut B, t: mut Types, arg: int, param: int, ret: int, what: str
     if ok >= 0 {
         body = fit(b, t, body, ok, an.start, an.end, "the function's result")
     }
-    lambda_node(b, [it], body)
+    at = line(b, an.start)
+    lambda_at(b, [it], body, at)
 }
 
 # lambda.rs's `make_fn`: a function value where function type
@@ -6096,7 +6103,8 @@ fn make_fn(b: mut B, t: mut Types, e: int, params: [int], ret: int) -> int {
         return broken(b)
     }
     l = as_lambda(b, t, f)
-    mk(b, XMakeFn, ty, 0, 0, 0, 0, [l])
+    module = b.c.module
+    mk(b, XMakeFn, ty, n.start, n.end, module, 0, [l])
 }
 
 # lambda.rs's `call_param`: `f(args)` where `f` is a parameter of

@@ -1,0 +1,42 @@
+# Request handlers std.http runs as tasks (ADR 0107): a handler that does
+# more than call a function is lifted to one of its own, once for equal
+# handlers; one call whose arguments call nothing runs by itself.
+import std.http.{Request, Response, serve, serve_count, text}
+import std.net.{Listener, NetError, listen}
+
+fn shown(n: int) -> str = "{n}"
+
+fn plain(r: Request) -> Response = text(200, "ok")
+
+fn answer(status: int, r: Request) -> Response = text(status, r.path)
+
+fn counted(l: Listener, total: mut int, status: int) fails NetError {
+    total += 1
+    serve_count(l, 1, r => text(status, shown(total)))?
+}
+
+fn given(l: Listener, handler: fn(Request) -> Response) fails NetError {
+    serve_count(l, 2, handler)?
+}
+
+fn main() fails NetError {
+    l = listen("127.0.0.1", 0)?
+    status = 201
+    mut total = 0
+    counted(l, total, status)?
+    serve_count(l, 1, plain)?
+    serve_count(l, 1, r => answer(status, r))?
+    serve_count(l, 1, r => answer(status, r) with (status: status + 1))?
+    serve_count(l, 1, r => text(status, "{shown(total)}x"))?
+    given(l, r => text(200, shown(status)))?
+    given(l, plain)?
+    handlers: [fn(Request) -> Response] = [
+        plain,
+        r => answer(status, r),
+        r => text(202, shown(status))
+    ]
+    for h in handlers {
+        serve_count(l, 1, h)?
+    }
+    serve(l, handlers[0])?
+}

@@ -1,0 +1,114 @@
+# Functions that take functions, compiled by copying (specialize.fc): a
+# lambda's own locals of every kind, what it reads and in which order, the
+# copies calls share, and recursion that passes its parameter on.
+type Shape = Circle(r: int) | Square(side: int) | Dot
+
+type Broken(code: int)
+
+fn twice(f: fn(int) -> int, x: int) -> int = f(f(x))
+
+fn both(f: fn(int) -> int, x: int, g: fn(int, int) -> int) -> int = g(f(x), f(x + 1))
+
+fn nested(f: fn(int) -> int, xs: [int]) -> [int] = xs.map(x => twice(y => f(y) + x, x))
+
+fn unused(x: int, f: fn(int) -> int) -> int = x
+
+fn down(n: int, f: fn(int) -> int) -> int = if n == 0 then f(0) else down(n - 1, f) + 1
+
+fn pick[T](xs: [T], f: fn(T) -> bool) -> [T] {
+    mut out: [T] = []
+    for x in xs {
+        if f(x) {
+            out.push(x)
+        }
+    }
+    out
+}
+
+fn half(n: int) -> int fails Broken {
+    if n % 2 == 1 {
+        fail Broken(code: n)
+    }
+    n // 2
+}
+
+fn area(s: Shape) -> int = match s {
+    Circle(r) => r * r * 3
+    Square(side) => side * side
+    Dot => 0
+}
+
+fn add_one(n: int) -> int = n + 1
+
+fn grown(total: mut int, by: int) -> int {
+    total += by
+    twice(x => x + total, by)
+}
+
+fn built(x: int) -> int = twice(
+    n => match n {
+        0 => 1
+        _ => {
+            mut ys = [n, x]
+            ys[0] = x + 1
+            ys.push(n)
+            ys[0] + ys.count()
+        }
+    },
+    x
+)
+
+# Names the functions the passes make must not take.
+fn fcfn_call0(x: int) -> int = x
+
+fn fctask(x: int) -> int = x
+
+fn main() {
+    print(built(2), fcfn_call0(1), fctask(1))
+    a = 3
+    b = 4
+    mut c = 5
+    c += 1
+    print(twice(x => x * b + a, 2))
+    print(twice(x => x * b + a, 2), twice(x => x * b + a, 3))
+    print(twice(add_one, 1), twice(add_one, 2))
+    print(both(x => x + c, b, (p, q) => p * q + a + c))
+    print(nested(x => x + a, [1, 2, 3]))
+    print(unused(1, x => x + b))
+    print(down(3, x => x + a), down(2, x => x + a))
+    print(pick([1, 2, 3, 4], it > b - 2), pick(["a", "bb"], it.byte_count() == 1))
+    shapes = [Circle(r: 2), Square(side: 3), Dot]
+    print(twice(
+        x => match shapes[x % 3] {
+            Circle(r) if r > a => r + x
+            Square(side) => side + x
+            s => area(s)
+        },
+        1
+    ))
+    print(twice(x => half(x) catch e => e.code + a, 5))
+    print(twice(
+        x => [x, a, b].map(y => y + x).filter(it > a).reduce(a, (s, y) => s + y),
+        2
+    ))
+    print(twice(
+        x => half(x) catch e {
+            mut sum = e.code
+            for i in 0..a {
+                sum += i
+            }
+            for y in [a, b] {
+                sum += y
+            }
+            if let first = [x].first() {
+                sum += first
+            }
+            sum
+        },
+        7
+    ))
+    mut total = 10
+    print(grown(total, 2), total)
+    print(twice(x => x + 1, 1),
+        twice(x => x + 1, 1))
+}

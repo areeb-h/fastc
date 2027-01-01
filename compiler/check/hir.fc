@@ -119,11 +119,12 @@ export type HK = XInt
 # (ADR 0110) is its place, then a range's start and end when it has one. A place (`XPlace`) is its
 # local and its steps, each a field's number or an index or key below it;
 # `SPlaceSet` and `SPlaceCompound` hold a place and the value. A lambda
-# (`XLambda`) is its parameters' `XLocal`s and its body; `XEach` (an
+# (`XLambda`) is its parameters' `XLocal`s and its body, written at line
+# `a` in the file of function `b` (hir.rs's `At`; 0 for one the checker
+# made), as is `XInline`'s, when it is a lambda's; `XEach` (an
 # array method taking a function, `a` its `each_op`, `b` 1 with a
 # starting value) the array, that value and the lambda; `XMakeFn` a
-# function value, its lambda, a route's from `a` to `b` in module `c`, as
-# is `XApiDoc`, a document `openapi` writes, its table; `XLambdaArg` a lambda given for a
+# function value, its lambda, from `a` to `b` in module `c`, as is `XApiDoc`, a document `openapi` writes, its table; `XLambdaArg` a lambda given for a
 # specialized parameter (hir.rs's `Lambda`). `XCallParam` calls
 # parameter `a` of function type (kids the arguments), and `XCallFn` a
 # function value (kids the value, then the arguments). `XExternCall`
@@ -476,12 +477,12 @@ export fn hidden(b: mut B, nm: str, ty: int) -> int {
     b.locals.count() - 1
 }
 
-fn arith_name(op: int) -> str = [
+export fn arith_name(op: int) -> str = [
     "IntAdd", "IntSub", "IntMul", "IntDivFloat", "IntDiv", "IntMod", "FloatAdd", "FloatSub", "FloatMul", "FloatDiv",
     "BitAnd", "BitOr", "BitXor", "Shl", "Shr"
 ][op]
 
-fn cmp_name(op: int) -> str = ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"][op]
+export fn cmp_name(op: int) -> str = ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"][op]
 
 # The parser's operator numbers (parser.fc's `op_name`) as written.
 export fn op_text(op: int) -> str = [

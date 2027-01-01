@@ -31,12 +31,30 @@ fn type_copies_limit() -> int = 10000
 
 # A function to compile (hir.rs's `HFn`): its body, its result and, when
 # `fails`, its errors. `stub` is one that nothing calls: a generic
-# function itself, or a copy nothing compiled reaches.
-export type Fun(name: str, f: HFn, ret: int, fails: bool, errs: [int], stub: bool)
+# function itself, or a copy nothing compiled reaches. `instance` is 0, or
+# which copy it is of a function specialized for the functions it is given.
+export type Fun(
+    name: str,
+    f: HFn,
+    ret: int,
+    fails: bool,
+    errs: [int],
+    stub: bool,
+    instance: int = 0
+)
 
 # What a copy of a type is made from: the generic type and its arguments,
-# and whether it holds a secret (hir.rs's `HType`).
-export type Made(from: int, args: [int], secret: bool)
+# and whether it holds a secret (hir.rs's `HType`). `function` is one made
+# for a function type, a case for each function that becomes one; when it
+# has `entries`, a function runs each case, and `dispatch` runs any.
+export type Made(
+    from: int,
+    args: [int],
+    secret: bool,
+    function: bool = false,
+    dispatch: int = -1,
+    entries: [int] = []
+)
 
 # The program being built. `ids` numbers the copies by what they copy;
 # `made` has an entry for each type, `from` -1 for a declared one.
@@ -78,7 +96,7 @@ fn reserve(p: mut Program, d: int, method: int, args: [int]) -> int {
 }
 
 # Whether a node is an expression, whose type a compiled value has.
-fn is_expr(k: HK) -> bool = match k {
+export fn is_expr(k: HK) -> bool = match k {
     XInt | XFloat | XBool | XStr | XInterp | XLocal | XIntNeg | XFloatNeg | XBitNot | XNot | XArith | XCmp => true
     XAnd | XOr | XBuiltin | XIfElse | XSome | XArray | XTuple | XNone | XField | XIndex | XKey | XRecord => true
     XVariant | XCall | XInline | XMatch | XMap | XPush | XAppend | XPop | XTruncate | XSort | XRemove | XEach => true
@@ -87,10 +105,18 @@ fn is_expr(k: HK) -> bool = match k {
     _ => false
 }
 
-# The expressions inside node `id`, each after the ones inside it
-# (visit.rs). A lambda's parameters and a log call's place aren't values,
-# and the table of an `openapi` document isn't compiled.
-fn exprs(h: Bodies, id: int, out: mut [int]) {
+# Whether a node is a statement.
+export fn is_stmt(k: HK) -> bool = match k {
+    SLet | SAssign | SCompound | SExpr | SIf | SWhile | SForRange | SReturn | SBreak | SContinue => true
+    SPlaceSet | SPlaceCompound | SForArray | SIfLet | SSeq | SRaise | SRegion => true
+    _ => false
+}
+
+# The expressions, and with `stmts` the statements, inside node `id`, each
+# after the ones inside it (visit.rs). A lambda's parameters and a log
+# call's place aren't values, and the table of an `openapi` document isn't
+# compiled.
+fn exprs(h: Bodies, id: int, stmts: bool, out: mut [int]) {
     if id < 0 {
         return
     }
@@ -102,16 +128,22 @@ fn exprs(h: Bodies, id: int, out: mut [int]) {
         _ => 0
     }
     for i in from..n.count {
-        exprs(h, h.kids[n.first + i], out)
+        exprs(h, h.kids[n.first + i], stmts, out)
     }
-    if is_expr(n.kind) {
+    if is_expr(n.kind) or (stmts and is_stmt(n.kind)) {
         out.push(id)
     }
 }
 
-fn values(h: Bodies, body: int) -> [int] {
+export fn values(h: Bodies, body: int) -> [int] {
     mut out: [int] = []
-    exprs(h, body, out)
+    exprs(h, body, false, out)
+    out
+}
+
+export fn visited(h: Bodies, body: int) -> [int] {
+    mut out: [int] = []
+    exprs(h, body, true, out)
     out
 }
 
@@ -520,7 +552,7 @@ fn refuse_large_copies(c: mut C, p: Program, t: Types, start: int, end: int) -> 
 # `refused` the generic type that needed too many, or -1.
 type Concrete(known: {int: int}, ids: {str: int}, pending: [int], left: int, refused: int)
 
-fn is_secret(p: Program, t: Types, id: int) -> bool = match kind(t, id) {
+export fn is_secret(p: Program, t: Types, id: int) -> bool = match kind(t, id) {
     KRecord | KSum => p.made[t.nodes[id].a].secret or kids(t, id).any(x => is_secret(p, t, x))
     KOpt | KErrs | KTuple | KFail => kids(t, id).any(x => is_secret(p, t, x))
     _ => false
@@ -634,7 +666,7 @@ fn concrete_types(p: mut Program, t: mut Types) -> int {
 
 # The checked functions `fns` of `h`, one for each signature, as a
 # program: named for it, a later one of an overload group with its number.
-fn program_of(c: C, h: Bodies, fns: [FnDef]) -> Program {
+export fn program_of(c: C, h: Bodies, fns: [FnDef]) -> Program {
     mut out: [Fun] = []
     for i in 0..fns.count() {
         sig = h.sigs[i]

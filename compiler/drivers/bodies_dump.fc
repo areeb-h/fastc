@@ -27,372 +27,25 @@ import syntax.ast.{Parser}
 import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import syntax.modules.{std_path}
 import check.types.{Types, dump}
-import check.state.{C, Collected, FnDef}
+import check.state.{C, Collected, FnDef, err}
 import check.slice.{Names, file_skip, names_of, fn_skip, is_plain, inferred, load_graph, graph_skip, std_sources}
 import check.route_clash.{check_route_tables}
-import check.generic.{Fun, Program, build}
+import check.generic.{Fun, Program, build, program_of}
+import check.specialize.{is_generic, specialized}
+import check.par_lift.{par_lifted}
+import check.defunc.{defunctionalized}
+import check.captures.{Refusal}
+import check.hir_text.{fn_text}
 import check.graph.{Scopes, collected, collected_graph}
 import check.bodies.{check_bodies, check_graph_bodies, checked}
-import check.hir.{HK, HN, HFn, Bodies, Local, builtin_names}
+import check.hir.{Bodies}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
 
-fn esc_str(s: str) -> str = s.replace("\\", "\\\\")
-    .replace("\n", "\\n")
-    .replace("\"", "\\\"")
-    .replace("\t", "\\t")
-    .replace("\r", "\\r")
-
-fn kid(h: Bodies, n: HN, i: int) -> int = h.kids[n.first + i]
-
-fn arith_name(op: int) -> str = [
-    "IntAdd", "IntSub", "IntMul", "IntDivFloat", "IntDiv", "IntMod", "FloatAdd", "FloatSub", "FloatMul", "FloatDiv",
-    "BitAnd", "BitOr", "BitXor", "Shl", "Shr"
-][op]
-
-fn cmp_name(op: int) -> str = ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"][op]
-
-fn builtin_name(b: int) -> str = builtin_names()[b]
-
-# A called function: its number, or an instance's text (what it copies:
-# instance numbers depend on functions the dump skips).
-fn callee(h: Bodies, t: Types, f: int) -> str {
-    if f < h.base {
-        return "{f}"
-    }
-    (d, m, args) = h.instances[f - h.base]
-    shown = args.map(x => dump(t, x)).join(",")
-    if m >= 0 then "inst m{d.wrap(u64)}.{m}<{shown}>" else "inst fn{d}<{shown}>"
-}
-
-fn list(h: Bodies, t: Types, n: HN) -> str {
-    mut out: [str] = []
-    for i in 0..n.count {
-        out.push(expr(h, t, kid(h, n, i)))
-    }
-    out.join(" ")
-}
-
-# An expression as `(kind parts… : type)`, as selfhost.rs's `expr`.
-fn expr(h: Bodies, t: Types, id: int) -> str {
-    n = h.nodes[id]
-    inner = match n.kind {
-        XInt => "int {n.a}"
-        XFloat => "float {h.strs[n.a]}"
-        XDecimal => "decimal {h.strs[n.a]}"
-        XBool => "bool {n.a == 1}"
-        XStr => "str \"{esc_str(h.strs[n.a])}\""
-        XInterp => {
-            mut parts: [str] = []
-            for i in 0..n.count {
-                parts.push(piece(h, t, kid(h, n, i)))
-            }
-            "interp {parts.join(" ")}"
-        }
-        XLocal => "local {n.a}"
-        XIntNeg => "int-neg {list(h, t, n)}"
-        XFloatNeg => "float-neg {list(h, t, n)}"
-        XBitNot => "bit-not {list(h, t, n)}"
-        XNot => "not {list(h, t, n)}"
-        XArith => "{arith_name(n.a)} {list(h, t, n)}"
-        XCmp => "{cmp_name(n.a)} {list(h, t, n)}"
-        XAnd => "and {list(h, t, n)}"
-        XOr => "or {list(h, t, n)}"
-        XBuiltin => "{builtin_name(n.a)} {list(h, t, n)}"
-        XIfElse => "if {list(h, t, n)}"
-        XSome => "some {list(h, t, n)}"
-        XArray => "array {list(h, t, n)}"
-        XTuple => "tuple {list(h, t, n)}"
-        XNone => "none"
-        XField => "field {expr(h, t, kid(h, n, 0))} {n.a}"
-        XIndex => "index {expr(h, t, kid(h, n, 0))} {if n.a == 1 then "-" else ""}{expr(h, t, kid(h, n, 1))}"
-        XKey => "key {list(h, t, n)}"
-        XRecord => {
-            mut parts: [str] = []
-            for i in n.a..n.count {
-                fv = h.nodes[kid(h, n, i)]
-                parts.push("{fv.a}={expr(h, t, kid(h, fv, 0))}")
-            }
-            spread = if n.a == 1 then "...{expr(h, t, kid(h, n, 0))} " else ""
-            "record {spread}{parts.join(" ")}"
-        }
-        XVariant => {
-            mut parts: [str] = []
-            for i in 0..n.count {
-                fv = h.nodes[kid(h, n, i)]
-                parts.push("{fv.a}={expr(h, t, kid(h, fv, 0))}")
-            }
-            "variant {n.a} {parts.join(" ")}"
-        }
-        XCall => "call {callee(h, t, n.a)} {list(h, t, n)}"
-        XExternCall => "extern-call {n.a} {list(h, t, n)}"
-        XLogWrite => {
-            mut pieces: [str] = []
-            mut fields: [str] = []
-            for i in 1..n.count {
-                k = h.nodes[kid(h, n, i)]
-                if k.kind == XFieldVal {
-                    fields.push("{h.strs[k.a]}={expr(h, t, kid(h, k, 0))}")
-                } else {
-                    pieces.push(piece(h, t, kid(h, n, i)))
-                }
-            }
-            at = h.strs[h.nodes[kid(h, n, 0)].a]
-            "log-write {n.a} \"{esc_str(h.strs[n.b])}\" \"{esc_str(h.strs[n.c])}\" \"{esc_str(at)}\" [{pieces.join(" ")}] [{fields.join(" ")}]"
-        }
-        XPush => "push {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
-        XAppend => "append {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
-        XWriteBytes => {
-            order = if n.a == 0 then "Le" else "Be"
-            at = if n.b == 1 then "{expr(h, t, kid(h, n, 1))} " else ""
-            "write-bytes {order} {place_text(h, t, kid(h, n, 0))} {at}{expr(h, t, kid(h, n, n.count - 1))}"
-        }
-        XPop => "pop {place_text(h, t, kid(h, n, 0))}"
-        XTruncate => "truncate {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
-        XSort => if n.count == 1 then "sort {place_text(h, t, kid(h, n, 0))}" else "sort {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))} {expr(h, t, kid(h, n, 2))}"
-        XRemove => "remove {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}"
-        XMap => {
-            mut parts: [str] = []
-            for i in 0..n.count // 2 {
-                parts.push("{expr(h, t, kid(h, n, 2 * i))}={expr(h, t, kid(h, n, 2 * i + 1))}")
-            }
-            "map {parts.join(" ")}"
-        }
-        XMatch => {
-            mut arms: [str] = []
-            for i in 1..n.count {
-                arms.push(arm(h, t, kid(h, n, i)))
-            }
-            "match {expr(h, t, kid(h, n, 0))} {arms.join(" ")}"
-        }
-        XEach => {
-            names = ["Map", "Filter", "Reduce", "Any", "All", "Find", "SortBy"]
-            init = if n.b == 1 then " {expr(h, t, kid(h, n, 1))}" else ""
-            "each {names[n.a]} {expr(h, t, kid(h, n, 0))}{init} {lambda(h, t, kid(h, n, n.count - 1))}"
-        }
-        XMakeFn => "make-fn {lambda(h, t, kid(h, n, 0))}"
-        XLambdaArg => "lambda {lambda(h, t, kid(h, n, 0))}"
-        XCallParam => "call-param {n.a} {list(h, t, n)}"
-        XCallFn => {
-            mut rest: [str] = []
-            for i in 1..n.count {
-                rest.push(expr(h, t, kid(h, n, i)))
-            }
-            "call-fn {expr(h, t, kid(h, n, 0))} {rest.join(" ")}"
-        }
-        XTry => "try {expr(h, t, kid(h, n, 0))}"
-        XApiDoc => "later ApiDoc"
-        XCatch => {
-            bind = if n.a < 0 then "-" else "{n.a}"
-            handler = match n.b {
-                0 => "value {expr(h, t, kid(h, n, 1))}"
-                1 => "jump {{{inline_stmt(h, t, kid(h, n, 1))}}}"
-                2 => "{{{inline_block(h, t, kid(h, n, 1))}}}"
-                _ => "{{{inline_block(h, t, kid(h, n, 1))} => {expr(h, t, kid(h, n, 2))}}}"
-            }
-            "catch {expr(h, t, kid(h, n, 0))} {bind} {handler}"
-        }
-        XInline => {
-            mut parts: [str] = []
-            for i in 0..n.count - 1 {
-                bind = h.nodes[kid(h, n, i)]
-                parts.push("{bind.a}={expr(h, t, kid(h, bind, 0))}")
-            }
-            "inline {parts.join(" ")} {expr(h, t, kid(h, n, n.count - 1))}"
-        }
-        _ => "?"
-    }
-    "({inner} : {dump(t, n.ty)})"
-}
-
-# A lambda as `fn(PARAMS) BODY`, as selfhost.rs's `lambda`.
-fn lambda(h: Bodies, t: Types, id: int) -> str {
-    n = h.nodes[id]
-    mut ps: [str] = []
-    for i in 0..n.count - 1 {
-        ps.push("{h.nodes[kid(h, n, i)].a}")
-    }
-    "fn({ps.join(" ")}) {expr(h, t, kid(h, n, n.count - 1))}"
-}
-
-# An arm as `[PAT{ if GUARD} -> BODY]`, as selfhost.rs's `arm`.
-fn arm(h: Bodies, t: Types, id: int) -> str {
-    n = h.nodes[id]
-    guard = if n.a == 1 then " if {expr(h, t, kid(h, n, 1))}" else ""
-    at = 1 + n.a
-    body = match n.b {
-        0 => expr(h, t, kid(h, n, at))
-        1 => "{{{inline_block(h, t, kid(h, n, at))}}}"
-        _ => "{{{inline_block(h, t, kid(h, n, at))} => {expr(h, t, kid(h, n, at + 1))}}}"
-    }
-    "[{pat(h, kid(h, n, 0))}{guard} -> {body}]"
-}
-
-# A block inside an expression, on one line.
-fn inline_block(h: Bodies, t: Types, id: int) -> str {
-    mut lines: [str] = []
-    block(h, t, id, 0, lines)
-    lines.join("\n").trim_end().replace("\n", "; ")
-}
-
-# A statement inside an expression, on one line.
-fn inline_stmt(h: Bodies, t: Types, id: int) -> str {
-    mut lines: [str] = []
-    stmt(h, t, id, 0, lines)
-    lines.join("\n").trim_end().replace("\n", "; ")
-}
-
-fn pat(h: Bodies, id: int) -> str {
-    n = h.nodes[id]
-    match n.kind {
-        PtWild => "_"
-        PtBind => "bind {n.a}"
-        PtInt => "{n.a}"
-        PtRange => "{n.a}{if n.c == 1 then "..=" else ".."}{n.b}"
-        PtBool => "{n.a == 1}"
-        PtStr => "\"{esc_str(h.strs[n.a])}\""
-        PtVariant => {
-            mut parts: [str] = []
-            for i in 0..n.count {
-                fv = h.nodes[kid(h, n, i)]
-                parts.push("{fv.a}={pat(h, kid(h, fv, 0))}")
-            }
-            "variant {n.a}({parts.join(" ")})"
-        }
-        PtOr => {
-            mut parts: [str] = []
-            for i in 0..n.count {
-                parts.push(pat(h, kid(h, n, i)))
-            }
-            "or({parts.join(" ")})"
-        }
-        PtNone => "none"
-        PtSome => "some {pat(h, kid(h, n, 0))}"
-        PtMember => "member {n.a} {pat(h, kid(h, n, 0))}"
-        _ => "?"
-    }
-}
-
-fn piece(h: Bodies, t: Types, id: int) -> str {
-    n = h.nodes[id]
-    if n.kind == PLit {
-        return "\"{esc_str(h.strs[n.a])}\""
-    }
-    e = expr(h, t, kid(h, n, 0))
-    if n.ty == 0 {
-        return "{{{e}}}"
-    }
-    align = if n.a < 0 then "" else [n.a.to(byte)].to_str() catch ""
-    width = if n.b >= 0 then "{n.b}" else ""
-    prec = if n.c > 0 then ".{n.c - 1}" else ""
-    "{{{e}:{align}{width}{prec}}}"
-}
-
-# A place as `local`, then `.FIELD`, `[{-}INDEX]` or `{KEY}` for each
-# step, as selfhost.rs's `place_text`.
-fn place_text(h: Bodies, t: Types, id: int) -> str {
-    n = h.nodes[id]
-    mut s = "{n.a}"
-    for i in 0..n.count {
-        st = h.nodes[kid(h, n, i)]
-        s = match st.kind {
-            StepField => "{s}.{st.a}"
-            StepIndex => "{s}[{if st.a == 1 then "-" else ""}{expr(h, t, kid(h, st, 0))}]"
-            _ => "{s}{{{expr(h, t, kid(h, st, 0))}}}"
-        }
-    }
-    s
-}
-
-fn block(h: Bodies, t: Types, id: int, depth: int, out: mut [str]) {
-    n = h.nodes[id]
-    out.push("{"  ".repeat(depth)}block end {n.a}")
-    for i in 0..n.count {
-        stmt(h, t, kid(h, n, i), depth + 1, out)
-    }
-}
-
-fn opt_local(v: int) -> str = if v < 0 then "-" else "{v}"
-
-fn stmt(h: Bodies, t: Types, id: int, depth: int, out: mut [str]) {
-    n = h.nodes[id]
-    pad = "  ".repeat(depth)
-    head = "{pad}{n.line} "
-    match n.kind {
-        SLet => out.push("{head}let {n.a} {expr(h, t, kid(h, n, 0))}")
-        SAssign => out.push("{head}assign {n.a} {expr(h, t, kid(h, n, 0))}")
-        SCompound => out.push("{head}compound {n.a} {arith_name(n.b)} {expr(h, t, kid(h, n, 0))}")
-        SPlaceSet => out.push("{head}set {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}")
-        SPlaceCompound => out.push("{head}compound-at {place_text(h, t, kid(h, n, 0))} {arith_name(n.b)} {expr(h, t, kid(h, n, 1))}")
-        SExpr => out.push("{head}expr {expr(h, t, kid(h, n, 0))}")
-        SIf => {
-            out.push("{head}if {expr(h, t, kid(h, n, 0))}")
-            block(h, t, kid(h, n, 1), depth + 1, out)
-            if n.count == 3 {
-                out.push("{pad}else")
-                block(h, t, kid(h, n, 2), depth + 1, out)
-            }
-        }
-        SRegion => {
-            out.push("{head}region {h.strs[n.a]}")
-            block(h, t, kid(h, n, 0), depth + 1, out)
-        }
-        SWhile => {
-            out.push("{head}while {expr(h, t, kid(h, n, 0))}")
-            block(h, t, kid(h, n, 1), depth + 1, out)
-        }
-        SForRange => {
-            out.push("{head}for-range {opt_local(n.a)} {expr(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))} {n.b == 1}")
-            block(h, t, kid(h, n, 2), depth + 1, out)
-        }
-        SForArray => {
-            out.push("{head}for-array {opt_local(n.a)} {expr(h, t, kid(h, n, 0))}")
-            block(h, t, kid(h, n, 1), depth + 1, out)
-        }
-        SIfLet => {
-            out.push("{head}if-let {n.a} {expr(h, t, kid(h, n, 0))}")
-            block(h, t, kid(h, n, 1), depth + 1, out)
-            if n.count == 3 {
-                out.push("{pad}else")
-                block(h, t, kid(h, n, 2), depth + 1, out)
-            }
-        }
-        SRaise => out.push("{head}raise {expr(h, t, kid(h, n, 0))}")
-        SReturn => {
-            v = if n.count == 0 then "-" else expr(h, t, kid(h, n, 0))
-            out.push("{head}return {v}")
-        }
-        SSeq => {
-            out.push("{head}seq")
-            for i in 0..n.count {
-                stmt(h, t, kid(h, n, i), depth + 1, out)
-            }
-        }
-        SBreak => out.push("{head}break")
-        SContinue => out.push("{head}continue")
-        _ => out.push("{head}?")
-    }
-}
-
-fn kind_name(k: int) -> str = ["param", "var", "loop", "pattern", "caught"][k]
-
-fn function(h: Bodies, t: Types, f: HFn, nm: str, out: mut [str]) {
-    out.push("fn {nm} line {f.line} params {f.params.map(p => "{p}").join(",")}")
-    for id in 0..f.locals.count() {
-        l = f.locals[id]
-        flags = "{if l.mutable then " mut" else ""}{if l.borrow then " borrow" else ""}{if l.by_ref then " ref" else ""}"
-        out.push("  local {id} {l.name} {dump(t, l.ty)} {kind_name(l.kind)}{flags}")
-    }
-    block(h, t, f.body, 1, out)
-}
-
-# A function to compile, with its result and errors.
-fn compiled(h: Bodies, t: Types, f: Fun) -> [str] {
-    mut out: [str] = []
-    function(h, t, f.f, f.name, out)
+# A function to compile, with its result, its errors and which copy it is.
+fn compiled(h: Bodies, t: Types, f: Fun) -> str {
     errs = if f.fails then " fails {f.errs.map(e => dump(t, e)).join(",")}" else ""
-    out.push("  gives {dump(t, f.ret)}{errs}")
-    out
+    "{fn_text(h, t, f.f, f.name, false)}\n  gives {dump(t, f.ret)}{errs} instance {f.instance}"
 }
 
 fn type_line(p: Program, t: Types, id: int) -> str {
@@ -401,38 +54,74 @@ fn type_line(p: Program, t: Types, id: int) -> str {
     cases = h.variants.map(v => "{v.name}({v.fields.map(f => "{f.name}:{dump(t, f.ty)}").join(",")})")
         .join(" ")
     from = if m.from < 0 then "" else " from {m.from}<{m.args.map(a => dump(t, a)).join(",")}>"
-    "type {id} {h.name}{if h.sum then " sum" else ""}{if h.drop then " drop" else ""}{if m.secret then " secret" else ""}{from} {cases}"
+    entries = if m.entries.count() == 0 then "" else " entries {m.dispatch}:{m.entries.map(e => "{e}").join(",")}"
+    "type {id} {h.name}{if h.sum then " sum" else ""}{if h.drop then " drop" else ""}{if m.secret then " secret" else ""}{if m.function then " function" else ""}{entries}{from} {cases}"
 }
 
-# The program built from bodies with nothing refused or skipped: each
-# declared function and type that names a generic type, then each copy.
-fn copies(c: mut C, h: Bodies, t: mut Types, col: Collected, first: int, out: mut [str]) {
-    if let p = build(c, h, t, col.fns, first) {
-        out.push("copies")
-        for i in 0..p.fns.count() {
-            f = p.fns[i]
-            if f.stub {
-                continue
-            }
-            now = compiled(p.h, t, f)
-            if i >= h.base {
-                out.push("copy {i - h.base}")
-                out.append(now)
-            } else {
-                s = h.sigs[i]
-                old = f with (f: h.fns[i], ret: s.ret, errs: s.errs)
-                if now != compiled(h, t, old) {
-                    out.append(now)
-                }
-            }
+# Each function and type as last printed: a pass prints those it changed
+# and those it added.
+type Shown(fns: [str], types: [str])
+
+# The program after pass `title`. A stub is never compiled, nor, once
+# there are copies of it, a function that takes functions.
+fn stage(shown: mut Shown, title: str, p: Program, t: Types, out: mut [str]) {
+    out.push(title)
+    copied = title == "par" or title == "values"
+    for i in 0..p.fns.count() {
+        skipped = p.fns[i].stub or (copied and is_generic(t, p.fns[i]))
+        now = if skipped then "" else compiled(p.h, t, p.fns[i])
+        if i >= shown.fns.count() {
+            shown.fns.push("")
         }
-        for id in 0..p.types.count() {
-            now = type_line(p, t, id)
-            if id >= c.types.count() or now != type_line(p with (types: c.types), t, id) {
-                out.push(now)
-            }
+        if now != "" and now != shown.fns[i] {
+            out.push("at {i}\n{now}")
         }
+        shown.fns[i] = now
     }
+    for id in 0..p.types.count() {
+        now = type_line(p, t, id)
+        if id >= shown.types.count() {
+            shown.types.push("")
+        }
+        if now != shown.types[id] {
+            out.push(now)
+        }
+        shown.types[id] = now
+    }
+}
+
+# The program built from bodies with nothing refused or skipped, after
+# each pass.
+fn copies(c: mut C, h: Bodies, t: mut Types, col: Collected, first: int, out: mut [str]) {
+    before = program_of(c, h, col.fns)
+    if let built = build(c, h, t, col.fns, first) {
+        mut shown = Shown(fns: [], types: [])
+        mut quiet: [str] = []
+        stage(shown, "", before, t, quiet)
+        mut p = built
+        stage(shown, "copies", p, t, out)
+        if not specialized(c, p, t, col.fns, first) {
+            return
+        }
+        stage(shown, "specialized", p, t, out)
+        before_values = par_lifted(c, p, t)
+        stage(shown, "par", p, t, out)
+        if refuse(c, before_values) {
+            return
+        }
+        refused = defunctionalized(p, t)
+        stage(shown, "values", p, t, out)
+        refuse(c, refused)
+    }
+}
+
+# Reports what a pass refused: whether it refused anything.
+fn refuse(c: mut C, refused: [Refusal]) -> bool {
+    for r in refused {
+        c.module = r.site.module
+        err(c, r.site.start, r.site.end, r.message, r.help)
+    }
+    refused.count() > 0
 }
 
 fn bodies(source: str, parsed: Parsed, out: mut [str]) {
@@ -484,7 +173,7 @@ fn bodies(source: str, parsed: Parsed, out: mut [str]) {
         } else if not checked(c, i, f.name) {
             out.push("fn {f.name} duplicate")
         } else {
-            function(h, t, h.fns[next], f.name, out)
+            out.push(fn_text(h, t, h.fns[next], f.name, true))
             next += 1
         }
     }
@@ -648,7 +337,7 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
         if skipped[i] != "" {
             out.push("fn {f.module} {f.name} skip {skipped[i]}")
         } else {
-            function(h, t, h.fns[next], "{f.module} {f.name}", out)
+            out.push(fn_text(h, t, h.fns[next], "{f.module} {f.name}", true))
             next += 1
         }
     }

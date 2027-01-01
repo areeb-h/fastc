@@ -1,0 +1,412 @@
+# The checked program as text, as crates/check/src/hir_text.rs writes it:
+# equal for equal functions, which is how specialize.fc and defunc.fc tell
+# whether two lambdas are one, and what the parity dumps print (ADR 0097).
+
+import check.types.{Types, dump}
+import check.hir.{Bodies, HFn, HK, HN, Local, arith_name, builtin_names, cmp_name}
+
+# How to write: a line inside an expression ends with `; ` (`inline`), and
+# a call names a copy of a generic function by what it copies (`named`)
+# while numbers depend on functions the dump skips, or by its number.
+type How(inline: bool, named: bool, builtins: [str])
+
+export fn esc_str(s: str) -> str = s.replace("\\", "\\\\")
+    .replace("\n", "\\n")
+    .replace("\"", "\\\"")
+    .replace("\t", "\\t")
+    .replace("\r", "\\r")
+
+fn kid(h: Bodies, n: HN, i: int) -> int = h.kids[n.first + i]
+
+fn opt_local(v: int) -> str = if v < 0 then "-" else "{v}"
+
+# A called function: its number, or what a copy copies.
+fn callee(h: Bodies, t: Types, how: How, f: int) -> str {
+    if f < h.base or not how.named {
+        return "{f}"
+    }
+    (d, m, args) = h.instances[f - h.base]
+    shown = args.map(x => dump(t, x)).join(",")
+    if m >= 0 then "inst m{d.wrap(u64)}.{m}<{shown}>" else "inst fn{d}<{shown}>"
+}
+
+# The expressions from kid `from` up to `to`, a space before each.
+fn rest(h: Bodies, t: Types, how: How, n: HN, from: int, to: int, out: mut [str]) {
+    for i in from..to {
+        out.push(" ")
+        expr(h, t, how, kid(h, n, i), out)
+    }
+}
+
+# The `XFieldVal`s from kid `from` on.
+fn fields(h: Bodies, t: Types, how: How, n: HN, from: int, out: mut [str]) {
+    for i in from..n.count {
+        fv = h.nodes[kid(h, n, i)]
+        out.push(" {fv.a}=")
+        expr(h, t, how, kid(h, fv, 0), out)
+    }
+}
+
+# An expression as `(kind parts… : type)`.
+fn expr(h: Bodies, t: Types, how: How, id: int, out: mut [str]) {
+    n = h.nodes[id]
+    out.push("(")
+    match n.kind {
+        XInt => out.push("int {n.a}")
+        XDecimal => out.push("decimal {h.strs[n.a]}")
+        XFloat => out.push("float {h.strs[n.a]}")
+        XBool => out.push("bool {n.a == 1}")
+        XStr => out.push("str \"{esc_str(h.strs[n.a])}\"")
+        XApiDoc => out.push("api-doc")
+        XInterp => {
+            out.push("interp")
+            for i in 0..n.count {
+                piece(h, t, how, kid(h, n, i), out)
+            }
+        }
+        XLocal => out.push("local {n.a}")
+        XMap => {
+            out.push("map")
+            for i in 0..n.count {
+                out.push(if i % 2 == 0 then " " else "=")
+                expr(h, t, how, kid(h, n, i), out)
+            }
+        }
+        XRecord => {
+            out.push(if n.a == 1 then "record ..." else "record")
+            if n.a == 1 {
+                expr(h, t, how, kid(h, n, 0), out)
+            }
+            fields(h, t, how, n, n.a, out)
+        }
+        XVariant => {
+            out.push("variant {n.a}")
+            fields(h, t, how, n, 0, out)
+        }
+        XMatch => {
+            out.push("match")
+            rest(h, t, how, n, 0, 1, out)
+            for i in 1..n.count {
+                arm(h, t, how, kid(h, n, i), out)
+            }
+        }
+        XPush | XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes => {
+            order = if n.a == 0 then "Le" else "Be"
+            out.push(if n.kind == XWriteBytes then "write-bytes {order} " else "{word(n, how)} ")
+            place(h, t, how, kid(h, n, 0), out)
+            rest(h, t, how, n, 1, n.count, out)
+        }
+        XInline => {
+            out.push("inline{written_at(n)}")
+            for i in 0..n.count - 1 {
+                bind = h.nodes[kid(h, n, i)]
+                out.push(" {bind.a}=")
+                expr(h, t, how, kid(h, bind, 0), out)
+            }
+            rest(h, t, how, n, n.count - 1, n.count, out)
+        }
+        XEach => {
+            names = ["Map", "Filter", "Reduce", "Any", "All", "Find", "SortBy"]
+            out.push("each {names[n.a]}")
+            rest(h, t, how, n, 0, n.count - 1, out)
+            out.push(" ")
+            lambda(h, t, how, kid(h, n, n.count - 1), out)
+        }
+        XMakeFn => {
+            out.push("make-fn@{n.c}:{n.a}:{n.b} ")
+            lambda(h, t, how, kid(h, n, 0), out)
+        }
+        XLambdaArg => {
+            out.push("lambda ")
+            lambda(h, t, how, kid(h, n, 0), out)
+        }
+        XCatch => {
+            out.push("catch {opt_local(n.a)} ")
+            expr(h, t, how, kid(h, n, 0), out)
+            match n.b {
+                0 => {
+                    out.push(" value ")
+                    expr(h, t, how, kid(h, n, 1), out)
+                }
+                1 => {
+                    out.push(" jump {{")
+                    stmt(h, t, how with (inline: true), kid(h, n, 1), 0, out)
+                    out.pop()
+                    out.push("}}")
+                }
+                _ => {
+                    out.push(" ")
+                    valued(h, t, how, n, 1, out)
+                }
+            }
+        }
+        XLogWrite => {
+            at = h.strs[h.nodes[kid(h, n, 0)].a]
+            out.push("log-write {n.a} \"{esc_str(h.strs[n.b])}\" \"{esc_str(h.strs[n.c])}\" \"{esc_str(at)}\" [")
+            mut i = 1
+            while i < n.count and h.nodes[kid(h, n, i)].kind != XFieldVal {
+                piece(h, t, how, kid(h, n, i), out)
+                i += 1
+            }
+            out.push(" ]")
+            while i < n.count {
+                fv = h.nodes[kid(h, n, i)]
+                out.push(" {h.strs[fv.a]}=")
+                expr(h, t, how, kid(h, fv, 0), out)
+                i += 1
+            }
+        }
+        _ => {
+            out.push(if n.kind == XCall then "call {callee(h, t, how, n.a)}" else word(n, how))
+            rest(h, t, how, n, 0, n.count, out)
+        }
+    }
+    out.push(" : {dump(t, n.ty)})")
+}
+
+# What starts an expression whose other parts are expressions.
+fn word(n: HN, how: How) -> str = match n.kind {
+    XIntNeg => "int-neg"
+    XFloatNeg => "float-neg"
+    XBitNot => "bit-not"
+    XNot => "not"
+    XArith => arith_name(n.a)
+    XCmp => cmp_name(n.a)
+    XAnd => "and"
+    XOr => "or"
+    XBuiltin => how.builtins[n.a]
+    XIfElse => "if"
+    XSome => "some"
+    XArray => "array"
+    XTuple => "tuple"
+    XNone => "none"
+    XField => "field {n.a}"
+    XIndex => if n.a == 1 then "index-end" else "index"
+    XKey => "key"
+    XExternCall => "extern-call {n.a}"
+    XPush => "push"
+    XAppend => "append"
+    XPop => "pop"
+    XTruncate => "truncate"
+    XSort => "sort"
+    XRemove => "remove"
+    XCallParam => "call-param {n.a}"
+    XCallFn => "call-fn"
+    XTry => "try"
+    _ => "?"
+}
+
+# Where a lambda's body is written, for one that is written.
+fn written_at(n: HN) -> str = if n.a > 0 then "@{n.a}:{n.b}" else ""
+
+# A lambda: its parameters' locals, then its body.
+fn lambda(h: Bodies, t: Types, how: How, id: int, out: mut [str]) {
+    n = h.nodes[id]
+    mut ps: [str] = []
+    for i in 0..n.count - 1 {
+        ps.push("{h.nodes[kid(h, n, i)].a}")
+    }
+    out.push("fn({ps.join(" ")}){written_at(n)}")
+    rest(h, t, how, n, n.count - 1, n.count, out)
+}
+
+fn piece(h: Bodies, t: Types, how: How, id: int, out: mut [str]) {
+    n = h.nodes[id]
+    if n.kind == PLit {
+        out.push(" \"{esc_str(h.strs[n.a])}\"")
+        return
+    }
+    out.push(" {{")
+    expr(h, t, how, kid(h, n, 0), out)
+    if n.ty != 0 {
+        align = if n.a < 0 then "" else [n.a.to(byte)].to_str() catch ""
+        width = if n.b >= 0 then "{n.b}" else ""
+        prec = if n.c > 0 then ".{n.c - 1}" else ""
+        out.push(":{align}{width}{prec}")
+    }
+    out.push("}}")
+}
+
+# The block at kid `at` of `n`, then the value evaluated in its scope if
+# one follows.
+fn valued(h: Bodies, t: Types, how: How, n: HN, at: int, out: mut [str]) {
+    out.push("{{")
+    block(h, t, how with (inline: true), kid(h, n, at), 0, out)
+    out.pop()
+    if at + 1 < n.count {
+        out.push(" => ")
+        expr(h, t, how, kid(h, n, at + 1), out)
+    }
+    out.push("}}")
+}
+
+# An arm as `[PAT{ if GUARD} -> BODY]`.
+fn arm(h: Bodies, t: Types, how: How, id: int, out: mut [str]) {
+    n = h.nodes[id]
+    out.push(" [")
+    pat(h, kid(h, n, 0), out)
+    if n.a == 1 {
+        out.push(" if ")
+        expr(h, t, how, kid(h, n, 1), out)
+    }
+    out.push(" -> ")
+    if n.b == 0 {
+        expr(h, t, how, kid(h, n, 1 + n.a), out)
+    } else {
+        valued(h, t, how, n, 1 + n.a, out)
+    }
+    out.push("]")
+}
+
+fn pat(h: Bodies, id: int, out: mut [str]) {
+    n = h.nodes[id]
+    match n.kind {
+        PtWild => out.push("_")
+        PtBind => out.push("bind {n.a}")
+        PtInt => out.push("{n.a}")
+        PtRange => out.push("{n.a}{if n.c == 1 then "..=" else ".."}{n.b}")
+        PtBool => out.push("{n.a == 1}")
+        PtStr => out.push("\"{esc_str(h.strs[n.a])}\"")
+        PtVariant => {
+            out.push("variant {n.a}(")
+            for i in 0..n.count {
+                fv = h.nodes[kid(h, n, i)]
+                out.push(" {fv.a}=")
+                pat(h, kid(h, fv, 0), out)
+            }
+            out.push(")")
+        }
+        PtOr => {
+            out.push("or(")
+            for i in 0..n.count {
+                out.push(" ")
+                pat(h, kid(h, n, i), out)
+            }
+            out.push(")")
+        }
+        PtNone => out.push("none")
+        PtSome => {
+            out.push("some ")
+            pat(h, kid(h, n, 0), out)
+        }
+        PtMember => {
+            out.push("member {n.a} ")
+            pat(h, kid(h, n, 0), out)
+        }
+        _ => out.push("?")
+    }
+}
+
+# A place as `local`, then `.FIELD`, `[{{-}}INDEX]` or `{{KEY}}` for each
+# step.
+fn place(h: Bodies, t: Types, how: How, id: int, out: mut [str]) {
+    n = h.nodes[id]
+    out.push("{n.a}")
+    for i in 0..n.count {
+        st = h.nodes[kid(h, n, i)]
+        if st.kind == StepField {
+            out.push(".{st.a}")
+            continue
+        }
+        index = st.kind == StepIndex
+        out.push(if not index then "{{" else if st.a == 1 then "[-" else "[")
+        expr(h, t, how, kid(h, st, 0), out)
+        out.push(if index then "]" else "}}")
+    }
+}
+
+fn line_end(how: How) -> str = if how.inline then "; " else "\n"
+
+fn block(h: Bodies, t: Types, how: How, id: int, depth: int, out: mut [str]) {
+    n = h.nodes[id]
+    out.push("{"  ".repeat(depth)}block end {n.a}")
+    out.push(line_end(how))
+    for i in 0..n.count {
+        stmt(h, t, how, kid(h, n, i), depth + 1, out)
+    }
+}
+
+# A statement: its head, the expressions on its line, and the blocks
+# below it, the third kid of an `if` its `else`.
+fn stmt(h: Bodies, t: Types, how: How, id: int, depth: int, out: mut [str]) {
+    n = h.nodes[id]
+    pad = "  ".repeat(depth)
+    head = match n.kind {
+        SLet => "let {n.a}"
+        SAssign => "assign {n.a}"
+        SCompound => "compound {n.a} {arith_name(n.b)}"
+        SPlaceSet => "set "
+        SPlaceCompound => "compound-at "
+        SExpr => "expr"
+        SIf => "if"
+        SRegion => "region {h.strs[n.a]}"
+        SWhile => "while"
+        SForRange => "for-range {opt_local(n.a)}"
+        SForArray => "for-array {opt_local(n.a)}"
+        SIfLet => "if-let {n.a}"
+        SRaise => "raise"
+        SReturn => if n.count == 0 then "return -" else "return"
+        SSeq => "seq"
+        SBreak => "break"
+        SContinue => "continue"
+        _ => "?"
+    }
+    out.push("{pad}{n.line} {head}")
+    # How many kids are on the statement's line.
+    here = match n.kind {
+        SRegion | SSeq => 0
+        SForRange => 2
+        SIf | SIfLet | SWhile | SForArray => 1
+        _ => n.count
+    }
+    mut from = 0
+    if n.kind == SPlaceSet or n.kind == SPlaceCompound {
+        place(h, t, how, kid(h, n, 0), out)
+        if n.kind == SPlaceCompound {
+            out.push(" {arith_name(n.b)}")
+        }
+        from = 1
+    }
+    rest(h, t, how, n, from, here, out)
+    if n.kind == SForRange {
+        out.push(" {n.b == 1}")
+    }
+    out.push(line_end(how))
+    for i in here..n.count {
+        if n.kind == SSeq {
+            stmt(h, t, how, kid(h, n, i), depth + 1, out)
+            continue
+        }
+        if i == 2 and n.kind != SForRange {
+            out.push("{pad}else")
+            out.push(line_end(how))
+        }
+        block(h, t, how, kid(h, n, i), depth + 1, out)
+    }
+}
+
+# A checked function: its name as given, line, parameters, locals and
+# typed body, as lines.
+export fn fn_text(h: Bodies, t: Types, f: HFn, nm: str, named: bool) -> str {
+    mut out = ["fn {nm} line {f.line} params {f.params.map(p => "{p}").join(",")}\n"]
+    for id in 0..f.locals.count() {
+        l = f.locals[id]
+        kind = ["param", "var", "loop", "pattern", "caught"][l.kind]
+        flags = "{if l.mutable then " mut" else ""}{if l.borrow then " borrow" else ""}{if l.by_ref then " ref" else ""}"
+        out.push("  local {id} {l.name} {dump(t, l.ty)} {kind}{flags}\n")
+    }
+    block(h, t, How(inline: false, named: named, builtins: builtin_names()), f.body, 1, out)
+    out.pop()
+    out.join("")
+}
+
+# What a lambda made independent of its function is compared by: its text,
+# with each of its locals' type and whether it can change.
+export fn lambda_key(h: Bodies, t: Types, id: int, locals: [Local]) -> str {
+    mut out: [str] = []
+    lambda(h, t, How(inline: true, named: false, builtins: builtin_names()), id, out)
+    for l in locals {
+        out.push(" {dump(t, l.ty)}{if l.mutable then " mut" else ""}{if l.by_ref then " ref" else ""}")
+    }
+    out.join("")
+}

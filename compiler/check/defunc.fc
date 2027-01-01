@@ -1,0 +1,535 @@
+# Function values (ADR 0008), lowered to sum types, written in Fastc (ADR
+# 0097): what crates/check/src/defunc.rs and task_dispatch.rs do.
+#
+# Each function type a program uses as a value becomes a sum type with a
+# case for each lambda and named function that becomes one, holding the
+# values it reads from where it was written. Making a value makes its
+# case. Calling one calls a dispatch function made for the type, which
+# matches on the case and runs that lambda's body in place.
+
+import check.types.{TK, Types, fail_of, held_by_value, intern, kid, kids, kind, name, needs_drop, t_unit, user_of}
+import check.state.{Case, HType, Member}
+import check.hir.{Bodies, HFn, HK, HN, Local, builtin, fn_params, fn_ret}
+import check.generic.{Fun, Made, Program, is_secret, values}
+import check.specialize.{Bound, bind, body_of, free_prefix, inlined, is_generic, made_node, only_calls, params_of, reads_of, renumbered, with_kids}
+import check.captures.{Refusal, Site, captured_too_much, captures_refused}
+
+# A function type used as a value: the distinct functions made into it, by
+# key, and where each was first written.
+type FnType(ty: int, cases: [Bound], sites: [Site], keys: {str: int})
+
+# The function types, numbered by type, and the first of the types and
+# functions made for them.
+type Values(types: [FnType], index: {int: int}, first_type: int, first_fn: int)
+
+# The fewest cases for which a type gets a function for each (defunc.rs's
+# `ENTRY_VARIANTS`).
+fn entry_cases() -> int = 5
+
+# Adds the function types inside `ty`, and `ty` itself if it is one, inner
+# ones first.
+fn collect(t: Types, ty: int, seen: mut {int: bool}, found: mut [int]) {
+    if ty in seen {
+        return
+    }
+    seen[ty] = true
+    match kind(t, ty) {
+        KFn | KArray | KOpt | KMap | KTuple | KErrs | KFail => {
+            for x in kids(t, ty) {
+                collect(t, x, seen, found)
+            }
+        }
+        _ => {}
+    }
+    if kind(t, ty) == KFn {
+        found.push(ty)
+    }
+}
+
+# `ty` with every function type replaced by its sum type.
+fn lower(t: mut Types, v: Values, ty: int, memo: mut {int: int}) -> int {
+    if let known = memo.get(ty) {
+        return known
+    }
+    k = kind(t, ty)
+    mut made = ty
+    if k == KFn {
+        if let i = v.index.get(ty) {
+            made = user_of(t, v.first_type + i, true, [])
+        }
+    } else if k == KArray or k == KOpt or k == KMap or k == KTuple or k == KErrs or k == KFail {
+        mut parts: [int] = []
+        for x in kids(t, ty) {
+            parts.push(lower(t, v, x, memo))
+        }
+        made = intern(t, k, t.nodes[ty].a, parts)
+    }
+    memo[ty] = made
+    made
+}
+
+# The value a lambda only passes its arguments on to, `x => f(x)` with `f`
+# of the lambda's own type `ty`, which is used as it is: its local, or -1.
+# `dispatch` is the type's dispatch function, which calls through `f`
+# already call.
+fn forwards(p: Program, lam: int, dispatch: int, locals: [Local], ty: int) -> int {
+    h = p.h
+    params = params_of(h, lam)
+    mut alias: {int: int} = {}
+    for x in params {
+        alias[x] = x
+    }
+    mut id = body_of(h, lam)
+    while true {
+        n = h.nodes[id]
+        if n.kind == XInline {
+            for i in 0..n.count - 1 {
+                bound = h.nodes[h.kids[n.first + i]]
+                from = h.nodes[h.kids[bound.first]]
+                if from.kind != XLocal {
+                    return -1
+                }
+                alias[bound.a] = alias.get(from.a) catch return -1
+            }
+            id = h.kids[n.first + n.count - 1]
+        } else if n.kind == XTry {
+            # `x => f(x)?` with `f` failing as the lambda's type does.
+            id = h.kids[n.first]
+        } else if n.kind == XCall and n.a == dispatch and n.count == params.count() + 1 {
+            f = h.nodes[h.kids[n.first]]
+            if f.kind != XLocal or f.a in alias or locals[f.a].ty != ty {
+                return -1
+            }
+            for i in 0..params.count() {
+                arg = h.nodes[h.kids[n.first + 1 + i]]
+                if arg.kind != XLocal or (alias.get(arg.a) catch -1) != params[i] {
+                    return -1
+                }
+            }
+            return f.a
+        } else {
+            return -1
+        }
+    }
+    -1
+}
+
+# Node `id` of a function with `locals`, with each function value made its
+# type's case and each call of one a call of the type's dispatch function:
+# `id` itself without any. Inner lambdas are lowered before the ones
+# holding them.
+fn lowered(v: mut Values, p: mut Program, t: Types, locals: [Local], id: int) -> int {
+    n = p.h.nodes[id]
+    if n.kind == XApiDoc {
+        return id
+    }
+    mut parts: [int] = []
+    mut same = true
+    for at in 0..n.count {
+        k = p.h.kids[n.first + at]
+        made = lowered(v, p, t, locals, k)
+        same = same and made == k
+        parts.push(made)
+    }
+    if n.kind == XCallFn {
+        k = v.index[p.h.nodes[parts[0]].ty]
+        return made_node(p, XCall, n.ty, v.first_fn + k, 0, parts)
+    }
+    if n.kind != XMakeFn {
+        return if same then id else with_kids(p, n, parts)
+    }
+    k = v.index[n.ty]
+    passed = forwards(p, parts[0], v.first_fn + k, locals, n.ty)
+    if passed >= 0 {
+        return made_node(p, XLocal, n.ty, passed, 0, [])
+    }
+    (b, reads) = bind(p, t, parts[0], locals)
+    tag = v.types[k].keys.get(b.key) catch v.types[k].cases.count()
+    if tag == v.types[k].cases.count() {
+        v.types[k].keys[b.key] = tag
+        v.types[k].cases.push(b)
+        v.types[k].sites.push(Site(start: n.a, end: n.b, module: n.c))
+    }
+    given = reads_of(p, locals, reads)
+    fields = field_values(p, given)
+    made_node(p, XVariant, n.ty, tag, 0, fields)
+}
+
+# An `XFieldVal` for each of `given`, numbered from 0.
+fn field_values(p: mut Program, given: [int]) -> [int] {
+    mut out: [int] = []
+    for i in 0..given.count() {
+        out.push(made_node(p, XFieldVal, 0, i, 0, [given[i]]))
+    }
+    out
+}
+
+# The sum type of `f`: a case for each function, holding what it reads, or
+# one that is never made when there are none, since C has no empty unions.
+fn add_sum(p: mut Program, t: mut Types, f: FnType) {
+    nm = name(t, f.ty)
+    mut cases: [Case] = []
+    mut secret = false
+    for b in f.cases {
+        mut fields: [Member] = []
+        for i in 0..b.reads {
+            ty = b.locals[i].ty
+            fields.push(Member(name: "c{i}", ty: ty))
+            secret = secret or is_secret(p, t, ty)
+        }
+        cases.push(Case(name: nm, fields: fields))
+    }
+    if cases.count() == 0 {
+        cases.push(Case(name: nm, fields: []))
+    }
+    p.types.push(HType(name: nm, sum: true, variants: cases, drop: true, template: false))
+    p.made.push(Made(from: -1, args: [], secret: secret, function: true))
+    t.names.push(nm)
+    t.drops.push(true)
+}
+
+fn param(nm: str, ty: int) -> Local = Local(
+    name: nm, ty: ty, kind: 0, mutable: false, used: true, start: 0, end: 0, borrow: false, by_ref: false, field: ""
+)
+
+# `nm(f, args…)`: matches on which function `f` is and runs its body, with
+# what it reads bound from the case's fields. With `only`, the function of
+# that case alone (-1 for every case).
+fn add_dispatch(p: mut Program, t: Types, nm: str, f: FnType, only: int) {
+    gives = fn_ret(t, f.ty)
+    fails = kind(t, gives) == KFail
+    ret = if fails then kid(t, gives, 0) else gives
+    errs = if fails then kids(t, gives)[1..] else []
+    takes = fn_params(t, f.ty)
+    mut locals = [param("f", f.ty)]
+    mut params = [0]
+    for ty in takes {
+        params.push(locals.count())
+        locals.push(param("arg", ty))
+    }
+    mut arms: [int] = []
+    mut alone = -1
+    for tag in 0..f.cases.count() {
+        if only >= 0 and only != tag {
+            continue
+        }
+        b = f.cases[tag]
+        mut captures: [int] = []
+        mut binds: [int] = []
+        for l in b.locals[..b.reads] {
+            # A capture holds a copy of the value the lambda read: a `mut`
+            # parameter it read is the value, not the caller's variable.
+            captures.push(locals.count())
+            binds.push(made_node(p, PtBind, 0, locals.count(), 0, []))
+            locals.push(l with (kind: 3, mutable: false, by_ref: false))
+        }
+        given = reads_of(p, locals, params[1..])
+        body = inlined(p, b, captures, locals, given, ret)
+        fields = field_values(p, binds)
+        pat = made_node(p, PtVariant, 0, tag, 0, fields)
+        arms.push(made_node(p, XArm, 0, 0, 0, [pat, body]))
+        # A function of a case that reads nothing needs no match.
+        if only >= 0 and captures.count() == 0 {
+            alone = body
+        }
+    }
+    mut value = alone
+    if value < 0 {
+        scrut = made_node(p, XLocal, f.ty, 0, 0, [])
+        value = made_node(p, XMatch, ret, 0, 0, [[scrut], arms].flatten())
+    }
+    stmt = made_node(p, if ret == t_unit() then SExpr else SReturn, 0, 0, 0, [value])
+    body = made_node(p, XBlock, 0, 0, 0, [stmt])
+    p.fns.push(Fun(
+        name: nm,
+        f: HFn(index: -1, line: 0, params: params, locals: locals, body: body),
+        ret: ret,
+        fails: fails,
+        errs: errs,
+        stub: false
+    ))
+}
+
+# Marks every type holding a secret through a function value that captured
+# one.
+fn spread_secrets(p: mut Program, t: mut Types) {
+    mut changed = true
+    while changed {
+        changed = false
+        for id in 0..p.types.count() {
+            if p.types[id].template or p.made[id].secret {
+                continue
+            }
+            if p.types[id].variants.any(v => v.fields.any(f => is_secret(p, t, f.ty))) {
+                p.made[id].secret = true
+                p.types[id].drop = true
+                t.drops[id] = true
+                changed = true
+            }
+        }
+    }
+}
+
+# Every type of the program lowered.
+fn lower_types(p: mut Program, t: mut Types, v: Values, live: [int]) {
+    mut memo: {int: int} = {}
+    for id in 0..p.types.count() {
+        if p.types[id].template {
+            continue
+        }
+        for tag in 0..p.types[id].variants.count() {
+            for i in 0..p.types[id].variants[tag].fields.count() {
+                ty = lower(t, v, p.types[id].variants[tag].fields[i].ty, memo)
+                p.types[id].variants[tag].fields[i].ty = ty
+            }
+        }
+    }
+    for i in live {
+        for l in 0..p.fns[i].f.locals.count() {
+            ty = lower(t, v, p.fns[i].f.locals[l].ty, memo)
+            p.fns[i].f.locals[l].ty = ty
+        }
+        ret = lower(t, v, p.fns[i].ret, memo)
+        p.fns[i].ret = ret
+        for e in 0..p.fns[i].errs.count() {
+            ty = lower(t, v, p.fns[i].errs[e], memo)
+            p.fns[i].errs[e] = ty
+        }
+        # A node two functions share is lowered once: a lowered type is
+        # its own.
+        for id in values(p.h, p.fns[i].f.body) {
+            ty = lower(t, v, p.h.nodes[id].ty, memo)
+            p.h.nodes[id].ty = ty
+        }
+    }
+}
+
+# Lowers every function value of the program: what is refused.
+export fn defunctionalized(p: mut Program, t: mut Types) -> [Refusal] {
+    mut live: [int] = []
+    for i in 0..p.fns.count() {
+        if not p.fns[i].stub and not is_generic(t, p.fns[i]) {
+            live.push(i)
+        }
+    }
+    mut seen: {int: bool} = {}
+    mut found: [int] = []
+    for h in p.types {
+        if h.template {
+            continue
+        }
+        for c in h.variants {
+            for f in c.fields {
+                collect(t, f.ty, seen, found)
+            }
+        }
+    }
+    # Not every local: a specialized copy keeps the function parameter it
+    # replaced, unused. Every local in use is in an expression.
+    for i in live {
+        f = p.fns[i]
+        for x in f.f.params {
+            collect(t, f.f.locals[x].ty, seen, found)
+        }
+        collect(t, f.ret, seen, found)
+        for id in values(p.h, f.f.body) {
+            collect(t, p.h.nodes[id].ty, seen, found)
+        }
+    }
+    if found.count() == 0 {
+        return []
+    }
+    mut v = Values(types: [], index: {}, first_type: p.types.count(), first_fn: p.fns.count())
+    for ty in found {
+        v.index[ty] = v.types.count()
+        v.types.push(FnType(ty: ty, cases: [], sites: [], keys: {}))
+    }
+    prefix = free_prefix(p, "fcfn")
+    for i in live {
+        (body, locals) = (p.fns[i].f.body, p.fns[i].f.locals)
+        made = lowered(v, p, t, locals, body)
+        p.fns[i].f.body = made
+    }
+    for k in 0..v.types.count() {
+        add_sum(p, t, v.types[k])
+        add_dispatch(p, t, "{prefix}_call{k}", v.types[k], -1)
+    }
+    # After every dispatch function, which keep their numbers.
+    for k in 0..v.types.count() {
+        if v.types[k].cases.count() >= entry_cases() {
+            first = p.fns.count()
+            mut entries: [int] = []
+            for tag in 0..v.types[k].cases.count() {
+                add_dispatch(p, t, "{prefix}_call{k}_v{tag}", v.types[k], tag)
+                entries.push(first + tag)
+            }
+            p.made[v.first_type + k].dispatch = v.first_fn + k
+            p.made[v.first_type + k].entries = entries
+        }
+    }
+    for i in v.first_fn..p.fns.count() {
+        live.push(i)
+    }
+    lower_types(p, t, v, live)
+    spread_secrets(p, t)
+    for i in live {
+        if i < v.first_fn {
+            task_calls(p, t, i, v.first_fn)
+        }
+    }
+    refusals(p, t, v)
+}
+
+# Whether a value of type `ty` holds type `target` in place.
+fn holds_by_value(p: Program, t: Types, ty: int, target: int, seen: mut {int: bool}) -> bool {
+    for id in held_by_value(t, ty) {
+        if id == target {
+            return true
+        }
+        if id in seen {
+            continue
+        }
+        seen[id] = true
+        for c in p.types[id].variants {
+            for f in c.fields {
+                if holds_by_value(p, t, f.ty, target, seen) {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+# What ADR 0008 leaves for later, a function that holds a value of its own
+# type (point 6), and one that captures too much.
+fn refusals(p: Program, t: Types, v: Values) -> [Refusal] {
+    mut out: [Refusal] = []
+    for k in 0..v.types.count() {
+        id = v.first_type + k
+        for tag in 0..v.types[k].cases.count() {
+            fields = p.types[id].variants[tag].fields
+            mut itself = false
+            for f in fields {
+                mut seen: {int: bool} = {}
+                itself = itself or holds_by_value(p, t, f.ty, id, seen)
+            }
+            if itself {
+                out.push(Refusal(
+                    site: v.types[k].sites[tag],
+                    message: "this function holds a value of its own type, {name(t, v.types[k].ty)}",
+                    help: "a function value that keeps another of its type isn't supported yet (ADR 0008, point 6)"
+                ))
+            }
+        }
+    }
+    if out.count() > 0 {
+        return out
+    }
+    captured_too_much(p, t, v.first_type, v.types.map(f => f.sites)).map(s => captures_refused(s))
+}
+
+# Task_dispatch.rs's `run` for function `i`: `task_call(f(x), …)` through a
+# function value (ADR 0107 C2). Run as a task, the dispatch function would
+# take a frame of its own in front of the function's. Instead its `match`
+# moves to the call site, and each case that only calls a function gets a
+# `task_call` of that function; another still runs the whole dispatch.
+fn task_calls(p: mut Program, t: Types, i: int, first: int) {
+    body = p.fns[i].f.body
+    mut locals = p.fns[i].f.locals
+    made = with_tasks(p, t, locals, builtin("TaskCall"), first, body)
+    if made != body {
+        p.fns[i].f.body = made
+        p.fns[i].f.locals = locals
+    }
+}
+
+fn with_tasks(
+    p: mut Program,
+    t: Types,
+    locals: mut [Local],
+    task: int,
+    first: int,
+    id: int
+) -> int {
+    n = p.h.nodes[id]
+    if n.kind == XApiDoc {
+        return id
+    }
+    mut parts: [int] = []
+    mut same = true
+    for at in 0..n.count {
+        k = p.h.kids[n.first + at]
+        made = with_tasks(p, t, locals, task, first, k)
+        same = same and made == k
+        parts.push(made)
+    }
+    if n.kind == XBuiltin and n.a == task {
+        direct = split(p, locals, first, n, parts[0], parts[1..])
+        if direct >= 0 {
+            return direct
+        }
+    }
+    if same then id else with_kids(p, n, parts)
+}
+
+# `call`'s task call `task` with the dispatch's match moved out, or -1 when
+# `call` isn't a call of a dispatch function that can be split.
+fn split(
+    p: mut Program,
+    locals: mut [Local],
+    first: int,
+    task: HN,
+    call: int,
+    limits: [int]
+) -> int {
+    n = p.h.nodes[call]
+    if n.kind == XInline {
+        # The checker may bind the arguments first.
+        last = n.first + n.count - 1
+        inner = split(p, locals, first, task, p.h.kids[last], limits)
+        if inner < 0 {
+            return -1
+        }
+        parts = [p.h.kids[n.first..last], [inner]].flatten()
+        return with_kids(p, n with (ty: task.ty), parts)
+    }
+    if n.kind != XCall or n.a < first or p.fns[n.a].fails {
+        return -1
+    }
+    f = p.fns[n.a].f
+    stmt = p.h.nodes[p.h.kids[p.h.nodes[f.body].first]]
+    if stmt.kind != SReturn {
+        return -1
+    }
+    chosen = p.h.nodes[p.h.kids[stmt.first]]
+    if chosen.kind != XMatch {
+        return -1
+    }
+    # The dispatch's locals join the caller's; its parameters become the
+    # call's arguments, bound once.
+    base = locals.count()
+    locals.append(f.locals.map(l => l with (kind: if l.kind == 0 then 1 else l.kind)))
+    map = f.locals.enumerate().map(x => base + x.0)
+    given = reads_of(p, locals, f.params.map(x => base + x))
+    mut parts: [int] = []
+    for i in 0..f.params.count() {
+        arg = p.h.kids[n.first + i]
+        ty = p.h.nodes[arg].ty
+        parts.push(made_node(p, XBind, ty, base + f.params[i], 0, [arg]))
+    }
+    whole = with_kids(p, n, given)
+    mut arms = [given[0]]
+    for i in 1..chosen.count {
+        from = p.h.kids[chosen.first + i]
+        arm = renumbered(p, from, map)
+        (pat, body) = (p.h.kids[p.h.nodes[arm].first], p.h.kids[p.h.nodes[arm].first + 1])
+        # The limits are the caller's: only the chosen arm evaluates them,
+        # after the arguments are bound.
+        run = if only_calls(p.h, body) then body else whole
+        called = with_kids(p, task, [[run], limits].flatten())
+        arms.push(made_node(p, XArm, 0, 0, 0, [pat, called]))
+    }
+    parts.push(made_node(p, XMatch, task.ty, 0, 0, arms))
+    made_node(p, XInline, task.ty, 0, 0, parts)
+}

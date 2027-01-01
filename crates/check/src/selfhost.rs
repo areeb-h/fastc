@@ -3,39 +3,7 @@
 //! are its only callers, and its output changes with each sub-slice.
 
 use super::*;
-
-/// A type as the dumps print it: structural, by type number, so that a
-/// port storing types differently prints the same text for the same type.
-fn ty(t: &Ty) -> String {
-    let list = |ts: &[Ty]| ts.iter().map(ty).collect::<Vec<_>>().join(",");
-    match t {
-        Ty::Int => "int".into(),
-        Ty::Fixed(f) => f.name().into(),
-        Ty::Float => "float".into(),
-        Ty::Decimal(d) => d.name(),
-        Ty::Bool => "bool".into(),
-        Ty::Str => "str".into(),
-        Ty::Unit => "unit".into(),
-        Ty::Array(t) => format!("[{}]", ty(t)),
-        Ty::Map(k, v) => format!("{{{}:{}}}", ty(k), ty(v)),
-        Ty::Record(r) => format!("R{}{}<{}>", r.id, if r.drop { "d" } else { "" }, list(&r.args)),
-        Ty::Sum(r) => format!("S{}{}<{}>", r.id, if r.drop { "d" } else { "" }, list(&r.args)),
-        Ty::Opt(t) => format!("{}?", ty(t)),
-        Ty::Tuple(ts) => format!("({})", list(ts)),
-        Ty::Errs(ts) => format!("errs({})", list(ts)),
-        Ty::Fail(ok, es) => format!("fail({};{})", ty(ok), list(es)),
-        Ty::Handle(r) => format!("H{}", r.id),
-        Ty::Block(t) => format!("block[{}]", ty(t)),
-        Ty::Fn(ps, r) => format!("fn({})->{}", list(ps), ty(r)),
-        Ty::Param(p) => param(p),
-        Ty::Error => "!".into(),
-    }
-}
-
-fn param(p: &TyParam) -> String {
-    let ifaces = p.ifaces.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
-    format!("${}{}:{}:{}", p.index, p.name, p.bounds, ifaces)
-}
+use crate::hir_text::{esc_str, fn_lines, param, ty, Calls};
 
 fn esc(s: &str) -> String {
     s.replace('\\', "\\\\").replace('\n', "\\n")
@@ -208,7 +176,7 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
     let mut c = collected(prog, &files);
     let baseline = c.diags.len();
     let fns = c.bodies(prog);
-    set_instances(&c);
+    let calls = instances(&c);
     let mut out = String::new();
     for (i, (f, h)) in prog.fns.iter().zip(&fns).enumerate() {
         if !skipped[i].is_empty() {
@@ -219,7 +187,7 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
             out.push_str(&format!("fn {} duplicate\n", f.name));
             continue;
         }
-        fn_lines(&mut out, &f.name, h);
+        fn_lines(&mut out, &f.name, h, &calls);
     }
     if skipped.iter().all(String::is_empty) {
         let main = c.fn_index.get("main").copied().unwrap_or(0);
@@ -256,13 +224,13 @@ pub fn graph_bodies(graph: &fastc_syntax::module_loader::LoadedGraph, skipped: &
     };
     let baseline = c.diags.len();
     let mut fns = crate::module_check::graph_bodies(&mut c, &g);
-    set_instances(&c);
+    let calls = instances(&c);
     for (i, (&(m, f), h)) in g.declarations.iter().zip(&fns).enumerate() {
         if !skipped[i].is_empty() {
             out.push_str(&format!("fn {m} {} skip {}\n", f.name, skipped[i]));
             continue;
         }
-        fn_lines(&mut out, &format!("{m} {}", f.name), h);
+        fn_lines(&mut out, &format!("{m} {}", f.name), h, &calls);
     }
     // The checks over whole route tables. The port has no bodies for the
     // functions it skips, so a table isn't followed into one here either.
@@ -286,9 +254,10 @@ pub fn graph_bodies(graph: &fastc_syntax::module_loader::LoadedGraph, skipped: &
 
 /// The program built from bodies with nothing refused, as the checker
 /// goes on to: a copy of each generic function and type for its type
-/// arguments, with the bodies derive.rs writes. Prints each declared function
-/// and type that named a generic type, then each copy. What is refused of
-/// the copies is reported at `site(first)`, or at what it copies.
+/// arguments, with the bodies derive.rs writes, then a copy of each function
+/// that takes functions for those it is given (`specialize`). Prints what
+/// each pass changed (`Shown`). What is refused of the copies is reported
+/// at `site(first)`, or at what it copies.
 fn copies(c: &mut Checker<'_>, mut fns: Vec<HFn>, out: &mut String, first: usize, site: impl Fn(usize) -> (usize, fastc_syntax::Span),
     type_site: impl Fn(&Checker<'_>, usize) -> (usize, fastc_syntax::Span)) {
     if !c.diags.is_empty() {
@@ -298,21 +267,8 @@ fn copies(c: &mut Checker<'_>, mut fns: Vec<HFn>, out: &mut String, first: usize
     c.name_overloads(&mut fns);
     let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
     let base = templates.len();
-    let compiled = |f: &HFn| {
-        let mut s = String::new();
-        fn_lines(&mut s, &f.name, f);
-        let errs = f.errs.as_ref().map(|es| format!(" fails {}", es.iter().map(ty).collect::<Vec<_>>().join(","))).unwrap_or_default();
-        s.push_str(&format!("  gives {}{errs}\n", ty(&f.ret)));
-        s
-    };
-    let type_line = |id: usize, h: &HType| {
-        let cases = h.variants.iter().map(|v| format!("{}({})", v.name, v.fields.iter().map(|(n, t)| format!("{n}:{}", ty(t))).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(" ");
-        let from = h.copy_of.map(|t| format!(" from {t}<{}>", h.args.iter().map(ty).collect::<Vec<_>>().join(","))).unwrap_or_default();
-        let word = |on: bool, w: &'static str| if on { w } else { "" };
-        format!("type {id} {}{}{}{}{from} {cases}\n", h.name, word(h.sum, " sum"), word(h.drop, " drop"), word(h.secret, " secret"))
-    };
-    let functions: Vec<String> = fns.iter().map(compiled).collect();
-    let types: Vec<String> = c.types.iter().enumerate().map(|(id, h)| type_line(id, h)).collect();
+    let mut shown = Shown::default();
+    shown.stage(&mut String::new(), "", &fns, &c.types, |_| false);
     let derive = c.derive();
     let mut instances = std::mem::take(&mut c.instances);
     let mut fns = match generic::instantiate(fns, &templates, &mut instances, &c.impls, derive.as_ref()) {
@@ -354,276 +310,101 @@ fn copies(c: &mut Checker<'_>, mut fns: Vec<HFn>, out: &mut String, first: usize
         c.err(span, crate::types::type_copies_too_many(&name), crate::types::TYPE_COPIES_HELP);
         return;
     }
-    c.instances = instances;
-    set_instances(c);
-    out.push_str("copies\n");
-    for (i, f) in fns.iter().enumerate() {
-        if i < base && templates[i] || f.name.starts_with("fcgeneric_unused") {
-            continue;
+    let stub = |i: usize| i < base && templates[i];
+    shown.stage(out, "copies", &fns, &c.types, stub);
+    let fns = match crate::specialize::run(fns) {
+        Ok(fns) => fns,
+        Err(i) => {
+            let i = if i < names.len() { i } else { first };
+            let (module, span) = site(i);
+            c.current_module = module;
+            c.err(span, crate::specialize::endless(&names[i]), crate::specialize::ENDLESS_HELP);
+            return;
         }
-        let now = compiled(f);
-        if i >= base {
-            out.push_str(&format!("copy {}\n", i - base));
+    };
+    shown.stage(out, "specialized", &fns, &c.types, stub);
+    let mut program = HProgram { fns, types: std::mem::take(&mut c.types), main: first, externs: c.externs.clone(), handles: Vec::new(), links: Vec::new(),
+        shims: Vec::new(), served: Vec::new(), log_events: Vec::new(), databases: Vec::new(), predicates: Vec::new(), tables: Vec::new(),
+        statements: Vec::new(), unshown_errors: HashMap::new(), constants: Vec::new(), generics: Vec::new(), declared: base };
+    let passes: [(&str, Lowering); 2] = [
+        ("par", |p| crate::par_lift::run(p).map_err(|rs| rs.into_iter().map(|r| (r.site, r.message, r.help)).collect())),
+        ("values", |p| crate::defunc::run(p).map_err(|rs| rs.into_iter().map(|r| (r.site, r.message, r.help)).collect())),
+    ];
+    for (title, pass) in passes {
+        let refused = pass(&mut program).err().unwrap_or_default();
+        // Only a copy of a function that takes functions is compiled.
+        shown.stage(out, title, &program.fns, &program.types, |i| stub(i) || program.fns[i].is_generic());
+        for (site, message, help) in &refused {
+            c.current_module = site.module;
+            c.err(site.span, message.clone(), help);
         }
-        if i >= base || now != functions[i] {
-            out.push_str(&now);
+        if !refused.is_empty() {
+            break;
         }
     }
-    for (id, h) in c.types.iter().enumerate() {
-        let now = type_line(id, h);
-        if types.get(id) != Some(&now) {
-            out.push_str(&now);
+    c.types = program.types;
+}
+
+/// What a pass refuses: where, the message and its help.
+type Refusal = (FnSite, String, String);
+
+/// A pass that changes the program or refuses it.
+type Lowering = fn(&mut HProgram) -> Result<(), Vec<Refusal>>;
+
+/// Each function and type as last printed: a pass prints those it changed
+/// and those it added.
+#[derive(Default)]
+struct Shown {
+    fns: Vec<String>,
+    types: Vec<String>,
+}
+
+impl Shown {
+    /// The program after pass `title`. A `stub` is never compiled.
+    fn stage(&mut self, out: &mut String, title: &str, fns: &[HFn], types: &[HType], stub: impl Fn(usize) -> bool) {
+        out.push_str(&format!("{title}\n"));
+        for (i, f) in fns.iter().enumerate() {
+            let now = if stub(i) || f.name.starts_with("fcgeneric_unused") { String::new() } else { compiled(f) };
+            if self.fns.get(i) != Some(&now) && !now.is_empty() {
+                out.push_str(&format!("at {i}\n{now}"));
+            }
+            if i < self.fns.len() { self.fns[i] = now } else { self.fns.push(now) }
+        }
+        for (id, h) in types.iter().enumerate() {
+            let now = type_line(id, h);
+            if self.types.get(id) != Some(&now) {
+                out.push_str(&now);
+            }
+            if id < self.types.len() { self.types[id] = now } else { self.types.push(now) }
         }
     }
 }
 
-/// Names the copies of generic functions for `callee`: an instance prints
-/// as what it copies, not by number, since functions the dump skips
-/// reserve numbers too.
-fn set_instances(c: &Checker<'_>) {
+/// A function to compile, calls by number.
+fn compiled(f: &HFn) -> String {
+    let mut s = String::new();
+    fn_lines(&mut s, &f.name, f, &Calls::default());
+    let errs = f.errs.as_ref().map(|es| format!(" fails {}", es.iter().map(ty).collect::<Vec<_>>().join(","))).unwrap_or_default();
+    s.push_str(&format!("  gives {}{errs} instance {}\n", ty(&f.ret), f.instance));
+    s
+}
+
+fn type_line(id: usize, h: &HType) -> String {
+    let cases = h.variants.iter().map(|v| format!("{}({})", v.name, v.fields.iter().map(|(n, t)| format!("{n}:{}", ty(t))).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(" ");
+    let from = h.copy_of.map(|t| format!(" from {t}<{}>", h.args.iter().map(ty).collect::<Vec<_>>().join(","))).unwrap_or_default();
+    let word = |on: bool, w: &'static str| if on { w } else { "" };
+    let entries = h.entries.as_ref().map(|e| format!(" entries {}:{}", e.dispatch, e.fns.iter().map(ToString::to_string).collect::<Vec<_>>().join(","))).unwrap_or_default();
+    format!("type {id} {}{}{}{}{}{entries}{from} {cases}\n", h.name, word(h.sum, " sum"), word(h.drop, " drop"), word(h.secret, " secret"), word(h.function, " function"))
+}
+
+/// How a body not yet built names the functions it calls: a copy of a
+/// generic function prints as what it copies, not by number, since
+/// functions the dump skips reserve numbers too.
+fn instances(c: &Checker<'_>) -> Calls {
     let base = c.sigs.len();
     let keys = c.instances.keys.iter().map(|(target, args)| match target {
         generic::Target::Fn(d) => format!("fn{d}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
         generic::Target::Method { iface, method } => format!("m{iface}.{method}<{}>", args.iter().map(ty).collect::<Vec<_>>().join(",")),
     }).collect();
-    INSTANCES.with(|i| *i.borrow_mut() = (base, keys));
-}
-
-/// A checked function: its name as given, line, parameters, locals and
-/// typed body.
-fn fn_lines(out: &mut String, name: &str, h: &HFn) {
-    out.push_str(&format!("fn {name} line {} params {}\n", h.line, h.params.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",")));
-    for (id, l) in h.locals.iter().enumerate() {
-        let kind = match l.kind {
-            LocalKind::Param => "param",
-            LocalKind::Var => "var",
-            LocalKind::LoopVar => "loop",
-            LocalKind::Pattern => "pattern",
-            LocalKind::Caught => "caught",
-        };
-        let flags = format!("{}{}{}", if l.mutable { " mut" } else { "" }, if l.borrow.is_some() { " borrow" } else { "" }, if l.by_ref { " ref" } else { "" });
-        out.push_str(&format!("  local {id} {} {} {kind}{flags}\n", l.name, ty(&l.ty)));
-    }
-    block(out, &h.body, 1);
-}
-
-thread_local! {
-    /// The first instance's number and each instance's text, for `expr`.
-    static INSTANCES: std::cell::RefCell<(usize, Vec<String>)> = const { std::cell::RefCell::new((0, Vec::new())) };
-}
-
-/// A called function: its number, or an instance's text.
-fn callee(f: usize) -> String {
-    INSTANCES.with(|i| {
-        let (base, keys) = &*i.borrow();
-        if f >= *base { format!("inst {}", keys[f - base]) } else { f.to_string() }
-    })
-}
-
-fn block(out: &mut String, b: &HBlock, depth: usize) {
-    out.push_str(&format!("{}block end {}\n", "  ".repeat(depth), b.end_line));
-    for s in &b.stmts {
-        stmt(out, s, depth + 1);
-    }
-}
-
-fn stmt(out: &mut String, s: &HStmt, depth: usize) {
-    let pad = "  ".repeat(depth);
-    let head = |what: String| format!("{pad}{} {what}\n", s.line);
-    match &s.kind {
-        HStmtKind::Let { local, value } => out.push_str(&head(format!("let {local} {}", expr(value)))),
-        HStmtKind::Assign { local, value } => out.push_str(&head(format!("assign {local} {}", expr(value)))),
-        HStmtKind::Compound { local, op, value } => out.push_str(&head(format!("compound {local} {op:?} {}", expr(value)))),
-        HStmtKind::PlaceSet { place, value } => out.push_str(&head(format!("set {} {}", place_text(place), expr(value)))),
-        HStmtKind::PlaceCompound { place, op, value } => out.push_str(&head(format!("compound-at {} {op:?} {}", place_text(place), expr(value)))),
-        HStmtKind::Expr(e) => out.push_str(&head(format!("expr {}", expr(e)))),
-        HStmtKind::If { cond, then, els } => {
-            out.push_str(&head(format!("if {}", expr(cond))));
-            block(out, then, depth + 1);
-            if let Some(e) = els {
-                out.push_str(&format!("{pad}else\n"));
-                block(out, e, depth + 1);
-            }
-        }
-        HStmtKind::While { cond, body } => {
-            out.push_str(&head(format!("while {}", expr(cond))));
-            block(out, body, depth + 1);
-        }
-        HStmtKind::ForRange { var, start, end, inclusive, body } => {
-            out.push_str(&head(format!("for-range {} {} {} {inclusive}", opt_local(*var), expr(start), expr(end))));
-            block(out, body, depth + 1);
-        }
-        HStmtKind::ForArray { var, arr, body } => {
-            out.push_str(&head(format!("for-array {} {}", opt_local(*var), expr(arr))));
-            block(out, body, depth + 1);
-        }
-        HStmtKind::Return(v) => out.push_str(&head(format!("return {}", v.as_ref().map_or("-".to_string(), expr)))),
-        HStmtKind::Raise(v) => out.push_str(&head(format!("raise {}", expr(v)))),
-        HStmtKind::IfLet { local, value, then, els } => {
-            out.push_str(&head(format!("if-let {local} {}", expr(value))));
-            block(out, then, depth + 1);
-            if let Some(e) = els {
-                out.push_str(&format!("{pad}else\n"));
-                block(out, e, depth + 1);
-            }
-        }
-        HStmtKind::Seq(stmts) => {
-            out.push_str(&head("seq".into()));
-            for s in stmts {
-                stmt(out, s, depth + 1);
-            }
-        }
-        HStmtKind::Break => out.push_str(&head("break".into())),
-        HStmtKind::Continue => out.push_str(&head("continue".into())),
-        HStmtKind::Region { name, body, .. } => {
-            out.push_str(&head(format!("region {name}")));
-            block(out, body, depth + 1);
-        }
-    }
-}
-
-fn opt_local(l: Option<LocalId>) -> String {
-    l.map_or("-".to_string(), |l| l.to_string())
-}
-
-fn place_text(p: &Place) -> String {
-    let mut s = format!("{}", p.local);
-    for step in &p.path {
-        match step {
-            Step::Field(f) => s.push_str(&format!(".{f}")),
-            Step::Index { index, from_end } => s.push_str(&format!("[{}{}]", if *from_end { "-" } else { "" }, expr(index))),
-            Step::Key(k) => s.push_str(&format!("{{{}}}", expr(k))),
-        }
-    }
-    s
-}
-
-fn list(es: &[HExpr]) -> String {
-    es.iter().map(expr).collect::<Vec<_>>().join(" ")
-}
-
-fn fields(fs: &[(usize, HExpr)]) -> String {
-    fs.iter().map(|(i, e)| format!("{i}={}", expr(e))).collect::<Vec<_>>().join(" ")
-}
-
-/// An expression as `(kind parts… : type)`.
-fn expr(e: &HExpr) -> String {
-    let inner = match &e.kind {
-        HExprKind::Int(v) => format!("int {v}"),
-        HExprKind::Decimal(v) => format!("decimal {v}"),
-        HExprKind::Float(v) => format!("float {}", v.to_bits()),
-        HExprKind::Bool(b) => format!("bool {b}"),
-        HExprKind::Str(s) => format!("str \"{}\"", esc_str(s)),
-        HExprKind::Interp(pieces) => format!("interp {}", pieces.iter().map(piece).collect::<Vec<_>>().join(" ")),
-        HExprKind::Local(id) => format!("local {id}"),
-        HExprKind::Array(xs) => format!("array {}", list(xs)),
-        HExprKind::Map(kvs) => format!("map {}", kvs.iter().map(|(k, v)| format!("{}={}", expr(k), expr(v))).collect::<Vec<_>>().join(" ")),
-        HExprKind::Tuple(xs) => format!("tuple {}", list(xs)),
-        HExprKind::IntNeg(x) => format!("int-neg {}", expr(x)),
-        HExprKind::FloatNeg(x) => format!("float-neg {}", expr(x)),
-        HExprKind::BitNot(x) => format!("bit-not {}", expr(x)),
-        HExprKind::Not(x) => format!("not {}", expr(x)),
-        HExprKind::Arith(op, a, b) => format!("{op:?} {} {}", expr(a), expr(b)),
-        HExprKind::Cmp(op, a, b) => format!("{op:?} {} {}", expr(a), expr(b)),
-        HExprKind::And(a, b) => format!("and {} {}", expr(a), expr(b)),
-        HExprKind::Or(a, b) => format!("or {} {}", expr(a), expr(b)),
-        HExprKind::Call(f, args) => format!("call {} {}", callee(*f), list(args)),
-        HExprKind::Builtin(b, args) => format!("{b:?} {}", list(args)),
-        HExprKind::Record { spread, fields: fs } => format!("record {}{}", spread.as_ref().map_or(String::new(), |s| format!("...{} ", expr(s))), fields(fs)),
-        HExprKind::Variant { tag, fields: fs } => format!("variant {tag} {}", fields(fs)),
-        HExprKind::Match { scrut, arms } => format!("match {} {}", expr(scrut), arms.iter().map(arm).collect::<Vec<_>>().join(" ")),
-        HExprKind::None => "none".into(),
-        HExprKind::Some(x) => format!("some {}", expr(x)),
-        HExprKind::Field(x, f) => format!("field {} {f}", expr(x)),
-        HExprKind::Index { arr, index, from_end } => format!("index {} {}{}", expr(arr), if *from_end { "-" } else { "" }, expr(index)),
-        HExprKind::Key { map, key } => format!("key {} {}", expr(map), expr(key)),
-        HExprKind::IfElse(c, a, b) => format!("if {} {} {}", expr(c), expr(a), expr(b)),
-        HExprKind::Push(p, x) => format!("push {} {}", place_text(p), expr(x)),
-        HExprKind::Append(p, x) => format!("append {} {}", place_text(p), expr(x)),
-        HExprKind::Pop(p) => format!("pop {}", place_text(p)),
-        HExprKind::Truncate(p, x) => format!("truncate {} {}", place_text(p), expr(x)),
-        HExprKind::Sort(p, None) => format!("sort {}", place_text(p)),
-        HExprKind::Sort(p, Some(r)) => format!("sort {} {} {}", place_text(p), expr(&r[0]), expr(&r[1])),
-        HExprKind::Remove(p, x) => format!("remove {} {}", place_text(p), expr(x)),
-        HExprKind::WriteBytes { place, order, at, value } => format!("write-bytes {order:?} {} {}{}", place_text(place), at.as_ref().map_or(String::new(), |a| format!("{} ", expr(a))), expr(value)),
-        HExprKind::Inline { binds, body, .. } => format!("inline {} {}", binds.iter().map(|(l, v)| format!("{l}={}", expr(v))).collect::<Vec<_>>().join(" "), expr(body)),
-        HExprKind::Each { op, arr, init, lambda: l } => format!("each {op:?} {}{} {}", expr(arr), init.as_ref().map_or(String::new(), |i| format!(" {}", expr(i))), lambda(l)),
-        HExprKind::MakeFn(l, _) => format!("make-fn {}", lambda(l)),
-        HExprKind::Lambda(l) => format!("lambda {}", lambda(l)),
-        HExprKind::CallParam(f, args) => format!("call-param {f} {}", list(args)),
-        HExprKind::CallFn(f, args) => format!("call-fn {} {}", expr(f), list(args)),
-        HExprKind::Try(x) => format!("try {}", expr(x)),
-        HExprKind::Catch { value, bind, handler } => format!("catch {} {} {}", expr(value), opt_local(*bind), match &**handler {
-            HHandler::Value(e) => format!("value {}", expr(e)),
-            HHandler::Jump(s) => format!("jump {{{}}}", inline_stmt(s)),
-            HHandler::Block(b, None) => format!("{{{}}}", inline_block(b)),
-            HHandler::Block(b, Some(v)) => format!("{{{} => {}}}", inline_block(b), expr(v)),
-        }),
-        HExprKind::ExternCall(idx, args) => format!("extern-call {idx} {}", list(args)),
-        HExprKind::LogWrite(w) => format!("log-write {} \"{}\" \"{}\" \"{}\" [{}] [{}]", w.level, esc_str(&w.event), esc_str(&w.module), esc_str(&w.at),
-            w.message.iter().map(piece).collect::<Vec<_>>().join(" "), w.fields.iter().map(|(k, v)| format!("{k}={}", expr(v))).collect::<Vec<_>>().join(" ")),
-        // Later sub-slices' forms: a function using them is skipped.
-        other => format!("later {}", format!("{other:?}").split(['(', ' ', '{']).next().unwrap_or("")),
-    };
-    format!("({inner} : {})", ty(&e.ty))
-}
-
-/// A lambda: its parameters' locals, then its body.
-fn lambda(l: &HLambda) -> String {
-    format!("fn({}) {}", l.params.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "), expr(&l.body))
-}
-
-fn piece(p: &HPiece) -> String {
-    match p {
-        HPiece::Lit(s) => format!("\"{}\"", esc_str(s)),
-        HPiece::Hole(e, spec) => match spec {
-            None => format!("{{{}}}", expr(e)),
-            Some(s) => format!("{{{}:{}{}{}}}", expr(e), s.align.map_or(String::new(), |c| c.to_string()),
-                s.width.map_or(String::new(), |w| w.to_string()), s.prec.map_or(String::new(), |p| format!(".{p}"))),
-        },
-    }
-}
-
-fn arm(a: &HArm) -> String {
-    let guard = a.guard.as_ref().map_or(String::new(), |g| format!(" if {}", expr(g)));
-    let body = match &a.body {
-        HArmBody::Expr(e) => expr(e),
-        HArmBody::Block(b) => format!("{{{}}}", inline_block(b)),
-        HArmBody::Valued(b, e) => format!("{{{} => {}}}", inline_block(b), expr(e)),
-    };
-    format!("[{}{guard} -> {body}]", pat(&a.pat))
-}
-
-/// A block inside an expression, on one line.
-fn inline_block(b: &HBlock) -> String {
-    let mut s = String::new();
-    block(&mut s, b, 0);
-    s.trim_end().replace('\n', "; ")
-}
-
-/// A statement inside an expression, on one line.
-fn inline_stmt(st: &HStmt) -> String {
-    let mut s = String::new();
-    stmt(&mut s, st, 0);
-    s.trim_end().replace('\n', "; ")
-}
-
-fn pat(p: &HPat) -> String {
-    match p {
-        HPat::Wild => "_".into(),
-        HPat::Bind(id) => format!("bind {id}"),
-        HPat::Int(v) => v.to_string(),
-        HPat::Range { lo, hi, inclusive } => format!("{lo}{}{hi}", if *inclusive { "..=" } else { ".." }),
-        HPat::Bool(b) => b.to_string(),
-        HPat::Str(s) => format!("\"{}\"", esc_str(s)),
-        HPat::Variant { tag, fields } => format!("variant {tag}({})", fields.iter().map(|(i, p)| format!("{i}={}", pat(p))).collect::<Vec<_>>().join(" ")),
-        HPat::Or(ps) => format!("or({})", ps.iter().map(pat).collect::<Vec<_>>().join(" ")),
-        HPat::None => "none".into(),
-        HPat::Some(p) => format!("some {}", pat(p)),
-        HPat::Member(i, p) => format!("member {i} {}", pat(p)),
-    }
-}
-
-fn esc_str(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\n', "\\n").replace('"', "\\\"").replace('\t', "\\t").replace('\r', "\\r")
+    Calls { base, keys }
 }
