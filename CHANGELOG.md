@@ -48,6 +48,9 @@
   function values, the passes that leave no function type in a program
   (ADR 0097 §39). A specialized copy's label in the generated C is now a
   hash of the compiler's own text for its functions.
+- Self-hosting: what each function may do and wait for, `sync`, and each
+  `std.memory` block used up once on every path, checked on the finished
+  program (ADR 0097 §40).
 - Self-hosting: `compiler/` is a package of its own, its large modules split
   and its drivers and benchmarks in folders (`compiler/README.md`).
 - Self-hosting SH4f, fifth step: logs and panic holes (ADR 0097 §27).

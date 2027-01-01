@@ -1,0 +1,359 @@
+# What a function may do, written in Fastc (ADR 0097): what
+# crates/check/src/effects.rs does. May-effects, not a proof of purity or
+# of an end: every branch counts, and so does a lambda's body.
+
+import check.types.{TK, Types}
+import check.hir.{Bodies, HK, HN, builtin_names}
+import check.generic.{Program, visited}
+
+# What a statement or a body may do itself: the locals it reads, writes and
+# gives a first value, and whether it may allocate, fail, write output,
+# call what isn't followed, or leave its straight line.
+export type Effects(
+    reads: {int: bool},
+    writes: {int: bool},
+    defines: {int: bool},
+    allocates: bool,
+    fails: bool,
+    writes_out: bool,
+    unknown: bool,
+    control: bool
+)
+
+export fn no_effects() -> Effects = Effects(
+    reads: {}, writes: {}, defines: {}, allocates: false, fails: false, writes_out: false, unknown: false, control: false
+)
+
+# What each builtin may do, by its number: 0 nothing, 1 fail, 2 allocate
+# and fail, 3 write output too, 4 free a block, 5 run functions.
+export fn builtin_effects() -> [int] = builtin_names().map(nm => builtin_effect(nm))
+
+fn builtin_effect(nm: str) -> int {
+    if nm.starts_with("Print(") {
+        return 3
+    }
+    if nm.starts_with("Par(") {
+        return 5
+    }
+    if nm.starts_with("Wrapping(") {
+        return 0
+    }
+    if nm.starts_with("Decimal(") or nm.starts_with("ReadBytes(") {
+        return 1
+    }
+    match nm {
+        "BlockFree" => 4
+        "ArrCount" | "IntWrap" | "BlockCount" | "ArrContains" => 0
+        "SumInt" | "SumFloat" | "IntToFloat" | "FloatToInt" | "IntAbs" | "FloatAbs" | "Sqrt" | "Trunc" => 1
+        "Ceil" | "Floor" | "Round" | "IntTo" | "Panic" | "Min" | "Max" => 1
+        _ => 2
+    }
+}
+
+fn binds(h: Bodies, pat: int, e: mut Effects) {
+    n = h.nodes[pat]
+    if n.kind == PtBind {
+        e.defines[n.a] = true
+    }
+    for i in 0..n.count {
+        binds(h, h.kids[n.first + i], e)
+    }
+}
+
+# The parameters of lambda `id`.
+fn lambda_defines(h: Bodies, id: int, e: mut Effects) {
+    n = h.nodes[id]
+    for i in 0..n.count - 1 {
+        e.defines[h.nodes[h.kids[n.first + i]].a] = true
+    }
+}
+
+# What node `n` does itself, not what those inside it do.
+fn add(h: Bodies, of: [int], n: HN, e: mut Effects) {
+    match n.kind {
+        XLocal => {
+            e.reads[n.a] = true
+        }
+        XArray | XMap | XInterp => {
+            e.allocates = true
+            e.fails = true
+        }
+        XLogWrite => {
+            e.writes_out = true
+        }
+        XIntNeg | XFloatNeg | XArith | XCmp | XIndex | XKey => {
+            e.fails = true
+        }
+        XCall | XExternCall | XCallParam | XCallFn => {
+            e.unknown = true
+            e.allocates = true
+            e.fails = true
+            e.writes_out = true
+            e.control = true
+            if n.kind == XCallParam {
+                e.reads[n.a] = true
+            }
+        }
+        XLambdaArg => lambda_defines(h, h.kids[n.first], e)
+        XMakeFn => {
+            lambda_defines(h, h.kids[n.first], e)
+            e.allocates = true
+            e.fails = true
+        }
+        XInline => {
+            for i in 0..n.count - 1 {
+                e.defines[h.nodes[h.kids[n.first + i]].a] = true
+            }
+        }
+        XEach => {
+            lambda_defines(h, h.kids[n.first + n.count - 1], e)
+            e.allocates = true
+            e.fails = true
+            e.control = true
+        }
+        XBuiltin => builtin_adds(h, of[n.a], n, e)
+        XPush | XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes | SPlaceSet | SPlaceCompound => {
+            # A shared value is copied before it changes.
+            local = h.nodes[h.kids[n.first]].a
+            e.reads[local] = true
+            e.writes[local] = true
+            e.allocates = true
+            e.fails = true
+        }
+        XMatch => {
+            e.control = true
+            for i in 1..n.count {
+                binds(h, h.kids[h.nodes[h.kids[n.first + i]].first], e)
+            }
+        }
+        XCatch | XTry => {
+            if n.kind == XCatch and n.a >= 0 {
+                e.defines[n.a] = true
+            }
+            e.control = true
+            e.fails = true
+        }
+        SLet | SIfLet => {
+            e.defines[n.a] = true
+        }
+        SAssign => {
+            e.writes[n.a] = true
+        }
+        SCompound => {
+            e.reads[n.a] = true
+            e.writes[n.a] = true
+            e.fails = true
+        }
+        SForRange | SForArray => {
+            if n.a >= 0 {
+                e.defines[n.a] = true
+            }
+            e.control = true
+        }
+        SWhile | SReturn | SRaise | SBreak | SContinue => {
+            e.control = true
+        }
+        _ => {}
+    }
+}
+
+fn builtin_adds(h: Bodies, does: int, n: HN, e: mut Effects) {
+    e.fails = e.fails or does > 0
+    e.allocates = e.allocates or does > 1
+    e.writes_out = e.writes_out or does == 3
+    e.control = e.control or does == 5
+    # Freeing a block changes what its binding holds (ADR 0067 O6).
+    if does == 4 and n.count > 0 {
+        arg = h.nodes[h.kids[n.first]]
+        if arg.kind == XLocal {
+            e.writes[arg.a] = true
+        }
+    }
+}
+
+# What statement or block `id` may do, with all inside it.
+export fn effects_of(h: Bodies, of: [int], id: int) -> Effects {
+    mut e = no_effects()
+    for x in visited(h, id) {
+        add(h, of, h.nodes[x], e)
+    }
+    e
+}
+
+# What calling a function may do, by what it calls too.
+export type Does(
+    allocates: bool = false,
+    fails: bool = false,
+    writes_out: bool = false,
+    unknown: bool = false,
+    may_not_return: bool = false
+)
+
+fn both(a: Does, b: Does) -> Does = Does(
+    allocates: a.allocates or b.allocates,
+    fails: a.fails or b.fails,
+    writes_out: a.writes_out or b.writes_out,
+    unknown: a.unknown or b.unknown,
+    may_not_return: a.may_not_return or b.may_not_return
+)
+
+# No callers yet, of `n` functions.
+export fn nobody(n: int) -> [[int]] {
+    none_yet: [int] = []
+    [none_yet].repeat(n)
+}
+
+# `facts`, each joined by `merge` with those of the functions it calls:
+# `callers` are each function's.
+fn propagated[F: Eq](facts: [F], callers: [[int]], merge: fn(F, F) -> F) -> [F] {
+    mut out = facts
+    mut queue: [int] = []
+    for i in 0..facts.count() {
+        queue.push(i)
+    }
+    mut queued = [true].repeat(facts.count())
+    mut next = 0
+    while next < queue.count() {
+        i = queue[next]
+        next += 1
+        queued[i] = false
+        for caller in callers[i] {
+            merged = merge(out[caller], out[i])
+            if merged != out[caller] {
+                out[caller] = merged
+                if not queued[caller] {
+                    queued[caller] = true
+                    queue.push(caller)
+                }
+            }
+        }
+    }
+    out
+}
+
+# What each function may do. A call keeps the callee's stack use and that
+# it may never end.
+export fn function_effects(p: Program) -> [Does] {
+    of = builtin_effects()
+    mut facts: [Does] = []
+    mut callers = nobody(p.fns.count())
+    for i in 0..p.fns.count() {
+        if p.fns[i].stub {
+            facts.push(Does())
+            continue
+        }
+        mut e = no_effects()
+        mut called: {int: bool} = {}
+        mut endless = false
+        for x in visited(p.h, p.fns[i].f.body) {
+            n = p.h.nodes[x]
+            if n.kind == XCall {
+                called[n.a] = true
+                e.fails = true
+                endless = true
+                continue
+            }
+            endless = endless or n.kind == SWhile
+            add(p.h, of, n, e)
+        }
+        facts.push(Does(
+            allocates: e.allocates,
+            fails: e.fails or p.fns[i].fails,
+            writes_out: e.writes_out,
+            unknown: e.unknown,
+            may_not_return: endless or e.unknown
+        ))
+        for (g, _) in called {
+            callers[g].push(i)
+        }
+    }
+    propagated(facts, callers, both)
+}
+
+# Whether calling a function may suspend the task, and may block its
+# thread. Code not followed may do both.
+export type Waits(suspends: bool, blocks: bool)
+
+# What each function may wait for, given what each does itself (`seeds`).
+export fn execution_effects(p: Program, seeds: [Waits]) -> [Waits] {
+    of = builtin_names()
+    mut facts = seeds
+    mut callers = nobody(p.fns.count())
+    for i in 0..p.fns.count() {
+        if p.fns[i].stub {
+            continue
+        }
+        mut called: {int: bool} = {}
+        for x in visited(p.h, p.fns[i].f.body) {
+            n = p.h.nodes[x]
+            match n.kind {
+                XCall => {
+                    called[n.a] = true
+                }
+                XCallParam => {
+                    facts[i] = Waits(suspends: true, blocks: true)
+                }
+                # C may block, but it can't suspend a task.
+                XExternCall => {
+                    facts[i].blocks = true
+                }
+                XBuiltin if of[n.a].starts_with("Print(") or of[n.a] == "Panic" => {
+                    facts[i].blocks = true
+                }
+                _ => {}
+            }
+        }
+        for (g, _) in called {
+            callers[g].push(i)
+        }
+    }
+    propagated(
+        facts, callers,
+        (a, b) => Waits(suspends: a.suspends or b.suspends, blocks: a.blocks or b.blocks)
+    )
+}
+
+# A function the view compiler made for an event handler, or for a client
+# view's body (ADR 0076).
+fn for_browser(nm: str) -> bool = nm.starts_with("ui__handler_") or nm.starts_with("ui__client_")
+
+# The handlers and client views that may do more than compute markup and
+# new state, each name once, and why. A handler runs on a GET request,
+# which may be repeated, and a client view in the browser. What isn't
+# known is refused.
+export fn handler_violations(p: Program) -> [(str, str)] {
+    mut out: [(str, str)] = []
+    if not p.fns.any(f => for_browser(f.name)) {
+        return out
+    }
+    facts = function_effects(p)
+    for i in 0..p.fns.count() {
+        nm = p.fns[i].name
+        if not for_browser(nm) or out.any(o => o.0 == nm) {
+            continue
+        }
+        if facts[i].unknown {
+            out.push((
+                nm,
+                "it calls code whose effects can't be established: a C function (files, network, databases, processes) or a function value"
+            ))
+        } else if facts[i].writes_out {
+            out.push((nm, "it writes output"))
+        }
+    }
+    out
+}
+
+# The message and the help for handler or client view `nm`.
+export fn handler_refusal(nm: str, why: str) -> (str, str) {
+    if nm.starts_with("ui__client_") {
+        return (
+            "this client view runs in the browser, but {why}",
+            "a client view may only compute its markup and state; render data from the server through a server view's parameters"
+        )
+    }
+    (
+        "this event handler runs on a GET request, but {why}",
+        "handlers may only compute new view state; perform changes to stored data in a server action"
+    )
+}

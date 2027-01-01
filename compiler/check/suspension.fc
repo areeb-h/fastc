@@ -1,0 +1,112 @@
+# Which functions may suspend (ADR 0107), written in Fastc (ADR 0097): what
+# crates/check/src/suspension.rs does. A function that reaches std.time's
+# `sleep` through calls is compiled to a frame that suspends there.
+
+import check.types.{Types}
+import check.state.{C}
+import check.hir.{HK, builtin}
+import check.generic.{Program, visited}
+import check.effects.{Waits, nobody}
+
+# Why each function suspends: -1 it sleeps itself, otherwise the function
+# it calls that does; -2 for one that doesn't.
+export fn never() -> int = -2
+
+fn sleeps() -> int = -1
+
+# C's sleep, the one C function that suspends, or -1.
+fn sleep_of(c: C) -> int {
+    for i in 0..c.externs.count() {
+        if c.externs[i].name == "fastc_time_sleep" and not c.externs[i].konst {
+            return i
+        }
+    }
+    -1
+}
+
+# Why each function suspends. Breadth first, so each reason starts a
+# shortest chain to a sleep.
+export fn lowering(c: C, p: Program) -> [int] {
+    sleep = sleep_of(c)
+    task_call = builtin("TaskCall")
+    mut reasons = [never()].repeat(p.fns.count())
+    mut callers = nobody(p.fns.count())
+    mut queue: [int] = []
+    for i in 0..p.fns.count() {
+        if p.fns[i].stub {
+            continue
+        }
+        nodes = visited(p.h, p.fns[i].f.body)
+        # A call std.http runs as a task of its own suspends that task, not
+        # its caller.
+        mut tasks: {int: bool} = {}
+        for x in nodes {
+            n = p.h.nodes[x]
+            if n.kind == XBuiltin and n.a == task_call and n.count > 0 {
+                mut call = p.h.kids[n.first]
+                while p.h.nodes[call].kind == XInline {
+                    call = p.h.kids[p.h.nodes[call].first + p.h.nodes[call].count - 1]
+                }
+                tasks[call] = true
+            }
+        }
+        mut asleep = false
+        for x in nodes {
+            n = p.h.nodes[x]
+            if n.kind == XCall and not x in tasks {
+                callers[n.a].push(i)
+            }
+            asleep = asleep or (n.kind == XExternCall and n.a == sleep)
+        }
+        if asleep {
+            reasons[i] = sleeps()
+            queue.push(i)
+        }
+    }
+    mut next = 0
+    while next < queue.count() {
+        callee = queue[next]
+        next += 1
+        for caller in callers[callee] {
+            if reasons[caller] == never() {
+                reasons[caller] = callee
+                queue.push(caller)
+            }
+        }
+    }
+    reasons
+}
+
+# What each function does itself, for effects.fc's `execution_effects`.
+export fn seeds(reasons: [int]) -> [Waits] = reasons.map(r => Waits(
+    suspends: r == sleeps(),
+    blocks: false
+))
+
+# The calls that make function `f` suspend, from it to the one that
+# sleeps; empty for one that doesn't.
+export fn chain(reasons: [int], f: int) -> [int] {
+    mut out: [int] = []
+    mut at = f
+    while reasons[at] != never() {
+        out.push(at)
+        next = reasons[at]
+        if next == sleeps() {
+            return out
+        }
+        if out.contains(next) {
+            return []
+        }
+        at = next
+    }
+    []
+}
+
+# The help for `sync` function `f`, which may suspend.
+export fn contract_help(p: Program, reasons: [int], f: int) -> str {
+    names = chain(reasons, f).map(i => "`{p.fns[i].name}`")
+    if names.count() > 1 {
+        return "{names.join(" calls ")}, which suspends; remove `sync`, or don't sleep here"
+    }
+    "it may reach a suspension point; remove `sync`"
+}

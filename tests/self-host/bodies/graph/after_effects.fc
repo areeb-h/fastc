@@ -1,0 +1,96 @@
+# What each function may do and whether it may suspend (effects.fc,
+# suspension.fc): each builtin alone, calls in cycles, a request run as a
+# task of its own, and `sync` functions that keep their promise.
+import std.http.{Request, Response, serve_count, text}
+import std.net.{NetError, listen}
+import std.par
+import std.time.{milliseconds, sleep}
+
+type Broken(code: int)
+
+fn wraps(x: int) -> int = x.wrapping_add(1)
+
+fn shared(xs: [int]) -> int = par.sum(xs)
+
+fn units(x: decimal[18, 2]) -> decimal[18, 2] = x
+
+fn added(x: decimal[18, 2]) -> decimal[19, 2] = x + 1.25
+
+fn bytes(data: [byte]) -> int = data.read_le(u32, 0).to(int)
+
+fn has(xs: [int], x: int) -> bool = xs.contains(x)
+
+fn least(xs: [int], x: int) -> int = xs.count().min(x)
+
+fn applied(f: fn(int) -> int, x: int) -> int = f(x)
+
+fn stored(x: int) -> fn(int) -> int = y => x + y
+
+fn named(a: int, b: int) -> int = a
+
+fn forever(x: int) {
+    while x > 0 {
+    }
+}
+
+fn walks(xs: [int], n: int) -> int {
+    mut total = 0
+    for x in xs {
+        total += x
+    }
+    for i in 0..n {
+        total += i
+    }
+    for _ in 0..n {
+        total = total + 1
+    }
+    total
+}
+
+fn caught(x: int) -> int = failing(x) catch e => e.code
+
+fn failing(x: int) -> int fails Broken {
+    if x > 1 {
+        fail Broken(code: x)
+    }
+    x
+}
+
+fn even(n: int) -> bool {
+    if n == 0 {
+        sleep(milliseconds(1))
+        return true
+    }
+    odd(n - 1)
+}
+
+fn odd(n: int) -> bool = if n == 0 then false else even(n - 1)
+
+fn both(n: int) -> bool = even(n) and odd(n)
+
+fn stops(x: int) {
+    panic("no")
+}
+
+sync fn steady(x: int) -> int {
+    print(x)
+    x
+}
+
+fn slow(r: Request, a: int) -> Response {
+    sleep(milliseconds(1))
+    text(200, "{a}")
+}
+
+fn main() fails NetError {
+    print(wraps(1), shared([1]), units(1.25), added(1.25), has([1], 1), least([1], 2), applied(x => x + 1, 2))
+    print(bytes([1, 2, 3, 4]), named(b: failing(1) catch 2, a: caught(2)), walks([1], 2), both(2))
+    add = stored(1)
+    print(add(2), steady(1))
+    forever(0)
+    if walks([], 0) > 1 {
+        stops(1)
+    }
+    a = 1
+    serve_count(listen("127.0.0.1", 0)?, 0, r => slow(r, a))?
+}

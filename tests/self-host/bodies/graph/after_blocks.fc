@@ -1,0 +1,166 @@
+# Blocks followed along every path of programs that use each once
+# (linear.fc): what each path does with them, and at each call those still
+# owned.
+import std.memory
+import std.memory.{Block}
+
+type Failure = Bad(code: int)
+
+fn take(b: Block[int], n: int) -> int {
+    memory.free(b)
+    n
+}
+
+fn made(n: int) -> Block[int] = memory.alloc(int, n)
+
+fn first(b: borrow Block[int], i: int) -> int = b[i]
+
+fn failing(n: int) -> int fails Failure {
+    if n > 3 {
+        fail Bad(code: n)
+    }
+    n
+}
+
+fn filled(n: int) -> Block[int] {
+    mut b = made(n)
+    for i in 0..n {
+        if i == 2 {
+            continue
+        }
+        b[first(b, 0).min(i)] = i
+    }
+    for x in b {
+        print(x, first(b, 0))
+    }
+    for (i, x) in b.enumerate() {
+        b[i] = x + first(b, i)
+    }
+    b
+}
+
+fn replaced(n: int) -> int {
+    mut b = made(1)
+    while b.count() < n {
+        size = b.count()
+        memory.free(b)
+        b = made(size * 2)
+    }
+    both = b.count() > 2 and first(b, 0) == 1 or n == 1
+    size = if both then first(b, 0) else b.count()
+    total = [1, 2].map(x => x + first_of(x) + size).sum()
+    memory.free(b)
+    total
+}
+
+fn first_of(n: int) -> int {
+    b = made(n)
+    x = b[0]
+    take(b, x)
+}
+
+fn stop(b: Block[int], c: Block[int]) {
+    if first(b, 0) == first(c, 0) {
+        panic("neither freed")
+    }
+    print(match b.count() {
+        0 => "none"
+        _ => "{first(b, 0)}"
+    })
+    memory.free(b)
+    memory.free(c)
+}
+
+fn chosen(n: int) -> int {
+    b = made(n)
+    c = made(n)
+    out = match n {
+        1 if first(b, 0) == 2 => {
+            memory.free(c)
+            take(b, 1)
+        }
+        2 => {
+            d = b
+            e = [1].map(x => first_of(x) + 1)
+            memory.free(c)
+            take(d, e[0])
+        }
+        3 => {
+            memory.free(b)
+            memory.free(c)
+            n
+        }
+        4 => take(c, take(b, 0))
+        _ => {
+            stop(b, c)
+            0
+        }
+    }
+    out
+}
+
+fn attempted(n: int) -> int {
+    b = made(n)
+    x = failing(n) catch 1
+    y = failing(n) catch e {
+        print(e)
+        2
+    }
+    z = failing(n) catch e {
+        memory.free(b)
+        return match e {
+            Bad(code:) => code
+        }
+    }
+    if n > 2 {
+        memory.free(b)
+        return x + y + z
+    }
+    take(b, x)
+}
+
+fn passes(n: int) -> int fails Failure {
+    x = failing(n)?
+    b = made(x)
+    c = memory.to_array(b)
+    memory.free(b)
+    if c.count() > 1 {
+        fail Bad(code: 1)
+    }
+    failing(c.count())?
+}
+
+fn loops(n: int) -> int {
+    mut total = 0
+    for i in 0..n {
+        b = made(i)
+        if i == 2 {
+            memory.free(b)
+            break
+        }
+        if let x = [1, 2].find(it > i) {
+            total += x
+        } else {
+            total += first(b, 0)
+        }
+        total += take(b, i)
+    }
+    total
+}
+
+fn words(n: int) -> int {
+    mut b = memory.alloc(byte, n)
+    b.write_le(0, 7.to(u32))
+    x = b.read_le(u32, 0)
+    memory.free(b)
+    x.to(int)
+}
+
+fn main() fails Failure {
+    passed = passes(1)?
+    b = filled(4)
+    print(first(b, 0), replaced(2), chosen(1), attempted(1), passed, loops(3), words(8))
+    f: fn(int) -> int = n => first_of(n)
+    print(f(1))
+    memory.free(b)
+}

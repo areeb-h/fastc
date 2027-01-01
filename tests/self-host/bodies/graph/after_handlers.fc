@@ -1,0 +1,29 @@
+# Functions named as the view compiler names an event handler and a client
+# view: what they may do is checked (effects.fc).
+import std.time.{milliseconds, sleep}
+
+fn ui__handler_adds(n: int) -> int = [n, 1].sum()
+
+fn ui__handler_prints(n: int) -> int = shown(n)
+
+fn ui__client_waits(n: int) -> int {
+    sleep(milliseconds(n))
+    n
+}
+
+fn ui__client_prints(n: int) -> int = shown(n) + ui__handler_prints(n)
+
+fn ui__handler_each[T](xs: [T]) -> int {
+    print(xs.count())
+    1
+}
+
+fn shown(n: int) -> int {
+    print(n)
+    n
+}
+
+fn main() {
+    print(ui__handler_adds(1), ui__handler_prints(1), ui__client_waits(1), ui__client_prints(1))
+    print(ui__handler_each([1]), ui__handler_each(["a"]))
+}

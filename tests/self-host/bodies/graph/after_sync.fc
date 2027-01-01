@@ -1,0 +1,22 @@
+# `sync` functions that may suspend, by themselves, through others and in
+# a cycle (suspension.fc).
+import std.time.{milliseconds, sleep}
+
+sync fn rests() {
+    sleep(milliseconds(1))
+}
+
+sync fn ping(n: int) -> int = if n == 0 then 0 else pong(n - 1)
+
+fn pong(n: int) -> int {
+    if n == 3 {
+        rests()
+    }
+    ping(n)
+}
+
+sync fn fine(n: int) -> int = n
+
+fn main() {
+    print(ping(3), fine(1))
+}

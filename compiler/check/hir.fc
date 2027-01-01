@@ -150,11 +150,25 @@ export type Local(
     end: int,
     borrow: bool,
     by_ref: bool,
-    field: str
+    field: str,
+    # The module it is declared in, for a block (ADR 0067 O6) or a `borrow`
+    # parameter, from `lent` on for that word; -1 for any other.
+    module: int = -1,
+    lent: int = -1
 )
 
-# A checked function: its locals, parameters (by local number) and body.
-export type HFn(index: int, line: int, params: [int], locals: [Local], body: int)
+# A checked function: its locals, parameters (by local number) and body,
+# and where its name is, for one that uses blocks.
+export type HFn(
+    index: int,
+    line: int,
+    params: [int],
+    locals: [Local],
+    body: int,
+    start: int = 0,
+    end: int = 0,
+    module: int = -1
+)
 
 # A call that chose nothing (unit) for some type parameter of a generic
 # function (unit_args.rs's `UnitCall`): the copy it runs, where it is, and

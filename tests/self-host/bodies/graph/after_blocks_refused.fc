@@ -1,0 +1,251 @@
+# Blocks leaked, used after they were used up, and used as no block can be
+# (linear.fc), each in a way no other case reaches.
+import std.memory
+import std.memory.{Block}
+
+type Failure = Bad(code: int)
+
+fn take(b: Block[int], n: int) -> int {
+    memory.free(b)
+    n
+}
+
+fn first(b: borrow Block[int], i: int) -> int = b[i]
+
+fn failing(n: int) -> int fails Failure {
+    if n > 3 {
+        fail Bad(code: n)
+    }
+    n
+}
+
+fn both_ways(n: int) {
+    b = memory.alloc(int, n)
+    if n > 1 {
+        memory.free(b)
+    } else {
+        memory.free(b)
+    }
+    print(b[0])
+}
+
+fn one_way(n: int) {
+    mut b = memory.alloc(int, n)
+    if n > 1 {
+        memory.free(b)
+    }
+    b = memory.alloc(int, n)
+    memory.free(b)
+}
+
+fn maybe_used(n: int) -> int {
+    b = memory.alloc(int, n)
+    if n > 1 {
+        memory.free(b)
+    }
+    b[0]
+}
+
+fn maybe_freed(n: int) {
+    b = memory.alloc(int, n)
+    if n > 1 {
+        memory.free(b)
+    }
+    memory.free(b)
+}
+
+fn given_twice(n: int) -> int {
+    b = memory.alloc(int, n)
+    two(b, b)
+}
+
+fn two(b: Block[int], c: Block[int]) -> int = take(b, 1) + take(c, 2)
+
+fn index_frees(n: int) -> int {
+    b = memory.alloc(int, n)
+    b[take(b, 0)]
+}
+
+fn lent_then_freed(n: int) -> int {
+    b = memory.alloc(int, n)
+    first(b, take(b, 0))
+}
+
+fn written_after(n: int) {
+    mut b = memory.alloc(int, n)
+    b[0] = take(b, 1)
+}
+
+fn step_frees(n: int) -> [int] {
+    mut b = memory.alloc(int, n)
+    mut xs = [1, 2]
+    xs[take(b, 0)] = b[0]
+    xs
+}
+
+fn bytes_after(n: int) {
+    mut b = memory.alloc(byte, n)
+    memory.free(b)
+    b.write_le(0, 7.to(u32))
+}
+
+fn condition_frees(n: int) {
+    b = memory.alloc(int, n)
+    while take(b, n) > 1 {
+        print(1)
+    }
+}
+
+fn comes_back(n: int) {
+    mut b = memory.alloc(int, n)
+    memory.free(b)
+    for i in 0..n {
+        if i > 1 {
+            b = memory.alloc(int, n)
+            continue
+        }
+    }
+}
+
+fn break_frees(n: int) {
+    b = memory.alloc(int, n)
+    for i in 0..n {
+        if i > 1 {
+            memory.free(b)
+            break
+        }
+    }
+    memory.free(b)
+}
+
+fn and_frees(n: int) {
+    b = memory.alloc(int, n)
+    print(n > 1 and take(b, 1) > 1)
+    memory.free(b)
+}
+
+fn if_frees(n: int) {
+    b = memory.alloc(int, n)
+    print(if n > 1 then take(b, 1) else 2)
+    memory.free(b)
+}
+
+fn catch_frees(n: int) {
+    b = memory.alloc(int, n)
+    print(failing(n) catch take(b, 1))
+    memory.free(b)
+}
+
+fn catch_block_frees(n: int) {
+    b = memory.alloc(int, n)
+    x = failing(n) catch _ {
+        memory.free(b)
+        2
+    }
+    print(x)
+    memory.free(b)
+}
+
+fn guard_frees(n: int) -> int {
+    b = memory.alloc(int, n)
+    match n {
+        1 if take(b, 1) > 1 => 1
+        2 => take(b, 2)
+        _ => 3
+    }
+}
+
+fn arm_leaks(n: int) -> int = match n {
+    1 => {
+        b = memory.alloc(int, n)
+        b[0]
+    }
+    _ => 3
+}
+
+fn added(n: int) -> bool {
+    b = memory.alloc(int, n)
+    c = memory.alloc(int, n)
+    memory.free(c)
+    b == c
+}
+
+fn to_text(n: int) -> str {
+    b = memory.alloc(int, n)
+    "{b}"
+}
+
+fn pair_leaks(n: int) -> int fails Failure {
+    b = memory.alloc(int, n)
+    c = memory.alloc(int, n)
+    print(b[0], c[0])
+    failing(n)?
+}
+
+fn stops(n: int) {
+    b = memory.alloc(int, n)
+    if n > 1 {
+        panic("never freed, never returned")
+    }
+    memory.free(b)
+}
+
+fn lambda_leaks(n: int) -> [int] = [1, 2].map(x => match x {
+    1 => {
+        c = memory.alloc(int, x)
+        c[0]
+    }
+    _ => n
+})
+
+fn same_text(n: int) -> int = memory.alloc(int, n).count() + memory.alloc(int, n).count()
+
+fn sorted(n: int) -> [int] {
+    b = memory.alloc(int, n)
+    mut xs = [3, 2, 1]
+    xs.truncate(b.count())
+    xs.truncate(take(b, 1))
+    memory.free(b)
+    xs
+}
+
+fn read_after(n: int) -> int {
+    b = memory.alloc(byte, n)
+    b.read_le(u32, size_of(b)).to(int)
+}
+
+fn size_of(b: Block[byte]) -> int {
+    n = b.count()
+    memory.free(b)
+    n
+}
+
+fn stops_freed(n: int) {
+    b = memory.alloc(int, n)
+    if n > 1 {
+        memory.free(b)
+        panic("freed already")
+    }
+    memory.free(b)
+}
+
+fn stops_in_arm(n: int) {
+    b = memory.alloc(int, n)
+    match n {
+        1 => panic("{take(b, 1)}")
+        _ => print(1)
+    }
+    memory.free(b)
+}
+
+fn replaced_while_passed(n: int) -> int {
+    mut b = memory.alloc(int, n)
+    take(b, failing(n) catch _ {
+        b = memory.alloc(int, 1)
+        2
+    })
+}
+
+fn main() {
+    print(1)
+}

@@ -192,7 +192,7 @@ pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> Str
     if skipped.iter().all(String::is_empty) {
         let main = c.fn_index.get("main").copied().unwrap_or(0);
         copies(&mut c, fns, &mut out, main, |i| (0, prog.fns.get(i).map(|f| f.name_span).unwrap_or_default()),
-            |c, t| (0, prog.types.iter().find(|d| d.name == c.types[t].name).map(|d| d.name_span).unwrap_or_default()));
+            |c, t| (0, prog.types.iter().find(|d| d.name == c.types[t].name).map(|d| d.name_span).unwrap_or_default()), |i| prog.fns[i].synchronous);
     }
     let in_skipped = |at: u32| prog.fns.iter().enumerate().any(|(i, f)| !skipped[i].is_empty() && f.span.start <= at && at < f.span.end);
     let mut diags: Vec<&Diagnostic> = c.diags.iter().enumerate().filter(|(n, d)| *n < baseline || !in_skipped(d.span.start)).map(|(_, d)| d).collect();
@@ -241,7 +241,7 @@ pub fn graph_bodies(graph: &fastc_syntax::module_loader::LoadedGraph, skipped: &
     // The port doesn't write the document, only refuses one.
     let _ = c.write_api(&mut fns.clone());
     if skipped.iter().all(String::is_empty) {
-        copies(&mut c, fns, &mut out, 0, |i| g.declarations.get(i).map_or((0, Default::default()), |&(m, f)| (m, f.name_span)), |_, t| g.type_sites[t]);
+        copies(&mut c, fns, &mut out, 0, |i| g.declarations.get(i).map_or((0, Default::default()), |&(m, f)| (m, f.name_span)), |_, t| g.type_sites[t], |i| g.declarations[i].1.synchronous);
     }
     let in_skipped = |module: usize, at: u32| g.declarations.iter().enumerate()
         .any(|(i, &(m, f))| m == module && !skipped[i].is_empty() && f.span.start <= at && at < f.span.end);
@@ -259,7 +259,7 @@ pub fn graph_bodies(graph: &fastc_syntax::module_loader::LoadedGraph, skipped: &
 /// each pass changed (`Shown`). What is refused of the copies is reported
 /// at `site(first)`, or at what it copies.
 fn copies(c: &mut Checker<'_>, mut fns: Vec<HFn>, out: &mut String, first: usize, site: impl Fn(usize) -> (usize, fastc_syntax::Span),
-    type_site: impl Fn(&Checker<'_>, usize) -> (usize, fastc_syntax::Span)) {
+    type_site: impl Fn(&Checker<'_>, usize) -> (usize, fastc_syntax::Span), sync: impl Fn(usize) -> bool) {
     if !c.diags.is_empty() {
         return;
     }
@@ -339,10 +339,86 @@ fn copies(c: &mut Checker<'_>, mut fns: Vec<HFn>, out: &mut String, first: usize
             c.err(site.span, message.clone(), help);
         }
         if !refused.is_empty() {
-            break;
+            c.types = program.types;
+            return;
         }
     }
+    let live: Vec<usize> = (0..program.fns.len()).filter(|&i| !stub(i) && !program.fns[i].is_generic() && !program.fns[i].name.starts_with("fcgeneric_unused")).collect();
+    facts(&program, &live, out);
+    for (module, span, message, help) in refusals(&program, &names, first, &site, &sync) {
+        c.current_module = module;
+        c.err(span, message, &help);
+    }
     c.types = program.types;
+}
+
+/// What the finished program is refused for, as the checker reports it.
+fn refusals(prog: &HProgram, names: &[String], first: usize, site: &dyn Fn(usize) -> (usize, fastc_syntax::Span), sync: &dyn Fn(usize) -> bool) -> Vec<(usize, fastc_syntax::Span, String, String)> {
+    let handlers = crate::effects::ui_handler_violations(prog);
+    if !handlers.is_empty() {
+        return handlers.into_iter().map(|(name, why)| {
+            let (module, span) = site(names.iter().position(|n| *n == name).unwrap_or(first));
+            let d = crate::ui_handler_diagnostic(&name, span, why);
+            (module, span, d.message, d.help.unwrap_or_default())
+        }).collect();
+    }
+    let refused = crate::linear::refusals(prog);
+    if !refused.is_empty() {
+        return refused.into_iter().map(|r| (r.site.module, r.site.span, r.message, r.help)).collect();
+    }
+    let synchronous: Vec<bool> = (0..prog.fns.len()).map(|i| i < names.len() && sync(i)).collect();
+    let broken = crate::effects::suspension_contract_violations(prog, &crate::suspension::seeds(prog), &synchronous).unwrap_or_default();
+    broken.into_iter().map(|i| {
+        let (module, span) = site(i);
+        (module, span, "sync function may suspend".to_string(), crate::suspension::contract_help(prog, i))
+    }).collect()
+}
+
+/// What the passes over the finished program find out about each function
+/// compiled: its effects, its own and with those of what it calls, whether
+/// it may suspend, and what becomes of each block it owns.
+fn facts(prog: &HProgram, live: &[usize], out: &mut String) {
+    let flags = |on: &[bool]| on.iter().zip("afoucsb".chars()).filter(|(on, _)| **on).map(|(_, c)| c).collect::<String>();
+    let list = |ids: &std::collections::BTreeSet<usize>| ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+    let all = crate::effects::function_effects(prog);
+    let reasons = crate::suspension::lowering(prog, false);
+    let waits = crate::effects::execution_effects(prog, &crate::suspension::seeds(prog)).unwrap_or_default();
+    let blocks = crate::linear::facts(prog);
+    out.push_str("facts\n");
+    for &i in live {
+        let mut own = crate::effects::Effects::default();
+        for s in &prog.fns[i].body.stmts {
+            let e = crate::effects::summarize(s);
+            own.reads.extend(&e.reads);
+            own.writes.extend(&e.writes);
+            own.defines.extend(&e.defines);
+            own.may_allocate |= e.may_allocate;
+            own.may_fail |= e.may_fail;
+            own.may_output |= e.may_output;
+            own.unknown_call |= e.unknown_call;
+            own.control |= e.control;
+        }
+        let (f, w) = (all[i], waits[i]);
+        let why = match reasons[i] {
+            Some(crate::suspension::Reason::Sleeps) => " sleeps".to_string(),
+            Some(crate::suspension::Reason::Calls(g)) => format!(" calls {g}"),
+            _ => String::new(),
+        };
+        out.push_str(&format!("does {i} {} {} r{} w{} d{}{why}\n",
+            flags(&[own.may_allocate, own.may_fail, own.may_output, own.unknown_call, own.control]),
+            flags(&[f.may_allocate, f.may_fail, f.may_output, f.unknown_call, f.may_not_return, w.may_suspend, w.may_block]),
+            list(&own.reads), list(&own.writes), list(&own.defines)));
+        let Some(b) = &blocks[i] else { continue };
+        for (line, local, how) in &b.events {
+            out.push_str(&format!("  block {local} {how} at {line}\n"));
+        }
+        for x in &b.exits {
+            out.push_str(&format!("  {} at {}{}\n", x.way, x.line, x.held.iter().map(|(l, how)| format!(" {l}: {how};")).collect::<String>()));
+        }
+        for (_, owned) in &b.owned_at_calls {
+            out.push_str(&format!("  call {owned:?}\n"));
+        }
+    }
 }
 
 /// What a pass refuses: where, the message and its help.

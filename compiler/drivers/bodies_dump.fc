@@ -35,6 +35,9 @@ import check.specialize.{is_generic, specialized}
 import check.par_lift.{par_lifted}
 import check.defunc.{defunctionalized}
 import check.captures.{Refusal}
+import check.effects.{builtin_effects, effects_of, execution_effects, function_effects, handler_refusal, handler_violations}
+import check.suspension.{contract_help, lowering, never, seeds}
+import check.linear.{BlockFacts, linear_refusals}
 import check.hir_text.{fn_text}
 import check.graph.{Scopes, collected, collected_graph}
 import check.bodies.{check_bodies, check_graph_bodies, checked}
@@ -111,7 +114,94 @@ fn copies(c: mut C, h: Bodies, t: mut Types, col: Collected, first: int, out: mu
         }
         refused = defunctionalized(p, t)
         stage(shown, "values", p, t, out)
-        refuse(c, refused)
+        if refuse(c, refused) {
+            return
+        }
+        reasons = lowering(c, p)
+        (refusals, blocks) = linear_refusals(p, t)
+        facts(p, t, reasons, blocks, out)
+        last_refusals(c, p, col, first, reasons, refusals)
+    }
+}
+
+# What the finished program is refused for, as the checker reports it.
+fn last_refusals(
+    c: mut C,
+    p: Program,
+    col: Collected,
+    first: int,
+    reasons: [int],
+    refusals: [Refusal]
+) {
+    handlers = handler_violations(p)
+    if handlers.count() > 0 {
+        for (nm, why) in handlers {
+            f = col.fns.find(d => d.name == nm) catch col.fns[first]
+            (message, help) = handler_refusal(nm, why)
+            c.module = f.module
+            err(c, f.start, f.end, message, help)
+        }
+        return
+    }
+    if refuse(c, refusals) {
+        return
+    }
+    waits = execution_effects(p, seeds(reasons))
+    for i in 0..col.fns.count() {
+        if col.fns[i].sync and waits[i].suspends {
+            c.module = col.fns[i].module
+            err(
+                c,
+                col.fns[i].start,
+                col.fns[i].end,
+                "sync function may suspend",
+                contract_help(p, reasons, i)
+            )
+        }
+    }
+}
+
+fn flags(on: [bool]) -> str {
+    letters = ["a", "f", "o", "u", "c", "s", "b"]
+    on.enumerate().filter(x => x.1).map(x => letters[x.0]).join("")
+}
+
+fn listed(ids: {int: bool}) -> str {
+    mut all = ids.keys()
+    all.sort()
+    all.map(x => "{x}").join(",")
+}
+
+# What the passes over the finished program find out about each function
+# compiled.
+fn facts(p: Program, t: Types, reasons: [int], blocks: [BlockFacts?], out: mut [str]) {
+    all = function_effects(p)
+    waits = execution_effects(p, seeds(reasons))
+    of = builtin_effects()
+    out.push("facts")
+    for i in 0..p.fns.count() {
+        if p.fns[i].stub or is_generic(t, p.fns[i]) {
+            continue
+        }
+        own = effects_of(p.h, of, p.fns[i].f.body)
+        (f, w) = (all[i], waits[i])
+        why = if reasons[i] == never() then "" else if reasons[i] < 0 then " sleeps" else " calls {reasons[i]}"
+        mine = flags([own.allocates, own.fails, own.writes_out, own.unknown, own.control])
+        its = flags([
+            f.allocates, f.fails, f.writes_out, f.unknown, f.may_not_return, w.suspends, w.blocks
+        ])
+        out.push("does {i} {mine} {its} r{listed(own.reads)} w{listed(own.writes)} d{listed(own.defines)}{why}")
+        if let b = blocks[i] {
+            for (line, local, how) in b.events {
+                out.push("  block {local} {how} at {line}")
+            }
+            for x in b.exits {
+                out.push("  {x.way} at {x.line}{x.held.map(h => " {h.0}: {h.1};").join("")}")
+            }
+            for (_, owned) in b.owned_at_calls {
+                out.push("  call {owned}")
+            }
+        }
     }
 }
 

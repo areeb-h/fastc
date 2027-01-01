@@ -2206,6 +2206,40 @@ lines of Rust.
   zero, two equal hashes, exactly 64 nested copies or exactly 10,000
   values.
 
+### 40. SH5, fourth step: effects, suspension and blocks
+
+What the checker asks of the finished program. `effects.fc` finds what
+each function may do and wait for, by itself and through its calls, and
+refuses event handlers and client views that do too much (ADR 0076).
+`suspension.fc` finds the functions that can reach std.time's `sleep`
+and through which call (ADR 0107), and refuses the `sync` functions among
+them. `linear.fc` follows each `std.memory` block along every path of a
+function (ADR 0067, O6): freed or handed on once, never read after. That
+is 1,400 lines of Rust.
+
+- The states of a function's blocks are two short lists, the blocks in
+  scope and what became of each, copied at each branch and joined after
+  it. Rust keeps an ordered map for each.
+- The dumps print, for each function compiled, its effects (its own, and
+  with its callees'), the locals it reads, writes and defines, why it may
+  suspend, each block used up, what is held at each way out, and what is
+  owned at each call. The generator needs the last two to free blocks
+  when a task is cancelled.
+- Refusals come in the checker's order: handlers alone, then blocks, then
+  `sync`. What `borrow` and `region` refuse, which the checker reports
+  with the blocks, is left out of both dumps until those passes are
+  ported, and so are transactions.
+- `FASTC_FORCE_RESUMABLE` only changes the C made, so it is left for the
+  generator.
+- Parity: `self-host-bodies.sh`, 1,612 files (117 skipped), 91,541
+  functions checked (124 skipped), identical bodies, facts and 2,836
+  diagnostics.
+- The corpus gained `graph/after_{effects,handlers,sync,blocks,blocks_refused}.fc`.
+- Mutations: 69 in the port, 5 of them caught only since cases were
+  added. What survives can't be reached by a finished program: function
+  parameters and function values are gone by then, a lambda can't use a
+  block, and a chain of calls to `sleep` has no cycle.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

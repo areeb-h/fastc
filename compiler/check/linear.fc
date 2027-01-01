@@ -1,0 +1,1000 @@
+# The linear check (ADR 0067 O6), written in Fastc (ADR 0097): what
+# crates/check/src/linear.rs does. Every path through a function uses up
+# each block it owns exactly once: by freeing it, returning it, assigning
+# it to another binding or passing it to a parameter that takes it. A path
+# that leaves with a block leaks it; a use after it was used up is a use
+# after free.
+
+import check.types.{TK, Types, kind, name}
+import check.hir.{HFn, HK, HN, Local, builtin_names}
+import check.resolve.{held_block}
+import check.generic.{Program, values, visited}
+import check.specialize.{is_generic}
+import check.captures.{Refusal, Site}
+
+# What became of a block binding. `Used` at a line, and how ("freed"), on
+# every path here, and `Maybe` on some. `Borrowed` is a `borrow` parameter.
+# `Lent` is looped over by the `for` at a line, which holds its storage
+# until it ends; `Passed`, given to the call at a line of a function, which
+# takes it once every argument has run.
+type St = Owned
+    | Used(line: int, how: str)
+    | Maybe(line: int, how: str)
+    | Borrowed
+    | Lent(line: int)
+    | Passed(line: int, to: str)
+
+# The blocks in scope and what became of each, by local.
+type State(locals: [int], now: [St])
+
+# How what holds an expression uses its value: `Take` uses it up, `Read`
+# indexes, counts or lends it; anything else is named for the message.
+type Pos = Take(how: str) | Read | Printed | Other(what: str)
+
+type Loop(entry: State, breaks: [State], continues: [State])
+
+# A way out of a function, by `way` (`end`, `return`, `fail` or `?`), and
+# each block in scope there with what became of it.
+export type Exit(line: int, way: str, held: [(int, str)])
+
+# What the check followed in one function: each block used up (line,
+# binding, how), each way out, and at each call the blocks still owned once
+# its arguments are handed over, which a function suspended there frees if
+# it is cancelled (ADR 0107).
+export type BlockFacts(events: [(int, int, str)], exits: [Exit], owned_at_calls: [(int, [int])])
+
+type Found(local: int, message: str, help: str)
+
+# The check of function `f`. `around` is the blocks the function owns
+# around a lambda that runs in its frame.
+type Check(
+    p: Program,
+    t: Types,
+    f: int,
+    builtins: [str],
+    loops: [Loop],
+    found: [Found],
+    facts: BlockFacts,
+    around: [int]
+)
+
+fn slot(s: State, local: int) -> int {
+    for i in 0..s.locals.count() {
+        if s.locals[i] == local {
+            return i
+        }
+    }
+    -1
+}
+
+fn get(s: State, local: int) -> St? {
+    i = slot(s, local)
+    if i < 0 then none else s.now[i]
+}
+
+# Locals stay in order, as messages name them.
+fn put(s: mut State, local: int, st: St) {
+    i = slot(s, local)
+    if i >= 0 {
+        s.now[i] = st
+        return
+    }
+    s.locals.push(local)
+    s.now.push(st)
+    mut j = s.locals.count() - 1
+    while j > 0 and s.locals[j - 1] > local {
+        s.locals[j] = s.locals[j - 1]
+        s.now[j] = s.now[j - 1]
+        j -= 1
+    }
+    s.locals[j] = local
+    s.now[j] = st
+}
+
+# The part of `s` that `outer` has too.
+fn kept(s: State, outer: State) -> State {
+    mut out = State(locals: [], now: [])
+    for i in 0..s.locals.count() {
+        if slot(outer, s.locals[i]) >= 0 {
+            out.locals.push(s.locals[i])
+            out.now.push(s.now[i])
+        }
+    }
+    out
+}
+
+fn maybe(st: St) -> St? = match st {
+    Used(line, how) => Maybe(line: line, how: how)
+    Maybe(line, how) => Maybe(line: line, how: how)
+    _ => none
+}
+
+# Two different ways of using a block up are told by the first.
+fn join(a: St, b: St) -> St {
+    (x, y) = (used_at(a), used_at(b))
+    if a == b or (x >= 0 and y >= x) {
+        return a
+    }
+    if y >= 0 and x > y {
+        return b
+    }
+    if let m = maybe(a) {
+        return m
+    }
+    maybe(b) catch a
+}
+
+# The line a block is used up at on every path, or -1.
+fn used_at(st: St) -> int = match st {
+    Used(line:) => line
+    _ => -1
+}
+
+# What every path agrees on; a binding one of them doesn't have is gone.
+fn joined(a: State, b: State) -> State {
+    mut out = State(locals: [], now: [])
+    for i in 0..a.locals.count() {
+        if let other = get(b, a.locals[i]) {
+            out.locals.push(a.locals[i])
+            out.now.push(join(a.now[i], other))
+        }
+    }
+    out
+}
+
+# Where two paths meet, either of which may not get there.
+fn merge(a: State?, b: State?) -> State? {
+    x = match a {
+        none => return b
+        x => x
+    }
+    match b {
+        none => x
+        y => joined(x, y)
+    }
+}
+
+fn is_block(t: Types, ty: int) -> bool = kind(t, ty) == KBlock
+
+fn still_held(st: St) -> bool = match st {
+    Owned | Lent(_) | Passed(_, _) => true
+    _ => false
+}
+
+fn owned_in(s: State) -> [int] = s.locals.enumerate()
+    .filter(x => still_held(s.now[x.0]))
+    .map(x => x.1)
+
+# The name a message calls function `i`.
+export fn shown_name(p: Program, i: int) -> str {
+    f = p.fns[i]
+    if f.instance == 0 then f.name else "{f.name}#{f.instance}"
+}
+
+fn local_of(k: Check, l: int) -> Local = k.p.fns[k.f].f.locals[l]
+
+fn name_of(k: Check, l: int) -> str = local_of(k, l).name
+
+fn kid(k: Check, n: HN, i: int) -> int = k.p.h.kids[n.first + i]
+
+# Records a refusal, a binding's first only: those after it follow from it.
+fn refuse(k: mut Check, local: int, message: str, help: str) {
+    if local >= 0 and k.found.any(x => x.local == local) {
+        return
+    }
+    k.found.push(Found(local: local, message: message, help: help))
+}
+
+# A way out of the function: every block in scope must be used up.
+fn leave(k: mut Check, s: State, line: int, way: str, when: str) {
+    mut held: [(int, str)] = []
+    for i in 0..s.locals.count() {
+        held.push((s.locals[i], match s.now[i] {
+            Owned => "still held"
+            Used(at, how) => "{how} at line {at}"
+            Maybe(at, how) => "maybe {how} at line {at}"
+            Borrowed => "borrowed"
+            Lent(at) => "looped over at line {at}"
+            Passed(at, _) => "passed to a call at line {at}"
+        }))
+    }
+    k.facts.exits.push(Exit(line: line, way: way, held: held))
+    leaks(k, s, line, State(locals: [], now: []), when)
+}
+
+# The blocks not in `outer` still owned where a path leaves their scope.
+fn leaks(k: mut Check, s: State, line: int, outer: State, when: str) {
+    for i in 0..s.locals.count() {
+        l = s.locals[i]
+        if slot(outer, l) >= 0 {
+            continue
+        }
+        nm = name_of(k, l)
+        match s.now[i] {
+            Maybe(at, how) => refuse(
+                k, l,
+                "`{nm}` may still hold a block {when}, at line {line}: it is {how} at line {at} on some paths only",
+                "free it, return it or hand it on on every path before line {line}"
+            )
+            Used(_, _) | Borrowed => {}
+            _ => refuse(
+                k, l,
+                "`{nm}` still holds a block {when}, at line {line}: it would never be freed",
+                "free it with `memory.free({nm})`, return it or hand it on before line {line}"
+            )
+        }
+    }
+}
+
+fn stmts(k: mut Check, id: int, s: State) -> State? {
+    n = k.p.h.nodes[id]
+    mut now = s
+    for i in 0..n.count {
+        now = stmt(k, kid(k, n, i), now)?
+    }
+    now
+}
+
+# Runs block `id` from `s`: the state where it falls through, if it does.
+# What is declared in it must be used up by its end.
+fn block(k: mut Check, id: int, s: State) -> State? {
+    end = stmts(k, id, s)?
+    leaks(k, end, k.p.h.nodes[id].a, s, "when its scope ends")
+    kept(end, s)
+}
+
+# A block arm's statements, then its value, which can take a block
+# declared in it before its scope ends.
+fn valued(k: mut Check, id: int, value: int, s: State, line: int, pos: Pos) -> State? {
+    mut end = stmts(k, id, s)?
+    expr(k, value, end, line, pos)
+    leaks(k, end, k.p.h.nodes[id].a, s, "when its scope ends")
+    kept(end, s)
+}
+
+fn is_panic(k: Check, id: int) -> bool {
+    n = k.p.h.nodes[id]
+    n.kind == XBuiltin and k.builtins[n.a] == "Panic"
+}
+
+fn stmt(k: mut Check, id: int, before: State) -> State? {
+    n = k.p.h.nodes[id]
+    line = n.line
+    mut s = before
+    match n.kind {
+        SLet => {
+            value = kid(k, n, 0)
+            ty = k.p.h.nodes[value].ty
+            held(k, ty, line)
+            if is_block(k.t, ty) {
+                to = name_of(k, n.a)
+                expr(k, value, s, line, Take(how: "assigned to `{to}`"))
+                put(s, n.a, Owned)
+            } else {
+                expr(k, value, s, line, Other(what: "a binding"))
+            }
+        }
+        SAssign => assign(k, n, s)
+        SCompound => expr(k, kid(k, n, 0), s, line, Other(what: "an assignment"))
+        SPlaceSet | SPlaceCompound => {
+            place = k.p.h.nodes[kid(k, n, 0)]
+            value = kid(k, n, 1)
+            held(k, k.p.h.nodes[value].ty, line)
+            steps(k, place, s, line)
+            expr(k, value, s, line, Other(what: "a field or element"))
+            if is_block(k.t, local_of(k, place.a).ty) {
+                write(k, place.a, s, line)
+            }
+        }
+        SExpr => {
+            expr(k, kid(k, n, 0), s, line, Other(what: "a statement"))
+            if is_panic(k, kid(k, n, 0)) {
+                return none
+            }
+        }
+        SIf | SIfLet => {
+            expr(
+                k,
+                kid(k, n, 0),
+                s, line,
+                Other(what: if n.kind == SIf then "a condition" else "`if let`")
+            )
+            a = block(k, kid(k, n, 1), s)
+            b = if n.count > 2 then block(k, kid(k, n, 2), s) else s
+            return merge(a, b)
+        }
+        SWhile => {
+            # The condition runs before every iteration and once more when
+            # the loop ends: the body starts from what it did, and must
+            # bring every block back to what the condition first found.
+            entry = s
+            expr(k, kid(k, n, 0), s, line, Other(what: "a condition"))
+            return looped(k, kid(k, n, 1), entry, s, line)
+        }
+        SForRange => {
+            expr(k, kid(k, n, 0), s, line, Other(what: "a range"))
+            expr(k, kid(k, n, 1), s, line, Other(what: "a range"))
+            return looped(k, kid(k, n, 2), s, s, line)
+        }
+        SForArray => {
+            expr(k, kid(k, n, 0), s, line, Read)
+            arr = k.p.h.nodes[kid(k, n, 0)]
+            return lending(k, if arr.kind == XLocal then arr.a else -1, kid(k, n, 1), s, line)
+        }
+        SReturn => {
+            if n.count > 0 {
+                value = kid(k, n, 0)
+                taken = is_block(k.t, k.p.h.nodes[value].ty)
+                expr(
+                    k, value, s, line,
+                    if taken then Take(how: "returned") else Other(what: "a returned value")
+                )
+            }
+            leave(k, s, line, "return", "when the function returns")
+            return none
+        }
+        SRaise => {
+            expr(k, kid(k, n, 0), s, line, Other(what: "an error"))
+            leave(k, s, line, "fail", "when the function fails")
+            return none
+        }
+        SSeq => {
+            lent = enumerated(k, n)
+            if lent >= 0 {
+                loop = k.p.h.nodes[kid(k, n, 0)]
+                expr(k, kid(k, loop, 0), s, loop.line, Other(what: "a range"))
+                expr(k, kid(k, loop, 1), s, loop.line, Read)
+                return lending(k, lent, kid(k, loop, 2), s, loop.line)
+            }
+            return stmts(k, id, s)
+        }
+        SBreak | SContinue => {
+            at = k.loops.count() - 1
+            if at < 0 {
+                return none
+            }
+            entry = k.loops[at].entry
+            leaks(k, s, line, entry, "when the loop is left")
+            if n.kind == SBreak {
+                k.loops[at].breaks.push(kept(s, entry))
+            } else {
+                k.loops[at].continues.push(kept(s, entry))
+            }
+            return none
+        }
+        SRegion => return block(k, kid(k, n, 0), s)
+        _ => {}
+    }
+    s
+}
+
+# The block `for (i, x) in b.enumerate()` loops over, whose lowering
+# counts it, or -1.
+fn enumerated(k: Check, n: HN) -> int {
+    if n.count != 1 {
+        return -1
+    }
+    loop = k.p.h.nodes[kid(k, n, 0)]
+    if loop.kind != SForRange {
+        return -1
+    }
+    end = k.p.h.nodes[kid(k, loop, 1)]
+    if end.kind != XBuiltin or k.builtins[end.a] != "BlockCount" {
+        return -1
+    }
+    b = k.p.h.nodes[kid(k, end, 0)]
+    if b.kind == XLocal then b.a else -1
+}
+
+fn assign(k: mut Check, n: HN, s: mut State) {
+    value = kid(k, n, 0)
+    line = n.line
+    if not is_block(k.t, k.p.h.nodes[value].ty) {
+        expr(k, value, s, line, Other(what: "an assignment"))
+        return
+    }
+    to = name_of(k, n.a)
+    expr(k, value, s, line, Take(how: "assigned to `{to}`"))
+    match get(s, n.a) {
+        none => {}
+        Owned => refuse(
+            k, n.a,
+            "`{to}` still holds a block at line {line}, which this assignment would leak",
+            "free it first: `memory.free({to})`"
+        )
+        Maybe(at, how) => refuse(
+            k, n.a,
+            "`{to}` may still hold a block at line {line}, which this assignment would leak: it is {how} at line {at} on some paths only",
+            "free it on every path before assigning"
+        )
+        Lent(at) => refuse(
+            k, n.a,
+            "`{to}` is looped over by the loop at line {at}, so it can't be given a new block inside it, at line {line}",
+            "change its elements inside the loop, or replace the block after the loop ends"
+        )
+        Passed(at, f) => refuse(
+            k, n.a,
+            "`{to}` is passed to `{f}` at line {at}, so a later argument of that call can't give it a new block, at line {line}",
+            "replace the block before the call, or compute that argument first"
+        )
+        _ => {}
+    }
+    put(s, n.a, Owned)
+}
+
+# A loop over block `b` (-1 for none), whose storage it reads until it
+# ends: the body can't free it, hand it on or replace it.
+fn lending(k: mut Check, b: int, body: int, s: State, line: int) -> State {
+    if b < 0 or (get(s, b) catch Borrowed) != Owned {
+        return looped(k, body, s, s, line)
+    }
+    mut start = s
+    put(start, b, Lent(line: line))
+    mut out = looped(k, body, start, start, line)
+    match get(out, b) {
+        Lent(_) => put(out, b, Owned)
+        _ => {}
+    }
+    out
+}
+
+# Which case a state is, whatever it says.
+fn case_of(st: St) -> int = match st {
+    Owned => 0
+    Used(_, _) => 1
+    Maybe(_, _) => 2
+    Borrowed => 3
+    Lent(_) => 4
+    Passed(_, _) => 5
+}
+
+# A loop's body, run from `start`. Each block from before the loop must be
+# at the end of every iteration, and at each `continue`, as in `entry`,
+# where each begins. The loop ends from `start` or from a `break`.
+fn looped(k: mut Check, body: int, entry: State, start: State, line: int) -> State {
+    k.loops.push(Loop(entry: entry, breaks: [], continues: []))
+    end = block(k, body, start)
+    l = k.loops.pop()
+    mut repeats: [State] = []
+    if let e = end {
+        repeats.push(e)
+    }
+    repeats.append(l.continues)
+    for r in repeats {
+        for i in 0..r.locals.count() {
+            b = r.locals[i]
+            was = get(entry, b) catch Owned
+            if case_of(r.now[i]) == case_of(was) {
+                continue
+            }
+            nm = name_of(k, b)
+            message = match r.now[i] {
+                Used(at, how) => "`{nm}` is {how} inside the loop at line {at}, so the next time round it would be used after that"
+                Maybe(at, how) => "`{nm}` is {how} inside the loop at line {at}, so the next time round it would be used after that"
+                _ => "`{nm}` gets a new block inside the loop at line {line}, which the next time round would still hold"
+            }
+            refuse(
+                k, b, message,
+                "free it after the loop, or give it a new block before the loop repeats"
+            )
+        }
+    }
+    l.breaks.reduce(start, (a, b) => joined(a, b))
+}
+
+fn steps(k: mut Check, place: HN, s: mut State, line: int) {
+    for i in 0..place.count {
+        step = k.p.h.nodes[kid(k, place, i)]
+        if step.kind != StepField {
+            expr(
+                k,
+                kid(k, step, 0),
+                s, line,
+                Other(what: if step.kind == StepIndex then "an index" else "a key")
+            )
+        }
+    }
+}
+
+# Writing an element of block `b`.
+fn write(k: mut Check, b: int, s: State, line: int) {
+    nm = name_of(k, b)
+    match get(s, b) {
+        none => {}
+        Borrowed => refuse(
+            k, b,
+            "`{nm}` is borrowed, so its elements can't be changed at line {line}",
+            "take the block and return it: drop `borrow` and write `{nm} = f({nm})` where it's called"
+        )
+        st => used(k, b, st, line)
+    }
+}
+
+# A read of block `b`.
+fn used(k: mut Check, b: int, st: St, line: int) {
+    nm = name_of(k, b)
+    match st {
+        Used(at, how) => refuse(
+            k, b,
+            "`{nm}` is used at line {line} after it was {how} at line {at}",
+            "a block can't be used once it is freed or handed on"
+        )
+        Maybe(at, how) => refuse(
+            k, b,
+            "`{nm}` is used at line {line}, but it may have been {how} at line {at}",
+            "use it only on paths where it is still held"
+        )
+        _ => {}
+    }
+}
+
+# A node that reads a block does so after all its parts ran: `b[i]` reads
+# the storage after `i`. So it must still be held then.
+fn reread(k: mut Check, id: int, s: State, line: int) {
+    n = k.p.h.nodes[id]
+    if n.kind == XLocal and is_block(k.t, n.ty) {
+        if let st = get(s, n.a) {
+            used(k, n.a, st, line)
+        }
+    }
+}
+
+# A value with a block inside it is refused.
+fn held(k: mut Check, ty: int, line: int) -> bool {
+    if not held_block(k.t, ty) {
+        return false
+    }
+    whole = name(k.t, ty)
+    refuse(
+        k, -1,
+        "a value at line {line} holds a block inside a `{whole}`: a block has one owner, which the compiler follows through bindings and calls only",
+        "keep the block in a binding of its own, or copy it with `memory.to_array(b)`"
+    )
+    true
+}
+
+# A block made by expression `id`, or chosen by it: whether nothing more
+# of it is followed.
+fn made(k: mut Check, id: int, s: mut State, line: int, pos: Pos) -> bool {
+    n = k.p.h.nodes[id]
+    here = shown_name(k.p, k.f)
+    if n.kind == XCall or (n.kind == XBuiltin and k.builtins[n.a] == "BlockAlloc") {
+        match pos {
+            Take(_) => {}
+            _ => refuse(
+                k, -1,
+                "in `{here}`, the block made at line {line} is never freed",
+                "bind it, `b = …`, then free it with `memory.free(b)` or hand it on"
+            )
+        }
+        return false
+    }
+    refuse(
+        k, -1,
+        "in `{here}`, a block is chosen by `if`, `match` or `catch` at line {line}: only a binding, a call or `memory.alloc` gives one",
+        "free or hand on each block in its own branch"
+    )
+    # Those it chooses from count as used, so they aren't refused again.
+    for x in values(k.p.h, id) {
+        m = k.p.h.nodes[x]
+        if m.kind == XLocal and (get(s, m.a) catch Borrowed) == Owned {
+            put(s, m.a, Used(line: line, how: "assigned to `the chosen value`"))
+        }
+    }
+    true
+}
+
+fn exprs(k: mut Check, n: HN, from: int, s: mut State, line: int, pos: Pos) {
+    for i in from..n.count {
+        expr(k, kid(k, n, i), s, line, pos)
+    }
+}
+
+# Interpolated pieces and a log call's fields, from kid `from` on.
+fn written(k: mut Check, n: HN, from: int, s: mut State, line: int, pos: Pos) {
+    for i in from..n.count {
+        m = k.p.h.nodes[kid(k, n, i)]
+        if m.kind != PLit {
+            expr(k, kid(k, m, 0), s, line, pos)
+        }
+    }
+}
+
+fn expr(k: mut Check, id: int, s: mut State, line: int, pos: Pos) {
+    n = k.p.h.nodes[id]
+    if held(k, n.ty, line) {
+        return
+    }
+    if is_block(k.t, n.ty) {
+        if n.kind == XLocal {
+            local(k, n.a, s, line, pos)
+            return
+        }
+        if made(k, id, s, line, pos) {
+            return
+        }
+    }
+    other = Other(what: "an expression")
+    match n.kind {
+        XBuiltin => builtin_use(k, n, s, line)
+        XCall => call(k, id, s, line)
+        XIndex => {
+            arr = kid(k, n, 0)
+            reads = is_block(k.t, k.p.h.nodes[arr].ty)
+            expr(k, arr, s, line, if reads then Read else other)
+            expr(k, kid(k, n, 1), s, line, other)
+            reread(k, arr, s, line)
+        }
+        XInterp => written(k, n, 0, s, line, Other(what: "written into a string"))
+        XLogWrite => written(k, n, 1, s, line, Other(what: "written in logs"))
+        XExternCall => exprs(k, n, 0, s, line, Other(what: "passed to C"))
+        XArith | XCmp => exprs(k, n, 0, s, line, Other(what: "compared or computed with"))
+        XAnd | XOr => {
+            expr(k, kid(k, n, 0), s, line, other)
+            mut both = s
+            expr(k, kid(k, n, 1), both, line, other)
+            s = joined(s, both)
+        }
+        XIfElse => {
+            expr(k, kid(k, n, 0), s, line, other)
+            mut yes = s
+            expr(k, kid(k, n, 1), yes, line, other)
+            expr(k, kid(k, n, 2), s, line, other)
+            s = joined(s, yes)
+        }
+        XPush | XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes => {
+            place = k.p.h.nodes[kid(k, n, 0)]
+            steps(k, place, s, line)
+            exprs(k, n, 1, s, line, if n.kind == XTruncate or n.kind == XSort then Read else other)
+            if n.kind == XWriteBytes and is_block(k.t, local_of(k, place.a).ty) {
+                write(k, place.a, s, line)
+            }
+        }
+        XRecord => {
+            if n.a == 1 {
+                expr(k, kid(k, n, 0), s, line, other)
+            }
+            written(k, n, n.a, s, line, other)
+        }
+        XVariant => written(k, n, 0, s, line, other)
+        XInline => inline(k, n, s, line)
+        XEach => {
+            for i in 0..n.count - 1 {
+                expr(k, kid(k, n, i), s, line, other)
+            }
+            lambda(k, kid(k, n, n.count - 1), s, line, true)
+        }
+        XLambdaArg | XMakeFn => lambda(k, kid(k, n, 0), s, line, false)
+        XMatch => matched(k, n, s, line)
+        XTry => {
+            expr(k, kid(k, n, 0), s, line, other)
+            leave(k, s, line, "?", "when `?` passes an error on")
+        }
+        XCatch => {
+            expr(k, kid(k, n, 0), s, line, other)
+            handler = kid(k, n, 1)
+            if n.b == 0 {
+                mut caught = s
+                expr(k, handler, caught, line, other)
+                s = joined(s, caught)
+            } else if n.b == 1 {
+                stmt(k, handler, s)
+            } else {
+                after = if n.count > 2 then valued(
+                    k, handler,
+                    kid(k, n, 2),
+                    s, line, other
+                ) else block(k, handler, s)
+                if let caught = after {
+                    s = joined(s, caught)
+                }
+            }
+        }
+        XLocal | XApiDoc => {}
+        _ => exprs(k, n, 0, s, line, other)
+    }
+}
+
+fn builtin_use(k: mut Check, n: HN, s: mut State, line: int) {
+    nm = k.builtins[n.a]
+    reads = nm == "BlockCount" or nm == "BlockToArray" or nm.starts_with("ReadBytes(")
+    pos = if reads then Read else if nm == "BlockFree" then Take(how: "freed") else if nm.starts_with("Print(") then Printed else Other(what: "an expression")
+    exprs(k, n, 0, s, line, pos)
+    if reads {
+        for i in 0..n.count {
+            reread(k, kid(k, n, i), s, line)
+        }
+    }
+}
+
+fn call(k: mut Check, id: int, s: mut State, line: int) {
+    n = k.p.h.nodes[id]
+    callee = k.p.fns[n.a].f
+    nm = shown_name(k.p, n.a)
+    other = Other(what: "an expression")
+    lent = callee.params.map(x => callee.locals[x].borrow)
+    # A block binding is handed over when the call is made, after every
+    # argument: one that leaves before then finds it still owned here.
+    mut handed: [int] = []
+    for i in 0..n.count {
+        a = kid(k, n, i)
+        arg = k.p.h.nodes[a]
+        if lent[i] or not is_block(k.t, arg.ty) {
+            expr(k, a, s, line, if lent[i] then Read else other)
+            continue
+        }
+        if arg.kind == XLocal {
+            expr(k, a, s, line, Read)
+            # The call reads it here: later arguments may only read it.
+            if (get(s, arg.a) catch Borrowed) == Owned {
+                put(s, arg.a, Passed(line: line, to: nm))
+            }
+            handed.push(arg.a)
+            continue
+        }
+        # A block made for the call is owned by nothing until the call: a
+        # later argument mustn't leave.
+        if k.p.h.kids[n.first + i + 1..n.first + n.count].any(x => leaves(k, x, false)) {
+            here = shown_name(k.p, k.f)
+            refuse(
+                k, -1,
+                "in `{here}`, the block made at line {line} for `{nm}` would never be freed if a later argument left before the call",
+                "bind it first, `b = …`, or compute the later arguments before the call"
+            )
+        }
+        expr(k, a, s, line, Take(how: "handed to `{nm}`"))
+    }
+    for b in handed {
+        match get(s, b) {
+            Passed(_, _) => put(s, b, Owned)
+            _ => {}
+        }
+        local(k, b, s, line, Take(how: "handed to `{nm}`"))
+    }
+    for i in 0..n.count {
+        if lent[i] {
+            reread(k, kid(k, n, i), s, line)
+        }
+    }
+    # A block a loop is reading is still owned here, and so are those
+    # around a lambda's body this call is in.
+    mut owned = k.around
+    for b in owned_in(s) {
+        if not owned.contains(b) {
+            owned.push(b)
+        }
+    }
+    owned.sort()
+    k.facts.owned_at_calls.push((id, owned))
+}
+
+# Named arguments written out of their parameters' order are bound first,
+# in the order written; no block is.
+fn inline(k: mut Check, n: HN, s: mut State, line: int) {
+    body = kid(k, n, n.count - 1)
+    calls = k.p.h.nodes[body].kind == XCall
+    for i in 0..n.count - 1 {
+        value = kid(k, k.p.h.nodes[kid(k, n, i)], 0)
+        v = k.p.h.nodes[value]
+        if calls and v.kind == XLocal and is_block(k.t, v.ty) and slot(s, v.a) >= 0 {
+            g = shown_name(k.p, k.p.h.nodes[body].a)
+            nm = name_of(k, v.a)
+            refuse(
+                k, v.a,
+                "`{nm}` is a block, so it can't be passed to `{g}` by a named argument written before an earlier parameter's (line {line})",
+                "write `{g}`'s arguments in its parameters' order"
+            )
+        } else {
+            expr(k, value, s, line, Other(what: "an expression"))
+        }
+    }
+    expr(k, body, s, line, Other(what: "an expression"))
+}
+
+# An arm is reached when every arm before it failed, by its pattern or by
+# its guard after that ran: a guard's effects carry on to the arms after.
+fn matched(k: mut Check, n: HN, s: mut State, line: int) {
+    other = Other(what: "an expression")
+    expr(k, kid(k, n, 0), s, line, other)
+    mut fall = s
+    mut out: State? = none
+    for i in 1..n.count {
+        arm = k.p.h.nodes[kid(k, n, i)]
+        mut now = fall
+        if arm.a == 1 {
+            expr(k, kid(k, arm, 1), now, line, other)
+            fall = joined(fall, now)
+        }
+        body = kid(k, arm, 1 + arm.a)
+        mut after: State? = none
+        if arm.b == 0 {
+            expr(k, body, now, line, other)
+            if not is_panic(k, body) {
+                after = now
+            }
+        } else if arm.b == 1 {
+            after = block(k, body, now)
+        } else {
+            after = valued(k, body, kid(k, arm, 2 + arm.a), now, line, other)
+        }
+        out = merge(out, after)
+    }
+    if let o = out {
+        s = o
+    }
+}
+
+# A lambda's body, which runs any number of times, maybe later: a block
+# made in it must be used up in it, and those around it are borrowed.
+# `here` is a builtin's lambda, run in this function's frame, which still
+# owns them at a call in it.
+fn lambda(k: mut Check, id: int, s: State, line: int, here: bool) {
+    inner = State(locals: s.locals, now: s.now.map(st => if still_held(st) then Borrowed else st))
+    around = k.around
+    loops = k.loops
+    exits = k.facts.exits
+    k.around = if here then [around, owned_in(s)].flatten() else []
+    k.loops = []
+    mut now = inner
+    n = k.p.h.nodes[id]
+    expr(k, kid(k, n, n.count - 1), now, line, Other(what: "a lambda's value"))
+    leaks(k, now, line, inner, "when the lambda ends")
+    # A way out of the lambda is not one out of the function.
+    k.facts.exits = exits
+    k.loops = loops
+    k.around = around
+}
+
+# Block binding `b`, used as `pos` says.
+fn local(k: mut Check, b: int, s: mut State, line: int, pos: Pos) {
+    st = match get(s, b) {
+        none => return
+        st => st
+    }
+    nm = name_of(k, b)
+    match pos {
+        Read => used(k, b, st, line)
+        Take(how) => take(k, b, s, st, line, how)
+        Printed => refuse(
+            k, b,
+            "`{nm}` is a block, which can't be printed (line {line})",
+            "print its elements: `print(memory.to_array({nm}))`"
+        )
+        Other(what) => refuse(
+            k, b,
+            "`{nm}` is a block, which can't be {what} (line {line}): a block is read, indexed, freed, returned, assigned or passed on",
+            "read its elements with `{nm}[i]`, or copy them with `memory.to_array({nm})`"
+        )
+    }
+}
+
+# Uses block `b` up.
+fn take(k: mut Check, b: int, s: mut State, st: St, line: int, how: str) {
+    nm = name_of(k, b)
+    match st {
+        Owned => {
+            k.facts.events.push((line, b, how))
+            put(s, b, Used(line: line, how: how))
+        }
+        Borrowed => refuse(
+            k, b,
+            "`{nm}` is borrowed: the caller still owns it, so it can't be {how} at line {line}",
+            "take the block instead: drop `borrow` from the parameter"
+        )
+        Lent(at) => refuse(
+            k, b,
+            "`{nm}` is looped over by the loop at line {at}, so it can't be {how} inside it, at line {line}",
+            "use it up after the loop ends, or `break` first and use it up after the loop"
+        )
+        Passed(at, f) => refuse(
+            k, b,
+            "`{nm}` is passed to `{f}` at line {at}, so a later argument of that call can't have it {how}, at line {line}",
+            "pass it once, and use it up only after the call"
+        )
+        Used(at, was) => refuse(
+            k, b,
+            "`{nm}` is {how} at line {line} after it was already {was} at line {at}",
+            "a block is used up once: free it, return it or hand it on on one path only"
+        )
+        Maybe(at, was) => refuse(
+            k, b,
+            "`{nm}` is {how} at line {line}, but it may already have been {was} at line {at}",
+            "use it up once on every path"
+        )
+    }
+}
+
+# Whether evaluating node `id` may leave the function, or the loop it is
+# in, before it gives a value: `?`, or a `catch` that jumps. A jump in a
+# lambda leaves only the lambda, and a `break` in a loop inside only that
+# loop (`looping`).
+fn leaves(k: Check, id: int, looping: bool) -> bool {
+    n = k.p.h.nodes[id]
+    match n.kind {
+        XTry | SReturn | SRaise => return true
+        SBreak | SContinue => return not looping
+        XLambda | XApiDoc => return false
+        _ => {}
+    }
+    body = match n.kind {
+        SWhile | SForRange | SForArray => n.count - 1
+        _ => -1
+    }
+    for i in 0..n.count {
+        if leaves(k, kid(k, n, i), looping or i == body) {
+            return true
+        }
+    }
+    false
+}
+
+# Whether function `f` names a block, or a value with one inside.
+fn mentions_blocks(p: Program, t: Types, f: HFn) -> bool {
+    names = (ty: int) => is_block(t, ty) or held_block(t, ty)
+    f.locals.any(l => names(l.ty)) or values(p.h, f.body).any(x => names(p.h.nodes[x].ty))
+}
+
+# Follows function `i`'s blocks along every path; none if it has none.
+fn followed(p: Program, t: Types, i: int, builtins: [str]) -> Check? {
+    f = p.fns[i].f
+    if p.fns[i].stub or is_generic(t, p.fns[i]) or not mentions_blocks(p, t, f) {
+        return none
+    }
+    mut k = Check(
+        p: p, t: t, f: i, builtins: builtins, loops: [], found: [], facts: BlockFacts(
+            events: [],
+            exits: [],
+            owned_at_calls: []
+        ), around: []
+    )
+    mut start = State(locals: [], now: [])
+    for x in f.params {
+        if is_block(t, f.locals[x].ty) {
+            put(start, x, if f.locals[x].borrow then Borrowed else Owned)
+        }
+    }
+    # The body's own bindings stay in scope to the function's end.
+    if let end = stmts(k, f.body, start) {
+        leave(k, end, p.h.nodes[f.body].a, "end", "when the function ends")
+    }
+    k
+}
+
+# What is refused, and what each function did with its blocks.
+export fn linear_refusals(p: Program, t: Types) -> ([Refusal], [BlockFacts?]) {
+    mut out: [Refusal] = []
+    mut facts: [BlockFacts?] = []
+    builtins = builtin_names()
+    for i in 0..p.fns.count() {
+        k = match followed(p, t, i, builtins) {
+            none => {
+                facts.push(none)
+                continue
+            }
+            k => k
+        }
+        facts.push(k.facts)
+        f = p.fns[i].f
+        for x in k.found {
+            if let site = site_of(t, f, x.local) {
+                if not out.any(r => r.message == x.message) {
+                    out.push(Refusal(site: site, message: x.message, help: x.help))
+                }
+            }
+        }
+    }
+    (out, facts)
+}
+
+# Where `local` is declared, or else the function named, or its first
+# block declared.
+fn site_of(t: Types, f: HFn, local: int) -> Site? {
+    at = if local >= 0 and f.locals[local].module >= 0 then local else -1
+    if at < 0 and f.module >= 0 {
+        return Site(start: f.start, end: f.end, module: f.module)
+    }
+    found = if at >= 0 then f.locals[at] else f.locals.find(l => l.module >= 0 and is_block(
+        t, l.ty
+    ))?
+    Site(start: found.start, end: found.end, module: found.module)
+}

@@ -4323,6 +4323,7 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
             }
             id = declare(b, pn, q.start, q.end, ty, 0, q.b >= 0)
             b.locals[id].borrow = q.a >= 0
+            b.locals[id].lent = q.a
             b.locals[id].by_ref = q.b >= 0
             params.push(id)
         }
@@ -4378,7 +4379,17 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
         out = mk(b, XBlock, 0, line(b, body.end - 1), 0, 0, 0, stmts)
     }
     pop_scope(b)
-    HFn(index: index, line: line(b, f.from), params: params, locals: b.locals, body: out)
+    for i in 0..b.locals.count() {
+        if kind(t, b.locals[i].ty) == KBlock or b.locals[i].borrow {
+            b.locals[i].module = b.c.module
+        }
+    }
+    HFn(
+        index: index, line: line(
+            b, f.from
+        ), params: params, locals: b.locals, body: out, start: f.start, end: f.end,
+        module: b.c.module
+    )
 }
 
 # Checks the bodies of the functions `skipped` gives no reason for; a

@@ -52,7 +52,7 @@ export type Impl(iface: int, method: int, ty: int, func: int)
 # `Block`, an expression, or a `BuiltinBody`) and the span Rust's
 # `FnDecl` has: the `Fn` node's, or a default's expression's.
 export type FnDef(
-    name: str, start: int, end: int, generics: int, params: int, ret: int, fails: int, async: bool, first_mut: int,
+    name: str, start: int, end: int, generics: int, params: int, ret: int, fails: int, sync: bool, async: bool, first_mut: int,
     body: int, from: int, to: int, module: int, mark: int
 )
 

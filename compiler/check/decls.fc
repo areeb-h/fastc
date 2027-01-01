@@ -53,7 +53,7 @@ export fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDe
                     c,
                     fails
                 ).kind == Missing then -1 else fails,
-                async: n.value & 2 != 0, first_mut: first_mut, body: child(
+                sync: n.value & 1 != 0, async: n.value & 2 != 0, first_mut: first_mut, body: child(
                     c,
                     d,
                     5
@@ -100,7 +100,7 @@ fn add_defaults(c: C, owner: str, nth: int, holder: int, generics: int, out: mut
                 c,
                 f,
                 0
-            ), fails: -1, async: false, first_mut: -1,
+            ), fails: -1, sync: false, async: false, first_mut: -1,
             body: value, from: v.start, to: v.end, module: c.module, mark: -1
         ))
     }
