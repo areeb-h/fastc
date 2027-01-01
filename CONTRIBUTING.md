@@ -13,7 +13,7 @@ open a pull request that says what you ran.
 ## Good places to start
 
 - A program that should compile and doesn't, or an error message that didn't help.
-- An example or a page of the [documentation](website/docs/_source/pages) that
+- An example or a page of the [documentation](docs/site/pages) that
   confused you.
 - A missing test: programs with their expected output are the easiest kind to add.
 

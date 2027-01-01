@@ -1,6 +1,0 @@
-fn main() {
-    xs = [10, 20, 30]
-    print("before")
-    i = xs.count()
-    print(xs[i])
-}

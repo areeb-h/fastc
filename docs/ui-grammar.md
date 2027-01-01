@@ -240,5 +240,3 @@ Facts use the schema `fastc-ui-facts-3` and are deterministic. A client
 view reports `execution: "client"`, `local_field` instead of `query_field`,
 `runs: "browser"` for events, and a `boundary` with transport `local_wasm`,
 an empty `state_in_url` and the values it exposes under `public_in_page`.
-`website/vercel-native/build.sh` is a complete pipeline that uses pinned
-Tailwind 4.3.5.
