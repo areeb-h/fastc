@@ -2574,12 +2574,42 @@ fn local_path(url: str) -> bool {
     not bs.any(b => b <= ' ' or b == 127 or b == '\\')
 }
 
-# `res` with one more header.
+# `res` with one more header, or, for one sent with a single value such
+# as `content-type`, `location` or `etag`, with `value` in place of what
+# it had. Those that may be sent again, like `set-cookie`, `vary` and
+# `cache-control`, and headers std.http doesn't know, are added.
 export fn header(res: Response, name: str, value: str) -> Response {
+    lower = name.ascii_lower()
     mut hs = res.headers
-    hs.push((name.ascii_lower(), value))
+    if single_valued(lower) and has_header(res, lower) {
+        hs = hs.filter(it.0.ascii_lower() != lower)
+    }
+    hs.push((lower, value))
     res with (headers: hs)
 }
+
+# Headers of a response that are one value, not a list (RFC 9110, section
+# 5.3): a client given two may take either, or refuse the answer.
+fn single_valued(name: str) -> bool = [
+    "content-type",
+    "content-disposition",
+    "content-location",
+    "content-range",
+    "location",
+    "etag",
+    "last-modified",
+    "expires",
+    "age",
+    "date",
+    "retry-after",
+    "server",
+    "access-control-allow-origin",
+    "access-control-allow-credentials",
+    "access-control-max-age",
+    "strict-transport-security",
+    "x-content-type-options",
+    "x-frame-options"
+].contains(name)
 
 # Tables joined into one: `[auth.routes(), api.routes()].flatten()`.
 export builtin fn flatten[S, E](tables: [[Route[S, E]]]) -> [Route[S, E]] {

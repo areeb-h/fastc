@@ -1,0 +1,8 @@
+[("content-type", "text/csv")]
+[("content-type", "application/geo+json")]
+[("content-type", "application/json")]
+[("x", "1"), ("content-type", "text/csv")]
+[("content-type", "text/plain; charset=utf-8"), ("etag", "\"b\"")]
+[("location", "/b")]
+[("vary", "a"), ("vary", "b"), ("link", "1"), ("link", "2")]
+[("set-cookie", "a=1; Path=/; SameSite=Lax; Secure; HttpOnly"), ("set-cookie", "b=2; Path=/; SameSite=Lax; Secure; HttpOnly"), ("x-mine", "1"), ("x-mine", "2")]

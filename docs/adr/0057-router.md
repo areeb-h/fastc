@@ -195,6 +195,10 @@ text(200, "ok").header("cache-control", "no-store")
 ok.cookie("session", token, max_age: 3600)
 ```
 
+- `res.header(name, value)` adds a header; one that has a single value
+  (`content-type`, `location`, `etag` and the like) is replaced, so a
+  response never has two. `set-cookie`, `vary`, `cache-control` and
+  headers std.http doesn't know can be added again.
 - `problem` writes RFC 9457 problem details:
   `application/problem+json` with `type`, `title`, `status` and
   `detail`. The router's own errors (400, 404, 405, 415) are problem
