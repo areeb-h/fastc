@@ -174,16 +174,19 @@ impl Checker<'_> {
         false
     }
 
-    /// A function named like a constructor would never be called: the
+    /// Names function `i`, the first `f.name`. A function named like a
+    /// constructor is refused, as it would never be called: the
     /// name is the constructor's (ADR 0097 section 19, the rule a module
     /// graph follows too).
-    pub(crate) fn ctor_function(&self, name: &str) -> Option<(String, String)> {
-        let &(id, _) = self.ctors.get(name)?;
-        Some(if self.type_sum.get(id).copied().unwrap_or(false) {
-            (format!("`{name}` is both a case of `{}` and a function", self.type_names[id]), "rename the case or the function".into())
+    pub(crate) fn name_function(&mut self, f: &fastc_syntax::ast::FnDecl, i: usize) {
+        self.fn_index.insert(f.name.clone(), i);
+        let Some(&(id, _)) = self.ctors.get(&f.name) else { return };
+        let name = &f.name;
+        if self.type_sum.get(id).copied().unwrap_or(false) {
+            self.err(f.name_span, format!("`{name}` is both a case of `{}` and a function", self.type_names[id]), "rename the case or the function");
         } else {
-            (format!("`{name}` is both a type and a function"), "rename the type or the function".into())
-        })
+            self.err(f.name_span, format!("`{name}` is both a type and a function"), "rename the type or the function");
+        }
     }
 
     fn drops_syntactically(&self, t: &TypeExpr, drop: &[bool]) -> bool {

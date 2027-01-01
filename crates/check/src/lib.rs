@@ -608,12 +608,7 @@ impl<'a> Checker<'a> {
             self.collect_signature(f);
             match self.fn_index.get(&f.name) {
                 Some(&first) => self.overloads.entry(first).or_insert_with(|| vec![first]).push(i),
-                None => {
-                    self.fn_index.insert(f.name.clone(), i);
-                    if let Some((message, help)) = self.ctor_function(&f.name) {
-                        self.err(f.name_span, message, help);
-                    }
-                }
+                None => self.name_function(f, i),
             }
             let mut seen = Vec::new();
             for p in &f.params {
