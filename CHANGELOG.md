@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## 0.3.4 — 2027-01-01
+
+A security release. Rebuild servers that use std.http, above all those that
+answer 204, 304 or a 1xx status with a text, or that guard routes. Every
+earlier release is affected.
+
+### Security
+
+- std.http: 204 and 304 answers end with their headers, whatever text the
+  program gave them, and 205 answers are empty. A refused `HEAD` request gets
+  no text either.
+- std.http: every answer of a guarded route has `cache-control: no-store` and
+  `vary`, also those the error mapper or the server makes. `vary` names every
+  `Cookie`, `Header` and `Bearer` its guards ask for.
+
+### Changed
+
+- std.http: a status under 200 or over 999 is answered 500, as others that
+  can't be sent. 1xx was sent before.
+- std.http: `.header` replaces a header that has one value, such as
+  `content-type` or `location`, in place of sending it twice; `cors()`
+  replaces a handler's own `access-control-allow-origin`.
+
 ## 0.3.3 — 2026-12-30
 
 A security release. Rebuild servers that use std.json's `check:` functions,
