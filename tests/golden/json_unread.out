@@ -17,6 +17,15 @@ error at 27: expected a value
 error at 40: expected a string
 error at 54: unexpected text after the value
 error at 6: 99999999999999999999 is out of range
+2 orders, levels [3, 3]
+0 orders, levels []
+error at 71: expected a string
+error at 41: expected a string
+error at 19: unknown escape
+error at 21: `email` appears twice
+error at 1: missing `email`
+error at 59: expected a string
+error at 54: expected `,` or `]`
 4 stars
 error at 0: stars go from 1 to 5
 error at 21: expected a string

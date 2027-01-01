@@ -23,6 +23,13 @@ fn show(text: str) -> str {
     "id {o.id}, {o.lines.count()} lines, qty {qty}, level {o.level}"
 }
 
+# The same records as the elements of an array, which the direct reader
+# moves through its scratch stack (ADR 0080).
+fn shown_all(text: str) -> str {
+    found: [Order] = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{found.count()} orders, levels {found.map(it.level)}"
+}
+
 fn stars(text: str) -> str {
     r: Rated = decode(text) catch e => return "error at {e.at}: {e.message}"
     "{r.stars} stars"
@@ -52,6 +59,19 @@ fn main() {
         """{"id":99999999999999999999,"email":"a","note":null,"tags":[],"lines":[]}""",
     ] {
         print(show(text))
+    }
+    for text in [
+        "[{good},{good}]",
+        "[]",
+        """[{"id":1,"email":"a","note":null,"tags":[],"lines":[]},{"id":2,"email":5,"note":null,"tags":[],"lines":[]}]""",
+        """[{"id":1,"email":"a","note":null,"tags":[1],"lines":[]}]""",
+        """[{"id":1,"email":"a\x","note":null,"tags":[],"lines":[]}]""",
+        """[{"id":1,"email":"a","email":"b","note":null,"tags":[],"lines":[]}]""",
+        """[{"id":1,"note":null,"tags":[],"lines":[]}]""",
+        """[{"id":1,"email":"a","note":null,"tags":[],"lines":[{"sku":7,"qty":1}]}]""",
+        """[{"id":1,"email":"a","note":null,"tags":[],"lines":[]}""",
+    ] {
+        print(shown_all(text))
     }
     print(stars("""{"stars":4,"comment":"fine"}"""))
     print(stars("""{"stars":9,"comment":"too many"}"""))

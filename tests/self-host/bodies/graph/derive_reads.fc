@@ -24,6 +24,8 @@ type ByCopy(a: int, b: int)
 
 type ByCount(a: int, b: int)
 
+type ByArray(a: int, b: int)
+
 type Sorted(a: int, b: int)
 
 type SortKey(a: int, b: int)
@@ -72,6 +74,8 @@ fn main() fails {
     two: Equal = read()?
     print(one == two)
     k: Key = read()?
+    many: [ByArray] = read()?
+    print(many.count())
     keep({k: 1})
     copied: ByCopy = read()?
     print([copied].take(1).count())

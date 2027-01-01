@@ -11,6 +11,10 @@
 
 ### Fixed
 
+- Decoding an array of records builds only the fields the program reads,
+  as decoding one record does (ADR 0079). Since ADR 0080 every field was
+  built. Decoding `bench/json/select.fc`'s 20,000 orders takes 18.0 ms
+  instead of 24.7.
 - `==` and `!=` between two decimal constants of one type, in another
   constant's value (`const SAME = RATE == 0.075d`), were computed as if
   the two always differed. They compare the values now, as a running

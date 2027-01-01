@@ -2161,6 +2161,8 @@ lines of Rust for derive, 214 for unread.
   engines' functions stands for both where each has its own, a key given to
   `sort_by` holding a record (the checker refuses it), and writing again a
   reader that was reserved and never built.
+- The corpus showed that Rust built every field of a record decoded in an
+  array, used or not; ADR 0079 has the fix, made in both compilers.
 
 ## Consequences
 

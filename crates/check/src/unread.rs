@@ -10,7 +10,8 @@
 //!   compiled code: formatted (interpolation, `print`, std.log), compared,
 //!   used as a map key, passed to C or to a builtin other than the few
 //!   that only move values (`count`, `enumerate`, `take`, slices, `copy`,
-//!   `repeat`), sorted by, or sorted in place (`xs.sort()`);
+//!   `repeat`, and `scratch_push`, which the direct reader of an array
+//!   keeps its elements with), sorted by, or sorted in place (`xs.sort()`);
 //! - it is in an error type, which the runtime prints whole when the
 //!   error leaves `main` or a test.
 //!
@@ -76,7 +77,7 @@ impl Reads<'_> {
             }
             HExprKind::Builtin(b, args) => {
                 let moves_only = matches!(b, Builtin::ArrCount | Builtin::Enumerate | Builtin::Take | Builtin::Flatten | Builtin::ArraySlice
-                    | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ArrayRepeat);
+                    | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ArrayRepeat | Builtin::ScratchPush);
                 if !moves_only {
                     for a in args {
                         self.all(&a.ty);

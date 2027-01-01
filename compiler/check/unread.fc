@@ -30,7 +30,7 @@ export type Reads(
 export fn no_reads(types: [HType]) -> Reads {
     only = [
         "ArrCount", "Enumerate", "Take", "Flatten", "ArraySlice", "ArraySliceFrom", "Copy",
-        "ArrayRepeat"
+        "ArrayRepeat", "ScratchPush"
     ]
     names = builtin_names()
     mut moves: [int] = []

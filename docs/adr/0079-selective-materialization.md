@@ -1,6 +1,7 @@
 # ADR 0079: Decoded fields nothing reads are checked, not built
 
-- **Status:** Accepted and implemented 2026-12-14.
+- **Status:** Accepted and implemented 2026-12-14; records in arrays fixed
+  2027-01-01 (below).
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0056 (std.json conversions the compiler writes),
   ADR 0077 (direct decoding), ADR 0078 (strings written in place).
@@ -92,6 +93,25 @@ exactly as before.
   of total time minus generation divided by 10 repeats). This is one
   machine and one shape of data. It is not a claim about any other
   workload.
+
+## Records in arrays (2027-01-01)
+
+ADR 0080's scratch stack, a day after this, had `read_array` move each
+element through `scratch_push`. The analysis took that builtin for a whole
+use, so from then on a record decoded as an array's element had every
+field built; results were right, only slower. `scratch_push` moves its
+value (the emitted code retains a borrowed one and hands it to the stack),
+so it is on the list now.
+
+- `crates/cli/tests/json_unread.rs` checks that the C of such a program
+  calls `read_skip`, which the golden tests can't see. `json_unread.fc`
+  also decodes arrays; its expected output is the earlier compiler's.
+- `bench/json/select.fc`, whose text is an array of 20,000 orders: 24.7 ms
+  per decode before, 18.0 ms after (median of 7 runs of 30 decodes, less
+  the time to make the text; 4-CPU cloud container).
+- `tests/fuzz/json_decode.py --program json_select.fc` against the earlier
+  compiler: 100,000 cases (seed 42) and 20,000 debug cases (seed 43), 0
+  differences.
 
 ## Not done
 
