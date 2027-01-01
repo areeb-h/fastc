@@ -32,7 +32,7 @@ Records are values: copying one and changing the copy leaves the original alone.
 
 @example collections/pipelines.fc run
 
-`it` is the element in a short lambda. A chain of `filter` and `map` that ends in `sum`, `count`, `reduce`, `any`, `all` or `find` runs as one loop. [Arrays, maps and tuples](../language/collections.html)
+`it` is the element in a short lambda. A chain of `filter` and `map` that ends in `sum`, `count`, `reduce`, `any`, `all` or `find` runs as one loop when no step before the end can fail. [Arrays, maps and tuples](../language/collections.html)
 
 ## 6. Generics and interfaces
 

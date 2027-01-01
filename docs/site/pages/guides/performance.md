@@ -18,7 +18,7 @@ Fastc compiles to C and links only the C library. Optimizations are selected aut
 
 ## What the compiler does by itself
 
-- **Pipelines run as one loop.** `xs.filter(…).map(…).sum()` makes no temporary arrays.
+- **Pipelines can run as one loop.** `prices.filter(it > 1.0).sum()` makes no temporary array. Where a step can fail, as whole-number arithmetic that may overflow can, each step still makes its own.
 - **Moves at the last use.** A value passed on at its last use isn't retained and released.
 - **No snapshot for loops that can't change their array.**
 - **Reuse in place.** An array that isn't shared is changed where it is.

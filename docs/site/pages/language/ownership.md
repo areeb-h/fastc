@@ -21,7 +21,7 @@ None of these has syntax, and none changes what a program means; `fastc explain 
 |---|---|
 | Loops that only read (O2) | the snapshot of an array a `for` walks, when the loop doesn't change it |
 | Moves at the last use (O3) | the retain and later release of a local string, array or map stored, returned or used as a map key for the last time |
-| Pipelines as one loop (RI1) | the temporary arrays of a `filter`/`map` chain ending in `sum`, `count`, `reduce`, `any`, `all` or `find` |
+| Pipelines as one loop (RI1) | the temporary arrays of a `filter`/`map` chain ending in `sum`, `count`, `reduce`, `any`, `all` or `find`, when no step before the end can fail (whole-number arithmetic that may overflow can) |
 | Reuse in place (O4) | the new array of `xs = xs.map(f)` or `xs.filter(p)` over ints, floats or bools when nothing else holds `xs` |
 | Index loops (ADR 0118) | bounds and overflow checks in `for i in a..b` loops, after one test before the loop proves them |
 
