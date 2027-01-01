@@ -82,8 +82,26 @@ fn table() -> [Route[str, Oops]] = [
     items().through(known).through(by_app).mount("/both"),
     items().through(by_cookie).cors(["https://a.example"], credentials: true).mount("/cors"),
     items().allow(nine).through(by_cookie).mount("/admin"),
+    rebuilt(items().through(by_cookie)).mount("/rebuilt"),
+    rebuilt(items().through(known).through(by_app)).mount("/rebuilt/both"),
+    rebuilt(through(items(), (s: str, r: Request) => by_request(s, r)?)).mount("/rebuilt/value"),
     [get("/open/{id}", open)]
 ].flatten()
+
+# Routes built anew from another's fields, as one renaming them might.
+fn rebuilt(routes: [Route[str, Oops]]) -> [Route[str, Oops]] = routes.map(r => Route(
+    method: r.method,
+    segments: r.segments,
+    specs: r.specs,
+    run: r.run,
+    security: r.security
+))
+
+fn direct(name: str, routes: [Route[str, Oops]], sent: [(str, str)], id: str) {
+    r = Request(method: "GET", path: "/items/{id}", query: "", headers: sent, body: [])
+    res = routes[0].run("db", r, [id]) catch _ => text(0, "failed")
+    print(name, res.status, res.headers.filter(h => h.0 == "cache-control" or h.0 == "vary"))
+}
 
 fn ask(method: str, path: str, sent: [(str, str)], query: str = "", body: str = "") {
     r = Request(method:, path:, query:, headers: sent, body: body.bytes())
@@ -122,6 +140,21 @@ fn main() {
     ask("GET", "/both/items/1", [("authorization", "Bearer 1"), session])
     ask("GET", "/both/items/2", [("authorization", "Bearer 1"), session])
     ask("GET", "/cors/items/2", [session, ("origin", "https://a.example")])
+    print("-- built anew, and called directly")
+    ask("GET", "/rebuilt/items/1", [session])
+    ask("GET", "/rebuilt/items/2", [session])
+    ask("GET", "/rebuilt/items/x", [session])
+    ask("GET", "/rebuilt/both/items/3", [("authorization", "Bearer 1"), session])
+    ask("GET", "/rebuilt/value/items/1", [])
+    direct("cookie", items().through(by_cookie), [session], "1")
+    direct(
+        "both",
+        items().through(known).through(by_app),
+        [("authorization", "Bearer 1"), session],
+        "1"
+    )
+    direct("value", through(items(), (s: str, r: Request) => by_request(s, r)?), [], "1")
+    direct("mapped", items().through(by_cookie), [session], "2")
     print("-- no guard")
     ask("GET", "/open/1", [])
     ask("GET", "/open/2", [])

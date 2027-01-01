@@ -1691,14 +1691,34 @@ builtin fn route_json_for[T: Data, V](
 
 # An answer that depends on who asks (ADR 0061 section 6): kept by no
 # cache, and varying on the headers `varies` names, unless the program
-# said otherwise; `res` itself when `varies` is "".
+# said otherwise; `res` itself when `varies` is "". A `Vary` naming only
+# some of those, as a guard further in gives, is made to name them all.
 fn unstored(res: Response, varies: str) -> Response {
     if varies == "" {
         return res
     }
     kept = if has_header(res, "cache-control") then res else res.header("cache-control", "no-store")
-    if varies == "-" or has_header(kept, "vary") then kept else kept.header("vary", varies)
+    if varies == "-" {
+        return kept
+    }
+    named = varies.split(", ")
+    others = kept.headers.filter(it.0.ascii_lower() != "vary")
+    own = kept.headers.filter(it.0.ascii_lower() == "vary").map(it.1.ascii_lower()).join(", ")
+    if own == varies or own != "" and not own.split(", ")
+        .all(n => named.contains(n)) then kept else kept with (headers: others).header(
+        "vary",
+        varies
+    )
 }
+
+# What `route`'s answers vary on. One a program built anew from another's
+# fields may lack `varies`, but its `security` says what its guards read.
+fn varies_of[S, E](
+    route: Route[S, E]
+) -> str = if route.varies != "" or route.security == "" then route.varies else varying(
+    route.security,
+    ""
+)
 
 fn has_header(res: Response, name: str) -> bool = res.headers.any(it.0.ascii_lower() == name)
 
@@ -1772,8 +1792,11 @@ export builtin fn through[S, T, E, F](
     routes.map(r => guarded(r, guard))
 
 fn guarded[S, T, E, F](r: Route[T, E], guard: fn(S, Request) -> T fails F) -> Route[S, E | F] =
-    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => route_pass(r.run, r.rules, guard(s, q)?, q, ps)?,
-    security: r.security, label: r.label, varies: if r.varies == "" then "-" else r.varies)
+    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => unstored(route_pass(r.run, r.rules, guard(s, q)?, q, ps)?, around(varies_of(r))),
+    security: r.security, label: r.label, varies: around(varies_of(r)))
+
+# What a guard whose credentials aren't known adds to `inner`.
+fn around(inner: str) -> str = if inner == "" then "-" else inner
 
 # `through(guard)` as the compiler checks it: `guard` is the adapter
 # reading the guard's parameters and passing what it makes to the route
@@ -1791,8 +1814,13 @@ builtin fn route_through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request
 
 fn passing[S, T, E, F](r: Route[T, E], guard: fn(S, Request, [str], fn(T, Request, [str]) -> Response fails E, [fn(T) -> bool]) -> Response fails F, specs: str,
     scheme: str, security: str) -> Route[S, F] = Route(method: r.method, segments: r.segments, specs: r.specs,
-    run: (s, q, ps) => passed(r, guard, specs, scheme, s, q, ps)?,
-    security: both(security, r.security), label: r.label, varies: varying(security, r.varies))
+    run: (s, q, ps) => unstored(
+        passed(r, guard, specs, scheme, s, q, ps)?,
+        varying(security, varies_of(r))
+    ), security: both(
+        security,
+        r.security
+    ), label: r.label, varies: varying(security, varies_of(r)))
 
 # Two lists separated by commas, either empty.
 fn both(a: str, b: str) -> str = if a == "" or b == "" then "{a}{b}" else "{a},{b}"
@@ -1891,9 +1919,10 @@ export fn handle[S, E](
     }
     route = routes[best]
     fastc_log_request_route(route.label)
-    if route.varies != "" {
+    varies = varies_of(route)
+    if varies != "" {
         # For an answer the server makes in place of this one.
-        fastc_http_vary_on(route.varies)
+        fastc_http_vary_on(varies)
     }
     ps = params_of(route.segments, parts)
     if ps.any(p => p == "/") {
@@ -1902,13 +1931,13 @@ export fn handle[S, E](
             "Not Found",
             detail: "no route for a path that climbs or holds a control character"
         )
-        return unstored(refused, route.varies)
+        return unstored(refused, varies)
     }
     if let p = route_check(r, ps, route.specs) {
-        return unstored(p, route.varies)
+        return unstored(p, varies)
     }
     res = route_pass(route.run, route.rules, state, r, ps) catch e => errors(e)
-    with_cors(r, cors, unstored(conditional(r, res), route.varies))
+    with_cors(r, cors, unstored(conditional(r, res), varies))
 }
 
 # A response to a `GET` or `HEAD` made smaller by what the client has:
