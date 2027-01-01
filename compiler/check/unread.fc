@@ -1,0 +1,217 @@
+# Which records' fields the program reads (ADR 0079), written in Fastc
+# (ADR 0097): what crates/check/src/unread.rs does. A field nothing reads
+# needn't be built when it is decoded, only checked.
+#
+# A field counts as read when `x.f` names it or a place's path goes
+# through it; when a pattern takes its record apart; when a value holding
+# the record is used whole by something other than compiled code:
+# formatted, logged, compared, a map's key, passed to C or to a builtin
+# other than the few that only move values, sorted by or sorted in place;
+# and when it is in an error type, which the runtime prints whole.
+# Anything else is a whole use, so the set only ever grows.
+
+import check.types.{TK, Types, kind, kid, kids, subst}
+import check.state.{HType}
+import check.hir.{HK, Bodies, HFn, HN, builtin_names}
+
+# `read` is the fields that may be read, by record type and number.
+# `whole` is the types already marked whole, `all` and `mapped` the type
+# numbers already seen.
+export type Reads(
+    types: [HType],
+    read: {(int, int): bool},
+    whole: {int: bool},
+    all: {int: bool},
+    mapped: {int: bool},
+    moves: [int]
+)
+
+# Nothing read yet. Builtins only moving values read nothing of them.
+export fn no_reads(types: [HType]) -> Reads {
+    only = [
+        "ArrCount", "Enumerate", "Take", "Flatten", "ArraySlice", "ArraySliceFrom", "Copy",
+        "ArrayRepeat"
+    ]
+    names = builtin_names()
+    mut moves: [int] = []
+    for i in 0..names.count() {
+        if only.contains(names[i]) {
+            moves.push(i)
+        }
+    }
+    Reads(types: types, read: {}, whole: {}, all: {}, mapped: {}, moves: moves)
+}
+
+# The fields function `f`, which fails with `errs`, may read.
+export fn read_by(r: mut Reads, h: Bodies, t: mut Types, f: HFn, errs: [int]) {
+    for e in errs {
+        whole(r, t, e)
+    }
+    for l in f.locals {
+        map_keys(r, t, l.ty)
+    }
+    node(r, h, t, f, f.body)
+}
+
+fn node(r: mut Reads, h: Bodies, t: mut Types, f: HFn, id: int) {
+    if id < 0 {
+        return
+    }
+    n = h.nodes[id]
+    if n.kind == XApiDoc {
+        return
+    }
+    map_keys(r, t, n.ty)
+    for i in 0..n.count {
+        node(r, h, t, f, h.kids[n.first + i])
+    }
+    match n.kind {
+        XField => {
+            base = h.nodes[h.kids[n.first]].ty
+            if kind(t, base) == KRecord {
+                r.read[(t.nodes[base].a, n.a)] = true
+            }
+        }
+        XCmp | XExternCall => parts_whole(r, h, t, n)
+        XBuiltin => {
+            if not r.moves.contains(n.a) {
+                parts_whole(r, h, t, n)
+            }
+        }
+        # A formatted or logged value.
+        PHole => parts_whole(r, h, t, n)
+        XLogWrite => {
+            for i in 0..n.count {
+                part = h.nodes[h.kids[n.first + i]]
+                if part.kind == XFieldVal {
+                    parts_whole(r, h, t, part)
+                }
+            }
+        }
+        XEach => {
+            # `sort_by` compares what its function gives.
+            if n.a == 6 {
+                lambda = h.nodes[h.kids[n.first + n.count - 1]]
+                whole(r, t, h.nodes[h.kids[lambda.first + lambda.count - 1]].ty)
+            }
+        }
+        XMatch => {
+            mut apart = false
+            for i in 1..n.count {
+                a = h.nodes[h.kids[n.first + i]]
+                if takes_apart(h, h.kids[a.first]) {
+                    apart = true
+                }
+            }
+            if apart {
+                whole(r, t, h.nodes[h.kids[n.first]].ty)
+            }
+        }
+        XPlace => place(r, h, t, f, n)
+        # `xs.sort()` compares its elements whole (ADR 0110).
+        XSort => whole(r, t, f.locals[h.nodes[h.kids[n.first]].a].ty)
+        _ => {}
+    }
+}
+
+fn parts_whole(r: mut Reads, h: Bodies, t: mut Types, n: HN) {
+    for i in 0..n.count {
+        whole(r, t, h.nodes[h.kids[n.first + i]].ty)
+    }
+}
+
+# The fields a place's path goes through.
+fn place(r: mut Reads, h: Bodies, t: mut Types, f: HFn, n: HN) {
+    mut ty = f.locals[n.a].ty
+    for i in 0..n.count {
+        step = h.nodes[h.kids[n.first + i]]
+        k = kind(t, ty)
+        if step.kind == StepField and k == KRecord {
+            r.read[(t.nodes[ty].a, step.a)] = true
+            held = r.types[t.nodes[ty].a].variants[0].fields[step.a].ty
+            args = kids(t, ty)
+            ty = subst(t, held, args)
+        } else if step.kind == StepField and k == KTuple {
+            ty = kid(t, ty, step.a)
+        } else if step.kind == StepIndex and k == KArray {
+            ty = kid(t, ty, 0)
+        } else if step.kind == StepKey and k == KMap {
+            ty = kid(t, ty, 1)
+        } else {
+            # A path the types don't explain: everything it could reach.
+            whole(r, t, f.locals[n.a].ty)
+            return
+        }
+    }
+}
+
+# A map's keys are hashed and compared whole.
+fn map_keys(r: mut Reads, t: mut Types, ty: int) {
+    if ty in r.mapped {
+        return
+    }
+    r.mapped[ty] = true
+    match kind(t, ty) {
+        KMap => {
+            whole(r, t, kid(t, ty, 0))
+            map_keys(r, t, kid(t, ty, 1))
+        }
+        KArray | KOpt | KTuple | KErrs | KFail => {
+            for x in kids(t, ty) {
+                map_keys(r, t, x)
+            }
+        }
+        _ => {}
+    }
+}
+
+# Every field of every record type `ty` holds.
+fn whole(r: mut Reads, t: mut Types, ty: int) {
+    if ty in r.all {
+        return
+    }
+    r.all[ty] = true
+    match kind(t, ty) {
+        KRecord | KSum => {
+            id = t.nodes[ty].a
+            if id in r.whole {
+                return
+            }
+            r.whole[id] = true
+            args = kids(t, ty)
+            for v in r.types[id].variants {
+                for i in 0..v.fields.count() {
+                    if not r.types[id].sum {
+                        r.read[(id, i)] = true
+                    }
+                    held = subst(t, v.fields[i].ty, args)
+                    whole(r, t, held)
+                }
+            }
+        }
+        KArray | KOpt | KMap | KTuple | KErrs | KFail | KFn => {
+            for x in kids(t, ty) {
+                whole(r, t, x)
+            }
+        }
+        _ => {}
+    }
+}
+
+# Whether a pattern looks inside a record or variant's fields.
+fn takes_apart(h: Bodies, id: int) -> bool {
+    n = h.nodes[id]
+    match n.kind {
+        PtVariant => n.count > 0
+        PtOr | PtSome | PtMember => {
+            mut apart = false
+            for i in 0..n.count {
+                if takes_apart(h, h.kids[n.first + i]) {
+                    apart = true
+                }
+            }
+            apart
+        }
+        _ => false
+    }
+}

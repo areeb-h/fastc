@@ -840,7 +840,8 @@ export fn builtin_names() -> [str] = [
     "Decimal(Div {{ mode: Ceiling, checked: false }})",
     "Decimal(Div {{ mode: Ceiling, checked: true }})",
     "Decimal(Div {{ mode: Floor, checked: false }})",
-    "Decimal(Div {{ mode: Floor, checked: true }})"
+    "Decimal(Div {{ mode: Floor, checked: true }})",
+    "Text(JsonKeyIs)"
 ]
 
 export fn builtin(nm: str) -> int {

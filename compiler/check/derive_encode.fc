@@ -1,0 +1,396 @@
+# The JSON a value is written as (ADR 0056): derive.rs's `encode`,
+# `encode_only` and the keys they can write, in Fastc (ADR 0097).
+
+import check.types.{TK, Types, kind, kids, subst, array_of, opt_of, tuple_of, t_bool, t_str}
+import check.hir.{HK}
+import check.state.{FieldRule}
+import check.derive_nodes.{W, Arg, mk, put, puts, make, truth, string, helper, inner, fields, shown, key_of, rule_of, is_bytes, local, arm}
+
+# An object member: its key and its value, a `str?` when `maybe`, for an
+# optional field with `omit_none` and one a rule may hide.
+type Member(key: str, value: int, maybe: bool)
+
+# Whether `ty` is or holds a type whose fields have rules.
+fn holds_rules(w: W, t: mut Types, ty: int, seen: mut [int]) -> bool {
+    args = kids(t, ty)
+    match kind(t, ty) {
+        KArray | KOpt | KTuple => any_rules(w, t, args, seen)
+        KMap => holds_rules(w, t, args[1], seen)
+        KRecord | KSum => {
+            id = t.nodes[ty].a
+            if seen.contains(id) {
+                return false
+            }
+            seen.push(id)
+            if let shape = w.d.shapes.get(id) {
+                if shape.visible.any(v => v.any(r => is_rule(r))) {
+                    return true
+                }
+            }
+            mut parts: [int] = []
+            for v in w.d.types[id].variants {
+                for f in v.fields {
+                    parts.push(subst(t, f.ty, args))
+                }
+            }
+            any_rules(w, t, parts, seen)
+        }
+        _ => false
+    }
+}
+
+fn is_rule(r: FieldRule?) -> bool = match r {
+    none => false
+    _ => true
+}
+
+fn any_rules(w: W, t: mut Types, parts: [int], seen: mut [int]) -> bool {
+    for x in parts {
+        if holds_rules(w, t, x, seen) {
+            return true
+        }
+    }
+    false
+}
+
+# std.json's function `k` for a part or a container of `x`, or its `For`
+# version, taking the viewer last, when `x` holds rules for it to be
+# asked.
+fn piece(w: mut W, t: mut Types, k: str, parts: [Arg], x: int) -> int {
+    mut seen: [int] = []
+    if w.viewer < 0 or not holds_rules(w, t, x, seen) {
+        return helper(w, t, k, parts, [x])
+    }
+    v = w.viewer
+    viewer = w.locals[v].ty
+    helper(w, t, "{k}For", [parts, [AVar(v)]].flatten(), [x, viewer])
+}
+
+# The JSON text of a part of type `ty`: its own copy of `encode`.
+fn part(w: mut W, t: mut Types, ty: int, value: Arg) -> int = piece(w, t, "Encode", [value], ty)
+
+# Local `value`, of type `ty`, as JSON text.
+export fn encode(w: mut W, t: mut Types, ty: int, value: int) -> int {
+    if shown(w, t, ty) {
+        return helper(w, t, "UuidJson", [AVar(value)], [])
+    }
+    if is_bytes(t, ty) {
+        return helper(w, t, "BytesJson", [AVar(value)], [])
+    }
+    x = inner(t, ty)
+    match kind(t, ty) {
+        # A decimal's text is a JSON number with exactly its digits (ADR
+        # 0086).
+        KInt | KFixed | KBool | KDecimal => {
+            hole = make(w, PHole, 0, -1, [AVar(value)])
+            mk(w, XInterp, t_str(), 0, 0, [hole])
+        }
+        KFloat => helper(w, t, "FloatJson", [AVar(value)], [])
+        KStr => helper(w, t, "Quote", [AVar(value)], [])
+        KArray => piece(w, t, "ArrayJson", [AVar(value)], x)
+        KOpt => piece(w, t, "OptionalJson", [AVar(value)], x)
+        KMap => piece(w, t, "MapJson", [AVar(value)], x)
+        KTuple => {
+            parts = kids(t, ty)
+            mut items: [int] = []
+            for i in 0..parts.count() {
+                items.push(part(w, t, parts[i], APart(value, i, parts[i])))
+            }
+            strs = array_of(t, t_str())
+            all = mk(w, XArray, strs, 0, 0, items)
+            helper(w, t, "ItemsJson", [ANode(all)], [])
+        }
+        KRecord => {
+            values = field_parts(w, t, ty, value)
+            members = keyed(w, t, ty, 0, values, value)
+            small = omits(w, t, ty, members)
+            object(w, t, members, small)
+        }
+        KSum => {
+            count = w.d.types[t.nodes[ty].a].variants.count()
+            scrut = put(w, AVar(value))
+            mut parts = [scrut]
+            for tag in 0..count {
+                parts.push(encode_variant(w, t, ty, tag, value))
+            }
+            mk(w, XMatch, t_str(), 0, 0, parts)
+        }
+        _ => put(w, AText("null"))
+    }
+}
+
+# Each field of the record in local `value`.
+fn field_parts(w: W, t: mut Types, ty: int, value: int) -> [Arg] {
+    mut out: [Arg] = []
+    for (_, fty) in fields(w, t, ty, 0) {
+        out.push(APart(value, out.count(), fty))
+    }
+    out
+}
+
+fn encode_variant(w: mut W, t: mut Types, ty: int, tag: int, value: int) -> int {
+    nm = w.d.types[t.nodes[ty].a].variants[tag].name
+    quoted = put(w, AText("\"{nm}\""))
+    fs = fields(w, t, ty, tag)
+    if fs.count() == 0 {
+        pat = mk(w, PtVariant, 0, tag, 0, [])
+        return arm(w, pat, quoted)
+    }
+    mut pats: [int] = []
+    mut values: [Arg] = []
+    for (name, fty) in fs {
+        id = local(w, name, fty)
+        bound = mk(w, PtBind, 0, id, 0, [])
+        pats.push(mk(w, XFieldVal, 0, values.count(), 0, [bound]))
+        values.push(AVar(id))
+    }
+    pat = mk(w, PtVariant, 0, tag, 0, pats)
+    mut members = [Member(key: "type", value: quoted, maybe: false)]
+    members.append(keyed(w, t, ty, tag, values, value))
+    small = omits(w, t, ty, members)
+    body = object(w, t, members, small)
+    arm(w, pat, body)
+}
+
+# `value` with only the members `only` names, each written when `wanted`:
+# a record's, or each item's of an array or optional.
+export fn encode_only(w: mut W, t: mut Types, ty: int, value: int, only: int) -> int {
+    if shown(w, t, ty) or is_bytes(t, ty) {
+        return part(w, t, ty, AVar(value))
+    }
+    x = inner(t, ty)
+    match kind(t, ty) {
+        KRecord => {
+            values = field_parts(w, t, ty, value)
+            maybe = opt_of(t, t_str())
+            mut members: [Member] = []
+            for m in keyed(w, t, ty, 0, values, value) {
+                v = some_text(w, maybe, m)
+                wanted = helper(w, t, "Wanted", [AVar(only), AText(m.key)], [])
+                chosen = make(w, XIfElse, maybe, 0, [ANode(wanted), ANode(v), ANone(maybe)])
+                members.push(Member(key: m.key, value: chosen, maybe: true))
+            }
+            object(w, t, members, true)
+        }
+        KArray => piece(w, t, "ArrayOnlyJson", [AVar(value), AVar(only)], x)
+        KOpt => piece(w, t, "OptionalOnlyJson", [AVar(value), AVar(only)], x)
+        _ => part(w, t, ty, AVar(value))
+    }
+}
+
+# The type whose keys `encode_only` can choose from for `ty`, or -1.
+fn keyed_type(w: W, t: Types, ty: int) -> int {
+    if shown(w, t, ty) or is_bytes(t, ty) {
+        return -1
+    }
+    match kind(t, ty) {
+        KRecord => ty
+        KArray | KOpt => keyed_type(w, t, inner(t, ty))
+        _ => -1
+    }
+}
+
+# Those keys, each with its field's number.
+fn keys(w: W, t: mut Types, ty: int) -> [(str, int)] {
+    mut out: [(str, int)] = []
+    mut i = 0
+    for (name, _) in fields(w, t, ty, 0) {
+        if let key = key_of(w, t.nodes[ty].a, 0, i, name) {
+            out.push((key, i))
+        }
+        i += 1
+    }
+    out
+}
+
+# std.json's `json_keys`: the keys as an array.
+export fn all_keys(w: mut W, t: mut Types, ty: int) -> int {
+    rec = keyed_type(w, t, ty)
+    strs = array_of(t, t_str())
+    mut found: [Arg] = []
+    if rec >= 0 {
+        for (key, _) in keys(w, t, rec) {
+            found.push(AText(key))
+        }
+    }
+    make(w, XArray, strs, 0, found)
+}
+
+# The keys the viewer can name in `ty`: those without a rule, with a rule
+# taking the value (shown for some values), or with a rule taking the
+# viewer alone that lets it see the field.
+export fn keys_for(w: mut W, t: mut Types, ty: int) -> int {
+    rec = keyed_type(w, t, ty)
+    if rec < 0 {
+        strs = array_of(t, t_str())
+        return mk(w, XArray, strs, 0, 0, [])
+    }
+    mut pairs: [(str, int)] = []
+    for (key, i) in keys(w, t, rec) {
+        mut shows = -1
+        if let shape = w.d.shapes.get(t.nodes[rec].a) {
+            if let rule = rule_of(shape.visible, 0, i) {
+                v = w.viewer
+                if not rule.with_value and v >= 0 {
+                    shows = make(w, XCall, t_bool(), rule.func, [AVar(v)])
+                }
+            }
+        }
+        if shows < 0 {
+            shows = truth(w, true)
+        }
+        pairs.push((key, shows))
+    }
+    shown_keys(w, t, pairs)
+}
+
+# std.json's `shown_keys` of keys, each with whether it is one.
+fn shown_keys(w: mut W, t: mut Types, pairs: [(str, int)]) -> int {
+    pair = tuple_of(t, [t_str(), t_bool()])
+    mut items: [int] = []
+    for (key, v) in pairs {
+        items.push(make(w, XTuple, pair, 0, [AText(key), ANode(v)]))
+    }
+    all = array_of(t, pair)
+    listed = mk(w, XArray, all, 0, 0, items)
+    helper(w, t, "ShownKeys", [ANode(listed)], [])
+}
+
+# The keys of `ty`'s fields whose `writable:` rules refuse the viewer
+# (ADR 0061 section 5): a body's own fields, not those of its parts.
+export fn refused(w: mut W, t: mut Types, ty: int) -> int {
+    viewer = w.viewer
+    mut pairs: [(str, int)] = []
+    if kind(t, ty) == KRecord or kind(t, ty) == KSum {
+        if let shape = w.d.shapes.get(t.nodes[ty].a) {
+            for tag in 0..shape.writable.count() {
+                for i in 0..shape.writable[tag].count() {
+                    if let rule = shape.writable[tag][i] {
+                        if let key = shape.keys[tag][i] {
+                            allowed = make(w, XCall, t_bool(), rule.func, [AVar(viewer)])
+                            pairs.push((key, mk(w, XNot, t_bool(), 0, 0, [allowed])))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    shown_keys(w, t, pairs)
+}
+
+# Variant `tag`'s values under their keys, skipped fields left out: with
+# `omit_none`, an optional field is a member only when it holds a value.
+# A field with a rule is a member only when the rule lets the viewer see
+# it, asked of the viewer and, when it takes it, `whole`; without a viewer
+# it's left out.
+fn keyed(w: mut W, t: mut Types, ty: int, tag: int, values: [Arg], whole: int) -> [Member] {
+    id = t.nodes[ty].a
+    fs = fields(w, t, ty, tag)
+    mut out: [Member] = []
+    for i in 0..fs.count() {
+        (name, fty) = fs[i]
+        if let key = key_of(w, id, tag, i, name) {
+            maybe = kind(t, fty) == KOpt and omit_none(w, id)
+            held = inner(t, fty)
+            mut value = 0
+            if maybe {
+                value = piece(w, t, "PresentJson", [values[i]], held)
+            } else {
+                value = part(w, t, fty, values[i])
+            }
+            m = Member(key: key, value: value, maybe: maybe)
+            mut ruled = false
+            if let shape = w.d.shapes.get(id) {
+                if let rule = rule_of(shape.visible, tag, i) {
+                    ruled = true
+                    if w.viewer >= 0 {
+                        asked = if rule.with_value then [
+                            AVar(w.viewer),
+                            AVar(whole)
+                        ] else [AVar(w.viewer)]
+                        seen = make(w, XCall, t_bool(), rule.func, asked)
+                        opt = opt_of(t, t_str())
+                        v = some_text(w, opt, m)
+                        shows = make(w, XIfElse, opt, 0, [ANode(seen), ANode(v), ANone(opt)])
+                        out.push(Member(key: key, value: shows, maybe: true))
+                    }
+                }
+            }
+            if not ruled {
+                out.push(m)
+            }
+        }
+    }
+    out
+}
+
+fn omit_none(w: W, id: int) -> bool {
+    if let shape = w.d.shapes.get(id) {
+        return shape.omit_none
+    }
+    false
+}
+
+# Whether `members` are written leaving out the empty ones: with
+# `omit_none`, or when a rule may hide one.
+fn omits(
+    w: W,
+    t: Types,
+    ty: int,
+    members: [Member]
+) -> bool = omit_none(w, t.nodes[ty].a) or members.any(m => m.maybe)
+
+# A member's value as a `str?`, which `opt` is.
+fn some_text(
+    w: mut W,
+    opt: int,
+    m: Member
+) -> int = if m.maybe then m.value else mk(w, XSome, opt, 0, 0, [m.value])
+
+# An object of `members`, the empty ones left out when it `omits` them.
+fn object(w: mut W, t: mut Types, members: [Member], omits: bool) -> int {
+    # Every member is always written: one string built in one buffer, its
+    # keys quoted here rather than on every call.
+    if not omits {
+        mut parts: [int] = []
+        mut lit = "{{"
+        for m in members {
+            at = string(w, "{lit}{json_quote(m.key)}:")
+            parts.push(mk(w, PLit, 0, at, 0, []))
+            parts.push(mk(w, PHole, 0, -1, -1, [m.value]))
+            lit = ","
+        }
+        end = string(w, if members.count() == 0 then "{{}}" else "}}")
+        parts.push(mk(w, PLit, 0, end, 0, []))
+        return mk(w, XInterp, t_str(), 0, 0, parts)
+    }
+    opt = opt_of(t, t_str())
+    pair = tuple_of(t, [t_str(), opt])
+    mut items: [int] = []
+    for m in members {
+        v = some_text(w, opt, m)
+        items.push(make(w, XTuple, pair, 0, [AText(m.key), ANode(v)]))
+    }
+    all = array_of(t, pair)
+    listed = mk(w, XArray, all, 0, 0, items)
+    helper(w, t, "PresentMembersJson", [ANode(listed)], [])
+}
+
+# `s` as a JSON string, as std.json's `quote` writes it.
+fn json_quote(s: str) -> str {
+    digits = "0123456789abcdef"
+    mut out = s.replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    for c in 0..32 {
+        raw = [c.to(byte)].to_str() catch ""
+        if out.contains(raw) {
+            out = out.replace(
+                raw, "\\u00{digits[c // 16..c // 16 + 1]}{digits[c % 16..c % 16 + 1]}"
+            )
+        }
+    }
+    "\"{out}\""
+}

@@ -1,0 +1,67 @@
+# Conversions given a viewer (ADR 0061): rules taking the viewer alone and
+# with the value, on a field left out when empty, in a variant, and
+# reached through arrays, optionals, maps and tuples; and the keys a
+# viewer may write.
+import std.json.{encode, encode_only, decode, json_keys}
+
+type Viewer(id: int, admin: bool)
+
+type User(id: int, email: str?, risk: int, note: str?, role: str = "none")
+    json(
+    omit_none,
+    visible: [email: owner, risk: admin, note: admin],
+    writable: [role: admin, risk: admin]
+)
+
+type Plain(name: str)
+
+type Team(
+    lead: User,
+    others: [User],
+    by_name: {str: User},
+    pair: (User, int),
+    maybe: User?,
+    plain: Plain,
+    plains: [Plain]
+)
+
+type Event = Joined(user: User, at: int) | Left(at: int) | Quiet
+
+type Loop(next: [Loop], user: User)
+
+fn owner(v: Viewer, u: User) -> bool = v.admin or v.id == u.id
+
+fn admin(v: Viewer) -> bool = v.admin
+
+# Generic code can't name a viewer, so it sends no field with a rule.
+fn sent[T: Data](value: T) -> str fails = encode(value)?
+
+fn main() fails {
+    v = Viewer(id: 1, admin: false)
+    u = User(id: 1, email: none, risk: 2, note: none)
+    team = Team(
+        lead: u,
+        others: [u],
+        by_name: {"u": u},
+        pair: (u, 1),
+        maybe: none,
+        plain: Plain("p"),
+        plains: []
+    )
+    print(encode(u, viewer: v), sent(u)?)
+    print(encode(team, viewer: v), sent(team)?)
+    print(encode([Joined(u, 1), Left(2), Quiet], viewer: v))
+    print(encode(Loop(next: [], user: u), viewer: v))
+    print(encode_only([u], only: ["id"], viewer: v))
+    print(encode_only(team, only: ["lead"], viewer: v))
+    some_user: User? = u
+    print(encode_only(some_user, only: ["lead"], viewer: v))
+    print(
+        json_keys(u, viewer: v),
+        json_keys([u], viewer: v),
+        json_keys(team, viewer: v),
+        json_keys(3, viewer: v)
+    )
+    got: User = decode("", viewer: v)?
+    print(got.id)
+}

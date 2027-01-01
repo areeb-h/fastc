@@ -1,0 +1,252 @@
+# Values read from what std.json has parsed (ADR 0056) and from a row of
+# a query's result (ADR 0083): derive.rs's `decode`, `shape` and
+# `row_value`, in Fastc (ADR 0097).
+
+import check.hir.{HK}
+import check.types.{TK, Types, kind, kid, kids, array_of, dec_of, fixed_names, t_int, t_str}
+import check.derive_nodes.{W, Arg, mk, put, puts, make, string, helper, inner, fields, shown, key_of, is_bytes, local, arm, inline, inline_all, built, default, read_decimal, builtin_of, int_range, ty_of}
+
+# The `ty` that the parsed value in local `at` holds.
+export fn decode(w: mut W, t: mut Types, ty: int, at: int) -> int {
+    here = AVar(at)
+    if shown(w, t, ty) {
+        # A string, refused unless it is canonical text, with the reason
+        # at its node.
+        s = helper(w, t, "NodeStr", [here], [])
+        id = local(w, "text", t_str())
+        value = helper(w, t, "UuidJsonValue", [AVar(id)], [])
+        reason = helper(w, t, "UuidJsonRefusal", [AVar(id)], [])
+        checked = helper(w, t, "NodeChecked", [ANode(value), ANode(reason), here], [ty])
+        return inline(w, id, s, checked)
+    }
+    if is_bytes(t, ty) {
+        return helper(w, t, "NodeBytes", [here], [])
+    }
+    x = inner(t, ty)
+    match kind(t, ty) {
+        KInt => helper(w, t, "NodeInt", [here], [])
+        KFixed => {
+            nm = fixed_names()[ty - 6]
+            helper(w, t, "Node{nm[..1].upper()}{nm[1..]}", [here], [])
+        }
+        KFloat => helper(w, t, "NodeFloat", [here], [])
+        KDecimal => {
+            # Read from the number's text, never through a float.
+            digits = helper(w, t, "NodeDecimal", [here], [])
+            value = read_decimal(w, t, ANode(digits), ty)
+            d = dec_of(t, ty)
+            helper(w, t, "NodeExact", [ANode(value), here, ANum(d.digits), ANum(d.scale)], [ty])
+        }
+        KBool => helper(w, t, "NodeBool", [here], [])
+        KStr => helper(w, t, "NodeStr", [here], [])
+        KArray => helper(w, t, "NodeArray", [here], [x])
+        KOpt => helper(w, t, "NodeOptional", [here], [x])
+        KMap => helper(w, t, "NodeMap", [here], [x])
+        KTuple => {
+            parts = kids(t, ty)
+            items = helper(w, t, "NodeItems", [here, ANum(parts.count())], [])
+            items_ty = ty_of(w, items)
+            id = local(w, "items", items_ty)
+            mut values: [int] = []
+            part = inner(t, items_ty)
+            for i in 0..parts.count() {
+                at_i = make(w, XIndex, part, 0, [AVar(id), ANum(i)])
+                values.push(read(w, t, parts[i], at_i))
+            }
+            tuple = mk(w, XTuple, ty, 0, 0, values)
+            inline(w, id, items, tuple)
+        }
+        KRecord => {
+            (id, found) = object(w, t, ty, 0, at)
+            values = field_values(w, t, ty, 0, id, at)
+            record = built(w, XRecord, ty, 0, values)
+            value = inline(w, id, found, record)
+            check = check_of(w, t, ty)
+            if check < 0 {
+                return value
+            }
+            v = local(w, "checked", ty)
+            gives = w.d.sigs[check].ret
+            known = if refuses_text(t, gives) then "NodeChecked" else "NodeRefused"
+            reason = make(w, XCall, gives, check, [AVar(v)])
+            checked = helper(w, t, known, [AVar(v), ANode(reason), here], [ty])
+            inline(w, v, value, checked)
+        }
+        KSum => decode_sum(w, t, ty, at)
+        _ => helper(w, t, "NodeVariant", [here, AText("")], [ty])
+    }
+}
+
+# The `check:` function of record `ty`, or -1.
+export fn check_of(w: W, t: Types, ty: int) -> int {
+    if let shape = w.d.shapes.get(t.nodes[ty].a) {
+        return shape.check
+    }
+    -1
+}
+
+# Whether a `check:` function gives its refusal as a `str?`.
+export fn refuses_text(
+    t: Types,
+    gives: int
+) -> bool = kind(t, gives) == KOpt and kid(t, gives, 0) == t_str()
+
+fn decode_sum(w: mut W, t: mut Types, ty: int, at: int) -> int {
+    tag = helper(w, t, "NodeTag", [AVar(at)], [])
+    tag_id = local(w, "tag", t_str())
+    variants = w.d.types[t.nodes[ty].a].variants
+    mut arms: [int] = []
+    for v in 0..variants.count() {
+        mut value = 0
+        if variants[v].fields.count() == 0 {
+            value = mk(w, XVariant, ty, v, 0, [])
+        } else {
+            (id, found) = object(w, t, ty, v, at)
+            values = field_values(w, t, ty, v, id, at)
+            made = built(w, XVariant, ty, v, values)
+            value = inline(w, id, found, made)
+        }
+        name = string(w, variants[v].name)
+        pat = mk(w, PtStr, 0, name, 0, [])
+        arms.push(arm(w, pat, value))
+    }
+    unknown = helper(w, t, "NodeVariant", [AVar(at), AVar(tag_id)], [ty])
+    wild = mk(w, PtWild, 0, 0, 0, [])
+    arms.push(arm(w, wild, unknown))
+    scrut = put(w, AVar(tag_id))
+    chosen = mk(w, XMatch, ty, 0, 0, [[scrut], arms].flatten())
+    inline(w, tag_id, tag, chosen)
+}
+
+# A part of type `ty` read from `node`: its own copy of `from_node`.
+fn read(
+    w: mut W,
+    t: mut Types,
+    ty: int,
+    node: int
+) -> int = helper(w, t, "FromNode", [ANode(node)], [ty])
+
+# The fields of the object `at`, and a new local for them. With
+# `deny_unknown`, a key variant `tag` doesn't have is an error.
+fn object(w: mut W, t: mut Types, ty: int, tag: int, at: int) -> (int, int) {
+    id = t.nodes[ty].a
+    mut found = -1
+    if let shape = w.d.shapes.get(id) {
+        if shape.deny_unknown {
+            mut keys: [Arg] = []
+            for k in shape.keys[tag] {
+                if let key = k {
+                    keys.push(AText(key))
+                }
+            }
+            if w.d.types[id].sum {
+                keys.push(AText("type"))
+            }
+            strs = array_of(t, t_str())
+            allowed = make(w, XArray, strs, 0, keys)
+            found = helper(w, t, "NodeKnownFields", [AVar(at), ANode(allowed)], [])
+        }
+    }
+    if found < 0 {
+        found = helper(w, t, "NodeFields", [AVar(at)], [])
+    }
+    held = ty_of(w, found)
+    (local(w, "fields", held), found)
+}
+
+# Each field of variant `tag` read from the object's fields in local
+# `all`: an optional one may be absent, and one with a default is that
+# default when absent.
+fn field_values(w: mut W, t: mut Types, ty: int, tag: int, all: int, at: int) -> [int] {
+    fs = fields(w, t, ty, tag)
+    mut out: [int] = []
+    for i in 0..fs.count() {
+        (name, fty) = fs[i]
+        mut value = -1
+        if let key = key_of(w, t.nodes[ty].a, tag, i, name) {
+            if kind(t, fty) == KOpt {
+                found = helper(w, t, "NodeFieldOrNull", [AVar(all), AText(key), AVar(at)], [])
+                value = read(w, t, fty, found)
+            } else {
+                found = helper(w, t, "NodeField", [AVar(all), AText(key), AVar(at)], [])
+                value = read(w, t, fty, found)
+                other = default(w, t, ty, tag, i, fty)
+                if other >= 0 {
+                    has = helper(w, t, "NodeHas", [AVar(all), AText(key)], [])
+                    value = mk(w, XIfElse, fty, 0, 0, [has, value, other])
+                }
+            }
+        } else {
+            # A skipped field is its default, checked to exist.
+            value = default(w, t, ty, tag, i, fty)
+        }
+        out.push(value)
+    }
+    out
+}
+
+# Whether a statement's result fits a `ty` (ADR 0083 section 6), checked
+# once per statement: a record's field names, each followed by a newline,
+# or a scalar's one column.
+export fn row_shape(w: mut W, t: mut Types, ty: int, at: int) -> int {
+    # A `Uuid` (ADR 0100) is one column, not a record of them.
+    if kind(t, ty) != KRecord or shown(w, t, ty) {
+        return helper(w, t, "ColumnOnly", [AVar(at)], [])
+    }
+    names = fields(w, t, ty, 0).map(f => "{f.0}\n").join("")
+    helper(w, t, "RowShape", [AVar(at), AText(names)], [])
+}
+
+# The current row as a `ty`, once `shape` has passed: each field from the
+# column of its name, looked for first at the field's position.
+export fn row_value(w: mut W, t: mut Types, ty: int, at: int) -> int {
+    if kind(t, ty) != KRecord or shown(w, t, ty) {
+        return column(w, t, ty, at, ANum(0), "")
+    }
+    mut binds: [(int, int)] = []
+    mut values: [int] = []
+    for (name, fty) in fields(w, t, ty, 0) {
+        found = helper(w, t, "ColumnIndex", [AVar(at), AText(name), ANum(binds.count())], [])
+        c = local(w, "column", t_int())
+        binds.push((c, found))
+        values.push(column(w, t, fty, at, AVar(c), name))
+    }
+    record = built(w, XRecord, ty, 0, values)
+    inline_all(w, binds, record)
+}
+
+# Column `c` of the current row as a `ty`, by the decoding table of ADR
+# 0083 section 6.
+fn column(w: mut W, t: mut Types, ty: int, at: int, c: Arg, name: str) -> int {
+    args = [AVar(at), c, AText(name)]
+    # std.uuid's `Uuid` (ADR 0100 section 6): the engine checks the
+    # column's 16 bytes or canonical text, and std.uuid makes it.
+    if shown(w, t, ty) {
+        b = helper(w, t, "RowUuid", args, [])
+        return helper(w, t, "UuidFromRow", [ANode(b)], [])
+    }
+    if is_bytes(t, ty) {
+        return helper(w, t, "RowBytes", args, [])
+    }
+    x = inner(t, ty)
+    match kind(t, ty) {
+        KFloat => helper(w, t, "RowFloat", args, [])
+        KBool => helper(w, t, "RowBool", args, [])
+        KStr => helper(w, t, "RowStr", args, [])
+        KFixed => {
+            (low, high) = int_range(ty)
+            limits = [ANum(low), ANum(high), AText(fixed_names()[ty - 6])]
+            v = helper(w, t, "RowRanged", [args, limits].flatten(), [])
+            builtin_of(w, "IntTo", ty, [ANode(v)])
+        }
+        KOpt => {
+            empty = helper(w, t, "RowNull", [AVar(at), c], [])
+            some = column(w, t, x, at, c, name)
+            present = mk(w, XSome, ty, 0, 0, [some])
+            make(w, XIfElse, ty, 0, [ANode(empty), ANone(ty), ANode(present)])
+        }
+        # The checker refuses types with no column where `one`, `maybe`
+        # or `all` is called, so the rest are `int`.
+        _ => helper(w, t, "RowInt", args, [])
+    }
+}

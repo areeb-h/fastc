@@ -2113,9 +2113,8 @@ too large in a copy, and nothing (unit) kept by one (unit_args.rs).
 - Both dumps go on to the copies when nothing is refused and no function
   is skipped. They print what changed: the declared functions and types
   that name a generic type, then every copy.
-- Not ported: the bodies derive.rs writes for std.json's conversions, and
-  the fields nothing reads (unread.rs), which go with it. Both sides copy
-  those functions as they are declared.
+- Not ported in this step: the bodies derive.rs writes and the fields
+  nothing reads (unread.rs); section 38 has them.
 - Parity: `self-host-bodies.sh`, 1,540 files (131 skipped), 65,750
   functions checked (124 skipped), 1,051 programs built, identical bodies,
   copies and types, and 2,711 diagnostics; 25 more files with the fixture
@@ -2133,6 +2132,35 @@ too large in a copy, and nothing (unit) kept by one (unit_args.rs).
 large modules split. The dumps load a file from the folder of the nearest
 `fastc.toml` now, so the port's modules are checked on their own too: at
 1,577 files (117 skipped), 79,043 functions are checked at parity.
+
+### 38. SH5, second step: the conversions the compiler writes
+
+The copies of std.json's conversions (ADR 0056), a query's rows (ADR
+0083), std.process's options (ADR 0099) and a property's generated values
+(ADR 0101) have the bodies derive.rs writes. `derive.fc` writes them, with
+`derive_encode.fc`, `derive_decode.fc` (rows too), `derive_direct.fc`
+(the one-pass readers) and `derive_nodes.fc` (what they are made of);
+`unread.fc` finds the fields nothing reads, and `generic.fc` then writes
+the direct readers of their records again (ADR 0079). That is 982 + 211
+lines of Rust for derive, 214 for unread.
+
+- A body is written apart from the program, and then added to it: the
+  copies it calls are reserved in the order it was written, which gives
+  them Rust's numbers.
+- A value used twice is two nodes, as Rust's clones are, so that a later
+  pass can rewrite one of them.
+- The two one-pass readers share the walk over an object's members.
+- Neither dump has tests, so a fixture reaches `generate` by naming the
+  import that a property test gives its file.
+- Parity: `self-host-bodies.sh`, 1,590 files (117 skipped), 84,112
+  functions checked (124 skipped), 1,115 programs built, identical bodies,
+  copies and types, and 2,711 diagnostics.
+- The corpus gained `graph/derive_{types,reads,rules,generate,options,rows,engines}.fc`.
+- Mutations: 36 in the port, 33 caught, 7 of them only since cases were
+  added. The other three change nothing a program can show: which of two
+  engines' functions stands for both where each has its own, a key given to
+  `sort_by` holding a record (the checker refuses it), and writing again a
+  reader that was reserved and never built.
 
 ## Consequences
 

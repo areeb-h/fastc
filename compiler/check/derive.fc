@@ -1,0 +1,260 @@
+# The conversions the compiler writes (ADR 0056), written in Fastc (ADR
+# 0097): what crates/check/src/derive.rs does for std.json's `encode[T]`,
+# `json_text[T]` and `from_node[T]` and what they are made of, for a
+# query's rows, for std.process's options (ADR 0099, derive/options.rs)
+# and for a property's generated values (ADR 0101, derive/generate.rs).
+# Each copy is straight-line code over the type's parts, calling the
+# copies for those parts.
+
+import check.hir.{HK}
+import check.types.{TK, Types, kind, kid, kids, name, array_of, tuple_of, dec_of, t_bool, t_error, t_int, t_str}
+import check.derive_nodes.{W, Arg, mk, put, make, truth, helper, inner, fields, key_of, is_bytes, arm, built, block, stmt, default, read_decimal, builtin_of, int_range}
+import check.derive_encode.{encode, encode_only, all_keys, keys_for, refused}
+import check.derive_decode.{decode, row_shape, row_value}
+import check.derive_direct.{At, direct, skip}
+
+# The body of known function `k`'s copy for `targs`, whose parameters are
+# `params`: its block, or -1 when the compiler doesn't write it.
+export fn body(w: mut W, t: mut Types, k: str, targs: [int], params: [int]) -> int {
+    if targs.count() == 0 or (params.count() == 0 and k != "Generate") {
+        return -1
+    }
+    ty = targs[0]
+    if k == "ReadValue" or k == "ReadSkip" {
+        p = At(s: params[0], at: params[1], depth: params[2])
+        stmts = if k == "ReadValue" then direct(w, t, ty, p) else skip(w, t, ty, p)
+        return block(w, stmts)
+    }
+    first = if params.count() > 0 then params[0] else -1
+    value = match k {
+        "Generate" => generate(w, t, ty)
+        "FromRow" => row_value(w, t, ty, first)
+        "Shape" => row_shape(w, t, ty, first)
+        "Encode" | "EncodeFor" => encode(w, t, ty, first)
+        "JsonText" => if ty == t_str() then put(
+            w,
+            AVar(first)
+        ) else helper(w, t, "Encode", [AVar(first)], [ty])
+        "FromNode" => decode(w, t, ty, first)
+        "EncodeOnly" | "EncodeOnlyFor" => encode_only(w, t, ty, first, params[1])
+        "JsonKeysFor" => keys_for(w, t, ty)
+        "RefusedKeys" => refused(w, t, ty)
+        "OptionFields" => options(w, t, ty, false)
+        "OptionHelp" => options(w, t, ty, true)
+        "JsonKeys" => all_keys(w, t, ty)
+        _ => -1
+    }
+    if value < 0 {
+        return -1
+    }
+    gives = stmt(w, SReturn, 0, [ANode(value)])
+    block(w, [gives])
+}
+
+# The copies taking a viewer have it last.
+export fn has_viewer(k: str) -> bool = [
+    "EncodeFor", "EncodeOnlyFor", "JsonKeysFor", "RefusedKeys"
+].contains(k)
+
+# What kind of option a field is: 1 a flag (`bool`), 2 an array (not
+# `[byte]`), 0 any other.
+fn option_kind(t: Types, ty: int) -> int {
+    if kind(t, ty) == KArray and not is_bytes(t, ty) {
+        return 2
+    }
+    if ty == t_bool() then 1 else 0
+}
+
+# Whether a default of type `ty` is shown in the usage text: numbers,
+# `bool` and `str`, and arrays of them.
+fn shown_default(t: Types, ty: int) -> bool {
+    shown = if kind(t, ty) == KArray then kid(t, ty, 0) else ty
+    match kind(t, shown) {
+        KInt | KFloat | KDecimal | KBool | KStr | KFixed => true
+        _ => false
+    }
+}
+
+# std.process's `option_fields` (ADR 0099): each key of record `ty` with
+# what kind of option it is. With `help`, its `option_help` (ADR 0099,
+# amended): also the name of the type its value is read as (an array's
+# element type), its default as text, and whether it must be given. Any
+# type but a record is one entry of kind -1, which `options` refuses.
+fn options(w: mut W, t: mut Types, ty: int, help: bool) -> int {
+    parts = if help then [t_str(), t_int(), t_str(), t_str(), t_bool()] else [t_str(), t_int()]
+    row = tuple_of(t, parts)
+    all = array_of(t, row)
+    mut rows: [int] = []
+    if kind(t, ty) != KRecord {
+        entry = [AText(""), ANum(-1)]
+        never = truth(w, false)
+        rest = if help then [AText(""), AText(""), ANode(never)] else []
+        rows.push(make(w, XTuple, row, 0, [entry, rest].flatten()))
+        return mk(w, XArray, all, 0, 0, rows)
+    }
+    fs = fields(w, t, ty, 0)
+    for i in 0..fs.count() {
+        (nm, fty) = fs[i]
+        if let key = key_of(w, t.nodes[ty].a, 0, i, nm) {
+            k = option_kind(t, fty)
+            mut entry = [AText(key), ANum(k)]
+            if help {
+                held = k == 2 or kind(t, fty) == KOpt
+                read_as = if held then name(t, inner(t, fty)) else name(t, fty)
+                value = default(w, t, ty, 0, i, fty)
+                shown = if value >= 0 and shown_default(
+                    t, fty
+                ) then default_text(w, fty, value) else put(w, AText(""))
+                required = truth(w, value < 0 and kind(t, fty) != KOpt)
+                entry.append([AText(read_as), ANode(shown), ANode(required)])
+            }
+            rows.push(make(w, XTuple, row, 0, entry))
+        }
+    }
+    mk(w, XArray, all, 0, 0, rows)
+}
+
+# A default as text, a `str` quoted.
+fn default_text(w: mut W, fty: int, value: int) -> int {
+    hole = mk(w, PHole, 0, -1, -1, [value])
+    if fty != t_str() {
+        return mk(w, XInterp, t_str(), 0, 0, [hole])
+    }
+    before = quote_piece(w)
+    after = quote_piece(w)
+    mk(w, XInterp, t_str(), 0, 0, [before, hole, after])
+}
+
+fn quote_piece(w: mut W) -> int {
+    at = put(w, AText("\""))
+    mk(w, PLit, 0, w.nodes[at - w.node0].a, 0, [])
+}
+
+# std.property's `generate` (ADR 0101 section 2): a value of each type a
+# property's parameter has, drawn from the seeded generator. Containers
+# and the scalars are std's `gen_*` functions; a tuple, record or sum is
+# built here, each part by `generate` for its own type, so a recursive
+# type is a call, not an endless expansion.
+fn generate(w: mut W, t: mut Types, ty: int) -> int {
+    x = inner(t, ty)
+    args = kids(t, ty)
+    match kind(t, ty) {
+        KInt => helper(
+            w, t, "GenInt",
+            [ANum(-9223372036854775807 - 1), ANum(9223372036854775807)],
+            []
+        )
+        KFixed => {
+            (low, high) = int_range(ty)
+            v = helper(w, t, "GenInt", [ANum(low), ANum(high)], [])
+            builtin_of(w, "IntTo", ty, [ANode(v)])
+        }
+        KFloat => helper(w, t, "GenFloat", [], [])
+        # Its text, which always fits the type, then read (ADR 0086).
+        KDecimal => {
+            d = dec_of(t, ty)
+            text = helper(w, t, "GenDecimal", [ANum(d.digits), ANum(d.scale)], [])
+            read = read_decimal(w, t, ANode(text), ty)
+            helper(w, t, "GenRead", [ANode(read)], [ty])
+        }
+        KBool => helper(w, t, "GenBool", [], [])
+        KStr => helper(w, t, "GenStr", [], [])
+        KArray => helper(w, t, "GenArray", [], [x])
+        KOpt => helper(w, t, "GenOptional", [], [x])
+        KMap => helper(w, t, "GenMap", [], args)
+        KTuple => {
+            parts = generated(w, t, args)
+            mk(w, XTuple, ty, 0, 0, parts)
+        }
+        KRecord => {
+            inside = field_types(w, t, ty, 0)
+            parts = generated(w, t, inside)
+            built(w, XRecord, ty, 0, parts)
+        }
+        KSum => generate_sum(w, t, ty)
+        # The checker refuses every other type where the parameter is
+        # written, so no copy is made for one.
+        _ => mk(w, XInt, t_error(), 0, 0, [])
+    }
+}
+
+fn field_types(w: W, t: mut Types, ty: int, tag: int) -> [int] = fields(w, t, ty, tag).map(f => f.1)
+
+# Each part of a tuple, record or sum: `generate` for its type.
+fn generated(w: mut W, t: mut Types, parts: [int]) -> [int] {
+    mut out: [int] = []
+    for x in parts {
+        out.push(helper(w, t, "Generate", [], [x]))
+    }
+    out
+}
+
+fn generate_sum(w: mut W, t: mut Types, ty: int) -> int {
+    count = w.d.types[t.nodes[ty].a].variants.count()
+    # The first variant that can't hold the type itself ends a value that
+    # has grown enough; it is the match's `_`, last.
+    mut base = -1
+    for v in 0..count {
+        if base < 0 {
+            mut seen: [int] = []
+            inside = field_types(w, t, ty, v)
+            id = t.nodes[ty].a
+            if not holds(w, t, inside, id, seen) {
+                base = v
+            }
+        }
+    }
+    base2 = base.max(0)
+    tag = helper(w, t, "GenVariant", [ANum(count), ANum(base2)], [])
+    mut arms = [tag]
+    mut last = 0
+    for v in 0..count {
+        inside = field_types(w, t, ty, v)
+        parts = generated(w, t, inside)
+        pat = if v == base2 then mk(w, PtWild, 0, 0, 0, []) else mk(w, PtInt, 0, v, 0, [])
+        value = built(w, XVariant, ty, v, parts)
+        made = arm(w, pat, value)
+        if v == base2 {
+            last = made
+        } else {
+            arms.push(made)
+        }
+    }
+    arms.push(last)
+    chosen = mk(w, XMatch, ty, 0, 0, arms)
+    helper(w, t, "GenLeave", [ANode(chosen)], [ty])
+}
+
+# Whether a value of one of `parts` can hold one of type `id`.
+fn holds(w: W, t: mut Types, parts: [int], id: int, seen: mut [int]) -> bool {
+    for x in parts {
+        args = kids(t, x)
+        found = match kind(t, x) {
+            KArray | KOpt | KMap | KTuple => holds(w, t, args, id, seen)
+            KRecord | KSum => holds_type(w, t, x, id, seen)
+            _ => false
+        }
+        if found {
+            return true
+        }
+    }
+    false
+}
+
+fn holds_type(w: W, t: mut Types, x: int, id: int, seen: mut [int]) -> bool {
+    at = t.nodes[x].a
+    if at == id {
+        return true
+    }
+    if seen.contains(at) {
+        return false
+    }
+    seen.push(at)
+    for v in 0..w.d.types[at].variants.count() {
+        inside = field_types(w, t, x, v)
+        if holds(w, t, inside, id, seen) {
+            return true
+        }
+    }
+    false
+}

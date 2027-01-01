@@ -1,0 +1,28 @@
+# The values a property test is given (ADR 0101), for each kind of type.
+# Only a test calls `generate`; a file with one may name its import.
+type Tree = Node(sides: [Tree], deep: {str: (int, [Tree])})
+    | Chain(next: [Tree])
+    | Leaf(n: int)
+    | End
+
+type Ring = Around(next: [Link]) | Stop(at: {str: int})
+
+type Link(ring: Ring, pair: (int, str))
+
+type Only = Again(more: [Only]) | More(one: [Only]?)
+
+type All(
+    n: int, a: i8, b: i16, c: i32, d: byte, e: u16, f: u32, g: u64, x: float, p: decimal[12, 3], yes: bool, s: str,
+    xs: [int], maybe: int?, named: {str: bool}, pair: (int, Tree), ring: Ring, only: Only
+)
+
+test "anything" (n: int) {
+    assert n == n
+}
+
+fn main() {
+    a: All = __std_property.generate()
+    print(a.n)
+    xs: [(byte, u64)] = __std_property.generate()
+    print(xs.count())
+}

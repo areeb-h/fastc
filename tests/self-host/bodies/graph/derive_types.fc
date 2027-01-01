@@ -1,0 +1,120 @@
+# The conversions the compiler writes (ADR 0056), for each kind of type
+# and each of a `json(…)` clause's options, with fields nothing reads (ADR
+# 0079), a record of too many fields for the direct path, and defaults of
+# a generic type's fields.
+import std.json.{encode, encode_only, decode, json_text, json_keys, Refusal}
+import std.uuid.{Uuid}
+
+type Shade = Red | Mixed(red: byte, name: str) | Nested(inner: [Shade], at: Uuid?)
+
+type Small(a: i8, b: i16, c: i32, d: byte, e: u16, f: u32, g: u64)
+
+type Every(
+    n: int, x: float, yes: bool, s: str, price: decimal[10, 2], raw: [byte], id: Uuid, pair: (
+        int, str?
+    ), many: [int],
+    maybe: str?, named: {str: [int]}, small: Small, shade: Shade, later: [Every], ids: [Uuid], flags: [bool]?
+)
+
+type Unread(
+    kept: int, n: int, x: float, yes: bool, s: str, price: decimal[10, 2], raw: [byte], id: Uuid, pair: (
+        int, int
+    ),
+    many: [Small], maybe: str?, named: {str: int}, small: Small, shade: Shade, checked: Checked,
+    deep: [[str]]?,
+    checks: [Checked],
+    quiets: [Quiet], spare: int = 4, words: [str] = []
+)
+
+# Read whole, a default of a field that isn't sent, or never is, is still
+# evaluated.
+type Quiet(n: int, hidden: int = two(), late: int = two())
+    json(skip: [hidden])
+
+type Checked(low: int, high: int)
+    json(check: ordered)
+
+type Strict(one: int, two: str? = none, three: int = 3, hidden: int = 7)
+    json(
+    rename: [one: "first \"one\"\n", two: "t\\wo"],
+    skip: [hidden],
+    deny_unknown, omit_none,
+    check: small
+)
+
+type Ruled(one: int, two: str)
+    json(rename: [one: "a\n\t\r\"\\b"], check: ruled)
+
+type Held[T](value: T, others: [T] = [], count: int = 0)
+
+type Choice = Plain | Named(name: str, note: str? = none, size: int = 2)
+    json(omit_none, deny_unknown)
+
+type Alone(level: Shade?)
+
+type Many(
+    a0: int, a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int, a8: int, a9: int, b0: int, b1: int,
+    b2: int, b3: int, b4: int, b5: int, b6: int, b7: int, b8: int, b9: int, c0: int, c1: int, c2: int, c3: int,
+    c4: int, c5: int, c6: int, c7: int, c8: int, c9: int, d0: int, d1: int, d2: int, d3: int, d4: int, d5: int,
+    d6: int, d7: int, d8: int, d9: int, e0: int, e1: int, e2: int, e3: int, e4: int, e5: int, e6: int, e7: int,
+    e8: int, e9: int, f0: int, f1: int, f2: int, f3: int, f4: int, f5: int, f6: int, f7: int, f8: int, f9: int,
+    g0: int, g1: int, g2: int
+)
+
+type Most(
+    a0: int, a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int, a8: int, a9: int, b0: int, b1: int,
+    b2: int, b3: int, b4: int, b5: int, b6: int, b7: int, b8: int, b9: int, c0: int, c1: int, c2: int, c3: int,
+    c4: int, c5: int, c6: int, c7: int, c8: int, c9: int, d0: int, d1: int, d2: int, d3: int, d4: int, d5: int,
+    d6: int, d7: int, d8: int, d9: int, e0: int, e1: int, e2: int, e3: int, e4: int, e5: int, e6: int, e7: int,
+    e8: int, e9: int, f0: int, f1: int, f2: int, f3: int, f4: int, f5: int, f6: int, f7: int, f8: int, f9: int,
+    g0: int, g1: int
+)
+
+fn two() -> int = 2
+
+fn ordered(c: Checked) -> str? = if c.low <= c.high then none else "low is above high"
+
+fn small(s: Strict) -> str? = if s.three < 10 then none else "three is too large"
+
+fn ruled(r: Ruled) -> Refusal? = if r.one < 10 then none else Refusal(
+    field: "one",
+    message: "too large"
+)
+
+fn again[T: Data](text: str) -> str fails {
+    value: T = decode(text)?
+    encode(value)?
+}
+
+fn chosen[T: Data](text: str, only: [str]) -> str fails {
+    value: T = decode(text)?
+    print(json_keys(value).count())
+    encode_only(value, only)?
+}
+
+fn main() {
+    print(again[Every]("") catch "no")
+    print(again[Strict]("") catch "no")
+    print(again[Ruled]("") catch "no")
+    print(again[Choice]("") catch "no")
+    print(again[Held[int]]("") catch "no")
+    print(again[Held[Uuid]]("") catch "no")
+    print(again[Alone]("") catch "no")
+    print(again[(int, Checked)]("") catch "no")
+    print(again[[byte]]("") catch "no")
+    print(chosen[Every]("", ["n"]) catch "no")
+    print(chosen[[Strict]]("", ["three"]) catch "no")
+    print(chosen[Small?]("", []) catch "no")
+    print(chosen[[byte]]("", []) catch "no")
+    print(chosen[Uuid]("", []) catch "no")
+    print(chosen[int]("", []) catch "no")
+    print(json_text("plain") catch "no", json_text(Red) catch "no")
+    one: Unread = decode("") catch return
+    print(one.kept)
+    wide: Many = decode("") catch return
+    print(wide.a0)
+    most: Most = decode("") catch return
+    print(most.g1)
+    held: Held[Most] = decode("") catch return
+    print(held.count)
+}

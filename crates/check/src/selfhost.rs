@@ -286,8 +286,7 @@ pub fn graph_bodies(graph: &fastc_syntax::module_loader::LoadedGraph, skipped: &
 
 /// The program built from bodies with nothing refused, as the checker
 /// goes on to: a copy of each generic function and type for its type
-/// arguments, except that std.json's conversions keep the bodies they are
-/// declared with (derive.rs writes others). Prints each declared function
+/// arguments, with the bodies derive.rs writes. Prints each declared function
 /// and type that named a generic type, then each copy. What is refused of
 /// the copies is reported at `site(first)`, or at what it copies.
 fn copies(c: &mut Checker<'_>, mut fns: Vec<HFn>, out: &mut String, first: usize, site: impl Fn(usize) -> (usize, fastc_syntax::Span),
@@ -314,8 +313,9 @@ fn copies(c: &mut Checker<'_>, mut fns: Vec<HFn>, out: &mut String, first: usize
     };
     let functions: Vec<String> = fns.iter().map(compiled).collect();
     let types: Vec<String> = c.types.iter().enumerate().map(|(id, h)| type_line(id, h)).collect();
+    let derive = c.derive();
     let mut instances = std::mem::take(&mut c.instances);
-    let mut fns = match generic::instantiate(fns, &templates, &mut instances, &c.impls, None) {
+    let mut fns = match generic::instantiate(fns, &templates, &mut instances, &c.impls, derive.as_ref()) {
         Ok(fns) => fns,
         Err(refused) => {
             let (i, endless) = match refused {

@@ -1,0 +1,344 @@
+# std.json's direct path (ADR 0056, ADR 0079): derive.rs's `direct` and
+# `skip`, in Fastc (ADR 0097). `read_value` reads a type straight from the
+# text and `read_skip` checks one without building it; each gives `Miss`
+# where the general path is to decide.
+
+import check.hir.{HK}
+import check.types.{TK, Types, kind, opt_of, tuple_of, t_bool, t_int, t_str}
+import check.derive_nodes.{W, Arg, mk, make, truth, string, helper, inner, fields, shown, key_of, is_bytes, local, local_mut, built, block, stmt, plus_one, inline, default, default_fn, read_decimal, builtin_of, ty_of}
+import check.derive_decode.{check_of, refuses_text}
+
+# The text being read, where, and how deep: the function's parameters.
+export type At(s: int, at: int, depth: int)
+
+fn args(p: At) -> [Arg] = [AVar(p.s), AVar(p.at), AVar(p.depth)]
+
+fn field_limit() -> int = 62
+
+# `read_value`'s body for `ty`: the value at `at` in `s` and the offset
+# after it. A record gets its own single-pass reader; arrays, optionals
+# and scalars use std.json's generic readers; any other type is parsed as
+# a tree and read from it.
+export fn direct(w: mut W, t: mut Types, ty: int, p: At) -> [int] {
+    by_record = kind(
+        t, ty
+    ) == KRecord and not shown(w, t, ty) and fields(w, t, ty, 0).count() <= field_limit()
+    if by_record {
+        return direct_record(w, t, ty, p)
+    }
+    if is_bytes(t, ty) {
+        tree = helper(w, t, "ReadTree", args(p), [ty])
+        return [stmt(w, SReturn, 0, [ANode(tree)])]
+    }
+    x = inner(t, ty)
+    read = match kind(t, ty) {
+        KInt => helper(w, t, "ReadInt", args(p), [])
+        KFloat => helper(w, t, "ReadFloat", args(p), [])
+        KDecimal => {
+            digits = helper(w, t, "ReadDecimal", args(p), [])
+            pair = ty_of(w, digits)
+            id = local(w, "digits", pair)
+            value = read_decimal(w, t, APart(id, 0, t_str()), ty)
+            kept = helper(
+                w, t, "ReadExact",
+                [ANode(value), AVar(p.at), APart(id, 1, t_int())],
+                [ty]
+            )
+            inline(w, id, digits, kept)
+        }
+        KBool => helper(w, t, "ReadBool", args(p), [])
+        KStr => helper(w, t, "ReadStr", args(p), [])
+        KArray => helper(w, t, "ReadArray", args(p), [x])
+        KOpt => helper(w, t, "ReadOptional", args(p), [x])
+        _ => helper(w, t, "ReadTree", args(p), [ty])
+    }
+    [stmt(w, SReturn, 0, [ANode(read)])]
+}
+
+# The start of reading an object: local `i`, the offset after `{{`, and
+# `seen`, the fields found so far.
+fn open(w: mut W, t: mut Types, p: At, out: mut [int]) -> (int, int) {
+    i = local_mut(w, "i", t_int())
+    start = helper(w, t, "ReadOpen", args(p), [])
+    out.push(stmt(w, SLet, i, [ANode(start)]))
+    seen = local_mut(w, "seen", t_int())
+    out.push(stmt(w, SLet, seen, [ANum(0)]))
+    (i, seen)
+}
+
+# One member's key: its local, and the statement reading it.
+fn read_key(w: mut W, t: mut Types, p: At, i: int) -> (int, int) {
+    ty = tuple_of(t, [t_int(), t_int(), t_int()])
+    key = local(w, "key", ty)
+    found = helper(w, t, "ReadKey", [AVar(p.s), AVar(i)], [])
+    (key, stmt(w, SLet, key, [ANode(found)]))
+}
+
+# A key no field has: the general path's to report.
+fn unknown_key(w: mut W, t: mut Types, key: int) -> int {
+    miss = helper(w, t, "ReadMiss", [APart(key, 2, t_int())], [])
+    stmt(w, SExpr, 0, [ANode(miss)])
+}
+
+# `then` when the key read is `name`, compared in place, and otherwise
+# `rest`.
+fn when_key(w: mut W, p: At, key: int, name: str, steps: [int], rest: int) -> int {
+    parts = [AVar(p.s), APart(key, 0, t_int()), APart(key, 1, t_int()), AText(name)]
+    cond = builtin_of(w, "Text(JsonKeyIs)", t_bool(), parts)
+    yes = block(w, steps)
+    no = block(w, [rest])
+    stmt(w, SIf, 0, [ANode(cond), ANode(yes), ANode(no)])
+}
+
+# The members, each read by `body`, up to the object's end.
+fn members(w: mut W, t: mut Types, p: At, i: int, body: [int]) -> int {
+    pair = tuple_of(t, [t_bool(), t_int()])
+    next = local(w, "next", pair)
+    mut steps = body
+    found = helper(w, t, "ReadNext", [AVar(p.s), AVar(i)], [])
+    steps.push(stmt(w, SLet, next, [ANode(found)]))
+    steps.push(stmt(w, SAssign, i, [APart(next, 1, t_int())]))
+    last = make(w, XNot, t_bool(), 0, [APart(next, 0, t_bool())])
+    leave = stmt(w, SBreak, 0, [])
+    leaving = block(w, [leave])
+    steps.push(stmt(w, SIf, 0, [ANode(last), ANode(leaving)]))
+    empty = helper(w, t, "ReadEmpty", [AVar(p.s), AVar(i)], [])
+    past = plus_one(w, i)
+    skip = stmt(w, SAssign, i, [ANode(past)])
+    forever = truth(w, true)
+    each = block(w, steps)
+    loop = stmt(w, SWhile, 0, [ANode(forever), ANode(each)])
+    matched = block(w, [skip])
+    rest = block(w, [loop])
+    stmt(w, SIf, 0, [ANode(empty), ANode(matched), ANode(rest)])
+}
+
+# A record read in one pass: each key compared in place with the fields'
+# keys, its value read by that field's reader, each field seen at most
+# once. An unknown key, a missing field or a failed `check` is a `Miss`,
+# so the general path reports it.
+fn direct_record(w: mut W, t: mut Types, ty: int, p: At) -> [int] {
+    id = t.nodes[ty].a
+    fs = fields(w, t, ty, 0)
+    mut out: [int] = []
+    (i, seen) = open(w, t, p, out)
+    # Each read field's value so far: `T?`, or the field's own type when
+    # it is optional already. A skipped field has none, -1.
+    mut slots: [int] = []
+    for k in 0..fs.count() {
+        (name, fty) = fs[k]
+        mut slot = -1
+        if let _ = key_of(w, id, 0, k, name) {
+            opt = if kind(t, fty) == KOpt then fty else opt_of(t, fty)
+            slot = local_mut(w, "f{k}", opt)
+            out.push(stmt(w, SLet, slot, [ANone(opt)]))
+        }
+        slots.push(slot)
+    }
+    (key, first) = read_key(w, t, p, i)
+    mut chain = unknown_key(w, t, key)
+    for n in 0..fs.count() {
+        k = fs.count() - 1 - n
+        (name, fty) = fs[k]
+        if let json_key = key_of(w, id, 0, k, name) {
+            slot = slots[k]
+            pair = tuple_of(t, [fty, t_int()])
+            got = local(w, "got{k}", pair)
+            deeper = plus_one(w, p.depth)
+            mark = helper(w, t, "ReadSeen", [AVar(seen), ANum(k)], [])
+            unread = (id, k) in w.d.unread
+            empty = if unread then zero(w, t, fty) else -1
+            mut matched = [stmt(w, SAssign, seen, [ANode(mark)])]
+            if empty >= 0 {
+                # Nothing reads this field: its value is checked as it
+                # would be read, and the field holds an empty value (ADR
+                # 0079).
+                want = opt_of(t, fty)
+                end = helper(
+                    w, t, "ReadSkip",
+                    [AVar(p.s), APart(key, 2, t_int()), ANode(deeper), ANone(want)],
+                    [fty]
+                )
+                matched.push(stmt(w, SAssign, i, [ANode(end)]))
+                stored = stored_as(w, slot, fty, empty)
+                matched.push(stmt(w, SAssign, slot, [ANode(stored)]))
+            } else {
+                value = helper(
+                    w, t, "ReadValue",
+                    [AVar(p.s), APart(key, 2, t_int()), ANode(deeper)],
+                    [fty]
+                )
+                matched.push(stmt(w, SLet, got, [ANode(value)]))
+                read = make(w, XField, fty, 0, [AVar(got)])
+                stored = stored_as(w, slot, fty, read)
+                matched.push(stmt(w, SAssign, slot, [ANode(stored)]))
+                matched.push(stmt(w, SAssign, i, [APart(got, 1, t_int())]))
+            }
+            chain = when_key(w, p, key, json_key, matched, chain)
+        }
+    }
+    out.push(members(w, t, p, i, [first, chain]))
+    # The record: a field not sent is its default, none when optional,
+    # and otherwise the general path's error.
+    mut values: [int] = []
+    for k in 0..fs.count() {
+        (_, fty) = fs[k]
+        slot = slots[k]
+        if slot >= 0 and kind(t, fty) == KOpt {
+            values.push(make(w, XLocal, fty, slot, []))
+            continue
+        }
+        other = default(w, t, ty, 0, k, fty)
+        if slot < 0 {
+            values.push(other)
+        } else if other >= 0 {
+            opt = w.locals[slot].ty
+            held = make(w, XLocal, opt, slot, [])
+            values.push(mk(w, XCatch, fty, -1, 0, [held, other]))
+        } else {
+            values.push(helper(w, t, "ReadNeed", [AVar(slot), AVar(p.at)], [fty]))
+        }
+    }
+    rec = local(w, "record", ty)
+    record = built(w, XRecord, ty, 0, values)
+    out.push(stmt(w, SLet, rec, [ANode(record)]))
+    mut result = make(w, XLocal, ty, rec, [])
+    check = check_of(w, t, ty)
+    if check >= 0 {
+        gives = w.d.sigs[check].ret
+        known = if refuses_text(t, gives) then "ReadChecked" else "ReadRefused"
+        reason = make(w, XCall, gives, check, [AVar(rec)])
+        result = helper(w, t, known, [AVar(rec), ANode(reason), AVar(p.at)], [ty])
+    }
+    gives = tuple_of(t, [ty, t_int()])
+    both = make(w, XTuple, gives, 0, [ANode(result), AVar(i)])
+    out.push(stmt(w, SReturn, 0, [ANode(both)]))
+    out
+}
+
+# `value`, of type `fty`, as local `slot` holds it.
+fn stored_as(w: mut W, slot: int, fty: int, value: int) -> int {
+    held = w.locals[slot].ty
+    if held == fty then value else mk(w, XSome, held, 0, 0, [value])
+}
+
+# The value an unread field holds after the direct path skips it (ADR
+# 0079): a type's empty value, or -1 for types it doesn't skip.
+fn zero(w: mut W, t: Types, ty: int) -> int = match kind(t, ty) {
+    KInt => mk(w, XInt, ty, 0, 0, [])
+    KFloat => zero_text(w, XFloat, ty, "0")
+    KDecimal => zero_text(w, XDecimal, ty, "0")
+    KBool => truth(w, false)
+    KStr => zero_text(w, XStr, ty, "")
+    KOpt => mk(w, XNone, ty, 0, 0, [])
+    KArray => mk(w, XArray, ty, 0, 0, [])
+    _ => -1
+}
+
+fn zero_text(w: mut W, k: HK, ty: int, s: str) -> int {
+    at = string(w, s)
+    mk(w, k, ty, at, 0, [])
+}
+
+# `read_skip`'s body for `ty`: the offset after the value at `at`,
+# checked as `read_value` reads it, without building it. Types
+# `read_value` reads as a tree, and records with a `check:`, are read and
+# dropped.
+export fn skip(w: mut W, t: mut Types, ty: int, p: At) -> [int] {
+    plain = kind(t, ty) == KRecord and not shown(w, t, ty)
+    if plain and check_of(w, t, ty) < 0 and fields(w, t, ty, 0).count() <= field_limit() {
+        return skip_record(w, t, ty, p)
+    }
+    value = if is_bytes(t, ty) then end_of(w, t, "ReadValue", p, [ty]) else skip_value(w, t, ty, p)
+    [stmt(w, SReturn, 0, [ANode(value)])]
+}
+
+fn skip_value(w: mut W, t: mut Types, ty: int, p: At) -> int {
+    x = inner(t, ty)
+    match kind(t, ty) {
+        KInt => end_of(w, t, "ReadInt", p, [])
+        KFloat => end_of(w, t, "ReadFloat", p, [])
+        KBool => end_of(w, t, "ReadBool", p, [])
+        KStr => helper(w, t, "SkipStr", args(p), [])
+        KOpt => skip_parts(w, t, "SkipOptional", p, x)
+        KArray => skip_parts(w, t, "SkipArray", p, x)
+        _ => end_of(w, t, "ReadValue", p, [ty])
+    }
+}
+
+fn end_of(w: mut W, t: mut Types, k: str, p: At, targs: [int]) -> int {
+    read = helper(w, t, k, args(p), targs)
+    mk(w, XField, t_int(), 1, 0, [read])
+}
+
+fn skip_parts(w: mut W, t: mut Types, k: str, p: At, x: int) -> int {
+    want = opt_of(t, x)
+    helper(w, t, k, [args(p), [ANone(want)]].flatten(), [x])
+}
+
+# A record checked in one pass as `direct_record` reads it: each key once,
+# each field's value skipped, every required field sent, and the defaults
+# of those not sent evaluated as reading would.
+fn skip_record(w: mut W, t: mut Types, ty: int, p: At) -> [int] {
+    id = t.nodes[ty].a
+    fs = fields(w, t, ty, 0)
+    mut out: [int] = []
+    (i, seen) = open(w, t, p, out)
+    (key, first) = read_key(w, t, p, i)
+    mut chain = unknown_key(w, t, key)
+    mut sent: [bool] = []
+    for k in 0..fs.count() {
+        mut read = false
+        if let _ = key_of(w, id, 0, k, fs[k].0) {
+            read = true
+        }
+        sent.push(read)
+    }
+    for n in 0..fs.count() {
+        k = fs.count() - 1 - n
+        (name, fty) = fs[k]
+        if let json_key = key_of(w, id, 0, k, name) {
+            deeper = plus_one(w, p.depth)
+            want = opt_of(t, fty)
+            mark = helper(w, t, "ReadSeen", [AVar(seen), ANum(k)], [])
+            end = helper(
+                w, t, "ReadSkip",
+                [AVar(p.s), APart(key, 2, t_int()), ANode(deeper), ANone(want)],
+                [fty]
+            )
+            marked = stmt(w, SAssign, seen, [ANode(mark)])
+            moved = stmt(w, SAssign, i, [ANode(end)])
+            chain = when_key(w, p, key, json_key, [marked, moved], chain)
+        }
+    }
+    out.push(members(w, t, p, i, [first, chain]))
+    # Required fields: sent, or the general path reports the missing one.
+    mut mask = 0
+    for k in 0..fs.count() {
+        if sent[k] and kind(t, fs[k].1) != KOpt and default_fn(w, id, 0, k) < 0 {
+            mask = mask | (1 << k)
+        }
+    }
+    if mask != 0 {
+        all = helper(w, t, "ReadAll", [AVar(seen), ANum(mask), AVar(p.at)], [])
+        out.push(stmt(w, SExpr, 0, [ANode(all)]))
+    }
+    # A default is evaluated when its field isn't sent, as reading does.
+    for k in 0..fs.count() {
+        (_, fty) = fs[k]
+        if kind(t, fty) == KOpt or default_fn(w, id, 0, k) < 0 {
+            continue
+        }
+        value = default(w, t, ty, 0, k, fty)
+        eval = stmt(w, SExpr, 0, [ANode(value)])
+        if sent[k] {
+            unseen = helper(w, t, "ReadUnseen", [AVar(seen), ANum(k)], [])
+            matched = block(w, [eval])
+            out.push(stmt(w, SIf, 0, [ANode(unseen), ANode(matched)]))
+        } else {
+            out.push(eval)
+        }
+    }
+    out.push(stmt(w, SReturn, 0, [AVar(i)]))
+    out
+}

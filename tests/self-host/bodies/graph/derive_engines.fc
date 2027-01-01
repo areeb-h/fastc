@@ -1,0 +1,17 @@
+# Two engines, each with its own functions for a row's columns (ADR 0083).
+import std.postgres
+import std.sqlite
+import std.sql.{trusted}
+
+type Row(n: int, name: str?)
+
+fn rows(far: postgres.Db) -> int fails {
+    lite = sqlite.open(":memory:")?
+    here: [Row] = sqlite.all(lite, trusted("SELECT 1", "a constant"))?
+    there: [Row] = postgres.all(far, trusted("SELECT 1", "a constant"))?
+    here.count() + there.count()
+}
+
+fn main() {
+    print(1)
+}

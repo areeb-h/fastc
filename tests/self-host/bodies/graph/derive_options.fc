@@ -1,0 +1,21 @@
+# What std.process is told of an options record (ADR 0099).
+import std.process
+
+type Level = Low | High
+
+type Options(
+    fee: decimal[6, 2], verbose: bool, tags: [str], maybe: int?, port: int = 8080, name: str = "app", rate: float = 0.5, on: bool = true,
+    limits: [int] = [
+        1, 2
+    ], raw: [byte] = [], level: Level = Low, levels: [Level] = [], kept: int = 1, id: byte = 3
+)
+    json(skip: [kept], rename: [name: "app-name"])
+
+type Plain(out: str?, port: int = 1)
+
+fn main() {
+    o: Options = process.options_from(["app"]) catch return
+    print(o.port, process.usage[Options]("app"))
+    p: Plain = process.options_from(["app"]) catch return
+    print(p.port)
+}

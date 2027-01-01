@@ -6,9 +6,8 @@
 # Checking a call of a generic function reserves a number for its copy
 # (`Bodies.instances`). `build` makes each copy a compiled function
 # reaches, its types put in for the type parameters, and `concrete_types`
-# then gives each generic type's use a type of its own. std.json's
-# conversions, whose bodies derive.rs writes, are copied as they are
-# declared.
+# then gives each generic type's use a type of its own. The bodies of
+# std.json's conversions and the others the compiler writes are derive.fc's.
 
 import check.types.{Types, TK, kind, kid, kids, name, intern, user_of, param_of, needs_drop, parts_upto, subst, t_float, t_unit, t_error}
 import check.interfaces.{op_iface}
@@ -16,6 +15,9 @@ import check.slot_count.{value_too_large, value_too_large_message, value_too_lar
 import check.slot_forms.{slot_memo}
 import check.state.{C, Case, HType, Impl, Member, TypeDef, FnDef, err}
 import check.hir.{Bodies, HFn, HK, HN, UnitCall}
+import check.derive_nodes.{Derive, W, derive_of}
+import check.derive.{body, has_viewer}
+import check.unread.{no_reads, read_by}
 
 # types.rs's `TYPE_PARTS_LIMIT` and `PROGRAM_TYPE_PARTS`, and the most
 # copies of functions and of types a program may need.
@@ -216,6 +218,46 @@ fn copy_of(p: mut Program, t: mut Types, from: Fun, args: [int], n: int) -> Fun 
     )
 }
 
+# Copy `copy` of function `d` for `args`, with the body the compiler
+# writes when it writes one: what it calls is reserved in the order it
+# was written.
+fn written(p: mut Program, t: mut Types, v: Derive, d: int, args: [int], copy: Fun) -> Fun {
+    known = if v.on then v.names.get(d) catch "" else ""
+    if known == "" {
+        return copy
+    }
+    params = copy.f.params
+    mut w = W(
+        d: v,
+        locals: copy.f.locals,
+        nodes: [],
+        kids: [],
+        strs: [],
+        node0: p.h.nodes.count(),
+        kid0: p.h.kids.count(),
+        str0: p.h.strs.count(),
+        calls: [],
+        viewer: if has_viewer(known) then params[params.count() - 1] else -1,
+        module: if known == "Generate" then -1 else v.fn_modules[d],
+        line: copy.f.line
+    )
+    made = body(w, t, known, args, params)
+    if made < 0 {
+        return copy
+    }
+    mut targets: [int] = []
+    for (f, targs) in w.calls {
+        targets.push(reserve(p, f, -1, targs))
+    }
+    for n in w.nodes {
+        called = n.kind == XCall and n.a < 0
+        p.h.nodes.push(if called then n with (a: targets[-2 - n.a]) else n)
+    }
+    p.h.kids.append(w.kids)
+    p.h.strs.append(w.strs)
+    copy with (f: copy.f with (locals: w.locals, body: made))
+}
+
 # Whether type `id` holds `part` inside it, not as itself.
 fn holds(
     t: Types,
@@ -223,33 +265,29 @@ fn holds(
     part: int
 ) -> bool = kids(t, id).any(x => x == part or holds(t, x, part))
 
+# The copies being made: `built` is those made, `copies` how many each
+# function has, `work` the functions whose calls are still to be followed,
+# and `left` the parts the copies' values may still have.
+type Building(built: {int: bool}, copies: {int: int}, work: [int], left: int)
+
 # Why the copies weren't built (generic.rs's `Refused`): function `of`'s
 # never end, or their types are too large.
 type Refused(of: int, endless: bool)
 
 # generic.rs's `build_copies`: makes each copy a compiled function calls,
 # and what those call in turn, last found first.
-fn build_copies(p: mut Program, t: mut Types, templates: [bool], parts_seen: int) fails Refused {
+fn build_copies(p: mut Program, t: mut Types, v: Derive, k: mut Building) fails Refused {
     base = p.h.base
-    mut left = (program_type_parts() - parts_seen).max(0)
-    mut work: [int] = []
-    for i in 0..base {
-        if not templates[i] {
-            work.push(i)
-        }
-    }
-    mut built: {int: bool} = {}
-    mut copies: {int: int} = {}
-    while work.count() > 0 {
-        i = work.pop()
+    while k.work.count() > 0 {
+        i = k.work.pop()
         for id in copies_called(p.h, p.fns[i].f.body) {
             (d, method, args) = p.h.instances[id - base]
-            if id in built or method >= 0 {
+            if id in k.built or method >= 0 {
                 continue
             }
-            built[id] = true
-            n = (copies.get(d) catch 0) + 1
-            copies[d] = n
+            k.built[id] = true
+            n = (k.copies.get(d) catch 0) + 1
+            k.copies[d] = n
             if p.h.instances.count() > copy_budget() {
                 fail Refused(of: d, endless: true)
             }
@@ -258,16 +296,16 @@ fn build_copies(p: mut Program, t: mut Types, templates: [bool], parts_seen: int
             # before the copy is made.
             mut parts = 0
             mut sizes: {int: int} = {}
-            for v in values(p.h, from.f.body) {
-                ty = p.h.nodes[v].ty
-                size = sizes.get(ty) catch parts_with(t, ty, args, left)
+            for e in values(p.h, from.f.body) {
+                ty = p.h.nodes[e].ty
+                size = sizes.get(ty) catch parts_with(t, ty, args, k.left)
                 sizes[ty] = size
                 parts += size
-                if parts > left {
+                if parts > k.left {
                     break
                 }
             }
-            if parts > left {
+            if parts > k.left {
                 # Types that grow from the earlier copies' are a copy that
                 # needs a new type each time.
                 mut earlier = 0
@@ -280,15 +318,86 @@ fn build_copies(p: mut Program, t: mut Types, templates: [bool], parts_seen: int
                 }
                 fail Refused(of: d, endless: earlier >= 2)
             }
-            left -= parts
-            made = copy_of(p, t, from, args, n)
+            k.left -= parts
+            copy = copy_of(p, t, from, args, n)
+            made = written(p, t, v, d, args, copy)
             while p.fns.count() <= id {
                 p.fns.push(no_function(""))
             }
             p.fns[id] = made
-            work.push(id)
+            k.work.push(id)
         }
     }
+}
+
+# The record fields nothing compiled reads (generic.rs's `unread_fields`):
+# functions that are only copied don't count.
+fn unread_fields(p: Program, t: mut Types, templates: [bool], k: Building) -> {(int, int): bool} {
+    mut r = no_reads(p.types)
+    for i in 0..p.fns.count() {
+        compiled = if i < p.h.base then not templates[i] else i in k.built
+        if compiled {
+            read_by(r, p.h, t, p.fns[i].f, p.fns[i].errs)
+        }
+    }
+    mut out: {(int, int): bool} = {}
+    for id in 0..p.types.count() {
+        ty = p.types[id]
+        if ty.sum or ty.template or ty.variants.count() == 0 {
+            continue
+        }
+        for i in 0..ty.variants[0].fields.count() {
+            if not ((id, i) in r.read) {
+                out[(id, i)] = true
+            }
+        }
+    }
+    out
+}
+
+# Every copy the program needs. With each built, the fields nothing reads
+# are known: the direct readers of records holding some are written again
+# to check those fields without building them (ADR 0079), and what they
+# call is built.
+fn all_copies(
+    p: mut Program,
+    t: mut Types,
+    v: Derive,
+    templates: [bool],
+    parts_seen: int
+) fails Refused {
+    left = (program_type_parts() - parts_seen).max(0)
+    mut k = Building(built: {}, copies: {}, work: [], left: left)
+    for i in 0..p.h.base {
+        if not templates[i] {
+            k.work.push(i)
+        }
+    }
+    build_copies(p, t, v, k)?
+    if not v.on {
+        return
+    }
+    unread = unread_fields(p, t, templates, k)
+    mut records: {int: bool} = {}
+    for ((id, _), _) in unread {
+        records[id] = true
+    }
+    again = v with (unread: unread)
+    for i in 0..p.h.instances.count() {
+        (d, method, args) = p.h.instances[i]
+        id = p.h.base + i
+        if method >= 0 or not (id in k.built) or (v.names.get(d) catch "") != "ReadValue" {
+            continue
+        }
+        if kind(t, args[0]) == KRecord and t.nodes[args[0]].a in records {
+            from = p.fns[d]
+            copy = copy_of(p, t, from, args, 0)
+            made = written(p, t, again, d, args, copy)
+            p.fns[id] = made with (name: p.fns[id].name)
+            k.work.push(id)
+        }
+    }
+    build_copies(p, t, again, k)?
 }
 
 # Where type `id` keeps nothing, "an array" for `[()]`, or "" (unit_args.rs's
@@ -566,7 +675,8 @@ fn program_of(c: C, h: Bodies, fns: [FnDef]) -> Program {
 export fn build(c: mut C, h: Bodies, t: mut Types, fns: [FnDef], first: int) -> Program? {
     templates = h.sigs.map(s => s.generics.count() > 0)
     mut p = program_of(c, h, fns)
-    build_copies(p, t, templates, h.parts_seen) catch e {
+    v = derive_of(c, h.sigs, fns)
+    all_copies(p, t, v, templates, h.parts_seen) catch e {
         f = fns[e.of]
         c.module = f.module
         if e.endless {

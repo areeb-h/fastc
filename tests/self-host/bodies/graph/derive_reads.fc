@@ -1,0 +1,98 @@
+# Which fields a program reads (ADR 0079): each record below is decoded
+# and its second field used in one way, so what its direct reader builds
+# tells which uses count.
+import std.json.{decode, JsonError}
+import std.log
+
+type ByName(a: int, b: int)
+
+type ByPlace(a: int, b: int)
+
+type ByPush(a: int, b: [int])
+
+type ByPattern(a: int, b: int)
+
+type ByText(a: int, b: int)
+
+type ByLog(a: int, b: int)
+
+type Equal(a: int, b: int)
+
+type Key(a: int, b: int)
+
+type ByCopy(a: int, b: int)
+
+type ByCount(a: int, b: int)
+
+type Sorted(a: int, b: int)
+
+type SortKey(a: int, b: int)
+
+type Inner(a: int, b: int)
+
+type Outer(inner: Inner, other: Inner, c: int)
+
+type Given(a: int, b: int)
+
+type Broken = Bad(why: Given)
+
+type InTuple(a: int, b: int)
+
+type InMap(a: int, b: int)
+
+type Optional(a: int, b: int)
+
+fn read[T: Decode]() -> T fails JsonError = decode("")?
+
+fn key(s: SortKey) -> (int, int) = (s.a, 1)
+
+fn keep(_held: {Key: int}) {}
+
+fn broken() fails Broken {
+    g: Given = read() catch return
+    fail Bad(g)
+}
+
+fn main() fails {
+    by_name: ByName = read()?
+    print(by_name.b)
+    mut place: ByPlace = read()?
+    place.b = 3
+    mut push: ByPush = read()?
+    push.b.push(3)
+    pattern: ByPattern = read()?
+    match pattern {
+        ByPattern(_, b) => print(b)
+    }
+    text: ByText = read()?
+    print("{text}")
+    logged: ByLog = read()?
+    log.info("read {logged}")
+    one: Equal = read()?
+    two: Equal = read()?
+    print(one == two)
+    k: Key = read()?
+    keep({k: 1})
+    copied: ByCopy = read()?
+    print([copied].take(1).count())
+    counted: ByCount = read()?
+    print([counted].count())
+    mut sorted: [(int, int)] = read()?
+    sorted.sort()
+    ordered: [Sorted] = read()?
+    print(ordered.contains(Sorted(1, 2)))
+    keyed: [SortKey] = read()?
+    print(keyed.sort_by(key).count())
+    mut outer: Outer = read()?
+    outer.inner.b += 1
+    print(outer.c)
+    mut pairs: [(int, InTuple)] = read()?
+    pairs[0].1.b = 2
+    mut named: {str: InMap} = read()?
+    named["x"].b = 2
+    maybe: Optional? = read()?
+    if let m = maybe {
+        print(m.b)
+    }
+    broken()?
+}

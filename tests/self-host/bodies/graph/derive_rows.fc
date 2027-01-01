@@ -1,0 +1,21 @@
+# A query's rows (ADR 0083): each column type, as a record and alone.
+import std.sqlite.{open, all, maybe, one}
+import std.sql.{trusted}
+import std.uuid.{Uuid}
+
+type Row(
+    n: int, x: float, yes: bool, s: str, raw: [byte], id: Uuid, a: i8, b: i16, c: i32, d: byte, e: u16, f: u32, g: u64,
+    maybe: int?, other: Uuid?
+)
+
+type Held[T](value: T)
+
+fn main() fails {
+    db = open(":memory:")?
+    rows: [Row] = all(db, trusted("SELECT 1", "a constant"))?
+    print(rows.count())
+    n: int = one(db, trusted("SELECT 1", "a constant"))?
+    id: Uuid? = maybe(db, trusted("SELECT 1", "a constant"))?
+    held: [Held[byte]] = all(db, trusted("SELECT 1", "a constant"))?
+    print(n, id, held.count())
+}

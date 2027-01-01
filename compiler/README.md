@@ -13,7 +13,8 @@ This package contains the Fastc-in-Fastc port of the compiler components, organi
   - Core types & registry: `types.fc`, `number.fc`, `known.fc`, `slice.fc`
   - Declaration checking (acyclic layers): `slot_forms.fc` → `state.fc` → `sealed.fc` / `interfaces.fc` / `externs.fc` / `clauses.fc` → `resolve.fc` → `slot_count.fc` → `slots.fc` → `decls.fc`
   - Body checking (acyclic layers): `hir.fc` → `construct.fc` / `decimals.fc` / `viewers.fc` / `log_checks.fc` → `patterns.fc` → `flow.fc` / `unpack.fc` / `usefulness.fc` → `lambdas.fc` / `tuple_assign.fc` → `calls.fc` → `methods_info.fc` → `route_guards.fc` / `routes.fc` → `bodies.fc` (mutually recursive expression/statement core)
-  - Whole-program passes: `constant.fc`, `graph.fc`, `generic.fc`, `route_clash.fc`, `frame_graph.fc`
+  - Conversions the compiler writes: `derive_nodes.fc` → `derive_encode.fc` / `derive_decode.fc` → `derive_direct.fc` → `derive.fc`
+  - Whole-program passes: `constant.fc`, `graph.fc`, `unread.fc`, `generic.fc`, `route_clash.fc`, `frame_graph.fc`
 - `drivers/` — Differential-testing CLI drivers (`*_dump.fc`, `parse_sexp.fc`, `io.fc`) invoked by `scripts/self-host-*.sh`.
 - `bench/` — Standalone lexer and parser timing harnesses (`lex_bench.fc`, `parse_bench.fc`).
 
