@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 #[path = "std_http/files.rs"]
 mod files;
+#[path = "std_http/guarded.rs"]
+mod guarded;
 
 const APP: &str = r#"import std.http.{Request, Response, header, text, serve}
 import std.net.{listen}

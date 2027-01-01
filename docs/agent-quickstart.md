@@ -472,7 +472,7 @@ query), and a missing one is 401. A `Bearer`'s `token` and a `Cookie`'s `value` 
 `Forbidden(reason: …)`, std.http) from a guard or handler is answered where it's raised, 401 with
 `WWW-Authenticate` or 403, so tables and `errors` don't list it. `routes.allow(v => v.admin)` answers
 403 when the rule fails. `sealed` after a type's fields (ADR 0062) lets only its own module build
-one, so a handler taking a `Viewer` knows this module's guard made it. `openapi` lists each guarded route's `security` and scheme. Guarded answers get
+one, so a handler taking a `Viewer` knows this module's guard made it. `openapi` lists each guarded route's `security` and scheme. Every answer of a guarded route, `errors`' and the server's own too, gets
 `Cache-Control: no-store` and `Vary` unless the handler set them, and `serve` refuses to start if a
 cookie-guarded `POST`, `PUT`, `PATCH` or `DELETE` route isn't under `same_origin()`.
 

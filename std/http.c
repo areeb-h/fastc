@@ -803,9 +803,31 @@ static inline __attribute__((unused)) int fastc_http_errno(void) {
 static volatile sig_atomic_t fastc_http_panic_fd __attribute__((unused)) = -1;
 static volatile sig_atomic_t fastc_http_panic_head __attribute__((unused));
 
+/* What the answer to the request being answered varies on: "" until a
+ * guarded route was chosen for it, "-" when that names no header (ADR
+ * 0061 section 6). std.http's loop sets it before each step of a request,
+ * so it is always that request's. Names that don't fit are "*", any. */
+static char fastc_http_varied[512] __attribute__((unused));
+
+static inline __attribute__((unused)) void fastc_http_vary_on(const char *names) {
+    size_t n = strlen(names);
+    if (n >= sizeof fastc_http_varied) {
+        names = "*";
+        n = 1;
+    }
+    memcpy(fastc_http_varied, names, n + 1);
+    __atomic_signal_fence(__ATOMIC_SEQ_CST); /* fastc_http_on_panic reads it */
+}
+
+static inline __attribute__((unused)) const char *fastc_http_varies(void) {
+    return fastc_http_varied;
+}
+
 static __attribute__((unused)) void fastc_http_on_panic(void) {
-    static const char answer[] = "HTTP/1.1 500 Internal Server Error\r\ncontent-type: text/plain; charset=utf-8\r\n"
-                                 "content-length: 26\r\nconnection: close\r\n\r\n500 Internal Server Error\n";
+    static const char start[] = "HTTP/1.1 500 Internal Server Error\r\ncontent-type: text/plain; charset=utf-8\r\n";
+    static const char unstored[] = "cache-control: no-store\r\n", vary[] = "vary: ", line[] = "\r\n";
+    static const char end[] = "content-length: 26\r\nconnection: close\r\n\r\n500 Internal Server Error\n";
+    static char answer[sizeof start + sizeof unstored + sizeof vary + sizeof fastc_http_varied + sizeof line + sizeof end];
     static char sink[4096];
     int fd = fastc_http_panic_fd, saved = errno;
     fastc_http_panic_fd = -1;
@@ -815,8 +837,21 @@ static __attribute__((unused)) void fastc_http_on_panic(void) {
 #else
     int flags = MSG_DONTWAIT; /* macOS: the socket has SO_NOSIGPIPE */
 #endif
+    const struct { const char *text; size_t n; } parts[] = {
+        {start, sizeof start - 1},
+        {unstored, fastc_http_varied[0] ? sizeof unstored - 1 : 0},
+        {vary, fastc_http_varied[0] && fastc_http_varied[0] != '-' ? sizeof vary - 1 : 0},
+        {fastc_http_varied, strlen(fastc_http_varied)},
+        {line, sizeof line - 1},
+        {end, sizeof end - 1 - (fastc_http_panic_head ? 26 : 0)}, /* a HEAD answer has no body */
+    };
+    size_t n = 0;
+    for (size_t i = 0; i < sizeof parts / sizeof parts[0]; i++) {
+        if ((i == 3 || i == 4) && !parts[2].n) continue;
+        memcpy(answer + n, parts[i].text, parts[i].n);
+        n += parts[i].n;
+    }
     const char *p = answer;
-    size_t n = sizeof answer - 1 - (fastc_http_panic_head ? 26 : 0); /* a HEAD answer has no body */
     while (n) {
         ssize_t w = send(fd, p, n, flags);
         if (w > 0) {
