@@ -431,7 +431,8 @@ static inline __attribute__((unused)) void fastc_http_append_int(int64_t v) {
     fastc_http_append(digits + sizeof digits - n, n);
 }
 
-/* Starts a head: the status line, with `body` bytes and `close` saved
+/* Starts a head: the status line, with `body` bytes, -1 for an answer
+ * that says no length, and `close` saved
  * for the lines `fastc_http_head_end` adds. */
 static inline __attribute__((unused)) void fastc_http_begin(int status, const char *reason, int64_t body, bool close) {
     fastc_http_head.len = 0;
@@ -460,7 +461,7 @@ static inline __attribute__((unused)) int64_t fastc_http_max_connections(void) {
  * request), or it has both a file and a body. The header's value is not
  * written: it may be the client's. */
 static inline __attribute__((unused)) void fastc_http_unsendable(void) {
-    static const char line[] = "std.http: a response can't be sent (a control character in a header, a header name the server writes itself such as content-length or connection, a cookie whose name or text a Set-Cookie line can't hold, or both a file and a body), so the answer is 500\n";
+    static const char line[] = "std.http: a response can't be sent (a control character in a header, a header name the server writes itself such as content-length or connection, a cookie whose name or text a Set-Cookie line can't hold, a status that isn't 200 to 999, or both a file and a body), so the answer is 500\n";
     ssize_t ignored = write(2, line, sizeof line - 1);
     (void)ignored;
 }
@@ -494,7 +495,7 @@ static inline __attribute__((unused)) bool fastc_http_header(const char *name, c
     return true;
 }
 
-/* Ends the head with Content-Length, Date and a Connection header when
+/* Ends the head with Content-Length, unless it says none, Date and a Connection header when
  * one is needed, and gives its size: `close` when the connection ends,
  * and `keep-alive` when an HTTP/1.0 request's connection doesn't, since
  * such a client otherwise waits for the close (RFC 9112, section 9.3). The date is formatted once a second. */
@@ -506,9 +507,12 @@ static inline __attribute__((unused)) int64_t fastc_http_head_end(void) {
         fastc_http_date(date, sizeof date);
         date_at = now;
     }
-    fastc_http_append("content-length: ", 16);
-    fastc_http_append_int(fastc_http_head.body);
-    fastc_http_append("\r\ndate: ", 8);
+    if (fastc_http_head.body >= 0) {
+        fastc_http_append("content-length: ", 16);
+        fastc_http_append_int(fastc_http_head.body);
+        fastc_http_append("\r\n", 2);
+    }
+    fastc_http_append("date: ", 6);
     fastc_http_append(date, sizeof date);
     fastc_http_append("\r\n", 2);
     if (fastc_http_head.close) fastc_http_append("connection: close\r\n", 19);
