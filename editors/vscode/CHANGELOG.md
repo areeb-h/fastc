@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.19.3 (with Fastc 0.3.4)
+
+- Packaged with Fastc 0.3.4, a security release. The extension itself is
+  unchanged.
+
 ## 0.19.2 (with Fastc 0.3.3)
 
 - Packaged with Fastc 0.3.3, a security release. The extension itself is

@@ -1,0 +1,164 @@
+# Every answer of a guarded route depends on who asks (ADR 0061 section
+# 6), whoever makes it: the handler, the program's `errors`, a guard, or
+# std.http.
+import std.http.{Request, Response, Route, Bearer, Cookie, Header, AuthError, get, post, handle, json, text, file, redirect, header, etag, cors, mount, problem, through}
+
+type User(id: int)
+type App(name: str)
+type Item(name: str)
+
+type Oops = Missing | Upstream | Cached | Varied
+
+fn by_cookie(
+    db: str,
+    session: Cookie
+) -> User fails AuthError | Oops = match session.value.reveal() {
+    "gone" => fail Missing
+    "no" => fail Unauthorized
+    _ => User(id: 1)
+}
+
+fn by_token(
+    db: str,
+    token: Bearer
+) -> User fails AuthError = User(id: token.token.reveal().to_int() catch fail Unauthorized)
+
+fn by_key(db: str, x_api_key: Header) -> User fails AuthError = match x_api_key.value {
+    "k" => User(id: 3)
+    _ => fail Forbidden(reason: "no such key")
+}
+
+fn by_either(db: str, session: Cookie?, token: Bearer?) -> User fails AuthError = User(id: 4)
+
+fn by_request(db: str, r: Request) -> User fails Oops = match r.query {
+    "gone" => fail Missing
+    _ => User(id: 5)
+}
+
+fn by_app(db: str, token: Bearer) -> App fails AuthError = App(name: "app")
+
+fn known(a: App, session: Cookie) -> User fails AuthError = User(id: 6)
+
+fn show(u: User, id: int) -> Response fails Oops = match id {
+    1 => text(200, "one")
+    2 => fail Missing
+    3 => fail Upstream
+    4 => fail Cached
+    5 => fail Varied
+    6 => text(200, "six").etag("v6")
+    7 => text(200, "seven").etag("v7")
+        .header("cache-control", "private, max-age=60")
+        .header("vary", "accept")
+    8 => file("tests/golden/none_such")
+    9 => redirect("//elsewhere")
+    10 => Response(status: 200, headers: [("accept-ranges", "bytes")], body: "0123456789".bytes())
+    _ => text(204, "")
+}
+
+fn add(u: User, input: Item) -> Response = text(201, input.name)
+
+fn items() -> [Route[User, Oops]] = [get("/items/{id}", show), post("/items", add)]
+
+fn nine(u: User) -> bool = u.id == 9
+
+fn open(db: str, id: int) -> Response fails Oops = match id {
+    1 => text(200, "open")
+    _ => fail Missing
+}
+
+fn errors(e: Oops) -> Response = match e {
+    Missing => problem(404, "No such item")
+    Upstream => text(502, "upstream")
+    Cached => text(404, "kept").header("cache-control", "private, max-age=5")
+    Varied => text(404, "varied").header("vary", "accept-language")
+}
+
+fn table() -> [Route[str, Oops]] = [
+    items().through(by_cookie),
+    items().through(by_token).mount("/token"),
+    items().through(by_key).mount("/key"),
+    items().through(by_either).mount("/either"),
+    through(items(), (s: str, r: Request) => by_request(s, r)?).mount("/value"),
+    items().through(known).through(by_app).mount("/both"),
+    items().through(by_cookie).cors(["https://a.example"], credentials: true).mount("/cors"),
+    items().allow(nine).through(by_cookie).mount("/admin"),
+    rebuilt(items().through(by_cookie)).mount("/rebuilt"),
+    rebuilt(items().through(known).through(by_app)).mount("/rebuilt/both"),
+    rebuilt(through(items(), (s: str, r: Request) => by_request(s, r)?)).mount("/rebuilt/value"),
+    [get("/open/{id}", open)]
+].flatten()
+
+# Routes built anew from another's fields, as one renaming them might.
+fn rebuilt(routes: [Route[str, Oops]]) -> [Route[str, Oops]] = routes.map(r => Route(
+    method: r.method,
+    segments: r.segments,
+    specs: r.specs,
+    run: r.run,
+    security: r.security
+))
+
+fn direct(name: str, routes: [Route[str, Oops]], sent: [(str, str)], id: str) {
+    r = Request(method: "GET", path: "/items/{id}", query: "", headers: sent, body: [])
+    res = routes[0].run("db", r, [id]) catch _ => text(0, "failed")
+    print(name, res.status, res.headers.filter(h => h.0 == "cache-control" or h.0 == "vary"))
+}
+
+fn ask(method: str, path: str, sent: [(str, str)], query: str = "", body: str = "") {
+    r = Request(method:, path:, query:, headers: sent, body: body.bytes())
+    res = handle(table(), "db", errors, r)
+    caching = res.headers.filter(h => h.0 == "cache-control" or h.0 == "vary")
+    print("{method} {path}", res.status, caching)
+}
+
+fn main() {
+    session = ("cookie", "session=1")
+    for id in 1..11 {
+        ask("GET", "/items/{id}", [session])
+    }
+    print("-- refused before the handler")
+    ask("GET", "/items/1", [])
+    ask("GET", "/items/1", [("cookie", "session=no")])
+    ask("GET", "/items/1", [("cookie", "session=gone")])
+    ask("GET", "/items/x", [session])
+    ask("GET", "/items/%2e%2e", [session])
+    ask("POST", "/items", [session], body: "{{}}")
+    ask("POST", "/items", [session, ("content-type", "application/json")], body: "{{")
+    ask("GET", "/admin/items/1", [session])
+    print("-- made smaller")
+    ask("HEAD", "/items/2", [session])
+    ask("GET", "/items/6", [session, ("if-none-match", "\"v6\"")])
+    ask("GET", "/items/7", [session, ("if-none-match", "\"v7\"")])
+    ask("GET", "/items/10", [session, ("range", "bytes=1-2")])
+    ask("GET", "/items/10", [session, ("range", "bytes=50-60")])
+    print("-- other credentials")
+    ask("GET", "/token/items/3", [("authorization", "Bearer 1")])
+    ask("GET", "/key/items/2", [("x-api-key", "k")])
+    ask("GET", "/key/items/2", [("x-api-key", "z")])
+    ask("GET", "/either/items/2", [])
+    ask("GET", "/value/items/1", [], query: "gone")
+    ask("GET", "/value/items/3", [])
+    ask("GET", "/both/items/1", [("authorization", "Bearer 1"), session])
+    ask("GET", "/both/items/2", [("authorization", "Bearer 1"), session])
+    ask("GET", "/cors/items/2", [session, ("origin", "https://a.example")])
+    print("-- built anew, and called directly")
+    ask("GET", "/rebuilt/items/1", [session])
+    ask("GET", "/rebuilt/items/2", [session])
+    ask("GET", "/rebuilt/items/x", [session])
+    ask("GET", "/rebuilt/both/items/3", [("authorization", "Bearer 1"), session])
+    ask("GET", "/rebuilt/value/items/1", [])
+    direct("cookie", items().through(by_cookie), [session], "1")
+    direct(
+        "both",
+        items().through(known).through(by_app),
+        [("authorization", "Bearer 1"), session],
+        "1"
+    )
+    direct("value", through(items(), (s: str, r: Request) => by_request(s, r)?), [], "1")
+    direct("mapped", items().through(by_cookie), [session], "2")
+    print("-- no guard")
+    ask("GET", "/open/1", [])
+    ask("GET", "/open/2", [])
+    ask("GET", "/open/x", [])
+    ask("GET", "/nowhere", [])
+    ask("DELETE", "/items", [])
+}

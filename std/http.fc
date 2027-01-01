@@ -20,6 +20,8 @@ extern "time.h" {
     fn fastc_net_last_accepted() -> c_int
     fn fastc_http_panic_arm(fd: c_int, head: bool)
     fn fastc_http_panic_disarm()
+    fn fastc_http_vary_on(names: cstr)
+    fn fastc_http_varies() -> cstr
     fn fastc_log_request_begin(traceparent: cstr)
     fn fastc_log_request_route(route: cstr)
     fn fastc_log_request_id() -> cstr
@@ -143,7 +145,7 @@ fn held_by(data: [byte], root: int) -> int = if root > data.count() then root el
 # `head_only`, its headers and the lines the server adds. A body sent
 # from a file isn't held.
 fn wire_size(res: Response, head_only: bool) -> int {
-    mut size = 256 + if head_only then 0 else res.body.count()
+    mut size = 256 + if head_only or bodiless(res.status) then 0 else res.body.count()
     for (name, value) in res.headers {
         size += name.byte_count() + value.byte_count() + 4
     }
@@ -180,9 +182,32 @@ fn rest(data: [byte], from: int, root: int) -> ([byte], int) {
     (data[from..], whole)
 }
 
-# The length of `res`'s body: its file part's for an answer sent from a
-# file.
+# Statuses whose answer has no body, whatever the response holds: 204 and
+# 304 end with their head, and 205 says that its body is empty (RFC 9110,
+# sections 15.3.5, 15.3.6 and 15.4.5).
+fn bodiless(status: int) -> bool = status == 204 or status == 205 or status == 304
+
+# Whether an answer can have `status`: those under 200 come before the
+# answer, and only the server sends them.
+fn final_status(status: int) -> bool = status >= 200 and status <= 999
+
+# Whether the request at the front of `data`, refused before it was read
+# whole, is a `HEAD`, whose answer has no body.
+fn asks_head(data: [byte]) -> bool {
+    mut at = 0
+    while at < data.count() and (data[at] == '\r' or data[at] == '\n') {
+        at += 1
+    }
+    head = "HEAD ".bytes()
+    data.count() >= at + head.count() and data[at..at + head.count()] == head
+}
+
+# The length of `res`'s body as it is sent: its file part's for an answer
+# sent from a file.
 fn body_size(res: Response) -> int {
+    if bodiless(res.status) {
+        return 0
+    }
     if let f = res.file {
         return f.length
     }
@@ -435,13 +460,13 @@ fn reason(status: int) -> str = fastc_http_reason(status.to(i32)).to_str() catch
 # The bytes of `res`, the body left out for HEAD, and the file part to
 # send after them when its body is sent from a file.
 fn wire(res: Response, head_only: bool, close: bool) -> ([byte], FileBody?) {
-    if res.status < 100 or res.status > 999 {
-        panic("an HTTP status is 100 to 999, not {res.status}")
-    }
-    if present(res.file) and res.body.count() > 0 {
+    if not final_status(res.status) or present(res.file) and res.body.count() > 0 {
         return wire(unsendable(), head_only, close)
     }
-    fastc_http_begin(res.status.to(i32), reason(res.status), body_size(res), close)
+    # 204 has no content-length, and 304's would be that of the answer it
+    # stands for, which isn't known (RFC 9110, section 8.6).
+    length = if res.status == 204 or res.status == 304 then -1 else body_size(res)
+    fastc_http_begin(res.status.to(i32), reason(res.status), length, close)
     for (name, value) in res.headers {
         if name.contains("\0") or value.contains("\0") or not fastc_http_header(name, value) {
             # A value from the request (a redirect target, an echoed name)
@@ -451,7 +476,7 @@ fn wire(res: Response, head_only: bool, close: bool) -> ([byte], FileBody?) {
         }
     }
     size = fastc_http_head_end()
-    body = if head_only then 0 else res.body.count()
+    body = if head_only or bodiless(res.status) then 0 else res.body.count()
     mut out: [byte] = [0].repeat(size + body)
     fastc_http_take_response(out, res.body)
     (out, if head_only or body_size(res) == 0 then none else res.file)
@@ -475,7 +500,7 @@ fn queued(c: Client, res: Response, head_only: bool, close: bool, spare: bool) -
             }
         }
         return c with (
-            output: joined_all(c.output, wire_bytes(busy(), head_only, close)),
+            output: joined_all(c.output, wire_bytes(in_place(busy()), head_only, close)),
             output_root: 0
         )
     }
@@ -488,11 +513,12 @@ fn queued(c: Client, res: Response, head_only: bool, close: bool, spare: bool) -
 # line is written by the C shim.
 fn unsendable() -> Response {
     fastc_http_unsendable()
-    Response(
+    plain = Response(
         status: 500,
         headers: [("content-type", "text/plain; charset=utf-8")],
         body: "500 Internal Server Error\n".bytes()
     )
+    unstored(plain, varies_now())
 }
 
 # A connection being served: input not yet parsed, output not yet sent,
@@ -502,6 +528,8 @@ fn unsendable() -> Response {
 # process panics while one of its requests is handled (ADR 0121).
 # `input_root` and `output_root` are the bytes of storage a slice of the
 # input or output keeps (0 when it is an array of its own): see `rest`.
+# `task_varies` is what the answer of its waiting handler varies on
+# (`varies_now`), put back when that runs on or is answered for.
 # `task_bytes` is the storage the request of its waiting handler keeps:
 # the input it was read from, until the handler has answered.
 # `drained_ms` is when its output was last all sent; `owed_ms` when it
@@ -513,7 +541,7 @@ fn unsendable() -> Response {
 type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: bool, last_ms: int,
     reading: bool, started_ms: int, fresh: bool, task: int = -1, task_head: bool = false, task_close: bool = false, fd: int = -1,
     input_root: int = 0, output_root: int = 0, task_bytes: int = 0, drained_ms: int = 0, owed_ms: int = -1, sent: int = 0,
-    sent_ms: int = 0, file: Sending? = none)
+    sent_ms: int = 0, file: Sending? = none, task_varies: str = "")
 
 # Whether `c` has answers still to send: bytes, or a file.
 fn owes(c: Client) -> bool = c.output.count() > 0 or present(c.file)
@@ -541,6 +569,15 @@ fn task_due() -> int = builtin
 fn task_expired(id: int) -> bool = builtin
 fn task_wait_us() -> int = builtin
 fn task_count() -> int = builtin
+
+# What the answer to the request being answered varies on, as a route's
+# `varies`: "" until `handle` chose a guarded route for it. The server's
+# loop forgets it before each request.
+fn varies_now() -> str = fastc_http_varies().to_str() catch ""
+
+# `res`, which the server answers in place of a handler's, marked as that
+# handler's route marks its own.
+fn in_place(res: Response) -> Response = unstored(res, varies_now())
 
 # The answer when `max_in_flight` handlers are already waiting: try again
 # in a second (ADR 0107 section 7).
@@ -854,10 +891,11 @@ fn run_server(
             }
             resumed += 1
             token = parked.remove(due) catch panic("missing request task")
-            c = clients.remove(token) catch panic("missing request connection")
+            mut c = clients.remove(token) catch panic("missing request connection")
             holding -= held(c)
             files -= sends(c)
             at = fastc_http_now_ms()
+            fastc_http_vary_on(c.task_varies)
             # The deadline wins a tie with a handler wakeup.
             expired = task_expired(due)
             mut response: Response? = none
@@ -867,7 +905,7 @@ fn run_server(
             fastc_http_panic_arm(if owes(c) then -1 else c.fd.to(i32), c.task_head)
             if expired {
                 task_cancel(due)
-                response = text(504, "504 Gateway Timeout\n")
+                response = in_place(text(504, "504 Gateway Timeout\n"))
             } else {
                 response = task_resume(Response, due)
             }
@@ -909,6 +947,7 @@ fn run_server(
                 fastc_http_release_kept(mark)
                 holding += held(c)
                 files += sends(c)
+                c.task_varies = varies_now()
                 clients[token] = c
                 parked[due] = token
             }
@@ -1098,10 +1137,10 @@ fn kept(
 # before the worker's buffer budget is replaced by 503, and the
 # connection closes after it.
 fn answer(c: Client, res: Response, now: int, room: int, spare: bool) -> Client {
-    base = c with (task: -1, task_bytes: 0, started_ms: now)
+    base = c with (task: -1, task_bytes: 0, started_ms: now, task_varies: "")
     fit = fits(held(base), base.output.count(), wire_size(res, c.task_head), room)
     closes = c.task_close or not fit
-    mut a = queued(base, if fit then res else busy(), c.task_head, closes, spare)
+    mut a = queued(base, if fit then res else in_place(busy()), c.task_head, closes, spare)
     if closes {
         # A deadline or Connection: close discards later requests.
         # Closing TCP with unread input can reset an otherwise complete
@@ -1246,7 +1285,8 @@ fn pump(
                 # one is told to try again later, and closed, unless a
                 # handler still owes it an answer, which comes first.
                 if c.task < 0 {
-                    c.output = joined_all(c.output, wire_bytes(busy(), false, true))
+                    fastc_http_vary_on("")
+                    c.output = joined_all(c.output, wire_bytes(busy(), asks_head(c.input), true))
                     c.output_root = 0
                     c.closing = true
                     c.input = []
@@ -1285,6 +1325,7 @@ fn pump(
     while parsing and (budget < 0 or served < budget) and served < turn_limit() and c.output.count() <= output_limit() and
     not present(c.file) {
         (parsed, close) = read_request(c.input)
+        fastc_http_vary_on("")
         match parsed {
             Complete(request, used) => {
                 head = request.method == "HEAD"
@@ -1297,7 +1338,7 @@ fn pump(
                     # The worker holds all it may: this request is told to
                     # try again later, in its place, without running its
                     # handler, and the connection closes after it.
-                    c.output = joined_all(c.output, wire_bytes(busy(), head, true))
+                    c.output = joined_all(c.output, wire_bytes(in_place(busy()), head, true))
                     c.output_root = 0
                     served += 1
                     c.closing = true
@@ -1324,7 +1365,7 @@ fn pump(
                     # closes after it.
                     fit = fits(held(c), c.output.count(), wire_size(res, head), room)
                     ends = close or not fit
-                    c = queued(c, if fit then res else busy(), head, ends, spare)
+                    c = queued(c, if fit then res else in_place(busy()), head, ends, spare)
                     served += 1
                     if ends {
                         c.closing = true
@@ -1336,6 +1377,7 @@ fn pump(
                     c.task = task_last()
                     c.task_head = head
                     c.task_close = close
+                    c.task_varies = varies_now()
                     # The request keeps the storage it was read from until
                     # its handler answers; what follows it is copied out,
                     # so that storage is counted once.
@@ -1346,7 +1388,7 @@ fn pump(
                     }
                     parsing = false
                 } else {
-                    c.output = joined_all(c.output, wire_bytes(busy(), head, close))
+                    c.output = joined_all(c.output, wire_bytes(in_place(busy()), head, close))
                     c.output_root = 0
                     served += 1
                     if close {
@@ -1372,7 +1414,11 @@ fn pump(
             Invalid(status) => {
                 c.output = joined_all(
                     c.output,
-                    wire_bytes(text(status, "{status} {reason(status)}\n"), false, true)
+                    wire_bytes(
+                        text(status, "{status} {reason(status)}\n"),
+                        asks_head(c.input),
+                        true
+                    )
                 )
                 c.output_root = 0
                 served += 1
@@ -1487,9 +1533,11 @@ fn flushed(client: Client, now: int) -> Client fails NetError {
 # Routes as values (ADR 0057). The compiler checks each `get(…)` call
 # against its handler and makes the route with `route_value`: a method,
 # the pattern's segments, what the handler reads from the request
-# (`specs`, checked before it runs), and an adapter calling it.
+# (`specs`, checked before it runs), and an adapter calling it. `varies`
+# is "" until a guard makes its answers depend on who asks: then the
+# headers its guards read credentials from, or "-" for none known.
 export builtin type Route[S, E](method: str, segments: [str], specs: str, run: fn(S, Request, [str]) -> Response fails E,
-    security: str = "", rules: [fn(S) -> bool] = [], label: str = "")
+    security: str = "", rules: [fn(S) -> bool] = [], label: str = "", varies: str = "")
 
 # A header a handler reads by naming a parameter: `user_agent: Header`.
 export builtin type Header(value: str) without(Data, Log)
@@ -1632,28 +1680,65 @@ builtin fn route_json[T: Encode](value: T) -> Response = json(
 builtin fn route_json_for[T: Data, V](
     value: T,
     viewer: V
-) -> Response = no_store(
+) -> Response = unstored(
     json_for(
         200,
         value,
         viewer
     ) catch e => problem(500, "Internal Server Error", detail: e.message),
-    ""
+    "-"
 )
 
 # An answer that depends on who asks (ADR 0061 section 6): kept by no
-# cache, and varying on the credential `scheme` reads, unless the handler
-# said otherwise.
-fn no_store(res: Response, scheme: str) -> Response {
-    kept = if res.headers.any(it.0.ascii_lower() == "cache-control") then res else res.header(
-        "cache-control",
-        "no-store"
-    )
-    vary = if scheme.starts_with("Cookie") then "cookie" else if scheme.starts_with("Header") then scheme.split("\"")[1] else if scheme == "" then "" else "authorization"
-    if vary == "" or kept.headers.any(it.0.ascii_lower() == "vary") then kept else kept.header(
+# cache, and varying on the headers `varies` names, unless the program
+# said otherwise; `res` itself when `varies` is "". A `Vary` naming only
+# some of those, as a guard further in gives, is made to name them all.
+fn unstored(res: Response, varies: str) -> Response {
+    if varies == "" {
+        return res
+    }
+    kept = if has_header(res, "cache-control") then res else res.header("cache-control", "no-store")
+    if varies == "-" {
+        return kept
+    }
+    named = varies.split(", ")
+    others = kept.headers.filter(it.0.ascii_lower() != "vary")
+    own = kept.headers.filter(it.0.ascii_lower() == "vary").map(it.1.ascii_lower()).join(", ")
+    if own == varies or own != "" and not own.split(", ")
+        .all(n => named.contains(n)) then kept else kept with (headers: others).header(
         "vary",
-        vary
+        varies
     )
+}
+
+# What `route`'s answers vary on. One a program built anew from another's
+# fields may lack `varies`, but its `security` says what its guards read.
+fn varies_of[S, E](
+    route: Route[S, E]
+) -> str = if route.varies != "" or route.security == "" then route.varies else varying(
+    route.security,
+    ""
+)
+
+fn has_header(res: Response, name: str) -> bool = res.headers.any(it.0.ascii_lower() == name)
+
+# What answers vary on behind a guard reading the credentials `security`
+# lists, around routes varying on `inner`. A guard asks for a bearer token
+# unless it reads another credential.
+fn varying(security: str, inner: str) -> str {
+    mut names: [str] = []
+    for c in (if security == "" then "bearer" else security).split(",") {
+        name = if c == "bearer" then "authorization" else if c.starts_with("cookie.") then "cookie" else c.strip_prefix("header.") catch c
+        if not names.contains(name.ascii_lower()) {
+            names.push(name.ascii_lower())
+        }
+    }
+    for name in inner.split(", ") {
+        if name != "" and name != "-" and not names.contains(name) {
+            names.push(name)
+        }
+    }
+    names.join(", ")
 }
 
 builtin fn route_done() -> Response = Response(status: 204)
@@ -1707,8 +1792,11 @@ export builtin fn through[S, T, E, F](
     routes.map(r => guarded(r, guard))
 
 fn guarded[S, T, E, F](r: Route[T, E], guard: fn(S, Request) -> T fails F) -> Route[S, E | F] =
-    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => no_store(route_pass(r.run, r.rules, guard(s, q)?, q, ps)?, ""),
-    security: r.security, label: r.label)
+    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => unstored(route_pass(r.run, r.rules, guard(s, q)?, q, ps)?, around(varies_of(r))),
+    security: r.security, label: r.label, varies: around(varies_of(r)))
+
+# What a guard whose credentials aren't known adds to `inner`.
+fn around(inner: str) -> str = if inner == "" then "-" else inner
 
 # `through(guard)` as the compiler checks it: `guard` is the adapter
 # reading the guard's parameters and passing what it makes to the route
@@ -1726,10 +1814,13 @@ builtin fn route_through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request
 
 fn passing[S, T, E, F](r: Route[T, E], guard: fn(S, Request, [str], fn(T, Request, [str]) -> Response fails E, [fn(T) -> bool]) -> Response fails F, specs: str,
     scheme: str, security: str) -> Route[S, F] = Route(method: r.method, segments: r.segments, specs: r.specs,
-    run: (s, q, ps) => no_store(
+    run: (s, q, ps) => unstored(
         passed(r, guard, specs, scheme, s, q, ps)?,
-        scheme
-    ), security: both(security, r.security), label: r.label)
+        varying(security, varies_of(r))
+    ), security: both(
+        security,
+        r.security
+    ), label: r.label, varies: varying(security, varies_of(r)))
 
 # Two lists separated by commas, either empty.
 fn both(a: str, b: str) -> str = if a == "" or b == "" then "{a}{b}" else "{a},{b}"
@@ -1828,19 +1919,25 @@ export fn handle[S, E](
     }
     route = routes[best]
     fastc_log_request_route(route.label)
+    varies = varies_of(route)
+    if varies != "" {
+        # For an answer the server makes in place of this one.
+        fastc_http_vary_on(varies)
+    }
     ps = params_of(route.segments, parts)
     if ps.any(p => p == "/") {
-        return problem(
+        refused = problem(
             404,
             "Not Found",
             detail: "no route for a path that climbs or holds a control character"
         )
+        return unstored(refused, varies)
     }
     if let p = route_check(r, ps, route.specs) {
-        return p
+        return unstored(p, varies)
     }
     res = route_pass(route.run, route.rules, state, r, ps) catch e => errors(e)
-    with_cors(r, cors, conditional(r, res))
+    with_cors(r, cors, unstored(conditional(r, res), varies))
 }
 
 # A response to a `GET` or `HEAD` made smaller by what the client has:
@@ -1854,7 +1951,7 @@ fn conditional(r: Request, res: Response) -> Response {
     if let tag = response_header(res, "etag") {
         if let wanted = r.header("if-none-match") {
             if wanted.trim() == "*" or wanted.split(",").any(it.trim() == tag) {
-                kept = res.headers.filter(h => h.0 == "etag" or h.0 == "cache-control" or h.0 == "last-modified")
+                kept = res.headers.filter(h => ["etag", "cache-control", "last-modified", "vary"].contains(h.0.ascii_lower()))
                 return Response(status: 304, headers: kept)
             }
         }
@@ -2229,12 +2326,12 @@ fn flag(on: bool, text: str) -> str = if on then text else ""
 # (RFC 9110, section 5.5), as `fastc_http_header` checks.
 fn sendable(value: str) -> bool = not value.bytes().any(c => c < 32 and c != '\t' or c == 127)
 
-# Whether `res` can be sent, as `wire` checks: every header's name a
+# Whether `res` can be sent, as `wire` checks: a final status; every header's name a
 # token, not one the server writes itself, with a value with no control
 # character but HTAB, as `fastc_http_header` checks; and one body, not
 # both a file and bytes.
 fn sendable_response(res: Response) -> bool =
-    res.headers.all(h => token(h.0) and not server_owned(h.0) and sendable(h.1)) and
+    final_status(res.status) and res.headers.all(h => token(h.0) and not server_owned(h.0) and sendable(h.1)) and
 not (present(res.file) and res.body.count() > 0)
 
 # Headers the server writes itself, framing the response and managing
@@ -2506,12 +2603,42 @@ fn local_path(url: str) -> bool {
     not bs.any(b => b <= ' ' or b == 127 or b == '\\')
 }
 
-# `res` with one more header.
+# `res` with one more header, or, for one sent with a single value such
+# as `content-type`, `location` or `etag`, with `value` in place of what
+# it had. Those that may be sent again, like `set-cookie`, `vary` and
+# `cache-control`, and headers std.http doesn't know, are added.
 export fn header(res: Response, name: str, value: str) -> Response {
+    lower = name.ascii_lower()
     mut hs = res.headers
-    hs.push((name.ascii_lower(), value))
+    if single_valued(lower) and has_header(res, lower) {
+        hs = hs.filter(it.0.ascii_lower() != lower)
+    }
+    hs.push((lower, value))
     res with (headers: hs)
 }
+
+# Headers of a response that are one value, not a list (RFC 9110, section
+# 5.3): a client given two may take either, or refuse the answer.
+fn single_valued(name: str) -> bool = [
+    "content-type",
+    "content-disposition",
+    "content-location",
+    "content-range",
+    "location",
+    "etag",
+    "last-modified",
+    "expires",
+    "age",
+    "date",
+    "retry-after",
+    "server",
+    "access-control-allow-origin",
+    "access-control-allow-credentials",
+    "access-control-max-age",
+    "strict-transport-security",
+    "x-content-type-options",
+    "x-frame-options"
+].contains(name)
 
 # Tables joined into one: `[auth.routes(), api.routes()].flatten()`.
 export builtin fn flatten[S, E](tables: [[Route[S, E]]]) -> [Route[S, E]] {

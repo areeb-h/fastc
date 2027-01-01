@@ -1,0 +1,25 @@
+# A response's header with a single value is replaced by `.header`, in any
+# case; one that may be sent again is added (ADR 0057).
+import std.http.{Response, text, json, redirect, problem, header, etag, cookie}
+
+fn kinds(res: Response) = print(res.headers)
+
+fn main() {
+    kinds(text(200, "a,b").header("Content-Type", "text/csv"))
+    kinds(json(200, "[]").header("content-type", "application/geo+json"))
+    kinds(problem(404, "No").header("content-type", "application/json"))
+    kinds(Response(status: 200, headers: [("Content-Type", "a/b"), ("x", "1"), ("content-type", "c/d")]).header(
+        "content-type",
+        "text/csv"
+    ))
+    kinds(text(200, "").etag("a").etag("b"))
+    kinds(redirect("/a").header("location", "/b"))
+    kinds(Response(status: 200).header("vary", "a").header("vary", "b").header("link", "1").header(
+        "link",
+        "2"
+    ))
+    kinds(Response(status: 200).cookie("a", "1").cookie("b", "2").header("x-mine", "1").header(
+        "x-mine",
+        "2"
+    ))
+}

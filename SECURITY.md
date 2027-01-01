@@ -21,8 +21,8 @@ and data races. Values in `sql { }` never become part of the SQL text, and a
 **What stands against that.** The compiler is young. Its reasoning is tested,
 not proved, and it trusts GCC or Clang, the C library and Linux. The security
 reviews so far were done by AI agents that hadn't written the code. One audit
-in December 2026 found 12 problems, fixed in 0.2.13, and 0.3.2 and 0.3.3 fixed
-security faults too. Expect more to be found.
+in December 2026 found 12 problems, fixed in 0.2.13, and 0.3.2, 0.3.3 and
+0.3.4 fixed security faults too. Expect more to be found.
 
 The [threat model](docs/threat-model.md) lists every promise, what it rests on
 and how it's tested.
@@ -43,7 +43,7 @@ advisory is published, crediting you unless you ask otherwise.
 
 | Version | Security fixes |
 |---|---|
-| The latest release (0.3.3) | Yes, in the next release |
+| The latest release (0.3.4) | Yes, in the next release |
 | Anything older | No: update |
 
 ## Scope

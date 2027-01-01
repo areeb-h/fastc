@@ -47,7 +47,7 @@ A path parameter that could climb (`..`, a leading `/`, a `\`) is answered 404, 
 
 A guard passed to `.through` is checked like a handler: after the state, its parameters come from the request (`token: Bearer` reads `Authorization: Bearer …`, `session: Cookie`, a `Header`, the query), and a missing one is 401. It returns the state its routes take. `AuthError` (`Unauthorized`, `Forbidden(reason:)`) from a guard or handler is answered where it's raised, 401 with `WWW-Authenticate` or 403. `routes.allow(v => v.admin)` answers 403 when the rule fails. A `Bearer`'s token and a `Cookie`'s value are `Secret[str]`.
 
-Guarded answers get `Cache-Control: no-store` and `Vary`, and `serve` refuses to start if a cookie-guarded `POST`, `PUT`, `PATCH` or `DELETE` route isn't under `.same_origin()`, which refuses unsafe requests from other sites with 403. `.cors(origins: ["https://app.example"], credentials: true)` answers preflights.
+Every answer of a guarded route gets `Cache-Control: no-store` and `Vary`, whether your handler, your `errors` function or the server makes it, unless your program set them, and `serve` refuses to start if a cookie-guarded `POST`, `PUT`, `PATCH` or `DELETE` route isn't under `.same_origin()`, which refuses unsafe requests from other sites with 403. `.cors(origins: ["https://app.example"], credentials: true)` answers preflights.
 
 ## Serving
 

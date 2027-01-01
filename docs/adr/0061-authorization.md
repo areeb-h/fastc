@@ -252,7 +252,10 @@ type User(id: int, email: str, password_hash: Secret[str], role: Role)
 - An answer from a route behind a guard, or a data handler's view sent
   with its viewer, gets `Cache-Control: no-store`, and behind a guard
   reading a `Cookie`, `Header` or `Bearer` credential, `Vary` naming
-  that credential's header, unless the handler set them. (A `Response`
+  each credential's header its guards read, unless the handler set them.
+  That holds for every answer of such a route, whoever makes it: the
+  handler, the program's `errors` and std.http itself (a refusal, 304,
+  416, a panic's 500, the deadline's 504). (A `Response`
   a handler builds with `json(…, viewer: v)` is covered by its route's
   guard; one built outside a route is the caller's to mark.) No cache, shared or the browser's, keeps
   one viewer's response; a handler that wants private caching sets
@@ -472,9 +475,11 @@ Slice 4, implemented 2026-12-12, experimental (`field_rules` in
   `crates/check/src/viewer.rs` refuses a body whose state isn't the
   rules' viewer, rules held inside a body, and decoding without a
   viewer.
-- std.http's `no_store` adds `Cache-Control: no-store` and `Vary` to
-  guarded answers (`through`, by name or as a value) and to data
-  handlers' views sent with a viewer; the OpenAPI writer avoids listing
+- std.http's `unstored` adds `Cache-Control: no-store` and `Vary` to
+  guarded answers (`through`, by name or as a value, marks each route's
+  `varies`; `handle` applies it, and the server's loop to answers it
+  makes in the route's place) and to data handlers' views sent with a
+  viewer; the OpenAPI writer avoids listing
   403 twice.
 - `serve` panics before listening, naming each unsafe route whose guard
   reads a cookie and that isn't under `same_origin()`.
