@@ -532,10 +532,11 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                         .help(crate::suspension::contract_help(&program, i)),
                 }).collect());
             }
-            Err(i) => {
-                let (module, f) = declarations.get(i).copied().unwrap_or(declarations[main]);
+            Err(refused) => {
+                let (module, f) = declarations.get(refused.function()).copied().unwrap_or(declarations[main]);
                 c.current_module = module;
-                c.err(f.name_span, specialize::endless(&f.name), specialize::ENDLESS_HELP);
+                let (says, help) = refused.says(&f.name);
+                c.err(f.name_span, says, help);
             }
         }
     }

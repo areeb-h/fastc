@@ -321,11 +321,13 @@ fn copies(c: &mut Checker<'_>, mut fns: Vec<HFn>, out: &mut String, first: usize
     shown.stage(out, "copies", &fns, &c.types, stub);
     let fns = match crate::specialize::run(fns) {
         Ok(fns) => fns,
-        Err(i) => {
+        Err(refused) => {
+            let i = refused.function();
             let i = if i < names.len() { i } else { first };
             let (module, span) = site(i);
             c.current_module = module;
-            c.err(span, crate::specialize::endless(&names[i]), crate::specialize::ENDLESS_HELP);
+            let (says, help) = refused.says(&names[i]);
+            c.err(span, says, help);
             return;
         }
     };

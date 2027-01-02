@@ -277,9 +277,10 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         let _p = profile::phase("check.specialize");
         match specialize::run(fns) {
             Ok(fns) => fns,
-            Err(i) => {
-                let f = prog.fns.get(i).unwrap_or(&prog.fns[main]);
-                c.err(f.name_span, specialize::endless(&f.name), specialize::ENDLESS_HELP);
+            Err(refused) => {
+                let f = prog.fns.get(refused.function()).unwrap_or(&prog.fns[main]);
+                let (says, help) = refused.says(&f.name);
+                c.err(f.name_span, says, help);
                 Vec::new()
             }
         }

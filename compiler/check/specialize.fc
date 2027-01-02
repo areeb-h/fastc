@@ -13,7 +13,7 @@
 import check.types.{TK, Types, kind, t_unit}
 import check.state.{C, FnDef, err}
 import check.hir.{Bodies, HFn, HK, HN, Local, builtin}
-import check.hir_text.{lambda_key}
+import check.hir_text.{fn_text, lambda_key}
 import check.lambdas.{is_specialized_fn}
 import check.generic.{Fun, Program}
 
@@ -29,11 +29,14 @@ type Held(b: Bound, reads: [int])
 # The copies made, by function and the keys of what it is given; `made`
 # lists them with the copy's number. `tasks` are the functions made of
 # lambdas std.http runs as tasks, by key, and `prefix` starts their names
-# and no other function's.
+# and no other function's. `text` is how much the copies have so far, and
+# `texts` how much each function copied has.
 type Spec(
     copies: {str: int},
     made: [(int, str, int)],
     depth: int,
+    text: int,
+    texts: {int: int},
     tasks: {str: int},
     prefix: str,
     task_call: int
@@ -42,8 +45,14 @@ type Spec(
 # How deep copies can nest before the pass decides they never end.
 fn max_depth() -> int = 64
 
-# A function whose copies never end.
-type Endless(of: int)
+# The most text the copies may have together: a copy counts its function's
+# text and the functions it is made for, and calling a parameter counts the
+# text put in its place.
+fn most_text() -> int = 16777216
+
+# A function whose copies never end, or have more than `most_text()`
+# together.
+type Refused = Endless(of: int) | TooLarge(of: int)
 
 # Whether node `n`'s `a` is a local's number (-1 for none).
 fn names_local(k: HK) -> bool = match k {
@@ -287,7 +296,7 @@ fn rewritten(
     env: {int: Held},
     id: int,
     task: bool
-) -> int fails Endless {
+) -> int fails Refused {
     n = p.h.nodes[id]
     mut parts: [int] = []
     mut same = true
@@ -300,6 +309,10 @@ fn rewritten(
     }
     if n.kind == XCallParam {
         held = env[n.a]
+        s.text += held.b.key.byte_count()
+        if s.text > most_text() {
+            fail TooLarge(of: i)
+        }
         f = if task then task_of(s, p, t, held.b) else -1
         mut locals = p.fns[i].f.locals
         if f >= 0 {
@@ -335,7 +348,7 @@ fn rewritten(
     if same then id else with_kids(p, n, parts)
 }
 
-fn compile(s: mut Spec, p: mut Program, t: Types, i: int, env: {int: Held}) fails Endless {
+fn compile(s: mut Spec, p: mut Program, t: Types, i: int, env: {int: Held}) fails Refused {
     body = p.fns[i].f.body
     made = rewritten(s, p, t, i, env, body, false)?
     p.fns[i].f.body = made
@@ -348,7 +361,7 @@ fn copy_for(
     t: Types,
     callee: int,
     given: [Held]
-) -> int fails Endless {
+) -> int fails Refused {
     key = given.map(g => g.b.key).join("\n")
     if let found = s.copies.get("{callee} {key}") {
         return found
@@ -357,6 +370,13 @@ fn copy_for(
         fail Endless(of: callee)
     }
     from = p.fns[callee]
+    if callee not in s.texts {
+        s.texts[callee] = fn_text(p.h, t, from.f, "", false).byte_count() + 1
+    }
+    s.text += s.texts[callee] + key.byte_count()
+    if s.text > most_text() {
+        fail TooLarge(of: callee)
+    }
     mut locals = from.f.locals
     mut env: {int: Held} = {}
     mut params: [int] = []
@@ -384,7 +404,11 @@ fn copy_for(
     s.copies["{callee} {key}"] = id
     s.made.push((callee, key, id))
     s.depth += 1
-    compile(s, p, t, id, env)?
+    # Reported at the call it started from, not deep in the copies.
+    compile(s, p, t, id, env) catch e => match e {
+        TooLarge(_) => fail TooLarge(of: callee)
+        Endless(of) => fail Endless(of: of)
+    }
     s.depth -= 1
     id
 }
@@ -437,6 +461,8 @@ export fn specialized(
         copies: {},
         made: [],
         depth: 0,
+        text: 0,
+        texts: {},
         tasks: {},
         prefix: free_prefix(p, "fctask"),
         task_call: builtin("TaskCall")
@@ -446,13 +472,23 @@ export fn specialized(
             continue
         }
         compile(s, p, t, i, {}) catch e {
-            f = fns[if e.of < fns.count() then e.of else first]
+            of = match e {
+                Endless(of) => of
+                TooLarge(of) => of
+            }
+            f = fns[if of < fns.count() then of else first]
             c.module = f.module
-            err(
-                c, f.start, f.end,
-                "specializing `{f.name}` never ends: each call passes it a new function",
-                "pass the function parameter on unchanged"
-            )
+            (says, help) = match e {
+                Endless(_) => (
+                    "specializing `{f.name}` never ends: each call passes it a new function",
+                    "pass the function parameter on unchanged"
+                )
+                TooLarge(_) => (
+                    "the copies of `{f.name}` and of what it calls, made for the functions they are given, are too large together",
+                    "pass the function parameter on unchanged, or call it in fewer places"
+                )
+            }
+            err(c, f.start, f.end, says, help)
             return false
         }
     }

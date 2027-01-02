@@ -33,6 +33,40 @@ type Env = HashMap<LocalId, (Bound, Vec<LocalId>)>;
 /// How deep copies can nest before the pass decides they never end.
 const MAX_DEPTH: usize = 64;
 
+/// The most text the copies may have together, as `hir_text` writes it: a
+/// copy counts its function's text and the functions it is made for, and
+/// calling a parameter counts the text put in its place. The largest
+/// program in this repository has 165 KB.
+const COPY_TEXT: usize = 16 << 20;
+
+/// Why `run` built no program: the copies of the function numbered never
+/// end, or have more than `COPY_TEXT` together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    Endless(usize),
+    TooLarge(usize),
+}
+
+impl Refused {
+    /// The function to report it at.
+    pub(crate) fn function(self) -> usize {
+        match self {
+            Refused::Endless(i) | Refused::TooLarge(i) => i,
+        }
+    }
+
+    /// What the checker says at that function, called `name`, and its help.
+    pub(crate) fn says(self, name: &str) -> (String, &'static str) {
+        match self {
+            Refused::Endless(_) => (endless(name), ENDLESS_HELP),
+            Refused::TooLarge(_) => (
+                format!("the copies of `{name}` and of what it calls, made for the functions they are given, are too large together"),
+                "pass the function parameter on unchanged, or call it in fewer places",
+            ),
+        }
+    }
+}
+
 /// What the checker says at a function whose copies never end.
 pub(crate) fn endless(name: &str) -> String {
     format!("specializing `{name}` never ends: each call passes it a new function")
@@ -41,13 +75,13 @@ pub(crate) fn endless(name: &str) -> String {
 pub(crate) const ENDLESS_HELP: &str = "pass the function parameter on unchanged";
 
 /// The program with every call that passes functions pointed at a copy
-/// made for them. Err names a function whose copies would never end.
-pub(crate) fn run(fns: Vec<HFn>) -> Result<Vec<HFn>, usize> {
+/// made for them.
+pub(crate) fn run(fns: Vec<HFn>) -> Result<Vec<HFn>, Refused> {
     let mut prefix = String::from("fctask");
     while fns.iter().any(|f| f.name.starts_with(&prefix)) {
         prefix.push('x');
     }
-    let mut s = Spec { fns, copies: HashMap::new(), count: HashMap::new(), depth: 0, tasks: HashMap::new(), prefix };
+    let mut s = Spec { fns, copies: HashMap::new(), count: HashMap::new(), depth: 0, text: 0, texts: HashMap::new(), tasks: HashMap::new(), prefix };
     for i in 0..s.fns.len() {
         if !s.fns[i].is_generic() {
             s.compile(i, &Env::new())?;
@@ -90,6 +124,9 @@ struct Spec {
     /// Copies made of each function so far, to number them.
     count: HashMap<usize, usize>,
     depth: usize,
+    /// The text of the copies so far, and of each function copied.
+    text: usize,
+    texts: HashMap<usize, usize>,
     /// Functions lifted from lambdas that std.http runs as tasks, by the
     /// lambda's key.
     tasks: HashMap<String, usize>,
@@ -100,7 +137,7 @@ struct Spec {
 impl Spec {
     /// Rewrites the body of function `i`, where `env` gives its function
     /// parameters.
-    fn compile(&mut self, i: usize, env: &Env) -> Result<(), usize> {
+    fn compile(&mut self, i: usize, env: &Env) -> Result<(), Refused> {
         let mut body = std::mem::take(&mut self.fns[i].body);
         // The calls std.http runs as tasks (`task_call`, ADR 0107 C2).
         let mut tasks = std::collections::HashSet::new();
@@ -123,10 +160,11 @@ impl Spec {
     }
 
     /// `task` says `e` is the call a `task_call` runs as a task.
-    fn rewrite(&mut self, i: usize, env: &Env, e: &mut HExpr, task: bool) -> Result<(), usize> {
+    fn rewrite(&mut self, i: usize, env: &Env, e: &mut HExpr, task: bool) -> Result<(), Refused> {
         match &mut e.kind {
             HExprKind::CallParam(f, args) => {
                 let (b, reads) = &env[f];
+                self.count_text(b.key.len()).map_err(|()| Refused::TooLarge(i))?;
                 let args = std::mem::take(args);
                 e.kind = match task.then(|| self.lift(b)).flatten() {
                     Some(lifted) => {
@@ -160,14 +198,24 @@ impl Spec {
     }
 
     /// The copy of `callee` for these function arguments, made if needed.
-    fn copy(&mut self, callee: usize, bounds: &[(Bound, Vec<LocalId>)]) -> Result<usize, usize> {
+    fn copy(&mut self, callee: usize, bounds: &[(Bound, Vec<LocalId>)]) -> Result<usize, Refused> {
         let key = (callee, bounds.iter().map(|(b, _)| b.key.as_str()).collect::<Vec<_>>().join("\n"));
         if let Some(&c) = self.copies.get(&key) {
             return Ok(c);
         }
         if self.depth == MAX_DEPTH {
-            return Err(callee);
+            return Err(Refused::Endless(callee));
         }
+        let own = match self.texts.get(&callee) {
+            Some(&n) => n,
+            None => {
+                let mut text = String::new();
+                crate::hir_text::fn_lines(&mut text, "", &self.fns[callee], &crate::hir_text::Calls::default());
+                self.texts.insert(callee, text.len());
+                text.len()
+            }
+        };
+        self.count_text(own + key.1.len()).map_err(|()| Refused::TooLarge(callee))?;
         let mut f = self.fns[callee].clone();
         let n = self.count.entry(callee).or_insert(0);
         *n += 1;
@@ -200,7 +248,17 @@ impl Spec {
         self.depth += 1;
         let done = self.compile(c, &env);
         self.depth -= 1;
-        done.map(|()| c)
+        // Reported at the call it started from, not deep in the copies.
+        done.map(|()| c).map_err(|e| match e {
+            Refused::TooLarge(_) => Refused::TooLarge(callee),
+            e => e,
+        })
+    }
+
+    /// Counts `n` more bytes of text. Err when there are too many.
+    fn count_text(&mut self, n: usize) -> Result<(), ()> {
+        self.text += n;
+        if self.text > COPY_TEXT { Err(()) } else { Ok(()) }
     }
 
     /// `b` as a function of its parameters and then what it reads, for a
@@ -341,6 +399,15 @@ fn remap_pat(p: &mut HPat, map: &dyn Fn(LocalId) -> LocalId) {
 #[cfg(test)]
 mod label_tests {
     use super::*;
+
+    #[test]
+    fn the_copies_text_is_bounded() {
+        let mut s = Spec { fns: Vec::new(), copies: HashMap::new(), count: HashMap::new(), depth: 0, text: 0, texts: HashMap::new(),
+            tasks: HashMap::new(), prefix: String::new() };
+        assert_eq!(s.count_text(COPY_TEXT), Ok(()));
+        assert_eq!(s.count_text(1), Err(()));
+        assert!(Refused::TooLarge(0).says("f").0.contains("too large together"));
+    }
 
     #[test]
     fn collision_resolution_wraps_and_is_template_local() {
