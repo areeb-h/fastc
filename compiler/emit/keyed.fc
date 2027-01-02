@@ -1,0 +1,418 @@
+# `match` arms on literal keys, dispatched together
+# (crates/emit_c/src/keyed.rs): a run of arms on strings, integers and
+# ranges, or a sum's variants is one dispatch on the value instead of a
+# test per arm. This file splits a match into such runs, and writes the
+# tables they look a value up in; emit/gen.fc writes the arms.
+
+import check.hir.{HK, HN}
+import check.types.{TK, kind, t_fixed, t_int}
+import emit.ctext.{int_limits, int_lit, is_u64, unsigned}
+import emit.ctype.{c_str}
+import emit.lines.{line, nd, part}
+import emit.state.{G}
+
+# A key: a string, or the integers from `lo` to `hi` (a variant's tag is
+# one). A `u64` is the `int` of its bits with the top one changed, which
+# keeps their order.
+export type Key(text: str, lo: int, hi: int)
+
+# Values that are candidates for the same arms, in order, up to the first
+# that can't fail.
+export type Region(keys: [Key], arms: [int])
+
+# What an arm matches on: whether it tests something besides its key, and
+# whether it can fail once its key matched.
+export type Entry(keyed: bool, keys: [Key], residual: bool, fallible: bool)
+
+# Arms `from` to `to`, one arm tested by itself when there are no regions.
+export type Segment(from: int, to: int, regions: [Region])
+
+export fn is_text(g: G, st: int) -> bool = kind(g.t, st) == KStr
+
+export fn is_tag(g: G, st: int) -> bool = kind(g.t, st) == KSum
+
+fn least() -> int = -9223372036854775807 - 1
+
+# An integer of type `st` as a key holds it, and back.
+fn ordered(g: G, v: int, st: int) -> int {
+    if not is_u64(g, st) {
+        return v
+    }
+    if v >= 0 then v + least() else v - least()
+}
+
+fn limits(g: G, st: int) -> (int, int) {
+    if is_u64(g, st) {
+        return (least(), 9223372036854775807)
+    }
+    int_limits(g, st)
+}
+
+fn pattern(g: G, n: HN, i: int) -> HN = nd(g, part(g, nd(g, part(g, n, i)), 0))
+
+# The keys pattern `id` matches on, pushed to `out`: 1 when it also tests
+# something else, -1 when it isn't a pattern on keys.
+fn keys_of(g: G, id: int, st: int, out: mut [Key]) -> int {
+    n = nd(g, id)
+    (text, tag) = (is_text(g, st), is_tag(g, st))
+    match n.kind {
+        PtStr if text => out.push(Key(text: g.p.h.strs[n.a], lo: 0, hi: 0))
+        PtInt if not text and not tag => {
+            (v, (lo, hi)) = (ordered(g, n.a, st), limits(g, st))
+            if v >= lo and v <= hi {
+                out.push(Key(text: "", lo: v, hi: v))
+            }
+        }
+        PtRange if not text and not tag => {
+            (lo, hi) = limits(g, st)
+            (from, to) = (ordered(g, n.a, st), ordered(g, n.b, st))
+            # An empty range matches nothing: no key.
+            if from <= to and (n.c == 1 or from < to) {
+                top = if n.c == 1 then to else to - 1
+                if from.max(lo) <= top.min(hi) {
+                    out.push(Key(text: "", lo: from.max(lo), hi: top.min(hi)))
+                }
+            }
+        }
+        PtVariant if tag => {
+            out.push(Key(text: "", lo: n.a, hi: n.a))
+            for i in 0..n.count {
+                k = pattern(g, n, i).kind
+                if k != PtBind and k != PtWild {
+                    return 1
+                }
+            }
+        }
+        PtOr => {
+            for i in 0..n.count {
+                # An alternative binding or testing fields is tested in turn.
+                a = nd(g, part(g, n, i))
+                if a.kind == PtVariant {
+                    for f in 0..a.count {
+                        if pattern(g, a, f).kind != PtWild {
+                            return -1
+                        }
+                    }
+                }
+                if keys_of(g, part(g, n, i), st, out) != 0 {
+                    return -1
+                }
+            }
+        }
+        _ => return -1
+    }
+    0
+}
+
+export fn entries(g: G, arms: [int], st: int) -> [Entry] {
+    k = kind(g.t, st)
+    on_keys = k == KStr or k == KInt or k == KFixed or k == KSum and not g.p.made[g.t.nodes[st].a].function
+    mut out: [Entry] = []
+    for a in arms {
+        mut keys: [Key] = []
+        more = if on_keys then keys_of(g, part(g, nd(g, a), 0), st, keys) else -1
+        out.push(Entry(
+            keyed: more >= 0,
+            keys: keys,
+            residual: more == 1,
+            fallible: more == 1 or nd(g, a).a == 1
+        ))
+    }
+    out
+}
+
+# How the arms of a match on a value of type `st` are written: runs on
+# keys dispatched together, every other arm tested in turn, in order.
+export fn segments(g: G, all: [Entry], st: int) -> [Segment] {
+    mut out: [Segment] = []
+    mut i = 0
+    while i < all.count() {
+        start = i
+        while i < all.count() and all[i].keyed {
+            i += 1
+        }
+        if i == start {
+            out.push(Segment(from: i, to: i + 1, regions: []))
+            i += 1
+        } else {
+            split(g, all, start, i, st, out)
+        }
+    }
+    out
+}
+
+# A run of keyed arms, as one dispatch, or halves of it when its regions
+# would list too many arms (ranges overlapping under guards).
+fn split(g: G, all: [Entry], from: int, to: int, st: int, out: mut [Segment]) {
+    mut keys = 0
+    for e in all[from..to] {
+        keys += e.keys.count()
+    }
+    # Below four keys the arms are tested in turn.
+    if keys < 4 {
+        for i in from..to {
+            out.push(Segment(from: i, to: i + 1, regions: []))
+        }
+        return
+    }
+    made = if is_text(
+        g, st
+    ) or is_tag(
+        g, st
+    ) then listed(all, from, to) else swept(all, from, to, limits(g, st).1, 4 * keys + 64)
+    if let regions = made {
+        out.push(Segment(from: from, to: to, regions: regions))
+        return
+    }
+    mid = from + (to - from) // 2
+    split(g, all, from, mid, st, out)
+    split(g, all, mid, to, st, out)
+}
+
+# Each distinct list of arms is one region, in order of its first key.
+fn grouped(found: [(Key, [int])]) -> [Region] {
+    mut out: [Region] = []
+    mut by_arms: {str: int} = {}
+    for (key, arms) in found {
+        nm = arms.map(a => "{a}").join(",")
+        r = by_arms.get(nm) catch -1
+        if r >= 0 {
+            out[r].keys.push(key)
+        } else {
+            by_arms[nm] = out.count()
+            out.push(Region(keys: [key], arms: arms))
+        }
+    }
+    out
+}
+
+# The regions of integer arms: between two consecutive ends of their
+# ranges, the same arms hold every value. None once their lists would hold
+# more than `budget` arms.
+fn swept(all: [Entry], from: int, to: int, most: int, budget: int) -> [Region]? {
+    # Where a range starts (1) or has ended (0), and its arm. One that ends
+    # with the type's last value has no end.
+    mut ends: [(int, int, int)] = []
+    for i in from..to {
+        for k in all[i].keys {
+            ends.push((k.lo, 1, i))
+            if k.hi < most {
+                ends.push((k.hi + 1, 0, i))
+            }
+        }
+    }
+    ends.sort()
+    # How many of each arm's ranges are open.
+    mut open = [0].repeat(to - from)
+    mut spans: [(int, int, [int])] = []
+    mut listed_arms = 0
+    mut k = 0
+    while k < ends.count() {
+        at = ends[k].0
+        while k < ends.count() and ends[k].0 == at {
+            (_, start, i) = ends[k]
+            open[i - from] += if start == 1 then 1 else -1
+            k += 1
+        }
+        mut list: [int] = []
+        for i in from..to {
+            if open[i - from] == 0 {
+                continue
+            }
+            list.push(i)
+            listed_arms += 1
+            if listed_arms > budget {
+                return none
+            }
+            if not all[i].fallible {
+                break
+            }
+        }
+        if list.count() == 0 {
+            continue
+        }
+        last = if k < ends.count() then ends[k].0 - 1 else most
+        top = spans.count() - 1
+        if top >= 0 and spans[top].1 + 1 == at and spans[top].2 == list {
+            spans[top] = (spans[top].0, last, list)
+        } else {
+            spans.push((at, last, list))
+        }
+    }
+    grouped(spans.map(s => (Key(text: "", lo: s.0, hi: s.1), s.2)))
+}
+
+# The regions of arms on strings or tags: each key with the arms holding
+# it, up to the first that can't fail.
+fn listed(all: [Entry], from: int, to: int) -> [Region]? {
+    mut lists: [(Key, [int])] = []
+    mut closed: [bool] = []
+    mut index: {(str, int): int} = {}
+    for i in from..to {
+        for key in all[i].keys {
+            mut at = index.get((key.text, key.lo)) catch -1
+            if at < 0 {
+                at = lists.count()
+                index[(key.text, key.lo)] = at
+                lists.push((key, []))
+                closed.push(false)
+            }
+            if closed[at] or lists[at].1.contains(i) {
+                continue
+            }
+            (k, arms) = lists[at]
+            lists[at] = (k, [arms, [i]].flatten())
+            closed[at] = not all[i].fallible
+        }
+    }
+    grouped(lists)
+}
+
+# ------------------------------------------------------------ tables
+
+export fn key_table(g: mut G) -> str {
+    g.w.key_tables += 1
+    "fc_keys{g.w.key_tables}"
+}
+
+export fn key_int(g: mut G, v: int, st: int) -> str {
+    raw = ordered(g, v, st)
+    int_lit(g, raw, st)
+}
+
+# FNV-1a over a string's bytes, from its length: the hash
+# `fc_str_key_find` (runtime/src/rt.c) computes.
+fn key_hash(s: str) -> int {
+    mut h = -3750763034362895579 ^ s.byte_count()
+    for i in 0..s.byte_count() {
+        h = (h ^ s.byte_at(i).to(int)).wrapping_mul(1099511628211)
+    }
+    h
+}
+
+# Sets `r` to the number of the region of the string `sn`, or leaves it at
+# -1: by its length and then its bytes, or past 64 strings, or 8 of one
+# length, in a hash table.
+export fn str_key_index(g: mut G, regions: [Region], sn: str, r: str) {
+    mut keys: [(int, int, str, int)] = []
+    for (ri, region) in regions.enumerate() {
+        for k in region.keys {
+            keys.push((k.text.byte_count(), keys.count(), k.text, ri))
+        }
+    }
+    sorted = keys.sort_by(k => (k.0, k.1))
+    mut run = 0
+    mut most = 0
+    for i in 0..sorted.count() {
+        run = if i > 0 and sorted[i].0 == sorted[i - 1].0 then run + 1 else 1
+        most = most.max(run)
+    }
+    if keys.count() > 64 or most > 8 {
+        hash_index(g, keys, sorted[-1].0, sn, r)
+        return
+    }
+    line(g, "switch (({sn})->len) {{")
+    for i in 0..sorted.count() {
+        (len, _, s, ri) = sorted[i]
+        if i == 0 or sorted[i - 1].0 != len {
+            line(g, "case {len}:")
+        }
+        line(
+            g,
+            if len == 0 then "    {r} = {ri};" else "    if (memcmp(({sn})->ptr, {c_str(s)}, {len}) == 0) {{ {r} = {ri}; break; }}"
+        )
+        if i + 1 == sorted.count() or sorted[i + 1].0 != len {
+            line(g, "    break;")
+        }
+    }
+    line(g, "default: break;")
+    line(g, "}}")
+}
+
+# The table of open addressing, at most half full, and its longest probe.
+fn hash_index(g: mut G, keys: [(int, int, str, int)], longest_key: int, sn: str, r: str) {
+    mut size = 8
+    while size < keys.count() * 2 {
+        size *= 2
+    }
+    mut slots = [-1].repeat(size)
+    mut longest = 0
+    for (i, k) in keys.enumerate() {
+        mut at = key_hash(k.2) & (size - 1)
+        mut probe = 1
+        while slots[at] >= 0 {
+            at = (at + 1) & (size - 1)
+            probe += 1
+        }
+        slots[at] = i
+        longest = longest.max(probe)
+    }
+    table = key_table(g)
+    rows = slots.map(i => if i < 0 then "{{ NULL, 0, -1 }}" else "{{ {c_str(keys[i].2)}, {keys[i].0}, {keys[i].3} }}")
+    g.statics.push("static const FcStrKey {table}[{size}] = {{\n{rows.join(",\n")}\n}};\n")
+    line(g, "{r} = fc_str_key_find({sn}, {table}, {size - 1}, {longest}, {longest_key});")
+}
+
+# Sets `r` to the number of the region of the integer `sn`, or -1: from a
+# table of every value between the least and greatest key when the keys are
+# dense, else by a binary search of the starts of the ranges covering the
+# type.
+export fn int_key_index(g: mut G, regions: [Region], st: int, sn: str, r: str) {
+    mut spans: [(int, int, int)] = []
+    for (ri, region) in regions.enumerate() {
+        for k in region.keys {
+            spans.push((k.lo, k.hi, ri))
+        }
+    }
+    spans.sort()
+    (first, last) = (spans[0].0, spans[-1].1)
+    near = first >= 0 or last < 9223372036854775807 + first
+    width = if near then last - first + 1 else 0
+    above = unsigned(g, st)
+    if near and width <= 8 * spans.count() + 64 and width <= 1048576 {
+        # The offset from the least key, in unsigned arithmetic: a value
+        # below it wraps past every entry.
+        mut row = [-1].repeat(width)
+        for (lo, hi, ri) in spans {
+            for v in lo..=hi {
+                row[v - first] = ri
+            }
+        }
+        table = key_table(g)
+        g.statics.push("static const int32_t {table}[{width}] = {{ {row.map(v => "{v}").join(", ")} }};\n")
+        wide = if above then "(uint64_t)({sn})" else "(uint64_t)(int64_t)({sn})"
+        offset = "({wide} - UINT64_C({ordered(g, first, st).wrap(u64)}))"
+        line(g, "{r} = {offset} < UINT64_C({width}) ? {table}[{offset}] : -1;")
+        return
+    }
+    (least_value, most) = limits(g, st)
+    wide = if above then t_fixed(6) else t_int()
+    mut starts: [str] = []
+    mut row: [str] = []
+    mut at = least_value
+    mut full = false
+    for (lo, hi, ri) in spans {
+        if lo > at {
+            raw = ordered(g, at, st)
+            starts.push(int_lit(g, raw, wide))
+            row.push("-1")
+        }
+        raw = ordered(g, lo, st)
+        starts.push(int_lit(g, raw, wide))
+        row.push("{ri}")
+        full = hi == most
+        at = if full then hi else hi + 1
+    }
+    if not full {
+        raw = ordered(g, at, st)
+        starts.push(int_lit(g, raw, wide))
+        row.push("-1")
+    }
+    (
+        ct, search
+    ) = if above then ("uint64_t", "fc_key_bounds_u64") else ("int64_t", "fc_key_bounds_i64")
+    (starts_table, regions_table) = (key_table(g), key_table(g))
+    g.statics.push("static const {ct} {starts_table}[{starts.count()}] = {{ {starts.join(", ")} }};\n")
+    g.statics.push("static const int32_t {regions_table}[{row.count()}] = {{ {row.join(", ")} }};\n")
+    line(g, "{r} = {regions_table}[{search}(({ct})({sn}), {starts_table}, {starts.count()})];")
+}

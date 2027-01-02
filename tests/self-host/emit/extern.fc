@@ -1,0 +1,23 @@
+# Handles C gives (compiler/emit/extern.fc, ADR 0097): one that is never
+# NULL, a number, and one whose header no function of its own names.
+
+extern "stdio.h" {
+    type File = ptr FILE drop fclose
+    fn tmpfile() -> File
+    fn fileno(f: File) -> c_int
+}
+
+extern "unistd.h" {
+    type Fd = c_int drop close
+    fn dup(fd: c_int) -> Fd
+}
+
+extern "dirent.h" {
+    type Folder = ptr DIR drop closedir
+}
+
+fn main() {
+    f = tmpfile()
+    fd = dup(fileno(f))
+    print(f, fd)
+}

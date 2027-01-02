@@ -6,12 +6,13 @@
 import syntax.token.{Diag}
 import syntax.loader.{Parsed, LoadedGraph}
 import syntax.modules.{module_key}
-import check.types.{Types, t_unit}
+import check.tuple_assign.{unshown}
+import check.types.{Types, name, t_unit}
 import check.state.{C, Collected, err}
 import check.graph.{Scopes}
 import check.bodies.{check_bodies, check_graph_bodies, checked}
 import check.route_clash.{check_route_tables}
-import check.hir.{Bodies}
+import check.hir.{Bodies, HK}
 import check.generic.{Program, build, declared_name, unshared}
 import check.specialize.{specialized}
 import check.par_lift.{par_lifted}
@@ -19,12 +20,23 @@ import check.defunc.{defunctionalized}
 import check.captures.{Refusal}
 import check.effects.{execution_effects, handler_refusal, handler_violations}
 import check.suspension.{contract_help, lowering, seeds}
-import check.linear.{linear_refusals}
+import check.linear.{BlockFacts, linear_refusals}
 import check.ownership.{analyzed, borrow_refusals}
 import check.region.{region_refusals}
 
-# A finished program: `reasons` says why each of its functions suspends.
-export type Finished(program: Program, reasons: [int])
+# A finished program: `reasons` says why each of its functions suspends,
+# and `blocks` what each does with the blocks it owns. `declared` is the
+# functions written in it, the first ones, and `main` which one it runs, or
+# -1; `unshown` names each of its errors that a report can't show, "" for
+# one it can.
+export type Finished(
+    program: Program,
+    reasons: [int],
+    blocks: [BlockFacts?],
+    declared: int,
+    main: int,
+    unshown: [str]
+)
 
 # Reports what a pass refused: whether it refused anything.
 export fn refuse(c: mut C, refused: [Refusal]) -> bool {
@@ -72,10 +84,25 @@ export fn last_refusals(
     }
 }
 
+# report.rs's `unshown_errors` for the errors of `main`.
+fn unshown_errors(c: mut C, t: mut Types, h: Bodies, main: int) -> [str] {
+    mut out: [str] = []
+    if main < 0 {
+        return out
+    }
+    c.module = 0
+    for e in h.sigs[main].errs {
+        out.push(if unshown(c, t, e) then name(t, e) else "")
+    }
+    out
+}
+
 # The passes over bodies checked without a diagnostic, and what the
 # finished program is refused for, as the checker reports it. None once
 # something is refused.
-fn finished(c: mut C, h: Bodies, t: mut Types, col: Collected, first: int) -> Finished? {
+fn finished(c: mut C, h: Bodies, t: mut Types, col: Collected, main: int) -> Finished? {
+    first = main.max(0)
+    unshown = unshown_errors(c, t, h, main)
     mut p = build(c, h, t, col.fns, first)?
     if not specialized(c, p, t, col.fns, first) {
         return none
@@ -89,11 +116,18 @@ fn finished(c: mut C, h: Bodies, t: mut Types, col: Collected, first: int) -> Fi
     }
     unshared(p)
     reasons = lowering(c, p)
-    (blocks, _) = linear_refusals(p, t)
+    (blocks, facts) = linear_refusals(p, t)
     held = analyzed(c, p, t)
     refused = [borrow_refusals(p, held), region_refusals(p, t, held, reasons), blocks].flatten()
     last_refusals(c, p, col, first, reasons, refused)
-    if c.diags.count() > 0 then none else Finished(program: p, reasons: reasons)
+    if c.diags.count() > 0 then none else Finished(
+        program: p,
+        reasons: reasons,
+        blocks: facts,
+        declared: col.fns.count(),
+        main: main,
+        unshown: unshown
+    )
 }
 
 # The checks of every function's signature once the bodies are known: an
@@ -144,13 +178,17 @@ export fn file_program(
     whole(c, h, t, col, main)
 }
 
-fn whole(c: mut C, h: Bodies, t: mut Types, col: Collected, main: int) -> (C, Finished?) {
-    check_route_tables(c, h, t)
+fn whole(c: mut C, checked: Bodies, t: mut Types, col: Collected, main: int) -> (C, Finished?) {
+    mut h = checked
+    for (at, text) in check_route_tables(c, h, t) {
+        h.strs.push(text)
+        h.nodes[at] = h.nodes[at] with (kind: XStr, a: h.strs.count() - 1, count: 0)
+    }
     if c.diags.count() > 0 {
         sorted_diags(c)
         return (c, none)
     }
-    made = finished(c, h, t, col, main.max(0))
+    made = finished(c, h, t, col, main)
     (c, made)
 }
 

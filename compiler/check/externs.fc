@@ -18,6 +18,11 @@ fn extern_blocks(c: C, root: int) -> [int] {
     out
 }
 
+fn header_of(c: C, block: int) -> str = plain_text(c.p, node(c, child(c, block, 0)).a)
+
+# The 1-based line holding byte `pos` of the current module.
+fn line_at(c: C, pos: int) -> int = c.src[..pos].split("\n").count()
+
 # The handle types the current module's `extern` blocks declare, before
 # any type naming one is read; `names` are the module's own types
 # (`collect_handles`).
@@ -62,7 +67,9 @@ export fn collect_handles(c: mut C, t: mut Types, root: int, names: [str]) {
                 module: c.module,
                 repr: repr,
                 int: int,
-                drop: c.src[d.start..d.end]
+                drop: c.src[d.start..d.end],
+                header: header_of(c, block),
+                line: line_at(c, d.start)
             ))
             t.handle_names.push(nm)
         }
@@ -264,7 +271,9 @@ export fn collect_externs(c: mut C, t: mut Types, root: int) {
                     konst: true,
                     params: [],
                     rets: [ty],
-                    module: c.module
+                    module: c.module,
+                    header: header_of(c, block),
+                    line: line_at(c, k.a)
                 )
                 declare_extern(c, e, k.a, k.b)
             }
@@ -299,7 +308,9 @@ export fn collect_externs(c: mut C, t: mut Types, root: int) {
                     konst: false,
                     params: params,
                     rets: rets,
-                    module: c.module
+                    module: c.module,
+                    header: header_of(c, block),
+                    line: line_at(c, f.a)
                 )
                 declare_extern(c, e, f.a, f.b)
             }

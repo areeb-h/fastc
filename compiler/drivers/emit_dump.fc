@@ -19,16 +19,17 @@ import check.slice.{file_skip, load_graph, graph_skip, std_sources}
 import check.graph.{collected, collected_graph}
 import check.program.{Finished, file_program, graph_program}
 import emit.state.{new_g}
-import emit.program.{types_text}
+import emit.program.{program_c}
 import drivers.skips.{file_skips, graph_skips}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
 
 # The C of the finished program, or what it is refused for.
-fn shown(c: C, t: Types, made: Finished?) -> str {
+fn shown(c: C, t: Types, made: Finished?, src: str, modules: [int], paths: [str]) -> str {
     if let f = made {
-        mut g = new_g(c, f.program, t, f.reasons, c.keys)
-        return types_text(g)
+        g = new_g(c, f.program, t, f.reasons, c.keys)
+        (text, missing) = program_c(g, f, src, modules, paths, c.links)
+        return if missing == "" then text else "skip emit {missing}\n"
     }
     c.diags.enumerate()
         .map(d => "diag {c.diag_modules[d.0]} {d.1.start} {d.1.end} {esc(d.1.message)} | {esc(d.1.help)}\n")
@@ -44,13 +45,13 @@ fn graph_text(g: LoadedGraph) -> str {
     (c, col, t0, scopes, ok) = collected_graph(g, parsed)
     mut t = t0
     if not ok {
-        return shown(c, t, none)
+        return shown(c, t, none, "", [], [])
     }
     if graph_skips(g, parsed, col, scopes).any(s => s != "") {
         return "skip fn\n"
     }
     (last, made) = graph_program(g, c, col, t, scopes)
-    shown(last, t, made)
+    shown(last, t, made, "<module graph>", col.fns.map(f => f.module), g.modules.map(m => m.path))
 }
 
 fn text(path: str, std: [StdSource]) -> str {
@@ -74,7 +75,7 @@ fn text(path: str, std: [StdSource]) -> str {
         return "skip fn\n"
     }
     (last, made) = file_program(source, parsed, c, col, t)
-    shown(last, t, made)
+    shown(last, t, made, path, [], [path])
 }
 
 fn main() {

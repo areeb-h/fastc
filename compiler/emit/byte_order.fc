@@ -8,7 +8,7 @@ import emit.state.{G}
 import emit.ctype.{ctype, field_c}
 
 # The bits of a value of `ty` read and written as bytes.
-fn bits(g: G, ty: int) -> int = match kind(g.t, ty) {
+export fn value_bits(g: G, ty: int) -> int = match kind(g.t, ty) {
     KInt | KFloat => 64
     KFixed => [8, 16, 32, 8, 16, 32, 64][g.t.nodes[ty].a]
     _ => 8
@@ -16,8 +16,8 @@ fn bits(g: G, ty: int) -> int = match kind(g.t, ty) {
 
 # A value of scalar type `ty` loaded from `p`, an `uint8_t *`; `order` is
 # `LE` or `BE`.
-fn load(g: mut G, ty: int, order: str, p: str) -> str {
-    b = bits(g, ty)
+export fn load(g: mut G, ty: int, order: str, p: str) -> str {
+    b = value_bits(g, ty)
     k = kind(g.t, ty)
     if k == KBool {
         return "({p})[0] != 0"
@@ -29,8 +29,8 @@ fn load(g: mut G, ty: int, order: str, p: str) -> str {
 }
 
 # The statement storing scalar `v` of type `ty` at `p`.
-fn store(g: G, ty: int, order: str, p: str, v: str) -> str {
-    b = bits(g, ty)
+export fn store(g: G, ty: int, order: str, p: str, v: str) -> str {
+    b = value_bits(g, ty)
     k = kind(g.t, ty)
     if k == KBool {
         return "({p})[0] = ({v}) ? 1 : 0;"

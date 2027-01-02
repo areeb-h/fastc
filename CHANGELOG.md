@@ -11,6 +11,9 @@
 
 ### Fixed
 
+- A route whose handler takes a `[byte]` body and returns nothing made
+  generated C the C compiler refused. It answers 204, as one without a
+  body does.
 - Decoding an array of records builds only the fields the program reads,
   as decoding one record does (ADR 0079). Since ADR 0080 every field was
   built. Decoding `bench/json/select.fc`'s 20,000 orders takes 18.0 ms
@@ -57,6 +60,8 @@
 - Self-hosting: the first part of the C generator, the C of every type and
   its helpers, byte for byte the Rust one's (ADR 0097 §42,
   `scripts/self-host-emit.sh`).
+- Self-hosting: the C generator writes a program's whole C, with every
+  optimization off, byte for byte the Rust one's (ADR 0097 §43).
 - Self-hosting: `compiler/` is a package of its own, its large modules split
   and its drivers and benchmarks in folders (`compiler/README.md`).
 - Self-hosting SH4f, fifth step: logs and panic holes (ADR 0097 §27).

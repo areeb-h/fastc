@@ -1,0 +1,87 @@
+# The tables and searches a `match` on many keys becomes
+# (compiler/emit/keyed.fc, ADR 0097): guarded ranges that overlap too much
+# for one table, texts an earlier arm already takes, and alternatives
+# testing fields.
+
+type Shape = Dot | Circle(r: int) | Box(w: int, h: int) | Line(n: int)
+
+fn ranges(n: int, on: [bool]) -> int = match n {
+    0..100 if on[0] => 0
+    1..99 if on[1] => 1
+    2..98 if on[2] => 2
+    3..97 if on[3] => 3
+    4..96 if on[4] => 4
+    5..95 if on[5] => 5
+    6..94 if on[6] => 6
+    7..93 if on[7] => 7
+    8..92 if on[8] => 8
+    9..91 if on[9] => 9
+    10..90 if on[10] => 10
+    11..89 if on[11] => 11
+    12..88 if on[12] => 12
+    13..87 if on[13] => 13
+    14..86 if on[14] => 14
+    15..85 if on[15] => 15
+    _ => -1
+}
+
+fn texts(s: str, on: bool) -> int = match s {
+    "a" if on => 0
+    "a" => 1
+    "a" | "b" => 2
+    "bb" | "cc" => 3
+    "b" | "dd" if on => 4
+    "dd" | "a" | "ee" => 5
+    _ => 6
+}
+
+fn shapes(s: Shape) -> int = match s {
+    Circle(1) | Box(2, _) => 1
+    Dot | Line(_) => 2
+    Circle(_) | Box => 3
+}
+
+fn bytes(b: byte) -> int = match b {
+    'a'..='f' => 1
+    'A' | 'C' | 'E' | 'G' => 2
+    '0'..='9' => 3
+    0 | 255 => 4
+    _ => 5
+}
+
+fn edges(b: byte, n: i8) -> int {
+    low = match b {
+        0..=5 => 1
+        250..=255 => 2
+        _ => 3
+    }
+    high = match n {
+        -128..=-100 => 10
+        100..=127 => 20
+        -5..5 => 30
+        _ => 40
+    }
+    low + high
+}
+
+fn unsigned(n: u64) -> int = match n {
+    0 | 1 | 2 | 3 => 1
+    4294967295..=4294967297 => 2
+    1000..=2000 => 3
+    _ => 4
+}
+
+fn main() {
+    on = [false].repeat(16)
+    print(edges(4, 127), edges(251, -128), edges(100, 0))
+    print(ranges(3, on), ranges(50, on), texts("a", true), texts("dd", false), texts("b", true))
+    print(
+        shapes(Circle(r: 1)),
+        shapes(Dot),
+        shapes(Box(w: 3, h: 1)),
+        bytes('c'),
+        bytes('C'),
+        unsigned(3),
+        unsigned(1500)
+    )
+}

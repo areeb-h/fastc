@@ -1,0 +1,161 @@
+# Which functions' text is written straight into the buffer that will
+# hold it (crates/emit_c/src/writer.rs): one whose last statement returns
+# an interpolation or a call to such a function, `whole_text()`, or one
+# that only pushes onto a string it then returns, that local.
+
+import check.types.{TK, t_str, kind}
+import check.generic.{Program, visited}
+import check.hir.{Bodies, HK, HN}
+import check.specialize.{is_generic}
+import check.types.{Types}
+import emit.state.{not_into, whole_text}
+
+fn kid_at(h: Bodies, n: HN, i: int) -> int = h.kids[n.first + i]
+
+# The function `id` calls, when `id` is a call, or a call with `?`, whose
+# value is a string; else -1.
+export fn writer_call(h: Bodies, t: Types, id: int) -> int {
+    n = h.nodes[id]
+    if n.ty != t_str() {
+        return -1
+    }
+    if n.kind == XCall {
+        return n.a
+    }
+    if n.kind != XTry {
+        return -1
+    }
+    inner = h.nodes[kid_at(h, n, 0)]
+    if inner.kind == XCall and kind(t, inner.ty) == KFail then inner.a else -1
+}
+
+# What the last statement of function `f` returns, or -1.
+fn result(p: Program, f: int) -> int {
+    body = p.h.nodes[p.fns[f].f.body]
+    if body.count == 0 {
+        return -1
+    }
+    last = p.h.nodes[kid_at(p.h, body, body.count - 1)]
+    if last.kind == SReturn and last.count == 1 then kid_at(p.h, last, 0) else -1
+}
+
+fn writer_kind(p: Program, t: Types, f: int) -> int {
+    fun = p.fns[f]
+    if fun.ret != t_str() or is_generic(t, fun) {
+        return not_into()
+    }
+    value = result(p, f)
+    if value < 0 {
+        return not_into()
+    }
+    h = p.h
+    body = h.nodes[fun.f.body]
+    mut returns = 0
+    for id in visited(h, fun.f.body) {
+        if h.nodes[id].kind == SReturn {
+            returns += 1
+        }
+    }
+    if returns != 1 {
+        return not_into()
+    }
+    v = h.nodes[value]
+    if v.kind == XInterp or writer_call(h, t, value) >= 0 {
+        return whole_text()
+    }
+    if v.kind == XLocal and accumulates(h, body, v.a) then v.a else not_into()
+}
+
+# Whether `body` starts by binding `out` to a string and then, up to its
+# last statement, only pushes onto it.
+fn accumulates(h: Bodies, body: HN, out: int) -> bool {
+    first = h.nodes[kid_at(h, body, 0)]
+    if first.kind != SLet or first.a != out or h.nodes[kid_at(h, first, 0)].ty != t_str() {
+        return false
+    }
+    if not visited(h, kid_at(h, first, 0)).all(id => only_pushes(h, h.nodes[id], out)) {
+        return false
+    }
+    for i in 1..body.count - 1 {
+        if not visited(h, kid_at(h, body, i)).all(id => only_pushes(h, h.nodes[id], out)) {
+            return false
+        }
+    }
+    true
+}
+
+fn only_pushes(h: Bodies, n: HN, out: int) -> bool {
+    match n.kind {
+        XLocal | SLet | SAssign | SCompound => n.a != out
+        XPush => {
+            place = h.nodes[kid_at(h, n, 0)]
+            place.a != out or place.count == 0
+        }
+        XAppend | XPop | XRemove | SPlaceSet | SPlaceCompound => h.nodes[kid_at(h, n, 0)].a != out
+        _ => true
+    }
+}
+
+# The functions written that way, each with how: those called where the
+# text is used at once (in an interpolation, as `print`'s argument or
+# pushed onto a string), those they end by calling, and every one that
+# builds its text by pushing.
+export fn fused_calls(p: Program, t: Types, prints: [int]) -> {int: int} {
+    kinds = p.fns.enumerate().map(f => writer_kind(p, t, f.0))
+    mut used: {int: int} = {}
+    mut todo: [int] = []
+    for f in p.fns {
+        if is_generic(t, f) {
+            continue
+        }
+        for id in visited(p.h, f.f.body) {
+            n = p.h.nodes[id]
+            for a in written(p.h, n, prints) {
+                c = writer_call(p.h, t, a)
+                if c >= 0 and kinds[c] != not_into() and not used.contains(c) {
+                    used[c] = kinds[c]
+                    todo.push(c)
+                }
+            }
+        }
+    }
+    while todo.count() > 0 {
+        value = result(p, todo.pop())
+        c = if value < 0 then -1 else writer_call(p.h, t, value)
+        if c >= 0 and kinds[c] != not_into() and not used.contains(c) {
+            used[c] = kinds[c]
+            todo.push(c)
+        }
+    }
+    for i in 0..kinds.count() {
+        if kinds[i] >= 0 {
+            used[i] = kinds[i]
+        }
+    }
+    used
+}
+
+# The values `n` writes as text where it stands.
+fn written(h: Bodies, n: HN, prints: [int]) -> [int] {
+    mut out: [int] = []
+    match n.kind {
+        XInterp => {
+            for i in 0..n.count {
+                piece = h.nodes[kid_at(h, n, i)]
+                if piece.kind == PHole and piece.ty == 0 {
+                    out.push(kid_at(h, piece, 0))
+                }
+            }
+        }
+        XBuiltin => {
+            if prints.contains(n.a) {
+                for i in 0..n.count {
+                    out.push(kid_at(h, n, i))
+                }
+            }
+        }
+        XPush => out.push(kid_at(h, n, 1))
+        _ => {}
+    }
+    out
+}

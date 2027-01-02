@@ -1,0 +1,228 @@
+# Writing a function's C line by line, and who releases each value, as
+# crates/emit_c/src/own.rs and lib.rs's `line` do: a statement's owned
+# temporaries wait in its frame, and a binding's value in its scope.
+
+import check.types.{TK, kind, needs_drop, t_error, t_unit}
+import check.hir.{HK, HN}
+import emit.state.{G, V}
+import emit.ctype.{ctype, release, retain, secret}
+
+export fn plain(c: str) -> V = V(c: c, owned: false)
+
+export fn nothing() -> V = plain("/* nothing */")
+
+# Node `id`; a function nothing calls has no body, -1, which is an empty
+# block.
+export fn nd(g: G, id: int) -> HN = if id >= 0 then g.p.h.nodes[id] else HN(
+    kind: XBlock, ty: 0, a: 0, b: 0, c: 0, line: 0, first: 0, count: 0
+)
+
+export fn part(g: G, n: HN, i: int) -> int = g.p.h.kids[n.first + i]
+
+export fn ty_of(g: G, id: int) -> int = g.p.h.nodes[id].ty
+
+export fn drops(g: G, ty: int) -> bool = needs_drop(g.t, ty)
+
+fn in_name(b: byte) -> bool = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_'
+
+# `s` with each `FC_LOC` that is a whole C word replaced by the source
+# location it stands for.
+export fn located(s: str, at: str) -> str {
+    parts = s.split("FC_LOC")
+    last = parts.count() - 1
+    mut out = parts[0]
+    for i in 0..last {
+        (before, after) = (parts[i], parts[i + 1])
+        starts = if before == "" then i == 0 else not in_name(before.byte_at(before.byte_count() - 1))
+        ends = if after == "" then i + 1 == last else not in_name(after.byte_at(0))
+        out.push(if starts and ends then at else "FC_LOC")
+        out.push(after)
+    }
+    out
+}
+
+export fn line(g: mut G, s: str) {
+    for _ in 0..g.f.indent {
+        g.f.out.push("    ")
+    }
+    g.f.out.push(if s.contains("FC_LOC") then located(s, "__FILE__, {g.f.line}") else s)
+    g.f.out.push("\n")
+}
+
+export fn src_line(g: mut G, n: int) {
+    g.f.line = n
+    if n > 0 {
+        g.f.out.push("#line {n} {g.f.path}\n")
+    }
+}
+
+export fn tmp(g: mut G) -> str {
+    g.f.temp += 1
+    "t{g.f.temp}"
+}
+
+# A temporary of type `ty` holding `c`.
+export fn hold(g: mut G, ty: int, c: str) -> str {
+    (t, ct) = (tmp(g), ctype(g, ty))
+    line(g, "{ct} {t} = {c};")
+    t
+}
+
+export fn begin_frame(g: mut G) {
+    g.f.frames.push([])
+}
+
+fn released(g: mut G, held: [(str, int)], out: mut [str]) {
+    mut i = held.count() - 1
+    while i >= 0 {
+        out.push(release(g, held[i].1, held[i].0))
+        i -= 1
+    }
+}
+
+fn lines(g: mut G, all: [str]) {
+    for s in all {
+        line(g, s)
+    }
+}
+
+export fn end_frame(g: mut G) {
+    mut out: [str] = []
+    held = g.f.frames.pop()
+    released(g, held, out)
+    lines(g, out)
+}
+
+# Whether the statement's frame holds nothing.
+export fn frame_empty(g: G) -> bool = g.f.frames[-1].count() == 0
+
+export fn pend(g: mut G, c: str, ty: int) {
+    g.f.frames[-1].push((c, ty))
+}
+
+fn without(held: [(str, int)], i: int) -> [(str, int)] = [held[..i], held[i + 1..]].flatten()
+
+# A text being written is dropped if its statement leaves early, until it
+# is handed on.
+export fn unpend_text(g: mut G, b: str) {
+    top = g.f.frames.count() - 1
+    mut i = g.f.frames[top].count() - 1
+    while g.f.frames[top][i] != (b, t_unit()) {
+        i -= 1
+    }
+    left = without(g.f.frames[top], i)
+    g.f.frames[top] = left
+}
+
+# An owned C value for `v`: an owned temporary moves, any other value is
+# retained.
+export fn take(g: mut G, v: V, ty: int) -> str {
+    if not drops(g, ty) {
+        return v.c
+    }
+    if not v.owned {
+        return retain(g, ty, v.c)
+    }
+    mut k = g.f.frames.count() - 1
+    while k >= 0 {
+        held = g.f.frames[k]
+        for i in 0..held.count() {
+            if held[i].0 == v.c and held[i].1 != t_error() {
+                left = without(held, i)
+                g.f.frames[k] = left
+                if secret(g, ty) {
+                    g.f.frames[k].push((v.c, t_error()))
+                }
+                return v.c
+            }
+        }
+        k -= 1
+    }
+    panic("an owned temporary is in no frame")
+    ""
+}
+
+# Releases what the scopes from `depth` on hold, innermost first, leaving
+# each region that ends there; from the first, the secrets passed to the
+# function are wiped too.
+export fn release_scopes_from(g: mut G, depth: int) {
+    mut out: [str] = []
+    mut i = g.f.scopes.count() - 1
+    while i >= depth {
+        held = g.f.scopes[i]
+        released(g, held, out)
+        mut r = g.f.regions.count() - 1
+        while r >= 0 {
+            if g.f.regions[r].depth == i {
+                out.push("fc_region_leave(&{g.f.regions[r].name});")
+            }
+            r -= 1
+        }
+        i -= 1
+    }
+    if depth == 0 {
+        for p in g.f.secret_params {
+            out.push("fc_wipe(&({p}), sizeof({p}));")
+        }
+    }
+    lines(g, out)
+}
+
+export fn release_frames_from(g: mut G, depth: int) {
+    mut out: [str] = []
+    mut i = g.f.frames.count() - 1
+    while i >= depth {
+        held = g.f.frames[i]
+        released(g, held, out)
+        i -= 1
+    }
+    lines(g, out)
+}
+
+export fn push_scope(g: mut G, held: [(str, int)]) {
+    g.f.scopes.push(held)
+}
+
+# Ends the innermost scope, releasing what it holds.
+export fn end_scope(g: mut G) {
+    depth = g.f.scopes.count() - 1
+    release_scopes_from(g, depth)
+    g.f.scopes.pop()
+}
+
+# `c` in a temporary of type `ty`, which the statement releases when it is
+# owned and needs it.
+export fn materialize(g: mut G, ty: int, c: str, owned: bool) -> V {
+    t = hold(g, ty, c)
+    gone = owned and drops(g, ty)
+    if gone {
+        pend(g, t, ty)
+    } else if secret(g, ty) {
+        pend(g, t, t_error())
+    }
+    V(c: t, owned: gone)
+}
+
+# A temporary already filled, owned when its type needs releasing.
+export fn filled(g: mut G, t: str, ty: int) -> V {
+    owned = drops(g, ty)
+    if owned {
+        pend(g, t, ty)
+    }
+    V(c: t, owned: owned)
+}
+
+export fn literal(k: HK) -> bool = k == XInt or k == XDecimal or k == XFloat or k == XBool or k == XStr
+
+# `v`, the value of node `id`, held in a temporary now, unless it is a
+# literal or a temporary already.
+export fn snapshot(g: mut G, v: V, id: int) -> V {
+    n = nd(g, id)
+    if v.owned or literal(n.kind) {
+        return v
+    }
+    c = take(g, v, n.ty)
+    materialize(g, n.ty, c, drops(g, n.ty))
+}
+
+export fn is_unit(g: G, ty: int) -> bool = kind(g.t, ty) == KUnit

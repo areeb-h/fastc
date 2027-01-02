@@ -32,6 +32,10 @@ fn note(_db: Db, id: int, body: str) {
 
 fn upload(_db: Db, body: [byte]) -> int = body.count()
 
+fn keep(_db: Db, body: [byte]) {
+    print("keep {body.count()}")
+}
+
 fn find(_db: Db, s: Search) -> [str] = s.words.map(w => w.upper())
 
 fn counts(_db: Db) -> {str: int} = {"a": 1}
@@ -42,6 +46,7 @@ fn app() -> [Route[Db, Missing]] = [
     put("/tasks/{id}", replace),
     patch("/tasks/{id}/note", note),
     post("/uploads", upload),
+    put("/uploads", keep),
     query("/search", find),
     get("/counts", counts)
 ]
@@ -87,6 +92,7 @@ fn main() {
     ask("PATCH", "/tasks/4/note", body: "buy oat milk", kind: "text/plain")
     ask("PATCH", "/tasks/4/note", body: "", kind: "")
     ask("POST", "/uploads", body: "12345", kind: "application/octet-stream")
+    ask("PUT", "/uploads", body: "1234", kind: "application/octet-stream")
     ask("QUERY", "/search", body: "{{\"words\": [\"a\", \"b\"]}}")
     ask("QUERY", "/search", body: "{{}}", kind: "text/csv")
     ask("GET", "/counts")

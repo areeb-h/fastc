@@ -112,15 +112,25 @@ export type ConstVal(ty: int, kind: int, n: int, text: str)
 # A handle type of an `extern` block (hir.rs's `HHandle`, ADR 0042): its
 # module, what it holds in C, whether that is an integer, and the C
 # function that closes it.
-export type HHandle(name: str, module: int, repr: str, int: bool, drop: str)
+export type HHandle(
+    name: str, module: int, repr: str, int: bool, drop: str, header: str = "", line: int = 0
+)
 
 # A type at the C boundary (boundary.rs's `CType`): its C spelling, the
 # type Fastc code sees, and how it crosses, a `ck_` number.
 export type CType(c: str, ty: int, kind: int)
 
 # A C function or constant (boundary.rs's `HExtern`); `rets` holds its
-# result, or nothing for `void`, and `module` declares it.
-export type HExtern(name: str, konst: bool, params: [CType], rets: [CType], module: int)
+# result, or nothing for `void`, and `module` declares it, at `line`.
+export type HExtern(
+    name: str,
+    konst: bool,
+    params: [CType],
+    rets: [CType],
+    module: int,
+    header: str = "",
+    line: int = 0
+)
 
 # How a boundary type crosses (boundary.rs's `CKind`), by number.
 export fn ck_scalar() -> int = 0

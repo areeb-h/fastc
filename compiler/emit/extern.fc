@@ -1,0 +1,168 @@
+# C functions and handles in the C written (crates/emit_c/src/extern_call.rs,
+# ADR 0042): a C function's result as a value, what the C needs before the
+# runtime's header, and the checks of the headers after it.
+
+import check.state.{CType, HExtern, ck_bytes, ck_bytes_mut, ck_cstr, ck_out}
+import check.types.{TK, kid, kind}
+import emit.ctext.{bare, opt_some, zero}
+import emit.ctype.{c_str, ctype}
+import emit.lines.{line, tmp}
+import emit.state.{G}
+
+# The handle a `Db` or `Db?` names.
+export fn handle_of(
+    g: G,
+    ty: int
+) -> int = if kind(g.t, ty) == KOpt then g.t.nodes[kid(g.t, ty, 0)].a else g.t.nodes[ty].a
+
+# A string C returned, copied into an owned `[byte]`, or `[byte]?` when
+# NULL is allowed.
+export fn string_result(g: mut G, ty: int, raw: str, callee: str) -> str {
+    if kind(g.t, ty) != KOpt {
+        msg = c_str("`{callee}` returned NULL where it was declared to return a string")
+        line(g, "if (!{raw}) fc_panic(FC_LOC, {msg});")
+        return "fc_cstr_bytes({raw}, FC_LOC)"
+    }
+    (t, ct) = (tmp(g), ctype(g, ty))
+    z = zero(g, ty)
+    line(g, "{ct} {t} = {z};")
+    some = opt_some(g, ty, "fc_cstr_bytes({raw}, FC_LOC)")
+    line(g, "if ({bare(raw)}) {t} = {some};")
+    t
+}
+
+# A new handle owning what C returned, or `none` for NULL (or a negative
+# integer) when the type is optional; otherwise that panics.
+export fn handle_result(g: mut G, ty: int, raw: str, callee: str) -> str {
+    id = handle_of(g, ty)
+    h = g.closes[id]
+    absent = if h.int then "{raw} < 0" else "{raw} == NULL"
+    optional = kind(g.t, ty) == KOpt
+    if not optional {
+        msg = c_str("`{callee}` returned no {h.name} where it was declared to return one")
+        line(g, "if ({bare(absent)}) fc_panic(FC_LOC, {msg});")
+    }
+    t = tmp(g)
+    (field, cast) = if h.int then ("i", "i64") else ("p", "void *")
+    line(g, "FcHandle *{t} = NULL;")
+    close = g.handles[id]
+    line(
+        g,
+        "if (!({absent})) {{ {t} = fc_handle_new({c_str(h.name)}, {close}_close); {t}->v.{field} = ({cast}){raw}; }}"
+    )
+    if optional then "({ctype(g, ty)}){{ .tag = {t} != NULL, .v = {t} }}" else t
+}
+
+# Each handle type's descriptor, and its close function's prototype.
+export fn handle_defs(g: G) -> str = g.handles.enumerate()
+    .map(h => "static void {h.1}_close(FcHandle *h) __attribute__((unused));\nstatic const FcType {h.1}_ty __attribute__((unused)) = {{ .kind = FC_T_HANDLE, .name = {c_str(g.t.handle_names[h.0])}, .drop = true }};\n")
+    .join("")
+
+# What the C needs before the runtime header: a line for the driver per
+# library, C function and handle, then each header once. `paths` are the
+# modules' files and `links` the libraries. std's own C files come where
+# `<std>` modules are imported; the reference dump leaves their text out.
+export fn prelude(g: G, links: [str], paths: [str]) -> str {
+    mut out: [str] = []
+    if paths.contains("<std>/par.fc") {
+        out.push("// fastc-runtime: par\n")
+    }
+    for lib in links {
+        out.push("// fastc-link: {lib}\n")
+    }
+    if g.externs.count() == 0 and g.closes.count() == 0 {
+        return out.join("")
+    }
+    mut headers: [str] = []
+    for e in g.externs {
+        out.push("// fastc-extern: {e.name} {e.header} {paths[e.module]}:{e.line}\n")
+        if not headers.contains(e.header) {
+            headers.push(e.header)
+        }
+    }
+    for h in g.closes {
+        out.push("// fastc-drop: {h.drop} {h.name} {h.header} {paths[h.module]}:{h.line}\n")
+        if not headers.contains(h.header) {
+            headers.push(h.header)
+        }
+    }
+    headers.sort()
+    out.push("#include <sys/types.h>\n")
+    for h in headers {
+        out.push("#include <{h}>\n")
+    }
+    if paths.contains("<std>/sql.fc") {
+        # The one database of a program with no `[database]` tables: one
+        # with them is outside the port so far.
+        out.push("const struct fastc_database fastc_databases[] = {{\n    {{ \"main\", \"sqlite\", 3008007, 0, 0, NULL, \"\", \"\" }},\n}};\nconst int fastc_database_total = 1;\n")
+    }
+    out.join("")
+}
+
+# The C types a header may use for one boundary type.
+fn spellings(g: G, p: CType) -> [[str]] {
+    if p.kind == ck_bytes() {
+        return [["const void *", "const char *", "const unsigned char *"], ["size_t"]]
+    }
+    if p.kind == ck_bytes_mut() {
+        return [["void *", "char *", "unsigned char *"], ["size_t"]]
+    }
+    if p.kind == ck_out() then [["{g.closes[handle_of(g, p.ty)].repr} *"]] else [[p.c]]
+}
+
+# The prototypes C function `e`'s declaration allows.
+fn prototypes(g: G, e: HExtern) -> [str] {
+    mut positions = e.params.map(p => spellings(g, p)).flatten()
+    if positions.count() == 0 {
+        positions = [["void"]]
+    }
+    # A string C returns is only read, so `char *` matches as well.
+    rets = if e.rets.count() == 0 then ["void"] else if e.rets[0].kind == ck_cstr() then [
+        "const char *", "char *"
+    ] else [e.rets[0].c]
+    mut out: [str] = []
+    for ret in rets {
+        mut lists = positions[0]
+        for i in 1..positions.count() {
+            lists = lists.map(l => positions[i].map(a => "{l}, {a}")).flatten()
+        }
+        for l in lists {
+            out.push("{ret} (*)({l}): 1")
+        }
+    }
+    out
+}
+
+fn long(t: CType) -> bool = t.c.ends_with("long")
+
+# The header checks (ADR 0042, section 5), at the end of the C. Each sits
+# behind a `#line` naming its function, so a failure names it: a
+# function's type must be one of the prototypes its declaration allows, a
+# constant's the declared one, and each handle's close function calls its
+# destructor.
+export fn checks(g: G) -> str {
+    if g.externs.count() == 0 and g.closes.count() == 0 {
+        return ""
+    }
+    mut out = ["\n"]
+    if g.externs.any(e => e.params.any(long) or e.rets.any(long)) {
+        out.push("_Static_assert(sizeof(long) == 8, \"fastc maps c_long to a 64-bit int, which needs LP64\");\n")
+    }
+    for e in g.externs {
+        out.push("#line 1 \"fastc-extern-check:{e.name}\"\n")
+        if e.konst {
+            out.push("_Static_assert(_Generic(({e.name}), {e.rets[0].c}: 1, default: 0), \"fastc-extern: {e.name}\");\n")
+        } else {
+            out.push("_Static_assert(_Generic(&{e.name}, {prototypes(g, e).join(", ")}, default: 0), \"fastc-extern: {e.name}\");\n")
+        }
+    }
+    if g.closes.count() > 0 {
+        out.push("#pragma GCC diagnostic error \"-Wincompatible-pointer-types\"\n")
+        out.push("#pragma GCC diagnostic error \"-Wint-conversion\"\n")
+    }
+    for (i, h) in g.closes.enumerate() {
+        out.push("#line 1 \"fastc-drop-check:{h.name}\"\n")
+        out.push("static void {g.handles[i]}_close(FcHandle *h) {{ {h.drop}(({h.repr})h->v.{if h.int then "i" else "p"}); }}\n")
+    }
+    out.join("")
+}

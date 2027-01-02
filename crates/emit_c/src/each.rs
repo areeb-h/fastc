@@ -57,7 +57,7 @@ impl Gen<'_> {
             let a = self.snapshot(a, arr);
             return self.each_from_value(op, &arr.ty, a, Some(v), l, ty);
         }
-        if op == Each::Reduce && ty == &Ty::Int {
+        if op == Each::Reduce && ty == &Ty::Int && !self.plain {
             if let Some(plan) = init.and_then(|v| fastc_check::semantic::pipeline_reduce(arr, v, l)) {
                 return self.fused_pipeline_reduce(arr, init.unwrap(), l, plan);
             }

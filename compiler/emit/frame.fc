@@ -1,0 +1,261 @@
+# A function that can reach a suspension point (crates/emit_c/src/frame.rs,
+# ADR 0107): its frame and the functions that make one, step it, finish it
+# and discard it, with its ordinary signature for every caller that can't
+# suspend. Its body is written as any other's, then made stackless
+# (emit/frame_c.fc).
+
+import check.generic.{is_expr, visited}
+import check.types.{TK, kid, kind}
+import emit.ctext.{zero}
+import emit.ctype.{ctype, fn_name, local_name, release, retain, secret, signature}
+import emit.frame_c.{Lowered, lower}
+import emit.gen.{function}
+import emit.lines.{drops, is_unit, nd}
+import emit.state.{G, made}
+
+# Function `i`'s parameters in C: each type and name.
+fn c_params(g: mut G, i: int) -> [(str, str)] {
+    f = g.p.fns[i]
+    mut out: [(str, str)] = []
+    for l in f.f.params {
+        v = f.f.locals[l]
+        if not is_unit(g, v.ty) {
+            out.push(("{ctype(g, v.ty)}{if v.by_ref then " *" else ""}", local_name(f, l)))
+        }
+    }
+    out
+}
+
+fn listed(params: [(
+    str, str
+)]) -> str = if params.count() == 0 then "void" else params.map(p => "{p.0} {p.1}")
+    .join(", ")
+
+# The type function `i` returns in C.
+fn returned(g: G, i: int) -> int {
+    f = g.p.fns[i]
+    if f.fails then made(g.t, KFail, [[f.ret], f.errs].flatten()) else f.ret
+}
+
+# The prototypes a stackless caller of function `i` uses.
+export fn frame_prototypes(g: mut G, i: int) -> str {
+    nm = fn_name(g, i)
+    ty = returned(g, i)
+    ret = ctype(g, ty)
+    params = listed(c_params(g, i))
+    [
+        "int {nm}__step(void *fc_p);", "void *{nm}__start({params});", "{ret} {nm}__take(void *fc_p);",
+        "void {nm}__free(void *fc_p);", "void {nm}__unparam(void *fc_p);", "void {nm}__reparam(void *fc_p);",
+        "void {nm}__take_into(void *fc_p, void *fc_out);"
+    ].map(p => "static __attribute__((unused)) {p}\n").join("")
+}
+
+# The zero value of function `i`'s C return type: a failing function's is
+# its ok variant holding the zero value.
+fn ret_zero(g: mut G, i: int) -> str {
+    f = g.p.fns[i]
+    if not f.fails {
+        return zero(g, f.ret)
+    }
+    ty = returned(g, i)
+    ret = ctype(g, ty)
+    if is_unit(
+        g, f.ret
+    ) then "({ret}){{ .tag = 0u }}" else "({ret}){{ .tag = 0u, .u.ok = {zero(g, f.ret)} }}"
+}
+
+# `text`, compiled under `conds`.
+fn under(
+    conds: [str],
+    text: str
+) -> str = if conds.count() == 0 then "{text}\n" else "#if {conds.map(c => "({c})").join(" && ")}\n{text}\n#endif\n"
+
+# Whether anything function `i` holds is wiped.
+fn holds_secret(g: G, i: int) -> bool {
+    f = g.p.fns[i]
+    if f.f.locals.any(l => secret(g, l.ty)) or secret(
+        g, f.ret
+    ) or f.fails and f.errs.any(e => secret(g, e)) {
+        return true
+    }
+    visited(g.p.h, f.f.body).any(id => is_expr(nd(g, id).kind) and secret(g, nd(g, id).ty))
+}
+
+# Writes stackless function `i`; `scratch` is whether it opens std.json's
+# scratch stack, and `blocks` the blocks it owns at each call.
+export fn resumable_function(g: mut G, i: int, scratch: bool, blocks: {int: [int]}) {
+    saved = g.f.out
+    g.f.out = ""
+    g.f.resumable = true
+    g.f.resumes = 0
+    g.f.scratch = scratch
+    g.f.owned_blocks = blocks
+    function(g, i)
+    g.f.owned_blocks = {}
+    g.f.resumable = false
+    g.f.scratch = false
+    text = g.f.out
+    g.f.out = ""
+    head = "{signature(g, i)} {{\n"
+    at = text.find(head) catch 0
+    body = text[at + head.byte_count()..text.byte_count() - 3]
+    f = g.p.fns[i]
+    nm = fn_name(g, i)
+    ty = returned(g, i)
+    ret = ctype(g, ty)
+    has_ret = ret != "void"
+    params = c_params(g, i)
+    low = lower(body, params.map(p => p.1), has_ret)
+    # What came before the signature comes once; each later definition
+    # repeats only the `#line`.
+    before = text[..at].lines()
+    line = before.filter(l => l.starts_with("#line")).map(l => "{l}\n").last() catch ""
+    mut out = [text[..at], "typedef struct {nm}__frame {{\n    uint32_t pc;\n"]
+    if has_ret {
+        out.push("    {ret} ret;\n")
+    }
+    for (t, p) in params {
+        out.push("    {t} {p};\n")
+    }
+    for field in low.fields {
+        out.push(under(field.conds, "    {field.text}"))
+    }
+    out.push("}} {nm}__frame;\n{line}static int {nm}__step(void *fc_p) {{\n    {nm}__frame *fc_fr = fc_p;\n    int fc_rc; (void)fc_rc;\n    switch (fc_fr->pc) {{\n    case 0: break;\n")
+    for r in low.resumes {
+        out.push(under(r.conds, "    case {r.text}: goto fc_resume_{r.text};"))
+    }
+    # Cancelled before its first step, it owns only the blocks handed to
+    # it (ADR 0067 O6), which it frees.
+    mut frees = ""
+    mut wipes = ""
+    mut drop_params = ""
+    mut hold_params = ""
+    for l in f.f.params {
+        v = f.f.locals[l]
+        p = local_name(f, l)
+        if kind(g.t, v.ty) == KBlock and not v.borrow {
+            ct = ctype(g, kid(g.t, v.ty, 0))
+            frees.push(" fc_block_free(fc_fr->{p}, sizeof({ct}), __FILE__, {f.f.line});")
+        }
+        if v.by_ref or is_unit(g, v.ty) {
+            continue
+        }
+        if secret(g, v.ty) {
+            wipes.push("    fc_wipe(&({p}), sizeof({p}));\n")
+        }
+        # A task started with `task_call` borrows its parameters while its
+        # first step runs and owns them once it is parked (C2).
+        if drops(g, v.ty) {
+            drop_params.push(" {release(g, v.ty, "fc_fr->{p}")}")
+            hold_params.push(" fc_fr->{p} = {retain(g, v.ty, "fc_fr->{p}")};")
+        }
+    }
+    out.push("    default: abort();\n    }}\n    if (fc_task_cancelled()) {{{frees} return FC_UNWOUND; }}\n{low.body}    return FC_DONE;\n}}\n")
+    stores = params.map(p => " fc_fr->{p.1} = {p.1};").join("")
+    out.push("static void *{nm}__start({listed(params)}) {{\n    {nm}__frame *fc_fr = fc_frame_alloc(sizeof *fc_fr);\n    fc_fr->pc = 0;{stores}\n{wipes}    return fc_fr;\n}}\n")
+    wiped = holds_secret(g, i)
+    wipe_p = if wiped then "    fc_wipe(fc_p, sizeof({nm}__frame));\n" else ""
+    if has_ret {
+        wipe = if wiped then "    fc_wipe(fc_fr, sizeof *fc_fr);\n" else ""
+        out.push("static {ret} {nm}__take(void *fc_p) {{\n    {nm}__frame *fc_fr = fc_p;\n    {ret} fc_r = fc_fr->ret;\n{wipe}    fc_frame_free(fc_fr, sizeof *fc_fr);\n    return fc_r;\n}}\n")
+    } else {
+        out.push("static void {nm}__take(void *fc_p) {{\n{wipe_p}    fc_frame_free(fc_p, sizeof({nm}__frame));\n}}\n")
+    }
+    out.push("static void {nm}__free(void *fc_p) {{\n{wipe_p}    fc_frame_free(fc_p, sizeof({nm}__frame));\n}}\n")
+    out.push("static void {nm}__unparam(void *fc_p) {{\n    {nm}__frame *fc_fr = fc_p;\n    (void)fc_fr;{drop_params}\n}}\n")
+    out.push("static void {nm}__reparam(void *fc_p) {{\n    {nm}__frame *fc_fr = fc_p;\n    (void)fc_fr;{hold_params}\n}}\n")
+    into = if has_ret then "    *({ret} *)fc_out = {nm}__take(fc_p);\n" else "    (void)fc_out;\n    {nm}__take(fc_p);\n"
+    out.push("static void {nm}__take_into(void *fc_p, void *fc_out) {{\n{into}}}\n")
+    # The ordinary signature runs the frame as a task, its frame on the C
+    # stack. The barrier tells the C compiler that the frame may be written
+    # behind its back, as a resume point is only entered after the code
+    # before it ran.
+    given = params.map(p => " fc_f.{p.1} = {p.1};").join("")
+    out.push("{line}{signature(g, i)} {{\n    {nm}__frame fc_f;\n    fc_f.pc = 0;{given}\n    __asm__(\"\" : : \"r\"(&fc_f) : \"memory\");\n")
+    wipe_f = if wiped then "    fc_wipe(&fc_f, sizeof fc_f);\n{wipes}" else ""
+    if has_ret {
+        # Unwound, it gives its type's zero value.
+        out.push("    if (fc_task_run({nm}__step, &fc_f) != FC_DONE) fc_f.ret = {ret_zero(g, i)};\n")
+        out.push(if wiped then "    {ret} fc_r = fc_f.ret;\n{wipe_f}    return fc_r;\n" else "    return fc_f.ret;\n")
+    } else {
+        out.push("    (void)fc_task_run({nm}__step, &fc_f);\n{wipe_f}")
+    }
+    out.push("}}\n\n")
+    g.f.out = saved
+    g.f.out.push(out.join(""))
+}
+
+# The functions in an order where each comes after those it starts, those
+# that reach a cycle left out (frame_reservation.rs's `finite_order`).
+fn finite_order(edges: [[int]]) -> [int] {
+    mut callers = edges.map(_ => [0].take(0))
+    mut pending = edges.map(e => e.count())
+    for (i, targets) in edges.enumerate() {
+        for j in targets {
+            callers[j].push(i)
+        }
+    }
+    mut order: [int] = []
+    for i in 0..edges.count() {
+        if pending[i] == 0 {
+            order.push(i)
+        }
+    }
+    mut at = 0
+    while at < order.count() {
+        i = order[at]
+        for c in callers[i] {
+            pending[c] -= 1
+            if pending[c] == 0 {
+                order.push(c)
+            }
+        }
+        at += 1
+    }
+    order
+}
+
+# What each function std.http's tasks start may take in frames, worked out
+# before any worker starts: its frame and the longest chain of those it
+# starts. One that can start itself has no bound. The prototypes, and the
+# function working them out.
+export fn http_costs(g: G) -> (str, str) {
+    n = g.p.fns.count()
+    mut edges = g.p.fns.map(_ => [0].take(0))
+    for (from, to) in g.w.starts {
+        edges[from].push(to)
+    }
+    order = finite_order(edges)
+    mut needed = [false].repeat(n)
+    mut roots: [int] = []
+    for i in 0..n {
+        if i in g.w.tasks {
+            roots.push(i)
+            needed[i] = order.contains(i)
+        }
+    }
+    for k in 0..order.count() {
+        i = order[order.count() - 1 - k]
+        if needed[i] {
+            for j in edges[i] {
+                needed[j] = true
+            }
+        }
+    }
+    mut out = ["\nstatic void fc_http_init_costs(void) {{\n"]
+    for i in order {
+        if not needed[i] {
+            continue
+        }
+        out.push("    size_t cost_{i} = 0;\n")
+        for j in edges[i] {
+            out.push("    if (cost_{j} > cost_{i}) cost_{i} = cost_{j};\n")
+        }
+        out.push("    cost_{i} = fc_http_chain_add(sizeof({fn_name(g, i)}__frame), cost_{i});\n")
+    }
+    for i in roots {
+        out.push("    fc_http_cost_{i} = {if order.contains(i) then "cost_{i}" else "SIZE_MAX"};\n")
+    }
+    out.push("}}\n")
+    (roots.map(r => "static size_t fc_http_cost_{r};\n").join(""), out.join(""))
+}

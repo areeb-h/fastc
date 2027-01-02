@@ -204,12 +204,13 @@ hygiene() {
     [ -z "$big" ] || { printf 'files over 1000 lines:\n%s\n' "$big"; exit 1; }
     # Same 1000-line hygiene rule for the self-hosted compiler under compiler/.
     # Fastc forbids cyclic module imports and mut-parameter function values, so
-    # the two mutually recursive cores carry explicit ceilings until multi-file
+    # the three mutually recursive cores carry explicit ceilings until multi-file
     # modules exist.
     big_fc=$(find compiler -name '*.fc' | xargs wc -l | awk '
         $2 == "total" { next }
         $2 == "compiler/syntax/parser.fc" { if ($1 > 2200) print "  " $2 " (" $1 " > 2200 lines)"; next }
         $2 == "compiler/check/bodies.fc" { if ($1 > 6800) print "  " $2 " (" $1 " > 6800 lines)"; next }
+        $2 == "compiler/emit/gen.fc" { if ($1 > 3200) print "  " $2 " (" $1 " > 3200 lines)"; next }
         $1 > 1000 { print "  " $2 " (" $1 " lines)" }
     ')
     [ -z "$big_fc" ] || { printf 'self-hosted compiler files over line budget:\n%s\n' "$big_fc"; exit 1; }
@@ -282,7 +283,7 @@ stage hygiene "Repository hygiene" hygiene
 stage benchmarks "Strict benchmark builds" benchmarks
 stage growth_work "Collection allocation work / n vs 4n" env CC=gcc bash scripts/growth-work.sh
 stage resources "Resource counts / RI0, plain and optimized" python3 bench/resources.py --counts-only
-stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check std/*.fc tests/golden/*.fc tests/growth/*.fc tests/ownership/*.fc tests/fusion/*.fc tests/reuse/*.fc bench/*.fc bench/resources/*.fc compiler/drivers/*.fc compiler/bench/*.fc compiler/syntax/*.fc compiler/check/*.fc
+stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check std/*.fc tests/golden/*.fc tests/growth/*.fc tests/ownership/*.fc tests/fusion/*.fc tests/reuse/*.fc bench/*.fc bench/resources/*.fc compiler/drivers/*.fc compiler/bench/*.fc compiler/syntax/*.fc compiler/check/*.fc compiler/emit/*.fc
 editor_checks() {
     node --check editors/vscode/extension.js
     node --check editors/vscode/diagnostics.js

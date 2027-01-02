@@ -1,0 +1,94 @@
+# The C of functions (compiler/emit/gen.fc, ADR 0097): what the goldens
+# leave out. A float below zero, a long text pushed whole, a map read
+# before its key changes something, copies of a secret and out of two
+# regions, a loop over an array in a worker, and functions returning text
+# that don't start by binding it.
+
+import std.par
+import std.secret.{Secret}
+import std.time.{milliseconds, sleep}
+
+type Deep(name: str, at: [(int, str)])
+
+type Key(hidden: Secret[str], n: int)
+
+const LOW = -1.5
+const LEAST = -0.0
+
+fn bump(n: mut int) -> int {
+    n += 1
+    n
+}
+
+fn longest(out: mut str) {
+    out.push("a text of more than sixty-four bytes is written once, as a static its uses share")
+    out.push("short")
+}
+
+fn total(table: [int], i: int) -> int {
+    mut sum = i
+    for x in table {
+        sum += x
+    }
+    sum
+}
+
+fn said(n: int) -> str {
+    print(n)
+    mut out = "said "
+    out.push("{n}")
+    out
+}
+
+fn long(n: int) -> str {
+    mut out = "a text of more than sixty-four bytes is written once, as a static its uses share"
+    out.push("{n}")
+    out
+}
+
+fn counted(n: int) -> str {
+    size = n + 1
+    mut out = ""
+    for i in 0..size {
+        out.push("{i},")
+    }
+    out
+}
+
+fn nested(n: int) -> [str] {
+    mut kept: [str] = []
+    region outer {
+        mut near: [str] = []
+        region inner {
+            names = ["a{n}", "b{n}"]
+            near = names.copy()
+            mut own = names
+            own = near.copy()
+            kept = own.copy()
+            print(own)
+        }
+        print(near)
+    }
+    kept
+}
+
+fn hide(n: int) -> int {
+    region keys {
+        k = Key(hidden: Secret(value: "k{n}"), n: n)
+        other = k.copy()
+        return other.hidden.reveal().count() + other.n
+    }
+}
+
+fn main() {
+    mut n = 0
+    counts = {1: "one", 2: "two"}
+    print(counts[bump(n)], counts[bump(n)], n)
+    mut out = ""
+    longest(out)
+    print(out, LOW, LEAST, -1.0e300, 1.0e16, 1.0e-7)
+    table = [1, 2, 3]
+    print(par.map([1, 2, 3], i => total(table, i)))
+    print(said(3), counted(3), long(4), "{long(5)}{said(6)}", nested(2), hide(4))
+    print(Deep(name: "d", at: [(1, "x")]))
+}

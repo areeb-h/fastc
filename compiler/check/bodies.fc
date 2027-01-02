@@ -20,6 +20,7 @@ import check.hir.{B, Bodies, HFn, HK, LErrs, NamedArg, arith_op, bits, block_val
 import check.lambdas.{allow_error, as_lambda, block_in_fn_value, brace_follows, call_through, captured, each_op, expr_leaves, failing_lambda, fn_fits, fn_value_block, has_block_arm, hoist, is_specialized_fn, lambda_at, lambda_node, lambda_param_type, lambda_params, lambda_result, lambda_types_fit, may_be_none, misplaced_fails, named_fn, named_fn_value, raised_value_refused, specialized_param, widen_fn}
 import check.log_checks.{check_panic_holes, check_schema, escaped_char, hole_path, is_event_name, loggable, module_name, printable, site_text, uuid_parse}
 import check.methods_info.{NoWork, any_takes, array_end, byte_value, bytes_type, changeable, eq_refusal, field_of, field_type, int_convert, is_type_node, no_method_help, owned_named, par_gives, returns_receiver, simple_method, takes_receiver, text_signature, uncopyable}
+import check.openapi.{operation}
 import check.patterns.{declare_as_error, pattern, pattern_binds}
 import check.route_guards.{check_cookie, check_cors, check_value_guard, guard_fn, is_table, names_through, refuse_table_var, through_table, written_text}
 import check.routes.{RoutePlan, error_members, known_call, known_copy, known_ty, local_of, made_local, refuse, route_adapter, route_errors, route_handler, route_pattern, route_sources, route_specs, route_verb, scheme_of, text_of, written}
@@ -3959,7 +3960,13 @@ fn route_call(
             }
         }
     }
-    reads = sources.any(s => s.from == "Body" or s.from == "RawBody")
+    # A body that may be refused, which is a response: bytes are passed on
+    # as they came.
+    mut reads = false
+    for i in 0..sources.count() {
+        from = sources[i].from
+        reads = reads or from == "Body" or (from == "RawBody" and sig.params[i].ty == t_str())
+    }
     refuses = known_ty(b, t, "AuthError", []) in sig.errs
     unit = returns == "Nothing" and not reads and not refuses
     (scheme, _) = scheme_of(b, h, sources)
@@ -3970,6 +3977,7 @@ fn route_call(
     specs = route_specs(b, t, h, sources)
     plan = RoutePlan(h: h, verb: verb, sources: sources, returns: returns, next: -1, scheme: scheme)
     adapter = route_adapter(b, t, plan, errs, start, end)
+    b.operations["{b.c.module} {start} {end}"] = operation(b, t, h, hname, sources, returns)
     route_made(
         b,
         t,
@@ -4237,6 +4245,7 @@ fn openapi_call(
             "pass the routes `serve` gets"
         )
     }
+    mut texts = [table, text_of(b, "API"), text_of(b, "0.1.0")]
     mut rest = args[(if recv >= 0 then 0 else 1)..].map(a => NamedArg(
         label: "",
         start: node(b, a).start,
@@ -4256,11 +4265,9 @@ fn openapi_call(
                 ""
             )
         }
-        given = match written_text(b, a.value) {
-            none => false
-            _ => true
-        }
-        if not given {
+        if let text = written_text(b, a.value) {
+            texts[if which == "title" then 1 else 2] = text_of(b, text)
+        } else {
             expr(b, t, a.value, t_str())
             return refuse(
                 b,
@@ -4271,7 +4278,7 @@ fn openapi_call(
             )
         }
     }
-    mk(b, XApiDoc, t_str(), start, end, b.c.module, 0, [table])
+    mk(b, XApiDoc, t_str(), start, end, b.c.module, 0, texts)
 }
 
 # lib.rs's `function_body`, for function `index`.
@@ -4498,7 +4505,8 @@ fn rounds(
             instances: b.instances,
             unit_calls: b.unit_calls,
             parts_seen: b.parts_seen,
-            sigs: b.col.sigs
+            sigs: b.col.sigs,
+            operations: b.operations
         ),
         b.c with (slots: memo)
     )

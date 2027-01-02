@@ -17,10 +17,14 @@ use fastc_check::hir::HProgram;
 use fastc_syntax::parser::parse_module;
 use fastc_syntax::{Diagnostic, SourceFile};
 
-fn shown(checked: Result<HProgram, Vec<(usize, Diagnostic)>>) -> String {
+fn shown(checked: Result<HProgram, Vec<(usize, Diagnostic)>>, src: &str, modules: &[String]) -> String {
     let esc = |s: &str| s.replace('\\', "\\\\").replace('\n', "\\n");
     match checked {
-        Ok(prog) => fastc_emit_c::selfhost::types(&prog),
+        Ok(prog) => {
+            // Each declared function's file, by its name in the program.
+            let paths = modules.iter().enumerate().map(|(i, path)| (prog.fns[i].name.clone(), path.clone())).collect();
+            fastc_emit_c::selfhost::plain(&prog, src, &paths)
+        }
         Err(diags) => {
             let mut lines: Vec<String> = diags.iter().map(|(m, d)| format!("diag {m} {} {} {} | {}\n", d.span.start, d.span.end,
                 esc(&d.message), esc(d.help.as_deref().unwrap_or("")))).collect();
@@ -33,8 +37,8 @@ fn shown(checked: Result<HProgram, Vec<(usize, Diagnostic)>>) -> String {
 }
 
 /// `skip fn`, when a function is outside the port.
-fn checked(skipped: &[String], check: impl FnOnce() -> Result<HProgram, Vec<(usize, Diagnostic)>>) -> String {
-    if skipped.iter().any(|why| !why.is_empty()) { "skip fn\n".to_string() } else { shown(check()) }
+fn checked(skipped: &[String], src: &str, modules: &[String], check: impl FnOnce() -> Result<HProgram, Vec<(usize, Diagnostic)>>) -> String {
+    if skipped.iter().any(|why| !why.is_empty()) { "skip fn\n".to_string() } else { shown(check(), src, modules) }
 }
 
 fn dump(path: &str, std: &[fastc_syntax::std_library::StdSource]) -> String {
@@ -46,7 +50,8 @@ fn dump(path: &str, std: &[fastc_syntax::std_library::StdSource]) -> String {
         if let Some(why) = file_skip::graph_skip(&g) {
             return format!("skip {why}\n");
         }
-        return checked(&bodies_dump::graph_reasons(&g), || {
+        let modules: Vec<String> = g.modules.iter().flat_map(|m| m.program.fns.iter().map(|_| m.path.to_string_lossy().into_owned())).collect();
+        return checked(&bodies_dump::graph_reasons(&g), "<module graph>", &modules, || {
             let made = if has_main { fastc_check::check_modules(&g) } else { fastc_check::check_modules_for_symbols(&g) };
             made.map_err(|ds| ds.into_iter().map(|d| (d.module, d.diagnostic)).collect())
         });
@@ -54,7 +59,7 @@ fn dump(path: &str, std: &[fastc_syntax::std_library::StdSource]) -> String {
     if let Some(why) = file_skip::skip(&prog, decls.imports.len(), decls.exports.len(), diags.len()) {
         return format!("skip {why}\n");
     }
-    checked(&bodies_dump::file_reasons(&prog), || {
+    checked(&bodies_dump::file_reasons(&prog), path, &[], || {
         let file = SourceFile::new(path.to_string(), src.clone());
         fastc_check::selfhost::program(&prog, &file, has_main).map_err(|ds| ds.into_iter().map(|d| (0, d)).collect())
     })

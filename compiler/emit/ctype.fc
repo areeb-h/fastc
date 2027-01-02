@@ -69,6 +69,9 @@ export fn release(g: mut G, ty: int, c: str) -> str = match kind(g.t, ty) {
     KArray => "fc_arr_release({c});"
     KMap => "fc_map_release({c});"
     KHandle => "fc_handle_release({c});"
+    # A text still being written, and a place that held a secret.
+    KUnit => "fc_buf_drop(&{c});"
+    KError => "fc_wipe(&({c}), sizeof({c}));"
     _ => {
         n = stem(g, ty)
         if secret(g, ty) then "{n}_rel({c}); fc_wipe(&({c}), sizeof({c}));" else "{n}_rel({c});"

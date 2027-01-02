@@ -1,0 +1,321 @@
+# C literals, operators and optionals, as crates/emit_c/src/c.rs and the
+# literals of decimal.rs write them.
+
+import check.types.{TK, dec_of, fixed_names, kid, kind}
+import check.hir.{bits}
+import emit.state.{G}
+import emit.ctype.{anon, ctype, niche, stem}
+
+export fn opt_has(
+    g: G,
+    ty: int,
+    c: str
+) -> str = if niche(g, ty) then "(({c}).v != NULL)" else "(({c}).tag != 0u)"
+
+export fn opt_none(
+    g: G,
+    ty: int,
+    c: str
+) -> str = if niche(g, ty) then "(({c}).v == NULL)" else "(({c}).tag == 0u)"
+
+# An optional of type `ty` holding `x`.
+export fn opt_some(g: mut G, ty: int, x: str) -> str {
+    ct = ctype(g, ty)
+    if not niche(g, ty) {
+        return "({ct}){{ .tag = 1u, .v = {x} }}"
+    }
+    inner = ctype(g, kid(g.t, ty, 0))
+    "({ct}){{ .v = ({inner})fc_some_ptr({x}, FC_LOC) }}"
+}
+
+# The statement filling optional `t` by `call`, which writes the value
+# through `&t.v` and returns whether it did.
+export fn opt_fill(g: G, ty: int, t: str, call: str) -> str = if niche(
+    g, ty
+) then "if (!({call})) {t}.v = NULL;" else "{t}.tag = ({call}) ? 1u : 0u;"
+
+export fn zero(g: mut G, ty: int) -> str = match kind(g.t, ty) {
+    KInt | KFixed | KDecimal => "0"
+    KFloat => "0.0"
+    KBool => "false"
+    KRecord | KSum | KOpt | KErrs | KTuple => "{stem(g, ty)}_zero"
+    KBlock => "(FcBlock){{0}}"
+    _ => "NULL"
+}
+
+fn compare_sign(op: int) -> str = ["==", "!=", "<", "<=", ">", ">="][op]
+
+# `a op b` for two values of type `ty` (`op` is hir.fc's `cmp_name`).
+export fn compare(g: mut G, op: int, ty: int, a: str, b: str) -> str {
+    sym = compare_sign(op)
+    k = kind(g.t, ty)
+    if k == KInt or k == KFixed or k == KDecimal or k == KBool or (k == KFloat and op < 2) {
+        return "(({a}) {sym} ({b}))"
+    }
+    if k == KFloat {
+        return "fc_f{["lt", "le", "gt", "ge"][op - 2]}({a}, {b}, FC_LOC)"
+    }
+    if k == KStr and op > 1 {
+        return "(fc_str_cmp({a}, {b}) {sym} 0)"
+    }
+    name = match k {
+        KStr => "fc_str"
+        KArray => "fc_arr"
+        KMap => "fc_map"
+        _ => stem(g, ty)
+    }
+    if op > 1 {
+        return "({name}_cmp({a}, {b}, FC_LOC) {sym} 0)"
+    }
+    if op == 0 then "{name}_eq({a}, {b})" else "(!{name}_eq({a}, {b}))"
+}
+
+# The suffix of an integer type's checked operations: `_i32` for an `i32`.
+fn int_suffix(
+    g: G,
+    ty: int
+) -> str = if kind(g.t, ty) == KFixed then "_{fixed_names()[g.t.nodes[ty].a]}" else ""
+
+export fn int_name(
+    g: G,
+    ty: int
+) -> str = if kind(g.t, ty) == KFixed then fixed_names()[g.t.nodes[ty].a] else "int"
+
+export fn negated_int(g: G, ty: int, c: str) -> str = "fc_neg{int_suffix(g, ty)}({c}, FC_LOC)"
+
+# Whether `ty` is an unsigned integer type.
+export fn unsigned(g: G, ty: int) -> bool = kind(g.t, ty) == KFixed and g.t.nodes[ty].a >= 3
+
+export fn is_u64(g: G, ty: int) -> bool = kind(g.t, ty) == KFixed and g.t.nodes[ty].a == 6
+
+# The least and the greatest value of integer type `ty`, those of a `u64`
+# as the `int` of its bits.
+export fn int_limits(g: G, ty: int) -> (int, int) {
+    b = bits(g.t, ty)
+    if unsigned(g, ty) {
+        return (0, if b == 64 then -1 else (1 << b) - 1)
+    }
+    if b == 64 {
+        return (-9223372036854775807 - 1, 9223372036854775807)
+    }
+    (-(1 << (b - 1)), (1 << (b - 1)) - 1)
+}
+
+# An integer literal of type `ty`; a `u64` past `int`'s range is the `int`
+# of its bits.
+export fn int_lit(g: mut G, v: int, ty: int) -> str {
+    if is_u64(g, ty) {
+        return "UINT64_C({v.wrap(u64)})"
+    }
+    if kind(g.t, ty) == KFixed {
+        return "(({ctype(g, ty)})INT64_C({v}))"
+    }
+    if v == -9223372036854775807 - 1 then "INT64_MIN" else "INT64_C({v})"
+}
+
+# The value whose bits are written in decimal as `text` (number.fc's
+# `float_text`), as C writes it: its shortest digits, with an exponent for
+# a power of ten under -5 or over 15.
+export fn c_float(text: str) -> str {
+    bits = text.to_int() catch 0
+    mut bytes: [byte] = []
+    if text.byte_count() == 19 and text > "9223372036854775807" or text.byte_count() > 19 {
+        # The sign bit is set: `text` is past `int`'s range.
+        mut v: u64 = 0
+        for b in text.bytes() {
+            v = v * 10 + (b - '0').to(u64)
+        }
+        bytes.push_le(v)
+    } else {
+        bytes.push_le(bits.wrap(u64))
+    }
+    v = bytes.read_le(float, 0)
+    if v != v {
+        return "NAN"
+    }
+    shown = "{v}"
+    if shown.contains("inf") {
+        return if shown.starts_with("-") then "(-INFINITY)" else "INFINITY"
+    }
+    shortest(shown)
+}
+
+# A printed float's digits as Rust's `{:?}` lays them out.
+fn shortest(shown: str) -> str {
+    sign = if shown.starts_with("-") then "-" else ""
+    (
+        body, power
+    ) = shown[sign.byte_count()..].split_once("e") catch (shown[sign.byte_count()..], "0")
+    (whole, part) = body.split_once(".") catch (body, "")
+    all = "{whole}{part}"
+    mut from = 0
+    while from < all.byte_count() - 1 and all.byte_at(from) == '0' {
+        from += 1
+    }
+    mut to = all.byte_count()
+    while to > from + 1 and all.byte_at(to - 1) == '0' {
+        to -= 1
+    }
+    digits = all[from..to]
+    if digits == "0" {
+        return "{sign}0.0"
+    }
+    # The power of ten of the first digit.
+    ten = whole.byte_count() - 1 - from + (power.to_int() catch 0)
+    n = digits.byte_count()
+    if ten < -5 or ten > 15 {
+        dot = if n > 1 then ".{digits[1..]}" else ""
+        return "{sign}{digits[..1]}{dot}e{ten}"
+    }
+    if ten < 0 {
+        return "{sign}0.{"0".repeat(-ten - 1)}{digits}"
+    }
+    if n <= ten + 1 {
+        return "{sign}{digits}{"0".repeat(ten + 1 - n)}.0"
+    }
+    "{sign}{digits[..ten + 1]}.{digits[ten + 1..]}"
+}
+
+# `a op b` (`op` is hir.fc's `arith_name`) with `a` of type `ty` and `b` of
+# type `bt`, which differs only for a shift's amount.
+export fn arith(g: mut G, op: int, ty: int, bt: int, a: str, b: str) -> str {
+    if op < 6 and op != 3 {
+        nm = ["add", "sub", "mul", "", "idiv", "mod"][op]
+        return "fc_{nm}{int_suffix(g, ty)}({a}, {b}, FC_LOC)"
+    }
+    if op == 3 {
+        return "((double)({a}) / (double)({b}))"
+    }
+    if op < 10 {
+        return "(({a}) {["+", "-", "*", "/"][op - 6]} ({b}))"
+    }
+    if op < 13 {
+        e = "({a}) {["&", "|", "^"][op - 10]} ({b})"
+        return if kind(g.t, ty) == KFixed then "(({ctype(g, ty)})({e}))" else "({e})"
+    }
+    amount = if is_u64(g, bt) then "fc_shamt_u({b}, FC_LOC)" else "(int64_t)({b})"
+    "fc_{if op == 13 then "shl" else "shr"}_{int_name(g, ty)}({a}, {amount}, FC_LOC)"
+}
+
+# `c` without the pair of parentheses around the whole of it, if it has
+# one: `if ((a) == (b))` makes a C compiler warn.
+export fn bare(c: str) -> str {
+    last = c.byte_count() - 1
+    if last < 1 or c.byte_at(0) != '(' or c.byte_at(last) != ')' {
+        return c
+    }
+    mut depth = 0
+    for i in 0..last {
+        b = c.byte_at(i)
+        if b == '(' {
+            depth += 1
+        } else if b == ')' {
+            depth -= 1
+            if depth == 0 {
+                return c
+            }
+        }
+    }
+    c[1..last]
+}
+
+# A path as a `#line` names it.
+export fn c_path(p: str) -> str {
+    mut out = "\""
+    for b in p.bytes() {
+        if b == '\\' {
+            out.push("\\\\")
+        } else if b == '"' {
+            out.push("\\\"")
+        } else if b < ' ' or b == '\x7f' {
+            n = b.to(int)
+            out.push("\\{n // 64}{n // 8 % 8}{n % 8}")
+        } else {
+            out.push([b].to_str() catch "")
+        }
+    }
+    out.push("\"")
+    out
+}
+
+# The name of the comparison of an ordered tuple or record.
+export fn ordered_cmp(
+    g: mut G,
+    ty: int
+) -> str = if kind(g.t, ty) == KTuple then "{anon(g, ty)}_cmp" else "{stem(g, ty)}_cmp"
+
+export fn is_wide(g: G, ty: int) -> bool = kind(g.t, ty) == KDecimal and dec_of(g.t, ty).digits > 18
+
+# `text`, a whole number of up to 39 digits, as C writes 128 bits.
+export fn wide_literal(text: str) -> str {
+    # 32 bits each, the lowest first.
+    mut limbs = [0, 0, 0, 0]
+    neg = text.starts_with("-")
+    for b in text.bytes() {
+        if b != '-' {
+            mut carry = (b - '0').to(int)
+            for i in 0..4 {
+                v = limbs[i] * 10 + carry
+                limbs[i] = v & 0xffffffff
+                carry = v >> 32
+            }
+        }
+    }
+    if neg {
+        mut carry = 1
+        for i in 0..4 {
+            v = (limbs[i] ^ 0xffffffff) + carry
+            limbs[i] = v & 0xffffffff
+            carry = v >> 32
+        }
+    }
+    hi = (limbs[3] << 31 << 1 | limbs[2]).wrap(u64)
+    lo = (limbs[1] << 31 << 1 | limbs[0]).wrap(u64)
+    "FC_DEC(UINT64_C({hi}), UINT64_C({lo}))"
+}
+
+# `units` as a value of decimal type `ty`.
+export fn decimal_lit(
+    g: G,
+    units: str,
+    ty: int
+) -> str = if is_wide(g, ty) then wide_literal(units) else "INT64_C({units})"
+
+export fn scale(
+    g: G,
+    ty: int
+) -> int = if kind(g.t, ty) == KDecimal then dec_of(g.t, ty).scale else 0
+
+# A builtin's name as the runtime spells it: `FindFrom` is `find_from`.
+fn snake(s: str) -> str {
+    mut out = ""
+    for c in s.chars() {
+        low = c.ascii_lower()
+        out.push(if low != c and out != "" then "_{low}" else low)
+    }
+    out
+}
+
+# The runtime function of text operation `op` and whether it takes the
+# source location (hir/text_op.rs's `c`).
+export fn text_call(op: str) -> (str, bool) {
+    located = [
+        "ByteAt", "Slice", "SliceFrom", "FindFrom", "Split", "SplitOnce", "Replace", "Repeat",
+        "JsonPlainEnd"
+    ]
+    (if op == "ToStr" then "fc_utf8_invalid_at" else "fc_str_{snake(op)}", located.contains(op))
+}
+
+# Whether text operation `op` gives pieces a loop can walk one by one.
+export fn in_pieces(op: str) -> bool = op == "Split" or op == "Lines" or op == "Words" or op == "Chars"
+
+export fn next_piece(op: str) -> str = "fc_str_next_{snake(op)}"
+
+# Whether every value of `from` fits in `to`: `.to()` can't fail then.
+export fn widens(g: G, from: int, to: int) -> bool {
+    (a, b) = (bits(g.t, from), bits(g.t, to))
+    if unsigned(g, from) {
+        return if unsigned(g, to) then b >= a else b > a
+    }
+    not unsigned(g, to) and b >= a
+}

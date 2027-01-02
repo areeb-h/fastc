@@ -24,7 +24,7 @@ export fn entry_set(g: mut G, id: int, tag: int) -> str {
 }
 
 # The name of the entry of type `id`'s zero value, which is never called.
-fn zero_entry(g: G, id: int) -> str = "{g.types_c[id]}_zero_entry"
+export fn zero_entry(g: G, id: int) -> str = "{g.types_c[id]}_zero_entry"
 
 # Its prototype, if the type's values hold their entry, or "".
 export fn zero_entry_prototype(g: mut G, id: int) -> str {

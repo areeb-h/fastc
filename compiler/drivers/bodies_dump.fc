@@ -322,7 +322,7 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
     skipped = graph_skips(g, parsed, col, scopes)
     (h, after) = check_graph_bodies(c, col, t, scopes, skipped)
     mut last = after
-    check_route_tables(last, h, t)
+    _ = check_route_tables(last, h, t)
     mut next = 0
     for i in 0..col.fns.count() {
         f = col.fns[i]

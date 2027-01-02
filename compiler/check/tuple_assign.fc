@@ -311,12 +311,12 @@ export fn fails_report(
 
 # expr.rs's `unshown`: whether a report names a value of type `ty` by its
 # type rather than writing it out.
-fn unshown(b: B, t: mut Types, ty: int) -> bool = lacks(t, ty, b_show()) or gives_up(
-    b.c,
+export fn unshown(c: C, t: mut Types, ty: int) -> bool = lacks(t, ty, b_show()) or gives_up(
+    c,
     t,
     ty,
     b_show()
-) >= 0 or missing_bounds(b.c, t, ty, b_log()) != 0
+) >= 0 or missing_bounds(c, t, ty, b_log()) != 0
 
 # What a report says of a value of type `ty` that it can't show.
 fn unseen(
@@ -325,7 +325,7 @@ fn unseen(
     ty: int,
     secret: bool
 ) -> str = if secret and not unshown(
-    b,
+    b.c,
     t,
     ty
 ) then "a value of type {name(t, ty)}, made from a secret, which can't be shown" else "a value of type {name(t, ty)}, which can't be shown"
@@ -336,7 +336,7 @@ export fn shown_value(b: mut B, t: mut Types, v: int, must_fail: bool, ln: int) 
     vt = ty_of(b, v)
     # The error of a call given a secret may hold it: its type is named.
     secret = b.fails_secret and not must_fail
-    hide = secret or unshown(b, t, vt)
+    hide = secret or unshown(b.c, t, vt)
     if kind(t, vt) == KErrs and hide {
         # One of several errors: each is shown, or named by its type, on
         # its own.
@@ -346,7 +346,7 @@ export fn shown_value(b: mut B, t: mut Types, v: int, must_fail: bool, ln: int) 
             id = declare(b, "_shown", 0, 0, members[k], 3, false)
             b.locals[id].used = true
             mut body = -1
-            if secret or unshown(b, t, members[k]) {
+            if secret or unshown(b.c, t, members[k]) {
                 words = unseen(b, t, members[k], secret)
                 entry = string(b, words)
                 body = leaf(b, XStr, t_str(), entry)

@@ -178,6 +178,13 @@ export type UnitCall(id: int, start: int, end: int, module: int, name: str, para
 # `base` numbers the first of `instances`, which calls print by what
 # they copy; `parts_seen` is the parts of the types of every value, and
 # `sigs` the signatures, their inferred errors known.
+# A route's OpenAPI operation (openapi.fc): its JSON as far as its
+# responses, those, and the schemas it names, each once.
+export type Operation(head: str, replies: [Reply], schemas: [(str, str)])
+
+# A response: its status, or `default`, and its JSON.
+export type Reply(code: str, text: str)
+
 export type Bodies(
     fns: [HFn],
     nodes: [HN],
@@ -187,7 +194,8 @@ export type Bodies(
     instances: [(int, int, [int])],
     unit_calls: [UnitCall] = [],
     parts_seen: int = 0,
-    sigs: [Sig] = []
+    sigs: [Sig] = [],
+    operations: {str: Operation} = {}
 )
 
 # The state while checking one file's bodies.
@@ -249,7 +257,10 @@ export type B(
     # route type they were given and the state of the table it makes.
     through_tables: [(int, int)] = [],
     # lib.rs's `unit_calls`, of every round.
-    unit_calls: [UnitCall] = []
+    unit_calls: [UnitCall] = [],
+    # lib.rs's `operations`: what OpenAPI says about each route, by the
+    # module, start and end of the call that made it.
+    operations: {str: Operation} = {}
 )
 
 # A lambda's errors (lib.rs's `LambdaErrs`): `on` when its function

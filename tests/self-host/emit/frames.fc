@@ -1,0 +1,96 @@
+# The stackless frames of functions that sleep (compiler/emit/frame.fc and
+# frame_c.fc, ADR 0107): variables of every shape the generator declares,
+# across resume points in branches, loops and matches; a secret and a
+# block as parameters; two variables of one name and different types.
+
+import std.memory
+import std.memory.{Block}
+import std.secret.{Secret}
+import std.time.{milliseconds, sleep}
+
+type Gone(why: str)
+
+type Shape = Dot | Box(w: int, h: int) | Named(name: str)
+
+fn nap(n: int) -> int fails Gone {
+    if n < 0 {
+        fail Gone(why: "gone {n}")
+    }
+    sleep(milliseconds(1))
+    n
+}
+
+fn size(s: Shape) -> int fails Gone = match s {
+    Dot => nap(1)?
+    Box(w, h) if w > h => nap(w)? * nap(h)?
+    Box(w, h) => nap(w + h)?
+    Named(name) => match name {
+        "a" | "b" => nap(2)?
+        "long" => name.count()
+        "longer" => nap(6)?
+        _ => nap(name.count())?
+    }
+}
+
+fn many(xs: [int], words: {str: int}) -> [str] fails Gone {
+    mut out: [str] = []
+    for x in xs {
+        if x % 2 == 0 {
+            y = nap(x)?
+            out.push("{y}")
+        } else {
+            y = "odd {nap(x)?}"
+            out.push(y)
+        }
+    }
+    for (w, n) in words {
+        out.push("{w}{nap(n)?}")
+    }
+    for i in 0..3 {
+        mut left = nap(i)?
+        while left > 0 {
+            left -= 1
+            if left == 1 {
+                continue
+            }
+            out.push("{left}")
+        }
+    }
+    (a, b) = (nap(1)?, "two")
+    picked = xs.filter(x => x > 1).map(x => x * a).sum()
+    out.push("{a}{b}{picked}{nap(-1) catch 4}")
+    out
+}
+
+fn held(key: Secret[str], b: Block[int], n: int) -> int {
+    sleep(milliseconds(n))
+    total = key.reveal().count() + b.count()
+    memory.free(b)
+    total
+}
+
+fn fill(out: mut [int], n: int) {
+    for i in 0..n {
+        sleep(milliseconds(1))
+        out.push(i)
+    }
+}
+
+fn quiet(n: int) {
+    if n == 0 {
+        return
+    }
+    sleep(milliseconds(1))
+    print("quiet", n)
+}
+
+fn main() {
+    print(size(Box(w: 3, h: 2)) catch 0, size(Named(name: "longer")) catch 0, size(Dot) catch 0)
+    print(many([1, 2, 3], {"a": 1, "b": 2}) catch [])
+    print(held(Secret(value: "k"), memory.alloc(int, 3), 1))
+    quiet(0)
+    quiet(2)
+    mut filled: [int] = []
+    fill(filled, 3)
+    print(filled)
+}

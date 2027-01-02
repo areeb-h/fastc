@@ -1,0 +1,65 @@
+# The document `openapi` writes (compiler/check/openapi.fc, ADR 0097):
+# what the goldens leave out. Every integer type and a decimal without
+# digits after its point, a tuple, a map, bytes, a `Uuid`, a type holding
+# itself, a body and headers of each kind, a method OpenAPI 3.1 has no name
+# for, two methods on one path, and text a JSON string escapes.
+
+import std.http.{AuthError, Bearer, Cookie, Header, Response, Route, get, openapi, post, put, query, text}
+import std.uuid.{Uuid}
+
+type Db(name: str)
+
+type Sizes(
+    a: i8, b: i16, c: i32, d: byte, e: u16, f: u32, g: u64,
+    whole: decimal[4, 0], part: decimal[3, 3], money: decimal[12, 2], ratio: float, on: bool
+)
+
+type Tree(
+    id: Uuid,
+    name: str,
+    kids: [Tree],
+    pair: (int, str),
+    by_name: {str: Tree},
+    raw: [byte],
+    best: Sizes?
+)
+
+type Case = Plain | Held(tree: Tree, n: int = 3)
+
+type Pair[A, B](first: A, second: B)
+
+fn find(_db: Db, filter: Tree) -> [Case] = [Held(tree: filter)]
+
+fn show(
+    _db: Db,
+    token: Bearer,
+    session: Cookie?,
+    x_kind: Header?
+) -> Pair[int, [str]] fails AuthError {
+    if let c = session {
+        print(c.value)
+    }
+    if let k = x_kind {
+        print(k.value)
+    }
+    print(token.token.reveal().count())
+    Pair(first: 1, second: [])
+}
+
+fn words(_db: Db, ids: [int], tag: str, body: str) -> Response = text(200, "{body}{tag}{ids}")
+
+fn save(_db: Db, body: [byte]) {
+    print(body.count())
+}
+
+fn app() -> [Route[Db, AuthError]] = [
+    query("/find", find),
+    get("/find", show),
+    post("/words", words),
+    put("/raw", save)
+]
+
+fn main() {
+    print(openapi(app(), title: "A \"quoted\" \\ title\n\twith é", version: "1"))
+    print(app().openapi())
+}

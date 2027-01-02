@@ -1,0 +1,532 @@
+# A resumable function's body, made stackless (crates/emit_c/src/frame_c.rs,
+# ADR 0107): reads back the C the generator wrote, with its resume points
+# marked (`fc_resume_N:;`), and makes it a step function's body. A variable
+# declared in a block that holds a resume point, and every parameter, lives
+# in the frame (`fc_fr->name`), a declaration that moves there becomes an
+# assignment where it was, and `return v;` stores `v` in the frame. It
+# reads only the shapes the generator writes: what it can't classify stops
+# the compiler rather than being guessed.
+
+# A frame's field or a resume point, and the preprocessor conditions it is
+# compiled under.
+export type Under(text: str, conds: [str])
+
+export type Lowered(body: str, fields: [Under], resumes: [Under])
+
+type TokKind = Ident | Number | Punct | Text
+
+type Tok(kind: TokKind, start: int, end: int, conds: int)
+
+# What replaces the tokens from one to `end`: the declarations moved to the
+# frame, an assignment for each initialized one (its field, its type and
+# its value's tokens), or a `return` of the tokens `from` to `to`.
+type Rewrite(
+    end: int,
+    returns: bool,
+    inits: [(str, str, int, int)],
+    statement: bool,
+    from: int,
+    to: int
+)
+
+# `close` is the brace closing each one open, `hot` whether a resume point
+# is inside. `scopes` give each variable's frame field, or "" for one left
+# on the C stack; `used` is each field's declaration.
+type Pass(
+    src: str,
+    toks: [Tok],
+    words: [str],
+    states: [[str]],
+    close: [int],
+    hot: [bool],
+    scopes: [{str: str}],
+    renamed: {int: str},
+    rewrites: {int: Rewrite},
+    fields: [Under],
+    used: {str: str},
+    has_ret: bool
+)
+
+fn stop(why: str) {
+    panic("internal error: can't make a function resumable: {why}")
+}
+
+fn letter(b: byte) -> bool = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or b == '_'
+
+fn digit(b: byte) -> bool = b >= '0' and b <= '9'
+
+# The conditions after the preprocessor line `text` (without its `#`).
+fn conditions(text: str, stack: mut [str]) -> bool {
+    at = text.find(" ") catch text.byte_count()
+    (word, rest) = (text[..at], text[at..].trim())
+    match word {
+        "ifdef" => stack.push("defined({rest})")
+        "ifndef" => stack.push("!defined({rest})")
+        "if" => stack.push("({rest})")
+        "else" => {
+            top = stack.pop()
+            stack.push("!({top})")
+        }
+        "endif" => {
+            stack.pop()
+        }
+        "elif" => stop("#elif")
+        _ => return false
+    }
+    true
+}
+
+fn operator_size(src: str, i: int) -> int {
+    if i + 3 <= src.byte_count() {
+        three = src[i..i + 3]
+        if three == "<<=" or three == ">>=" or three == "..." {
+            return 3
+        }
+    }
+    if i + 2 <= src.byte_count() {
+        two = src[i..i + 2]
+        if [
+            "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "+=", "-=", "*=",
+            "/=", "%=", "&=", "|=", "^="
+        ].contains(two) {
+            return 2
+        }
+    }
+    1
+}
+
+# The tokens of `src`, and the conditions each can be under.
+fn lex(src: str) -> ([Tok], [[str]]) {
+    n = src.byte_count()
+    mut toks: [Tok] = []
+    mut states: [[str]] = [[]]
+    mut stack: [str] = []
+    mut i = 0
+    mut line_start = true
+    while i < n {
+        c = src.byte_at(i)
+        if c == '\n' {
+            line_start = true
+            i += 1
+            continue
+        }
+        if c == ' ' or c == '\t' or c == '\r' {
+            i += 1
+            continue
+        }
+        if line_start and c == '#' {
+            end = src.find_from("\n", i) catch n
+            if conditions(src[i + 1..end].trim(), stack) {
+                states.push(stack)
+            }
+            i = end
+            continue
+        }
+        line_start = false
+        next = if i + 1 < n then src.byte_at(i + 1) else ' '
+        if c == '/' and next == '*' {
+            i = (src.find_from("*/", i + 2) catch n) + 2
+            continue
+        }
+        if c == '/' and next == '/' {
+            i = src.find_from("\n", i) catch n
+            continue
+        }
+        start = i
+        mut k = Punct
+        if c == '"' or c == '\'' {
+            i += 1
+            while src.byte_at(i) != c {
+                i += if src.byte_at(i) == '\\' then 2 else 1
+            }
+            i += 1
+            k = Text
+        } else if letter(c) {
+            while i < n and (letter(src.byte_at(i)) or digit(src.byte_at(i))) {
+                i += 1
+            }
+            k = Ident
+        } else if digit(c) {
+            mut more = true
+            while more {
+                i += 1
+                b = if i < n then src.byte_at(i) else ' '
+                was = src.byte_at(i - 1)
+                power = was == 'e' or was == 'E' or was == 'p' or was == 'P'
+                more = letter(b) or digit(b) or b == '.' or (b == '+' or b == '-') and power
+            }
+            k = Number
+        } else {
+            i += operator_size(src, i)
+        }
+        toks.push(Tok(kind: k, start: start, end: i, conds: states.count() - 1))
+    }
+    if stack.count() > 0 {
+        stop("unbalanced preprocessor conditions")
+    }
+    (toks, states)
+}
+
+fn is(p: Pass, i: int, s: str) -> bool = i < p.words.count() and p.words[i] == s
+
+fn ident(p: Pass, i: int) -> bool = i < p.toks.count() and p.toks[i].kind == Ident
+
+fn mark(p: Pass, i: int, s: str) -> bool = p.toks[i].kind == Punct and p.words[i] == s
+
+# Renames the variables read in tokens `from` to `to`.
+fn names(p: mut Pass, from: int, to: int) {
+    for i in from..to {
+        if not ident(p, i) or i > 0 and (is(p, i - 1, ".") or is(p, i - 1, "->")) {
+            continue
+        }
+        nm = p.words[i]
+        mut k = p.scopes.count() - 1
+        while k >= 0 {
+            if let field = p.scopes[k].get(nm) {
+                if field != "" {
+                    p.renamed[i] = "fc_fr->{field}"
+                }
+                break
+            }
+            k -= 1
+        }
+    }
+}
+
+# The token after the one closing the group opened at `i`.
+fn group(p: Pass, i: int) -> int {
+    open = p.words[i]
+    shut = if open == "(" then ")" else if open == "[" then "]" else "}}"
+    mut depth = 0
+    for j in i..p.toks.count() {
+        if mark(p, j, open) {
+            depth += 1
+        } else if mark(p, j, shut) {
+            depth -= 1
+            if depth == 0 {
+                return j + 1
+            }
+        }
+    }
+    stop("unclosed `{open}`")
+    0
+}
+
+# The `;` (or `,` when `comma`) ending the expression at `from`, outside
+# every group.
+fn until(p: Pass, from: int, comma: bool) -> int {
+    mut i = from
+    while i < p.toks.count() {
+        if p.toks[i].kind == Punct {
+            w = p.words[i]
+            if w == ";" or comma and w == "," {
+                return i
+            }
+            if w == "}}" {
+                break
+            }
+            if w == "(" or w == "[" or w == "{{" {
+                i = group(p, i)
+                continue
+            }
+        }
+        i += 1
+    }
+    stop("a statement doesn't end")
+    0
+}
+
+fn block(p: mut Pass, open: int) -> int {
+    (hot, close) = (p.hot[open], p.close[open])
+    p.scopes.push({})
+    mut i = open + 1
+    while i < close {
+        i = statement(p, i, hot)
+    }
+    p.scopes.pop()
+    close + 1
+}
+
+fn starts_statement(w: str) -> bool = [
+    "if", "else", "for", "while", "do", "switch", "case", "default", "return", "goto", "break",
+    "continue"
+].contains(w)
+
+# Reads the statement at token `i`, in a block that holds a resume point
+# when `hot`: the token after it.
+fn statement(p: mut Pass, i: int, hot: bool) -> int {
+    w = p.words[i]
+    if p.toks[i].kind == Punct {
+        return if w == "{{" then block(p, i) else if w == ";" then i + 1 else simple(p, i, hot)
+    }
+    if ident(p, i) and is(p, i + 1, ":") and not starts_statement(w) {
+        return i + 2
+    }
+    match w {
+        "if" | "while" | "switch" => {
+            after = group(p, i + 1)
+            names(p, i + 1, after)
+            statement(p, after, false)
+        }
+        "else" => statement(p, i + 1, false)
+        "do" => {
+            after = statement(p, i + 1, false)
+            end = group(p, after + 1)
+            names(p, after + 1, end)
+            end + 1
+        }
+        "for" => for_loop(p, i)
+        "case" => {
+            mut j = i + 1
+            while not is(p, j, ":") {
+                j += 1
+            }
+            j + 1
+        }
+        "default" | "break" | "continue" => i + 2
+        "goto" => i + 3
+        "return" => {
+            end = until(p, i + 1, false)
+            names(p, i + 1, end)
+            if end > i + 1 and not p.has_ret {
+                stop("a function without a result returns one")
+            }
+            p.rewrites[i] = Rewrite(
+                end: end + 1,
+                returns: true,
+                inits: [],
+                statement: true,
+                from: i + 1,
+                to: end
+            )
+            end + 1
+        }
+        _ => simple(p, i, hot)
+    }
+}
+
+fn for_loop(p: mut Pass, i: int) -> int {
+    body = group(p, i + 1)
+    hot = is(p, body, "{{") and p.hot[body]
+    p.scopes.push({})
+    init_end = until(p, i + 2, false)
+    if declares(p, i + 2) {
+        declaration(p, i + 2, init_end, hot, false)
+    } else {
+        names(p, i + 2, init_end)
+    }
+    names(p, init_end, body)
+    next = statement(p, body, false)
+    p.scopes.pop()
+    next
+}
+
+# Whether the statement at `i` declares variables.
+fn declares(p: Pass, i: int) -> bool {
+    w = p.words[i]
+    if not ident(p, i) or starts_statement(w) {
+        return false
+    }
+    if [
+        "const", "static", "unsigned", "signed", "struct", "union", "enum", "volatile"
+    ].contains(w) or ident(p, i + 1) or is(p, i + 1, "*") {
+        return true
+    }
+    typed = w.ends_with("_t") or w.starts_with("Fc") or [
+        "int", "char", "double", "float", "bool", "void", "long", "short"
+    ].contains(w)
+    if typed and is(p, i + 1, "(") {
+        stop("`{w} (` may declare a function pointer")
+    }
+    false
+}
+
+fn simple(p: mut Pass, i: int, hot: bool) -> int {
+    end = until(p, i, false)
+    if declares(p, i) {
+        declaration(p, i, end, hot, true)
+    } else {
+        names(p, i, end)
+    }
+    end + 1
+}
+
+# The declaration in tokens `from` to `end`, its `;`.
+fn declaration(p: mut Pass, from: int, end: int, hot: bool, whole: bool) {
+    mut hoist = hot
+    for j in from..end {
+        if is(p, j, "static") or is(p, j, "extern") or is(p, j, "typedef") {
+            hoist = false
+        }
+    }
+    # The first declarator's name: the first identifier after the
+    # specifiers that is followed by `=`, `,`, `;` or `[`.
+    mut name_at = from + 1
+    while name_at < end and not (ident(p, name_at) and (name_at + 1 == end or ["=", ",", ";", "["].contains(p.words[name_at + 1]))) {
+        name_at += 1
+    }
+    mut star = name_at
+    for j in from..name_at {
+        if is(p, j, "{{") or is(p, j, "(") {
+            stop("can't read a declaration")
+        }
+        if is(p, j, "*") {
+            star = star.min(j)
+        }
+    }
+    if name_at == end {
+        stop("can't read a declaration")
+    }
+    base = p.words[from..star].filter(w => star != name_at or w != "const").join(" ")
+    mut inits: [(str, str, int, int)] = []
+    mut j = star
+    while true {
+        mut stars: [str] = []
+        while is(p, j, "*") or is(p, j, "const") {
+            stars.push(p.words[j])
+            j += 1
+        }
+        while stars.count() > 0 and stars[-1] == "const" {
+            stars.pop()
+        }
+        if not ident(p, j) {
+            stop("expected a declarator's name")
+        }
+        (nm, name_tok) = (p.words[j], j)
+        j += 1
+        mut dims = ""
+        while is(p, j, "[") {
+            shut = group(p, j)
+            names(p, j, shut)
+            dims.push(p.src[p.toks[j].start..p.toks[shut - 1].end])
+            j = shut
+        }
+        mut value = (-1, -1)
+        if is(p, j, "=") {
+            last = until(p, j + 1, true).min(end)
+            names(p, j + 1, last)
+            value = (j + 1, last)
+            j = last
+        }
+        ty = "{base} {stars.join(" ")}".trim()
+        mut place = ""
+        if hoist {
+            conds = p.toks[name_tok].conds
+            place = field(p, nm, ty, dims, conds)
+            if value.0 >= 0 {
+                if dims != "" {
+                    stop("initialized array `{nm}`")
+                }
+                inits.push((place, ty, value.0, value.1))
+            }
+        }
+        p.scopes[-1][nm] = place
+        if j >= end or is(p, j, ";") {
+            break
+        }
+        j += 1
+    }
+    if hoist {
+        p.rewrites[from] = Rewrite(
+            end: if whole then end + 1 else end,
+            returns: false,
+            inits: inits,
+            statement: whole,
+            from: 0,
+            to: 0
+        )
+    }
+}
+
+# A frame field for `nm`, renamed when another declaration with a different
+# type already took the name.
+fn field(p: mut Pass, nm: str, ty: str, dims: str, conds: int) -> str {
+    mut made = nm
+    mut n = 1
+    while true {
+        known = p.used.get(made) catch ""
+        if known == "{ty} {made}{dims};" {
+            return made
+        }
+        if known == "" {
+            break
+        }
+        n += 1
+        made = "{nm}__{n}"
+    }
+    p.used[made] = "{ty} {made}{dims};"
+    p.fields.push(Under(text: "{ty} {made}{dims};", conds: p.states[conds]))
+    made
+}
+
+# The source of tokens `from` to `to` with what was found applied.
+fn render(p: Pass, from: int, to: int) -> str {
+    mut out = ""
+    mut i = from
+    while i < to {
+        if i > from {
+            out.push(p.src[p.toks[i - 1].end..p.toks[i].start])
+        }
+        if let w = p.rewrites.get(i) {
+            out.push(rewritten(p, w))
+            i = w.end
+            continue
+        }
+        out.push(p.renamed.get(i) catch p.words[i])
+        i += 1
+    }
+    out
+}
+
+fn rewritten(p: Pass, w: Rewrite) -> str {
+    if w.returns {
+        return if w.from == w.to then "return FC_DONE;" else "{{ fc_fr->ret = {render(p, w.from, w.to)}; return FC_DONE; }}"
+    }
+    mut parts: [str] = []
+    for (place, ty, from, to) in w.inits {
+        value = render(p, from, to)
+        parts.push("fc_fr->{place} = {if is(p, from, "{{") then "({ty})" else ""}{value}")
+    }
+    if w.statement then "{parts.join("; ")};" else parts.join(", ")
+}
+
+# `body`, the text between a function's braces, made a step function's
+# body. `params` are the parameters' C names, already frame fields.
+export fn lower(body: str, params: [str], has_ret: bool) -> Lowered {
+    src = "{{\n{body}}}"
+    (toks, states) = lex(src)
+    n = toks.count()
+    words = toks.map(t => src[t.start..t.end])
+    mut close = [0].repeat(n)
+    mut hot = [false].repeat(n)
+    mut open: [int] = []
+    mut resumes: [Under] = []
+    for i in 0..n {
+        if toks[i].kind == Punct and words[i] == "{{" {
+            open.push(i)
+        } else if toks[i].kind == Punct and words[i] == "}}" {
+            close[open.pop()] = i
+        } else if words[i].starts_with("fc_resume_") and words[i + 1] == ":" {
+            resumes.push(Under(text: words[i][10..], conds: states[toks[i].conds]))
+            for o in open {
+                hot[o] = true
+            }
+        }
+    }
+    mut top: {str: str} = {}
+    for nm in params {
+        top[nm] = nm
+    }
+    mut p = Pass(
+        src: src, toks: toks, words: words, states: states, close: close, hot: hot, scopes: [top],
+        renamed: {}, rewrites: {}, fields: [], used: {}, has_ret: has_ret
+    )
+    if block(p, 0) != n {
+        stop("text after the function's body")
+    }
+    # The text before the first statement and after the last is kept as it
+    # was.
+    lead = src[2..toks[1].start]
+    made = if n == 2 then lead else "{lead}{render(p, 1, n - 1)}{src[toks[n - 2].end..toks[n - 1].start]}"
+    Lowered(body: made, fields: p.fields, resumes: resumes)
+}

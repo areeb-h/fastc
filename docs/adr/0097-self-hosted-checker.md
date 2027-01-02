@@ -2297,6 +2297,40 @@ retain, equality, order, zero values, layout codecs) and prototypes.
   counted part, a float's width isn't read, and only a local's name, not
   a parameter's, holds a `.`.
 
+### 43. The C generator, second step: functions
+
+The port writes a program's whole C, each statement and expression as it
+stands. What the optimizations change comes next, one at a time.
+
+- `emit/gen.fc` writes functions and is one file, as `bodies.fc` is:
+  each part writes the parts inside it, and imports can't go round in a
+  circle. The rest is beside it: `keyed.fc` (a `match` on many keys),
+  `frame.fc` and `frame_c.fc` (stackless frames, ADR 0107), `writers.fc`
+  (functions writing into a caller's text), `par.fc` (std.par's work),
+  `extern.fc` (C functions and handles) and `heap_free.fc`.
+- `EmitOptions::plain`, off for every build, leaves out the rewrites of
+  the Rust generator that no other option turns off: merged statements,
+  histograms, narrow arrays, appends sized ahead and fused reductions.
+- `check/openapi.fc` writes the documents `openapi` asks for, which are
+  part of a program's C.
+- The comparison leaves out the text of std's C files and the compiler's
+  version.
+- Parity: `self-host-emit.sh`, 1,652 files (171 skipped, 356 refused),
+  5,260,450 lines of C, identical.
+- The C of the 205 goldens that need none of std's C files was compiled
+  and run: each prints what its golden says.
+- The corpus gained `tests/self-host/emit/{code,extern,frames,heap_free,
+  openapi,tables}.fc`, written from the lines of the port no program ran.
+  What no program reaches yet: the preprocessor lines, `do` loops and C
+  arrays `frame_c.fc` reads, which only optimized code has.
+- Mutations: 120 random ones in the port. 25 passed the goldens and
+  fixtures; the fixtures grown since or the other files catch 13, and the
+  rest, read by hand, change nothing a program can show: a guard against
+  an index past the end, a number read as two tokens, a shortcut, or a
+  case the checker refuses.
+- Found on the way: a route whose handler takes a `[byte]` body and
+  returns nothing made C that didn't compile (fixed in both checkers).
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

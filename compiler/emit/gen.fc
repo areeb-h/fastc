@@ -1,0 +1,3089 @@
+# A function's C: its statements and expressions, with every optimization
+# off, as crates/emit_c/src writes them (stmt.rs, expr.rs, each.rs,
+# matching.rs, fail.rs, place.rs, map.rs, record.rs, text.rs, decimal.rs,
+# region.rs, byte_order.rs and writer.rs). One file, as bodies.fc is: each
+# part writes the parts inside it, and imports can't go round in a circle.
+
+import check.generic.{visited}
+import check.hir.{HK, HN, Local, is_integer}
+import check.own_flow.{mut_args}
+import check.state.{ck_bytes, ck_bytes_mut, ck_cstr, ck_handle, ck_out}
+import check.types.{TK, dec_of, intern, kid, kids, kind, name, t_bool, t_error, t_int, t_str, t_unit}
+import emit.byte_order.{load, store, value_bits}
+import emit.convert.{convert_err}
+import emit.ctext.{arith, bare, c_float, compare, decimal_lit, in_pieces, int_lit, int_limits, int_name, is_u64, is_wide, negated_int, next_piece, opt_fill, opt_has, opt_none, opt_some, ordered_cmp, scale, text_call, unsigned, wide_literal, widens, zero}
+import emit.ctype.{anon, c_str, ctype, desc, fail_error, field_c, field_path, fn_name, local_name, release, retain, secret, signature, stem}
+import emit.extern.{handle_of, handle_result, string_result}
+import emit.keyed.{Entry, Region, Segment, entries, int_key_index, is_tag, is_text, key_int, key_table, segments, str_key_index}
+import emit.lines.{begin_frame, drops, end_frame, end_scope, filled, frame_empty, hold, is_unit, line, literal, materialize, nd, nothing, part, pend, plain, push_scope, release_frames_from, release_scopes_from, snapshot, src_line, take, tmp, ty_of, unpend_text}
+import emit.par.{Work, chunk_fn, par_tree, snake_par, sum_call}
+import emit.reads.{changes_state, must_follow}
+import emit.state.{Active, G, V, error_of, made, not_into}
+import emit.writers.{writer_call}
+
+fn is(g: G, ty: int, k: TK) -> bool = kind(g.t, ty) == k
+
+# `s`, then the lines after it one block in.
+fn open(g: mut G, s: str) {
+    line(g, s)
+    g.f.indent += 1
+}
+
+fn close(g: mut G, s: str) {
+    g.f.indent -= 1
+    line(g, s)
+}
+
+# Sets the C aside: what is written until `captured` is given back by it.
+fn capture(g: mut G) {
+    g.f.held.push(g.f.out)
+    g.f.out = ""
+}
+
+fn captured(g: mut G) -> str {
+    code = g.f.out
+    g.f.out = g.f.held.pop()
+    code
+}
+
+# A construct the port doesn't write yet: the dump leaves the file out.
+fn todo(g: mut G, what: str) -> V {
+    if g.w.missing == "" {
+        g.w.missing = what
+    }
+    nothing()
+}
+
+# ------------------------------------------------------------ functions
+
+# Sets up function `i`'s names, types and scopes.
+export fn start_function(g: mut G, i: int) {
+    f = g.p.fns[i]
+    g.f.index = i
+    g.f.names = f.f.locals.enumerate()
+        .map(l => if l.1.by_ref then "(*{local_name(f, l.0)})" else local_name(f, l.0))
+    g.f.locals = f.f.locals
+    g.f.secret_params = []
+    if not g.f.resumable {
+        for l in f.f.params {
+            v = f.f.locals[l]
+            if not v.by_ref and not is_unit(g, v.ty) and secret(g, v.ty) {
+                g.f.secret_params.push(g.f.names[l])
+            }
+        }
+    }
+    g.f.ret = f.ret
+    g.f.fails = f.fails
+    g.f.errs = f.errs
+    g.f.temp = 0
+    g.f.scopes = [[]]
+    g.f.frames = []
+    g.f.loops = []
+    g.f.exits = []
+    g.f.switches = 0
+    g.f.early = []
+}
+
+export fn function(g: mut G, i: int) {
+    start_function(g, i)
+    f = g.p.fns[i]
+    src_line(g, f.f.line)
+    sig = if g.f.into != not_into() then signature_into(g, i) else signature(g, i)
+    open(g, "{sig} {{")
+    for l in f.f.params {
+        if not is_unit(g, f.f.locals[l].ty) {
+            nm = g.f.names[l]
+            line(g, "(void){nm};")
+        }
+    }
+    if g.f.scratch {
+        line(g, "usize fc_scratch0 = fc_scratch_depth();")
+    }
+    body = nd(g, f.f.body)
+    for k in 0..body.count {
+        stmt(g, part(g, body, k))
+    }
+    last = if body.count == 0 then SBreak else nd(g, part(g, body, body.count - 1)).kind
+    if last != SReturn and last != SRaise {
+        if not is_unit(g, f.ret) {
+            # The checker proved that every path returns, which the C
+            # compiler can't see.
+            line(g, "FC_UNREACHABLE(FC_LOC, \"the end of a function that returns a value\");")
+        } else {
+            src_line(g, body.a)
+            release_scopes_from(g, 0)
+            if f.fails {
+                ok = ret_ok(g, "")
+                line(g, ok)
+            }
+        }
+    }
+    close(g, "}}")
+    g.f.out.push("\n")
+}
+
+fn block(g: mut G, id: int, in_loop: bool) {
+    block_wiping(g, id, in_loop, [])
+}
+
+# The block `id`, its scope wiping `wipes` as it ends.
+fn block_wiping(g: mut G, id: int, in_loop: bool, wipes: [str]) {
+    push_scope(g, wipes.map(w => (w, t_error())))
+    if in_loop {
+        g.f.loops.push((g.f.scopes.count() - 1, g.f.frames.count()))
+        g.f.exits.push((g.f.switches, ""))
+    }
+    g.f.indent += 1
+    stmts(g, id)
+    depth = g.f.scopes.count() - 1
+    release_scopes_from(g, depth)
+    if in_loop {
+        # A `break` inside a `match`'s `switch` comes here, everything
+        # already released, and leaves the loop.
+        (_, exit) = g.f.exits.pop()
+        if exit != "" {
+            line(g, "if (0) {{ {exit}:; break; }}")
+        }
+        g.f.loops.pop()
+    }
+    g.f.indent -= 1
+    g.f.scopes.pop()
+}
+
+# ------------------------------------------------------------ statements
+
+fn stmts(g: mut G, id: int) {
+    n = nd(g, id)
+    for i in 0..n.count {
+        stmt(g, part(g, n, i))
+    }
+}
+
+fn stmt(g: mut G, id: int) {
+    n = nd(g, id)
+    src_line(g, n.line)
+    match n.kind {
+        SLet => let_stmt(g, n)
+        SAssign => assign(g, n)
+        SCompound => {
+            begin_frame(g)
+            value = part(g, n, 0)
+            v = ex(g, value)
+            nm = g.f.names[n.a]
+            (ty, vt) = (g.f.locals[n.a].ty, ty_of(g, value))
+            sum = arith(g, n.b, ty, vt, nm, v.c)
+            line(g, "{nm} = {sum};")
+            end_frame(g)
+        }
+        SPlaceSet => place_set(g, n)
+        SPlaceCompound => place_compound(g, n)
+        SExpr => {
+            begin_frame(g)
+            e = part(g, n, 0)
+            v = ex(g, e)
+            unused(g, v, ty_of(g, e))
+            end_frame(g)
+        }
+        SIf => {
+            c = cond_value(g, part(g, n, 0))
+            line(g, "if ({bare(c)}) {{")
+            block(g, part(g, n, 1), false)
+            if n.count > 2 {
+                line(g, "}} else {{")
+                block(g, part(g, n, 2), false)
+            }
+            line(g, "}}")
+        }
+        SWhile => while_loop(g, n)
+        SForRange => for_range(g, n)
+        SForArray => for_array(g, n)
+        SReturn => return_stmt(g, n)
+        SRaise => {
+            value = part(g, n, 0)
+            ty = ty_of(g, value)
+            begin_frame(g)
+            v = ex(g, value)
+            o = take(g, v, ty)
+            t = hold(g, ty, o)
+            from = if is(g, ty, KErrs) then kids(g.t, ty) else [ty]
+            leave_with_error(g, t, from, true)
+            g.f.frames.pop()
+        }
+        SIfLet => if_let(g, n)
+        SSeq => stmts(g, id)
+        SRegion => region(g, n)
+        SBreak | SContinue => leave_loop(g, n.kind == SBreak)
+        _ => panic("not a statement")
+    }
+}
+
+# A value nothing reads, when the statement doesn't release it.
+fn unused(g: mut G, v: V, ty: int) {
+    if not is_unit(g, ty) and not drops(g, ty) {
+        line(g, "(void)({v.c});")
+    }
+}
+
+fn let_stmt(g: mut G, n: HN) {
+    value = part(g, n, 0)
+    ty = ty_of(g, value)
+    if g.f.into == n.a {
+        start_into(g, value)
+        return
+    }
+    begin_frame(g)
+    v = ex(g, value)
+    if is_unit(g, ty) {
+        # A generic copy binding nothing: only the effects are left.
+        end_frame(g)
+        return
+    }
+    o = take(g, v, ty)
+    nm = g.f.names[n.a]
+    ct = ctype(g, ty)
+    line(g, "{ct} {nm} = {o};")
+    if g.f.locals[n.a].name.starts_with("_") {
+        line(g, "(void){nm};")
+    }
+    end_frame(g)
+    if drops(g, ty) {
+        g.f.scopes[-1].push((nm, ty))
+    }
+}
+
+fn assign(g: mut G, n: HN) {
+    value = part(g, n, 0)
+    ty = ty_of(g, value)
+    begin_frame(g)
+    if is_unit(g, ty) {
+        ex(g, value)
+        end_frame(g)
+        return
+    }
+    if is_copy(g, value) {
+        g.f.copy_into = copy_allocator(g, n.a)
+    }
+    v = ex(g, value)
+    o = take(g, v, ty)
+    nm = g.f.names[n.a]
+    if drops(g, ty) {
+        t = hold(g, ty, o)
+        gone = release(g, ty, nm)
+        line(g, gone)
+        line(g, "{nm} = {t};")
+        if secret(g, ty) {
+            line(g, "fc_wipe(&{t}, sizeof({t}));")
+        }
+    } else {
+        line(g, "{nm} = {o};")
+    }
+    end_frame(g)
+}
+
+# A condition as a plain bool, its temporaries released.
+fn cond_value(g: mut G, id: int) -> str {
+    begin_frame(g)
+    v = ex(g, id)
+    if frame_empty(g) {
+        g.f.frames.pop()
+        return v.c
+    }
+    t = hold(g, t_bool(), v.c)
+    end_frame(g)
+    t
+}
+
+fn while_loop(g: mut G, n: HN) {
+    capture(g)
+    g.f.indent += 1
+    begin_frame(g)
+    v = ex(g, part(g, n, 0))
+    simple = frame_empty(g)
+    if simple {
+        g.f.frames.pop()
+    } else {
+        t = hold(g, t_bool(), v.c)
+        end_frame(g)
+        line(g, "if (!{t}) break;")
+    }
+    g.f.indent -= 1
+    code = captured(g)
+    if simple and code.trim() == "" {
+        line(g, "while ({bare(v.c)}) {{")
+    } else {
+        line(g, "while (1) {{")
+        g.f.out.push(code)
+        if simple {
+            g.f.indent += 1
+            line(g, "if (!({bare(v.c)})) break;")
+            g.f.indent -= 1
+        }
+    }
+    block(g, part(g, n, 1), true)
+    line(g, "}}")
+}
+
+fn for_range(g: mut G, n: HN) {
+    begin_frame(g)
+    s = ex(g, part(g, n, 0))
+    e = ex(g, part(g, n, 1))
+    ts = tmp(g)
+    te = tmp(g)
+    line(g, "int64_t {ts} = {s.c}, {te} = {e.c};")
+    end_frame(g)
+    v = if n.a >= 0 then g.f.names[n.a] else tmp(g)
+    if n.b == 1 {
+        # Counts in unsigned, so that `a..=` the largest int can't
+        # overflow, and stops on reaching the end.
+        u = tmp(g)
+        line(
+            g,
+            "if ({ts} <= {te}) for (uint64_t {u} = (uint64_t){ts} - 1u; {u} != (uint64_t){te};) {{ {u}++; int64_t {v} = (int64_t){u}; (void){v};"
+        )
+    } else {
+        line(g, "for (int64_t {v} = {ts}; {v} < {te}; {v}++) {{")
+    }
+    block(g, part(g, n, 2), true)
+    line(g, "}}")
+}
+
+fn for_array(g: mut G, n: HN) {
+    arr = part(g, n, 0)
+    an = nd(g, arr)
+    nm = if an.kind == XBuiltin then g.w.builtins[an.a] else ""
+    op = if nm.starts_with("Text(") then nm[5..nm.byte_count() - 1] else ""
+    if in_pieces(op) {
+        for_pieces(g, n, an, op)
+        return
+    }
+    if nm == "Map(Keys)" or nm == "Map(Values)" or nm == "Map(Pairs)" {
+        for_entries(g, n, an, nm)
+        return
+    }
+    if is(g, an.ty, KBlock) {
+        for_block(g, n, an)
+        return
+    }
+    root = root_binding(g, arr)
+    begin_frame(g)
+    a = ex(g, arr)
+    ta = tmp(g)
+    if g.f.in_worker and root >= 0 and not a.owned {
+        # A worker changes no array, so the loop reads it where it is.
+        shown = g.f.names[root]
+        source = shown[..shown.find_last("_") catch shown.byte_count()]
+        line(
+            g,
+            "FcArr *{ta} = {a.c}; /* borrowed: a par worker writes no array, `{source}` included */"
+        )
+        end_frame(g)
+        push_scope(g, [])
+    } else {
+        o = take(g, a, an.ty)
+        line(g, "FcArr *{ta} = {o}; /* snapshot: the loop sees the array as it was */")
+        end_frame(g)
+        push_scope(g, [(ta, an.ty)])
+    }
+    ti = tmp(g)
+    line(g, "for (size_t {ti} = 0; {ti} < {ta}->len; {ti}++) {{")
+    mut wipes: [str] = []
+    if n.a >= 0 {
+        elem = kid(g.t, an.ty, 0)
+        (v, ct) = (g.f.names[n.a], ctype(g, elem))
+        line(g, "    {ct} {v} = (({ct} *){ta}->data)[{ti}];")
+        if secret(g, elem) {
+            wipes.push(v)
+        }
+    }
+    block_wiping(g, part(g, n, 1), true, wipes)
+    line(g, "}}")
+    end_scope(g)
+}
+
+# The local an array is read from, by itself or through fields, or -1.
+fn root_binding(g: G, id: int) -> int {
+    n = nd(g, id)
+    match n.kind {
+        XLocal => n.a
+        XField => root_binding(g, part(g, n, 0))
+        _ => -1
+    }
+}
+
+fn return_stmt(g: mut G, n: HN) {
+    if n.count == 1 and g.f.into != not_into() {
+        return_into(g, part(g, n, 0))
+        return
+    }
+    begin_frame(g)
+    mut r = ""
+    if n.count == 1 {
+        value = part(g, n, 0)
+        ty = ty_of(g, value)
+        if is_unit(g, ty) {
+            ex(g, value)
+        } else {
+            if is_copy(g, value) {
+                g.f.copy_into = copy_allocator(g, -1)
+            }
+            v = ex(g, value)
+            o = take(g, v, ty)
+            r = hold(g, ty, o)
+        }
+    }
+    release_frames_from(g, 0)
+    release_scopes_from(g, 0)
+    ok = ret_ok(g, r)
+    line(g, ok)
+    g.f.frames.pop()
+}
+
+fn leave_loop(g: mut G, out: bool) {
+    # A `catch` handler can leave in the middle of a statement.
+    (depth, frames) = g.f.loops[-1]
+    release_frames_from(g, frames)
+    release_scopes_from(g, depth)
+    (open, known) = g.f.exits[-1]
+    if not out or g.f.switches <= open {
+        line(g, if out then "break;" else "continue;")
+        return
+    }
+    # C's `break` would leave the `switch`, not the loop.
+    mut exit = known
+    if exit == "" {
+        exit = "{tmp(g)}_break"
+        g.f.exits[-1] = (open, exit)
+    }
+    line(g, "goto {exit};")
+}
+
+fn region(g: mut G, n: HN) {
+    nm = "region_{g.p.h.strs[n.a]}_{g.w.regions}"
+    g.w.regions += 1
+    body = part(g, n, 0)
+    mut inner: {int: bool} = {}
+    for id in visited(g.p.h, body) {
+        s = nd(g, id)
+        if (s.kind == SLet or s.kind == SIfLet or s.kind == SForRange or s.kind == SForArray) and s.a >= 0 {
+            inner[s.a] = true
+        }
+    }
+    open(g, "{{")
+    line(g, "FcRegion {nm};")
+    line(g, "fc_region_enter(&{nm});")
+    push_scope(g, [])
+    g.f.regions.push(Active(depth: g.f.scopes.count() - 1, name: nm, inner: inner))
+    stmts(g, body)
+    depth = g.f.scopes.count() - 1
+    release_scopes_from(g, depth)
+    g.f.regions.pop()
+    g.f.scopes.pop()
+    close(g, "}}")
+}
+
+fn is_copy(g: G, id: int) -> bool {
+    n = nd(g, id)
+    n.kind == XBuiltin and g.w.builtins[n.a] == "Copy"
+}
+
+# The allocator of a copy stored in `local`, or returned (-1): the one
+# outside the outermost region the binding is older than.
+fn copy_allocator(g: G, local: int) -> str {
+    for r in g.f.regions {
+        if local < 0 or not r.inner.contains(local) {
+            return "{r.name}.parent"
+        }
+    }
+    "fc_rt_al"
+}
+
+fn copy_value(g: mut G, value: int, ty: int) -> V {
+    into = if g.f.copy_into == "" then "fc_rt_al" else g.f.copy_into
+    g.f.copy_into = ""
+    x = ex(g, value)
+    if not drops(g, ty) {
+        return x
+    }
+    src = hold(g, ty, x.c)
+    d = desc(g, ty)
+    n = tmp(g)
+    ct = ctype(g, ty)
+    line(g, "{ct} {n};")
+    line(g, "fc_val_copy({d}, &{n}, &{src}, {into});")
+    if secret(g, ty) {
+        line(g, "fc_wipe(&{src}, sizeof({src}));")
+    }
+    pend(g, n, ty)
+    V(c: n, owned: true)
+}
+
+# ------------------------------------------------------------ expressions
+
+# The C of string `s`, one static a text.
+export fn str_lit(g: mut G, s: str) -> str {
+    if let known = g.w.texts.get(s) {
+        return known
+    }
+    nm = "s{g.w.texts.count()}"
+    g.statics.push("static FcStrX {nm} = {{ {{ {{ -1 }}, {s.byte_count()}, {c_str(s)} }}, 0, NULL }};\n")
+    g.w.texts[s] = "(&{nm}.s)"
+    "(&{nm}.s)"
+}
+
+fn take_early(g: mut G, id: int) -> V? {
+    for i in 0..g.f.early.count() {
+        (at, v) = g.f.early[i]
+        if at == id {
+            left = [g.f.early[..i], g.f.early[i + 1..]].flatten()
+            g.f.early = left
+            return v
+        }
+    }
+    none
+}
+
+# Expression `id`, written in place or held in temporaries.
+fn ex(g: mut G, id: int) -> V {
+    if g.f.early.count() > 0 {
+        if let v = take_early(g, id) {
+            return v
+        }
+    }
+    n = nd(g, id)
+    match n.kind {
+        XInt => plain(int_lit(g, n.a, n.ty))
+        XFloat => plain(c_float(g.p.h.strs[n.a]))
+        XDecimal => plain(decimal_lit(g, g.p.h.strs[n.a], n.ty))
+        XBool => plain(if n.a == 1 then "true" else "false")
+        XStr => {
+            text = g.p.h.strs[n.a]
+            plain(str_lit(g, text))
+        }
+        XLocal => if is_unit(g, n.ty) then nothing() else plain(g.f.names[n.a])
+        XInterp => {
+            b = tmp(g)
+            line(g, "FcBuf {b} = {{0}};")
+            pend(g, b, t_unit())
+            pieces_into(g, b, n, 0, true)
+            unpend_text(g, b)
+            materialize(g, t_str(), "fc_buf_finish(&{b})", true)
+        }
+        XLogWrite => log_write(g, n)
+        XArray => array_value(g, n)
+        XIntNeg => {
+            v = operand0(g, n)
+            plain(negated_int(g, n.ty, v.c))
+        }
+        XBitNot => {
+            v = operand0(g, n)
+            plain(if is(g, n.ty, KFixed) then "(({ctype(g, n.ty)})~({v.c}))" else "(~({v.c}))")
+        }
+        XFloatNeg => plain("(-({operand0(g, n).c}))")
+        XNot => plain("(!({operand0(g, n).c}))")
+        XArith | XCmp => {
+            (a, b) = (part(g, n, 0), part(g, n, 1))
+            x = operand(g, a, b)
+            y = ex(g, b)
+            (ta, tb) = (ty_of(g, a), ty_of(g, b))
+            plain(if n.kind == XCmp then compare(g, n.a, ta, x.c, y.c) else arith(
+                g, n.a, ta, tb, x.c, y.c
+            ))
+        }
+        XAnd | XOr => both(g, n)
+        XIfElse => if_else(g, n)
+        XCall => call(g, id, n)
+        XExternCall => {
+            args = parts(g, n)
+            mark = read_in_order(g, args)
+            v = extern_call(g, n)
+            forget_early(g, mark)
+            v
+        }
+        XBuiltin => {
+            nm = g.w.builtins[n.a]
+            if nm == "Enumerate" {
+                return enumerate(g, n)
+            }
+            if nm.starts_with("Task") {
+                return task_builtin(g, n, nm)
+            }
+            if nm.starts_with("Par(") {
+                return par_call(g, n, nm)
+            }
+            args = parts(g, n)
+            mark = read_in_order(g, args)
+            v = builtin(g, n, nm)
+            forget_early(g, mark)
+            v
+        }
+        XInline => inline(g, n)
+        XEach => each(g, n)
+        XPush => place_push(g, n)
+        XWriteBytes => write_bytes(g, n)
+        XAppend => {
+            xs = part(g, n, 1)
+            idx = place_indices(g, part(g, n, 0), [xs])
+            v = ex(g, xs)
+            (lv, _) = place_walk(g, part(g, n, 0), idx)
+            line(g, "fc_arr_append(&({lv}), {v.c});")
+            nothing()
+        }
+        XPop => {
+            idx = place_indices(g, part(g, n, 0), [])
+            (lv, _) = place_walk(g, part(g, n, 0), idx)
+            t = hold_zero(g, n.ty)
+            line(g, "fc_arr_pop(&({lv}), &{t}, FC_LOC);")
+            filled(g, t, n.ty)
+        }
+        XTruncate => {
+            size = part(g, n, 1)
+            idx = place_indices(g, part(g, n, 0), [size])
+            v = ex(g, size)
+            (lv, _) = place_walk(g, part(g, n, 0), idx)
+            line(g, "fc_arr_truncate(&({lv}), {v.c}, FC_LOC);")
+            nothing()
+        }
+        XSort => place_sort(g, n)
+        XRemove => {
+            key = part(g, n, 1)
+            idx = place_indices(g, part(g, n, 0), [key])
+            kv = ex(g, key)
+            k = address(g, ty_of(g, key), kv)
+            (lv, _) = place_walk(g, part(g, n, 0), idx)
+            t = hold_zero(g, n.ty)
+            filling = opt_fill(g, n.ty, t, "fc_map_remove(&({lv}), {k}, &{t}.v)")
+            line(g, filling)
+            filled(g, t, n.ty)
+        }
+        XMap => map_value(g, n)
+        XKey => {
+            (from, key) = (part(g, n, 0), part(g, n, 1))
+            mut m = ex(g, from)
+            # The map is read first: held when the key may change it.
+            if changes_state(g, key) {
+                m = snapshot(g, m, from)
+            }
+            kv = ex(g, key)
+            k = address(g, ty_of(g, key), kv)
+            ct = ctype(g, n.ty)
+            materialize(g, n.ty, "*({ct} const *)fc_map_get_or_panic({m.c}, {k}, FC_LOC)", false)
+        }
+        XRecord => record_value(g, n)
+        XTuple => tuple_value(g, n)
+        XVariant => variant_value(g, n)
+        XMatch => match_value(g, n)
+        XNone => plain(zero(g, n.ty))
+        XSome => {
+            x = part(g, n, 0)
+            v = ex(g, x)
+            o = take(g, v, ty_of(g, x))
+            some = opt_some(g, n.ty, o)
+            materialize(g, n.ty, some, true)
+        }
+        XTry => try_value(g, n)
+        XCatch => catch_value(g, n)
+        XField => {
+            base = part(g, n, 0)
+            (path, _) = member(g, ty_of(g, base), 0, n.a)
+            b = ex(g, base)
+            plain("({b.c}).{path}")
+        }
+        XIndex => index(g, n)
+        _ => todo(g, "an expression")
+    }
+}
+
+fn parts(g: G, n: HN) -> [int] = g.p.h.kids[n.first..n.first + n.count]
+
+fn operand0(g: mut G, n: HN) -> V = ex(g, part(g, n, 0))
+
+# Operand `a`, evaluated now when `later`, evaluated after it, must see
+# it finished.
+fn operand(g: mut G, a: int, later: int) -> V {
+    v = ex(g, a)
+    if must_follow(g, a, later) then snapshot(g, v, a) else v
+}
+
+# A temporary of type `ty` holding its zero value, for a call to fill.
+fn hold_zero(g: mut G, ty: int) -> str {
+    t = tmp(g)
+    ct = ctype(g, ty)
+    z = zero(g, ty)
+    line(g, "{ct} {t} = {z};")
+    t
+}
+
+# Reads, left to right, each argument before the last one that must follow
+# an earlier one, so that a builtin or an `extern` call, whatever order it
+# evaluates its arguments in, sees their values from before a change and
+# the first panic is the leftmost. Gives where this call's entries start.
+fn read_in_order(g: mut G, args: [int]) -> int {
+    mark = g.f.early.count()
+    mut last = args.count() - 1
+    while last > 0 and not args[..last].any(a => must_follow(g, a, args[last])) {
+        last -= 1
+    }
+    for i in 0..last {
+        a = args[i]
+        if literal(nd(g, a).kind) or not args[i + 1..].any(l => must_follow(g, a, l)) {
+            continue
+        }
+        v = ex(g, a)
+        now = snapshot(g, v, a)
+        g.f.early.push((a, now))
+    }
+    mark
+}
+
+fn forget_early(g: mut G, mark: int) {
+    if g.f.early.count() > mark {
+        g.f.early.truncate(mark)
+    }
+}
+
+fn array_value(g: mut G, n: HN) -> V {
+    elem = kid(g.t, n.ty, 0)
+    d = desc(g, elem)
+    a = materialize(g, n.ty, "fc_arr_new({d}, {n.count})", true)
+    for i in 0..n.count {
+        v = ex(g, part(g, n, i))
+        o = take(g, v, elem)
+        t = tmp(g)
+        wipe = if secret(g, elem) then " fc_wipe(&{t}, sizeof({t}));" else ""
+        ct = ctype(g, elem)
+        line(g, "{{ {ct} {t} = {o}; fc_arr_push(&{a.c}, &{t});{wipe} }}")
+    }
+    a
+}
+
+# `a and b`, `a or b`: a C operator, or an `if` when `b` needs statements.
+fn both(g: mut G, n: HN) -> V {
+    x = ex(g, part(g, n, 0))
+    capture(g)
+    g.f.indent += 1
+    begin_frame(g)
+    y = ex(g, part(g, n, 1))
+    simple = frame_empty(g)
+    g.f.indent -= 1
+    code = captured(g)
+    frame = g.f.frames.pop()
+    if simple and code == "" {
+        return plain("({x.c} {if n.kind == XAnd then "&&" else "||"} {y.c})")
+    }
+    t = hold(g, t_bool(), x.c)
+    line(g, "if ({if n.kind == XAnd then "" else "!"}{t}) {{")
+    g.f.out.push(code)
+    g.f.indent += 1
+    g.f.frames.push(frame)
+    line(g, "{t} = {y.c};")
+    end_frame(g)
+    close(g, "}}")
+    plain(t)
+}
+
+fn if_else(g: mut G, n: HN) -> V {
+    c = ex(g, part(g, n, 0))
+    mut made: [(str, V, [(str, int)])] = []
+    for i in 1..3 {
+        # A branch can't see the other's temporaries: a failure in it
+        # must not release them.
+        capture(g)
+        g.f.indent += 1
+        begin_frame(g)
+        v = ex(g, part(g, n, i))
+        g.f.indent -= 1
+        code = captured(g)
+        made.push((code, v, g.f.frames.pop()))
+    }
+    (unit, owned) = (is_unit(g, n.ty), drops(g, n.ty))
+    if not unit and not owned and made.all(m => m.0 == "" and m.2.count() == 0) {
+        return plain("({c.c} ? {made[0].1.c} : {made[1].1.c})")
+    }
+    r = if unit then "" else hold_zero(g, n.ty)
+    for i in 0..2 {
+        line(g, if i == 0 then "if ({bare(c.c)}) {{" else "}} else {{")
+        (code, v, frame) = made[i]
+        g.f.out.push(code)
+        g.f.indent += 1
+        g.f.frames.push(frame)
+        if not unit {
+            o = take(g, v, n.ty)
+            line(g, "{r} = {o};")
+        }
+        end_frame(g)
+        g.f.indent -= 1
+    }
+    line(g, "}}")
+    if unit then nothing() else filled(g, r, n.ty)
+}
+
+fn call(g: mut G, id: int, n: HN) -> V {
+    if g.f.resumable and g.w.suspends[n.a] {
+        return suspending_call(g, id, n)
+    }
+    args = call_args(g, n)
+    made = "{fn_name(g, n.a)}({args.join(", ")})"
+    if is_unit(g, n.ty) {
+        line(g, "{made};")
+        return nothing()
+    }
+    materialize(g, n.ty, made, true)
+}
+
+# A call's arguments in C, evaluated left to right. A `mut` argument is
+# passed by address: the callee changes the caller's variable in place
+# (ADR 0073). One followed by another that changes state is held first.
+fn call_args(g: mut G, n: HN) -> [str] {
+    by_ref = mut_args(g.p, n).map(a => a.0)
+    callee = g.p.fns[n.a].f
+    pending = g.f.pending_blocks.count()
+    args = parts(g, n)
+    mut out: [str] = []
+    for i in 0..args.count() {
+        a = nd(g, args[i])
+        if by_ref.contains(i) {
+            out.push("&{g.f.names[a.a]}")
+            continue
+        }
+        mut v = ex(g, args[i])
+        later = args[i + 1..]
+        # A block made for the call is owned by nothing until the call: in
+        # a stackless frame it is held, so that a cancellation in a later
+        # argument frees it.
+        lent = i < callee.params.count() and callee.locals[callee.params[i]].borrow
+        block = is(
+            g, a.ty, KBlock
+        ) and g.f.resumable and a.kind != XLocal and not lent and later.count() > 0
+        elem = if block then ctype(g, kid(g.t, a.ty, 0)) else ""
+        if block or later.any(l => must_follow(g, args[i], l)) {
+            v = snapshot(g, v, args[i])
+        }
+        if block {
+            g.f.pending_blocks.push((v.c, elem))
+        }
+        # One of type nothing is evaluated in its place and not passed.
+        if not is_unit(g, a.ty) {
+            out.push(v.c)
+        }
+    }
+    g.f.pending_blocks.truncate(pending)
+    out
+}
+
+fn index(g: mut G, n: HN) -> V {
+    (arr, at) = (part(g, n, 0), part(g, n, 1))
+    at_end = n.a == 1
+    mut a = ex(g, arr)
+    if is(g, ty_of(g, arr), KBlock) {
+        i = ex(g, at)
+        ct = ctype(g, n.ty)
+        return plain("(({ct} *)({a.c}).ptr)[fc_block_idx({a.c}, {i.c}, {at_end}, FC_LOC)]")
+    }
+    # The array is read first: held when the index may change it.
+    if changes_state(g, at) {
+        a = snapshot(g, a, arr)
+    }
+    i = ex(g, at)
+    ct = ctype(g, n.ty)
+    materialize(g, n.ty, "(({ct} *){a.c}->data)[fc_idx({a.c}, {i.c}, {at_end}, FC_LOC)]", false)
+}
+
+# ------------------------------------------------------------ text
+
+# `h` formatted into the buffer `buf`. With `fuse`, a call to a function
+# with an `__into` version writes into `buf` itself; `buf` is then dropped
+# if the statement leaves early.
+fn fmt_into(g: mut G, buf: str, h: int, spec: str, fuse: bool) {
+    if fuse and spec == "NULL" and write_call(g, buf, h) {
+        return
+    }
+    v = ex(g, h)
+    ty = ty_of(g, h)
+    if spec == "NULL" and (ty == t_str() or ty == t_int()) {
+        line(g, "fc_buf_{if ty == t_str() then "str" else "int"}(&{buf}, {v.c});")
+        return
+    }
+    d = desc(g, ty)
+    t = tmp(g)
+    ct = ctype(g, ty)
+    line(g, "{{ {ct} {t} = {v.c}; fc_fmt(&{buf}, {d}, &{t}, {spec}); }}")
+}
+
+# The pieces of `n` from kid `from` on, written into `buf`; gives the
+# first kid that isn't one.
+fn pieces_into(g: mut G, buf: str, n: HN, from: int, fuse: bool) -> int {
+    for i in from..n.count {
+        p = nd(g, part(g, n, i))
+        if p.kind == PLit {
+            s = g.p.h.strs[p.a]
+            line(g, "fc_buf_add(&{buf}, {c_str(s)}, {s.byte_count()});")
+        } else if p.kind == PHole {
+            align = if p.a <= 0 then "0" else "'{[p.a.to(byte)].to_str() catch ""}'"
+            spec = if p.ty == 0 then "NULL" else "&(FcSpec){{ {align}, {p.b}, {p.c - 1} }}"
+            fmt_into(g, buf, part(g, p, 0), spec, fuse)
+        } else {
+            return i
+        }
+    }
+    n.count
+}
+
+# An enabled std.log event (ADR 0063 section 12): the message, then each
+# field, formatted into std.log's fixed buffer and handed to std/log.c.
+fn log_write(g: mut G, n: HN) -> V {
+    b = tmp(g)
+    line(g, "FcBuf *{b} = fastc_log_text();")
+    mut from = 1
+    while from < n.count and nd(g, part(g, n, from)).kind != XFieldVal {
+        p = nd(g, part(g, n, from))
+        if p.kind == PLit {
+            s = g.p.h.strs[p.a]
+            line(g, "fc_buf_add({b}, {c_str(s)}, {s.byte_count()});")
+        } else {
+            pieces_into(g, "(*{b})", n with (first: n.first + from, count: 1), 0, false)
+        }
+        from += 1
+    }
+    strs = g.p.h.strs
+    at = strs[nd(g, part(g, n, 0)).a]
+    line(g, "fastc_log_begin({n.a}, {c_str(strs[n.b])}, {c_str(strs[n.c])}, {c_str(at)}, {b});")
+    for i in from..n.count {
+        field = nd(g, part(g, n, i))
+        value = part(g, field, 0)
+        f = tmp(g)
+        line(g, "FcBuf *{f} = fastc_log_text();")
+        fmt_into(g, "(*{f})", value, "NULL", false)
+        d = desc(g, ty_of(g, value))
+        first = if i == from then 1 else 0
+        line(g, "fastc_log_field({first}, {c_str(strs[field.a])}, {d}, {f});")
+    }
+    line(g, "fastc_log_end();")
+    nothing()
+}
+
+# The buffer an `__into` function writes into.
+fn out_buf() -> str = "(*fc_out)"
+
+export fn signature_into(g: mut G, i: int) -> str {
+    sig = signature(g, i)
+    nm = fn_name(g, i)
+    at = (sig.find(" {nm}(") catch 0) + 1
+    rest = sig[at + nm.byte_count() + 1..]
+    tail = if rest == "void)" then ")" else ", {rest}"
+    "{sig[..at]}{nm}__into(FcBuf *fc_out{tail}"
+}
+
+# Function `i` written as a call to its `__into` version, which fills a
+# buffer of its own: the text, or the failure with the buffer dropped.
+export fn wrapper(g: mut G, i: int) {
+    f = g.p.fns[i]
+    src_line(g, f.f.line)
+    sig = signature(g, i)
+    mut args = ["&fc_b"]
+    for l in f.f.params {
+        if not is_unit(g, f.f.locals[l].ty) {
+            args.push(local_name(f, l))
+        }
+    }
+    made_by = "{fn_name(g, i)}__into({args.join(", ")})"
+    open(g, "{sig} {{")
+    line(g, "FcBuf fc_b = {{0}};")
+    if f.fails {
+        res = ctype(g, made(g.t, KFail, [[f.ret], f.errs].flatten()))
+        line(g, "{res} fc_r = {made_by};")
+        line(g, "if (fc_r.tag != 0u) {{")
+        line(g, "    fc_buf_drop(&fc_b);")
+        line(g, "    return fc_r;")
+        line(g, "}}")
+        line(g, "fc_r.u.ok = fc_buf_finish(&fc_b);")
+        line(g, "return fc_r;")
+    } else {
+        line(g, "(void){made_by};")
+        line(g, "return fc_buf_finish(&fc_b);")
+    }
+    close(g, "}}")
+    line(g, "")
+}
+
+# Writes `h`, a call to a function with an `__into` version, into `buf`
+# through that version. False when it isn't such a call.
+fn write_call(g: mut G, buf: str, h: int) -> bool {
+    callee = writer_call(g.p.h, g.t, h)
+    if callee < 0 or not g.w.writers.contains(callee) {
+        return false
+    }
+    hn = nd(g, h)
+    fails = hn.kind == XTry
+    n = if fails then nd(g, part(g, hn, 0)) else hn
+    args = call_args(g, n)
+    list = [["&{buf}"], args].flatten().join(", ")
+    made_by = "{fn_name(g, callee)}__into({list})"
+    if not fails {
+        line(g, "(void){made_by};")
+        return true
+    }
+    t = hold(g, n.ty, made_by)
+    open(g, "if ({t}.tag != 0u) {{")
+    errs = kids(g.t, n.ty)[1..]
+    leave_with_error(g, "{t}.u.err", errs, false)
+    close(g, "}}")
+    true
+}
+
+# An `__into` function's last statement: the result written, then NULL.
+fn return_into(g: mut G, value: int) {
+    begin_frame(g)
+    text_into(g, value, false)
+    end_frame(g)
+    release_scopes_from(g, 0)
+    ok = ret_ok(g, "NULL")
+    line(g, ok)
+}
+
+# `mut out = value` in an `__into` function that builds `out`.
+fn start_into(g: mut G, value: int) {
+    begin_frame(g)
+    text_into(g, value, true)
+    end_frame(g)
+}
+
+fn text_into(g: mut G, value: int, start: bool) {
+    n = nd(g, value)
+    if n.kind == XInterp {
+        pieces_into(g, out_buf(), n, 0, true)
+    } else if n.kind == XStr and start {
+        s = g.p.h.strs[n.a]
+        # A long text is written once, as a static all its uses share.
+        if s.byte_count() > 64 {
+            lit = str_lit(g, s)
+            line(g, "fc_buf_add(&{out_buf()}, {lit}->ptr, {lit}->len);")
+        } else {
+            line(g, "fc_buf_add(&{out_buf()}, {c_str(s)}, {s.byte_count()});")
+        }
+    } else if n.kind != XLocal or start {
+        fmt_into(g, out_buf(), value, "NULL", true)
+    }
+}
+
+fn print_line(g: mut G, n: HN, fd: int) -> V {
+    args = parts(g, n)
+    if n.count == 1 and ty_of(g, args[0]) == t_int() {
+        v = ex(g, args[0])
+        line(g, "fc_out_int_line({v.c}, {fd});")
+        return nothing()
+    }
+    buf = tmp(g)
+    line(g, "FcBuf {buf} = {{0}}; {buf}.ptr = {buf}.small; {buf}.cap = sizeof {buf}.small;")
+    pend(g, buf, t_unit())
+    for i in 0..n.count {
+        if i > 0 {
+            line(g, "fc_buf_add(&{buf}, \" \", 1);")
+        }
+        # An argument already read is used as read.
+        early = g.f.early.any(e => e.0 == args[i])
+        a = nd(g, args[i])
+        if a.kind == XInterp and not early {
+            pieces_into(g, buf, a, 0, true)
+        } else {
+            fmt_into(g, buf, args[i], "NULL", not early)
+        }
+    }
+    unpend_text(g, buf)
+    line(g, "fc_out_line(&{buf}, {fd});")
+    nothing()
+}
+
+# A string method (ADR 0010). Its C shape follows from its result's type:
+# an optional fills out-parameters, an owned value is a new string or
+# array, and the rest are plain values.
+fn text(g: mut G, n: HN, op: str) -> V {
+    mut vals: [str] = []
+    for a in parts(g, n) {
+        vals.push(ex(g, a).c)
+    }
+    (f, located) = text_call(op)
+    loc = if located then ", FC_LOC" else ""
+    given = vals.join(", ")
+    if is(g, n.ty, KFail) {
+        x = vals[0]
+        res = ctype(g, n.ty)
+        err = ctype(g, kid(g.t, n.ty, 1))
+        bad = tmp(g)
+        line(g, "int64_t {bad} = {f}((const unsigned char *)({x})->data, ({x})->len);")
+        return materialize(
+            g, n.ty,
+            "{bad} < 0 ? ({res}){{ .tag = 0u, .u.ok = fc_str_new((const char *)({x})->data, ({x})->len) }} : ({res}){{ .tag = 1u, .u.err = ({err}){{ .{field_c("at")} = {bad} }} }}",
+            true
+        )
+    }
+    if is(g, n.ty, KOpt) {
+        t = hold_zero(g, n.ty)
+        inner = kid(g.t, n.ty, 0)
+        outs = if is(g, inner, KTuple) then kids(g.t, inner).enumerate()
+            .map(x => "&{t}.v.f{x.0}")
+            .join(", ") else "&{t}.v"
+        filling = opt_fill(g, n.ty, t, "{f}({given}, {outs}{loc})")
+        line(g, filling)
+        return filled(g, t, n.ty)
+    }
+    made_by = "{f}({given}{loc})"
+    if drops(g, n.ty) then materialize(g, n.ty, made_by, true) else plain(made_by)
+}
+
+# `for x in s.split(sep)` and the other piece methods: walks the string
+# piece by piece, holding it, instead of building the array.
+fn for_pieces(g: mut G, n: HN, an: HN, op: str) {
+    begin_frame(g)
+    mut held: [str] = []
+    for a in parts(g, an) {
+        v = ex(g, a)
+        o = take(g, v, ty_of(g, a))
+        t = tmp(g)
+        line(g, "FcStr *{t} = {o};")
+        held.push(t)
+    }
+    end_frame(g)
+    at = tmp(g)
+    piece = tmp(g)
+    line(g, "usize {at} = 0;")
+    line(g, "FcStr *{piece} = NULL;")
+    push_scope(g, [held, [piece]].flatten().map(h => (h, t_str())))
+    loc = if text_call(op).1 then ", FC_LOC" else ""
+    line(g, "while ({next_piece(op)}({held.join(", ")}, &{at}, &{piece}{loc})) {{")
+    if n.a >= 0 {
+        nm = g.f.names[n.a]
+        line(g, "    FcStr *{nm} = {piece};")
+    }
+    block(g, part(g, n, 1), true)
+    line(g, "}}")
+    end_scope(g)
+}
+
+# ------------------------------------------------------------ builtins
+
+fn builtin(g: mut G, n: HN, nm: str) -> V {
+    args = parts(g, n)
+    if nm.starts_with("Print(") {
+        return print_line(g, n, if nm == "Print(Stdout)" then 1 else 2)
+    }
+    if nm.starts_with("Text(") {
+        return text(g, n, nm[5..nm.byte_count() - 1])
+    }
+    if nm.starts_with("Map(") {
+        return map_op(g, n, nm[4..nm.byte_count() - 1])
+    }
+    if nm.starts_with("Decimal(") {
+        return decimal(g, n, nm[8..nm.byte_count() - 1])
+    }
+    if nm.starts_with("ReadBytes(") {
+        return read_bytes(g, n, if nm == "ReadBytes(Le)" then "LE" else "BE")
+    }
+    match nm {
+        "ArraySlice" | "ArraySliceFrom" => {
+            a = ex(g, args[0])
+            lo = ex(g, args[1])
+            hi = if n.count > 2 then ", {ex(g, args[2]).c}" else ""
+            f = if n.count > 2 then "fc_arr_slice" else "fc_arr_slice_from"
+            materialize(g, n.ty, "{f}({a.c}, {lo.c}{hi}, FC_LOC)", true)
+        }
+        "Copy" => copy_value(g, args[0], n.ty)
+        "Flatten" => {
+            a = ex(g, args[0])
+            d = desc(g, kid(g.t, n.ty, 0))
+            materialize(g, n.ty, "fc_arr_flatten({a.c}, {d}, FC_LOC)", true)
+        }
+        "Take" | "ArrayRepeat" => {
+            a = ex(g, args[0])
+            k = ex(g, args[1])
+            f = if nm == "Take" then "fc_arr_take" else "fc_arr_repeat"
+            materialize(g, n.ty, "{f}({a.c}, {k.c}, FC_LOC)", true)
+        }
+        "Min" | "Max" => {
+            (ta, tb) = two(g, args, n.ty)
+            first = compare(g, if nm == "Min" then 2 else 4, n.ty, tb, ta)
+            plain("({first} ? {tb} : {ta})")
+        }
+        "Wrapping(Add)" | "Wrapping(Sub)" | "Wrapping(Mul)" => {
+            # In unsigned 64-bit arithmetic, which wraps (ADR 0115).
+            (ta, tb) = two(g, args, n.ty)
+            sign = if nm == "Wrapping(Add)" then "+" else if nm == "Wrapping(Sub)" then "-" else "*"
+            plain("(({ctype(g, n.ty)})((uint64_t){ta} {sign} (uint64_t){tb}))")
+        }
+        "ScratchMark" => plain("((int64_t)fc_scratch_mark())")
+        "ScratchPush" => {
+            # The stack takes the value over.
+            ty = ty_of(g, args[0])
+            v = ex(g, args[0])
+            o = take(g, v, ty)
+            t = tmp(g)
+            ct = ctype(g, ty)
+            d = desc(g, ty)
+            line(g, "{ct} {t} = {o};")
+            line(g, "fc_scratch_push({d}, &{t});")
+            nothing()
+        }
+        "ScratchTake" => {
+            mark = ex(g, args[0]).c
+            d = desc(g, kid(g.t, n.ty, 0))
+            materialize(g, n.ty, "fc_scratch_take({d}, (usize)({mark}))", true)
+        }
+        "ArrContains" => {
+            elem = kid(g.t, ty_of(g, args[0]), 0)
+            a = ex(g, args[0])
+            x = ex(g, args[1])
+            (ta, it) = (tmp(g), tmp(g))
+            (r, i) = (tmp(g), tmp(g))
+            et = ctype(g, elem)
+            line(g, "FcArr *{ta} = {a.c};")
+            line(g, "{et} {it} = {x.c};")
+            line(g, "bool {r} = false;")
+            eq = compare(g, 0, elem, "(({et} *){ta}->data)[{i}]", it)
+            line(
+                g,
+                "for (size_t {i} = 0; {i} < {ta}->len; {i}++) if ({bare(eq)}) {{ {r} = true; break; }}"
+            )
+            plain(r)
+        }
+        _ => unary(g, n, nm)
+    }
+}
+
+# A builtin's two operands of type `ty`, each in a temporary.
+fn two(g: mut G, args: [int], ty: int) -> (str, str) {
+    x = ex(g, args[0])
+    y = ex(g, args[1])
+    (ta, tb) = (tmp(g), tmp(g))
+    ct = ctype(g, ty)
+    line(g, "{ct} {ta} = {x.c};")
+    line(g, "{ct} {tb} = {y.c};")
+    (ta, tb)
+}
+
+fn unary(g: mut G, n: HN, nm: str) -> V {
+    arg = part(g, n, 0)
+    from = ty_of(g, arg)
+    x = ex(g, arg).c
+    match nm {
+        "Panic" => {
+            line(g, "fc_panic(FC_LOC, \"%.*s\", (int)({x})->len, ({x})->ptr);")
+            nothing()
+        }
+        "ArrCount" => plain("((int64_t)({x})->len)")
+        "BlockCount" => plain("((int64_t)({x}).len)")
+        "BlockAlloc" => plain("fc_block_alloc(sizeof({ctype(g, kid(g.t, n.ty, 0))}), {x}, FC_LOC)")
+        "BlockFree" => {
+            ct = ctype(g, kid(g.t, from, 0))
+            line(g, "fc_block_free({x}, sizeof({ct}), FC_LOC);")
+            nothing()
+        }
+        "BlockToArray" => {
+            d = desc(g, kid(g.t, from, 0))
+            materialize(g, n.ty, "fc_block_to_array({d}, {x})", true)
+        }
+        "SumInt" => plain("fc_arr_sum_int({x}, FC_LOC)")
+        "SumFloat" => plain("fc_arr_sum_float({x})")
+        "IntToFloat" => plain("((double)({x}))")
+        "IntTo" => {
+            if from == n.ty {
+                return plain(x)
+            }
+            if widens(g, from, n.ty) {
+                return plain("(({ctype(g, n.ty)})({x}))")
+            }
+            to = int_name(g, n.ty)
+            plain(if unsigned(g, from) then "fc_to_{to}_u((uint64_t)({x}), FC_LOC)" else "fc_to_{to}_s((int64_t)({x}), FC_LOC)")
+        }
+        "IntWrap" => plain("(({ctype(g, n.ty)})({x}))")
+        "Wrapping(Neg)" => plain("(({ctype(g, n.ty)})(UINT64_C(0) - (uint64_t)({x})))")
+        "FloatToInt" => plain("fc_to_int({x}, FC_LOC)")
+        "IntAbs" => plain("fc_iabs({x}, FC_LOC)")
+        "FloatAbs" => plain("fabs({x})")
+        "Sqrt" | "Trunc" | "Ceil" | "Floor" | "Round" => plain("{nm.ascii_lower()}({x})")
+        _ => todo(g, nm)
+    }
+}
+
+# ------------------------------------------------------------ decimals
+
+# An optional of type `ty` filled by `call`, a runtime call that writes
+# 128 bits through `R`.
+fn decimal_opt(g: mut G, ty: int, call: fn(str) -> str) -> V {
+    t = tmp(g)
+    r = tmp(g)
+    ct = ctype(g, ty)
+    z = zero(g, ty)
+    line(g, "{ct} {t} = {z};")
+    line(g, "fc_i128 {r} = 0;")
+    it = ctype(g, kid(g.t, ty, 0))
+    line(g, "if ({call(r)}) {t} = ({ct}){{ .tag = 1u, .v = ({it}){r} }};")
+    plain(t)
+}
+
+# A rounding's number in the runtime.
+fn rounding(op: str) -> int {
+    for m in ["HalfEven", "HalfUp", "HalfDown", "Up", "Down", "Ceiling", "Floor"].enumerate() {
+        if op.contains(m.1) {
+            return m.0
+        }
+    }
+    0
+}
+
+fn decimal(g: mut G, n: HN, op: str) -> V {
+    a = part(g, n, 0)
+    from = ty_of(g, a)
+    ct = ctype(g, n.ty)
+    # The integer the operation is done in: no wider than its result.
+    work = if is_wide(g, n.ty) then "fc_i128" else "int64_t"
+    of = if is(g, n.ty, KOpt) then kid(g.t, n.ty, 0) else n.ty
+    if op == "Add" or op == "Sub" or op == "Mul" or op.starts_with("Div") {
+        b = part(g, n, 1)
+        x = operand(g, a, b)
+        y = ex(g, b)
+        if not op.starts_with("Div") {
+            sign = if op == "Add" then "+" else if op == "Sub" then "-" else "*"
+            return plain("(({ct})(({work})({x.c}) {sign} ({work})({y.c})))")
+        }
+        e = scale(g, of) - scale(g, from) + scale(g, ty_of(g, b))
+        mode = rounding(op)
+        if op.contains("checked: true") {
+            return decimal_opt(g, n.ty, r => "fc_dec_div({x.c}, {y.c}, {e}, {mode}, &{r})")
+        }
+        return plain("(({ct})fc_dec_quotient({x.c}, {y.c}, {e}, {mode}, FC_LOC))")
+    }
+    x = ex(g, a).c
+    (digits, to) = (dec_of(g.t, of).digits, scale(g, of))
+    was = scale(g, from)
+    if op.starts_with("Round") {
+        return plain("(({ct})fc_dec_round({x}, {was - to}, {rounding(op)}))")
+    }
+    if op.starts_with("Fit") {
+        if op.contains("checked: true") {
+            return decimal_opt(g, n.ty, r => "fc_dec_fit({x}, {was}, {digits}, {to}, &{r})")
+        }
+        return plain("(({ct})fc_dec_fitted({x}, {was}, {digits}, {to}, FC_LOC))")
+    }
+    match op {
+        "Widen" => {
+            by = "1{"0".repeat(to - was)}"
+            if to == was {
+                return plain("(({ct})({x}))")
+            }
+            plain(if is_wide(g, n.ty) then "(({ct})((fc_i128)({x}) * {wide_literal(by)}))" else "(({ct})((int64_t)({x}) * INT64_C({by})))")
+        }
+        "Neg" => plain("(({ct})-({work})({x}))")
+        "Abs" => {
+            t = hold(g, n.ty, x)
+            plain("(({ct})({t} < 0 ? -{t} : {t}))")
+        }
+        "Read" => decimal_opt(g, n.ty, r => "fc_dec_read({x}, {digits}, {to}, &{r})")
+        "ToFloat" => plain("fc_dec_to_float({x}, {was})")
+        "Units" => plain("((int64_t)({x}))")
+        _ => plain("(({ct})fc_dec_sum({x}, {digits}, {to}, FC_LOC))")
+    }
+}
+
+# ------------------------------------------------------------ maps
+
+# The address of a value, through a temporary.
+fn address(g: mut G, ty: int, v: V) -> str = "&{hold(g, ty, v.c)}"
+
+fn map_value(g: mut G, n: HN) -> V {
+    (kt, vt) = (kid(g.t, n.ty, 0), kid(g.t, n.ty, 1))
+    kd = desc(g, kt)
+    vd = desc(g, vt)
+    if n.count == 0 {
+        # Its type's shared empty map, a static: the first change copies
+        # it (ADR 0098).
+        e = g.w.empty_maps.get(n.ty) catch "(&empty_map{g.w.empty_maps.count()})"
+        if not g.w.empty_maps.contains(n.ty) {
+            g.statics.push("static FcMap {e[2..e.byte_count() - 1]} = FC_MAP_EMPTY({kd}, {vd}); /* {name(g.t, n.ty)} */\n")
+            g.w.empty_maps[n.ty] = e
+        }
+        return materialize(g, n.ty, e, true)
+    }
+    m = materialize(g, n.ty, "fc_map_new({kd}, {vd})", true)
+    for i in 0..n.count // 2 {
+        (key, value) = (part(g, n, i * 2), part(g, n, i * 2 + 1))
+        mut kv = ex(g, key)
+        # The key is borrowed: held when the value may change it.
+        if changes_state(g, value) {
+            kv = snapshot(g, kv, key)
+        }
+        ka = address(g, kt, kv)
+        vv = ex(g, value)
+        o = take(g, vv, vt)
+        va = address(g, vt, plain(o))
+        line(g, "fc_map_set(&{m.c}, {ka}, {va}, FC_LOC);")
+    }
+    m
+}
+
+fn map_op(g: mut G, n: HN, op: str) -> V {
+    m = ex(g, part(g, n, 0)).c
+    mut key = ""
+    if n.count > 1 {
+        k = part(g, n, 1)
+        v = ex(g, k)
+        key = address(g, ty_of(g, k), v)
+    }
+    match op {
+        "Get" => {
+            t = hold_zero(g, n.ty)
+            filling = opt_fill(g, n.ty, t, "fc_map_get({m}, {key}, &{t}.v)")
+            line(g, filling)
+            filled(g, t, n.ty)
+        }
+        "Contains" => plain("fc_map_contains({m}, {key})")
+        "Count" => plain("((int64_t)({m})->len)")
+        "Pairs" => {
+            d = desc(g, kid(g.t, n.ty, 0))
+            materialize(g, n.ty, "fc_map_pairs({m}, {d})", true)
+        }
+        _ => materialize(g, n.ty, "fc_map_{op.ascii_lower()}({m})", true)
+    }
+}
+
+# `for k in m.keys()` and the other two: walks the entries without
+# building the array, holding the map, so that the loop sees it as it was.
+fn for_entries(g: mut G, n: HN, an: HN, nm: str) {
+    of = part(g, an, 0)
+    begin_frame(g)
+    v = ex(g, of)
+    o = take(g, v, ty_of(g, of))
+    tm = tmp(g)
+    line(g, "FcMap *{tm} = {o};")
+    end_frame(g)
+    mt = ty_of(g, of)
+    push_scope(g, [(tm, mt)])
+    ti = tmp(g)
+    te = tmp(g)
+    line(g, "usize {ti} = 0;")
+    line(g, "for (const char *{te}; ({te} = fc_map_next({tm}, &{ti}));) {{")
+    if n.a >= 0 {
+        elem = kid(g.t, an.ty, 0)
+        ct = ctype(g, elem)
+        init = match nm {
+            "Map(Keys)" => entry_key(g, te, elem)
+            "Map(Values)" => entry_value(g, te, tm, elem)
+            _ => {
+                key = entry_key(g, te, kid(g.t, elem, 0))
+                "({ct}){{ .f0 = {key}, .f1 = {entry_value(g, te, tm, kid(g.t, elem, 1))} }}"
+            }
+        }
+        v_name = g.f.names[n.a]
+        line(g, "    {ct} {v_name} = {init};")
+    }
+    block(g, part(g, n, 1), true)
+    line(g, "}}")
+    end_scope(g)
+}
+
+fn entry_key(g: mut G, te: str, ty: int) -> str = "*({ctype(g, ty)} const *)({te} + 8)"
+
+fn entry_value(
+    g: mut G,
+    te: str,
+    tm: str,
+    ty: int
+) -> str = "*({ctype(g, ty)} const *)({te} + {tm}->voff)"
+
+# ------------------------------------------------------------ records
+
+# The C member and type of field `i` of variant `tag` of a record, sum or
+# tuple type (a record or tuple has only variant 0).
+fn member(g: G, ty: int, tag: int, i: int) -> (str, int) {
+    if is(g, ty, KTuple) {
+        return ("f{i}", kid(g.t, ty, i))
+    }
+    id = g.t.nodes[ty].a
+    f = g.p.types[id].variants[tag].fields[i]
+    (field_path(g, id, tag, f.name), f.ty)
+}
+
+# The values of `n`'s kids from `from` on, evaluated in order into owned
+# temporaries and placed by field (an `XFieldVal`'s, or a tuple's kid's
+# own number), and those to wipe. Each stays pending until all are made,
+# so a later one leaving with an error releases the earlier ones.
+fn field_temps(g: mut G, count: int, n: HN, from: int, wipe_all: bool) -> ([str], [str]) {
+    mut vals = [""].repeat(count)
+    mut owned: [(str, int)] = []
+    mut wipes: [str] = []
+    for i in from..n.count {
+        k = part(g, n, i)
+        kn = nd(g, k)
+        named = kn.kind == XFieldVal
+        x = if named then part(g, kn, 0) else k
+        ty = ty_of(g, x)
+        v = ex(g, x)
+        o = take(g, v, ty)
+        t = hold(g, ty, o)
+        if drops(g, ty) {
+            pend(g, t, ty)
+            owned.push((t, ty))
+        }
+        if wipe_all or secret(g, ty) {
+            wipes.push(t)
+        }
+        vals[if named then kn.a else i] = t
+    }
+    for o in owned {
+        take(g, V(c: o.0, owned: true), o.1)
+    }
+    (vals, wipes)
+}
+
+fn wipe_all(g: mut G, wipes: [str]) {
+    for t in wipes {
+        line(g, "fc_wipe(&{t}, sizeof({t}));")
+    }
+}
+
+# `Point(x: …)` or `Point(...p, y: …)`.
+fn record_value(g: mut G, n: HN) -> V {
+    id = g.t.nodes[n.ty].a
+    fields = g.p.types[id].variants[0].fields
+    holds_secret = g.p.made[id].secret
+    given = n.count - n.a
+    mut base = ""
+    if n.a == 1 {
+        s = part(g, n, 0)
+        mut v = ex(g, s)
+        # Read before the fields: held when a field's value may change a
+        # variable it reads.
+        if parts(g, n)[1..].any(f => changes_state(g, part(g, nd(g, f), 0))) {
+            v = snapshot(g, v, s)
+        }
+        base = v.c
+    }
+    (vals, wipes) = field_temps(g, fields.count(), n, n.a, holds_secret)
+    mut inits: [str] = []
+    for i in 0..fields.count() {
+        f = fields[i]
+        mut value = vals[i]
+        if value == "" {
+            value = "({base}).{field_c(f.name)}"
+            if drops(g, f.ty) {
+                value = retain(g, f.ty, value)
+            }
+        }
+        inits.push(".{field_c(f.name)} = {value}")
+    }
+    # Every field given: the base was still evaluated, for its effects.
+    if n.a == 1 and given == fields.count() {
+        line(g, "(void)({base});")
+    }
+    c = stem(g, n.ty)
+    v = materialize(g, n.ty, "({c}_t){{ {inits.join(", ")} }}", true)
+    wipe_all(g, wipes)
+    if holds_secret and g.p.types[id].name == "Secret" {
+        line(g, "fc_secret_mark(&{v.c}, &{c}_ty);")
+    }
+    v
+}
+
+# `Circle(r: …)` or `Red`.
+fn variant_value(g: mut G, n: HN) -> V {
+    id = g.t.nodes[n.ty].a
+    (vals, wipes) = field_temps(g, g.p.types[id].variants[n.a].fields.count(), n, 0, false)
+    nm = g.cases_c[id][n.a]
+    v = materialize(g, n.ty, "{nm}_new({vals.join(", ")})", true)
+    wipe_all(g, wipes)
+    v
+}
+
+fn tuple_value(g: mut G, n: HN) -> V {
+    (vals, wipes) = field_temps(g, n.count, n, 0, false)
+    inits = vals.enumerate().map(v => ".f{v.0} = {v.1}").join(", ")
+    ct = ctype(g, n.ty)
+    v = materialize(g, n.ty, "({ct}){{ {inits} }}", true)
+    wipe_all(g, wipes)
+    v
+}
+
+# ------------------------------------------------------------ places
+
+# The place's indices and keys, in order, in temporaries, before `later`
+# is evaluated: a counted key that it or a later step may change is held.
+fn place_indices(g: mut G, place: int, later: [int]) -> [str] {
+    steps = parts(g, nd(g, place))
+    step_indices(g, steps, later)
+}
+
+fn step_indices(g: mut G, steps: [int], later: [int]) -> [str] {
+    mut out: [str] = []
+    for i in 0..steps.count() {
+        st = nd(g, steps[i])
+        if st.kind == StepField {
+            continue
+        }
+        x = part(g, st, 0)
+        ty = ty_of(g, x)
+        mut v = ex(g, x)
+        rest = steps[i + 1..].filter(s => nd(g, s).kind != StepField).map(s => part(g, nd(g, s), 0))
+        if drops(g, ty) and [later, rest].flatten().any(l => changes_state(g, l)) {
+            v = snapshot(g, v, x)
+        }
+        out.push(hold(g, ty, v.c))
+    }
+    out
+}
+
+# Writes the walk to the place; gives its C lvalue and type.
+fn place_walk(g: mut G, place: int, indices: [str]) -> (str, int) {
+    steps = nd(g, place).count
+    walk_steps(g, place, steps, indices)
+}
+
+# The walk through the first `steps` steps of a place: checks each index,
+# finds each key, and makes each array and map on the path unique.
+fn walk_steps(g: mut G, place: int, steps: int, indices: [str]) -> (str, int) {
+    n = nd(g, place)
+    mut lv = g.f.names[n.a]
+    mut ty = g.f.locals[n.a].ty
+    mut next = 0
+    for i in 0..steps {
+        st = nd(g, part(g, n, i))
+        if st.kind == StepField {
+            (path, fty) = member(g, ty, 0, st.a)
+            lv = "({lv}).{path}"
+            ty = fty
+            continue
+        }
+        at = indices[next]
+        next += 1
+        if st.kind == StepKey {
+            vt = kid(g.t, ty, 1)
+            p = tmp(g)
+            ct = ctype(g, vt)
+            line(g, "{ct} *{p} = fc_map_at(&({lv}), &{at}, FC_LOC);")
+            lv = "(*{p})"
+            ty = vt
+            continue
+        }
+        et = kid(g.t, ty, 0)
+        if is(g, ty, KBlock) {
+            lv = "(({ctype(g, et)} *)({lv}).ptr)[fc_block_idx({lv}, {at}, {st.a == 1}, FC_LOC)]"
+        } else {
+            p = tmp(g)
+            line(g, "usize {p} = fc_idx({lv}, {at}, {st.a == 1}, FC_LOC);")
+            line(g, "fc_arr_unique(&({lv}));")
+            lv = "(({ctype(g, et)} *)({lv})->data)[{p}]"
+        }
+        ty = et
+    }
+    (lv, ty)
+}
+
+fn place_set(g: mut G, n: HN) {
+    (place, value) = (part(g, n, 0), part(g, n, 1))
+    if map_accumulate(g, place, value) {
+        return
+    }
+    ty = ty_of(g, value)
+    begin_frame(g)
+    idx = place_indices(g, place, [value])
+    v = ex(g, value)
+    o = take(g, v, ty)
+    t = hold(g, ty, o)
+    if secret(g, ty) {
+        pend(g, t, t_error())
+    }
+    pn = nd(g, place)
+    if pn.count > 0 and nd(g, part(g, pn, pn.count - 1)).kind == StepKey {
+        # It inserts: the last step is the map, not a found entry.
+        (m, _) = walk_steps(g, place, pn.count - 1, idx)
+        line(g, "fc_map_set(&({m}), &{idx[-1]}, &{t}, FC_LOC);")
+        end_frame(g)
+        return
+    }
+    (lv, _) = place_walk(g, place, idx)
+    if drops(g, ty) {
+        gone = release(g, ty, lv)
+        line(g, gone)
+    }
+    line(g, "{lv} = {t};")
+    end_frame(g)
+}
+
+# `m[k] = (m.get(k) catch 0) + 1`, with `m` and `k` locals and whole
+# numbers written out, as one call.
+fn map_accumulate(g: mut G, place: int, value: int) -> bool {
+    pn = nd(g, place)
+    v = nd(g, value)
+    if pn.count != 1 or v.kind != XArith or v.a != 0 or v.ty != t_int() {
+        return false
+    }
+    step = nd(g, part(g, pn, 0))
+    (lhs, delta) = (nd(g, part(g, v, 0)), part(g, v, 1))
+    if step.kind != StepKey or nd(
+        g, delta
+    ).kind != XInt or lhs.kind != XCatch or lhs.a >= 0 or lhs.b != 0 {
+        return false
+    }
+    key = nd(g, part(g, step, 0))
+    (get, fallback) = (nd(g, part(g, lhs, 0)), part(g, lhs, 1))
+    if key.kind != XLocal or nd(g, fallback).kind != XInt or get.kind != XBuiltin {
+        return false
+    }
+    if g.w.builtins[get.a] != "Map(Get)" {
+        return false
+    }
+    (m, k) = (nd(g, part(g, get, 0)), nd(g, part(g, get, 1)))
+    if m.kind != XLocal or m.a != pn.a or k.kind != XLocal or k.a != key.a {
+        return false
+    }
+    other = ex(g, fallback).c
+    by = ex(g, delta).c
+    (mn, kn) = (g.f.names[pn.a], g.f.names[key.a])
+    line(g, "fc_map_accumulate_int(&{mn}, &{kn}, {other}, {by}, FC_LOC);")
+    true
+}
+
+fn place_compound(g: mut G, n: HN) {
+    (place, value) = (part(g, n, 0), part(g, n, 1))
+    ty = ty_of(g, value)
+    begin_frame(g)
+    idx = place_indices(g, place, [value])
+    v = ex(g, value)
+    t = hold(g, ty, v.c)
+    (lv, slot) = place_walk(g, place, idx)
+    e = arith(g, n.b, slot, ty, lv, t)
+    line(g, "{lv} = {e};")
+    end_frame(g)
+}
+
+# The type of the value a place names.
+fn place_type(g: G, place: int) -> int {
+    n = nd(g, place)
+    mut ty = g.f.locals[n.a].ty
+    for s in parts(g, n) {
+        st = nd(g, s)
+        ty = match st.kind {
+            StepField => member(g, ty, 0, st.a).1
+            StepKey => kid(g.t, ty, 1)
+            _ => kid(g.t, ty, 0)
+        }
+    }
+    ty
+}
+
+fn place_push(g: mut G, n: HN) -> V {
+    (place, x) = (part(g, n, 0), part(g, n, 1))
+    pn = nd(g, place)
+    if g.f.into == pn.a and pn.count == 0 {
+        # The string an `__into` version writes is its caller's buffer.
+        fmt_into(g, out_buf(), x, "NULL", true)
+        return nothing()
+    }
+    idx = place_indices(g, place, [x])
+    v = ex(g, x)
+    if place_type(g, place) == t_str() {
+        # A string copies the text it is given.
+        (lv, _) = place_walk(g, place, idx)
+        line(g, "fc_str_push(&({lv}), {v.c});")
+        return nothing()
+    }
+    ty = ty_of(g, x)
+    o = take(g, v, ty)
+    (lv, _) = place_walk(g, place, idx)
+    ct = ctype(g, ty)
+    line(g, "FC_ARR_PUSH(&({lv}), {ct}, {o});")
+    nothing()
+}
+
+# `xs.sort()` or `xs.sort(lo..hi)` (ADR 0110).
+fn place_sort(g: mut G, n: HN) -> V {
+    place = part(g, n, 0)
+    later = parts(g, n)[1..]
+    idx = place_indices(g, place, later)
+    ranged = n.count > 1
+    lo = if ranged then ex(g, part(g, n, 1)).c else "0"
+    hi = if ranged then ex(g, part(g, n, 2)).c else "0"
+    (lv, ty) = place_walk(g, place, idx)
+    sort = sort_fn(g, kid(g.t, ty, 0))
+    p = tmp(g)
+    c = tmp(g)
+    line(g, "size_t {c};")
+    line(g, "void *{p} = fc_arr_sort_span(&({lv}), {lo}, {hi}, {not ranged}, &{c}, FC_LOC);")
+    line(g, "if ({p}) {sort}({p}, {c}, FC_LOC);")
+    nothing()
+}
+
+# The in-place sort for elements of type `ty`, made once a type.
+fn sort_fn(g: mut G, ty: int) -> str {
+    if let known = g.w.sorts.get(ty) {
+        return known
+    }
+    n = "fsort{g.w.sorts.count()}"
+    ct = ctype(g, ty)
+    less = match kind(g.t, ty) {
+        KFloat => "fc_flt(x, y, f, l)"
+        KStr => "(fc_str_cmp(x, y) < 0)"
+        KTuple | KRecord => "({ordered_cmp(g, ty)}(x, y, f, l) < 0)"
+        _ => "((x) < (y))"
+    }
+    g.statics.push("#define {n}_less(x, y) {less}\nFC_SORT_DEFINE({n}, {ct}, {n}_less) /* {name(g.t, ty)} */\n")
+    g.w.sorts[ty] = n
+    n
+}
+
+# The comparison `sort_by` uses for keys of type `ty`, made once a type.
+fn key_cmp(g: mut G, ty: int) -> str {
+    if let known = g.w.compares.get(ty) {
+        return known
+    }
+    n = "kcmp{g.w.compares.count()}"
+    ct = ctype(g, ty)
+    body = match kind(g.t, ty) {
+        KFloat => "fc_fcmp(x[a], x[b], f, l)"
+        KStr => "fc_str_cmp(x[a], x[b])"
+        KTuple | KRecord => "{ordered_cmp(g, ty)}(x[a], x[b], f, l)"
+        _ => "(x[a] > x[b]) - (x[a] < x[b])"
+    }
+    g.statics.push("static int {n}(const void *keys, size_t a, size_t b, const char *f, int l) {{ {ct} const *x = keys; (void)f; (void)l; return {body}; }} /* {name(g.t, ty)} */\n")
+    g.w.compares[ty] = n
+    n
+}
+
+# `for x in b` over a block: its elements in place.
+fn for_block(g: mut G, n: HN, an: HN) {
+    begin_frame(g)
+    a = operand_of(g, n)
+    tb = tmp(g)
+    line(g, "FcBlock {tb} = {a.c};")
+    end_frame(g)
+    ti = tmp(g)
+    line(g, "for (size_t {ti} = 0; {ti} < {tb}.len; {ti}++) {{")
+    if n.a >= 0 {
+        ct = ctype(g, kid(g.t, an.ty, 0))
+        nm = g.f.names[n.a]
+        line(g, "    {ct} {nm} = (({ct} *){tb}.ptr)[{ti}];")
+    }
+    block(g, part(g, n, 1), true)
+    line(g, "}}")
+}
+
+fn operand_of(g: mut G, n: HN) -> V = ex(g, part(g, n, 0))
+
+# The bytes `read_le` and the rest take for a value of type `ty`.
+fn byte_size(g: G, ty: int) -> int {
+    if is(g, ty, KRecord) {
+        if let l = g.layouts[g.t.nodes[ty].a] {
+            return l.size
+        }
+    }
+    value_bits(g, ty) // 8
+}
+
+# `data.read_le(T, at)`: one bounds check, then the load.
+fn read_bytes(g: mut G, n: HN, order: str) -> V {
+    from = part(g, n, 0)
+    data = ex(g, from).c
+    at = ex(g, part(g, n, 1)).c
+    f = if is(g, ty_of(g, from), KBlock) then "fc_block_bytes_at" else "fc_bytes_at"
+    p = "{f}({data}, {at}, {byte_size(g, n.ty)}, FC_LOC)"
+    plain(if is(g, n.ty, KRecord) then "{stem(g, n.ty)}_get_le({p})" else load(g, n.ty, order, p))
+}
+
+# `data.write_le(at, v)` and `data.push_le(v)`.
+fn write_bytes(g: mut G, n: HN) -> V {
+    begin_frame(g)
+    place = part(g, n, 0)
+    value = part(g, n, n.count - 1)
+    vt = ty_of(g, value)
+    later = parts(g, n)[1..]
+    idx = place_indices(g, place, later)
+    mut at = ""
+    if n.b == 1 {
+        av = ex(g, part(g, n, 1)).c
+        at = hold(g, t_int(), av)
+    }
+    v = ex(g, value).c
+    t = hold(g, vt, v)
+    size = byte_size(g, vt)
+    (lv, ty) = place_walk(g, place, idx)
+    p = tmp(g)
+    if at == "" {
+        line(g, "uint8_t *{p} = fc_arr_push_bytes(&({lv}), {size});")
+    } else if is(g, ty, KBlock) {
+        line(g, "uint8_t *{p} = fc_block_bytes_at({lv}, {at}, {size}, FC_LOC);")
+    } else {
+        line(g, "fc_arr_unique(&({lv}));")
+        line(g, "uint8_t *{p} = fc_bytes_at({lv}, {at}, {size}, FC_LOC);")
+    }
+    order = if n.a == 0 then "LE" else "BE"
+    put = if is(
+        g, vt, KRecord
+    ) then "{stem(g, vt)}_put_le({p}, {t});" else store(g, vt, order, p, t)
+    line(g, put)
+    end_frame(g)
+    nothing()
+}
+
+# ------------------------------------------------------------ lambdas
+
+# `body` with a panic in it reported at line `at` of function `home`'s
+# file, when it names a line: a lambda's, compiled where it is called or
+# into a function of its own, maybe of another file.
+fn at_line(g: mut G, at: int, home: int, body: int) -> V {
+    (was, path) = (g.f.line, g.f.path)
+    file = if home >= 0 and home < g.w.files.count() then g.w.files[home] else path
+    if at == 0 or (at == was and file == path) {
+        return ex(g, body)
+    }
+    g.f.line = at
+    g.f.out.push("#line {at} {file}\n")
+    v = ex(g, body)
+    g.f.line = was
+    g.f.out.push("#line {was.max(1)} {path}\n")
+    v
+}
+
+# A lambda called in place: each parameter borrows its argument, held in a
+# temporary when a later argument or the body may change what it reads.
+fn inline(g: mut G, n: HN) -> V {
+    body = part(g, n, n.count - 1)
+    for i in 0..n.count - 1 {
+        bind = nd(g, part(g, n, i))
+        x = part(g, bind, 0)
+        ty = ty_of(g, x)
+        mut v = ex(g, x)
+        if is_unit(g, ty) {
+            continue
+        }
+        later = parts(g, n)[i + 1..].map(k => if k == body then k else part(g, nd(g, k), 0))
+        if later.any(l => changes_state(g, l)) {
+            v = snapshot(g, v, x)
+        }
+        nm = g.f.names[bind.a]
+        ct = ctype(g, ty)
+        line(g, "{ct} {nm} = {v.c}; (void){nm};")
+    }
+    at_line(g, n.a, n.b, body)
+}
+
+# The type `k` of `of`, added when the program didn't name it.
+fn needed(g: mut G, k: TK, of: int) -> int {
+    mut t = g.t
+    ty = intern(t, k, 0, [of])
+    g.t = t
+    ty
+}
+
+fn each(g: mut G, n: HN) -> V {
+    arr = part(g, n, 0)
+    init = if n.b == 1 then part(g, n, 1) else -1
+    lam = nd(g, part(g, n, n.count - 1))
+    body = part(g, lam, lam.count - 1)
+    got = ty_of(g, body)
+    elem = kid(g.t, ty_of(g, arr), 0)
+    mut a = ex(g, arr)
+    # `xs` is read first: held when the starting value must follow it.
+    if init >= 0 and must_follow(g, arr, init) {
+        a = snapshot(g, a, arr)
+    }
+    op = n.a
+    et = ctype(g, elem)
+    ta = tmp(g)
+    line(g, "FcArr *{ta} = {a.c};")
+    # The result, or for sort_by the keys.
+    r = tmp(g)
+    acc = g.f.names[nd(g, part(g, lam, 0)).a]
+    match op {
+        0 | 1 | 6 => {
+            made_ty = if op == 6 then needed(g, KArray, got) else n.ty
+            d = desc(g, kid(g.t, made_ty, 0))
+            cap = if op == 1 then "0" else "{ta}->len"
+            line(g, "FcArr *{r} = fc_arr_new({d}, {cap});")
+            pend(g, r, made_ty)
+        }
+        2 => {
+            v = ex(g, init)
+            o = take(g, v, n.ty)
+            ct = ctype(g, n.ty)
+            line(g, "{ct} {acc} = {o};")
+            filled(g, acc, n.ty)
+        }
+        3 => line(g, "bool {r} = false;")
+        4 => line(g, "bool {r} = true;")
+        _ => {
+            ct = ctype(g, n.ty)
+            z = zero(g, n.ty)
+            line(g, "{ct} {r} = {z};")
+            filled(g, r, n.ty)
+        }
+    }
+    i = tmp(g)
+    open(g, "for (size_t {i} = 0; {i} < {ta}->len; {i}++) {{")
+    x = g.f.names[nd(g, part(g, lam, lam.count - 2)).a]
+    line(g, "{et} {x} = (({et} const *){ta}->data)[{i}]; (void){x};")
+    begin_frame(g)
+    v = at_line(g, lam.a, lam.b, body)
+    if op == 0 or op == 6 {
+        o = take(g, v, got)
+        ct = ctype(g, got)
+        line(g, "FC_ARR_PUSH(&{r}, {ct}, {o});")
+        end_frame(g)
+    } else if op == 2 {
+        o = take(g, v, got)
+        t = hold(g, got, o)
+        end_frame(g)
+        if drops(g, got) {
+            gone = release(g, got, acc)
+            line(g, gone)
+        }
+        line(g, "{acc} = {t};")
+    } else {
+        c = hold(g, t_bool(), v.c)
+        end_frame(g)
+        kept = if drops(g, elem) then retain(g, elem, x) else x
+        act = match op {
+            1 => "if ({c}) FC_ARR_PUSH(&{r}, {et}, {kept});"
+            3 => "if ({c}) {{ {r} = true; break; }}"
+            4 => "if (!{c}) {{ {r} = false; break; }}"
+            _ => "if ({c}) {{ {r} = {opt_some(g, n.ty, kept)}; break; }}"
+        }
+        line(g, act)
+    }
+    close(g, "}}")
+    if op == 6 {
+        cmp = key_cmp(g, got)
+        s = tmp(g)
+        line(g, "FcArr *{s} = fc_arr_sort_by({ta}, {r}, {cmp}, FC_LOC);")
+        pend(g, s, n.ty)
+        return V(c: s, owned: true)
+    }
+    V(c: if op == 2 then acc else r, owned: drops(g, n.ty))
+}
+
+# `xs.enumerate()`.
+fn enumerate(g: mut G, n: HN) -> V {
+    arr = part(g, n, 0)
+    (elem, pair) = (kid(g.t, ty_of(g, arr), 0), kid(g.t, n.ty, 0))
+    a = ex(g, arr)
+    ta = tmp(g)
+    (r, i) = (tmp(g), tmp(g))
+    (et, pt) = (ctype(g, elem), ctype(g, pair))
+    d = desc(g, pair)
+    line(g, "FcArr *{ta} = {a.c};")
+    line(g, "FcArr *{r} = fc_arr_new({d}, {ta}->len);")
+    x = "(({et} *){ta}->data)[{i}]"
+    kept = if drops(g, elem) then retain(g, elem, x) else x
+    line(
+        g,
+        "for (size_t {i} = 0; {i} < {ta}->len; {i}++) FC_ARR_PUSH(&{r}, {pt}, (({pt}){{ .f0 = (int64_t){i}, .f1 = {kept} }}));"
+    )
+    pend(g, r, n.ty)
+    V(c: r, owned: true)
+}
+
+# ------------------------------------------------------------ failures
+
+# The C statement returning `value`, or nothing for "", as the function's
+# ok result.
+fn ret_ok(g: mut G, value: str) -> str {
+    v = if is_unit(g, g.f.ret) then "" else value
+    if not g.f.fails {
+        return if v == "" then "return;" else "return {v};"
+    }
+    res = result_type(g)
+    if v == "" then "return ({res}){{ .tag = 0u }};" else "return ({res}){{ .tag = 0u, .u.ok = {v} }};"
+}
+
+fn result_type(g: mut G) -> str {
+    ty = made(g.t, KFail, [[g.f.ret], g.f.errs].flatten())
+    ctype(g, ty)
+}
+
+# Leaves the function with the error `err`, an owned value of one of
+# `from`, converted to this function's errors, everything released first.
+fn leave_with_error(g: mut G, err: str, from: [int], start: bool) {
+    e = held_err(g, err, from)
+    release_frames_from(g, 0)
+    release_scopes_from(g, 0)
+    line(g, if start then "fc_trace_start(FC_LOC);" else "fc_trace_push(FC_LOC);")
+    res = result_type(g)
+    line(g, "return ({res}){{ .tag = 1u, .u.err = {e} }};")
+}
+
+# The converted error, copied first when releasing may wipe what it is
+# read out of.
+fn held_err(g: mut G, err: str, from: [int]) -> str {
+    to = g.f.errs
+    e = convert_err(g, err, from, to)
+    wiped = g.f.frames.any(f => f.any(t => t.1 == t_error() or secret(g, t.1)))
+    if not wiped and not from.any(t => secret(g, t)) {
+        return e
+    }
+    ty = error_of(g.t, to)
+    hold(g, ty, e)
+}
+
+# `x?`
+fn try_value(g: mut G, n: HN) -> V {
+    inner = part(g, n, 0)
+    ty = ty_of(g, inner)
+    v = ex(g, inner)
+    if is(g, ty, KOpt) {
+        gone = bare(opt_none(g, ty, v.c))
+        open(g, "if ({gone}) {{")
+        release_frames_from(g, 0)
+        release_scopes_from(g, 0)
+        z = zero(g, g.f.ret)
+        ok = ret_ok(g, z)
+        line(g, ok)
+        close(g, "}}")
+        return plain("({v.c}).v")
+    }
+    open(g, "if ({v.c}.tag != 0u) {{")
+    # A builtin's error starts here; a call's was started where it was
+    # raised, a worker's too.
+    made_by = nd(g, inner)
+    start = made_by.kind == XBuiltin and not g.w.builtins[made_by.a].starts_with("Par(")
+    errs = kids(g.t, ty)[1..]
+    leave_with_error(g, "{v.c}.u.err", errs, start)
+    close(g, "}}")
+    if is_unit(g, n.ty) then nothing() else materialize(g, n.ty, "{v.c}.u.ok", true)
+}
+
+# A value, given to `r` (or dropped, for "").
+fn give(g: mut G, r: str, value: int, ty: int) {
+    begin_frame(g)
+    v = ex(g, value)
+    if r == "" {
+        unused(g, v, ty_of(g, value))
+    } else {
+        o = take(g, v, ty)
+        line(g, "{r} = {o};")
+    }
+    end_frame(g)
+}
+
+# A block's statements, then the value while its locals are still live,
+# then their release (ADR 0075).
+fn valued(g: mut G, r: str, body: int, value: int, ty: int) {
+    push_scope(g, [])
+    stmts(g, body)
+    give(g, r, value, ty)
+    end_scope(g)
+}
+
+# `x catch handler`: the value if there is one, otherwise the handler.
+fn catch_value(g: mut G, n: HN) -> V {
+    value = part(g, n, 0)
+    vt = ty_of(g, value)
+    unit = is_unit(g, n.ty)
+    v = ex(g, value)
+    r = if unit then "" else hold_zero(g, n.ty)
+    failed = if is(g, vt, KOpt) then opt_none(g, vt, v.c) else "{v.c}.tag != 0u"
+    open(g, "if ({bare(failed)}) {{")
+    mut scope: [(str, int)] = []
+    if is(g, vt, KFail) {
+        et = fail_error(g, vt)
+        nm = if n.a >= 0 then g.f.names[n.a] else tmp(g)
+        ct = ctype(g, et)
+        line(g, "{ct} {nm} = {v.c}.u.err;")
+        line(g, "(void){nm};")
+        if drops(g, et) {
+            scope.push((nm, et))
+        }
+    }
+    push_scope(g, scope)
+    was = g.f.line
+    handler = part(g, n, 1)
+    if n.b == 0 {
+        begin_frame(g)
+        h = ex(g, handler)
+        if not unit {
+            o = take(g, h, n.ty)
+            line(g, "{r} = {o};")
+        }
+        end_frame(g)
+    } else {
+        if n.b == 1 {
+            stmt(g, handler)
+        } else if n.count == 2 {
+            g.f.indent -= 1
+            block(g, handler, false)
+            g.f.indent += 1
+        } else {
+            valued(g, r, handler, part(g, n, 2), n.ty)
+        }
+        src_line(g, was)
+    }
+    end_scope(g)
+    g.f.indent -= 1
+    if unit {
+        line(g, "}}")
+        return nothing()
+    }
+    line(g, "}} else {{")
+    mut ok = "{v.c}.u.ok"
+    if is(g, vt, KOpt) {
+        ok = "({v.c}).v"
+        if drops(g, n.ty) {
+            ok = retain(g, n.ty, ok)
+        }
+    } else if is(g, n.ty, KOpt) and kid(g.t, n.ty, 0) == kid(g.t, vt, 0) {
+        # `none` for an error makes the value an optional.
+        ok = opt_some(g, n.ty, ok)
+    }
+    line(g, "    {r} = {ok};")
+    line(g, "}}")
+    filled(g, r, n.ty)
+}
+
+# `if let x = opt`: the optional is held for the whole statement and `x`
+# borrows from it.
+fn if_let(g: mut G, n: HN) {
+    value = part(g, n, 0)
+    t = held(g, value)
+    has = bare(opt_has(g, ty_of(g, value), t))
+    line(g, "if ({has}) {{")
+    (nm, ty) = (g.f.names[n.a], g.f.locals[n.a].ty)
+    ct = ctype(g, ty)
+    line(g, "    {ct} {nm} = {t}.v;")
+    line(g, "    (void){nm};")
+    wipes = if secret(g, ty) then [nm] else []
+    block_wiping(g, part(g, n, 1), false, wipes)
+    if n.count > 2 {
+        line(g, "}} else {{")
+        block(g, part(g, n, 2), false)
+    }
+    line(g, "}}")
+    end_scope(g)
+}
+
+# ------------------------------------------------------------ match
+
+# A match's result, its C type's holder ("" for none), and the label its
+# arms jump to.
+export type Ends(ty: int, r: str, end: str)
+
+# A value held for a `match` or `if let`: a temporary owning it, in a new
+# scope that the caller pops, or the immutable local it is.
+fn held(g: mut G, value: int) -> str {
+    n = nd(g, value)
+    if n.kind == XLocal and not g.f.locals[n.a].mutable {
+        push_scope(g, [])
+        return g.f.names[n.a]
+    }
+    begin_frame(g)
+    v = ex(g, value)
+    o = take(g, v, n.ty)
+    t = hold(g, n.ty, o)
+    end_frame(g)
+    owned = drops(g, n.ty)
+    push_scope(g, if owned then [(t, n.ty)] else [])
+    t
+}
+
+fn arm_pat(g: G, id: int) -> HN = nd(g, part(g, nd(g, id), 0))
+
+# Whether each arm picks a different variant, binding its fields.
+fn switches(g: G, arms: [int]) -> bool {
+    mut seen: {int: bool} = {}
+    for a in arms {
+        p = arm_pat(g, a)
+        if nd(g, a).a == 1 or p.kind != PtVariant or seen.contains(p.a) {
+            return false
+        }
+        seen[p.a] = true
+        for f in parts(g, p) {
+            k = nd(g, part(g, nd(g, f), 0)).kind
+            if k != PtBind and k != PtWild {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn match_value(g: mut G, n: HN) -> V {
+    scrut = part(g, n, 0)
+    arms = parts(g, n)[1..]
+    st = ty_of(g, scrut)
+    sn = held(g, scrut)
+    if arms.all(a => arm_pat(g, a).kind == PtWild) {
+        line(g, "(void)({sn});")
+    }
+    unit = is_unit(g, n.ty)
+    r = if unit then "" else hold_zero(g, n.ty)
+    out = Ends(ty: n.ty, r: r, end: "{tmp(g)}_end")
+    if is(g, st, KSum) and switches(g, arms) {
+        line(g, "switch ({sn}.tag) {{")
+        g.f.switches += 1
+        for a in arms {
+            mut binds: [(int, str)] = []
+            p = part(g, nd(g, a), 0)
+            pat_test(g, p, sn, st, binds)
+            tag = nd(g, p).a
+            arm(g, a, "case {tag}u: {{", binds, out)
+        }
+        # A function value only holds a tag the lowering made, so that
+        # naming every variant needs no range check, only a trap.
+        id = g.t.nodes[st].a
+        s = nd(g, scrut)
+        own = g.f.in_entry == id and s.kind == XLocal and s.a == 0
+        if g.p.made[id].function and (own or arms.count() == g.p.types[id].variants.count()) {
+            line(g, "default: FC_FN_TAG_INVALID(FC_LOC, {sn}.tag);")
+        }
+        line(g, "}}")
+        g.f.switches -= 1
+    } else {
+        match_arms(g, arms, sn, st, out)
+    }
+    if arms.count() > 0 {
+        line(g, "{out.end}:;")
+    }
+    end_scope(g)
+    if unit then nothing() else filled(g, r, n.ty)
+}
+
+# The arms in order, runs of literal keys dispatched together.
+fn match_arms(g: mut G, arms: [int], sn: str, st: int, out: Ends) {
+    all = entries(g, arms, st)
+    for seg in segments(g, all, st) {
+        if seg.regions.count() > 0 {
+            keyed_run(g, arms, all, seg, sn, st, out)
+            continue
+        }
+        a = arms[seg.from]
+        mut binds: [(int, str)] = []
+        test = pat_test(g, part(g, nd(g, a), 0), sn, st, binds)
+        arm(g, a, if test == "" then "{{" else "if ({bare(test)}) {{", binds, out)
+    }
+}
+
+# The value of arm `id`'s body when that is only a literal of type `ty`
+# and the arm has no guard, or -1.
+fn literal_body(g: G, id: int, ty: int) -> int {
+    n = nd(g, id)
+    if n.a == 1 or n.b != 0 {
+        return -1
+    }
+    e = part(g, n, 1)
+    k = nd(g, e).kind
+    same = ty_of(g, e) == ty
+    if same and (k == XInt and (is(g, ty, KInt) or is(g, ty, KFixed)) or k == XBool or k == XStr) then e else -1
+}
+
+# A region whose first arm only yields a literal takes it from a table
+# indexed by the region, `sel`: which regions do, after the line taking
+# it. A C compiler is slow on a `switch` of thousands of constants.
+fn tabled_values(g: mut G, arms: [int], seg: Segment, sel: str, out: Ends) -> [bool] {
+    bodies = seg.regions.map(r => if out.r == "" then -1 else literal_body(
+        g,
+        arms[r.arms[0]],
+        out.ty
+    ))
+    tabled = bodies.map(b => b >= 0)
+    if not tabled.contains(true) {
+        return tabled
+    }
+    mut values: [str] = []
+    for b in bodies {
+        if b < 0 {
+            values.push(zero(g, out.ty))
+            continue
+        }
+        e = nd(g, b)
+        if e.kind == XStr {
+            s = g.p.h.strs[e.a]
+            values.push(str_lit(g, s))
+        } else {
+            values.push(if e.kind == XInt then int_lit(g, e.a, out.ty) else "{e.a == 1}")
+        }
+    }
+    table = key_table(g)
+    ct = ctype(g, out.ty)
+    g.statics.push("static {ct} const {table}[{values.count()}] = {{ {values.join(", ")} }};\n")
+    kept = if drops(g, out.ty) then retain(g, out.ty, "{table}[{sel}]") else "{table}[{sel}]"
+    mut test = "{sel} >= 0"
+    if tabled.contains(false) {
+        flags = key_table(g)
+        g.statics.push("static const unsigned char {flags}[{tabled.count()}] = {{ {tabled.map(t => if t then "1" else "0").join(", ")} }};\n")
+        test = "{sel} >= 0 && {flags}[{sel}]"
+    }
+    line(g, "if ({test}) {{ {out.r} = {kept}; goto {out.end}; }}")
+    tabled
+}
+
+# The `case`s of region `ri`: its number when it was looked up, else its
+# keys.
+fn case_labels(g: mut G, r: Region, ri: int, computed: bool, st: int) {
+    if computed {
+        line(g, "case {ri}:")
+        return
+    }
+    for k in r.keys {
+        if is_tag(g, st) {
+            line(g, "case {k.lo}u:")
+        } else if k.lo == k.hi {
+            at = key_int(g, k.lo, st)
+            line(g, "case {at}:")
+        } else {
+            (lo, hi) = (key_int(g, k.lo, st), key_int(g, k.hi, st))
+            line(g, "case {lo} ... {hi}:")
+        }
+    }
+}
+
+# A run on keys, dispatched (emit/keyed.fc). The arms are written once
+# each, in order, inside a `switch` on the region, each entered at the
+# region it comes first in. An arm that fails goes on to the next arm of
+# the value's region, or past the run when there is none.
+fn keyed_run(g: mut G, arms: [int], all: [Entry], seg: Segment, sn: str, st: int, out: Ends) {
+    p = tmp(g)
+    mut cases = 0
+    for r in seg.regions {
+        cases += r.keys.count()
+    }
+    computed = is_text(g, st) or not is_tag(g, st) and cases > 256
+    mut sel = if is_tag(g, st) then "{sn}.tag" else sn
+    if computed {
+        sel = "{p}_k"
+        line(g, "int64_t {sel} = -1;")
+        if is_text(g, st) {
+            str_key_index(g, seg.regions, sn, sel)
+        } else {
+            int_key_index(g, seg.regions, st, sn, sel)
+        }
+    }
+    tabled = if computed then tabled_values(
+        g, arms, seg, sel, out
+    ) else [false].repeat(seg.regions.count())
+    if not tabled.contains(false) {
+        return
+    }
+    # Where each arm is entered, and where each goes when it fails.
+    mut firsts: {int: [int]} = {}
+    mut next: {int: [(int, int)]} = {}
+    mut targeted: {int: bool} = {}
+    for (ri, r) in seg.regions.enumerate() {
+        if tabled[ri] {
+            continue
+        }
+        firsts[r.arms[0]] = [firsts.get(r.arms[0]) catch [], [ri]].flatten()
+        for (k, i) in r.arms.enumerate() {
+            if all[i].fallible {
+                to = if k + 1 < r.arms.count() then r.arms[k + 1] else -1
+                next[i] = [next.get(i) catch [], [(ri, to)]].flatten()
+                targeted[to] = true
+            }
+        }
+    }
+    mut past_used = false
+    line(g, "switch ({sel}) {{")
+    line(g, "default: break;")
+    g.f.switches += 1
+    for i in seg.from..seg.to {
+        entered = firsts.get(i) catch []
+        for ri in entered {
+            case_labels(g, seg.regions[ri], ri, computed, st)
+        }
+        if entered.count() == 0 and i not in targeted {
+            # Every value it holds is an earlier arm's or the table's.
+            continue
+        }
+        if i in targeted {
+            line(g, "{p}_a{i}:;")
+        }
+        mut binds: [(int, str)] = []
+        # A string pattern binds nothing, and the dispatch compares it.
+        test = if is_text(g, st) then "" else pat_test(g, part(g, nd(g, arms[i]), 0), sn, st, binds)
+        arm(
+            g,
+            arms[i],
+            if all[i].residual and test != "" then "if ({bare(test)}) {{" else "{{",
+            binds, out
+        )
+        ways = next.get(i) catch []
+        mut targets: [int] = []
+        for (_, to) in ways {
+            if not targets.contains(to) {
+                targets.push(to)
+            }
+        }
+        if targets.count() == 1 {
+            past_used = past_used or targets[0] < 0
+            line(g, go_on(p, targets[0]))
+        }
+        if targets.count() < 2 {
+            continue
+        }
+        line(g, "switch ({sel}) {{")
+        for target in targets {
+            for (ri, to) in ways {
+                if to == target {
+                    case_labels(g, seg.regions[ri], ri, computed, st)
+                }
+            }
+            line(g, "    {go_on(p, target)}")
+        }
+        past_used = true
+        line(g, "default: {go_on(p, -1)}")
+        line(g, "}}")
+    }
+    g.f.switches -= 1
+    line(g, "}}")
+    if past_used {
+        line(g, "{p}_x:;")
+    }
+}
+
+fn go_on(p: str, arm: int) -> str = if arm < 0 then "goto {p}_x;" else "goto {p}_a{arm};"
+
+# One arm: `head` opens its block, then its bindings, its guard and its
+# body, which jumps to the end.
+fn arm(g: mut G, id: int, head: str, binds: [(int, str)], out: Ends) {
+    n = nd(g, id)
+    open(g, head)
+    mut secrets: [(str, int)] = []
+    for b in binds {
+        (nm, ty) = (g.f.names[b.0], g.f.locals[b.0].ty)
+        ct = ctype(g, ty)
+        line(g, "{ct} {nm} = {b.1};")
+        line(g, "(void){nm};")
+        if secret(g, ty) {
+            secrets.push((nm, t_error()))
+        }
+    }
+    wiping = secrets.count() > 0
+    depth = g.f.scopes.count()
+    if wiping {
+        push_scope(g, secrets)
+    }
+    if n.a == 1 {
+        c = cond_value(g, part(g, n, 1))
+        open(g, "if ({bare(c)}) {{")
+    }
+    body = part(g, n, 1 + n.a)
+    if n.b == 0 {
+        give(g, out.r, body, out.ty)
+    } else if n.b == 1 {
+        g.f.indent -= 1
+        block(g, body, false)
+        g.f.indent += 1
+    } else {
+        valued(g, out.r, body, part(g, n, 2 + n.a), out.ty)
+    }
+    if wiping {
+        release_scopes_from(g, depth)
+    }
+    line(g, "goto {out.end};")
+    if n.a == 1 {
+        close(g, "}}")
+        if wiping {
+            release_scopes_from(g, depth)
+        }
+    }
+    if wiping {
+        g.f.scopes.pop()
+    }
+    close(g, "}}")
+}
+
+# The C condition under which pattern `id` matches the value at `path`
+# ("": always), adding the names it binds as (local, C path).
+fn pat_test(g: mut G, id: int, path: str, ty: int, binds: mut [(int, str)]) -> str {
+    n = nd(g, id)
+    match n.kind {
+        PtWild => ""
+        PtBind => {
+            binds.push((n.a, path))
+            ""
+        }
+        PtInt => "({path} == {int_lit(g, n.a, ty)})"
+        PtRange => range_test(g, n, path, ty)
+        PtBool => if n.a == 1 then path else "(!{path})"
+        PtStr => {
+            s = g.p.h.strs[n.a]
+            "fc_str_eq({path}, {str_lit(g, s)})"
+        }
+        PtOr => {
+            mut tests: [str] = []
+            for a in parts(g, n) {
+                t = pat_test(g, a, path, ty, binds)
+                if t == "" {
+                    return ""
+                }
+                tests.push(t)
+            }
+            "({tests.join(" || ")})"
+        }
+        PtNone => opt_none(g, ty, path)
+        PtSome => {
+            has = opt_has(g, ty, path)
+            sub = pat_test(g, part(g, n, 0), "{path}.v", kid(g.t, ty, 0), binds)
+            if sub == "" then has else "({has} && {sub})"
+        }
+        PtMember => {
+            sub = pat_test(g, part(g, n, 0), "{path}.u.m{n.a}", kid(g.t, ty, n.a), binds)
+            if sub == "" then "{path}.tag == {n.a}u" else "({path}.tag == {n.a}u && {sub})"
+        }
+        _ => {
+            mut tests: [str] = []
+            if is(g, ty, KSum) {
+                tests.push("{path}.tag == {n.a}u")
+            }
+            for f in parts(g, n) {
+                fv = nd(g, f)
+                (at, fty) = member(g, ty, n.a, fv.a)
+                t = pat_test(g, part(g, fv, 0), "{path}.{at}", fty, binds)
+                if t != "" {
+                    tests.push(t)
+                }
+            }
+            all = tests.join(" && ")
+            if tests.count() > 1 then "({all})" else all
+        }
+    }
+}
+
+# A range pattern's test, without a limit its type already guarantees.
+fn range_test(g: mut G, n: HN, path: str, ty: int) -> str {
+    top = if n.c == 1 then n.b else n.b - 1
+    (least, most) = int_limits(g, ty)
+    mut tests: [str] = []
+    if n.a > least {
+        tests.push("{path} >= {int_lit(g, n.a, ty)}")
+    }
+    if top < most or is_u64(g, ty) {
+        tests.push("{path} <= {int_lit(g, top, ty)}")
+    }
+    if tests.count() == 0 then "" else "({tests.join(" && ")})"
+}
+
+# ------------------------------------------------------------ C functions
+
+# A C function of an `extern` block (ADR 0042) through its header's own
+# prototype, or a constant's value. A `cstr` argument is borrowed for the
+# call, a buffer is passed as its data and length, and a handle as what it
+# holds. `out` handles become results after the return value.
+fn extern_call(g: mut G, n: HN) -> V {
+    e = g.externs[n.a]
+    if g.f.resumable and n.a == g.w.sleep {
+        return suspending_sleep(g, part(g, n, 0))
+    }
+    if e.konst {
+        ct = ctype(g, n.ty)
+        return materialize(g, n.ty, "({ct})({e.name})", false)
+    }
+    mut next = 0
+    mut given: [str] = []
+    mut after: [str] = []
+    mut outs: [(str, int)] = []
+    for p in e.params {
+        if p.kind == ck_out() {
+            t = tmp(g)
+            h = g.closes[handle_of(g, p.ty)]
+            line(g, "{h.repr} {t} = {if h.int then "-1" else "NULL"};")
+            given.push("&{t}")
+            outs.push((t, p.ty))
+            continue
+        }
+        a = part(g, n, next)
+        next += 1
+        if p.kind == ck_bytes_mut() {
+            lv = "({g.f.names[nd(g, a).a]})"
+            line(g, "fc_arr_unique(&{lv});")
+            given.push("(void *){lv}->data")
+            given.push("(size_t){lv}->len")
+            continue
+        }
+        v = ex(g, a).c
+        if p.kind == ck_cstr() {
+            t = tmp(g)
+            line(g, "const char *{t} = fc_cstr_borrow({v}, FC_LOC);")
+            after.push("fc_cstr_done({v}, {t});")
+            given.push(t)
+        } else if p.kind == ck_bytes() {
+            given.push("(const void *)({v})->data")
+            given.push("(size_t)({v})->len")
+        } else if p.kind == ck_handle() {
+            h = g.closes[handle_of(g, p.ty)]
+            given.push("({h.repr})({v})->v.{if h.int then "i" else "p"}")
+        } else {
+            given.push("({p.c})({v})")
+        }
+    }
+    made_by = "{e.name}({given.join(", ")})"
+    # C may wait, write to stdout or stderr itself, or fork: stdout's
+    # pending lines go first (ADR 0081).
+    line(g, "fc_out_sync();")
+    raw = if e.rets.count() > 0 then tmp(g) else ""
+    line(g, if raw == "" then "{made_by};" else "{e.rets[0].c} {raw} = {made_by};")
+    for s in after {
+        line(g, s)
+    }
+    mut owned: [str] = []
+    for ret in e.rets {
+        if ret.kind == ck_cstr() {
+            owned.push(string_result(g, ret.ty, raw, e.name))
+        } else if ret.kind == ck_handle() {
+            owned.push(handle_result(g, ret.ty, raw, e.name))
+        } else {
+            owned.push("({ctype(g, ret.ty)}){raw}")
+        }
+    }
+    for (t, ty) in outs {
+        owned.push(handle_result(g, ty, t, e.name))
+    }
+    if owned.count() == 0 {
+        return nothing()
+    }
+    if owned.count() == 1 {
+        return materialize(g, n.ty, owned[0], true)
+    }
+    inits = owned.enumerate().map(x => ".f{x.0} = {x.1}").join(", ")
+    ct = ctype(g, n.ty)
+    materialize(g, n.ty, "({ct}){{ {inits} }}", true)
+}
+
+# ------------------------------------------------------------ std.par
+
+# A `chunk:` or `threads:` argument, an `int?`: C for whether it holds a
+# value, and for the value.
+fn par_optional(g: mut G, id: int) -> (str, str) {
+    n = nd(g, id)
+    if n.kind == XSome {
+        return ("true", ex(g, part(g, n, 0)).c)
+    }
+    if n.kind == XNone {
+        return ("false", "0")
+    }
+    v = ex(g, id).c
+    t = hold(g, n.ty, v)
+    (opt_has(g, n.ty, t), "({t}).v")
+}
+
+# The value of argument `i`, held now when a later one must follow it: so
+# that the call sees the input from before a later argument changes it.
+fn par_held(g: mut G, args: [int], id: int, from: int) -> str {
+    v = ex(g, id)
+    if args[from..].any(l => must_follow(g, id, l)) then snapshot(g, v, id).c else v.c
+}
+
+# `par.sum(xs)` (ADR 0117 section 3.3), with `threads:`.
+fn par_sum(g: mut G, n: HN) -> V {
+    args = parts(g, n)
+    a = par_held(g, [args[0], args[2]], args[0], 1)
+    (given, value) = par_optional(g, args[2])
+    limit = tmp(g)
+    line(g, "int {limit} = fc_par_limit({given}, {value}, \"par.sum\", FC_LOC);")
+    ct = ctype(g, n.ty)
+    plain(sum_call(g, n.ty, ct, a, limit))
+}
+
+# A `par` call: the result allocated before the fork, the environment the
+# workers read, `fc_par_run` and the failure, if one was recorded. Its
+# chunk function goes to `par_defs` (emit/par.fc).
+fn par_call(g: mut G, n: HN, nm: str) -> V {
+    op = nm[4..nm.byte_count() - 1]
+    if op == "Sum" {
+        return par_sum(g, n)
+    }
+    args = parts(g, n)
+    k = g.w.par_calls
+    g.w.par_calls += 1
+    fails = is(g, n.ty, KFail)
+    ok = if fails then kid(g.t, n.ty, 0) else n.ty
+    errs = if fails then kids(g.t, n.ty)[1..] else []
+    folds = op == "Reduce" or op == "MapReduce"
+    places = if op == "MapReduce" then [2, 3] else if folds then [2] else [1]
+    # The environment: the input, then what the call needs, then the
+    # captures.
+    mut env: [(str, str, str)] = []
+    from = ty_of(g, args[0])
+    elem = if is(g, from, KArray) then kid(g.t, from, 0) else -1
+    input = par_held(g, args, args[0], 1)
+    count = tmp(g)
+    if elem >= 0 {
+        env.push(("FcArr *", "in", input))
+        line(g, "int64_t {count} = (int64_t)({input})->len;")
+    } else {
+        line(g, "int64_t {count} = {input};")
+        line(
+            g,
+            "if ({count} < 0) fc_panic(FC_LOC, \"par.tabulate needs a count of 0 or more, not %lld\", (long long){count});"
+        )
+    }
+    env.push(("int64_t", "n", count))
+    (chunk, leaves) = (tmp(g), tmp(g))
+    if folds {
+        id = par_held(g, args, args[1], 2)
+        env.push((ctype(g, ok), "id", id))
+    }
+    mut works: [Work] = []
+    for j in 0..places.count() {
+        target = nd(g, args[places[j]])
+        mut fields: [str] = []
+        caps = parts(g, target)
+        for m in 0..caps.count() {
+            ty = ty_of(g, caps[m])
+            if not is_unit(g, ty) {
+                v = par_held(g, args, caps[m], places[j] + 1)
+                env.push((ctype(g, ty), "w{j}_{m}", v))
+                fields.push("w{j}_{m}")
+            }
+        }
+        works.push(Work(func: target.a, caps: caps.count(), fields: fields))
+    }
+    # `chunk:` and `threads:`, the last two arguments, read after the work
+    # functions: a reduction's leaf size, or another call's fewest elements
+    # per piece, and the most threads.
+    shown = c_str(snake_par(op))
+    size = nd(g, args[-2]).kind
+    (chunk_given, chunk_value) = par_optional(g, args[-2])
+    (threads_given, threads_value) = par_optional(g, args[-1])
+    limit = tmp(g)
+    mut cutoff = "fc_par_map_cutoff({chunk})"
+    if folds {
+        line(
+            g,
+            "int64_t {chunk} = fc_par_chunk({count}, {chunk_given}, {chunk_value}, {shown}, FC_LOC);"
+        )
+        line(g, "int64_t {leaves} = {count} / {chunk} + ({count} % {chunk} != 0);")
+        env.push(("int64_t", "c", chunk))
+        # Without `chunk:`, fewer than FC_PAR_MAP_CUTOFF elements run on
+        # the calling thread; with it, fewer than two leaves.
+        if size != XNone and size != XSome {
+            cutoff = "({chunk_given}) || {count} >= FC_PAR_MAP_CUTOFF ? 2 : INT64_MAX"
+        } else {
+            cutoff = if size == XSome then "2" else "{count} < FC_PAR_MAP_CUTOFF ? INT64_MAX : 2"
+        }
+    } else {
+        line(g, "int64_t {chunk} = fc_par_grain({chunk_given}, {chunk_value}, {shown}, FC_LOC);")
+    }
+    line(g, "int {limit} = fc_par_limit({threads_given}, {threads_value}, {shown}, FC_LOC);")
+    # The result (or a reduction's leaf values), allocated here.
+    out_elem = if folds then ok else kid(g.t, ok, 0)
+    units = if folds then leaves else count
+    out = tmp(g)
+    d = desc(g, out_elem)
+    line(g, "FcArr *{out} = fc_arr_new({d}, (usize){units});")
+    line(g, "{out}->len = (usize){units};")
+    env.push(("FcArr *", "out", out))
+    chunk_fn(g, op, k, env.map(x => (x.0, x.1)), elem, out_elem, works, errs)
+    (held_env, job, err) = (tmp(g), tmp(g), tmp(g))
+    line(g, "fc_par_env_{k} {held_env} = {{ {env.map(x => ".{x.1} = {x.2}").join(", ")} }};")
+    if fails {
+        et = ctype(g, error_of(g.t, errs))
+        line(g, "{et} {err};")
+    }
+    (err_at, err_size) = if fails then ("&{err}", "sizeof {err}") else ("NULL", "0")
+    line(
+        g,
+        "FcParJob {job} = {{ .fn = fc_par_chunk_{k}, .env = &{held_env}, .units = {units}, .scale = {if folds then chunk else "1"}, .cutoff = {cutoff}, .min_grain = {if folds then "0" else chunk}, .threads = {limit}, .err = {err_at}, .err_size = {err_size} }};"
+    )
+    line(g, "fc_par_run(&{job});")
+    # A panic is raised here, as the sequential program raises it.
+    (way, result) = (tmp(g), tmp(g))
+    line(g, "int {way} = fc_par_result(&{job});")
+    ct = ctype(g, n.ty)
+    if fails {
+        line(g, "{ct} {result};")
+        line(g, "if ({way} == FC_PAR_ERROR) {{")
+        line(g, "    fc_arr_release({out});")
+        line(g, "    {result} = ({ct}){{ .tag = 1u, .u.err = {err} }};")
+        line(g, "}} else {{")
+    } else {
+        line(g, "(void){way};")
+    }
+    g.f.indent += 1
+    mut value = out
+    mut unless = ""
+    if folds {
+        (made_by, bad) = par_tree(g, works[-1], held_env, out, leaves, ok, errs, result, ct)
+        value = made_by
+        unless = "if (!{bad}) "
+    }
+    if fails {
+        # A failing combine has set the result already.
+        line(g, "{unless}{result} = ({ct}){{ .tag = 0u, .u.ok = {value} }};")
+    }
+    g.f.indent -= 1
+    if fails {
+        line(g, "}}")
+        return plain(result)
+    }
+    if folds then plain(value) else materialize(g, n.ty, value, true)
+}
+
+# ------------------------------------------------------------ tasks
+
+# std.http's request tasks (ADR 0107, C2; task_call.rs). A program with no
+# function that can suspend has no task table, so the builtins are
+# constants there.
+fn task_builtin(g: mut G, n: HN, nm: str) -> V {
+    linked = g.w.suspends.contains(true)
+    match nm {
+        "TaskCall" => task_call(g, n, part(g, n, 0))
+        "TaskResume" => {
+            if not linked {
+                return plain(zero(g, n.ty))
+            }
+            id = ex(g, part(g, n, 0)).c
+            (r, v) = (tmp(g), tmp(g))
+            z = zero(g, n.ty)
+            ct = ctype(g, n.ty)
+            line(g, "{ct} {r} = {z};")
+            some = opt_some(g, n.ty, v)
+            inner = ctype(g, kid(g.t, n.ty, 0))
+            line(g, "{{ {inner} {v}; if (fc_task_resume({id}, &{v}) == FC_DONE) {r} = {some}; }}")
+            filled(g, r, n.ty)
+        }
+        "TaskExpired" => {
+            if not linked {
+                return plain("false")
+            }
+            id = ex(g, part(g, n, 0)).c
+            materialize(g, t_bool(), "fc_task_expired({id})", false)
+        }
+        "TaskCancel" => {
+            id = ex(g, part(g, n, 0)).c
+            line(g, if linked then "fc_task_cancel({id});" else "(void)({id});")
+            nothing()
+        }
+        _ => {
+            if not linked {
+                return plain(if nm == "TaskCount" then "INT64_C(0)" else "INT64_C(-1)")
+            }
+            read = match nm {
+                "TaskLast" => "fc_tasks.last"
+                "TaskDue" => "fc_task_due()"
+                "TaskWait" => "fc_task_wait_us()"
+                _ => "(int64_t)fc_tasks.count"
+            }
+            materialize(g, t_int(), read, false)
+        }
+    }
+}
+
+fn task_call(g: mut G, n: HN, target: int) -> V {
+    c = nd(g, target)
+    # A call of a function value may come with its arguments bound to
+    # locals first.
+    if c.kind == XInline {
+        for i in 0..c.count - 1 {
+            bind = nd(g, part(g, c, i))
+            x = part(g, bind, 0)
+            v = ex(g, x).c
+            if not is_unit(g, ty_of(g, x)) {
+                nm = g.f.names[bind.a]
+                ct = ctype(g, ty_of(g, x))
+                line(g, "{ct} {nm} = {v}; (void){nm};")
+            }
+        }
+        return task_call(g, n, part(g, c, c.count - 1))
+    }
+    if not g.w.suspends[c.a] {
+        v = ex(g, target)
+        o = take(g, v, c.ty)
+        some = opt_some(g, n.ty, o)
+        return materialize(g, n.ty, some, true)
+    }
+    g.w.tasks[c.a] = true
+    nm = fn_name(g, c.a)
+    args = call_args(g, c)
+    (r, id, outer, ft) = (tmp(g), tmp(g), tmp(g), tmp(g))
+    (al, fr, rc) = (tmp(g), tmp(g), tmp(g))
+    z = zero(g, n.ty)
+    ct = ctype(g, n.ty)
+    line(g, "{ct} {r} = {z};")
+    line(g, "int64_t {id} = -1;")
+    mut limits: [str] = []
+    for i in 1..n.count {
+        limits.push(ex(g, part(g, n, i)).c)
+    }
+    open(g, "if (fc_http_reserve(fc_http_cost_{c.a}, {limits[0]}, {limits[2]}, {limits[3]})) {{")
+    # The first step borrows the arguments, as a direct call does; a task
+    # that is parked takes a reference to each, as it may outlive the
+    # statement that made them.
+    line(g, "FcTask {ft}; FcAlloc {al} = fc_rt_al;")
+    line(g, "FcTask *{outer} = fc_task_begin(&{ft});")
+    line(g, "{ft}.reserve = fc_http_cost_{c.a};")
+    line(g, "{ft}.deadline = fc_http_deadline(fc_task_now(), {limits[1]});")
+    line(g, "void *{fr} = {nm}__start({args.join(", ")});")
+    line(g, "int {rc} = {nm}__step({fr});")
+    some = opt_some(g, n.ty, "{nm}__take({fr})")
+    line(
+        g,
+        "if ({rc} == FC_DONE) {{ {r} = {some}; fc_http_release(&{ft}); fc_task_end(&{ft}, {outer}); }}"
+    )
+    line(
+        g,
+        "else {{ {nm}__reparam({fr}); {id} = fc_task_park(&{ft}, {outer}, {fr}, {nm}__step, {nm}__take_into, {nm}__unparam, {nm}__free, {al}); }}"
+    )
+    close(g, "}}")
+    line(g, "fc_tasks.last = {id};")
+    filled(g, r, n.ty)
+}
+
+# ------------------------------------------------------------ suspending
+
+# Unwinds after cancellation (ADR 0107): what a `return` here would
+# release, the owned blocks still held, the blocks made for a call whose
+# arguments are still running, and std.json's scratch arrays.
+fn unwind(g: mut G, blocks: [int]) {
+    release_frames_from(g, 0)
+    release_scopes_from(g, 0)
+    for k in 0..blocks.count() {
+        b = blocks[blocks.count() - 1 - k]
+        (nm, ct) = (g.f.names[b], ctype(g, kid(g.t, g.f.locals[b].ty, 0)))
+        line(g, "fc_block_free({nm}, sizeof({ct}), FC_LOC);")
+    }
+    held = g.f.pending_blocks
+    for k in 0..held.count() {
+        (c, ct) = held[held.count() - 1 - k]
+        line(g, "fc_block_free({c}, sizeof({ct}), FC_LOC);")
+    }
+    if g.f.scratch {
+        line(g, "fc_scratch_unwind(fc_scratch0);")
+    }
+    line(g, "FC_UNWIND();")
+}
+
+# The call `id` to a stackless function from one.
+fn suspending_call(g: mut G, id: int, n: HN) -> V {
+    g.w.starts.push((g.f.index, n.a))
+    blocks = g.f.owned_blocks.get(id) catch []
+    nm = fn_name(g, n.a)
+    args = call_args(g, n)
+    g.f.resumes += 1
+    k = g.f.resumes
+    line(g, "void *fc_c{k} = {nm}__start({args.join(", ")});")
+    line(g, "fc_resume_{k}:;")
+    line(g, "fc_rc = {nm}__step(fc_c{k});")
+    open(g, "if (fc_rc != FC_DONE) {{")
+    line(g, "if (fc_rc == FC_WAIT) FC_SUSPEND({k});")
+    line(g, "{nm}__free(fc_c{k});")
+    unwind(g, blocks)
+    close(g, "}}")
+    if is_unit(g, n.ty) {
+        line(g, "{nm}__take(fc_c{k});")
+        return nothing()
+    }
+    materialize(g, n.ty, "{nm}__take(fc_c{k})", true)
+}
+
+# std.time's sleep in a stackless function: the task waits for its timer
+# instead of blocking the thread.
+fn suspending_sleep(g: mut G, arg: int) -> V {
+    v = ex(g, arg).c
+    ns = tmp(g)
+    line(g, "int64_t {ns} = {v};")
+    g.f.resumes += 1
+    k = g.f.resumes
+    open(g, "if ({ns} > 0) {{")
+    line(g, "fc_task_sleep({ns});")
+    line(g, "FC_SUSPEND({k});")
+    line(g, "fc_resume_{k}:;")
+    open(g, "if (fc_task_cancelled()) {{")
+    unwind(g, [])
+    close(g, "}}")
+    close(g, "}}")
+    nothing()
+}

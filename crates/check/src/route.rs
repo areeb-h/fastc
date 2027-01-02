@@ -93,7 +93,13 @@ impl Checker<'_> {
                 return err;
             }
         }
-        let body = sources.iter().any(|s| matches!(s, Source::Body | Source::RawBody));
+        // A body that may be refused, which is a response: bytes are
+        // passed on as they came.
+        let body = sources.iter().zip(&self.sigs[h].params).any(|(s, (_, ty))| match s {
+            Source::Body => true,
+            Source::RawBody => *ty == Ty::Str,
+            _ => false,
+        });
         let auth = self.known_ty(KnownType::AuthError);
         let refuses = self.sigs[h].errs.iter().flatten().any(|e| Some(e) == auth.as_ref());
         let unit = returns == Returns::Nothing && !body && !refuses;

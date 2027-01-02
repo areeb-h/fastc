@@ -1,0 +1,118 @@
+# What evaluating an expression may do, as crates/emit_c/src/expr.rs asks
+# (`must_follow`): whether a part before it is held in a temporary first.
+
+import check.types.{TK, kind}
+import check.generic.{Program, visited}
+import check.hir.{HK, HN}
+import check.state.{ck_bytes_mut, ck_out}
+import check.own_flow.{mut_args}
+import emit.state.{G}
+import emit.lines.{literal, nd, part, ty_of}
+
+# The local a statement or an expression changes, or -1.
+fn changed(p: Program, n: HN) -> int = match n.kind {
+    XPush | XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes => place_local(p, n)
+    SPlaceSet | SPlaceCompound => place_local(p, n)
+    SAssign | SCompound => n.a
+    _ => -1
+}
+
+fn place_local(p: Program, n: HN) -> int = p.h.nodes[p.h.kids[n.first]].a
+
+# The locals `n` declares.
+fn declares(p: Program, n: HN, own: mut {int: bool}) {
+    match n.kind {
+        SLet | SIfLet => {
+            own[n.a] = true
+        }
+        SForRange | SForArray => {
+            if n.a >= 0 {
+                own[n.a] = true
+            }
+        }
+        XInline | XLambda => {
+            for i in 0..n.count - 1 {
+                own[p.h.nodes[p.h.kids[n.first + i]].a] = true
+            }
+        }
+        _ => {}
+    }
+}
+
+# hir.rs's `changes_state`: whether evaluating `id` may change a variable
+# that was there before it.
+export fn changes_state(g: G, id: int) -> bool {
+    p = g.p
+    if literal(nd(g, id).kind) or nd(g, id).kind == XLocal {
+        return false
+    }
+    all = visited(p.h, id)
+    mut own: {int: bool} = {}
+    for i in all {
+        n = nd(g, i)
+        declares(p, n, own)
+        if n.kind == XEach {
+            declares(p, nd(g, part(g, n, n.count - 1)), own)
+        }
+    }
+    for i in all {
+        n = nd(g, i)
+        local = changed(p, n)
+        if local >= 0 and not own.contains(local) {
+            return true
+        }
+        if n.kind == XCall and mut_args(p, n).count() > 0 {
+            return true
+        }
+        if n.kind == XExternCall and lends(g, n, own) {
+            return true
+        }
+    }
+    false
+}
+
+# Whether an `extern` call writes into a `mut [byte]` buffer it is lent.
+fn lends(g: G, n: HN, own: {int: bool}) -> bool {
+    mut at = 0
+    for q in g.externs[n.a].params {
+        if q.kind == ck_out() {
+            continue
+        }
+        if q.kind == ck_bytes_mut() {
+            a = nd(g, part(g, n, at))
+            if a.kind != XLocal or not own.contains(a.a) {
+                return true
+            }
+        }
+        at += 1
+    }
+    false
+}
+
+# Whether the C of `id` can neither panic nor have an effect: literals,
+# locals, fields, and operators that can't fail on such operands.
+fn quiet(g: G, id: int) -> bool {
+    n = nd(g, id)
+    match n.kind {
+        XInt | XDecimal | XFloat | XBool | XStr | XLocal | XNone => true
+        XNot | XBitNot | XFloatNeg | XField => quiet(g, part(g, n, 0))
+        XArith => (n.a == 3 or (n.a >= 6 and n.a <= 12)) and both_quiet(g, n)
+        XCmp => (n.a < 2 or kind(g.t, ty_of(g, part(g, n, 0))) != KFloat) and both_quiet(g, n)
+        XAnd | XOr => both_quiet(g, n)
+        XBuiltin => g.w.builtins[n.a] == "ArrCount" and quiet(g, part(g, n, 0))
+        _ => false
+    }
+}
+
+fn both_quiet(g: G, n: HN) -> bool = quiet(g, part(g, n, 0)) and quiet(g, part(g, n, 1))
+
+# Whether `later` must run only after `a` has been evaluated in full: it
+# may change what `a` reads, or both may panic or act, and the first
+# panic is the leftmost's.
+export fn must_follow(
+    g: G,
+    a: int,
+    later: int
+) -> bool = changes_state(g, later) or (not quiet(g, a) and not quiet(
+    g, later
+))

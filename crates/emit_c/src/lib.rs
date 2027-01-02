@@ -156,6 +156,11 @@ pub struct EmitOptions {
     /// error set as if it held a `Secret`, so the code that wipes them
     /// runs on every program; off for every build.
     pub force_secret: bool,
+    /// The research flag leaving out the rewrites no other option turns
+    /// off, each statement written as it stands: what the self-hosted
+    /// generator writes so far (ADR 0097). A program without `main` is
+    /// written without an entry point. Off for every build.
+    pub plain: bool,
 }
 
 /// The headers and std shims, after the project's std.log defaults when
@@ -374,7 +379,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
             continue;
         }
         match g.writers.get(&index) {
-            Some(&w) if writer::wraps(f, w) => {
+            Some(&w) if writer::wraps(f, w, options.plain) => {
                 g.wrapper(f);
                 g.function_into(f, w);
             }
@@ -395,9 +400,8 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     if frame_metadata && partition.is_none() {
         g.out.push_str(&frame_reservation::emit(prog, &g.resumable));
     }
-    let main = &prog.fns[prog.main];
-    // An error that reaches the end of `main` is printed with its trace.
-    let owns_main = !partition.is_some_and(|(owners, unit)| owners[prog.main] != unit);
+    let owns_main = !partition.is_some_and(|(owners, unit)| owners[prog.main] != unit)
+        && !(options.plain && prog.fns.get(prog.main).is_none_or(|f| f.name != "main"));
     // An error that reaches the end of `main`, or of a test, is printed with its trace.
     // An error whose type can't be shown is named by its type, as in
     // `assert … fails`'s report.
@@ -433,7 +437,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         }
         format!("switch (fc_test_index) {{\n{cases}    default: return 2;\n    }}")
     } else {
-        call(main)
+        call(&prog.fns[prog.main])
     };
     if partition.is_some() {
         let mut required: Vec<_> = g.referenced_functions.iter().map(|&i| &prog.fns[i]).collect();
@@ -441,7 +445,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         for f in required { let _ = writeln!(protos, "extern {};", g.signature(f)); }
     }
     let types = format!("{}{}", extern_call::handle_defs(prog), g.types());
-    if partition.is_some_and(|(owners, unit)| owners[prog.main] != unit) {
+    if !owns_main {
         return format!("{}#include \"fastc/rt.h\"\n\n{types}{}\n{protos}\n{}{}{}", prelude(prog, options), g.statics, g.par_defs, g.out, extern_call::extern_checks(prog));
     }
     let heap_free = partition.is_none() && !options.tests && runtime_capability::heap_free(prog);
@@ -656,6 +660,8 @@ struct Gen<'a> {
     force: ForceResumable,
     /// Every compound value is wiped as a secret (`EmitOptions::force_secret`).
     force_secret: bool,
+    /// Each statement as it stands (`EmitOptions::plain`).
+    plain: bool,
     /// Function value types whose values hold their entry function, by
     /// type: the entries (`dispatch`).
     entry_types: HashMap<usize, Vec<usize>>,
@@ -769,6 +775,7 @@ impl<'a> Gen<'a> {
             pending_blocks: Vec::new(),
             force: options.force_resumable,
             force_secret: options.force_secret,
+            plain: options.plain,
             par_defs: String::new(),
             par_count: 0,
             workers: Vec::new(),

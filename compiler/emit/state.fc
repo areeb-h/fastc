@@ -2,8 +2,9 @@
 # crates/emit_c/src/lib.rs's `Gen` holds while a finished program becomes
 # C, and the C names of its types (hir/declared.rs's `c`).
 
+import check.hir.{Local}
 import check.types.{Types, TK, intern, kids}
-import check.state.{C}
+import check.state.{C, HExtern, HHandle}
 import check.generic.{Program}
 import check.clauses.{Bytes, layout_of}
 import check.suspension.{never}
@@ -24,13 +25,100 @@ export type G(
     layouts: [Bytes?],
     shown: [bool],
     handles: [str],
+    externs: [HExtern],
+    closes: [HHandle],
     entries: {int: [int]},
     found: {int: int} = {},
     list: [int] = [],
     statics: [str] = [],
     descs: {int: str} = {},
-    zeros: {int: str} = {}
+    zeros: {int: str} = {},
+    f: Frame = Frame(),
+    w: Whole = Whole()
 )
+
+# What the function being written has so far. `out` is its C, `indent`
+# the blocks open around the next line, `temp` the temporaries made and
+# `line` the source line being written. `names` are its locals in C,
+# `locals` their types. `scopes` holds the values each scope releases as it
+# ends and `frames` the temporaries of each statement open, as a C name and
+# its type: `t_unit()` is a text being written, `t_error()` a place to wipe.
+export type Frame(
+    out: str = "",
+    index: int = -1,
+    indent: int = 0,
+    temp: int = 0,
+    line: int = 0,
+    path: str = "",
+    names: [str] = [],
+    locals: [Local] = [],
+    ret: int = 0,
+    fails: bool = false,
+    errs: [int] = [],
+    secret_params: [str] = [],
+    scopes: [[(str, int)]] = [],
+    frames: [[(str, int)]] = [],
+    # The C set aside while a part that may not be used is written.
+    held: [str] = [],
+    # Each loop's scopes and frames as its body starts, and the `switch`es
+    # open there with the label a `break` inside a later one goes to.
+    loops: [(int, int)] = [],
+    exits: [(int, str)] = [],
+    switches: int = 0,
+    regions: [Active] = [],
+    # Arguments read before their call (`read_in_order`).
+    early: [(int, V)] = [],
+    copy_into: str = "",
+    # The `__into` version being written: `not_into()`, `whole_text()` or
+    # the local its text is built in.
+    into: int = -2,
+    in_worker: bool = false,
+    in_entry: int = -1,
+    # A stackless frame's (ADR 0107): its resume points, whether it opens
+    # std.json's scratch stack, the blocks owned at each call, and those
+    # made for a call still being prepared.
+    resumable: bool = false,
+    resumes: int = 0,
+    scratch: bool = false,
+    owned_blocks: {int: [int]} = {},
+    pending_blocks: [(str, str)] = []
+)
+
+# What the program's functions share. `files` is each function's file as
+# `#line` names it, `suspends` which are stackless frames, `workers` which
+# a std.par worker runs, `writers` those with an `__into` version. The maps
+# name what `statics` holds: texts, empty maps, comparisons and sorts.
+export type Whole(
+    files: [str] = [],
+    builtins: [str] = [],
+    sleep: int = -1,
+    suspends: [bool] = [],
+    workers: [bool] = [],
+    writers: {int: int} = {},
+    texts: {str: str} = {},
+    empty_maps: {int: str} = {},
+    compares: {int: str} = {},
+    sorts: {int: str} = {},
+    key_tables: int = 0,
+    regions: int = 0,
+    missing: str = "",
+    par_defs: str = "",
+    par_calls: int = 0,
+    starts: [(int, int)] = [],
+    tasks: {int: bool} = {}
+)
+
+# A region entered and not yet left: the scope whose end leaves it, its C
+# variable, and the locals its body declares.
+export type Active(depth: int, name: str, inner: {int: bool})
+
+# A value in C: an expression, and whether it is an owned temporary, which
+# its statement releases unless it is taken.
+export type V(c: str, owned: bool)
+
+export fn not_into() -> int = -2
+
+export fn whole_text() -> int = -1
 
 # The C names of each type and its variants: a name alone in one file,
 # with its module's key in a graph (`keys`), numbered for a copy of a
@@ -121,6 +209,8 @@ export fn new_g(c: C, p: Program, types: Types, reasons: [int], keys: [str]) -> 
         layouts: ids.map(id => layout_of(c, t, id, 0)),
         shown: ids.map(id => declared(p, c.type_shown, id)),
         handles: c.handles.enumerate().map(h => "FCHandle{h.0}_{h.1.name}"),
+        externs: c.externs,
+        closes: c.handles,
         entries: entry_types(p, reasons)
     )
 }

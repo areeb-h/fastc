@@ -14,7 +14,7 @@ import check.viewers.{collected_rules}
 # Where a handler's parameter comes from (route.rs's `Source`): `State`,
 # `Path` (its number `path`), `Query`, `Header` (its name `header`),
 # `Cookie`, `Bearer`, `Raw`, `Body` or `RawBody`.
-type Source(from: str, path: int = 0, header: str = "")
+export type Source(from: str, path: int = 0, header: str = "")
 
 # route.rs's `Handler`: the handler `h`, its method, where each parameter
 # comes from, and what it returns: `Response`, `Nothing`, `Data`, or

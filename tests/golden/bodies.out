@@ -14,6 +14,8 @@ PATCH /tasks/4/note 204
 note 4: 
 PATCH /tasks/4/note 204 
 POST /uploads 200 5
+keep 4
+PUT /uploads 204 
 QUERY /search 200 ["A","B"]
 QUERY /search 415 {"type":"about:blank","title":"Unsupported Media Type","status":415,"detail":"send application/json"} accept-query: application/json
 GET /counts 200 {"a":1}

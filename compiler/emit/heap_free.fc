@@ -1,0 +1,128 @@
+# Whether a program never uses the heap
+# (crates/emit_c/src/runtime_capability.rs): follows the calls `main` can
+# make, and anything it doesn't know needs the heap.
+
+import check.hir.{HK, HN}
+import check.specialize.{is_generic}
+import check.types.{TK, kids, kind, needs_drop, t_int}
+import emit.lines.{nd, part, ty_of}
+import emit.state.{G}
+
+fn scalar(g: G, ty: int) -> bool = match kind(g.t, ty) {
+    KInt | KFixed | KFloat | KBool | KUnit => true
+    KTuple | KErrs | KFail | KOpt => kids(g.t, ty).all(t => scalar(g, t))
+    KRecord | KSum => not needs_drop(g.t, ty)
+    _ => false
+}
+
+fn pattern(g: G, id: int) -> bool {
+    n = nd(g, id)
+    match n.kind {
+        PtWild | PtBind | PtInt | PtRange | PtBool | PtNone => true
+        PtSome | PtOr => within(g, n, id)
+        PtVariant => g.p.h.kids[n.first..n.first + n.count].all(f => pattern(
+            g,
+            part(g, nd(g, f), 0)
+        ))
+        _ => false
+    }
+}
+
+fn within(
+    g: G,
+    n: HN,
+    id: int
+) -> bool = id >= 0 and g.p.h.kids[n.first..n.first + n.count].all(k => pattern(g, k))
+
+fn every(g: G, n: HN, from: int, calls: mut [int]) -> bool {
+    for i in from..n.count {
+        if not free(g, part(g, n, i), calls) {
+            return false
+        }
+    }
+    true
+}
+
+# Whether node `id`, an expression, a statement, a block, an arm or a
+# named value, keeps off the heap; the functions it calls go to `calls`.
+fn free(g: G, id: int, calls: mut [int]) -> bool {
+    n = nd(g, id)
+    match n.kind {
+        XFieldVal | XBlock | SLet | SAssign | SCompound | SExpr | SIf | SIfLet => every(
+            g, n, 0, calls
+        )
+        SWhile | SForRange | SRaise | SReturn | SSeq | SBreak | SContinue => every(g, n, 0, calls)
+        SPlaceSet | SPlaceCompound => {
+            place = nd(g, part(g, n, 0))
+            for i in 0..place.count {
+                if nd(g, part(g, place, i)).kind != StepField {
+                    return false
+                }
+            }
+            every(g, n, 1, calls)
+        }
+        XArm => pattern(g, part(g, n, 0)) and every(g, n, 1, calls)
+        _ => scalar(g, n.ty) and value(g, n, calls)
+    }
+}
+
+fn value(g: G, n: HN, calls: mut [int]) -> bool {
+    match n.kind {
+        XInt | XFloat | XBool | XLocal | XNone => true
+        XSome | XIntNeg | XFloatNeg | XBitNot | XNot | XArith | XAnd | XOr | XTuple | XRecord => every(
+            g, n, 0, calls
+        )
+        XField | XVariant | XMatch | XIfElse => every(g, n, 0, calls)
+        XCmp => {
+            k = kind(g.t, ty_of(g, part(g, n, 0)))
+            simple = k == KInt or k == KFixed or k == KFloat or k == KBool
+            made = k == KTuple or k == KRecord or k == KSum or k == KOpt
+            (simple or n.a < 2 and made) and every(g, n, 0, calls)
+        }
+        XTry | XCatch => {
+            k = kind(g.t, ty_of(g, part(g, n, 0)))
+            (k == KOpt or k == KFail) and every(g, n, 0, calls)
+        }
+        XCall => {
+            calls.push(n.a)
+            every(g, n, 0, calls)
+        }
+        XBuiltin => {
+            nm = g.w.builtins[n.a]
+            known = match nm {
+                "IntToFloat" | "FloatToInt" | "IntAbs" | "FloatAbs" | "Sqrt" | "Trunc" | "Ceil" | "Floor" | "Round" => true
+                "IntTo" | "IntWrap" => true
+                _ => nm.starts_with("Print(") and n.count == 1 and ty_of(
+                    g,
+                    part(g, n, 0)
+                ) == t_int()
+            }
+            known and every(g, n, 0, calls)
+        }
+        _ => false
+    }
+}
+
+export fn heap_free(g: G, main: int) -> bool {
+    mut pending = [main]
+    mut seen: {int: bool} = {}
+    while pending.count() > 0 {
+        i = pending.pop()
+        if i in seen {
+            continue
+        }
+        seen[i] = true
+        f = g.p.fns[i]
+        if is_generic(
+            g.t, f
+        ) or i == main and f.fails or f.fails and not f.errs.all(e => scalar(g, e)) {
+            return false
+        }
+        if not scalar(
+            g, f.ret
+        ) or not f.f.locals.all(l => scalar(g, l.ty)) or not free(g, f.f.body, pending) {
+            return false
+        }
+    }
+    true
+}

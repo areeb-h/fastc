@@ -1,40 +1,262 @@
 # The C of a finished program, as crates/emit_c/src/lib.rs's
-# `emit_partition` puts it together.
+# `emit_partition` puts it together, with every optimization off.
 
-import check.types.{TK, kind}
+import check.generic.{visited}
+import check.hir.{HK, builtin_names}
+import check.program.{Finished}
 import check.specialize.{is_generic}
-import emit.state.{G}
-import emit.ctype.{c_str, desc, signature}
+import check.suspension.{never}
+import check.types.{TK, t_str, t_unit}
+import emit.ctext.{c_path}
+import emit.ctype.{c_str, ctype, desc, fn_name, local_name, signature, signature_named}
+import emit.dispatch.{entry_t, zero_entry}
+import emit.extern.{checks, handle_defs, prelude}
+import emit.frame.{frame_prototypes, http_costs, resumable_function}
+import emit.gen.{function, signature_into, str_lit, wrapper}
+import emit.heap_free.{heap_free}
+import emit.lines.{line, nd, part}
+import emit.state.{G, error_of, made, not_into}
 import emit.types.{types}
-
-# extern_call.rs's `handle_defs`.
-fn handle_defs(g: G) -> str = g.handles.enumerate()
-    .map(h => "static void {h.1}_close(FcHandle *h) __attribute__((unused));\nstatic const FcType {h.1}_ty __attribute__((unused)) = {{ .kind = FC_T_HANDLE, .name = {c_str(g.t.handle_names[h.0])}, .drop = true }};\n")
-    .join("")
+import emit.writers.{fused_calls}
 
 # The functions compiled: not one that takes functions, whose copies are.
 fn compiled(g: G) -> [int] = g.p.fns.enumerate().filter(f => not is_generic(g.t, f.1)).map(f => f.0)
 
-fn name_desc(g: mut G, ty: int) {
-    desc(g, ty)
-}
-
-# The program's C types, descriptors, helpers and prototypes
-# (crates/emit_c/src/selfhost.rs's `types`): each signature's types are
-# named first, in order, then those of each function's locals.
-export fn types_text(g: mut G) -> str {
-    mut protos: [str] = []
-    for i in compiled(g) {
-        protos.push("static __attribute__((unused)) {signature(g, i)};\n")
-    }
-    for i in compiled(g) {
-        for l in g.p.fns[i].f.locals {
-            match kind(g.t, l.ty) {
-                KUnit | KBlock | KFn | KFail | KParam | KError => {}
-                _ => name_desc(g, l.ty)
+# The functions function `i` runs on workers, in its `par` calls.
+fn started(g: G, i: int, builtins: [str]) -> [int] {
+    mut out: [int] = []
+    for id in visited(g.p.h, g.p.fns[i].f.body) {
+        n = nd(g, id)
+        if n.kind == XBuiltin and builtins[n.a].starts_with("Par(") {
+            for k in 0..n.count {
+                a = nd(g, part(g, n, k))
+                if a.kind == XCall {
+                    out.push(a.a)
+                }
             }
         }
     }
-    defs = types(g)
-    "{handle_defs(g)}{defs}{g.statics.join("")}\n{protos.join("")}"
+    out
+}
+
+# par_lift.rs's `worker_functions`: each work function and every function
+# it can call.
+fn workers(g: G, roots: [int]) -> [bool] {
+    mut on = [false].repeat(g.p.fns.count())
+    mut stack = roots
+    while stack.count() > 0 {
+        i = stack.pop()
+        if on[i] {
+            continue
+        }
+        on[i] = true
+        for id in visited(g.p.h, g.p.fns[i].f.body) {
+            n = nd(g, id)
+            if n.kind == XCall {
+                stack.push(n.a)
+            }
+        }
+    }
+    on
+}
+
+# Writes function `i` if it is the dispatch of a type whose values hold
+# their entry (emit/dispatch.fc): a call through the value's entry, which
+# debug builds first check is its tag's, then the entry of the type's zero
+# value, which is never called. Returns whether it did.
+fn entry_dispatch(g: mut G, i: int) -> bool {
+    mut id = -1
+    for k in 0..g.p.made.count() {
+        if g.p.made[k].dispatch == i and k in g.entries {
+            id = k
+        }
+    }
+    if id < 0 {
+        return false
+    }
+    f = g.p.fns[i]
+    g.f.line = f.f.line
+    args = f.f.params.filter(l => f.f.locals[l].ty != t_unit()).map(l => local_name(f, l))
+    nm = fn_name(g, i)
+    run = "((__typeof__(&{nm})){args[0]}.call)({args.join(", ")})"
+    entries = (g.entries.get(id) catch []).map(e => "({entry_t()})&{fn_name(g, e)}")
+    g.f.out.push("{signature(g, i)} {{\n#ifdef FC_DEBUG\n")
+    g.f.indent = 1
+    line(g, "static const {entry_t()} fc_entries[] = {{ {entries.join(", ")} }};")
+    line(
+        g,
+        "fc_fn_entry_check({args[0]}.tag, {args[0]}.call, fc_entries, {entries.count()}u, __func__, FC_LOC);"
+    )
+    g.f.out.push("#endif\n")
+    line(g, if f.ret == t_unit() and not f.fails then "{run};" else "return {run};")
+    trap = zero_entry(g, id)
+    g.f.out.push("}}\n{signature_named(g, i, trap)} {{\n")
+    for a in args {
+        line(g, "(void){a};")
+    }
+    line(g, "FC_FN_ZERO_CALLED(FC_LOC);")
+    g.f.out.push("}}\n")
+    g.f.indent = 0
+    true
+}
+
+# The call of `main`, an error that leaves it printed with its trace; one
+# whose type can't be shown is named by its type, as `unshown` says.
+fn main_call(g: mut G, main: int, unshown: [str]) -> str {
+    (nm, errs) = (fn_name(g, main), g.p.fns[main].errs)
+    if errs.count() == 0 {
+        return "{nm}();"
+    }
+    ty = made(g.t, KFail, [[g.p.fns[main].ret], errs].flatten())
+    res = ctype(g, ty)
+    d = desc(g, error_of(g.t, errs))
+    mut named = ""
+    for k in 0..errs.count() {
+        if unshown[k] == "" {
+            continue
+        }
+        text = str_lit(g, "a value of type {unshown[k]}, which can't be shown")
+        report = "fc_trace_fail({desc(g, t_str())}, &(FcStr *){{ {text} }});"
+        if errs.count() == 1 {
+            return "{res} r = {nm}();\n    if (r.tag != 0u) {report}"
+        }
+        named.push("\n        if (r.u.err.tag == {k}u) {report}")
+    }
+    if named == "" then "{res} r = {nm}();\n    if (r.tag != 0u) fc_trace_fail({d}, &r.u.err);" else "{res} r = {nm}();\n    if (r.tag != 0u) {{{named}\n        fc_trace_fail({d}, &r.u.err);\n    }}"
+}
+
+# The file each function is in: a copy's is the one it was copied from, and
+# one the checker made is in none, so in `src`.
+fn files(g: G, declared: int, modules: [int], paths: [str], src: str) -> [str] {
+    mut by_name: {str: str} = {}
+    for i in 0..declared {
+        if modules.count() > 0 and g.p.fns[i].name != "" {
+            by_name[g.p.fns[i].name] = paths[modules[i]]
+        }
+    }
+    g.p.fns.map(f => by_name.get(f.name) catch src)
+}
+
+fn write_functions(g: mut G, m: Finished) {
+    for i in compiled(g) {
+        g.f.path = g.w.files[i]
+        g.f.in_worker = g.w.workers[i]
+        # An entry's match on its own parameter covers its own variant.
+        g.f.in_entry = -1
+        for (id, entries) in g.entries {
+            if entries.contains(i) {
+                g.f.in_entry = id
+            }
+        }
+        if entry_dispatch(g, i) {
+            continue
+        }
+        if g.w.suspends[i] {
+            marks = visited(
+                g.p.h,
+                g.p.fns[i].f.body
+            ).any(id => nd(g, id).kind == XBuiltin and g.w.builtins[nd(g, id).a] == "ScratchMark")
+            mut blocks: {int: [int]} = {}
+            if let facts = m.blocks[i] {
+                for (at, owned) in facts.owned_at_calls {
+                    blocks[at] = owned
+                }
+            }
+            resumable_function(g, i, marks, blocks)
+            continue
+        }
+        w = g.w.writers.get(i) catch not_into()
+        if w >= 0 {
+            wrapper(g, i)
+        } else {
+            function(g, i)
+        }
+        if w != not_into() {
+            g.f.into = w
+            function(g, i)
+            g.f.into = not_into()
+        }
+    }
+}
+
+# The program `m` as C. `src` names its source, `modules` the module of
+# each function declared, when it has several, `paths` the modules' files
+# and `links` the libraries its `extern` blocks name.
+export fn program_c(
+    g0: G,
+    m: Finished,
+    src: str,
+    modules: [int],
+    paths: [str],
+    links: [str]
+) -> (str, str) {
+    mut g = g0
+    g.w.builtins = builtin_names()
+    g.w.suspends = m.reasons.map(r => r != never())
+    for (i, e) in g.externs.enumerate() {
+        if e.name == "fastc_time_sleep" and not e.konst {
+            g.w.sleep = i
+        }
+    }
+    prints = g.w.builtins.enumerate().filter(b => b.1.starts_with("Print(")).map(b => b.0)
+    mut writers: {int: int} = {}
+    for (i, how) in fused_calls(g.p, g.t, prints) {
+        if not g.w.suspends[i] {
+            writers[i] = how
+        }
+    }
+    g.w.writers = writers
+    mut entries: {int: [int]} = {}
+    for (id, fns) in g.entries {
+        if g.p.made[id].dispatch not in writers and not fns.any(i => i in writers) {
+            entries[id] = fns
+        }
+    }
+    g.entries = entries
+    mut protos: [str] = []
+    mut roots: [int] = []
+    mut callers: {int: int} = {}
+    for i in compiled(g) {
+        protos.push("static __attribute__((unused)) {signature(g, i)};\n")
+        if i in writers {
+            protos.push("static __attribute__((unused)) {signature_into(g, i)};\n")
+        }
+        if g.w.suspends[i] {
+            protos.push(frame_prototypes(g, i))
+        }
+        for w in started(g, i, g.w.builtins) {
+            roots.push(w)
+            callers[w] = callers.get(w) catch i
+        }
+    }
+    g.w.workers = workers(g, roots)
+    found = files(g, m.declared, modules, paths, src)
+    # A lifted work function is in its caller's file (ADR 0117).
+    g.w.files = found.enumerate().map(f => c_path(found[callers.get(f.0) catch f.0]))
+    write_functions(g, m)
+    has_tasks = g.w.tasks.count() > 0
+    if has_tasks {
+        (costs, init) = http_costs(g)
+        protos.push(costs)
+        g.f.out.push(init)
+    }
+    run = if m.main < 0 then "" else main_call(g, m.main, m.unshown)
+    shown = "{handle_defs(g)}{types(g)}"
+    before = prelude(g, links, paths)
+    body = "{g.w.par_defs}{g.f.out}"
+    if m.main < 0 {
+        return ("{before}#include \"fastc/rt.h\"\n\n{shown}{g.statics.join("")}\n{protos.join("")}\n{body}{checks(g)}", g.w.missing)
+    }
+    light = heap_free(g, m.main)
+    args = paths.contains("<std>/process.fc")
+    tasks = if has_tasks then "#define FC_HTTP_FRAME_BUDGET 1\n#include \"fastc/task.h\"\n" else if g.w.suspends.contains(true) then "#include \"fastc/task.h\"\n" else ""
+    text = [
+        before, "/* Generated by fastc from {src}. */\n#include \"fastc/rt.h\"\n{tasks}\n{shown}{g.statics.join("")}\n{protos.join("")}\n{body}",
+        "#ifdef FC_DEBUG\n#define FC_DEBUG_ON true\n#else\n#define FC_DEBUG_ON false\n#endif\n\n",
+        "int main({if args then "int argc, char **argv" else "void"}) {{\n    fc_out_init();\n", if args then "    fastc_process_set_args(argc, argv);\n" else "",
+        "#ifdef FC_DEBUG\n    fc_rt_init(true);\n#else\n    fc_stack_guard_init();\n{if light then "" else "    fc_rt_init_release();\n"}#endif\n",
+        "{if has_tasks then "    fc_http_init_costs();\n" else ""}    {run}\n#ifdef FC_DEBUG\n    return fc_rt_finish(0);\n#else\n",
+        "    return {if light then "0" else "fc_rt_finish_release(0)"};\n#endif\n}}\n{checks(g)}"
+    ]
+    (text.join(""), g.w.missing)
 }

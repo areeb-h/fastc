@@ -1,0 +1,36 @@
+# An error of one set as one of another (crates/emit_c/src/fail.rs's
+# `convert_err`).
+
+import emit.ctype.{ctype}
+import emit.lines.{line, tmp}
+import emit.state.{G, error_of}
+
+export fn position(xs: [int], x: int) -> int {
+    for i in 0..xs.count() {
+        if xs[i] == x {
+            return i
+        }
+    }
+    -1
+}
+
+export fn convert_err(g: mut G, err: str, from: [int], to: [int]) -> str {
+    if from == to {
+        return err
+    }
+    target = ctype(g, error_of(g.t, to))
+    if from.count() == 1 {
+        j = position(to, from[0])
+        return "({target}){{ .tag = {j}u, .u.m{j} = {err} }}"
+    }
+    t = tmp(g)
+    line(g, "{target} {t};")
+    line(g, "switch (({err}).tag) {{")
+    for k in 0..from.count() {
+        j = position(to, from[k])
+        line(g, "case {k}u: {t} = ({target}){{ .tag = {j}u, .u.m{j} = ({err}).u.m{k} }}; break;")
+    }
+    line(g, "default: FC_UNREACHABLE(FC_LOC, \"an error tag outside its set\");")
+    line(g, "}}")
+    t
+}

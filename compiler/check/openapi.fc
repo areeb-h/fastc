@@ -1,0 +1,337 @@
+# The OpenAPI document a route table has, written in Fastc (ADR 0097):
+# what crates/check/src/api.rs and openapi.rs do. `operation` describes a
+# route where it's checked, as the JSON its document holds, and
+# `document` puts a table's together. Only OpenAPI 3.1 is written, as
+# fastc's; scripts/self-host-emit.sh compares the two.
+
+import check.construct.{field_default, param_default}
+import check.hir.{B, Operation, Reply}
+import check.routes.{Source, known_ty}
+import check.types.{TK, Types, dec_of, kid, kids, kind, name, subst, t_fixed, t_str}
+import check.viewers.{collected_rules}
+
+# A route of the table, as its document needs it: the schemes guards in
+# front of it ask for, and whether an `allow` rule is.
+export type Served(
+    method: str,
+    segments: [str],
+    security: [str],
+    ruled: bool,
+    operation: Operation
+)
+
+# `s` as a JSON string, its control characters in hexadecimal.
+export fn quoted(s: str) -> str {
+    digits = "0123456789abcdef"
+    mut out = s.replace("\\", "\\\\").replace("\"", "\\\"")
+    for c in 0..32 {
+        raw = [c.to(byte)].to_str() catch ""
+        if out.contains(raw) {
+            out = out.replace(
+                raw, "\\u00{digits[c // 16..c // 16 + 1]}{digits[c % 16..c % 16 + 1]}"
+            )
+        }
+    }
+    "\"{out}\""
+}
+
+fn problem(code: str, description: str) -> Reply = Reply(
+    code: code,
+    text: reply(code, description, "application/problem+json", "")
+)
+
+# A response: `kind` its media type, or "" for none, and `schema` the
+# JSON after it.
+fn reply(code: str, description: str, kind: str, schema: str) -> str {
+    content = if kind == "" then "" else ",\"content\":{{{quoted(kind)}:{{{schema}}}}}"
+    "{quoted(code)}:{{\"description\":{quoted(description)}{content}}}"
+}
+
+fn has(replies: [Reply], code: str) -> bool = replies.any(r => r.code == code)
+
+# api.rs's `operation`: what OpenAPI says about the route handled by `h`.
+export fn operation(
+    b: B,
+    t: mut Types,
+    h: int,
+    hname: str,
+    sources: [Source],
+    returns: str
+) -> Operation {
+    sig = b.col.sigs[h]
+    mut schemas: [(str, str)] = []
+    mut params: [str] = []
+    mut body = ""
+    mut checked = false
+    mut json = false
+    mut refuses_fields = false
+    for j in 0..sources.count() {
+        s = sources[j]
+        ty = sig.params[j].ty
+        nm = sig.params[j].name
+        if s.from == "State" or s.from == "Raw" {
+            continue
+        }
+        if s.from == "Body" {
+            refuses_fields = collected_rules(b, t, ty, false).count() > 0
+            json = true
+            checked = true
+            body = sent_as("application/json", schema(b, t, ty, schemas))
+            continue
+        }
+        if s.from == "RawBody" {
+            words = ty == t_str()
+            checked = checked or words
+            body = if words then sent_as("text/plain", "\"type\":\"string\"") else sent_as(
+                "application/octet-stream",
+                "\"type\":\"string\",\"format\":\"binary\""
+            )
+            continue
+        }
+        k = kind(t, ty)
+        optional = k == KOpt or k == KArray or param_default(b, h, j) >= 0
+        (at, place, what) = match s.from {
+            "Path" => (nm, "path", schema(b, t, ty, schemas))
+            "Header" => (s.header, "header", "\"type\":\"string\"")
+            "Cookie" => (nm, "cookie", "\"type\":\"string\"")
+            "Bearer" => ("Authorization", "header", "\"type\":\"string\",\"pattern\":\"^Bearer \"")
+            _ => (nm, "query", schema(b, t, if k == KOpt then kid(t, ty, 0) else ty, schemas))
+        }
+        # A path parameter that doesn't fit is 404; the others are 400.
+        checked = checked or (place != "path" and (not optional or place == "query"))
+        needed = place == "path" or not optional
+        params.push("{{\"name\":{quoted(at)},\"in\":\"{place}\",\"required\":{needed},\"schema\":{{{what}}}}}")
+    }
+    mut replies = [match returns {
+        "Data" => Reply(
+            code: "200",
+            text: reply(
+                "200", "OK", "application/json", "\"schema\":{{{schema(b, t, sig.ret, schemas)}}}"
+            )
+        )
+        "Nothing" => Reply(code: "204", text: reply("204", "No Content", "", ""))
+        _ => Reply(code: "default", text: reply("default", "The handler's response", "", ""))
+    }]
+    if checked {
+        replies.push(problem("400", "Bad Request"))
+    }
+    if json {
+        replies.push(problem("415", "Unsupported Media Type"))
+    }
+    if known_ty(b, t, "AuthError", []) in sig.errs {
+        replies.append([problem("401", "Unauthorized"), problem("403", "Forbidden")])
+    } else if refuses_fields {
+        replies.push(problem("403", "Forbidden"))
+    }
+    listed = if params.count() == 0 then "" else ",\"parameters\":[{params.join(",")}]"
+    id = quoted(hname.replace(".", "_"))
+    Operation(head: "{{\"operationId\":{id}{listed}{body}", replies: replies, schemas: schemas)
+}
+
+fn sent_as(
+    media: str,
+    what: str
+) -> str = ",\"requestBody\":{{\"required\":true,\"content\":{{{quoted(media)}:{{\"schema\":{{{what}}}}}}}}}"
+
+# The members of `ty`'s JSON Schema, without the braces around them,
+# adding a record's or sum type's to `schemas` under its name and
+# referring to it.
+fn schema(b: B, t: mut Types, ty: int, schemas: mut [(str, str)]) -> str {
+    match kind(t, ty) {
+        KInt => "\"type\":\"integer\""
+        KFixed => {
+            (least, most) = fixed_range(t.nodes[ty].a)
+            "\"type\":\"integer\",\"minimum\":{least},\"maximum\":{most}"
+        }
+        KFloat => "\"type\":\"number\""
+        # No `multipleOf`: validators compute it in floats, and refuse
+        # numbers such as 0.07 that are exact here.
+        KDecimal => {
+            d = dec_of(t, ty)
+            whole = if d.digits == d.scale then "0" else "9".repeat(d.digits - d.scale)
+            most = if d.scale == 0 then whole else "{whole}.{"9".repeat(d.scale)}"
+            "\"type\":\"number\",\"minimum\":-{most},\"maximum\":{most}"
+        }
+        KBool => "\"type\":\"boolean\""
+        KStr => "\"type\":\"string\""
+        KArray => if kid(
+            t, ty, 0
+        ) == t_fixed(3) then "\"type\":\"string\",\"contentEncoding\":\"base64\"" else "\"type\":\"array\",\"items\":{{{schema(b, t, kid(t, ty, 0), schemas)}}}"
+        KOpt => "\"anyOf\":[{{{schema(b, t, kid(t, ty, 0), schemas)}}},{{\"type\":\"null\"}}]"
+        KMap => "\"type\":\"object\",\"additionalProperties\":{{{schema(b, t, kid(t, ty, 1), schemas)}}}"
+        KTuple => {
+            mut items: [str] = []
+            for x in kids(t, ty) {
+                items.push("{{{schema(b, t, x, schemas)}}}")
+            }
+            n = items.count()
+            "\"type\":\"array\",\"prefixItems\":[{items.join(",")}],\"minItems\":{n},\"maxItems\":{n}"
+        }
+        KRecord | KSum => named_schema(b, t, ty, schemas)
+        _ => ""
+    }
+}
+
+# The least and most of `i8`, `i16`, `i32`, `byte`, `u16`, `u32`, `u64`.
+fn fixed_range(f: int) -> (str, str) = match f {
+    0 => ("-128", "127")
+    1 => ("-32768", "32767")
+    2 => ("-2147483648", "2147483647")
+    3 => ("0", "255")
+    4 => ("0", "65535")
+    5 => ("0", "4294967295")
+    _ => ("0", "18446744073709551615")
+}
+
+fn named_schema(b: B, t: mut Types, ty: int, schemas: mut [(str, str)]) -> str {
+    id = t.nodes[ty].a
+    # A `Uuid` is a string of its canonical text (ADR 0100).
+    if kind(t, ty) == KRecord and b.c.type_shown[id] {
+        hex = "[0-9a-fA-F]"
+        return "\"type\":\"string\",\"pattern\":\"^{hex}{{8}}-{hex}{{4}}-{hex}{{4}}-{hex}{{4}}-{hex}{{12}}$\""
+    }
+    nm = schema_name(name(t, ty))
+    if not schemas.any(s => s.0 == nm) {
+        at = schemas.count()
+        # Named before what it holds, which may hold it.
+        schemas.push((nm, ""))
+        text = type_schema(b, t, ty, schemas)
+        schemas[at] = (nm, text)
+    }
+    "\"$ref\":\"#/components/schemas/{nm}\""
+}
+
+fn schema_name(shown: str) -> str {
+    mut out = ""
+    for c in shown.chars() {
+        ok = c >= "a" and c <= "z" or c >= "A" and c <= "Z" or c >= "0" and c <= "9"
+        out = "{out}{if ok then c else "_"}"
+    }
+    while out.ends_with("_") {
+        out = out[..out.byte_count() - 1]
+    }
+    out
+}
+
+# A record's object, or a sum type's choice of its cases: each an object
+# with its `"type"`, or the case's name alone.
+fn type_schema(b: B, t: mut Types, ty: int, schemas: mut [(str, str)]) -> str {
+    id = t.nodes[ty].a
+    sum = kind(t, ty) == KSum
+    binding = kids(t, ty)
+    shape = b.c.json_shapes.get(id)
+    mut objects: [str] = []
+    variants = b.col.types[id].variants
+    for tag in 0..variants.count() {
+        v = variants[tag]
+        if sum and v.fields.count() == 0 {
+            objects.push("\"const\":{quoted(v.name)}")
+            continue
+        }
+        mut props: [str] = []
+        mut required: [str] = []
+        if sum {
+            props.push("\"type\":{{\"const\":{quoted(v.name)}}}")
+            required.push("\"type\"")
+        }
+        for i in 0..v.fields.count() {
+            mut key = v.fields[i].name
+            mut parts: [str] = []
+            mut hidden = false
+            if let sh = shape {
+                key = sh.keys[tag][i] catch continue
+                if let rule = sh.writable[tag][i] {
+                    parts.push("\"x-writable\":{quoted(rule.name)}")
+                }
+                # Sent to some viewers only (ADR 0061).
+                if let rule = sh.visible[tag][i] {
+                    parts.push("\"x-visible\":{quoted(rule.name)}")
+                    hidden = true
+                }
+            }
+            fty = subst(t, v.fields[i].ty, binding)
+            if kind(t, fty) != KOpt and not hidden and field_default(b, id, v.name, i) < 0 {
+                required.push(quoted(key))
+            }
+            held = schema(b, t, fty, schemas)
+            if held != "" {
+                parts.push(held)
+            }
+            props.push("{quoted(key)}:{{{parts.join(",")}}}")
+        }
+        mut closed = ""
+        if let sh = shape {
+            closed = if sh.deny_unknown then ",\"additionalProperties\":false" else ""
+        }
+        objects.push("\"type\":\"object\",\"properties\":{{{props.join(",")}}},\"required\":[{required.join(",")}]{closed}")
+    }
+    if sum {
+        return "\"oneOf\":[{objects.map(x => "{{{x}}}").join(",")}]"
+    }
+    if objects.count() > 0 then objects[0] else ""
+}
+
+# openapi.rs's `write_3_1`: the document of `routes`.
+export fn document(routes: [Served], title: str, version: str) -> str {
+    mut paths: [str] = []
+    mut at: {str: int} = {}
+    mut found: {str: bool} = {}
+    mut schemas: [str] = []
+    mut schemes: [str] = []
+    for route in routes {
+        for s in route.security {
+            if not s in schemes {
+                schemes.push(s)
+            }
+        }
+        path = "/{route.segments.join("/")}"
+        # OpenAPI 3.1 has no `query` operation: it's an extension there.
+        method = if route.method == "QUERY" then "x-query" else route.method.lower()
+        op = "{quoted(method)}:{with_security(route)}"
+        if let i = at.get(path) {
+            paths[i] = "{paths[i]},{op}"
+        } else {
+            at[path] = paths.count()
+            paths.push("{quoted(path)}:{{{op}")
+        }
+        for (nm, text) in route.operation.schemas {
+            if not found.contains(nm) {
+                found[nm] = true
+                schemas.push("{quoted(nm)}:{{{text}}}")
+            }
+        }
+    }
+    docs = schemes.map(s => "{quoted(s)}:{scheme(s)}").join(",")
+    security = if docs == "" then "" else ",\"securitySchemes\":{{{docs}}}"
+    info = "\"title\":{quoted(title)},\"version\":{quoted(version)}"
+    listed = paths.map(p => "{p}}}").join(",")
+    "{{\"openapi\":\"3.1.0\",\"info\":{{{info}}},\"paths\":{{{listed}}},\"components\":{{\"schemas\":{{{schemas.join(",")}}}{security}}}}}"
+}
+
+# An operation. One that needs `security` lists its schemes, and the 401
+# and 403 a request without them gets; one behind an `allow` rule lists
+# the 403.
+fn with_security(r: Served) -> str {
+    op = r.operation
+    asks = r.security.count() > 0 and not has(op.replies, "401")
+    mut replies: [Reply] = []
+    if asks {
+        replies.push(problem("401", "Unauthorized"))
+    }
+    if (r.ruled or asks) and not has(op.replies, "403") {
+        replies.push(problem("403", "Forbidden"))
+    }
+    replies.append(op.replies)
+    needed = r.security.map(s => "{quoted(s)}:[]").join(",")
+    security = if needed == "" then "" else ",\"security\":[{{{needed}}}]"
+    "{op.head},\"responses\":{{{replies.map(x => x.text).join(",")}}}{security}}}"
+}
+
+# `bearer`, `cookie.session` or `header.x-api-key` as a security scheme.
+fn scheme(s: str) -> str {
+    parts = s.split(".")
+    if parts.count() == 1 {
+        return "{{\"type\":\"http\",\"scheme\":\"bearer\"}}"
+    }
+    "{{\"type\":\"apiKey\",\"in\":{quoted(parts[0])},\"name\":{quoted(parts[1..].join("."))}}}"
+}

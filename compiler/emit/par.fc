@@ -1,0 +1,185 @@
+# std.par's calls (crates/emit_c/src/par.rs, ADR 0117): the chunk function
+# and environment of each, and the tree a reduction's leaves are combined
+# in. The call itself is in emit/gen.fc.
+
+import check.types.{TK, kind}
+import emit.convert.{convert_err}
+import emit.ctext.{int_name}
+import emit.ctype.{ctype, fn_name}
+import emit.lines.{is_unit, line, tmp}
+import emit.state.{G, error_of, made}
+
+# A work function: the lifted function, how many values it captures, and
+# the environment's fields holding them.
+export type Work(func: int, caps: int, fields: [str])
+
+# std.par's name of operation `op`.
+export fn snake_par(op: str) -> str = match op {
+    "Map" => "par.map"
+    "MapIndexed" => "par.map_indexed"
+    "Tabulate" => "par.tabulate"
+    "Reduce" => "par.reduce"
+    _ => "par.map_reduce"
+}
+
+# `par.sum` of the array `a` of type `ty`, `ct` in C.
+export fn sum_call(g: G, ty: int, ct: str, a: str, limit: str) -> str {
+    if kind(g.t, ty) == KFloat {
+        return "fc_par_sum_float({a}, {limit})"
+    }
+    nm = int_name(g, ty)
+    (w, hi) = match nm {
+        "int" => ("i64", "INT64_MAX")
+        "byte" => ("u8", "UINT8_MAX")
+        _ => (nm, "{if nm.starts_with("u") then "U" else ""}INT{nm[1..]}_MAX")
+    }
+    lo = if w.starts_with("u") then "0" else hi.replace("_MAX", "_MIN")
+    "(({ct})fc_par_sum_fits(fc_par_sum_{w}({a}, {limit}), (__int128){lo}, (__int128){hi}, \"{nm}\", FC_LOC))"
+}
+
+# A call of work function `w` with `lead` and its captures (read through
+# `env`), as a C value; a failure runs `fail` with `E@` naming the error as
+# one of `errs`.
+fn apply(g: mut G, w: Work, lead: [str], env: str, errs: [int], failing: str) -> str {
+    f = g.p.fns[w.func]
+    own = f.f.params.count() - w.caps
+    mut args: [str] = []
+    for i in 0..own.min(lead.count()) {
+        if not is_unit(g, f.f.locals[f.f.params[i]].ty) {
+            args.push(lead[i])
+        }
+    }
+    for c in w.fields {
+        args.push("{env}{c}")
+    }
+    run = "{fn_name(g, w.func)}({args.join(", ")})"
+    if not f.fails {
+        return run
+    }
+    res = ctype(g, made(g.t, KFail, [[f.ret], f.errs].flatten()))
+    r = tmp(g)
+    line(g, "{res} {r} = {run};")
+    line(g, "if ({r}.tag != 0u) {{")
+    g.f.indent += 1
+    e = convert_err(g, "{r}.u.err", f.errs, errs)
+    et = ctype(g, error_of(g.t, errs))
+    named = tmp(g)
+    line(g, "{et} {named} = {e};")
+    line(g, failing.replace("E@", named))
+    g.f.indent -= 1
+    line(g, "}}")
+    "{r}.u.ok"
+}
+
+# The chunk function and environment of call `k`, into `par_defs`: it runs
+# units `[lo, hi)` of the job. `elem` is the input's element type, or -1.
+export fn chunk_fn(
+    g: mut G,
+    op: str,
+    k: int,
+    fields: [(str, str)],
+    elem: int,
+    out_elem: int,
+    works: [Work],
+    errs: [int]
+) {
+    (out, indent) = (g.f.out, g.f.indent)
+    g.f.out = ""
+    g.f.indent = 0
+    line(g, "typedef struct {{")
+    for (t, f) in fields {
+        line(g, "    {t}{if t.ends_with("*") then "" else " "}{f};")
+    }
+    line(g, "}} fc_par_env_{k};")
+    line(g, "static void fc_par_chunk_{k}(void *fc_e, const FcParPiece *fc_p) {{")
+    g.f.indent = 1
+    line(g, "fc_par_env_{k} *fc_env = fc_e;")
+    ot = ctype(g, out_elem)
+    line(g, "{ot} *fc_out = ({ot} *)fc_env->out->data;")
+    if elem >= 0 {
+        et = ctype(g, elem)
+        line(g, "{et} const *fc_in = ({et} const *)fc_env->in->data;")
+    }
+    failing = "fc_par_fail(fc_p, &E@); return;"
+    line(g, "for (int64_t fc_i = fc_p->lo; fc_i < fc_p->hi; fc_i++) {{")
+    g.f.indent += 1
+    if op == "Reduce" or op == "MapReduce" {
+        # Leaf `fc_i`: elements [fc_i * c, min(n, fc_i * c + c)), folded
+        # from the identity.
+        line(g, "int64_t fc_lo = fc_i * fc_env->c;")
+        line(g, "int64_t fc_hi = fc_env->n - fc_lo < fc_env->c ? fc_env->n : fc_lo + fc_env->c;")
+        line(g, "{ot} fc_acc = fc_env->id;")
+        line(g, "for (int64_t fc_j = fc_lo; fc_j < fc_hi; fc_j++) {{")
+        g.f.indent += 1
+        line(
+            g,
+            "if (((fc_j - fc_lo) & (FC_PAR_CHECK_EVERY - 1)) == 0 && fc_par_stop(fc_p, fc_j)) return;"
+        )
+        item = if op == "MapReduce" then apply(
+            g,
+            works[0],
+            ["fc_in[fc_j]"],
+            "fc_env->", errs, failing
+        ) else "fc_in[fc_j]"
+        v = apply(g, works[-1], ["fc_acc", item], "fc_env->", errs, failing)
+        line(g, "fc_acc = {v};")
+        g.f.indent -= 1
+        line(g, "}}")
+        line(g, "fc_out[fc_i] = fc_acc;")
+    } else {
+        line(
+            g,
+            "if (((fc_i - fc_p->lo) & (FC_PAR_CHECK_EVERY - 1)) == 0 && fc_par_stop(fc_p, fc_i)) return;"
+        )
+        lead = if op == "Map" then ["fc_in[fc_i]"] else if op == "MapIndexed" then [
+            "fc_i", "fc_in[fc_i]"
+        ] else ["fc_i"]
+        v = apply(g, works[0], lead, "fc_env->", errs, failing)
+        line(g, "fc_out[fc_i] = {v};")
+    }
+    g.f.indent -= 1
+    line(g, "}}")
+    g.f.indent = 0
+    line(g, "}}")
+    g.w.par_defs.push(g.f.out)
+    g.f.out = out
+    g.f.indent = indent
+}
+
+# After the join: a reduction's leaf values `part` combined in section
+# 3.2's tree, on the calling thread. A failing combine sets `result` to its
+# error and the flag returned with the value.
+export fn par_tree(
+    g: mut G,
+    combine: Work,
+    env: str,
+    part: str,
+    leaves: str,
+    ok: int,
+    errs: [int],
+    result: str,
+    ct: str
+) -> (str, str) {
+    ot = ctype(g, ok)
+    (len, i, v, bad) = (tmp(g), tmp(g), tmp(g), tmp(g))
+    line(g, "{ot} *{v}_p = ({ot} *){part}->data;")
+    line(g, "int64_t {len} = {leaves};")
+    line(g, "bool {bad} = false;")
+    line(g, "while ({len} > 1 && !{bad}) {{")
+    g.f.indent += 1
+    line(g, "for (int64_t {i} = 0; {i} < {len} / 2; {i}++) {{")
+    g.f.indent += 1
+    failing = "{result} = ({ct}){{ .tag = 1u, .u.err = E@ }}; {bad} = true; break;"
+    c = apply(g, combine, ["{v}_p[2 * {i}]", "{v}_p[2 * {i} + 1]"], "{env}.", errs, failing)
+    line(g, "{v}_p[{i}] = {c};")
+    g.f.indent -= 1
+    line(g, "}}")
+    line(g, "if ({len} % 2 != 0) {v}_p[{len} / 2] = {v}_p[{len} - 1];")
+    line(g, "{len} = {len} / 2 + {len} % 2;")
+    g.f.indent -= 1
+    line(g, "}}")
+    line(g, "{ot} {v} = {leaves} == 0 ? {env}.id : {v}_p[0];")
+    line(g, "fc_arr_release({part});")
+    line(g, "(void){bad};")
+    (v, bad)
+}

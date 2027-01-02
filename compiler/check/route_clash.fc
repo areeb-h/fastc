@@ -8,11 +8,20 @@
 import check.types.{Types, TK, kind, kid}
 import check.state.{C, err}
 import check.hir.{Bodies, HFn, HN, HK}
+import check.openapi.{Served, document}
 
 # A route as a table holds it: its method and segments, and the call that
-# made it. `guards` counts the security schemes guards ask for, which
-# following a table is charged for.
-type Entry(method: str, segments: [str], start: int, end: int, module: int, guards: int)
+# made it, with the security schemes guards in front of it ask for and
+# whether an `allow` rule is.
+type Entry(
+    method: str,
+    segments: [str],
+    start: int,
+    end: int,
+    module: int,
+    security: [str],
+    ruled: bool
+)
 
 # What following tables has found and spent (Rust's `Budget`, `Tables`
 # and the names in `Scope`). `lets` and `params` say what the locals of
@@ -109,7 +118,7 @@ fn table_in(c: C, h: Bodies, t: Types, e: int, w: mut Walk) -> [Entry]? {
         w.over = true
         return none
     }
-    copied = entries.map(x => x.segments.count() + x.guards).sum()
+    copied = entries.map(x => x.segments.count() + x.security.count()).sum()
     if spend(w, entries.count() + copied) then entries else none
 }
 
@@ -162,7 +171,8 @@ fn table_step(c: C, h: Bodies, t: Types, e: int, w: mut Walk) -> [Entry]? {
             start: run.a,
             end: run.b,
             module: run.c,
-            guards: 0
+            security: [],
+            ruled: false
         )]
     }
     if known == "Mount" or known == "RouteThrough" {
@@ -178,8 +188,8 @@ fn table_step(c: C, h: Bodies, t: Types, e: int, w: mut Walk) -> [Entry]? {
             found => found
         }
         if known == "RouteThrough" {
-            schemes = said.split(",").filter(s => s != "").count()
-            return entries.map(x => x with (guards: schemes + x.guards))
+            schemes = said.split(",").filter(s => s != "")
+            return entries.map(x => x with (security: [schemes, x.security].flatten()))
         }
         prefix = segments(said)
         # Counted before the prefix is copied into each route.
@@ -189,7 +199,11 @@ fn table_step(c: C, h: Bodies, t: Types, e: int, w: mut Walk) -> [Entry]? {
         return entries.map(x => x with (segments: [prefix, x.segments].flatten()))
     }
     # These keep the routes, methods and paths as they are.
-    if known in ["Allow", "Through", "Flatten", "SameOrigin", "Cors"] {
+    if known == "Allow" and n.count > 0 {
+        behind = table_in(c, h, t, child(h, n, 0), w) catch return none
+        return behind.map(x => x with (ruled: true))
+    }
+    if known in ["Through", "Flatten", "SameOrigin", "Cors"] {
         return if n.count == 0 then none else table_in(c, h, t, child(h, n, 0), w)
     }
     function_table(c, h, t, target, n, w)
@@ -382,10 +396,12 @@ fn gather(c: C, h: Bodies, t: Types, e: int, tables: mut [int], docs: mut [int])
 }
 
 # Checks every table the program makes, each clash reported once however
-# many tables hold it, then the tables `openapi` describes.
-export fn check_route_tables(c: mut C, h: Bodies, t: Types) {
+# many tables hold it, then writes the document of each table `openapi`
+# describes: its node and the text that replaces it.
+export fn check_route_tables(c: mut C, h: Bodies, t: Types) -> [(int, str)] {
+    mut made: [(int, str)] = []
     if not c.known_types.contains("Route") {
-        return
+        return made
     }
     mut at: {int: int} = {}
     for i in 0..h.fns.count() {
@@ -429,14 +445,44 @@ export fn check_route_tables(c: mut C, h: Bodies, t: Types) {
         begin(w)
         w.lets = lets_of(h, body)
         w.followed = {}
-        if let _ = table_in(c, h, t, child(h, n, 0), w) {
+        if let entries = table_in(c, h, t, child(h, n, 0), w) {
+            made.push((d, document(served(h, entries), said(h, n, 1), said(h, n, 2))))
             continue
         }
         refuse_at(
             c,
-            Entry(method: "", segments: [], start: n.a, end: n.b, module: n.c, guards: 0),
+            Entry(
+                method: "",
+                segments: [],
+                start: n.a,
+                end: n.b,
+                module: n.c,
+                security: [],
+                ruled: false
+            ),
             "`openapi` can't follow these routes when compiling",
             "build it from route calls, `mount`, `through`, `allow`, `flatten`, `same_origin`, `cors` and functions returning a table, given one or not: one filtered or built in a loop is known only when the program runs"
         )
     }
+    made
+}
+
+# The text that is `n`'s part `i`.
+fn said(h: Bodies, n: HN, i: int) -> str = h.strs[h.nodes[child(h, n, i)].a]
+
+# The routes with checked handlers, `files`' left out (api.rs's `api_of`).
+fn served(h: Bodies, entries: [Entry]) -> [Served] {
+    mut out: [Served] = []
+    for x in entries {
+        if let op = h.operations.get("{x.module} {x.start} {x.end}") {
+            out.push(Served(
+                method: x.method,
+                segments: x.segments,
+                security: x.security,
+                ruled: x.ruled,
+                operation: op
+            ))
+        }
+    }
+    out
 }
