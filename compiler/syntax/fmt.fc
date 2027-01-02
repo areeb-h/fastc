@@ -363,6 +363,17 @@ fn wrap(src: str) -> str {
     len = src.byte_count()
     starts = line_starts(src)
     ends = code_ends(src, toks, starts)
+    mut too_long: [bool] = []
+    for l in 0..starts.count() {
+        too_long.push(long(src, starts, ends, l))
+    }
+    # Where the `#`s are, after one before the text.
+    mut hashes = [-1]
+    for at in 0..len {
+        if src.byte_at(at) == '#' {
+            hashes.push(at)
+        }
+    }
     # Each opening bracket's closing one.
     mut partner: {int: int} = {}
     mut open_at: [int] = []
@@ -387,6 +398,12 @@ fn wrap(src: str) -> str {
     mut marks: [int] = []
     mut calls: [int] = []
     mut commas: [int] = []
+    # For each of them, whether the ones opened before it on its line close
+    # straight after it, one after the other.
+    mut level: [bool] = []
+    # The groups in `places`, by id: the bracket, its commas and its closer.
+    # Where one breaks is worked out once it is known to.
+    mut groups: {int: (int, [int], int)} = {}
     # Method chains: each one's first `.`, depth, and its `.`s in `dots`.
     mut heads: [int] = []
     mut depths: [int] = []
@@ -407,7 +424,7 @@ fn wrap(src: str) -> str {
             continue
         }
         if here != line {
-            if line >= 0 and bars.count() > 0 and long(src, starts, ends, line) {
+            if line >= 0 and bars.count() > 0 and too_long[line] {
                 for j in bars {
                     g = gap(src, toks, j - 1)
                     if g.0 >= 0 {
@@ -458,6 +475,13 @@ fn wrap(src: str) -> str {
             }
         } else if opener(k) {
             attached = k == LBracket and i > 0 and toks[i - 1].kind == Ident and toks[i - 1].end == t.start
+            last = kinds.count() - 1
+            if last >= 0 and line_of(starts, toks[firsts[last]].start) == here {
+                closes_at = partner.get(i) catch -2
+                level.push(level[last] and (partner.get(firsts[last]) catch -1) == closes_at + 1)
+            } else {
+                level.push(true)
+            }
             kinds.push(if k == LBrace or attached then LBrace else k)
             firsts.push(i)
             marks.push(commas.count())
@@ -471,6 +495,7 @@ fn wrap(src: str) -> str {
             first = firsts.pop()
             mark = marks.pop()
             call = calls.pop()
+            clean = level.pop()
             own = commas[mark..]
             commas.truncate(mark)
             if call >= 0 {
@@ -485,42 +510,24 @@ fn wrap(src: str) -> str {
                 continue
             }
             start = toks[first].start
-            group = src[start..t.end]
-            short = not long(src, starts, ends, line_of(starts, start))
-            if group.contains("\n") or group.contains("#") or short {
+            opened = line_of(starts, start)
+            # Not over a line end or a comment.
+            hash = line_of(hashes, start) != line_of(hashes, t.end - 1)
+            if opened != line_of(starts, t.end - 1) or hash or not too_long[opened] {
                 continue
             }
             # The brackets opened before it on its line must close straight
             # after it, so the line it ends on starts with all of their
             # closers and sits level with the line it opens.
-            opened = line_of(starts, start)
-            mut after = i
-            mut clean = true
-            mut s = firsts.count() - 1
-            while s >= 0 and line_of(starts, toks[firsts[s]].start) == opened {
-                after += 1
-                if (partner.get(firsts[s]) catch -1) != after {
-                    clean = false
-                    break
-                }
-                s -= 1
-            }
             if not clean {
                 continue
             }
-            # An outer group replaces the groups inside it.
-            places = places.filter(p => p.1 != 2 or toks[p.3].start <= start)
-            mut margin = 4
-            while src.byte_at(starts[opened] + margin - 4) == ' ' {
-                margin += 1
+            # An outer group replaces the groups inside it, the last ones.
+            while places.count() > 0 and places[places.count() - 1].1 == 2 and places[places.count() - 1].3 > first {
+                places.pop()
             }
-            for j in breaks(src, toks, first, own, i, margin) {
-                g = gap(src, toks, j)
-                if g.0 >= 0 {
-                    gaps.push((next_id, g.0, g.1))
-                }
-            }
-            places.push((line_of(starts, start), 2, kinds.count(), first, next_id))
+            groups[next_id] = (first, own, i)
+            places.push((opened, 2, kinds.count(), first, next_id))
             next_id += 1
         }
     }
@@ -534,7 +541,7 @@ fn wrap(src: str) -> str {
             e += 1
         }
         l = line_of(starts, toks[heads[c]].start)
-        if e - d >= 2 and long(src, starts, ends, l) {
+        if e - d >= 2 and too_long[l] {
             rank = if (bases.get(l) catch -1) == depths[c] then 1 else 3
             for x in by_chain[d + 1..e] {
                 g = gap(src, toks, x.1 - 1)
@@ -555,6 +562,18 @@ fn wrap(src: str) -> str {
         if p.0 != prev_line {
             kept[p.4] = true
             prev_line = p.0
+            if let g = groups.get(p.4) {
+                mut margin = 4
+                while src.byte_at(starts[p.0] + margin - 4) == ' ' {
+                    margin += 1
+                }
+                for j in breaks(src, toks, g.0, g.1, g.2, margin) {
+                    (a, b) = gap(src, toks, j)
+                    if a >= 0 {
+                        gaps.push((p.4, a, b))
+                    }
+                }
+            }
         }
     }
     edits = gaps.filter(g => kept.contains(g.0)).sort_by(g => g.1 * (len + 1) + g.2)

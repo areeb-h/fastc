@@ -224,10 +224,10 @@ fn wrap(src: &str) -> String {
         let line = line_of(t.span.start as usize);
         code_end[line] = code_end[line].max((t.span.end as usize).min(line_end(line)));
     }
-    let long = |line: usize| {
-        let start = line_starts[line];
-        code_end[line] > start && src[start..code_end[line]].chars().count() > WIDTH
-    };
+    let too_long: Vec<bool> = line_starts.iter().zip(&code_end)
+        .map(|(&start, &end)| end > start && src[start..end].chars().count() > WIDTH).collect();
+    let long = |line: usize| too_long[line];
+    let hashes: Vec<usize> = src.match_indices('#').map(|(i, _)| i).collect();
     let blank = |a: usize, b: usize| src[a..b].bytes().all(|c| matches!(c, b' ' | b'\t'));
     // The gap after token `j`, if it may become a line end.
     let gap = |j: usize| {
@@ -255,6 +255,12 @@ fn wrap(src: &str) -> String {
     // The open brackets: whether each wraps (its kind), its token, its
     // commas, and the method call it opens, by its chain's first `.`.
     let mut stack: Vec<Open> = Vec::new();
+    // For each open bracket, whether the ones opened before it on its line
+    // close straight after it, one after the other.
+    let mut level: Vec<bool> = Vec::new();
+    // The groups in `places`, by their bracket: its commas and its closer.
+    // Where one breaks is worked out once it is known to.
+    let mut groups: HashMap<usize, (Vec<usize>, usize)> = HashMap::new();
     // Method chains, by their first `.`: depth and every `.`. A closing
     // parenthesis ending a call of a chain names it, so a `.` right after
     // it (or after `?`s) continues the chain.
@@ -318,6 +324,11 @@ fn wrap(src: &str) -> String {
                     && matches!(tokens[i - 1].tok, Tok::Ident(_)) && tokens[i - 1].span.end == token.span.start;
                 // A method call's parenthesis: `.name(`.
                 let call = if sym == Sym::LParen && i >= 2 { chain_of.get(&(i - 2)).copied() } else { None };
+                level.push(match (stack.last(), level.last()) {
+                    (Some(b), Some(&sits)) if line_of_token(b.1) == here =>
+                        sits && partner.get(&i).is_some_and(|&c| partner.get(&b.1) == Some(&(c + 1))),
+                    _ => true,
+                });
                 stack.push(((sym != Sym::LBrace && !attached).then_some(sym), i, Vec::new(), call));
             }
             Tok::Sym(Sym::Comma) => {
@@ -327,6 +338,7 @@ fn wrap(src: &str) -> String {
             }
             Tok::Sym(closer @ (Sym::RParen | Sym::RBracket | Sym::RBrace)) => {
                 let Some((open, first, commas, call)) = stack.pop() else { continue };
+                let clean = level.pop() == Some(true);
                 if let Some(c) = call {
                     closes.insert(i, c);
                 }
@@ -337,26 +349,23 @@ fn wrap(src: &str) -> String {
                     continue;
                 }
                 let (start, end) = (tokens[first].span.start as usize, token.span.end as usize);
-                if src[start..end].contains(['\n', '#']) || !long(line_of(start)) {
+                // Not over a line end or a comment.
+                let hash = hashes.get(hashes.partition_point(|&h| h < start)).is_some_and(|&h| h < end);
+                if line_of(start) != line_of(end - 1) || hash || !long(line_of(start)) {
                     continue;
                 }
                 // The brackets opened before it on its line must close
                 // straight after it, so the line it ends on starts with all
                 // of their closers and sits level with the line it opens.
-                let opened = line_of(start);
-                let mut after = i;
-                let clean = stack.iter().rev().take_while(|b| line_of_token(b.1) == opened).all(|b| {
-                    after += 1;
-                    partner.get(&b.1) == Some(&after)
-                });
                 if !clean {
                     continue;
                 }
-                let margin = src[line_starts[opened]..].bytes().take_while(|&b| b == b' ').count() + 4;
-                let edits = breaks(src, &tokens, first, &commas, i, margin).into_iter().filter_map(gap).collect();
-                // An outer group replaces the groups inside it.
-                places.retain(|p| p.1 != 2 || tokens[p.3].span.start as usize <= start);
-                places.push((line_of(start), 2, stack.len(), first, edits));
+                // An outer group replaces the groups inside it, the last ones.
+                while places.last().is_some_and(|p| p.1 == 2 && p.3 > first) {
+                    places.pop();
+                }
+                places.push((line_of(start), 2, stack.len(), first, Vec::new()));
+                groups.insert(first, (commas, i));
             }
             _ => {}
         }
@@ -373,7 +382,14 @@ fn wrap(src: &str) -> String {
     // One place a line.
     places.sort_by_key(|p| (p.0, p.1, p.2, p.3));
     places.dedup_by_key(|p| p.0);
-    let mut edits: Vec<(usize, usize)> = places.into_iter().flat_map(|p| p.4).collect();
+    let mut edits: Vec<(usize, usize)> = Vec::new();
+    for (line, rank, _, first, at) in places {
+        edits.extend(at);
+        if let Some((commas, close)) = groups.get(&first).filter(|_| rank == 2) {
+            let margin = src[line_starts[line]..].bytes().take_while(|&b| b == b' ').count() + 4;
+            edits.extend(breaks(src, &tokens, first, commas, *close, margin).into_iter().filter_map(gap));
+        }
+    }
     edits.sort_unstable();
     edits.dedup();
     let mut out = String::with_capacity(src.len() + edits.len() * 8);
