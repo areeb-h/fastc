@@ -63,21 +63,22 @@ program you publish.
   embed = ["../std", "../runtime", "../docs", "../examples"]
   ```
 
-  `embed("../std/http.fc")` is then allowed. ADR 0113 already refuses a
-  `fastc.toml` that another user could have written.
+  The list only asks. A folder outside the project is read when the command
+  line allows it too: `fastc build app.fc --embed-from ../std`, once for
+  each folder. `embed("../std/http.fc")` is then allowed. Without the
+  option, `build`, `run`, `test`, `check` and the editor refuse it and name
+  the option. Files inside the project need neither.
 - No pattern, no folder, no environment variable and no web address. What a
   program embeds can be read off its source.
 
 The file is opened without blocking, and checked and read through that one
 open file, so a pipe can't hold up the build and a link swapped after the
-check changes nothing. (Added 2027-01-02 after a security review, as is the
-next paragraph.)
+check changes nothing. (Added 2027-01-02 after a security review.)
 
-**What this doesn't cover: building a project you don't trust.** Its own
-`fastc.toml` may name any folder, and after `git clone` the file is yours,
-so ADR 0113's check passes. That matters where such code is compiled but
-not run as you: a service that compiles, a CI job that keeps the program,
-an editor that opens the folder. See "Open" at the end.
+**Why the option.** A project's own `fastc.toml` is written by whoever wrote
+the project. After `git clone` the file is yours, so ADR 0113's check on
+who could have written it passes. With the list alone, building a project
+you don't trust could put a private key in the program.
 
 An embedded file is in the program for anyone to read. Secrets belong in
 the environment (ADR 0074).
@@ -90,6 +91,8 @@ Each points at the path in the source, and none quotes the file:
 error: there is no file `docs/gide.md` in the project's folder
 error: `../notes.md` is outside the project's folder
 help: name its folder in fastc.toml: `embed = [".."]` under [package]
+error: `../std/http.fc` is outside the project's folder
+help: fastc.toml asks for `../std`; to allow it, add `--embed-from ../std`
 error: `logo.png` isn't UTF-8 text; `embed` reads text only
 error: `embed` is the whole value of a constant, like `const PAGE = embed("page.html")`
 error: `embed` takes a path written in quotes, without `{…}`
@@ -175,13 +178,6 @@ Each as recommended:
    the project's folder. The second is simpler, and the compiler's
    `fastc.toml` would then have to move to the top of the repository, which
    changes every import in `compiler/`.
-
-## Open: folders outside the project (2027-01-02)
-
-Raised by a security review after the approval, for the owner to decide
-before the `embed` list is built. Recommended: the list in `fastc.toml`
-only asks. A folder outside the project is read when the command line
-allows it too, as `fastc build --embed-from ../std`; without that, `build`,
-`check` and the editor refuse it and name the option. Files inside the
-project need nothing. The other way is to keep the list as approved and
-say in the guide that a project you don't trust is built in a container.
+3. **`--embed-from` on the command line as well as the list**, for folders
+   outside the project (decided after a security review raised it), or the
+   list alone. The cost is one more option when building the compiler.

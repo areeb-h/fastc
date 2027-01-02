@@ -292,7 +292,8 @@ search for.
 Rules the text above left out. They only tighten it.
 
 - **`replace` keeps the mode** of a regular file it replaces, so a private
-  file doesn't become readable by others. `access` is for a new file.
+  file doesn't become readable by others: who may read, write and run it,
+  never setuid or setgid. `access` is for a new file.
 - **A cache checks the folder it is given.** `create_folders` accepts one
   that is there, whoever owns it. Before running a program from it, the
   caller checks with `fs.info` that the folder is its own and that nobody
@@ -312,7 +313,8 @@ Rules the text above left out. They only tighten it.
   covers `locked` and `rename` too.
 - **`write_special` follows a link**, as `/dev/stdout` is one on Linux, and
   then decides on what it opened. It opens without blocking: a named pipe
-  that nobody reads is an error, not a wait.
+  that nobody reads is an error, not a wait. Once open, a full pipe is
+  waited for; it isn't an error or a part written.
 
 ## How it is built
 
