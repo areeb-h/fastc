@@ -1,6 +1,6 @@
 ---
 title: Your first program
-description: Write a Fastc program, check it, run it, test it and build a native executable.
+description: Write a Z27 program, check it, run it, test it and build a native executable.
 ---
 ## Hello
 
@@ -44,7 +44,7 @@ travel: 40
 total: 80
 ```
 
-The executable is a native Linux program linked against the system C library (and libm); it needs no Fastc install to run.
+The executable is a native Linux program linked against the system C library (and libm); it needs no Z27 install to run.
 
 ## Format
 

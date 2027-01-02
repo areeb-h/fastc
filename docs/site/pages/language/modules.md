@@ -7,7 +7,7 @@ A module is one `.fc` file. `import shop.cart` loads `shop/cart.fc` from the pro
 
 ## export
 
-Everything is private unless written `export`: `export fn`, `export type`, `export interface`, `export const`. An exported type exports its constructors, and its variants come with it. `extern` declarations stay in their module (export a Fastc function that calls them), and `export predicate` is refused.
+Everything is private unless written `export`: `export fn`, `export type`, `export interface`, `export const`. An exported type exports its constructors, and its variants come with it. `extern` declarations stay in their module (export a Z27 function that calls them), and `export predicate` is refused.
 
 ## import
 

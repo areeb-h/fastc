@@ -7,7 +7,7 @@ status: packages, cmd:add, cmd:sync, cmd:verify
 Packages are experimental. There is no package registry.
 :::
 
-A project depends on other Fastc projects from git or a local folder:
+A project depends on other Z27 projects from git or a local folder:
 
 ```sh
 $ fastc add json --git https://example.com/fastc-json.git --rev 1f3c9a2…

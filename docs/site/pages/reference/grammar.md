@@ -1,6 +1,6 @@
 ---
 title: Syntax summary
-description: Fastc's lexical rules, reserved and contextual words, operators and their precedence, read from the compiler's lexer and parser.
+description: The lexical rules of Z27, reserved and contextual words, operators and their precedence, read from the compiler's lexer and parser.
 ---
 A quick reference to the surface syntax. The [language guide](../language/basics.html) explains each form; this page lists them.
 

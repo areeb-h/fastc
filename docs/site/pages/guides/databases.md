@@ -1,6 +1,6 @@
 ---
 title: Databases
-description: SQLite and PostgreSQL from Fastc — opening a database, typed queries, migrations, transactions, table records and how to test them.
+description: SQLite and PostgreSQL from Z27 — opening a database, typed queries, migrations, transactions, table records and how to test them.
 status: std:sqlite, std:postgres, sql_blocks, sql_transactions
 ---
 :::warning Experimental
@@ -40,7 +40,7 @@ Open the database in each worker (the `state:` function of `serve`), not in `mai
 exec(db, "PRAGMA journal_mode=WAL")
 ```
 
-The `library_api` recipe does this. `Busy` is the error a write gets when another holds the lock; `retryable(e)` is true for it, and Fastc never retries by itself.
+The `library_api` recipe does this. `Busy` is the error a write gets when another holds the lock; `retryable(e)` is true for it, and Z27 never retries by itself.
 
 ## Testing
 

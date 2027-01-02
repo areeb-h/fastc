@@ -3,7 +3,7 @@ title: Performance
 description: Build modes, what the compiler optimizes by itself, and how to see what a function allocates, copies and fuses.
 status: cmd:build, cmd:explain
 ---
-Fastc compiles to C and links only the C library. Optimizations are selected automatically: there are no move, fusion or reuse annotations to write.
+Z27 compiles to C and links only the C library. Optimizations are selected automatically: there are no move, fusion or reuse annotations to write.
 
 ## Build modes
 

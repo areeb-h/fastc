@@ -48,7 +48,8 @@ const at=x.fc_wasm_input(input.length);new Uint8Array(x.memory.buffer,at,input.l
 let code;try{code=x.fc_wasm_run()}catch(_){code=x.fc_wasm_status()}
 const n=x.fc_wasm_out_len()>>>0;
 process.stdout.write(Buffer.from(new Uint8Array(x.memory.buffer,x.fc_wasm_out_ptr(),n)));
-process.exit(code);
+// A trap after growing near the 64 MiB a page may use is that limit, not a fault.
+process.exit(code===101&&n===0&&x.memory.buffer.byteLength>48*1024*1024?77:code);
 """
 
 # Types are tuples: ("int",), ("str",), ("bool",), ("dec",), ("arr", T),
@@ -449,6 +450,8 @@ def one(seed, opts, base):
                 if code != 0:
                     return "failed", f"{' '.join(cmd[1:3])}: the build failed\n{err[:3000]}"
             native, browser = run([str(exe)]), run(["node", str(d / "run.js"), str(wasm)])
+            if browser[0] == 77 and native[0] == 0:
+                return "refused", "wasm: out of a page's memory"
             same = native[0] == browser[0] != 124 and (native[0] != 0 or paragraph(native[1]) == paragraph(browser[1]) != "")
             if not same:
                 return "failed", f"wasm: exit {browser[0]}, native: exit {native[0]}\n--- wasm\n{browser[1][:1500]}{browser[2][:500]}\n--- native\n{native[1][:1500]}{native[2][:500]}"

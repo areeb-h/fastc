@@ -1,6 +1,6 @@
 # Threat model and trust base
 
-Status: the promises are current for v0.3.3 (2026-12-30); numbers that name a
+Status: the promises are current for v0.3.4 (2027-01-02); numbers that name a
 version are from that version. This page says what a Fastc
 build promises, what it relies on to keep that promise, what it doesn't
 promise, and how the promise is tested. Report a break of it privately, as
@@ -142,7 +142,7 @@ section 1):
   packed reads, unbounded type sizes, `print` arguments evaluated twice, a
   formatted float cut short, and two panics on malformed input (the parser
   and `uuid.parse_urn`). Each fix had its own review and full gate. Later reviews led to the
-  security fixes in 0.3.2 and 0.3.3 ([changelog](../CHANGELOG.md)). No outside
+  security fixes in 0.3.2, 0.3.3 and 0.3.4 ([changelog](../CHANGELOG.md)). No outside
   firm has audited Fastc.
 
 ## 6. Compared with a proved toolchain

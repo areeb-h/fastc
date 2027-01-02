@@ -1,6 +1,6 @@
 # Software from others inside Z27
 
-Z27 itself (called Fastc up to 0.3.3) is under
+Z27 itself (called Fastc before 0.4.0) is under
 [Apache-2.0 with the Runtime Library Exception](LICENSE). This page is about
 everything else that is inside a release. The Docker build image holds more:
 [its own list](docker/README.md#licences).

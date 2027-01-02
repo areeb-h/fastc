@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-<a href="https://github.com/areeb-h/fastc/releases/tag/v0.3.3"><img src="docs/readme/badge-release.svg" alt="Release v0.3.3"></a>
+<a href="https://github.com/areeb-h/fastc/releases/tag/v0.3.4"><img src="docs/readme/badge-release.svg" alt="Release v0.3.4"></a>
 <a href="https://github.com/areeb-h/fastc/actions/workflows/security.yml"><img src="https://github.com/areeb-h/fastc/actions/workflows/security.yml/badge.svg?branch=main" alt="Security checks"></a>
 <a href="LICENSE"><img src="docs/readme/badge-license.svg" alt="License: Apache-2.0 WITH Swift-exception"></a>
 </p>
@@ -126,7 +126,7 @@ Open Ubuntu, run `sudo apt-get update && sudo apt-get install -y gcc curl`, then
 Colours, snippets, errors as you save, formatting and a Run command:
 
 ```sh
-base="https://github.com/areeb-h/fastc/releases/download/v0.3.3"
+base="https://github.com/areeb-h/fastc/releases/download/v0.3.4"
 curl -fLsS --proto '=https' -O "$base/fastc-language.vsix" -O "$base/fastc-language.vsix.sha256"
 d=$(cut -d' ' -f1 fastc-language.vsix.sha256)
 [ "$(sha256sum fastc-language.vsix | cut -d' ' -f1)" = "$d" ] && code --install-extension fastc-language.vsix
@@ -134,7 +134,7 @@ d=$(cut -d' ' -f1 fastc-language.vsix.sha256)
 
 </details>
 
-macOS and Windows without WSL aren't supported yet. [Full installation guide](https://z27.dev/docs/v0.3.3/getting-started/install.html) · [Build it from source](docs/implementation-history.md)
+macOS and Windows without WSL aren't supported yet. [Full installation guide](https://z27.dev/docs/getting-started/install) · [Build it from source](docs/implementation-history.md)
 
 ## Ship it in Docker
 
@@ -146,7 +146,7 @@ A server is one program, so its image needs nothing else. The same JSON server, 
 | **Rust**, axum, built for size | 442 kB | **1.1 MiB** |
 | **Go**, net/http | 2.86 MB | 6.9 MiB |
 
-With SQLite built in, a Z27 to-do API is 564 kB. [The Dockerfile, step by step](https://z27.dev/docs/v0.3.3/guides/docker.html) · [How this was measured](bench/docker/README.md)
+With SQLite built in, a Z27 to-do API is 564 kB. [The Dockerfile, step by step](https://z27.dev/docs/guides/docker) · [How this was measured](bench/docker/README.md)
 
 ## Give it to your AI assistant
 
@@ -173,7 +173,7 @@ then run `fastc test app.fc` and `fastc run app.fc`.
 
 If you need these today, choose another language: **Rust** for a settled language and the fastest JSON, **Go** for its libraries and cloud tools, **Python** for data science.
 
-**How secure is it?** Safer by design than C, and not proven enough for anything important. Nobody outside the project has audited it; the reviews so far were done by AI agents, and the last two releases fixed security faults. [The honest long answer](https://z27.dev/docs/v0.3.3/reference/security.html)
+**How secure is it?** Safer by design than C, and not proven enough for anything important. Nobody outside the project has audited it; the reviews so far were done by AI agents, and the last three releases fixed security faults. [The honest long answer](https://z27.dev/docs/reference/security)
 
 Don't take our word for any of it. Every change compiles 512 small programs and compares their results, on Intel/AMD and ARM, with memory checks. The [level of every feature](docs/stability.md) and every [design decision](docs/adr) are in the open.
 

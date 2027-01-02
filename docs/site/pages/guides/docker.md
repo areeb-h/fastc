@@ -19,7 +19,7 @@ Two addresses: one that greets, and one that says the server is up.
 Save the program as `main.fc` and this beside it as `Dockerfile`:
 
 ```dockerfile
-FROM ghcr.io/areeb-h/z27:0.3.3 AS build
+FROM ghcr.io/areeb-h/z27:0.3.4 AS build
 COPY . .
 RUN fastc test main.fc
 RUN fastc build main.fc -o /server
@@ -67,7 +67,7 @@ $ docker run -d --name hello -p 8080:8080 \
 The build image has SQLite ready, and it goes into your one file too. The only difference is a folder to keep the database in:
 
 ```dockerfile
-FROM ghcr.io/areeb-h/z27:0.3.3 AS build
+FROM ghcr.io/areeb-h/z27:0.3.4 AS build
 COPY . .
 RUN fastc test main.fc
 RUN fastc build main.fc -o /server && mkdir /data

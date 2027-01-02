@@ -1,9 +1,9 @@
 ---
 title: Agents
-description: The offline reference, recipes and JSON interfaces that coding agents use to write Fastc.
+description: The offline reference, recipes and JSON interfaces that coding agents use to write Z27.
 status: cmd:agent, cmd:capabilities
 ---
-Fastc is built to be written by coding agents as well as people. Everything an agent needs is in the compiler, offline:
+Z27 is built to be written by coding agents as well as people. Everything an agent needs is in the compiler, offline:
 
 | Command | Gives |
 |---|---|

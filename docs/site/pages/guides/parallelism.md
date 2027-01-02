@@ -4,7 +4,7 @@ description: std.par runs pure work on several threads with the same result, out
 status: std:par
 ---
 :::warning Experimental
-std.par is experimental. Fastc has no concurrency syntax yet; `serve` runs worker processes, and std.par is the way to use several threads.
+std.par is experimental. Z27 has no concurrency syntax yet; `serve` runs worker processes, and std.par is the way to use several threads.
 :::
 
 `import std.par`, then:

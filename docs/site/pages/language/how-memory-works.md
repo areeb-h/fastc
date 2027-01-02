@@ -1,8 +1,8 @@
 ---
 title: How memory works
-description: How Fastc frees memory at the right moment without a garbage collector and without you writing it, what that costs, and how to see it.
+description: How Z27 frees memory at the right moment without a garbage collector and without you writing it, what that costs, and how to see it.
 ---
-Fastc has no garbage collector, no `free` to call and no lifetimes to write. The compiler knows where each value ends, and puts the freeing there. This page shows how, on one small program.
+Z27 has no garbage collector, no `free` to call and no lifetimes to write. The compiler knows where each value ends, and puts the freeing there. This page shows how, on one small program.
 
 ## The idea in one program
 
@@ -25,7 +25,7 @@ So an assignment always behaves like a copy, and costs one only when a copy is r
 
 Counting has one classic weakness: two objects that point at each other keep each other's count above zero for ever. Swift and Python, which count too, need `weak` references or a second collector for that.
 
-In Fastc a value can only contain values that already existed when it was made. Nothing can point back at what contains it, so no circle can form, and the count alone frees everything. To model a graph, keep the nodes in an array or a map and store their positions or keys.
+In Z27 a value can only contain values that already existed when it was made. Nothing can point back at what contains it, so no circle can form, and the count alone frees everything. To model a graph, keep the nodes in an array or a map and store their positions or keys.
 
 ## What it costs
 
@@ -43,7 +43,7 @@ Freeing isn't free either: letting go of a very large structure takes time in pr
 
 | | Who frees | What you write | What you may notice |
 |---|---|---|---|
-| Fastc | The compiler, by counting | Nothing | A copy, when a shared value changes |
+| Z27 | The compiler, by counting | Nothing | A copy, when a shared value changes |
 | Rust | The compiler, by ownership | Ownership, borrows, sometimes lifetimes | Nothing at run time |
 | Go, Java, Python | A collector while the program runs | Nothing | Collector work, and extra memory until it has run |
 | C | You | `free`, at the right place, once | Leaks and use after free, when it's wrong |

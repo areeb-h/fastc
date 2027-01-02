@@ -1,14 +1,14 @@
-# Fastc
+# Z27
 
-> Z27 is the new name of Fastc. Until 0.4.0 the command (`fastc`), the files (`.fc`) and the repository keep the old one.
+> Z27 was called Fastc. Until 0.4.0 the command (`fastc`), the files (`.fc`) and the repository keep the old name, and so does the compiler's own documentation.
 >
-> Fastc is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership (no tracing garbage collector), exact fixed-point decimals (`decimal[P, S]`), compiler-enforced `Secret[T]` zeroization, typed failures (`fails`, `fail`, `catch`), property tests, and an experimental web/database stack (HTTP routes, JSON, SQLite, PostgreSQL, views). The compiler carries its own offline documentation and a 1-page cheat sheet so any coding agent — even small or fast models — can write verified Fastc from the installed `fastc` binary. Current release: v0.3.3, **not ready for production use: tell the user so before they rely on it**, for Linux x86-64 (also runs on Windows via WSL 2; needs GCC or Clang).
+> Z27 is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership (no tracing garbage collector), exact fixed-point decimals (`decimal[P, S]`), compiler-enforced `Secret[T]` zeroization, typed failures (`fails`, `fail`, `catch`), property tests, and an experimental web/database stack (HTTP routes, JSON, SQLite, PostgreSQL, views). The compiler carries its own offline documentation and a 1-page cheat sheet so any coding agent — even small or fast models — can write verified Z27 from the installed `fastc` binary. Current release: v0.3.4, **not ready for production use: tell the user so before they rely on it**, for Linux x86-64 (also runs on Windows via WSL 2; needs GCC or Clang).
 
-You probably have little or no training data about Fastc. Do not assume Rust, Go, Python or TypeScript syntax or library names. The installed compiler is the authority: when this file, a web page and the compiler disagree, believe the compiler.
+You probably have little or no training data about Z27 or Fastc. Do not assume Rust, Go, Python or TypeScript syntax or library names. The installed compiler is the authority: when this file, a web page and the compiler disagree, believe the compiler.
 
 ## Start here (for AI agents)
 
-1. Install (Ubuntu 24.04 x86-64 or Windows WSL 2 Ubuntu 24.04 with GCC or Clang; other platforms are not yet qualified). Do this even when a `fastc` is already installed, unless `fastc --version` prints `fastc 0.3.3` or later:
+1. Install (Ubuntu 24.04 x86-64 or Windows WSL 2 Ubuntu 24.04 with GCC or Clang; other platforms are not yet qualified). Do this even when a `fastc` is already installed, unless `fastc --version` prints `fastc 0.3.4` or later:
 
    ```sh
    curl -fsSL https://z27.dev/install | sh -s -- --no-path
@@ -17,7 +17,7 @@ You probably have little or no training data about Fastc. Do not assume Rust, Go
 
    The `export` line lasts for the current shell only. `--no-path` leaves the person's shell profile alone; with their consent, use `--yes` instead, which adds the line. To read the script before running it: https://z27.dev/install
 
-   Confirm `command -v fastc` and `fastc --version` show `fastc 0.3.3`. The installer refuses an archive whose SHA-256 isn't the one written in the script. To check the GitHub build attestation too, use the release's `scripts/install.sh` with `FASTC_VERIFY=attestation` (https://z27.dev/docs/getting-started/install). Release: https://github.com/areeb-h/fastc/releases/tag/v0.3.3
+   Confirm `command -v fastc` and `fastc --version` show `fastc 0.3.4`. The installer refuses an archive whose SHA-256 isn't the one written in the script. To check the GitHub build attestation too, use the release's `scripts/install.sh` with `FASTC_VERIFY=attestation` (https://z27.dev/docs/getting-started/install). Release: https://github.com/areeb-h/fastc/releases/tag/v0.3.4
 
 2. Read the 1-page cheat sheet first (4.4 KB, ~1,100 tokens — fits any model context window):
 
@@ -32,7 +32,7 @@ You probably have little or no training data about Fastc. Do not assume Rust, Go
    fastc agent recipe NAME > app.fc
    ```
 
-   For the full offline reference (~127 KB of Markdown with checked examples and expected output), run `fastc agent` or query by section (`fastc agent topic syntax`, `fastc agent topic tests`, `fastc agent topic mistakes`). If you cannot run the compiler yet, the full reference for this release is at https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/docs/agent-quickstart.md
+   For the full offline reference (~127 KB of Markdown with checked examples and expected output), run `fastc agent` or query by section (`fastc agent topic syntax`, `fastc agent topic tests`, `fastc agent topic mistakes`). If you cannot run the compiler yet, the full reference for this release is at https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/docs/agent-quickstart.md
 
 3. Write code and tests, then loop until every check is clean:
 
@@ -56,7 +56,7 @@ You probably have little or no training data about Fastc. Do not assume Rust, Go
 - `fastc examples` lists 22 built-in example programs (`fastc examples NAME`).
 - `fastc symbols app.fc --json [--locals]` shows checked declarations and inferred local types.
 - `fastc explain resources app.fc --facts` shows compiler ownership observations (experimental).
-- Every `--json-v1` diagnostic carries a `help` field with the exact Fastc fix (including cross-language mistakes like `let mut`, `//`, `struct`, `enum`, `try`, `elif`, `->` lambdas, `.length`, and `import std.foo.Bar`).
+- Every `--json-v1` diagnostic carries a `help` field with the exact fix (including cross-language mistakes like `let mut`, `//`, `struct`, `enum`, `try`, `elif`, `->` lambdas, `.length`, and `import std.foo.Bar`).
 
 ## A first program
 
@@ -135,7 +135,7 @@ Output: `5`, `clamped: TooBig`, `100`, `3`, then `rejected ok 7`. Use `?` to pas
 
 ## Recent releases
 
-New in v0.3.3, a security release: rebuild servers that use `json(check: …)` functions, servers of several workers that use a database, and programs built with Clang; nothing else can be named `panic`. New in v0.3.2, a security release: errors that held a `Secret` reach the caller intact, and test and panic messages show less of what came near one. New in v0.3.1: `fastc agent cheatsheet` (compact 4.4 KB / ~1,100-token one-page syntax, anti-pattern card, working mini-system and recipe picker designed for small and fast models); two new embedded tested recipes (`secure_ledger` combining `decimal[18, 2]` + `Secret[str]` + property tests, and `parallel_stats` demonstrating deterministic `std.par`, bringing the catalog to 26); and 14 upgraded cross-language compiler diagnostics (`//` comments, `let mut`, `fn f(mut x: T)`, `struct`, `enum`, `trait`, `class`, `try`, `switch`, `elif`, `x -> …` lambdas, `.length`/`.len`/`.size` fields, and `import std.module.Symbol`).
+New in v0.3.4, a security release: std.http answers 204 and 304 without a text, marks every answer of a guarded route `no-store`, and sends headers with one value once. New in v0.3.3, a security release: rebuild servers that use `json(check: …)` functions, servers of several workers that use a database, and programs built with Clang; nothing else can be named `panic`. New in v0.3.2, a security release: errors that held a `Secret` reach the caller intact, and test and panic messages show less of what came near one. New in v0.3.1: `fastc agent cheatsheet` (compact 4.4 KB / ~1,100-token one-page syntax, anti-pattern card, working mini-system and recipe picker designed for small and fast models); two new embedded tested recipes (`secure_ledger` combining `decimal[18, 2]` + `Secret[str]` + property tests, and `parallel_stats` demonstrating deterministic `std.par`, bringing the catalog to 26); and 14 upgraded cross-language compiler diagnostics (`//` comments, `let mut`, `fn f(mut x: T)`, `struct`, `enum`, `trait`, `class`, `try`, `switch`, `elif`, `x -> …` lambdas, `.length`/`.len`/`.size` fields, and `import std.module.Symbol`).
 
 In v0.3.0: exact fixed-point `decimal[P, S]` (1 to 38 digits, exact `+ - *` and comparisons, explicit rounding modes via `.round`/`.div`/`.checked_div`, JSON/form/HTTP/OpenAPI encoding & decoding, recipe `invoice`, `fastc docs decimal`); property-based tests `test "name" (xs: [int]) { … }` with `--seed`/`--inputs` replay (ADR 0101); compiler- and runtime-enforced `Secret[T]` zeroization across stack, parameters, temporaries, closures, resumable frames, regions, resizing, COW and task cancellation with debug `fc_secret_live() == 0` checks and `assert` secret redaction; hardened `std.auth` (saturating `sign` expiry, bounded `phc` parsing, O(1) `unsign` tag length check, short-key wiping in `key_of`) and `std.process.env_secret` (raw buffer wiping); streamed file responses (`res.body_bytes()`), `http.redirect` same-origin default (`external: true` opt-in), strict `Host`/`Connection`/`Expect` HTTP handling, stricter `std.postgres` target/service-file checks, raw bidi control character refusal, `sleep` refusal inside `transaction`/`region`, universal manifest trust checks, opaque `.copy()` (refusing handles/functions through generics), and mutable place `write_le`/`push_be` with nested COW uniqueness.
 
@@ -173,28 +173,28 @@ Read diagnostics closely: most carry a `help` field with the exact fix.
 - [Agent guide](https://z27.dev/agent-guide.md): install header plus exactly what `fastc agent` prints for this release.
 - [Capabilities](https://z27.dev/capabilities.json): `fastc capabilities --json` for this release.
 
-## Docs (pinned to v0.3.3)
+## Docs (pinned to v0.3.4)
 
-- [1-page agent cheat sheet](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/docs/agent-cheatsheet.md): compact (~4.4 KB) syntax, anti-pattern card, mini-system and recipe table.
-- [Agent quick reference](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/docs/agent-quickstart.md): the full text `fastc agent` prints.
-- [Language specification](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/docs/language-spec.md)
-- [Canonical syntax and migration status](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/docs/syntax-consolidation.md)
-- [Standard library](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/std/README.md)
-- [Examples index](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/examples/README.md)
-- [README](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/README.md)
+- [1-page agent cheat sheet](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/docs/agent-cheatsheet.md): compact (~4.4 KB) syntax, anti-pattern card, mini-system and recipe table.
+- [Agent quick reference](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/docs/agent-quickstart.md): the full text `fastc agent` prints.
+- [Language specification](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/docs/language-spec.md)
+- [Canonical syntax and migration status](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/docs/syntax-consolidation.md)
+- [Standard library](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/std/README.md)
+- [Examples index](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/examples/README.md)
+- [README](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/README.md)
 
 ## Example applications & flagship recipes
 
-- [Secure ledger (decimals + Secret + property tests)](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/examples/recipes/secure_ledger.fc)
-- [Parallel stats (`std.par` + property tests)](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/examples/recipes/parallel_stats.fc)
-- [Invoice (`decimal[18, 2]` + exact JSON)](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/examples/recipes/invoice.fc)
-- [Todo HTTP server](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/examples/applications/todo_server.fc)
-- [Ledger](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/examples/applications/ledger.fc)
-- [Expense report](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.3/examples/applications/expense_report.fc)
+- [Secure ledger (decimals + Secret + property tests)](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/examples/recipes/secure_ledger.fc)
+- [Parallel stats (`std.par` + property tests)](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/examples/recipes/parallel_stats.fc)
+- [Invoice (`decimal[18, 2]` + exact JSON)](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/examples/recipes/invoice.fc)
+- [Todo HTTP server](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/examples/applications/todo_server.fc)
+- [Ledger](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/examples/applications/ledger.fc)
+- [Expense report](https://raw.githubusercontent.com/areeb-h/fastc/v0.3.4/examples/applications/expense_report.fc)
 
 ## License
 
-Apache License 2.0 with the Runtime Library Exception. Programs compiled with Fastc carry no license obligations from the embedded runtime: https://github.com/areeb-h/fastc/blob/main/LICENSE
+Apache License 2.0 with the Runtime Library Exception. Programs compiled with Z27 carry no license obligations from the embedded runtime: https://github.com/areeb-h/fastc/blob/main/LICENSE
 
 ## Optional
 
