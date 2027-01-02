@@ -11,7 +11,7 @@ C interop is **in progress** in `fastc capabilities --json`: partly implemented,
 
 ## extern blocks
 
-`extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` declares C functions, called like Fastc functions, by position. `run` and `build` report a declaration the header disagrees with.
+`extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` declares C functions, called like Z27 functions, by position. `run` and `build` report a declaration the header disagrees with.
 
 Boundary types:
 
@@ -22,7 +22,7 @@ Boundary types:
 | `[byte]` | data and a `size_t` length |
 | `mut [byte]` | a buffer C may write: pass a `mut` variable, e.g. `[0].repeat(n)` |
 
-`int`, `float` and `str` are refused at the boundary: convert in a Fastc wrapper, as `text_len` does with `.wrap(int)`, an explicit conversion that keeps the low bits.
+`int`, `float` and `str` are refused at the boundary: convert in a Z27 wrapper, as `text_len` does with `.wrap(int)`, an explicit conversion that keeps the low bits.
 
 ## Handles
 
@@ -32,7 +32,7 @@ Boundary types:
 
 ## Rules
 
-- Nothing in an extern block can be exported: wrap it in Fastc functions and records, which are the API.
+- Nothing in an extern block can be exported: wrap it in Z27 functions and records, which are the API.
 - A module's `extern` declarations stay private to it.
 - Don't declare `getenv`, `argv` access or file reads in an extern block: [std.process](../std/process.html) and [std.fs](../std/fs.html) cover them.
 - Generated programs can have side effects; inspect source before running it.

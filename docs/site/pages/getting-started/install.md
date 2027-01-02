@@ -1,8 +1,8 @@
 ---
 title: Install
-description: Install the Fastc compiler on Linux x86-64 with one script, check it, and set up your editor.
+description: Install the Z27 compiler on Linux x86-64 with one script, check it, and set up your editor.
 ---
-Fastc ships as one executable, `fastc`, for **Linux x86-64** (including **Windows via WSL 2**). It compiles your program to C and hands that to the system's C compiler, so you need GCC or Clang too. Releases are tested on Ubuntu 24.04.
+Z27 ships as one executable, `fastc`, for **Linux x86-64** (including **Windows via WSL 2**). It compiles your program to C and hands that to the system's C compiler, so you need GCC or Clang too. Releases are tested on Ubuntu 24.04.
 
 :::warning Don't use it in production yet
 Z27 is experimental. Code you write today may need changes with any version before 1.0, and it hasn't been proven where people, money or private data depend on it.
@@ -59,7 +59,7 @@ The same script installs any earlier version: put its tag in both lines.
 
 ## Install on Windows (via WSL 2)
 
-Fastc doesn't run on Windows itself yet. On Windows 10 or 11, use Ubuntu 24.04 in WSL 2:
+Z27 doesn't run on Windows itself yet. On Windows 10 or 11, use Ubuntu 24.04 in WSL 2:
 
 ```powershell
 wsl --install -d Ubuntu-24.04
@@ -102,7 +102,7 @@ The compiler is written in Rust. From a checkout of the repository:
 $ cargo install --path crates/cli --no-default-features --locked --force
 ```
 
-You don't need a checkout to write Fastc programs; the installed compiler carries its standard library, its examples and its reference (`fastc agent`) inside it, and works offline.
+You don't need a checkout to write Z27 programs; the installed compiler carries its standard library, its examples and its reference (`fastc agent`) inside it, and works offline.
 
 ## Next
 

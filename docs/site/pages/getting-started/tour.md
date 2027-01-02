@@ -1,6 +1,6 @@
 ---
 title: A tour in ten programs
-description: Fastc's main ideas in ten short, checked programs, each linking to the chapter that explains it.
+description: Z27's main ideas in ten short, checked programs, each linking to the chapter that explains it.
 ---
 Each program below was checked and run by the compiler these docs were built with. Read the code first; the output is underneath.
 

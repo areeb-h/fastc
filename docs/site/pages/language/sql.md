@@ -74,7 +74,7 @@ A condition used by several queries is declared once, at the top level, and spli
 - Limits: `transaction db as tx lock_timeout 2s statement_timeout 30s { … }` (SQLite takes `lock_timeout` as its busy timeout and refuses `statement_timeout`).
 - On PostgreSQL each form is an isolation level: `transaction` READ COMMITTED, `transaction snapshot` REPEATABLE READ, `transaction serializable` SERIALIZABLE, `transaction read` and `transaction read serializable` read only.
 
-`retryable(e)` is true for `Busy`; Fastc never retries by itself.
+`retryable(e)` is true for `Busy`; Z27 never retries by itself.
 
 ## Table records
 

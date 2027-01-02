@@ -1,6 +1,6 @@
 ---
 title: The development loop
-description: The loop Fastc is built around — check, format, test, run, build — and the debug and fast build modes.
+description: The loop Z27 is built around — check, format, test, run, build — and the debug and fast build modes.
 status: cmd:check, cmd:test, cmd:run, cmd:build, cmd:fmt
 ---
 Write tests first, then loop until everything passes:

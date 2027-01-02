@@ -1,6 +1,6 @@
 ---
 title: How concurrency works
-description: How a Fastc server looks after many requests on one thread, what the compiler does to a function that waits, and which parts are still to come.
+description: How a Z27 server looks after many requests on one thread, what the compiler does to a function that waits, and which parts are still to come.
 ---
 A program that serves many people mostly waits: for a clock, a database, another server. This page shows what happens to a function while it waits, and how one thread looks after a thousand of them.
 
@@ -38,7 +38,7 @@ Each worker of `serve` is a process with one thread. It runs a request until tha
 
 @example internals/tea.fc test
 
-We sent 1,000 requests at once to this program with one worker. All were answered within 270 ms, although each waits 200 ms, and the worker used 7.2 MB. (Fastc 0.3.3, 30 December 2026, on a busy shared cloud machine.)
+We sent 1,000 requests at once to this program with one worker. All were answered within 270 ms, although each waits 200 ms, and the worker used 7.2 MB. (Z27 0.3.3, 30 December 2026, on a busy shared cloud machine.)
 
 - Only a wait gives way. A long calculation keeps its worker busy, so spread work like that with [`std.par`](../guides/parallelism.html).
 - `max_in_flight` and `handler_timeout_ms` bound how many handlers wait in a worker and for how long. See [Serving](../guides/http.html#serving).

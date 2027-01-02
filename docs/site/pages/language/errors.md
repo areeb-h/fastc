@@ -3,7 +3,7 @@ title: Errors, optionals and catch
 description: Typed failure with fails, fail, ? and catch; catch blocks; optionals; sets of errors; panics; and errors that leave main.
 status: explicit_typed_fail, catch_blocks, error_set_parameters, failing_function_values
 ---
-Fastc has no exceptions. A function that can fail says what it fails with, in its type, and every caller handles the error or passes it on. Expected problems (bad input, a missing file, a row not found) are errors; bugs (an index out of range, an overflow) are panics, which stop the program.
+Z27 has no exceptions. A function that can fail says what it fails with, in its type, and every caller handles the error or passes it on. Expected problems (bad input, a missing file, a row not found) are errors; bugs (an index out of range, an overflow) are panics, which stop the program.
 
 ## fails, fail and ?
 

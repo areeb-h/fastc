@@ -3,7 +3,7 @@ title: Ownership and memory
 description: Value semantics and copy-on-write, the optimizations the compiler applies on its own, borrow and mut parameters, and regions.
 status: borrow_parameters, mut_parameters, regions
 ---
-Fastc has no garbage collector and no lifetimes to write. Values are reference counted and copied only when a shared one is changed (copy-on-write), so every binding behaves as its own value. The compiler then removes the counting it can prove unnecessary.
+Z27 has no garbage collector and no lifetimes to write. Values are reference counted and copied only when a shared one is changed (copy-on-write), so every binding behaves as its own value. The compiler then removes the counting it can prove unnecessary.
 
 :::note For application code
 You can skip this page when writing apps. `borrow` and `mut` parameters, `region` and `std.memory` blocks are for systems code and measured hot paths. The compiler already moves, shares and reuses values on its own.

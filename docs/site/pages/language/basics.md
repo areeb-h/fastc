@@ -1,8 +1,8 @@
 ---
 title: Basics
-description: Bindings, mutability, comments, functions and control flow in Fastc.
+description: Bindings, mutability, comments, functions and control flow in Z27.
 ---
-Fastc reads like a script: no semicolons, types inferred where they're obvious, blocks in braces. Underneath, every type is known and checked before the program runs.
+Z27 reads like a script: no semicolons, types inferred where they're obvious, blocks in braces. Underneath, every type is known and checked before the program runs.
 
 ## Bindings and comments
 

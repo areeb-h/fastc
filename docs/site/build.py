@@ -872,7 +872,7 @@ class Markdown:
 
 
 def code_window(code: str, lang: str, title: str = "", download: str = "", extra_head: str = "") -> str:
-    lang_label = {"fastc": "Fastc", "fc": "Fastc", "sh": "Terminal", "shell": "Terminal",
+    lang_label = {"fastc": "Z27", "fc": "Z27", "sh": "Terminal", "shell": "Terminal",
                   "console": "Terminal", "text": "Text", "toml": "TOML", "json": "JSON",
                   "sql": "SQL", "c": "C", "": "Text"}.get(lang, lang.upper())
     t = esc(title) if title else lang_label
@@ -1411,7 +1411,7 @@ def release_pages(ctx: Ctx, entries) -> list[Page]:
                 f'<a href="{{ROOT}}../../versions.html">the versions page</a> tells the same story in plainer words, with examples.</p>' + note + "".join(cards))
     pages.append(idx)
     for v, d, b in released:
-        p = Page(id=f"reference/releases/{v}", title=f"Fastc {v}", source="CHANGELOG.md", source_kind="view",
+        p = Page(id=f"reference/releases/{v}", title=f"Version {v}", source="CHANGELOG.md", source_kind="view",
                  description=f"Released {d}. From CHANGELOG.md.")
         md = Markdown(ctx, p)
         # CHANGELOG's ### become h2 here
@@ -1577,7 +1577,7 @@ def render(page: Page, flat: list[tuple[str, str, str]], versions: list[dict]) -
     else:
         edit = ""
     versions_json = json.dumps([{k: v for k, v in x.items()} for x in versions], separators=(",", ":"))
-    desc = page.description or f"Fastc {SHOWN} documentation: {page.title}."
+    desc = page.description or f"Z27 {SHOWN} documentation: {page.title}."
     body = page.body.replace("{ROOT}", root).replace("{VERSION}", SHOWN).replace("{DIRECTORY}", directory)
     title = f"{page.title} — Z27 {SHOWN} docs" if not front else f"Z27 {SHOWN} docs"
     canonical = f"{SITE}/docs/{DIR}/{page_url(page.id)}"

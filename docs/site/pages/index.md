@@ -21,7 +21,7 @@ It reads like a script, and it is checked like a systems language. A wrong type,
 
 ## Before you rely on it
 
-Z27 is the new name of Fastc. Until 0.4.0 the command is still `fastc`, files end in `.fc`, and these pages say Fastc where they mean the compiler. They describe **version {VERSION}**.
+Z27 is the new name of Fastc. Until 0.4.0 the command is still `fastc`, files end in `.fc`, and the parts of the reference that come from the compiler itself say Fastc too. These pages describe **version {VERSION}**.
 
 :::warning Don't use it in production yet
 Z27 is experimental. Code you write today may need changes with any version before 1.0, and it hasn't been proven where people, money or private data depend on it.
