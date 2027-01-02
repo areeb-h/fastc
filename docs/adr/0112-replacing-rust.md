@@ -146,9 +146,9 @@ comparisons become regression tests against stored dumps.
 
 | Gap | Needed by | Status |
 |---|---|---|
-| **Child processes**: run a program with an argument list (no shell), a controlled environment and folder; capture stdout, stderr and exit status; a timeout | the C compiler and archiver, `git` for packages, `pg_config`, `run` and `test` running the built program | **Open.** ADR 0074 gave `args()` and `env()` only. Needs a new ADR (std.process), with a security review |
-| **Filesystem**: list a folder, create folders, rename atomically, remove, temporary files, size, modification time and mode, set permissions, read a link, advisory locks | the executable cache, build locks, `test` and `fmt` over a folder, packages | **Partly open.** ADR 0074 and ADR 0094 gave reading, writing, `entry`, `link_entry`, `exists` and `canonical`. Needs a new ADR (std.fs), with a security review |
-| **The process's exit status**: `exit(code)` | every command (`check` exits 1, usage errors 2) | **Open.** No way to set it today (`exit` is unknown). Small; part of the std.process ADR |
+| **Child processes**: run a program with an argument list (no shell), a controlled environment and folder; capture stdout, stderr and exit status; a timeout | the C compiler and archiver, `git` for packages, `pg_config`, `run` and `test` running the built program | **Open.** ADR 0074 gave `args()` and `env()` only. Design proposed in [ADR 0148](0148-programs-exit-status-files.md); needs a security review |
+| **Filesystem**: list a folder, create folders, rename atomically, remove, temporary files, size, modification time and mode, set permissions, read a link, advisory locks | the executable cache, build locks, `test` and `fmt` over a folder, packages | **Partly open.** ADR 0074 and ADR 0094 gave reading, writing, `entry`, `link_entry`, `exists` and `canonical`. Design proposed in [ADR 0148](0148-programs-exit-status-files.md); needs a security review |
+| **The process's exit status**: `exit(code)` | every command (`check` exits 1, usage errors 2) | **Open.** No way to set it today (`exit` is unknown). Design proposed in [ADR 0148](0148-programs-exit-status-files.md) |
 | **Embedding files at compile time** | 103 `include_str!`/`include_bytes!` in Rust: std sources, runtime C and headers, the agent guide, recipes, `capabilities-v1.json` | **Open.** Needs an ADR: a compile-time embed, or a generated module made by a build step (no language change, but generated files in the tree) |
 | **Streaming standard input and output**: read a given number of bytes or up to a delimiter without waiting for the end of input; write and flush | the LSP and its framing | **Open.** std.io has `read_stdin(max)` only. Needs an ADR |
 | **Parallelism** | `test`, the runtime build, parallel link-time optimization | ADR 0107's C2 (`parallel`), landing on main. Until then the port runs these one at a time, correct but slower |
@@ -274,6 +274,7 @@ and implemented before R3 needs them.
 
 ## Not decided here
 
-- The four std ADRs' designs.
+- The four std ADRs' designs. (ADR 0148 proposes processes, the exit
+  status and the filesystem; embedding and streams are still open.)
 - Whether module-level constants are worth a language change.
 - Whether ADR 0096's native backend resumes, in Fastc.
