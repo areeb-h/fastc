@@ -230,7 +230,7 @@ fn publish(folder: str, entry: str, source: str) -> bool fails {
   one and renames it over, so a reader sees the old bytes or the new ones;
   a link is replaced, not followed. `write` stays as it is.
   `write_special` writes into a device, a pipe or a socket, decided on the
-  file it opened, and refuses a regular file, a folder and a link.
+  file it opened, and refuses a regular file and a folder.
 - **`Access`** says who may use what is made, before the process's own
   `umask`: `Shared` as today, `Private` its owner only, `Executable` a
   program. Changing the mode of a file that exists isn't offered.
@@ -286,6 +286,33 @@ most tools, so a name from outside goes after `--`.
 
 `Inherited` is the one choice that can leak. It is a word a review can
 search for.
+
+### Added after a security review of this design (2027-01-02)
+
+Rules the text above left out. They only tighten it.
+
+- **`replace` keeps the mode** of a regular file it replaces, so a private
+  file doesn't become readable by others. `access` is for a new file.
+- **A cache checks the folder it is given.** `create_folders` accepts one
+  that is there, whoever owns it. Before running a program from it, the
+  caller checks with `fs.info` that the folder is its own and that nobody
+  else may write in it, as the Rust cache does. `cached` in section 4
+  leaves that out; the recipe must not.
+- **`become`** closes every descriptor but the three streams, resets
+  signal handling and writes out what was printed first. Claim 3 covers it.
+- **A `Command` can't be printed, logged or encoded**, as its arguments and
+  variables may hold secrets. Claim 5 covers this too.
+- **`remove_tree` decides on the folder it opened**, not on the spelling:
+  the root and the current folder or one above it are refused however they
+  are written (`/.`, `//`, `a/..`).
+- **`rename` replaces** a file or an empty folder that is there, as the
+  system does, and renames a link itself. `locked` opens its file without
+  following a link and refuses anything but a regular file;
+  `create_folders` follows links in the folders that are there. Claim 6
+  covers `locked` and `rename` too.
+- **`write_special` follows a link**, as `/dev/stdout` is one on Linux, and
+  then decides on what it opened. It opens without blocking: a named pipe
+  that nobody reads is an error, not a wait.
 
 ## How it is built
 

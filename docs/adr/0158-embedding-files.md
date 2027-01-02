@@ -68,6 +68,17 @@ program you publish.
 - No pattern, no folder, no environment variable and no web address. What a
   program embeds can be read off its source.
 
+The file is opened without blocking, and checked and read through that one
+open file, so a pipe can't hold up the build and a link swapped after the
+check changes nothing. (Added 2027-01-02 after a security review, as is the
+next paragraph.)
+
+**What this doesn't cover: building a project you don't trust.** Its own
+`fastc.toml` may name any folder, and after `git clone` the file is yours,
+so ADR 0113's check passes. That matters where such code is compiled but
+not run as you: a service that compiles, a CI job that keeps the program,
+an editor that opens the folder. See "Open" at the end.
+
 An embedded file is in the program for anyone to read. Secrets belong in
 the environment (ADR 0074).
 
@@ -164,3 +175,13 @@ Each as recommended:
    the project's folder. The second is simpler, and the compiler's
    `fastc.toml` would then have to move to the top of the repository, which
    changes every import in `compiler/`.
+
+## Open: folders outside the project (2027-01-02)
+
+Raised by a security review after the approval, for the owner to decide
+before the `embed` list is built. Recommended: the list in `fastc.toml`
+only asks. A folder outside the project is read when the command line
+allows it too, as `fastc build --embed-from ../std`; without that, `build`,
+`check` and the editor refuse it and name the option. Files inside the
+project need nothing. The other way is to keep the list as approved and
+say in the guide that a project you don't trust is built in a container.

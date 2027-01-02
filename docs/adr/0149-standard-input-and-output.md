@@ -57,8 +57,11 @@ fn main() fails {
 - **Every read has a limit.** Longer is `InputTooLarge`, never a cut
   result. A limit or count is at most 64 MiB; outside that, and for an
   empty `end`, it is `InputInvalidLimit`.
-- **After an error, stop.** What was read is gone, and the next read goes
-  on from there, in the middle of something.
+- **An error that leaves the input in the middle of something stays.**
+  After `InputTooLarge`, `InputEnded` or `InputFailed`, every later read
+  fails with the same error. Otherwise the rest of a refused message would
+  be read as the next one, which whoever sent it could make use of. (Added
+  2027-01-02 after a security review; it was advice before.)
 - **A failed read is `InputFailed`** with the system's number.
 - **They wait.** What was printed is written first (ADR 0081), so a prompt
   is seen before its answer is read. A function doesn't suspend here
