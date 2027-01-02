@@ -11,7 +11,8 @@
 //!   used as a map key, passed to C or to a builtin other than the few
 //!   that only move values (`count`, `enumerate`, `take`, slices, `copy`,
 //!   `repeat`, and `scratch_push`, which the direct reader of an array
-//!   keeps its elements with), sorted by, or sorted in place (`xs.sort()`);
+//!   keeps its elements with), written as bytes (`push_le` and its like),
+//!   sorted by, or sorted in place (`xs.sort()`);
 //! - it is in an error type, which the runtime prints whole when the
 //!   error leaves `main` or a test.
 //!
@@ -97,13 +98,26 @@ impl Reads<'_> {
             }
             // Every method that changes a place; `Sort` is below.
             HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _)
-            | HExprKind::Truncate(p, _) | HExprKind::WriteBytes { place: p, .. } => self.place(p, f),
+            | HExprKind::Truncate(p, _) => self.place(p, f),
+            // A record with a layout is written whole (ADR 0069).
+            HExprKind::WriteBytes { place, value, .. } => {
+                self.place(place, f);
+                self.all(&value.ty);
+            }
             // `xs.sort()` compares its elements whole (ADR 0110).
             HExprKind::Sort(p, _) => {
                 self.place(p, f);
                 self.all(&f.locals[p.local].ty);
             }
-            _ => {}
+            // These move a value, or use one that holds no record. Listed,
+            // so that a new kind of expression has to be thought about.
+            HExprKind::Int(_) | HExprKind::Decimal(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::ApiDoc(_)
+            | HExprKind::IntNeg(_) | HExprKind::FloatNeg(_) | HExprKind::BitNot(_) | HExprKind::Not(_) | HExprKind::Arith(..)
+            | HExprKind::And(..) | HExprKind::Or(..) | HExprKind::Local(_) | HExprKind::Array(_) | HExprKind::Map(_) | HExprKind::Tuple(_)
+            | HExprKind::Call(..) | HExprKind::Lambda(_) | HExprKind::CallParam(..) | HExprKind::MakeFn(..) | HExprKind::CallFn(..)
+            | HExprKind::Inline { .. } | HExprKind::Each { .. } | HExprKind::Record { .. } | HExprKind::Variant { .. } | HExprKind::None
+            | HExprKind::Some(_) | HExprKind::Try(_) | HExprKind::Catch { .. } | HExprKind::Fallible { .. } | HExprKind::Index { .. }
+            | HExprKind::Key { .. } | HExprKind::IfElse(..) => {}
         }
     }
 

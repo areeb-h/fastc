@@ -52,7 +52,25 @@ fn changed(text: str) -> str {
     "changed {one.id} and {all.map(it.id)}"
 }
 
+type Pair16(a: u16, b: u16) layout(packed)
+type Head(magic: int, inner: Pair16, on: bool) layout(packed)
+type Tail(code: u32) layout(c)
+
+# A record written as bytes is read whole.
+fn packed(text: str, tail: str) -> [byte] fails {
+    mut out: [byte] = []
+    heads: [Head] = decode("[{text}]")?
+    for h in heads {
+        out.push_le(h)
+    }
+    one: Tail = decode(tail)?
+    out.append([0, 0, 0, 0])
+    out.write_le(out.count() - 4, one)
+    out
+}
+
 fn main() {
+    print(packed("""{"magic":77,"inner":{"a":1,"b":515},"on":true}""", """{"code":258}""") catch [])
     print(changed("""{"id":1,"cells":[[1,2,3],[4]],"data":"AAAAAAAAAAA=","order":[2,1],"pairs":["a"]}"""))
     good = """{"id":1,"email":"a@b.c","note":null,"tags":["x","y"],"lines":[{"sku":"S1","qty":2},{"sku":"S\u00e92","qty":3}],"meta":{"source":"web","retries":0,"inner":{"a":1}}}"""
     print(show(good))
