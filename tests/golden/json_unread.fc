@@ -35,7 +35,25 @@ fn stars(text: str) -> str {
     "{r.stars} stars"
 }
 
+type Grid(id: int, cells: [[int]], data: [byte], order: [int], pairs: [str])
+
+# A field that is only changed in place, and never read after, is built.
+fn changed(text: str) -> str {
+    mut one: Grid = decode("{text}") catch e => return "error at {e.at}: {e.message}"
+    one.cells[1].truncate(0)
+    one.data.write_le(0, 7.to(u32))
+    one.order.sort()
+    one.pairs.pop()
+    mut all: [Grid] = decode("[{text}]") catch e => return "error at {e.at}: {e.message}"
+    all[0].cells[1].truncate(0)
+    all[0].data.write_le(0, 7.to(u32))
+    all[0].order.sort()
+    all[0].pairs.pop()
+    "changed {one.id} and {all.map(it.id)}"
+}
+
 fn main() {
+    print(changed("""{"id":1,"cells":[[1,2,3],[4]],"data":"AAAAAAAAAAA=","order":[2,1],"pairs":["a"]}"""))
     good = """{"id":1,"email":"a@b.c","note":null,"tags":["x","y"],"lines":[{"sku":"S1","qty":2},{"sku":"S\u00e92","qty":3}],"meta":{"source":"web","retries":0,"inner":{"a":1}}}"""
     print(show(good))
     for text in [

@@ -24,6 +24,9 @@
   as decoding one record does (ADR 0079). Since ADR 0080 every field was
   built. Decoding `bench/json/select.fc`'s 20,000 orders takes 18.0 ms
   instead of 24.7.
+- A decoded record's field that the program only changes in place, with
+  `.truncate(n)` or `write_le` and its like, is built (ADR 0079). It was
+  left empty.
 - `==` and `!=` between two decimal constants of one type, in another
   constant's value (`const SAME = RATE == 0.075d`), were computed as if
   the two always differed. They compare the values now, as a running

@@ -95,7 +95,9 @@ impl Reads<'_> {
                     self.all(&scrut.ty);
                 }
             }
-            HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _) => self.place(p, f),
+            // Every method that changes a place; `Sort` is below.
+            HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _)
+            | HExprKind::Truncate(p, _) | HExprKind::WriteBytes { place: p, .. } => self.place(p, f),
             // `xs.sort()` compares its elements whole (ADR 0110).
             HExprKind::Sort(p, _) => {
                 self.place(p, f);
