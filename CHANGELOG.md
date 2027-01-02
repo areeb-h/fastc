@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.3.4 — 2027-01-01
+## 0.3.4 — 2027-01-02
 
 A security release. Rebuild servers that use std.http, above all those that
 answer 204, 304 or a 1xx status with a text, or that guard routes. Every

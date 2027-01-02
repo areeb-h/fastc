@@ -1,6 +1,6 @@
 # Threat model and trust base
 
-Status: the promises are current for v0.3.4 (2027-01-01); numbers that name a
+Status: the promises are current for v0.3.4 (2027-01-02); numbers that name a
 version are from that version. This page says what a Fastc
 build promises, what it relies on to keep that promise, what it doesn't
 promise, and how the promise is tested. Report a break of it privately, as
