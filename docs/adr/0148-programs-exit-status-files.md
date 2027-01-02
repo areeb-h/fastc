@@ -1,11 +1,12 @@
 # ADR 0148: Starting programs, the exit status, and working with files
 
-- **Status:** Proposed 2027-01-02, for the owner's approval. Nothing here
-  is implemented; nothing is built before 0.4.0 is on `main`.
+- **Status:** Accepted 2027-01-02 by the owner, with the recommended answer
+  to each question at the end. Nothing here is implemented; nothing is
+  built before 0.4.0 is on `main`.
 - **Builds on:** ADR 0074 and ADR 0094 (std.process and std.fs, which left
   these undecided), ADR 0042 (C shims), ADR 0112 section 3 (what the
   compiler's commands need before they can leave Rust).
-- **Would revise:** std.fs's `FsError`, which is Preview (section 4).
+- **Revises, once built:** std.fs's `FsError`, which is Preview (section 4).
 
 ## Context
 
@@ -296,7 +297,7 @@ search for.
   can hold.
 - Experimental at first. `AlreadyExists` breaks a `match` on `FsError` that
   lists every case without `_`, and std.fs is Preview, so that one change
-  needs this ADR's approval and a migration note in the release.
+  needed this ADR's approval and needs a migration note in the release.
 
 Three slices, each with its tests, guide section, recipe and review:
 
@@ -335,7 +336,9 @@ are meant to differ:
 
 Not tried: macOS, `become`, `run_all`, and the files of section 4.
 
-## For the owner to decide
+## Decided by the owner (2027-01-02)
+
+Each as recommended:
 
 1. **`environment` without a default** (recommended), or `Inherited` as the
    default, as most languages have it: shorter, and leaks by omission.
@@ -349,5 +352,6 @@ Not tried: macOS, `become`, `run_all`, and the files of section 4.
 
 - Reading standard input piece by piece (`fastc lsp`) and embedding files
   at compile time (std's sources, the guide): ADR 0112's other two gaps,
-  each with its own ADR.
+  [ADR 0149](0149-standard-input-and-output.md) and
+  [ADR 0157](0157-embedding-files.md).
 - Windows. Watching files. Reading a link's target.
