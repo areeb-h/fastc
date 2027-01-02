@@ -149,8 +149,8 @@ comparisons become regression tests against stored dumps.
 | **Child processes**: run a program with an argument list (no shell), a controlled environment and folder; capture stdout, stderr and exit status; a timeout | the C compiler and archiver, `git` for packages, `pg_config`, `run` and `test` running the built program | **Open.** ADR 0074 gave `args()` and `env()` only. Design accepted in [ADR 0148](0148-programs-exit-status-files.md); needs a security review |
 | **Filesystem**: list a folder, create folders, rename atomically, remove, temporary files, size, modification time and mode, set permissions, read a link, advisory locks | the executable cache, build locks, `test` and `fmt` over a folder, packages | **Partly open.** ADR 0074 and ADR 0094 gave reading, writing, `entry`, `link_entry`, `exists` and `canonical`. Design accepted in [ADR 0148](0148-programs-exit-status-files.md); needs a security review |
 | **The process's exit status**: `exit(code)` | every command (`check` exits 1, usage errors 2) | **Open.** No way to set it today (`exit` is unknown). Design accepted in [ADR 0148](0148-programs-exit-status-files.md) |
-| **Embedding files at compile time** | 103 `include_str!`/`include_bytes!` in Rust: std sources, runtime C and headers, the agent guide, recipes, `capabilities-v1.json` | **Open.** Design proposed in [ADR 0158](0158-embedding-files.md) |
-| **Streaming standard input and output**: read a given number of bytes or up to a delimiter without waiting for the end of input; write and flush | the LSP and its framing | **Open.** std.io has `read_stdin(max)` only. Design proposed in [ADR 0149](0149-standard-input-and-output.md) |
+| **Embedding files at compile time** | 103 `include_str!`/`include_bytes!` in Rust: std sources, runtime C and headers, the agent guide, recipes, `capabilities-v1.json` | **Open.** Design accepted in [ADR 0158](0158-embedding-files.md) |
+| **Streaming standard input and output**: read a given number of bytes or up to a delimiter without waiting for the end of input; write and flush | the LSP and its framing | **Open.** std.io has `read_stdin(max)` only. Design accepted in [ADR 0149](0149-standard-input-and-output.md) |
 | **Parallelism** | `test`, the runtime build, parallel link-time optimization | ADR 0107's C2 (`parallel`), landing on main. Until then the port runs these one at a time, correct but slower |
 | **Mutable parameters** (ADR 0071's gap 3) | every pass threading state | **Closed** by ADR 0073 |
 | **Files and arguments** (ADR 0071's gaps 1, 2) | every tool | **Closed** by ADR 0074 and ADR 0094 |
@@ -274,8 +274,8 @@ and implemented before R3 needs them.
 
 ## Not decided here
 
-- The four std ADRs' designs. (Since written: ADR 0148, accepted, for
-  processes, the exit status and the filesystem; ADR 0149 for streams and
-  ADR 0158 for embedding, both proposed.)
+- The four std ADRs' designs. (Since written and accepted: ADR 0148 for
+  processes, the exit status and the filesystem, ADR 0149 for streams and
+  ADR 0158 for embedding.)
 - Whether module-level constants are worth a language change.
 - Whether ADR 0096's native backend resumes, in Fastc.

@@ -1,7 +1,8 @@
 # ADR 0158: Embedding a file's text when compiling
 
-- **Status:** Proposed 2027-01-02, for the owner's approval. Nothing here
-  is implemented; nothing is built before 0.4.0 is on `main`.
+- **Status:** Accepted 2027-01-02 by the owner, with the recommended answer
+  to each question at the end. Nothing here is implemented; nothing is
+  built before 0.4.0 is on `main`.
 - **Builds on:** ADR 0116 (module constants), ADR 0113 (the module contract
   and who may choose what a build reads), ADR 0051 (packages), ADR 0112
   section 3 (what the compiler needs before it can leave Rust).
@@ -154,7 +155,9 @@ runtime was built already; single runs on this container.
   them; `embed` can give them once such constants exist.
 - Whole folders, and embedding compressed.
 
-## For the owner to decide
+## Decided by the owner (2027-01-02)
+
+Each as recommended:
 
 1. **`embed` in the language** (recommended), or the script above.
 2. **The `embed` list in `fastc.toml`** (recommended), or only files inside

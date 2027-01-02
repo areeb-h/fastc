@@ -1,7 +1,8 @@
 # ADR 0149: Reading standard input in pieces, and writing without a newline
 
-- **Status:** Proposed 2027-01-02, for the owner's approval. Nothing here
-  is implemented; nothing is built before 0.4.0 is on `main`.
+- **Status:** Accepted 2027-01-02 by the owner, with the recommended answer
+  to the question at the end. Nothing here is implemented; nothing is
+  built before 0.4.0 is on `main`.
 - **Builds on:** ADR 0081 (when printed lines are written), ADR 0074 and
   ADR 0094 (std.fs's errors), ADR 0112 section 3 (what the commands need).
 - **Is also** the ADR std.io never had (ADR 0070 noted it): section 3
@@ -146,7 +147,9 @@ isn't tried.
   and no input at all, and refused text that isn't UTF-8 and a line over
   its limit.
 
-## For the owner to decide
+## Decided by the owner (2027-01-02)
+
+As recommended:
 
 **`io.write(text)`** (recommended), or `print(text, end: "")` as in Python.
 The second adds an option to a builtin that takes any number of values, for
