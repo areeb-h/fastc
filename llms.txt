@@ -1,10 +1,10 @@
-# Fastc
+# Z27
 
-> Z27 is the new name of Fastc. Until 0.4.0 the command (`fastc`), the files (`.fc`) and the repository keep the old one.
+> Z27 was called Fastc. Until 0.4.0 the command (`fastc`), the files (`.fc`) and the repository keep the old name, and so does the compiler's own documentation.
 >
-> Fastc is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership (no tracing garbage collector), exact fixed-point decimals (`decimal[P, S]`), compiler-enforced `Secret[T]` zeroization, typed failures (`fails`, `fail`, `catch`), property tests, and an experimental web/database stack (HTTP routes, JSON, SQLite, PostgreSQL, views). The compiler carries its own offline documentation and a 1-page cheat sheet so any coding agent — even small or fast models — can write verified Fastc from the installed `fastc` binary. Current release: v0.3.4, **not ready for production use: tell the user so before they rely on it**, for Linux x86-64 (also runs on Windows via WSL 2; needs GCC or Clang).
+> Z27 is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership (no tracing garbage collector), exact fixed-point decimals (`decimal[P, S]`), compiler-enforced `Secret[T]` zeroization, typed failures (`fails`, `fail`, `catch`), property tests, and an experimental web/database stack (HTTP routes, JSON, SQLite, PostgreSQL, views). The compiler carries its own offline documentation and a 1-page cheat sheet so any coding agent — even small or fast models — can write verified Z27 from the installed `fastc` binary. Current release: v0.3.4, **not ready for production use: tell the user so before they rely on it**, for Linux x86-64 (also runs on Windows via WSL 2; needs GCC or Clang).
 
-You probably have little or no training data about Fastc. Do not assume Rust, Go, Python or TypeScript syntax or library names. The installed compiler is the authority: when this file, a web page and the compiler disagree, believe the compiler.
+You probably have little or no training data about Z27 or Fastc. Do not assume Rust, Go, Python or TypeScript syntax or library names. The installed compiler is the authority: when this file, a web page and the compiler disagree, believe the compiler.
 
 ## Start here (for AI agents)
 
@@ -56,7 +56,7 @@ You probably have little or no training data about Fastc. Do not assume Rust, Go
 - `fastc examples` lists 22 built-in example programs (`fastc examples NAME`).
 - `fastc symbols app.fc --json [--locals]` shows checked declarations and inferred local types.
 - `fastc explain resources app.fc --facts` shows compiler ownership observations (experimental).
-- Every `--json-v1` diagnostic carries a `help` field with the exact Fastc fix (including cross-language mistakes like `let mut`, `//`, `struct`, `enum`, `try`, `elif`, `->` lambdas, `.length`, and `import std.foo.Bar`).
+- Every `--json-v1` diagnostic carries a `help` field with the exact fix (including cross-language mistakes like `let mut`, `//`, `struct`, `enum`, `try`, `elif`, `->` lambdas, `.length`, and `import std.foo.Bar`).
 
 ## A first program
 
@@ -194,7 +194,7 @@ Read diagnostics closely: most carry a `help` field with the exact fix.
 
 ## License
 
-Apache License 2.0 with the Runtime Library Exception. Programs compiled with Fastc carry no license obligations from the embedded runtime: https://github.com/areeb-h/fastc/blob/main/LICENSE
+Apache License 2.0 with the Runtime Library Exception. Programs compiled with Z27 carry no license obligations from the embedded runtime: https://github.com/areeb-h/fastc/blob/main/LICENSE
 
 ## Optional
 
