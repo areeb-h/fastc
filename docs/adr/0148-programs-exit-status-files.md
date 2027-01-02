@@ -353,5 +353,5 @@ Each as recommended:
 - Reading standard input piece by piece (`fastc lsp`) and embedding files
   at compile time (std's sources, the guide): ADR 0112's other two gaps,
   [ADR 0149](0149-standard-input-and-output.md) and
-  [ADR 0157](0157-embedding-files.md).
+  [ADR 0158](0158-embedding-files.md).
 - Windows. Watching files. Reading a link's target.
