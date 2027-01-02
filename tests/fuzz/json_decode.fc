@@ -101,6 +101,7 @@ fn one(line: str) -> str {
 fn main() {
     input = read_stdin_text(1048576) catch panic("unreadable input")
     for line in input.split("\n") {
-        print(one(line))
+        # One line for each case, also where an error quotes a line break.
+        print(one(line).replace("\n", "\\n"))
     }
 }
