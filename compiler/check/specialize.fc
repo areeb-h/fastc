@@ -46,8 +46,8 @@ type Spec(
 fn max_depth() -> int = 64
 
 # The most text the copies may have together: a copy counts its function's
-# text and the functions it is made for, and calling a parameter counts the
-# text put in its place.
+# text, a call that passes functions counts theirs, and calling a parameter
+# counts the text put in its place.
 fn most_text() -> int = 16777216
 
 # A function whose copies never end, or have more than `most_text()`
@@ -363,6 +363,11 @@ fn copy_for(
     given: [Held]
 ) -> int fails Refused {
     key = given.map(g => g.b.key).join("\n")
+    # Counted for a copy that is there too: looking it up reads it all.
+    s.text += key.byte_count()
+    if s.text > most_text() {
+        fail TooLarge(of: callee)
+    }
     if let found = s.copies.get("{callee} {key}") {
         return found
     }
@@ -373,7 +378,7 @@ fn copy_for(
     if callee not in s.texts {
         s.texts[callee] = fn_text(p.h, t, from.f, "", false).byte_count() + 1
     }
-    s.text += s.texts[callee] + key.byte_count()
+    s.text += s.texts[callee]
     if s.text > most_text() {
         fail TooLarge(of: callee)
     }

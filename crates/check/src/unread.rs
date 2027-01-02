@@ -124,7 +124,9 @@ impl Reads<'_> {
     fn stmt(&mut self, s: &HStmt, f: &HFn) {
         match &s.kind {
             HStmtKind::PlaceSet { place, .. } | HStmtKind::PlaceCompound { place, .. } => self.place(place, f),
-            _ => {}
+            HStmtKind::Let { .. } | HStmtKind::Assign { .. } | HStmtKind::Compound { .. } | HStmtKind::Expr(_) | HStmtKind::If { .. }
+            | HStmtKind::While { .. } | HStmtKind::ForRange { .. } | HStmtKind::ForArray { .. } | HStmtKind::Return(_) | HStmtKind::Raise(_)
+            | HStmtKind::IfLet { .. } | HStmtKind::Seq(_) | HStmtKind::Break | HStmtKind::Continue | HStmtKind::Region { .. } => {}
         }
     }
 

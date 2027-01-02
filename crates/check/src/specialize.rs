@@ -34,9 +34,9 @@ type Env = HashMap<LocalId, (Bound, Vec<LocalId>)>;
 const MAX_DEPTH: usize = 64;
 
 /// The most text the copies may have together, as `hir_text` writes it: a
-/// copy counts its function's text and the functions it is made for, and
-/// calling a parameter counts the text put in its place. The largest
-/// program in this repository has 165 KB.
+/// copy counts its function's text, a call that passes functions counts
+/// theirs, and calling a parameter counts the text put in its place. The
+/// largest program in this repository has 165 KB.
 const COPY_TEXT: usize = 16 << 20;
 
 /// Why `run` built no program: the copies of the function numbered never
@@ -200,6 +200,8 @@ impl Spec {
     /// The copy of `callee` for these function arguments, made if needed.
     fn copy(&mut self, callee: usize, bounds: &[(Bound, Vec<LocalId>)]) -> Result<usize, Refused> {
         let key = (callee, bounds.iter().map(|(b, _)| b.key.as_str()).collect::<Vec<_>>().join("\n"));
+        // Counted for a copy that is there too: looking it up reads it all.
+        self.count_text(key.1.len()).map_err(|()| Refused::TooLarge(callee))?;
         if let Some(&c) = self.copies.get(&key) {
             return Ok(c);
         }
@@ -215,7 +217,7 @@ impl Spec {
                 text.len()
             }
         };
-        self.count_text(own + key.1.len()).map_err(|()| Refused::TooLarge(callee))?;
+        self.count_text(own).map_err(|()| Refused::TooLarge(callee))?;
         let mut f = self.fns[callee].clone();
         let n = self.count.entry(callee).or_insert(0);
         *n += 1;
