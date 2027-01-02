@@ -408,6 +408,13 @@ mod label_tests {
             tasks: HashMap::new(), prefix: String::new() };
         assert_eq!(s.count_text(COPY_TEXT), Ok(()));
         assert_eq!(s.count_text(1), Err(()));
+        // A call that shares a copy counts what it passes.
+        s.text = 0;
+        s.copies.insert((0, "key".into()), 5);
+        let body = HExpr { kind: HExprKind::None, ty: Ty::Unit };
+        let bound = Bound { lambda: HLambda { params: Vec::new(), body, at: At::NONE }, locals: Vec::new(), reads: 0, key: "key".into() };
+        assert_eq!(s.copy(0, &[(bound, Vec::new())]), Ok(5));
+        assert_eq!(s.text, 3);
         assert!(Refused::TooLarge(0).says("f").0.contains("too large together"));
     }
 

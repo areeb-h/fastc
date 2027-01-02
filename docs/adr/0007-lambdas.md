@@ -32,7 +32,8 @@ fixes the syntax and §7 asks for specialization at each call.
    becomes a loop with the lambda's body inlined in it. A user function is
    compiled once per distinct function argument, with the lambda's captured
    values passed as hidden parameters; recursion that passes the same
-   function on reuses that copy. The copies' size together is bounded
+   function on reuses that copy. The copies' size together is bounded,
+   counting what each call passes, also to a copy that is there
    (`COPY_TEXT` in `crates/check/src/specialize.rs`). No closure or function pointer exists at
    run time.
 
