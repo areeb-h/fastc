@@ -54,6 +54,9 @@
 - Self-hosting: who holds each value, `borrow`, regions, and what the
   generated C may leave out: snapshots, counts, arrays and loops
   (ADR 0097 §41).
+- Self-hosting: the first part of the C generator, the C of every type and
+  its helpers, byte for byte the Rust one's (ADR 0097 §42,
+  `scripts/self-host-emit.sh`).
 - Self-hosting: `compiler/` is a package of its own, its large modules split
   and its drivers and benchmarks in folders (`compiler/README.md`).
 - Self-hosting SH4f, fifth step: logs and panic holes (ADR 0097 §27).

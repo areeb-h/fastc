@@ -1,0 +1,75 @@
+# The functions reading and writing a layout record's bytes (ADR 0069),
+# little-endian on any host, as crates/emit_c/src/byte_order.rs writes
+# them. A packed field is read and written through a temporary, never
+# through its address.
+
+import check.types.{TK, kind}
+import emit.state.{G}
+import emit.ctype.{ctype, field_c}
+
+# The bits of a value of `ty` read and written as bytes.
+fn bits(g: G, ty: int) -> int = match kind(g.t, ty) {
+    KInt | KFloat => 64
+    KFixed => [8, 16, 32, 8, 16, 32, 64][g.t.nodes[ty].a]
+    _ => 8
+}
+
+# A value of scalar type `ty` loaded from `p`, an `uint8_t *`; `order` is
+# `LE` or `BE`.
+fn load(g: mut G, ty: int, order: str, p: str) -> str {
+    b = bits(g, ty)
+    k = kind(g.t, ty)
+    if k == KBool {
+        return "({p})[0] != 0"
+    }
+    if k == KFloat {
+        return "fc_f64_from_bits(fc_load_{order}64({p}))"
+    }
+    if b == 8 then "(({ctype(g, ty)})({p})[0])" else "(({ctype(g, ty)})fc_load_{order}{b}({p}))"
+}
+
+# The statement storing scalar `v` of type `ty` at `p`.
+fn store(g: G, ty: int, order: str, p: str, v: str) -> str {
+    b = bits(g, ty)
+    k = kind(g.t, ty)
+    if k == KBool {
+        return "({p})[0] = ({v}) ? 1 : 0;"
+    }
+    if k == KFloat {
+        return "fc_store_{order}64({p}, fc_f64_bits({v}));"
+    }
+    if b == 8 then "({p})[0] = (uint8_t)({v});" else "fc_store_{order}{b}({p}, (uint{b}_t)({v}));"
+}
+
+# The reads and writes of record `id`'s fields at `base` bytes in, with
+# nested layout records flattened, so that neither function needs
+# another's declaration.
+fn field_codecs(g: mut G, id: int, base: int, path: str, get: mut [str], put: mut [str]) {
+    if let l = g.layouts[id] {
+        fields = g.p.types[id].variants[0].fields
+        for i in 0..fields.count() {
+            member = "{path}.{field_c(fields[i].name)}"
+            at = base + l.fields[i].0
+            ty = fields[i].ty
+            if kind(g.t, ty) == KRecord {
+                field_codecs(g, g.t.nodes[ty].a, at, member, get, put)
+                continue
+            }
+            get.push("v{member} = {load(g, ty, "LE", "p + {at}")};")
+            put.push(store(g, ty, "LE", "p + {at}", "v{member}"))
+        }
+    }
+}
+
+# `T_get_le` and `T_put_le` for a layout record: its bytes are its fields
+# in its layout, each little-endian, with padding zero.
+export fn layout_codecs(g: mut G, id: int) {
+    if let l = g.layouts[id] {
+        mut get: [str] = []
+        mut put: [str] = []
+        field_codecs(g, id, 0, "", get, put)
+        n = g.types_c[id]
+        g.statics.push("static inline __attribute__((unused)) {n}_t {n}_get_le(const uint8_t *p) {{ {n}_t v = {{ 0 }}; {get.join(" ")} return v; }}\n")
+        g.statics.push("static inline __attribute__((unused)) void {n}_put_le(uint8_t *p, {n}_t v) {{ memset(p, 0, {l.size}); {put.join(" ")} }}\n")
+    }
+}

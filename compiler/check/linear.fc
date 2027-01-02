@@ -8,7 +8,7 @@
 import check.types.{TK, Types, kind, name}
 import check.hir.{HFn, HK, HN, Local, builtin_names}
 import check.resolve.{held_block}
-import check.generic.{Program, values, visited}
+import check.generic.{Program, values, visited, declared_name}
 import check.specialize.{is_generic}
 import check.captures.{Refusal, Site}
 
@@ -168,7 +168,7 @@ fn owned_in(s: State) -> [int] = s.locals.enumerate()
 # The name a message calls function `i`.
 export fn shown_name(p: Program, i: int) -> str {
     f = p.fns[i]
-    if f.instance == 0 then f.name else "{f.name}#{f.instance}"
+    "{declared_name(f.name)}{if f.instance == 0 then "" else "#{f.instance}"}"
 }
 
 fn local_of(k: Check, l: int) -> Local = k.p.fns[k.f].f.locals[l]

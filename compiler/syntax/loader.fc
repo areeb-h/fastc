@@ -52,7 +52,7 @@ export type LoadedModule(
     views: bool
 )
 
-export type LoadedGraph(modules: [LoadedModule], order: [int])
+export type LoadedGraph(modules: [LoadedModule], order: [int], root: str)
 
 # Why reading one module failed. `Io` carries the errno (0 for text that
 # isn't UTF-8) and the text Rust's `io::Error` prints.
@@ -797,7 +797,7 @@ fn load_inner(
             _ => fail Plain(cause: BadGraph)
         }
     }
-    LoadedGraph(modules: modules, order: order)
+    LoadedGraph(modules: modules, order: order, root: root)
 }
 
 # `load_project`: the graph of `entry` inside `root`.

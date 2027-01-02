@@ -1,0 +1,95 @@
+# Self-hosting dump for the C generator (ADR 0097): the port's output in
+# the form crates/emit_c/examples/emit_dump.rs prints for the Rust one.
+# scripts/self-host-emit.sh compares the two.
+#
+# For each file named: `== PATH`, then `skip REASON` for a file or a
+# function outside the port so far (skips.fc's rules), or the checker's
+# diagnostics, each with its module (0 for one file), or the C. A program
+# without `main` is checked as a library.
+#
+# usage: emit_dump [--std DIR/NAME.fc… --] FILE…, the std sources a graph
+# can import (Rust uses its embedded ones).
+
+import std.fs
+import std.process
+import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
+import check.types.{Types}
+import check.state.{C}
+import check.slice.{file_skip, load_graph, graph_skip, std_sources}
+import check.graph.{collected, collected_graph}
+import check.program.{Finished, file_program, graph_program}
+import emit.state.{new_g}
+import emit.program.{types_text}
+import drivers.skips.{file_skips, graph_skips}
+
+fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
+
+# The C of the finished program, or what it is refused for.
+fn shown(c: C, t: Types, made: Finished?) -> str {
+    if let f = made {
+        mut g = new_g(c, f.program, t, f.reasons, c.keys)
+        return types_text(g)
+    }
+    c.diags.enumerate()
+        .map(d => "diag {c.diag_modules[d.0]} {d.1.start} {d.1.end} {esc(d.1.message)} | {esc(d.1.help)}\n")
+        .join("")
+}
+
+fn graph_text(g: LoadedGraph) -> str {
+    parsed = g.modules.map(m => parse_module(m.source))
+    why = graph_skip(g.modules.map(m => m.source), parsed)
+    if why != "" {
+        return "skip {why}\n"
+    }
+    (c, col, t0, scopes, ok) = collected_graph(g, parsed)
+    mut t = t0
+    if not ok {
+        return shown(c, t, none)
+    }
+    if graph_skips(g, parsed, col, scopes).any(s => s != "") {
+        return "skip fn\n"
+    }
+    (last, made) = graph_program(g, c, col, t, scopes)
+    shown(last, t, made)
+}
+
+fn text(path: str, std: [StdSource]) -> str {
+    source = fs.read_text(path) catch _ {
+        return "skip unreadable\n"
+    }
+    parsed = parse_module(source)
+    why = file_skip(source, parsed)
+    if why == "module" and parsed.diagnostics.count() == 0 {
+        if let g = load_graph(path, std) {
+            return graph_text(g)
+        }
+        return "skip load\n"
+    }
+    if why != "" {
+        return "skip {why}\n"
+    }
+    (c, col, t0) = collected(source, parsed.p, parsed.root)
+    mut t = t0
+    if file_skips(source, parsed, col).any(s => s != "") {
+        return "skip fn\n"
+    }
+    (last, made) = file_program(source, parsed, c, col, t)
+    shown(last, t, made)
+}
+
+fn main() {
+    mut args = process.args() catch []
+    mut std: [StdSource] = []
+    if args.count() > 0 and args[0] == "--std" {
+        mut end = 1
+        while end < args.count() and args[end] != "--" {
+            end += 1
+        }
+        std = std_sources(args[1..end])
+        args = args[(if end < args.count() then end + 1 else end)..]
+    }
+    for path in args {
+        body = text(path, std)
+        print("== {path}\n{body[..body.byte_count() - 1]}")
+    }
+}

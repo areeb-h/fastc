@@ -1,0 +1,40 @@
+# The C of a finished program, as crates/emit_c/src/lib.rs's
+# `emit_partition` puts it together.
+
+import check.types.{TK, kind}
+import check.specialize.{is_generic}
+import emit.state.{G}
+import emit.ctype.{c_str, desc, signature}
+import emit.types.{types}
+
+# extern_call.rs's `handle_defs`.
+fn handle_defs(g: G) -> str = g.handles.enumerate()
+    .map(h => "static void {h.1}_close(FcHandle *h) __attribute__((unused));\nstatic const FcType {h.1}_ty __attribute__((unused)) = {{ .kind = FC_T_HANDLE, .name = {c_str(g.t.handle_names[h.0])}, .drop = true }};\n")
+    .join("")
+
+# The functions compiled: not one that takes functions, whose copies are.
+fn compiled(g: G) -> [int] = g.p.fns.enumerate().filter(f => not is_generic(g.t, f.1)).map(f => f.0)
+
+fn name_desc(g: mut G, ty: int) {
+    desc(g, ty)
+}
+
+# The program's C types, descriptors, helpers and prototypes
+# (crates/emit_c/src/selfhost.rs's `types`): each signature's types are
+# named first, in order, then those of each function's locals.
+export fn types_text(g: mut G) -> str {
+    mut protos: [str] = []
+    for i in compiled(g) {
+        protos.push("static __attribute__((unused)) {signature(g, i)};\n")
+    }
+    for i in compiled(g) {
+        for l in g.p.fns[i].f.locals {
+            match kind(g.t, l.ty) {
+                KUnit | KBlock | KFn | KFail | KParam | KError => {}
+                _ => name_desc(g, l.ty)
+            }
+        }
+    }
+    defs = types(g)
+    "{handle_defs(g)}{defs}{g.statics.join("")}\n{protos.join("")}"
+}

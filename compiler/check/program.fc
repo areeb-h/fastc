@@ -1,0 +1,205 @@
+# A whole program checked, as `check` and `check_modules` do in Rust
+# (lib.rs's `check_source`, module_check.rs's `check_graph`): its bodies,
+# the checks of the program as one, the passes over it and what the
+# finished program is refused for (ADR 0097).
+
+import syntax.token.{Diag}
+import syntax.loader.{Parsed, LoadedGraph}
+import syntax.modules.{module_key}
+import check.types.{Types, t_unit}
+import check.state.{C, Collected, err}
+import check.graph.{Scopes}
+import check.bodies.{check_bodies, check_graph_bodies, checked}
+import check.route_clash.{check_route_tables}
+import check.hir.{Bodies}
+import check.generic.{Program, build, declared_name, unshared}
+import check.specialize.{specialized}
+import check.par_lift.{par_lifted}
+import check.defunc.{defunctionalized}
+import check.captures.{Refusal}
+import check.effects.{execution_effects, handler_refusal, handler_violations}
+import check.suspension.{contract_help, lowering, seeds}
+import check.linear.{linear_refusals}
+import check.ownership.{analyzed, borrow_refusals}
+import check.region.{region_refusals}
+
+# A finished program: `reasons` says why each of its functions suspends.
+export type Finished(program: Program, reasons: [int])
+
+# Reports what a pass refused: whether it refused anything.
+export fn refuse(c: mut C, refused: [Refusal]) -> bool {
+    for r in refused {
+        c.module = r.site.module
+        err(c, r.site.start, r.site.end, r.message, r.help)
+    }
+    refused.count() > 0
+}
+
+# What the finished program is refused for, as the checker reports it.
+export fn last_refusals(
+    c: mut C,
+    p: Program,
+    col: Collected,
+    first: int,
+    reasons: [int],
+    refusals: [Refusal]
+) {
+    handlers = handler_violations(p)
+    if handlers.count() > 0 {
+        for (nm, why) in handlers {
+            f = col.fns.find(d => d.name == nm) catch col.fns[first]
+            (message, help) = handler_refusal(nm, why)
+            c.module = f.module
+            err(c, f.start, f.end, message, help)
+        }
+        return
+    }
+    if refuse(c, refusals) {
+        return
+    }
+    waits = execution_effects(p, seeds(reasons))
+    for i in 0..col.fns.count() {
+        if col.fns[i].sync and waits[i].suspends {
+            c.module = col.fns[i].module
+            err(
+                c,
+                col.fns[i].start,
+                col.fns[i].end,
+                "sync function may suspend",
+                contract_help(p, reasons, i)
+            )
+        }
+    }
+}
+
+# The passes over bodies checked without a diagnostic, and what the
+# finished program is refused for, as the checker reports it. None once
+# something is refused.
+fn finished(c: mut C, h: Bodies, t: mut Types, col: Collected, first: int) -> Finished? {
+    mut p = build(c, h, t, col.fns, first)?
+    if not specialized(c, p, t, col.fns, first) {
+        return none
+    }
+    lifted = par_lifted(c, p, t)
+    if refuse(c, lifted) {
+        return none
+    }
+    if refuse(c, defunctionalized(p, t)) {
+        return none
+    }
+    unshared(p)
+    reasons = lowering(c, p)
+    (blocks, _) = linear_refusals(p, t)
+    held = analyzed(c, p, t)
+    refused = [borrow_refusals(p, held), region_refusals(p, t, held, reasons), blocks].flatten()
+    last_refusals(c, p, col, first, reasons, refused)
+    if c.diags.count() > 0 then none else Finished(program: p, reasons: reasons)
+}
+
+# The checks of every function's signature once the bodies are known: an
+# inferred error set that is empty, and `main`'s.
+fn whole_checks(c: mut C, h: Bodies, col: Collected, main: int, help: str) {
+    for i in 0..col.fns.count() {
+        f = col.fns[i]
+        sig = h.sigs[i]
+        if sig.infer and sig.fails and sig.errs.count() == 0 and (c.keys.count() > 0 or (c.fn_index.get(f.name) catch -1) == i) {
+            c.module = f.module
+            at = c.trees[f.module].nodes[f.fails]
+            err(c, at.start, at.end, "`{f.name}` never fails", help)
+        }
+    }
+    if main < 0 {
+        return
+    }
+    f = col.fns[main]
+    c.module = f.module
+    sig = h.sigs[main]
+    if sig.params.count() > 0 {
+        err(
+            c, f.start, f.end, "`main` takes no parameters",
+            "read command-line arguments with `import std.process`, then `args = process.args()?` in `fn main() fails process.ArgError`"
+        )
+    } else if sig.ret != t_unit() {
+        err(
+            c, f.start, f.end, "`main` must not return a value",
+            if sig.fails then "`main` can fail but has no value: `fn main() fails E`" else "remove `-> …` from `fn main()`"
+        )
+    }
+}
+
+# One file's program, its `C` with the diagnostics, in the order the
+# checker reports them. A file without `main` is checked as a library.
+export fn file_program(
+    source: str,
+    parsed: Parsed,
+    c0: C,
+    col: Collected,
+    t: mut Types
+) -> (C, Finished?) {
+    (h, checked_c) = check_bodies(source, parsed.p, c0, col, t, col.fns.map(_ => ""))
+    mut c = checked_c
+    main = c0.fn_index.get("main") catch -1
+    c.fn_index = c0.fn_index
+    whole_checks(c, h, col, main, "remove the `fails` contract")
+    whole(c, h, t, col, main)
+}
+
+fn whole(c: mut C, h: Bodies, t: mut Types, col: Collected, main: int) -> (C, Finished?) {
+    check_route_tables(c, h, t)
+    if c.diags.count() > 0 {
+        sorted_diags(c)
+        return (c, none)
+    }
+    made = finished(c, h, t, col, main.max(0))
+    (c, made)
+}
+
+# module_check.rs's `module_keys`: each module's path in the project, in
+# hexadecimal.
+fn module_keys(g: LoadedGraph) -> [str] = g.modules.map(m => hex(inside_key(g.root, m.path)))
+
+fn inside_key(root: str, path: str) -> str {
+    under = if root == "/" then "/" else "{root}/"
+    if path.starts_with(under) then "./{path[under.byte_count()..]}" else path
+}
+
+fn hex(s: str) -> str {
+    digits = "0123456789abcdef"
+    mut out: [str] = []
+    for i in 0..s.byte_count() {
+        b = s.byte_at(i).to(int)
+        out.push(digits[b // 16..b // 16 + 1])
+        out.push(digits[b % 16..b % 16 + 1])
+    }
+    out.join("")
+}
+
+# The same for a graph, whose entry may be a library.
+export fn graph_program(
+    g: LoadedGraph,
+    c0: C,
+    col: Collected,
+    t: mut Types,
+    scopes: Scopes
+) -> (C, Finished?) {
+    (h, checked_c) = check_graph_bodies(c0, col, t, scopes, col.fns.map(_ => ""))
+    mut c = checked_c
+    mut main = -1
+    for i in 0..col.fns.count() {
+        if main < 0 and col.fns[i].module == 0 and col.fns[i].name == "main" {
+            main = i
+        }
+    }
+    c.keys = module_keys(g)
+    c.main = main
+    whole_checks(c, h, col, main, "remove the `!`")
+    whole(c, h, t, col, main)
+}
+
+# The diagnostics found before the passes, by module and start.
+fn sorted_diags(c: mut C) {
+    order = c.diags.enumerate().sort_by(x => (c.diag_modules[x.0], x.1.start, x.0))
+    modules = c.diag_modules
+    c.diags = order.map(x => x.1)
+    c.diag_modules = order.map(x => modules[x.0])
+}

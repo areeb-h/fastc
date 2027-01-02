@@ -5,7 +5,7 @@
 import check.types.{Types}
 import check.state.{C}
 import check.hir.{HK, builtin}
-import check.generic.{Program, visited}
+import check.generic.{Program, visited, declared_name}
 import check.effects.{Waits, nobody}
 
 # Why each function suspends: -1 it sleeps itself, otherwise the function
@@ -104,7 +104,7 @@ export fn chain(reasons: [int], f: int) -> [int] {
 
 # The help for `sync` function `f`, which may suspend.
 export fn contract_help(p: Program, reasons: [int], f: int) -> str {
-    names = chain(reasons, f).map(i => "`{p.fns[i].name}`")
+    names = chain(reasons, f).map(i => "`{declared_name(p.fns[i].name)}`")
     if names.count() > 1 {
         return "{names.join(" calls ")}, which suspends; remove `sync`, or don't sleep here"
     }

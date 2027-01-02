@@ -1,0 +1,126 @@
+# The C generator, written in Fastc (ADR 0097, self-hosting step 3): what
+# crates/emit_c/src/lib.rs's `Gen` holds while a finished program becomes
+# C, and the C names of its types (hir/declared.rs's `c`).
+
+import check.types.{Types, TK, intern, kids}
+import check.state.{C}
+import check.generic.{Program}
+import check.clauses.{Bytes, layout_of}
+import check.suspension.{never}
+
+# A program being written as C. `types_c` and `cases_c` are the C names of
+# its types and their variants, `opaque`, `layouts`, `shown` and `handles`
+# what the checker knows of them, and `entries` the function value types
+# whose values hold their entry (emit/dispatch.fc). `found` numbers the
+# unnamed types (`T?`, error unions, results, tuples) in `list` by first
+# use; `statics` is the C of descriptors and helpers, `descs` the
+# descriptors written there, and `zeros` each type's zero value.
+export type G(
+    p: Program,
+    t: Types,
+    types_c: [str],
+    cases_c: [[str]],
+    opaque: [bool],
+    layouts: [Bytes?],
+    shown: [bool],
+    handles: [str],
+    entries: {int: [int]},
+    found: {int: int} = {},
+    list: [int] = [],
+    statics: [str] = [],
+    descs: {int: str} = {},
+    zeros: {int: str} = {}
+)
+
+# The C names of each type and its variants: a name alone in one file,
+# with its module's key in a graph (`keys`), numbered for a copy of a
+# generic type and for a function type's.
+fn names(c: C, p: Program, keys: [str]) -> ([str], [[str]]) {
+    mut types: [str] = []
+    mut cases: [[str]] = []
+    mut functions = 0
+    for id in 0..p.types.count() {
+        h = p.types[id]
+        from = p.made[id].from
+        if p.made[id].function {
+            nm = "fcfn{functions}"
+            functions += 1
+            types.push(nm)
+            cases.push(h.variants.enumerate()
+                    .map(v => if p.made[id].unused then "{nm}_unused" else "{nm}_v{v.0}"))
+        } else if from >= 0 {
+            nm = "{types[from]}__t{id}"
+            types.push(nm)
+            cases.push(cases[from].map(v => "{nm}_{v}"))
+        } else if id == 0 or keys.count() == 0 {
+            types.push(h.name)
+            cases.push(h.variants.map(v => v.name))
+        } else {
+            nm = "FCModuleType{keys[c.type_modules[id]]}_{h.name}"
+            types.push(nm)
+            cases.push(h.variants.enumerate().map(v => "FCModuleVariant{nm}_{v.0}_{v.1.name}"))
+        }
+    }
+    (types, cases)
+}
+
+# dispatch.rs's `entry_types`: a type whose dispatch or an entry is lowered
+# as a stackless frame keeps its `switch`.
+fn entry_types(p: Program, reasons: [int]) -> {int: [int]} {
+    mut out: {int: [int]} = {}
+    for id in 0..p.made.count() {
+        m = p.made[id]
+        if m.dispatch >= 0 and [[m.dispatch], m.entries].flatten().all(f => reasons[f] == never()) {
+            out[id] = m.entries
+        }
+    }
+    out
+}
+
+# What type `id`, or the generic type it is a copy of, is declared as.
+fn declared(p: Program, of: [bool], id: int) -> bool {
+    from = if p.made[id].from >= 0 then p.made[id].from else id
+    from < of.count() and of[from]
+}
+
+# hir.rs's `error_of`, whose type `new_g` made sure is there.
+export fn error_of(t: Types, errs: [int]) -> int = if errs.count() == 1 then errs[0] else made(
+    t, KErrs, errs
+)
+
+# The type `kind` of `parts`, which is there already.
+export fn made(t: Types, kind: TK, parts: [int]) -> int {
+    mut known = t
+    intern(known, kind, 0, parts)
+}
+
+# A generator for the finished program `p` of `c`, whose functions suspend
+# as `reasons` says and whose modules' keys are `keys`.
+export fn new_g(c: C, p: Program, types: Types, reasons: [int], keys: [str]) -> G {
+    mut t = types
+    # Every type the C names: a function that can fail returns a result.
+    for f in p.fns {
+        if f.fails {
+            intern(t, KFail, 0, [[f.ret], f.errs].flatten())
+        }
+    }
+    for id in 0..t.nodes.count() {
+        if t.nodes[id].kind == KFail and t.nodes[id].count != 2 {
+            errs = kids(t, id)[1..]
+            intern(t, KErrs, 0, errs)
+        }
+    }
+    (types_c, cases_c) = names(c, p, keys)
+    ids = p.types.enumerate().map(x => x.0)
+    G(
+        p: p,
+        t: t,
+        types_c: types_c,
+        cases_c: cases_c,
+        opaque: ids.map(id => p.made[id].function or declared(p, c.type_opaque, id)),
+        layouts: ids.map(id => layout_of(c, t, id, 0)),
+        shown: ids.map(id => declared(p, c.type_shown, id)),
+        handles: c.handles.enumerate().map(h => "FCHandle{h.0}_{h.1.name}"),
+        entries: entry_types(p, reasons)
+    )
+}

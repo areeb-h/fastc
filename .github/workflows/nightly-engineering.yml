@@ -45,7 +45,7 @@ jobs:
           rustup override set 1.97.0
           sudo apt-get update
           sudo apt-get install -y build-essential clang libsqlite3-dev
-      - name: C1 and nine self-host parity checks
+      - name: C1 and ten self-host parity checks
         run: bash scripts/parallel-selfhost-baseline.sh
       - name: Upload baseline evidence
         if: always()

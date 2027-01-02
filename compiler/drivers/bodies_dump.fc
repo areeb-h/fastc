@@ -28,14 +28,14 @@ import syntax.loader.{Parsed, StdSource, LoadedGraph, parse_module}
 import syntax.modules.{std_path}
 import check.types.{Types, dump}
 import check.state.{C, Collected, FnDef, err}
-import check.slice.{Names, file_skip, names_of, fn_skip, is_plain, inferred, load_graph, graph_skip, std_sources}
+import check.slice.{file_skip, names_of, load_graph, graph_skip, std_sources}
 import check.route_clash.{check_route_tables}
 import check.generic.{Fun, Program, build, program_of, unshared, visited}
 import check.specialize.{is_generic, specialized}
 import check.par_lift.{par_lifted}
 import check.defunc.{defunctionalized}
 import check.captures.{Refusal}
-import check.effects.{builtin_effects, effects_of, execution_effects, function_effects, handler_refusal, handler_violations}
+import check.effects.{builtin_effects, effects_of, execution_effects, function_effects}
 import check.suspension.{contract_help, lowering, never, seeds}
 import check.linear.{BlockFacts, linear_refusals}
 import check.ownership.{Facts, analyzed, borrow_refusals, facts_text}
@@ -44,6 +44,8 @@ import check.hir_text.{fn_text}
 import check.graph.{Scopes, collected, collected_graph}
 import check.bodies.{check_bodies, check_graph_bodies, checked}
 import check.hir.{Bodies}
+import check.program.{last_refusals, refuse}
+import drivers.skips.{file_skips, graph_skips}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
 
@@ -134,43 +136,6 @@ fn copies(c: mut C, h: Bodies, t: mut Types, col: Collected, first: int, out: mu
     }
 }
 
-# What the finished program is refused for, as the checker reports it.
-fn last_refusals(
-    c: mut C,
-    p: Program,
-    col: Collected,
-    first: int,
-    reasons: [int],
-    refusals: [Refusal]
-) {
-    handlers = handler_violations(p)
-    if handlers.count() > 0 {
-        for (nm, why) in handlers {
-            f = col.fns.find(d => d.name == nm) catch col.fns[first]
-            (message, help) = handler_refusal(nm, why)
-            c.module = f.module
-            err(c, f.start, f.end, message, help)
-        }
-        return
-    }
-    if refuse(c, refusals) {
-        return
-    }
-    waits = execution_effects(p, seeds(reasons))
-    for i in 0..col.fns.count() {
-        if col.fns[i].sync and waits[i].suspends {
-            c.module = col.fns[i].module
-            err(
-                c,
-                col.fns[i].start,
-                col.fns[i].end,
-                "sync function may suspend",
-                contract_help(p, reasons, i)
-            )
-        }
-    }
-}
-
 fn flags(on: [bool]) -> str {
     letters = ["a", "f", "o", "u", "c", "s", "b"]
     on.enumerate().filter(x => x.1).map(x => letters[x.0]).join("")
@@ -248,54 +213,10 @@ fn facts(
     }
 }
 
-# Reports what a pass refused: whether it refused anything.
-fn refuse(c: mut C, refused: [Refusal]) -> bool {
-    for r in refused {
-        c.module = r.site.module
-        err(c, r.site.start, r.site.end, r.message, r.help)
-    }
-    refused.count() > 0
-}
-
 fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     (c, col, t0) = collected(source, parsed.p, parsed.root)
     mut t = t0
-    all_names = col.fns.map(f => f.name)
-    # A name several functions share is plain when each of them is.
-    mut not_plain: [str] = []
-    for f in col.fns {
-        if not is_plain(parsed.p, f.body) {
-            not_plain.push(f.name)
-        }
-    }
-    # An inferred error set is the port's only when its function is
-    # checked: its name stops being plain while one of its functions is
-    # skipped, until nothing changes.
-    mut plain = all_names.filter(n => not not_plain.contains(n))
-    mut skipped: [str] = []
-    while true {
-        names = names_of(source, parsed, all_names, plain)
-        skipped = col.fns.map(f => fn_skip(
-            source,
-            parsed.p,
-            names,
-            f.params,
-            f.ret,
-            f.fails,
-            f.body
-        ))
-        mut unknown: [str] = []
-        for i in 0..col.fns.count() {
-            if inferred(parsed.p, col.fns[i].fails) and skipped[i] != "" {
-                unknown.push(col.fns[i].name)
-            }
-        }
-        kept = plain.filter(n => not unknown.contains(n))
-        if kept.count() == plain.count() {
-            break
-        }
-        plain = kept
-    }
+    skipped = file_skips(source, parsed, col)
     (h, after) = check_bodies(source, parsed.p, c, col, t, skipped)
     mut last = after
     mut next = 0
@@ -381,14 +302,6 @@ fn graph_diags(
     }
 }
 
-fn keys[V](m: {str: V}) -> [str] {
-    mut out: [str] = []
-    for (k, _) in m {
-        out.push(k)
-    }
-    out
-}
-
 fn graph_bodies(g: LoadedGraph, out: mut [str]) {
     parsed = g.modules.map(m => parse_module(m.source))
     why = graph_skip(g.modules.map(m => m.source), parsed)
@@ -406,61 +319,7 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
         graph_diags(col, col.diags, col.diag_modules, col.diags.count(), [], out)
         return
     }
-    all_names = col.fns.map(f => f.name)
-    mut fn_fields: [str] = []
-    for i in 0..g.modules.count() {
-        fn_fields.append(names_of(g.modules[i].source, parsed[i], [], []).fn_fields)
-    }
-    # Each module's functions, constructors and aliases.
-    mut base: [Names] = []
-    for m in 0..g.modules.count() {
-        mut ctors: [str] = []
-        for (nm, id) in scopes.types[m] {
-            h = col.types[id]
-            if h.sum {
-                ctors.append(h.variants.map(v => v.name))
-            }
-            ctors.push(nm)
-        }
-        base.push(Names(
-            fns: keys(scopes.fns[m]),
-            ctors: ctors,
-            plain: [],
-            fn_fields: fn_fields,
-            methods: all_names,
-            aliases: keys(scopes.qualified[m])
-        ))
-    }
-    # As for one file: a function with an inferred error set that is
-    # skipped takes its name out of `plain`, here in every module.
-    mut plain = all_names
-    mut skipped: [str] = []
-    while true {
-        skipped = []
-        for f in col.fns {
-            names = base[f.module] with (plain: with_aliases(col, scopes.fns[f.module], plain))
-            skipped.push(fn_skip(
-                g.modules[f.module].source,
-                parsed[f.module].p,
-                names,
-                f.params,
-                f.ret,
-                f.fails,
-                f.body
-            ))
-        }
-        mut unknown: [str] = []
-        for i in 0..col.fns.count() {
-            if inferred(parsed[col.fns[i].module].p, col.fns[i].fails) and skipped[i] != "" {
-                unknown.push(col.fns[i].name)
-            }
-        }
-        kept = plain.filter(n => not unknown.contains(n))
-        if kept.count() == plain.count() {
-            break
-        }
-        plain = kept
-    }
+    skipped = graph_skips(g, parsed, col, scopes)
     (h, after) = check_graph_bodies(c, col, t, scopes, skipped)
     mut last = after
     check_route_tables(last, h, t)
@@ -478,17 +337,6 @@ fn graph_bodies(g: LoadedGraph, out: mut [str]) {
         copies(last, h, t, col, 0, out)
     }
     graph_diags(col, last.diags, last.diag_modules, col.diags.count(), skipped, out)
-}
-
-# `plain`, and the names module functions in it are imported under.
-fn with_aliases(col: Collected, fns: {str: int}, plain: [str]) -> [str] {
-    mut out = plain
-    for (nm, i) in fns {
-        if col.fns[i].name != nm and plain.contains(col.fns[i].name) {
-            out.push(nm)
-        }
-    }
-    out
 }
 
 fn main() {

@@ -179,11 +179,12 @@ fn add_sum(p: mut Program, t: mut Types, f: FnType) {
         }
         cases.push(Case(name: nm, fields: fields))
     }
-    if cases.count() == 0 {
+    unused = cases.count() == 0
+    if unused {
         cases.push(Case(name: nm, fields: []))
     }
     p.types.push(HType(name: nm, sum: true, variants: cases, drop: true, template: false))
-    p.made.push(Made(from: -1, args: [], secret: secret, function: true))
+    p.made.push(Made(from: -1, args: [], secret: secret, function: true, unused: unused))
     t.names.push(nm)
     t.drops.push(true)
 }

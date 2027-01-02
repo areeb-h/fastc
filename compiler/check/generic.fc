@@ -46,14 +46,16 @@ export type Fun(
 # What a copy of a type is made from: the generic type and its arguments,
 # and whether it holds a secret (hir.rs's `HType`). `function` is one made
 # for a function type, a case for each function that becomes one; when it
-# has `entries`, a function runs each case, and `dispatch` runs any.
+# has `entries`, a function runs each case, and `dispatch` runs any;
+# `unused` is one no function becomes, whose one case is never made.
 export type Made(
     from: int,
     args: [int],
     secret: bool,
     function: bool = false,
     dispatch: int = -1,
-    entries: [int] = []
+    entries: [int] = [],
+    unused: bool = false
 )
 
 # The program being built. `ids` numbers the copies by what they copy;
@@ -593,6 +595,17 @@ fn refuse_large_copies(c: mut C, p: Program, t: Types, start: int, end: int) -> 
 # `refused` the generic type that needed too many, or -1.
 type Concrete(known: {int: int}, ids: {str: int}, pending: [int], left: int, refused: int)
 
+# A function's name as declared, without the module's key `program_of`
+# puts before it (effects.rs's `declared_name`).
+export fn declared_name(nm: str) -> str {
+    if not nm.starts_with("fcmod_") {
+        return nm
+    }
+    rest = nm[6..]
+    cut = rest.find("_") catch -1
+    if cut < 0 then nm else rest[cut + 1..]
+}
+
 export fn is_secret(p: Program, t: Types, id: int) -> bool = match kind(t, id) {
     KRecord | KSum => p.made[t.nodes[id].a].secret or kids(t, id).any(x => is_secret(p, t, x))
     KOpt | KErrs | KTuple | KFail => kids(t, id).any(x => is_secret(p, t, x))
@@ -706,13 +719,14 @@ fn concrete_types(p: mut Program, t: mut Types) -> int {
 }
 
 # The checked functions `fns` of `h`, one for each signature, as a
-# program: named for it, a later one of an overload group with its number.
+# program: named for it, in a graph to compile after its module's key, a
+# later one of an overload group with its number.
 export fn program_of(c: C, h: Bodies, fns: [FnDef]) -> Program {
     mut out: [Fun] = []
     for i in 0..fns.count() {
         sig = h.sigs[i]
         out.push(Fun(
-            name: fns[i].name,
+            name: if c.keys.count() > 0 and i != c.main then "fcmod_{c.keys[fns[i].module]}_{fns[i].name}" else fns[i].name,
             f: h.fns[i],
             ret: sig.ret,
             fails: sig.fails,

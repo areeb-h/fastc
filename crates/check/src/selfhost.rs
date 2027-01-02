@@ -166,6 +166,13 @@ pub fn graph_declarations(graph: &fastc_syntax::module_loader::LoadedGraph) -> S
     out
 }
 
+/// The program `check` hands to the C generator, or its diagnostics, for
+/// the generator's parity dump (ADR 0097): with `main` required, as
+/// `fastc build` checks it, or not, for a library file.
+pub fn program(prog: &ast::Program, file: &SourceFile, require_main: bool) -> Result<HProgram, Vec<Diagnostic>> {
+    check_source(prog, file, require_main)
+}
+
 /// SH4b: each function's locals and typed body, then the diagnostics of
 /// collecting and checking the bodies (the last round's), in the order the
 /// checker reports them. A function with a reason in `skipped` (a

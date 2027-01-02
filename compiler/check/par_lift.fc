@@ -8,7 +8,7 @@
 import check.types.{TK, Types, kid, kids, kind, name, needs_drop, t_error}
 import check.state.{C}
 import check.hir.{Bodies, HK, HN, builtin_names, fn_ret}
-import check.generic.{Program, is_expr, is_stmt, values, visited}
+import check.generic.{Program, is_expr, is_stmt, values, visited, declared_name}
 import check.specialize.{bind, body_of, free_prefix, is_generic, lifted_fn, made_node, reads_of, with_kids}
 import check.captures.{Refusal, Site, captures_refused, par_captured_too_much}
 
@@ -303,7 +303,7 @@ fn value_unsafe(k: Checking, f: int, id: int, literal: [int]) -> Unsafe? {
         XStr => counted("a string")
         XArray => counted("an array literal")
         XMap => counted("a map")
-        XCall => counted("calling `{p.fns[n.a].name}`, which gives {name(t, n.ty)}")
+        XCall => counted("calling `{declared_name(p.fns[n.a].name)}`, which gives {name(t, n.ty)}")
         _ => counted("a value of type {name(t, n.ty)}")
     }
 }
@@ -311,7 +311,7 @@ fn value_unsafe(k: Checking, f: int, id: int, literal: [int]) -> Unsafe? {
 # What function `f` itself does that a worker can't.
 fn own_unsafe(k: Checking, f: int, root: bool) -> Unsafe? {
     (p, t, fun) = (k.p, k.t, k.p.fns[f])
-    whose = if root then "the worker" else "`{fun.name}`"
+    whose = if root then "the worker" else "`{declared_name(fun.name)}`"
     if not plain(t, fun.ret) {
         return counted("{whose}'s result, {name(t, fun.ret)},")
     }
@@ -432,7 +432,7 @@ export fn par_lifted(c: C, p: mut Program, t: Types) -> [Refusal] {
     )
     for r in l.roots {
         if let u = unsafe_in(k, r.func, true) {
-            chain = u.chain.map(f => "`{p.fns[f].name}`").join(" and ")
+            chain = u.chain.map(f => "`{declared_name(p.fns[f].name)}`").join(" and ")
             through = if chain == "" then "" else ", through {chain}"
             refused.push(Refusal(
                 site: r.site,

@@ -52,7 +52,7 @@ run() {
 for cc in gcc clang; do
     run "resumable-$cc" env "CC=$cc" cargo test -p fastc --test resumable
 done
-for component in lexer parser diag fmt modules symbols loader decls bodies; do
+for component in lexer parser diag fmt modules symbols loader decls bodies emit; do
     run "selfhost-$component" bash "scripts/self-host-$component.sh"
 done
 

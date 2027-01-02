@@ -1,0 +1,199 @@
+# The C text of types and of what is done to their values, as
+# crates/emit_c/src/c.rs writes it.
+
+import check.types.{TK, dec_of, fixed_names, kid, kind, name, needs_drop}
+import check.generic.{Fun, is_secret}
+import emit.state.{G, error_of, made}
+
+# The C name of an unnamed type, `opt0`, `errs1`, `res2` or `tup3`,
+# numbered by its first use (anon.rs).
+export fn anon(g: mut G, ty: int) -> str {
+    mut i = g.found.get(ty) catch -1
+    if i < 0 {
+        i = g.list.count()
+        g.list.push(ty)
+        g.found[ty] = i
+    }
+    match kind(g.t, ty) {
+        KOpt => "opt{i}"
+        KErrs => "errs{i}"
+        KTuple => "tup{i}"
+        _ => "res{i}"
+    }
+}
+
+fn named(g: G, ty: int) -> str = g.types_c[g.t.nodes[ty].a]
+
+# What the names of a record's, sum's, optional's, error union's or
+# tuple's helpers start with.
+export fn stem(g: mut G, ty: int) -> str = match kind(g.t, ty) {
+    KRecord | KSum => named(g, ty)
+    _ => anon(g, ty)
+}
+
+fn fixed_c(i: int) -> str = [
+    "int8_t", "int16_t", "int32_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t"
+][i]
+
+export fn ctype(g: mut G, ty: int) -> str = match kind(g.t, ty) {
+    KInt => "int64_t"
+    KFixed => fixed_c(g.t.nodes[ty].a)
+    KFloat => "double"
+    KDecimal => if dec_of(g.t, ty).digits > 18 then "fc_dec" else "int64_t"
+    KBool => "bool"
+    KStr => "FcStr *"
+    KArray => "FcArr *"
+    KMap => "FcMap *"
+    KHandle => "FcHandle *"
+    KBlock => "FcBlock"
+    KRecord | KSum => "{named(g, ty)}_t"
+    KOpt | KErrs | KFail | KTuple => "{anon(g, ty)}_t"
+    KUnit => "void"
+    KError | KFn | KParam => "no C type"
+}
+
+# Whether `ty` is a `T?` stored as T's pointer alone, NULL for none (ADR
+# 0080, L4).
+export fn niche(
+    g: G,
+    ty: int
+) -> bool = kind(g.t, ty) == KOpt and match kind(g.t, kid(g.t, ty, 0)) {
+    KStr | KArray | KMap => true
+    _ => false
+}
+
+export fn secret(g: G, ty: int) -> bool = is_secret(g.p, g.t, ty)
+
+export fn release(g: mut G, ty: int, c: str) -> str = match kind(g.t, ty) {
+    KStr => "fc_str_release({c});"
+    KArray => "fc_arr_release({c});"
+    KMap => "fc_map_release({c});"
+    KHandle => "fc_handle_release({c});"
+    _ => {
+        n = stem(g, ty)
+        if secret(g, ty) then "{n}_rel({c}); fc_wipe(&({c}), sizeof({c}));" else "{n}_rel({c});"
+    }
+}
+
+export fn retain(g: mut G, ty: int, c: str) -> str = match kind(g.t, ty) {
+    KStr => "fc_str_retain({c})"
+    KArray => "fc_arr_retain({c})"
+    KMap => "fc_map_retain({c})"
+    KHandle => "fc_handle_retain({c})"
+    _ => "{stem(g, ty)}_ret({c})"
+}
+
+# A record field's C name. The suffix keeps clear of C keywords and macros.
+export fn field_c(nm: str) -> str = "{nm}_"
+
+# The member path of field `f` of variant `tag` of type `id`: `r_` in a
+# record, `u.Circle_v.r_` in a sum.
+export fn field_path(
+    g: G,
+    id: int,
+    tag: int,
+    f: str
+) -> str = if g.p.types[id].sum then "u.{g.cases_c[id][tag]}_v.{field_c(f)}" else field_c(f)
+
+# Whether byte `b` is written as it is in a C string: a letter, a digit or
+# one of a conservative set of marks.
+fn plain_byte(b: byte) -> bool = b >= ' ' and b <= '~' and b != '"' and b != '\\' and b != '?'
+
+# A C string literal. `FC_LOC` stands for a source location in a generated
+# line, so the text never holds it: its `L` is escaped, as is anything
+# `plain_byte` refuses.
+export fn c_str(s: str) -> str {
+    mut out = ["\""]
+    mut from = 0
+    for i in 0..s.byte_count() {
+        b = s.byte_at(i)
+        token = b == 'L' and i >= 3 and s.byte_at(i - 1) == '_' and s.byte_at(i - 2) == 'C' and s.byte_at(i - 3) == 'F'
+        if not token and plain_byte(b) {
+            continue
+        }
+        if i > from {
+            out.push(s[from..i])
+        }
+        n = b.to(int)
+        out.push("\\{n // 64}{n // 8 % 8}{n % 8}")
+        from = i + 1
+    }
+    if from < s.byte_count() {
+        out.push(s[from..])
+    }
+    out.push("\"")
+    out.join("")
+}
+
+# A function's C name, numbered for a copy specialized for the functions
+# it is given. Nothing calls one without a name.
+export fn fn_name(g: G, i: int) -> str {
+    f = g.p.fns[i]
+    nm = if f.name == "" then "fcgeneric_unused{i}" else f.name
+    if f.instance == 0 then "{nm}_fn" else "{nm}_fn{f.instance}"
+}
+
+# The names an `assert` binds have a `.`, which C doesn't take.
+export fn local_name(f: Fun, l: int) -> str = "{f.f.locals[l].name.replace(".", "_")}_{l}"
+
+# Function `i`'s C signature, under the name `nm`. A parameter of type
+# nothing, in a generic copy taking unit for `T`, has no value to pass; a
+# `mut` one is the caller's variable (ADR 0073).
+export fn signature_named(g: mut G, i: int, nm: str) -> str {
+    f = g.p.fns[i]
+    mut params: [str] = []
+    for l in f.f.params {
+        v = f.f.locals[l]
+        if kind(g.t, v.ty) != KUnit {
+            star = if v.by_ref then " *" else ""
+            params.push("{ctype(g, v.ty)}{star} {local_name(f, l)}")
+        }
+    }
+    ret = if f.fails then made(g.t, KFail, [[f.ret], f.errs].flatten()) else f.ret
+    "{ctype(g, ret)} {nm}({if params.count() == 0 then "void" else params.join(", ")})"
+}
+
+export fn signature(g: mut G, i: int) -> str {
+    nm = fn_name(g, i)
+    signature_named(g, i, nm)
+}
+
+# The address of `ty`'s runtime descriptor, written to `statics` at the
+# first use of an array's, a map's or a decimal's.
+export fn desc(g: mut G, ty: int) -> str {
+    match kind(g.t, ty) {
+        KInt => "&fc_t_int"
+        KFixed => "&fc_t_{fixed_names()[g.t.nodes[ty].a]}"
+        KFloat => "&fc_t_float"
+        KBool => "&fc_t_bool"
+        KStr => "&fc_t_str"
+        KRecord | KSum => "&{named(g, ty)}_ty"
+        KHandle => "&{g.handles[g.t.nodes[ty].a]}_ty"
+        KOpt | KErrs | KTuple => "&{anon(g, ty)}_ty"
+        _ => written_desc(g, ty)
+    }
+}
+
+fn written_desc(g: mut G, ty: int) -> str {
+    if let known = g.descs.get(ty) {
+        return known
+    }
+    shape = match kind(g.t, ty) {
+        KMap => {
+            k = desc(g, kid(g.t, ty, 0))
+            ".kind = FC_T_MAP, .key = {k}, .elem = {desc(g, kid(g.t, ty, 1))}"
+        }
+        KArray => ".kind = FC_T_ARR, .elem = {desc(g, kid(g.t, ty, 0))}"
+        _ => ".kind = FC_T_DEC, .size = sizeof({ctype(g, ty)}), .scale = {dec_of(g.t, ty).scale}"
+    }
+    nm = "ty{g.descs.count()}"
+    g.statics.push("static const FcType {nm} = {{ {shape}, .drop = {needs_drop(g.t, ty)} }}; /* {name(g.t, ty)} */\n")
+    g.descs[ty] = "&{nm}"
+    "&{nm}"
+}
+
+# The type of the error a failure of type `ty` holds.
+export fn fail_error(g: G, ty: int) -> int {
+    n = g.t.nodes[ty]
+    error_of(g.t, g.t.kids[n.first + 1..n.first + n.count])
+}

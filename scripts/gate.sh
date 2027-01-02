@@ -78,7 +78,7 @@ logs=$(mktemp -d target/gate/run.XXXXXXXX)
 start=$SECONDS
 # One outcome per stage, including optional stages that are skipped.
 # Final accounting below refuses a stale count or missing outcome.
-total=25
+total=26
 if (( ${#only[@]} )); then total=${#only[@]}; fi
 done_count=0
 passed=0
@@ -301,6 +301,7 @@ stage self_host_symbols "Self-hosted symbols / same resolution as Rust" bash scr
 stage self_host_loader "Self-hosted module loader / same graphs and errors as Rust" bash scripts/self-host-loader.sh
 stage self_host_decls "Self-hosted declarations / same types and signatures as Rust" bash scripts/self-host-decls.sh
 stage self_host_bodies "Self-hosted bodies / same typed bodies as Rust" bash scripts/self-host-bodies.sh
+stage self_host_emit "Self-hosted C generator / same C types as Rust" bash scripts/self-host-emit.sh
 stage growth "Collection latency / n vs 4n" env CC=gcc FASTC=target/release/fastc bash scripts/growth.sh
 # Statistical: an inconclusive verdict on a noisy machine doesn't fail.
 if (( ${#only[@]} )) || command -v oha >/dev/null 2>&1 && command -v taskset >/dev/null 2>&1; then

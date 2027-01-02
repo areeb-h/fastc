@@ -2272,6 +2272,31 @@ can be moved and which arrays reused (O2, O3, O4); `chains.fc` and
   a local that can't be assigned, two copies' refusals of one place,
   which are reported once anyway, or a limit no program here reaches.
 
+### 42. The C generator, first step: types
+
+ADR 0112's R2 begins: `compiler/emit/` ports `crates/emit_c`, a part at a
+time, and writes the same bytes. This step is what a program's C starts
+with: the C names, struct definitions, descriptors, helpers (release,
+retain, equality, order, zero values, layout codecs) and prototypes.
+
+- `check/program.fc` runs the whole checker port in `check`'s order and
+  gives the finished program. It adds what only a program to compile
+  needs: `main`'s signature, "never fails", and each module's key in its
+  functions' names.
+- The Rust side of `self-host-emit.sh` is the real checker's program
+  (`check`, `check_modules`), not a dump's copy of its passes. A refused
+  program's diagnostics are compared too, but for one refused twice, for
+  two copies of a function, which the port says once.
+- Unnamed types (`opt0`, `tup3`) are numbered by first use, as in Rust, so
+  the order of every step shows in the text. The function bodies aren't
+  written yet; the dump names each local's type in their place.
+- Parity: `self-host-emit.sh`, 1,633 files (171 skipped, 356 refused),
+  identical. The corpus gained `tests/self-host/emit/types.fc`.
+- Mutations: 52 in the port. Those that survive change nothing: a
+  specialized copy is never numbered 1, a type that isn't counted has no
+  counted part, a float's width isn't read, and only a local's name, not
+  a parameter's, holds a `.`.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

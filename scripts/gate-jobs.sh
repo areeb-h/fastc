@@ -9,7 +9,7 @@ jobs=(
     'base|clippy runtime sanitizers compiler production api hygiene benchmarks growth_work resources format'
     'gcc|gcc'
     'clang|clang'
-    'ports|self_host self_host_parser self_host_diag self_host_fmt self_host_modules self_host_symbols self_host_loader self_host_decls self_host_bodies'
+    'ports|self_host self_host_parser self_host_diag self_host_fmt self_host_modules self_host_symbols self_host_loader self_host_decls self_host_bodies self_host_emit'
     'tools|editor growth log_cost'
 )
 stages=$(printf '%s\n' "${jobs[@]#*|}" | tr ' ' '\n' | sort)

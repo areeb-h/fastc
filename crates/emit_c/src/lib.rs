@@ -60,6 +60,8 @@ pub mod ops;
 mod place;
 mod record;
 mod region;
+#[doc(hidden)]
+pub mod selfhost;
 mod stmt;
 mod string_match;
 mod text;

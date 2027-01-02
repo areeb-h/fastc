@@ -4,7 +4,7 @@
 
 import check.types.{TK, Types}
 import check.hir.{Bodies, HK, HN, builtin_names}
-import check.generic.{Program, visited}
+import check.generic.{Program, declared_name, visited}
 
 # What a statement or a body may do itself: the locals it reads, writes and
 # gives a first value, and whether it may allocate, fail, write output,
@@ -323,12 +323,12 @@ fn for_browser(nm: str) -> bool = nm.starts_with("ui__handler_") or nm.starts_wi
 # known is refused.
 export fn handler_violations(p: Program) -> [(str, str)] {
     mut out: [(str, str)] = []
-    if not p.fns.any(f => for_browser(f.name)) {
+    if not p.fns.any(f => for_browser(declared_name(f.name))) {
         return out
     }
     facts = function_effects(p)
     for i in 0..p.fns.count() {
-        nm = p.fns[i].name
+        nm = declared_name(p.fns[i].name)
         if not for_browser(nm) or out.any(o => o.0 == nm) {
             continue
         }

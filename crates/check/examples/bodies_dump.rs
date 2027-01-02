@@ -11,7 +11,7 @@
 //! from the tree alone by the rule `bodies_dump.fc` also follows.
 
 #[path = "shared/file_skip.rs"]
-mod file_skip;
+pub mod file_skip;
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -420,7 +420,7 @@ fn main() {
                 None => out.push_str("skip load\n"),
                 Some(g) => match file_skip::graph_skip(&g) {
                     Some(why) => out.push_str(&format!("skip {why}\n")),
-                    None => out.push_str(&graph(&g)),
+                    None => out.push_str(&fastc_check::selfhost::graph_bodies(&g, &graph_reasons(&g))),
                 },
             }
             continue;
@@ -429,27 +429,32 @@ fn main() {
             out.push_str(&format!("skip {why}\n"));
             continue;
         }
-        // An inferred error set is the port's only when its function is
-        // checked: its name stops being plain while one of its functions
-        // is skipped, until nothing changes.
-        let mut names = names(&prog);
-        names.methods.clone_from(&names.fns);
-        let skipped = loop {
-            let skipped: Vec<String> = prog.fns.iter().map(|f| reasons(f, &names)).collect();
-            let before = names.plain.len();
-            for (f, why) in prog.fns.iter().zip(&skipped) {
-                if inferred(f) && !why.is_empty() {
-                    names.plain.remove(&f.name);
-                }
-            }
-            if names.plain.len() == before {
-                break skipped;
-            }
-        };
+        let skipped = file_reasons(&prog);
         let file = SourceFile::new(path.clone(), src.clone());
         out.push_str(&fastc_check::selfhost::bodies(&prog, &file, &skipped));
     }
     print!("{out}");
+}
+
+/// Why each function of one file is skipped, or "".
+pub fn file_reasons(prog: &Program) -> Vec<String> {
+    // An inferred error set is the port's only when its function is
+    // checked: its name stops being plain while one of its functions
+    // is skipped, until nothing changes.
+    let mut names = names(prog);
+    names.methods.clone_from(&names.fns);
+    loop {
+        let skipped: Vec<String> = prog.fns.iter().map(|f| reasons(f, &names)).collect();
+        let before = names.plain.len();
+        for (f, why) in prog.fns.iter().zip(&skipped) {
+            if inferred(f) && !why.is_empty() {
+                names.plain.remove(&f.name);
+            }
+        }
+        if names.plain.len() == before {
+            return skipped;
+        }
+    }
 }
 
 /// The file's function names and constructor names: its types', their
@@ -497,18 +502,18 @@ fn add_type(t: &ast::TypeDecl, ctors: &mut HashSet<String>) {
     ctors.insert(t.name.clone());
 }
 
-/// A graph's functions as `graph_bodies` prints them, each skipped by the
+/// Why each function of a graph, in graph order, is skipped by the
 /// file rule with its module's names: the functions and types it
 /// declares or imports by name, the modules it imports whole, and, for
 /// method calls and function fields, every function and type of the
 /// graph. A graph whose symbols don't resolve skips nothing: it has no
 /// functions to print.
-fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
+pub fn graph_reasons(g: &fastc_syntax::module_loader::LoadedGraph) -> Vec<String> {
     use fastc_syntax::module_decl::DefinitionKind;
     use fastc_syntax::module_symbols::{resolve, Binding};
     let n = g.modules.iter().map(|m| m.program.fns.len()).sum::<usize>();
     let Ok(tables) = resolve(g) else {
-        return fastc_check::selfhost::graph_bodies(g, &vec![String::new(); n]);
+        return vec![String::new(); n];
     };
     let all: Vec<&ast::FnDecl> = g.modules.iter().flat_map(|m| m.program.fns.iter()).collect();
     let mut fn_fields = HashSet::new();
@@ -563,7 +568,7 @@ fn graph(g: &fastc_syntax::module_loader::LoadedGraph) -> String {
             }
         }
         if modules.iter().map(|m| m.plain.len()).sum::<usize>() == before {
-            return fastc_check::selfhost::graph_bodies(g, &skipped);
+            return skipped;
         }
     }
 }

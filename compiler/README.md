@@ -4,7 +4,7 @@ This package contains the Fastc-in-Fastc port of the compiler components, organi
 
 ## Layout
 
-- [`fastc.toml`](fastc.toml) — Package manifest (`fastc_compiler`) anchoring `syntax.*`, `check.*`, and `drivers.*` imports from `compiler/`.
+- [`fastc.toml`](fastc.toml) — Package manifest (`fastc_compiler`) anchoring `syntax.*`, `check.*`, `emit.*`, and `drivers.*` imports from `compiler/`.
 - `syntax/` — Lexer, parser, formatter, diagnostics, module paths, symbols, and loader (mirrors `crates/syntax`):
   - Lexing: `token.fc`, `lex_scan.fc`, `lex_sql.fc`, `lexer.fc`
   - Parsing: `ast.fc`, `parse_budget.fc`, `parse_type.fc`, `parse_pat.fc`, `parser.fc` (expression/statement core), `parse_extern.fc`, `parse_test.fc`, `parse_view.fc`, `parse_type_decl.fc`, `parse_decl.fc`
@@ -17,7 +17,9 @@ This package contains the Fastc-in-Fastc port of the compiler components, organi
   - Whole-program passes: `constant.fc`, `graph.fc`, `unread.fc`, `generic.fc`, `route_clash.fc`, `frame_graph.fc`
   - Passes over the built program, in order: `generic.fc` → `specialize.fc` → `par_lift.fc` → `defunc.fc`, with `captures.fc` (what a function value holds) and `hir_text.fc` (the text that equal functions share, and that the dumps print)
   - Checks of the finished program: `effects.fc` (what each function may do and wait for), `suspension.fc` (which can sleep, and `sync`), `linear.fc` (each `std.memory` block used up once), `ownership.fc` (who holds each value, and `borrow`) with `own_tree.fc`, `own_flow.fc` and `own_moves.fc`, `chains.fc` and `pipeline.fc` (pipelines that run as one loop), `region.fc` (what would outlive a region)
-- `drivers/` — Differential-testing CLI drivers (`*_dump.fc`, `parse_sexp.fc`, `io.fc`) invoked by `scripts/self-host-*.sh`.
+  - The whole of it, in order, for a caller that compiles: `program.fc`
+- `emit/` — The C generator (mirrors `crates/emit_c`), so far the C of types: `state.fc` (what it holds, and the C names of types) → `ctype.fc` (C types, names, signatures, literals, descriptors) → `dispatch.fc` (function values holding their entry) / `byte_order.fc` (layout records' bytes) → `types.fc` (definitions, descriptors and helpers) → `program.fc` (the program's text)
+- `drivers/` — Differential-testing CLI drivers (`*_dump.fc`, `parse_sexp.fc`, `io.fc`, and `skips.fc`, which says what they leave out) invoked by `scripts/self-host-*.sh`.
 - `bench/` — Standalone lexer and parser timing harnesses (`lex_bench.fc`, `parse_bench.fc`).
 
 ## Conventions

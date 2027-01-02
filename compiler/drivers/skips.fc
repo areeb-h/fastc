@@ -1,0 +1,127 @@
+# Why the self-hosting dumps skip a function (ADR 0097): the constructs
+# outside the port so far, by the rule crates/check/examples/bodies_dump.rs
+# follows too (`file_reasons` and `graph_reasons`).
+
+import syntax.loader.{Parsed, LoadedGraph}
+import check.state.{Collected}
+import check.graph.{Scopes}
+import check.slice.{Names, names_of, fn_skip, is_plain, inferred}
+
+# Why each function of one file is skipped, or "".
+export fn file_skips(source: str, parsed: Parsed, col: Collected) -> [str] {
+    all_names = col.fns.map(f => f.name)
+    # A name several functions share is plain when each of them is.
+    mut not_plain: [str] = []
+    for f in col.fns {
+        if not is_plain(parsed.p, f.body) {
+            not_plain.push(f.name)
+        }
+    }
+    # An inferred error set is the port's only when its function is
+    # checked: its name stops being plain while one of its functions is
+    # skipped, until nothing changes.
+    mut plain = all_names.filter(n => not not_plain.contains(n))
+    while true {
+        names = names_of(source, parsed, all_names, plain)
+        skipped = col.fns.map(f => fn_skip(
+            source,
+            parsed.p,
+            names,
+            f.params,
+            f.ret,
+            f.fails,
+            f.body
+        ))
+        mut unknown: [str] = []
+        for i in 0..col.fns.count() {
+            if inferred(parsed.p, col.fns[i].fails) and skipped[i] != "" {
+                unknown.push(col.fns[i].name)
+            }
+        }
+        kept = plain.filter(n => not unknown.contains(n))
+        if kept.count() == plain.count() {
+            return skipped
+        }
+        plain = kept
+    }
+    []
+}
+
+fn keys[V](m: {str: V}) -> [str] {
+    mut out: [str] = []
+    for (k, _) in m {
+        out.push(k)
+    }
+    out
+}
+
+# Why each function of a graph is skipped, or "": by the file rule with
+# its module's names.
+export fn graph_skips(g: LoadedGraph, parsed: [Parsed], col: Collected, scopes: Scopes) -> [str] {
+    all_names = col.fns.map(f => f.name)
+    mut fn_fields: [str] = []
+    for i in 0..g.modules.count() {
+        fn_fields.append(names_of(g.modules[i].source, parsed[i], [], []).fn_fields)
+    }
+    # Each module's functions, constructors and aliases.
+    mut base: [Names] = []
+    for m in 0..g.modules.count() {
+        mut ctors: [str] = []
+        for (nm, id) in scopes.types[m] {
+            h = col.types[id]
+            if h.sum {
+                ctors.append(h.variants.map(v => v.name))
+            }
+            ctors.push(nm)
+        }
+        base.push(Names(
+            fns: keys(scopes.fns[m]),
+            ctors: ctors,
+            plain: [],
+            fn_fields: fn_fields,
+            methods: all_names,
+            aliases: keys(scopes.qualified[m])
+        ))
+    }
+    # As for one file: a function with an inferred error set that is
+    # skipped takes its name out of `plain`, here in every module.
+    mut plain = all_names
+    while true {
+        mut skipped: [str] = []
+        for f in col.fns {
+            names = base[f.module] with (plain: with_aliases(col, scopes.fns[f.module], plain))
+            skipped.push(fn_skip(
+                g.modules[f.module].source,
+                parsed[f.module].p,
+                names,
+                f.params,
+                f.ret,
+                f.fails,
+                f.body
+            ))
+        }
+        mut unknown: [str] = []
+        for i in 0..col.fns.count() {
+            if inferred(parsed[col.fns[i].module].p, col.fns[i].fails) and skipped[i] != "" {
+                unknown.push(col.fns[i].name)
+            }
+        }
+        kept = plain.filter(n => not unknown.contains(n))
+        if kept.count() == plain.count() {
+            return skipped
+        }
+        plain = kept
+    }
+    []
+}
+
+# `plain`, and the names module functions in it are imported under.
+fn with_aliases(col: Collected, fns: {str: int}, plain: [str]) -> [str] {
+    mut out = plain
+    for (nm, i) in fns {
+        if col.fns[i].name != nm and plain.contains(col.fns[i].name) {
+            out.push(nm)
+        }
+    }
+    out
+}

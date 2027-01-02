@@ -1,0 +1,433 @@
+# Type definitions, descriptors and helpers, as crates/emit_c/src/anon.rs
+# and record.rs write them: the program's types, and the unnamed ones it
+# uses. A record is a struct, a sum a tag and a union of its variants', and
+# every gap between fields is declared (`padded_struct`, ADR 0080).
+
+import check.types.{Types, TK, kid, kids, kind, name, needs_drop, ordered}
+import check.state.{Member}
+import emit.state.{G}
+import emit.ctype.{anon, c_str, ctype, desc, fail_error, field_c, field_path, niche, release, retain, secret, stem}
+import emit.byte_order.{layout_codecs}
+import emit.dispatch.{entry_set, entry_t, entry_typedef, zero_entry_prototype, zero_init, zero_init_user}
+
+# `struct NAME {{ … }}` with `fields` (C type, name) and every gap the C
+# compiler would leave declared, sized from `NAME_nat`, the same fields
+# laid out naturally.
+fn padded_struct(out: mut [str], nm: str, fields: [(str, str)]) {
+    nat = "{nm}_nat"
+    out.push("struct {nat} {{ {fields.map(f => "{f.0} {f.1};").join(" ")} }};\n")
+    mut body: [str] = []
+    for i in 0..fields.count() {
+        (ty, f) = fields[i]
+        gap = if i + 1 < fields.count() then "FC_GAP({nat}, {f}, {fields[i + 1].1})" else "FC_TAIL({nat}, {f})"
+        body.push("{ty} {f}; char fc_pad{i}[{gap}];")
+    }
+    out.push("struct {nm} {{ {body.join(" ")} }};\n")
+    out.push("_Static_assert(sizeof(struct {nm}) == sizeof(struct {nat}) && _Alignof(struct {nm}) == _Alignof(struct {nat}), \"{nm} keeps its natural layout\");\n")
+}
+
+# The types whose structs are written: a type must be complete before
+# another holds it by value. The checker refuses cycles, so an order exists.
+type Done(users: {int: bool}, anons: {int: bool})
+
+fn define(g: mut G, ty: int, done: mut Done, out: mut [str]) {
+    match kind(g.t, ty) {
+        KRecord | KSum => define_user(g, g.t.nodes[ty].a, done, out)
+        KOpt | KErrs | KFail | KTuple => define_anon(g, ty, done, out)
+        _ => {}
+    }
+}
+
+fn define_anon(g: mut G, ty: int, done: mut Done, out: mut [str]) {
+    if ty in done.anons {
+        return
+    }
+    done.anons[ty] = true
+    k = kind(g.t, ty)
+    held = if k == KFail then [kid(g.t, ty, 0), fail_error(g, ty)] else kids(g.t, ty)
+    for x in held {
+        define(g, x, done, out)
+    }
+    nm = anon(g, ty)
+    union = ("union {nm}_u", "u")
+    tag = ("uint32_t", "tag")
+    mut cs: [str] = []
+    for x in held {
+        cs.push(if kind(g.t, x) == KUnit then "" else ctype(g, x))
+    }
+    mut fields: [(str, str)] = []
+    match k {
+        KOpt => {
+            fields = if niche(g, ty) then [(cs[0], "v")] else [tag, (cs[0], "v")]
+        }
+        KTuple => {
+            fields = cs.enumerate().map(c => (c.1, "f{c.0}"))
+        }
+        KErrs => {
+            out.push("union {nm}_u {{ {cs.enumerate().map(c => "{c.1} m{c.0};").join(" ")} }};\n")
+            fields = [tag, union]
+        }
+        _ => {
+            ok = if cs[0] == "" then "" else "{cs[0]} ok; "
+            out.push("union {nm}_u {{ {ok}{cs[1]} err; }};\n")
+            fields = [tag, union]
+        }
+    }
+    padded_struct(out, "{nm}_t", fields)
+}
+
+fn members(g: mut G, fields: [Member]) -> [(str, str)] {
+    mut out: [(str, str)] = []
+    for f in fields {
+        out.push((ctype(g, f.ty), field_c(f.name)))
+    }
+    out
+}
+
+fn define_user(g: mut G, id: int, done: mut Done, out: mut [str]) {
+    if id in done.users {
+        return
+    }
+    done.users[id] = true
+    h = g.p.types[id]
+    for v in h.variants {
+        for f in v.fields {
+            define(g, f.ty, done, out)
+        }
+    }
+    n = g.types_c[id]
+    if not h.sum {
+        fields = members(g, h.variants[0].fields)
+        define_record(g, id, fields, out)
+        return
+    }
+    mut head = [("uint32_t", "tag")]
+    if id in g.entries {
+        # A function value's entry, beside its tag.
+        head.push((entry_t(), "call"))
+    }
+    mut parts: [str] = []
+    for tag in 0..h.variants.count() {
+        if h.variants[tag].fields.count() > 0 {
+            vt = "{n}_{g.cases_c[id][tag]}_vt"
+            padded_struct(out, vt, members(g, h.variants[tag].fields))
+            parts.push("        struct {vt} {g.cases_c[id][tag]}_v;")
+        }
+    }
+    if parts.count() > 0 {
+        out.push("union {n}_u {{\n{parts.join("\n")}\n}};\n")
+        head.push(("union {n}_u", "u"))
+    }
+    padded_struct(out, "{n}_t", head)
+}
+
+# A record's struct. One with a layout (ADR 0069) asserts that the
+# checker's offsets are the C compiler's too.
+fn define_record(g: G, id: int, fields: [(str, str)], out: mut [str]) {
+    n = g.types_c[id]
+    if let l = g.layouts[id] {
+        if l.which == 1 {
+            # Packed: there are no gaps to declare.
+            out.push("struct __attribute__((packed)) {n}_t {{ {fields.map(f => "{f.0} {f.1};").join(" ")} }};\n")
+        } else {
+            padded_struct(out, "{n}_t", fields)
+        }
+        mut facts = ["sizeof({n}_t) == {l.size}", "_Alignof({n}_t) == {l.align}"]
+        for i in 0..fields.count() {
+            facts.push("offsetof({n}_t, {fields[i].1}) == {l.fields[i].0}")
+        }
+        out.push("_Static_assert({facts.join(" && ")}, \"the layout of {g.p.types[id].name} (ADR 0069)\");\n")
+        return
+    }
+    padded_struct(out, "{n}_t", fields)
+}
+
+# Called once every function is written: describes every type, its
+# descriptor and helpers going to `statics`, and returns the definitions,
+# which go before everything else.
+export fn types(g: mut G) -> str {
+    users = g.p.types.enumerate().filter(x => not x.1.template).map(x => x.0)
+    for id in users {
+        describe(g, id)
+    }
+    # Describing one unnamed type can name more (an optional field's type).
+    mut next = 0
+    while next < g.list.count() {
+        describe_anon(g, g.list[next])
+        next += 1
+    }
+    anons = g.list
+    described = anons.filter(ty => kind(g.t, ty) != KFail)
+    mut stems: [str] = []
+    for ty in anons {
+        stems.push(anon(g, ty))
+    }
+    mut out = [entry_typedef(g)]
+    for n in [users.map(id => g.types_c[id]), stems].flatten() {
+        out.push("typedef struct {n}_t {n}_t;\n")
+    }
+    mut done = Done(users: {}, anons: {})
+    for id in users {
+        define_user(g, id, done, out)
+    }
+    for ty in anons {
+        define_anon(g, ty, done, out)
+    }
+    # A function value holding its entry holds, in a zero value, an entry
+    # that is never called rather than NULL.
+    for id in users {
+        out.push(zero_entry_prototype(g, id))
+    }
+    mut names = users.map(id => g.types_c[id])
+    mut zeros: [str] = []
+    for id in users {
+        zeros.push(zero_init_user(g, id))
+    }
+    for ty in described {
+        names.push(anon(g, ty))
+        zeros.push(zero_init(g, ty))
+    }
+    for i in 0..names.count() {
+        n = names[i]
+        zero = if zeros[i] == "" then "{{ 0 }}" else zeros[i]
+        out.push("static const __attribute__((unused)) FcType {n}_ty;\nstatic const __attribute__((unused)) {n}_t {n}_zero = {zero};\n")
+    }
+    # Release and retain call each other's, in any order.
+    for n in names {
+        out.push("static inline void {n}_rel({n}_t v);\nstatic inline {n}_t {n}_ret({n}_t v);\n")
+    }
+    mut compared = users.filter(id => g.t.ordered_users.contains(id)).map(id => g.types_c[id])
+    for ty in anons {
+        if kind(g.t, ty) == KTuple and ordered(g.t, ty) {
+            compared.push(anon(g, ty))
+        }
+    }
+    for n in compared {
+        out.push("static inline int {n}_cmp({n}_t a, {n}_t b, const char *f, int l);\n")
+    }
+    out.join("")
+}
+
+# A user type's runtime descriptor, helpers and constructors.
+fn describe(g: mut G, id: int) {
+    h = g.p.types[id]
+    n = g.types_c[id]
+    cs = g.cases_c[id]
+    mut counts: [int] = []
+    mut tables: [str] = []
+    for tag in 0..h.variants.count() {
+        fields = h.variants[tag].fields
+        counts.push(fields.count())
+        tables.push(if fields.count() == 0 then "NULL" else "{cs[tag]}_fields")
+        mut lines: [str] = []
+        for f in fields {
+            lines.push("    {{ \"{f.name}\", offsetof({n}_t, {field_path(g, id, tag, f.name)}), {desc(g, f.ty)} }},\n")
+        }
+        if fields.count() > 0 {
+            g.statics.push("static const FcField {cs[tag]}_fields[] = {{\n{lines.join("")}}};\n")
+        }
+    }
+    mut shape = ".kind = FC_T_REC, .nfields = {counts[0]}, .fields = {tables[0]}"
+    if h.sum {
+        rows = h.variants.enumerate()
+            .map(v => "    {{ \"{v.1.name}\", {counts[v.0]}, {tables[v.0]} }},\n")
+        g.statics.push("static const FcVariant {n}_variants[] = {{\n{rows.join("")}}};\n")
+        shape = ".kind = FC_T_SUM, .nvariants = {counts.count()}, .variants = {n}_variants"
+    }
+    is_secret = g.p.made[id].secret
+    # Building a `Secret[T]` itself marks what it holds; a type holding one
+    # needs no mark of its own.
+    seals = if is_secret and not h.sum and h.name == "Secret" then ", .seals = true" else ""
+    show = if g.shown[id] then ", .show = fastc_uuid_show" else ""
+    g.statics.push("static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{h.name}\", .size = sizeof({n}_t), .drop = {h.drop}, .opaque = {g.opaque[id]}, .secret = {is_secret}{seals}{show} }};\n")
+    layout_codecs(g, id)
+    user_helpers(g, id)
+    if g.t.ordered_users.contains(id) {
+        compare_parts(g, n, h.variants[0].fields.map(f => (field_c(f.name), f.ty)))
+    }
+    if not h.sum {
+        return
+    }
+    for tag in 0..h.variants.count() {
+        entry = entry_set(g, id, tag)
+        mut params: [str] = []
+        mut sets: [str] = []
+        for (ty, f) in members(g, h.variants[tag].fields) {
+            params.push("{ty} {f}")
+            sets.push(" x.u.{cs[tag]}_v.{f} = {f};")
+        }
+        given = if params.count() == 0 then "void" else params.join(", ")
+        g.statics.push("static inline __attribute__((unused)) {n}_t {cs[tag]}_new({given}) {{ {n}_t x = {{ 0 }}; x.tag = {tag}u;{entry}{sets.join("")} return x; }}\n")
+    }
+}
+
+# The descriptor and helpers of an unnamed type. An optional and an error
+# union are sum types to the runtime whose present variants have no name,
+# so a value prints as what it holds; a tuple is a record without a name. A
+# result never outlives the `?` or `catch` that unpacks it: it has none.
+fn describe_anon(g: mut G, ty: int) {
+    n = anon(g, ty)
+    k = kind(g.t, ty)
+    if k == KFail {
+        # Naming its parts makes sure they're defined.
+        for x in [kid(g.t, ty, 0), fail_error(g, ty)] {
+            ctype(g, x)
+        }
+        return
+    }
+    mut ds: [str] = []
+    for x in kids(g.t, ty) {
+        ds.push(desc(g, x))
+    }
+    (drop, hidden) = (needs_drop(g.t, ty), secret(g, ty))
+    if k == KTuple {
+        rows = ds.enumerate().map(d => "{{ \"f{d.0}\", offsetof({n}_t, f{d.0}), {d.1} }}")
+        g.statics.push("static const FcField {n}_fields[] = {{ {rows.join(", ")} }};\n")
+        g.statics.push("static const __attribute__((unused)) FcType {n}_ty = {{ .kind = FC_T_REC, .nfields = {ds.count()}, .fields = {n}_fields, .name = NULL, .size = sizeof({n}_t), .drop = {drop}, .secret = {hidden} }};\n")
+        helpers(g, ty)
+        if ordered(g.t, ty) {
+            parts = kids(g.t, ty).enumerate().map(x => ("f{x.0}", x.1))
+            compare_parts(g, n, parts)
+        }
+        return
+    }
+    opt = k == KOpt
+    rows = ds.enumerate()
+        .map(d => if opt then "{{ \"v\", offsetof({n}_t, v), {d.1} }}" else "{{ \"m{d.0}\", offsetof({n}_t, u.m{d.0}), {d.1} }}")
+    cases = if opt then ["{{ \"none\", 0, NULL }}", "{{ NULL, 1, {n}_fields }}"] else ds.enumerate()
+        .map(d => "{{ NULL, 1, &{n}_fields[{d.0}] }}")
+    g.statics.push("static const __attribute__((unused)) FcField {n}_fields[] = {{ {rows.join(", ")} }};\n")
+    g.statics.push("static const FcVariant {n}_variants[] = {{ {cases.join(", ")} }};\n")
+    g.statics.push("static const __attribute__((unused)) FcType {n}_ty = {{ .kind = FC_T_SUM, .nvariants = {cases.count()}, .variants = {n}_variants, .name = {c_str(name(g.t, ty))}, .size = sizeof({n}_t), .drop = {drop}, .secret = {hidden}, .niche = {niche(g, ty)} }};\n")
+    helpers(g, ty)
+}
+
+# Equality of `a` and `b` of type `ty` written out, for scalars, unmanaged
+# records and tuples, and sums without fields; "" for any other, which the
+# runtime compares. `budget` bounds the parts, so that a deeply nested or
+# very wide type can't inflate the C.
+fn direct(g: G, ty: int, a: str, b: str, budget: mut int) -> str {
+    if budget == 0 {
+        return ""
+    }
+    budget -= 1
+    id = g.t.nodes[ty].a
+    match kind(g.t, ty) {
+        KInt | KFixed | KDecimal | KFloat | KBool => "({a} == {b})"
+        KRecord => {
+            if g.t.drops[id] {
+                return ""
+            }
+            fields = g.p.types[id].variants[0].fields
+            direct_parts(g, fields.map(f => (field_c(f.name), f.ty)), a, b, budget)
+        }
+        # A sum without fields is its tag.
+        KSum => if g.p.types[id].variants.all(v => v.fields.count() == 0) then "({a}.tag == {b}.tag)" else ""
+        KOpt => {
+            # A string, array or map compares through the runtime, so an
+            # optional without a tag has nothing written out.
+            held = direct(g, kid(g.t, ty, 0), "{a}.v", "{b}.v", budget)
+            if held == "" then "" else "(({a}.tag == {b}.tag) && ({a}.tag == 0u || ({held})))"
+        }
+        KTuple => direct_parts(g, kids(g.t, ty).enumerate().map(x => ("f{x.0}", x.1)), a, b, budget)
+        _ => ""
+    }
+}
+
+fn direct_parts(g: G, parts: [(str, int)], a: str, b: str, budget: mut int) -> str {
+    mut out: [str] = []
+    for (f, ty) in parts {
+        one = direct(g, ty, "{a}.{f}", "{b}.{f}", budget)
+        if one == "" {
+            return ""
+        }
+        out.push(one)
+    }
+    out.join(" && ")
+}
+
+# Release and retain written out for a type (no descriptor walk: these run
+# on every copy and every scope exit), and equality.
+fn helpers(g: mut G, ty: int) {
+    cases = match kind(g.t, ty) {
+        KOpt => [("1u", [(kid(g.t, ty, 0), "v.v")])]
+        KErrs => kids(g.t, ty).enumerate().map(x => ("{x.0}u", [(x.1, "v.u.m{x.0}")]))
+        _ => [("", kids(g.t, ty).enumerate().map(x => (x.1, "v.f{x.0}")))]
+    }
+    mut budget = 64
+    eq = direct(g, ty, "a", "b", budget)
+    n = anon(g, ty)
+    (alone, drop) = (niche(g, ty), needs_drop(g.t, ty))
+    write_helpers(g, n, eq, alone, if drop then cases else [])
+}
+
+fn user_helpers(g: mut G, id: int) {
+    h = g.p.types[id]
+    parts = h.variants.enumerate().map(v => (
+        if h.sum then "{v.0}u" else "", v.1.fields.map(f => (
+            f.ty, "v.{field_path(g, id, v.0, f.name)}"
+        ))
+    ))
+    mut budget = 63
+    plain = h.sum and h.variants.all(v => v.fields.count() == 0)
+    eq = if plain then "(a.tag == b.tag)" else if h.sum or h.drop then "" else direct_parts(
+        g, h.variants[0].fields.map(f => (field_c(f.name), f.ty)), "a", "b", budget
+    )
+    n = g.types_c[id]
+    write_helpers(g, n, eq, false, if h.drop then parts else [])
+}
+
+# The helpers of the type named `n`: equality as `eq` or through the
+# runtime, and release and retain of the counted parts in `cases`, each
+# the value's tag ("" for a type without one) and its parts (type, path).
+# `alone` is an optional without a tag.
+fn write_helpers(g: mut G, n: str, eq: str, alone: bool, cases: [(str, [(int, str)])]) {
+    same = if eq == "" then "fc_val_eq(&{n}_ty, &a, &b)" else eq
+    rel = each_ref(g, cases, alone, false)
+    ret = each_ref(g, cases, alone, true)
+    g.statics.push("static inline __attribute__((unused)) void {n}_rel({n}_t v) {{ (void)v;{rel} }}\nstatic inline __attribute__((unused)) {n}_t {n}_ret({n}_t v) {{{ret} return v; }}\nstatic inline __attribute__((unused)) bool {n}_eq({n}_t a, {n}_t b) {{ return {same}; }}\n")
+}
+
+# Each counted part of a value released, or retained with `keep`, by tag
+# where the type has variants.
+fn each_ref(g: mut G, cases: [(str, [(int, str)])], alone: bool, keep: bool) -> str {
+    mut whole: [str] = []
+    mut switch: [str] = []
+    for (tag, parts) in cases {
+        mut body: [str] = []
+        for (ty, path) in parts {
+            if needs_drop(g.t, ty) {
+                body.push(if keep then " {path} = {retain(g, ty, path)};" else " {release(g, ty, path)}")
+            }
+        }
+        if body.count() == 0 {
+            continue
+        }
+        if alone {
+            return " if (v.v) {{{body.join("")} }}"
+        }
+        if tag == "" {
+            whole.append(body)
+        } else {
+            switch.push(" case {tag}:{body.join("")} break;")
+        }
+    }
+    if switch.count() == 0 then whole.join("") else " switch (v.tag) {{{switch.join("")} default: break; }}"
+}
+
+# `NAME_cmp`, comparing `parts` (C member, type) in order: a tuple's, or an
+# ordered record's fields.
+fn compare_parts(g: mut G, n: str, parts: [(str, int)]) {
+    mut body: [str] = []
+    for (m, ty) in parts {
+        (a, b) = ("a.{m}", "b.{m}")
+        one = match kind(g.t, ty) {
+            KFloat => "fc_fcmp({a}, {b}, f, l)"
+            KStr => "fc_str_cmp({a}, {b})"
+            KTuple | KRecord => "{stem(g, ty)}_cmp({a}, {b}, f, l)"
+            _ => "({a} > {b}) - ({a} < {b})"
+        }
+        body.push(" c = {one}; if (c) return c;")
+    }
+    g.statics.push("static inline __attribute__((unused)) int {n}_cmp({n}_t a, {n}_t b, const char *f, int l) {{ int c; (void)f; (void)l;{body.join("")} return 0; }}\n")
+}

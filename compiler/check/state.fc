@@ -228,7 +228,12 @@ export type C(
     # known, with their modules.
     error_params: [[bool]],
     pending_error_args: [(int, int, int, int, int, int)],
-    slots: SlotMemo = slot_memo()
+    slots: SlotMemo = slot_memo(),
+    # For a graph to compile: each module's key (module_check.rs's
+    # `module_keys`), which its functions' C names start with, but
+    # function `main`'s. None for one file, or where names are only shown.
+    keys: [str] = [],
+    main: int = -1
 )
 
 export fn node(c: C, id: int) -> Node = c.p.nodes[id]

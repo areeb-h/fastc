@@ -1,0 +1,80 @@
+# Function values holding their entry (ADR 0008), as
+# crates/emit_c/src/dispatch.rs writes them: a type with enough variants
+# keeps, beside the tag, a pointer to its variant's entry function.
+
+import check.types.{TK, kids, kind}
+import emit.state.{G}
+import emit.ctype.{field_c, fn_name, signature, signature_named}
+
+# The C type of the entry pointer: a generic function pointer, cast back
+# to the dispatch function's type at the call.
+export fn entry_t() -> str = "fcfn_entry_t"
+
+# The typedef of the entry pointer, when some type holds one.
+export fn entry_typedef(g: G) -> str = if g.entries.count() == 0 then "" else "typedef void (*{entry_t()})(void);\n"
+
+# For a variant constructor of type `id`: the statement setting the entry,
+# after the entry's prototype is written to `statics`.
+export fn entry_set(g: mut G, id: int, tag: int) -> str {
+    if let fns = g.entries.get(id) {
+        g.statics.push("static __attribute__((unused)) {signature(g, fns[tag])};\n")
+        return " x.call = ({entry_t()})&{fn_name(g, fns[tag])};"
+    }
+    ""
+}
+
+# The name of the entry of type `id`'s zero value, which is never called.
+fn zero_entry(g: G, id: int) -> str = "{g.types_c[id]}_zero_entry"
+
+# Its prototype, if the type's values hold their entry, or "".
+export fn zero_entry_prototype(g: mut G, id: int) -> str {
+    if id not in g.entries {
+        return ""
+    }
+    (run, nm) = (g.p.made[id].dispatch, zero_entry(g, id))
+    "static __attribute__((unused)) {signature_named(g, run, nm)};\n"
+}
+
+# The initializer of `ty`'s zero value where it holds, inline and in its
+# zero variant, a function value holding its entry, or "": every such
+# value gets the zero entry, so no value's entry is NULL.
+export fn zero_init(g: mut G, ty: int) -> str {
+    match kind(g.t, ty) {
+        KRecord | KSum => zero_init_user(g, g.t.nodes[ty].a)
+        KTuple => {
+            parts = kids(g.t, ty).enumerate().map(x => ("f{x.0}", x.1))
+            inits(g, parts)
+        }
+        _ => ""
+    }
+}
+
+# `zero_init` of the program's type `id`, worked out once for each.
+export fn zero_init_user(g: mut G, id: int) -> str {
+    if let known = g.zeros.get(id) {
+        return known
+    }
+    h = g.p.types[id]
+    mut zero = ""
+    if id in g.entries {
+        zero = "{{ .call = ({entry_t()})&{zero_entry(g, id)} }}"
+    } else {
+        # A record's fields, or those of a sum's first variant (tag 0).
+        inside = if h.sum then "u.{g.cases_c[id][0]}_v." else ""
+        zero = inits(g, h.variants[0].fields.map(f => ("{inside}{field_c(f.name)}", f.ty)))
+    }
+    g.zeros[id] = zero
+    zero
+}
+
+# A designated initializer of the members (path, type) that need one.
+fn inits(g: mut G, members: [(str, int)]) -> str {
+    mut out: [str] = []
+    for (m, ty) in members {
+        zero = zero_init(g, ty)
+        if zero != "" {
+            out.push(".{m} = {zero}")
+        }
+    }
+    if out.count() == 0 then "" else "{{ {out.join(", ")} }}"
+}
