@@ -1,0 +1,339 @@
+# A two-level loop nest copied whole behind one test of its corners:
+# ported from crates/emit_c/src/nest.rs (ADR 0124), which explains the
+# rules.
+
+import check.generic.{visited}
+import check.hir.{HK, HN}
+import check.types.{TK, kind, t_int}
+import emit.affine.{Form, Proven, Term, add_scaled, affine_indices, at_c, begin_test, checked, constant, depth_limit, int_c, is_sum, key, sums_in, term_node}
+import emit.lines.{nd, part, parts, read_local, tmp}
+import emit.loops.{Hoist, element_counters, is_loop, masked_indices, trusted_here}
+import emit.state.{G}
+
+# What the copy relies on. `bodies` are the loops directly inside, which
+# run without guards in it, `lets` what the outer body binds to ints, and
+# `let_ops` the arithmetic in them, checked at both ends.
+export type Nest(
+    outer: Hoist,
+    inner: [Inner],
+    bodies: [int],
+    loop_var: int,
+    lets: {int: int},
+    let_ops: [int]
+)
+
+# An inner loop's facts. `corners` is what the guard evaluates: an index
+# into an array, or arithmetic (-1) that must not overflow.
+export type Inner(
+    start: int,
+    end: int,
+    inclusive: bool,
+    trusted: [(int, int)],
+    affine: [Proven],
+    corners: [(int, Form)]
+)
+
+type Rules(
+    loop_var: int,
+    lets: {int: int},
+    assigned: {int: bool},
+    changed: [int]
+)
+
+# Whether node `f` follows the rules of a term, and if so whether it
+# depends on the outer loop's variable.
+fn linear(g: G, f: int, c: Rules, depth: int) -> bool? {
+    n = term_node(g, f)
+    if n.ty != t_int() or depth > depth_limit() {
+        return none
+    }
+    if n.kind == XInt {
+        return false
+    }
+    if n.kind == XLocal {
+        if n.a == c.loop_var {
+            return true
+        }
+        if let v = c.lets.get(n.a) {
+            return linear(g, v, c, depth + 1)
+        }
+        fixed = n.a < c.loop_var and n.a not in c.assigned and g.f.locals[n.a].ty == t_int()
+        return if fixed then false else none
+    }
+    if n.kind == XBuiltin {
+        arr = if n.count == 1 then nd(g, part(g, n, 0)) else n
+        if g.w.builtins[n.a] != "ArrCount" or arr.kind != XLocal {
+            return none
+        }
+        (a, steady) = (arr.a, not c.changed.contains(arr.a) and arr.a not in c.assigned)
+        array = kind(g.t, g.f.locals[a].ty) == KArray
+        return if a < c.loop_var and array and steady then false else none
+    }
+    if n.kind == XIntNeg {
+        return linear(g, part(g, n, 0), c, depth + 1)
+    }
+    if not is_sum(n) {
+        return none
+    }
+    x = linear(g, part(g, n, 0), c, depth + 1)?
+    y = linear(g, part(g, n, 1), c, depth + 1)?
+    if n.a == 2 and x and y then none else x or y
+}
+
+# The same for a product, as `a * b * c` nests it.
+fn linear_term(g: G, t: Term, c: Rules) -> bool? {
+    last = t.of.count() - 1
+    mut out = linear(g, t.of[0], c, last)?
+    for i in 1..=last {
+        y = linear(g, t.of[i], c, last - i + 1)?
+        if out and y {
+            return none
+        }
+        out = out or y
+    }
+    out
+}
+
+fn follows(g: G, f: Form, c: Rules) -> bool {
+    for t in f.vterms {
+        if linear_term(g, t, c) catch true {
+            return false
+        }
+    }
+    for t in f.terms {
+        linear_term(g, t, c) catch return false
+    }
+    true
+}
+
+# The facts the copy of the nest of the range loop over `loop_var` relies
+# on, or nothing if it isn't such a nest or nothing would be gained.
+export fn nest_plan(g: G, loop_var: int, body: int) -> Nest? {
+    if loop_var < 0 or g.f.resumable or g.f.locals[loop_var].mutable {
+        return none
+    }
+    direct = parts(g, nd(g, body)).filter(s => nd(g, s).kind == SForRange)
+    if direct.count() == 0 {
+        return none
+    }
+    ids = visited(g.p.h, body)
+    mut loops = 0
+    mut lets: {int: int} = {}
+    mut assigned: {int: bool} = {}
+    for id in ids {
+        n = nd(g, id)
+        match n.kind {
+            XCall | XExternCall | XCallParam | XCallFn | SWhile | SForArray => return none
+            SForRange => {
+                loops += 1
+            }
+            SAssign | SCompound => {
+                assigned[n.a] = true
+            }
+            SLet => {
+                if not g.f.locals[n.a].mutable and g.f.locals[n.a].ty == t_int() {
+                    lets[n.a] = part(g, n, 0)
+                }
+            }
+            _ => {}
+        }
+    }
+    # Every loop inside is a direct one, with no loop inside it.
+    if loops != direct.count() {
+        return none
+    }
+    (found, changed) = trusted_here(g, loop_var, ids)
+    outer = Hoist(trusted: found, affine: affine_indices(g, loop_var, ids, found, changed))
+    c = Rules(loop_var: loop_var, lets: lets, assigned: assigned, changed: changed)
+    mut inner: [Inner] = []
+    for s in direct {
+        n = nd(g, s)
+        if n.a < 0 or g.f.locals[n.a].mutable {
+            continue
+        }
+        linear(g, part(g, n, 0), c, 0) catch continue
+        linear(g, part(g, n, 1), c, 0) catch continue
+        found_in = inner_facts(g, n, c)?
+        if found_in.corners.count() > 0 {
+            inner.push(found_in)
+        }
+    }
+    if inner.count() == 0 {
+        return none
+    }
+    mut ops: [int] = []
+    for s in parts(g, nd(g, body)) {
+        n = nd(g, s)
+        if n.kind != SLet or n.a not in lets {
+            continue
+        }
+        (nodes, _) = sums_in(g, part(g, n, 0))
+        if nodes.all(e => is_linear(g, e, c)) {
+            ops.append(nodes)
+        }
+    }
+    Nest(
+        outer: outer,
+        inner: inner,
+        bodies: direct.map(s => part(g, nd(g, s), 2)),
+        loop_var: loop_var,
+        lets: lets,
+        let_ops: ops
+    )
+}
+
+fn is_linear(g: G, id: int, c: Rules) -> bool {
+    linear(g, id, c, 0) catch return false
+    true
+}
+
+# What the inner loop `n` would trust, as the nest can prove it; none for
+# one whose own copy must be kept.
+fn inner_facts(g: G, n: HN, c: Rules) -> Inner? {
+    ids = visited(g.p.h, part(g, n, 2))
+    (found, changed) = trusted_here(g, n.a, ids)
+    if masked_indices(
+        g, n.a, ids, changed
+    ).count() + element_counters(g, n.a, ids, changed).count() > 0 {
+        return none
+    }
+    # An array the outer body declares isn't there where the guard runs.
+    if found.any(f => f.0 > c.loop_var) or affine_indices(
+        g, n.a, ids, found, changed
+    ).any(p => p.arr > c.loop_var) {
+        return none
+    }
+    trusted = found.filter(
+        f => not c.changed.contains(f.0) and f.0 not in c.assigned and (f.1 == n.a or is_linear(
+            g, -1 - f.1, c
+        ))
+    )
+    mut corners: [(int, Form)] = []
+    for (a, x) in trusted {
+        mut form = constant(0)
+        if x == n.a {
+            form.coeff = 1
+        } else {
+            form.terms = [Term(m: 1, of: [-1 - x])]
+        }
+        corners.push((a, form))
+    }
+    mut affine: [Proven] = []
+    for p in affine_indices(g, n.a, ids, trusted, c.changed) {
+        if p.arr in c.assigned or not follows(g, p.form, c) {
+            continue
+        }
+        mut q = p
+        if not p.arith.all(x => follows(g, x.1, c)) {
+            q.arith = []
+        }
+        affine.push(q)
+        corners.push((q.arr, q.form))
+        for (_, form) in q.arith {
+            corners.push((-1, form))
+        }
+    }
+    Inner(
+        start: part(g, n, 0),
+        end: part(g, n, 1),
+        inclusive: n.b == 1,
+        trusted: trusted,
+        affine: affine,
+        corners: corners
+    )
+}
+
+# Where the outer variable is `at`: C for node `f`, checked.
+fn value_at(g: mut G, n: Nest, f: int, at: str, bad: str, lines: mut [str]) -> str {
+    x = term_node(g, f)
+    match x.kind {
+        XInt => int_c(x.a)
+        XLocal => {
+            if x.a == n.loop_var {
+                return at
+            }
+            if let v = n.lets.get(x.a) {
+                return value_at(g, n, v, at, bad, lines)
+            }
+            read_local(g, x.a)
+        }
+        XBuiltin => "((int64_t){value_at(g, n, part(g, x, 0), at, bad, lines)}->len)"
+        XIntNeg => {
+            v = value_at(g, n, part(g, x, 0), at, bad, lines)
+            checked(g, 1, "INT64_C(0)", v, bad, lines)
+        }
+        _ => {
+            a = value_at(g, n, part(g, x, 0), at, bad, lines)
+            b = value_at(g, n, part(g, x, 1), at, bad, lines)
+            checked(g, x.a, a, b, bad, lines)
+        }
+    }
+}
+
+# The sum of `start` and `terms` where the outer variable is `at`.
+fn sum_at(
+    g: mut G,
+    n: Nest,
+    terms: [Term],
+    start: int,
+    at: str,
+    bad: str,
+    lines: mut [str]
+) -> str {
+    sum = tmp(g)
+    lines.push("int64_t {sum} = INT64_C({start});")
+    for t in terms {
+        mut x = value_at(g, n, t.of[0], at, bad, lines)
+        for f in t.of[1..] {
+            y = value_at(g, n, f, at, bad, lines)
+            x = checked(g, 2, x, y, bad, lines)
+        }
+        add_scaled(g, sum, x, t.m, bad, lines)
+    }
+    sum
+}
+
+# The test of the four corners.
+export fn nest_guard(g: mut G, n: Nest, ts: str, te: str, inclusive: bool) -> str {
+    mut lines: [str] = []
+    (bad, last) = begin_test(g, te, inclusive, lines)
+    mut conds = ["!{bad}"]
+    for e in n.let_ops {
+        for at in [ts, last] {
+            value_at(g, n, e, at, bad, lines)
+        }
+    }
+    for l in n.inner {
+        # Indices differing only in the literal share a test.
+        mut groups: [(int, str, Form, int, int)] = []
+        for (a, form) in l.corners {
+            shown = if a >= 0 then key(g, form) else "{key(g, form)} {form.k}"
+            if let at = groups.enumerate().find(e => e.1.0 == a and e.1.1 == shown) {
+                i = at.0
+                (arr, text, first, least, most) = groups[i]
+                groups[i] = (arr, text, first, least.min(form.k), most.max(form.k))
+            } else {
+                groups.push((a, shown, form, form.k, form.k))
+            }
+        }
+        for at in [ts, last] {
+            lo = value_at(g, n, l.start, at, bad, lines)
+            mut hi = value_at(g, n, l.end, at, bad, lines)
+            if not l.inclusive {
+                hi = checked(g, 1, hi, "INT64_C(1)", bad, lines)
+            }
+            for (arr, _, form, least, most) in groups {
+                slope = sum_at(g, n, form.vterms, form.coeff, at, bad, lines)
+                base = sum_at(g, n, form.terms, 0, at, bad, lines)
+                for j in [lo, hi] {
+                    a = at_c(g, slope, base, j, least, bad, lines)
+                    b = at_c(g, slope, base, j, most, bad, lines)
+                    if arr >= 0 {
+                        conds.push("{a} >= 0 && {b} < (int64_t){read_local(g, arr)}->len")
+                    }
+                }
+            }
+        }
+    }
+    "({{ {lines.join(" ")} {conds.join(" && ")}; }})"
+}

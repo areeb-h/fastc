@@ -1,0 +1,638 @@
+# Statements whose result is known without running them: ported from
+# crates/check/src/{semantic,symbolic,periodic_pipeline,polynomial}.rs
+# (ADRs 0015, 0016 and 0019 to 0021), which explain the proofs. Each keeps
+# the original statements as its other branch.
+
+import check.generic.{visited}
+import check.hir.{HK, HN}
+import check.types.{TK, kid, kind, t_bool, t_int}
+import emit.interval.{int_array, max_int, min_int, minus, plus, times}
+import emit.ctext.{u64_c}
+import emit.lines.{close, line, nd, open, part, parts, tmp}
+import emit.pipeline.{Pipeline, full, map_bound, pipeline_from}
+import emit.reads.{changed}
+import emit.state.{G, Interval}
+
+# What the statements from `start` are known to do: nothing special, the
+# sum of the products of two arrays of remainders, or a pipeline over an
+# array of them or of a polynomial.
+export type Area(
+    start: int,
+    count: int,
+    dot: Dot?,
+    folded: Folded?,
+    ranged: Ranged?
+)
+
+# The sum from `initial` in local `total` of `(i % p) * (i % q)` for the
+# ints below local `end`.
+export type Dot(end: int, total: int, initial: int, p: int, q: int)
+
+# A pipeline over `i % k` for the ints below `end`: its value, or for an
+# `end` known only at run time a local, its `sums` up to each place of a
+# period. With `counts` a term may be negative: the most whole periods
+# that can't overflow for each place, and `safe` whether none can.
+export type Folded(
+    value: int?,
+    end: int,
+    seed: int,
+    sums: [int],
+    counts: [int],
+    safe: [bool]
+)
+
+# A pipeline over an expression of each int of a range, both in the
+# intervals given while it has at most `most` of them (none for any).
+export type Ranged(
+    index: Interval,
+    source: Interval,
+    most: int?,
+    poly: Poly?
+)
+
+# `c + b * i + a * i * i`, whose sum is right for at most `most` ints.
+export type Poly(c: int, b: int, a: int, most: int)
+
+# The statements of `body`, in order.
+export fn areas(g: G, body: int) -> [Area] {
+    all = parts(g, nd(g, body))
+    mut out: [Area] = []
+    mut at = 0
+    while at < all.count() {
+        mut area = Area(start: at, count: 1, dot: none, folded: none, ranged: none)
+        # Each starts with an empty array that changes.
+        if empty_ints(g, all[at]) >= 0 {
+            if let d = periodic_dot(g, all, at) {
+                area.dot = d
+                area.count = 5
+            } else if let f = fold(g, all, at) {
+                area.folded = f
+                area.count = 3
+            } else if let r = ranged(g, all, at) {
+                area.ranged = r
+                area.count = 3
+            }
+        }
+        out.push(area)
+        at += area.count
+    }
+    out
+}
+
+# The local statement `s` binds to an empty array of ints, or -1.
+fn empty_ints(g: G, s: int) -> int {
+    n = nd(g, s)
+    if n.kind != SLet {
+        return -1
+    }
+    value = nd(g, part(g, n, 0))
+    if value.kind == XArray and value.count == 0 and int_array(g, value.ty) then n.a else -1
+}
+
+fn is_local(n: HN, l: int) -> bool = n.kind == XLocal and n.a == l
+
+# Whether a statement other than the ones from `at` uses `local`.
+fn used_outside(g: G, all: [int], at: int, count: int, local: int) -> bool {
+    for (i, s) in all.enumerate() {
+        if i >= at and i < at + count {
+            continue
+        }
+        for id in visited(g.p.h, s) {
+            n = nd(g, id)
+            if is_local(n, local) or changed(g.p, n) == local {
+                return true
+            }
+        }
+    }
+    false
+}
+
+# What `for i in 0..n` pushes to `array`, when that is all it does.
+fn pushed(g: G, s: int, array: int) -> int? {
+    n = nd(g, s)
+    if n.kind != SExpr {
+        return none
+    }
+    x = nd(g, part(g, n, 0))
+    if x.kind != XPush {
+        return none
+    }
+    place = nd(g, part(g, x, 0))
+    if place.a == array and place.count == 0 then part(g, x, 1) else none
+}
+
+# `i % k` as `k`, one of 1 to 65536.
+fn period(g: G, id: int, i: int) -> int? {
+    n = nd(g, id)
+    if n.kind != XArith or n.a != 5 or not is_local(nd(g, part(g, n, 0)), i) {
+        return none
+    }
+    k = nd(g, part(g, n, 1))
+    if k.kind == XInt and k.a >= 1 and k.a <= 65536 then k.a else none
+}
+
+# A `for` over `0..end`, exclusive, by its variable, and `end` and its body.
+fn from_zero(g: G, s: int) -> (int, int, [int])? {
+    n = nd(g, s)
+    if n.kind != SForRange or n.a < 0 or n.b == 1 or g.f.locals[n.a].mutable {
+        return none
+    }
+    start = nd(g, part(g, n, 0))
+    if start.kind != XInt or start.a != 0 {
+        return none
+    }
+    (n.a, part(g, n, 1), parts(g, nd(g, part(g, n, 2))))
+}
+
+# `array[i]`, `array` a local of ints, by that local.
+fn indexed(g: G, id: int, i: int) -> int? {
+    n = nd(g, id)
+    if n.kind != XIndex or n.a == 1 or n.ty != t_int() or not is_local(nd(g, part(g, n, 1)), i) {
+        return none
+    }
+    arr = nd(g, part(g, n, 0))
+    if arr.kind == XLocal and int_array(g, arr.ty) then arr.a else none
+}
+
+fn periodic_dot(g: G, all: [int], at: int) -> Dot? {
+    if at + 5 > all.count() {
+        return none
+    }
+    (a, b) = (empty_ints(g, all[at]), empty_ints(g, all[at + 1]))
+    if b < 0 {
+        return none
+    }
+    (i, end_at, made) = from_zero(g, all[at + 2])?
+    (j, stop_at, used) = from_zero(g, all[at + 4])?
+    (end, stop) = (nd(g, end_at), nd(g, stop_at))
+    if end.kind != XLocal or not is_local(
+        stop, end.a
+    ) or end.a >= a or end.a >= b or g.f.locals[end.a].mutable {
+        return none
+    }
+    if made.count() != 2 or used.count() != 1 {
+        return none
+    }
+    p = period(g, pushed(g, made[0], a)?, i)?
+    q = period(g, pushed(g, made[1], b)?, i)?
+    init = nd(g, all[at + 3])
+    if init.kind != SLet or not g.f.locals[init.a].mutable {
+        return none
+    }
+    value = nd(g, part(g, init, 0))
+    mut initial = value.a
+    if value.kind == XIntNeg and nd(g, part(g, value, 0)).kind == XInt {
+        initial = minus(0, nd(g, part(g, value, 0)).a)?
+    } else if value.kind != XInt {
+        return none
+    }
+    add = nd(g, used[0])
+    if value.ty != t_int() or add.kind != SCompound or add.b != 0 or add.a != init.a {
+        return none
+    }
+    product = nd(g, part(g, add, 0))
+    if product.kind != XArith or product.a != 2 {
+        return none
+    }
+    x = indexed(g, part(g, product, 0), j)?
+    y = indexed(g, part(g, product, 1), j)?
+    if x != a or y != b or used_outside(g, all, at, 5, a) or used_outside(g, all, at, 5, b) {
+        return none
+    }
+    Dot(end: end.a, total: init.a, initial: initial, p: p, q: q)
+}
+
+# The reduction that statement `s` prints or returns.
+export fn consumed(g: G, s: int) -> int? {
+    n = nd(g, s)
+    if n.count == 0 {
+        return none
+    }
+    x = part(g, n, 0)
+    if n.kind == SReturn {
+        return if g.f.ret == t_int() then x else none
+    }
+    print = nd(g, x)
+    alone = n.kind == SExpr and print.kind == XBuiltin and print.count == 1
+    if alone and g.w.builtins[print.a].starts_with("Print(") then part(g, print, 0) else none
+}
+
+# The value of int `id` where `p` is `x`; none when it fails.
+fn int_at(g: G, id: int, p: int, x: int) -> int? {
+    n = nd(g, id)
+    if n.ty != t_int() {
+        return none
+    }
+    match n.kind {
+        XInt => n.a
+        XLocal => if n.a == p then x else none
+        XBitNot => -1 - int_at(g, part(g, n, 0), p, x)?
+        XArith => {
+            (a, b) = (int_at(g, part(g, n, 0), p, x)?, int_at(g, part(g, n, 1), p, x)?)
+            match n.a {
+                0 => plus(a, b)
+                1 => minus(a, b)
+                2 => times(a, b)
+                5 if b > 0 => a % b
+                10 => a & b
+                11 => a | b
+                12 => a ^ b
+                _ => none
+            }
+        }
+        _ => none
+    }
+}
+
+fn bool_at(g: G, id: int, p: int, x: int) -> bool? {
+    n = nd(g, id)
+    if n.ty != t_bool() {
+        return none
+    }
+    match n.kind {
+        XBool => n.a == 1
+        XNot => not bool_at(g, part(g, n, 0), p, x)?
+        # Short-circuit, as the program does.
+        XAnd => if bool_at(g, part(g, n, 0), p, x)? then bool_at(g, part(g, n, 1), p, x) else false
+        XOr => if bool_at(g, part(g, n, 0), p, x)? then true else bool_at(g, part(g, n, 1), p, x)
+        XCmp => {
+            (a, b) = (int_at(g, part(g, n, 0), p, x)?, int_at(g, part(g, n, 1), p, x)?)
+            [a == b, a != b, a < b, a <= b, a > b, a >= b][n.a]
+        }
+        _ => none
+    }
+}
+
+# What the element `x` adds to the pipeline's sum.
+fn term(g: G, p: Pipeline, first: int) -> int? {
+    mut x = first
+    for s in p.stages {
+        if not s.keeps {
+            x = int_at(g, s.body, s.param, x)?
+        } else if not bool_at(g, s.body, s.param, x)? {
+            return 0
+        }
+    }
+    x
+}
+
+# `at` and the first `count` terms added to it, if no sum on the way
+# overflows.
+fn walk(at: int, terms: [int], count: int) -> int? {
+    mut sum = at
+    for t in terms[..count] {
+        sum = plus(sum, t)?
+    }
+    sum
+}
+
+# `at + count * step`, even where the product alone doesn't fit.
+fn advance(at: int, count: int, step: int) -> int? {
+    if let all = times(count, step) {
+        return plus(at, all)
+    }
+    half = count // 2
+    advance(advance(at, half, step)?, count - half, step)
+}
+
+# The sum from `seed` of `full` periods of `terms` and the first `rest` of
+# another. Prefixes move one way from a period to the next, so the first
+# and the last tell of every one between.
+fn repeated(seed: int, terms: [int], periods: int, rest: int) -> int? {
+    mut at = seed
+    if periods > 0 {
+        k = terms.count()
+        at = walk(seed, terms, k)?
+        if periods > 1 {
+            # A period that doesn't fit an int can't be added twice.
+            step = minus(at, seed)?
+            at = walk(advance(seed, periods - 1, step)?, terms, k)?
+        }
+    }
+    walk(at, terms, rest)
+}
+
+# The literal that bounds a range: written there, or bound before `at`.
+fn literal_end(g: G, all: [int], at: int, n: HN) -> int? {
+    if n.kind == XInt {
+        return n.a
+    }
+    if n.kind == XLocal and not g.f.locals[n.a].mutable {
+        for s in all[..at] {
+            l = nd(g, s)
+            if l.kind == SLet and l.a == n.a {
+                value = nd(g, part(g, l, 0))
+                return if value.kind == XInt then value.a else none
+            }
+        }
+    }
+    none
+}
+
+fn terms_of(g: G, p: Pipeline, count: int) -> [int]? {
+    mut out: [int] = []
+    for x in 0..count {
+        out.push(term(g, p, x)?)
+    }
+    out
+}
+
+# A pipeline over `i % k` for a range from 0.
+fn fold(g: G, all: [int], at: int) -> Folded? {
+    (array, i, end, made) = filled(g, all, at)?
+    n = nd(g, end)
+    k = period(g, made, i)?
+    sum = consumed(g, all[at + 2])?
+    p = pipeline_from(g, sum, full())?
+    if not is_local(
+        nd(g, p.source),
+        array
+    ) or p.stages.count() > 16 or used_outside(g, all, at, 3, array) {
+        return none
+    }
+    seed = nd(g, part(g, nd(g, sum), 1)).a
+    if let written = literal_end(g, all, at, n) {
+        count = written.max(0)
+        rest = count % k
+        terms = terms_of(g, p, if count >= k then k else rest)?
+        value = repeated(seed, terms, count // k, rest)?
+        # The least int has no literal in C.
+        return if value == min_int() then none else Folded(
+            value: value, end: -1, seed: seed, sums: [], counts: [], safe: []
+        )
+    }
+    if seed < 0 or k > 4096 {
+        return none
+    }
+    terms = terms_of(g, p, k)?
+    signed = terms.any(t => t < 0)
+    if signed and k > 256 {
+        return none
+    }
+    mut sums = [0]
+    for t in terms {
+        sums.push(plus(sums[-1], t)?)
+    }
+    mut out = Folded(value: none, end: n.a, seed: seed, sums: sums, counts: [], safe: [])
+    if not signed {
+        return out
+    }
+    for r in 0..k {
+        # The counts that are safe come first.
+        mut lo = 0
+        mut hi = (max_int() - r) // k
+        while lo < hi {
+            mid = lo + (hi - lo) // 2 + 1
+            if let _sum = repeated(seed, terms, mid, r) {
+                lo = mid
+            } else {
+                hi = mid - 1
+            }
+        }
+        out.counts.push(lo)
+        out.safe.push(holds(repeated(seed, terms, 0, r)))
+    }
+    out
+}
+
+fn holds(x: int?) -> bool {
+    if let _v = x {
+        return true
+    }
+    false
+}
+
+# The array the statement at `at` binds and the next, a range from 0,
+# fills with one element for each int: it, the range's variable and end,
+# and the element.
+fn filled(g: G, all: [int], at: int) -> (int, int, int, int)? {
+    if at + 3 > all.count() {
+        return none
+    }
+    array = empty_ints(g, all[at])
+    if array < 0 or not g.f.locals[array].mutable {
+        return none
+    }
+    (i, end, made) = from_zero(g, all[at + 1])?
+    e = nd(g, end)
+    fixed = e.kind == XInt or (e.kind == XLocal and not g.f.locals[e.a].mutable)
+    if made.count() != 1 or e.ty != t_int() or not fixed {
+        return none
+    }
+    (array, i, end, pushed(g, made[0], array)?)
+}
+
+# What element `made` of ints up to `hi` lies in, if the pipeline is
+# proven for it.
+fn prove(g: G, sum: int, array: int, i: int, made: int, hi: int) -> Ranged? {
+    index = Interval(lo: 0, hi: hi)
+    source = map_bound(g, made, i, index)?
+    p = pipeline_from(g, sum, source)?
+    if not is_local(nd(g, p.source), array) or p.stages.count() > 16 {
+        return none
+    }
+    Ranged(index: index, source: source, most: none, poly: none)
+}
+
+# A pipeline over an expression of each int of a range from 0.
+fn ranged(g: G, all: [int], at: int) -> Ranged? {
+    (array, i, end, made) = filled(g, all, at)?
+    sum = consumed(g, all[at + 2])?
+    e = nd(g, end)
+    mut hi = if e.kind == XInt then (e.a.max(1) - 1) else max_int() - 1
+    mut out = Ranged(index: full(), source: full(), most: none, poly: none)
+    if let proof = prove(g, sum, array, i, made, hi) {
+        out = proof
+    } else {
+        if e.kind != XLocal {
+            return none
+        }
+        out = prove(g, sum, array, i, made, 0)?
+        mut lo = 0
+        while lo < hi {
+            mid = lo + (hi - lo) // 2 + 1
+            if let proof = prove(g, sum, array, i, made, mid) {
+                lo = mid
+                out = proof
+            } else {
+                hi = mid - 1
+            }
+        }
+        out.most = lo + 1
+    }
+    if used_outside(g, all, at, 3, array) {
+        return none
+    }
+    if out.index.hi == max_int() - 1 {
+        out.most = none
+    }
+    out.poly = closed(g, sum, i, made, out)
+    out
+}
+
+# `id` as the coefficients of a polynomial, when `param` is `input`.
+fn normal(g: G, id: int, param: int, input: [int]) -> [int]? {
+    n = nd(g, id)
+    if n.ty != t_int() {
+        return none
+    }
+    if n.kind == XInt {
+        return [n.a, 0, 0]
+    }
+    if n.kind == XLocal {
+        return if n.a == param then input else none
+    }
+    if n.kind != XArith or n.a > 2 {
+        return none
+    }
+    a = normal(g, part(g, n, 0), param, input)?
+    b = normal(g, part(g, n, 1), param, input)?
+    mut out = [0, 0, 0]
+    for i in 0..3 {
+        if n.a < 2 {
+            out[i] = (if n.a == 0 then plus(a[i], b[i]) else minus(a[i], b[i]))?
+            continue
+        }
+        for j in 0..3 {
+            if a[i] != 0 and b[j] != 0 {
+                if i + j > 2 {
+                    return none
+                }
+                out[i + j] = plus(out[i + j], times(a[i], b[j])?)?
+            }
+        }
+    }
+    out
+}
+
+# The sum from `seed` of a polynomial over the ints below `n`. No term is
+# negative, so one that doesn't fit an int is enough to refuse.
+fn poly_sum(c: [int], seed: int, n: int) -> int? {
+    if n <= 0 {
+        return seed
+    }
+    mut out = plus(seed, times(c[0], n)?)?
+    # `n * (n - 1)`, halved before it is multiplied.
+    mut x = if n % 2 == 0 then n // 2 else n
+    mut y = if n % 2 == 0 then n - 1 else (n - 1) // 2
+    if c[1] != 0 {
+        out = plus(out, times(c[1], times(x, y)?)?)?
+    }
+    if c[2] != 0 {
+        mut z = minus(times(2, n)?, 1)?
+        if x % 3 == 0 {
+            x = x // 3
+        } else if y % 3 == 0 {
+            y = y // 3
+        } else {
+            z = z // 3
+        }
+        out = plus(out, times(c[2], times(times(x, y)?, z)?)?)?
+    }
+    out
+}
+
+fn closed(g: G, sum: int, i: int, made: int, proof: Ranged) -> Poly? {
+    p = pipeline_from(g, sum, proof.source)?
+    seed = nd(g, part(g, nd(g, sum), 1)).a
+    if seed < 0 {
+        return none
+    }
+    mut c = normal(g, made, i, [0, 1, 0])?
+    for s in p.stages {
+        if s.keeps {
+            return none
+        }
+        c = normal(g, s.body, s.param, c)?
+    }
+    if c.any(x => x < 0) {
+        return none
+    }
+    mut lo = 0
+    mut hi = proof.index.hi + 1
+    while lo < hi {
+        mid = lo + (hi - lo) // 2 + 1
+        if let _sum = poly_sum(c, seed, mid) {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    if lo > 0 then Poly(c: c[0], b: c[1], a: c[2], most: lo) else none
+}
+
+# A double loop summing `(a[i] - a[j]).abs()` over every pair, whose
+# elements lie in a small interval: the array, the sum, the local that
+# ends both loops, and the interval.
+export fn pair_distance(g: G, id: int) -> (int, int, int, Interval)? {
+    (i, end_at, body) = from_zero(g, id)?
+    end = nd(g, end_at)
+    if end.kind != XLocal or body.count() != 1 {
+        return none
+    }
+    inner = nd(g, body[0])
+    if inner.kind != SForRange or inner.a < 0 or inner.b == 1 or not is_local(
+        nd(g, part(g, inner, 1)),
+        end.a
+    ) {
+        return none
+    }
+    j = inner.a
+    start = nd(g, part(g, inner, 0))
+    if start.kind != XArith or start.a != 0 or not is_local(nd(g, part(g, start, 0)), i) {
+        return none
+    }
+    one = nd(g, part(g, start, 1))
+    added = parts(g, nd(g, part(g, inner, 2)))
+    if one.kind != XInt or one.a != 1 or added.count() != 1 {
+        return none
+    }
+    add = nd(g, added[0])
+    if add.kind != SCompound or add.b != 0 {
+        return none
+    }
+    abs = nd(g, part(g, add, 0))
+    if abs.kind != XBuiltin or g.w.builtins[abs.a] != "IntAbs" {
+        return none
+    }
+    less = nd(g, part(g, abs, 0))
+    if less.kind != XArith or less.a != 1 {
+        return none
+    }
+    array = indexed(g, part(g, less, 0), i)?
+    other = indexed(g, part(g, less, 1), j)?
+    (total, locals) = (add.a, g.f.locals)
+    before = array < i and total < i and end.a < i and total != end.a
+    steady = not locals[end.a].mutable and locals[total].mutable and not locals[j].mutable
+    if other != array or not before or not steady {
+        return none
+    }
+    b = g.f.arrays.get(array)?
+    width = minus(b.hi, b.lo)?
+    if width >= 0 and width < 4096 then (array, total, end.a, b) else none
+}
+
+# The sum of a polynomial, denominators cancelled before the products.
+export fn polynomial(g: mut G, p: Poly, stop: str, result: str) {
+    open(g, "if ({stop} > 0) {{")
+    n = tmp(g)
+    line(g, "uint64_t {n} = (uint64_t){stop}; (void){n};")
+    if p.c != 0 {
+        line(g, "{result} += (int64_t)({u64_c(p.c)} * {n});")
+    }
+    for (by, square) in [(p.b, false), (p.a, true)] {
+        if by == 0 {
+            continue
+        }
+        x = tmp(g)
+        y = tmp(g)
+        z = if square then tmp(g) else ""
+        line(g, "uint64_t {x} = {n}, {y} = {n} - 1{if square then ", {z} = 2 * {n} - 1" else ""};")
+        line(g, "if ({x} % 2 == 0) {x} /= 2; else {y} /= 2;")
+        if square {
+            line(g, "if ({x} % 3 == 0) {x} /= 3; else if ({y} % 3 == 0) {y} /= 3; else {z} /= 3;")
+        }
+        line(g, "{result} += (int64_t)({x} * {y}{if square then " * {z}" else ""} * {u64_c(by)});")
+    }
+    close(g, "}}")
+}

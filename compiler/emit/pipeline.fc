@@ -1,0 +1,327 @@
+# Pipelines of ints summed by `reduce`, run as one loop when every stage
+# is total: ported from crates/check/src/semantic.rs (ADRs 0018, 0023,
+# 0026 and 0028), which explains the proofs.
+
+import check.generic.{visited}
+import check.hir.{HK, HN}
+import check.types.{t_bool, t_int}
+import emit.interval.{arithmetic, array_invariants, int_array, max_int, min_int, minus, plus}
+import emit.lines.{nd, part, ty_of}
+import emit.state.{G, Interval}
+
+# A `filter` or a `map` (`keeps` tells which) of `body` over local
+# `param`, which lies in `input`. `line` and `home` are where it is written.
+export type Stage(
+    keeps: bool,
+    param: int,
+    body: int,
+    line: int,
+    home: int,
+    input: Interval
+)
+
+# The stages from `source`, an array in a local, to the sum's elements,
+# which lie in `output`.
+export type Pipeline(source: int, stages: [Stage], output: Interval)
+
+export fn full() -> Interval = Interval(lo: min_int(), hi: max_int())
+
+fn scalar(g: G, id: int, param: int) -> bool {
+    n = nd(g, id)
+    n.ty == t_int() and (n.kind == XInt or (n.kind == XLocal and n.a == param))
+}
+
+# A condition on `param` and literals that can't fail.
+fn total(g: G, id: int, param: int) -> bool {
+    n = nd(g, id)
+    if n.ty != t_bool() {
+        return false
+    }
+    match n.kind {
+        XBool => true
+        XCmp => scalar(g, part(g, n, 0), param) and scalar(g, part(g, n, 1), param)
+        XAnd | XOr => total(g, part(g, n, 0), param) and total(g, part(g, n, 1), param)
+        XNot => total(g, part(g, n, 0), param)
+        _ => false
+    }
+}
+
+# What `param` lies in where condition `id` holds; none for nowhere.
+fn refine(g: G, id: int, param: int, bound: Interval) -> Interval? {
+    n = nd(g, id)
+    if n.kind == XAnd {
+        return refine(g, part(g, n, 1), param, refine(g, part(g, n, 0), param, bound)?)
+    }
+    mut lo = bound.lo
+    mut hi = bound.hi
+    if n.kind == XCmp {
+        (a, b) = (nd(g, part(g, n, 0)), nd(g, part(g, n, 1)))
+        left = a.kind == XLocal and a.a == param and b.kind == XInt
+        right = b.kind == XLocal and b.a == param and a.kind == XInt
+        if not left and not right {
+            return bound
+        }
+        k = if left then b.a else a.a
+        match if left then n.a else [0, 1, 4, 5, 2, 3][n.a] {
+            0 => {
+                lo = lo.max(k)
+                hi = hi.min(k)
+            }
+            2 => {
+                hi = hi.min(minus(k, 1)?)
+            }
+            3 => {
+                hi = hi.min(k)
+            }
+            4 => {
+                lo = lo.max(plus(k, 1)?)
+            }
+            5 => {
+                lo = lo.max(k)
+            }
+            _ => {}
+        }
+    }
+    if lo <= hi then Interval(lo: lo, hi: hi) else none
+}
+
+# What `id` lies in when `param` lies in `bound`, if nothing in it can
+# overflow or fail.
+export fn map_bound(g: G, id: int, param: int, bound: Interval) -> Interval? {
+    n = nd(g, id)
+    if n.ty != t_int() {
+        return none
+    }
+    match n.kind {
+        XInt => Interval(lo: n.a, hi: n.a)
+        XLocal => if n.a == param then bound else none
+        XBitNot => {
+            b = map_bound(g, part(g, n, 0), param, bound)?
+            Interval(lo: -1 - b.hi, hi: -1 - b.lo)
+        }
+        XArith => {
+            a = map_bound(g, part(g, n, 0), param, bound)?
+            b = map_bound(g, part(g, n, 1), param, bound)?
+            if n.a >= 10 and n.a <= 12 {
+                return full()
+            }
+            if n.a == 5 and nd(g, part(g, n, 1)).kind != XInt {
+                return none
+            }
+            arithmetic(n.a, a, b)
+        }
+        _ => none
+    }
+}
+
+# The pipeline that reduction `id` sums, its source's elements in
+# `source`; none when it isn't one or a stage may fail.
+export fn pipeline_from(g: G, id: int, source: Interval) -> Pipeline? {
+    n = nd(g, id)
+    if n.kind != XEach or n.a != 2 or n.ty != t_int() or nd(g, part(g, n, 1)).kind != XInt {
+        return none
+    }
+    # `(acc, x) => acc + x`.
+    lam = nd(g, part(g, n, n.count - 1))
+    sum = nd(g, part(g, lam, lam.count - 1))
+    if sum.kind != XArith or sum.a != 0 or not is_param(
+        g, sum, lam, 0
+    ) or not is_param(g, sum, lam, 1) {
+        return none
+    }
+    mut written: [Stage] = []
+    mut at = part(g, n, 0)
+    while nd(g, at).kind == XEach {
+        e = nd(g, at)
+        inner = part(g, e, 0)
+        if e.a > 1 or not int_array(g, e.ty) or not int_array(g, ty_of(g, inner)) {
+            return none
+        }
+        l = nd(g, part(g, e, e.count - 1))
+        written.push(
+            Stage(
+                keeps: e.a == 1,
+                param: nd(g, part(g, l, 0)).a,
+                body: part(g, l, 1),
+                line: l.a,
+                home: l.b,
+                input: full()
+            )
+        )
+        at = inner
+    }
+    if written.count() == 0 or nd(g, at).kind != XLocal {
+        return none
+    }
+    mut stages: [Stage] = []
+    mut bound = source
+    while written.count() > 0 {
+        mut s = written.pop()
+        s.input = bound
+        if s.keeps and not total(g, s.body, s.param) {
+            return none
+        }
+        bound = if s.keeps then refine(
+            g, s.body, s.param, bound
+        )? else map_bound(g, s.body, s.param, bound)?
+        stages.push(s)
+    }
+    Pipeline(source: at, stages: stages, output: bound)
+}
+
+fn is_param(g: G, sum: HN, lam: HN, i: int) -> bool {
+    x = nd(g, part(g, sum, i))
+    x.kind == XLocal and x.a == nd(g, part(g, lam, i)).a
+}
+
+# How many elements a sum from `seed` can take with every prefix of it in
+# 32 and in 64 bits: -1 for any number, none for no such bound.
+export fn sum_limit(seed: int, output: Interval, most: int) -> int? {
+    if seed < 0 or output.lo < 0 or seed > most or output.hi > most {
+        return none
+    }
+    if output.hi == 0 then -1 else (most - seed) // output.hi
+}
+
+export fn max_i32() -> int = 2147483647
+
+fn fits(b: Interval) -> bool = b.lo >= -max_i32() - 1 and b.hi <= max_i32()
+
+# Whether every int in `id` fits 32 bits when `p` lies in `b`.
+fn narrow_expr(g: G, id: int, p: int, b: Interval) -> bool {
+    n = nd(g, id)
+    if n.ty == t_int() {
+        out = map_bound(g, id, p, b) catch return false
+        if not fits(out) {
+            return false
+        }
+    }
+    match n.kind {
+        XInt | XBool => true
+        XLocal => n.a == p
+        XNot | XBitNot => narrow_expr(g, part(g, n, 0), p, b)
+        XArith if n.a > 2 => false
+        XArith | XCmp | XAnd | XOr => narrow_expr(
+            g,
+            part(g, n, 0),
+            p, b
+        ) and narrow_expr(g, part(g, n, 1), p, b)
+        _ => false
+    }
+}
+
+# The first map from which a vector loop may go on in 32 bits.
+export fn narrow_start(g: G, p: Pipeline) -> int? {
+    mut start = 0
+    while start < p.stages.count() and p.stages[start].keeps {
+        start += 1
+    }
+    if start == 0 or start == p.stages.count() or not fits(p.output) {
+        return none
+    }
+    for s in p.stages[start..] {
+        if not fits(s.input) or not narrow_expr(g, s.body, s.param, s.input) {
+            return none
+        }
+    }
+    start
+}
+
+# Whether every value an array of `ct` can hold goes through every stage
+# in 32 bits, the ones a filter drops included.
+export fn direct_narrow(g: G, p: Pipeline, ct: str) -> bool {
+    mut held = match ct {
+        "uint8_t" => Interval(lo: 0, hi: 255)
+        "int8_t" => Interval(lo: -128, hi: 127)
+        "uint16_t" => Interval(lo: 0, hi: 65535)
+        "int16_t" => Interval(lo: -32768, hi: 32767)
+        _ => return false
+    }
+    for s in p.stages {
+        if not narrow_expr(g, s.body, s.param, held) {
+            return false
+        }
+        if not s.keeps {
+            held = map_bound(g, s.body, s.param, held) catch return false
+        }
+    }
+    true
+}
+
+# Whether each vector stage must first replace the lanes a filter dropped:
+# the elements are any ints, and a filter doesn't narrow those lanes.
+export fn replaced_lanes(g: G, p: Pipeline) -> [bool] {
+    mut held = full()
+    mut out: [bool] = []
+    for s in p.stages {
+        mut safe = true
+        if not s.keeps {
+            if let b = map_bound(g, s.body, s.param, held) {
+                held = b
+            } else {
+                safe = false
+                held = map_bound(g, s.body, s.param, s.input) catch full()
+            }
+        }
+        out.push(not safe)
+    }
+    out
+}
+
+# The local arrays of ints kept in fewer bytes, each with its elements' C
+# type and descriptor: ones only pushed to, indexed and summed
+# (analysis.rs, ADR 0029).
+export fn narrow_arrays(g: G, body: int) -> {int: (str, str)} {
+    mut bounds = array_invariants(g, body, true)
+    if bounds.count() == 0 {
+        return {}
+    }
+    mut loose: {int: int} = {}
+    for id in visited(g.p.h, body) {
+        n = nd(g, id)
+        match n.kind {
+            XLocal => {
+                loose[n.a] = (loose.get(n.a) catch 0) + 1
+            }
+            XIndex => {
+                arr = nd(g, part(g, n, 0))
+                if arr.kind == XLocal {
+                    loose[arr.a] = (loose.get(arr.a) catch 0) - 1
+                }
+            }
+            XEach => {
+                if let p = pipeline_from(g, id, full()) {
+                    source = nd(g, p.source).a
+                    loose[source] = (loose.get(source) catch 0) - 1
+                }
+            }
+            XPop | XTruncate | XSort => {
+                bounds.remove(nd(g, part(g, n, 0)).a)
+            }
+            XLambda => return {}
+            _ => {}
+        }
+    }
+    mut out: {int: (str, str)} = {}
+    for (a, b) in bounds {
+        if (loose.get(a) catch 0) == 0 {
+            if let s = storage(b) {
+                out[a] = s
+            }
+        }
+    }
+    out
+}
+
+# The smallest C type holding every int in `b`.
+fn storage(b: Interval) -> (str, str)? {
+    for (bits, top) in [(8, 255), (16, 65535), (32, 4294967295)] {
+        if b.lo >= 0 and b.hi <= top {
+            return ("uint{bits}_t", if bits == 8 then "&fc_t_byte" else "&fc_t_u{bits}")
+        }
+        if b.lo >= -(top // 2) - 1 and b.hi <= top // 2 {
+            return ("int{bits}_t", "&fc_t_i{bits}")
+        }
+    }
+    none
+}

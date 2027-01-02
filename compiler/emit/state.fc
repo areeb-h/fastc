@@ -2,6 +2,7 @@
 # crates/emit_c/src/lib.rs's `Gen` holds while a finished program becomes
 # C, and the C names of its types (hir/declared.rs's `c`).
 
+import check.chains.{ChainFact}
 import check.hir.{Local}
 import check.types.{Types, TK, intern, kids}
 import check.state.{C, HExtern, HHandle}
@@ -81,13 +82,49 @@ export type Frame(
     resumes: int = 0,
     scratch: bool = false,
     owned_blocks: {int: [int]} = {},
-    pending_blocks: [(str, str)] = []
+    pending_blocks: [(str, str)] = [],
+    # Locals with a proven move (ADR 0067 O3), the moves read and not yet
+    # taken by their C, and the debug borrow each loop's scope ends (O2).
+    moved: {int: bool} = {},
+    moving: {str: int} = {},
+    borrows: [(int, str)] = [],
+    # The last `if` of a chain giving one local literals, and that local.
+    chain_tail: (int, int) = (-1, -1),
+    # Locals known not to be negative here, and the bounds of locals that
+    # don't change: of ints, of floats' sizes, and of arrays' elements.
+    nonneg: [int] = [],
+    ints: {int: Interval} = {},
+    floats: {int: float} = {},
+    arrays: {int: Interval} = {},
+    # What the loop copy being written relies on (emit/loops.fc): counters
+    # and arithmetic (nodes) that can't overflow, pairs of an array and the
+    # local indexing it and other indices (nodes) in bounds, arrays made
+    # unique before the loop, and the bodies a nest's copy runs as they are.
+    counted: [int] = [],
+    proven_ops: [int] = [],
+    trusted: [(int, int)] = [],
+    proven: [int] = [],
+    unique: [int] = [],
+    nest_ready: [int] = [],
+    # Its `restrict` pointers by array, and by array and index form
+    # (emit/noalias.fc), and those the function it is written as also takes.
+    restrict: [(int, str)] = [],
+    form_ptrs: [(int, str, str)] = [],
+    outlining: bool = false,
+    outline_extra: [(int, str)] = [],
+    # Arrays of ints kept in fewer bytes: their elements' C type and
+    # descriptor.
+    narrow: {int: (str, str)} = {}
 )
+
+# The ints from `lo` to `hi`.
+export type Interval(lo: int, hi: int)
 
 # What the program's functions share. `files` is each function's file as
 # `#line` names it, `suspends` which are stackless frames, `workers` which
 # a std.par worker runs, `writers` those with an `__into` version. The maps
 # name what `statics` holds: texts, empty maps, comparisons and sorts.
+# `viewers` may be given a view of a text (emit/views.fc).
 export type Whole(
     files: [str] = [],
     builtins: [str] = [],
@@ -105,7 +142,24 @@ export type Whole(
     par_defs: str = "",
     par_calls: int = 0,
     starts: [(int, int)] = [],
-    tasks: {int: bool} = {}
+    tasks: {int: bool} = {},
+    proofs: Proofs = Proofs(),
+    viewers: {int: bool} = {},
+    proven_helper: bool = false,
+    noalias_helper: bool = false,
+    outlined: int = 0
+)
+
+# What the ownership facts allow (ADR 0067), by node: `for` loops reading
+# their array without a snapshot, reads that are moves with the locals of
+# each function they move, `filter` and `map` chains run as one loop, and a
+# `map` or `filter` written into its source, true for one assigned to it.
+export type Proofs(
+    loops: {int: bool} = {},
+    moves: {int: bool} = {},
+    moved: {int: [int]} = {},
+    chains: {int: ChainFact} = {},
+    reuses: {int: bool} = {}
 )
 
 # A region entered and not yet left: the scope whose end leaves it, its C

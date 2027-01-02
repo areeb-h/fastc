@@ -155,9 +155,9 @@ pub(crate) fn fused_calls(prog: &HProgram) -> HashMap<usize, Writer> {
 /// string, copying it in; through `__into`, parts that are writers are
 /// written straight into one buffer. Only functions the semantic passes
 /// leave as written: the `__into` version emits each statement as is.
-pub(crate) fn wraps(f: &HFn, w: Writer, plain: bool) -> bool {
+pub(crate) fn wraps(f: &HFn, w: Writer) -> bool {
     matches!(w, Writer::Accumulate(_))
-        && (plain || fastc_check::semantic::regions(f).iter().all(|r| matches!(r.action, fastc_check::semantic::Action::Original)))
+        && fastc_check::semantic::regions(f).iter().all(|r| matches!(r.action, fastc_check::semantic::Action::Original))
 }
 
 /// The function `e` calls, when `e` is a call or a call with `?` whose

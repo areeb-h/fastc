@@ -52,7 +52,7 @@ pub(crate) fn emit_options() -> fastc_emit_c::EmitOptions {
         explain: false,
         force_resumable: force_resumable(),
         force_secret: force_secret(),
-        plain: false,
+        no_entry: false,
     }
 }
 

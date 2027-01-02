@@ -1,0 +1,257 @@
+# What loops rely on once one test before them passes
+# (compiler/emit/{affine,loops,nest,noalias}.fc, ADR 0097): indices in
+# each form, the ones left checked, masks, counters, and arrays that may or
+# may not overlap.
+
+type Size(w: int, h: int)
+
+fn forms(a: [int], w: int, h: int, n: int) -> int {
+    mut s = 0
+    for i in 0..n {
+        s += a[w * i]
+        s += a[i * 2]
+        s += a[9 + -i]
+        s += a[(i + 3) * w]
+        s += a[(2 * i + 1) * w * h]
+        s += a[w * h + i - 1]
+        s += a[i + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1]
+    }
+    s
+}
+
+fn called(a: [int], n: int, f: fn(int) -> int) -> int {
+    mut s = 0
+    for i in 0..n {
+        s += a[i + 1] + f(i)
+    }
+    s
+}
+
+fn chosen(a: [int], n: int, twice: bool) -> int {
+    f = if twice then (x: int) => x * 2 else (x: int) => x
+    mut s = 0
+    for i in 0..n {
+        s += a[i + 1] + f(i)
+    }
+    s
+}
+
+fn apart(n: int, w: int) -> [int] {
+    mut a = [1].repeat(40)
+    b = [2].repeat(40)
+    for i in 0..n {
+        a[w * i] = b[i]
+        a[w * i + 1] = b[i + 1]
+    }
+    for i in 0..n {
+        a[i] = b[i]
+        a[i + 20] = b[i + 1] + a[i]
+    }
+    for i in 0..=n {
+        a[i] = b[i]
+        a[30 - i] = b[i]
+    }
+    for i in 0..n {
+        a[i] = b[i]
+        a[7] = 3
+        a[i * i % 40] += 1
+    }
+    a
+}
+
+fn records(a: [int], size: Size, n: int) -> [int] {
+    mut out = [0].repeat(20)
+    for i in 0..n {
+        out[i] = a[i + 1] * size.w
+    }
+    for i in 0..n {
+        out[i] = (a[i + 1].to_float() * 0.5).to_int()
+        out[i] = out[i].wrapping_add(a[i])
+    }
+    out
+}
+
+fn masks(a: [int], key: int, n: int) -> int {
+    mask = a.count() - 1
+    mut at = key & mask
+    mut s = 0
+    for i in 0..n {
+        s += a[at] + a[i & 7] + a[mask & i]
+        at = (at + 1) & mask
+    }
+    mut other = key & 7
+    for i in 0..n {
+        s += a[other]
+        other = (other * 5 + i) & i
+    }
+    for i in 0..n {
+        s += a[i & (key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key + key) & 7]
+    }
+    mut two = key & 7
+    for i in 0..n {
+        s += a[two] * i
+        two = (two + 1) & 7
+        two = (two + 1) & 3
+    }
+    s
+}
+
+fn counts(xs: [int], n: int) -> [int] {
+    mut c = [0].repeat(16)
+    for i in 0..n {
+        c[xs[i] % 16] += 1
+        c[xs[i] // 16] += 3
+    }
+    for i in 0..n {
+        mut own = [0, 0]
+        own[i % 2] += 1
+        c[own[0]] += 2147483648
+    }
+    for i in 0..n {
+        c[i % 16] += 2147483649
+    }
+    for i in 0..n {
+        c[i % 16] += 1
+        c[i % 8] = 0
+    }
+    for i in 0..n {
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+        c[i % 16] += 1
+    }
+    c
+}
+
+fn counts_inside(n: int) -> [int] {
+    mut c = [0].repeat(16)
+    mut out = [0].repeat(16)
+    for i in 0..n {
+        out[i] = i
+        for j in 0..n {
+            c[j % 16] += 1
+        }
+    }
+    [c, out].flatten()
+}
+
+fn counters(a: [int], n: int) -> (int, int) {
+    mut big = -9223372036854775807
+    mut small = 0
+    for i in 0..n {
+        if a[i] == 100 {
+            big += 9223372036854775807
+            big += 9223372036854775807
+        }
+        small += 2
+        small += 3
+    }
+    (big, small)
+}
+
+fn nests(a: [int], w: int, h: int) -> [int] {
+    mut out = [0].repeat(512)
+    for i in 0..h {
+        row = i * w
+        for j in 0..w {
+            out[row + j] = a[(i + j) * w]
+        }
+    }
+    for i in 0..h {
+        for j in -i + 3..w {
+            out[i * w + j] += a[j * 1 + i]
+        }
+    }
+    for i in 0..h {
+        for j in 0..w {
+            out[(i + j) * i] += 1
+            out[j * i] += a[i * w + j]
+        }
+    }
+    for i in 0..h {
+        for j in 0..a.count() - w * 125 {
+            out[j * w * h] += a[(j + 1) * w * i]
+        }
+    }
+    for i in 0..h {
+        for j in i + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1..w {
+            out[j + i] += 1
+        }
+    }
+    out
+}
+
+fn main() {
+    ones = [1].repeat(512)
+    print(forms([1].repeat(200), 2, 3, 5))
+    print(called(ones, 5, x => x + 1), chosen(ones, 5, true))
+    print(apart(5, 2))
+    print(records(ones, Size(w: 3, h: 4), 5))
+    print(masks(ones, 9, 20))
+    print(counts(ones, 5))
+    print(counts_inside(5))
+    print(counters(ones, 5))
+    print(nests(ones, 4, 4))
+}

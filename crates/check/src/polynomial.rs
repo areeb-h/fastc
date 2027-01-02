@@ -8,15 +8,16 @@ pub struct Polynomial {
     pub max_count: i64,
 }
 
-fn normalize(e: &HExpr, param: LocalId, input: [i128; 3]) -> Option<[i128; 3]> {
+/// `e` as coefficients, or nothing once one doesn't fit an `int`.
+fn normalize(e: &HExpr, param: LocalId, input: [i64; 3]) -> Option<[i64; 3]> {
     if e.ty != Ty::Int { return None; }
     match &e.kind {
-        HExprKind::Int(v) => Some([i128::from(*v), 0, 0]),
+        HExprKind::Int(v) => Some([*v, 0, 0]),
         HExprKind::Local(id) if *id == param => Some(input),
         HExprKind::Arith(op, a, b) => {
             let a = normalize(a, param, input)?;
             let b = normalize(b, param, input)?;
-            let mut out = [0i128; 3];
+            let mut out = [0i64; 3];
             match op {
                 Arith::IntAdd | Arith::IntSub => {
                     for i in 0..3 {
@@ -65,7 +66,6 @@ pub fn summarize(element: &HExpr, index: LocalId, pipeline: &PipelineReduce<'_>,
         c = normalize(&stage.lambda.body, stage.lambda.params[0], c)?;
     }
     let coefficients = [u64::try_from(c[0]).ok()?, u64::try_from(c[1]).ok()?, u64::try_from(c[2]).ok()?];
-    if coefficients.iter().any(|&v| v > i64::MAX as u64) { return None; }
     let mut lo = 0;
     let mut hi = max;
     while lo < hi {

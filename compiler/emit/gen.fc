@@ -4,35 +4,34 @@
 # region.rs, byte_order.rs and writer.rs). One file, as bodies.fc is: each
 # part writes the parts inside it, and imports can't go round in a circle.
 
+import check.chains.{ChainFact}
 import check.generic.{visited}
 import check.hir.{HK, HN, Local, is_integer}
 import check.own_flow.{mut_args}
 import check.state.{ck_bytes, ck_bytes_mut, ck_cstr, ck_handle, ck_out}
-import check.types.{TK, dec_of, intern, kid, kids, kind, name, t_bool, t_error, t_int, t_str, t_unit}
+import check.types.{TK, dec_of, intern, kid, kids, kind, name, t_bool, t_error, t_float, t_int, t_str, t_unit}
 import emit.byte_order.{load, store, value_bits}
 import emit.convert.{convert_err}
-import emit.ctext.{arith, bare, c_float, compare, decimal_lit, in_pieces, int_lit, int_limits, int_name, is_u64, is_wide, negated_int, next_piece, opt_fill, opt_has, opt_none, opt_some, ordered_cmp, scale, text_call, unsigned, wide_literal, widens, zero}
+import emit.ctext.{arith, bare, c_float, compare, decimal_lit, in_pieces, int_bits, int_lit, int_limits, int_name, is_u64, is_wide, negated_int, next_piece, opt_fill, opt_has, opt_none, opt_some, ordered_cmp, scale, text_call, u64_c, unsigned, wide_literal, widens, zero}
 import emit.ctype.{anon, c_str, ctype, desc, fail_error, field_c, field_path, fn_name, local_name, release, retain, secret, signature, stem}
 import emit.extern.{handle_of, handle_result, string_result}
+import emit.interval.{array_bound, array_invariants, fits_32, float_bound, has_abs, int_bound, int_array, known_signs, max_int, min_int, no_nan, no_overflow, not_negative, range_bound, recurrence, refined, set_bound}
 import emit.keyed.{Entry, Region, Segment, entries, int_key_index, is_tag, is_text, key_int, key_table, segments, str_key_index}
-import emit.lines.{begin_frame, drops, end_frame, end_scope, filled, frame_empty, hold, is_unit, line, literal, materialize, nd, nothing, part, pend, plain, push_scope, release_frames_from, release_scopes_from, snapshot, src_line, take, tmp, ty_of, unpend_text}
+import emit.lines.{begin_frame, close, drops, end_frame, end_scope, filled, frame_empty, hold, is_unit, line, literal, materialize, move_local, nd, nothing, open, part, parts, pend, plain, push_scope, read_local, release_frames_from, release_scopes_from, snapshot, source_name, src_line, take, tmp, ty_of, unpend, unpend_text}
 import emit.par.{Work, chunk_fn, par_tree, snake_par, sum_call}
 import emit.reads.{changes_state, must_follow}
-import emit.state.{Active, G, V, error_of, made, not_into}
+import emit.state.{Active, G, Interval, V, error_of, made, not_into}
+import emit.affine.{Proven, index_proven, is_sum, proven_helpers}
+import emit.loops.{Hoist, block_sums, counts_guard, guard, hoist, is_loop, kept_unique, nothing_found, pure_part, pushed_false, range_pushes}
+import emit.pipeline.{Pipeline, Stage, full, max_i32, narrow_arrays, pipeline_from, sum_limit}
+import emit.symbolic.{Area, Dot, Folded, Poly, Ranged, areas, consumed, pair_distance, polynomial}
+import emit.vector.{Prefix, direct_prefix, vector_prefix}
+import emit.nest.{Nest, nest_guard, nest_plan}
+import emit.noalias.{NoAlias, apart_tests, debug_check, noalias, noalias_open, noalias_tests, outline_end, outline_plan, restrict_ptr, split_pointers}
+import emit.views.{assign_chain, classifier}
 import emit.writers.{writer_call}
 
 fn is(g: G, ty: int, k: TK) -> bool = kind(g.t, ty) == k
-
-# `s`, then the lines after it one block in.
-fn open(g: mut G, s: str) {
-    line(g, s)
-    g.f.indent += 1
-}
-
-fn close(g: mut G, s: str) {
-    g.f.indent -= 1
-    line(g, s)
-}
 
 # Sets the C aside: what is written until `captured` is given back by it.
 fn capture(g: mut G) {
@@ -82,13 +81,46 @@ export fn start_function(g: mut G, i: int) {
     g.f.exits = []
     g.f.switches = 0
     g.f.early = []
+    g.f.moved = {}
+    for l in g.w.proofs.moved.get(i) catch [] {
+        g.f.moved[l] = true
+    }
+    g.f.moving = {}
+    g.f.borrows = []
+    g.f.nonneg = []
+    g.f.ints = {}
+    g.f.floats = {}
+    known = array_invariants(g, f.f.body, false)
+    g.f.arrays = known
+    narrow = narrow_arrays(g, f.f.body)
+    g.f.narrow = narrow
+    g.f.counted = []
+    g.f.unique = []
 }
 
 export fn function(g: mut G, i: int) {
     start_function(g, i)
     f = g.p.fns[i]
     src_line(g, f.f.line)
-    sig = if g.f.into != not_into() then signature_into(g, i) else signature(g, i)
+    into = g.f.into != not_into()
+    # A bounded sum of two calls of itself: a private worker adds without
+    # checks, where no sum can overflow.
+    mut guard = ""
+    if not into {
+        if let found = recurrence(g, i) {
+            (k, a, b, bound) = found
+            worker = "{fn_name(g, i)}_rec_proven"
+            line(g, "static int64_t {worker}(int64_t n) {{")
+            line(
+                g,
+                "    return n < {k} ? n : FC_RANGE_ADD({worker}(n - {a}), {worker}(n - {b}), FC_LOC);"
+            )
+            line(g, "}}")
+            nm = g.f.names[f.f.params[0]]
+            guard = "if ({nm} >= 0 && {nm} <= {bound}) return {worker}({nm});"
+        }
+    }
+    sig = if into then signature_into(g, i) else signature(g, i)
     open(g, "{sig} {{")
     for l in f.f.params {
         if not is_unit(g, f.f.locals[l].ty) {
@@ -99,9 +131,29 @@ export fn function(g: mut G, i: int) {
     if g.f.scratch {
         line(g, "usize fc_scratch0 = fc_scratch_depth();")
     }
+    moved = g.w.proofs.moved.get(i) catch []
+    if moved.count() > 0 {
+        line(g, "#ifdef FC_DEBUG")
+        for l in moved {
+            nm = g.f.names[l]
+            line(g, "bool {nm}_mv = false; (void){nm}_mv;")
+        }
+        line(g, "#endif")
+    }
+    if guard != "" {
+        line(g, guard)
+    }
     body = nd(g, f.f.body)
-    for k in 0..body.count {
-        stmt(g, part(g, body, k))
+    # An `__into` version writes each statement as it is (writers.fc).
+    if into {
+        for s in parts(g, body) {
+            stmt(g, s)
+        }
+    } else {
+        all = parts(g, body)
+        for a in areas(g, f.f.body) {
+            known_area(g, all[a.start..a.start + a.count], a)
+        }
     }
     last = if body.count == 0 then SBreak else nd(g, part(g, body, body.count - 1)).kind
     if last != SReturn and last != SRaise {
@@ -162,6 +214,34 @@ fn stmts(g: mut G, id: int) {
 fn stmt(g: mut G, id: int) {
     n = nd(g, id)
     src_line(g, n.line)
+    unique = g.f.unique.count()
+    if is_loop(n.kind) {
+        last = n.count - 1
+        mut head: [int] = []
+        for i in 0..last {
+            head.push(part(g, n, i))
+        }
+        for a in kept_unique(g, head, part(g, n, last)) {
+            nm = read_local(g, a)
+            line(g, "fc_arr_unique(&({nm})); /* nothing in the loop can share it */")
+            g.f.unique.push(a)
+        }
+    }
+    # The pairs' distances from the counts of each value, where the array
+    # fits it: the loop is the other branch.
+    mut pairs = false
+    if let found = pair_distance(g, id) {
+        (array, total, end, b) = found
+        pairs = true
+        (xs, stop, sum) = (read_local(g, array), g.f.names[end], g.f.names[total])
+        line(g, "#ifdef FC_SYMBOLIC")
+        line(
+            g,
+            "if (!fc_pair_distance({xs}, {stop}, (int64_t)({b.lo}), (int64_t)({b.hi}), &{sum})) {{"
+        )
+        line(g, "#endif")
+    }
+    g.f.moving = {}
     match n.kind {
         SLet => let_stmt(g, n)
         SAssign => assign(g, n)
@@ -171,7 +251,10 @@ fn stmt(g: mut G, id: int) {
             v = ex(g, value)
             nm = g.f.names[n.a]
             (ty, vt) = (g.f.locals[n.a].ty, ty_of(g, value))
-            sum = arith(g, n.b, ty, vt, nm, v.c)
+            # The loop's guard showed a counter can't overflow.
+            sum = if g.f.counted.contains(n.a) then "FC_RANGE_ADD({nm}, {v.c}, FC_LOC)" else arith(
+                g, n.b, ty, vt, nm, v.c
+            )
             line(g, "{nm} = {sum};")
             end_frame(g)
         }
@@ -185,18 +268,27 @@ fn stmt(g: mut G, id: int) {
             end_frame(g)
         }
         SIf => {
-            c = cond_value(g, part(g, n, 0))
+            note_chain(g, id, n)
+            cond = part(g, n, 0)
+            signs = known_signs(g, cond)
+            c = cond_value(g, cond)
             line(g, "if ({bare(c)}) {{")
-            block(g, part(g, n, 1), false)
+            branch(g, part(g, n, 1), cond, true, signs.0)
             if n.count > 2 {
                 line(g, "}} else {{")
-                block(g, part(g, n, 2), false)
+                branch(g, part(g, n, 2), cond, false, signs.1)
             }
-            line(g, "}}")
+            if g.f.chain_tail.0 == id {
+                nm = g.f.names[g.f.chain_tail.1]
+                g.f.chain_tail = (-1, -1)
+                line(g, "}} else {{ FC_CHAIN_DEFAULT({nm}); }}")
+            } else {
+                line(g, "}}")
+            }
         }
         SWhile => while_loop(g, n)
         SForRange => for_range(g, n)
-        SForArray => for_array(g, n)
+        SForArray => for_array(g, n, id in g.w.proofs.loops)
         SReturn => return_stmt(g, n)
         SRaise => {
             value = part(g, n, 0)
@@ -215,6 +307,424 @@ fn stmt(g: mut G, id: int) {
         SBreak | SContinue => leave_loop(g, n.kind == SBreak)
         _ => panic("not a statement")
     }
+    if (n.kind == SLet or n.kind == SAssign) and n.a in g.f.moved {
+        # A new value: the binding may be read, and moved, again.
+        nm = g.f.names[n.a]
+        line(g, "#ifdef FC_DEBUG")
+        line(g, "{nm}_mv = false;")
+        line(g, "#endif")
+    }
+    if pairs {
+        line(g, "#ifdef FC_SYMBOLIC")
+        line(g, "}}")
+        line(g, "#endif")
+    }
+    g.f.unique.truncate(unique)
+}
+
+# The statements `all` of a function, whose result `a` may tell
+# (symbolic.fc). Each kind has the original statements as its other branch.
+fn known_area(g: mut G, all: [int], a: Area) {
+    if let d = a.dot {
+        dot_area(g, all, d)
+    } else if let f = a.folded {
+        folded_area(g, all, f)
+    } else if let r = a.ranged {
+        ranged_area(g, all, r)
+    } else {
+        stmt(g, all[0])
+    }
+}
+
+# Declares the array that `s` binds without making it, which a result known
+# without it never does.
+fn unmade(g: mut G, s: int) {
+    n = nd(g, s)
+    src_line(g, n.line)
+    nm = g.f.names[n.a]
+    line(g, "FcArr *{nm} = NULL;")
+    g.f.scopes[-1].push((nm, ty_of(g, part(g, n, 0))))
+}
+
+fn make(g: mut G, s: int) {
+    n = nd(g, s)
+    src_line(g, n.line)
+    d = (g.f.narrow.get(n.a) catch ("", "&fc_t_int")).1
+    nm = g.f.names[n.a]
+    line(g, "{nm} = fc_arr_new({d}, 0);")
+}
+
+# The original statements: the array, the loop that fills it and its use.
+fn as_written(g: mut G, all: [int]) {
+    open(g, "{{")
+    make(g, all[0])
+    stmt(g, all[1])
+    stmt(g, all[2])
+    close(g, "}}")
+}
+
+# The consumer with `c` in place of its reduction.
+fn consume(g: mut G, s: int, c: str) {
+    sum = consumed(g, s) catch return
+    g.f.early.push((sum, plain(c)))
+    stmt(g, s)
+}
+
+fn dot_area(g: mut G, all: [int], d: Dot) {
+    (total, end) = (g.f.names[d.total], g.f.names[d.end])
+    line(g, "int64_t {total} = {int_bits(d.initial)};")
+    unmade(g, all[0])
+    unmade(g, all[1])
+    line(g, "#ifdef FC_SYMBOLIC")
+    line(
+        g,
+        "if (({end} > 0 && (uint64_t){end} > SIZE_MAX / 16) || !fc_periodic_dot({end}, {d.p}, {d.q}, &{total}))"
+    )
+    line(g, "#endif")
+    open(g, "{{")
+    make(g, all[0])
+    make(g, all[1])
+    stmt(g, all[2])
+    stmt(g, all[4])
+    close(g, "}}")
+}
+
+fn folded_area(g: mut G, all: [int], f: Folded) {
+    unmade(g, all[0])
+    line(g, "#ifdef FC_SYMBOLIC")
+    if let value = f.value {
+        stop = tmp(g)
+        v = ex(g, part(g, nd(g, all[1]), 1))
+        line(g, "int64_t {stop} = {v.c};")
+        open(
+            g,
+            "if ({stop} <= 0 || (uint64_t){stop} <= SIZE_MAX / 16) {{ /* folded periodic pipeline */"
+        )
+        c = int_lit(g, value, t_int())
+        consume(g, all[2], c)
+        close(g, "}}")
+        line(g, "else")
+    } else {
+        k = f.sums.count() - 1
+        table = tmp(g)
+        signed = f.counts.count() > 0
+        open(g, "static const uint64_t {table}[]{if signed then "[3]" else ""} = {{")
+        if signed {
+            for r in 0..k {
+                line(
+                    g,
+                    "{{{u64_c(f.sums[r])}, {u64_c(f.counts[r])}, UINT64_C({if f.safe[r] then 1 else 0})}},"
+                )
+            }
+        } else {
+            for i in 0..=k // 8 {
+                line(g, "{f.sums[i * 8..(i * 8 + 8).min(k + 1)].map(v => u64_c(v)).join(", ")},")
+            }
+        }
+        close(g, "}};")
+        end = g.f.names[f.end]
+        count = tmp(g)
+        q = tmp(g)
+        at = tmp(g)
+        sum = f.sums[k]
+        line(g, "uint64_t {count} = {end} > 0 ? (uint64_t){end} : UINT64_C(0);")
+        if signed or sum != 0 {
+            line(g, "uint64_t {q} = {count} / {u64_c(k)};")
+        }
+        if signed {
+            line(g, "size_t {at} = (size_t)({count} % {u64_c(k)});")
+            open(
+                g,
+                "if ({count} <= SIZE_MAX / 16 && ({q} == 0 ? {table}[{at}][2] != 0 : {q} <= {table}[{at}][1])) {{ /* signed runtime periodic pipeline */"
+            )
+            bits = tmp(g)
+            result = tmp(g)
+            line(g, "uint64_t {bits} = {u64_c(f.seed)} + {q} * {u64_c(sum)} + {table}[{at}][0];")
+            line(
+                g,
+                "int64_t {result} = {bits} <= (uint64_t)INT64_MAX ? (int64_t){bits} : INT64_MIN + (int64_t)({bits} - (UINT64_C(1) << 63));"
+            )
+            consume(g, all[2], result)
+        } else {
+            room = u64_c(max_int() - f.seed)
+            line(g, "uint64_t {at} = {table}[{count} % {u64_c(k)}];")
+            more = if sum == 0 then "" else " && {q} <= ({room} - {at}) / {u64_c(sum)}"
+            open(
+                g,
+                "if ({count} <= SIZE_MAX / 16 && ({at} <= {room}{more})) {{ /* runtime periodic pipeline */"
+            )
+            result = tmp(g)
+            periods = if sum == 0 then "" else "{q} * {u64_c(sum)} + "
+            line(g, "int64_t {result} = (int64_t)({u64_c(f.seed)} + {periods}{at});")
+            consume(g, all[2], result)
+        }
+        close(g, "}} else")
+    }
+    line(g, "#endif")
+    as_written(g, all)
+}
+
+fn ranged_area(g: mut G, all: [int], r: Ranged) {
+    unmade(g, all[0])
+    line(g, "#ifdef FC_SYMBOLIC")
+    filler = nd(g, all[1])
+    src_line(g, filler.line)
+    stop = tmp(g)
+    v = ex(g, part(g, filler, 1))
+    line(g, "int64_t {stop} = {v.c};")
+    if let most = r.most {
+        open(
+            g,
+            "if ({stop} <= INT64_C({most}) && ({stop} <= 0 || (uint64_t){stop} <= SIZE_MAX / 16)) {{ /* guarded virtual range pipeline */"
+        )
+    } else {
+        open(
+            g,
+            "if ({stop} <= 0 || (uint64_t){stop} <= SIZE_MAX / 16) {{ /* virtual range pipeline */"
+        )
+    }
+    sum = consumed(g, all[2]) catch return
+    p = pipeline_from(g, sum, r.source) catch return
+    first = part(g, nd(g, sum), 1)
+    result = tmp(g)
+    seed = ex(g, first)
+    line(g, "int64_t {result} = {seed.c};")
+    if let poly = r.poly {
+        open(g, "if ({stop} <= INT64_C({poly.most})) {{ /* closed-form polynomial reduction */")
+        polynomial(g, poly, stop, result)
+        g.f.indent -= 1
+        open(g, "}} else {{")
+    }
+    for (ct, top) in [("int32_t", max_i32()), ("int64_t", max_int())] {
+        limit = sum_limit(nd(g, first).a, p.output, top) catch continue
+        test = if limit < 0 or limit == max_int() then "true" else "{stop} <= INT64_C({limit})"
+        open(g, "if ({test}) {{ /* bounded virtual {ct} reduction */")
+        total = tmp(g)
+        line(g, "{ct} {total} = ({ct}){result};")
+        ranged_loop(g, all, r, p, stop, Summed(result: result, ct: ct, sum: total))
+        line(g, "{result} = (int64_t){total};")
+        close(g, "}} else")
+    }
+    open(g, "{{ /* checked virtual reduction */")
+    ranged_loop(g, all, r, p, stop, Summed(result: result, ct: "", sum: ""))
+    close(g, "}}")
+    if let _poly = r.poly {
+        close(g, "}}")
+    }
+    consume(g, all[2], result)
+    close(g, "}}")
+    line(g, "else")
+    line(g, "#endif")
+    as_written(g, all)
+}
+
+# Where a pipeline's sum goes: the program's total `result`, or `sum` of C
+# type `ct` when it is proven to fit (`ct` empty when it isn't).
+type Summed(result: str, ct: str, sum: str)
+
+# The pipeline over each int of the range, no array made.
+fn ranged_loop(g: mut G, all: [int], r: Ranged, p: Pipeline, stop: str, to: Summed) {
+    filler = nd(g, all[1])
+    push = nd(g, part(g, nd(g, part(g, filler, 2)), 0))
+    made = part(g, nd(g, part(g, push, 0)), 1)
+    i = g.f.names[filler.a]
+    open(g, "for (int64_t {i} = 0; {i} < {stop}; {i}++) {{")
+    line(g, "(void){i};")
+    src_line(g, push.line)
+    begin_frame(g)
+    g.f.ints[filler.a] = r.index
+    v = ex(g, made)
+    g.f.ints.remove(filler.a)
+    x = hold(g, t_int(), v.c)
+    end_frame(g)
+    src_line(g, nd(g, all[2]).line)
+    sum = consumed(g, all[2]) catch return
+    pipeline_element(g, p, sum, x, to)
+    close(g, "}}")
+}
+
+# One element `x` through every stage and into the sum.
+fn pipeline_element(g: mut G, p: Pipeline, reduction: int, x: str, to: Summed) {
+    if to.ct != "" and p.stages.any(s => s.keeps) {
+        line(g, "#ifdef FC_PREDICATE")
+        predicated(g, p, x, to)
+        line(g, "#else")
+        branching(g, p, reduction, x, to)
+        line(g, "#endif")
+    } else {
+        branching(g, p, reduction, x, to)
+    }
+}
+
+# Stage `s` of element `x`, read from `from`: what it gives, in a temporary.
+fn stage(g: mut G, s: Stage, from: str) -> str {
+    nm = g.f.names[s.param]
+    line(g, "int64_t {nm} = {from}; (void){nm};")
+    begin_frame(g)
+    g.f.ints[s.param] = s.input
+    v = at_line(g, s.line, s.home, s.body)
+    g.f.ints.remove(s.param)
+    t = hold(g, ty_of(g, s.body), v.c)
+    end_frame(g)
+    t
+}
+
+fn predicated(g: mut G, p: Pipeline, x: str, to: Summed) {
+    live = tmp(g)
+    line(g, "bool {live} = true; /* predicated bounded pipeline */")
+    for s in p.stages {
+        open(g, "{{")
+        # A dropped element must still satisfy the stage's proof.
+        t = stage(g, s, "{live} ? {x} : {int_bits(s.input.lo)}")
+        line(g, if s.keeps then "{live} = {live} & {t};" else "{x} = {t};")
+        close(g, "}}")
+    }
+    line(g, "{to.sum} += ({to.ct})({live} ? {x} : 0);")
+}
+
+fn branching(g: mut G, p: Pipeline, reduction: int, x: str, to: Summed) {
+    for s in p.stages {
+        open(g, "{{")
+        t = stage(g, s, x)
+        line(g, if s.keeps then "if (!{t}) continue;" else "{x} = {t};")
+        close(g, "}}")
+    }
+    if to.ct != "" {
+        line(g, "{to.sum} += ({to.ct}){x};")
+        return
+    }
+    n = nd(g, reduction)
+    lam = nd(g, part(g, n, n.count - 1))
+    (acc, item) = (g.f.names[nd(g, part(g, lam, 0)).a], g.f.names[nd(g, part(g, lam, 1)).a])
+    line(g, "int64_t {acc} = {to.result};")
+    line(g, "int64_t {item} = {x};")
+    begin_frame(g)
+    v = at_line(g, lam.a, lam.b, part(g, lam, lam.count - 1))
+    line(g, "{to.result} = {v.c};")
+    end_frame(g)
+}
+
+# A reduction `id` of a pipeline of ints, in one loop over its source; the
+# other branch makes each stage's array.
+fn pipeline_sum(g: mut G, id: int, n: HN, p: Pipeline) -> V {
+    arrays = ty_of(g, part(g, n, 0))
+    result = tmp(g)
+    line(g, "int64_t {result};")
+    mut slots: [str] = []
+    for _s in p.stages {
+        slot = tmp(g)
+        line(g, "FcArr *{slot} = NULL;")
+        pend(g, slot, arrays)
+        slots.push(slot)
+    }
+    a = ex(g, p.source)
+    ta = tmp(g)
+    line(g, "FcArr *{ta} = {a.c};")
+    line(g, "#ifdef FC_SYMBOLIC")
+    line(g, "if ({ta}->len <= SIZE_MAX / 16)")
+    alone = p.stages.count() == 1 and p.stages[0].keeps
+    open(g, "{{ /* fused {if alone then "filter-reduce" else "integer pipeline"} */")
+    init = part(g, n, 1)
+    first = ex(g, init)
+    line(g, "{result} = {first.c};")
+    seed = nd(g, init).a
+    bounded = seed >= 0 and p.output.lo >= 0
+    if bounded {
+        limit = sum_limit(seed, p.output, max_i32()) catch -1
+        if limit >= 0 {
+            open(g, "if ((uint64_t){ta}->len <= UINT64_C({limit})) {{ /* bounded i32 reduction */")
+            pipeline_loop(g, p, id, ta, result, "int32_t")
+            close(g, "}} else")
+        }
+        most = sum_limit(seed, p.output, max_int()) catch -1
+        if most < 0 {
+            open(g, "{{ /* bounded i64 reduction */")
+            pipeline_loop(g, p, id, ta, result, "int64_t")
+        } else {
+            open(g, "if ((uint64_t){ta}->len <= UINT64_C({most})) {{ /* bounded i64 reduction */")
+            pipeline_loop(g, p, id, ta, result, "int64_t")
+            g.f.indent -= 1
+            open(g, "}} else {{ /* ordered checked reduction */")
+            pipeline_loop(g, p, id, ta, result, "")
+        }
+        close(g, "}}")
+    } else {
+        pipeline_loop(g, p, id, ta, result, "")
+    }
+    close(g, "}}")
+    line(g, "else")
+    line(g, "#endif")
+    open(g, "{{")
+    mut from = ta
+    for (j, slot) in slots.enumerate() {
+        s = p.stages[j]
+        stored = if j == 0 then kept_type(g, nd(g, p.source).a) else ""
+        lam = nd(g, stage_lambda(g, n, slots.count() - 1 - j))
+        made = each_of(g, if s.keeps then 1 else 0, arrays, plain(from), -1, lam, arrays, stored)
+        o = take(g, made, arrays)
+        line(g, "{slot} = {o};")
+        from = slot
+    }
+    lam = nd(g, part(g, n, n.count - 1))
+    v = each_of(g, 2, arrays, plain(from), init, lam, t_int(), "")
+    line(g, "{result} = {v.c};")
+    close(g, "}}")
+    plain(result)
+}
+
+# The lambda of the stage `back` before the last of reduction `n`.
+fn stage_lambda(g: G, n: HN, back: int) -> int {
+    mut e = nd(g, part(g, n, 0))
+    for _i in 0..back {
+        e = nd(g, part(g, e, 0))
+    }
+    part(g, e, e.count - 1)
+}
+
+# The C type of the elements of local `a` when it isn't their own, or "".
+fn kept_type(g: G, a: int) -> str = (g.f.narrow.get(a) catch ("", "")).0
+
+# The loop over array `ta`, its sum in `ct` ("" for the checked one).
+fn pipeline_loop(g: mut G, p: Pipeline, id: int, ta: str, result: str, ct: str) {
+    mut sum = ""
+    if ct != "" {
+        sum = tmp(g)
+        line(g, "{ct} {sum} = ({ct}){result};")
+    }
+    i = tmp(g)
+    x = tmp(g)
+    line(g, "size_t {i} = 0;")
+    stored = kept_type(g, nd(g, p.source).a)
+    at = Prefix(ta: ta, i: i, sum: sum)
+    if ct != "" and stored == "" {
+        vector_prefix(g, p, at, ct)
+    } else if ct == "int32_t" {
+        direct_prefix(g, p, at, stored)
+    }
+    open(g, "for (; {i} < {ta}->len; {i}++) {{")
+    line(
+        g, "int64_t {x} = ((const {if stored == "" then "int64_t" else stored} *){ta}->data)[{i}];"
+    )
+    pipeline_element(g, p, id, x, Summed(result: result, ct: ct, sum: sum))
+    close(g, "}}")
+    if ct != "" {
+        line(g, "{result} = (int64_t){sum};")
+    }
+}
+
+# Notes where the if-chain starting at `id` ends with a default branch
+# (ifchain.rs, ADR 0124), which lets GCC make a table of it.
+fn note_chain(g: mut G, id: int, n: HN) {
+    if g.f.chain_tail.0 >= 0 or n.count < 3 {
+        return
+    }
+    if let chain = assign_chain(g.p.h, id) {
+        (local, tail) = chain
+        l = g.f.locals[local]
+        if (l.ty == t_int() or l.ty == t_float() or l.ty == t_bool()) and not l.by_ref {
+            g.f.chain_tail = (tail, local)
+        }
+    }
 }
 
 # A value nothing reads, when the statement doesn't release it.
@@ -229,6 +739,20 @@ fn let_stmt(g: mut G, n: HN) {
     ty = ty_of(g, value)
     if g.f.into == n.a {
         start_into(g, value)
+        return
+    }
+    if let kept = g.f.narrow.get(n.a) {
+        (ct, d) = kept
+        nm = g.f.names[n.a]
+        items = parts(g, nd(g, value))
+        line(g, "FcArr *{nm} = fc_arr_new({d}, {items.count()});")
+        g.f.scopes[-1].push((nm, ty))
+        begin_frame(g)
+        for i in items {
+            v = ex(g, i)
+            line(g, "FC_ARR_PUSH(&{nm}, {ct}, {v.c});")
+        }
+        end_frame(g)
         return
     }
     begin_frame(g)
@@ -246,6 +770,17 @@ fn let_stmt(g: mut G, n: HN) {
         line(g, "(void){nm};")
     }
     end_frame(g)
+    if not g.f.locals[n.a].mutable {
+        if let b = array_bound(g, value) {
+            g.f.arrays[n.a] = b
+        }
+        if let b = int_bound(g, value) {
+            g.f.ints[n.a] = b
+        }
+        if let b = float_bound(g, value) {
+            g.f.floats[n.a] = b
+        }
+    }
     if drops(g, ty) {
         g.f.scopes[-1].push((nm, ty))
     }
@@ -255,6 +790,13 @@ fn assign(g: mut G, n: HN) {
     value = part(g, n, 0)
     ty = ty_of(g, value)
     begin_frame(g)
+    if g.w.proofs.reuses.get(value) catch false {
+        v = reused_each(g, nd(g, value), true)
+        nm = g.f.names[n.a]
+        line(g, "{nm} = {v.c};")
+        end_frame(g)
+        return
+    }
     if is_unit(g, ty) {
         ex(g, value)
         end_frame(g)
@@ -278,6 +820,23 @@ fn assign(g: mut G, n: HN) {
         line(g, "{nm} = {o};")
     }
     end_frame(g)
+}
+
+# Block `id`, run when `cond` is `truth`, which shows the locals of
+# `signs` aren't negative.
+fn branch(g: mut G, id: int, cond: int, truth: bool, signs: [int]) {
+    mark = g.f.nonneg.count()
+    g.f.nonneg.append(signs)
+    known = refined(g, cond, truth)
+    if let k = known {
+        old = g.f.ints.get(k.0)
+        g.f.ints[k.0] = k.1
+        block(g, id, false)
+        set_bound(g, k.0, old)
+    } else {
+        block(g, id, false)
+    }
+    g.f.nonneg.truncate(mark)
 }
 
 # A condition as a plain bool, its temporaries released.
@@ -331,23 +890,451 @@ fn for_range(g: mut G, n: HN) {
     te = tmp(g)
     line(g, "int64_t {ts} = {s.c}, {te} = {e.c};")
     end_frame(g)
+    body = part(g, n, 2)
+    pushes = range_pushes(g, n.a, nd(g, body))
+    flags = pushed_false(g, nd(g, body))
+    if flags >= 0 {
+        nm = read_local(g, flags)
+        line(g, "fc_arr_append_false(&{nm}, {ts}, {te}, {n.b == 1});")
+        return
+    }
+    for x in pushes {
+        (nm, ty) = place_walk(g, part(g, nd(g, x), 0), [])
+        if int_array(g, ty) {
+            line(g, "fc_arr_reserve_range(&({nm}), {ts}, {te}, {n.b == 1});")
+        }
+    }
     v = if n.a >= 0 then g.f.names[n.a] else tmp(g)
+    mark = g.f.nonneg.count()
+    if n.a >= 0 and not_negative(g, part(g, n, 0)) {
+        g.f.nonneg.push(n.a)
+    }
+    if n.a >= 0 and not g.f.locals[n.a].mutable {
+        if let b = range_bound(g, part(g, n, 0), part(g, n, 1), n.b == 1) {
+            g.f.ints[n.a] = b
+        }
+    }
+    mut header = ""
     if n.b == 1 {
         # Counts in unsigned, so that `a..=` the largest int can't
         # overflow, and stops on reaching the end.
         u = tmp(g)
-        line(
-            g,
-            "if ({ts} <= {te}) for (uint64_t {u} = (uint64_t){ts} - 1u; {u} != (uint64_t){te};) {{ {u}++; int64_t {v} = (int64_t){u}; (void){v};"
-        )
+        header = "if ({ts} <= {te}) for (uint64_t {u} = (uint64_t){ts} - 1u; {u} != (uint64_t){te};) {{ {u}++; int64_t {v} = (int64_t){u}; (void){v};"
     } else {
-        line(g, "for (int64_t {v} = {ts}; {v} < {te}; {v}++) {{")
+        header = "for (int64_t {v} = {ts}; {v} < {te}; {v}++) {{"
     }
-    block(g, part(g, n, 2), true)
+    # Arrays that are locals are filled without a check on each push, once
+    # they have the room and no one shares them.
+    direct = pushes.count() > 0 and pushes.all(x => nd(g, part(g, nd(g, x), 0)).count == 0)
+    if direct {
+        mut tests = ["{ts} >= 0", "{te} >= {ts}"]
+        for x in pushes {
+            a = read_local(g, nd(g, part(g, nd(g, x), 0)).a)
+            tests.push("{a}->h.rc == 1 && ((uint64_t){te} - (uint64_t){ts} + {n.b}u) <= {a}->cap - {a}->len")
+        }
+        open(g, "if ({tests.join(" && ")}) {{")
+        open(g, header)
+        for p in pushes {
+            (place, x) = (nd(g, part(g, nd(g, p), 0)), nd(g, part(g, nd(g, p), 1)))
+            a = read_local(g, place.a)
+            stored = kept_type(g, place.a)
+            begin_frame(g)
+            mut value = v
+            if x.kind == XInt {
+                value = ex(g, part(g, nd(g, p), 1)).c
+            } else if x.kind == XArith {
+                value = "{v} % {ex(g, part(g, x, 1)).c}"
+            }
+            line(
+                g,
+                "(({if stored == "" then "int64_t" else stored} *){a}->data)[{a}->len++] = {value};"
+            )
+            end_frame(g)
+        }
+        close(g, "}}")
+        g.f.indent -= 1
+        open(g, "}} else {{")
+    }
+    range_copies(
+        g,
+        Range(
+            loop_var: n.a,
+            body: body,
+            header: header,
+            v: v,
+            ts: ts,
+            te: te,
+            inclusive: n.b == 1
+        )
+    )
+    if direct {
+        close(g, "}}")
+    }
+    g.f.nonneg.truncate(mark)
+    g.f.ints.remove(n.a)
+}
+
+# A range loop being written: its variable (-1 for none) and body, the
+# line that opens it, and its variable and ends in C.
+type Range(
+    loop_var: int,
+    body: int,
+    header: str,
+    v: str,
+    ts: str,
+    te: str,
+    inclusive: bool
+)
+
+fn whole_loop(g: mut G, r: Range) {
+    line(g, r.header)
+    block(g, r.body, true)
     line(g, "}}")
 }
 
-fn for_array(g: mut G, n: HN) {
+# A range loop, twice when one test before it can show checks in it to be
+# redundant: a copy without them and one with every check (loop_copy.rs).
+fn range_copies(g: mut G, r: Range) {
+    # Inside a nest's copy, its inner loops run as they are.
+    if g.f.nest_ready.contains(r.body) {
+        if not sum_in_blocks(g, r, []) {
+            whole_loop(g, r)
+        }
+        return
+    }
+    if let n = nest_plan(g, r.loop_var, r.body) {
+        nest_copies(g, r, n)
+        return
+    }
+    h = hoist(g, r.loop_var, r.body)
+    if nothing_found(h) {
+        whole_loop(g, r)
+        return
+    }
+    mut test = guard(g, h, r.loop_var, r.ts, r.te, r.inclusive)
+    alias = noalias(g, r.loop_var, r.body)
+    if let n = alias {
+        tests = noalias_tests(g, n)
+        if tests.count() > 0 {
+            test = if test == "1" then tests.join(" && ") else "{test} && {tests.join(" && ")}"
+        }
+    }
+    open(g, "if ({test}) {{")
+    # The counters' scan reads the elements, so it runs before this copy's
+    # `restrict` pointers exist.
+    mut room = ""
+    if h.counts.count() > 0 {
+        room = tmp(g)
+        c = counts_guard(g, h.counts, r.ts, r.te, r.inclusive)
+        line(g, "const int64_t {room} = {c};")
+    }
+    plan = begin_copy(g, r, alias, false)
+    marks = (g.f.trusted.count(), g.f.counted.count())
+    trust(g, h)
+    if room == "" {
+        unchecked_loop(g, r, h, marks.0, alias)
+    } else {
+        # The additions go unchecked only where their own test passes.
+        open(g, "if ({room}) {{")
+        ops = g.f.proven_ops.count()
+        for c in h.counts {
+            g.f.proven_ops.append(c.ops)
+        }
+        unchecked_loop(g, r, h, marks.0, alias)
+        g.f.proven_ops.truncate(ops)
+        g.f.indent -= 1
+        open(g, "}} else {{")
+        unchecked_loop(g, r, h, marks.0, alias)
+        close(g, "}}")
+    }
+    end_copy(g, plan, if room == "" then [r.ts, r.te] else [r.ts, r.te, room])
+    g.f.trusted.truncate(marks.0)
+    g.f.counted.truncate(marks.1)
+    g.f.indent -= 1
+    open(g, "}} else {{")
+    whole_loop(g, r)
+    close(g, "}}")
+}
+
+# What the copy being written has open: the locals its function takes, when
+# it is one, and where the facts proven before it end.
+type Copy(
+    plan: [(int, bool)]?,
+    indent: int,
+    restrict: int,
+    proven: int,
+    ops: int
+)
+
+# Opens the copy without checks, with its pointers.
+fn begin_copy(g: mut G, r: Range, alias: NoAlias?, nest: bool) -> Copy {
+    mut c = Copy(
+        plan: none,
+        indent: g.f.indent,
+        restrict: g.f.restrict.count(),
+        proven: g.f.proven.count(),
+        ops: g.f.proven_ops.count()
+    )
+    if let n = alias {
+        c.plan = outline_plan(g, r.loop_var, r.body, n, nest)
+        mut declare = true
+        if let _p = c.plan {
+            declare = false
+        }
+        noalias_open(g, n, declare)
+        if not declare {
+            capture(g)
+            g.f.indent = 1
+            g.f.outlining = true
+        }
+    }
+    c
+}
+
+# Ends it: what follows has its checks again. `bounds` is what the loop's
+# header reads.
+fn end_copy(g: mut G, c: Copy, bounds: [str]) {
+    if let plan = c.plan {
+        text = captured(g)
+        g.f.indent = c.indent
+        g.f.outlining = false
+        pointers = g.f.restrict[c.restrict..]
+        outline_end(g, plan, text, pointers, bounds)
+    }
+    g.f.restrict.truncate(c.restrict)
+    g.f.proven.truncate(c.proven)
+    g.f.proven_ops.truncate(c.ops)
+}
+
+fn trust(g: mut G, h: Hoist) {
+    g.f.trusted.append(h.trusted)
+    g.f.counted.append(h.counters.map(c => c.0))
+    g.f.proven.append(h.masked.map(m => m.index))
+    trust_affine(g, h.affine)
+}
+
+fn trust_affine(g: mut G, proven: [Proven]) {
+    for p in proven {
+        g.f.proven.push(p.index)
+        g.f.proven_ops.append(p.arith.map(a => a.0))
+    }
+}
+
+# A nest's two copies: the whole of it without the checks its facts make
+# redundant, else each inner loop with its own guard.
+fn nest_copies(g: mut G, r: Range, n: Nest) {
+    mut conds: [str] = []
+    outer = guard(g, n.outer, r.loop_var, r.ts, r.te, r.inclusive)
+    if outer != "1" {
+        conds.push(outer)
+    }
+    conds.push(nest_guard(g, n, r.ts, r.te, r.inclusive))
+    alias = noalias(g, r.loop_var, r.body)
+    if let a = alias {
+        conds.append(noalias_tests(g, a))
+    }
+    open(g, "if ({conds.join(" && ")}) {{")
+    plan = begin_copy(g, r, alias, true)
+    marks = (g.f.trusted.count(), g.f.nest_ready.count())
+    trust(g, n.outer)
+    for l in n.inner {
+        g.f.trusted.append(l.trusted)
+        trust_affine(g, l.affine)
+    }
+    g.f.proven_ops.append(n.let_ops)
+    g.f.nest_ready.append(n.bodies)
+    whole_loop(g, r)
+    end_copy(g, plan, [r.ts, r.te])
+    g.f.trusted.truncate(marks.0)
+    g.f.nest_ready.truncate(marks.1)
+    g.f.indent -= 1
+    open(g, "}} else {{")
+    whole_loop(g, r)
+    close(g, "}}")
+}
+
+# The copy's loop, its facts already in place. `trusted` is how many were
+# trusted before it.
+fn unchecked_loop(g: mut G, r: Range, h: Hoist, trusted: int, alias: NoAlias?) {
+    if bounded_sum(g, r, h, trusted) or sum_in_blocks(g, r, h.counters) {
+        return
+    }
+    if let n = alias {
+        noalias_loop(g, r, n)
+    } else {
+        whole_loop(g, r)
+    }
+}
+
+# With GCC's pragma when it qualifies: twice when that rests on a test that
+# the indices of each written array are apart.
+fn noalias_loop(g: mut G, r: Range, n: NoAlias) {
+    (tests, ivdep) = apart_tests(g, n, r.body, r.ts, r.te, r.inclusive)
+    tested = tests.count() > 0
+    forms = g.f.form_ptrs.count()
+    if tested {
+        open(g, "if ({tests.join(" && ")}) {{")
+        debug_check(g, tests)
+        split_pointers(g, n)
+    }
+    # GCC wants the pragma right before the `for`, which an inclusive
+    # range's header starts with an `if` around.
+    at = if ivdep and r.inclusive then r.header.find(") for (") catch -1 else -1
+    if at >= 0 {
+        open(g, "{r.header[..at + 1]} {{")
+    }
+    if ivdep {
+        line(g, "FC_IVDEP")
+    }
+    line(g, if at >= 0 then r.header[at + 2..] else r.header)
+    block(g, r.body, true)
+    line(g, "}}")
+    if at >= 0 {
+        close(g, "}}")
+    }
+    g.f.form_ptrs.truncate(forms)
+    if tested {
+        g.f.indent -= 1
+        open(g, "}} else {{")
+        whole_loop(g, r)
+        close(g, "}}")
+    }
+}
+
+# A single sum of values that can't be negative, made in 32 bits in blocks
+# that can't overflow them (ADR 0012).
+fn bounded_sum(g: mut G, r: Range, h: Hoist, trusted: int) -> bool {
+    body = nd(g, r.body)
+    if body.count != 1 or r.inclusive or g.f.trusted.count() == trusted {
+        return false
+    }
+    s = nd(g, part(g, body, 0))
+    if s.kind != SCompound or s.b != 0 {
+        return false
+    }
+    value = part(g, s, 0)
+    step = h.counters.find(c => c.0 == s.a and c.1 > 0 and c.1 <= 2147483647 // 256) catch return false
+    if not visited(g.p.h, value).all(id => pure_part(g, id, s.a)) {
+        return false
+    }
+    size = (2147483647 // step.1).min(65536)
+    base = tmp(g)
+    stop = tmp(g)
+    sum = tmp(g)
+    total = g.f.names[s.a]
+    open(g, "for (int64_t {base} = {r.ts}; {base} < {r.te};) {{")
+    line(g, "int64_t {stop} = {r.te} - {base} < {size} ? {r.te} : {base} + {size};")
+    line(g, "int32_t {sum} = 0;")
+    open(g, "for (int64_t {r.v} = {base}; {r.v} < {stop}; {r.v}++) {{")
+    src_line(g, s.line)
+    begin_frame(g)
+    x = ex(g, value)
+    line(g, "{sum} = FC_RANGE_PART({sum}, {x.c}, FC_LOC);")
+    end_frame(g)
+    close(g, "}}")
+    line(g, "{total} = FC_RANGE_ADD({total}, {sum}, FC_LOC);")
+    line(g, "{base} = {stop};")
+    close(g, "}}")
+    true
+}
+
+# A sum's wrapping total in a block, and a debug build's checked one and
+# whether it overflowed.
+type Part(local: int, adds: int, total: str, shadow: str, over: str)
+
+# Sums checked once a block (ADR 0118): a first pass wraps, and is kept
+# when no partial sum can have overflowed; else the block runs again with
+# every check.
+fn sum_in_blocks(g: mut G, r: Range, counters: [(int, int)]) -> bool {
+    if r.inclusive {
+        return false
+    }
+    sums = block_sums(g, r.loop_var, r.body, counters) catch return false
+    mut most = 1
+    while sums.any(s => s.1 > most) {
+        most *= 2
+    }
+    size = 1024 // most
+    base = tmp(g)
+    stop = tmp(g)
+    seen = tmp(g)
+    mut kept: [Part] = []
+    for s in sums {
+        total = tmp(g)
+        shadow = tmp(g)
+        kept.push(Part(local: s.0, adds: s.1, total: total, shadow: shadow, over: tmp(g)))
+    }
+    open(g, "for (int64_t {base} = {r.ts}; {base} < {r.te};) {{")
+    line(
+        g,
+        "int64_t {stop} = (uint64_t){r.te} - (uint64_t){base} < {size}u ? {r.te} : {base} + {size};"
+    )
+    mut first = ["uint64_t {seen} = 0"]
+    for p in kept {
+        first.push("{p.total} = (uint64_t){g.f.names[p.local]}")
+    }
+    line(g, "{first.join(", ")};")
+    line(g, "#ifdef FC_DEBUG")
+    for p in kept {
+        nm = g.f.names[p.local]
+        line(g, "int64_t {p.shadow} = {nm}; bool {p.over} = false;")
+    }
+    line(g, "#endif")
+    open(g, "for (int64_t {r.v} = {base}; {r.v} < {stop}; {r.v}++) {{")
+    for id in parts(g, nd(g, r.body)) {
+        s = nd(g, id)
+        src_line(g, s.line)
+        begin_frame(g)
+        x = ex(g, part(g, s, 0))
+        t = tmp(g)
+        for p in kept {
+            if p.local == s.a {
+                line(
+                    g,
+                    "uint64_t {t} = (uint64_t)(int64_t)({x.c}); {p.total} += {t}; {seen} |= {t} + ((uint64_t)1 << 52);"
+                )
+                line(g, "#ifdef FC_DEBUG")
+                line(
+                    g,
+                    "if (__builtin_add_overflow({p.shadow}, (int64_t){t}, &{p.shadow})) {p.over} = true;"
+                )
+                line(g, "#endif")
+            }
+        }
+        end_frame(g)
+    }
+    close(g, "}}")
+    mut keep = ["{seen} >> 53 == 0"]
+    for p in kept {
+        nm = g.f.names[p.local]
+        room = "((int64_t)({stop} - {base}) * {p.adds} << 52)"
+        keep.push("{nm} <= INT64_MAX - {room} && {nm} >= INT64_MIN + {room}")
+    }
+    open(g, "if ({keep.join(" && ")}) {{")
+    for p in kept {
+        nm = g.f.names[p.local]
+        line(g, "{nm} = (int64_t){p.total};")
+        line(g, "#ifdef FC_DEBUG")
+        line(
+            g,
+            "if ({p.over} || {p.shadow} != {nm}) fc_panic(FC_LOC, \"overflow fact violated (compiler bug): a sum checked once per block overflowed\");"
+        )
+        line(g, "#endif")
+    }
+    g.f.indent -= 1
+    open(g, "}} else {{")
+    line(g, "for (int64_t {r.v} = {base}; {r.v} < {stop}; {r.v}++) {{")
+    block(g, r.body, true)
+    line(g, "}}")
+    close(g, "}}")
+    line(g, "{base} = {stop};")
+    close(g, "}}")
+    true
+}
+
+# A `for` over an array, `read` when it may read it without a snapshot
+# (ADR 0067, O2).
+fn for_array(g: mut G, n: HN, read: bool) {
     arr = part(g, n, 0)
     an = nd(g, arr)
     nm = if an.kind == XBuiltin then g.w.builtins[an.a] else ""
@@ -368,16 +1355,23 @@ fn for_array(g: mut G, n: HN) {
     begin_frame(g)
     a = ex(g, arr)
     ta = tmp(g)
+    from = if root >= 0 then source_name(g, root) else ""
     if g.f.in_worker and root >= 0 and not a.owned {
         # A worker changes no array, so the loop reads it where it is.
-        shown = g.f.names[root]
-        source = shown[..shown.find_last("_") catch shown.byte_count()]
         line(
             g,
-            "FcArr *{ta} = {a.c}; /* borrowed: a par worker writes no array, `{source}` included */"
+            "FcArr *{ta} = {a.c}; /* borrowed: a par worker writes no array, `{from}` included */"
         )
         end_frame(g)
         push_scope(g, [])
+    } else if read and root >= 0 and not a.owned {
+        line(g, "FcArr *{ta} = {a.c}; /* borrowed: nothing in the loop writes `{from}` */")
+        line(g, "#ifdef FC_DEBUG")
+        line(g, "FcBorrow {ta}_b; fc_borrow_begin(&{ta}_b, {ta});")
+        line(g, "#endif")
+        end_frame(g)
+        push_scope(g, [])
+        g.f.borrows.push((g.f.scopes.count() - 1, "{ta}_b"))
     } else {
         o = take(g, a, an.ty)
         line(g, "FcArr *{ta} = {o}; /* snapshot: the loop sees the array as it was */")
@@ -398,6 +1392,9 @@ fn for_array(g: mut G, n: HN) {
     block_wiping(g, part(g, n, 1), true, wipes)
     line(g, "}}")
     end_scope(g)
+    depth = g.f.scopes.count()
+    left = g.f.borrows.filter(b => b.0 < depth)
+    g.f.borrows = left
 }
 
 # The local an array is read from, by itself or through fields, or -1.
@@ -550,6 +1547,14 @@ fn ex(g: mut G, id: int) -> V {
         }
     }
     n = nd(g, id)
+    if let c = g.w.proofs.chains.get(id) {
+        return fused_chain(g, n, c)
+    }
+    if let reassigned = g.w.proofs.reuses.get(id) {
+        if not reassigned {
+            return reused_each(g, n, false)
+        }
+    }
     match n.kind {
         XInt => plain(int_lit(g, n.a, n.ty))
         XFloat => plain(c_float(g.p.h.strs[n.a]))
@@ -559,7 +1564,16 @@ fn ex(g: mut G, id: int) -> V {
             text = g.p.h.strs[n.a]
             plain(str_lit(g, text))
         }
-        XLocal => if is_unit(g, n.ty) then nothing() else plain(g.f.names[n.a])
+        XLocal => {
+            if is_unit(g, n.ty) {
+                return nothing()
+            }
+            c = read_local(g, n.a)
+            if id in g.w.proofs.moves {
+                g.f.moving[c] = n.a
+            }
+            plain(c)
+        }
         XInterp => {
             b = tmp(g)
             line(g, "FcBuf {b} = {{0}};")
@@ -585,6 +1599,21 @@ fn ex(g: mut G, id: int) -> V {
             x = operand(g, a, b)
             y = ex(g, b)
             (ta, tb) = (ty_of(g, a), ty_of(g, b))
+            if n.kind == XArith and no_overflow(g, id) {
+                # In 32 bits when the operands and the result fit them.
+                narrow = fits_32(g, a) and fits_32(g, b) and fits_32(g, id)
+                name = ["ADD", "SUB", "MUL"][n.a]
+                return plain("FC_RANGE_{name}{if narrow then "32" else ""}({x.c}, {y.c}, FC_LOC)")
+            }
+            if n.kind == XCmp and n.a > 1 and ta == t_float() and no_nan(g, a, b) {
+                (l, r) = ("FC_RANGE_FLOAT({x.c}, FC_LOC)", "FC_RANGE_FLOAT({y.c}, FC_LOC)")
+                return plain(compare(g, n.a, t_int(), l, r))
+            }
+            if n.kind == XArith and is_sum(n) and g.f.proven_ops.contains(id) {
+                proven_helpers(g)
+                name = ["add", "sub", "mul"][n.a]
+                return plain("FC_PROVEN_OP({name}, {x.c}, {y.c}, FC_LOC)")
+            }
             plain(if n.kind == XCmp then compare(g, n.a, ta, x.c, y.c) else arith(
                 g, n.a, ta, tb, x.c, y.c
             ))
@@ -617,7 +1646,7 @@ fn ex(g: mut G, id: int) -> V {
             v
         }
         XInline => inline(g, n)
-        XEach => each(g, n)
+        XEach => each(g, id, n)
         XPush => place_push(g, n)
         XWriteBytes => write_bytes(g, n)
         XAppend => {
@@ -692,8 +1721,6 @@ fn ex(g: mut G, id: int) -> V {
         _ => todo(g, "an expression")
     }
 }
-
-fn parts(g: G, n: HN) -> [int] = g.p.h.kids[n.first..n.first + n.count]
 
 fn operand0(g: mut G, n: HN) -> V = ex(g, part(g, n, 0))
 
@@ -782,6 +1809,7 @@ fn both(g: mut G, n: HN) -> V {
 }
 
 fn if_else(g: mut G, n: HN) -> V {
+    signs = known_signs(g, part(g, n, 0))
     c = ex(g, part(g, n, 0))
     mut made: [(str, V, [(str, int)])] = []
     for i in 1..3 {
@@ -790,7 +1818,10 @@ fn if_else(g: mut G, n: HN) -> V {
         capture(g)
         g.f.indent += 1
         begin_frame(g)
+        mark = g.f.nonneg.count()
+        g.f.nonneg.append(if i == 1 then signs.0 else signs.1)
         v = ex(g, part(g, n, i))
+        g.f.nonneg.truncate(mark)
         g.f.indent -= 1
         code = captured(g)
         made.push((code, v, g.f.frames.pop()))
@@ -821,6 +1852,13 @@ fn call(g: mut G, id: int, n: HN) -> V {
     if g.f.resumable and g.w.suspends[n.a] {
         return suspending_call(g, id, n)
     }
+    if n.a in g.w.viewers and n.count == 1 {
+        view = slice_view(g, part(g, n, 0))
+        if view != "" {
+            made = "{fn_name(g, n.a)}({view})"
+            return materialize(g, n.ty, made, false)
+        }
+    }
     args = call_args(g, n)
     made = "{fn_name(g, n.a)}({args.join(", ")})"
     if is_unit(g, n.ty) {
@@ -828,6 +1866,65 @@ fn call(g: mut G, id: int, n: HN) -> V {
         return nothing()
     }
     materialize(g, n.ty, made, true)
+}
+
+# A slice of a text that can't change, from `a` to `b`, seen in place: for
+# a function that only classifies it. "" for any other value.
+fn slice_view(g: mut G, id: int) -> str {
+    n = nd(g, id)
+    if n.kind != XBuiltin or n.count != 3 or g.w.builtins[n.a] != "Text(Slice)" {
+        return ""
+    }
+    (text, lo, hi) = (nd(g, part(g, n, 0)), nd(g, part(g, n, 1)).kind, nd(g, part(g, n, 2)).kind)
+    fixed = text.kind == XStr or text.kind == XLocal and not g.f.locals[text.a].mutable
+    if not fixed or lo != XLocal and lo != XInt or hi != XLocal and hi != XInt {
+        return ""
+    }
+    src = ex(g, part(g, n, 0)).c
+    from = ex(g, part(g, n, 1)).c
+    to = ex(g, part(g, n, 2)).c
+    view = tmp(g)
+    line(g, "FcStrX {view} = fc_str_slice_view({src}, {from}, {to}, FC_LOC);")
+    "(&{view}.s)"
+}
+
+# A `match` of a text against literals giving whole numbers, as a `switch`
+# on its length (string_match.rs).
+fn classified(g: mut G, scrut: int, cases: [(str, int)], other: int) -> V {
+    mut sn = slice_view(g, scrut)
+    if sn == "" {
+        sn = held(g, scrut)
+    } else {
+        push_scope(g, [])
+    }
+    r = tmp(g)
+    end = "{tmp(g)}_end"
+    first = int_lit(g, other, t_int())
+    line(g, "int64_t {r} = {first};")
+    mut by_length: {int: [(str, int)]} = {}
+    for c in cases {
+        mut known = by_length.get(c.0.byte_count()) catch []
+        known.push(c)
+        by_length[c.0.byte_count()] = known
+    }
+    open(g, "switch (({sn})->len) {{ /* verified literal string match */")
+    for n in by_length.keys().sort_by(k => k) {
+        open(g, "case {n}:")
+        for (text, value) in by_length[n] {
+            tests = text.bytes().enumerate()
+                .map(b => "((const unsigned char *)({sn})->ptr)[{b.0}] == {b.1}u")
+            test = if n == 0 then "true" else tests.join(" && ")
+            v = int_lit(g, value, t_int())
+            line(g, "if ({test}) {{ {r} = {v}; goto {end}; }}")
+        }
+        line(g, "break;")
+        g.f.indent -= 1
+    }
+    line(g, "default: break;")
+    close(g, "}}")
+    line(g, "{end}:;")
+    end_scope(g)
+    plain(r)
 }
 
 # A call's arguments in C, evaluated left to right. A `mut` argument is
@@ -877,15 +1974,36 @@ fn index(g: mut G, n: HN) -> V {
     if is(g, ty_of(g, arr), KBlock) {
         i = ex(g, at)
         ct = ctype(g, n.ty)
+        (b, x) = (nd(g, arr), nd(g, at))
+        if b.kind == XLocal and x.kind == XLocal and not at_end and g.f.trusted.contains((
+            b.a, x.a
+        )) {
+            return plain("(({ct} *)({a.c}).ptr)[FC_RANGE_IDX(({a.c}).len, {i.c}, FC_LOC)]")
+        }
         return plain("(({ct} *)({a.c}).ptr)[fc_block_idx({a.c}, {i.c}, {at_end}, FC_LOC)]")
     }
     # The array is read first: held when the index may change it.
-    if changes_state(g, at) {
+    changes = changes_state(g, at)
+    if changes {
         a = snapshot(g, a, arr)
     }
     i = ex(g, at)
-    ct = ctype(g, n.ty)
-    materialize(g, n.ty, "(({ct} *){a.c}->data)[fc_idx({a.c}, {i.c}, {at_end}, FC_LOC)]", false)
+    an = nd(g, arr)
+    local = if an.kind == XLocal then an.a else -1
+    mut ct = ctype(g, n.ty)
+    if let kept = g.f.narrow.get(local) {
+        ct = kept.0
+    }
+    # Elements through the copy's `restrict` pointer.
+    mut from = if changes or local < 0 then "" else restrict_ptr(g, local, at)
+    if from == "" {
+        from = "(({ct} *){a.c}->data)"
+    }
+    if not changes and not at_end and local >= 0 and index_proven(g, local, at) {
+        proven_helpers(g)
+        return materialize(g, n.ty, "{from}[FC_PROVEN({a.c}, {i.c}, FC_LOC)]", false)
+    }
+    materialize(g, n.ty, "{from}[fc_idx({a.c}, {i.c}, {at_end}, FC_LOC)]", false)
 }
 
 # ------------------------------------------------------------ text
@@ -1296,7 +2414,16 @@ fn unary(g: mut G, n: HN, nm: str) -> V {
         "IntWrap" => plain("(({ctype(g, n.ty)})({x}))")
         "Wrapping(Neg)" => plain("(({ctype(g, n.ty)})(UINT64_C(0) - (uint64_t)({x})))")
         "FloatToInt" => plain("fc_to_int({x}, FC_LOC)")
-        "IntAbs" => plain("fc_iabs({x}, FC_LOC)")
+        "IntAbs" => {
+            given = part(g, n, 0)
+            least = int_bound(g, given) catch Interval(lo: min_int(), hi: 0)
+            how = if fits_32(
+                g, given
+            ) and least.lo > -2147483648 then "FC_RANGE_ABS32" else if has_abs(
+                g, given
+            ) then "FC_RANGE_ABS" else "fc_iabs"
+            plain("{how}({x}, FC_LOC)")
+        }
         "FloatAbs" => plain("fabs({x})")
         "Sqrt" | "Trunc" | "Ceil" | "Floor" | "Round" => plain("{nm.ascii_lower()}({x})")
         _ => todo(g, nm)
@@ -1639,7 +2766,7 @@ fn place_walk(g: mut G, place: int, indices: [str]) -> (str, int) {
 # finds each key, and makes each array and map on the path unique.
 fn walk_steps(g: mut G, place: int, steps: int, indices: [str]) -> (str, int) {
     n = nd(g, place)
-    mut lv = g.f.names[n.a]
+    mut lv = read_local(g, n.a)
     mut ty = g.f.locals[n.a].ty
     mut next = 0
     for i in 0..steps {
@@ -1666,9 +2793,20 @@ fn walk_steps(g: mut G, place: int, steps: int, indices: [str]) -> (str, int) {
             lv = "(({ctype(g, et)} *)({lv}).ptr)[fc_block_idx({lv}, {at}, {st.a == 1}, FC_LOC)]"
         } else {
             p = tmp(g)
-            line(g, "usize {p} = fc_idx({lv}, {at}, {st.a == 1}, FC_LOC);")
-            line(g, "fc_arr_unique(&({lv}));")
-            lv = "(({ctype(g, et)} *)({lv})->data)[{p}]"
+            # The loop's guard has shown the index in bounds, and one check
+            # before it made the array its own.
+            index = part(g, st, 0)
+            if i == 0 and st.a == 0 and index_proven(g, n.a, index) {
+                proven_helpers(g)
+                line(g, "usize {p} = FC_PROVEN({lv}, {at}, FC_LOC);")
+            } else {
+                line(g, "usize {p} = fc_idx({lv}, {at}, {st.a == 1}, FC_LOC);")
+            }
+            if i > 0 or not g.f.unique.contains(n.a) {
+                line(g, "fc_arr_unique(&({lv}));")
+            }
+            from = if i == 0 then restrict_ptr(g, n.a, index) else ""
+            lv = if from != "" then "{from}[{p}]" else "(({ctype(g, et)} *)({lv})->data)[{p}]"
         }
         ty = et
     }
@@ -1682,6 +2820,14 @@ fn place_set(g: mut G, n: HN) {
     }
     ty = ty_of(g, value)
     begin_frame(g)
+    steps = parts(g, nd(g, place))
+    if steps.count() > 0 {
+        key = nd(g, steps[-1])
+        if key.kind == StepKey and drops(g, ty_of(g, part(g, key, 0))) {
+            map_set_key(g, place, steps, part(g, key, 0), value)
+            return
+        }
+    }
     idx = place_indices(g, place, [value])
     v = ex(g, value)
     o = take(g, v, ty)
@@ -1703,6 +2849,46 @@ fn place_set(g: mut G, n: HN) {
         line(g, gone)
     }
     line(g, "{lv} = {t};")
+    end_frame(g)
+}
+
+# `m[k] = v` handing the map the key's count when the key is a temporary
+# or a moved local (ADR 0067, O3). The key stays in the statement's frame
+# until the map has it, so a failure before then releases it; a borrowed
+# key is set as any other. Same order as `place_set`: indices, the key, the
+# value, the walk.
+fn map_set_key(g: mut G, place: int, steps: [int], key: int, value: int) {
+    last = steps.count() - 1
+    mut idx = step_indices(g, steps[..last], [key, value])
+    (kt, ty) = (ty_of(g, key), ty_of(g, value))
+    mut kv = ex(g, key)
+    if changes_state(g, value) {
+        kv = snapshot(g, kv, key)
+    }
+    mut owned = if kv.owned then kv.c else ""
+    if not kv.owned {
+        if let id = g.f.moving.get(kv.c) {
+            g.f.moving.remove(kv.c)
+            moved = move_local(g, id, kt)
+            owned = hold(g, kt, moved)
+            pend(g, owned, kt)
+        }
+    }
+    k = hold(g, kt, if owned != "" then owned else kv.c)
+    idx.push(k)
+    v = ex(g, value)
+    o = take(g, v, ty)
+    t = hold(g, ty, o)
+    if secret(g, ty) {
+        pend(g, t, t_error())
+    }
+    (m, _) = walk_steps(g, place, last, idx)
+    if owned == "" {
+        line(g, "fc_map_set(&({m}), &{k}, &{t}, FC_LOC);")
+    } else {
+        line(g, "fc_map_set_owned_key(&({m}), &{k}, &{t}, FC_LOC);")
+        unpend(g, owned)
+    }
     end_frame(g)
 }
 
@@ -1735,7 +2921,7 @@ fn map_accumulate(g: mut G, place: int, value: int) -> bool {
     }
     other = ex(g, fallback).c
     by = ex(g, delta).c
-    (mn, kn) = (g.f.names[pn.a], g.f.names[key.a])
+    (mn, kn) = (read_local(g, pn.a), read_local(g, key.a))
     line(g, "fc_map_accumulate_int(&{mn}, &{kn}, {other}, {by}, FC_LOC);")
     true
 }
@@ -1748,7 +2934,13 @@ fn place_compound(g: mut G, n: HN) {
     v = ex(g, value)
     t = hold(g, ty, v.c)
     (lv, slot) = place_walk(g, place, idx)
-    e = arith(g, n.b, slot, ty, lv, t)
+    mut e = ""
+    if g.f.proven_ops.contains(value) and n.b == 0 and slot == t_int() {
+        proven_helpers(g)
+        e = "FC_PROVEN_OP(add, {lv}, {t}, FC_LOC)"
+    } else {
+        e = arith(g, n.b, slot, ty, lv, t)
+    }
     line(g, "{lv} = {e};")
     end_frame(g)
 }
@@ -1787,7 +2979,8 @@ fn place_push(g: mut G, n: HN) -> V {
     ty = ty_of(g, x)
     o = take(g, v, ty)
     (lv, _) = place_walk(g, place, idx)
-    ct = ctype(g, ty)
+    stored = if pn.count == 0 then kept_type(g, pn.a) else ""
+    ct = if stored == "" then ctype(g, ty) else stored
     line(g, "FC_ARR_PUSH(&({lv}), {ct}, {o});")
     nothing()
 }
@@ -1909,7 +3102,9 @@ fn write_bytes(g: mut G, n: HN) -> V {
     } else if is(g, ty, KBlock) {
         line(g, "uint8_t *{p} = fc_block_bytes_at({lv}, {at}, {size}, FC_LOC);")
     } else {
-        line(g, "fc_arr_unique(&({lv}));")
+        if nd(g, place).count > 0 or not g.f.unique.contains(nd(g, place).a) {
+            line(g, "fc_arr_unique(&({lv}));")
+        }
         line(g, "uint8_t *{p} = fc_bytes_at({lv}, {at}, {size}, FC_LOC);")
     }
     order = if n.a == 0 then "LE" else "BE"
@@ -1971,19 +3166,38 @@ fn needed(g: mut G, k: TK, of: int) -> int {
     ty
 }
 
-fn each(g: mut G, n: HN) -> V {
+fn each(g: mut G, id: int, n: HN) -> V {
     arr = part(g, n, 0)
     init = if n.b == 1 then part(g, n, 1) else -1
     lam = nd(g, part(g, n, n.count - 1))
-    body = part(g, lam, lam.count - 1)
-    got = ty_of(g, body)
-    elem = kid(g.t, ty_of(g, arr), 0)
-    mut a = ex(g, arr)
     # `xs` is read first: held when the starting value must follow it.
     if init >= 0 and must_follow(g, arr, init) {
-        a = snapshot(g, a, arr)
+        held = ex(g, arr)
+        a = snapshot(g, held, arr)
+        return each_of(g, n.a, ty_of(g, arr), a, init, lam, n.ty, "")
     }
-    op = n.a
+    if let p = pipeline_from(g, id, full()) {
+        return pipeline_sum(g, id, n, p)
+    }
+    a = ex(g, arr)
+    each_of(g, n.a, ty_of(g, arr), a, init, lam, n.ty, "")
+}
+
+# The same over an array's value `a`, its elements stored as `stored` when
+# that isn't their own type ("" when it is).
+fn each_of(
+    g: mut G,
+    op: int,
+    arr_ty: int,
+    a: V,
+    init: int,
+    lam: HN,
+    ty: int,
+    stored: str
+) -> V {
+    body = part(g, lam, lam.count - 1)
+    got = ty_of(g, body)
+    elem = kid(g.t, arr_ty, 0)
     et = ctype(g, elem)
     ta = tmp(g)
     line(g, "FcArr *{ta} = {a.c};")
@@ -1992,7 +3206,7 @@ fn each(g: mut G, n: HN) -> V {
     acc = g.f.names[nd(g, part(g, lam, 0)).a]
     match op {
         0 | 1 | 6 => {
-            made_ty = if op == 6 then needed(g, KArray, got) else n.ty
+            made_ty = if op == 6 then needed(g, KArray, got) else ty
             d = desc(g, kid(g.t, made_ty, 0))
             cap = if op == 1 then "0" else "{ta}->len"
             line(g, "FcArr *{r} = fc_arr_new({d}, {cap});")
@@ -2000,24 +3214,26 @@ fn each(g: mut G, n: HN) -> V {
         }
         2 => {
             v = ex(g, init)
-            o = take(g, v, n.ty)
-            ct = ctype(g, n.ty)
+            o = take(g, v, ty)
+            ct = ctype(g, ty)
             line(g, "{ct} {acc} = {o};")
-            filled(g, acc, n.ty)
+            filled(g, acc, ty)
         }
         3 => line(g, "bool {r} = false;")
         4 => line(g, "bool {r} = true;")
         _ => {
-            ct = ctype(g, n.ty)
-            z = zero(g, n.ty)
+            ct = ctype(g, ty)
+            z = zero(g, ty)
             line(g, "{ct} {r} = {z};")
-            filled(g, r, n.ty)
+            filled(g, r, ty)
         }
     }
     i = tmp(g)
     open(g, "for (size_t {i} = 0; {i} < {ta}->len; {i}++) {{")
     x = g.f.names[nd(g, part(g, lam, lam.count - 2)).a]
-    line(g, "{et} {x} = (({et} const *){ta}->data)[{i}]; (void){x};")
+    line(
+        g, "{et} {x} = (({if stored == "" then et else stored} const *){ta}->data)[{i}]; (void){x};"
+    )
     begin_frame(g)
     v = at_line(g, lam.a, lam.b, body)
     if op == 0 or op == 6 {
@@ -2042,7 +3258,7 @@ fn each(g: mut G, n: HN) -> V {
             1 => "if ({c}) FC_ARR_PUSH(&{r}, {et}, {kept});"
             3 => "if ({c}) {{ {r} = true; break; }}"
             4 => "if (!{c}) {{ {r} = false; break; }}"
-            _ => "if ({c}) {{ {r} = {opt_some(g, n.ty, kept)}; break; }}"
+            _ => "if ({c}) {{ {r} = {opt_some(g, ty, kept)}; break; }}"
         }
         line(g, act)
     }
@@ -2051,10 +3267,173 @@ fn each(g: mut G, n: HN) -> V {
         cmp = key_cmp(g, got)
         s = tmp(g)
         line(g, "FcArr *{s} = fc_arr_sort_by({ta}, {r}, {cmp}, FC_LOC);")
-        pend(g, s, n.ty)
+        pend(g, s, ty)
         return V(c: s, owned: true)
     }
-    V(c: if op == 2 then acc else r, owned: drops(g, n.ty))
+    V(c: if op == 2 then acc else r, owned: drops(g, ty))
+}
+
+# Fused pipelines (fuse.rs, ADR 0067 RI1): a chain of `filter` and `map`
+# stages ending in a reduction, as one loop over its source. Each element
+# goes through the stages in order and the last call takes what comes out,
+# so no stage builds an array.
+fn fused_chain(g: mut G, n: HN, c: ChainFact) -> V {
+    source = part(g, nd(g, c.stages[0]), 0)
+    elem = kid(g.t, ty_of(g, source), 0)
+    a = ex(g, source)
+    ta = tmp(g)
+    line(g, "FcArr *{ta} = {a.c}; /* fused: no temporary arrays */")
+    op = if n.kind == XEach then n.a else -1
+    lam = if op >= 0 then nd(g, part(g, n, n.count - 1)) else n
+    (r, rc) = (tmp(g), tmp(g))
+    float = op < 0 and is(g, n.ty, KFloat)
+    ct = ctype(g, n.ty)
+    acc = if op == 2 then g.f.names[nd(g, part(g, lam, 0)).a] else r
+    match op {
+        2 => {
+            v = ex(g, part(g, n, 1))
+            o = take(g, v, n.ty)
+            line(g, "{ct} {acc} = {o};")
+            filled(g, acc, n.ty)
+        }
+        3 => line(g, "bool {r} = false;")
+        4 => line(g, "bool {r} = true;")
+        5 => {
+            z = zero(g, n.ty)
+            line(g, "{ct} {r} = {z};")
+            filled(g, r, n.ty)
+        }
+        _ => line(g, if float then "double {r} = 0, {rc} = 0;" else "int64_t {r} = 0;")
+    }
+    i = tmp(g)
+    open(g, "for (size_t {i} = 0; {i} < {ta}->len; {i}++) {{")
+    # The current value: the element, then what each `map` makes of it.
+    mut cur = tmp(g)
+    mut ty = elem
+    et = ctype(g, elem)
+    line(g, "{et} {cur} = (({et} const *){ta}->data)[{i}];")
+    for s in c.stages {
+        sn = nd(g, s)
+        sl = nd(g, part(g, sn, sn.count - 1))
+        body = part(g, sl, sl.count - 1)
+        p = g.f.names[nd(g, part(g, sl, 0)).a]
+        pt = ctype(g, ty)
+        line(g, "{pt} {p} = {cur}; (void){p};")
+        begin_frame(g)
+        v = at_line(g, sl.a, sl.b, body)
+        next = hold(g, ty_of(g, body), v.c)
+        end_frame(g)
+        if sn.a == 1 {
+            line(g, "if (!{next}) continue;")
+            cur = p
+        } else {
+            cur = next
+            ty = ty_of(g, body)
+        }
+    }
+    if op < 0 {
+        line(
+            g,
+            if c.terminal == "count" then "{r}++;" else if float then "fc_sum_float_step(&{r}, &{rc}, {cur});" else "{r} = fc_add({r}, {cur}, FC_LOC);"
+        )
+    } else {
+        x = g.f.names[nd(g, part(g, lam, lam.count - 2)).a]
+        xt = ctype(g, ty)
+        line(g, "{xt} {x} = {cur}; (void){x};")
+        begin_frame(g)
+        body = part(g, lam, lam.count - 1)
+        v = at_line(g, lam.a, lam.b, body)
+        got = ty_of(g, body)
+        if op == 2 {
+            o = take(g, v, got)
+            t = hold(g, got, o)
+            end_frame(g)
+            if drops(g, got) {
+                gone = release(g, got, acc)
+                line(g, gone)
+            }
+            line(g, "{acc} = {t};")
+        } else {
+            found = hold(g, t_bool(), v.c)
+            end_frame(g)
+            kept = if op == 5 and drops(g, ty) then retain(g, ty, x) else x
+            act = match op {
+                3 => "if ({found}) {{ {r} = true; break; }}"
+                4 => "if (!{found}) {{ {r} = false; break; }}"
+                _ => "if ({found}) {{ {r} = {opt_some(g, n.ty, kept)}; break; }}"
+            }
+            line(g, act)
+        }
+    }
+    close(g, "}}")
+    V(c: if float then "fc_sum_float_end({r}, {rc})" else acc, owned: drops(g, n.ty))
+}
+
+# Reuse in place (reuse.rs, ADR 0067 O4): a `map` or `filter` whose
+# source's value is dead after the statement writes into the source's
+# storage when it is unshared and not a view, and into a new array
+# otherwise. When `reassign`, the caller stores it in the source without
+# releasing that, whose storage it is, or which this released.
+fn reused_each(g: mut G, n: HN, reassign: bool) -> V {
+    x = nd(g, part(g, n, 0)).a
+    lam = nd(g, part(g, n, n.count - 1))
+    elem = kid(g.t, n.ty, 0)
+    map = n.a == 0
+    et = ctype(g, elem)
+    d = desc(g, elem)
+    (src, dst, here) = (tmp(g), tmp(g), tmp(g))
+    read = read_local(g, x)
+    line(g, "FcArr *{src} = {read}; /* reuse: a new array {dst} only when shared or a view */")
+    line(g, "FcArr *{dst};")
+    line(g, "bool {here} = {src}->h.rc == 1 && !fc_arr_is_slice({src});")
+    open(g, "if ({here}) {{")
+    line(g, "FC_BORROW_CHECK({src}, \"reused in place\");")
+    line(g, "{dst} = {src};")
+    if not reassign {
+        # The local's count is the result's now.
+        moved = if x in g.f.moved then move_local(g, x, n.ty) else "fc_arr_moved(&{g.f.names[x]})"
+        line(g, "(void){moved};")
+    }
+    g.f.indent -= 1
+    line(g, "}} else {dst} = fc_arr_new({d}, {if map then "{src}->len" else "0"});")
+    # What a cancellation inside the lambda (ADR 0107) releases of the
+    # array being written: the destination, which the local no longer
+    # holds after its last use; for one assigned back, only a new array.
+    mut held = if reassign then "" else dst
+    if reassign and g.f.resumable {
+        held = tmp(g)
+        line(g, "FcArr *{held} = {here} ? NULL : {dst}; (void){held};")
+    }
+    if held != "" {
+        pend(g, held, n.ty)
+    }
+    (w, i) = (tmp(g), tmp(g))
+    if not map {
+        line(g, "size_t {w} = 0;")
+    }
+    open(g, "for (size_t {i} = 0; {i} < {src}->len; {i}++) {{")
+    p = g.f.names[nd(g, part(g, lam, 0)).a]
+    line(g, "{et} {p} = (({et} const *){src}->data)[{i}]; (void){p};")
+    begin_frame(g)
+    v = at_line(g, lam.a, lam.b, part(g, lam, lam.count - 1))
+    r = hold(g, if map then elem else t_bool(), v.c)
+    end_frame(g)
+    line(
+        g,
+        if map then "(({et} *){dst}->data)[{i}] = {r};" else "if ({r}) {{ if ({here}) (({et} *){dst}->data)[{w}++] = {p}; else FC_ARR_PUSH(&{dst}, {et}, {p}); }}"
+    )
+    close(g, "}}")
+    line(g, if map then "{dst}->len = {src}->len;" else "if ({here}) {dst}->len = {w};")
+    if reassign {
+        # The caller stores the destination in the local; it is no longer
+        # this statement's to release.
+        if held != "" {
+            unpend(g, held)
+        }
+        gone = release(g, n.ty, src)
+        line(g, "if (!{here}) {gone}")
+    }
+    V(c: dst, owned: true)
 }
 
 # `xs.enumerate()`.
@@ -2267,7 +3646,7 @@ fn held(g: mut G, value: int) -> str {
     n = nd(g, value)
     if n.kind == XLocal and not g.f.locals[n.a].mutable {
         push_scope(g, [])
-        return g.f.names[n.a]
+        return read_local(g, n.a)
     }
     begin_frame(g)
     v = ex(g, value)
@@ -2302,6 +3681,9 @@ fn switches(g: G, arms: [int]) -> bool {
 
 fn match_value(g: mut G, n: HN) -> V {
     scrut = part(g, n, 0)
+    if let c = classifier(g.p.h, n) {
+        return classified(g, scrut, c.0, c.1)
+    }
     arms = parts(g, n)[1..]
     st = ty_of(g, scrut)
     sn = held(g, scrut)
@@ -2687,7 +4069,7 @@ fn extern_call(g: mut G, n: HN) -> V {
         a = part(g, n, next)
         next += 1
         if p.kind == ck_bytes_mut() {
-            lv = "({g.f.names[nd(g, a).a]})"
+            lv = "({read_local(g, nd(g, a).a)})"
             line(g, "fc_arr_unique(&{lv});")
             given.push("(void *){lv}->data")
             given.push("(size_t){lv}->len")

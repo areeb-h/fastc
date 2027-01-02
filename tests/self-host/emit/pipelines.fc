@@ -1,0 +1,218 @@
+# Pipelines of ints run as one loop, vector loops included, and arrays
+# kept in fewer bytes (compiler/emit/{pipeline,vector}.fc, ADR 0097), with
+# what stops each.
+
+fn bounded(a: [int]) -> int = a.filter(it >= 0 and it < 100)
+    .map(it * 2 + 5)
+    .reduce(0, (acc, x) => acc + x)
+
+fn only_zero(a: [int]) -> int = a.filter(it == 0).reduce(3, (acc, x) => acc + x)
+
+fn reversed_bounds(a: [int]) -> int = a.filter(0 <= it and 100 > it)
+    .filter(5 < it)
+    .filter(90 >= it)
+    .map(it - 50)
+    .reduce(0, (acc, x) => acc + x)
+
+fn other_tests(a: [int]) -> int = a.filter(it != 3 or it == 4)
+    .filter(not (it == 9) and true)
+    .filter(3 == 4 or it < 1000)
+    .reduce(0, (acc, x) => acc + x)
+
+fn equal(a: [int]) -> int = a.filter(7 == it)
+    .map(it + 2147483640)
+    .filter(it != 8)
+    .reduce(0, (acc, x) => acc + x)
+
+fn remainder(a: [int]) -> int = a.map(it % 10).reduce(0, (acc, x) => acc + x)
+
+fn unproven(a: [int]) -> int = a.filter(it >= 0).map(it + 1).reduce(0, (acc, x) => acc + x)
+
+fn by_variable(a: [int], k: int) -> int = a.filter(it < 10)
+    .map(it & k)
+    .reduce(0, (acc, x) => acc + x)
+
+fn by_zero(a: [int]) -> int = a.map(it % -3).reduce(0, (acc, x) => acc + x)
+
+fn bits(a: [int]) -> int = a.map((it & 255) ^ 3).map(~it | 4).reduce(0, (acc, x) => acc + x)
+
+fn small_bits(a: [int]) -> int = a.filter(it >= 0 and it < 9)
+    .map(~it + 20)
+    .map(-(it))
+    .reduce(0, (acc, x) => acc + x)
+
+fn not_bits(a: [int]) -> int = a.filter(it >= 0 and it < 9)
+    .map(~it + 20)
+    .reduce(0, (acc, x) => acc + x)
+
+fn wide_then_narrow(a: [int]) -> int = a.filter(it >= 0 and it < 100)
+    .map(it * 2)
+    .filter(it < 150)
+    .map(it * 3)
+    .reduce(0, (acc, x) => acc + x)
+
+fn impossible(a: [int]) -> int = a.filter(it > 5 and it < 2)
+    .map(it + 1)
+    .reduce(0, (acc, x) => acc + x)
+
+fn past_every_int(a: [int]) -> int = a.filter(it > 9223372036854775807)
+    .reduce(0, (acc, x) => acc + x)
+
+fn before_every_int(a: [int]) -> int = a.filter(it < -9223372036854775807 - 1)
+    .reduce(0, (acc, x) => acc + x)
+
+fn from_variable(a: [int], start: int) -> int = a.filter(it < 9).reduce(start, (acc, x) => acc + x)
+
+fn other_sums(a: [int]) -> (int, int, int) = (
+    a.filter(it < 9).reduce(1, (acc, x) => acc * x),
+    a.filter(it < 9).reduce(1, (acc, x) => x + acc),
+    a.filter(it < 9).reduce(1, (acc, _x) => acc + acc)
+)
+
+fn through_floats(a: [int]) -> int = a.map(it.to_float())
+    .map(it.to_int())
+    .reduce(0, (acc, x) => acc + x)
+
+fn sorted(a: [int]) -> int = a.sort_by(it).filter(it > 2).reduce(0, (acc, x) => acc + x)
+
+fn changed_first(start: [int]) -> int {
+    mut a = start
+    a.filter(it > 2).reduce(a.pop(), (acc, x) => acc + x)
+}
+
+fn kept_small(n: int) -> int {
+    mut bytes = [250, 3]
+    mut signed = [-100, 100]
+    mut short = [60000, 1]
+    mut short_signed = [-30000, 30000]
+    mut half = [4000000000, 1]
+    mut half_signed = [-2000000000, 2000000000]
+    mut whole = [5000000000, 1]
+    for i in 0..n {
+        bytes.push(i % 200)
+        signed.push(i % 100 - 50)
+        short.push(i % 60000)
+        short_signed.push(i % 300 - 200)
+        half.push(i % 4000000000)
+        half_signed.push(i % 9 - 1)
+        whole.push(i % 9)
+    }
+    a = bytes.filter(it < 200).map(it * 3 + 1).reduce(0, (acc, x) => acc + x)
+    b = signed.filter(it >= 0).map(it * 2).reduce(0, (acc, x) => acc + x)
+    c = short.map(it + 1).reduce(0, (acc, x) => acc + x)
+    d = short_signed.filter(it > 3).reduce(0, (acc, x) => acc + x)
+    e = half.filter(it > 3).reduce(0, (acc, x) => acc + x)
+    f = half_signed.filter(it > 3).reduce(0, (acc, x) => acc + x)
+    g = whole.filter(it > 3).reduce(0, (acc, x) => acc + x)
+    wide = bytes.map(it * 9000000).reduce(0, (acc, x) => acc + x)
+    spread = short.map(it * 90000).filter(it > 7).reduce(0, (acc, x) => acc + x)
+    a + b + c + d + e + f + g + bytes[0] + half[-1] + wide + spread
+}
+
+fn kept_whole(n: int) -> [int] {
+    mut popped = [1]
+    mut given = [1]
+    mut sorted = [1]
+    mut assigned = [1]
+    mut mixed = [n]
+    for i in 0..n {
+        popped.push(i % 3)
+        given.push(i % 3)
+        sorted.push(i % 3)
+        assigned.push(i % 3)
+        mixed.push(i % 3)
+    }
+    last = popped.pop()
+    sorted.sort()
+    assigned[0] = 9
+    [[last, popped[0], sorted[0], assigned[0], mixed[0]], given].flatten()
+}
+
+fn not_an_index(n: int) -> int {
+    mut small: [int] = []
+    for i in 0..n {
+        small.push(i % 3)
+    }
+    add = (x: int) => x + small[0]
+    add(n)
+}
+
+type Lists(a: [int], b: [int], words: [str])
+
+fn fills(n: int) -> int {
+    mut flags: [bool] = []
+    for _i in 0..n {
+        flags.push(false)
+    }
+    for _i in 0..n {
+        flags.push(true)
+    }
+    mut l = Lists(a: [], b: [], words: [])
+    for i in 0..n {
+        l.a.push(i)
+    }
+    for i in 0..n {
+        l.a.push(i)
+        l.b.push(i)
+    }
+    for _i in 0..n {
+        l.words.push("a")
+    }
+    mut rows: [[int]] = [[]]
+    for i in 0..n {
+        rows[0].push(i)
+    }
+    mut a: [int] = []
+    mut b: [int] = []
+    for i in 0..=n {
+        a.push(i)
+        b.push(7)
+    }
+    for i in 0..n {
+        a.push(i % n)
+        b.push(i * 2)
+    }
+    for i in 0..n {
+        a.push(i % 4)
+        b.push(n)
+    }
+    for i in 0..n {
+        a.push(i)
+        a.push(i)
+    }
+    flags.count() + l.a.count() + l.b.count() + l.words.count() + rows[0].count() + a.count() + b[-1]
+}
+
+# As wide a sum as a block may hold.
+fn blocks(a: [int], b: [int], n: int) -> (int, int, int) {
+    mut s = 0
+    mut t = 0
+    mut small = 0
+    for i in 0..n {
+        s += a[i]
+        t += b[i]
+        s += b[i]
+    }
+    for i in 0..n {
+        small += a[i]
+    }
+    for i in 0..n {
+        t += a[i] - 1
+    }
+    (s, t, small)
+}
+
+fn main() {
+    a = [[3, 90, -7, 200, 0, 9, 7, 65].repeat(9), [1, 2, 3]].flatten()
+    print(bounded(a), only_zero(a), reversed_bounds(a), other_tests(a), equal(a), remainder(a))
+    print(unproven(a), by_variable(a, 6), bits(a), small_bits(a), not_bits(a), wide_then_narrow(a))
+    print(
+        impossible(a),
+        past_every_int(a),
+        before_every_int(a),
+        from_variable(a, 4),
+        other_sums([1, 2, 3])
+    )
+    print(through_floats(a), sorted(a), changed_first(a), by_zero([]))
+    print(kept_small(50), kept_whole(4), not_an_index(5), fills(5), blocks(a, a, 20))
+}

@@ -1,0 +1,432 @@
+# The `restrict` element pointers of a range loop's copy without checks,
+# and the copy as a function of its own: ported from
+# crates/emit_c/src/{noalias,outline}.rs (ADR 0118 and ADR 0124), which
+# explain the rules.
+
+import check.generic.{visited}
+import check.hir.{HK, HN}
+import check.types.{TK, kid, kind, t_bool, t_float, t_int, t_str, t_unit}
+import emit.affine.{index_step, ranges_apart, scope_of, shape}
+import emit.ctype.{ctype}
+import emit.lines.{line, nd, part, read_local, tmp}
+import emit.loops.{is_loop}
+import emit.state.{G}
+
+# The arrays of the loop over `loop_var` with a pointer, each with whether
+# it is written, and every array it names. `ivdep` is whether GCC may also
+# be told that no two passes touch the same memory, and `apart` each
+# written array's indices, whose ranges must then be apart.
+export type NoAlias(
+    arrays: [(int, bool)],
+    named: [int],
+    ivdep: bool,
+    apart: [(int, [int])],
+    loop_var: int
+)
+
+fn scalar(
+    g: G,
+    ty: int
+) -> bool = ty == t_int() or ty == t_float() or ty == t_bool() or kind(g.t, ty) == KFixed
+
+fn scalars(g: G, ty: int) -> bool = kind(g.t, ty) == KArray and scalar(g, kid(g.t, ty, 0))
+
+# An expression that may reach an array some way not followed here.
+fn opaque(k: HK) -> bool = match k {
+    XCall | XExternCall | XCallParam | XCallFn | XLambda | XMakeFn | XInline | XEach | XCatch => true
+    SIfLet | SRegion | SRaise => true
+    _ => false
+}
+
+fn add(m: mut {int: int}, x: int, by: int) {
+    m[x] = (m.get(x) catch 0) + by
+}
+
+# The arrays of the loop over `loop_var` (-1 for none) whose elements can
+# go through `restrict` pointers, or nothing.
+export fn noalias(g: G, loop_var: int, body: int) -> NoAlias? {
+    if loop_var < 0 or g.f.resumable or g.f.restrict.count() > 0 {
+        return none
+    }
+    ids = visited(g.p.h, body)
+    mut ivdep = true
+    mut sites: {int: [int]} = {}
+    # Reads of each array local, less the ones at an index or for a count.
+    mut loose: {int: int} = {}
+    mut read: {int: bool} = {}
+    mut written: {int: bool} = {}
+    mut bad: {int: bool} = {}
+    mut named: {int: bool} = {}
+    for id in ids {
+        n = nd(g, id)
+        if opaque(n.kind) {
+            return none
+        }
+        match n.kind {
+            XLocal => {
+                ty = g.f.locals[n.a].ty
+                if scalars(g, ty) {
+                    add(loose, n.a, 1)
+                    read[n.a] = true
+                    named[n.a] = true
+                } else if not scalar(g, ty) and ty != t_str() and ty != t_unit() {
+                    return none
+                }
+            }
+            XIndex => {
+                arr = nd(g, part(g, n, 0))
+                if arr.kind != XLocal {
+                    return none
+                }
+                add(loose, arr.a, -1)
+                push_to(sites, arr.a, part(g, n, 1))
+            }
+            XBuiltin => {
+                arr = if n.count == 1 then nd(g, part(g, n, 0)) else n
+                if g.w.builtins[n.a] == "ArrCount" and arr.kind == XLocal {
+                    add(loose, arr.a, -1)
+                }
+            }
+            XPush | XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes => {
+                a = nd(g, part(g, n, 0)).a
+                bad[a] = true
+                name(g, a, named)
+                ivdep = false
+            }
+            SPlaceSet | SPlaceCompound => {
+                p = nd(g, part(g, n, 0))
+                step = if p.count == 1 then nd(g, part(g, p, 0)) else p
+                if step.kind == StepIndex and scalars(g, g.f.locals[p.a].ty) {
+                    written[p.a] = true
+                    push_to(sites, p.a, part(g, step, 0))
+                } else {
+                    # What passes touch there isn't followed.
+                    bad[p.a] = true
+                    ivdep = false
+                }
+                name(g, p.a, named)
+            }
+            SAssign | SCompound => {
+                bad[n.a] = true
+                name(g, n.a, named)
+                # A `mut` parameter is memory the caller owns.
+                ivdep = ivdep and not g.f.locals[n.a].by_ref
+            }
+            _ => {
+                ivdep = ivdep and not is_loop(n.kind)
+            }
+        }
+    }
+    fits = (a: int) => a < loop_var and a not in bad and (loose.get(a) catch 0) == 0
+    if written.count() == 0 or named.keys().any(a => a >= loop_var) {
+        return none
+    }
+    if written.keys().any(w => not fits(w) or not g.f.unique.contains(w) or w in g.f.narrow) {
+        return none
+    }
+    arrays = named.keys().filter(a => (fits(a) and a in read) or a in written).sort_by(a => a)
+    scope = scope_of(g, loop_var, ids)
+    mut apart: [(int, [int])] = []
+    for w in written.keys().sort_by(a => a) {
+        mut forms: {str: int} = {}
+        for s in sites[w] {
+            key = shape(g, s)
+            if key not in forms {
+                forms[key] = s
+            }
+        }
+        if forms.values().any(f => (index_step(g, scope, f) catch 0) == 0) {
+            ivdep = false
+        } else if forms.count() > 1 {
+            apart.push((w, forms.values()))
+        }
+    }
+    NoAlias(
+        arrays: arrays.map(a => (a, a in written)),
+        named: named.keys().sort_by(a => a),
+        ivdep: ivdep,
+        apart: if ivdep then apart else [],
+        loop_var: loop_var
+    )
+}
+
+fn push_to(m: mut {int: [int]}, x: int, v: int) {
+    mut known = m.get(x) catch []
+    known.push(v)
+    m[x] = known
+}
+
+fn name(g: G, a: int, named: mut {int: bool}) {
+    if kind(g.t, g.f.locals[a].ty) == KArray {
+        named[a] = true
+    }
+}
+
+# The element type of local `a` as it is stored.
+export fn element_c(g: mut G, a: int) -> str {
+    if let n = g.f.narrow.get(a) {
+        return n.0
+    }
+    ctype(g, kid(g.t, g.f.locals[a].ty, 0))
+}
+
+# The tests that each written array's elements are apart from every other
+# array's.
+export fn noalias_tests(g: mut G, n: NoAlias) -> [str] {
+    noalias_helpers(g)
+    mut out: [str] = []
+    for (w, writes) in n.arrays {
+        if not writes {
+            continue
+        }
+        for a in n.named {
+            if a == w or (a < w and n.arrays.contains((a, true))) {
+                continue
+            }
+            out.push("fc_disjoint({elements(g, w)}, {elements(g, a)})")
+        }
+    }
+    out
+}
+
+fn elements(g: mut G, a: int) -> str {
+    ct = element_c(g, a)
+    "{read_local(g, a)}, sizeof({ct})"
+}
+
+fn noalias_helpers(g: mut G) {
+    if g.w.noalias_helper {
+        return
+    }
+    g.w.noalias_helper = true
+    g.statics.push("static inline __attribute__((unused)) bool fc_disjoint(const FcArr *a, size_t ea, const FcArr *b, size_t eb) {{\n")
+    g.statics.push("    uintptr_t x = (uintptr_t)a->data, y = (uintptr_t)b->data;\n")
+    g.statics.push("    return a->len == 0 || b->len == 0 || x + a->len * ea <= y || y + b->len * eb <= x;\n}}\n")
+    g.statics.push("#if defined(__GNUC__) && !defined(__clang__)\n#define FC_IVDEP _Pragma(\"GCC ivdep\")\n")
+    g.statics.push("#define FC_OUTLINED static __attribute__((noinline, unused))\n")
+    g.statics.push("#pragma GCC diagnostic ignored \"-Wrestrict\"\n#else\n#define FC_IVDEP\n")
+    g.statics.push("#define FC_OUTLINED static inline __attribute__((always_inline, unused))\n#endif\n")
+}
+
+export fn debug_check(g: mut G, tests: [str]) {
+    if tests.count() > 0 {
+        at = g.f.line
+        line(g, "#ifdef FC_DEBUG")
+        line(
+            g,
+            "if (!({tests.join(" && ")})) fc_panic(__FILE__, {at}, \"noalias fact violated (compiler bug): arrays proven not to overlap overlap\");"
+        )
+        line(g, "#endif")
+    }
+}
+
+# At the top of the copy: the debug check and the pointers, declared
+# unless the copy is a function that takes them.
+export fn noalias_open(g: mut G, n: NoAlias, declare: bool) {
+    tests = noalias_tests(g, n)
+    debug_check(g, tests)
+    for (a, _) in n.arrays {
+        p = pointer(g, a, declare)
+        g.f.restrict.push((a, p))
+    }
+}
+
+fn pointer(g: mut G, a: int, declare: bool) -> str {
+    ct = element_c(g, a)
+    p = tmp(g)
+    if declare {
+        from = read_local(g, a)
+        line(g, "{ct} *restrict {p} = ({ct} *){from}->data;")
+    }
+    p
+}
+
+# The tests `ivdep` rests on, and whether it still holds: every set of
+# indices needs its own.
+export fn apart_tests(
+    g: mut G,
+    n: NoAlias,
+    body: int,
+    ts: str,
+    te: str,
+    inclusive: bool
+) -> ([str], bool) {
+    if not n.ivdep {
+        return ([], false)
+    }
+    scope = scope_of(g, n.loop_var, visited(g.p.h, body))
+    mut tests: [str] = []
+    mut all = true
+    for (_, idx) in n.apart {
+        if let t = ranges_apart(g, scope, idx, ts, te, inclusive) {
+            tests.push(t)
+        } else {
+            all = false
+        }
+    }
+    if all then (tests, true) else ([], false)
+}
+
+# One `restrict` pointer for each index form of each written array whose
+# forms were found apart.
+export fn split_pointers(g: mut G, n: NoAlias) {
+    for (a, forms) in n.apart {
+        for form in forms {
+            outlining = g.f.outlining
+            p = pointer(g, a, not outlining)
+            if outlining {
+                g.f.outline_extra.push((a, p))
+            }
+            shown = shape(g, form)
+            g.f.form_ptrs.push((a, shown, p))
+        }
+    }
+}
+
+# The pointer through which this copy reaches `a[index]`, or "".
+export fn restrict_ptr(g: G, a: int, index: int) -> str {
+    mut out = ""
+    if g.f.form_ptrs.any(f => f.0 == a) {
+        shown = shape(g, index)
+        for f in g.f.form_ptrs {
+            if f.0 == a and f.1 == shown {
+                out = f.2
+            }
+        }
+        return out
+    }
+    for (x, p) in g.f.restrict {
+        if x == a {
+            out = p
+        }
+    }
+    out
+}
+
+# ------------------------------------------------------------ the function
+
+fn simple(g: G, n: HN) -> bool = match n.kind {
+    SLet | SAssign | SCompound | SForRange | SExpr | SIf | SSeq | SBreak | SContinue => true
+    XLocal | XInt | XFloat | XBool | XIntNeg | XFloatNeg | XBitNot | XNot | XArith | XCmp | XAnd | XOr | XIfElse => true
+    SPlaceSet | SPlaceCompound => {
+        p = nd(g, part(g, n, 0))
+        p.count == 1 and nd(g, part(g, p, 0)).kind == StepIndex
+    }
+    XIndex => nd(g, part(g, n, 0)).kind == XLocal
+    XBuiltin => {
+        nm = g.w.builtins[n.a]
+        scalar(g, n.ty) and (nm.starts_with("Wrapping(") or [
+            "ArrCount",
+            "IntToFloat",
+            "FloatToInt",
+            "IntAbs",
+            "FloatAbs",
+            "Sqrt",
+            "Trunc",
+            "Ceil",
+            "Floor",
+            "Round",
+            "IntTo",
+            "IntWrap",
+            "Min",
+            "Max"
+        ].contains(nm))
+    }
+    _ => false
+}
+
+# The locals the copy of the loop over `loop_var` takes as a function,
+# each with whether it assigns it; none when it stays inline. A single
+# array's pointer separates nothing, but a `nest` gains its registers.
+export fn outline_plan(g: G, loop_var: int, body: int, n: NoAlias, nest: bool) -> [(int, bool)]? {
+    separates = n.arrays.count() >= 2 or (n.ivdep and n.apart.count() > 0)
+    if g.f.resumable or g.f.restrict.count() > 0 or not (nest or separates) {
+        return none
+    }
+    mut declared = {loop_var: true}
+    mut used: {int: bool} = {}
+    mut assigned: {int: bool} = {}
+    for id in visited(g.p.h, body) {
+        x = nd(g, id)
+        if not simple(g, x) {
+            return none
+        }
+        match x.kind {
+            SLet | SForRange => {
+                declared[x.a] = true
+            }
+            SAssign | SCompound => {
+                assigned[x.a] = true
+                used[x.a] = true
+            }
+            SPlaceSet | SPlaceCompound => {
+                used[nd(g, part(g, x, 0)).a] = true
+            }
+            XLocal => {
+                used[x.a] = true
+            }
+            _ => {}
+        }
+    }
+    mut out: [(int, bool)] = []
+    for id in used.keys().sort_by(a => a) {
+        if id in declared {
+            continue
+        }
+        ty = g.f.locals[id].ty
+        whole = id in assigned
+        if id in g.f.moved or not (scalar(g, ty) or (scalars(g, ty) and n.named.contains(id) and not whole)) {
+            return none
+        }
+        out.push((id, whole))
+    }
+    out
+}
+
+# Writes the function whose body is `text`, and its call. `pointers` are
+# its `restrict` pointers and `bounds` what the loop's header reads.
+export fn outline_end(
+    g: mut G,
+    plan: [(int, bool)],
+    text: str,
+    pointers: [(int, str)],
+    bounds: [str]
+) {
+    mut decls: [str] = []
+    mut args: [str] = []
+    mut enter = ""
+    mut leave = ""
+    for (id, assigned) in plan {
+        l = g.f.locals[id]
+        ct = ctype(g, l.ty)
+        nm = g.f.names[id]
+        ident = if l.by_ref then nm[2..nm.byte_count() - 1] else nm
+        if l.by_ref {
+            decls.push("{ct} *{ident}")
+            args.push(ident)
+        } else if assigned {
+            decls.push("{ct} *{ident}_io")
+            args.push("&{ident}")
+            enter.push("    {ct} {ident} = *{ident}_io;\n")
+            leave.push("    *{ident}_io = {ident};\n")
+        } else {
+            decls.push("{ct} {ident}")
+            args.push(ident)
+        }
+        enter.push("    (void){ident};\n")
+    }
+    for (a, p) in [pointers, g.f.outline_extra].flatten() {
+        ct = element_c(g, a)
+        decls.push("{ct} *restrict {p}")
+        args.push("({ct} *){read_local(g, a)}->data")
+    }
+    g.f.outline_extra = []
+    for b in bounds {
+        decls.push("int64_t {b}")
+        args.push(b)
+    }
+    g.w.outlined += 1
+    nm = "fc_loop_{g.w.outlined}"
+    g.statics.push("FC_OUTLINED void {nm}({decls.join(", ")}) {{\n{enter}{text}{leave}}}\n")
+    line(g, "{nm}({args.join(", ")});")
+}

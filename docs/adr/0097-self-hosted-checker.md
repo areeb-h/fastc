@@ -2331,6 +2331,44 @@ stands. What the optimizations change comes next, one at a time.
 - Found on the way: a route whose handler takes a `[byte]` body and
   returns nothing made C that didn't compile (fixed in both checkers).
 
+### 44. The C generator, third step: optimizations
+
+The port writes the C a build writes: each rewrite of the Rust generator
+is on, as `fact_use.rs` sets them without research switches.
+
+- What needs no expression written is beside `gen.fc`: `interval.fc`
+  (what a value lies in), `views.fc` (functions that only look at a
+  text), `loops.fc` (what a range loop relies on once one test passes),
+  `affine.fc`, `noalias.fc` and `nest.fc` (its indices, its `restrict`
+  pointers and a nest of two), `pipeline.fc` and `vector.fc` (reductions
+  in one loop) and `symbolic.fc` (sums known without their loop). Each
+  names the Rust file and the ADR that explain its rules.
+- The Rust proofs hold addresses of HIR nodes. The port's are node
+  numbers, and a local that stands for a value is its number below zero.
+- Where the Rust planner sums periods in 128 bits, the port splits the
+  sum so that each part fits an `int`; the answer is the same. Both now
+  give up on a polynomial once a coefficient doesn't fit one.
+- `EmitOptions::plain` is gone. What is left of it, `no_entry`, writes a
+  program without `main` for the comparison.
+- Parity: `self-host-emit.sh`, 1,665 files, identical
+  (6.7 million lines; 171 files are skipped by the rules of §42).
+- Not compared: `tests` mode, std.log's build settings, the comments
+  `fastc explain resources` reads, and the research switches' other
+  settings.
+- The corpus gained `tests/self-host/emit/{loops,pipelines,symbolic}.fc`,
+  with each form the rewrites take, and `near_misses.fc`, with ones that
+  only look alike.
+- 200 random breaks of the eight proof files: 151 caught at once, 20 more
+  by `near_misses.fc`, written for them. Of the 29 left, those read by
+  hand change nothing (a depth limit, a map's value where only its keys
+  are read) or test for what the checker's own copy of the rule already
+  refused; a few guard shapes that no program in the corpus has.
+- Found on the way, both in the Rust generator: a last use inside a tuple
+  was copied, not moved, as the tuple's items were cloned and the proofs
+  are kept by address; and a loop writing two arrays, each at two forms of
+  index, was written in an order that changed from run to run
+  (`crates/emit_c/tests/generated_text.rs`).
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

@@ -43,7 +43,7 @@
 
 use super::*;
 use fastc_check::visit::by_ref::{walk_block, Node};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 fn scalar(t: &Ty) -> bool {
     matches!(t, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool)
@@ -99,7 +99,7 @@ impl Gen<'_> {
         let mut opaque = false;
         let mut total: HashMap<LocalId, usize> = HashMap::new();
         let mut allowed: HashMap<LocalId, usize> = HashMap::new();
-        let mut written: HashSet<LocalId> = HashSet::new();
+        let mut written: BTreeSet<LocalId> = BTreeSet::new();
         let mut bad: HashSet<LocalId> = HashSet::new();
         let mut named: Vec<LocalId> = Vec::new();
         let tys = &self.local_tys;

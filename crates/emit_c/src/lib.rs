@@ -156,11 +156,10 @@ pub struct EmitOptions {
     /// error set as if it held a `Secret`, so the code that wipes them
     /// runs on every program; off for every build.
     pub force_secret: bool,
-    /// The research flag leaving out the rewrites no other option turns
-    /// off, each statement written as it stands: what the self-hosted
-    /// generator writes so far (ADR 0097). A program without `main` is
-    /// written without an entry point. Off for every build.
-    pub plain: bool,
+    /// A program without `main` is written without an entry point, as the
+    /// self-hosted generator's comparison needs (ADR 0097). Off for every
+    /// build.
+    pub no_entry: bool,
 }
 
 /// The headers and std shims, after the project's std.log defaults when
@@ -379,7 +378,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
             continue;
         }
         match g.writers.get(&index) {
-            Some(&w) if writer::wraps(f, w, options.plain) => {
+            Some(&w) if writer::wraps(f, w) => {
                 g.wrapper(f);
                 g.function_into(f, w);
             }
@@ -401,7 +400,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         g.out.push_str(&frame_reservation::emit(prog, &g.resumable));
     }
     let owns_main = !partition.is_some_and(|(owners, unit)| owners[prog.main] != unit)
-        && !(options.plain && prog.fns.get(prog.main).is_none_or(|f| f.name != "main"));
+        && !(options.no_entry && prog.fns.get(prog.main).is_none_or(|f| f.name != "main"));
     // An error that reaches the end of `main`, or of a test, is printed with its trace.
     // An error whose type can't be shown is named by its type, as in
     // `assert … fails`'s report.
@@ -660,8 +659,6 @@ struct Gen<'a> {
     force: ForceResumable,
     /// Every compound value is wiped as a secret (`EmitOptions::force_secret`).
     force_secret: bool,
-    /// Each statement as it stands (`EmitOptions::plain`).
-    plain: bool,
     /// Function value types whose values hold their entry function, by
     /// type: the entries (`dispatch`).
     entry_types: HashMap<usize, Vec<usize>>,
@@ -775,7 +772,6 @@ impl<'a> Gen<'a> {
             pending_blocks: Vec::new(),
             force: options.force_resumable,
             force_secret: options.force_secret,
-            plain: options.plain,
             par_defs: String::new(),
             par_count: 0,
             workers: Vec::new(),

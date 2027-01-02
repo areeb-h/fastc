@@ -1,0 +1,568 @@
+# What a range loop's copy without checks relies on once one test before
+# it passes: ported from crates/emit_c/src/{bounds,mask,incr}.rs (ADR 0012
+# and ADR 0124), which explain the rules.
+
+import check.generic.{visited}
+import check.hir.{HK, HN}
+import check.types.{TK, kid, kind, t_bool, t_int}
+import emit.affine.{Proven, affine_guard, affine_indices, depth_limit, factor_c, index_proven, is_sum, shape, sites}
+import emit.interval.{has_abs, int_array, int_bound, plus, upper}
+import emit.lines.{nd, part, parts, read_local, tmp}
+import emit.reads.{changes_state}
+import emit.state.{G}
+
+# An index masked by `mask`, or held in local `held` (-1 for none), whose
+# every change in the loop is so masked.
+export type Masked(arr: int, index: int, mask: int, held: int)
+
+# An array whose elements grow by at most `step` in each pass, and the
+# literals added, by node.
+export type Counts(arr: int, step: int, ops: [int])
+
+# `trusted` are pairs of an array and the local that indexes it, and
+# `counters` the ints that only grow, by at most so much in each pass.
+export type Hoist(
+    trusted: [(int, int)] = [],
+    counters: [(int, int)] = [],
+    affine: [Proven] = [],
+    masked: [Masked] = [],
+    counts: [Counts] = []
+)
+
+export fn is_loop(k: HK) -> bool = k == SWhile or k == SForRange or k == SForArray
+
+fn calls(k: HK) -> bool = k == XCall or k == XExternCall
+
+fn opaque(k: HK) -> bool = calls(
+    k
+) or is_loop(k) or k == XCallParam or k == XCallFn or k == XLambda or k == XMakeFn or k == XEach
+
+# What the loop over `loop_var` (-1 for none), with body `body`, can rely
+# on after its guard, or nothing if it shouldn't be copied.
+export fn hoist(g: G, loop_var: int, body: int) -> Hoist {
+    ids = visited(g.p.h, body)
+    if ids.any(i => calls(nd(g, i).kind)) {
+        return Hoist()
+    }
+    inner = ids.any(i => is_loop(nd(g, i).kind))
+    mut out = Hoist()
+    if loop_var >= 0 {
+        (found, changed) = trusted_here(g, loop_var, ids)
+        out.affine = affine_indices(g, loop_var, ids, found, changed)
+        out.trusted = found
+        # Left to an inner loop that qualifies.
+        if (found.count() > 0 or out.affine.count() > 0) and ids.any(i => inner_trusts(g, i)) {
+            out.trusted = []
+            out.affine = []
+        }
+        if not inner {
+            out.masked = masked_indices(g, loop_var, ids, changed)
+            out.counts = element_counters(g, loop_var, ids, changed)
+        }
+    }
+    if not inner {
+        out.counters = counters(g, loop_var, ids)
+    }
+    out
+}
+
+export fn nothing_found(h: Hoist) -> bool = h.trusted.count() + h.counters.count() + h.affine.count() + h.masked.count() + h.counts.count() == 0
+
+fn inner_trusts(g: G, id: int) -> bool {
+    n = nd(g, id)
+    if n.kind != SForRange or n.a < 0 {
+        return false
+    }
+    ids = visited(g.p.h, part(g, n, 2))
+    (found, changed) = trusted_here(g, n.a, ids)
+    found.count() > 0 or affine_indices(g, n.a, ids, found, changed).count() > 0
+}
+
+# The most `value`, a counter's step, adds, by what is known before the
+# loop's body; none for one that may not be positive.
+fn counter_step(g: G, loop_var: int, value: int) -> int? {
+    n = nd(g, value)
+    if n.kind == XInt {
+        return if n.a > 0 then n.a else none
+    }
+    if loop_var < 0 {
+        return none
+    }
+    for id in visited(g.p.h, value) {
+        x = nd(g, id)
+        if x.kind == XLocal and (x.a > loop_var or (g.f.locals[x.a].mutable and x.a not in g.f.arrays)) {
+            return none
+        }
+    }
+    upper(g, value)
+}
+
+# The ints declared before a loop without inner loops that change in it
+# only by growing, each with the most it grows in a pass.
+fn counters(g: G, loop_var: int, ids: [int]) -> [(int, int)] {
+    mut adds: [(int, int)] = []
+    mut other: {int: bool} = {}
+    for id in ids {
+        n = nd(g, id)
+        match n.kind {
+            SCompound => {
+                by = if n.b == 0 then counter_step(g, loop_var, part(g, n, 0)) catch 0 else 0
+                if by > 0 {
+                    adds.push((n.a, by))
+                } else {
+                    other[n.a] = true
+                }
+            }
+            SAssign | SLet => {
+                other[n.a] = true
+            }
+            SPlaceSet | SPlaceCompound => {
+                other[nd(g, part(g, n, 0)).a] = true
+            }
+            _ => {}
+        }
+    }
+    mut out: [(int, int)] = []
+    for (x, k) in adds {
+        l = g.f.locals[x]
+        if l.ty != t_int() or not l.mutable or x in other {
+            continue
+        }
+        if let at = out.enumerate().find(e => e.1.0 == x) {
+            i = at.0
+            if let sum = plus(out[i].1, k) {
+                out[i] = (x, sum)
+            } else {
+                other[x] = true
+            }
+        } else {
+            out.push((x, k))
+        }
+    }
+    out.filter(c => c.0 not in other)
+}
+
+fn resizes(k: HK) -> bool = k == XPush or k == XAppend or k == XPop or k == XTruncate or k == XSort
+
+# The indices of a loop over `loop_var` that are a local, which is then in
+# bounds on every pass if it is at the ends, and the locals the loop may
+# resize or assign.
+export fn trusted_here(g: G, loop_var: int, ids: [int]) -> ([(int, int)], [int]) {
+    mut found: [(int, int)] = []
+    mut changed: [int] = []
+    for (a, index, written) in sites(g, ids) {
+        x = nd(g, index)
+        # Locals are numbered as they are declared, so the ones below the
+        # loop's variable are there before it.
+        steady = x.kind == XLocal and (x.a == loop_var or (x.a < loop_var and not g.f.locals[x.a].mutable and g.f.locals[x.a].ty == t_int()))
+        # A block is only trusted where it is read.
+        block = written and kind(g.t, g.f.locals[a].ty) != KArray
+        if a < loop_var and steady and not block and not found.contains((a, x.a)) {
+            found.push((a, x.a))
+        }
+    }
+    for id in ids {
+        n = nd(g, id)
+        if n.kind == SAssign {
+            changed.push(n.a)
+        } else if resizes(
+            n.kind
+        ) or n.kind == SPlaceSet or n.kind == SPlaceCompound or (n.kind == XWriteBytes and n.b == 0) {
+            p = nd(g, part(g, n, 0))
+            if p.count == 0 {
+                changed.push(p.a)
+            }
+        }
+    }
+    (found.filter(f => not changed.contains(f.0)), changed)
+}
+
+# The C test that puts every index trusted in bounds and keeps every
+# counter from overflowing, for a loop over `loop_var` from `ts` to `te`.
+export fn guard(
+    g: mut G,
+    h: Hoist,
+    loop_var: int,
+    ts: str,
+    te: str,
+    inclusive: bool
+) -> str {
+    mut conds: [str] = []
+    if h.trusted.count() > 0 {
+        conds.push("{ts} >= 0")
+    }
+    for (a, x) in h.trusted {
+        sep = if kind(g.t, g.f.locals[a].ty) == KBlock then "." else "->"
+        len = "(int64_t){read_local(g, a)}{sep}len"
+        nm = g.f.names[x]
+        conds.push(if x == loop_var then "{te} {if inclusive then "<" else "<="} {len}" else "{nm} >= 0 && {nm} < {len}")
+    }
+    for (c, k) in h.counters {
+        conds.push("fc_room({g.f.names[c]}, {k}, {ts}, {te}, {inclusive})")
+    }
+    mut out: [str] = []
+    for c in conds {
+        if out.count() == 0 or out[-1] != c {
+            out.push(c)
+        }
+    }
+    if h.affine.count() > 0 {
+        out.push(affine_guard(g, h.affine, ts, te, inclusive))
+    }
+    if h.masked.count() > 0 {
+        out.push(mask_guard(g, h.masked))
+    }
+    if out.count() == 0 then "1" else out.join(" && ")
+}
+
+# ------------------------------------------------------------ masks
+
+fn mask_invariant(g: G, id: int, loop_var: int, assigned: {int: bool}, depth: int) -> bool {
+    n = nd(g, id)
+    if n.ty != t_int() or depth > depth_limit() {
+        return false
+    }
+    if n.kind == XLocal {
+        return n.a < loop_var and g.f.locals[n.a].ty == t_int() and n.a not in assigned
+    }
+    n.kind == XInt or (is_sum(n) and parts(g, n).all(k => mask_invariant(
+        g, k, loop_var, assigned, depth + 1
+    )))
+}
+
+# `m` of `x & m` when it has one value for the whole loop.
+fn mask_of(g: G, id: int, loop_var: int, assigned: {int: bool}) -> int? {
+    n = nd(g, id)
+    if n.kind != XArith or n.a != 10 or n.ty != t_int() {
+        return none
+    }
+    for m in [part(g, n, 1), part(g, n, 0)] {
+        if mask_invariant(g, m, loop_var, assigned, 0) {
+            return m
+        }
+    }
+    none
+}
+
+# The indices of a loop over `loop_var` that a mask keeps in bounds.
+export fn masked_indices(
+    g: G,
+    loop_var: int,
+    ids: [int],
+    changed: [int]
+) -> [Masked] {
+    if ids.any(i => opaque(nd(g, i).kind)) {
+        return []
+    }
+    mut assigned: {int: bool} = {}
+    for id in ids {
+        n = nd(g, id)
+        if n.kind == SAssign or n.kind == SCompound {
+            assigned[n.a] = true
+        }
+    }
+    mut masks: {int: int} = {}
+    mut bad: {int: bool} = {}
+    for id in ids {
+        n = nd(g, id)
+        if n.kind == SCompound {
+            bad[n.a] = true
+        } else if n.kind == SAssign {
+            m = mask_of(g, part(g, n, 0), loop_var, assigned) catch -1
+            old = masks.get(n.a) catch m
+            if m < 0 or shape(g, old) != shape(g, m) {
+                bad[n.a] = true
+            } else {
+                masks[n.a] = old
+            }
+        }
+    }
+    mut out: [Masked] = []
+    for (a, index, _) in sites(g, ids) {
+        if a >= loop_var or kind(
+            g.t,
+            g.f.locals[a].ty
+        ) != KArray or changed.contains(a) or a in assigned {
+            continue
+        }
+        n = nd(g, index)
+        if n.kind != XLocal {
+            if let m = mask_of(g, index, loop_var, assigned) {
+                out.push(Masked(arr: a, index: index, mask: m, held: -1))
+            }
+            continue
+        }
+        l = g.f.locals[n.a]
+        fits = n.a < loop_var and l.ty == t_int() and not l.by_ref and n.a not in g.f.moved and n.a not in bad
+        m = masks.get(n.a) catch continue
+        if fits {
+            out.push(Masked(arr: a, index: index, mask: m, held: n.a))
+        }
+    }
+    out
+}
+
+fn mask_guard(g: mut G, masked: [Masked]) -> str {
+    bad = tmp(g)
+    mut lines = ["bool {bad} = false;"]
+    mut conds = ["!{bad}"]
+    for m in masked {
+        len = "(int64_t){read_local(g, m.arr)}->len"
+        x = factor_c(g, m.mask, bad, lines)
+        for c in [x, if m.held < 0 then "" else read_local(g, m.held)] {
+            cond = "{c} >= 0 && {c} < {len}"
+            if c != "" and conds[-1] != cond {
+                conds.push(cond)
+            }
+        }
+    }
+    "({{ {lines.join(" ")} {conds.join(" && ")}; }})"
+}
+
+# ------------------------------------------------------------ element counters
+
+# The arrays of ints whose elements a loop over `loop_var` changes only by
+# adding literals.
+export fn element_counters(
+    g: G,
+    loop_var: int,
+    ids: [int],
+    changed: [int]
+) -> [Counts] {
+    if g.f.locals[loop_var].mutable or ids.any(i => opaque(nd(g, i).kind)) {
+        return []
+    }
+    mut adds: [(int, int, int)] = []
+    mut other: {int: bool} = {}
+    for id in ids {
+        n = nd(g, id)
+        if n.kind == SAssign or n.kind == SCompound {
+            other[n.a] = true
+        }
+        if n.kind != SPlaceSet and n.kind != SPlaceCompound {
+            continue
+        }
+        p = nd(g, part(g, n, 0))
+        value = nd(g, part(g, n, 1))
+        whole = p.count == 1 and nd(g, part(g, p, 0)).kind == StepIndex
+        if n.kind == SPlaceCompound and n.b == 0 and whole and value.kind == XInt and value.a >= 1 and value.a <= 2147483648 {
+            adds.push((p.a, value.a, part(g, n, 1)))
+        } else {
+            other[p.a] = true
+        }
+    }
+    mut out: [Counts] = []
+    for (a, k, op) in adds {
+        split = g.f.form_ptrs.any(f => f.0 == a)
+        if a >= loop_var or not int_array(
+            g,
+            g.f.locals[a].ty
+        ) or a in other or changed.contains(a) or a in g.f.narrow or split {
+            continue
+        }
+        if let at = out.enumerate().find(e => e.1.arr == a) {
+            i = at.0
+            # At most 64 places of at most 2^31 each: no overflow here.
+            if out[i].ops.count() < 64 {
+                out[i].step += k
+                out[i].ops.push(op)
+            } else {
+                other[a] = true
+            }
+        } else {
+            out.push(Counts(arr: a, step: k, ops: [op]))
+        }
+    }
+    out.filter(c => c.arr not in other)
+}
+
+# The test that lets the loop add to these without checks. An enclosing
+# copy's `restrict` pointer to the elements is the only way to read them.
+export fn counts_guard(g: G, counts: [Counts], ts: str, te: str, inclusive: bool) -> str {
+    mut conds: [str] = []
+    for c in counts {
+        arr = read_local(g, c.arr)
+        mut from = "fc_counts_room({arr}"
+        for (a, p) in g.f.restrict {
+            if a == c.arr {
+                from = "fc_counts_room_at({p}, {arr}->len"
+            }
+        }
+        conds.push("{from}, {c.step}, {ts}, {te}, {inclusive})")
+    }
+    conds.join(" && ")
+}
+
+# ------------------------------------------------------------ copy on write
+
+# The arrays a loop writes that nothing in it can share, so that one check
+# before it covers every write: it only reads them by index, writes through
+# them and lends them to builtins. `head` is what it evaluates besides its
+# body.
+export fn kept_unique(g: G, head: [int], body: int) -> [int] {
+    mut ids: [int] = []
+    for h in head {
+        ids.append(visited(g.p.h, h))
+    }
+    ids.append(visited(g.p.h, body))
+    mut written: {int: bool} = {}
+    mut held: {int: int} = {}
+    mut declared: {int: bool} = {}
+    for id in ids {
+        n = nd(g, id)
+        match n.kind {
+            SLet => {
+                declared[n.a] = true
+            }
+            SPlaceSet | SPlaceCompound | XPush | XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes => {
+                written[nd(g, part(g, n, 0)).a] = true
+            }
+            # Assigning a whole new array may share it with another.
+            SAssign | XLocal => {
+                held[n.a] = (held.get(n.a) catch 0) + 1
+            }
+            # No loan when another part of the expression may change a
+            # variable: the array is then held across it.
+            XIndex => {
+                arr = nd(g, part(g, n, 0))
+                if arr.kind == XLocal and not changes_state(g, part(g, n, 1)) {
+                    held[arr.a] = (held.get(arr.a) catch 0) - 1
+                }
+            }
+            XBuiltin => {
+                # A slice is no loan: it may share the array's elements.
+                nm = g.w.builtins[n.a]
+                args = parts(g, n)
+                if nm != "ArraySlice" and nm != "ArraySliceFrom" and not args.any(a => changes_state(
+                    g, a
+                )) {
+                    for a in args {
+                        x = nd(g, a)
+                        if x.kind == XLocal {
+                            held[x.a] = (held.get(x.a) catch 0) - 1
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    written.keys().filter(a => kind(
+        g.t, g.f.locals[a].ty
+    ) == KArray and a not in declared and not g.f.unique.contains(a) and (held.get(a) catch 0) == 0)
+        .sort_by(a => a)
+}
+
+# ------------------------------------------------------------ sums and pushes
+
+# Whether expression `id`, a part of what sum `total` adds, has no effect
+# and no check left.
+export fn pure_part(g: G, id: int, total: int) -> bool {
+    n = nd(g, id)
+    match n.kind {
+        XInt => true
+        XLocal => n.a != total and (not g.f.locals[n.a].mutable or n.a in g.f.arrays)
+        XIndex => {
+            (arr, at) = (nd(g, part(g, n, 0)), nd(g, part(g, n, 1)))
+            n.a == 0 and arr.kind == XLocal and at.kind == XLocal and g.f.trusted.contains((
+                arr.a, at.a
+            ))
+        }
+        XArith if n.a <= 2 => {
+            int_bound(g, id) catch return false
+            true
+        }
+        XBuiltin => g.w.builtins[n.a] == "IntAbs" and has_abs(g, part(g, n, 0))
+        _ => false
+    }
+}
+
+# What a loop of `s += xs[i]` statements adds to each `s`, the loop's
+# `counters` left out, or none for another loop.
+export fn block_sums(g: G, loop_var: int, body: int, counters: [(int, int)]) -> [(int, int)]? {
+    mut out: [(int, int)] = []
+    if loop_var < 0 {
+        return none
+    }
+    for id in parts(g, nd(g, body)) {
+        s = nd(g, id)
+        if s.kind != SCompound or s.b != 0 {
+            return none
+        }
+        value = nd(g, part(g, s, 0))
+        if value.kind != XIndex or value.a == 1 or value.ty != t_int() {
+            return none
+        }
+        (arr, at) = (nd(g, part(g, value, 0)), part(g, value, 1))
+        x = nd(g, at)
+        # Computing a plain index can't panic, so the first pass can't stop
+        # the program where the checked loop wouldn't.
+        if arr.kind != XLocal or x.kind != XLocal or x.a != loop_var or not index_proven(
+            g, arr.a, at
+        ) {
+            return none
+        }
+        l = g.f.locals[s.a]
+        if l.ty != t_int() or not l.mutable or s.a >= loop_var or counters.any(c => c.0 == s.a) {
+            return none
+        }
+        if not int_array(g, g.f.locals[arr.a].ty) {
+            return none
+        }
+        if let e = out.enumerate().find(e => e.1.0 == s.a) {
+            out[e.0] = (s.a, e.1.1 + 1)
+        } else {
+            out.push((s.a, 1))
+        }
+    }
+    if out.count() > 0 and out.all(s => s.1 <= 64) then out else none
+}
+
+# The local a loop only pushes `false` to, or -1.
+export fn pushed_false(g: G, body: HN) -> int {
+    if body.count != 1 or nd(g, part(g, body, 0)).kind != SExpr {
+        return -1
+    }
+    push = nd(g, part(g, nd(g, part(g, body, 0)), 0))
+    if push.kind != XPush or nd(g, part(g, push, 0)).count > 0 {
+        return -1
+    }
+    (local, x) = (nd(g, part(g, push, 0)).a, nd(g, part(g, push, 1)))
+    ty = g.f.locals[local].ty
+    flags = kind(g.t, ty) == KArray and kid(g.t, ty, 0) == t_bool()
+    if flags and x.kind == XBool and x.a == 0 then local else -1
+}
+
+# The pushes that are all a loop over `loop_var` does, each to an array of
+# its own reached through fields, of an int that needs no work; none for
+# another loop.
+export fn range_pushes(g: G, loop_var: int, body: HN) -> [int] {
+    mut out: [int] = []
+    for s in parts(g, body) {
+        push = if nd(g, s).kind == SExpr then part(g, nd(g, s), 0) else s
+        n = nd(g, push)
+        if n.kind != XPush {
+            return []
+        }
+        place = nd(g, part(g, n, 0))
+        fields = parts(g, place).all(p => nd(g, p).kind == StepField)
+        if not fields or out.any(o => nd(g, part(g, nd(g, o), 0)).a == place.a) {
+            return []
+        }
+        x = nd(g, part(g, n, 1))
+        pure = match x.kind {
+            XInt => true
+            XLocal => x.a == loop_var
+            XArith if x.a == 5 => {
+                (a, k) = (nd(g, part(g, x, 0)), nd(g, part(g, x, 1)))
+                a.kind == XLocal and a.a == loop_var and k.kind == XInt and k.a > 0
+            }
+            _ => false
+        }
+        if x.ty != t_int() or not pure {
+            return []
+        }
+        out.push(push)
+    }
+    out
+}

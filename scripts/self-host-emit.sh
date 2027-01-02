@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Self-hosting step 3 (ADR 0097): the C generator written in Fastc
 # (compiler/emit) must write exactly the C of the Rust one
-# (crates/emit_c), for every Fastc source in the repository. So far: the
-# whole C of each program with every optimization off
-# (`fastc_emit_c::selfhost::plain`), but for the text of std's C files and
-# the compiler's version. The Rust side is the
-# real checker's program, so a program refused prints the diagnostics
+# (crates/emit_c), for every Fastc source in the repository: the whole C
+# of each program as a build writes it (`fastc_emit_c::selfhost::program`),
+# but for the text of std's C files and the compiler's version. The Rust
+# side is the real checker's program, so a program refused prints the diagnostics
 # `fastc check` would, and those are compared too. A file or a function
 # outside the port so far prints `skip REASON` on both sides, by the rules
 # of scripts/self-host-bodies.sh.

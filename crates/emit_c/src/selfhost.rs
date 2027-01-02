@@ -4,10 +4,31 @@
 
 use super::*;
 
-/// The program's C with every optimization off, without what comes from
+/// The program's C as a build writes it, without what comes from
 /// elsewhere: the text of std's C files and the compiler's version.
-pub fn plain(prog: &HProgram, src_path: &str, paths: &HashMap<String, String>) -> String {
-    let mut c = emit_with_function_paths(prog, src_path, EmitOptions { plain: true, ..EmitOptions::default() }, paths);
+pub fn program(prog: &HProgram, src_path: &str, paths: &HashMap<String, String>) -> String {
+    let options = EmitOptions {
+        no_entry: true,
+        pipeline_layout: true,
+        ownership_borrow: FactUse::Proven,
+        ownership_move: FactUse::Proven,
+        pipeline_fusion: FactUse::Proven,
+        ownership_reuse: FactUse::Proven,
+        if_chain_else: true,
+        string_match: true,
+        range_facts: FactUse::Proven,
+        range_loops: FactUse::Proven,
+        bounds_affine: FactUse::Proven,
+        bounds_mask: FactUse::Proven,
+        element_counters: FactUse::Proven,
+        noalias: FactUse::Proven,
+        loop_outline: true,
+        form_pointers: true,
+        overflow_blocks: FactUse::Proven,
+        loop_nest: FactUse::Proven,
+        ..EmitOptions::default()
+    };
+    let mut c = emit_with_function_paths(prog, src_path, options, paths);
     for shim in &prog.shims {
         c = c.replacen(shim, "", 1);
     }

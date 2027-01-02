@@ -21,21 +21,22 @@ import check.captures.{Refusal}
 import check.effects.{execution_effects, handler_refusal, handler_violations}
 import check.suspension.{contract_help, lowering, seeds}
 import check.linear.{BlockFacts, linear_refusals}
-import check.ownership.{analyzed, borrow_refusals}
+import check.ownership.{Facts, analyzed, borrow_refusals}
 import check.region.{region_refusals}
 
 # A finished program: `reasons` says why each of its functions suspends,
 # and `blocks` what each does with the blocks it owns. `declared` is the
 # functions written in it, the first ones, and `main` which one it runs, or
 # -1; `unshown` names each of its errors that a report can't show, "" for
-# one it can.
+# one it can; `held` is who holds each function's values (ownership.fc).
 export type Finished(
     program: Program,
     reasons: [int],
     blocks: [BlockFacts?],
     declared: int,
     main: int,
-    unshown: [str]
+    unshown: [str],
+    held: [Facts?]
 )
 
 # Reports what a pass refused: whether it refused anything.
@@ -126,7 +127,8 @@ fn finished(c: mut C, h: Bodies, t: mut Types, col: Collected, main: int) -> Fin
         blocks: facts,
         declared: col.fns.count(),
         main: main,
-        unshown: unshown
+        unshown: unshown,
+        held: held
     )
 }
 

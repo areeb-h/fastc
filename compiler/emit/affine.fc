@@ -1,0 +1,460 @@
+# Indices that are an affine function of a range loop's variable, which the
+# loop's copy without checks trusts after one test of both ends: ported
+# from crates/emit_c/src/affine.rs (ADR 0118), which explains the rules.
+
+import check.generic.{visited}
+import check.hir.{HK, HN}
+import check.types.{TK, kind, t_int}
+import emit.interval.{min_int, plus, times}
+import emit.lines.{nd, part, parts, read_local, tmp}
+import emit.state.{G}
+
+# `m` times the product of `of`: each a node, or `-1 - l` for local `l`.
+export type Term(m: int, of: [int])
+
+# `(coeff + the sum of vterms) * variable + the sum of terms + k`.
+export type Form(coeff: int, vterms: [Term], terms: [Term], k: int)
+
+# An index (a node) into array `arr` to trust once the guard holds, with
+# the `+`, `-` and `*` written in it and their forms, or none of them if
+# one isn't affine.
+export type Proven(arr: int, index: int, form: Form, arith: [(int, Form)])
+
+# What a loop over `loop_var` binds to ints that don't change, and the
+# locals it assigns.
+export type Scope(loop_var: int, lets: {int: int}, assigned: {int: bool})
+
+# How deep an index may nest, the names it reads included.
+export fn depth_limit() -> int = 24
+
+export fn constant(k: int) -> Form = Form(coeff: 0, vterms: [], terms: [], k: k)
+
+export fn term_node(g: G, f: int) -> HN = if f >= 0 then nd(g, f) else HN(
+    kind: XLocal, ty: t_int(), a: -1 - f, b: 0, c: 0, line: 0, first: 0, count: 0
+)
+
+fn add(a: Form, b: Form) -> Form? = Form(
+    coeff: plus(a.coeff, b.coeff)?,
+    vterms: [a.vterms, b.vterms].flatten(),
+    terms: [a.terms, b.terms].flatten(),
+    k: plus(a.k, b.k)?
+)
+
+fn scale_terms(ts: [Term], by: int) -> [Term]? {
+    mut out: [Term] = []
+    for t in ts {
+        out.push(Term(m: times(t.m, by)?, of: t.of))
+    }
+    out
+}
+
+fn scale(f: Form, by: int) -> Form? = Form(
+    coeff: times(f.coeff, by)?,
+    vterms: scale_terms(f.vterms, by)?,
+    terms: scale_terms(f.terms, by)?,
+    k: times(f.k, by)?
+)
+
+# `f` times node `e`, which has one value for the whole loop.
+fn by_invariant(f: Form, e: int) -> Form {
+    grown = (ts: [Term]) => ts.map(t => Term(m: t.m, of: [t.of, [e]].flatten()))
+    mut vterms = grown(f.vterms)
+    if f.coeff != 0 {
+        vterms.push(Term(m: f.coeff, of: [e]))
+    }
+    mut terms = grown(f.terms)
+    if f.k != 0 {
+        terms.push(Term(m: f.k, of: [e]))
+    }
+    Form(coeff: 0, vterms: vterms, terms: terms, k: 0)
+}
+
+# The same text for the same expression, and only for it.
+export fn shape(g: G, f: int) -> str {
+    n = term_node(g, f)
+    text = if n.kind == XStr or n.kind == XFloat or n.kind == XDecimal then g.p.h.strs[n.a] else "{n.a}"
+    "{n.kind}:{n.ty}:{text}:{n.b}({parts(g, n).map(k => shape(g, k)).join(",")})"
+}
+
+fn term_shape(g: G, t: Term) -> str {
+    mut out = shape(g, t.of[0])
+    for f in t.of[1..] {
+        out = "{XArith}:{t_int()}:2:0({out},{shape(g, f)})"
+    }
+    "{t.m}*{out}"
+}
+
+# What tells a form from another, but for `k`.
+export fn key(
+    g: G,
+    f: Form
+) -> str = "{f.coeff} {f.vterms.map(t => term_shape(g, t)).join("+")} {f.terms.map(t => term_shape(g, t)).join("+")}"
+
+export fn is_sum(n: HN) -> bool = n.kind == XArith and n.a <= 2
+
+# An expression of literals and ints with one value for the whole loop.
+fn invariant(g: G, id: int, s: Scope, depth: int) -> bool {
+    n = nd(g, id)
+    if n.ty != t_int() or depth > depth_limit() {
+        return false
+    }
+    match n.kind {
+        XInt => true
+        XLocal => n.a < s.loop_var and g.f.locals[n.a].ty == t_int() and (
+            not g.f.locals[n.a].mutable or n.a not in s.assigned
+        )
+        XArith if n.a <= 2 => invariant(
+            g,
+            part(g, n, 0),
+            s, depth + 1
+        ) and invariant(g, part(g, n, 1), s, depth + 1)
+        _ => false
+    }
+}
+
+fn affine(g: G, id: int, s: Scope, depth: int) -> Form? {
+    n = nd(g, id)
+    if n.ty != t_int() or depth > depth_limit() {
+        return none
+    }
+    if n.kind == XInt {
+        return constant(n.a)
+    }
+    if n.kind == XLocal and n.a == s.loop_var {
+        return Form(coeff: 1, vterms: [], terms: [], k: 0)
+    }
+    if invariant(g, id, s, depth) {
+        return Form(coeff: 0, vterms: [], terms: [Term(m: 1, of: [id])], k: 0)
+    }
+    if n.kind == XLocal {
+        return affine(g, s.lets.get(n.a)?, s, depth + 1)
+    }
+    if n.kind == XIntNeg {
+        return scale(affine(g, part(g, n, 0), s, depth + 1)?, -1)
+    }
+    if not is_sum(n) {
+        return none
+    }
+    (a, b) = (part(g, n, 0), part(g, n, 1))
+    if n.a < 2 {
+        x = affine(g, a, s, depth + 1)?
+        y = affine(g, b, s, depth + 1)?
+        return add(x, if n.a == 0 then y else scale(y, -1)?)
+    }
+    (l, r) = (nd(g, a), nd(g, b))
+    if l.kind == XInt {
+        return scale(affine(g, b, s, depth + 1)?, l.a)
+    }
+    if r.kind == XInt {
+        return scale(affine(g, a, s, depth + 1)?, r.a)
+    }
+    if invariant(g, b, s, depth + 1) {
+        return by_invariant(affine(g, a, s, depth + 1)?, b)
+    }
+    if invariant(g, a, s, depth + 1) {
+        return by_invariant(affine(g, b, s, depth + 1)?, a)
+    }
+    none
+}
+
+# The `+`, `-` and `*` written in `id`, and whether no other operator is.
+export fn sums_in(g: G, id: int) -> ([int], bool) {
+    mut out: [int] = []
+    mut only = true
+    mut left = [id]
+    while left.count() > 0 {
+        e = left.pop()
+        n = nd(g, e)
+        if is_sum(n) {
+            out.push(e)
+            left.push(part(g, n, 0))
+            left.push(part(g, n, 1))
+        } else if n.kind == XArith {
+            only = false
+        }
+    }
+    (out, only)
+}
+
+# The forms of the arithmetic written in index `id`, or nothing if one
+# isn't affine.
+fn index_arith(g: G, id: int, s: Scope) -> [(int, Form)] {
+    (nodes, only) = sums_in(g, id)
+    mut out: [(int, Form)] = []
+    for n in nodes {
+        form = affine(g, n, s, 0) catch return []
+        out.push((n, form))
+    }
+    if only then out else []
+}
+
+# What the loop over `loop_var` whose nodes are `ids` binds and assigns.
+export fn scope_of(g: G, loop_var: int, ids: [int]) -> Scope {
+    mut s = Scope(loop_var: loop_var, lets: {}, assigned: {})
+    for id in ids {
+        n = nd(g, id)
+        if n.kind == SAssign or n.kind == SCompound {
+            s.assigned[n.a] = true
+        } else if n.kind == SLet and not g.f.locals[n.a].mutable and g.f.locals[n.a].ty == t_int() {
+            s.lets[n.a] = part(g, n, 0)
+        }
+    }
+    s
+}
+
+# The arrays and blocks `ids` read, or write at their first step, at an
+# index from the start: each local, the index's node, and whether it is
+# written.
+export fn sites(g: G, ids: [int]) -> [(int, int, bool)] {
+    mut out: [(int, int, bool)] = []
+    for id in ids {
+        n = nd(g, id)
+        if n.kind == XIndex and n.a == 0 {
+            arr = nd(g, part(g, n, 0))
+            if arr.kind == XLocal {
+                out.push((arr.a, part(g, n, 1), false))
+            }
+        } else if n.kind == SPlaceSet or n.kind == SPlaceCompound {
+            p = nd(g, part(g, n, 0))
+            if p.count > 0 {
+                st = nd(g, part(g, p, 0))
+                if st.kind == StepIndex and st.a == 0 {
+                    out.push((p.a, part(g, st, 0), true))
+                }
+            }
+        }
+    }
+    out
+}
+
+# The affine indices of arrays in the loop over `loop_var` whose nodes are
+# `ids`, but for the ones `trusted` already. `changed` are the arrays it
+# may resize or assign.
+export fn affine_indices(
+    g: G,
+    loop_var: int,
+    ids: [int],
+    trusted: [(int, int)],
+    changed: [int]
+) -> [Proven] {
+    if g.f.locals[loop_var].mutable {
+        return []
+    }
+    for id in ids {
+        k = nd(g, id).kind
+        if k == XCallParam or k == XCallFn {
+            return []
+        }
+    }
+    s = scope_of(g, loop_var, ids)
+    mut out: [Proven] = []
+    for (a, index, _) in sites(g, ids) {
+        x = nd(g, index)
+        if a >= loop_var or kind(g.t, g.f.locals[a].ty) != KArray or changed.contains(a) {
+            continue
+        }
+        if x.kind == XLocal and trusted.contains((a, x.a)) {
+            continue
+        }
+        if let form = affine(g, index, s, 0) {
+            out.push(Proven(arr: a, index: index, form: form, arith: index_arith(g, index, s)))
+        }
+    }
+    out
+}
+
+# The step of index `id` in each pass of a loop, when it is affine with a
+# literal coefficient.
+export fn index_step(g: G, s: Scope, id: int) -> int? {
+    f = affine(g, id, s, 0)?
+    if f.vterms.count() == 0 then f.coeff else none
+}
+
+# C for a term's factor, checked: an overflow sets `bad`.
+export fn factor_c(g: mut G, f: int, bad: str, lines: mut [str]) -> str {
+    n = term_node(g, f)
+    if n.kind == XInt {
+        return int_c(n.a)
+    }
+    if n.kind == XLocal {
+        return read_local(g, n.a)
+    }
+    x = factor_c(g, part(g, n, 0), bad, lines)
+    y = factor_c(g, part(g, n, 1), bad, lines)
+    checked(g, n.a, x, y, bad, lines)
+}
+
+export fn int_c(v: int) -> str = if v == min_int() then "INT64_MIN" else "INT64_C({v})"
+
+# `x op y` in a temporary, `op` a `+`, `-` or `*`.
+export fn checked(g: mut G, op: int, x: str, y: str, bad: str, lines: mut [str]) -> str {
+    t = tmp(g)
+    name = ["add", "sub", "mul"][op]
+    lines.push("int64_t {t}; if (__builtin_{name}_overflow({x}, {y}, &{t})) {bad} = true;")
+    t
+}
+
+# The sum of `start` and `terms`, checked, in a temporary.
+fn sum_c(g: mut G, terms: [Term], start: int, bad: str, lines: mut [str]) -> str {
+    sum = tmp(g)
+    lines.push("int64_t {sum} = INT64_C({start});")
+    for t in terms {
+        mut x = factor_c(g, t.of[0], bad, lines)
+        for f in t.of[1..] {
+            y = factor_c(g, f, bad, lines)
+            x = checked(g, 2, x, y, bad, lines)
+        }
+        add_scaled(g, sum, x, t.m, bad, lines)
+    }
+    sum
+}
+
+export fn add_scaled(g: mut G, sum: str, x: str, m: int, bad: str, lines: mut [str]) {
+    s = tmp(g)
+    lines.push("int64_t {s}; if (__builtin_mul_overflow({x}, INT64_C({m}), &{s}) || __builtin_add_overflow({sum}, {s}, &{sum})) {bad} = true;")
+}
+
+# The form's value where the variable is `end`, plus `k`, checked.
+export fn at_c(
+    g: mut G,
+    slope: str,
+    base: str,
+    end: str,
+    k: int,
+    bad: str,
+    lines: mut [str]
+) -> str {
+    at = tmp(g)
+    lines.push("int64_t {at}; if (__builtin_mul_overflow({end}, {slope}, &{at}) || __builtin_add_overflow({at}, {base}, &{at}) || __builtin_add_overflow({at}, INT64_C({k}), &{at})) {bad} = true;")
+    at
+}
+
+# The start of a test: what an overflow sets, and the loop's last value.
+export fn begin_test(g: mut G, te: str, inclusive: bool, lines: mut [str]) -> (str, str) {
+    bad = tmp(g)
+    last = tmp(g)
+    lines.push("bool {bad} = false;")
+    lines.push(if inclusive then "int64_t {last} = {te};" else "int64_t {last}; if (__builtin_sub_overflow({te}, INT64_C(1), &{last})) {bad} = true;")
+    (bad, last)
+}
+
+# A test that the values the indices `idx` take over a loop from `ts` to
+# `te` lie in ranges apart from each other, each affine with a literal
+# step; none if one isn't.
+export fn ranges_apart(
+    g: mut G,
+    s: Scope,
+    idx: [int],
+    ts: str,
+    te: str,
+    inclusive: bool
+) -> str? {
+    mut forms: [Form] = []
+    for i in idx {
+        f = affine(g, i, s, 0)?
+        if f.vterms.count() > 0 or f.coeff == 0 {
+            return none
+        }
+        forms.push(f)
+    }
+    mut lines: [str] = []
+    (bad, last) = begin_test(g, te, inclusive, lines)
+    mut ends: [(str, str)] = []
+    for f in forms {
+        base = sum_c(g, f.terms, 0, bad, lines)
+        slope = "INT64_C({f.coeff})"
+        a = at_c(g, slope, base, ts, f.k, bad, lines)
+        b = at_c(g, slope, base, last, f.k, bad, lines)
+        lo = tmp(g)
+        hi = tmp(g)
+        lines.push("int64_t {lo} = {a} < {b} ? {a} : {b}, {hi} = {a} < {b} ? {b} : {a};")
+        ends.push((lo, hi))
+    }
+    mut conds = ["!{bad}"]
+    for (i, e) in ends.enumerate() {
+        for o in ends[i + 1..] {
+            conds.push("({e.1} < {o.0} || {o.1} < {e.0})")
+        }
+    }
+    "({{ {lines.join(" ")} {conds.join(" && ")}; }})"
+}
+
+# The test that every proven index is in bounds at both ends of a loop
+# from `ts` to `te`, and that the arithmetic written in them doesn't
+# overflow there: a statement expression, so its temporaries end with it.
+export fn affine_guard(
+    g: mut G,
+    proven: [Proven],
+    ts: str,
+    te: str,
+    inclusive: bool
+) -> str {
+    mut lines: [str] = []
+    (bad, last) = begin_test(g, te, inclusive, lines)
+    # Indices differing only in `k` share a test, of the least and the
+    # greatest.
+    mut groups: [(int, str, Form, int, int)] = []
+    for p in proven {
+        shown = key(g, p.form)
+        k = p.form.k
+        if let at = groups.enumerate().find(e => e.1.0 == p.arr and e.1.1 == shown) {
+            i = at.0
+            (arr, text, form, least, most) = groups[i]
+            groups[i] = (arr, text, form, least.min(k), most.max(k))
+        } else {
+            groups.push((p.arr, shown, p.form, k, k))
+        }
+    }
+    mut conds: [str] = []
+    for (arr, _, form, least, most) in groups {
+        a = read_local(g, arr)
+        slope = sum_c(g, form.vterms, form.coeff, bad, lines)
+        base = sum_c(g, form.terms, 0, bad, lines)
+        for end in [ts, last] {
+            lo = at_c(g, slope, base, end, least, bad, lines)
+            hi = at_c(g, slope, base, end, most, bad, lines)
+            conds.push("{lo} >= 0 && {hi} < (int64_t){a}->len")
+        }
+    }
+    mut seen: {str: bool} = {}
+    for p in proven {
+        for (_, form) in p.arith {
+            shown = "{key(g, form)} {form.k}"
+            if shown in seen {
+                continue
+            }
+            seen[shown] = true
+            slope = sum_c(g, form.vterms, form.coeff, bad, lines)
+            base = sum_c(g, form.terms, 0, bad, lines)
+            for end in [ts, last] {
+                at_c(g, slope, base, end, form.k, bad, lines)
+            }
+        }
+    }
+    "({{ {lines.join(" ")} !{bad} && {conds.join(" && ")}; }})"
+}
+
+# Whether this copy has proven index `index` of local `arr` in bounds.
+export fn index_proven(g: G, arr: int, index: int) -> bool {
+    n = nd(g, index)
+    (n.kind == XLocal and g.f.trusted.contains((arr, n.a))) or g.f.proven.contains(index)
+}
+
+# The checks debug builds keep of what a guard proved, once.
+export fn proven_helpers(g: mut G) {
+    if g.w.proven_helper {
+        return
+    }
+    g.w.proven_helper = true
+    g.statics.push("#ifdef FC_DEBUG\nstatic inline __attribute__((unused)) usize fc_proven_idx(const FcArr *a, int64_t i, const char *f, int l) {{\n")
+    g.statics.push("    if (i < 0 || (uint64_t)i >= a->len) fc_panic(f, l, \"bounds fact violated (compiler bug): index %lld was proven in bounds (count %zu)\", (long long)i, (size_t)a->len);\n    return (usize)i;\n}}\n")
+    g.statics.push("static inline __attribute__((unused)) int64_t fc_proven_arith(bool over, int64_t r, const char *f, int l) {{\n")
+    g.statics.push("    if (over) fc_panic(f, l, \"overflow fact violated (compiler bug): arithmetic proven not to overflow overflowed\");\n    return r;\n}}\n")
+    g.statics.push("#define FC_PROVEN(a, i, f, l) fc_proven_idx((a), (i), (f), (l))\n")
+    g.statics.push("#define FC_PROVEN_OP(op, a, b, f, l) ({{ int64_t fc_r_; bool fc_o_ = __builtin_##op##_overflow((int64_t)(a), (int64_t)(b), &fc_r_); fc_proven_arith(fc_o_, fc_r_, (f), (l)); }})\n")
+    g.statics.push("#else\n#define FC_PROVEN(a, i, f, l) ((usize)(i))\n")
+    g.statics.push("#define FC_PROVEN_OP(op, a, b, f, l) FC_PROVEN_##op((uint64_t)(int64_t)(a), (uint64_t)(int64_t)(b))\n#endif\n")
+    for (op, sign) in [("add", "+"), ("sub", "-"), ("mul", "*")] {
+        g.statics.push("#define FC_PROVEN_{op}(a, b) ((int64_t)((a) {sign} (b)))\n")
+    }
+}

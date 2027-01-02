@@ -5,7 +5,7 @@
 import check.types.{TK, kind, needs_drop, t_error, t_unit}
 import check.hir.{HK, HN}
 import emit.state.{G, V}
-import emit.ctype.{ctype, release, retain, secret}
+import emit.ctype.{c_str, ctype, release, retain, secret}
 
 export fn plain(c: str) -> V = V(c: c, owned: false)
 
@@ -18,6 +18,8 @@ export fn nd(g: G, id: int) -> HN = if id >= 0 then g.p.h.nodes[id] else HN(
 )
 
 export fn part(g: G, n: HN, i: int) -> int = g.p.h.kids[n.first + i]
+
+export fn parts(g: G, n: HN) -> [int] = g.p.h.kids[n.first..n.first + n.count]
 
 export fn ty_of(g: G, id: int) -> int = g.p.h.nodes[id].ty
 
@@ -114,13 +116,54 @@ export fn unpend_text(g: mut G, b: str) {
     g.f.frames[top] = left
 }
 
-# An owned C value for `v`: an owned temporary moves, any other value is
-# retained.
+# The innermost pending `c` is another's to release now.
+export fn unpend(g: mut G, c: str) {
+    mut k = g.f.frames.count() - 1
+    while k >= 0 {
+        held = g.f.frames[k]
+        for i in 0..held.count() {
+            if held[i].0 == c {
+                left = without(held, i)
+                g.f.frames[k] = left
+                return
+            }
+        }
+        k -= 1
+    }
+}
+
+# The local's name in the source: C names are `name_id` (`local_name`).
+export fn source_name(g: G, id: int) -> str {
+    shown = g.f.names[id]
+    shown[..shown.find_last("_") catch shown.byte_count()]
+}
+
+# A read of a local. One that may be moved is checked first, in debug
+# builds, so a read after its move panics (ADR 0067, O3).
+export fn read_local(g: G, id: int) -> str {
+    n = g.f.names[id]
+    if id in g.f.moved then "FC_LIVE({n}, {n}_mv, {c_str(source_name(g, id))})" else n
+}
+
+# The local's count, handed over, and the local cleared.
+export fn move_local(g: G, id: int, ty: int) -> str {
+    k = kind(g.t, ty)
+    taken = if k == KStr then "fc_str_moved" else if k == KArray then "fc_arr_moved" else "fc_map_moved"
+    n = g.f.names[id]
+    "FC_MOVE({taken}, {n}, {n}_mv, {c_str(source_name(g, id))})"
+}
+
+# An owned C value for `v`: an owned temporary and a local read for the
+# last time move, any other value is retained.
 export fn take(g: mut G, v: V, ty: int) -> str {
     if not drops(g, ty) {
         return v.c
     }
     if not v.owned {
+        if let id = g.f.moving.get(v.c) {
+            g.f.moving.remove(v.c)
+            return move_local(g, id, ty)
+        }
         return retain(g, ty, v.c)
     }
     mut k = g.f.frames.count() - 1
@@ -151,6 +194,13 @@ export fn release_scopes_from(g: mut G, depth: int) {
     while i >= depth {
         held = g.f.scopes[i]
         released(g, held, out)
+        mut b = g.f.borrows.count() - 1
+        while b >= 0 {
+            if g.f.borrows[b].0 == i {
+                out.append(["#ifdef FC_DEBUG", "fc_borrow_end(&{g.f.borrows[b].1});", "#endif"])
+            }
+            b -= 1
+        }
         mut r = g.f.regions.count() - 1
         while r >= 0 {
             if g.f.regions[r].depth == i {
@@ -226,3 +276,14 @@ export fn snapshot(g: mut G, v: V, id: int) -> V {
 }
 
 export fn is_unit(g: G, ty: int) -> bool = kind(g.t, ty) == KUnit
+
+# `s`, then the lines after it one block in.
+export fn open(g: mut G, s: str) {
+    line(g, s)
+    g.f.indent += 1
+}
+
+export fn close(g: mut G, s: str) {
+    g.f.indent -= 1
+    line(g, s)
+}

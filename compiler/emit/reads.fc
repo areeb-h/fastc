@@ -7,10 +7,11 @@ import check.hir.{HK, HN}
 import check.state.{ck_bytes_mut, ck_out}
 import check.own_flow.{mut_args}
 import emit.state.{G}
+import emit.interval.{no_nan, no_overflow}
 import emit.lines.{literal, nd, part, ty_of}
 
 # The local a statement or an expression changes, or -1.
-fn changed(p: Program, n: HN) -> int = match n.kind {
+export fn changed(p: Program, n: HN) -> int = match n.kind {
     XPush | XAppend | XPop | XTruncate | XSort | XRemove | XWriteBytes => place_local(p, n)
     SPlaceSet | SPlaceCompound => place_local(p, n)
     SAssign | SCompound => n.a
@@ -96,8 +97,11 @@ fn quiet(g: G, id: int) -> bool {
     match n.kind {
         XInt | XDecimal | XFloat | XBool | XStr | XLocal | XNone => true
         XNot | XBitNot | XFloatNeg | XField => quiet(g, part(g, n, 0))
-        XArith => (n.a == 3 or (n.a >= 6 and n.a <= 12)) and both_quiet(g, n)
-        XCmp => (n.a < 2 or kind(g.t, ty_of(g, part(g, n, 0))) != KFloat) and both_quiet(g, n)
+        # An overflow check is left out when its interval is known.
+        XArith => (n.a == 3 or (n.a >= 6 and n.a <= 12) or no_overflow(g, id)) and both_quiet(g, n)
+        XCmp => (n.a < 2 or kind(g.t, ty_of(g, part(g, n, 0))) != KFloat or no_nan(
+            g, part(g, n, 0), part(g, n, 1)
+        )) and both_quiet(g, n)
         XAnd | XOr => both_quiet(g, n)
         XBuiltin => g.w.builtins[n.a] == "ArrCount" and quiet(g, part(g, n, 0))
         _ => false

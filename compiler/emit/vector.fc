@@ -1,0 +1,329 @@
+# The vector loops of a pipeline whose sum is proven to fit: ported from
+# crates/emit_c/src/vector.rs (ADRs 0023 to 0028), which explains them.
+
+import check.hir.{HK}
+import emit.lines.{close, line, nd, open, part, tmp}
+import emit.pipeline.{Pipeline, direct_narrow, narrow_start, replaced_lanes}
+import emit.ctext.{int_bits}
+import emit.state.{G}
+
+fn joined(lanes: int, each: fn(int) -> str) -> str {
+    mut out: [str] = []
+    for j in 0..lanes {
+        out.push(each(j))
+    }
+    out.join(", ")
+}
+
+fn splat(v: int, lanes: int) -> str = "((fc_vec{lanes}){{{joined(lanes, _j => int_bits(v))}}})"
+
+# Every lane of expression `id`, its parameter in `input`.
+fn lanes_of(g: G, id: int, input: str, lanes: int) -> str {
+    n = nd(g, id)
+    match n.kind {
+        XInt => splat(n.a, lanes)
+        XBool => splat(-n.a, lanes)
+        XLocal => input
+        XNot | XBitNot => "(~{lanes_of(g, part(g, n, 0), input, lanes)})"
+        _ => {
+            op = match n.kind {
+                XArith => if n.a <= 2 then ["+", "-", "*"][n.a] else ["&", "|", "^"][n.a - 10]
+                XCmp => ["==", "!=", "<", "<=", ">", ">="][n.a]
+                XAnd => "&"
+                _ => "|"
+            }
+            text = "({lanes_of(g, part(g, n, 0), input, lanes)} {op} {lanes_of(g, part(g, n, 1), input, lanes)})"
+            if n.kind == XCmp then "((fc_vec{lanes}){text})" else text
+        }
+    }
+}
+
+# A remainder is the one total operation with no vector form.
+fn has_lanes(g: G, id: int) -> bool {
+    n = nd(g, id)
+    if n.kind == XArith and n.a == 5 {
+        return false
+    }
+    for i in 0..n.count {
+        if not has_lanes(g, part(g, n, i)) {
+            return false
+        }
+    }
+    true
+}
+
+fn statics_size(g: G) -> int = g.statics.map(s => s.byte_count()).sum()
+
+fn static_text(g: mut G, all: [str]) {
+    g.statics.push("{all.join("\n")}\n")
+}
+
+fn stage_line(s: bool, e: str) -> str = if s then "        live &= {e};" else "        x = {e};"
+
+# One whole batch of the elements at `at`, added to `accum`.
+fn batch(g: G, p: Pipeline, lanes: int, at: str, accum: str, out: mut [str]) {
+    vec = "fc_vec{lanes}"
+    out.push("        {{")
+    out.push("        {vec} x;")
+    out.push("        __builtin_memcpy(&x, data + {at}, sizeof(x));")
+    out.push("        {vec} live = {splat(-1, lanes)};")
+    replaced = replaced_lanes(g, p)
+    for (j, s) in p.stages.enumerate() {
+        if not replaced[j] {
+            out.push("#ifdef FC_SIMD_MASK")
+            out.push("        {vec} p{j} = x; (void)p{j}; /* proven total physical lane */")
+            out.push("#else")
+        }
+        out.push("        {vec} p{j} = (x & live) | ({splat(s.input.lo, lanes)} & ~live); (void)p{j};")
+        if not replaced[j] {
+            out.push("#endif")
+        }
+        out.push(stage_line(s.keeps, lanes_of(g, s.body, "p{j}", lanes)))
+    }
+    out.push("        {accum} += x & live;")
+    out.push("        }}")
+}
+
+fn simd_guard(extra: str) -> str = "#if defined(FC_SYMBOLIC) && defined(FC_SIMD) && defined(FC_SIMD_WIDE){extra} && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))"
+
+fn supports(all: [str]) -> str = all.map(f => "__builtin_cpu_supports(\"{f}\")").join(" && ")
+
+# The pipeline being written: its array, index and sum in C.
+export type Prefix(ta: str, i: str, sum: str)
+
+# The call that runs helper `name` over whole batches of `lanes`.
+fn dispatch(
+    g: mut G,
+    at: Prefix,
+    name: str,
+    physical: str,
+    ct: str,
+    lanes: int,
+    guard: str,
+    feature: str,
+    what: str
+) {
+    line(g, guard)
+    open(g, "if ({at.ta}->len - {at.i} >= {lanes} && {feature}) {{ /* {what} */")
+    count = tmp(g)
+    line(g, "size_t {count} = {at.ta}->len - {at.i};")
+    line(g, "{count} -= {count} % {lanes};")
+    line(g, "{at.sum} += ({ct}){name}(((const {physical} *){at.ta}->data) + {at.i}, {count});")
+    line(g, "{at.i} += {count};")
+    close(g, "}}")
+    line(g, "#endif")
+}
+
+# Loads the elements of an array kept in fewer bytes as 32-bit lanes.
+export fn direct_prefix(g: mut G, p: Pipeline, at: Prefix, physical: str) {
+    if direct_narrow(g, p, physical) {
+        direct_width(g, p, at, physical, 16)
+        direct_width(g, p, at, physical, 8)
+    }
+}
+
+fn direct_width(g: mut G, p: Pipeline, at: Prefix, physical: str, lanes: int) {
+    size = if physical.contains("8") then 1 else 2
+    suffix = "{if physical.starts_with("u") then "epu" else "epi"}{size * 8}"
+    wide = lanes == 16
+    features = if wide then ["avx512f", "avx512dq", "avx512bw"] else ["avx2"]
+    name = "{if wide then "fc_direct" else "fc_direct_avx2"}_{statics_size(g)}"
+    guard = simd_guard(if wide then " && defined(FC_SIMD_MAX)" else "")
+    vec = "fc_vec{lanes}"
+    bytes = lanes * size
+    mut h = [guard, "#include <immintrin.h>"]
+    h.push(
+        "static __attribute__((target(\"{features.join(",")}\"), noinline, unused)) int64_t {name}(const {physical} *data, size_t n) {{"
+    )
+    h.push("    typedef int32_t {vec} __attribute__((vector_size({lanes * 4})));")
+    h.push("    {vec} accum = {{0}};")
+    h.push("    for (size_t j = 0; n - j >= {lanes}; j += {lanes}) {{")
+    if wide {
+        h.push("#ifdef FC_SIMD_DIRECT_TUNE")
+    }
+    h.push("        {if bytes == 32 then "__m256i" else "__m128i"} raw = {{0}};")
+    h.push("        __builtin_memcpy(&raw, data + j, {bytes});")
+    h.push("        {vec} x = ({vec}){if wide then "_mm512" else "_mm256"}_cvt{suffix}_epi32(raw);")
+    if wide {
+        h.push("#else")
+        h.push("        typedef {physical} fc_storage16 __attribute__((vector_size({bytes})));")
+        h.push("        fc_storage16 raw;")
+        h.push("        __builtin_memcpy(&raw, data + j, sizeof(raw));")
+        h.push("        {vec} x = __builtin_convertvector(raw, {vec});")
+        h.push("#endif")
+    }
+    h.push("        {vec} live = {splat(-1, lanes)};")
+    for s in p.stages {
+        h.push(stage_line(s.keeps, lanes_of(g, s.body, "x", lanes)))
+    }
+    h.push("        accum += x & live;")
+    h.push("    }}")
+    if wide {
+        h.push("#ifdef FC_SIMD_DIRECT_TUNE")
+    }
+    # Each step adds two halves that share no lane.
+    mut step = lanes // 2
+    while step > 0 {
+        h.push("    accum += __builtin_shufflevector(accum, accum, {joined(lanes, j => "{j ^ step}")});")
+        step = step // 2
+    }
+    h.push("    return (int64_t)accum[0];")
+    if wide {
+        h.push("#else")
+        h.push("    return {joined(16, j => "(int64_t)accum[{j}]").replace(", ", " + ")};")
+        h.push("#endif")
+    }
+    h.push("}}")
+    h.push("#endif")
+    static_text(g, h)
+    dispatch(
+        g,
+        at,
+        name,
+        physical,
+        "int32_t",
+        lanes,
+        guard,
+        supports(features),
+        "direct narrow storage vector pipeline"
+    )
+}
+
+# Filters eight 64-bit lanes at a time, then goes on in sixteen of 32 bits
+# once every kept value is proven to fit them.
+fn narrow_prefix(g: mut G, p: Pipeline, at: Prefix) {
+    start = narrow_start(g, p) catch return
+    name = "fc_narrow_{statics_size(g)}"
+    guard = simd_guard(" && defined(FC_SIMD_MAX) && defined(FC_SIMD_NARROW)")
+    mut h = [guard]
+    h.push("static __attribute__((target(\"avx512f,avx512dq\"), noinline, unused)) int64_t {name}(const int64_t *data, size_t n) {{")
+    h.push("    typedef int64_t fc_vec8 __attribute__((vector_size(64)));")
+    h.push("    typedef int32_t fc_half __attribute__((vector_size(32)));")
+    h.push("    typedef int32_t fc_vec16 __attribute__((vector_size(64)));")
+    h.push("    fc_vec16 accum = {{0}};")
+    h.push("    for (size_t j = 0; n - j >= 16; j += 16) {{")
+    lo = splat(p.stages[start].input.lo, 8)
+    for k in 0..2 {
+        h.push("        fc_vec8 x{k}, live{k} = {splat(-1, 8)};")
+        h.push("        __builtin_memcpy(&x{k}, data + j + {k * 8}, sizeof(x{k}));")
+        for s in p.stages[..start] {
+            h.push("        live{k} &= {lanes_of(g, s.body, "x{k}", 8)};")
+        }
+        h.push("        fc_half a{k} = __builtin_convertvector((x{k} & live{k}) | ({lo} & ~live{k}), fc_half);")
+        h.push("        fc_half m{k} = __builtin_convertvector(live{k}, fc_half);")
+    }
+    all = joined(16, j => "{j}")
+    h.push("        fc_vec16 x = __builtin_shufflevector(a0, a1, {all});")
+    h.push("        fc_vec16 live = __builtin_shufflevector(m0, m1, {all});")
+    for (j, s) in p.stages[start..].enumerate() {
+        h.push("        fc_vec16 p{j} = (x & live) | ({splat(s.input.lo, 16)} & ~live); (void)p{j};")
+        h.push(stage_line(s.keeps, lanes_of(g, s.body, "p{j}", 16)))
+    }
+    h.push("        accum += x & live;")
+    h.push("    }}")
+    h.push("    return {joined(16, j => "(int64_t)accum[{j}]").replace(", ", " + ")};")
+    h.push("}}")
+    h.push("#endif")
+    static_text(g, h)
+    dispatch(
+        g,
+        at,
+        name,
+        "int64_t",
+        "int32_t",
+        16,
+        guard,
+        supports(["avx512f", "avx512dq"]),
+        "proven narrow vector pipeline"
+    )
+}
+
+# A helper for processors with wider vectors, asked for as the program runs.
+fn wide_prefix(g: mut G, p: Pipeline, at: Prefix, ct: str, lanes: int) {
+    most = lanes == 8
+    features = if most then ["avx512f", "avx512dq"] else ["avx2"]
+    target = features.join(",")
+    name = "{if most then "fc_max" else "fc_wide"}_{statics_size(g)}"
+    guard = simd_guard(if most then " && defined(FC_SIMD_MAX)" else "")
+    vec = "fc_vec{lanes}"
+    mut h = [guard]
+    h.push("static __attribute__((target(\"{target}\"), noinline, unused)) int64_t {name}(const int64_t *data, size_t n) {{")
+    h.push("    typedef int64_t {vec} __attribute__((vector_size({lanes * 8})));")
+    h.push("    {vec} accum = {{0}};")
+    h.push("    size_t j = 0;")
+    h.push("#ifdef FC_SIMD_UNROLL")
+    h.push("    {vec} accum2 = {{0}};")
+    h.push("    for (; n - j >= {lanes * 2}; j += {lanes * 2}) {{ /* independent vector accumulators */")
+    batch(g, p, lanes, "j", "accum", h)
+    batch(g, p, lanes, "j + {lanes}", "accum2", h)
+    h.push("    }}")
+    h.push("    accum += accum2;")
+    h.push("#endif")
+    h.push("    for (; n - j >= {lanes}; j += {lanes}) {{")
+    batch(g, p, lanes, "j", "accum", h)
+    h.push("    }}")
+    h.push("    return {joined(lanes, j => "accum[{j}]").replace(", ", " + ")};")
+    h.push("}}")
+    h.push("#endif")
+    static_text(g, h)
+    dispatch(
+        g,
+        at,
+        name,
+        "int64_t",
+        ct,
+        lanes,
+        guard,
+        supports(features),
+        "dispatched {target} pipeline"
+    )
+}
+
+# The vector loops before the scalar one, which takes what they leave. The
+# whole sum is already proven to fit `ct`.
+export fn vector_prefix(g: mut G, p: Pipeline, at: Prefix, ct: str) {
+    if not p.stages.all(s => has_lanes(g, s.body)) {
+        return
+    }
+    if ct == "int32_t" {
+        narrow_prefix(g, p, at)
+    }
+    wide_prefix(g, p, at, ct, 8)
+    wide_prefix(g, p, at, ct, 4)
+    line(
+        g,
+        "#if defined(FC_SIMD) && (defined(__x86_64__) && defined(__SSE2__) || defined(__aarch64__) && defined(__ARM_NEON))"
+    )
+    open(g, "{{ /* explicit vector pipeline */")
+    line(g, "typedef int64_t fc_vec2 __attribute__((vector_size(16)));")
+    accum = tmp(g)
+    x = tmp(g)
+    live = tmp(g)
+    line(g, "fc_vec2 {accum} = {{0, 0}};")
+    open(g, "for (; {at.ta}->len - {at.i} >= 2; {at.i} += 2) {{")
+    line(g, "fc_vec2 {x};")
+    line(g, "__builtin_memcpy(&{x}, ((const int64_t *){at.ta}->data) + {at.i}, sizeof({x}));")
+    line(g, "fc_vec2 {live} = {{-1, -1}};")
+    replaced = replaced_lanes(g, p)
+    for (j, s) in p.stages.enumerate() {
+        held = tmp(g)
+        if not replaced[j] {
+            line(g, "#ifdef FC_SIMD_MASK")
+            line(g, "fc_vec2 {held} = {x}; (void){held}; /* proven total physical lane */")
+            line(g, "#else")
+        }
+        line(
+            g, "fc_vec2 {held} = ({x} & {live}) | ({splat(s.input.lo, 2)} & ~{live}); (void){held};"
+        )
+        if not replaced[j] {
+            line(g, "#endif")
+        }
+        e = lanes_of(g, s.body, held, 2)
+        line(g, if s.keeps then "{live} &= {e};" else "{x} = {e};")
+    }
+    line(g, "{accum} += {x} & {live};")
+    close(g, "}}")
+    line(g, "{at.sum} += ({ct})({accum}[0] + {accum}[1]);")
+    close(g, "}}")
+    line(g, "#endif")
+}

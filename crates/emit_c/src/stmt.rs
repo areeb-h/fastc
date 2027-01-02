@@ -30,11 +30,7 @@ impl Gen<'_> {
         self.int_bounds.clear();
         self.array_bounds.clear();
         self.collection_invariants(f);
-        self.narrow = if self.plain {
-            HashMap::new()
-        } else {
-            fastc_check::analysis::narrow_local_arrays_with_pipelines(f, &self.local_mut, self.pipeline_layout)
-        };
+        self.narrow = fastc_check::analysis::narrow_local_arrays_with_pipelines(f, &self.local_mut, self.pipeline_layout);
         self.counted.clear();
         self.trusted.clear();
         self.proven_idx.clear();
@@ -80,7 +76,7 @@ impl Gen<'_> {
             let n = self.names[f.params[0]].clone();
             self.line(format!("if ({n} >= 0 && {n} <= {bound}) return {worker}({n});"));
         }
-        let regions = if into.is_some() || self.plain {
+        let regions = if into.is_some() {
             // An `__into` version: each statement as written (writer.rs).
             (0..f.body.stmts.len()).map(|start| fastc_check::semantic::Region { start, len: 1, action: fastc_check::semantic::Action::Original }).collect()
         } else {
@@ -465,7 +461,6 @@ impl Gen<'_> {
             _ => Vec::new(),
         };
         let hoisted = match &s.kind {
-            _ if self.plain => Vec::new(),
             HStmtKind::While { body, .. } | HStmtKind::ForRange { body, .. } | HStmtKind::ForArray { body, .. } => self.kept_unique(&head, body),
             _ => Vec::new(),
         };
@@ -479,11 +474,7 @@ impl Gen<'_> {
         self.unique.extend(hoisted);
         // Keep the original loop available in every build. Symbolic
         // substitution is experimental and selected by the C build flag.
-        let symbolic = if self.plain {
-            None
-        } else {
-            fastc_check::semantic::histogram(s, &self.local_mut, |id| self.array_bounds.get(&id).copied())
-        };
+        let symbolic = fastc_check::semantic::histogram(s, &self.local_mut, |id| self.array_bounds.get(&id).copied());
         if let Some((p, b)) = symbolic {
             let a = self.read_local(p.array);
             let n = &self.names[p.end];
@@ -689,7 +680,7 @@ impl Gen<'_> {
                 // A single constant boolean push has no per-iteration effects
                 // other than extending its destination.
                 if let [HStmt { kind: HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }), .. }] = body.stmts.as_slice() {
-                    if !self.plain && p.path.is_empty() && matches!(&self.local_tys[p.local], Ty::Array(t) if **t == Ty::Bool)
+                    if p.path.is_empty() && matches!(&self.local_tys[p.local], Ty::Array(t) if **t == Ty::Bool)
                         && matches!(x.kind, HExprKind::Bool(false)) {
                         let name = self.read_local(p.local);
                         self.line(format!("fc_arr_append_false(&{name}, {ts}, {te}, {inclusive});"));
@@ -699,7 +690,7 @@ impl Gen<'_> {
                 // Pure integer construction through stable, by-value field paths.
                 // Reject indexed/keyed places and repeated roots conservatively.
                 let mut reserve: Vec<&Place> = Vec::new();
-                let safe = !self.plain && body.stmts.iter().all(|s| {
+                let safe = body.stmts.iter().all(|s| {
                     let HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) = &s.kind else { return false };
                     if p.path.iter().any(|step| !matches!(step, Step::Field(_)))
                         || reserve.iter().any(|other| other.local == p.local)

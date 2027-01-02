@@ -1,0 +1,149 @@
+# Literal string classifiers, as crates/emit_c/src/string_match.rs decides
+# them: a `match` of a text against literals giving whole numbers, which is
+# a `switch` on its length, and the functions that are only such a `match`,
+# or a call of one, which may be given a view of a slice.
+
+import check.generic.{Program}
+import check.hir.{Bodies, HK, HN}
+import check.specialize.{is_generic}
+import check.types.{Types, t_int, t_str}
+
+fn kid_at(h: Bodies, n: HN, i: int) -> HN = h.nodes[h.kids[n.first + i]]
+
+# An arm's whole number, when that is all it is.
+fn arm_number(h: Bodies, arm: HN) -> int? {
+    body = kid_at(h, arm, arm.count - 1)
+    plain = arm.a == 0 and arm.b == 0 and body.kind == XInt and body.ty == t_int()
+    if plain then body.a else none
+}
+
+# What `n`, a `match`, is when it is a literal classifier: each text with
+# its number, in order, and the number of any other.
+export fn classifier(h: Bodies, n: HN) -> ([(str, int)], int)? {
+    arms = n.count - 1
+    if n.ty != t_int() or kid_at(h, n, 0).ty != t_str() or arms < 2 or arms > 65 {
+        return none
+    }
+    last = kid_at(h, n, arms)
+    if kid_at(h, last, 0).kind != PtWild {
+        return none
+    }
+    other = arm_number(h, last)?
+    mut out: [(str, int)] = []
+    mut bytes = 0
+    for i in 1..arms {
+        arm = kid_at(h, n, i)
+        pat = kid_at(h, arm, 0)
+        if pat.kind != PtStr {
+            return none
+        }
+        text = h.strs[pat.a]
+        bytes += text.byte_count()
+        if text.byte_count() > 32 or bytes > 512 {
+            return none
+        }
+        out.push((text, arm_number(h, arm)?))
+    }
+    (out, other)
+}
+
+# What function `i` does with its one text: -1 it classifies it, `i` or
+# more it only calls function `i` with it, and none for anything else.
+fn contract(p: Program, t: Types, i: int) -> int? {
+    f = p.fns[i]
+    if is_generic(t, f) or f.fails or f.ret != t_int() or f.f.params.count() != 1 {
+        return none
+    }
+    param = f.f.params[0]
+    l = f.f.locals[param]
+    body = p.h.nodes[f.f.body]
+    if l.ty != t_str() or l.mutable or body.count != 1 {
+        return none
+    }
+    last = kid_at(p.h, body, 0)
+    if last.kind != SReturn or last.count == 0 {
+        return none
+    }
+    e = kid_at(p.h, last, 0)
+    if e.count == 0 {
+        return none
+    }
+    given = kid_at(p.h, e, 0)
+    if given.kind != XLocal or given.a != param {
+        return none
+    }
+    if e.kind == XMatch {
+        classifier(p.h, e)?
+        return -1
+    }
+    if e.kind == XCall and e.ty == t_int() and e.count == 1 then e.a else none
+}
+
+# The functions that may be given a view: a classifier, or a chain of at
+# most 32 functions to one.
+export fn viewers(p: Program, t: Types) -> {int: bool} {
+    found = p.fns.enumerate().map(f => contract(p, t, f.0))
+    mut callers: {int: [int]} = {}
+    mut depth: {int: int} = {}
+    mut queue: [int] = []
+    for (i, c) in found.enumerate() {
+        target = c catch continue
+        if target < 0 {
+            depth[i] = 1
+            queue.push(i)
+        } else {
+            mut known = callers.get(target) catch []
+            known.push(i)
+            callers[target] = known
+        }
+    }
+    mut at = 0
+    while at < queue.count() {
+        target = queue[at]
+        at += 1
+        if depth[target] == 32 {
+            continue
+        }
+        for c in callers.get(target) catch [] {
+            if c not in depth {
+                depth[c] = depth[target] + 1
+                queue.push(c)
+            }
+        }
+    }
+    mut out: {int: bool} = {}
+    for i in depth.keys() {
+        out[i] = true
+    }
+    out
+}
+
+# The local every branch of the if-chain `id` gives a literal, with the
+# chain's last `if` (ifchain.rs).
+export fn assign_chain(h: Bodies, id: int) -> (int, int)? {
+    n = h.nodes[id]
+    if n.kind != SIf {
+        return none
+    }
+    first = kid_at(h, n, 1)
+    if first.count != 1 {
+        return none
+    }
+    set = kid_at(h, first, 0)
+    if set.kind != SAssign {
+        return none
+    }
+    value = kid_at(h, set, 0).kind
+    if value != XInt and value != XFloat and value != XBool {
+        return none
+    }
+    if n.count == 2 {
+        return (set.a, id)
+    }
+    rest = kid_at(h, n, 2)
+    if rest.count != 1 {
+        return none
+    }
+    (local, tail) = assign_chain(h, h.kids[rest.first])?
+    if local == set.a then (local, tail) else none
+}

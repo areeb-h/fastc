@@ -1,5 +1,5 @@
 # The C of a finished program, as crates/emit_c/src/lib.rs's
-# `emit_partition` puts it together, with every optimization off.
+# `emit_partition` puts it together.
 
 import check.generic.{visited}
 import check.hir.{HK, builtin_names}
@@ -12,11 +12,13 @@ import emit.ctype.{c_str, ctype, desc, fn_name, local_name, signature, signature
 import emit.dispatch.{entry_t, zero_entry}
 import emit.extern.{checks, handle_defs, prelude}
 import emit.frame.{frame_prototypes, http_costs, resumable_function}
-import emit.gen.{function, signature_into, str_lit, wrapper}
+import emit.gen.{function, signature_into, start_function, str_lit, wrapper}
+import emit.symbolic.{areas}
 import emit.heap_free.{heap_free}
 import emit.lines.{line, nd, part}
-import emit.state.{G, error_of, made, not_into}
+import emit.state.{G, Proofs, error_of, made, not_into}
 import emit.types.{types}
+import emit.views.{viewers}
 import emit.writers.{fused_calls}
 
 # The functions compiled: not one that takes functions, whose copies are.
@@ -166,7 +168,12 @@ fn write_functions(g: mut G, m: Finished) {
             continue
         }
         w = g.w.writers.get(i) catch not_into()
+        # Only where no statement is rewritten: the `__into` version writes
+        # each as it is.
         if w >= 0 {
+            start_function(g, i)
+        }
+        if w >= 0 and areas(g, g.p.fns[i].f.body).all(a => a.count == 1) {
             wrapper(g, i)
         } else {
             function(g, i)
@@ -177,6 +184,38 @@ fn write_functions(g: mut G, m: Finished) {
             g.f.into = not_into()
         }
     }
+}
+
+# lib.rs's `Proofs::of`: what the ownership facts allow.
+fn proofs(m: Finished) -> Proofs {
+    mut out = Proofs()
+    for i in 0..m.held.count() {
+        known = m.held[i] catch continue
+        for l in known.loops {
+            if l.keep == "" {
+                out.loops[l.node] = true
+            }
+        }
+        mut moved: {int: bool} = {}
+        for v in known.moves {
+            if v.kept == "" {
+                out.moves[v.node] = true
+                moved[v.local] = true
+            }
+        }
+        out.moved[i] = moved.keys().sort_by(x => x)
+        for c in known.chains {
+            if c.kept == "" {
+                out.chains[c.node] = c
+            }
+        }
+        for v in known.reuses {
+            if v.kept == "" {
+                out.reuses[v.node] = v.reassign
+            }
+        }
+    }
+    out
 }
 
 # The program `m` as C. `src` names its source, `modules` the module of
@@ -192,6 +231,8 @@ export fn program_c(
 ) -> (str, str) {
     mut g = g0
     g.w.builtins = builtin_names()
+    g.w.proofs = proofs(m)
+    g.w.viewers = viewers(g.p, g.t)
     g.w.suspends = m.reasons.map(r => r != never())
     for (i, e) in g.externs.enumerate() {
         if e.name == "fastc_time_sleep" and not e.konst {

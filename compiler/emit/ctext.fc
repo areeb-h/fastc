@@ -113,10 +113,18 @@ export fn int_lit(g: mut G, v: int, ty: int) -> str {
     if v == -9223372036854775807 - 1 then "INT64_MIN" else "INT64_C({v})"
 }
 
+# An int as C writes one that may be negative, and the bits of one as
+# unsigned.
+export fn int_bits(v: int) -> str {
+    if v == -9223372036854775807 - 1 then "INT64_MIN" else if v < 0 then "-INT64_C({-v})" else "INT64_C({v})"
+}
+
+export fn u64_c(v: int) -> str = "UINT64_C({v.wrap(u64)})"
+
 # The value whose bits are written in decimal as `text` (number.fc's
 # `float_text`), as C writes it: its shortest digits, with an exponent for
 # a power of ten under -5 or over 15.
-export fn c_float(text: str) -> str {
+export fn float_of(text: str) -> float {
     bits = text.to_int() catch 0
     mut bytes: [byte] = []
     if text.byte_count() == 19 and text > "9223372036854775807" or text.byte_count() > 19 {
@@ -129,7 +137,11 @@ export fn c_float(text: str) -> str {
     } else {
         bytes.push_le(bits.wrap(u64))
     }
-    v = bytes.read_le(float, 0)
+    bytes.read_le(float, 0)
+}
+
+export fn c_float(text: str) -> str {
+    v = float_of(text)
     if v != v {
         return "NAN"
     }

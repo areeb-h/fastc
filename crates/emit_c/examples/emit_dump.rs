@@ -23,7 +23,7 @@ fn shown(checked: Result<HProgram, Vec<(usize, Diagnostic)>>, src: &str, modules
         Ok(prog) => {
             // Each declared function's file, by its name in the program.
             let paths = modules.iter().enumerate().map(|(i, path)| (prog.fns[i].name.clone(), path.clone())).collect();
-            fastc_emit_c::selfhost::plain(&prog, src, &paths)
+            fastc_emit_c::selfhost::program(&prog, src, &paths)
         }
         Err(diags) => {
             let mut lines: Vec<String> = diags.iter().map(|(m, d)| format!("diag {m} {} {} {} | {}\n", d.span.start, d.span.end,

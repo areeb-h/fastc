@@ -210,7 +210,7 @@ hygiene() {
         $2 == "total" { next }
         $2 == "compiler/syntax/parser.fc" { if ($1 > 2200) print "  " $2 " (" $1 " > 2200 lines)"; next }
         $2 == "compiler/check/bodies.fc" { if ($1 > 6800) print "  " $2 " (" $1 " > 6800 lines)"; next }
-        $2 == "compiler/emit/gen.fc" { if ($1 > 3200) print "  " $2 " (" $1 " > 3200 lines)"; next }
+        $2 == "compiler/emit/gen.fc" { if ($1 > 4500) print "  " $2 " (" $1 " > 4500 lines)"; next }
         $1 > 1000 { print "  " $2 " (" $1 " lines)" }
     ')
     [ -z "$big_fc" ] || { printf 'self-hosted compiler files over line budget:\n%s\n' "$big_fc"; exit 1; }
